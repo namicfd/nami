@@ -370,7 +370,7 @@ pub fn edits_from_json(
         })
         .collect();
     let edits = Edits { title, body, comments: listed? };
-    assert!(edits.comments.len() == nodes.len(), "every comment that GitHub sent is listed");
+    assert_eq!(edits.comments.len(), nodes.len(), "every comment that GitHub sent is listed");
     Ok(edits)
 }
 
@@ -378,7 +378,7 @@ pub fn edits_from_json(
 /// `read`: then it changed after it was read, and is [`Editor::Changed`]. A text that nobody
 /// edited is the one it was written with, so it is still what was read.
 fn as_read(edit: Option<Editor>, now: &str, read: &str) -> Option<Editor> {
-    assert!(edit != Some(Editor::Changed), "GitHub's answer names editors, never a change");
+    assert_ne!(edit, Some(Editor::Changed), "GitHub's answer names editors, never a change");
     let changed = edit.is_some() && now != read;
     if changed { Some(Editor::Changed) } else { edit }
 }
@@ -544,7 +544,8 @@ impl GitHubCli {
     /// and the variable itself is removed from gh's environment.
     #[must_use]
     pub fn with_token_from(root: &Path, variable: &'static str) -> Self {
-        assert!(!variable.is_empty() && variable != "GH_TOKEN", "a variable other than GH_TOKEN");
+        assert!(!variable.is_empty(), "a variable is named");
+        assert_ne!(variable, "GH_TOKEN", "a variable other than GH_TOKEN");
         assert!(!root.as_os_str().is_empty(), "gh runs in a checkout");
         Self { root: root.to_path_buf(), token_variable: Some(variable), hidden: None }
     }
@@ -560,7 +561,8 @@ impl GitHubCli {
     /// the token it holds.
     #[must_use]
     pub fn hiding(self, variable: &'static str) -> Self {
-        assert!(!variable.is_empty() && variable != "GH_TOKEN", "a variable other than GH_TOKEN");
+        assert!(!variable.is_empty(), "a variable is named");
+        assert_ne!(variable, "GH_TOKEN", "a variable other than GH_TOKEN");
         assert!(self.token_variable.is_none(), "a client with its own token hides it already");
         Self { hidden: Some(variable), ..self }
     }
@@ -800,7 +802,8 @@ mod tests {
         let pull_text =
             ISSUE.replace("\"body\": \"Text.\"", "\"body\": null, \"pull_request\": {}");
         let pull = issue_from_json(&parse(&pull_text).unwrap()).expect("a pull request");
-        assert!(pull.is_pull_request && pull.body.is_empty(), "{pull:?}");
+        assert!(pull.is_pull_request, "{pull:?}");
+        assert!(pull.body.is_empty(), "{pull:?}");
         let not_pull = ISSUE.replace("\"state\"", "\"pull_request\": null, \"state\"");
         assert!(!issue_from_json(&parse(&not_pull).unwrap()).unwrap().is_pull_request);
         let closed = ISSUE.replace("\"open\"", "\"closed\"");

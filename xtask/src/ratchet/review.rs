@@ -279,7 +279,7 @@ struct Resolvers<'a> {
 /// other bot included, may not.
 fn may_resolve(actor: &Actor, resolvers: &Resolvers<'_>) -> bool {
     assert!(resolvers.reviewer.ends_with("[bot]"), "the reviewer is an app, named with `[bot]`");
-    assert!(resolvers.reviewer != AUTHOR_APP, "the agents' app is never the reviewer");
+    assert_ne!(resolvers.reviewer, AUTHOR_APP, "the agents' app is never the reviewer");
     let owner = !actor.bot && resolvers.owners.is_owner(&actor.login);
     actor.is_app(resolvers.reviewer) || (owner && !may_be_author(actor, resolvers))
 }
@@ -898,7 +898,8 @@ mod tests {
         assert!(!unreviewed.progress.app_approved, "{unreviewed:?}");
         assert_eq!(messages(&own), ["not reviewed"]);
         let dismissed = messages(&fixed(vec![review(reviewer(), "b", "DISMISSED")], vec![]));
-        assert!(dismissed[0].contains("was dismissed") && dismissed.len() == 2, "{dismissed:?}");
+        assert!(dismissed[0].contains("was dismissed"), "{dismissed:?}");
+        assert_eq!(dismissed.len(), 2, "{dismissed:?}");
         let earlier = fixed(vec![review(reviewer(), "a", "APPROVED")], vec![]);
         assert_eq!(messages(&earlier).len(), 1);
         let changes = vec![
@@ -911,11 +912,8 @@ mod tests {
             vec![thread(None), thread(Some(Actor::app(AUTHOR_APP)))],
         );
         let found = messages(&open);
-        assert!(
-            found[0].contains("is not resolved")
-                && found[1].contains("resolved by nami-agent[bot], not by"),
-            "{found:?}"
-        );
+        assert!(found[0].contains("is not resolved"), "{found:?}");
+        assert!(found[1].contains("resolved by nami-agent[bot], not by"), "{found:?}");
         let by_reviewer = Fixed {
             author: reviewer(),
             ..fixed(vec![review(reviewer(), "b", "COMMENTED")], vec![])
@@ -1088,7 +1086,8 @@ mod tests {
         let broken = gate(&Failing(opened, false), "b", REVIEWER_APP);
         let found: Vec<&str> =
             broken.findings.iter().map(|finding| finding.message.as_str()).collect();
-        assert!(found.len() == 2 && found[0].contains("opened this pull request"), "{found:?}");
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].contains("opened this pull request"), "{found:?}");
         assert!(found[1].contains("is not resolved"), "{found:?}");
         assert_eq!(broken.failed, ["review gate: no reviews", "review gate: no second page"]);
         let many: Vec<Thread> = (0..=THREADS_PER_PAGE)
@@ -1097,18 +1096,21 @@ mod tests {
             .collect();
         let paged =
             gate(&fixed(vec![review(reviewer(), "b", "COMMENTED")], many), "b", REVIEWER_APP);
-        assert!(paged.failed.is_empty() && paged.findings.len() == 1, "{paged:?}");
+        assert!(paged.failed.is_empty(), "{paged:?}");
+        assert_eq!(paged.findings.len(), 1, "{paged:?}");
         let standing = vec![numbered(1, "DISMISSED"), numbered(2, "CHANGES_REQUESTED")];
         let stands = gate(&Failing(fixed(standing, vec![]), true), "b", REVIEWER_APP);
         assert!(stands.findings[0].message.contains("requests changes"), "{stands:?}");
         assert_eq!(stands.failed, ["review gate: no dismissals"]);
         let unknown =
             gate(&Failing(fixed(vec![numbered(1, "DISMISSED")], vec![]), true), "b", REVIEWER_APP);
-        assert!(unknown.findings.is_empty() && unknown.failed.len() == 1, "{unknown:?}");
+        assert!(unknown.findings.is_empty(), "{unknown:?}");
+        assert_eq!(unknown.failed.len(), 1, "{unknown:?}");
         assert!(THREADS_QUERY.contains(&format!("first:{THREADS_PER_PAGE},")), "the page size");
         let endless = gate(&Endless(fixed(vec![], vec![]), false), "b", REVIEWER_APP);
         let most = "review gate: the pull request has more than 5000 review threads";
-        assert!(endless.failed.len() == 1 && endless.failed[0].starts_with(most), "{endless:?}");
+        assert_eq!(endless.failed.len(), 1, "{endless:?}");
+        assert!(endless.failed[0].starts_with(most), "{endless:?}");
         let stuck = gate(&Endless(fixed(vec![], vec![]), true), "b", REVIEWER_APP);
         assert_eq!(stuck.failed, ["review gate: GitHub gave the thread cursor `0` twice"]);
     }
@@ -1155,7 +1157,8 @@ mod tests {
         };
         assert_eq!(messages(&opened_by_user), Vec::<String>::new());
         let with_brackets = Actor { login: REVIEWER_APP.to_owned(), bot: false };
-        assert!(!with_brackets.is_app(REVIEWER_APP) && !impostor.is_app(REVIEWER_APP));
+        assert!(!with_brackets.is_app(REVIEWER_APP));
+        assert!(!impostor.is_app(REVIEWER_APP));
         assert!(reviewer().is_app(REVIEWER_APP), "the app by type and login");
     }
 
@@ -1174,7 +1177,8 @@ mod tests {
         assert_eq!(withdrawn, Vec::<String>::new());
         let dismissed = [(1, "CHANGES_REQUESTED")];
         let stands = with(vec![numbered(1, "DISMISSED"), numbered(2, "COMMENTED")], &dismissed);
-        assert!(stands.len() == 1 && stands[0].contains("was dismissed"), "{stands:?}");
+        assert_eq!(stands.len(), 1, "{stands:?}");
+        assert!(stands[0].contains("was dismissed"), "{stands:?}");
         let approved = with(vec![numbered(1, "DISMISSED"), numbered(2, "APPROVED")], &dismissed);
         assert_eq!(approved, Vec::<String>::new(), "a later approval withdraws it");
         let unknown = with(vec![numbered(1, "DISMISSED"), numbered(2, "COMMENTED")], &[]);
@@ -1312,7 +1316,8 @@ esac
         assert!(github.pull(8).unwrap_err().contains("as the head commit of #8"));
         assert!(github.pull(9).unwrap_err().contains("of type `User`"));
         let failed = github.reviews(9).unwrap_err();
-        assert!(failed.contains("HTTP 404") && failed.contains("GH_TOKEN"), "{failed}");
+        assert!(failed.contains("HTTP 404"), "{failed}");
+        assert!(failed.contains("GH_TOKEN"), "{failed}");
         assert!(github.threads(9, None).is_err(), "a failed query");
     }
 

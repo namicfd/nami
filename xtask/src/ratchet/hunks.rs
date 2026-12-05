@@ -189,14 +189,16 @@ mod tests {
     #[test]
     fn coverage_is_per_hunk() {
         let changed = hunk(5, &["a", "b"], 5, &["c"]);
-        assert!(contains_mutant(&changed, &[6]) && !contains_mutant(&changed, &[4, 7]));
+        assert!(contains_mutant(&changed, &[6]));
+        assert!(!contains_mutant(&changed, &[4, 7]));
         assert!(!contains_mutant(&hunk(5, &[], 5, &["c"]), &[5]), "a pure deletion");
         assert!(is_exempt(&hunk(5, &["// a", ""], 5, &["  // b"]), &[], &[]));
         assert!(is_exempt(&changed, &[(1, 10)], &[(4, 6)]));
         assert!(!is_exempt(&changed, &[(1, 10)], &[(6, 9)]), "the base side is outside");
         assert!(!is_exempt(&changed, &[(6, 10)], &[(1, 9)]), "the head side is outside");
         let deletion = hunk(5, &[], 5, &["a", "b"]);
-        assert!(is_exempt(&deletion, &[], &[(4, 6)]) && !is_exempt(&deletion, &[], &[(4, 5)]));
+        assert!(is_exempt(&deletion, &[], &[(4, 6)]));
+        assert!(!is_exempt(&deletion, &[], &[(4, 5)]));
         let two = hunk(5, &["a", "", "b", "  // c"], 5, &[]);
         assert!(is_exempt(&two, &[(5, 5), (7, 7)], &[]), "two ranges and a blank line");
         assert!(!is_exempt(&two, &[(5, 5)], &[]), "a line outside every range");

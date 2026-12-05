@@ -292,7 +292,8 @@ mod tests {
         let (policy, technical) = printed.split_once("\n\n# ").expect("two indexes");
         assert!(policy.contains("| [20261128-1856](20261128-1856-first-rule.md) |"), "{policy}");
         assert!(technical.contains("| [20261128-1857](20261128-1857-second.md) |"), "{printed}");
-        assert!(!policy.contains("1857") && !technical.contains("1856"), "{printed}");
+        assert!(!policy.contains("1857"), "{printed}");
+        assert!(!technical.contains("1856"), "{printed}");
         let unedited = check(scratch.root()).unwrap();
         let rules: Vec<&str> = unedited.iter().map(|violation| violation.rule).collect();
         assert_eq!(rules, ["adr-summary"; 2], "an unedited summary cannot merge");

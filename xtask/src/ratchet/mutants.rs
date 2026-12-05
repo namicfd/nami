@@ -152,11 +152,11 @@ fn run_flags(jobs: usize) -> [String; 6] {
 
 /// The name under which an observation keeps how many mutants cargo-mutants listed.
 pub(crate) const LISTED: &str = "listed";
-/// cargo-mutants' outcomes file, which an observation keeps under the same name.
+/// The outcomes file of cargo-mutants, which an observation keeps under the same name.
 const OUTCOMES: &str = "outcomes.json";
-/// cargo-mutants' list of missed mutants, which an observation keeps under the same name.
+/// The list of missed mutants of cargo-mutants, which an observation keeps under the same name.
 const MISSED: &str = "missed.txt";
-/// cargo-mutants' list of timed-out mutants, which an observation keeps under the same name.
+/// The list of timed-out mutants of cargo-mutants, which an observation keeps under the same name.
 const TIMEOUT: &str = "timeout.txt";
 
 /// The number of non-blank lines of `text`.
@@ -867,7 +867,7 @@ fn read_run(run: &Run) -> Result<(u64, String), String> {
     let missed_lines = line_count(&missed_text);
     let (total, missed, timeouts) = (count("total_mutants")?, count("missed")?, count("timeout")?);
     let tested = count("caught")? + missed + timeouts + count("unviable")?;
-    // cargo-mutants 27.1.0 (`src/outcome.rs`, `LabOutcome::exit_code`): a timeout wins over a
+    // In cargo-mutants 27.1.0 (`src/outcome.rs`, `LabOutcome::exit_code`): a timeout wins over a
     // missed mutant, so misses with a timeout exit 3, and 2 means misses without one.
     let exit_agrees = match run.exit {
         Some(0) => missed == 0 && timeouts == 0,
@@ -1050,8 +1050,9 @@ pub(crate) fn missed_findings(missed: &str, directory: &str) -> Vec<Finding> {
             Finding::new(&place, Check::Mutants, message)
         })
         .collect();
-    assert!(
-        u64::try_from(findings.len()) == Ok(line_count(missed)),
+    assert_eq!(
+        u64::try_from(findings.len()),
+        Ok(line_count(missed)),
         "one finding per missed mutant"
     );
     findings

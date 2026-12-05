@@ -262,7 +262,8 @@ fn civil_from_days(days: u64) -> (u32, u32, u32) {
     let year = year_of_era + era * 400 + u64::from(month <= 2);
     let narrow = |value: u64| u32::try_from(value).expect("calendar fields fit in u32");
     let date = (narrow(year), narrow(month), narrow(day));
-    assert!((1..=12).contains(&date.1) && (1..=31).contains(&date.2), "a calendar date");
+    assert!((1..=12).contains(&date.1), "a calendar date");
+    assert!((1..=31).contains(&date.2), "a calendar date");
     date
 }
 
@@ -315,7 +316,8 @@ mod tests {
         assert_eq!(AdrId::Legacy(7).to_string(), "0007");
         assert_eq!(early.to_string(), "20261128-1903");
         assert_eq!(late.to_string(), "20270101-0000");
-        assert!(AdrId::Legacy(43) < early && early < late, "legacy, then by time");
+        assert!(AdrId::Legacy(43) < early, "legacy, then by time");
+        assert!(early < late, "legacy, then by time");
         assert!(AdrId::Legacy(7) < AdrId::Legacy(13));
     }
 

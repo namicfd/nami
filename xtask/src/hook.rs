@@ -1059,7 +1059,8 @@ fn export_cargo_bin(env_file: Option<&Path>) -> io::Result<()> {
 
 /// Appends `line` to `env_file` on a line of its own, unless the file has it already.
 fn append_once(env_file: &Path, line: &str) -> io::Result<()> {
-    assert!(!line.is_empty() && !line.contains('\n'), "one line is appended");
+    assert!(!line.is_empty(), "one line is appended");
+    assert!(!line.contains('\n'), "one line is appended");
     let existing = read_env_file(env_file)?;
     match env_file_addition(&existing, line) {
         Some(addition) => append(env_file, &addition),

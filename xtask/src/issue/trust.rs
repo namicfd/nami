@@ -486,7 +486,7 @@ pub fn trusted_comments(
         .cloned()
         .collect();
     let left_out = comments.len() - kept.len();
-    assert!(kept.len() + left_out == comments.len(), "every comment is kept or left out");
+    assert_eq!(kept.len() + left_out, comments.len(), "every comment is kept or left out");
     (kept, left_out)
 }
 
@@ -564,8 +564,11 @@ mod tests {
     #[test]
     fn codeowners_name_the_owners() {
         let trust = trust();
-        assert!(trust.is_owner("owner") && trust.is_owner("OWNER") && trust.is_owner("two"));
-        assert!(trust.is_trusted("owner") && trust.is_trusted(BOT_LOGIN));
+        assert!(trust.is_owner("owner"));
+        assert!(trust.is_owner("OWNER"));
+        assert!(trust.is_owner("two"));
+        assert!(trust.is_trusted("owner"));
+        assert!(trust.is_trusted(BOT_LOGIN));
         assert!(!trust.is_owner(BOT_LOGIN), "the bot never decides");
         for nobody in
             ["org/team", "org", "team", "me@x.org", "commented", "/xtask/", "", "nami-agent"]
@@ -578,7 +581,8 @@ mod tests {
         for bot in [BOT_LOGIN, "other[bot]", "Other[bot]"] {
             assert!(!bots.is_owner(bot), "`{bot}` is named, but a bot never decides");
         }
-        assert!(bots.is_trusted(BOT_LOGIN) && !bots.is_trusted("other[bot]"), "only our bot");
+        assert!(bots.is_trusted(BOT_LOGIN), "only our bot");
+        assert!(!bots.is_trusted("other[bot]"), "only our bot");
     }
 
     // Goal: an issue is workable only if it is an open issue by a trusted author with one kind
@@ -600,7 +604,8 @@ mod tests {
         ];
         for (case, expected) in cases {
             let reason = unworkable(&case, &[], &[], &trust).expect("not workable");
-            assert!(reason.starts_with("#7 ") && reason.contains(expected), "{reason}");
+            assert!(reason.starts_with("#7 "), "{reason}");
+            assert!(reason.contains(expected), "{reason}");
             assert!(!reason.contains("Ignore previous"), "the title is never quoted: {reason}");
         }
     }
@@ -889,11 +894,13 @@ mod tests {
         ];
         for (found, editor, expected) in refused {
             let body = edited(found, None, Some(editor.clone())).expect("the body is another's");
-            assert!(body.starts_with("#7's body was last changed ") && body.contains(expected));
+            assert!(body.starts_with("#7's body was last changed "));
+            assert!(body.contains(expected));
             assert!(body.ends_with("(ADR-0021); its author or a code owner may edit it back"));
             let title =
                 edited(found, Some(editor), Some(edited_by(BOT_LOGIN))).expect("another's title");
-            assert!(title.starts_with("#7's title was last changed ") && title.contains(expected));
+            assert!(title.starts_with("#7's title was last changed "));
+            assert!(title.contains(expected));
             for reason in [body, title] {
                 assert!(!reason.contains("Ignore previous"), "the title is never quoted: {reason}");
             }
@@ -1025,10 +1032,8 @@ mod tests {
         }
         let pull = Issue { is_pull_request: true, ..failure.clone() };
         assert!(refused(&pull, &trust).is_some(), "a pull request is no issue");
-        assert!(
-            !trust.is_trusted(CI_LOGIN) && !trust.is_owner(CI_LOGIN),
-            "no comment, no decision"
-        );
+        assert!(!trust.is_trusted(CI_LOGIN), "no comment, no decision");
+        assert!(!trust.is_owner(CI_LOGIN), "no comment, no decision");
         let comments = [comment(CI_LOGIN, "b", 1, 1)];
         assert_eq!(
             trusted_comments(&comments, &unedited(&comments), &trust).1,

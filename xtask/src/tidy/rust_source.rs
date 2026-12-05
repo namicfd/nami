@@ -136,6 +136,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     visitor.violations.extend(miscounted_indirection_exceptions(&visitor));
     visitor.violations.extend(compile_time_paths(&visitor, text));
     visitor.violations.extend(kernel_shape(&visitor, &file));
+    visitor.violations.extend(tokens::assertion_shapes(path, &file));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
     assert!(visitor.function.is_none(), "every function that was entered was left");
@@ -465,7 +466,7 @@ impl Visitor<'_> {
         let outer = self.function.replace(entered.clone());
         visit(self);
         let left = mem::replace(&mut self.function, outer);
-        assert!(left == Some(entered), "the walk leaves the function it entered last");
+        assert_eq!(left, Some(entered), "the walk leaves the function it entered last");
     }
 }
 
@@ -3640,7 +3641,8 @@ mod tests {
         let both = messages("fn register_lints(s: &mut S) { s.register_lints(&[B, A]); }");
         assert_eq!(both.len(), 2, "out of order, and shared: {both:?}");
         let repeated = messages("declare_lint_pass!(A => []);\ndeclare_lint_pass!(A => []);");
-        assert!(repeated[0].contains("repeats `A`") && repeated[0].contains("remove one"));
+        assert!(repeated[0].contains("repeats `A`"));
+        assert!(repeated[0].contains("remove one"));
         let unsorted = messages("declare_lint_pass!(B => []);\ndeclare_lint_pass!(A => []);");
         assert!(unsorted[0].contains("sorts before `B`; move it"), "{unsorted:?}");
         let shared = messages("fn register_lints(s: &mut S) { s.register_lints(&[A, B]); }");
@@ -3730,7 +3732,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(fires(after), [("qualifier-last", 2)], "the exemption ends with the impl");
         assert_eq!(naming_at("xtask/src/a.rs", "fn max_x() {}"), none, "tooling is not a crate");
         let messages = naming_messages("const MAX_STEPS: u32 = 1;\nfn n_cells() {}");
-        assert!(messages[0].contains("`MAX_STEPS`") && messages[0].contains("`STEPS_MAX`"));
+        assert!(messages[0].contains("`MAX_STEPS`"));
+        assert!(messages[0].contains("`STEPS_MAX`"));
         assert!(messages[0].contains("qualifier `max`"), "{messages:?}");
         assert!(messages[1].contains("`cells_count`"), "`n_` becomes `_count`: {messages:?}");
     }
@@ -3787,7 +3790,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(naming_at("crates/solver/src/a.rs", "fn a(idx: u32) {}").len(), 1, "crates");
         assert_eq!(naming_at("lints/ui/a.rs", "fn a(idx: u32) {}").len(), 1, "compiler input");
         let messages = naming_messages("fn a(dst: u32, info: u32) {}");
-        assert!(messages[0].contains("`dst`") && messages[0].contains("write target"));
+        assert!(messages[0].contains("`dst`"));
+        assert!(messages[0].contains("write target"));
         assert!(messages[1].contains("`info` says nothing of what the value is"), "{messages:?}");
         let plurals = "fn a(vals: u32, bufs: u32, src_files: u32, idxs: u32, datas: u32) {}";
         assert_eq!(tooling(plurals).len(), 5, "plurals, beside singular segments");

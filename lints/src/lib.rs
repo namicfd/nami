@@ -1,4 +1,4 @@
-//! nami's dylint library: rules that need the compiler's types and name resolution (ADR-0006).
+//! The dylint library of nami: rules that need the compiler's types and name resolution (ADR-0006).
 //!
 //! - `nami_float_reduction`: no naive float sums outside test code (ADR-0005).
 //! - `nami_recursion`: no function may reach itself through calls (ADR-0006).

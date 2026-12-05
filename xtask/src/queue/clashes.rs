@@ -50,7 +50,7 @@ impl Clash {
         match self.holder {
             Holder::Main => true,
             Holder::Pull(other) => {
-                assert!(other != pull, "a pull request does not clash with itself");
+                assert_ne!(other, pull, "a pull request does not clash with itself");
                 other < pull
             }
         }
@@ -204,8 +204,13 @@ pub fn destinations(
         let _: Option<String> = found.insert(clash.identifier, text);
     }
     let distinct: BTreeSet<&AdrId> = chosen.iter().collect();
+    assert_eq!(
+        distinct.len(),
+        chosen.len(),
+        "every destination is a free minute, and no two ADRs share one"
+    );
     assert!(
-        distinct.len() == chosen.len() && chosen.iter().all(|free| !taken.contains(free)),
+        chosen.iter().all(|free| !taken.contains(free)),
         "every destination is a free minute, and no two ADRs share one"
     );
     found
@@ -367,7 +372,8 @@ mod tests {
     fn the_newer_pull_request_moves() {
         let on_main = Clash { identifier: stamp(18, 56), holder: Holder::Main };
         let with_45 = Clash { identifier: stamp(18, 56), holder: Holder::Pull(45) };
-        assert!(on_main.moves(45) && on_main.moves(51));
+        assert!(on_main.moves(45));
+        assert!(on_main.moves(51));
         assert!(with_45.moves(51), "45 is older than 51");
         assert!(!with_45.moves(44), "45 is newer than 44");
     }
@@ -428,6 +434,7 @@ mod tests {
         assert!(text.contains(&moved), "{text}");
         assert!(text.contains("by #60, which is newer and moves its ADR."), "{text}");
         assert!(text.contains("change its `# ADR-…:` title and every reference"), "{text}");
-        assert!(resolved().starts_with(MARKER) && resolved().contains("No clashes"));
+        assert!(resolved().starts_with(MARKER));
+        assert!(resolved().contains("No clashes"));
     }
 }

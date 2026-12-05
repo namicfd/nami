@@ -31,7 +31,7 @@ const INHERITED_TOOLCHAIN: [&str; 4] = ["RUSTUP_TOOLCHAIN", "RUSTC", "RUSTDOC", 
 pub struct Listed {
     /// Its workspace, one of [`WORKSPACES`].
     pub workspace: String,
-    /// nextest's binary ID, such as `xtask::task_commands`.
+    /// The binary ID that nextest gives, such as `xtask::task_commands`.
     pub binary_id: String,
     /// Its name inside the binary, such as `tidy::fixtures::fires`.
     pub test: String,
@@ -260,7 +260,7 @@ mod tests {
     use super::{Listed, filterset, listed_from_json, resolve};
     use crate::json;
 
-    /// nextest's list output, cut down: a library, an integration test and a binary.
+    /// The list output of nextest, cut down: a library, an integration test and a binary.
     const LIST: &str = r#"{"rust-suites": {
       "alloc-guard::counting": {"package-name": "alloc-guard", "binary-name": "counting",
         "kind": "test", "testcases": {"allocation_free_work_passes": {"ignored": false}}},
@@ -287,7 +287,8 @@ mod tests {
         );
         let broken = json::parse(r#"{"rust-suites": {"x": {"kind": "lib"}}}"#).expect("JSON");
         let error = listed_from_json(".", &broken).expect_err("no package name");
-        assert!(error.contains("package-name") && error.contains("`x`"), "{error}");
+        assert!(error.contains("package-name"), "{error}");
+        assert!(error.contains("`x`"), "{error}");
         assert!(listed_from_json(".", &json::parse("{}").expect("JSON")).is_err(), "no suites");
     }
 

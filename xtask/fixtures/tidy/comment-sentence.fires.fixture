@@ -1,0 +1,8 @@
+// path: crates/solver/src/example.rs
+//! Comments on lines of their own that are not sentences.
+
+/// fills the ghost cells before the first step.
+fn fill_ghosts() {}
+
+/// Fills the ghost cells after the last step
+fn fill_ghosts_again() {}

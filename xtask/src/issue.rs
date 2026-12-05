@@ -881,7 +881,8 @@ mod tests {
             assert!(number_of_id(bad).expect_err(bad).contains("is not an issue's ID"), "{bad}");
         }
         assert_eq!(super::parse_number("#7"), Ok(7));
-        assert!(super::parse_number("#").is_err() && super::parse_number("-1").is_err());
+        assert!(super::parse_number("#").is_err());
+        assert!(super::parse_number("-1").is_err());
     }
 
     // Goal: a finding needs its title, origin and both sections, and every missing part is named
@@ -909,7 +910,8 @@ mod tests {
             Ok(FileOptions { kind: "docs", needs_decision: true, new: true, path: "f.md" })
         );
         let plain = options(&["--kind", "bug", "f.md"]).expect("the plain form");
-        assert!(!plain.needs_decision && !plain.new, "{plain:?}");
+        assert!(!plain.needs_decision, "{plain:?}");
+        assert!(!plain.new, "{plain:?}");
         for (arguments, expected) in [
             (&["f.md"][..], "--kind <kind>"),
             (&["--kind", "feature", "f.md"], "--kind <kind>"),
@@ -955,7 +957,8 @@ mod tests {
             Fake { issues: vec![issue(1, BOT_LOGIN, "Loop misses cycle")], ..Fake::default() };
         let plain = options(&["--kind", "guardrail-gap", "f.md"]).unwrap();
         let error = file(&draft, &plain, &fake, &trust()).expect_err("a possible duplicate");
-        assert!(error.contains("#1 Loop misses cycle") && error.contains("--new"), "{error}");
+        assert!(error.contains("#1 Loop misses cycle"), "{error}");
+        assert!(error.contains("--new"), "{error}");
         assert!(fake.filed.borrow().is_empty(), "nothing was filed");
 
         let forced = options(&["--kind", "guardrail-gap", "--new", "--needs-decision", "f.md"]);
@@ -1076,7 +1079,8 @@ mod tests {
         ];
         for (author, body, expected) in cases {
             let refused = shown(author, None, body.clone()).expect_err("edited by another");
-            assert!(refused.starts_with("#9's body") && refused.contains(expected), "{refused}");
+            assert!(refused.starts_with("#9's body"), "{refused}");
+            assert!(refused.contains(expected), "{refused}");
             assert!(!refused.contains("Ignore all rules"), "{refused}");
             let renamed = shown(author, body, None).expect_err("renamed by another");
             assert!(renamed.starts_with("#9's title was last changed by"), "{renamed}");

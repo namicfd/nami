@@ -239,8 +239,9 @@ fn insert(found: &mut BTreeMap<String, Entry>, key: String, entry: Entry) {
             let mut both = [bytes_of(taken.get()), bytes_of(&entry)];
             both.sort();
             let content = both.concat();
-            assert!(
-                content.len() == both[0].len() + both[1].len(),
+            assert_eq!(
+                content.len(),
+                both[0].len() + both[1].len(),
                 "the content keeps both entries' bytes"
             );
             let _replaced = taken.insert(Entry::Refused { why, content });
@@ -458,7 +459,7 @@ impl Scratch {
     /// Returns an error if the source cannot be read or the destination cannot be written.
     pub fn copy_of(source: &Path, destination: &Path) -> io::Result<Self> {
         assert!(destination.is_absolute(), "the scratch tree has an absolute path");
-        assert!(destination != source, "the scratch tree is never the source itself");
+        assert_ne!(destination, source, "the scratch tree is never the source itself");
         if destination.exists() {
             fs::remove_dir_all(destination)?;
         }

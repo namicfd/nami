@@ -75,7 +75,7 @@ pub fn rule_diff(base: &Path, head: &Path) -> Result<Vec<Change>, String> {
     let mut diff = Vec::new();
     for path in changed.into_iter().filter(|path| super::scope::is_rule_path(path)) {
         let (before, after) = (read_optional(base, &path)?, read_optional(head, &path)?);
-        assert!(before != after, "a changed path differs between the trees");
+        assert_ne!(before, after, "a changed path differs between the trees");
         diff.push((path, before, after));
     }
     Ok(diff)

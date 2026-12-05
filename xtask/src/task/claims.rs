@@ -80,7 +80,8 @@ impl fmt::Display for ClaimError {
 /// The branch of task `task` on the remote.
 #[must_use]
 pub fn branch(task: &str) -> String {
-    assert!(!task.is_empty() && !task.contains('/'), "task ids are single path components");
+    assert!(!task.is_empty(), "task ids are single path components");
+    assert!(!task.contains('/'), "task ids are single path components");
     format!("refs/heads/{PREFIX}{task}")
 }
 
@@ -316,7 +317,8 @@ fn read_back(
 /// Whether `tip`, the remote's tip of a claim branch, is `commit` or descends from it. The
 /// nonce makes `commit` unique, so if the branch holds it, it was our push.
 fn is_ancestor(root: &Path, remote: &str, commit: &str, tip: &str) -> Result<bool, ClaimError> {
-    assert!(!commit.is_empty() && !tip.is_empty(), "both commits are named");
+    assert!(!commit.is_empty(), "both commits are named");
+    assert!(!tip.is_empty(), "both commits are named");
     if git(root, &["cat-file", "-e", &format!("{tip}^{{commit}}")], &[], None).is_err() {
         fetch(root, remote, Refs::Claims)?;
     }
@@ -329,7 +331,8 @@ fn is_ancestor(root: &Path, remote: &str, commit: &str, tip: &str) -> Result<boo
 ///
 /// Returns the git error if either commit cannot be read.
 pub fn is_ancestor_here(root: &Path, ancestor: &str, commit: &str) -> Result<bool, ClaimError> {
-    assert!(!ancestor.is_empty() && !commit.is_empty(), "both commits are named");
+    assert!(!ancestor.is_empty(), "both commits are named");
+    assert!(!commit.is_empty(), "both commits are named");
     let mut command = git_command(root, &["merge-base", "--is-ancestor", ancestor, commit], &[]);
     let _: &mut Command = command.stdin(Stdio::null());
     let output = run(command, None)

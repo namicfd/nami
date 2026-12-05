@@ -203,6 +203,33 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0004",
     },
     Rule {
+        id: "assertion-shape",
+        kind: RuleKind::Source,
+        summary: "No `assert!` has a condition `a == b`, `a != b` or `a && b`: write \
+                  `assert_eq!`, `assert_ne!` or one assertion per condition.",
+        detail: "Parses the condition of every `assert!`, whatever its path, and reads the \
+                 operator at its top, so `assert!(!(a && b))` and a disjunction of comparisons \
+                 are not reported. A comparison with a float literal on either side, such as \
+                 `assert!(x == 0.0)` or `assert!(x != -1.0)`, is not reported: it is \
+                 left to `clippy::float_cmp`, which allows 0.0 and infinities as sentinels. The \
+                 rule sees no types, so it does report \
+                 `==` or `!=` between two float values that are not literals, and its message \
+                 says to compare floats within a named tolerance, because `float_cmp` does not \
+                 look inside `assert_eq!`. Exempt: const contexts (constants, statics, \
+                 `const fn` bodies and `const` blocks), where `assert_eq!` cannot run, and \
+                 `lints/ui/`, whose files are compiler test input. It also reads an `assert!` \
+                 inside another macro's tokens, such as a `macro_rules!` body or a closure in \
+                 another `assert!`'s condition, where a metavariable `$a` reads as `a` and a \
+                 repetition with a separator, at any depth, reads as written out twice: \
+                 `assert!($($c)&&+)` is a conjunction, but not when a logical or joins it to \
+                 the rest of the condition, and `assert!($x == [$($e),*])` an equality. Not \
+                 read: `debug_assert!`, a condition that does not parse as an expression, such \
+                 as a repetition whose operator an `=` joins, `$($c)*==1`, a condition \
+                 bound to a name first, as in `let both = a && b; assert!(both)`, and an \
+                 `assert!` inside a macro's tokens spelt as a raw identifier, `r#assert!`.",
+        reference: "TIGER_STYLE.md, Assertions",
+    },
+    Rule {
         id: "async",
         kind: RuleKind::Source,
         summary: "No `async` functions or blocks: functions run to completion.",
@@ -377,6 +404,35 @@ pub const RULES: &[Rule] = &[
                  stray backtick opens and a later one closes, or that a backslash-escaped \
                  backtick opens. Reported though it may be meant as prose or code: a number in \
                  an indented code block, and \"round 2 places\"; write \"round to 2 places\".",
+        reference: "TIGER_STYLE.md, Comments, docs and commits",
+    },
+    Rule {
+        id: "comment-sentence",
+        kind: RuleKind::Source,
+        summary: "A Rust comment on a line of its own is a sentence: its block starts with a \
+                  capital letter or a code span and ends with `.`, `:`, `?` or a code block.",
+        detail: "Reads every `//`, `///` and `//!` comment that no code precedes on its line, \
+                 and takes each run of one kind on consecutive lines as one block, as \
+                 `comment-history` does. Lines with no prose at either end are skipped: blank \
+                 ones, rulers such as `// -----`, one character three times or more, and \
+                 cargo-gamma's markers, `// #[gamma::skip(reason = ..)]`, which it reads from \
+                 a comment (ADR-20261204-1926): a line that starts with `#[gamma::` and ends \
+                 with `]`. Any other `// #[..]` line is read. It \
+                 checks only the block's first and last characters, so a sentence inside it \
+                 may start in lower case or end without a stop. A block may also start with a \
+                 numeral, an intra-doc link to code such as ``[`check`]``, or, in a doc \
+                 comment, a Markdown heading, and a sentence in parentheses may end the block \
+                 as `.)`. A block ends with a code block when its last line closes a ``` or \
+                 ~~~ fence of a doc comment. A lower-case name such as `gh` or `cargo-mutants` \
+                 cannot start a block: write `The gh program ..` or put it in a code span. \
+                 Exempt: \
+                 end-of-line comments, which can be phrases, `lints/ui/`, whose files are \
+                 compiler test input, and two headers on a file's first line: a fixture's \
+                 `// path: ..` line, and the random name, `// r` and eight lower-case hexadecimal \
+                 digits, that the ratchet puts in its place. Any other first line is read. Both \
+                 forms are matched by their text, so a source file whose first line is one of \
+                 them is exempt there too. Not \
+                 read: block comments (`/* .. */`).",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
@@ -1221,7 +1277,9 @@ mod tests {
                 .any(|prefix| rule.reference.starts_with(prefix));
             assert!(cites, "reference of `{}` must be an ADR, a section or a document", rule.id);
         }
-        assert!(is_dashed("line-length") && !is_dashed("Line_Length") && !is_dashed(""));
+        assert!(is_dashed("line-length"));
+        assert!(!is_dashed("Line_Length"));
+        assert!(!is_dashed(""));
     }
 
     // Goal: every ban row is complete: its message says what to do and cites its reason, and it
@@ -1338,8 +1396,10 @@ mod tests {
         let source: Vec<&str> = rule_ids_of(RuleKind::Source).collect();
         let workspace: Vec<&str> = rule_ids_of(RuleKind::Workspace).collect();
         assert_eq!(source.len() + workspace.len(), rule_ids().count());
-        assert!(workspace.contains(&"expect-budget") && !source.contains(&"expect-budget"));
-        assert!(source.contains(&"direct-libm") && !workspace.contains(&"direct-libm"));
+        assert!(workspace.contains(&"expect-budget"));
+        assert!(!source.contains(&"expect-budget"));
+        assert!(source.contains(&"direct-libm"));
+        assert!(!workspace.contains(&"direct-libm"));
         assert!(source.contains(&"debug-assert-placement"), "macro bans are source rules");
     }
 

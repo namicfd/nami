@@ -160,7 +160,8 @@ impl Scope {
 ///
 /// When git fails in a way that none of the full-review cases explains.
 pub fn scope(root: &Path, last: Option<&str>, head: &str, base: &str) -> Result<Scope, String> {
-    assert!(super::is_sha(head) && super::is_sha(base), "the commits are full SHAs");
+    assert!(super::is_sha(head), "the commits are full SHAs");
+    assert!(super::is_sha(base), "the commits are full SHAs");
     let Some(since) = last else {
         return Ok(Scope::Full("no earlier review by the reviewer app gave a verdict".to_owned()));
     };
@@ -214,7 +215,8 @@ pub fn scope(root: &Path, last: Option<&str>, head: &str, base: &str) -> Result<
 
 /// True when `older` is an ancestor of `newer`, or is it.
 fn ancestor(root: &Path, older: &str, newer: &str) -> Result<bool, String> {
-    assert!(super::is_sha(older) && super::is_sha(newer), "two full SHAs, never options");
+    assert!(super::is_sha(older), "two full SHAs, never options");
+    assert!(super::is_sha(newer), "two full SHAs, never options");
     let (is_ancestor, _) = run(root, &["merge-base", "--is-ancestor", older, newer])?;
     Ok(is_ancestor)
 }

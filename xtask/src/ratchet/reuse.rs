@@ -123,7 +123,8 @@ impl Key {
         workspace: &str,
         mutated: &[&String],
     ) -> Result<Self, String> {
-        assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
+        assert!(base.is_absolute(), "the trees have absolute paths");
+        assert!(head.is_absolute(), "the trees have absolute paths");
         assert!(mutated.is_sorted(), "the mutated files are in order, so the key is one");
         let mut inputs = Vec::new();
         for input in inputs_of(workspace) {

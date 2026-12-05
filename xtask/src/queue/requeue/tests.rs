@@ -51,7 +51,9 @@ fn only_the_ci_app_s_comment_records_a_re_queue() {
         body: comment(51, 900, head, GROUP),
     };
     let text = comment(51, 900, HEAD, GROUP);
-    assert!(text.contains("#51") && text.contains("run 900") && text.contains(HEAD), "{text}");
+    assert!(text.contains("#51"), "{text}");
+    assert!(text.contains("run 900"), "{text}");
+    assert!(text.contains(HEAD), "{text}");
     assert_eq!(earlier(&[posted(CI_LOGIN, HEAD)], HEAD), Some(GROUP.to_owned()));
     assert_eq!(earlier(&[posted("nami-agent[bot]", HEAD)], HEAD), None);
     assert_eq!(earlier(&[posted(CI_LOGIN, GROUP)], HEAD), None, "another head");

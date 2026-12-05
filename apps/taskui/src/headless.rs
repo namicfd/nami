@@ -49,7 +49,8 @@ pub struct Shot {
 /// When gpui cannot open the window, has no headless renderer for this platform, or cannot
 /// capture the frame.
 pub fn render(board: &Board, window: WindowSize) -> anyhow::Result<Shot> {
-    assert!(window.width > 0 && window.height > 0, "a window is not empty: {window:?}");
+    assert!(window.width > 0, "a window is not empty: {window:?}");
+    assert!(window.height > 0, "a window is not empty: {window:?}");
     let mut headless = HeadlessAppContext::with_platform(
         text_system(),
         Arc::new(()),
@@ -137,7 +138,8 @@ mod tests {
         let fixed = board::fixed();
         assert_eq!(fixed.lanes.len(), 3, "three lanes: {fixed:?}");
         for lane in &fixed.lanes {
-            assert!(!lane.plan.is_empty() && !lane.cards.is_empty(), "{lane:?}");
+            assert!(!lane.plan.is_empty(), "{lane:?}");
+            assert!(!lane.cards.is_empty(), "{lane:?}");
         }
         let mut states: Vec<&str> = fixed
             .lanes
@@ -205,7 +207,8 @@ mod tests {
         let top = u32::try_from(device.origin.y.0).unwrap();
         let right = left + u32::try_from(device.size.width.0).unwrap();
         let bottom = top + u32::try_from(device.size.height.0).unwrap();
-        assert!(right <= first.image.width() && bottom <= first.image.height(), "{area:?}");
+        assert!(right <= first.image.width(), "{area:?}");
+        assert!(bottom <= first.image.height(), "{area:?}");
         (top..bottom)
             .flat_map(|row| (left..right).map(move |column| (column, row)))
             .filter(|&(column, row)| {

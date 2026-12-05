@@ -64,7 +64,8 @@ fn a_push_on_a_reviewed_head_is_a_delta() {
         panic!("a push on a reviewed head is a delta");
     };
     assert_eq!((since.as_str(), main_merged), (reviewed.as_str(), false));
-    assert!(patch.contains("+new") && !patch.contains("+reviewed"), "{patch}");
+    assert!(patch.contains("+new"), "{patch}");
+    assert!(!patch.contains("+reviewed"), "{patch}");
     let same = scope(root, Some(&head), &head, &base);
     assert!(matches!(&same, Ok(Scope::Delta { patch: empty, .. }) if empty.is_empty()), "{same:?}");
 
@@ -109,7 +110,8 @@ fn a_merge_of_main_leaves_main_s_changes_out() {
         panic!("a clean merge of main is a delta: {found:?}");
     };
     assert!(main_merged, "the merge is seen");
-    assert!(patch.contains("+new") && !patch.contains("+from main"), "{patch}");
+    assert!(patch.contains("+new"), "{patch}");
+    assert!(!patch.contains("+from main"), "{patch}");
     assert!(patch.contains("+in the merge"), "an edit inside the merge is reviewed: {patch}");
     assert!(!patch.contains("+reviewed"), "{patch}");
 
@@ -133,7 +135,7 @@ fn a_delta_that_is_not_utf8_is_a_full_review() {
     let base = commit(&scratch, &[("a.txt", "a\n")], "main");
     let _: String = git(root, &["checkout", "--quiet", "-b", "pr"]);
     let reviewed = commit(&scratch, &[("a.txt", "a\nreviewed\n")], "first");
-    // "café" in Latin-1: git diffs it as text, and its 0xE9 is no UTF-8.
+    // The word "café" in Latin-1: git diffs it as text, and its 0xE9 is no UTF-8.
     fs::write(root.join("latin1.txt"), b"caf\xe9\n").expect("the scratch is writable");
     let head = commit(&scratch, &[], "a Latin-1 file");
 
