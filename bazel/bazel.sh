@@ -11,7 +11,8 @@
 #   otherwise in `${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel`. Set NAMI_BAZEL_CACHE, an
 #   absolute path without empty, `.` or `..` parts, to put them elsewhere. A cache inside this
 #   checkout or the main checkout is refused, except in or below the main checkout's
-#   `.claude/worktrees/bazel-cache`. (On the agents' machine $HOME and /tmp are RAM disks.)
+#   `.claude/worktrees/bazel-cache`. In the agents' sandbox (NAMI_AGENT_SANDBOX=1), where
+#   $HOME and /tmp are RAM disks, a cache on a tmpfs or ramfs is refused.
 # - At most NAMI_BAZEL_JOBS cores (8 unless set): the machine is shared.
 # - mold as the linker where it is installed, as the machine's cargo uses it.
 #
@@ -90,6 +91,17 @@ if [[ -n "$refused" ]]; then
   exit 1
 fi
 mkdir -p "$cache/bazelisk" "$cache/out" "$cache/disk" "$cache/repo"
+# In the agents' sandbox $HOME and /tmp are RAM disks: a cache there builds cold every session
+# and fills memory, so it is refused, not used. The sandbox binds a directory on disk instead.
+if [[ "${NAMI_AGENT_SANDBOX:-}" == "1" ]]; then
+  filesystem="$(stat -f -c %T "$cache")"
+  if [[ "$filesystem" == "tmpfs" || "$filesystem" == "ramfs" ]]; then
+    echo "bazel.sh: the cache $cache is on a $filesystem (a RAM disk) in the agents' sandbox." >&2
+    echo "The sandbox must bind a cache directory on disk, such as ~/.cache/nami-bazel," >&2
+    echo "read-write, and set NAMI_BAZEL_CACHE to it." >&2
+    exit 1
+  fi
+fi
 
 jobs="${NAMI_BAZEL_JOBS:-8}"
 wanted="startup --output_user_root=$cache/out

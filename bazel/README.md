@@ -18,8 +18,11 @@ build step and test result by its declared inputs, so it reruns only what an edi
   in the main checkout's `.claude/worktrees/bazel-cache`, which both skip, shared by every
   worktree below `.claude/worktrees/` (nested ones too), else in
   `${XDG_CACHE_HOME:-~/.cache}/nami-bazel` (`NAMI_BAZEL_CACHE`, an absolute path outside the
-  checkouts, moves them); at most
+  checkouts, moves them; in the agents' sandbox, `NAMI_AGENT_SANDBOX=1`, a cache in RAM
+  is refused); at most
   `NAMI_BAZEL_JOBS` cores (8), and mold as the linker where installed. Plain `bazel` works too, with your own `~/.bazelrc`.
+- **`bazel/sweep.sh [--delete] <cache>...`** lists, and with `--delete` removes, the output
+  bases under `<cache>/out` whose checkout no longer exists; `--delete` runs outside the sandbox.
 - Nothing else: Bazel downloads the Rust toolchains, every crate and the tools, each pinned by
   sha256, or a git dependency by its locked commit.
 
@@ -61,7 +64,7 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/deny/` | The inputs of cargo deny (`crate_sources.bzl`) and its test script |
 | `bazel/dylint/` | The dylint aspect, driver and the driver's checked-in build output |
 | `bazel/ratchet.sh` | `bazel run //:ratchet` |
-| `bazel/bazel.sh`, `bazel/check.sh`, `bazel/check-full.sh`, `bazel/measure.sh` | Wrapper, the stop hook's gate, full gate, timings |
+| `bazel/bazel.sh`, `bazel/check.sh`, `bazel/check-full.sh`, `bazel/measure.sh`, `bazel/sweep.sh` | Wrapper, the stop hook's gate, full gate, timings, stale output bases |
 
 Every file above but the packages' own `BUILD.bazel` is protected (`.github/CODEOWNERS`,
 ADR-20261204-1031): it decides what runs. A package's `BUILD.bazel` is not, and tidy's
