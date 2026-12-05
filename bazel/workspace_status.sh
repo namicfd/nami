@@ -11,9 +11,9 @@
 # below run under `set -e`.
 #
 # Bazel runs the script in the workspace root. Git searches upward for a repository, past a
-# root with no `.git` or with a `.git` that is not a repository, such as an exported tree placed
-# inside a checkout, and would report the outer checkout's commit and status. So the script
-# fails unless git names the workspace root itself as the top level of its checkout or
+# root with no `.git` or with a `.git` directory that is not a repository, such as an exported
+# tree placed inside a checkout, and would report the outer checkout's commit and status. So the
+# script fails unless git names the workspace root itself as the top level of its checkout or
 # worktree, and fails with git outside any repository.
 set -euo pipefail
 
