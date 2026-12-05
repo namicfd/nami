@@ -484,8 +484,8 @@ fn a_run_without_a_subcommand_is_found() {
     assert_eq!(keys, ["implied"], "the run, and not the listing");
     let binary =
         "name: x\njobs:\n  binary:\n    steps:\n      - run: cargo-gamma gamma --workspace\n";
-    let keys: Vec<String> = mutation_jobs(binary).into_iter().map(|job| job.key).collect();
-    assert_eq!(keys, ["binary"], "the run by `cargo-gamma`");
+    let binary_keys: Vec<String> = mutation_jobs(binary).into_iter().map(|job| job.key).collect();
+    assert_eq!(binary_keys, ["binary"], "the run by `cargo-gamma`");
 }
 
 // Goal: a line at a job key's indentation that is no key fails the reading, rather than
