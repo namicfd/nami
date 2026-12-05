@@ -15,7 +15,7 @@
 
 ## Context
 
-Two pull requests merged into a `main` that failed Bazel (#455): #399 made
+Two pull requests merged into a `main` that failed Bazel (#454): #399 made
 `xtask/tests/workflows.rs` read `lints/Cargo.toml`, and #407, which added Bazel, declared that
 test's Bazel data against a base without #399's change, so without the file. No check in CI
 ran Bazel then, on pull requests or in the merge queue, so `main` at 7d02249 failed
@@ -29,9 +29,12 @@ Bazel-only break, such as a test reading a file its target does not declare, can
 a merge that neither pull request's Bazel run saw.
 
 The maintainer decided on 2026-12-05, relayed by a proxy session, for option A of #455 as a
-switch: "catch it BEFORE merge, with the same either/or switch that PRs already use". The
-switch is the one ADR-20261204-1907 already has: no new variable, and no skip logic
-(ADR-20261204-1959).
+switch: "catch it BEFORE merge, with the same either/or switch that PRs already use". As
+relayed, the decision also names what follows from it: while the variable is set, merge groups
+replace the cargo gate with `gate (bazel)`, the merge queue depends on the home pool, and
+deleting the variable is the one fallback. The switch is the one ADR-20261204-1907 already has:
+no new variable, and no skip logic (ADR-20261204-1959). The code owner confirms the decision on
+this ADR's pull request.
 
 ## Decision
 
@@ -70,12 +73,16 @@ switch is the one ADR-20261204-1907 already has: no new variable, and no skip lo
    and only from commits of `main` (ADR-20261204-1907, point 5); each job's virtual machine
    gets it as a copy-on-write layer that is thrown away with the machine, so a job cannot write
    it. The builder still never builds a merge group.
-5. **Merge groups' code runs at home again, through `gate (bazel)`.** This narrows
-   ADR-20261204-0829's point 3 while the variable is set. The gatekeeper still admits merge
-   groups (ADR-20261204-0829, point 4, kept that rule), and ADR-20261203-0937's point 4 holds
-   again for this job: a fork's pull request reaches the queue only with an approval of its
-   last push, in practice the code owner's, so its code runs at home only once the code owner
-   has approved it for `main`, as it would after the merge through the nightly shards.
+5. **Merge groups' code runs at home again, through `gate (bazel)`, a fork's included.** This
+   narrows ADR-20261204-0829's point 3 while the variable is set: a merge group names no pull
+   request, so no `if:` can tell a fork's merge group apart, and the gatekeeper admits merge
+   groups by event (ADR-20261204-0829, point 4, kept that rule). ADR-20261203-0937's point 4
+   applies again for this job, with its open question: a fork's pull request reaches the queue
+   only with an approval of its last push, in practice the code owner's, and that GitHub's
+   enqueue refuses a head without that approval is still to be confirmed on GitHub. With it, a
+   fork's code runs at home before the merge only once the code owner has approved it for
+   `main`, as it would after the merge through the nightly shards. The code owner decides this
+   point on this ADR's pull request.
 6. **`main`'s pushes stay on the cargo path on GitHub's runners.** They keep saving the caches
    that merge groups restore while the variable is unset (ADR-20261204-0829, point 2;
    ADR-20261204-1236). The host's cache builder, not the push run, builds `main` with Bazel.
@@ -106,8 +113,8 @@ switch is the one ADR-20261204-1907 already has: no new variable, and no skip lo
   failure shows on `main`, and is fixed there.
 - **A merge group can wait for the pool.** When many pull requests are open, a merge group's
   Bazel job waits behind them, as #375's merge group did on 2026-12-04 (ADR-20261204-0829,
-  Evidence), and may time out. The maintainer accepted that for catching the break before
-  the merge; deleting the variable ends it.
+  Evidence), and may time out. The relayed decision accepts that dependence for catching
+  the break before the merge; deleting the variable ends it.
 - **Unset, nothing changes:** the merge queue runs the cargo path on GitHub's runners, and
   Bazel runs only in the agents' stop hooks, so #455's race is open again, as before this ADR.
 
