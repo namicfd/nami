@@ -286,4 +286,27 @@ mod tests {
         let flux = misreported_flux(1.0, 1.0, 2.0, speeds);
         unreachable!("LLF must panic, not return {flux}");
     }
+
+    // Goal: the slowest bound's check rejects an infinite bound too, not only NaN (checked
+    // builds). An infinite slowest bound passes the ordering check and both checks against the
+    // states' bounds, so a check that rejects only NaN would let LLF return NaN or an infinite
+    // flux.
+    #[test]
+    #[should_panic(expected = "the fan's slowest bound must be finite")]
+    fn an_infinite_slowest_bound_is_rejected() {
+        let speeds = SignalSpeeds { slowest: f64::NEG_INFINITY, fastest: 3.0 };
+        let flux = misreported_flux(1.0, 1.0, 2.0, speeds);
+        unreachable!("LLF must panic, not return {flux}");
+    }
+
+    // Goal: the fastest bound's check rejects NaN too, not only infinity (checked builds). With a
+    // check that rejects only infinity, a NaN fastest bound would fail the ordering check instead,
+    // with a message about the order.
+    #[test]
+    #[should_panic(expected = "the fan's fastest bound must be finite")]
+    fn a_nan_fastest_bound_is_rejected() {
+        let speeds = SignalSpeeds { slowest: -2.0, fastest: f64::NAN };
+        let flux = misreported_flux(1.0, 1.0, 2.0, speeds);
+        unreachable!("LLF must panic, not return {flux}");
+    }
 }
