@@ -210,8 +210,9 @@ pub const RULES: &[Rule] = &[
         detail: "Parses the condition of every `assert!`, whatever its path, and reads the \
                  operator at its top, so `assert!(!(a && b))` and a disjunction of comparisons \
                  are not reported. A comparison with a float literal on either side, such as \
-                 `assert!(x == 0.0)` or `assert!(x != -1.0)`, is not reported: \
-                 `clippy::float_cmp` covers it. The rule sees no types, so it does report \
+                 `assert!(x == 0.0)` or `assert!(x != -1.0)`, is not reported: it is \
+                 left to `clippy::float_cmp`, which allows 0.0 and infinities as sentinels. The \
+                 rule sees no types, so it does report \
                  `==` or `!=` between two float values that are not literals, and its message \
                  says to compare floats within a named tolerance, because `float_cmp` does not \
                  look inside `assert_eq!`. Exempt: const contexts (constants, statics, \

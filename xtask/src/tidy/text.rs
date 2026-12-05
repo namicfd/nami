@@ -105,12 +105,9 @@ fn starts_sentence(comment: &LineComment<'_>) -> bool {
     let start = comment.content.trim_start();
     assert!(!start.is_empty(), "blank lines are skipped before a block's ends are read");
     let is_heading = comment.marker != "//" && start.starts_with('#');
-    let starts = start
-        .starts_with(|next: char| next.is_uppercase() || next.is_ascii_digit() || next == '`')
+    start.starts_with(|next: char| next.is_uppercase() || next.is_ascii_digit() || next == '`')
         || start.starts_with("[`")
-        || is_heading;
-    assert!(!is_heading || starts, "a doc heading starts a sentence");
-    starts
+        || is_heading
 }
 
 /// The id of the rule that comments hold no history.
