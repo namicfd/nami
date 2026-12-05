@@ -94,19 +94,25 @@ impl EquationSystem for Advection {
     /// The scalar is its own primitive variable.
     fn primitive_from_conserved(conserved: Scalar, parameters: &AdvectionParameters) -> Scalar {
         debug_assert!(conserved.value.is_finite(), "the advected scalar must be finite");
-        debug_assert!(parameters.velocity_normal().is_finite(), "the velocity must be finite");
+        debug_assert!(
+            parameters.velocity.iter().all(|component| component.is_finite()),
+            "the advection velocity must be finite",
+        );
         conserved
     }
 
     /// The scalar is its own conserved variable.
     fn conserved_from_primitive(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
         debug_assert!(primitive.value.is_finite(), "the advected scalar must be finite");
-        debug_assert!(parameters.velocity_normal().is_finite(), "the velocity must be finite");
+        debug_assert!(
+            parameters.velocity.iter().all(|component| component.is_finite()),
+            "the advection velocity must be finite",
+        );
         primitive
     }
 
     /// F·n = (a·n) u.
-    fn flux_normal(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
+    fn flux_physical(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
         debug_assert!(primitive.value.is_finite(), "the advected scalar must be finite");
         let flux = parameters.velocity_normal() * primitive.value;
         debug_assert!(flux.is_finite(), "the advection flux must be finite");
@@ -154,12 +160,12 @@ mod tests {
     fn flux_is_normal_speed_times_state() {
         let state = Scalar { value: 3.0 };
         let fluxes = Direction::ALL.map(|direction| {
-            Advection::flux_normal(state, &face_parameters(direction)).value.to_bits()
+            Advection::flux_physical(state, &face_parameters(direction)).value.to_bits()
         });
         assert_eq!(fluxes, [1.5_f64, -6.0, 12.0].map(f64::to_bits), "x, y and z faces");
 
         let parameters = AdvectionParameters { velocity: [0.1, 7.0, -7.0] };
-        let flux = Advection::flux_normal(Scalar { value: 0.3 }, &parameters);
+        let flux = Advection::flux_physical(Scalar { value: 0.3 }, &parameters);
         assert_eq!(flux.value.to_bits(), (0.1_f64 * 0.3).to_bits(), "a rounded product");
     }
 
@@ -190,8 +196,10 @@ mod tests {
         assert_eq!(primitive.value.to_bits(), state.value.to_bits(), "to primitive");
         assert_eq!(conserved.value.to_bits(), state.value.to_bits(), "to conserved");
         for direction in Direction::ALL {
-            let face = state.to_face_frame(direction).to_global_frame(direction);
-            assert_eq!(face.value.to_bits(), state.value.to_bits(), "{direction:?}");
+            let face = state.to_face_frame(direction);
+            let global = state.to_global_frame(direction);
+            assert_eq!(face.value.to_bits(), state.value.to_bits(), "to face, {direction:?}");
+            assert_eq!(global.value.to_bits(), state.value.to_bits(), "to global, {direction:?}");
         }
     }
 
@@ -209,8 +217,10 @@ mod tests {
     #[test]
     #[should_panic(expected = "the advected scalar must be finite")]
     fn nan_state_is_rejected_by_the_flux() {
-        let flux =
-            Advection::flux_normal(Scalar { value: f64::NAN }, &face_parameters(Direction::AlongX));
+        let flux = Advection::flux_physical(
+            Scalar { value: f64::NAN },
+            &face_parameters(Direction::AlongX),
+        );
         unreachable!("the flux must panic, not return {flux:?}");
     }
 
@@ -219,7 +229,7 @@ mod tests {
     #[should_panic(expected = "the advection flux must be finite")]
     fn overflowing_flux_is_rejected() {
         let parameters = AdvectionParameters { velocity: [1.0e300, 0.0, 0.0] };
-        let flux = Advection::flux_normal(Scalar { value: 1.0e300 }, &parameters);
+        let flux = Advection::flux_physical(Scalar { value: 1.0e300 }, &parameters);
         unreachable!("the flux must panic, not return {flux:?}");
     }
 

@@ -5,14 +5,16 @@
 //! the physical flux along a face normal and a bound on the signal speed. `WaveSpeedBounds`
 //! adds the bounds on a Riemann fan that generic solvers such as LLF ask for.
 //!
-//! Every function here works on one face, in the **face frame**: the vector components are
-//! permuted so that the normal component comes first, followed by the two transverse
-//! components in cyclic order (for an x face y, z; for a y face z, x; for a z face x, y). On a
-//! structured grid this is an exact permutation, so a problem rotated by a cyclic permutation of
-//! the axes gives the same bits (ADR-0037, point 3; `docs/ARCHITECTURE.md`, § 4(b) and § 7.4).
+//! The flux, the signal-speed bound and the wave-speed bounds take states and parameters in the
+//! **face frame**: the vector components are permuted so that the normal component comes
+//! first, followed by the two transverse components in cyclic order (for an x face y, z; for a
+//! y face z, x; for a z face x, y). `Direction` maps a vector from the global frame into a face
+//! frame and back. On a structured grid this is an exact permutation, so a problem rotated by a
+//! cyclic permutation of the axes gives the same bits (ADR-0037, point 3;
+//! `docs/ARCHITECTURE.md`, § 4(b) and § 7.4).
 //!
-//! The functions are called once per face in loops over a row, so their checks are
-//! `debug_assert!`, backed by the per-block backstop (ADR-0004, ADR-0043).
+//! The functions of a system are called once per face or per cell in loops over a row, so their
+//! checks are `debug_assert!`, backed by the per-block backstop (ADR-0004, ADR-0043).
 
 use core::ops::{Add, Mul, Sub};
 
@@ -110,7 +112,7 @@ pub trait EquationSystem {
 
     /// The physical flux F·n along the face normal, the first component of the face frame, for
     /// a state and parameters in the face frame.
-    fn flux_normal(primitive: Self::Primitive, parameters: &Self::Parameters) -> Self::Conserved;
+    fn flux_physical(primitive: Self::Primitive, parameters: &Self::Parameters) -> Self::Conserved;
 
     /// A guaranteed upper bound on the magnitude of every signal speed along the face normal,
     /// for a state and parameters in the face frame. It is at least zero, and a Riemann solver
@@ -120,7 +122,9 @@ pub trait EquationSystem {
 }
 
 /// Guaranteed bounds on the signal speeds of the Riemann fan at one face.
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// `slowest` is at most `fastest`. A solver that uses the bounds asserts that.
+#[derive(Clone, Copy, Debug)]
 pub struct SignalSpeeds {
     /// A lower bound on every signal speed along the face normal.
     pub slowest: f64,
