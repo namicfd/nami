@@ -1,20 +1,22 @@
-# ADR-20261205-1214: CI phase 3: every check on Bazel, with an R2 cache that only main writes
+# ADR-20261205-1214: CI phase 3: every check on Bazel, and the cache for GitHub's runners
 
 - Date: 2026-12-05
 - Deciders: maintainer
-- Amends: ADR-20261204-1031 (point 2: bazel-remote joins the pinned tools; point 6.3: the
-  cache it leaves open is chosen here); ADR-20261204-1907 (point 1: a fork's pull request
-  takes the cargo path, `lints (UI tests)` runs on both paths and check-pr stays on cargo;
-  point 2: the Bazel job runs only at home); ADR-20261205-0356 (point 1: a fork's pull
-  request stays on the cargo path; point 6: a push to `main` runs no gate path; Consequences:
-  a bypass merge gets no Linux gate on `main`); each only while `NAMI_BAZEL_RUNNER` is set
+- Amends: ADR-20261204-1031 (point 6.3: the cache it leaves open is chosen here);
+  ADR-20261204-1907 (point 1: a fork's pull request takes the cargo path, `lints (UI tests)`
+  runs on both paths and check-pr stays on cargo; point 2: the Bazel job runs only at home);
+  ADR-20261205-0356 (point 1: a fork's pull request stays on the cargo path);
+  ADR-20261204-0829 (point 1: a merge group's `ratchet (head)` and `ratchet` run on GitHub's
+  runners), under option A of point 5; under option B instead ADR-20261205-0356 (point 6: a
+  push to `main` runs no gate path) and ADR-20261204-1031 (point 2: bazel-remote joins the
+  pinned tools); each only while `NAMI_BAZEL_RUNNER` is set
 - Summary: Proposal, not yet built. While `NAMI_BAZEL_RUNNER` is set, every check runs on
-  Bazel and none on cargo, except the nightly's cargo-gamma. Jobs on GitHub's runners share a
-  remote cache in a Cloudflare R2 bucket, through a pinned bazel-remote beside each job, keyed
-  by runner image. Only `main`'s push jobs write it, with a key from a `main`-only
-  environment; pull requests from `namicfd/nami` read with a read-only key; forks read the
-  public bucket or build without a cache. Order: the cache and its writer, then macOS, forks
-  and the remaining cargo checks, then measure and decide about the home pool.
+  Bazel and none on cargo, except the nightly's cargo-gamma; forks build without a cache;
+  building `main` with Bazel on two machines is not side by side. Pending: where GitHub's
+  runners get a cache. Recommended: only the macOS jobs need one, from GitHub's cache action,
+  saved only by `main`'s macOS gate, free; every Linux check that may run at home does, on
+  the host's cache. The alternative is a remote cache on R2 written only by `main`'s push
+  jobs.
 
 ## Context
 
@@ -25,11 +27,14 @@ builder writes, from commits of `main`. Its point 6.3 leaves phase 3: the jobs o
 runners "move to Bazel with a remote cache or a cache action, once its cost and trust are
 measured; a cache that a fork's PR can write to is never read by the gate" (#402).
 
-The maintainer chose the direction on 2026-12-05, relayed by the supervisor session: every
-check on Bazel, nothing left on cargo, cargo-gamma probably the one exception; a remote cache
-on Cloudflare R2 through a pinned bazel-remote beside each job, at a rough cost of $75 a
-month; `main`'s push job the only writer; one key prefix per runner image; and the order of
-point 6. This ADR writes that direction down as rules, and lists what is still to verify.
+The maintainer decided on 2026-12-05, relayed by the supervisor session: every check on Bazel,
+nothing left on cargo, cargo-gamma probably the one exception; forks get no cache; and building
+`main` with Bazel twice, by the host's cache builder and by a job on GitHub's runners, each
+filling its own cache, is not side by side under ADR-20261205-0442, as both are the same Bazel
+path on different machines. He first proposed a remote cache on Cloudflare R2 through a pinned
+bazel-remote beside each job, written only by `main`'s push jobs, then asked for the free
+options and for a simpler design to be weighed against it. This ADR records the decisions and
+lays out the choice still open.
 
 **What still runs cargo**, on `main` at b76e0b5 with `NAMI_BAZEL_RUNNER` set:
 
@@ -45,48 +50,36 @@ point 6. This ADR writes that direction down as rules, and lists what is still t
 | `mutants (full) shards`, `mutants (full)` | `post-merge.yml` | `ubuntu-latest`; shards at home behind `NAMI_NIGHTLY_RUNNER` | schedule, dispatch | `cargo gamma` |
 | `pr body`, `adr clashes`, `file queue failure`, `ratchet review`, `review (select)`, `review (model)`, `review (post)` | `pr-body.yml`, `queue.yml`, `ratchet-review.yml`, `review.yml` | `ubuntu-latest` | pull request, `workflow_run`, review | build and run xtask; `ratchet review` also installs dylint |
 
-Facts that shape the design (sources in Evidence):
+**How much a cache must hold,** measured on this branch on 2026-12-05 (Evidence): one cold run
+of `bazel/check-full.sh --config=ci` puts 3.06 GB into an empty Bazel disk cache, in 2,841
+action results and 7,684 blobs, about 10,500 objects; `taskui`'s targets alone put 1.05 GB, in
+about 4,100 objects. A macOS build is not measured; these Linux numbers stand in for it. The
+downloads of toolchains and crates are not in that cache: a remote cache never holds them.
 
-- **A Bazel cache hit needs the same machine.** ADR-20261204-1907, points 6 and 7: an
-  action's key holds its tools and environment, and machine-dependent results are cached per
-  image. The home image is not GitHub's, and macOS entries come only from macOS, so the
-  writer of a cache that GitHub's runners read must run on their images.
-- **GitHub updates its runner images about weekly,** and a new image takes 2 to 3 days to
-  reach every runner. The runners name their image in `ImageOS` and `ImageVersion`, which
-  `.github/actions/mesa-cache` already puts in its key.
-- **bazel-remote** keeps a local disk cache (`--dir` and `--max_size` are required) and
-  proxies to S3 (`--s3.endpoint`, `--s3.bucket`, `--s3.prefix`, `--s3.auth_method`, one of
-  `iam_role`, `access_key` and `aws_credentials_file`). It uploads to S3 in the background,
-  logs a refused upload and drops it, and has no read-only mode: only read-only credentials
-  make it one. Its S3 keys are `<prefix>/ac/<xx>/<hash>` and `<prefix>/cas.v2/<xx>/<hash>`;
-  its HTTP proxy backend reads `<url>/ac/<hash>` and `<url>/cas.v2/<hash>`, without the
-  two-character level.
-- **R2** charges $0.015 per GB a month of storage, $4.50 per million Class A operations
-  (writes, lists) and $0.36 per million Class B (reads, heads), and nothing for egress; the
-  first 10 GB, 1 million Class A and 10 million Class B each month are free. A token can be
-  "Object Read only" or "Object Read & Write", scoped to one bucket. A public bucket is read
-  over plain HTTPS, through a custom domain or a rate-limited `r2.dev` address meant for
-  development only. Lifecycle rules delete objects a set number of days after upload, by
-  prefix.
-- **A remote cache holds action results, not Bazel's downloads.** The Rust toolchains, the
-  crates and the other repositories of `MODULE.bazel` are fetched by every job that has no
-  repository cache, whatever the remote cache holds.
-- **No fork has opened a pull request:** none of the repository's 233.
+**The free options for GitHub's runners** (sources in Evidence):
+
+| Option | Free tier | Over it | Read-only and read-write keys | What nami would own |
+|---|---|---|---|---|
+| GitHub's cache action, Bazel's disk cache as one archive | 10 GB per repository, shared with every other cache; unused entries go after 7 days | $0.07 per GB a month, only if the limit is raised | none needed: GitHub scopes caches by ref, and only runs on `main` write what others read | a restore and a save step |
+| Cloudflare R2, through bazel-remote | 10 GB storage, 1 million writes and 10 million reads a month, egress free | $0.015 per GB a month, $4.50 per million writes, $0.36 per million reads | yes, per bucket | an account, a bucket, two tokens, an environment, a pinned bazel-remote beside each job |
+| Backblaze B2, through bazel-remote | 10 GB storage; egress free up to 3 times the stored data a month; reads and writes free | $0.01 per GB of egress beyond that | yes, per bucket | as for R2 |
+| BuildBuddy (hosted) | 100 GB of cache transfer a month, for open source | price per GB not published | yes, read-only keys | an account, two keys, an environment; a third party in the trust chain |
+| NativeLink | no hosted tier: self-hosted only | | | a server |
+| Proxies that make GitHub's cache a remote cache | free | | GitHub's scoping | a young tool on an undocumented GitHub protocol |
 
 ## Decision
 
-This is the maintainer's direction of 2026-12-05 as rules, proposed for the code owner's
-approval. Nothing is built by this pull request.
+Points 1 to 4 are the maintainer's decisions of 2026-12-05; points 5 to 7 are pending his
+choice and carry this ADR's recommendation. Nothing is built by this pull request.
 
 1. **One switch, and every check on Bazel.** `NAMI_BAZEL_RUNNER` decides Bazel or cargo for
    every job that checks the code; there is no other variable (ADR-20261204-1959, point 2).
    While it is set, no check runs on cargo, and no job runs both or falls back from Bazel to
-   cargo by itself (ADR-20261205-0442, points 1 and 3).
-   Deleting it returns every job to cargo. Each job's cargo form stays in the workflows only
-   as that way back, until step 3 of point 6 decides otherwise.
+   cargo by itself (ADR-20261205-0442, points 1 and 3). Deleting it returns every job to
+   cargo. Each job's cargo form stays in the workflows only as that way back.
 2. **Each cargo check gets its Bazel form:**
    - **The cargo gate for forks:** `gate (bazel)` drops its fork guard; a fork's pull request
-     runs it on `ubuntu-latest` (point 5) and never at home: the gatekeeper still refuses it
+     runs it on `ubuntu-latest` and never at home: the gatekeeper still refuses it
      (ADR-20261203-0937, point 4).
    - **The lints' UI tests:** a new `just` recipe joins `check-full`, and a Bazel test target
      runs them as that recipe's part of `bazel/check-full.sh`. `lints (UI tests)` joins the
@@ -100,92 +93,111 @@ approval. Nothing is built by this pull request.
      ADR-20261204-1907, point 9, hold: the head builds without a cache it could write that
      the base reads; `bazel/ratchet.sh` already has no cargo fallback (#478).
    - **xtask's commands** in `pr-body.yml`, `queue.yml`, `ratchet-review.yml` and
-     `review.yml`: xtask is built by Bazel, reading the remote cache with the read-only key,
-     except in a job that holds a key: there Bazel runs with no cache at all, local or
-     remote, as ADR-0023, rule 5, asks of every cache, so such a job builds xtask from
-     nothing.
+     `review.yml`: xtask is built by Bazel. A job that holds a key runs Bazel with no cache
+     at all, local or remote, as ADR-0023, rule 5, asks of every cache.
    - **macOS:** `gate (macOS arm64)` runs `bazel/check-full.sh --config=ci`, and
      `taskui (macos)` the Bazel targets of `taskui`, then the binary's render, as today. This
-     needs a pinned bazelisk and bazel-remote for `darwin-arm64` and a Bazel build that
-     passes on macOS. `taskui (macos)` runs on pull requests only: on a push the macOS gate
-     builds `taskui` too.
+     needs a pinned bazelisk for `darwin-arm64` and a Bazel build that passes on macOS.
+     `taskui (macos)` runs on pull requests only: on a push the macOS gate builds `taskui`
+     too.
    - **`ratchet (canonical diffs)`** runs the Bazel ratchet, as a Bazel test.
    - **The exception, cargo-gamma:** `mutants (full) shards` and `mutants (full)` stay on
      cargo whatever the switch. Mutation testing edits the source and builds and tests each
      mutant with cargo, and no Bazel driver for it exists; writing one would be a mutation
      tool of nami's own. They run nightly only (ADR-20261204-2002), no other job checks what
-     they check, so they run beside nothing, and they never touch the remote cache.
-3. **The remote cache is an R2 bucket behind bazel-remote.** Each Bazel job on GitHub's
-   runners starts a pinned bazel-remote (a release binary, checked by sha256, as bazelisk is)
-   on `localhost`, with a small local `--dir`, `--s3.auth_method access_key` and the bucket's
-   S3 endpoint `https://<account>.r2.cloudflarestorage.com`; Bazel talks only to it.
-   `bazel/bazel.sh` gains the setting, as it has the disk cache's. The jobs at home keep the
-   host's read-only cache (ADR-20261204-1907, point 5) and never use R2.
-4. **Trust: only `main`'s push jobs write; nothing a pull request can write is read.**
-   - **Writers:** the push runs on `main` of `ci.yml`'s `gate (bazel)` on `ubuntu-latest`
-     and of `gate (macOS arm64)` on `macos-latest`. Their key is an "Object Read & Write"
-     token for this bucket, a secret of a GitHub environment whose deployment rule admits only
-     `main`, which only these two jobs name, and only on a push.
-   - **Pull requests from `namicfd/nami`, merge groups' GitHub jobs, `workflow_run` and
-     review runs:** an "Object Read only" token for this bucket, a repository secret. A pull
-     request that changes its workflow can read with it, never write. Readers also run Bazel
-     with `--remote_upload_local_results=false`, so they send nothing.
-   - **Forks:** they get no secret. They read the bucket's public copy, through a custom
-     domain, if bazel-remote can read it (point 7); otherwise they build without a cache,
-     which is slower, not wrong.
-   - **So no pull request, fork or merge group holds a credential that writes,** and the gate
-     reads only what `main`'s code wrote. Whoever controls the R2 account controls the cache:
-     the maintainer.
-5. **Keys: one prefix per runner image.** `--s3.prefix` is the runner's OS, architecture,
-   `ImageOS` and `ImageVersion`, as ADR-20261204-1907, point 7, asks for machine-dependent
-   results. A new image starts an empty prefix, which the next push on that image fills. A
-   lifecycle rule deletes objects some days after upload, so that old images' prefixes go
-   away; the number of days is set from the measurements of point 8.
-6. **The order, each step its own pull request, each switched by point 1's variable:**
-   1. **The R2 cache and its writer.** The pinned bazel-remote, the settings, and `gate
-      (bazel)` on `ubuntu-latest` on each push to `main`, writing. This reverses
-      ADR-20261205-0356, point 6: a push runs a gate path again, now the Bazel one, so `gate`
-      runs on a push too and needs no push exception. The home cache builder keeps building
-      `main` for the home image; the push job builds it for GitHub's. Both are the Bazel path
-      on different images, each serving its own readers. ADR-20261205-0442, point 2, counts the cache
-      builder as a CI path, and defines old and new as two paths that do the same job, the
-      new meant to replace the old. Here neither replaces the other: both run the same
-      path, Bazel's check-full, for readers on two images, and each serves only its own.
-      It is still the same commit built twice, which step 3 ends by deciding which machines
-      stay.
-   2. **macOS, forks and the remaining cargo checks on Bazel,** reading R2: the macOS gate
-      becomes the macOS writer; forks run `gate (bazel)` on `ubuntu-latest`; the lints' UI
-      tests, check-pr, the ratchet, `base gate`, xtask's commands and the canonical diffs move
-      as point 2 says. Each lands when its Bazel form passes.
-   3. **Measure, then decide about the home pool.** Warm and cold times of `gate (bazel)` on
-      GitHub's runners against R2, beside the home times, and R2's measured volume and cost
-      (point 8). The maintainer then decides whether the home pool keeps the gate, which
-      matters little to him, and which of the two builders of `main` stays.
-7. **Open checks, to settle while building, each before its step switches over:**
-   - bazel-remote's S3 backend against R2's endpoint, with `access_key` auth, region `auto`
-     and the bucket lookup that R2 accepts; that with the read-only token a refused upload is
-     only logged; and whether R2 being down stops bazel-remote from starting.
-   - That Bazel 9.3.3, with R2 unreachable behind the local bazel-remote, still builds and
-     passes, only slower; if not, `--remote_local_fallback` and
-     `--incompatible_remote_local_fallback_for_remote_cache` are set. A cache must never fail
-     a build (ADR-20261204-1959, point 3).
-   - That the writer's background uploads finish before its job ends, so that the cache is
-     not left partly written.
-   - That an action result whose outputs a lifecycle rule deleted is a miss, not a failure
-     (bazel-remote checks an action result's outputs on gRPC lookups by default).
-   - Forks' public read: bazel-remote has no anonymous S3 method, and its HTTP proxy's layout
-     is not the S3 backend's, so a fork's job may not be able to read the public copy as it
-     is. If no plain setting does it, forks build without a cache, and nothing is built to
-     bridge the layouts.
-   - That a pull request's or merge group's run that names the writers' environment is
-     refused by its deployment rule.
-   - Whether bazel-remote can serve Bazel's downloads (toolchains, crates), so that GitHub's
-     jobs do not fetch them from the internet each time; if not, they do, as today's cargo
-     jobs fetch crates.
-8. **Measuring the volume.** Each job's bazel-remote access log is counted at the end of the
-   job into its summary: reads, heads, writes and bytes. R2's dashboard gives the bucket's
-   daily operations and storage. These, times the runs a month, give the cost before step 3
-   decides, and set point 5's lifecycle days.
+     they check, so they run beside nothing, and they read and write no Bazel cache.
+3. **Forks get no cache.** A fork's jobs build without any Bazel cache: slower, not wrong.
+   Nothing is built for forks to read one.
+4. **Two machines building `main` with Bazel is not side by side.** The host's cache builder
+   and a job on GitHub's runners may both build each commit of `main`, each filling its own
+   cache: both are the same Bazel path on different machines, so ADR-20261205-0442's rule,
+   which is about an old and a new path, does not apply.
+5. **The cache for GitHub's runners (pending; option A recommended).**
+   - **Option A: only macOS gets a cache, from GitHub's cache action; Linux stays at home.**
+     - *Jobs:* every Linux check that may run at home runs there on the host's cache: the
+       gate with the lints' UI tests and check-pr, as today; `base gate`; `ratchet (head)`
+       and `ratchet`, a merge group's too, which moves them home from ADR-20261204-0829's
+       point 1; and `ratchet (canonical diffs)`, nightly. The Linux jobs that must stay on
+       GitHub's runners are point 8's; they build without a cache.
+     - *Writer:* `gate (macOS arm64)`, on a push to `main` only, saves Bazel's disk cache
+       with GitHub's cache action. Every macOS job but a fork's restores it.
+     - *Trust:* GitHub scopes caches by ref. A run restores its own ref's caches and
+       `main`'s; a pull request's run, a fork's included, saves only into its own merge ref,
+       which neither `main` nor another pull request reads; `workflow_run`,
+       `pull_request_target` and `issue_comment` runs only read `main`'s. So only runs on
+       `main` write what others read, and of those only the macOS gate saves this cache. A
+       pull request could save into its own ref by changing its workflow; that reaches only
+       its own non-required `taskui (macos)`. The Linux gate reads only the host's cache, as
+       today.
+     - *Machinery:* a restore step in both macOS jobs, a save step in the macOS gate, and
+       Bazel's disk-cache size limit (`--experimental_disk_cache_gc_max_size`, from Bazel 7.4)
+       so that the archive stays well inside the 10 GB. No account, key, environment or
+       service.
+     - *Cost:* nothing. The measured 3 GB, as one archive, fits beside the other caches; each
+       macOS job downloads the archive whole, at no charge.
+     - *What it costs in time:* each macOS job restores the whole archive first, and the
+       cache lags `main` by the macOS gate's newest-main wait (ADR-20261204-1032).
+   - **Option B: a remote cache on R2, written only by `main`'s push jobs.**
+     - *Jobs:* as A, plus `gate (bazel)` on `ubuntu-latest` on each push to `main`, which
+       writes the Linux part. This reverses ADR-20261205-0356, point 6: a push runs a gate
+       again, now the Bazel one. It is needed only if Linux checks leave the home pool.
+     - *Writers:* the push runs on `main` of that job and of `gate (macOS arm64)`, with an
+       "Object Read & Write" token for the bucket, a secret of an environment that admits
+       only `main`.
+     - *Readers:* pull requests from `namicfd/nami` and the GitHub jobs without a key, with an
+       "Object Read only" token, a repository secret, and Bazel's
+       `--remote_upload_local_results=false`. Forks read nothing (point 3).
+     - *Machinery:* a pinned bazel-remote (a release binary, checked by sha256) on
+       `localhost` beside each job, with a small local `--dir`, `--s3.auth_method access_key`
+       and R2's S3 endpoint; the account, bucket, two tokens and the environment.
+     - *Cost:* from the measured volume, a reader makes at most about as many reads as the
+       cache holds objects for its targets (about 4,100 for `taskui`, 10,500 for the full
+       gate) and a writer writes only what changed. At about 200 `taskui (macos)` runs a day,
+       cancelled runs included, that is up to about 25 million reads a month, about $5
+       above the free 10 million; storage stays within the free 10 GB per image. Every pull
+       request's gate on GitHub's runners as well would add about 10,500 reads a run.
+     - B2 instead of R2 would make reads and writes free and charge egress above three times
+       the stored data; BuildBuddy would need no sidecar but adds a third party.
+6. **Keys per runner image (pending; recommended).** A cache key or prefix holds the runner's
+   OS, architecture, `ImageOS` and `ImageVersion`, as `.github/actions/mesa-cache` already
+   does, because ADR-20261204-1907, point 7, caches machine-dependent results per image. The
+   cost: GitHub updates its images about weekly, a rollout takes 2 to 3 days, and each new
+   image starts with an empty cache.
+7. **A cache that is down slows a build and never fails it (pending; recommended).** With
+   option A, a failed or missed restore leaves an empty disk cache, which only slows the
+   build. With option B, Bazel fails a build whose remote cache it cannot reach unless
+   `--remote_local_fallback` and `--incompatible_remote_local_fallback_for_remote_cache` are
+   set, and the recommendation is to set them: building locally is not a fallback to the old
+   path, which ADR-20261205-0442, point 3, forbids, but what ADR-20261204-1959, point 3, asks
+   of a cache.
+8. **The Linux jobs that stay on GitHub's runners,** whichever option, and why:
+   - **A fork's jobs** of `ci.yml` and `guardrails.yml`: the gatekeeper refuses forks
+     (ADR-20261203-0937, point 4). They build with no cache (point 3).
+   - **`review (select)`, `review (model)`, `review (post)` and `file queue failure`:** they
+     run on `workflow_run`, which the gatekeeper refuses (ADR-20261203-0937, point 3), and
+     `review (model)`, `review (post)` and `file queue failure` hold a key, which no job at
+     home may (point 5 there); a job with a key uses no cache (ADR-0023, rule 5).
+   - **`adr clashes`:** it comments on the pull request with a token that can write, while a
+     job at home holds only read-only tokens (ADR-20261203-0937, point 5), and its workflow
+     is not one the gatekeeper admits.
+   - **`ratchet review` and `pr body`:** their workflows are not ones the gatekeeper admits
+     (ADR-20261203-0937, point 3). Neither holds a key, so admitting them at home is a host
+     change and an amendment of that point, which would let them read the host's cache; until
+     then they build without a cache.
+   - **`ratchet (pull request head)` and the aggregator `gate`:** they build nothing.
+   - **`mutants (full) shards`:** cargo-gamma's listing (point 2).
+9. **Open checks, to settle while building, before each part switches over:** that Bazel
+   builds and passes on macOS; that the disk-cache size limit holds the archive under its
+   budget (option A); and, for option B, that bazel-remote's S3 backend works with R2's
+   endpoint (`access_key` auth, region `auto`, the bucket lookup R2 accepts), that a refused
+   upload with the read-only token is only logged, that the writer's background uploads
+   finish before its job ends, that an action result whose outputs were deleted is a miss,
+   and that a run of a pull request or merge group that names the writers' environment is
+   refused.
+10. **Measuring the volume.** Each Bazel job on GitHub's runners writes to its summary what
+    the cache gave it: the restored archive's size (option A), or bazel-remote's counts of
+    reads, writes and bytes (option B). Before a step switches more jobs onto a cache, these
+    and the runs a month give its cost.
 
 ## Enforcement
 
@@ -194,74 +206,79 @@ approval. Nothing is built by this pull request.
   they do for the gate today; the lints' new recipe joins `check-full`, so `ci_gate_recipes`
   fails until a cargo-path job runs it and its table `BAZEL_PARTS` names its part of
   `bazel/check-full.sh`.
-- Point 4: the environment's deployment rule and the tokens' scopes are the maintainer's
-  settings, which nothing in the repository can check. CODEOWNERS on `.github/` makes every
-  workflow change, including which job names the environment, wait for the code owner.
-- Points 3 and 5: `bazel/bazel.sh` and the workflows, under CODEOWNERS, with the pinned
-  sha256s of bazel-remote.
-- Points 6 to 8: review, and the pull request of each step.
+- Point 5: the save step runs only on a push to `main` (option A), as the setup action's
+  saves run only on `main` today; under option B, the environment's rule and the tokens'
+  scopes are the maintainer's settings. CODEOWNERS on `.github/` makes every workflow change
+  wait for the code owner.
+- Points 3, 4 and 6 to 10: review, and the pull request of each step.
 
 ## Consequences
 
 - **While the switch is set, cargo checks nothing but the mutants.** Cargo stays the source
   of truth for what is built (ADR-20261204-1031, point 1) and the path back.
-- **Every push to `main` runs a gate again, now the Bazel one on GitHub's Linux runner,**
-  and on macOS for the newest `main`. A bypass merge is then checked on `main` too, which closes
-  ADR-20261205-0356's known limit.
-- **The cache goes cold on each new runner image,** about weekly, and during the 2 to 3 days
-  of a rollout readers and the writer can sit on different images, so reads miss more. The
-  measurements of point 8 show how much.
-- **Cost, estimated, not measured.** `bazel/check-full.sh` runs three invocations of at most about
-  11,800 actions together (`bazel aquery`, Evidence); an action result is an object, and its
-  outputs one to a few more. A reader that finds everything makes some tens of thousands of Class B
-  operations a run; a writer makes Class A operations only for what changed, a full build's
-  worth on a new image. With GitHub's Linux jobs only the writer and forks, and the macOS
-  jobs the main readers, that is about $10 to $25 a month. If every pull request's gate ran
-  on GitHub (step 3), it is of the order of the maintainer's $75 a month, mostly reads;
-  storage stays a few dollars. Public reads by anyone are likely billed as Class B too.
-- **The home pool and the GitHub runners each have a builder of `main`** until step 3 decides.
-- **A failure of the remote cache is slower builds, never red ones,** once point 7's checks
-  hold; a failure of a check is red, as before.
+- **Under option A, the merge queue leans more on the home pool:** a merge group's
+  `ratchet (head)` and `ratchet` wait for home slots beside `gate (bazel)`, within the
+  queue's 30 minutes. ADR-20261205-0356 already made the queue depend on the pool; this adds
+  two jobs to each group.
+- **The jobs that stay on GitHub's Linux runners build xtask with Bazel from nothing,** each
+  run, toolchains and crates included. Cargo built them cold too; Bazel's cold start is
+  slower.
+- **Under option A, no job builds `main` on GitHub's Linux runners;** under option B one does,
+  beside the host's builder (point 4).
+- **The cache goes cold on each new runner image,** if point 6 is chosen.
 
 ## Alternatives considered
 
-- **GitHub's cache action for Bazel's disk cache,** saved only on `main`. Simple and free
-  within 10 GB, but a whole-cache archive per job, evicted after 7 days unused, and shared
-  with the other caches in 10 GB. Not chosen by the maintainer.
-- **A hosted Bazel cache service,** such as BuildBuddy: a third party in the trust chain and
-  a price per GB above a free 100 GB a month that is not published.
-- **nami-home serving the cache to GitHub's runners:** it cannot build macOS, its entries miss
-  on GitHub's images, and it would put an internet-facing service on the host.
-- **The home cache builder writing R2:** it builds on the home image, whose entries GitHub's
-  runners cannot use, and it would be a second writer.
-- **A Cloudflare Worker that maps bazel-remote's HTTP layout onto its S3 keys,** for forks.
-  Machinery for pull requests that have not been opened.
+- **Option B as the first step** (the maintainer's first direction). It serves Linux jobs on
+  GitHub's runners that option A sends home, and needs an account, two secrets and a sidecar
+  for what GitHub's cache action does for free for macOS. It stays the plan if the home pool
+  is given up.
+- **Forks reading a public copy of the bucket.** Decided against (point 3); bazel-remote also
+  has no anonymous S3 method, and its HTTP proxy reads another key layout than its S3
+  backend writes.
+- **BuildBuddy, NativeLink, B2 and the proxies over GitHub's cache:** see the table in
+  Context. BuildBuddy's free 100 GB of transfer a month is about 17 MB a run at 200 macOS runs a
+  day, likely too little,
+  NativeLink has no hosted tier, B2 needs the same machinery as R2, and the proxies rely on a
+  protocol GitHub does not document.
 - **cargo-gamma through Bazel:** no driver exists (point 2).
 
 ## Evidence
 
 Read on 2026-12-05:
 
-- bazel-remote's flags, S3 keys and uploads: https://github.com/buchgr/bazel-remote (README),
-  `utils/flags/flags.go`, `cache/s3proxy/s3proxy.go`, `cache/httpproxy/httpproxy.go` on its
-  `master` branch.
-- R2 pricing: https://developers.cloudflare.com/r2/pricing/; tokens:
-  https://developers.cloudflare.com/r2/api/tokens/; public buckets ("rate-limited and should
-  only be used for development purposes"):
-  https://developers.cloudflare.com/r2/buckets/public-buckets/; lifecycle rules:
-  https://developers.cloudflare.com/r2/buckets/object-lifecycles/
-- GitHub environments' deployment branches:
-  https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments;
-  no secrets for forks' runs:
-  https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions;
-  image cadence ("weekly updates", deployment "2-3 days"): https://github.com/actions/runner-images
-- Bazel's fallback for an unreachable remote cache: https://github.com/bazelbuild/bazel/pull/27996
-  and https://bazel.build/reference/command-line-reference
-- `bazel/bazel.sh aquery --output=summary 'deps(//...)'` on this branch, for the three configs
-  that `bazel/check-full.sh` runs: 3,728 actions with `--config=check`, 4,443 with
-  `--config=dylint` (whose build leaves out `//apps/...`, so fewer run) and 3,664 with
-  `--config=release-checked`; the three share some.
-- Pull requests: 233 in all, none from a fork (`gh pr list --state all`). `taskui.yml` ran
-  433 times between 2026-12-03, when it was added (#324), and 2026-12-05.
-- Not measured: any run against R2, a Bazel build on macOS, a cold `gate (bazel)` on
-  `ubuntu-latest`, and the size of a full build's cache.
+- GitHub's cache: https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching
+  (10 GB per repository, raised at a cost; entries unused for 7 days removed; a pull
+  request's cache "cannot be restored by the base branch or other pull requests"); price
+  https://docs.github.com/en/billing/concepts/product-billing/github-actions ($0.07 per GB a
+  month).
+- R2: https://developers.cloudflare.com/r2/pricing/ and
+  https://developers.cloudflare.com/r2/api/tokens/
+- Backblaze B2: https://www.backblaze.com/cloud-storage/pricing ("First 10GB storage is always
+  free", "Free 3x monthly egress", overage "$0.01 per GB", "Class A, B, and C API calls are
+  free for pay-as-you-go customers") and
+  https://www.backblaze.com/docs/cloud-storage-application-keys (keys for one bucket, read
+  only).
+- BuildBuddy: https://www.buildbuddy.io/pricing/ ("100 GB of cache transfer"; the Team price
+  per GB is a placeholder) and https://www.buildbuddy.io/docs/guide-auth (read-only keys).
+- NativeLink: https://www.nativelink.com/pricing and
+  https://docs.nativelink.com/getting-started/shared-cache (self-hosted only).
+- Proxies over GitHub's cache: https://github.com/cre4ture/bazel-github-actions-cache-v2,
+  https://github.com/thii/bazel-gha-remote-cache and
+  https://github.com/tstapler/bazel-cache-proxy (each says it relies on an undocumented
+  protocol or is experimental).
+- bazel-remote's flags and S3 keys: https://github.com/buchgr/bazel-remote
+  (`utils/flags/flags.go`, `cache/s3proxy/s3proxy.go`, `cache/httpproxy/httpproxy.go`).
+- Bazel's disk-cache size limit: https://bazel.build/remote/caching ("Starting with Bazel 7.4,
+  you can use `--experimental_disk_cache_gc_max_size`"); the remote cache fallback:
+  https://github.com/bazelbuild/bazel/pull/27996
+- Runner images, "weekly updates", deployment "2-3 days": https://github.com/actions/runner-images
+- The volume, on this branch on 2026-12-05: `bazel/bazel.sh test --config=ci
+  //apps/taskui/...`, then `bazel/check-full.sh --config=ci`, with `NAMI_BAZEL_JOBS=8`, a fresh
+  output base and disk cache, and the shared repository cache: after `taskui` the disk cache
+  held 1,054,869,656 bytes in 1,032 action results and 3,050 blobs; after check-full,
+  3,061,731,692 bytes in 2,841 and 7,684. Both passed, in about 6 minutes together.
+- Runs: `taskui.yml` ran 433 times between 2026-12-03, when it was added (#324), and
+  2026-12-05. Pull requests: 233, none from a fork.
+- Not measured: a Bazel build on macOS, a cold run on GitHub's runners, and any run against
+  R2.
