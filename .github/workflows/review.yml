@@ -171,8 +171,7 @@ jobs:
     # rule matches that subject, and this file's `job_workflow_ref` on main. `id-token: write`
     # lets this job, and only it, ask GitHub for that token. `issues: read` lets `review
     # context` look up the issues under the description's `## Follow-up issues`; it writes
-    # only the number, state, author and title of those by nami-agent[bot] or a code owner
-    # (#137).
+    # only the number, state, author and title of those by nami-agent[bot] or a code owner.
     environment: nami-reviewer
     permissions:
       contents: read
@@ -280,8 +279,8 @@ jobs:
             export ANTHROPIC_IDENTITY_TOKEN_FILE="${oidc}/token"
             # The request token goes through stdin, so it never shows in the process list.
             # Each step returns on failure itself: under `fetch || ...`, bash turns errexit off
-            # inside the function, and a failed fetch must leave the last good token in place
-            # (#98's review). Every token written is kept in `all`, for the leak check below.
+            # inside the function, and a failed fetch must leave the last good token in place.
+            # Every token written is kept in `all`, for the leak check below.
             fetch() {
               printf 'Authorization: Bearer %s\n' "${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" |
                 curl --silent --show-error --fail --header @- \
