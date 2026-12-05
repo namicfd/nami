@@ -8,18 +8,16 @@
   ADR-20261205-0356 (point 1: a fork's pull request stays on the cargo path);
   ADR-20261204-0829 (point 1: a merge group's `ratchet (head)` and `ratchet` run on GitHub's
   runners; point 2: the nightly `ratchet (canonical diffs)` saves on GitHub's runners the
-  build cache that `ratchet (head)` restores) and ADR-20261203-0937 (points 1 and 2: the list
-  of jobs that may run at home gains `ratchet (canonical diffs)`), under option A of point 5;
-  under option B instead ADR-20261205-0356 (point 6: a push to `main` runs no gate path) and
-  ADR-20261204-1031 (point 2: bazel-remote joins the pinned tools); each only while
-  `NAMI_BAZEL_RUNNER` is set
-- Summary: Proposal, not yet built. While `NAMI_BAZEL_RUNNER` is set, every check runs on
-  Bazel and none on cargo, except the nightly's cargo-gamma; forks build without a cache;
-  building `main` with Bazel on two machines is not side by side. Pending: where GitHub's
-  runners get a cache. Recommended: only the macOS jobs need one, from GitHub's cache action,
-  saved only by `main`'s macOS gate, free; every Linux check that may run at home does, on
-  the host's cache. The alternative is a remote cache on R2 written only by `main`'s push
-  jobs.
+  build cache that `ratchet (head)` restores; point 3: no merge group's code runs at home
+  through these jobs); ADR-20261203-0937 (points 1 and 2: the list of jobs that may run at
+  home gains `ratchet (canonical diffs)`); each only while `NAMI_BAZEL_RUNNER` is set
+- Summary: While `NAMI_BAZEL_RUNNER` is set, every check runs on Bazel and none on cargo,
+  except the nightly's cargo-gamma. For now, only the macOS jobs get a cache on GitHub's
+  runners: Bazel's disk cache in GitHub's cache action, keyed by runner image and saved only
+  by `gate (macOS arm64)` on a push to `main`. Every Linux check that can run at home does so
+  on the host's cache, a merge group's ratchet jobs included; forks build without a cache.
+  A remote cache on R2, written only by `main`'s push jobs, is the plan if Linux checks leave
+  the home pool. Revisited after step 3's measurements.
 
 ## Context
 
@@ -36,8 +34,9 @@ nothing left on cargo, cargo-gamma probably the one exception; forks get no cach
 filling its own cache, is not side by side under ADR-20261205-0442, as both are the same Bazel
 path on different machines. He first proposed a remote cache on Cloudflare R2 through a pinned
 bazel-remote beside each job, written only by `main`'s push jobs, then asked for the free
-options and for a simpler design to be weighed against it. This ADR records the decisions and
-lays out the choice still open.
+options and for a simpler design to be weighed against it. He then chose, the same day, the
+simpler design (option A of point 5) for now, keys per runner image, and Bazel's fallback
+flags for a remote cache. This ADR records those decisions.
 
 **What still runs cargo**, on `main` at b76e0b5 with `NAMI_BAZEL_RUNNER` set:
 
@@ -72,8 +71,8 @@ downloads of toolchains and crates are not in that cache: a remote cache never h
 
 ## Decision
 
-Points 1 to 4, 6 and 7 are the maintainer's decisions of 2026-12-05; point 5 is pending his
-choice and carries this ADR's recommendation. Nothing is built by this pull request.
+Points 1 to 7 are the maintainer's decisions of 2026-12-05; point 5's choice is for now, and
+is revisited after step 3's measurements (point 11). Nothing is built by this pull request.
 
 1. **One switch, and every check on Bazel.** `NAMI_BAZEL_RUNNER` decides Bazel or cargo for
    every job that checks the code; there is no other variable (ADR-20261204-1959, point 2).
@@ -115,7 +114,9 @@ choice and carries this ADR's recommendation. Nothing is built by this pull requ
    and a job on GitHub's runners may both build each commit of `main`, each filling its own
    cache: both are the same Bazel path on different machines, so ADR-20261205-0442's rule,
    which is about an old and a new path, does not apply.
-5. **The cache for GitHub's runners (pending; option A recommended).**
+5. **The cache for GitHub's runners: option A, for now.** The maintainer chose it on
+   2026-12-05, to unblock the work, and revisits it after step 3's measurements; option B is
+   the plan if Linux checks ever leave the home pool.
    - **Option A: only macOS gets a cache, from GitHub's cache action; Linux stays at home.**
      - *Jobs:* every Linux check that may run at home runs there on the host's cache: the
        gate with the lints' UI tests and check-pr, as today; `base gate`; `ratchet (head)`
@@ -140,10 +141,11 @@ choice and carries this ADR's recommendation. Nothing is built by this pull requ
        macOS job downloads the archive whole, at no charge.
      - *What it costs in time:* each macOS job restores the whole archive first, and the
        cache lags `main` by the macOS gate's newest-main wait (ADR-20261204-1032).
-   - **Option B: a remote cache on R2, written only by `main`'s push jobs.**
+   - **Option B, not taken now: a remote cache on R2, written only by `main`'s push jobs.**
      - *Jobs:* as A, plus `gate (bazel)` on `ubuntu-latest` on each push to `main`, which
-       writes the Linux part. This reverses ADR-20261205-0356, point 6: a push runs a gate
-       again, now the Bazel one. It is needed only if Linux checks leave the home pool.
+       writes the Linux part. It is needed only if Linux checks leave the home pool. Taking it
+       would amend ADR-20261205-0356, point 6 (a push would run a gate again, now the Bazel
+       one), and ADR-20261204-1031, point 2 (bazel-remote would join the pinned tools).
      - *Writers:* the push runs on `main` of that job and of `gate (macOS arm64)`, with an
        "Object Read & Write" token for the bucket, a secret of an environment that admits
        only `main`.
@@ -185,10 +187,9 @@ choice and carries this ADR's recommendation. Nothing is built by this pull requ
      job at home holds only read-only tokens (ADR-20261203-0937, point 5), and its workflow
      is not one the gatekeeper admits.
    - **`ratchet-review.yml`'s judge and `pr body`:** their workflows are not ones the
-     gatekeeper admits
-     (ADR-20261203-0937, point 3). Neither holds a key, so admitting them at home is a host
-     change and an amendment of that point, which would let them read the host's cache; until
-     then they build without a cache.
+     gatekeeper admits (ADR-20261203-0937, point 3). Neither holds a key, so admitting them at
+     home is a host change and an amendment of that point, which would let them read the
+     host's cache; until then they build without a cache.
    - **`ratchet (pull request head)` and the aggregator `gate`:** they build nothing.
    - **`mutants (full) shards`:** cargo-gamma's listing (point 2).
 9. **Open checks, to settle while building, before each part switches over:** that Bazel
@@ -203,6 +204,19 @@ choice and carries this ADR's recommendation. Nothing is built by this pull requ
     the cache gave it: the restored archive's size (option A), or bazel-remote's counts of
     reads, writes and bytes (option B). Before a step switches more jobs onto a cache, these
     and the runs a month give its cost.
+11. **The order, each step its own pull request or pull requests, each switched by point 1's
+    variable:**
+    1. **macOS on Bazel, with its cache.** A pinned bazelisk for `darwin-arm64`, a Bazel
+       build that passes on macOS, `gate (macOS arm64)` on `bazel/check-full.sh --config=ci`
+       saving the disk cache on a push to `main`, and `taskui (macos)` on its Bazel targets,
+       on pull requests only, restoring it.
+    2. **The remaining cargo checks on Bazel,** each when its Bazel form passes: the lints'
+       UI tests; check-pr; the ratchet and `base gate`, with a merge group's ratchet jobs
+       moved home; `ratchet (canonical diffs)`, moved home; forks' `gate (bazel)` on
+       `ubuntu-latest`; and xtask's commands in the jobs of point 8.
+    3. **Measure, then revisit point 5:** the macOS jobs' warm and cold times and restored
+       archive, the cold times of the Linux jobs that stay on GitHub's runners, and the home
+       pool's load with the merge groups' ratchet jobs on it.
 
 ## Enforcement
 
@@ -215,13 +229,13 @@ choice and carries this ADR's recommendation. Nothing is built by this pull requ
   saves run only on `main` today; under option B, the environment's rule and the tokens'
   scopes are the maintainer's settings. CODEOWNERS on `.github/` makes every workflow change
   wait for the code owner.
-- Points 3, 4 and 6 to 10: review, and the pull request of each step.
+- Points 3, 4 and 6 to 11: review, and the pull request of each step.
 
 ## Consequences
 
 - **While the switch is set, cargo checks nothing but the mutants.** Cargo stays the source
   of truth for what is built (ADR-20261204-1031, point 1) and the path back.
-- **Under option A, the merge queue leans more on the home pool:** a merge group's
+- **The merge queue leans more on the home pool:** a merge group's
   `ratchet (head)` and `ratchet` wait for home slots beside `gate (bazel)`, within the
   queue's 30 minutes. ADR-20261205-0356 already made the queue depend on the pool; this adds
   two jobs to each group.
@@ -230,9 +244,10 @@ choice and carries this ADR's recommendation. Nothing is built by this pull requ
   `ratchet-review.yml`'s judge build cold with cargo already, while `pr body` and
   `adr clashes` restore `main`'s cargo caches through the setup action: those two lose a warm
   cache.
-- **Under option A, no job builds `main` on GitHub's Linux runners;** under option B one does,
+- **No job builds `main` on GitHub's Linux runners** for now; under option B one would,
   beside the host's builder (point 4).
-- **The cache goes cold on each new runner image,** if point 6 is chosen.
+- **The macOS cache goes cold on each new runner image** (point 6).
+- **This is for now.** Step 3's measurements decide whether point 5 stays.
 
 ## Alternatives considered
 
