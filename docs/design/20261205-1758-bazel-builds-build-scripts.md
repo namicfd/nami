@@ -2,7 +2,8 @@
 
 - Date: 2026-12-05
 - Deciders: maintainer
-- Amends: ADR-20261204-1031 (Enforcement, point 1: the layouts on which `cargo_package` fails)
+- Amends: ADR-20261204-1031 (Enforcement, point 1: the layouts on which `cargo_package`
+  fails); ADR-20261202-1021 (point 8 and its Enforcement: who reviews a build script)
 - Summary: `cargo_package` builds a package's `build.rs` with rules_rust's
   `cargo_build_script`, lints it like any target, and gives the script `NAMI_CARGO_LOCK` and
   `NAMI_BUILD_SYSTEM=bazel`. Under `--stamp`, the package's library gets the commit and dirty
@@ -35,11 +36,12 @@ flag is exact: the whole tree, untracked files included.
    `bazel/workspace_status.sh` on every build: it prints `STABLE_NAMI_COMMIT` (`git rev-parse
    HEAD`) and `STABLE_NAMI_DIRTY`. Dirty is exact, and a build script under cargo uses the
    same definition: `true` when a tracked file differs from the commit or an untracked file
-   exists that git does not ignore, that is when `git status --porcelain` prints anything.
+   exists that git does not ignore, that is when `git status --porcelain
+   --untracked-files=normal` prints anything, whatever the user's `status.showUntrackedFiles`.
    Bazel runs the script on every build; under cargo, the value is only as fresh as the
-   build script's `rerun-if-changed` lines make it. Git runs with `--no-optional-locks`, so it never rewrites the
-   index. A git error fails the script, and with it the build, as does a build outside a git
-   checkout.
+   build script's `rerun-if-changed` lines make it. Git runs with `--no-optional-locks`, so it
+   never rewrites the index. A git error fails the script, and with it the build, as does a
+   build outside a git checkout.
 4. **Stamping is Bazel's `--stamp`.** The library of a package with a build script, and its
    unit test, which compiles the same sources, get `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY`:
    the workspace status under `--stamp`, the literal `unstamped` otherwise. Every gate and test
@@ -55,6 +57,14 @@ ADR-20261204-1031, Enforcement, point 1: read "`cargo_package` fails on `src/bin
 `src/bin/`, `benches/`, `examples/` and `tests/<dir>/main.rs`, and builds `build.rs`
 (ADR-20261205-1758)". Its Decision, point 1, holds: a layout the macro does not model still
 fails the build.
+
+ADR-20261202-1021, point 8, says that no CODEOWNERS line covers a build script under
+`crates/` outside `crates/reference/`, so ordinary review is its only guard, and its
+Enforcement says the same. Read both as: every `build.rs` is code-owned (point 6), so the
+code owner's review guards it; a build script's routes round that ADR's check stay unchecked.
+A script under another name, set by `[package] build = "<file>.rs"`, is code-owned only
+through the `Cargo.toml` edit that names it; later edits to its file stay with ordinary
+review. No manifest sets `build` today.
 
 ## Enforcement
 
