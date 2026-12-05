@@ -137,13 +137,17 @@ host's cache builder builds it with Bazel. So the switch is either/or for every 
   set: not the pull request, which ADR-20261204-1907's Consequences counted on, not the merge
   group and not `main`'s push. A failure that only cargo would show, and Bazel would not,
   shows only after the merge, in `post-merge.yml`'s `gate (macOS arm64)`, which runs `just
-  check-full` on each push to `main` on macOS, or before it in a fork's pull request and in an
+  check-full` on macOS on the newest `main`, not on every push (ADR-20261204-1032), so it can
+  find a failure several merges late; or before the merge in a fork's pull request and in an
   agent's local `just check` where Bazel is missing.
 - **Forks' pull requests build colder.** They are the only runs left on the cargo path, and
   they restore the caches that `main`'s pushes saved (ADR-20261204-1236, point 2). While the
-  variable is set no push saves `gate-checks`, `gate-tests`, `gate-checked` or Mesa's
-  packages, so a fork's jobs restore older caches, built from older files, or none once GitHub
-  evicts them after 7 days unused. The maintainer accepted that cost. `ratchet (head)`
+  variable is set no push saves `gate-checks`, `gate-tests` or `gate-checked`, so a fork's
+  jobs restore an older cache of their own name, or, once GitHub evicts it after 7 days
+  unused, the setup action's fallback: the newest other Linux build cache, such as
+  `lints`'s, which pushes still save. Mesa's packages stay saved on `main` by the nightly
+  `mutants (full)` shards while they run on GitHub's runners. The maintainer accepted that
+  cost. `ratchet (head)`
   restores the shared cache that the nightly saves, and its fallback to a cache that a push
   saved finds `lints (UI tests)`'s. After the variable is deleted, the merge groups restore
   the same aged caches until `main`'s next push saves new ones: slower, not wrong.
