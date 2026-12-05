@@ -1,4 +1,234 @@
 //! Linear advection as an equation system (ADR-0037).
 //!
-//! The system of M0, a scalar carried at a constant velocity, will live here. The task
-//! `m0-system` of `docs/exec-plans/active/m0-advection/plan.md` builds it.
+//! The system is ∂u/∂t + a·∇u = 0 for one scalar u and a constant velocity a (the M0 plan,
+//! `docs/exec-plans/active/m0-advection/plan.md`, Problem). The scalar is both the conserved and
+//! the primitive variable. The velocity is a parameter, and it is the only vector, so it is what
+//! the face frame permutes. Along a face normal n the flux is F·n = (a·n) u, and the one wave of
+//! the Riemann fan moves at a·n (*Finite Volume Methods for Hyperbolic Problems*, 2002,
+//! § 2.1 and § 4.10).
+
+use core::ops::{Add, Mul, Sub};
+
+use crate::system::{Direction, EquationSystem, FaceFrame, SignalSpeeds, WaveSpeedBounds};
+
+/// Linear advection of one scalar at a constant velocity.
+#[derive(Clone, Copy, Debug)]
+pub struct Advection;
+
+/// The state of linear advection: the scalar u, conserved and primitive at once. As a flux it
+/// holds (a·n) u.
+#[derive(Clone, Copy, Debug)]
+pub struct Scalar {
+    /// The value of u, or of its flux.
+    pub value: f64,
+}
+
+/// The parameters of linear advection: the velocity a, in the global frame or a face frame.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionParameters {
+    /// The components of a, `[x, y, z]` in the global frame, normal first in a face frame.
+    pub velocity: [f64; 3],
+}
+
+impl AdvectionParameters {
+    /// The component of the velocity along the face normal, for parameters in the face frame.
+    #[must_use]
+    pub fn velocity_normal(&self) -> f64 {
+        let [normal, _, _] = self.velocity;
+        debug_assert!(normal.is_finite(), "the advection velocity must be finite");
+        normal
+    }
+}
+
+impl FaceFrame for Scalar {
+    /// A scalar has no vector component, so the face frame leaves it as it is.
+    fn to_face_frame(self, _direction: Direction) -> Self {
+        self
+    }
+
+    /// A scalar has no vector component, so the face frame leaves it as it is.
+    fn to_global_frame(self, _direction: Direction) -> Self {
+        self
+    }
+}
+
+impl FaceFrame for AdvectionParameters {
+    fn to_face_frame(self, direction: Direction) -> Self {
+        Self { velocity: direction.to_face_frame(self.velocity) }
+    }
+
+    fn to_global_frame(self, direction: Direction) -> Self {
+        Self { velocity: direction.to_global_frame(self.velocity) }
+    }
+}
+
+impl Add for Scalar {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self {
+        Self { value: self.value + rhs.value }
+    }
+}
+
+impl Sub for Scalar {
+    type Output = Self;
+
+    fn sub(self, rhs: Self) -> Self {
+        Self { value: self.value - rhs.value }
+    }
+}
+
+impl Mul<f64> for Scalar {
+    type Output = Self;
+
+    fn mul(self, rhs: f64) -> Self {
+        Self { value: self.value * rhs }
+    }
+}
+
+impl EquationSystem for Advection {
+    type Conserved = Scalar;
+    type Parameters = AdvectionParameters;
+    type Primitive = Scalar;
+
+    /// The scalar is its own primitive variable.
+    fn primitive_from_conserved(conserved: Scalar, parameters: &AdvectionParameters) -> Scalar {
+        debug_assert!(conserved.value.is_finite(), "the advected scalar must be finite");
+        debug_assert!(parameters.velocity_normal().is_finite(), "the velocity must be finite");
+        conserved
+    }
+
+    /// The scalar is its own conserved variable.
+    fn conserved_from_primitive(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
+        debug_assert!(primitive.value.is_finite(), "the advected scalar must be finite");
+        debug_assert!(parameters.velocity_normal().is_finite(), "the velocity must be finite");
+        primitive
+    }
+
+    /// F·n = (a·n) u.
+    fn flux_normal(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
+        debug_assert!(primitive.value.is_finite(), "the advected scalar must be finite");
+        let flux = parameters.velocity_normal() * primitive.value;
+        debug_assert!(flux.is_finite(), "the advection flux must be finite");
+        Scalar { value: flux }
+    }
+
+    /// The magnitude |a·n| of the speed of the one wave, whatever the state.
+    fn signal_speed_max(primitive: Scalar, parameters: &AdvectionParameters) -> f64 {
+        debug_assert!(primitive.value.is_finite(), "the advected scalar must be finite");
+        parameters.velocity_normal().abs()
+    }
+}
+
+impl WaveSpeedBounds for Advection {
+    /// The fan is one wave at a·n, so a·n bounds it from both sides, and the bounds are exact.
+    fn signal_speeds(
+        left: Scalar,
+        right: Scalar,
+        parameters: &AdvectionParameters,
+    ) -> SignalSpeeds {
+        debug_assert!(left.value.is_finite(), "the left state must be finite");
+        debug_assert!(right.value.is_finite(), "the right state must be finite");
+        let speed = parameters.velocity_normal();
+        SignalSpeeds { slowest: speed, fastest: speed }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Advection, AdvectionParameters, Scalar};
+    use crate::system::{Direction, EquationSystem, FaceFrame, WaveSpeedBounds};
+
+    /// A velocity with distinct, exactly representable components of both signs.
+    const VELOCITY: [f64; 3] = [0.5, -2.0, 4.0];
+
+    /// The global velocity in the frame of a face normal to `direction`.
+    fn face_parameters(direction: Direction) -> AdvectionParameters {
+        AdvectionParameters { velocity: VELOCITY }.to_face_frame(direction)
+    }
+
+    // Goal: the flux along the face normal is (a·n) u, with the normal component that the face
+    // frame put first, so each direction picks its own component of a. The products are exact,
+    // and the last case checks one that rounds against the plain product.
+    #[test]
+    fn flux_is_normal_speed_times_state() {
+        let state = Scalar { value: 3.0 };
+        let fluxes = Direction::ALL.map(|direction| {
+            Advection::flux_normal(state, &face_parameters(direction)).value.to_bits()
+        });
+        assert_eq!(fluxes, [1.5_f64, -6.0, 12.0].map(f64::to_bits), "x, y and z faces");
+
+        let parameters = AdvectionParameters { velocity: [0.1, 7.0, -7.0] };
+        let flux = Advection::flux_normal(Scalar { value: 0.3 }, &parameters);
+        assert_eq!(flux.value.to_bits(), (0.1_f64 * 0.3).to_bits(), "a rounded product");
+    }
+
+    // Goal: the bound on the signal speed is |a·n| for either sign of a·n, and the fan's bounds
+    // are a·n on both sides, whatever the states: linear advection has one wave.
+    #[test]
+    fn wave_speed_bound_is_the_normal_speed_magnitude() {
+        let left = Scalar { value: -1.0 };
+        let right = Scalar { value: 5.0 };
+        for (direction, speed) in Direction::ALL.into_iter().zip(VELOCITY) {
+            let parameters = face_parameters(direction);
+            let bound = Advection::signal_speed_max(right, &parameters);
+            assert_eq!(bound.to_bits(), speed.abs().to_bits(), "|a·n|, {direction:?}");
+            let speeds = Advection::signal_speeds(left, right, &parameters);
+            assert_eq!(speeds.slowest.to_bits(), speed.to_bits(), "slowest, {direction:?}");
+            assert_eq!(speeds.fastest.to_bits(), speed.to_bits(), "fastest, {direction:?}");
+        }
+    }
+
+    // Goal: the scalar is its own primitive and conserved variable, and the face frame leaves it
+    // unchanged, bitwise.
+    #[test]
+    fn scalar_converts_and_permutes_to_itself() {
+        let state = Scalar { value: -0.7 };
+        let parameters = face_parameters(Direction::AlongY);
+        let primitive = Advection::primitive_from_conserved(state, &parameters);
+        let conserved = Advection::conserved_from_primitive(state, &parameters);
+        assert_eq!(primitive.value.to_bits(), state.value.to_bits(), "to primitive");
+        assert_eq!(conserved.value.to_bits(), state.value.to_bits(), "to conserved");
+        for direction in Direction::ALL {
+            let face = state.to_face_frame(direction).to_global_frame(direction);
+            assert_eq!(face.value.to_bits(), state.value.to_bits(), "{direction:?}");
+        }
+    }
+
+    // Goal: the arithmetic that a generic Riemann solver uses acts on the value, as on an `f64`.
+    #[test]
+    fn scalar_arithmetic_acts_on_the_value() {
+        let left = Scalar { value: 1.25 };
+        let right = Scalar { value: 0.5 };
+        assert_eq!((left + right).value.to_bits(), 1.75_f64.to_bits(), "sum");
+        assert_eq!((left - right).value.to_bits(), 0.75_f64.to_bits(), "difference");
+        assert_eq!((left * 0.1).value.to_bits(), (1.25_f64 * 0.1).to_bits(), "scaling");
+    }
+
+    // Goal: a NaN state fails in the flux, not three kernels later (checked builds).
+    #[test]
+    #[should_panic(expected = "the advected scalar must be finite")]
+    fn nan_state_is_rejected_by_the_flux() {
+        let flux =
+            Advection::flux_normal(Scalar { value: f64::NAN }, &face_parameters(Direction::AlongX));
+        unreachable!("the flux must panic, not return {flux:?}");
+    }
+
+    // Goal: a flux that overflows from finite inputs fails in the flux (checked builds).
+    #[test]
+    #[should_panic(expected = "the advection flux must be finite")]
+    fn overflowing_flux_is_rejected() {
+        let parameters = AdvectionParameters { velocity: [1.0e300, 0.0, 0.0] };
+        let flux = Advection::flux_normal(Scalar { value: 1.0e300 }, &parameters);
+        unreachable!("the flux must panic, not return {flux:?}");
+    }
+
+    // Goal: a NaN velocity fails in the bound on the signal speed (checked builds).
+    #[test]
+    #[should_panic(expected = "the advection velocity must be finite")]
+    fn nan_velocity_is_rejected_by_the_speed_bound() {
+        let parameters = AdvectionParameters { velocity: [f64::NAN, 1.0, 1.0] };
+        let bound = Advection::signal_speed_max(Scalar { value: 1.0 }, &parameters);
+        unreachable!("the bound must panic, not return {bound}");
+    }
+}

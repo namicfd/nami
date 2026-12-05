@@ -174,7 +174,7 @@
         "kernels::advection::tests::flux_is_normal_speed_times_state",
         "kernels::advection::tests::wave_speed_bound_is_the_normal_speed_magnitude"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-riemann",

@@ -1,4 +1,205 @@
-//! Equation systems and their wave-speed bounds (ADR-0037).
+//! Equation systems, their wave-speed bounds and the face frame (ADR-0037).
 //!
-//! The `EquationSystem` and `WaveSpeedBounds` traits and the face-frame permutation will live
-//! here. The task `m0-system` of `docs/exec-plans/active/m0-advection/plan.md` builds them.
+//! An equation system is a type that names its `Conserved`, `Primitive` and `Parameters` types
+//! and gives the per-face physics: the conversions between conserved and primitive variables,
+//! the physical flux along a face normal and a bound on the signal speed. `WaveSpeedBounds`
+//! adds the bounds on a Riemann fan that generic solvers such as LLF ask for.
+//!
+//! Every function here works on one face, in the **face frame**: the vector components are
+//! permuted so that the normal component comes first, followed by the two transverse
+//! components in cyclic order (for an x face y, z; for a y face z, x; for a z face x, y). On a
+//! structured grid this is an exact permutation, so a problem rotated by a cyclic permutation of
+//! the axes gives the same bits (ADR-0037, point 3; `docs/ARCHITECTURE.md`, § 4(b) and § 7.4).
+//!
+//! The functions are called once per face in loops over a row, so their checks are
+//! `debug_assert!`, backed by the per-block backstop (ADR-0004, ADR-0043).
+
+use core::ops::{Add, Mul, Sub};
+
+/// The direction of a face normal on a structured grid: the axis the normal points along.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    /// A face normal to x, between cells i − 1 and i.
+    AlongX,
+    /// A face normal to y, between cells j − 1 and j.
+    AlongY,
+    /// A face normal to z, between cells k − 1 and k.
+    AlongZ,
+}
+
+impl Direction {
+    /// The three directions, in axis order.
+    pub const ALL: [Self; 3] = [Self::AlongX, Self::AlongY, Self::AlongZ];
+
+    /// Permutes a vector from the global frame `[x, y, z]` into the face frame: the normal
+    /// component first, then the transverse components in cyclic order.
+    ///
+    /// The permutation only moves components, so it is exact.
+    #[must_use]
+    pub fn to_face_frame<T>(self, vector: [T; 3]) -> [T; 3] {
+        let [component_x, component_y, component_z] = vector;
+        match self {
+            Self::AlongX => [component_x, component_y, component_z],
+            Self::AlongY => [component_y, component_z, component_x],
+            Self::AlongZ => [component_z, component_x, component_y],
+        }
+    }
+
+    /// Permutes a vector from the face frame `[normal, first transverse, second transverse]`
+    /// back into the global frame `[x, y, z]`: the inverse of [`Direction::to_face_frame`].
+    #[must_use]
+    pub fn to_global_frame<T>(self, vector: [T; 3]) -> [T; 3] {
+        let [normal, transverse_first, transverse_second] = vector;
+        match self {
+            Self::AlongX => [normal, transverse_first, transverse_second],
+            Self::AlongY => [transverse_second, normal, transverse_first],
+            Self::AlongZ => [transverse_first, transverse_second, normal],
+        }
+    }
+}
+
+/// A state or parameter set that has vector components, and so changes with the face frame.
+///
+/// An implementation permutes each of its vectors with [`Direction::to_face_frame`] and
+/// [`Direction::to_global_frame`], and leaves its scalars as they are, so both directions are
+/// exact and one undoes the other bitwise.
+pub trait FaceFrame: Copy {
+    /// The same quantity in the frame of a face normal to `direction`.
+    #[must_use]
+    fn to_face_frame(self, direction: Direction) -> Self;
+
+    /// The same quantity back in the global frame, from the frame of a face normal to
+    /// `direction`.
+    #[must_use]
+    fn to_global_frame(self, direction: Direction) -> Self;
+}
+
+/// A system of hyperbolic conservation laws, ∂U/∂t + ∇·F(U) = 0 (ADR-0037, point 2).
+///
+/// The system is a type with no value: its functions take the state and the `Parameters`, such
+/// as the velocity of linear advection, which are always spelled out in full. States and
+/// parameters are in the face frame wherever a face normal is involved.
+///
+/// `Conserved` is also the type of a flux, so it has the component-wise arithmetic that a
+/// generic Riemann solver needs: sums and differences of states and fluxes, and scaling by a
+/// speed or a time step.
+pub trait EquationSystem {
+    /// The conserved variables U, whose cell averages the update advances.
+    type Conserved: FaceFrame
+        + Add<Output = Self::Conserved>
+        + Sub<Output = Self::Conserved>
+        + Mul<f64, Output = Self::Conserved>;
+
+    /// The primitive variables, which reconstruction and the flux work with.
+    type Primitive: FaceFrame;
+
+    /// The physical parameters of the system, fixed for a run.
+    type Parameters: FaceFrame;
+
+    /// The primitive variables of a conserved state.
+    fn primitive_from_conserved(
+        conserved: Self::Conserved,
+        parameters: &Self::Parameters,
+    ) -> Self::Primitive;
+
+    /// The conserved variables of a primitive state.
+    fn conserved_from_primitive(
+        primitive: Self::Primitive,
+        parameters: &Self::Parameters,
+    ) -> Self::Conserved;
+
+    /// The physical flux F·n along the face normal, the first component of the face frame, for
+    /// a state and parameters in the face frame.
+    fn flux_normal(primitive: Self::Primitive, parameters: &Self::Parameters) -> Self::Conserved;
+
+    /// A guaranteed upper bound on the magnitude of every signal speed along the face normal,
+    /// for a state and parameters in the face frame. It is at least zero, and a Riemann solver
+    /// asserts that the speed it uses is at least this bound (`TIGER_STYLE.md`, Physical
+    /// admissibility).
+    fn signal_speed_max(primitive: Self::Primitive, parameters: &Self::Parameters) -> f64;
+}
+
+/// Guaranteed bounds on the signal speeds of the Riemann fan at one face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SignalSpeeds {
+    /// A lower bound on every signal speed along the face normal.
+    pub slowest: f64,
+    /// An upper bound on every signal speed along the face normal.
+    pub fastest: f64,
+}
+
+/// Bounds on the Riemann fan of a system, for generic solvers such as LLF and HLLE (ADR-0037,
+/// point 2).
+pub trait WaveSpeedBounds: EquationSystem {
+    /// Speeds that bound every wave of the Riemann problem between `left` and `right` along the
+    /// face normal: `slowest` is at most, and `fastest` at least, every signal speed of the fan.
+    /// The states and parameters are in the face frame.
+    fn signal_speeds(
+        left: Self::Primitive,
+        right: Self::Primitive,
+        parameters: &Self::Parameters,
+    ) -> SignalSpeeds;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Direction;
+
+    /// A vector whose components are distinct, so a permutation that moves one is seen.
+    const GLOBAL: [f64; 3] = [1.5, -2.25, 0.1];
+
+    fn bits(vector: [f64; 3]) -> [u64; 3] {
+        vector.map(f64::to_bits)
+    }
+
+    // Goal: the face frame starts with the component along the face normal, and the transverse
+    // components follow in cyclic order: y, z for an x face; z, x for a y face; x, y for a z face.
+    #[test]
+    fn permutation_puts_the_normal_component_first() {
+        let [along_x, along_y, along_z] = GLOBAL;
+        let face_x = Direction::AlongX.to_face_frame(GLOBAL);
+        let face_y = Direction::AlongY.to_face_frame(GLOBAL);
+        let face_z = Direction::AlongZ.to_face_frame(GLOBAL);
+        assert_eq!(bits(face_x), bits([along_x, along_y, along_z]), "x face: x, then y, z");
+        assert_eq!(bits(face_y), bits([along_y, along_z, along_x]), "y face: y, then z, x");
+        assert_eq!(bits(face_z), bits([along_z, along_x, along_y]), "z face: z, then x, y");
+    }
+
+    // Goal: the permutation is exact. Into the face frame and back gives the same bits in every
+    // direction, and so does the reverse order, including for signed zero and the extremes.
+    #[test]
+    fn permutation_round_trips_exactly() {
+        let vectors = [GLOBAL, [-0.0, f64::MIN_POSITIVE, f64::MAX], [1.0e-310, -1.0e300, 3.0]];
+        for direction in Direction::ALL {
+            for vector in vectors {
+                let face = direction.to_face_frame(vector);
+                let global = direction.to_global_frame(vector);
+                assert_eq!(
+                    bits(direction.to_global_frame(face)),
+                    bits(vector),
+                    "global to face and back, {direction:?}",
+                );
+                assert_eq!(
+                    bits(direction.to_face_frame(global)),
+                    bits(vector),
+                    "face to global and back, {direction:?}",
+                );
+            }
+        }
+    }
+
+    // Goal: the rotation that maps x to y and y to z maps the face frame of an x face onto that
+    // of a y face, and so on cyclically, which is what makes a rotated problem give the same
+    // bits (`docs/ARCHITECTURE.md`, § 7.4).
+    #[test]
+    fn cyclic_rotation_of_the_axes_keeps_the_face_frame() {
+        let [along_x, along_y, along_z] = GLOBAL;
+        let face_x = Direction::AlongX.to_face_frame(GLOBAL);
+        let rotated = [along_z, along_x, along_y];
+        let face_y = Direction::AlongY.to_face_frame(rotated);
+        assert_eq!(bits(face_y), bits(face_x), "x rotated onto y");
+        let rotated_twice = [along_y, along_z, along_x];
+        let face_z = Direction::AlongZ.to_face_frame(rotated_twice);
+        assert_eq!(bits(face_z), bits(face_x), "x rotated onto z");
+    }
+}
