@@ -35,6 +35,7 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
         let speeds = E::signal_speeds(left, right, parameters);
         debug_assert!(speeds.slowest <= speeds.fastest, "the fan's bounds must be ordered");
         let speed = speeds.slowest.abs().max(speeds.fastest.abs());
+        debug_assert!(speed.is_finite(), "the LLF speed must be finite");
         debug_assert!(
             speed >= E::signal_speed_max(left, parameters),
             "the LLF speed must bound the left state's signal speed",
@@ -59,7 +60,8 @@ mod tests {
     use crate::system::{Direction, EquationSystem, FaceFrame, SignalSpeeds, WaveSpeedBounds};
 
     /// Linear advection whose bounds on the fan are whatever its parameters report, so that a
-    /// test can hand LLF bounds that are wrong.
+    /// test can hand LLF bounds that are wrong. Its bound on a state's signal speed,
+    /// |a·n| |u|, grows with the state, so that a test can make only one side's bound fail.
     #[derive(Clone, Copy, Debug)]
     struct Misreported;
 
@@ -106,7 +108,7 @@ mod tests {
         }
 
         fn signal_speed_max(primitive: Scalar, parameters: &MisreportedParameters) -> f64 {
-            Advection::signal_speed_max(primitive, &parameters.advection)
+            Advection::signal_speed_max(primitive, &parameters.advection) * primitive.value.abs()
         }
     }
 
@@ -179,7 +181,8 @@ mod tests {
 
     // Goal: mirror symmetry. Reflecting the problem swaps the states and reverses the speed, and
     // the flux must reverse with it bitwise: F(u_l, u_r; a) = −F(u_r, u_l; −a). The data round,
-    // so the identity holds only if LLF treats both sides alike in every operation.
+    // so the identity holds only if LLF treats both sides alike in every operation. A flux of
+    // exactly zero would be the one exception, +0 against −0, and no case here gives one.
     #[test]
     fn llf_is_antisymmetric_under_mirroring() {
         let pairs = [(0.1, 0.7), (-1.3, 2.9), (1.0e-3, 1.0e3), (0.3, 0.3)];
@@ -192,30 +195,58 @@ mod tests {
         }
     }
 
-    /// The LLF flux of [`Misreported`] at unit states, with velocity 2 along the normal and the
-    /// fan's bounds reported as `speeds`.
-    fn misreported_flux(speeds: SignalSpeeds) -> f64 {
-        let parameters = MisreportedParameters { advection: along_x(2.0), speeds };
-        let state = Scalar { value: 1.0 };
-        <LocalLaxFriedrichs as RiemannSolver<Misreported>>::flux(state, state, &parameters).value
+    /// The LLF flux of [`Misreported`] between `left` and `right`, with velocity `speed` along
+    /// the normal and the fan's bounds reported as `speeds`.
+    fn misreported_flux(left: f64, right: f64, speed: f64, speeds: SignalSpeeds) -> f64 {
+        let parameters = MisreportedParameters { advection: along_x(speed), speeds };
+        let flux = <LocalLaxFriedrichs as RiemannSolver<Misreported>>::flux(
+            Scalar { value: left },
+            Scalar { value: right },
+            &parameters,
+        );
+        flux.value
+    }
+
+    // Goal: s is the larger magnitude of the two bounds, whichever of them it is. On two
+    // one-sided fans, one whose larger magnitude is the fastest and one whose larger magnitude
+    // is the slowest, LLF uses s = 5. The data are dyadic, so the expected fluxes are exact:
+    // ½ (2 + 4) − ½ · 5 · (2 − 1) = 0.5 for a = 2, and ½ (−2 − 4) − ½ · 5 · (2 − 1) = −5.5
+    // for a = −2.
+    #[test]
+    fn llf_speed_is_the_larger_magnitude_of_the_bounds() {
+        let positive = SignalSpeeds { slowest: 2.0, fastest: 5.0 };
+        let negative = SignalSpeeds { slowest: -5.0, fastest: -2.0 };
+        let from_fastest = misreported_flux(1.0, 2.0, 2.0, positive);
+        let from_slowest = misreported_flux(1.0, 2.0, -2.0, negative);
+        assert_eq!(from_fastest.to_bits(), 0.5_f64.to_bits(), "fan in [2, 5]");
+        assert_eq!(from_slowest.to_bits(), (-5.5_f64).to_bits(), "fan in [-5, -2]");
     }
 
     // Goal: bounds that understate the signal speed are rejected (checked builds). The system
-    // moves at 2 but reports a fan within [−1, 1], so LLF's speed 1 is below the bound
-    // `signal_speed_max` gives (TIGER_STYLE.md, Physical admissibility).
+    // moves at 2 but reports a fan within [−1, 1], so LLF's speed 1 is below the bound 2 that
+    // `signal_speed_max` gives for the left state (TIGER_STYLE.md, Physical admissibility).
     #[test]
     #[should_panic(expected = "the LLF speed must bound the left state's signal speed")]
     fn a_speed_below_the_bound_is_rejected() {
-        let flux = misreported_flux(SignalSpeeds { slowest: -1.0, fastest: 1.0 });
+        let flux = misreported_flux(1.0, 1.0, 2.0, SignalSpeeds { slowest: -1.0, fastest: 1.0 });
         unreachable!("LLF must panic, not return {flux}");
     }
 
-    // Goal: the negative space of the same check. Bounds that reach the signal speed exactly,
-    // or exceed it, pass.
+    // Goal: the same check on the right state (checked builds). With states 1 and 3 at speed 2,
+    // the bounds are 2 and 6, so LLF's speed 4 bounds the left state and not the right one.
+    #[test]
+    #[should_panic(expected = "the LLF speed must bound the right state's signal speed")]
+    fn a_speed_below_the_right_bound_is_rejected() {
+        let flux = misreported_flux(1.0, 3.0, 2.0, SignalSpeeds { slowest: -4.0, fastest: 4.0 });
+        unreachable!("LLF must panic, not return {flux}");
+    }
+
+    // Goal: the positive space of the same check. Bounds that reach the signal speed exactly,
+    // or exceed it, pass, and LLF gives the physical flux of the equal states.
     #[test]
     fn a_speed_at_or_above_the_bound_is_accepted() {
-        let exact = misreported_flux(SignalSpeeds { slowest: 2.0, fastest: 2.0 });
-        let wider = misreported_flux(SignalSpeeds { slowest: -3.0, fastest: 2.0 });
+        let exact = misreported_flux(1.0, 1.0, 2.0, SignalSpeeds { slowest: 2.0, fastest: 2.0 });
+        let wider = misreported_flux(1.0, 1.0, 2.0, SignalSpeeds { slowest: -3.0, fastest: 2.0 });
         assert_eq!(exact.to_bits(), 2.0_f64.to_bits(), "bounds equal to the speed");
         assert_eq!(wider.to_bits(), 2.0_f64.to_bits(), "bounds wider than the speed");
     }
@@ -225,7 +256,17 @@ mod tests {
     #[test]
     #[should_panic(expected = "the fan's bounds must be ordered")]
     fn inverted_bounds_are_rejected() {
-        let flux = misreported_flux(SignalSpeeds { slowest: 3.0, fastest: 2.0 });
+        let flux = misreported_flux(1.0, 1.0, 2.0, SignalSpeeds { slowest: 3.0, fastest: 2.0 });
+        unreachable!("LLF must panic, not return {flux}");
+    }
+
+    // Goal: infinite bounds are rejected at the face (checked builds). They pass both bound
+    // checks, and LLF would then return NaN or an infinite flux.
+    #[test]
+    #[should_panic(expected = "the LLF speed must be finite")]
+    fn infinite_bounds_are_rejected() {
+        let speeds = SignalSpeeds { slowest: f64::NEG_INFINITY, fastest: f64::INFINITY };
+        let flux = misreported_flux(1.0, 1.0, 2.0, speeds);
         unreachable!("LLF must panic, not return {flux}");
     }
 }
