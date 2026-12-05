@@ -77,7 +77,7 @@ impl Outcome {
     }
 
     /// The outcome that `word` names, if any.
-    fn of(word: &str) -> Option<Self> {
+    fn of_word(word: &str) -> Option<Self> {
         [Self::Fires, Self::Passes].into_iter().find(|outcome| outcome.word() == word)
     }
 }
@@ -117,32 +117,32 @@ pub(crate) fn generate(root: &Path) -> Result<Snapshots, String> {
         snapshots.entry(rule.id.to_owned()).or_default().kind = Some(format!("{:?}", rule.kind));
     }
     let path_bans = PATH_BANS.iter().map(|ban| Ban {
-        id: ban.id.to_owned(),
+        identifier: ban.id.to_owned(),
         banned: vec![ban.segment.to_owned()],
         allowed: ban.allowed.iter().map(|entry| (*entry).to_owned()).collect(),
         scope: format!("{:?}", ban.scope),
         table: "PATH_BANS".to_owned(),
     });
     let macro_bans = MACRO_BANS.iter().map(|ban| Ban {
-        id: ban.id.to_owned(),
+        identifier: ban.id.to_owned(),
         banned: ban.names.iter().map(|name| (*name).to_owned()).collect(),
         allowed: ban.allowed.iter().map(|entry| (*entry).to_owned()).collect(),
         scope: format!("{:?}", ban.scope),
         table: "MACRO_BANS".to_owned(),
     });
     for ban in path_bans.chain(macro_bans) {
-        snapshots.entry(ban.id.clone()).or_default().bans.push(ban);
+        snapshots.entry(ban.identifier.clone()).or_default().bans.push(ban);
     }
     let nowhere = absent_root(root);
     for fixture in &fixtures {
-        record(&nowhere, fixture, snapshots.entry(fixture.id.clone()).or_default());
+        record(&nowhere, fixture, snapshots.entry(fixture.identifier.clone()).or_default());
     }
     let ids: BTreeSet<String> = registry::rule_ids()
         .map(str::to_owned)
-        .chain(fixtures.iter().map(|fixture| fixture.id.clone()))
+        .chain(fixtures.iter().map(|fixture| fixture.identifier.clone()))
         .collect();
     assert!(snapshots.keys().eq(ids.iter()), "one snapshot a rule and a case");
-    assert!(snapshots.keys().all(|id| is_word(id)), "rule ids are single words");
+    assert!(snapshots.keys().all(|rule_id| is_word(rule_id)), "rule ids are single words");
     Ok(snapshots)
 }
 
@@ -195,7 +195,10 @@ fn class_paths(virtual_path: &Path) -> Vec<PathBuf> {
         .map(|directory| Path::new(directory).join(format!("{CLASS_STEM}{kind}")))
         .filter(|path| path != virtual_path)
         .collect();
-    assert!(CLASS_DIRECTORIES.is_sorted_by(|a, b| a < b), "distinct class directories");
+    assert!(
+        CLASS_DIRECTORIES.is_sorted_by(|left, right| left < right),
+        "distinct class directories"
+    );
     paths
 }
 
@@ -226,11 +229,11 @@ fn list_items(field: &str) -> Vec<String> {
     if field == "-" { Vec::new() } else { field.split(',').map(str::to_owned).collect() }
 }
 
-/// The text of the snapshot file of `id`.
-fn render(id: &str, snapshot: &Snapshot) -> String {
-    assert!(is_word(id), "a rule id is one word: {id}");
+/// The text of the snapshot file of `rule_id`.
+fn render(rule_id: &str, snapshot: &Snapshot) -> String {
+    assert!(is_word(rule_id), "a rule id is one word: {rule_id}");
     let mut text = format!(
-        "# What tidy reports on the cases of `{id}`, and its table rows. Written by\n\
+        "# What tidy reports on the cases of `{rule_id}`, and its table rows. Written by\n\
          # `{UPDATE}` (ADR-20261204-1253); do not edit it by hand.\n"
     );
     let mut line = |words: &[&str]| {
@@ -263,16 +266,16 @@ fn render(id: &str, snapshot: &Snapshot) -> String {
     text
 }
 
-/// Reads the snapshot file of `id` back, as [`render`] writes it.
+/// Reads the snapshot file of `rule_id` back, as [`render`] writes it.
 ///
 /// # Errors
 ///
 /// Returns the first line that is not in the form [`render`] writes.
-fn parse(id: &str, text: &str) -> Result<Snapshot, String> {
+fn parse(rule_id: &str, text: &str) -> Result<Snapshot, String> {
     let mut snapshot = Snapshot::default();
     for (index, line) in text.lines().enumerate().filter(|(_, line)| !line.starts_with('#')) {
         let words: Vec<&str> = line.split(' ').collect();
-        let named = words.first().and_then(|word| Outcome::of(word));
+        let named = words.first().and_then(|word| Outcome::of_word(word));
         match (words.as_slice(), named) {
             (["rule", kind], _) => snapshot.kind = Some((*kind).to_owned()),
             (["ban", table, scope, banned_field, allowed_field], _) => {
@@ -282,15 +285,15 @@ fn parse(id: &str, text: &str) -> Result<Snapshot, String> {
                     return Err(format!("line {}: a ban without its lists", index + 1));
                 };
                 snapshot.bans.push(Ban {
-                    id: id.to_owned(),
+                    identifier: rule_id.to_owned(),
                     banned: list_items(banned),
                     allowed: list_items(allowed),
                     scope: (*scope).to_owned(),
                     table: (*table).to_owned(),
                 });
             }
-            ([HOME, word, path], None) if Outcome::of(word).is_some() => {
-                let outcome = Outcome::of(word).expect("the guard found the outcome");
+            ([HOME, word, path], None) if Outcome::of_word(word).is_some() => {
+                let outcome = Outcome::of_word(word).expect("the guard found the outcome");
                 let _old = snapshot.homes.insert(outcome, (*path).to_owned());
             }
             ([_, "tree"], Some(outcome)) => {
@@ -315,14 +318,17 @@ fn parse(id: &str, text: &str) -> Result<Snapshot, String> {
 
 /// The registry rows that `snapshots` record, for [`source::loosened_rows`].
 fn registry_of(snapshots: &Snapshots) -> Registry {
-    let rules = snapshots
-        .iter()
-        .filter_map(|(id, snapshot)| snapshot.kind.clone().map(|kind| (id.clone(), kind)));
+    let rules = snapshots.iter().filter_map(|(rule_id, snapshot)| {
+        snapshot.kind.clone().map(|kind| (rule_id.clone(), kind))
+    });
     let registry = Registry {
         rules: rules.collect(),
         bans: snapshots.values().flat_map(|snapshot| snapshot.bans.clone()).collect(),
     };
-    assert!(registry.ids().iter().all(|id| snapshots.contains_key(id)), "rows of known ids");
+    assert!(
+        registry.ids().iter().all(|rule_id| snapshots.contains_key(rule_id)),
+        "rows of known ids"
+    );
     registry
 }
 
@@ -337,16 +343,16 @@ pub(crate) fn loosenings(base: &Snapshots, head: &Snapshots) -> Vec<String> {
     let rows = source::loosened_rows(&registry_of(base), &registry_of(head));
     let mut found: Vec<String> = rows.into_iter().map(|finding| finding.message).collect();
     let empty = Snapshot::default();
-    for (id, before) in base {
-        let after = head.get(id).unwrap_or(&empty);
-        found.extend(cell_loosenings(id, before, after));
+    for (rule_id, before) in base {
+        let after = head.get(rule_id).unwrap_or(&empty);
+        found.extend(cell_loosenings(rule_id, before, after));
     }
     assert!(found.iter().all(|message| !message.is_empty()), "every loosening says what");
     found
 }
 
-/// The ways in which the cases of `id` in `after` loosen those in `before` ([`loosenings`]).
-fn cell_loosenings(id: &str, before: &Snapshot, after: &Snapshot) -> Vec<String> {
+/// The ways in which the cases of `rule_id` in `after` loosen those in `before` ([`loosenings`]).
+fn cell_loosenings(rule_id: &str, before: &Snapshot, after: &Snapshot) -> Vec<String> {
     let mut found = Vec::new();
     for outcome in &before.tree {
         let at_home = after.cells.get(&(*outcome, HOME.to_owned()));
@@ -354,11 +360,11 @@ fn cell_loosenings(id: &str, before: &Snapshot, after: &Snapshot) -> Vec<String>
             continue;
         }
         match (outcome, at_home) {
-            (_, None) => found.push(format!("the {} case of `{id}` is gone", outcome.word())),
-            (Outcome::Fires, Some(pairs)) if !pairs.iter().any(|(rule, _)| rule == id) => {
+            (_, None) => found.push(format!("the {} case of `{rule_id}` is gone", outcome.word())),
+            (Outcome::Fires, Some(pairs)) if !pairs.iter().any(|(rule, _)| rule == rule_id) => {
                 found.push(format!(
-                    "the firing case of `{id}` was left to the ratchet and now does not report \
-                     `{id}` at its own path"
+                    "the firing case of `{rule_id}` was left to the ratchet and now does not \
+                     report `{rule_id}` at its own path"
                 ));
             }
             (Outcome::Fires | Outcome::Passes, Some(_)) => {}
@@ -374,14 +380,15 @@ fn cell_loosenings(id: &str, before: &Snapshot, after: &Snapshot) -> Vec<String>
                 if !missing.is_empty() {
                     let listed = pairs_text(&missing);
                     found.push(format!(
-                        "the firing case of `{id}` at {path} no longer reports {listed}"
+                        "the firing case of `{rule_id}` at {path} no longer reports {listed}"
                     ));
                 }
             }
             Outcome::Passes if now != Some(pairs) => {
-                let (was, is) = (pairs_text(pairs), now.map_or("no line".to_owned(), pairs_text));
+                let (was, now_text) =
+                    (pairs_text(pairs), now.map_or("no line".to_owned(), pairs_text));
                 found.push(format!(
-                    "the passing case of `{id}` at {path} reported {was} and now {is}"
+                    "the passing case of `{rule_id}` at {path} reported {was} and now {now_text}"
                 ));
             }
             Outcome::Passes => {}
@@ -456,7 +463,7 @@ pub(crate) fn sync(root: &Path, mode: Mode) -> Result<SyncReport, String> {
     let fresh = generate(root)?;
     let files: BTreeMap<String, String> = fresh
         .iter()
-        .map(|(id, snapshot)| (format!("{id}{SUFFIX}"), render(id, snapshot)))
+        .map(|(rule_id, snapshot)| (format!("{rule_id}{SUFFIX}"), render(rule_id, snapshot)))
         .collect();
     let old = committed(root)?;
     let names: BTreeSet<&String> = files.keys().chain(old.keys()).collect();
@@ -465,9 +472,9 @@ pub(crate) fn sync(root: &Path, mode: Mode) -> Result<SyncReport, String> {
     let mut base = Snapshots::new();
     let mut report = SyncReport { stale, ..SyncReport::default() };
     for (name, text) in &old {
-        let id = name.strip_suffix(SUFFIX).expect("a committed snapshot ends in the suffix");
-        match parse(id, text) {
-            Ok(snapshot) => drop(base.insert(id.to_owned(), snapshot)),
+        let rule_id = name.strip_suffix(SUFFIX).expect("a committed snapshot ends in the suffix");
+        match parse(rule_id, text) {
+            Ok(snapshot) => drop(base.insert(rule_id.to_owned(), snapshot)),
             Err(problem) => report.loosenings.push(format!(
                 "{FIXTURE_DIRECTORY}/{name} cannot be read ({problem}), so whether this loosens \
                  it is not known"
@@ -611,9 +618,13 @@ mod tests {
     fn snapshots_round_trip() {
         let snapshots = generate(&crate::workspace_root()).expect("the fixtures read");
         assert!(snapshots.len() > 30, "every rule has a snapshot");
-        for (id, snapshot) in &snapshots {
-            let text = render(id, snapshot);
-            assert_eq!(&parse(id, &text).expect("a written snapshot reads"), snapshot, "{text}");
+        for (rule_id, snapshot) in &snapshots {
+            let text = render(rule_id, snapshot);
+            assert_eq!(
+                &parse(rule_id, &text).expect("a written snapshot reads"),
+                snapshot,
+                "{text}"
+            );
         }
         assert!(parse("a", "rule Source\nfires a.rs x y\n").is_err(), "a line number is a number");
         assert!(parse("a", "fires\n").is_err(), "a line names its path");

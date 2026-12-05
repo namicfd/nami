@@ -126,6 +126,10 @@ too_many_arguments = "warn"
 let_underscore_untyped = "warn"
 renamed_function_params = "warn"
 
+# Names (ADR-0033, point 3): no name shorter than three characters but the equation symbols,
+# which `clippy.toml` lists. Tidy's `abbreviation` forbids the abbreviations (ADR-20261204-1501).
+min_ident_chars = "warn"
+
 # Integer division (ADR-0033, point 2): no `/` or `%` on integers. `div_ceil`, `div_euclid`,
 # `rem_euclid` or `base`'s `div_exact` say which rounding the code means.
 integer_division_remainder_used = "warn"

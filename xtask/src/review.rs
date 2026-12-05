@@ -55,7 +55,7 @@
 
 use std::{env, fs};
 
-use crate::{issue, json, pr};
+use crate::{issue, json, pull_request};
 
 pub mod findings;
 pub mod forge;
@@ -71,7 +71,7 @@ use forge::{ChangedFile, Forge, IssueHistory, OpenThread, Poster, PullComment, P
 use placement::Commentable;
 use scope::Scope;
 
-use crate::issue::github::Gh;
+use crate::issue::github::GitHubCli;
 use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
 use crate::task::plan::{self, Task};
 
@@ -129,8 +129,8 @@ pub fn run(arguments: &[&str]) -> ExitCode {
 
 /// The client for every read, which never sees [`REVIEW_TOKEN`], and the one that writes as
 /// the reviewer app with it (ADR-0023, rule 2).
-fn clients(root: &Path) -> (Gh, Gh) {
-    (Gh::new(root).hiding(REVIEW_TOKEN), Gh::with_token_from(root, REVIEW_TOKEN))
+fn clients(root: &Path) -> (GitHubCli, GitHubCli) {
+    (GitHubCli::new(root).hiding(REVIEW_TOKEN), GitHubCli::with_token_from(root, REVIEW_TOKEN))
 }
 
 /// Runs one command with `clients` as [`clients`] returns them, wired as in production: the
@@ -282,8 +282,8 @@ pub const HOLD_LABEL: &str = "changes-results";
 pub enum Selection {
     /// The model reviews it: an open, ready pull request into `main`, from a branch of this
     /// repository, by the bot or a code owner, whose `ci` passed on its current head.
-    Ai,
-    /// The model reviews it as [`Selection::Ai`], and the app posts the findings, but never
+    Model,
+    /// The model reviews it as [`Selection::Model`], and the app posts the findings, but never
     /// approves: it is labelled [`HOLD_LABEL`], and waits for a human.
     Held,
     /// Nothing runs, for this reason.
@@ -296,7 +296,7 @@ impl Selection {
     #[must_use]
     pub fn output(&self) -> String {
         let (kind, reason) = match self {
-            Self::Ai => ("ai", "a trusted author's pull request"),
+            Self::Model => ("ai", "a trusted author's pull request"),
             Self::Held => (
                 "ai",
                 "a trusted author's pull request, labelled `changes-results`: the review posts \
@@ -340,7 +340,7 @@ pub fn select(
     }
     let by_agents = pull.author == BOT_LOGIN && pull.author_is_app;
     if by_agents || (!pull.author_is_app && trust.is_owner(&pull.author)) {
-        return Ok(if is_held(&pull) { Selection::Held } else { Selection::Ai });
+        return Ok(if is_held(&pull) { Selection::Held } else { Selection::Model });
     }
     skip("only pull requests by nami-agent[bot] or a code owner are reviewed")
 }
@@ -471,12 +471,12 @@ fn describe_scope(branch: &str, tasks: &[Task]) -> Option<String> {
     if branch.starts_with("req/") {
         return Some(format!("- Requested work: no plan task; {summary}.\n"));
     }
-    let id = branch.strip_prefix("task/")?;
+    let task_id = branch.strip_prefix("task/")?;
     let none = format!(
         "- Task: none. The branch names neither an issue nor a task that a plan on `main` \
          defines, so there is no plan section and no `owner_paths`: {summary}.\n"
     );
-    match issue::number_of_id(id) {
+    match issue::number_of_id(task_id) {
         Ok(Some(issue)) => {
             return Some(format!(
                 "- Issue: #{issue}, which the branch fixes. An issue's branch has no plan section \
@@ -488,14 +488,14 @@ fn describe_scope(branch: &str, tasks: &[Task]) -> Option<String> {
         Err(_) => return Some(none),
         Ok(None) => {}
     }
-    let Some(task) = tasks.iter().find(|task| task.id == id) else {
+    let Some(task) = tasks.iter().find(|task| task.identifier == task_id) else {
         return Some(none);
     };
     let plan_file = task.file.with_file_name("plan.md");
     let line = format!(
         "- Task: `{0}`. Its section is `### {0}` in `{1}`, and its `owner_paths` are in `{2}`, \
          in the tree.\n",
-        task.id,
+        task.identifier,
         plan_file.display(),
         task.file.display()
     );
@@ -528,7 +528,7 @@ fn describe_threads(threads: &[OpenThread], trust: &Trust) -> String {
         };
         parts.push(format!(
             "\n## Thread `{}`, `{}`, {line}{resolved}\n\n{finding}\n",
-            thread.id, thread.path
+            thread.identifier, thread.path
         ));
         let trusted: Vec<_> = thread
             .replies
@@ -652,7 +652,7 @@ const TITLE_MAX: usize = 120;
 ///
 /// With them the lead can close a thread whose fix is a filed issue (see [`describe_issues`]).
 fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
-    let numbers = pr::follow_up_numbers(body);
+    let numbers = pull_request::follow_up_numbers(body);
     if numbers.is_empty() {
         return "The description lists no follow-up issue.\n".to_owned();
     }
@@ -673,7 +673,7 @@ fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
 /// So, while that setting holds, a closing word in a commit message, which this does not read,
 /// closes nothing, except through a co-author trailer: the known limit in the module doc.
 fn describe_mentions(forge: &dyn Forge, trust: &Trust, pull: &PullFacts) -> String {
-    let numbers = pr::mentioned_numbers(&format!("{}\n\n{}", pull.title, pull.body));
+    let numbers = pull_request::mentioned_numbers(&format!("{}\n\n{}", pull.title, pull.body));
     assert!(numbers.is_sorted(), "one line per issue, in order");
     if numbers.is_empty() {
         return "The title and description mention no issue.\n".to_owned();
@@ -869,11 +869,11 @@ fn post(
     if held {
         assert_eq!(decision.event, "COMMENT", "a pull request labelled `{HOLD_LABEL}` is held");
     }
-    for id in &decision.reopen {
-        poster.unresolve(id)?;
+    for thread_id in &decision.reopen {
+        poster.unresolve(thread_id)?;
     }
-    for id in &decision.resolve {
-        poster.resolve(id)?;
+    for thread_id in &decision.resolve {
+        poster.resolve(thread_id)?;
     }
     let request = forge::review_request(head, decision.event, &decision.body, &decision.comments);
     let url = poster.review(number, &request)?;
@@ -952,7 +952,7 @@ fn reopened(threads: &[OpenThread]) -> Vec<String> {
     let ids: Vec<String> = threads
         .iter()
         .filter(|thread| thread.resolved_by_other)
-        .map(|thread| thread.id.clone())
+        .map(|thread| thread.identifier.clone())
         .collect();
     assert!(ids.len() <= threads.len(), "only threads that are open");
     ids
@@ -1012,12 +1012,13 @@ pub fn decide(found: &Findings, threads: &[OpenThread], diff: &Diff<'_>, cost: &
     }
     // A thread whose finding was withheld, because someone else edited it, is never resolved:
     // the model did not see it, so its word that it is fixed counts for nothing.
-    let is_open =
-        |id: &String| threads.iter().any(|thread| &thread.id == id && !thread.body_edited_by_other);
+    let is_open = |thread_id: &String| {
+        threads.iter().any(|thread| &thread.identifier == thread_id && !thread.body_edited_by_other)
+    };
     let resolve: Vec<String> =
-        found.fixed_threads.iter().filter(|id| is_open(id)).cloned().collect();
+        found.fixed_threads.iter().filter(|thread_id| is_open(thread_id)).cloned().collect();
     let ignored = found.fixed_threads.len() - resolve.len();
-    let still_open = threads.iter().filter(|thread| !resolve.contains(&thread.id)).count();
+    let still_open = threads.iter().filter(|thread| !resolve.contains(&thread.identifier)).count();
     let mut comments = Vec::new();
     for finding in &found.blocking {
         let Some(placed) = placement::place(diff.files, &finding.path, finding.line) else {

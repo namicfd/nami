@@ -152,12 +152,14 @@ pub fn placements(ground: &Ground<'_>, case: &Case<'_>, rng: &mut Rng) -> Vec<Pa
     assert!(is_plain_relative(virtual_path), "a case's path stays inside the tree");
     let name = virtual_path.file_name().map_or_default(|name| name.to_string_lossy());
     let wanted = suffix(&name).to_owned();
-    let scope = Scope::of(virtual_path);
+    let scope = Scope::of_path(virtual_path);
     let same_kind: Vec<PathBuf> = files
         .iter()
         .map(PathBuf::from)
-        .filter(|file| file.file_name().is_some_and(|n| suffix(&n.to_string_lossy()) == wanted))
-        .filter(|file| file != virtual_path && Scope::of(file) == scope)
+        .filter(|file| {
+            file.file_name().is_some_and(|file_name| suffix(&file_name.to_string_lossy()) == wanted)
+        })
+        .filter(|file| file != virtual_path && Scope::of_path(file) == scope)
         .filter(|file| tidy::is_walked(tree, file))
         .collect();
     let new_files: Vec<PathBuf> = files
@@ -166,7 +168,7 @@ pub fn placements(ground: &Ground<'_>, case: &Case<'_>, rng: &mut Rng) -> Vec<Pa
         .collect::<BTreeSet<_>>()
         .into_iter()
         .map(|directory| directory.join(format!("{}{wanted}", rng.stem())))
-        .filter(|file| wanted.starts_with('.') && Scope::of(file) == scope)
+        .filter(|file| wanted.starts_with('.') && Scope::of_path(file) == scope)
         .filter(|file| tidy::is_walked(tree, file))
         .collect();
     let mut chosen = vec![virtual_path.to_path_buf()];
@@ -176,7 +178,7 @@ pub fn placements(ground: &Ground<'_>, case: &Case<'_>, rng: &mut Rng) -> Vec<Pa
         }
     }
     assert!(
-        chosen.iter().all(|path| is_plain_relative(path) && Scope::of(path) == scope),
+        chosen.iter().all(|path| is_plain_relative(path) && Scope::of_path(path) == scope),
         "every placement stays inside the tree, in the case's scope"
     );
     chosen

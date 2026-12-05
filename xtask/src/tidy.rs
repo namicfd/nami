@@ -15,7 +15,7 @@
 //! the reader how to fix it.
 
 use crate::adr;
-use crate::adr::id::AdrId;
+use crate::adr::identifier::AdrId;
 use crate::task::plan;
 
 mod assertions;
@@ -220,7 +220,7 @@ pub enum Scope {
 impl Scope {
     /// Classifies a path relative to the workspace root.
     #[must_use]
-    pub fn of(relative: &Path) -> Self {
+    pub fn of_path(relative: &Path) -> Self {
         if relative == Path::new(INDEX_MODULE) {
             Self::IndexModule
         } else if relative.starts_with("crates/kernels") {
@@ -275,7 +275,7 @@ enum FileKind {
 
 impl FileKind {
     /// Classifies a path relative to the workspace root.
-    fn of(relative: &Path) -> Self {
+    fn of_path(relative: &Path) -> Self {
         let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
         let directory = relative.parent().unwrap_or_else(|| Path::new(""));
         if workspace::is_snapshot_draft(relative) {
@@ -433,7 +433,9 @@ fn check_parts(
         !is_foreign || !violations.iter().any(|violation| is_registry_bound(violation.rule)),
         "a foreign gate skips the rules that are bound to the registry"
     );
-    violations.sort_by(|a, b| (&a.path, a.line, a.rule).cmp(&(&b.path, b.line, b.rule)));
+    violations.sort_by(|left, right| {
+        (&left.path, left.line, left.rule).cmp(&(&right.path, right.line, right.rule))
+    });
     Ok(violations)
 }
 
@@ -490,7 +492,7 @@ fn check_files(
     };
     let mut violations = Vec::new();
     for relative in paths {
-        let kind = FileKind::of(relative);
+        let kind = FileKind::of_path(relative);
         let text = if kind.reads_text() {
             fs::read_to_string(root.join(relative))?
         } else {
@@ -536,7 +538,7 @@ fn check_file(
     assert!(relative.is_relative(), "the path must be relative to the workspace root");
     let mut report =
         FileReport { violations: Vec::new(), stats: AssertionStats::zero(), expect_count: 0 };
-    match FileKind::of(relative) {
+    match FileKind::of_path(relative) {
         FileKind::RustSource => {
             (report.violations, report.stats) = check_rust_source(relative, text);
             report.expect_count = workspace::expect_count(text);
@@ -585,7 +587,7 @@ fn check_file(
 /// Checks one Rust source file. Returns its violations and its assertion statistics.
 #[must_use]
 pub fn check_rust_source(relative: &Path, text: &str) -> (Vec<Violation>, AssertionStats) {
-    let scope = Scope::of(relative);
+    let scope = Scope::of_path(relative);
     let mut violations = text::check(relative, text);
     let report = rust_source::check(relative, text, scope);
     violations.extend(report.violations);
@@ -733,9 +735,9 @@ mod tests {
         scratch
     }
 
-    fn task_json(id: &str, depends_on: &str, owner_path: &str) -> String {
+    fn task_json(task_id: &str, depends_on: &str, owner_path: &str) -> String {
         format!(
-            "{{\"id\": \"{id}\", \"title\": \"A task\", \"depends_on\": [{depends_on}], \
+            "{{\"id\": \"{task_id}\", \"title\": \"A task\", \"depends_on\": [{depends_on}], \
              \"owner_paths\": [\"{owner_path}\"], \"acceptance\": [\"a_test\"], \
              \"passes\": false}}"
         )
@@ -835,10 +837,14 @@ mod tests {
         scratch.write(style_guide::STYLE_GUIDE, "## Rules\n\n- A rule. `[review]`\n");
         let tasks: Vec<String> = registry::PLANNED
             .iter()
-            .map(|planned| task_json(planned.id, "", &format!("crates/{}", planned.id)))
+            .map(|planned| {
+                task_json(planned.identifier, "", &format!("crates/{}", planned.identifier))
+            })
             .collect();
-        let sections: Vec<String> =
-            registry::PLANNED.iter().map(|planned| format!("### {}\n", planned.id)).collect();
+        let sections: Vec<String> = registry::PLANNED
+            .iter()
+            .map(|planned| format!("### {}\n", planned.identifier))
+            .collect();
         scratch.write("docs/exec-plans/active/all/plan.md", &sections.concat());
         scratch.write(
             "docs/exec-plans/active/all/tasks.json",
@@ -898,7 +904,9 @@ mod tests {
         assert!(references.iter().all(cited), "the references part reports only citations");
         assert!(!sources.iter().chain(documents).any(cited), "citations are judged once");
         let mut merged = parts.concat();
-        merged.sort_by(|a, b| (&a.path, a.line, a.rule).cmp(&(&b.path, b.line, b.rule)));
+        merged.sort_by(|left, right| {
+            (&left.path, left.line, left.rule).cmp(&(&right.path, right.line, right.rule))
+        });
         assert_eq!(merged, check(tree.root()).unwrap(), "the parts are the whole check");
         let names = ["sources", "documents", "references"];
         assert_eq!(Part::ALL.map(Some), names.map(Part::parse), "each part has its name");
@@ -1021,10 +1029,10 @@ mod tests {
     // Goal: paths map to the scopes whose rules apply to them.
     #[test]
     fn scopes_follow_the_crate_layout() {
-        assert_eq!(Scope::of(Path::new("crates/base/src/index.rs")), Scope::IndexModule);
-        assert_eq!(Scope::of(Path::new("crates/base/src/lib.rs")), Scope::Crate);
-        assert_eq!(Scope::of(Path::new("crates/kernels/src/reduce.rs")), Scope::Kernels);
-        assert_eq!(Scope::of(Path::new("xtask/src/tidy.rs")), Scope::Tooling);
+        assert_eq!(Scope::of_path(Path::new("crates/base/src/index.rs")), Scope::IndexModule);
+        assert_eq!(Scope::of_path(Path::new("crates/base/src/lib.rs")), Scope::Crate);
+        assert_eq!(Scope::of_path(Path::new("crates/kernels/src/reduce.rs")), Scope::Kernels);
+        assert_eq!(Scope::of_path(Path::new("xtask/src/tidy.rs")), Scope::Tooling);
     }
 
     // Goal: `unasserted-function` (rust_source.rs) and `assertion-density` (assertions.rs)
@@ -1121,7 +1129,7 @@ mod tests {
     // Goal: paths map to the file kinds whose rules apply to them, and near misses do not.
     #[test]
     fn file_kinds_follow_the_layout() {
-        let kind = |path: &str| FileKind::of(Path::new(path));
+        let kind = |path: &str| FileKind::of_path(Path::new(path));
         assert_eq!(kind("crates/base/src/lib.rs"), FileKind::RustSource);
         assert_eq!(kind("build.rs"), FileKind::RustSource);
         assert_eq!(kind("crates/base/Cargo.toml"), FileKind::CrateManifest);

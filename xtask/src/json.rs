@@ -558,7 +558,7 @@ mod tests {
         assert_eq!(string("x").get("s"), None);
         let kinds: Vec<&str> = ["null", "true", "1", "\"x\"", "[]", "{}"]
             .iter()
-            .map(|t| parse(t).unwrap().kind())
+            .map(|text| parse(text).unwrap().kind())
             .collect();
         assert_eq!(kinds, ["null", "a boolean", "a number", "a string", "an array", "an object"]);
     }

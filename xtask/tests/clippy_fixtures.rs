@@ -83,10 +83,16 @@ const SIGNATURE_LINTS: [&str; 4] = [
 /// (ADR-0033, point 2; strict-rust task `lints-signatures-division`).
 const INTEGER_DIVISION_LINTS: [&str; 1] = ["integer_division_remainder_used"];
 
+/// The lint that keeps names whole: no name shorter than three characters but the equation
+/// symbols (ADR-0033, point 3; strict-rust task `naming-rules`).
+const IDENTIFIER_LINTS: [&str; 1] = ["min_ident_chars"];
+
 /// One diagnostic from clippy's JSON output.
 struct Diagnostic {
     code: String,
     file: String,
+    /// The line of the primary span, counted from 1.
+    line: u32,
     message: String,
 }
 
@@ -194,6 +200,37 @@ fn integer_division_lints_fire() {
     assert_lints_fire(&INTEGER_DIVISION_LINTS, "integer-division");
 }
 
+// Goal: the lint against short names (ADR-0033, point 3) stays switched on and keeps firing
+// on its fixture. Method: as `one_form_lints_fire`.
+#[test]
+fn identifier_lints_fire() {
+    assert_lints_fire(&IDENTIFIER_LINTS, "identifier");
+}
+
+// Goal: a trait implementation's parameter that keeps the trait's short name, `n` in
+// `Iterator::nth`, is not reported by `min_ident_chars` (ADR-20261204-1501, point 3), while
+// short names the code chose in the same fixture are. Method: clippy on that fixture alone, and
+// no report on the line of `fn nth`.
+#[test]
+fn trait_parameter_names_stay_silent() {
+    let root = xtask::workspace_root();
+    let manifest = read(&root.join("Cargo.toml"));
+    let configuration = read(&root.join("clippy.toml"));
+    let fixtures: Vec<(String, String)> =
+        fixtures(&root).into_iter().filter(|(name, _text)| name == "min_ident_chars").collect();
+    let (_name, text) = fixtures.first().expect("the fixture of min_ident_chars");
+    let position = text.lines().position(|line| line.contains("fn nth(")).expect("a `fn nth`");
+    let nth_line = u32::try_from(position + 1).expect("a short fixture");
+    let diagnostics = run_clippy(&root, &manifest, &configuration, &fixtures);
+    let reported: Vec<u32> = diagnostics
+        .iter()
+        .filter(|found| found.code == "clippy::min_ident_chars")
+        .map(|found| found.line)
+        .collect();
+    assert!(!reported.is_empty(), "min_ident_chars fires on the fixture's own short names");
+    assert!(!reported.contains(&nth_line), "`n` in `Iterator::nth` is reported: {reported:?}");
+}
+
 /// Asserts that the root's lint tables switch on each of `lints`, and that clippy reports the
 /// planted violation of each, in a crate of their fixtures alone. `family` names the lints in
 /// the messages.
@@ -206,8 +243,10 @@ fn assert_lints_fire(lints: &[&str], family: &str) {
     for table in LINT_TABLES {
         enabled.extend(enabled_lints(&manifest, &format!("[workspace.lints.{table}]")));
     }
-    let off: Vec<&&str> =
-        lints.iter().filter(|lint| !enabled.iter().any(|on| on == **lint)).collect();
+    let off: Vec<&&str> = lints
+        .iter()
+        .filter(|lint| !enabled.iter().any(|enabled_lint| enabled_lint == **lint))
+        .collect();
     assert!(off.is_empty(), "the lint table does not switch on {off:?} (ADR-0033, point 2)");
     let fixtures: Vec<(String, String)> = fixtures(&root)
         .into_iter()
@@ -450,9 +489,13 @@ fn diagnostic(line: &str) -> Option<Diagnostic> {
     let spans = message.get("spans")?.as_array()?;
     let primary =
         spans.iter().find(|span| span.get("is_primary").and_then(Value::as_bool) == Some(true))?;
+    let Value::Number(line_start) = primary.get("line_start")? else {
+        return None;
+    };
     Some(Diagnostic {
         code: code.to_owned(),
         file: primary.get("file_name")?.as_str()?.to_owned(),
+        line: line_start.parse().ok()?,
         message: message.get("message")?.as_str()?.to_owned(),
     })
 }

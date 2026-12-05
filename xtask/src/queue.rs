@@ -44,8 +44,8 @@ use clashes::{Clash, MARKER};
 use failure::{FailedJob, Failure, QueueEntry, Vocabulary};
 use forge::{Forge, PullState, Run};
 
-use crate::adr::id::AdrId;
-use crate::issue::github::{Gh, GitHub};
+use crate::adr::identifier::AdrId;
+use crate::issue::github::{GitHub, GitHubCli};
 use crate::issue::trust::{self, BOT_LOGIN, Trust};
 use crate::issue::{self, Draft, FileOptions, OpenIssues};
 
@@ -79,7 +79,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
         let filing =
             if env::var_os(FILING_TOKEN).is_some() { Filing::Separate } else { Filing::Shared };
         let clients = clients(&root, filing);
-        execute_wired(&clients, &trust, &vocabulary, arguments)
+        execute_wired(&clients, &trust, arguments, &vocabulary)
     });
     match result {
         Ok(output) => {
@@ -104,12 +104,13 @@ enum Filing {
 
 /// The client for every read, and the one that writes as the CI app: it creates issues, and
 /// re-queues a PR with its comment. `filing` says which token the second acts with.
-fn clients(root: &Path, filing: Filing) -> (Gh, Gh) {
+fn clients(root: &Path, filing: Filing) -> (GitHubCli, GitHubCli) {
     match filing {
-        Filing::Shared => (Gh::new(root), Gh::new(root)),
-        Filing::Separate => {
-            (Gh::new(root).hiding(FILING_TOKEN), Gh::with_token_from(root, FILING_TOKEN))
-        }
+        Filing::Shared => (GitHubCli::new(root), GitHubCli::new(root)),
+        Filing::Separate => (
+            GitHubCli::new(root).hiding(FILING_TOKEN),
+            GitHubCli::with_token_from(root, FILING_TOKEN),
+        ),
     }
 }
 
@@ -119,8 +120,8 @@ fn clients(root: &Path, filing: Filing) -> (Gh, Gh) {
 fn execute_wired<Client: Forge + GitHub>(
     (workflow, filer): &(Client, Client),
     trust: &Trust,
-    vocabulary: &dyn Fn() -> Result<Vocabulary, String>,
     arguments: &[&str],
+    vocabulary: &dyn Fn() -> Result<Vocabulary, String>,
 ) -> Result<String, String> {
     let wiring = Wiring { forge: workflow, issues: workflow, filer, trust, vocabulary };
     execute(&wiring, arguments)
@@ -174,7 +175,7 @@ pub fn execute(wiring: &Wiring<'_>, arguments: &[&str]) -> Result<String, String
         ["clashes", "--pr", number, "--comment"] | ["clashes", "--comment", "--pr", number] => {
             check_clashes(forge, trust, parse_pull(number)?, Report::PrintAndComment)
         }
-        ["failed", "--run", id] => file_failure(wiring, parse_run(id)?),
+        ["failed", "--run", run_id] => file_failure(wiring, parse_run(run_id)?),
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -187,8 +188,9 @@ fn parse_pull(text: &str) -> Result<u32, String> {
 
 /// Parses a positive workflow run ID, written without a sign or leading zeros.
 fn parse_run(text: &str) -> Result<u64, String> {
-    let id = text.parse::<u64>().ok().filter(|id| *id > 0 && !text.starts_with(['0', '+']));
-    id.ok_or_else(|| format!("`{text}` is not a workflow run ID; {USAGE}"))
+    let run_id =
+        text.parse::<u64>().ok().filter(|run_id| *run_id > 0 && !text.starts_with(['0', '+']));
+    run_id.ok_or_else(|| format!("`{text}` is not a workflow run ID; {USAGE}"))
 }
 
 /// The ADR clashes of PR `pull`, printed, and also posted on the PR if `report` says so.
@@ -240,11 +242,14 @@ fn summary(pull: u32, found: &BTreeSet<Clash>, taken: &BTreeSet<AdrId>) -> Strin
                 clashes::Holder::Pull(other) => format!("is also added by #{other}"),
             };
             if clash.moves(pull) {
-                let moved_to = moves.get(&clash.id);
+                let moved_to = moves.get(&clash.identifier);
                 let destination = moved_to.expect("every clash that moves has a destination");
-                format!("error: ADR-{} {place}; move this PR's ADR to {destination}", clash.id)
+                format!(
+                    "error: ADR-{} {place}; move this PR's ADR to {destination}",
+                    clash.identifier
+                )
             } else {
-                format!("note: ADR-{} {place}, which is newer and moves its ADR", clash.id)
+                format!("note: ADR-{} {place}, which is newer and moves its ADR", clash.identifier)
             }
         })
         .collect();
@@ -269,8 +274,8 @@ fn publish(
     match posted {
         Some(earlier) if earlier.body == body => Ok("the comment is up to date\n".to_owned()),
         Some(earlier) => {
-            forge.edit_comment(earlier.id, &body)?;
-            Ok(format!("updated comment {}\n", earlier.id))
+            forge.edit_comment(earlier.identifier, &body)?;
+            Ok(format!("updated comment {}\n", earlier.identifier))
         }
         None if found.is_empty() => Ok(String::new()),
         None => {
@@ -347,8 +352,11 @@ fn file_failure(wiring: &Wiring<'_>, run: u64) -> Result<String, String> {
 ///
 /// When GitHub answered with another run than `run`.
 fn not_a_queue_failure(details: &Run, run: u64) -> Result<Option<String>, String> {
-    if details.id != run {
-        return Err(format!("GitHub answered with run {} when asked for run {run}", details.id));
+    if details.identifier != run {
+        return Err(format!(
+            "GitHub answered with run {} when asked for run {run}",
+            details.identifier
+        ));
     }
     if !failure::QUEUE_WORKFLOWS.contains(&details.path.as_str()) {
         return Ok(Some(format!(
@@ -408,7 +416,7 @@ fn requeue_once(
     if !requeue::is_sha(head) || !requeue::is_sha(group) || state.node_id.is_empty() {
         return Ok(None);
     }
-    if !only_transient(forge, details.id)? {
+    if !only_transient(forge, details.identifier)? {
         return Ok(None);
     }
     // The CI app's comment is written only after an enqueue succeeded, so it proves that this
@@ -438,7 +446,9 @@ fn requeue_once(
         }
         return Err(error);
     }
-    if let Err(error) = writer.comment(pull, &requeue::comment(pull, details.id, head, group)) {
+    if let Err(error) =
+        writer.comment(pull, &requeue::comment(pull, details.identifier, head, group))
+    {
         eprintln!(
             "queue: #{pull} was re-queued at {head}, but the comment that records it failed, so \
              a later transient failure of this head may re-queue it again: {error}"
@@ -446,7 +456,7 @@ fn requeue_once(
     }
     Ok(Some(format!(
         "re-queued #{pull} at {head}: run {} failed on a transient infrastructure error\n",
-        details.id
+        details.identifier
     )))
 }
 
@@ -458,8 +468,9 @@ fn only_transient(forge: &dyn Forge, run: u64) -> Result<bool, String> {
         .into_iter()
         .filter(|job| matches!(job.conclusion.as_deref(), Some("failure" | "timed_out")))
         .collect();
-    let transient =
-        failed.iter().all(|job| forge.job_log(job.id).is_ok_and(|log| requeue::is_transient(&log)));
+    let transient = failed
+        .iter()
+        .all(|job| forge.job_log(job.identifier).is_ok_and(|log| requeue::is_transient(&log)));
     Ok(!failed.is_empty() && transient)
 }
 
@@ -481,8 +492,8 @@ fn failures_of(
         .iter()
         .filter(|issue| issue.is_open && trust::refused(issue, trust).is_none())
         .filter_map(|issue| {
-            let (of, its_run) = failure::entry_of_title(&issue.title)?;
-            (of == pull).then_some((its_run, issue))
+            let (entry, its_run) = failure::entry_of_title(&issue.title)?;
+            (entry == pull).then_some((its_run, issue))
         })
         .filter(|(_, issue)| {
             let refused = match issues.edits(issue, &[]) {
@@ -515,9 +526,9 @@ fn same_merge_group(
     failures: &[(u64, u32)],
 ) -> Result<Option<u32>, String> {
     assert!(
-        failures.iter().all(|(its_run, _)| *its_run != details.id),
+        failures.iter().all(|(its_run, _)| *its_run != details.identifier),
         "the issue of run {} itself was found before",
-        details.id
+        details.identifier
     );
     for (its_run, number) in failures {
         let recorded = forge.run(*its_run).map_err(|error| {
@@ -526,13 +537,13 @@ fn same_merge_group(
                  the same merge group is unknown: {error}. While #{number} is open, no failed \
                  queue run of its PR is filed: if run {its_run} is gone for good, closing \
                  #{number} unblocks filing",
-                details.id
+                details.identifier
             )
         })?;
-        if recorded.id != *its_run {
+        if recorded.identifier != *its_run {
             return Err(format!(
                 "GitHub answered with run {} when asked for run {its_run}, which #{number} records",
-                recorded.id
+                recorded.identifier
             ));
         }
         if recorded.head_branch == details.head_branch && recorded.head_sha == details.head_sha {
@@ -564,11 +575,13 @@ fn still_in_play(
     let runs = forge.queue_runs_since(&details.created_at)?;
     let newer = runs.iter().find(|other| {
         other.workflow_id == details.workflow_id
-            && (&other.created_at, other.id) > (&details.created_at, details.id)
+            && (&other.created_at, other.identifier) > (&details.created_at, details.identifier)
             && failure::queue_entry(&other.head_branch)
                 .is_some_and(|queued| queued.pull == pull && queued.base == entry.base)
     });
-    Ok(newer.map(|later| format!("run {} tested #{pull} again after run {}", later.id, details.id)))
+    Ok(newer.map(|later| {
+        format!("run {} tested #{pull} again after run {}", later.identifier, details.identifier)
+    }))
 }
 
 /// The other PRs in the merge group of `entry`: the squashed commits between the group's base
@@ -592,13 +605,13 @@ fn failed_jobs(
     let mut jobs = Vec::new();
     for job in forge.jobs(run)? {
         if matches!(job.conclusion.as_deref(), Some("failure" | "timed_out")) {
-            let codes = match forge.job_log(job.id) {
+            let codes = match forge.job_log(job.identifier) {
                 Ok(log) => Some(failure::codes_in_log(&log, vocabulary)),
                 Err(error) => {
                     // The job still counts as failed, with no codes read from its log. The issue
                     // then says that the log could not be read; this line puts the reason in the
                     // CI log, where whoever reads that issue looks.
-                    eprintln!("queue: cannot read the log of job {}: {error}", job.id);
+                    eprintln!("queue: cannot read the log of job {}: {error}", job.identifier);
                     None
                 }
             };
@@ -626,7 +639,7 @@ mod tests {
     };
     use super::{Wiring, execute};
     use crate::issue::github::{
-        Comment, Editor, Edits, Gh, GitHub, Issue, LabelEvent, Timestamp, issue_from_json,
+        Comment, Editor, Edits, GitHub, GitHubCli, Issue, LabelEvent, Timestamp, issue_from_json,
         parse_lines, string_at,
     };
     use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
@@ -667,10 +680,10 @@ mod tests {
     /// The `guardrails` workflow, which holds the `ratchet` check.
     const GUARDRAILS: &str = ".github/workflows/guardrails.yml";
 
-    /// Failed merge-queue run `id` of PR 51 like [`RUN`], of workflow `workflow_id` at `path`,
+    /// Failed merge-queue run `run_id` of PR 51 like [`RUN`], of workflow `workflow_id` at `path`,
     /// which tested `head_sha` on [`RUN`]'s queue branch.
-    fn run_json(id: u64, workflow_id: u64, path: &str, head_sha: &str) -> String {
-        RUN.replace("\"id\": 900", &format!("\"id\": {id}"))
+    fn run_json(run_id: u64, workflow_id: u64, path: &str, head_sha: &str) -> String {
+        RUN.replace("\"id\": 900", &format!("\"id\": {run_id}"))
             .replace("\"workflow_id\": 42", &format!("\"workflow_id\": {workflow_id}"))
             .replace(".github/workflows/ci.yml", path)
             .replace(&format!("\"head_sha\": \"{SHA}\""), &format!("\"head_sha\": \"{head_sha}\""))
@@ -782,9 +795,9 @@ mod tests {
     }
 
     /// A merge-queue run of PR `pull`, as one line of the runs listing.
-    fn queue_run(id: u64, workflow: u64, created_at: &str, pull: u32) -> String {
+    fn queue_run(run_id: u64, workflow: u64, created_at: &str, pull: u32) -> String {
         format!(
-            "{{\"id\": {id}, \"workflow_id\": {workflow}, \"event\": \"merge_group\", \
+            "{{\"id\": {run_id}, \"workflow_id\": {workflow}, \"event\": \"merge_group\", \
              \"conclusion\": null, \"head_branch\": \"gh-readonly-queue/main/pr-{pull}-{SHA}\", \
              \"head_sha\": \"{SHA}\", \"created_at\": \"{created_at}\", \
              \"path\": \".github/workflows/ci.yml\"}}\n"
@@ -907,16 +920,16 @@ mod tests {
             Ok(())
         }
 
-        fn edit_comment(&self, id: u64, body: &str) -> Result<(), String> {
+        fn edit_comment(&self, comment_id: u64, body: &str) -> Result<(), String> {
             self.serve(Serves::WorkflowToken);
-            self.edited.borrow_mut().push((id, body.to_owned()));
+            self.edited.borrow_mut().push((comment_id, body.to_owned()));
             Ok(())
         }
 
-        fn run(&self, id: u64) -> Result<Run, String> {
+        fn run(&self, run_id: u64) -> Result<Run, String> {
             self.serve(Serves::WorkflowToken);
-            self.run_reads.borrow_mut().push(id);
-            let text = self.runs.get(&id).unwrap_or(&self.run);
+            self.run_reads.borrow_mut().push(run_id);
+            let text = self.runs.get(&run_id).unwrap_or(&self.run);
             run_from_json(&parse(text).unwrap())
         }
 
@@ -926,12 +939,12 @@ mod tests {
             jobs_from_json(&parse(jobs).unwrap())
         }
 
-        fn job_log(&self, id: u64) -> Result<String, String> {
+        fn job_log(&self, job_id: u64) -> Result<String, String> {
             self.serve(Serves::WorkflowToken);
-            if self.egress_jobs.contains(&id) {
+            if self.egress_jobs.contains(&job_id) {
                 return Ok(EGRESS_LOG.to_owned());
             }
-            if id == 11 { Ok(LOG.to_owned()) } else { Err(format!("no log for {id}")) }
+            if job_id == 11 { Ok(LOG.to_owned()) } else { Err(format!("no log for {job_id}")) }
         }
 
         fn commit_messages(&self, base: &str, head: &str) -> Result<Vec<String>, String> {
@@ -1022,9 +1035,15 @@ mod tests {
                 return Err(format!("cannot comment on #{number}"));
             }
             self.posted.borrow_mut().push((number, body.to_owned()));
-            let at = Timestamp::parse("2026-12-02T00:00:00Z").unwrap();
+            let time = Timestamp::parse("2026-12-02T00:00:00Z").unwrap();
             let (author, text) = (CI_LOGIN.to_owned(), body.to_owned());
-            Ok(Comment { id: 1, author, body: text, created_at: at.clone(), updated_at: at })
+            Ok(Comment {
+                identifier: 1,
+                author,
+                body: text,
+                created_at: time.clone(),
+                updated_at: time,
+            })
         }
 
         fn remove_label(&self, number: u32, label: &str) -> Result<(), String> {
@@ -1071,9 +1090,9 @@ mod tests {
     }
 
     /// A comment by `author` with `body`, as one line of `gh api --jq '.[]'` output.
-    fn comment(id: u64, author: &str, body: &str) -> String {
+    fn comment(comment_id: u64, author: &str, body: &str) -> String {
         format!(
-            "{{\"id\": {id}, \"user\": {{\"login\": \"{author}\"}}, \"body\": {}}}\n",
+            "{{\"id\": {comment_id}, \"user\": {{\"login\": \"{author}\"}}, \"body\": {}}}\n",
             json::quote(body)
         )
     }
@@ -1340,7 +1359,7 @@ mod tests {
         };
         let clients = (workflow, Fake { serves: Serves::Filing, ..Fake::default() });
         let arguments = ["failed", "--run", "901"];
-        let output = super::execute_wired(&clients, &trust(), &|| Ok(vocabulary()), &arguments);
+        let output = super::execute_wired(&clients, &trust(), &arguments, &|| Ok(vocabulary()));
         assert_eq!(
             output.as_deref(),
             Ok("#9 already records that #51's merge group, which run 901 tested, failed; not \
@@ -1395,10 +1414,10 @@ mod tests {
         assert_eq!(rerun, "#70 already records that run 901 of #51 failed; not filed again\n");
         assert_eq!(*again.run_reads.borrow(), [901], "the title is enough");
         assert!(again.filed.borrow().is_empty() && again.posted.borrow().is_empty());
-        let ci = Fake { issues: issues() + &ci_issue_line(9, 900), ..dropped() };
-        let ci_rerun = run(&ci, &["failed", "--run", "900"]).unwrap();
+        let ci_issue = Fake { issues: issues() + &ci_issue_line(9, 900), ..dropped() };
+        let ci_rerun = run(&ci_issue, &["failed", "--run", "900"]).unwrap();
         assert_eq!(ci_rerun, "#9 already records that run 900 of #51 failed; not filed again\n");
-        assert!(ci.filed.borrow().is_empty(), "the `ci` run's re-run files nothing");
+        assert!(ci_issue.filed.borrow().is_empty(), "the `ci` run's re-run files nothing");
     }
 
     // Goal: a queue-failure issue whose title or body anyone but its author or a code owner
@@ -1408,15 +1427,15 @@ mod tests {
     // their edits read, with the workflow's token.
     #[test]
     fn a_failure_issue_that_others_changed_counts_for_nothing() {
-        let by = |login: &str| Some(Editor::Login(login.to_owned()));
+        let edited_by = |login: &str| Some(Editor::Login(login.to_owned()));
         let edited = |title, body| Ok(Edits { title, body, comments: Vec::new() });
         for (edits, files) in [
-            (edited(by("outsider"), None), true),
-            (edited(None, by(BOT_LOGIN)), true),
-            (edited(by(CI_LOGIN), Some(Editor::Unknown)), true),
-            (edited(Some(Editor::Changed), by(CI_LOGIN)), true),
+            (edited(edited_by("outsider"), None), true),
+            (edited(None, edited_by(BOT_LOGIN)), true),
+            (edited(edited_by(CI_LOGIN), Some(Editor::Unknown)), true),
+            (edited(Some(Editor::Changed), edited_by(CI_LOGIN)), true),
             (Err("cannot read who edited #9".to_owned()), true),
-            (edited(by("owner"), by(CI_LOGIN)), false),
+            (edited(edited_by("owner"), edited_by(CI_LOGIN)), false),
         ] {
             let fake = Fake {
                 issues: issues() + &ci_issue_line(9, 900),
@@ -1452,7 +1471,7 @@ mod tests {
             Fake { serves: Serves::WorkflowToken, runs, issues: issues() + &recorded, ..dropped() };
         let clients = (workflow, Fake { serves: Serves::Filing, ..Fake::default() });
         let arguments = ["failed", "--run", "900"];
-        let output = super::execute_wired(&clients, &trust(), &|| Ok(vocabulary()), &arguments);
+        let output = super::execute_wired(&clients, &trust(), &arguments, &|| Ok(vocabulary()));
         assert_eq!(
             output.as_deref(),
             Ok("filed #70: PR #51 failed in the merge queue (run 900)\n")
@@ -1585,7 +1604,7 @@ mod tests {
         let filer = Fake { serves: Serves::Filing, issues: recorded, ..Fake::default() };
         let clients = (workflow, filer);
         let arguments = ["failed", "--run", "900"];
-        let output = super::execute_wired(&clients, &trust(), &|| Ok(vocabulary()), &arguments);
+        let output = super::execute_wired(&clients, &trust(), &arguments, &|| Ok(vocabulary()));
         let (workflow_client, filing_client) = &clients;
         assert_eq!(
             output.as_deref(),
@@ -1641,7 +1660,7 @@ mod tests {
         let workflow = Fake { serves: Serves::WorkflowToken, ..clash_fake() };
         let clients = (workflow, Fake { serves: Serves::Filing, ..Fake::default() });
         let arguments = ["clashes", "--pr", "51", "--comment"];
-        let output = super::execute_wired(&clients, &trust(), &|| Ok(vocabulary()), &arguments);
+        let output = super::execute_wired(&clients, &trust(), &arguments, &|| Ok(vocabulary()));
         let failed = output.expect_err("#51 is newer than #45, so it moves and fails");
         assert!(failed.contains("\ncommented on #51\n"), "posted: {failed}");
         assert_eq!(clients.0.posted.borrow().len(), 1, "the workflow's token posts");
@@ -1653,9 +1672,9 @@ mod tests {
     #[test]
     fn the_filing_token_is_kept_apart() {
         let root = Path::new(".");
-        let environment = |gh: &Gh| -> Vec<(String, Option<String>)> {
+        let environment = |cli: &GitHubCli| -> Vec<(String, Option<String>)> {
             let tokens = |name: &str| (name == super::FILING_TOKEN).then(|| "write".to_owned());
-            let command = gh.command(&["x"], &tokens).expect("the token is set");
+            let command = cli.command(&["x"], &tokens).expect("the token is set");
             let text = |value: &OsStr| value.to_str().expect("UTF-8").to_owned();
             command.get_envs().map(|(name, value)| (text(name), value.map(text))).collect()
         };
@@ -1699,7 +1718,7 @@ mod tests {
         let workflow = Fake { serves: Serves::WorkflowToken, ..transient() };
         let clients = (workflow, Fake { serves: Serves::Filing, ..Fake::default() });
         let arguments = ["failed", "--run", "900"];
-        let output = super::execute_wired(&clients, &trust(), &|| Ok(vocabulary()), &arguments);
+        let output = super::execute_wired(&clients, &trust(), &arguments, &|| Ok(vocabulary()));
         let expected = format!(
             "re-queued #51 at {PR_HEAD}: run 900 failed on a transient infrastructure error\n"
         );

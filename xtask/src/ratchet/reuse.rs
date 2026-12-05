@@ -117,7 +117,7 @@ impl Key {
     /// # Errors
     ///
     /// An input or a mutated file that cannot be read.
-    pub(crate) fn of(
+    pub(crate) fn for_workspace(
         base: &Path,
         head: &Path,
         workspace: &str,
@@ -351,7 +351,8 @@ mod tests {
         let scratch = Scratch::new("ratchet-reuse-inputs");
         let (base, head) = trees(&scratch);
         let names = ["xtask", "lints"];
-        let keys = || names.map(|workspace| Key::of(&base, &head, workspace, &[]).unwrap());
+        let keys =
+            || names.map(|workspace| Key::for_workspace(&base, &head, workspace, &[]).unwrap());
         let entries = INPUTS
             .iter()
             .flat_map(|(workspace, inputs)| inputs.iter().map(move |input| (*workspace, *input)));
@@ -384,8 +385,8 @@ mod tests {
         let scratch = Scratch::new("ratchet-reuse-key");
         let (base, head) = trees(&scratch);
         let rule = "xtask/src/tidy/text.rs".to_owned();
-        let key = || Key::of(&base, &head, "xtask", &[&rule]).unwrap();
-        let lints = || Key::of(&base, &head, "lints", &[]).unwrap();
+        let key = || Key::for_workspace(&base, &head, "xtask", &[&rule]).unwrap();
+        let lints = || Key::for_workspace(&base, &head, "lints", &[]).unwrap();
         let (first, first_lints) = (key(), lints());
         let text = first.text();
         assert!(text.starts_with("outcome-key-1 xtask inputs "), "{text}");
@@ -402,10 +403,10 @@ mod tests {
         assert_ne!(lints(), first_lints, "the cargo configuration is the lints' input");
         scratch.write("base/xtask/src/tidy/text.rs", "fn z() {}\n");
         assert_ne!(key(), configured, "the diff's base side");
-        let none = Key::of(&base, &head, "xtask", &[]).unwrap();
+        let none = Key::for_workspace(&base, &head, "xtask", &[]).unwrap();
         assert_ne!(none, key(), "which files are mutated");
         scratch.write("head/.github/actions/setup", "a file where a directory is an input\n");
-        assert!(Key::of(&base, &head, "lints", &[]).unwrap_err().contains("setup"));
+        assert!(Key::for_workspace(&base, &head, "lints", &[]).unwrap_err().contains("setup"));
         assert!(INPUTS.iter().all(|(_, inputs)| inputs.is_sorted()), "keep the inputs sorted");
         assert_eq!(inputs_of("xtask"), ["/"], "xtask's tests read the whole tree");
     }
@@ -419,7 +420,7 @@ mod tests {
         let scratch = Scratch::new("ratchet-reuse-runs");
         let (base, head) = trees(&scratch);
         let rule = "xtask/src/tidy/text.rs".to_owned();
-        let key = Key::of(&base, &head, "xtask", &[&rule]).unwrap();
+        let key = Key::for_workspace(&base, &head, "xtask", &[&rule]).unwrap();
         let mut prior = Observations {
             commit: "c".to_owned(),
             pr_head: "p".to_owned(),
@@ -433,7 +434,7 @@ mod tests {
         let again = Observations { runs: reused, commit: "d".to_owned(), ..prior.clone() };
         let chained = reusable(&again, "xtask", &key).unwrap();
         assert_eq!(chained[0].files[REUSED].as_deref(), Some("c p"), "the first origin stays");
-        let other = Key::of(&base, &head, "xtask", &[]).unwrap();
+        let other = Key::for_workspace(&base, &head, "xtask", &[]).unwrap();
         assert!(reusable(&prior, "xtask", &other).is_none(), "another key");
         prior.runs[1].exit = Some(101);
         assert!(reusable(&prior, "xtask", &key).is_none(), "a failed null run");
@@ -459,7 +460,7 @@ mod tests {
         let scratch = Scratch::new("ratchet-reuse-check");
         let (base, head) = trees(&scratch);
         let rule = "xtask/src/tidy/text.rs".to_owned();
-        let key = Key::of(&base, &head, "xtask", &[&rule]).unwrap();
+        let key = Key::for_workspace(&base, &head, "xtask", &[&rule]).unwrap();
         let mut fresh = run("mutants", 0, &key, "1");
         let unused = || -> Result<Key, String> { panic!("a fresh run's key is not computed") };
         assert_eq!(check(&fresh, unused), Ok(None), "a fresh run");
@@ -475,7 +476,7 @@ mod tests {
         let note = check(&reused, || Ok(key.clone())).unwrap().unwrap();
         assert!(note.contains("of the observation of c (pull request head p)"), "{note}");
         scratch.write("head/xtask/src/tidy/text.rs", "fn changed() {}\n");
-        let moved = || Key::of(&base, &head, "xtask", &[&rule]);
+        let moved = || Key::for_workspace(&base, &head, "xtask", &[&rule]);
         let error = check(&reused, moved).unwrap_err();
         assert!(error.contains("tested on other inputs"), "{error}");
         let unreadable = check(&reused, || Err("cannot read".to_owned())).unwrap_err();

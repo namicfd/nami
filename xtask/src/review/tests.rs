@@ -86,16 +86,16 @@ impl Forge for Fake {
 
     fn issue_history(&self, read: &Issue) -> Result<IssueHistory, String> {
         let number = read.number;
-        let events = self.events.iter().filter(|(of, _)| *of == number);
+        let events = self.events.iter().filter(|(issue_number, _)| *issue_number == number);
         let comments: Vec<Comment> = self
             .issue_comments
             .iter()
-            .filter(|(of, _)| *of == number)
+            .filter(|(issue_number, _)| *issue_number == number)
             .map(|(_, comment)| comment.clone())
             .collect();
-        let listed = comments.iter().map(|comment| (comment.id, None)).collect();
+        let listed = comments.iter().map(|comment| (comment.identifier, None)).collect();
         let unedited = Ok(Edits { title: None, body: None, comments: listed });
-        let found = self.edits.iter().find(|(of, _)| *of == number);
+        let found = self.edits.iter().find(|(issue_number, _)| *issue_number == number);
         let edits = found.map_or(unedited, |(_, edits)| edits.clone())?;
         Ok(IssueHistory {
             events: events.map(|(_, event)| event.clone()).collect(),
@@ -115,13 +115,13 @@ impl Forge for Fake {
 }
 
 impl Poster for Fake {
-    fn resolve(&self, id: &str) -> Result<(), String> {
-        self.writes.borrow_mut().push(format!("resolve {id}"));
+    fn resolve(&self, thread_id: &str) -> Result<(), String> {
+        self.writes.borrow_mut().push(format!("resolve {thread_id}"));
         Ok(())
     }
 
-    fn unresolve(&self, id: &str) -> Result<(), String> {
-        self.writes.borrow_mut().push(format!("unresolve {id}"));
+    fn unresolve(&self, thread_id: &str) -> Result<(), String> {
+        self.writes.borrow_mut().push(format!("unresolve {thread_id}"));
         Ok(())
     }
 
@@ -182,9 +182,9 @@ fn fake(pull: PullFacts, threads: Vec<OpenThread>) -> Fake {
     }
 }
 
-fn thread(id: &str) -> OpenThread {
+fn thread(thread_id: &str) -> OpenThread {
     OpenThread {
-        id: id.to_owned(),
+        identifier: thread_id.to_owned(),
         path: "a.rs".to_owned(),
         line: Some(2),
         body: "x".to_owned(),
@@ -203,7 +203,7 @@ fn findings(blocking: Vec<Finding>, fixed: &[&str]) -> Findings {
         reviewers_run: vec!["tigerstyle-reviewer".to_owned()],
         blocking,
         suggestions: vec!["Rename it.".to_owned()],
-        fixed_threads: fixed.iter().map(|id| (*id).to_owned()).collect(),
+        fixed_threads: fixed.iter().map(|thread_id| (*thread_id).to_owned()).collect(),
         dropped: 1,
     }
 }
@@ -268,10 +268,10 @@ fn a_thread_resolved_by_the_author_stays_open() {
 // resolved on a pull request they opened.
 #[test]
 fn a_thread_resolved_by_a_code_owner_is_settled() {
-    let resolved = |id: &str, by: Option<&str>| {
-        let mut found = thread(id);
+    let resolved = |thread_id: &str, resolver: Option<&str>| {
+        let mut found = thread(thread_id);
         found.resolved_by_other = true;
-        found.resolver = by.map(str::to_owned);
+        found.resolver = resolver.map(str::to_owned);
         found
     };
     let threads = vec![
@@ -285,7 +285,7 @@ fn a_thread_resolved_by_a_code_owner_is_settled() {
     ];
     let kept: Vec<String> = unsettled(threads.clone(), &owners(), "nami-agent[bot]")
         .into_iter()
-        .map(|found| found.id)
+        .map(|found| found.identifier)
         .collect();
     assert_eq!(kept, ["agent", "app", "stranger", "deleted", "open"]);
     let unknown = unsettled(threads.clone(), &owners(), "");
@@ -445,13 +445,13 @@ fn issues_that_the_title_or_description_mentions_are_described() {
 #[test]
 fn follow_up_issues_that_others_changed_are_not_described() {
     let mut fake = recorded_follow_ups_fake();
-    let by = |login: &str| Some(Editor::Login(login.to_owned()));
+    let edited_by = |login: &str| Some(Editor::Login(login.to_owned()));
     fake.edits = vec![
-        (23, Ok(Edits { title: None, body: None, comments: vec![(23, by("outsider"))] })),
-        (24, Ok(Edits { title: by("outsider"), body: None, comments: Vec::new() })),
+        (23, Ok(Edits { title: None, body: None, comments: vec![(23, edited_by("outsider"))] })),
+        (24, Ok(Edits { title: edited_by("outsider"), body: None, comments: Vec::new() })),
         (25, Err("cannot read who edited #25".to_owned())),
         (26, Ok(Edits { title: None, body: Some(Editor::Changed), comments: Vec::new() })),
-        (27, Ok(Edits { title: by("owner"), body: None, comments: Vec::new() })),
+        (27, Ok(Edits { title: edited_by("owner"), body: None, comments: Vec::new() })),
     ];
     let listed = "## Follow-up issues\n\n#22 #23 #24 #25 #26 #27\n";
     let text = describe_follow_ups(&fake, &owners(), listed);
@@ -478,7 +478,7 @@ fn follow_up_issues_that_others_changed_are_not_described() {
 /// each. On the first two the bot added and removed `needs-decision`, and its record of a code
 /// owner's decision, unedited, answers the removal.
 fn recorded_follow_ups_fake() -> Fake {
-    let at = |time: &str| Timestamp::parse(time).unwrap();
+    let parse_time = |time: &str| Timestamp::parse(time).unwrap();
     let mut fake = follow_up_fake();
     let issue = |number: u32, title: &str| Issue {
         number,
@@ -497,18 +497,18 @@ fn recorded_follow_ups_fake() -> Fake {
             label: "needs-decision".to_owned(),
             actor: "nami-agent[bot]".to_owned(),
             added,
-            created_at: at(time),
+            created_at: parse_time(time),
         };
         fake.events.push((number, event(true, "2026-11-26T08:00:00Z")));
         fake.events.push((number, event(false, "2026-11-26T08:10:00Z")));
         let record = Comment {
-            id: u64::from(number),
+            identifier: u64::from(number),
             author: "nami-agent[bot]".to_owned(),
             body: "<!-- nami:decision -->\nDecision: Go.\nDecided by: @owner, 2026-11-26\n\
                    Source: lead session\n"
                 .to_owned(),
-            created_at: at("2026-11-26T08:10:00Z"),
-            updated_at: at("2026-11-26T08:10:00Z"),
+            created_at: parse_time("2026-11-26T08:10:00Z"),
+            updated_at: parse_time("2026-11-26T08:10:00Z"),
         };
         fake.issue_comments.push((number, record));
     }
@@ -641,7 +641,8 @@ fn real_owner() -> String {
     let path = crate::workspace_root().join(".github/CODEOWNERS");
     let text = fs::read_to_string(path).unwrap();
     let lines = text.lines().filter(|line| !line.trim_start().starts_with('#'));
-    let mut owners = lines.flat_map(str::split_whitespace).filter_map(|w| w.strip_prefix('@'));
+    let mut owners =
+        lines.flat_map(str::split_whitespace).filter_map(|word| word.strip_prefix('@'));
     let owner = owners.find(|login| !login.contains('/')).expect("CODEOWNERS names a user");
     assert!(Trust::from_codeowners(&text).is_owner(owner), "{owner} is a code owner");
     owner.to_owned()
@@ -649,10 +650,10 @@ fn real_owner() -> String {
 
 /// The reviewer's threads `T1`, which a code owner resolved, and `T2`, which a stranger did.
 fn owner_and_stranger_threads() -> Vec<OpenThread> {
-    let resolved = |id: &str, by: &str| {
-        let mut found = thread(id);
+    let resolved = |thread_id: &str, resolver: &str| {
+        let mut found = thread(thread_id);
         found.resolved_by_other = true;
-        found.resolver = Some(by.to_owned());
+        found.resolver = Some(resolver.to_owned());
         found
     };
     vec![resolved("T1", &real_owner()), resolved("T2", "stranger")]
@@ -728,8 +729,8 @@ fn numerical_changes_need_numerics_verifier() {
 #[test]
 fn only_trusted_authors_are_reviewed() {
     let selected = |pull: PullFacts| select(&fake(pull, vec![]), &owners(), 1, HEAD).unwrap();
-    assert_eq!(selected(pull("nami-agent[bot]", Account::App, "task/x")), Selection::Ai);
-    assert_eq!(selected(pull("owner", Account::User, "fix")), Selection::Ai);
+    assert_eq!(selected(pull("nami-agent[bot]", Account::App, "task/x")), Selection::Model);
+    assert_eq!(selected(pull("owner", Account::User, "fix")), Selection::Model);
     let mut cases = vec![
         pull("nami-ci[bot]", Account::App, "bot/passes"),
         pull("someone", Account::User, "fix"),
@@ -753,7 +754,7 @@ fn only_trusted_authors_are_reviewed() {
         let author = case.author.clone();
         assert!(matches!(selected(case), Selection::None(_)), "{author}");
     }
-    assert!(Selection::Ai.output().starts_with("kind=ai\nreason="));
+    assert!(Selection::Model.output().starts_with("kind=ai\nreason="));
 }
 
 // Goal: nothing blocking and no open thread approves; a blocking finding comments with a
@@ -956,7 +957,7 @@ fn select_holds_a_pull_request_that_changes_results() {
     let selected = |facts: PullFacts| select(&fake(facts, vec![]), &owners(), 1, HEAD).unwrap();
     assert_eq!(selected(labelled(&["docs", "changes-results"])), Selection::Held);
     assert_eq!(selected(labelled(&["Changes-Results"])), Selection::Held);
-    assert_eq!(selected(labelled(&["docs", "changes-results-later"])), Selection::Ai);
+    assert_eq!(selected(labelled(&["docs", "changes-results-later"])), Selection::Model);
     let mut stranger = pull("someone", Account::User, "fix");
     stranger.labels = vec!["changes-results".to_owned()];
     assert!(matches!(selected(stranger), Selection::None(_)));
@@ -1121,7 +1122,7 @@ fn context_writes_the_inputs_from_main_s_files() {
     fs::create_dir_all(&out).unwrap();
     let (tasks, _) = plan::load(&root).unwrap();
     let task = tasks.first().expect("this checkout's plans define a task");
-    let branch = format!("task/{}", task.id);
+    let branch = format!("task/{}", task.identifier);
     let fake = fake(pull("nami-agent[bot]", Account::App, &branch), vec![thread("T1")]);
     let out_text = out.display().to_string();
     let arguments = ["context", "--pr", "3", "--tree", "/the/tree", "--out", &out_text];
@@ -1147,7 +1148,7 @@ fn context_writes_the_inputs_from_main_s_files() {
     assert!(prompt.contains("`/the/tree`") && prompt.contains(&format!("`{out_text}/pr.md`")));
     assert!(!prompt.contains("{tree}") && !prompt.contains("{context}"));
     let plan = task.file.with_file_name("plan.md");
-    let section = format!("Its section is `### {}` in `{}`", task.id, plan.display());
+    let section = format!("Its section is `### {}` in `{}`", task.identifier, plan.display());
     assert!(read("pr.md").contains(&section), "{}", read("pr.md"));
     assert!(read("threads.md").contains("## Thread `T1`"));
     assert!(read("issues.md").starts_with("The description lists no follow-up issue."));
@@ -1170,13 +1171,13 @@ fn an_issue_branch_names_its_issue() {
     assert!(!text.contains("### issue-137"), "{text}");
 }
 
-fn plan_task(id: &str) -> Task {
+fn plan_task(task_id: &str) -> Task {
     Task {
-        id: id.to_owned(),
-        title: id.to_uppercase(),
+        identifier: task_id.to_owned(),
+        title: task_id.to_uppercase(),
         depends_on: Vec::new(),
-        owner_paths: vec![format!("crates/{id}")],
-        acceptance: vec![format!("{id}::works")],
+        owner_paths: vec![format!("crates/{task_id}")],
+        acceptance: vec![format!("{task_id}::works")],
         passes: false,
         file: PathBuf::from("docs/exec-plans/active/p/tasks.json"),
         active: true,
@@ -1247,9 +1248,9 @@ fn app_debug_shows_the_reviewer() {
 // as it (ADR-0023, rule 2): swapping them, or giving both the token, fails here.
 #[test]
 fn only_the_writer_takes_the_review_token() {
-    let environment = |gh: &super::Gh| -> Vec<(String, Option<String>)> {
+    let environment = |cli: &super::GitHubCli| -> Vec<(String, Option<String>)> {
         let tokens = |name: &str| (name == "NAMI_REVIEW_TOKEN").then(|| "write".to_owned());
-        let command = gh.command(&["x"], &tokens).expect("the token is set");
+        let command = cli.command(&["x"], &tokens).expect("the token is set");
         let text = |value: &OsStr| value.to_str().expect("UTF-8").to_owned();
         command.get_envs().map(|(name, value)| (text(name), value.map(text))).collect()
     };
@@ -1369,8 +1370,8 @@ fn the_commands_act_on_the_named_pull_request() {
     let app = App { forge: &seven, poster: &seven, reviewer: REVIEWER };
     let arguments = ["select", "--pr", "7", "--head", HEAD];
     let selected = execute(&crate::workspace_root(), &app, &arguments);
-    let ai = "kind=ai\nreason=a trusted author's pull request\n";
-    assert_eq!(selected, Ok(ai.to_owned()));
+    let model_output = "kind=ai\nreason=a trusted author's pull request\n";
+    assert_eq!(selected, Ok(model_output.to_owned()));
     let posted = try_post_on(&seven, "7", &answer(""), &[]);
     let line = format!("APPROVE on #7 at {HEAD}: https://github.com/o/n/pull/7#review\n");
     assert_eq!(posted, Ok(line));

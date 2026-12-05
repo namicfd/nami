@@ -81,12 +81,12 @@ pub(crate) fn check_planned_tasks(root: &Path) -> io::Result<Vec<Violation>> {
     tasks.retain(|character| !character.is_whitespace());
     let mut violations = Vec::new();
     for planned in registry::PLANNED {
-        if !tasks.contains(&format!("\"id\":\"{}\"", planned.id)) {
+        if !tasks.contains(&format!("\"id\":\"{}\"", planned.identifier)) {
             let message = format!(
                 "planned mechanism `{id}` has no task; add a task with `\"id\": \"{id}\"` to a \
                  `{TASKS_FILE}` under {ACTIVE_PLANS}/, or delete the row from PLANNED once it is \
                  built (ADR-0018)",
-                id = planned.id
+                id = planned.identifier
             );
             violations.push(Violation::new(Path::new(ACTIVE_PLANS), 0, "planned-task", message));
         }
@@ -220,8 +220,14 @@ fn built_section() -> Vec<String> {
         row(&["---"; 5]),
     ];
     for built in registry::BUILT {
-        let id = code(built.id);
-        lines.push(row(&[&id, built.mechanism, built.description, built.detail, built.reference]));
+        let identifier_code = code(built.identifier);
+        lines.push(row(&[
+            &identifier_code,
+            built.mechanism,
+            built.description,
+            built.detail,
+            built.reference,
+        ]));
     }
     lines
 }
@@ -242,8 +248,13 @@ fn planned_section() -> Vec<String> {
         row(&["---"; 4]),
     ];
     for planned in registry::PLANNED {
-        let id = code(planned.id);
-        lines.push(row(&[&id, planned.mechanism, planned.description, planned.reference]));
+        let identifier_code = code(planned.identifier);
+        lines.push(row(&[
+            &identifier_code,
+            planned.mechanism,
+            planned.description,
+            planned.reference,
+        ]));
     }
     lines
 }
@@ -332,11 +343,15 @@ mod tests {
     fn document_lists_the_registry() {
         let scratch = tree("rules-doc-render");
         let text = render(scratch.root()).unwrap();
-        for id in registry::rule_ids() {
-            assert!(text.contains(&format!("| `{id}` |")), "rule `{id}` has a row");
+        for rule_id in registry::rule_ids() {
+            assert!(text.contains(&format!("| `{rule_id}` |")), "rule `{rule_id}` has a row");
         }
         for planned in registry::PLANNED {
-            assert!(text.contains(&format!("| `{}` |", planned.id)), "`{}`", planned.id);
+            assert!(
+                text.contains(&format!("| `{}` |", planned.identifier)),
+                "`{}`",
+                planned.identifier
+            );
         }
         assert!(text.contains("| `a_lint` | Deny | reports a \\| b | Sees `x`. |"), "lints");
         for rule in registry::RULES {
@@ -348,10 +363,15 @@ mod tests {
         for built in registry::BUILT {
             let cells = format!(
                 "| `{}` | {} | {} | {} | {} |",
-                built.id, built.mechanism, built.description, built.detail, built.reference
+                built.identifier, built.mechanism, built.description, built.detail, built.reference
             );
-            let at = text.find(&cells).unwrap_or_else(|| panic!("`{}` has a row", built.id));
-            assert!(built_at < at && at < planned_at, "`{}` is a test or CI job", built.id);
+            let position =
+                text.find(&cells).unwrap_or_else(|| panic!("`{}` has a row", built.identifier));
+            assert!(
+                built_at < position && position < planned_at,
+                "`{}` is a test or CI job",
+                built.identifier
+            );
         }
         assert!(text.contains("carries 2 `[review]` tags"), "review tags are counted");
         assert!(
@@ -395,9 +415,10 @@ mod tests {
         let scratch = Scratch::new("planned-task");
         let count = registry::PLANNED.len();
         assert_eq!(check_planned_tasks(scratch.root()).unwrap().len(), count, "no plans at all");
-        let mut ids = registry::PLANNED.iter().map(|planned| planned.id);
+        let mut ids = registry::PLANNED.iter().map(|planned| planned.identifier);
         let first = ids.next().expect("something is planned");
-        let tasks: Vec<String> = ids.map(|id| format!("{{ \"id\" :\n\"{id}\" }}")).collect();
+        let tasks: Vec<String> =
+            ids.map(|task_id| format!("{{ \"id\" :\n\"{task_id}\" }}")).collect();
         scratch.write("docs/exec-plans/active/a/tasks.json", &tasks.join(",\n"));
         let missing = check_planned_tasks(scratch.root()).unwrap();
         assert_eq!(rules(&missing), [("planned-task", 0)]);

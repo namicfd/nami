@@ -50,19 +50,20 @@ pub struct Shot {
 /// capture the frame.
 pub fn render(board: &Board, window: WindowSize) -> anyhow::Result<Shot> {
     assert!(window.width > 0 && window.height > 0, "a window is not empty: {window:?}");
-    let mut cx = HeadlessAppContext::with_platform(
+    let mut headless = HeadlessAppContext::with_platform(
         text_system(),
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
     let view = BoardView::new(board.clone());
     let bounds = size(px(f32::from(window.width)), px(f32::from(window.height)));
-    let handle = cx.open_window(bounds, |_, app| app.new(|_| view)).context("open a window")?;
-    cx.run_until_parked();
-    let scale = cx
+    let handle =
+        headless.open_window(bounds, |_, app| app.new(|_| view)).context("open a window")?;
+    headless.run_until_parked();
+    let scale = headless
         .update_window(handle.into(), |_, drawn, _| drawn.scale_factor())
         .context("read the window's scale factor")?;
-    let image = cx.capture_screenshot(handle.into()).context("capture the window")?;
+    let image = headless.capture_screenshot(handle.into()).context("capture the window")?;
     assert!(scale > 0.0, "a window has a positive scale factor, not {scale}");
     let device = bounds.to_device_pixels(scale);
     let expected = (u32::try_from(device.width.0), u32::try_from(device.height.0));
@@ -206,8 +207,10 @@ mod tests {
         let bottom = top + u32::try_from(device.size.height.0).unwrap();
         assert!(right <= first.image.width() && bottom <= first.image.height(), "{area:?}");
         (top..bottom)
-            .flat_map(|y| (left..right).map(move |x| (x, y)))
-            .filter(|&(x, y)| first.image.get_pixel(x, y) != second.image.get_pixel(x, y))
+            .flat_map(|row| (left..right).map(move |column| (column, row)))
+            .filter(|&(column, row)| {
+                first.image.get_pixel(column, row) != second.image.get_pixel(column, row)
+            })
             .count()
     }
 }

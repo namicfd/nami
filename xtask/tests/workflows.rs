@@ -223,7 +223,7 @@ fn mesa_cache_key(job: &Job) -> Result<(), String> {
     let actions = job.lines.iter().filter(|line| restores(line)).count();
     let restore = job.lines.iter().position(restores);
     let check = job.lines.iter().position(|line| line.contains("missing+=("));
-    let before = matches!((restore, check), (Some(at), Some(first)) if at < first);
+    let before = matches!((restore, check), (Some(restored), Some(first)) if restored < first);
     let given: Vec<&str> =
         job.lines.iter().filter_map(|line| line.strip_prefix("packages: ")).collect();
     let expected = names.join("-");
@@ -882,20 +882,24 @@ fn check_test_job(job: &Job) -> Result<(), String> {
 fn check_vulkan(job: &Job, running: &[bool]) -> Result<(), String> {
     let key = &job.key;
     assert_eq!(running.len(), job.lines.len(), "job `{key}`: one mark for each line");
-    let at = |line: &str| job.lines.iter().position(|candidate| candidate == line);
-    let check = at("compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \\");
+    let line_of = |line: &str| job.lines.iter().position(|candidate| candidate == line);
+    let check = line_of("compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \\");
     let driver = check.ok_or(format!("job `{key}` checks for Mesa's driver"))?;
     let installs = job.lines.get(driver + 1).map(String::as_str);
     if installs != Some("|| missing+=(mesa-vulkan-drivers)") {
         return Err(format!("job `{key}` installs Mesa's driver when it is missing"));
     }
     let found = (
-        at("/sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)"),
-        at("sudo dpkg --configure -a"),
-        at(r#"sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}""#),
+        line_of(
+            "/sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)",
+        ),
+        line_of("sudo dpkg --configure -a"),
+        line_of(
+            r#"sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}""#,
+        ),
         // The install from the cache ends in `; }; then`, so a job's one line that is exactly
         // `INSTALL` is the install after the download.
-        at(INSTALL),
+        line_of(INSTALL),
         running.iter().position(|&runs| runs),
     );
     let (Some(loader), Some(configure), Some(download), Some(install), Some(tests)) = found else {
@@ -989,7 +993,9 @@ fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
     // The words after each word that calls `program`: one list for each such word.
     let after = |words: &[String], program: &str| -> Vec<Vec<String>> {
         let calling = words.iter().enumerate().filter(|(_, word)| calls(word, program));
-        calling.map(|(at, _)| words.get(at + 1..).unwrap_or_default().to_vec()).collect()
+        calling
+            .map(|(position, _)| words.get(position + 1..).unwrap_or_default().to_vec())
+            .collect()
     };
     let just = commands.iter().any(|words| {
         let recipe = |word: &String| word.starts_with("test") || recipes.contains(word);
@@ -1495,7 +1501,7 @@ fn both_build_cache_steps_read_the_same_cache() {
     let uses = |prefix: &str| {
         let mut found = action
             .iter()
-            .filter(|step| step.value("uses").is_some_and(|it| it.starts_with(prefix)));
+            .filter(|step| step.value("uses").is_some_and(|used| used.starts_with(prefix)));
         let step = found.next().unwrap_or_else(|| panic!("a step uses `{prefix}`"));
         assert!(found.next().is_none(), "one step uses `{prefix}`");
         step
@@ -1504,7 +1510,9 @@ fn both_build_cache_steps_read_the_same_cache() {
     let mut others =
         action.iter().filter(|step| step.value("id").as_deref() != Some("tools-cache"));
     let restore = others
-        .rfind(|step| step.value("uses").is_some_and(|it| it.starts_with("actions/cache/restore@")))
+        .rfind(|step| {
+            step.value("uses").is_some_and(|used| used.starts_with("actions/cache/restore@"))
+        })
         .expect("a step restores the build output");
     assert_eq!(saving.block("path"), restore.block("path"), "the same paths");
     assert_eq!(

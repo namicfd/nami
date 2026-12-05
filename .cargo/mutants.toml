@@ -10,10 +10,10 @@
 exclude_globs = ["xtask/src/main.rs"]
 exclude_re = [
     "hook\\.rs.*(replace|in) (run|post_edit)\\b",
-    "(doctor|dylint|pr)\\.rs.*(replace|in) (run|run_protected|run_body)\\b",
+    "(doctor|dylint|pull_request)\\.rs.*(replace|in) (run|run_protected|run_body)\\b",
     "src/(task|issue|queue|review)\\.rs.*(replace|in) run\\b",
-    # `Gh` runs `gh api`; its parsing is tested on JSON, and the trait on fakes.
-    "(github|forge)\\.rs.*\\bGh\\b",
+    # `GitHubCli` runs `gh api`; its parsing is tested on JSON, and the trait on fakes.
+    "(github|forge)\\.rs.*\\bGitHubCli\\b",
     # `GhProcess::call` only spawns gh. The command it runs, with its tokens, is tested
     # (`GhProcess::command`), and so is every decision on gh's output (`GitHubPulls`).
     "pulls\\.rs.*<impl Api for GhProcess>::call\\b",

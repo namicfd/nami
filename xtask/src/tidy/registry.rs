@@ -39,6 +39,12 @@ pub enum RuleKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
     /// Identifier printed as `error[<id>]`, and the stem of the rule's fixture files.
+    #[expect(
+        clippy::min_ident_chars,
+        reason = "the base's ratchet reads the rows of this table by the field name `id` \
+                  (ADR-0022), so a new name breaks every pull request's ratchet until the \
+                  ratchet on main reads both names"
+    )]
     pub id: &'static str,
     /// How much of the tree the rule needs.
     pub kind: RuleKind,
@@ -57,6 +63,39 @@ pub struct Rule {
 /// literals, so that the ratchet can read them from a pull request's source without running
 /// it (ADR-0022).
 pub const RULES: &[Rule] = &[
+    Rule {
+        id: "abbreviation",
+        kind: RuleKind::Source,
+        summary: "No segment of a name that the code declares is an abbreviation that \
+                  `TIGER_STYLE.md`, Naming, forbids: `tmp`, `temp`, `val`, `idx`, `buf`, \
+                  `ctx`, `cfg`, `src`, `dst`, `cnt`, `res`, `ret`, `data`, `info`, `ptr`.",
+        detail: "Splits a name at `_`, at a lower-case letter followed by an upper-case one and \
+                 between letters and digits, so `buf_len`, `BufReader` and `idx2` are reported; \
+                 a segment that is one of the words with an `s` added (`vals`) is too. \
+                 Reads bindings, parameters, fields, functions, constants, statics, types, \
+                 traits, variants, modules, generic parameters and `use` renames, in every \
+                 crate and in tests, `lints/ui/` included. Names the code only uses, such as \
+                 `cfg_attr` or an \
+                 imported `BufReader`, are not its to choose and are not read, nor are the \
+                 names of an `impl Trait for Type` block's methods, their parameters, constants \
+                 and types, which the trait dictates (ADR-20261202-2241). The parameters of an \
+                 implementation of `Visit`, `From`, `TryFrom` or `FromStr` are read: those \
+                 traits leave their names to the code. A pattern name that \
+                 starts with an upper-case letter is taken for a constant or variant, not a \
+                 binding. Reads the bindings of a `matches!` pattern and its guard. Reads \
+                 another macro call's tokens as items, comma-separated expressions or \
+                 statements, else each group after a `=>`, as in a `macro_rules!` rule's body, \
+                 where `$name` reads as `name`, a `$name` that the same arm's matcher declares \
+                 `:vis` goes, and `$( .. )*` reads as what it repeats, once; tokens that parse \
+                 as none of these are not read. A `macro_rules!` arm whose reading takes more \
+                 than 100,000 steps, about one per token, is reported as too large to read. A \
+                 name that a call passes to a macro for its body to declare (`make_fn!(tmp)` \
+                 with `fn $name() {}`) is read as a use, not as a declaration. An acronym in \
+                 capitals before an \
+                 abbreviation stays one segment (`IOCtx`), which `upper_case_acronyms` reports \
+                 in type names, and so does a name in capitals without `_` (`TMPDIR`).",
+        reference: "TIGER_STYLE.md, Naming",
+    },
     Rule {
         id: "adr-id",
         kind: RuleKind::Workspace,
@@ -198,6 +237,22 @@ pub const RULES: &[Rule] = &[
                  decode escapes. Not seen: `.bazelignore`, `.bazelrc` and the `bazel/` macros, \
                  which are protected instead.",
         reference: "ADR-20261204-1031",
+    },
+    Rule {
+        id: "callbacks-last",
+        kind: RuleKind::Source,
+        summary: "A parameter that is a callback comes after every parameter that is not.",
+        detail: "A callback is a parameter whose type is a function pointer, an `impl` or `dyn` \
+                 `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function, of its \
+                 `impl` block or of its trait that one of those bounds inline or in a `where` \
+                 clause, behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`. \
+                 Reads free functions, inherent methods and a trait's own methods, in every \
+                 crate and in tests, `lints/ui/` included, but not the methods of an \
+                 `impl Trait for Type` block, whose trait chose the order. Reports the first \
+                 callback that a later parameter that is not a callback follows; several \
+                 callbacks at the end are fine. Does not see a callback inside another type \
+                 (`Vec<fn()>`), or behind a type alias or a trait other than the three.",
+        reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
         id: "cargo-config-override",
@@ -550,6 +605,25 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0018",
     },
     Rule {
+        id: "qualifier-last",
+        kind: RuleKind::Source,
+        summary: "In nami crates, no binding, parameter, field, function or constant name starts \
+                  with a qualifier: `max_`, `min_`, `num_`, `n_`, `total_`, `count_`, \
+                  `first_`, `last_`, or the full spellings `maximum_`, `minimum_`, \
+                  `number_of_`.",
+        detail: "Compares in lower case and after leading underscores, so `MAX_STEPS` and \
+                 `_max_dt` are reported too. The message gives the \
+                 name with the qualifier last (`wave_speed_max`; `num_`, `n_` and \
+                 `number_of_` become `_count`, and `maximum_` and `minimum_` become `_max` \
+                 and `_min`). Exempt: a `#[test]` function's own name, which is a sentence. A \
+                 trait's names are not exempt: ADR-20261202-2241 lets only its short and \
+                 abbreviated names win. Does not read types, which a qualifier does not start, \
+                 nor `apps/`, which is outside the nami crates. Reads the names declared in a \
+                 macro call as `abbreviation` does, and so does not read a name that a call \
+                 passes to a macro for its body to declare.",
+        reference: "TIGER_STYLE.md, Naming",
+    },
+    Rule {
         id: "rules-doc",
         kind: RuleKind::Workspace,
         summary: "Nothing is committed at `docs/RULES.md`: `cargo xtask rules` prints the rules \
@@ -771,6 +845,12 @@ impl BanScope {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PathBan {
     /// Rule identifier, as for [`Rule::id`].
+    #[expect(
+        clippy::min_ident_chars,
+        reason = "the base's ratchet reads the rows of this table by the field name `id` \
+                  (ADR-0022), so a new name breaks every pull request's ratchet until the \
+                  ratchet on main reads both names"
+    )]
     pub id: &'static str,
     /// The banned leading path segment.
     pub segment: &'static str,
@@ -786,6 +866,12 @@ pub struct PathBan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MacroBan {
     /// Rule identifier, as for [`Rule::id`].
+    #[expect(
+        clippy::min_ident_chars,
+        reason = "the base's ratchet reads the rows of this table by the field name `id` \
+                  (ADR-0022), so a new name breaks every pull request's ratchet until the \
+                  ratchet on main reads both names"
+    )]
     pub id: &'static str,
     /// The banned macro names, without the `!`.
     pub names: &'static [&'static str],
@@ -821,7 +907,7 @@ pub const MACRO_BANS: &[MacroBan] = &[MacroBan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Planned {
     /// Identifier used in `[planned:<id>]` tags and as the id of the task that will build it.
-    pub id: &'static str,
+    pub identifier: &'static str,
     /// The intended mechanism: `tidy`, `dylint`, `test`, `ci`, `codeowners` or `docs`.
     pub mechanism: &'static str,
     /// One line that says what the mechanism will check.
@@ -832,12 +918,12 @@ pub struct Planned {
 
 /// One row of [`PLANNED`], with its fields in order, so that the table reads as rows.
 const fn planned(
-    id: &'static str,
+    identifier: &'static str,
     mechanism: &'static str,
     description: &'static str,
     reference: &'static str,
 ) -> Planned {
-    Planned { id, mechanism, description, reference }
+    Planned { identifier, mechanism, description, reference }
 }
 
 /// Mechanisms that are promised but not built. Keep the rows sorted by id. When one is built,
@@ -912,7 +998,7 @@ pub const PLANNED: &[Planned] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Built {
     /// Identifier, the same as the `PLANNED` row and the task that built it, if there were any.
-    pub id: &'static str,
+    pub identifier: &'static str,
     /// The mechanism: `test` or `ci`.
     pub mechanism: &'static str,
     /// What the mechanism checks, and where it lives.
@@ -927,7 +1013,7 @@ pub struct Built {
 /// When a planned test or CI job is built, its row moves here from [`PLANNED`].
 pub const BUILT: &[Built] = &[
     Built {
-        id: "clippy-fixtures",
+        identifier: "clippy-fixtures",
         mechanism: "test",
         description: "`xtask/tests/clippy_fixtures.rs` plants a violation in \
                       `xtask/fixtures/clippy/` for every lint that the workspace lint tables \
@@ -954,7 +1040,7 @@ pub const BUILT: &[Built] = &[
         reference: "ADR-0006",
     },
     Built {
-        id: "doc-example-sync",
+        identifier: "doc-example-sync",
         mechanism: "test",
         description: "`xtask/tests/style_guide_examples.rs` holds every code block of \
                       `docs/TIGER_STYLE.md` to the gate of a nami source file: a `rust` block \
@@ -995,16 +1081,16 @@ pub fn is_allowed(allowed: &[&str], relative: &Path) -> bool {
     allowed.iter().any(|prefix| relative.starts_with(prefix))
 }
 
-/// True if `id` is a planned mechanism.
+/// True if `rule_id` is a planned mechanism.
 #[must_use]
-pub fn is_planned(id: &str) -> bool {
-    PLANNED.iter().any(|planned| planned.id == id)
+pub fn is_planned(rule_id: &str) -> bool {
+    PLANNED.iter().any(|planned| planned.identifier == rule_id)
 }
 
-/// True if some table in this registry defines the tidy rule `id`.
+/// True if some table in this registry defines the tidy rule `rule_id`.
 #[must_use]
-pub fn is_registered(id: &str) -> bool {
-    rule_ids().any(|registered| registered == id)
+pub fn is_registered(rule_id: &str) -> bool {
+    rule_ids().any(|registered| registered == rule_id)
 }
 
 /// The id of every tidy rule, from every table.
@@ -1034,12 +1120,12 @@ mod tests {
     use crate::tidy::Scope;
 
     fn is_sorted_and_unique(ids: &[&str]) -> bool {
-        ids.is_sorted_by(|a, b| a < b)
+        ids.is_sorted_by(|left, right| left < right)
     }
 
-    fn is_dashed(id: &str) -> bool {
-        !id.is_empty()
-            && id.chars().all(|character| character.is_ascii_lowercase() || character == '-')
+    fn is_dashed(rule_id: &str) -> bool {
+        !rule_id.is_empty()
+            && rule_id.chars().all(|character| character.is_ascii_lowercase() || character == '-')
     }
 
     // Goal: ids are unique across the tables and sorted within each, so that a rule has one row
@@ -1099,18 +1185,34 @@ mod tests {
     // mechanism is either planned or built, never both.
     #[test]
     fn planned_rows_are_complete() {
-        let ids: Vec<&str> = PLANNED.iter().map(|planned| planned.id).collect();
+        let ids: Vec<&str> = PLANNED.iter().map(|planned| planned.identifier).collect();
         assert!(is_sorted_and_unique(&ids), "PLANNED must be sorted by id, without duplicates");
         for planned in PLANNED {
-            assert!(is_dashed(planned.id), "id `{}` must be lowercase-dashed", planned.id);
-            assert!(!is_registered(planned.id), "`{}` is both planned and built", planned.id);
-            assert!(is_planned(planned.id), "`{}` is found by its id", planned.id);
-            assert!(is_dashed(planned.mechanism), "mechanism of `{}` is one word", planned.id);
-            assert!(planned.description.ends_with('.'), "`{}` needs a sentence", planned.id);
+            assert!(
+                is_dashed(planned.identifier),
+                "id `{}` must be lowercase-dashed",
+                planned.identifier
+            );
+            assert!(
+                !is_registered(planned.identifier),
+                "`{}` is both planned and built",
+                planned.identifier
+            );
+            assert!(is_planned(planned.identifier), "`{}` is found by its id", planned.identifier);
+            assert!(
+                is_dashed(planned.mechanism),
+                "mechanism of `{}` is one word",
+                planned.identifier
+            );
+            assert!(
+                planned.description.ends_with('.'),
+                "`{}` needs a sentence",
+                planned.identifier
+            );
             let cites = ["ADR-", "TIGER_STYLE.md, "]
                 .iter()
                 .any(|prefix| planned.reference.starts_with(prefix));
-            assert!(cites, "reference of `{}` must be an ADR or a section", planned.id);
+            assert!(cites, "reference of `{}` must be an ADR or a section", planned.identifier);
         }
         assert!(!is_planned("line-length"), "a built rule is not planned");
         assert!(!is_planned(""), "the empty id is not planned");
@@ -1120,30 +1222,46 @@ mod tests {
     // each is neither planned nor a tidy rule: a planned row that is built moves here.
     #[test]
     fn built_rows_are_complete() {
-        let ids: Vec<&str> = BUILT.iter().map(|built| built.id).collect();
+        let ids: Vec<&str> = BUILT.iter().map(|built| built.identifier).collect();
         assert!(is_sorted_and_unique(&ids), "BUILT must be sorted by id, without duplicates");
         assert!(ids.contains(&"clippy-fixtures"), "the built clippy fixtures have a row");
         for built in BUILT {
-            assert!(is_dashed(built.id), "id `{}` must be lowercase-dashed", built.id);
-            assert!(!is_planned(built.id), "`{}` is both planned and built", built.id);
-            assert!(!is_registered(built.id), "`{}` is a tidy rule, not a test", built.id);
+            assert!(
+                is_dashed(built.identifier),
+                "id `{}` must be lowercase-dashed",
+                built.identifier
+            );
+            assert!(
+                !is_planned(built.identifier),
+                "`{}` is both planned and built",
+                built.identifier
+            );
+            assert!(
+                !is_registered(built.identifier),
+                "`{}` is a tidy rule, not a test",
+                built.identifier
+            );
             let is_test_or_job = ["test", "ci"].contains(&built.mechanism);
-            assert!(is_test_or_job, "mechanism of `{}` must be `test` or `ci`", built.id);
-            assert!(built.description.ends_with('.'), "`{}` needs a sentence", built.id);
+            assert!(is_test_or_job, "mechanism of `{}` must be `test` or `ci`", built.identifier);
+            assert!(built.description.ends_with('.'), "`{}` needs a sentence", built.identifier);
             let says_misses = built.detail.contains("It misses: ") && built.detail.ends_with('.');
-            assert!(says_misses, "detail of `{}` must say `It misses: ...`", built.id);
+            assert!(says_misses, "detail of `{}` must say `It misses: ...`", built.identifier);
             let cites = ["ADR-", "TIGER_STYLE.md, ", "docs/"]
                 .iter()
                 .any(|prefix| built.reference.starts_with(prefix));
-            assert!(cites, "reference of `{}` must be an ADR, a section or a document", built.id);
+            assert!(
+                cites,
+                "reference of `{}` must be an ADR, a section or a document",
+                built.identifier
+            );
         }
     }
 
     // Goal: the rules skipped by a foreign gate exist, so the list cannot go stale silently.
     #[test]
     fn registry_bound_rules_are_registered() {
-        for id in REGISTRY_BOUND_RULES {
-            assert!(is_registered(id), "`{id}` must be a registered rule");
+        for rule_id in REGISTRY_BOUND_RULES {
+            assert!(is_registered(rule_id), "`{rule_id}` must be a registered rule");
         }
         assert!(REGISTRY_BOUND_RULES.is_sorted(), "keep the list sorted");
     }

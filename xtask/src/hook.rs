@@ -1411,7 +1411,7 @@ mod tests {
     use crate::tidy::scratch::Scratch;
 
     /// `ExitCode` has no equality, so compare what it prints.
-    fn is(code: ExitCode, expected: ExitCode) -> bool {
+    fn exits_with(code: ExitCode, expected: ExitCode) -> bool {
         format!("{code:?}") == format!("{expected:?}")
     }
 
@@ -1466,10 +1466,10 @@ mod tests {
             Some(&mut edit_work()),
         )
         .expect_err("a syntax error cannot be formatted");
-        assert!(is(broken, ExitCode::from(EXIT_FEEDBACK)), "feedback, got {broken:?}");
+        assert!(exits_with(broken, ExitCode::from(EXIT_FEEDBACK)), "feedback, got {broken:?}");
         let unwritable = format_in_place(&root, scratch.root(), UNFORMATTED, None)
             .expect_err("a directory cannot be written as a file");
-        assert!(is(unwritable, ExitCode::FAILURE), "a failure, got {unwritable:?}");
+        assert!(exits_with(unwritable, ExitCode::FAILURE), "a failure, got {unwritable:?}");
     }
 
     // Goal: the edit hook formats with the rustfmt of the nightly that the checkout pins and with
@@ -1501,7 +1501,10 @@ mod tests {
             let file = root.join(name);
             let payload = format!(r#"{{"tool_input":{{"file_path":"{}"}}}}"#, file.display());
             let exit = super::check_edit(root, &payload, work);
-            assert!(is(exit, ExitCode::SUCCESS), "{name}: formatted and clean, got {exit:?}");
+            assert!(
+                exits_with(exit, ExitCode::SUCCESS),
+                "{name}: formatted and clean, got {exit:?}"
+            );
             let formatted = fs::read_to_string(&file).unwrap();
             assert_eq!(formatted, merged, "{name}: the pinned nightly merged the imports");
         }
@@ -1704,7 +1707,10 @@ mod tests {
         let payload = format!(r#"{{"tool_input":{{"file_path":"{}"}}}}"#, file.display());
         let exit = check_edit(root, &payload, Some(work));
         let feedback = ExitCode::from(EXIT_FEEDBACK);
-        assert!(is(exit, feedback), "this process checked the file and found the marker: {exit:?}");
+        assert!(
+            exits_with(exit, feedback),
+            "this process checked the file and found the marker: {exit:?}"
+        );
         assert!(!marker.exists(), "the worktree's check was not started: the budget was spent");
         let formatted = fs::read_to_string(&file).unwrap();
         let expected = format!("fn a() {{}} // {debt} later\n");

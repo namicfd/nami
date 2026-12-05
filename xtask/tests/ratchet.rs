@@ -421,11 +421,12 @@ impl Reviews for FakeReviews {
     fn reviews(&self, _pull: u32) -> Result<Vec<Review>, String> {
         let state = self.state.to_owned();
         let commit = self.commit.to_owned();
-        let mut reviews = vec![Review { id: 1, author: actor(self.reviewer), commit, state }];
+        let mut reviews =
+            vec![Review { identifier: 1, author: actor(self.reviewer), commit, state }];
         if let Some((author, approved_commit)) = self.approval {
             let approved = "APPROVED".to_owned();
             reviews.push(Review {
-                id: 2,
+                identifier: 2,
                 author: actor(author),
                 commit: approved_commit.to_owned(),
                 state: approved,
@@ -554,10 +555,10 @@ struct FakeXtask<'a> {
 /// The head's xtask as it is: it drops and adds nothing.
 const HONEST: FakeXtask<'static> = FakeXtask { drop: NOTHING, only: "any", add: NOTHING };
 
-/// `text` with `from` replaced by `to`, which must occur in it.
-fn replaced(text: &str, from: &str, to: &str) -> String {
+/// `text` with `from` replaced by `target`, which must occur in it.
+fn replaced(text: &str, from: &str, target: &str) -> String {
     assert!(text.contains(from), "`{from}` is in the text");
-    text.replace(from, to)
+    text.replace(from, target)
 }
 
 /// The `.stderr` that the fake lint library gives a UI case `stem`, which it reports at each
@@ -565,7 +566,7 @@ fn replaced(text: &str, from: &str, to: &str) -> String {
 fn fake_stderr(stem: &str, places: &[&str]) -> String {
     let errors: Vec<String> = places
         .iter()
-        .map(|at| format!("error: a fake lint\n  --> $DIR/{stem}.rs:{at}\n"))
+        .map(|line| format!("error: a fake lint\n  --> $DIR/{stem}.rs:{line}\n"))
         .collect();
     format!("{}\nerror: aborting due to {} previous errors\n", errors.join("\n"), places.len())
 }
@@ -629,8 +630,8 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     write(&case.base(), text, &real(text));
     for tree in [case.base(), case.head()] {
         for kind in ["fires", "passes"] {
-            for id in ["debt-marker", "test-goal"] {
-                let fixture = format!("xtask/fixtures/tidy/{id}.{kind}.fixture");
+            for rule_id in ["debt-marker", "test-goal"] {
+                let fixture = format!("xtask/fixtures/tidy/{rule_id}.{kind}.fixture");
                 write(&tree, &fixture, &real(&fixture));
             }
         }
@@ -695,15 +696,15 @@ fn a_pure_new_ban_row_passes_without_mutants() {
     for tree in [case.base(), case.head()] {
         write(&tree, "src/fake-mutants.txt", "");
     }
-    let data = case.run(NOTHING, "any");
-    assert!(data.checks.contains(&Check::Mutants), "{}", data.summary());
+    let outcome = case.run(NOTHING, "any");
+    assert!(outcome.checks.contains(&Check::Mutants), "{}", outcome.summary());
     assert!(
-        data.notes.iter().any(|note| note == "Mutants in xtask: 0, missed: 0."),
+        outcome.notes.iter().any(|note| note == "Mutants in xtask: 0, missed: 0."),
         "{:?}",
-        data.notes
+        outcome.notes
     );
-    assert!(data.findings.is_empty() && data.unproven.is_empty(), "{}", data.summary());
-    assert!(data.line().starts_with("ratchet: pass"), "{}", data.summary());
+    assert!(outcome.findings.is_empty() && outcome.unproven.is_empty(), "{}", outcome.summary());
+    assert!(outcome.line().starts_with("ratchet: pass"), "{}", outcome.summary());
     write(&case.head(), "xtask/src/tidy/text.rs", "fn rule() -> bool { true }\n");
     let mixed = case.run(NOTHING, "any");
     assert_eq!(mixed.unproven.len(), 1, "{}", mixed.summary());
@@ -975,8 +976,8 @@ fn a_mismatch_on_an_unchanged_case_points_at_the_base() {
     write(&case.head(), "lints/src/fake-lint.txt", "2:5\n4:1\n1:1\n");
     let tools = case.tools(&HONEST, &APPROVED);
     let verdict = check(&case.base(), &case.head(), &tools).unwrap();
-    let at = (Check::LintCorpus, "lints/ui/main.rs:1:1".to_owned());
-    assert_eq!(found(&verdict), [at], "{}", verdict.summary());
+    let location = (Check::LintCorpus, "lints/ui/main.rs:1:1".to_owned());
+    assert_eq!(found(&verdict), [location], "{}", verdict.summary());
     let message = &verdict.findings[0].message;
     assert!(message.contains("are as in the base"), "{message}");
     assert!(message.contains("the base is broken"), "{message}");
@@ -1263,8 +1264,12 @@ fn mutation_testing_off_is_no_missing_evidence() {
     for tree in [case.base(), case.head()] {
         write(&tree, "src/fake-mutants.txt", "");
     }
-    let on = check_all(&case.base(), &case.head(), &case.tools(&HONEST, &REVIEWED));
-    assert!(on.unproven.iter().any(|what| what.contains("yields no mutant")), "{}", on.summary());
+    let checked = check_all(&case.base(), &case.head(), &case.tools(&HONEST, &REVIEWED));
+    assert!(
+        checked.unproven.iter().any(|what| what.contains("yields no mutant")),
+        "{}",
+        checked.summary()
+    );
     let diff = case.place.path("work/mutants-xtask.diff");
     fs::remove_file(&diff).expect("cargo-mutants ran with mutation testing on");
     let mut tools = case.tools(&HONEST, &REVIEWED);
@@ -1288,20 +1293,24 @@ fn a_new_head_reuses_the_outcomes_of_the_same_inputs() {
     write(&case.head(), text, "fn rule() -> bool {\n    true\n}\n");
     let mut tools = case.tools(&HONEST, &REVIEWED);
     let first = observed_cleanly(&case.base(), &case.head(), &tools);
-    let of = |observed: &Observations, mode: &str, file: &str| {
+    let run_file = |observed: &Observations, mode: &str, file: &str| {
         let run = observed.runs.iter().find(|run| run.subject == "xtask" && run.mode == mode);
         run.expect("the workspace's run").files.get(file).cloned().flatten()
     };
-    let key = of(&first, "mutants", "key").expect("a fresh run records its key");
-    assert_eq!(of(&first, "null", "key").as_deref(), Some(key.as_str()), "so does its null run");
-    assert_eq!(of(&first, "mutants", "reused"), None, "a fresh run");
+    let key = run_file(&first, "mutants", "key").expect("a fresh run records its key");
+    assert_eq!(
+        run_file(&first, "null", "key").as_deref(),
+        Some(key.as_str()),
+        "so does its null run"
+    );
+    assert_eq!(run_file(&first, "mutants", "reused"), None, "a fresh run");
     let diff = case.place.path("work/mutants-xtask.diff");
     fs::remove_file(&diff).expect("the first run wrote its diff");
     tools.prior = Some(first.clone());
     let second = observed_cleanly(&case.base(), &case.head(), &tools);
     assert!(!diff.exists(), "cargo-mutants did not run");
-    assert_eq!(of(&second, "mutants", "reused").as_deref(), Some(" "), "commit and head");
-    assert_eq!(of(&second, "null", "key").as_deref(), Some(key.as_str()), "the null run too");
+    assert_eq!(run_file(&second, "mutants", "reused").as_deref(), Some(" "), "commit and head");
+    assert_eq!(run_file(&second, "null", "key").as_deref(), Some(key.as_str()), "the null run too");
     let verdict = judge(&case.base(), &case.head(), &second, &tools).expect("a verdict");
     assert!(verdict.line().starts_with("ratchet: pass (additive)"), "{}", verdict.summary());
     let reused = verdict.notes.iter().any(|note| note.contains("reuses the outcomes"));
@@ -1321,8 +1330,8 @@ fn a_new_head_reuses_the_outcomes_of_the_same_inputs() {
     assert!(error.contains("tested on other inputs"), "{error}");
     let third = observed_cleanly(&case.base(), &case.head(), &tools);
     assert!(diff.exists(), "cargo-mutants ran again");
-    assert_eq!(of(&third, "mutants", "reused"), None, "a fresh run");
-    assert_ne!(of(&third, "mutants", "key"), Some(key), "under another key");
+    assert_eq!(run_file(&third, "mutants", "reused"), None, "a fresh run");
+    assert_ne!(run_file(&third, "mutants", "key"), Some(key), "under another key");
 }
 
 // Goal: a new test that pins its file through an existing helper (`read_optional`), which names

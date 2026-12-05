@@ -9,12 +9,12 @@
 //! threshold and counting (`assertions.rs`), the ADR rules and the plan rules.
 //!
 //! `.github/CODEOWNERS` leaves exactly these paths without an owner (ADR-0022), and a test of
-//! `pr.rs` holds the file equal to [`flipped_codeowners`] of its owned lines.
+//! `pull_request.rs` holds the file equal to [`flipped_codeowners`] of its owned lines.
 
 use std::path::Path;
 
-use crate::pr;
-use crate::pr::Pattern;
+use crate::pull_request;
+use crate::pull_request::Pattern;
 
 /// The rule paths, in CODEOWNERS form: `/file` or `/directory/`.
 pub const RULE_PATHS: [&str; 15] = [
@@ -70,7 +70,7 @@ pub fn flipped_codeowners(today: &str) -> String {
 pub fn rule_patterns() -> Vec<Pattern> {
     let patterns: Vec<Pattern> = RULE_PATHS
         .iter()
-        .map(|path| pr::parse_pattern(path).expect("rule paths are in CODEOWNERS form"))
+        .map(|path| pull_request::parse_pattern(path).expect("rule paths are in CODEOWNERS form"))
         .collect();
     assert!(
         patterns
@@ -103,7 +103,7 @@ pub fn is_rule_path(path: &str) -> bool {
 pub fn changed_rule_paths(root: &Path, options: &[&str]) -> Result<Vec<String>, String> {
     assert!(root.is_absolute(), "the checkout is named by an absolute path");
     let (base, head) = refs_of(options)?;
-    let changed = pr::changed_paths(root, base, head)?;
+    let changed = pull_request::changed_paths(root, base, head)?;
     let rules = mutated_rule_paths(&changed);
     if let Some(broken) = rules.iter().find(|path| path.contains(['\n', '\r'])) {
         return Err(format!(
@@ -117,7 +117,7 @@ pub fn changed_rule_paths(root: &Path, options: &[&str]) -> Result<Vec<String>, 
 /// The base and head refs from the options of `ratchet rule-paths`:
 /// `[--base <ref>] [--head <ref>]`, by default `origin/main` and `HEAD`.
 fn refs_of<'a>(options: &[&'a str]) -> Result<(&'a str, &'a str), String> {
-    let (mut base, mut head) = (pr::BASE_DEFAULT, "HEAD");
+    let (mut base, mut head) = (pull_request::BASE_DEFAULT, "HEAD");
     let mut rest = options.iter();
     for _ in 0..options.len() {
         let Some(option) = rest.next() else {
@@ -246,6 +246,9 @@ mod tests {
                 .map(str::to_owned);
         assert_eq!(mutated_rule_paths(&changed), expected);
         assert_eq!(mutated_rule_paths(&[]), Vec::<String>::new());
-        assert_eq!(mutated_rule_paths(&["xtask/src/pr.rs".to_owned()]), Vec::<String>::new());
+        assert_eq!(
+            mutated_rule_paths(&["xtask/src/pull_request.rs".to_owned()]),
+            Vec::<String>::new()
+        );
     }
 }

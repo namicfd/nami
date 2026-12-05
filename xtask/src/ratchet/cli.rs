@@ -224,7 +224,7 @@ fn check_commits(
         return Err(format!("`--pr` needs `--pr-head` with the full head commit; {USAGE}"));
     }
     let is_range = |range: &str| {
-        range.split_once("..").is_some_and(|(from, to)| is_commit(from) && is_commit(to))
+        range.split_once("..").is_some_and(|(from, target)| is_commit(from) && is_commit(target))
     };
     if !commits.is_none_or(is_range) {
         return Err(format!("`--commits` takes `<base>..<head>`, two full commits; {USAGE}"));

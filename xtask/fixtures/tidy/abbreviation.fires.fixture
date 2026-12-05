@@ -1,0 +1,15 @@
+// path: xtask/src/example.rs
+//! Abbreviated names: a type, a field, a function, a parameter, a binding, a constant and a
+//! closure parameter.
+
+struct ReadBuf {
+    src_path: String,
+}
+
+const MAX_IDX: u32 = 8;
+
+fn parse_cfg(text: &str, ctx: &ReadBuf) -> usize {
+    let tmp = text.len();
+    let lengths: Vec<usize> = text.lines().map(|val| val.len()).collect();
+    tmp + lengths.len() + ctx.src_path.len()
+}

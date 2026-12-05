@@ -113,12 +113,12 @@ mod tests {
             Commentable { path: "a.rs".to_owned(), lines: vec![10, 11, 30] },
             Commentable { path: "b.rs".to_owned(), lines: vec![5] },
         ];
-        let at = |path: &str, line, moved| Placed { path: path.to_owned(), line, moved };
-        assert_eq!(place(&files, "a.rs", 11), Some(at("a.rs", 11, false)));
-        assert_eq!(place(&files, "a.rs", 25), Some(at("a.rs", 30, true)));
-        assert_eq!(place(&files, "b.rs", 1), Some(at("b.rs", 5, true)));
-        assert_eq!(place(&files, "other.rs", 3), Some(at("a.rs", 10, true)));
-        assert_eq!(place(&files, "bin.dat", 3), Some(at("a.rs", 10, true)));
+        let placed = |path: &str, line, moved| Placed { path: path.to_owned(), line, moved };
+        assert_eq!(place(&files, "a.rs", 11), Some(placed("a.rs", 11, false)));
+        assert_eq!(place(&files, "a.rs", 25), Some(placed("a.rs", 30, true)));
+        assert_eq!(place(&files, "b.rs", 1), Some(placed("b.rs", 5, true)));
+        assert_eq!(place(&files, "other.rs", 3), Some(placed("a.rs", 10, true)));
+        assert_eq!(place(&files, "bin.dat", 3), Some(placed("a.rs", 10, true)));
         assert_eq!(place(&files[..1], "a.rs", 3), None);
     }
 }

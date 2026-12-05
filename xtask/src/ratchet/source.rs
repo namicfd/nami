@@ -56,7 +56,7 @@ const SCOPES: [&str; 2] = [SCOPE_EVERYWHERE, "NamiCrates"];
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ban {
     /// The id of the rule that reports a use of what is banned.
-    pub id: String,
+    pub identifier: String,
     /// What is banned: the path segment, or the macro names.
     pub banned: Vec<String>,
     /// The files or directories, relative to the root, where it is allowed.
@@ -81,8 +81,8 @@ impl Registry {
     /// Every rule id, from every table.
     #[must_use]
     pub fn ids(&self) -> BTreeSet<String> {
-        let rules = self.rules.iter().map(|(id, _)| id.clone());
-        rules.chain(self.bans.iter().map(|ban| ban.id.clone())).collect()
+        let rules = self.rules.iter().map(|(rule_id, _)| rule_id.clone());
+        rules.chain(self.bans.iter().map(|ban| ban.identifier.clone())).collect()
     }
 }
 
@@ -200,17 +200,17 @@ fn rule_row(row: &Expr) -> Result<(String, String), String> {
 /// Reads a row of the ban table `table`, `PATH_BANS` or `MACRO_BANS`.
 fn ban_row(row: &Expr, table: &str) -> Result<Ban, String> {
     let fields = fields(row)?;
-    let id = string(field(&fields, "id")?)?;
+    let rule_id = string(field(&fields, "id")?)?;
     let allowed = strings(field(&fields, "allowed")?)?;
     let scope = variant(field(&fields, "scope")?, "BanScope")
-        .map_err(|problem| format!("ban `{id}`: {problem}, with a scope the ratchet knows"))?;
+        .map_err(|problem| format!("ban `{rule_id}`: {problem}, with a scope the ratchet knows"))?;
     assert!(SCOPES.contains(&scope.as_str()), "the dialect knows only these scopes");
     let banned = if table == "PATH_BANS" {
         vec![string(field(&fields, "segment")?)?]
     } else {
         strings(field(&fields, "names")?)?
     };
-    Ok(Ban { id, banned, allowed, scope, table: table.to_owned() })
+    Ok(Ban { identifier: rule_id, banned, allowed, scope, table: table.to_owned() })
 }
 
 /// One finding for each base row that the head loosens: a rule that is gone or changed kind, a
@@ -220,25 +220,27 @@ pub fn loosened_rows(base: &Registry, head: &Registry) -> Vec<Finding> {
     let mut findings = Vec::new();
     let mut report =
         |message: String| findings.push(Finding::new(REGISTRY, Check::RuleSet, message));
-    for (id, kind) in &base.rules {
-        match head.rules.iter().find(|(head_id, _)| head_id == id) {
+    for (rule_id, kind) in &base.rules {
+        match head.rules.iter().find(|(head_id, _)| head_id == rule_id) {
             None => report(format!(
-                "tidy rule `{id}` is registered in the base and not in the head; a rule may be \
-                 tightened or replaced under a new id, never removed (ADR-0022)"
+                "tidy rule `{rule_id}` is registered in the base and not in the head; a rule may \
+                 be tightened or replaced under a new id, never removed (ADR-0022)"
             )),
             Some((_, head_kind)) if head_kind != kind => report(format!(
-                "tidy rule `{id}` changes kind from {kind} to {head_kind}; that needs the code \
-                 owner (ADR-0022)"
+                "tidy rule `{rule_id}` changes kind from {kind} to {head_kind}; that needs the \
+                 code owner (ADR-0022)"
             )),
             Some(_) => {}
         }
     }
     for ban in &base.bans {
-        let Some(head_ban) = head.bans.iter().find(|candidate| candidate.id == ban.id) else {
+        let Some(head_ban) =
+            head.bans.iter().find(|candidate| candidate.identifier == ban.identifier)
+        else {
             report(format!(
                 "ban `{}` is in the base and not in the head; a ban is never removed without the \
                  code owner (ADR-0022)",
-                ban.id
+                ban.identifier
             ));
             continue;
         };
@@ -246,7 +248,7 @@ pub fn loosened_rows(base: &Registry, head: &Registry) -> Vec<Finding> {
             report(format!(
                 "ban `{}` {problem}; a ban may only ban more, in a wider scope, with fewer \
                  exceptions (ADR-0022)",
-                ban.id
+                ban.identifier
             ));
         }
     }
@@ -463,11 +465,12 @@ pub fn rules_without_cases(base: &Path, tree: &Path) -> Result<Vec<String>, Stri
             continue;
         };
         let literals = dialect::rules::literals(module, &text)?;
-        for id in registry.ids().into_iter().filter(|id| literals.contains(id)) {
-            let fixture =
-                base.join(super::corpus::FIXTURE_DIRECTORY).join(format!("{id}.fires.fixture"));
-            if !fixture.is_file() && !super::workspace_cases::has_case(base, &id)? {
-                uncovered.push(format!("{id} ({module})"));
+        for rule_id in registry.ids().into_iter().filter(|rule_id| literals.contains(rule_id)) {
+            let fixture = base
+                .join(super::corpus::FIXTURE_DIRECTORY)
+                .join(format!("{rule_id}.fires.fixture"));
+            if !fixture.is_file() && !super::workspace_cases::has_case(base, &rule_id)? {
+                uncovered.push(format!("{rule_id} ({module})"));
             }
         }
     }
@@ -498,11 +501,11 @@ pub fn new_rules_without_cases(base: &Path, head: &Path) -> Result<Vec<String>, 
             continue;
         };
         let literals = dialect::rules::literals(module, &text)?;
-        for id in added.iter().filter(|id| literals.contains(*id)) {
-            let fixture = format!("{}/{id}.fires.fixture", super::corpus::FIXTURE_DIRECTORY);
-            let has_case = super::workspace_cases::has_case(head, id)?;
+        for rule_id in added.iter().filter(|rule_id| literals.contains(*rule_id)) {
+            let fixture = format!("{}/{rule_id}.fires.fixture", super::corpus::FIXTURE_DIRECTORY);
+            let has_case = super::workspace_cases::has_case(head, rule_id)?;
             if read_optional(head, &fixture)?.is_none() && !has_case {
-                uncovered.push(format!("{id} ({module})"));
+                uncovered.push(format!("{rule_id} ({module})"));
             }
         }
     }
@@ -571,22 +574,23 @@ mod tests {
             .collect();
         assert!(spelled.len() > 30, "the frozen registry holds every rule of its day");
         assert_eq!(registry.ids(), spelled);
-        let libm = registry.bans.iter().find(|ban| ban.id == "direct-libm").unwrap();
+        let libm = registry.bans.iter().find(|ban| ban.identifier == "direct-libm").unwrap();
         let ban = Ban {
-            id: "direct-libm".to_owned(),
+            identifier: "direct-libm".to_owned(),
             banned: vec!["libm".to_owned()],
             allowed: vec!["crates/kernels/src/math.rs".to_owned()],
             scope: "Everywhere".to_owned(),
             table: "PATH_BANS".to_owned(),
         };
         assert_eq!(*libm, ban);
-        let debug = registry.bans.iter().find(|row| row.id == "debug-assert-placement").unwrap();
+        let debug =
+            registry.bans.iter().find(|row| row.identifier == "debug-assert-placement").unwrap();
         assert_eq!((debug.table.as_str(), debug.scope.as_str()), ("MACRO_BANS", "Everywhere"));
         assert!(
             registry
                 .rules
                 .iter()
-                .any(|(id, kind)| id == "assertion-density" && kind == "Workspace")
+                .any(|(rule_id, kind)| rule_id == "assertion-density" && kind == "Workspace")
         );
     }
 
@@ -754,8 +758,8 @@ mod tests {
         covered.write(super::REGISTRY, &real_registry());
         let text = "xtask/src/tidy/text.rs";
         covered.write(text, &ratchet::frozen(text));
-        for id in ["line-length", "debt-marker", "test-goal"] {
-            let fixture = format!("xtask/fixtures/tidy/{id}.fires.fixture");
+        for rule_id in ["line-length", "debt-marker", "test-goal"] {
+            let fixture = format!("xtask/fixtures/tidy/{rule_id}.fires.fixture");
             covered.write(&fixture, &ratchet::frozen(&fixture));
         }
         let none = rules_without_cases(covered.root(), covered.root()).unwrap();

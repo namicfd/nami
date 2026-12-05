@@ -7,12 +7,24 @@
 //!
 //! `syn` does not parse the arguments of a macro invocation, so the rules that can be decided on
 //! tokens (the bans and `magic-tolerance`) also read macro bodies through [`super::tokens`].
+//!
+//! The naming rules (`abbreviation`, `qualifier-last`, `callbacks-last`) parse a macro call's
+//! tokens, or each `macro_rules!` arm's body, as items, expressions or statements. Known limit:
+//! a body that parses as none of these, such as an arm that expands to struct fields
+//! (`pub $name: u32,`) or to match arms, is not read and not reported, since reporting it would
+//! fire on ordinary macros. Known limit: a name that a call passes to a macro for its body to
+//! declare (`make_fn!(tmp)` with `fn $name() {}`) is read as a use, not as a declaration, by
+//! `abbreviation` and `qualifier-last` (ADR-20261204-1501, point 4).
 
 use std::path::Path;
 use std::{cmp, mem};
 
-use proc_macro2::{Ident, Span, TokenTree};
+use proc_macro2::{Ident, Span, TokenTree, token_stream};
+use syn::ext::IdentExt;
+use syn::parse::{Parse, ParseStream, Parser};
+use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
+use syn::token::{Comma, If};
 use syn::visit::{self, Visit};
 use syn::{Attribute, Block, Expr, Signature, Type, UseTree, Visibility};
 
@@ -120,6 +132,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     visitor.visit_file(&file);
     visitor.violations.extend(async_closures(&visitor, &file));
     visitor.violations.extend(lint_library_order(&visitor, &file));
+    visitor.violations.extend(naming(&visitor, &file));
     visitor.violations.extend(miscounted_indirection_exceptions(&visitor));
     visitor.violations.extend(compile_time_paths(&visitor, text));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
@@ -510,7 +523,7 @@ fn miscounted_indirection_exceptions(visitor: &Visitor<'_>) -> Vec<Violation> {
 
 impl<'ast> Visit<'ast> for Visitor<'_> {
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-        let is_test_module = is_cfg_test(&node.attrs);
+        let is_test_module = is_test_only(&node.attrs);
         self.test_depth += u32::from(is_test_module);
         visit::visit_item_mod(self, node);
         self.test_depth -= u32::from(is_test_module);
@@ -1046,7 +1059,7 @@ fn has_doc_comment(attributes: &[Attribute]) -> bool {
 }
 
 /// True if one of `attributes` is a `#[cfg(..)]` that names `test`.
-fn is_cfg_test(attributes: &[Attribute]) -> bool {
+fn is_test_only(attributes: &[Attribute]) -> bool {
     attributes.iter().filter(|attribute| attribute.path().is_ident("cfg")).any(|attribute| {
         let mut found = false;
         let parsed = attribute.parse_nested_meta(|meta| {
@@ -1623,6 +1636,865 @@ impl<'ast> Visit<'ast> for SingleSegmentPaths {
     }
 }
 
+/// The abbreviations that `TIGER_STYLE.md`, Naming, forbids, each with what to write instead;
+/// an empty replacement marks a vague word, for which the message asks what the value holds.
+/// `abbreviation` alone reports them, as segments of any name the code declares: clippy's
+/// `disallowed_names` would also report a whole name that a trait chose, such as `buf` in
+/// `io::Write::write`, which an implementation may keep (ADR-20261204-1501, point 3).
+const ABBREVIATIONS: [(&str, &str); 15] = [
+    ("buf", "buffer"),
+    ("cfg", "configuration"),
+    ("cnt", "count"),
+    ("ctx", "context"),
+    ("data", ""),
+    ("dst", "target"),
+    ("idx", "index"),
+    ("info", ""),
+    ("ptr", "pointer"),
+    ("res", "result"),
+    ("ret", "result"),
+    ("src", "source"),
+    ("temp", "temporary"),
+    ("tmp", "temporary"),
+    ("val", "value"),
+];
+
+/// The qualifiers that go last in a name, not first (`TIGER_STYLE.md`, Naming), each with the
+/// suffix that the rewritten name ends in. `maximum`, `minimum` and `number_of` are the full
+/// spellings of `max`, `min` and `num`.
+const QUALIFIERS: [(&str, &str); 11] = [
+    ("count", "count"),
+    ("first", "first"),
+    ("last", "last"),
+    ("max", "max"),
+    ("maximum", "max"),
+    ("min", "min"),
+    ("minimum", "min"),
+    ("n", "count"),
+    ("num", "count"),
+    ("number_of", "count"),
+    ("total", "total"),
+];
+
+/// The traits whose implementations name their methods' parameters themselves, by the last
+/// segment of their path: syn's `Visit`, whose own name for every parameter is `i`, and the
+/// conversions, whose one parameter names what is converted (ADR-20261202-2241, points 2 and 3;
+/// clippy's `allow-renamed-params-for`).
+const PARAMETER_NAMING_TRAITS: [&str; 4] = ["From", "FromStr", "TryFrom", "Visit"];
+
+/// The traits that make a parameter a callback, by the last segment of their path.
+const CALLBACK_TRAITS: [&str; 3] = ["Fn", "FnMut", "FnOnce"];
+
+/// The types that hold a callback for a parameter, by the last segment of their path: a
+/// parameter of type `Option<fn()>` or `Arc<dyn Fn()>` is a callback.
+const CALLBACK_WRAPPER_TYPES: [&str; 4] = ["Arc", "Box", "Option", "Rc"];
+
+/// Upper bound on the wrappers (`&`, `(..)` and [`CALLBACK_WRAPPER_TYPES`]) peeled off a
+/// parameter's type to find a callback, so the walk is bounded.
+const CALLBACK_WRAPPERS_MAX: u32 = 8;
+
+/// What kind of item a declared name names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NameKind {
+    /// A binding or a parameter: `let`, closure, `match`, `for` and function parameters.
+    Binding,
+    /// A named field of a struct, an enum variant or a union.
+    Field,
+    /// A function or a method.
+    Function,
+    /// A `const` or a `static`.
+    Constant,
+    /// A type, trait, variant, module, generic parameter or `use` rename.
+    Other,
+}
+
+/// Who chose a declared name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Chooser {
+    /// The code that declares it.
+    Code,
+    /// A trait: a method, parameter, constant or type of an `impl Trait for Type` block
+    /// (ADR-20261202-2241).
+    Trait,
+    /// A `#[test]` function's own name, which is a sentence.
+    Test,
+}
+
+/// A name that the code declares, with what it names and who chose it.
+struct DeclaredName {
+    /// The name, whose span is where reports go.
+    ident: Ident,
+    /// What it names.
+    kind: NameKind,
+    /// Who chose it.
+    chooser: Chooser,
+}
+
+/// A parameter list that the code chose, in order, each parameter with its name and whether
+/// it is a callback.
+struct ParameterList {
+    /// The function's name, for messages.
+    function: String,
+    /// Each typed parameter's label for messages ([`parameter_label`]), line and whether its
+    /// type is a callback.
+    parameters: Vec<(String, u32, bool)>,
+}
+
+/// Reports the names that `file` declares and that break `abbreviation` (anywhere) or
+/// `qualifier-last` (in nami crates), and the parameter lists that break `callbacks-last`. Names
+/// and parameter lists that a trait dictates are exempt from `abbreviation` and `callbacks-last`
+/// (ADR-20261202-2241), and a test's own name from `qualifier-last`. Names declared inside a
+/// macro call are read where its tokens parse ([`NameFinder::visit_tokens`]).
+fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
+    let path = visitor.path;
+    let mut finder = NameFinder {
+        names: Vec::new(),
+        lists: Vec::new(),
+        impl_block: ImplBlock::Inherent,
+        impl_callback_generics: Vec::new(),
+        oversized: Vec::new(),
+    };
+    finder.visit_file(file);
+    let mut violations = Vec::new();
+    for line in &finder.oversized {
+        let message = format!(
+            "this macro has an arm too large for the naming rules to read: reading it takes \
+             more than {MACRO_TOKENS_MAX} steps, about one per token; split it into smaller \
+             macros (TIGER_STYLE.md, Naming)"
+        );
+        violations.push(Violation::new(path, *line, "abbreviation", message));
+    }
+    for name in &finder.names {
+        let line = line_of(name.ident.span());
+        if let Some(message) = abbreviation_message(name) {
+            violations.push(Violation::new(path, line, "abbreviation", message));
+        }
+        if visitor.scope.is_nami()
+            && let Some(message) = qualifier_message(name)
+        {
+            violations.push(Violation::new(path, line, "qualifier-last", message));
+        }
+    }
+    for list in &finder.lists {
+        if let Some((line, message)) = callbacks_message(list) {
+            violations.push(Violation::new(path, line, "callbacks-last", message));
+        }
+    }
+    violations
+}
+
+/// The `abbreviation` message for `name`, if a segment of it is a forbidden abbreviation and
+/// the code chose it.
+fn abbreviation_message(name: &DeclaredName) -> Option<String> {
+    if name.chooser == Chooser::Trait {
+        return None;
+    }
+    let text = name.ident.unraw().to_string();
+    let segments = name_segments(&text);
+    let (short, long) = segments.iter().find_map(|segment| {
+        let singular = segment.strip_suffix('s').unwrap_or(segment);
+        ABBREVIATIONS.iter().find(|(short, _long)| short == segment || *short == singular)
+    })?;
+    let fix = if long.is_empty() {
+        format!(
+            "`{short}` says nothing of what the value is; name what it holds, such as `fluxes` \
+             or `cells_count`"
+        )
+    } else {
+        format!("`{short}` is an abbreviation; write {long} instead")
+    };
+    Some(format!(
+        "`{text}`: {fix} (TIGER_STYLE.md, Naming). A name that a trait dictates is exempt"
+    ))
+}
+
+/// The `qualifier-last` message for `name`, if it starts with a qualifier and is a binding,
+/// field, function or constant other than a test's own name, with the name rewritten. A trait's
+/// names are not exempt: ADR-20261202-2241 lets a trait's short and abbreviated names win, not
+/// its qualifier-first ones.
+fn qualifier_message(name: &DeclaredName) -> Option<String> {
+    if name.chooser == Chooser::Test || name.kind == NameKind::Other {
+        return None;
+    }
+    let text = name.ident.unraw().to_string();
+    let lower = text.to_lowercase();
+    let unmarked = lower.trim_start_matches('_');
+    let underscores = &lower[..lower.len() - unmarked.len()];
+    let (qualifier, suffix, rest) = QUALIFIERS.iter().find_map(|(qualifier, suffix)| {
+        let rest = unmarked.strip_prefix(qualifier)?.strip_prefix('_')?;
+        (!rest.is_empty()).then_some((qualifier, suffix, rest))
+    })?;
+    let lower_rewritten = format!("{underscores}{rest}_{suffix}");
+    let rewritten = if text == lower { lower_rewritten } else { lower_rewritten.to_uppercase() };
+    Some(format!(
+        "`{text}` starts with the qualifier `{qualifier}`; put qualifiers last: `{rewritten}` \
+         (TIGER_STYLE.md, Naming)"
+    ))
+}
+
+/// The line and message of `callbacks-last` for `list`, if a parameter that is not a callback
+/// follows a callback.
+fn callbacks_message(list: &ParameterList) -> Option<(u32, String)> {
+    let first = list.parameters.iter().position(|(_name, _line, is_callback)| *is_callback)?;
+    let (callback, line, _is_callback) = list.parameters.get(first)?;
+    let (after, _line, _callback) =
+        list.parameters.iter().skip(first).find(|(_name, _line, is_callback)| !is_callback)?;
+    let function = &list.function;
+    Some((
+        *line,
+        format!(
+            "the callback {callback} of `{function}` comes before {after}; callbacks and \
+             closures go last in a parameter list (TIGER_STYLE.md, Naming)"
+        ),
+    ))
+}
+
+/// The segments of a name, lower-cased: split at `_`, at a lower-case letter followed by an
+/// upper-case one, and between letters and digits. Empty segments are dropped.
+fn name_segments(name: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut previous: Option<char> = None;
+    for character in name.chars() {
+        let boundary = previous.is_some_and(|before| {
+            (before.is_lowercase() && character.is_uppercase())
+                || (before.is_alphabetic() && character.is_ascii_digit())
+                || (before.is_ascii_digit() && character.is_alphabetic())
+        });
+        if character == '_' || boundary {
+            segments.extend((!current.is_empty()).then(|| mem::take(&mut current)));
+        }
+        if character != '_' {
+            current.extend(character.to_lowercase());
+        }
+        previous = Some(character);
+    }
+    segments.extend((!current.is_empty()).then_some(current));
+    segments
+}
+
+/// How a message names the parameter at `position`, counted from 1, whose pattern is
+/// `pattern`: its name in backticks, or its position for a pattern that is not a plain name.
+fn parameter_label(pattern: &syn::Pat, position: usize) -> String {
+    if let syn::Pat::Ident(named) = pattern {
+        format!("`{}`", named.ident)
+    } else {
+        format!("parameter {position}")
+    }
+}
+
+/// True if `bounds` hold a callback trait: `Fn`, `FnMut` or `FnOnce`.
+fn has_callback_bound<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBound>) -> bool {
+    bounds.into_iter().any(|bound| {
+        let syn::TypeParamBound::Trait(traits) = bound else {
+            return false;
+        };
+        let last = traits.path.segments.last();
+        last.is_some_and(|segment| CALLBACK_TRAITS.iter().any(|name| segment.ident == name))
+    })
+}
+
+/// The names that a callback trait bounds in `generics`, a function's, an `impl` block's or a
+/// trait's: its type parameters bounded inline, and any single-name type that its `where`
+/// clause bounds, such as an `impl` block's parameter in a method's `where` clause.
+fn callback_generics(generics: &syn::Generics) -> Vec<Ident> {
+    let mut found = Vec::new();
+    for parameter in generics.type_params() {
+        if has_callback_bound(&parameter.bounds) {
+            found.push(parameter.ident.clone());
+        }
+    }
+    let predicates = generics.where_clause.iter().flat_map(|clause| &clause.predicates);
+    for predicate in predicates {
+        if let syn::WherePredicate::Type(typed) = predicate
+            && let Type::Path(bounded) = &typed.bounded_ty
+            && let Some(ident) = bounded.path.get_ident()
+            && has_callback_bound(&typed.bounds)
+        {
+            found.push(ident.clone());
+        }
+    }
+    found
+}
+
+/// True if `written` is a callback: a function pointer, an `impl` or `dyn` callback trait, or a
+/// generic parameter among `generics`, behind references, parentheses and
+/// [`CALLBACK_WRAPPER_TYPES`], up to [`CALLBACK_WRAPPERS_MAX`] of them.
+fn is_callback(written: &Type, generics: &[Ident]) -> bool {
+    let mut current = written;
+    for _ in 0..CALLBACK_WRAPPERS_MAX {
+        match unwrapped(current) {
+            Some(inner) => current = inner,
+            None => return is_callback_type(current, generics),
+        }
+    }
+    false
+}
+
+/// The type that `written` wraps, if it is a reference, a parenthesized type or one of
+/// [`CALLBACK_WRAPPER_TYPES`] with a type argument.
+fn unwrapped(written: &Type) -> Option<&Type> {
+    if let Type::Reference(reference) = written {
+        Some(&reference.elem)
+    } else if let Type::Paren(inner) = written {
+        Some(&inner.elem)
+    } else if let Type::Path(path) = written {
+        let last = path.path.segments.last();
+        let segment = last.filter(|segment| {
+            CALLBACK_WRAPPER_TYPES.iter().any(|wrapper| segment.ident == wrapper)
+        })?;
+        let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
+            return None;
+        };
+        arguments.args.iter().find_map(|argument| {
+            if let syn::GenericArgument::Type(inner) = argument { Some(inner) } else { None }
+        })
+    } else {
+        None
+    }
+}
+
+/// True if `written`, unwrapped, is a callback: a function pointer, an `impl` or `dyn` callback
+/// trait, or one of the generic parameters `generics`.
+fn is_callback_type(written: &Type, generics: &[Ident]) -> bool {
+    if let Type::ImplTrait(implemented) = written {
+        has_callback_bound(&implemented.bounds)
+    } else if let Type::TraitObject(object) = written {
+        has_callback_bound(&object.bounds)
+    } else if let Type::Path(path) = written {
+        path.path.get_ident().is_some_and(|ident| generics.contains(ident))
+    } else {
+        matches!(written, Type::FnPtr(_))
+    }
+}
+
+/// The kind of the `impl` block `node`: inherent, or of a trait that names its methods'
+/// parameters or not.
+fn impl_block_of(node: &syn::ItemImpl) -> ImplBlock {
+    let Some((path, _for)) = &node.trait_ else {
+        return ImplBlock::Inherent;
+    };
+    let last = path.segments.last();
+    let names_no_parameters = last
+        .is_some_and(|segment| PARAMETER_NAMING_TRAITS.iter().any(|name| segment.ident == name));
+    if names_no_parameters { ImplBlock::TraitNamingNoParameters } else { ImplBlock::Trait }
+}
+
+/// Collects the names that a file declares and the parameter lists that it chose.
+struct NameFinder {
+    /// The names, in the order the walk finds them.
+    names: Vec<DeclaredName>,
+    /// The parameter lists of the functions whose signatures the code chose.
+    lists: Vec<ParameterList>,
+    /// The kind of `impl` block whose items the walk is visiting.
+    impl_block: ImplBlock,
+    /// The generic parameters of the enclosing `impl` block or trait that a callback trait
+    /// bounds, which its methods' parameters may name.
+    impl_callback_generics: Vec<Ident>,
+    /// The lines of the macro calls with an arm too large to read: its walk passes
+    /// [`MACRO_TOKENS_MAX`] steps.
+    oversized: Vec<u32>,
+}
+
+/// The kind of `impl` block around an item, which decides who chose the item's names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImplBlock {
+    /// No `impl` block, or an inherent one: the code chose every name.
+    Inherent,
+    /// `impl Trait for Type`: the trait chose the names of the methods, of their parameters
+    /// and of the associated items.
+    Trait,
+    /// An implementation of one of [`PARAMETER_NAMING_TRAITS`], which leave the names of their
+    /// methods' parameters to the code.
+    TraitNamingNoParameters,
+}
+
+impl NameFinder {
+    /// Records `ident` as a name of `kind` that `chooser` chose.
+    fn declare(&mut self, ident: &Ident, kind: NameKind, chooser: Chooser) {
+        self.names.push(DeclaredName { ident: ident.clone(), kind, chooser });
+    }
+
+    /// Records every name that `pattern` binds, chosen by `chooser`. A name that starts with an
+    /// upper-case letter is a constant or a unit variant that the pattern matches, not a binding.
+    fn declare_bindings(&mut self, pattern: &syn::Pat, chooser: Chooser) {
+        let mut collector = BindingCollector { names: Vec::new() };
+        collector.visit_pat(pattern);
+        for ident in &collector.names {
+            let is_binding = !ident.unraw().to_string().starts_with(char::is_uppercase);
+            if is_binding {
+                self.declare(ident, NameKind::Binding, chooser);
+            }
+        }
+    }
+
+    /// Records the name and parameters of a function with `signature`, whose name `name_chooser`
+    /// and whose parameters `parameter_chooser` chose, and its parameter list unless a trait
+    /// chose the function, and with it the order of its parameters.
+    fn declare_function(
+        &mut self,
+        signature: &Signature,
+        name_chooser: Chooser,
+        parameter_chooser: Chooser,
+    ) {
+        self.declare(&signature.ident, NameKind::Function, name_chooser);
+        let mut generics = callback_generics(&signature.generics);
+        generics.extend(self.impl_callback_generics.iter().cloned());
+        let mut parameters = Vec::new();
+        let typed = signature.inputs.iter().filter_map(|input| {
+            if let syn::FnArg::Typed(typed) = input { Some(typed) } else { None }
+        });
+        for (index, parameter) in typed.enumerate() {
+            self.declare_bindings(&parameter.pat, parameter_chooser);
+            let label = parameter_label(&parameter.pat, index + 1);
+            let line = line_of(parameter.pat.span());
+            parameters.push((label, line, is_callback(&parameter.ty, &generics)));
+        }
+        if name_chooser != Chooser::Trait {
+            self.lists.push(ParameterList { function: signature.ident.to_string(), parameters });
+        }
+    }
+
+    /// Visits a function's body, where no `impl` block's items are being declared: an item
+    /// nested in the body neither takes the block's names from its trait nor sees the block's
+    /// generic parameters.
+    fn visit_body(&mut self, block: &Block) {
+        let outer = mem::replace(&mut self.impl_block, ImplBlock::Inherent);
+        let outer_generics = mem::take(&mut self.impl_callback_generics);
+        self.visit_block(block);
+        self.impl_block = outer;
+        self.impl_callback_generics = outer_generics;
+    }
+
+    /// The chooser of the names of the current `impl` block's items.
+    fn impl_item_chooser(&self) -> Chooser {
+        if self.impl_block == ImplBlock::Inherent { Chooser::Code } else { Chooser::Trait }
+    }
+
+    /// The chooser of the names of the parameters of the current `impl` block's methods.
+    fn impl_parameter_chooser(&self) -> Chooser {
+        if self.impl_block == ImplBlock::Trait { Chooser::Trait } else { Chooser::Code }
+    }
+}
+
+impl<'ast> Visit<'ast> for NameFinder {
+    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+        let is_test = has_attribute(&node.attrs, "test");
+        let name_chooser = if is_test { Chooser::Test } else { Chooser::Code };
+        self.declare_function(&node.sig, name_chooser, Chooser::Code);
+        visit::visit_signature(self, &node.sig);
+        self.visit_body(&node.block);
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        let (name_chooser, parameter_chooser) =
+            (self.impl_item_chooser(), self.impl_parameter_chooser());
+        self.declare_function(&node.sig, name_chooser, parameter_chooser);
+        visit::visit_signature(self, &node.sig);
+        self.visit_body(&node.block);
+    }
+
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        self.declare_function(&node.sig, Chooser::Code, Chooser::Code);
+        visit::visit_signature(self, &node.sig);
+        if let Some(block) = &node.default {
+            self.visit_body(block);
+        }
+    }
+
+    fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+        self.visit_generics(&node.generics);
+        let outer = mem::replace(&mut self.impl_block, impl_block_of(node));
+        let outer_generics =
+            mem::replace(&mut self.impl_callback_generics, callback_generics(&node.generics));
+        for item in &node.items {
+            self.visit_impl_item(item);
+        }
+        self.impl_block = outer;
+        self.impl_callback_generics = outer_generics;
+    }
+
+    fn visit_local(&mut self, node: &'ast syn::Local) {
+        self.declare_bindings(&node.pat, Chooser::Code);
+        visit::visit_local(self, node);
+    }
+
+    fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
+        for input in &node.inputs {
+            self.declare_bindings(input, Chooser::Code);
+        }
+        visit::visit_expr_closure(self, node);
+    }
+
+    fn visit_arm(&mut self, node: &'ast syn::Arm) {
+        self.declare_bindings(&node.pat, Chooser::Code);
+        visit::visit_arm(self, node);
+    }
+
+    fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
+        self.declare_bindings(&node.pat, Chooser::Code);
+        visit::visit_expr_for_loop(self, node);
+    }
+
+    fn visit_expr_let(&mut self, node: &'ast syn::ExprLet) {
+        self.declare_bindings(&node.pat, Chooser::Code);
+        visit::visit_expr_let(self, node);
+    }
+
+    fn visit_field(&mut self, node: &'ast syn::Field) {
+        if let Some(ident) = &node.ident {
+            self.declare(ident, NameKind::Field, Chooser::Code);
+        }
+        visit::visit_field(self, node);
+    }
+
+    fn visit_item_const(&mut self, node: &'ast syn::ItemConst) {
+        self.declare(&node.ident, NameKind::Constant, Chooser::Code);
+        visit::visit_item_const(self, node);
+    }
+
+    fn visit_item_static(&mut self, node: &'ast syn::ItemStatic) {
+        self.declare(&node.ident, NameKind::Constant, Chooser::Code);
+        visit::visit_item_static(self, node);
+    }
+
+    fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
+        self.declare(&node.ident, NameKind::Constant, self.impl_item_chooser());
+        visit::visit_impl_item_const(self, node);
+    }
+
+    fn visit_trait_item_const(&mut self, node: &'ast syn::TraitItemConst) {
+        self.declare(&node.ident, NameKind::Constant, Chooser::Code);
+        visit::visit_trait_item_const(self, node);
+    }
+
+    fn visit_impl_item_type(&mut self, node: &'ast syn::ImplItemType) {
+        self.declare(&node.ident, NameKind::Other, self.impl_item_chooser());
+        visit::visit_impl_item_type(self, node);
+    }
+
+    fn visit_trait_item_type(&mut self, node: &'ast syn::TraitItemType) {
+        self.declare(&node.ident, NameKind::Other, Chooser::Code);
+        visit::visit_trait_item_type(self, node);
+    }
+
+    fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
+        self.declare(&node.ident, NameKind::Other, Chooser::Code);
+        visit::visit_item_struct(self, node);
+    }
+
+    fn visit_item_enum(&mut self, node: &'ast syn::ItemEnum) {
+        self.declare(&node.ident, NameKind::Other, Chooser::Code);
+        visit::visit_item_enum(self, node);
+    }
+
+    fn visit_item_union(&mut self, node: &'ast syn::ItemUnion) {
+        self.declare(&node.ident, NameKind::Other, Chooser::Code);
+        visit::visit_item_union(self, node);
+    }
+
+    fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
+        self.declare(&node.ident, NameKind::Other, Chooser::Code);
+        // A trait's methods may name its generic parameters, as an `impl` block's methods do.
+        let outer_generics =
+            mem::replace(&mut self.impl_callback_generics, callback_generics(&node.generics));
+        visit::visit_item_trait(self, node);
+        self.impl_callback_generics = outer_generics;
+    }
+
+    fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
+        self.declare(&node.ident, NameKind::Other, Chooser::Code);
+        visit::visit_item_type(self, node);
+    }
+
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        self.declare(&node.ident, NameKind::Other, Chooser::Code);
+        visit::visit_item_mod(self, node);
+    }
+
+    fn visit_variant(&mut self, node: &'ast syn::Variant) {
+        self.declare(&node.ident, NameKind::Other, Chooser::Code);
+        visit::visit_variant(self, node);
+    }
+
+    fn visit_type_param(&mut self, node: &'ast syn::TypeParam) {
+        self.declare(&node.ident, NameKind::Other, Chooser::Code);
+        visit::visit_type_param(self, node);
+    }
+
+    fn visit_const_param(&mut self, node: &'ast syn::ConstParam) {
+        self.declare(&node.ident, NameKind::Constant, Chooser::Code);
+        visit::visit_const_param(self, node);
+    }
+
+    fn visit_use_rename(&mut self, node: &'ast syn::UseRename) {
+        self.declare(&node.rename, NameKind::Other, Chooser::Code);
+        visit::visit_use_rename(self, node);
+    }
+
+    fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
+        if let Some(ident) = &node.ident {
+            self.declare(ident, NameKind::Other, Chooser::Code);
+        }
+        visit::visit_item_macro(self, node);
+    }
+
+    // A `matches!` call's pattern declares its bindings. Other macro calls' tokens are read as
+    // items (`thread_local!`), comma-separated expressions (`assert!`) or statements. Failing
+    // those, and always for `macro_rules!`, each group after a `=>` is read so, with `$name` read
+    // as `name`, a `$name` that its own arm's matcher declares a visibility (`$vis:vis`) left
+    // out, and `$( .. )*` read as what it repeats.
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        let is_pattern_match =
+            node.path.segments.last().is_some_and(|last| last.ident.unraw() == "matches");
+        let matched =
+            is_pattern_match.then(|| node.parse_body_with(MatchesArguments::parse).ok()).flatten();
+        if let Some(arguments) = matched {
+            self.visit_matches(&arguments);
+        } else {
+            self.visit_macro_tokens(node);
+        }
+        visit::visit_macro(self, node);
+    }
+}
+
+/// The arguments of `matches!(scrutinee, pattern if guard)`.
+struct MatchesArguments {
+    /// The value matched.
+    scrutinee: Expr,
+    /// The pattern, whose names are bindings.
+    pattern: syn::Pat,
+    /// The guard after `if`, if any.
+    guard: Option<Expr>,
+}
+
+impl Parse for MatchesArguments {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let scrutinee = input.parse()?;
+        let _: Comma = input.parse()?;
+        let pattern = syn::Pat::parse_multi_with_leading_vert(input)?;
+        let guard = if input.peek(If) {
+            let _: If = input.parse()?;
+            Some(input.parse()?)
+        } else {
+            None
+        };
+        let _: Option<Comma> = input.parse()?;
+        Ok(Self { scrutinee, pattern, guard })
+    }
+}
+
+/// The tokens of a visibility fragment in a matcher: `$`, its name, `:` and `vis`.
+const VISIBILITY_FRAGMENT_TOKENS: usize = 4;
+
+/// The names of the metavariables that the matcher `tokens` declares as visibilities,
+/// `$vis:vis`: in a body, `$vis` stands for a visibility, which declares no name. Walks the
+/// nested groups with a stack, bounded by [`MACRO_TOKENS_MAX`]: `None` past the bound.
+fn visibility_fragments(tokens: &proc_macro2::TokenStream) -> Option<Vec<String>> {
+    let mut found = Vec::new();
+    let mut stack = vec![tokens.clone().into_iter()];
+    let mut window: Vec<TokenTree> = Vec::new();
+    for _ in 0..MACRO_TOKENS_MAX {
+        let Some(rest) = stack.last_mut() else {
+            return Some(found);
+        };
+        let Some(token) = rest.next() else {
+            let _: Option<token_stream::IntoIter> = stack.pop();
+            window.clear();
+            continue;
+        };
+        if let TokenTree::Group(group) = &token {
+            stack.push(group.stream().into_iter());
+            window.clear();
+            continue;
+        }
+        window.push(token);
+        if window.len() > VISIBILITY_FRAGMENT_TOKENS {
+            let _: TokenTree = window.remove(0);
+        }
+        if let [
+            ..,
+            TokenTree::Punct(dollar),
+            TokenTree::Ident(name),
+            TokenTree::Punct(colon),
+            TokenTree::Ident(kind),
+        ] = window.as_slice()
+            && dollar.as_char() == '$'
+            && colon.as_char() == ':'
+            && kind == "vis"
+        {
+            found.push(name.to_string());
+        }
+    }
+    None
+}
+
+/// The comma-separated expressions of a macro call such as `assert!(a, "b")`.
+type MacroArguments = Punctuated<Expr, Comma>;
+
+impl NameFinder {
+    /// Reads the bindings of a `matches!` call's pattern, and its scrutinee and guard.
+    fn visit_matches(&mut self, arguments: &MatchesArguments) {
+        self.visit_expr(&arguments.scrutinee);
+        self.declare_bindings(&arguments.pattern, Chooser::Code);
+        if let Some(guard) = &arguments.guard {
+            self.visit_expr(guard);
+        }
+    }
+
+    /// Reads the names that the macro call `node` declares: its tokens as items, expressions or
+    /// statements, else, and always for `macro_rules!`, each arm after a `=>`.
+    fn visit_macro_tokens(&mut self, node: &syn::Macro) {
+        let is_definition = node.path.is_ident("macro_rules");
+        if is_definition || !self.visit_tokens(node.tokens.clone()) {
+            for arm in arrow_arms(&node.tokens) {
+                self.visit_macro_arm(arm, line_of(node.path.span()));
+            }
+        }
+    }
+
+    /// Reads the names that `arm`'s body declares, as plain Rust ([`without_metavariables`]), or
+    /// records the macro's `line` as too large to read.
+    fn visit_macro_arm(&mut self, arm: ArrowArm, line: u32) {
+        let rewritten = visibility_fragments(&arm.matcher)
+            .and_then(|visibilities| without_metavariables(arm.body, &visibilities));
+        match rewritten {
+            Some(body) => {
+                let _: bool = self.visit_tokens(body);
+            }
+            None => self.oversized.push(line),
+        }
+    }
+
+    /// Reads the names that `tokens` declare, if they parse as items, comma-separated
+    /// expressions or statements, and returns whether they did.
+    fn visit_tokens(&mut self, tokens: proc_macro2::TokenStream) -> bool {
+        if let Ok(file) = syn::parse2::<syn::File>(tokens.clone()) {
+            self.visit_file(&file);
+        } else if let Ok(arguments) =
+            Parser::parse2(MacroArguments::parse_terminated, tokens.clone())
+        {
+            for argument in &arguments {
+                self.visit_expr(argument);
+            }
+        } else if let Ok(statements) = Parser::parse2(Block::parse_within, tokens) {
+            for statement in &statements {
+                self.visit_stmt(statement);
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+}
+
+/// Upper bound on the steps of the walks of [`without_metavariables`] and
+/// [`visibility_fragments`] over an arm's tokens: about one per token and one per group's end,
+/// one for a `$name` pair. An arm whose walk needs more is reported, not skipped.
+const MACRO_TOKENS_MAX: u32 = 100_000;
+
+/// A group of tokens that [`without_metavariables`] is rebuilding.
+struct TokenFrame {
+    /// The group's tokens still to read.
+    rest: token_stream::IntoIter,
+    /// The tokens written so far.
+    written: Vec<TokenTree>,
+    /// The group's delimiter and span; `None` for the outermost tokens and for a `$( .. )`
+    /// repetition, whose tokens go into the enclosing group.
+    group: Option<(proc_macro2::Delimiter, Span)>,
+    /// True after a repetition closed in this group: its separator and its operator (`*`, `+`
+    /// or `?`) are dropped.
+    after_repetition: bool,
+}
+
+impl TokenFrame {
+    /// A frame that reads `tokens` into `group`.
+    fn new(
+        tokens: proc_macro2::TokenStream,
+        group: Option<(proc_macro2::Delimiter, Span)>,
+    ) -> Self {
+        Self { rest: tokens.into_iter(), written: Vec::new(), group, after_repetition: false }
+    }
+}
+
+/// `tokens` of a `macro_rules!` body as plain Rust: `$name` becomes `name`, a `$name` among
+/// `visibilities` goes, and `$( .. ) sep op` becomes what it repeats, once. Walks the nested groups
+/// with a stack, so it is bounded by [`MACRO_TOKENS_MAX`]; beyond that it gives `None`.
+fn without_metavariables(
+    tokens: proc_macro2::TokenStream,
+    visibilities: &[String],
+) -> Option<proc_macro2::TokenStream> {
+    let mut stack = vec![TokenFrame::new(tokens, None)];
+    for _ in 0..MACRO_TOKENS_MAX {
+        let Some(frame) = stack.last_mut() else {
+            break;
+        };
+        let after_repetition = frame.after_repetition;
+        match frame.rest.next() {
+            None => {
+                let done = stack.pop().expect("the frame that ended is on the stack");
+                let Some(parent) = stack.last_mut() else {
+                    return Some(done.written.into_iter().collect());
+                };
+                if let Some((delimiter, span)) = done.group {
+                    let mut group =
+                        proc_macro2::Group::new(delimiter, done.written.into_iter().collect());
+                    group.set_span(span);
+                    parent.written.push(TokenTree::Group(group));
+                } else {
+                    parent.written.extend(done.written);
+                    parent.after_repetition = true;
+                }
+            }
+            Some(TokenTree::Punct(punct)) if after_repetition => {
+                frame.after_repetition = !matches!(punct.as_char(), '*' | '+' | '?');
+            }
+            Some(TokenTree::Punct(punct)) if punct.as_char() == '$' => match frame.rest.next() {
+                Some(TokenTree::Group(group)) => stack.push(TokenFrame::new(group.stream(), None)),
+                Some(TokenTree::Ident(name)) if visibilities.iter().any(|vis| name == vis) => {}
+                Some(named) => frame.written.push(named),
+                None => frame.written.push(TokenTree::Punct(punct)),
+            },
+            Some(TokenTree::Group(group)) => {
+                let delimited = Some((group.delimiter(), group.span()));
+                stack.push(TokenFrame::new(group.stream(), delimited));
+            }
+            Some(other) => frame.written.push(other),
+        }
+    }
+    None
+}
+
+/// An arm of a `macro_rules!` definition, or of a call such as `select!(a => { .. })`.
+struct ArrowArm {
+    /// The tokens before the `=>`, since the previous arm's body: the rule's matcher.
+    matcher: proc_macro2::TokenStream,
+    /// The group that follows the `=>`.
+    body: proc_macro2::TokenStream,
+}
+
+/// The arms in `tokens`: each group that follows a `=>`, paired with the tokens that precede
+/// the arrow since the previous such group, so a body is read with its own matcher only.
+fn arrow_arms(tokens: &proc_macro2::TokenStream) -> Vec<ArrowArm> {
+    let mut arms = Vec::new();
+    let mut preceding: Vec<TokenTree> = Vec::new();
+    let mut after_arrow = false;
+    let mut previous_equals = false;
+    for token in tokens.clone() {
+        let is_arrow_end =
+            previous_equals && matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '>');
+        previous_equals = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '=');
+        if after_arrow && let TokenTree::Group(group) = &token {
+            let matcher = mem::take(&mut preceding).into_iter().collect();
+            arms.push(ArrowArm { matcher, body: group.stream() });
+        } else {
+            preceding.push(token);
+        }
+        after_arrow = is_arrow_end;
+    }
+    arms
+}
+
 /// The line on which `span` starts, counted from 1.
 fn line_of(span: Span) -> u32 {
     u32::try_from(span.start().line).expect("source files have fewer than 2^32 lines")
@@ -1638,7 +2510,7 @@ fn line_of_end(span: Span) -> u32 {
 /// `CARGO_BIN_EXE_*` variable, and each `include_str!` or `include_bytes!` whose first argument
 /// is a string starting with `/`, at the path of the file that `visitor` checks. Each value is a
 /// path that the compiler bakes into the build. So is `OUT_DIR`, reported unless it is an
-/// argument of `include_str!` or `include_bytes!` ([`out_dir_data_reads`]). It also reports
+/// argument of `include_str!` or `include_bytes!` ([`out_dir_content_reads`]). It also reports
 /// every `include!`, which ADR-20261202-1021 forbids, since its file may lie where no rule reads
 /// it. Text that does not tokenise yields nothing: the `parse` rule reports it.
 #[must_use]
@@ -1649,7 +2521,7 @@ fn compile_time_paths(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
         return violations;
     };
     let sequences = tokens::sequences(stream);
-    let data_reads = out_dir_data_reads(&sequences);
+    let content_reads = out_dir_content_reads(&sequences);
     for sequence in &sequences {
         for window in sequence.windows(3) {
             let Some((name, name_span, arguments)) = macro_call(window) else {
@@ -1662,7 +2534,7 @@ fn compile_time_paths(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
                 || value == "CARGO_MANIFEST_PATH"
                 || value.starts_with("CARGO_BIN_EXE_");
             let start = name_span.start();
-            let is_data_read = data_reads.contains(&(start.line, start.column));
+            let is_content_read = content_reads.contains(&(start.line, start.column));
             let message = match macro_name {
                 "include" => "`include!` compiles in code from another file, which the rules \
                               may not read; move the code into a module of its own \
@@ -1674,7 +2546,7 @@ fn compile_time_paths(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
                      other worktrees; make a scratch directory under `std::env::temp_dir()` at \
                      run time instead (TIGER_STYLE.md, Tooling)"
                 ),
-                "env" | "option_env" if value == "OUT_DIR" && !is_data_read => format!(
+                "env" | "option_env" if value == "OUT_DIR" && !is_content_read => format!(
                     "`{macro_name}!(\"OUT_DIR\")` outside `include_str!` or `include_bytes!` \
                      compiles in the build directory of the tree that built this file; read the \
                      build script's output only as data, as in \
@@ -1734,7 +2606,7 @@ fn first_string(arguments: &proc_macro2::Group) -> String {
 /// The start, as line and column, of each `env!("OUT_DIR")` or `option_env!("OUT_DIR")` in
 /// `sequences` that is an argument of an `include_str!` or `include_bytes!`, directly or inside
 /// a `concat!` there: the data that a build script writes for the same build.
-fn out_dir_data_reads(sequences: &[Vec<TokenTree>]) -> Vec<(usize, usize)> {
+fn out_dir_content_reads(sequences: &[Vec<TokenTree>]) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     for window in sequences.iter().flat_map(|sequence| sequence.windows(3)) {
         if let Some((name, _, arguments)) = macro_call(window)
@@ -1774,6 +2646,7 @@ fn out_dir_reads_in(arguments: &proc_macro2::Group) -> Vec<(usize, usize)> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::Path;
 
     use super::check;
@@ -1789,7 +2662,7 @@ mod tests {
     /// The rules that fire on `text` in a file at `relative`. The scope follows from the path.
     fn rules_at(relative: &str, text: &str) -> Vec<&'static str> {
         let path = Path::new(relative);
-        let report = check(path, text, Scope::of(path));
+        let report = check(path, text, Scope::of_path(path));
         report.violations.iter().map(|violation| violation.rule).collect()
     }
 
@@ -2128,7 +3001,7 @@ mod tests {
             format!("{pair}\nimpl S {{ fn {name}(&self) -> Box<dyn T> {{ make() }} }}"),
         ];
         for text in &miscounted {
-            let report = check(Path::new(path), text, Scope::of(Path::new(path)));
+            let report = check(Path::new(path), text, Scope::of_path(Path::new(path)));
             let [violation] = report.violations.as_slice() else {
                 panic!(
                     "one report for the miscounted row, not {}: {text}",
@@ -2178,8 +3051,8 @@ mod tests {
     fn test_module_exemption_is_scoped() {
         let after_tests = "#[cfg(test)]\nmod t {}\nfn a(f: &dyn Fn()) {}";
         assert_eq!(rules(after_tests, Scope::Kernels), ["kernel-indirection"]);
-        let other_cfg = "#[cfg(unix)]\nmod m { fn a(f: &dyn Fn()) {} }";
-        assert_eq!(rules(other_cfg, Scope::Kernels), ["kernel-indirection"]);
+        let other_condition = "#[cfg(unix)]\nmod m { fn a(f: &dyn Fn()) {} }";
+        assert_eq!(rules(other_condition, Scope::Kernels), ["kernel-indirection"]);
     }
 
     // Goal: `#[ignore]` needs a reason.
@@ -2477,12 +3350,12 @@ mod tests {
         let library = "lints/src/lib.rs";
         let messages = |text: &str| -> Vec<String> {
             let path = Path::new(library);
-            let report = check(path, text, Scope::of(path));
+            let report = check(path, text, Scope::of_path(path));
             report.violations.into_iter().map(|violation| violation.message).collect()
         };
         let lines = |text: &str| -> Vec<u32> {
             let path = Path::new(library);
-            let report = check(path, text, Scope::of(path));
+            let report = check(path, text, Scope::of_path(path));
             report.violations.iter().map(|violation| violation.line).collect()
         };
         let late = "declare_lint_pass!(C => []);\n\ndeclare_lint_pass!(B => []);\nstruct A;";
@@ -2500,10 +3373,336 @@ mod tests {
         assert!(shared[0].contains("names `A` and more lints"), "{shared:?}");
     }
 
+    /// The rules among the naming rules that fire on `text` at `relative`, with their lines.
+    fn naming_at(relative: &str, text: &str) -> Vec<(&'static str, u32)> {
+        let path = Path::new(relative);
+        let report = check(path, text, Scope::of_path(path));
+        let naming = ["abbreviation", "qualifier-last", "callbacks-last"];
+        report
+            .violations
+            .iter()
+            .filter(|violation| naming.contains(&violation.rule))
+            .map(|violation| (violation.rule, violation.line))
+            .collect()
+    }
+
+    /// The messages of the naming rules on `text` in an ordinary nami crate.
+    fn naming_messages(text: &str) -> Vec<String> {
+        let path = Path::new("crates/solver/src/example.rs");
+        let report = check(path, text, Scope::of_path(path));
+        let naming = ["abbreviation", "qualifier-last", "callbacks-last"];
+        report
+            .violations
+            .into_iter()
+            .filter(|violation| naming.contains(&violation.rule))
+            .map(|violation| violation.message)
+            .collect()
+    }
+
+    // Goal: a binding, parameter, field, function or constant that a nami crate names with a
+    // qualifier first is reported, with the name rewritten, also where a trait chose it or a
+    // macro call declares it; a test function's name and a type are not, and nor is anything
+    // outside nami crates.
+    #[test]
+    fn qualifier_last_rule_fires() {
+        let crate_file = "crates/solver/src/example.rs";
+        let fires = |text: &str| naming_at(crate_file, text);
+        assert_eq!(fires("const MAX_STEPS: u32 = 1;"), [("qualifier-last", 1)], "a constant");
+        assert_eq!(fires("static MIN_DT: f64 = 1.0;"), [("qualifier-last", 1)], "a static");
+        assert_eq!(fires("struct S {\n    num_cells: u32,\n}"), [("qualifier-last", 2)]);
+        assert_eq!(fires("fn total_mass() {}"), [("qualifier-last", 1)], "a function");
+        assert_eq!(fires("fn a(n_cells: u32) {}"), [("qualifier-last", 1)], "a parameter");
+        assert_eq!(fires("fn a() {\n    let first_cell = 1;\n}"), [("qualifier-last", 2)]);
+        assert_eq!(fires("fn a() { let f = |last_cell: u32| last_cell; }").len(), 1, "closure");
+        assert_eq!(fires("fn a() { for count_x in 0..2 {} }").len(), 1, "a `for` binding");
+        assert_eq!(fires("fn a() { match b { Some(max_y) => {} } }").len(), 1, "a match arm");
+        assert_eq!(fires("fn a() { if let Some(min_z) = b {} }").len(), 1, "an `if let`");
+        assert_eq!(fires("impl S { fn max_x(&self) {} }").len(), 1, "an inherent method");
+        assert_eq!(fires("impl S { const MAX_X: u32 = 1; }").len(), 1, "an inherent constant");
+        assert_eq!(fires("trait T { fn max_x(&self, n_y: u32); }").len(), 2, "a trait's own");
+        assert_eq!(fires("trait T { const MAX_X: u32; }").len(), 1, "a trait's own constant");
+        assert_eq!(fires("fn a<const N_X: usize>() {}").len(), 1, "a const parameter");
+        let none: [(&str, u32); 0] = [];
+        assert_eq!(fires("const STEPS_MAX: u32 = 1;\nfn cells_count(n: u32) {}"), none);
+        assert_eq!(fires("const MAX: u32 = 1;\nfn max_() {}\nfn maximum() {}"), none, "no rest");
+        assert_eq!(fires("struct MaxNorm;\ntrait MinMod {}\nenum Max { First }"), none, "types");
+        assert_eq!(fires("fn a() { match b { MAX_X => {} } }"), none, "a constant matched");
+        assert_eq!(fires("#[test]\nfn first_cell_is_interior() {}"), none, "a test's name");
+        assert_eq!(fires("fn a() { let r#max_x = 1; }").len(), 1, "a raw identifier");
+        assert_eq!(fires("fn a(_max_dt: f64) {}").len(), 1, "a leading underscore");
+        let written = "fn a(maximum_speed: f64, minimum_dt: f64, number_of_cells: u32) {}";
+        assert_eq!(fires(written).len(), 3, "qualifiers written out");
+        let spelled = naming_messages("fn a(number_of_cells: u32, maximum_speed: f64) {}");
+        assert!(spelled[0].contains("`cells_count`"), "{spelled:?}");
+        assert!(spelled[1].contains("`speed_max`"), "{spelled:?}");
+        assert_eq!(fires("fn a(maximal: f64, numbers: u32) {}"), none, "other words");
+        let underscored = naming_messages("fn a(__n_cells: u32) {}");
+        assert!(underscored[0].contains("`__cells_count`"), "kept in the rewrite: {underscored:?}");
+        let raw_constant = "const STEPS_MAX: u32 = 1;\nfn a() { match b { r#MAX_X => {} } }";
+        assert_eq!(fires(raw_constant), none, "a raw constant matched is no binding");
+        let in_test = "#[test]\nfn a() { let max_x = 1; }";
+        assert_eq!(fires(in_test).len(), 1, "a binding in a test is still checked");
+        let dictated = "impl T for S { fn max_x(&self, n_y: u32) {} }";
+        assert_eq!(fires(dictated).len(), 2, "a trait's names are not exempt from this rule");
+        assert_eq!(fires("impl T for S { const MAX_X: u32 = 1; }").len(), 1, "nor its constants");
+        let in_macro = "thread_local! { static MAX_X: u32 = 1; }
+fn a() { assert!(b.all(|n_x| n_x)); }";
+        assert_eq!(fires(in_macro).len(), 2, "names declared in a macro call");
+        let nested = "impl T for S { fn a(&self) { fn max_x() {} } }";
+        assert_eq!(fires(nested).len(), 1, "a nested function is not dictated");
+        let inherent = "impl T for S { fn a(&self) { impl R { fn max_x() {} } } }";
+        assert_eq!(fires(inherent).len(), 1, "nor a nested inherent impl's method");
+        let after = "impl T for S { fn a(&self) {} }\nimpl S { fn max_x() {} }";
+        assert_eq!(fires(after), [("qualifier-last", 2)], "the exemption ends with the impl");
+        assert_eq!(naming_at("xtask/src/a.rs", "fn max_x() {}"), none, "tooling is not a crate");
+        let messages = naming_messages("const MAX_STEPS: u32 = 1;\nfn n_cells() {}");
+        assert!(messages[0].contains("`MAX_STEPS`") && messages[0].contains("`STEPS_MAX`"));
+        assert!(messages[0].contains("qualifier `max`"), "{messages:?}");
+        assert!(messages[1].contains("`cells_count`"), "`n_` becomes `_count`: {messages:?}");
+    }
+
+    // Goal: every name the code declares is split into segments at `_`, at a change from lower
+    // to upper case and between letters and digits, and a segment that is a forbidden
+    // abbreviation or its plural is reported, in every crate and in `lints/ui/`, the dylint
+    // lints' compiler test input, like any other directory; names the code only uses and names
+    // a trait dictates are not.
+    #[test]
+    fn abbreviation_rule_fires() {
+        let tooling = |text: &str| naming_at("xtask/src/example.rs", text);
+        let none: [(&str, u32); 0] = [];
+        assert_eq!(tooling("fn a() {\n    let tmp = 1;\n}"), [("abbreviation", 2)], "a binding");
+        assert_eq!(tooling("fn a(buf_len: u32) {}").len(), 1, "a segment of a parameter");
+        assert_eq!(tooling("struct ReadBuf;").len(), 1, "a segment after a case change");
+        assert_eq!(tooling("fn idx2() {}").len(), 1, "a segment before a digit");
+        assert_eq!(tooling("fn a(r#tmp: u32) {}").len(), 1, "a raw identifier");
+        assert_eq!(tooling("fn a2val() {}").len(), 1, "a segment after a digit");
+        assert_eq!(tooling("const SRC_DIR: u32 = 1;").len(), 1, "a constant, in upper case");
+        assert_eq!(tooling("static DST: u32 = 1;").len(), 1, "a static");
+        assert_eq!(tooling("struct S { ctx: u32 }").len(), 1, "a field");
+        assert_eq!(tooling("enum E { Info }").len(), 1, "a variant");
+        assert_eq!(tooling("trait Data {}\ntype Res = u32;").len(), 2, "a trait and an alias");
+        assert_eq!(tooling("union TmpBits { a: u32 }\nmod cfg {}").len(), 2, "union, module");
+        assert_eq!(tooling("fn a<Val>() {}").len(), 1, "a generic parameter");
+        assert_eq!(tooling("use a::Reader as BufReader;").len(), 1, "a `use` rename");
+        assert_eq!(tooling("fn a() { b.map(|ret| ret); }").len(), 1, "a closure parameter");
+        assert_eq!(tooling("trait T { fn a(&self, cnt: u32); type Temp; }").len(), 2, "trait");
+        assert_eq!(tooling("impl S { fn a(&self, cnt: u32) {} }").len(), 1, "an inherent method");
+        assert_eq!(tooling("impl S { type Temp = u32; }").len(), 1, "an inherent associated type");
+        let test = "#[test]\nfn reads_data() {}";
+        assert_eq!(tooling(test).len(), 1, "a test's name is still checked");
+        let used = "use std::io::BufReader;\n#[cfg_attr(test, derive(Debug))]\nstruct Reader;";
+        assert_eq!(tooling(used), none, "names the code only uses");
+        let written = "fn configuration(metadata: u32, temporary: u32, buffer: u32) {}";
+        assert_eq!(tooling(written), none, "words written out, and a longer segment");
+        assert_eq!(tooling("fn a(_: u32, _tmp: u32, __: u32) {}").len(), 1, "underscores");
+        let dictated = "impl Write for S { fn write(&mut self, buf: &[u8]) {} type Res = u32; }";
+        assert_eq!(tooling(dictated), none, "a trait dictates the names of its implementations");
+        let body = "impl Write for S { fn write(&mut self, buf: &[u8]) { let tmp = buf; } }";
+        assert_eq!(tooling(body).len(), 1, "but not the bindings in their bodies");
+        let visitor =
+            "impl<'ast> Visit<'ast> for S { fn visit_item(&mut self, ctx_item: &u32) {} }";
+        assert_eq!(
+            tooling(visitor).len(),
+            1,
+            "syn's visitor leaves its parameters' names to the code"
+        );
+        let conversion = "impl From<u32> for S { fn from(src_value: u32) -> Self { S } }";
+        assert_eq!(tooling(conversion).len(), 1, "and so do the conversions");
+        let names = "impl syn::visit::Visit for S { fn visit_data(&mut self, node: &u32) {} }";
+        assert_eq!(tooling(names), none, "but not their methods' names");
+        assert_eq!(naming_at("crates/solver/src/a.rs", "fn a(idx: u32) {}").len(), 1, "crates");
+        assert_eq!(naming_at("lints/ui/a.rs", "fn a(idx: u32) {}").len(), 1, "compiler input");
+        let messages = naming_messages("fn a(dst: u32, info: u32) {}");
+        assert!(messages[0].contains("`dst`") && messages[0].contains("write target"));
+        assert!(messages[1].contains("`info` says nothing of what the value is"), "{messages:?}");
+        let plurals = "fn a(vals: u32, bufs: u32, src_files: u32, idxs: u32, datas: u32) {}";
+        assert_eq!(tooling(plurals).len(), 5, "plurals, beside singular segments");
+        assert_eq!(tooling("fn a(values: u32, buffers: u32, sources: u32) {}"), none, "words");
+        assert_eq!(tooling("fn a() { let ptr = b; }").len(), 1, "`ptr`");
+        let dealloc = "impl GlobalAlloc for A { fn dealloc(&self, ptr: *mut u8, layout: L) {} }";
+        assert_eq!(tooling(dealloc), none, "`ptr` where a trait chose it");
+    }
+
+    // Goal: the names that a macro call declares are read where its tokens parse: as items,
+    // expressions or statements, else each group after a `=>`, with a `macro_rules!` body's
+    // `$` variables and repetitions read as plain Rust and its arm's `$vis:vis` left out; the
+    // bindings of a `matches!` pattern, guard included, are read too.
+    #[test]
+    fn abbreviation_reads_macro_calls() {
+        let tooling = |text: &str| naming_at("xtask/src/example.rs", text);
+        let none: [(&str, u32); 0] = [];
+        let thread_local = "thread_local! { static TMP_BITS: u32 = 1; }";
+        assert_eq!(tooling(thread_local).len(), 1, "an item declared in a macro call");
+        let argument = "fn a() { assert!(b.iter().all(|val| val > 0), \"c\"); }";
+        assert_eq!(tooling(argument).len(), 1, "a closure in a macro's arguments");
+        let rules = "macro_rules! m { () => { fn tmp() {} }; (x) => { let buf = 1; }; }";
+        assert_eq!(tooling(rules).len(), 2, "items and statements in a `macro_rules!` body");
+        let variables = "macro_rules! m { ($name:ident) => { fn $name(tmp: u32) {} }; }";
+        assert_eq!(tooling(variables).len(), 1, "a body with `$` variables");
+        let repeated = "macro_rules! m { ($($x:ident),*) => { $( fn $x(buf: u32) {} )* }; }";
+        assert_eq!(tooling(repeated).len(), 1, "a repetition, read once");
+        let separated = "macro_rules! m { () => { $( let a = 1; )+ $( fn tmp() {} );? }; }";
+        assert_eq!(tooling(separated).len(), 1, "separators and operators dropped");
+        let bare = "macro_rules! m { () => { fn val() -> u32 { $ } }; }";
+        assert_eq!(tooling(bare), none, "a lone `$` stays, and the body does not parse");
+        assert_eq!(tooling("macro_rules! tmp_rules { () => {}; }").len(), 1, "the macro's name");
+        assert_eq!(tooling("fn a() { m!(let tmp = 1;); }").len(), 1, "statements in a call");
+        let arms = "fn a() { m!(=> tmp); n!(a => { fn tmp() {} }); }";
+        assert_eq!(tooling(arms).len(), 1, "a call's arms; an arrow before no group reads nothing");
+        let mixed = "fn a() { n!(x, { let tmp = 1; } => { let buf = 2; }); }";
+        assert_eq!(tooling(mixed).len(), 1, "what precedes an arrow is not read");
+        let crate_file = |text: &str| naming_at("crates/solver/src/example.rs", text);
+        let pattern = "fn a() { matches!(b, Some(max_len) | Ok(tmp)); }";
+        assert_eq!(crate_file(pattern).len(), 2, "the bindings of a `matches!` pattern");
+        let guarded = "fn a() { core::matches!(b, Some(max_len) if max_len > c(|val| val),); }";
+        assert_eq!(crate_file(guarded).len(), 2, "with a guard, its closure, and a comma");
+        let raw = "fn a() { r#matches!(b, Some(tmp)); }";
+        assert_eq!(crate_file(raw).len(), 1, "a raw `r#matches!`");
+        let visibility = "macro_rules! m { ($vis:vis $name:ident) => \
+                          { $vis struct $name { max_len: usize } }; }";
+        assert_eq!(crate_file(visibility).len(), 1, "a body whose `$vis` declares no name");
+        let nested = "macro_rules! m { ($($v:vis),*) => { $( $v fn buf() {} )* }; }";
+        assert_eq!(tooling(nested).len(), 1, "a `$v:vis` declared inside a repetition");
+        let other_kind = "macro_rules! m { ($v:ident) => { struct $v { tmp: usize } }; }";
+        assert_eq!(tooling(other_kind).len(), 1, "only a `vis` fragment is left out");
+        let large = format!("macro_rules! m {{ () => {{ {} }}; }}", "a ".repeat(100_001));
+        assert_eq!(tooling(&large), [("abbreviation", 1)], "an arm too large to read");
+        let messages = naming_messages(&large);
+        assert!(messages[0].contains("too large for the naming rules"), "{messages:?}");
+        let wide = format!("macro_rules! m {{ ({}) => {{}}; }}", "a ".repeat(100_001));
+        assert_eq!(tooling(&wide).len(), 1, "a matcher too large to read");
+        let per_arm = "macro_rules! m { ($vis:vis) => {}; \
+                       ($vis:ident) => { struct $vis { max_len: usize } }; }";
+        assert_eq!(crate_file(per_arm).len(), 1, "a `$vis:vis` in another arm leaves `$vis`");
+    }
+
+    // Goal: a parameter that is not a callback may not follow one; a callback is a function
+    // pointer, an `impl` or `dyn` `Fn`, `FnMut` or `FnOnce`, or a generic parameter that one of
+    // them bounds, behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`. A trait's
+    // implementation keeps the trait's order.
+    #[test]
+    fn callbacks_last_rule_fires() {
+        let fires = |text: &str| naming_at("xtask/src/example.rs", text);
+        let one = [("callbacks-last", 1)];
+        assert_eq!(fires("fn a(f: impl Fn(), b: u32) {}"), one, "an `impl Fn`");
+        assert_eq!(fires("fn a(f: &dyn FnMut(), b: u32) {}"), one, "a `&dyn FnMut`");
+        assert_eq!(fires("fn a(f: &mut (dyn FnOnce()), b: u32) {}"), one, "in parentheses");
+        assert_eq!(fires("fn a(f: Box<dyn Fn()>, b: u32) {}"), one, "in a `Box`");
+        assert_eq!(fires("fn a(f: fn(), b: u32) {}"), one, "a function pointer");
+        assert_eq!(fires("fn a<F: Fn()>(f: F, b: u32) {}"), one, "a bounded generic");
+        assert_eq!(fires("fn a<F>(f: F, b: u32) where F: core::ops::Fn() {}"), one, "`where`");
+        assert_eq!(fires("fn a(b: u32, f: fn(), c: u32) {}"), one, "in the middle");
+        assert_eq!(fires("impl S { fn a(&self, f: fn(), b: u32) {} }"), one, "a method");
+        assert_eq!(fires("trait T { fn a(&self, f: fn(), b: u32); }"), one, "a trait's own");
+        let none: [(&str, u32); 0] = [];
+        assert_eq!(fires("fn a(b: u32, f: impl Fn(), g: fn()) {}"), none, "callbacks last");
+        assert_eq!(fires("fn a(&self, f: fn()) {}"), none, "after the receiver");
+        assert_eq!(fires("fn a<F: Clone>(f: F, b: u32) {}"), none, "a generic, not a callback");
+        assert_eq!(fires("fn a<F>(f: F, b: u32) where F: Clone {}"), none, "nor bounded later");
+        assert_eq!(fires("fn a<F>(f: F, b: u32) where Vec<F>: Fn() {}"), none, "not a name");
+        assert_eq!(fires("fn a(f: Box<u32>, g: Box<'static>, b: u32) {}"), none, "a `Box`");
+        assert_eq!(fires("fn a(f: Arc<u32>, g: Rc<str>, h: Option<u32>) {}"), none, "other boxes");
+        assert_eq!(fires("fn a(f: impl Clone, g: &dyn Debug, b: u32) {}"), none, "other traits");
+        assert_eq!(fires("fn a(f: Option<fn()>, b: u32) {}"), one, "in an `Option`");
+        assert_eq!(fires("fn a(f: Arc<dyn Fn()>, b: u32) {}"), one, "in an `Arc`");
+        assert_eq!(fires("fn a(f: Rc<dyn FnMut()>, b: u32) {}"), one, "in an `Rc`");
+        assert_eq!(fires("fn a(f: Option<Box<dyn Fn()>>, b: u32) {}"), one, "nested wrappers");
+        assert_eq!(fires("fn a(f: Vec<fn()>, b: u32) {}"), none, "a callback inside another type");
+        assert_eq!(fires("fn a(f: (u32, u32), b: [u32; 2]) {}"), none, "neither");
+        let deep = "fn a(f: &&&&&&&&&&fn(), b: u32) {}";
+        assert_eq!(fires(deep), none, "too deep to unwrap: the walk is bounded");
+        assert_eq!(fires("impl T for S { fn a(&self, f: fn(), b: u32) {} }"), none, "dictated");
+        let visit = "impl Visit for S { fn a(&self, f: fn(), b: u32) {} }";
+        assert_eq!(fires(visit), none, "a trait that names no parameter still sets their order");
+        let two = "fn a<G: Fn(), F: Fn()>(g: G, f: F, b: u32) where G: FnOnce() {}";
+        assert_eq!(fires(two), one, "two generics, one bounded twice");
+        let twice = "fn a<F: Fn()>(f: F, b: u32) where F: FnOnce() {}";
+        assert_eq!(fires(twice), one, "a generic bounded inline and in the `where` clause");
+        let outer = "impl<T> S<T> { fn a(&self, value: u32) where T: Fn() {} }";
+        assert_eq!(fires(outer), none, "a `where` clause on the block's generic");
+        let solver = "trait Solver<F: Fn(f64) -> f64> { fn step(&self, flux: F, dt: f64); }";
+        assert_eq!(fires(solver), one, "a callback generic declared on the trait");
+        let block = "impl<F: Fn(u32)> Cache<F> { fn get(&self, f: F, key: u32) {} }";
+        assert_eq!(fires(block), one, "a callback generic declared on the `impl` block");
+        let block_where = "impl<F> Cache<F> where F: FnMut() { fn get(&self, f: F, key: u32) {} }";
+        assert_eq!(fires(block_where), one, "bounded in the block's `where` clause");
+        let after = "impl<F: Fn()> Cache<F> {}\nfn get<F: Clone>(f: F, key: u32) {}";
+        assert_eq!(fires(after), none, "the block's generics end with the block");
+        let nested = "impl<F: Fn()> Cache<F> { fn run(&self) { fn helper<F>(f: F, n: u32) {} } }";
+        assert_eq!(fires(nested), none, "nor reach an item nested in a method's body");
+        let in_default = "trait T<F: Fn()> { fn run(&self) { fn helper<F>(f: F, n: u32) {} } }";
+        assert_eq!(fires(in_default), none, "nor one nested in a trait's default method");
+        let method_where = "impl<T> S<T> { fn a(&self, f: T, value: u32) where T: Fn() {} }";
+        assert_eq!(fires(method_where), one, "the method's `where` clause on the block's generic");
+        assert_eq!(naming_at("lints/ui/a.rs", "fn a(f: fn(), b: u32) {}"), one, "test input");
+        let messages = naming_messages("fn walk(visit: fn(), (a, b): (u32, u32), depth: u32) {}");
+        assert_eq!(messages.len(), 1, "one report per function: {messages:?}");
+        assert!(messages[0].contains("`visit` of `walk` comes before parameter 2"), "{messages:?}");
+        let named = naming_messages("fn walk(visit: fn(), depth: u32) {}");
+        assert!(named[0].contains("before `depth`"), "{named:?}");
+    }
+
+    // Goal: the abbreviations are tidy's alone. `clippy.toml` configures no `disallowed-names`,
+    // whose lint would report a name that a trait chose and an implementation may keep
+    // (ADR-20261204-1501, point 3), and tidy's sorted list holds exactly the words of Naming's
+    // sentence "none contains `tmp`, ... as a word".
+    #[test]
+    fn abbreviations_are_tidy_s_alone() {
+        let configuration = fs::read_to_string(crate::workspace_root().join("clippy.toml"))
+            .expect("clippy.toml is readable");
+        let configured = configuration.lines().any(|line| {
+            let setting = line.split('#').next().unwrap_or_default();
+            let written = setting.split_once('=').map_or("", |(key, _value)| key);
+            let key = written.trim().trim_matches(['"', '\'']);
+            key == "disallowed-names" || key == "disallowed_names"
+        });
+        assert!(!configured, "clippy.toml leaves the abbreviations to tidy");
+        let words: Vec<&str> = super::ABBREVIATIONS.iter().map(|(short, _long)| *short).collect();
+        assert!(words.is_sorted(), "tidy's list is sorted");
+        let guide = fs::read_to_string(crate::workspace_root().join("docs/TIGER_STYLE.md"))
+            .expect("the style guide is readable");
+        let (_before, after) = guide.split_once("none contains ").expect("Naming's list");
+        let (list, _rest) = after.split_once(" as a word").expect("the list ends");
+        let mut listed: Vec<&str> = list.split('`').skip(1).step_by(2).collect();
+        listed.sort_unstable();
+        assert_eq!(listed, words, "Naming and tidy forbid the same words");
+    }
+
+    // Goal: `clippy.toml` allows exactly the equation symbols of up to two characters that
+    // Naming lists as short names, at the threshold that reports other names that short (but
+    // those `min_ident_chars` spares, such as generic parameters), so adding `dt` or
+    // `id` to the allowed list alone, or a short symbol to Naming alone, is seen here.
+    #[test]
+    fn short_names_are_naming_s_symbols() {
+        let root = crate::workspace_root();
+        let configuration =
+            fs::read_to_string(root.join("clippy.toml")).expect("clippy.toml is readable");
+        let value = |key: &str| -> String {
+            let line = configuration.lines().find(|line| line.starts_with(key)).expect("the key");
+            let (_key, value) = line.split_once('=').expect("a key = value line");
+            value.trim().to_owned()
+        };
+        assert_eq!(value("min-ident-chars-threshold"), "2", "names of up to two characters");
+        let allowed = value("allowed-idents-below-min-chars");
+        let mut configured: Vec<&str> = allowed.split('"').skip(1).step_by(2).collect();
+        configured.sort_unstable();
+        let guide = fs::read_to_string(root.join("docs/TIGER_STYLE.md")).expect("the guide");
+        let (_before, after) = guide.split_once("referenced equations**").expect("the symbols");
+        let (list, _rest) = after.split_once(')').expect("the list ends");
+        let mut symbols: Vec<&str> = list
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|symbol| symbol.chars().count() <= 2)
+            .collect();
+        symbols.sort_unstable();
+        assert_eq!(configured, symbols, "clippy.toml allows exactly Naming's short symbols");
+    }
+
     /// The line and message of each report of `compile-time-path` on `text`, by line.
     fn compile_time_path_reports(text: &str) -> Vec<(u32, String)> {
         let path = Path::new("xtask/tests/example.rs");
-        let report = check(path, text, Scope::of(path));
+        let report = check(path, text, Scope::of_path(path));
         let mut found = Vec::new();
         for violation in report.violations {
             if violation.rule == "compile-time-path" {
@@ -2552,7 +3751,7 @@ mod tests {
     // Goal: `OUT_DIR` passes as the argument of `include_str!` or `include_bytes!`, directly or
     // inside a `concat!` there, and fires anywhere else on the same line.
     #[test]
-    fn out_dir_passes_only_as_data() {
+    fn out_dir_passes_only_as_content() {
         let text = "fn a() {\n\
                     let _ = include_str!(env!(\"OUT_DIR\"));\n\
                     let _ = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/x.bin\"));\n\

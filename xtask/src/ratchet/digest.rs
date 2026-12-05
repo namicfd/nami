@@ -143,15 +143,27 @@ fn compress(state: &mut [u32; 8], block: &[u8; BLOCK_BYTES]) {
     assert_eq!(schedule.len(), ROUND_CONSTANTS.len(), "one word per round");
     let mut working = *state;
     for (constant, word) in ROUND_CONSTANTS.iter().zip(&schedule) {
-        let [va, vb, vc, vd, ve, vf, vg, vh] = working;
-        let sum1 = ve.rotate_right(6) ^ ve.rotate_right(11) ^ ve.rotate_right(25);
-        let choose = (ve & vf) ^ (!ve & vg);
-        let first =
-            vh.wrapping_add(sum1).wrapping_add(choose).wrapping_add(*constant).wrapping_add(*word);
-        let sum0 = va.rotate_right(2) ^ va.rotate_right(13) ^ va.rotate_right(22);
-        let majority = (va & vb) ^ (va & vc) ^ (vb & vc);
+        let [work_a, work_b, work_c, work_d, work_e, work_f, work_g, work_h] = working;
+        let sum1 = work_e.rotate_right(6) ^ work_e.rotate_right(11) ^ work_e.rotate_right(25);
+        let choose = (work_e & work_f) ^ (!work_e & work_g);
+        let first = work_h
+            .wrapping_add(sum1)
+            .wrapping_add(choose)
+            .wrapping_add(*constant)
+            .wrapping_add(*word);
+        let sum0 = work_a.rotate_right(2) ^ work_a.rotate_right(13) ^ work_a.rotate_right(22);
+        let majority = (work_a & work_b) ^ (work_a & work_c) ^ (work_b & work_c);
         let second = sum0.wrapping_add(majority);
-        working = [first.wrapping_add(second), va, vb, vc, vd.wrapping_add(first), ve, vf, vg];
+        working = [
+            first.wrapping_add(second),
+            work_a,
+            work_b,
+            work_c,
+            work_d.wrapping_add(first),
+            work_e,
+            work_f,
+            work_g,
+        ];
     }
     for (slot, add) in state.iter_mut().zip(working) {
         *slot = slot.wrapping_add(add);

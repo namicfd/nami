@@ -135,7 +135,7 @@ fn is_comment(line: &str) -> bool {
 /// True if every line of `lines`, the first of which is line `first`, is a comment or blank,
 /// or lies inside one of `ranges`.
 fn covered(first: u32, lines: &[String], ranges: &[(u32, u32)]) -> bool {
-    let inside = |number: u32| ranges.iter().any(|(from, to)| *from <= number && number <= *to);
+    let inside = |number: u32| ranges.iter().any(|(from, end)| *from <= number && number <= *end);
     lines.iter().zip(first..).all(|(line, number)| is_comment(line) || inside(number))
 }
 

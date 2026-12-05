@@ -34,8 +34,10 @@ fn read(relative: &str) -> String {
 /// True if `word` is a plain recipe name: a lowercase letter, then lowercase letters, digits
 /// and dashes. A flag such as `--list` is not one.
 fn is_recipe_name(word: &str) -> bool {
-    word.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
-        && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    word.bytes().next().is_some_and(|byte| byte.is_ascii_lowercase())
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 /// The recipes of `justfile`, in order. A line at the margin is a comment, a `set`, or a
@@ -56,7 +58,10 @@ fn recipes(justfile: &str) -> Vec<Recipe> {
         let name = head.split_whitespace().next().unwrap_or_else(|| panic!("named: {line}"));
         let dependencies: Vec<String> = tail.split_whitespace().map(str::to_owned).collect();
         assert!(is_recipe_name(name), "a plain recipe name: {line}");
-        assert!(dependencies.iter().all(|d| is_recipe_name(d)), "plain dependencies: {line}");
+        assert!(
+            dependencies.iter().all(|dependency| is_recipe_name(dependency)),
+            "plain dependencies: {line}"
+        );
         found.push(Recipe { name: name.to_owned(), dependencies, has_body: false });
     }
     assert!(!found.is_empty(), "the justfile has recipes");
@@ -67,7 +72,9 @@ fn recipes(justfile: &str) -> Vec<Recipe> {
 /// only groups others (dependencies and no body) stands for those others in turn.
 fn leaf_recipes(all: &[Recipe], recipe: &str) -> Vec<String> {
     let find = |name: &str| {
-        all.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("a recipe `{name}`"))
+        all.iter()
+            .find(|candidate| candidate.name == name)
+            .unwrap_or_else(|| panic!("a recipe `{name}`"))
     };
     let top = find(recipe);
     assert!(!top.has_body && !top.dependencies.is_empty(), "`{recipe}` only groups recipes");
@@ -89,9 +96,9 @@ fn leaf_recipes(all: &[Recipe], recipe: &str) -> Vec<String> {
 
 /// True if `line` names `just` as a word, as a command does.
 fn mentions_just(line: &str) -> bool {
-    line.match_indices("just").any(|(at, _)| {
-        let before = line[..at].chars().next_back();
-        let after = line[at + "just".len()..].chars().next();
+    line.match_indices("just").any(|(position, _)| {
+        let before = line[..position].chars().next_back();
+        let after = line[position + "just".len()..].chars().next();
         let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
         !before.is_some_and(is_word) && !after.is_some_and(is_word)
     })
@@ -239,8 +246,10 @@ struct Gate {
 /// True if `word` is a shell variable as `gate` names one: uppercase letters, digits and
 /// underscores, starting with a letter.
 fn is_variable_name(word: &str) -> bool {
-    word.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
-        && word.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    word.bytes().next().is_some_and(|byte| byte.is_ascii_uppercase())
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
 /// The variable and the job of `gate`'s line `<NAME>: ${{ needs.<job>.result }}`.
@@ -306,7 +315,7 @@ fn loop_parts(parts: &str) -> Vec<(String, String)> {
             .and_then(|(label, rest)| rest.strip_suffix('}').map(|name| (label, name)));
         let (label, name) =
             split.unwrap_or_else(|| panic!("a part `\"<label>=${{<NAME>}}\"`: {part}"));
-        let label_byte = |b: u8| b.is_ascii_alphanumeric() || b" -()".contains(&b);
+        let label_byte = |byte: u8| byte.is_ascii_alphanumeric() || b" -()".contains(&byte);
         assert!(label.bytes().all(label_byte), "a plain label: {part}");
         assert!(is_variable_name(name), "an uppercase variable name: {part}");
         found.push((label.to_owned(), name.to_owned()));
@@ -337,7 +346,7 @@ fn plain_entry<'line>(place: &str, line: &'line str) -> Entry<'line> {
     let plain = format!("{place} is plain block YAML");
     let (key, rest) =
         item.split_once(':').unwrap_or_else(|| panic!("{plain}, `[- ]<key>: <value>`: {line}"));
-    let key_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    let key_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-';
     let is_plain_key = !key.is_empty() && key.bytes().all(key_byte);
     assert!(is_plain_key, "{plain}, keys of letters, digits, `_` and `-`: {line}");
     let value = rest.strip_prefix(' ').unwrap_or(rest);

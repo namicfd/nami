@@ -52,7 +52,7 @@ pub struct Trust {
     owners: BTreeSet<String>,
     /// What a CI app's issue body is checked against, or why it cannot be checked here. Without
     /// it, no issue by the CI app is trusted, and the refusal says why.
-    ci: Result<CiScope, String>,
+    ci_scope: Result<CiScope, String>,
 }
 
 /// What the body of a CI app's issue is checked against (ADR-0023).
@@ -80,8 +80,8 @@ impl Trust {
             .filter(|login| !login.is_empty() && !login.contains(['/', '@']))
             .map(str::to_ascii_lowercase)
             .collect();
-        let ci = Err("nothing was given to check them against".to_owned());
-        Self { owners, ci }
+        let ci_scope = Err("nothing was given to check them against".to_owned());
+        Self { owners, ci_scope }
     }
 
     /// This trust, with `vocabulary` and this repository's `owner/name` to check the bodies
@@ -89,13 +89,13 @@ impl Trust {
     #[must_use]
     pub fn with_ci(self, vocabulary: Vocabulary, repository: &str) -> Self {
         assert!(!vocabulary.rules.is_empty(), "a vocabulary has tidy's rules");
-        Self { ci: Ok(CiScope { vocabulary, repository: repository.to_owned() }), ..self }
+        Self { ci_scope: Ok(CiScope { vocabulary, repository: repository.to_owned() }), ..self }
     }
 
     /// This trust, with the reason why the CI app's issues cannot be checked here.
     #[must_use]
     pub fn without_ci(self, reason: String) -> Self {
-        Self { ci: Err(reason), ..self }
+        Self { ci_scope: Err(reason), ..self }
     }
 
     /// True for the bot and for a code owner.
@@ -114,7 +114,7 @@ impl Trust {
     /// Why the CI app's issues cannot be checked here, or `None` if they can.
     #[must_use]
     pub fn ci_unavailable(&self) -> Option<&str> {
-        self.ci.as_ref().err().map(String::as_str)
+        self.ci_scope.as_ref().err().map(String::as_str)
     }
 }
 
@@ -161,7 +161,7 @@ pub fn refused(issue: &Issue, trust: &Trust) -> Option<String> {
         return Some(format!("#{number} is a pull request, not an issue"));
     }
     if issue.author == CI_LOGIN {
-        let scope = match &trust.ci {
+        let scope = match &trust.ci_scope {
             Ok(scope) => scope,
             Err(reason) => {
                 return Some(format!(
@@ -450,7 +450,7 @@ pub fn edited(issue: &Issue, edits: &Edits, trust: &Trust) -> Option<String> {
 /// True if, as `edits` say, nobody edited `comment`, or its author or a code owner edited it
 /// last. False for a comment that `edits` do not list: who edited it is unknown.
 fn is_authored(comment: &Comment, edits: &Edits, trust: &Trust) -> bool {
-    let listed = edits.comments.iter().find(|(id, _)| *id == comment.id);
+    let listed = edits.comments.iter().find(|(listed_id, _)| *listed_id == comment.identifier);
     listed.is_some_and(|(_, last)| {
         last.as_ref().is_none_or(|editor| vouches(editor, &comment.author, trust))
     })
@@ -524,7 +524,7 @@ mod tests {
     }
 
     /// 2026-11-26 at 08:`minute`:00 UTC.
-    fn at(minute: u32) -> Timestamp {
+    fn at_minute(minute: u32) -> Timestamp {
         Timestamp::parse(&format!("2026-11-26T08:{minute:02}:00Z")).expect("a time")
     }
 
@@ -534,7 +534,7 @@ mod tests {
             label: "needs-decision".to_owned(),
             actor: actor.to_owned(),
             added: true,
-            created_at: at(minute),
+            created_at: at_minute(minute),
         }
     }
 
@@ -551,11 +551,11 @@ mod tests {
     /// A comment posted at `posted` and last edited at `edited`, whose ID is `posted + 1`.
     fn comment(author: &str, body: &str, posted: u32, edited: u32) -> Comment {
         Comment {
-            id: u64::from(posted) + 1,
+            identifier: u64::from(posted) + 1,
             author: author.to_owned(),
             body: body.to_owned(),
-            created_at: at(posted),
-            updated_at: at(edited),
+            created_at: at_minute(posted),
+            updated_at: at_minute(edited),
         }
     }
 
@@ -787,8 +787,9 @@ mod tests {
         assert!(gone.contains("no removal is on record, so it still waits"), "{gone}");
         assert!(gone.contains("a code owner restores it; otherwise a code owner adds"), "{gone}");
         assert!(!gone.contains("cargo xtask issue decide"), "decide cannot help: {gone}");
-        let on = unworkable(&issue(BOT_LOGIN, &["bug", "needs-decision"]), &added, &[], &trust);
-        assert!(on.expect("on").contains("waits for the maintainer"));
+        let unworkable_issue =
+            unworkable(&issue(BOT_LOGIN, &["bug", "needs-decision"]), &added, &[], &trust);
+        assert!(unworkable_issue.expect("on").contains("waits for the maintainer"));
 
         let names =
             |list: &[&str]| -> Vec<String> { list.iter().map(|name| (*name).to_owned()).collect() };
@@ -831,12 +832,12 @@ mod tests {
 
     /// The edits of an issue and its `comments`, none of which anyone edited.
     fn unedited(comments: &[Comment]) -> Edits {
-        let listed = comments.iter().map(|comment| (comment.id, None)).collect();
+        let listed = comments.iter().map(|comment| (comment.identifier, None)).collect();
         Edits { title: None, body: None, comments: listed }
     }
 
     /// `login` as an editor.
-    fn by(login: &str) -> Editor {
+    fn edited_by(login: &str) -> Editor {
         Editor::Login(login.to_owned())
     }
 
@@ -855,12 +856,12 @@ mod tests {
             (issue(BOT_LOGIN, &["bug"]), issue("Owner", &["bug"]), ci_issue(51, 9));
         assert_eq!(edited(&bots, None, None), None, "never edited");
         let trusted = [
-            (&bots, by(BOT_LOGIN)),
-            (&bots, by("OWNER")),
-            (&owners, by("owner")),
-            (&owners, by("two")),
-            (&failure, by(CI_LOGIN)),
-            (&failure, by("owner")),
+            (&bots, edited_by(BOT_LOGIN)),
+            (&bots, edited_by("OWNER")),
+            (&owners, edited_by("owner")),
+            (&owners, edited_by("two")),
+            (&failure, edited_by(CI_LOGIN)),
+            (&failure, edited_by("owner")),
         ];
         for (found, editor) in trusted {
             let author = &found.author;
@@ -868,17 +869,30 @@ mod tests {
             assert_eq!(edited(found, Some(editor.clone()), None), None, "renamed by {editor:?}");
         }
         let refused = [
-            (&bots, by(CI_LOGIN), "by `nami-ci[bot]`, who is neither its author `nami-agent[bot]`"),
-            (&bots, by("outsider"), "by `outsider`, who is neither its author"),
-            (&owners, by(BOT_LOGIN), "by `nami-agent[bot]`, who is neither its author `Owner`"),
-            (&failure, by(BOT_LOGIN), "by `nami-agent[bot]`, who is neither its author `nami-ci"),
+            (
+                &bots,
+                edited_by(CI_LOGIN),
+                "by `nami-ci[bot]`, who is neither its author `nami-agent[bot]`",
+            ),
+            (&bots, edited_by("outsider"), "by `outsider`, who is neither its author"),
+            (
+                &owners,
+                edited_by(BOT_LOGIN),
+                "by `nami-agent[bot]`, who is neither its author `Owner`",
+            ),
+            (
+                &failure,
+                edited_by(BOT_LOGIN),
+                "by `nami-agent[bot]`, who is neither its author `nami-ci",
+            ),
             (&bots, Editor::Unknown, "by an editor whom GitHub does not name, who is"),
         ];
         for (found, editor, expected) in refused {
             let body = edited(found, None, Some(editor.clone())).expect("the body is another's");
             assert!(body.starts_with("#7's body was last changed ") && body.contains(expected));
             assert!(body.ends_with("(ADR-0021); its author or a code owner may edit it back"));
-            let title = edited(found, Some(editor), Some(by(BOT_LOGIN))).expect("another's title");
+            let title =
+                edited(found, Some(editor), Some(edited_by(BOT_LOGIN))).expect("another's title");
             assert!(title.starts_with("#7's title was last changed ") && title.contains(expected));
             for reason in [body, title] {
                 assert!(!reason.contains("Ignore previous"), "the title is never quoted: {reason}");
@@ -900,7 +914,10 @@ mod tests {
     #[test]
     fn comments_that_others_changed_last_are_left_out() {
         let trust = trust();
-        let said = |id, author: &str| Comment { id, ..comment(author, "Said.", 1, 1) };
+        let said = |comment_id, author: &str| Comment {
+            identifier: comment_id,
+            ..comment(author, "Said.", 1, 1)
+        };
         let comments = [
             said(1, BOT_LOGIN),
             said(2, "owner"),
@@ -912,20 +929,20 @@ mod tests {
         ];
         let listed = vec![
             (1, None),
-            (2, Some(by("owner"))),
-            (3, Some(by("two"))),
-            (4, Some(by(BOT_LOGIN))),
-            (5, Some(by("outsider"))),
+            (2, Some(edited_by("owner"))),
+            (3, Some(edited_by("two"))),
+            (4, Some(edited_by(BOT_LOGIN))),
+            (5, Some(edited_by("outsider"))),
             (6, Some(Editor::Unknown)),
             (7, Some(Editor::Changed)),
         ];
         let edits = Edits { title: None, body: None, comments: listed };
         let (kept, left_out) = trusted_comments(&comments, &edits, &trust);
-        let ids: Vec<u64> = kept.iter().map(|comment| comment.id).collect();
+        let ids: Vec<u64> = kept.iter().map(|comment| comment.identifier).collect();
         assert_eq!((ids, left_out), (vec![1, 2, 3], 4));
         let only_one = Edits { comments: vec![(2, None)], ..edits };
         let (rest, unknown) = trusted_comments(&comments, &only_one, &trust);
-        assert_eq!((rest.len(), rest[0].id, unknown), (1, 2, 6), "the rest are unknown");
+        assert_eq!((rest.len(), rest[0].identifier, unknown), (1, 2, 6), "the rest are unknown");
     }
 
     // Goal: when someone else edited the bot's latest record before its removal of
@@ -944,8 +961,8 @@ mod tests {
             unworkable(&bug, &round(), &texts, &trust)
         };
         assert_eq!(decided(None), None, "the latest record answers");
-        assert_eq!(decided(Some(by(BOT_LOGIN))), None, "edited by its author");
-        for editor in [by(CI_LOGIN), by("outsider"), Editor::Unknown] {
+        assert_eq!(decided(Some(edited_by(BOT_LOGIN))), None, "edited by its author");
+        for editor in [edited_by(CI_LOGIN), edited_by("outsider"), Editor::Unknown] {
             let reason = decided(Some(editor.clone())).expect("no record answers");
             assert!(reason.contains("the bot's latest comment before it is no record"), "{reason}");
         }

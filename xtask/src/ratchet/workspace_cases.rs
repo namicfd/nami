@@ -70,7 +70,7 @@ const QUOTED_LINES: usize = 8;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Case {
     /// The id of the rule it is about: the name of its directory.
-    pub id: String,
+    pub identifier: String,
     /// True for `<case>.fires.fixture`, false for `<case>.passes.fixture`.
     pub fires: bool,
     /// Its path below the root, which names it in runs and findings.
@@ -153,7 +153,7 @@ fn sorted_entries(directory: &Path) -> io::Result<Vec<String>> {
 pub(crate) fn cases(base: &Path) -> Result<Vec<Case>, String> {
     let mut found = Vec::new();
     for (file, bytes) in files(base).map_err(|reason| format!("the base's {reason}"))? {
-        let id = file
+        let rule_id = file
             .strip_prefix(CASE_DIRECTORY)
             .and_then(|rest| rest.split('/').nth(1))
             .expect("a case lies in a directory named after its rule")
@@ -162,7 +162,7 @@ pub(crate) fn cases(base: &Path) -> Result<Vec<Case>, String> {
             .map_err(|_| format!("the base's {file} is not valid UTF-8"))?;
         let parsed = parse(&text).map_err(|reason| format!("the base's {file}: {reason}"))?;
         let fires = file.ends_with(FIRES_SUFFIX);
-        found.push(Case { id, fires, file, files: parsed });
+        found.push(Case { identifier: rule_id, fires, file, files: parsed });
     }
     assert!(found.iter().all(|case| !case.files.is_empty()), "every case holds a file");
     Ok(found)
@@ -241,12 +241,13 @@ fn write(case: &Case, destination: &Path) -> io::Result<()> {
 /// # Errors
 ///
 /// When a path on the way is a symbolic link, which the judge never follows, or cannot be read.
-pub(crate) fn has_case(root: &Path, id: &str) -> Result<bool, String> {
-    let is_component = is_plain_relative(Path::new(id)) && Path::new(id).components().count() == 1;
+pub(crate) fn has_case(root: &Path, rule_id: &str) -> Result<bool, String> {
+    let is_component =
+        is_plain_relative(Path::new(rule_id)) && Path::new(rule_id).components().count() == 1;
     if !is_component {
         return Ok(false);
     }
-    let relative = format!("{CASE_DIRECTORY}/{id}");
+    let relative = format!("{CASE_DIRECTORY}/{rule_id}");
     let unreadable = |error: io::Error| format!("cannot read {relative}: {error}");
     let mut path = root.to_path_buf();
     for part in Path::new(&relative).components() {
@@ -388,7 +389,7 @@ fn base_reports(case: &Case, tree: &Path) -> Result<BTreeSet<(String, u32)>, Str
     removed.map_err(|error| format!("cannot remove {}: {error}", tree.display()))?;
     let pairs: BTreeSet<(String, u32)> = violations
         .iter()
-        .filter(|violation| violation.rule == case.id)
+        .filter(|violation| violation.rule == case.identifier)
         .map(|violation| (violation.path.to_string_lossy().into_owned(), violation.line))
         .collect();
     if pairs.is_empty() == case.fires {
@@ -396,7 +397,7 @@ fn base_reports(case: &Case, tree: &Path) -> Result<BTreeSet<(String, u32)>, Str
         return Err(format!(
             "the base's {} {what} `{}` under the base's own tidy; the base is broken, and the \
              ratchet cannot judge against it",
-            case.file, case.id
+            case.file, case.identifier
         ));
     }
     Ok(pairs)
@@ -423,7 +424,7 @@ fn head_reports(case: &Case, run: &Run) -> Result<BTreeSet<(String, u32)>, Strin
     }
     let pairs = reports
         .into_iter()
-        .filter(|report| report.rule == case.id)
+        .filter(|report| report.rule == case.identifier)
         .map(|report| (report.path, report.line))
         .collect();
     Ok(pairs)
@@ -437,7 +438,7 @@ fn compare(
     found: &BTreeSet<(String, u32)>,
 ) -> Vec<Finding> {
     assert!(case.fires || expected.is_empty(), "the base reports nothing on a passing case");
-    let rule = &case.id;
+    let rule = &case.identifier;
     let message = |path: &str, line: u32| {
         if case.fires {
             format!(
@@ -487,7 +488,7 @@ mod tests {
         let violations = tidy::check(&tree).unwrap();
         violations
             .iter()
-            .filter(|violation| violation.rule == case.id)
+            .filter(|violation| violation.rule == case.identifier)
             .map(|violation| {
                 format!("{}:{}: {}", violation.path.display(), violation.line, violation.message)
             })
@@ -503,15 +504,15 @@ mod tests {
     fn every_workspace_case_holds() {
         let all = cases(&crate::workspace_root()).unwrap();
         let ids: Vec<&str> =
-            all.iter().filter(|case| case.fires).map(|case| case.id.as_str()).collect();
-        for id in ["assertion-density", "expect-budget", "planned-task", "rules-doc"] {
-            assert!(ids.contains(&id), "{id} has a firing workspace case");
+            all.iter().filter(|case| case.fires).map(|case| case.identifier.as_str()).collect();
+        for rule_id in ["assertion-density", "expect-budget", "planned-task", "rules-doc"] {
+            assert!(ids.contains(&rule_id), "{rule_id} has a firing workspace case");
         }
         assert!(all.iter().any(|case| !case.fires), "a passing case");
         let registered: Vec<&str> = registry::rule_ids_of(RuleKind::Workspace).collect();
         for case in &all {
             assert!(
-                registered.contains(&case.id.as_str()),
+                registered.contains(&case.identifier.as_str()),
                 "{}: no such workspace rule",
                 case.file
             );
@@ -520,7 +521,13 @@ mod tests {
         let mut messages = Vec::new();
         for case in &all {
             let found = fired(case, work.root());
-            assert_eq!(!found.is_empty(), case.fires, "{} on `{}`: {found:?}", case.file, case.id);
+            assert_eq!(
+                !found.is_empty(),
+                case.fires,
+                "{} on `{}`: {found:?}",
+                case.file,
+                case.identifier
+            );
             messages.extend(found);
         }
         let pinned = [
@@ -546,8 +553,8 @@ mod tests {
     fn every_rule_in_a_rule_path_has_a_case_on_main() {
         let root = crate::workspace_root();
         assert_eq!(source::rules_without_cases(&root, &root), Ok(Vec::new()));
-        for id in ["assertion-density", "expect-budget", "planned-task", "rules-doc"] {
-            assert_eq!(has_case(&root, id), Ok(true), "{id}");
+        for rule_id in ["assertion-density", "expect-budget", "planned-task", "rules-doc"] {
+            assert_eq!(has_case(&root, rule_id), Ok(true), "{rule_id}");
         }
     }
 
@@ -602,8 +609,10 @@ mod tests {
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].0, committed);
         let read = cases(tree.root()).unwrap();
-        let summary: Vec<(&str, bool, usize)> =
-            read.iter().map(|case| (case.id.as_str(), case.fires, case.files.len())).collect();
+        let summary: Vec<(&str, bool, usize)> = read
+            .iter()
+            .map(|case| (case.identifier.as_str(), case.fires, case.files.len()))
+            .collect();
         assert_eq!(summary, [("rules-doc", true, 1), ("rules-doc", false, 1)]);
         let strays = [
             ("rules-doc/notes.md", "no regular file"),
@@ -659,8 +668,8 @@ mod tests {
         tree.write(&format!("{CASE_DIRECTORY}/f/one.passes.fixture"), "==> x <==\n");
         tree.write(&format!("{CASE_DIRECTORY}/g/.fires.fixture"), "==> x <==\n");
         assert_eq!(has_case(tree.root(), "a"), Ok(true));
-        for id in ["b", "c", "d", "f", "g", "", "a/one.fires.fixture", "..", "."] {
-            assert_eq!(has_case(tree.root(), id), Ok(false), "{id:?}");
+        for rule_id in ["b", "c", "d", "f", "g", "", "a/one.fires.fixture", "..", "."] {
+            assert_eq!(has_case(tree.root(), rule_id), Ok(false), "{rule_id:?}");
         }
         let directory = tree.root().join(CASE_DIRECTORY);
         unix::fs::symlink(directory.join("a"), directory.join("e")).unwrap();

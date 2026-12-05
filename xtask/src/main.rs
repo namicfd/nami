@@ -5,7 +5,9 @@
 use std::env;
 use std::process::ExitCode;
 
-use xtask::{adr, deny, doctor, dylint, fmt, hook, issue, pr, queue, ratchet, review, task, tidy};
+use xtask::{
+    adr, deny, doctor, dylint, fmt, hook, issue, pull_request, queue, ratchet, review, task, tidy,
+};
 
 fn main() -> ExitCode {
     let owned: Vec<String> = env::args().skip(1).collect();
@@ -25,8 +27,8 @@ fn main() -> ExitCode {
         ["doctor"] => doctor::run(),
         ["fmt", options @ ..] => fmt::run(options),
         ["dylint"] => dylint::run(&xtask::workspace_root()),
-        ["protected", options @ ..] => pr::run_protected(options),
-        ["pr-body", options @ ..] => pr::run_body(options),
+        ["protected", options @ ..] => pull_request::run_protected(options),
+        ["pr-body", options @ ..] => pull_request::run_body(options),
         ["hook", event] => hook::run(event),
         ["task", rest @ ..] => task::run(rest),
         ["issue", rest @ ..] => issue::run(rest),

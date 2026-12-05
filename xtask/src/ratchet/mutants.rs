@@ -247,7 +247,7 @@ fn own_key(
     changed: &[&String],
 ) -> Option<reuse::Key> {
     assert!(!changed.is_empty(), "a key is made only for a workspace with mutated files");
-    match reuse::Key::of(base, head, workspace.name, changed) {
+    match reuse::Key::for_workspace(base, head, workspace.name, changed) {
         Ok(key) => Some(key),
         Err(error) => {
             eprintln!("ratchet observe: {} runs record no outcome key: {error}", workspace.name);
@@ -572,7 +572,7 @@ fn observed_key(inputs: &Inputs<'_>, workspace: &Workspace) -> Result<reuse::Key
     }
     let mutated = sources(head, inputs.rule_paths, workspace);
     assert!(mutated.is_sorted(), "the rule paths are in order");
-    reuse::Key::of(base, head, workspace.name, &mutated)
+    reuse::Key::for_workspace(base, head, workspace.name, &mutated)
 }
 
 /// Judges the mutation run of one workspace, from `inputs`, which hold evidence. A run reused
@@ -810,10 +810,11 @@ pub(crate) fn uncovered_hunks(
             None => Ok(Vec::new()),
         }
     };
-    let of = |map: &BTreeMap<String, Vec<(u32, u32)>>| map.get(path).cloned().unwrap_or_default();
+    let ranges_of =
+        |map: &BTreeMap<String, Vec<(u32, u32)>>| map.get(path).cloned().unwrap_or_default();
     let (base_ranges, mut head_ranges) = (ranges(base)?, ranges(head)?);
-    head_ranges.extend(of(&class.dispatch));
-    head_ranges.extend(of(&class.declarations));
+    head_ranges.extend(ranges_of(&class.dispatch));
+    head_ranges.extend(ranges_of(&class.declarations));
     let lines = starts.get(path).map_or(&[][..], Vec::as_slice);
     let mut unproven = Vec::new();
     for hunk in super::hunks::hunks(base, head, path, work)? {

@@ -80,7 +80,7 @@
 use std::mem;
 
 use crate::issue::trust::Trust;
-use crate::{doctor, pr};
+use crate::{doctor, pull_request};
 
 pub mod canonical;
 pub mod carry;
@@ -823,10 +823,10 @@ fn scope_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict
 fn owners_of(base: &Path, changed: &[String]) -> Result<(bool, bool), String> {
     let codeowners = fs::read_to_string(base.join(CODEOWNERS))
         .map_err(|error| format!("cannot read the base's {CODEOWNERS}: {error}"))?;
-    let lines = pr::parse_codeowners(&codeowners)?;
-    let flipped = pr::parse_codeowners(&scope::flipped_codeowners(&codeowners))?;
-    let now = !pr::protected_paths(&lines, changed).is_empty();
-    let after = !pr::protected_paths(&flipped, changed).is_empty();
+    let lines = pull_request::parse_codeowners(&codeowners)?;
+    let flipped = pull_request::parse_codeowners(&scope::flipped_codeowners(&codeowners))?;
+    let now = !pull_request::protected_paths(&lines, changed).is_empty();
+    let after = !pull_request::protected_paths(&flipped, changed).is_empty();
     assert!(now || !after, "unowning the rule paths never adds an owner");
     Ok((now, after))
 }
@@ -866,7 +866,8 @@ pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
     }
     observed.seed = tools.seed(&observed.corpus, &observed.head);
     let known = scoped.progress.scoped;
-    let touches = |is: fn(&str) -> bool| !known || scoped.changed.iter().any(|path| is(path));
+    let touches =
+        |predicate: fn(&str) -> bool| !known || scoped.changed.iter().any(|path| predicate(path));
     if !touches(scope::is_tooling) {
         return observed;
     }

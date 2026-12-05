@@ -112,12 +112,12 @@ fn mul_add_is_fused_only_where_written() {
     let mut fused = inputs();
     let mut unfused = inputs();
     for value in &mut fused {
-        let x = *value / 300.0;
-        *value = x.mul_add(x.mul_add(x.mul_add(0.1, -0.7), 1.3), -0.9);
+        let scaled = *value / 300.0;
+        *value = scaled.mul_add(scaled.mul_add(scaled.mul_add(0.1, -0.7), 1.3), -0.9);
     }
     for value in &mut unfused {
-        let x = *value / 300.0;
-        *value = ((x * 0.1 - 0.7) * x + 1.3) * x - 0.9;
+        let scaled = *value / 300.0;
+        *value = ((scaled * 0.1 - 0.7) * scaled + 1.3) * scaled - 0.9;
     }
     assert_ne!(checksum(&fused), checksum(&unfused), "rounding must tell fused from unfused");
     check("fused", checksum(&fused), FUSED);

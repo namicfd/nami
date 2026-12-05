@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use super::id::{AdrId, Reference, is_slug};
+use super::identifier::{AdrId, Reference, is_slug};
 use super::index::{Entry, references};
 use super::{Kind, README_NAME};
 use crate::tidy;
@@ -42,8 +42,8 @@ pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
         if name == README_NAME || !root.join(&path).is_file() {
             continue;
         }
-        let id = AdrId::of_file_name(&name);
-        let problem = match id {
+        let adr_id = AdrId::of_file_name(&name);
+        let problem = match adr_id {
             None => "it is not `YYYYMMDD-HHMM-<slug>.md`, named after a UTC minute",
             Some(parsed) if !parsed.is_assignable() => {
                 "its number is no ADR's: numbers ended at 0043, and new ADRs are named after \
@@ -73,12 +73,15 @@ pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
 pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
     // One ID in both directories keeps only the later kind here; `adr-number` reports that
     // clash, so this rule need not.
-    let kinds: BTreeMap<AdrId, Kind> = entries.iter().map(|entry| (entry.id, entry.kind)).collect();
-    let technical =
-        |id: AdrId| entries.iter().find(|entry| entry.id == id && entry.kind == Kind::Technical);
+    let kinds: BTreeMap<AdrId, Kind> =
+        entries.iter().map(|entry| (entry.identifier, entry.kind)).collect();
+    let technical = |adr_id: AdrId| {
+        entries.iter().find(|entry| entry.identifier == adr_id && entry.kind == Kind::Technical)
+    };
     let mut violations = Vec::new();
     for entry in entries.iter().filter(|entry| entry.kind == Kind::Technical) {
-        for amended in entry.amends.iter().filter(|id| kinds.get(id) == Some(&Kind::Policy)) {
+        for amended in entry.amends.iter().filter(|adr_id| kinds.get(adr_id) == Some(&Kind::Policy))
+        {
             violations.push(kind_violation(entry, &format!("amends the policy ADR-{amended}")));
         }
     }
@@ -87,16 +90,19 @@ pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
             continue;
         };
         for reference in references(successors) {
-            let Reference::Id(successor) = reference else {
+            let Reference::WellFormed(successor) = reference else {
                 continue;
             };
             if let Some(entry) = technical(successor) {
-                let what = format!("supersedes the policy ADR-{}", policy.id);
+                let what = format!("supersedes the policy ADR-{}", policy.identifier);
                 violations.push(kind_violation(entry, &what));
             }
         }
     }
-    assert!(violations.iter().all(|v| v.rule == "adr-kind"), "only this rule is reported");
+    assert!(
+        violations.iter().all(|violation| violation.rule == "adr-kind"),
+        "only this rule is reported"
+    );
     violations
 }
 
@@ -137,7 +143,7 @@ fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'stat
     const SUPERSEDED: &str = "- Status: Superseded by ADR-";
     const SUCCESSOR: &str = "superseded";
     assert!(
-        entry.status_lines.get(position).is_some_and(|(_, at)| at == line),
+        entry.status_lines.get(position).is_some_and(|(_, found)| found == line),
         "`line` is the entry's status line at `position`"
     );
     let status = super::index::status_value(line).expect("each status line has a value");
@@ -148,7 +154,9 @@ fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'stat
         .map(|word| word.trim_matches(|c: char| c.is_ascii_punctuation()))
         .find(|word| !word.is_empty());
     let is_successor = first_word.is_some_and(|word| word.eq_ignore_ascii_case(SUCCESSOR));
-    let named = references(&entry.status).iter().any(|r| matches!(r, Reference::Id(_)));
+    let named = references(&entry.status)
+        .iter()
+        .any(|reference| matches!(reference, Reference::WellFormed(_)));
     let in_header = line
         .strip_prefix("- Status: ")
         .is_some_and(|value| !value.trim().is_empty() && entry.status.starts_with(value.trim()));
@@ -212,11 +220,11 @@ pub fn references_in(relative: &Path, text: &str, ids: &BTreeSet<AdrId>) -> Vec<
     for (line, number) in text.lines().zip(1_u32..) {
         for (offset, _) in line.match_indices("ADR-") {
             let after = line.get(offset + "ADR-".len()..).unwrap_or_default();
-            let problem = match super::id::reference_after(after) {
+            let problem = match super::identifier::reference_after(after) {
                 None => continue,
-                Some(Reference::Id(id)) if ids.contains(&id) => continue,
-                Some(Reference::Id(id)) => format!(
-                    "`ADR-{id}` names no ADR in docs/design/ or docs/decisions/; cite one that \
+                Some(Reference::WellFormed(adr_id)) if ids.contains(&adr_id) => continue,
+                Some(Reference::WellFormed(adr_id)) => format!(
+                    "`ADR-{adr_id}` names no ADR in docs/design/ or docs/decisions/; cite one that \
                      exists. For an ADR of another repository or a closed pull request, drop \
                      the `ADR-` prefix"
                 ),
@@ -281,7 +289,7 @@ mod tests {
 
     use super::{check_file_names, check_in_force, check_kinds, check_references, references_in};
     use crate::adr::Kind;
-    use crate::adr::id::AdrId;
+    use crate::adr::identifier::AdrId;
     use crate::adr::index::entry_of;
     use crate::tidy::Violation;
     use crate::tidy::scratch::Scratch;
@@ -301,7 +309,8 @@ mod tests {
             scratch.write(&format!("docs/decisions/{name}"), "");
         }
         let violations = check_file_names(scratch.root()).unwrap();
-        let named: Vec<String> = violations.iter().map(|v| v.path.display().to_string()).collect();
+        let named: Vec<String> =
+            violations.iter().map(|violation| violation.path.display().to_string()).collect();
         assert_eq!(named, ["docs/decisions/notes.md"]);
     }
 
@@ -333,8 +342,10 @@ mod tests {
             adr(39, Kind::Technical, "- AMENDS, once accepted: ADR-0002"),
         ];
         let violations = check_kinds(&misfiled);
-        let found: Vec<(String, &str)> =
-            violations.iter().map(|v| (v.path.display().to_string(), v.rule)).collect();
+        let found: Vec<(String, &str)> = violations
+            .iter()
+            .map(|violation| (violation.path.display().to_string(), violation.rule))
+            .collect();
         let expected = ["0036-x.md", "0038-x.md", "0039-x.md", "0037-x.md"]
             .map(|file| (format!("docs/decisions/{file}"), "adr-kind"));
         assert_eq!(found, expected);
@@ -366,10 +377,15 @@ mod tests {
             adr(4, "- Status: Superseded by ADR-\n", ""),
         ];
         let violations = check_in_force(&entries);
-        let found: Vec<(String, u32)> =
-            violations.iter().map(|v| (v.path.display().to_string(), v.line)).collect();
+        let found: Vec<(String, u32)> = violations
+            .iter()
+            .map(|violation| (violation.path.display().to_string(), violation.line))
+            .collect();
         let expected = [("0002", 6), ("0003", 4), ("0004", 3)];
-        assert_eq!(found, expected.map(|(id, line)| (format!("docs/design/{id}-x.md"), line)));
+        assert_eq!(
+            found,
+            expected.map(|(adr_id, line)| (format!("docs/design/{adr_id}-x.md"), line))
+        );
         assert!(violations[0].message.contains("below the header"), "{}", violations[0]);
         assert!(violations[1].message.contains("one status line at most"), "{}", violations[1]);
         assert!(violations[2].message.contains("names no ADR"), "{}", violations[2]);
@@ -394,8 +410,10 @@ mod tests {
             adr(36, Kind::Technical, "- Status: Superseded by ADR-0035\n"),
         ];
         let violations = check_in_force(&entries);
-        let found: Vec<(String, u32)> =
-            violations.iter().map(|v| (v.path.display().to_string(), v.line)).collect();
+        let found: Vec<(String, u32)> = violations
+            .iter()
+            .map(|violation| (violation.path.display().to_string(), violation.line))
+            .collect();
         let expected = [
             ("docs/design/0003-x.md", 3),
             ("docs/design/0004-x.md", 4),
@@ -403,7 +421,10 @@ mod tests {
             ("docs/decisions/0035-x.md", 3),
         ];
         assert_eq!(found, expected.map(|(path, line)| (path.to_owned(), line)));
-        assert!(violations.iter().all(|v| v.rule == "adr-in-force"), "{violations:?}");
+        assert!(
+            violations.iter().all(|violation| violation.rule == "adr-in-force"),
+            "{violations:?}"
+        );
         assert!(violations[0].message.contains("`- Status: Proposed`"), "{}", violations[0]);
         assert!(violations[3].message.contains("Delete the line"), "{}", violations[3]);
     }
@@ -436,7 +457,7 @@ mod tests {
             adr(16, "- Status: (Superseded by ADR-0035)"),
         ];
         let violations = check_in_force(&entries);
-        let lines: Vec<u32> = violations.iter().map(|v| v.line).collect();
+        let lines: Vec<u32> = violations.iter().map(|violation| violation.line).collect();
         assert_eq!(lines, [3; 16], "one violation for each ADR, at its status line");
         for deleted in &violations[..4] {
             assert!(deleted.message.contains("Delete the line"), "{deleted}");
@@ -463,7 +484,8 @@ mod tests {
             scratch.write(&format!("docs/design/{name}"), "");
         }
         let violations = check_file_names(scratch.root()).unwrap();
-        let named: Vec<String> = violations.iter().map(|v| v.path.display().to_string()).collect();
+        let named: Vec<String> =
+            violations.iter().map(|violation| violation.path.display().to_string()).collect();
         assert_eq!(
             named,
             ["0013-Upper.md", "0016-gap.md", "0044-next.md", "20261131-1200-x.md", "notes.md"]
@@ -508,7 +530,7 @@ mod tests {
         fs::write(scratch.root().join("docs/binary.md"), [0xFF, 0xFE]).unwrap();
         let violations = check_references(scratch.root(), &BTreeSet::new()).unwrap();
         let files: BTreeSet<String> =
-            violations.iter().map(|v| v.path.display().to_string()).collect();
+            violations.iter().map(|violation| violation.path.display().to_string()).collect();
         let expected = checked.iter().chain(&more).map(|file| (*file).to_owned());
         assert_eq!(files, expected.collect::<BTreeSet<_>>());
     }

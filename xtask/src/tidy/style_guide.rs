@@ -313,8 +313,8 @@ const PLAIN_FENCE: Fence = ('`', 3);
 /// indentation. The info string after a backtick fence has no backtick, or the line is inline
 /// code, not a fence.
 fn opening_fence(line: &str) -> Option<Fence> {
-    let (fence, info) = fence_and_rest(line)?;
-    let is_fence = fence.0 == '~' || !info.contains('`');
+    let (fence, label) = fence_and_rest(line)?;
+    let is_fence = fence.0 == '~' || !label.contains('`');
     is_fence.then_some(fence)
 }
 
@@ -756,7 +756,7 @@ mod tests {
     /// A planned mechanism to name in tags. The tests do not depend on which one it is, so
     /// they survive the day it is built and leaves the table.
     fn planned_id() -> &'static str {
-        registry::PLANNED.first().expect("something is planned").id
+        registry::PLANNED.first().expect("something is planned").identifier
     }
 
     fn mechanisms() -> Mechanisms {
@@ -1088,7 +1088,9 @@ mod tests {
         };
         let says = |text: &str, line: u32, reason: &str| {
             let found = messages(text);
-            let hit = found.iter().any(|(at, message)| *at == line && message.contains(reason));
+            let hit = found
+                .iter()
+                .any(|(found_line, message)| *found_line == line && message.contains(reason));
             assert!(hit, "line {line} should say `{reason}`: {found:?}");
         };
         let marker = "## R\n\n- ```rust\n  let x = 1;\n  ```\n\n- A. `[tidy:no-such]`\n\n  ```\n";

@@ -19,6 +19,15 @@ allow-renamed-params-for = ["..", "syn::visit::Visit"]
 # (ADR-0033, point 2). Clippy's default, written out so that a new default cannot loosen it.
 absolute-paths-max-segments = 2
 
+# Names (ADR-0033, point 3): no name shorter than three characters but the single-letter
+# equation symbols that `TIGER_STYLE.md`, Naming, lists. `f` is allowed as the flux symbol.
+# `min_ident_chars` spares a trait implementation's parameter that keeps the trait's name (`n`
+# in `Iterator::nth`). The abbreviations that Naming forbids are tidy's `abbreviation` alone,
+# not `disallowed-names`: clippy's lint cannot spare a name that a trait chose, such as `buf` in
+# `io::Write::write`, which an implementation may keep (ADR-20261204-1501, point 3).
+min-ident-chars-threshold = 2
+allowed-idents-below-min-chars = ["u", "p", "e", "c", "q", "f"]
+
 # Acronyms are written as words (HllcSolver), also on public items (TIGER_STYLE.md, Naming).
 upper-case-acronyms-aggressive = true
 avoid-breaking-exported-api = false

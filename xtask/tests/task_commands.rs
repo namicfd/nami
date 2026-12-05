@@ -70,12 +70,12 @@ impl GitHub for Fake {
 
     fn comments(&self, number: u32) -> Result<Vec<Comment>, String> {
         self.asked.borrow_mut().push(number);
-        let comments = self.comments.iter().filter(|(of, _)| *of == number);
+        let comments = self.comments.iter().filter(|(comment_number, _)| *comment_number == number);
         Ok(comments.map(|(_, comment)| comment.clone()).collect())
     }
 
     fn label_events(&self, number: u32) -> Result<Vec<LabelEvent>, String> {
-        let events = self.events.iter().filter(|(of, _)| *of == number);
+        let events = self.events.iter().filter(|(event_number, _)| *event_number == number);
         Ok(events.map(|(_, event)| event.clone()).collect())
     }
 
@@ -85,11 +85,13 @@ impl GitHub for Fake {
         if self.is_down || self.partly_down == Some(Partly::Edits) || is_unreadable {
             return Err(format!("cannot read who edited #{number}"));
         }
-        if let Some((_, edits)) = self.edits.iter().find(|(of, _)| *of == number) {
+        if let Some((_, edits)) =
+            self.edits.iter().find(|(issue_number, _)| *issue_number == number)
+        {
             return Ok(edits.clone());
         }
-        let comments = self.comments.iter().filter(|(of, _)| *of == number);
-        let listed = comments.map(|(_, comment)| (comment.id, None)).collect();
+        let comments = self.comments.iter().filter(|(issue_number, _)| *issue_number == number);
+        let listed = comments.map(|(_, comment)| (comment.identifier, None)).collect();
         Ok(Edits { title: None, body: None, comments: listed })
     }
 
@@ -99,14 +101,14 @@ impl GitHub for Fake {
 
     fn comment(&self, number: u32, body: &str) -> Result<Comment, String> {
         self.posted.borrow_mut().push((number, body.to_owned()));
-        let at = Timestamp::parse("2026-11-26T09:00:00Z")?;
+        let time = Timestamp::parse("2026-11-26T09:00:00Z")?;
         let author = "nami-agent[bot]".to_owned();
         Ok(Comment {
-            id: 99,
+            identifier: 99,
             author,
             body: body.to_owned(),
-            created_at: at.clone(),
-            updated_at: at,
+            created_at: time.clone(),
+            updated_at: time,
         })
     }
 
@@ -170,13 +172,16 @@ enum LocalBranch {
     Deleted,
 }
 
-/// What `release` prints for `id`, when the untouched local branch went too or not.
-fn released(id: &str, local: LocalBranch) -> String {
+/// What `release` prints for `task_id`, when the untouched local branch went too or not.
+fn released(task_id: &str, local: LocalBranch) -> String {
     let also = match local {
         LocalBranch::Deleted => ", and the local one, which held no work",
         LocalBranch::Kept => "",
     };
-    format!("released {id}: deleted `task/{id}` on origin{also}, which closes an open PR from it\n")
+    format!(
+        "released {task_id}: deleted `task/{task_id}` on origin{also}, which closes an open \
+         PR from it\n"
+    )
 }
 
 fn issue(number: u32, author: &str, labels: &[&str]) -> Issue {
@@ -306,8 +311,8 @@ fn issue_commands_trust_the_code_owners_on_main() {
     let decision_file = root.join("decision.md");
     fs::write(&decision_file, "Agents may\nremove it.\n").expect("decision is written");
     let decision = decision_file.to_string_lossy().into_owned();
-    let decide = |number: &str, by: &str| {
-        let options = ["--by", by, "--date", "2026-11-26", "--source", "lead session"];
+    let decide = |number: &str, author: &str| {
+        let options = ["--by", author, "--date", "2026-11-26", "--source", "lead session"];
         issue_command(&[&["decide", number][..], &options, &[decision.as_str()]].concat())
     };
     let other = decide("5", "other").expect_err("`other` is a code owner only in the work tree");
@@ -358,12 +363,12 @@ fn reask(number: u32) -> Vec<(u32, LabelEvent)> {
 /// removed it, added it, recorded a decision and removed it.
 fn claimable_issues() -> Fake {
     let pull = Issue { is_pull_request: true, ..issue(6, "nami-agent[bot]", &["bug"]) };
-    let at = |time: &str| Timestamp::parse(time).expect("a time");
+    let parse_time = |time: &str| Timestamp::parse(time).expect("a time");
     let event = |actor: &str, added: bool, time: &str| LabelEvent {
         label: "needs-decision".to_owned(),
         actor: actor.to_owned(),
         added,
-        created_at: at(time),
+        created_at: parse_time(time),
     };
     let round = |number: u32, adder: &str, remover: &str| {
         [
@@ -405,16 +410,16 @@ fn claimable_issues() -> Fake {
 
 /// The bot's decision records on the issues of [`claimable_issues`].
 fn claimable_records() -> Vec<(u32, Comment)> {
-    let at = |time: &str| Timestamp::parse(time).expect("a time");
+    let parse_time = |time: &str| Timestamp::parse(time).expect("a time");
     let record = |decider: &str, time: &str| Comment {
-        id: 1,
+        identifier: 1,
         author: "nami-agent[bot]".to_owned(),
         body: format!(
             "<!-- nami:decision -->\nDecision: Go.\nDecided by: @{decider}, 2026-11-26\n\
              Source: lead session\n"
         ),
-        created_at: at(time),
-        updated_at: at(time),
+        created_at: parse_time(time),
+        updated_at: parse_time(time),
     };
     // Issue 7's record does not count: it was posted after the removal.
     let late = "2026-11-26T08:11:00Z";
@@ -444,7 +449,7 @@ fn issues_are_claimed_like_tasks() {
     let asked = [7, 10, 11, 14];
     assert_eq!(*github.asked.borrow(), asked, "comments matter only for the bot's own labels");
 
-    for (id, reason) in [
+    for (task_id, reason) in [
         ("issue-4", "neither the bot nor a code owner"),
         ("issue-5", "waits for the maintainer's decision"),
         ("issue-6", "is a pull request"),
@@ -457,8 +462,8 @@ fn issues_are_claimed_like_tasks() {
         ("issue-9", "no issue #9"),
         ("issue-x", "is not an issue's ID"),
     ] {
-        let error = task(&github, &["claim", id]).expect_err("not claimable");
-        assert!(error.contains(reason), "{id}: {error}");
+        let error = task(&github, &["claim", task_id]).expect_err("not claimable");
+        assert!(error.contains(reason), "{task_id}: {error}");
     }
     let claimed = task(&github, &["claim", "issue-3"]).expect("a workable issue");
     assert!(claimed.starts_with("claimed issue-3: ") && claimed.contains("Fixes #3"), "{claimed}");
@@ -497,7 +502,7 @@ fn issues_that_others_edited_are_not_taken() {
     let (root, clone) = setup("edited-issues");
     push_code_owners(&clone);
     let bot = "nami-agent[bot]";
-    let by = |login: &str| Some(Editor::Login(login.to_owned()));
+    let edited_by = |login: &str| Some(Editor::Login(login.to_owned()));
     let edited = |title, body| Edits { title, body, comments: Vec::new() };
     let mut github = Fake {
         issues: [(3, bot), (4, bot), (5, "owner"), (6, bot), (7, "owner"), (8, bot), (9, bot)]
@@ -505,28 +510,28 @@ fn issues_that_others_edited_are_not_taken() {
             .map(|(number, author)| issue(*number, author, &["bug"]))
             .collect(),
         edits: vec![
-            (3, edited(None, by(bot))),
-            (4, edited(by("nami-ci[bot]"), None)),
-            (5, edited(by("owner"), by("owner"))),
-            (6, edited(None, by("outsider"))),
-            (7, edited(None, by(bot))),
-            (8, edited(by(bot), Some(Editor::Unknown))),
+            (3, edited(None, edited_by(bot))),
+            (4, edited(edited_by("nami-ci[bot]"), None)),
+            (5, edited(edited_by("owner"), edited_by("owner"))),
+            (6, edited(None, edited_by("outsider"))),
+            (7, edited(None, edited_by(bot))),
+            (8, edited(edited_by(bot), Some(Editor::Unknown))),
         ],
         ..Fake::default()
     };
     let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
     let listed = "a\tTask a\nissue-3\tIssue 3\nissue-5\tIssue 5\nissue-9\tIssue 9\n";
     assert_eq!(task(&github, &["ready"]), Ok(listed.to_owned()), "unedited, or by the author");
-    for (id, reason) in [
+    for (task_id, reason) in [
         ("issue-4", "#4's title was last changed by `nami-ci[bot]`, who is neither its author"),
         ("issue-6", "#6's body was last changed by `outsider`"),
         ("issue-7", "by `nami-agent[bot]`, who is neither its author `owner` nor a code owner"),
         ("issue-8", "#8's body was last changed by an editor whom GitHub does not name"),
     ] {
-        let error = task(&github, &["claim", id]).expect_err("edited by another");
-        let start = format!("cannot claim `{id}`: ");
-        assert!(error.starts_with(&start) && error.contains(reason), "{id}: {error}");
-        assert!(!error.contains(&format!("Issue {}", &id[6..])), "never the title: {error}");
+        let error = task(&github, &["claim", task_id]).expect_err("edited by another");
+        let start = format!("cannot claim `{task_id}`: ");
+        assert!(error.starts_with(&start) && error.contains(reason), "{task_id}: {error}");
+        assert!(!error.contains(&format!("Issue {}", &task_id[6..])), "never the title: {error}");
     }
 
     github.partly_down = Some(Partly::Edits);
@@ -689,16 +694,16 @@ fn status_without_the_open_issues_shows_queue_failures_as_unknown() {
         vec![queue_failure(3, 900), issue(4, "nami-agent[bot]", &["bug"]), pull_45("Summary.\n")];
     let mut github = Fake { issues, ..Fake::default() };
     let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
-    for id in ["issue-3", "issue-4"] {
-        let claimed = task(&github, &["claim", id]).expect("work for an agent");
-        assert!(claimed.starts_with(&format!("claimed {id}: ")), "{claimed}");
+    for task_id in ["issue-3", "issue-4"] {
+        let claimed = task(&github, &["claim", task_id]).expect("work for an agent");
+        assert!(claimed.starts_with(&format!("claimed {task_id}: ")), "{claimed}");
     }
     github.partly_down = Some(Partly::Listing);
     let status = task(&github, &["status"]).expect("status works without the listing");
-    let line_of = |id: &str| {
-        let prefix = format!("{id} ");
+    let line_of = |task_id: &str| {
+        let prefix = format!("{task_id} ");
         let found = status.lines().find(|line| line.starts_with(&prefix));
-        found.unwrap_or_else(|| panic!("{id} is listed: {status}")).to_owned()
+        found.unwrap_or_else(|| panic!("{task_id} is listed: {status}")).to_owned()
     };
     let failure = line_of("issue-3");
     assert!(failure.contains(" claimed "), "{failure}");
@@ -846,8 +851,8 @@ fn queue_failures_of_other_prs_are_held() {
     let mut github = Fake { issues: vec![by_ci, by_bot, human], ..Fake::default() };
     let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
     assert_eq!(task(&github, &["ready"]), Ok("a\tTask a\n".to_owned()), "both are held");
-    for id in ["issue-3", "issue-4"] {
-        let held = task(&github, &["claim", id]).expect_err("a human's PR");
+    for task_id in ["issue-3", "issue-4"] {
+        let held = task(&github, &["claim", task_id]).expect_err("a human's PR");
         assert!(held.contains("#45 was not opened by the bot, so agents never push"), "{held}");
         assert!(held.contains("a human rebases it or moves its ADR, re-queues it"), "{held}");
     }
@@ -893,9 +898,9 @@ fn an_unknown_head_holds_the_issue() {
 fn an_unchecked_ci_issue_makes_ready_fail() {
     let (root, clone) = setup("queue-failures-unchecked");
     push_code_owners(&clone);
-    let ci = Issue { author: "nami-ci[bot]".to_owned(), ..queue_failure(3, 900) };
+    let ci_issue = Issue { author: "nami-ci[bot]".to_owned(), ..queue_failure(3, 900) };
     let github = Fake {
-        issues: vec![ci, issue(5, "nami-agent[bot]", &["bug"]), pull_45("Summary.")],
+        issues: vec![ci_issue, issue(5, "nami-agent[bot]", &["bug"]), pull_45("Summary.")],
         ..Fake::default()
     };
     let ready = execute(&clone, "origin", &github, &["ready"]).expect_err("incomplete");
@@ -1004,7 +1009,7 @@ fn a_ci_issue_that_names_a_sibling_is_a_later_merge_group() {
     let edited = ci_failure_naming(&vocabulary, &CiIssue { number: 3, ..later }, &[4]);
     github.issues[0].body = edited.body + "More.\n";
     let status = task(&github, &["status"]).expect("status works");
-    let line = |id: &str| status.lines().find(|line| line.starts_with(id)).unwrap_or("");
+    let line = |task_id: &str| status.lines().find(|line| line.starts_with(task_id)).unwrap_or("");
     let held = "; issue #4 is claimed, and it records a failure of #45 that issue #3 does not";
     assert!(line("issue-3 ").contains(held), "{status}");
     assert!(!line("issue-4 ").contains(';'), "#4 names #3: {status}");
@@ -1019,9 +1024,10 @@ fn a_ci_issue_that_names_a_sibling_is_a_later_merge_group() {
 #[test]
 fn two_issues_of_one_merge_group_take_one_session() {
     let (root, clone, vocabulary) = ci_setup("queue-failures-one-group");
-    let ci = ci_failure(&vocabulary, 3, 900, "namicfd/nami");
+    let ci_issue = ci_failure(&vocabulary, 3, 900, "namicfd/nami");
     let guardrails = ci_failure(&vocabulary, 4, 901, "namicfd/nami");
-    let issues = vec![ci, guardrails, pull_45("Summary."), issue(5, "nami-agent[bot]", &["bug"])];
+    let issues =
+        vec![ci_issue, guardrails, pull_45("Summary."), issue(5, "nami-agent[bot]", &["bug"])];
     let mut github = Fake { issues, ..Fake::default() };
     let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
     let both = task(&github, &["ready"]).expect("both are work while neither is claimed");
@@ -1047,7 +1053,7 @@ fn two_issues_of_one_merge_group_take_one_session() {
     );
     let _: String = raced.expect("a claim made without `task claim`");
     let status = task(&github, &["status"]).expect("status works");
-    let line = |id: &str| status.lines().find(|line| line.starts_with(id)).unwrap_or("");
+    let line = |task_id: &str| status.lines().find(|line| line.starts_with(task_id)).unwrap_or("");
     let held = "; issue #3 is claimed, and it records a failure of #45 that issue #4 does not";
     assert!(line("issue-4 ").contains(held), "{status}");
     assert!(line("issue-3 ").contains("; issue #4 is claimed"), "{status}");
@@ -1076,9 +1082,10 @@ fn two_issues_of_one_merge_group_take_one_session() {
 #[test]
 fn queue_failures_that_others_changed_make_the_holds_unknown() {
     let (root, clone, vocabulary) = ci_setup("queue-failures-edited");
-    let ci = ci_failure(&vocabulary, 3, 900, "namicfd/nami");
+    let ci_issue = ci_failure(&vocabulary, 3, 900, "namicfd/nami");
     let guardrails = ci_failure(&vocabulary, 4, 901, "namicfd/nami");
-    let issues = vec![ci, guardrails, pull_45("Summary."), issue(5, "nami-agent[bot]", &["bug"])];
+    let issues =
+        vec![ci_issue, guardrails, pull_45("Summary."), issue(5, "nami-agent[bot]", &["bug"])];
     let mut github = Fake { issues, ..Fake::default() };
     let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
     let claimed = task(&github, &["claim", "issue-3"]).expect("work for one session");
@@ -1086,14 +1093,14 @@ fn queue_failures_that_others_changed_make_the_holds_unknown() {
     let left = "a\tTask a\nissue-5\tIssue 5\n";
     assert_eq!(task(&github, &["ready"]), Ok(left.to_owned()), "#4 waits while #3 is claimed");
 
-    let by = |login: &str| Some(Editor::Login(login.to_owned()));
+    let edited_by = |login: &str| Some(Editor::Login(login.to_owned()));
     let edited = |title, body| vec![(3, Edits { title, body, comments: Vec::new() })];
-    github.edits = edited(by("owner"), None);
+    github.edits = edited(edited_by("owner"), None);
     assert_eq!(task(&github, &["ready"]), Ok(left.to_owned()), "an owner's rename holds");
 
     let cases = [
-        (edited(by("outsider"), None), "#3's title was last changed by `outsider`"),
-        (edited(None, by("outsider")), "#3's body was last changed by `outsider`"),
+        (edited(edited_by("outsider"), None), "#3's title was last changed by `outsider`"),
+        (edited(None, edited_by("outsider")), "#3's body was last changed by `outsider`"),
         (edited(None, Some(Editor::Changed)), "#3's body changed while agents read it"),
         (Vec::new(), "cannot read who edited #3"),
     ];
@@ -1333,10 +1340,11 @@ fn completed_plans_unblock_their_dependants() {
     let done = clone.join("docs/exec-plans/completed/done");
     fs::create_dir_all(&done).expect("plan directory is writable");
     fs::write(done.join("plan.md"), "### c\n").expect("plan.md is written");
-    let task = |id: &str, depends: &str, passes: bool| {
+    let task = |task_id: &str, depends: &str, passes: bool| {
         format!(
-            r#"{{"id": "{id}", "title": "Task {id}", "depends_on": [{depends}],
-                "owner_paths": ["src/{id}"], "acceptance": ["{id}::works"], "passes": {passes}}}"#
+            r#"{{"id": "{task_id}", "title": "Task {task_id}", "depends_on": [{depends}],
+                "owner_paths": ["src/{task_id}"], "acceptance": ["{task_id}::works"],
+                "passes": {passes}}}"#
         )
     };
     let completed = format!("{{\"tasks\": [{}]}}", task("c", "", true));

@@ -410,21 +410,26 @@ Rewrite `TIGER_STYLE.md`, Off-by-one errors, and tag it with the lint.
 
 ### naming-rules
 
-Two parts: the identifier lints, then the tidy rules that reuse their list of abbreviations.
+Two parts: the identifier lint, then the tidy rules, one of which checks the abbreviations.
 
 #### Identifier length and abbreviations
 
 `clippy.toml`: `min-ident-chars-threshold = 2`, with `allowed-idents-below-min-chars` set to
 exactly the single-letter equation symbols that `TIGER_STYLE.md`, Naming, lists (`u`, `p`, `e`,
-`c`, `q`, `f`) and the coordinates `x`, `y`, `z`, `t`. Extend `disallowed-names` with the
-abbreviations the style guide forbids: `tmp`, `temp`, `val`, `idx`, `buf`, `ctx`, `cfg`, `src`,
-`dst`, `cnt`, `res`, `ret`, `data`, `info`. Switch on `min_ident_chars`; fix its firings, about
-280 on 2026-12-02, 9 of them in `crates/kernels/src/reduce.rs`, and the 6 uses of `info` that
-`disallowed_names` reports. Closure parameters are names too: `|x|` over cells
+`c`, `q`, `f`); ADR-0033, point 3, allows no other short name, so the coordinates `x`, `y`,
+`z`, `t` are renamed where they occur. The abbreviations the style guide forbids (`tmp`,
+`temp`, `val`, `idx`, `buf`, `ctx`, `cfg`, `src`, `dst`, `cnt`, `res`, `ret`, `data`, `info`,
+`ptr`) are tidy's `abbreviation` rule's alone, not `disallowed-names`, since that lint cannot
+spare a name a trait chose (ADR-20261204-1501, point 3). Switch on `min_ident_chars`; fix its
+firings, about 280 on 2026-12-02, 9 of them in `crates/kernels/src/reduce.rs`, and the 6 uses
+of `info` as a whole name, which `abbreviation` reports. Closure parameters are names too: `|x|` over cells
 becomes `|cell|`.
 
-Out of scope: two-letter abbreviations such as `dt` and `dx`, which are equation symbols. The
-tidy rule `abbreviation` below handles abbreviations in longer names.
+At threshold 2, a name of one or two characters is reported but for the six symbols and the
+names `min_ident_chars` spares, such as a generic parameter, a name starting with `_`, or a
+trait implementation's names that keep the trait's; `dt` and `dx` are reported. A kernel that needs a bare `dt` adds it to both `clippy.toml` and
+Naming's list of symbols, which `short_names_are_naming_s_symbols` holds equal; `dt_max` passes. The tidy rule `abbreviation` below handles the forbidden abbreviations, whole
+or in longer names.
 
 #### Naming rules
 
@@ -432,9 +437,10 @@ Two tidy rules for `TIGER_STYLE.md`, Naming:
 
 - `qualifier-last`: a name that a nami crate declares (a binding, parameter, field, function or
   constant) does not start with a qualifier: `max_`, `min_`, `num_`, `n_`, `total_`, `count_`,
-  `first_`, `last_`. The message gives the rewritten name (`wave_speed_max`). Test functions are
-  exempt, because their names are sentences. Today it fires once, on `count_allocation` in
-  `crates/alloc-guard/src/lib.rs`.
+  `first_`, `last_`, and the full spellings `maximum_`, `minimum_` and `number_of_`. The
+  message gives the rewritten name (`wave_speed_max`). Test functions are
+  exempt, because their names are sentences. On 2026-12-02 it fired once, on
+  `count_allocation` in `crates/alloc-guard/src/lib.rs`, now `record_allocation`.
 - `abbreviation`: a segment of a name that the code declares, split at `_` and at case changes,
   is not one of the abbreviations above, in any crate. Names the code only uses (`cfg`,
   `cfg_attr`, `BufReader`) are not its to choose, so they are exempt. Today it fires 11 times, in

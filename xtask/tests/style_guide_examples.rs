@@ -111,7 +111,7 @@ struct Block {
     /// One-based line number of the opening fence. Line `n` of the block is `line + n`.
     line: u32,
     /// The info string after the opening fence, such as `rust` or `toml`.
-    info: String,
+    fence_label: String,
     /// The lines between the fences, without the fence's indentation.
     text: String,
 }
@@ -204,13 +204,13 @@ fn blocks_are_read_with_their_lines_and_kinds() {
                 let x = 1;\n\n      nested();\n  ```\n\n```toml\n[a]\n```\n";
     let found = blocks(text);
     let expected = [
-        Block { line: 3, info: "rust".to_owned(), text: "fn a() {}\n".to_owned() },
+        Block { line: 3, fence_label: "rust".to_owned(), text: "fn a() {}\n".to_owned() },
         Block {
             line: 9,
-            info: "rust excerpt=crates/a.rs".to_owned(),
+            fence_label: "rust excerpt=crates/a.rs".to_owned(),
             text: "let x = 1;\n\n    nested();\n".to_owned(),
         },
-        Block { line: 15, info: "toml".to_owned(), text: "[a]\n".to_owned() },
+        Block { line: 15, fence_label: "toml".to_owned(), text: "[a]\n".to_owned() },
     ];
     assert_eq!(found, expected);
     let kinds: Vec<Result<Kind<'_>, String>> = found.iter().map(kind).collect();
@@ -222,7 +222,7 @@ fn blocks_are_read_with_their_lines_and_kinds() {
 // Goal: an info string that hides Rust from the gate, or names an unknown marker, is reported
 // with the forms to use instead.
 #[test]
-fn unknown_info_strings_are_reported() {
+fn unknown_fence_labels_are_reported() {
     let rejected = [
         "",
         "rs",
@@ -248,14 +248,14 @@ fn unknown_info_strings_are_reported() {
         "rust excerpt=",
         "rust a b",
     ];
-    for info in rejected {
-        let problem = kind(&block_with_info(info)).expect_err(info);
-        assert!(problem.starts_with("docs/TIGER_STYLE.md:7: "), "{info}: {problem}");
+    for fence_label in rejected {
+        let problem = kind(&block_with_label(fence_label)).expect_err(fence_label);
+        assert!(problem.starts_with("docs/TIGER_STYLE.md:7: "), "{fence_label}: {problem}");
         let says = problem.contains("`rust excerpt=<path>`");
-        assert!(says, "{info}: says what to write: {problem}");
+        assert!(says, "{fence_label}: says what to write: {problem}");
     }
     for other in ["text", "toml", "sh", "&#114;ust"] {
-        assert!(kind(&block_with_info(other)).is_err(), "{other}: no other language");
+        assert!(kind(&block_with_label(other)).is_err(), "{other}: no other language");
     }
 }
 
@@ -269,16 +269,16 @@ fn excerpts_must_equal_their_source() {
     let function = found.expect("update.rs defines update_pencil");
     let copied =
         lines.iter().skip(function).take(3).fold(String::new(), |text, line| text + line + "\n");
-    let mut block = block_with_info("rust excerpt=crates/kernels/src/update.rs");
+    let mut block = block_with_label("rust excerpt=crates/kernels/src/update.rs");
     block.text = copied;
     assert_eq!(excerpt_problem(&root, &block, "crates/kernels/src/update.rs"), None);
     block.text = block.text.replacen("assert_eq!", "assert!", 1);
     let drifted = excerpt_problem(&root, &block, "crates/kernels/src/update.rs");
     assert!(drifted.is_some_and(|problem| problem.contains("is not a copy")), "a changed line");
-    let comments = Block { text: "/// a\n// b\n/// c\n".to_owned(), ..block_with_info("rust") };
+    let comments = Block { text: "/// a\n// b\n/// c\n".to_owned(), ..block_with_label("rust") };
     let only_comments = excerpt_problem(&root, &comments, "crates/kernels/src/update.rs");
     assert!(only_comments.is_some_and(|problem| problem.contains("holds 0 lines")), "comments");
-    let short = Block { text: "}\n\n}\n".to_owned(), ..block_with_info("rust") };
+    let short = Block { text: "}\n\n}\n".to_owned(), ..block_with_label("rust") };
     let too_short = excerpt_problem(&root, &short, "crates/kernels/src/update.rs");
     assert!(
         too_short.is_some_and(|problem| problem.contains("holds 2 lines")),
@@ -303,7 +303,7 @@ fn excerpts_must_equal_their_source() {
 // style guide's line: the fence's line plus the line in the block.
 #[test]
 fn tidy_problems_name_the_style_guide_line() {
-    let mut block = block_with_info("rust");
+    let mut block = block_with_label("rust");
     let counting = [
         "/// The number of values.",
         "pub fn count(values: &[f64]) -> usize {",
@@ -367,7 +367,7 @@ fn forbidden_attributes_are_reported() {
     ];
     for (text, name) in forbidden {
         assert_eq!(forbidden_construct(text), Some(name), "{text}");
-        let block = Block { text: text.to_owned(), ..block_with_info("rust") };
+        let block = Block { text: text.to_owned(), ..block_with_label("rust") };
         let problems = tidy_problems(&[&block, &counting_block()]);
         let says = format!("docs/TIGER_STYLE.md:7: this example uses `{name}`");
         assert!(problems.iter().any(|problem| problem.starts_with(&says)), "{problems:?}");
@@ -508,7 +508,7 @@ fn counting_block() -> Block {
         "    total",
         "}",
     ];
-    Block { text: lines.map(|line| format!("{line}\n")).concat(), ..block_with_info("rust") }
+    Block { text: lines.map(|line| format!("{line}\n")).concat(), ..block_with_label("rust") }
 }
 
 // Goal: the compiler path reports an example's own problems at the style guide's lines, beside
@@ -516,7 +516,7 @@ fn counting_block() -> Block {
 #[test]
 fn compiler_problems_name_the_style_guide_line() {
     let root = xtask::workspace_root();
-    let mut block = block_with_info("rust");
+    let mut block = block_with_label("rust");
     block.text = "/// Documented.\npub fn  spaced() {}\n\npub fn undocumented() {}\n".to_owned();
     let problems = compiler_problems(&root, &[&block], "planted");
     let starts = |prefix: &str| problems.iter().any(|problem| problem.starts_with(prefix));
@@ -565,7 +565,7 @@ fn excerpt_files_must_be_compiled() {
         "the real excerpt's file"
     );
     let orphan =
-        Block { text: "fn a() {}\nfn b() {}\nfn c() {}\n".to_owned(), ..block_with_info("rust") };
+        Block { text: "fn a() {}\nfn b() {}\nfn c() {}\n".to_owned(), ..block_with_label("rust") };
     let problem = excerpt_problem(&tree.0, &orphan, "crates/a/src/orphan.rs");
     let says = "docs/TIGER_STYLE.md:7: no `mod` from its crate's root reaches the excerpt's file";
     assert!(problem.is_some_and(|report| report.starts_with(says)), "the orphan's report");
@@ -575,13 +575,13 @@ fn excerpt_files_must_be_compiled() {
 // harness wrote names that file.
 #[test]
 fn diagnostics_name_their_place() {
-    let block = block_with_info("rust");
+    let block = block_with_label("rust");
     assert_eq!(place(&[&block], "src/line_00007.rs", 3), "docs/TIGER_STYLE.md:10");
     assert_eq!(place(&[&block], "src/lib.rs", 3), "the scratch crate's src/lib.rs:3");
 }
 
-fn block_with_info(info: &str) -> Block {
-    Block { line: 7, info: info.to_owned(), text: "fn a() {}\n".to_owned() }
+fn block_with_label(fence_label: &str) -> Block {
+    Block { line: 7, fence_label: fence_label.to_owned(), text: "fn a() {}\n".to_owned() }
 }
 
 fn read(path: &Path) -> String {
@@ -609,7 +609,7 @@ fn blocks(text: &str) -> Vec<Block> {
         );
         let trimmed = line.trim_start();
         let indent = line.len() - trimmed.len();
-        let fence = fence_info(trimmed, number);
+        let fence = fence_label(trimmed, number);
         open = match (open.take(), fence) {
             (Some((block, opener)), Some(rest)) => {
                 lists.after_text = false;
@@ -626,12 +626,13 @@ fn blocks(text: &str) -> Vec<Block> {
                 block.text.push('\n');
                 Some((block, opener))
             }
-            (None, info) => {
+            (None, fence_label) => {
                 check_prose_line(trimmed, indent, &mut lists, number);
-                lists.after_text &= info.is_none();
-                let opened = info.map(|words| words.trim().to_owned());
-                opened
-                    .map(|words| (Block { line: number, info: words, text: String::new() }, indent))
+                lists.after_text &= fence_label.is_none();
+                let opened = fence_label.map(|words| words.trim().to_owned());
+                opened.map(|words| {
+                    (Block { line: number, fence_label: words, text: String::new() }, indent)
+                })
             }
         };
     }
@@ -641,18 +642,18 @@ fn blocks(text: &str) -> Vec<Block> {
 
 /// The info string of a fence that starts `trimmed`, or `None` if no fence starts it. A run of
 /// four or more backticks closes only on as many, which this reader does not track: rejected.
-fn fence_info(trimmed: &str, number: u32) -> Option<&str> {
-    let info = trimmed.strip_prefix(FENCE)?;
+fn fence_label(trimmed: &str, number: u32) -> Option<&str> {
+    let fence_label = trimmed.strip_prefix(FENCE)?;
     assert!(
-        !info.starts_with('`'),
+        !fence_label.starts_with('`'),
         "{STYLE_GUIDE}:{number}: a fence of more than three backticks; fence with exactly three"
     );
     assert!(
-        !info.contains('`'),
+        !fence_label.contains('`'),
         "{STYLE_GUIDE}:{number}: a backtick after a fence makes the line prose with a code span \
          to a renderer; start a code block's line with `{FENCE}` and its language only"
     );
-    Some(info)
+    Some(fence_label)
 }
 
 /// Panics at a line outside code blocks that Markdown might show as code: a line indented past
@@ -671,7 +672,8 @@ fn check_prose_line(trimmed: &str, indent: usize, lists: &mut Lists, number: u32
     );
     check_list_marker(trimmed, indent, lists, &code_advice);
     let contents = &mut lists.items;
-    let outer = contents.iter().rposition(|item| indent >= item.content).map_or(0, |at| at + 1);
+    let outer =
+        contents.iter().rposition(|item| indent >= item.content).map_or(0, |position| position + 1);
     contents.truncate(outer);
     let content = contents.last().map_or(0, |item| item.content);
     assert!(
@@ -846,7 +848,7 @@ fn dedent(line: &str, indent: usize, number: u32) -> &str {
 
 /// What the info string of `block` makes it, or what is wrong with the info string.
 fn kind(block: &Block) -> Result<Kind<'_>, String> {
-    let mut words = block.info.split_whitespace();
+    let mut words = block.fence_label.split_whitespace();
     let language = words.next().unwrap_or_default();
     let markers: Vec<&str> = words.collect();
     let advice = format!(
@@ -854,7 +856,7 @@ fn kind(block: &Block) -> Result<Kind<'_>, String> {
          `rust {EXCERPT}<path>` for a copy of real code under `{EXCERPT_ROOT}/`. No other \
          language is allowed: the gate would trust its block to hold no Rust. Describe it in \
          prose, or add the language to this test with a check of its own",
-        block.line, block.info
+        block.line, block.fence_label
     );
     if language != "rust" {
         return Err(advice);
@@ -885,7 +887,7 @@ fn forbidden_construct(text: &str) -> Option<&'static str> {
     let mut pending = vec![(stream, false, false)];
     for _ in 0..TOKEN_GROUPS_MAX {
         let (group_stream, in_attribute, is_attribute) = pending.pop()?;
-        if is_attribute && is_cfg_test(group_stream.clone()) {
+        if is_attribute && is_test_only(group_stream.clone()) {
             continue;
         }
         let mut after_hash = false;
@@ -949,7 +951,7 @@ fn banned_name(ident: &proc_macro2::Ident, extra_bans: &[&'static str]) -> Optio
 }
 
 /// True if an attribute's tokens are exactly `cfg(test)`.
-fn is_cfg_test(attribute: proc_macro2::TokenStream) -> bool {
+fn is_test_only(attribute: proc_macro2::TokenStream) -> bool {
     let trees: Vec<proc_macro2::TokenTree> = attribute.into_iter().collect();
     let is_test = |tree: &proc_macro2::TokenTree| match tree {
         proc_macro2::TokenTree::Group(group) => group.stream().to_string() == "test",
@@ -957,13 +959,13 @@ fn is_cfg_test(attribute: proc_macro2::TokenStream) -> bool {
         | proc_macro2::TokenTree::Punct(_)
         | proc_macro2::TokenTree::Literal(_) => false,
     };
-    let is_cfg = |tree: &proc_macro2::TokenTree| match tree {
+    let is_condition = |tree: &proc_macro2::TokenTree| match tree {
         proc_macro2::TokenTree::Ident(ident) => is_named(ident, "cfg"),
         proc_macro2::TokenTree::Group(_)
         | proc_macro2::TokenTree::Punct(_)
         | proc_macro2::TokenTree::Literal(_) => false,
     };
-    trees.len() == 2 && trees.first().is_some_and(is_cfg) && trees.last().is_some_and(is_test)
+    trees.len() == 2 && trees.first().is_some_and(is_condition) && trees.last().is_some_and(is_test)
 }
 
 /// True for the identifier `name`, raw or not.
@@ -1025,9 +1027,13 @@ fn is_compiled(root: &Path, relative: &Path) -> bool {
         for item in &parsed.items {
             let syn::Item::Mod(module) = item else { continue };
             let has_path = module.attrs.iter().any(|attribute| attribute.path().is_ident("path"));
-            let has_cfg_attr =
+            let has_conditional_attribute =
                 module.attrs.iter().any(|attribute| attribute.path().is_ident("cfg_attr"));
-            if module.content.is_some() || has_path || has_cfg_attr || is_gated(&module.attrs) {
+            if module.content.is_some()
+                || has_path
+                || has_conditional_attribute
+                || is_gated(&module.attrs)
+            {
                 continue;
             }
             let name = module.ident.to_string();
@@ -1044,12 +1050,12 @@ fn is_compiled(root: &Path, relative: &Path) -> bool {
 fn is_gated(attributes: &[syn::Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         let syn::Meta::List(list) = &attribute.meta else { return false };
-        let applies_cfg = list.tokens.clone().into_iter().any(
+        let applies_condition = list.tokens.clone().into_iter().any(
             |tree| matches!(tree, proc_macro2::TokenTree::Ident(ident) if is_named(&ident, "cfg")),
         );
         let path = attribute.path();
         let is_test = list.tokens.to_string() == "test";
-        (path.is_ident("cfg") && !is_test) || (path.is_ident("cfg_attr") && applies_cfg)
+        (path.is_ident("cfg") && !is_test) || (path.is_ident("cfg_attr") && applies_condition)
     })
 }
 

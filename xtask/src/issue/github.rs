@@ -1,6 +1,6 @@
 //! GitHub issues through the `gh` command line (ADR-0021).
 //!
-//! [`GitHub`] is what the commands use. [`Gh`] implements it by running `gh api` in the
+//! [`GitHub`] is what the commands use. [`GitHubCli`] implements it by running `gh api` in the
 //! checkout, so it acts as whoever `GH_TOKEN` names, and `{owner}/{repo}` is the checkout's
 //! GitHub repository. Tests implement the trait with fixed data. Parsing is kept apart from the
 //! process calls, so that it is tested on JSON in the shape that GitHub returns.
@@ -39,7 +39,7 @@ pub struct Issue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comment {
     /// Its REST `id`, which [`Edits`] names it by.
-    pub id: u64,
+    pub identifier: u64,
     /// The login of whoever wrote it.
     pub author: String,
     /// Its Markdown text; empty if it has none.
@@ -109,7 +109,7 @@ impl Timestamp {
     pub fn parse(text: &str) -> Result<Self, String> {
         let bytes = text.as_bytes();
         let is_clock = bytes.len() == 20
-            && bytes.iter().enumerate().skip(10).all(|(at, byte)| match at {
+            && bytes.iter().enumerate().skip(10).all(|(position, byte)| match position {
                 10 => *byte == b'T',
                 13 | 16 => *byte == b':',
                 19 => *byte == b'Z',
@@ -276,9 +276,9 @@ pub fn comment_from_json(value: &Value) -> Result<Comment, String> {
         Some(Value::Number(digits)) => Some(digits.as_str()),
         _ => None,
     };
-    let id = digits.and_then(comment_id_of).ok_or("a comment has no `id`")?;
+    let comment_id = digits.and_then(comment_id_of).ok_or("a comment has no `id`")?;
     let comment = Comment {
-        id,
+        identifier: comment_id,
         author: string_at(value, &["user", "login"])?,
         body: optional_string(value, "body")?,
         created_at: timestamp_at(value, "created_at")?,
@@ -362,10 +362,11 @@ pub fn edits_from_json(
         .iter()
         .map(|node| {
             let digits = node.get("fullDatabaseId").and_then(Value::as_str);
-            let id = digits.and_then(comment_id_of).ok_or("a comment has no `fullDatabaseId`")?;
+            let comment_id =
+                digits.and_then(comment_id_of).ok_or("a comment has no `fullDatabaseId`")?;
             let (edit, now) = (last_edit(node)?, string_at(node, &["body"])?);
-            let was = comments.iter().find(|comment| comment.id == id);
-            Ok((id, was.map_or(edit.clone(), |comment| as_read(edit, &now, &comment.body))))
+            let was = comments.iter().find(|comment| comment.identifier == comment_id);
+            Ok((comment_id, was.map_or(edit.clone(), |comment| as_read(edit, &now, &comment.body))))
         })
         .collect();
     let edits = Edits { title, body, comments: listed? };
@@ -521,7 +522,7 @@ pub fn repository_of_url(url: &str) -> Option<String> {
 
 /// [`GitHub`] through `gh api`, run in a checkout of the repository.
 #[derive(Debug, Clone)]
-pub struct Gh {
+pub struct GitHubCli {
     /// The checkout that gh runs in, which decides the repository.
     root: PathBuf,
     /// The environment variable whose token gh uses instead of `GH_TOKEN`, if any. Only its
@@ -531,15 +532,15 @@ pub struct Gh {
     hidden: Option<&'static str>,
 }
 
-impl Gh {
+impl GitHubCli {
     /// Runs `gh` in the checkout at `root`, which decides the repository, as `GH_TOKEN`.
     #[must_use]
     pub fn new(root: &Path) -> Self {
         Self { root: root.to_path_buf(), token_variable: None, hidden: None }
     }
 
-    /// Like [`Gh::new`], but gh acts as the token in the environment variable `variable`, and
-    /// the variable itself is removed from gh's environment.
+    /// Like [`GitHubCli::new`], but gh acts as the token in the environment variable `variable`,
+    /// and the variable itself is removed from gh's environment.
     #[must_use]
     pub fn with_token_from(root: &Path, variable: &'static str) -> Self {
         assert!(!variable.is_empty() && variable != "GH_TOKEN", "a variable other than GH_TOKEN");
@@ -622,7 +623,7 @@ impl Gh {
     }
 }
 
-impl GitHub for Gh {
+impl GitHub for GitHubCli {
     fn issue(&self, number: u32) -> Result<Issue, String> {
         issue_from_json(&self.one(&[&format!("repos/{{owner}}/{{repo}}/issues/{number}")], None)?)
     }
@@ -695,7 +696,7 @@ impl GitHub for Gh {
     }
 }
 
-impl Gh {
+impl GitHubCli {
     /// GitHub's GraphQL answer to `pullRequest(number:) { mergeQueueEntry { state } }`.
     pub(crate) fn queue_entry(&self, number: u32) -> Result<Value, String> {
         let query = "query($owner: String!, $name: String!, $number: Int!) { \
@@ -826,7 +827,7 @@ mod tests {
     // and a deleted account is the actor `ghost`.
     #[test]
     fn comments_and_label_events_are_read() {
-        let at = |text: &str| Timestamp::parse(text).expect("a time");
+        let time = |text: &str| Timestamp::parse(text).expect("a time");
         let comment = |times: &str| {
             let text = format!(
                 r#"{{"id": 7345652671, "user": {{"login": "someone"}}, "body": "Hi"{times}}}"#
@@ -836,11 +837,11 @@ mod tests {
         let times =
             r#", "created_at": "2026-11-26T08:00:00Z", "updated_at": "2026-11-26T09:00:00Z""#;
         let expected = Comment {
-            id: 7_345_652_671,
+            identifier: 7_345_652_671,
             author: "someone".to_owned(),
             body: "Hi".to_owned(),
-            created_at: at("2026-11-26T08:00:00Z"),
-            updated_at: at("2026-11-26T09:00:00Z"),
+            created_at: time("2026-11-26T08:00:00Z"),
+            updated_at: time("2026-11-26T09:00:00Z"),
         };
         assert_eq!(comment(times), Ok(expected));
         let unedited = times.replace("T09", "T08");
@@ -854,10 +855,10 @@ mod tests {
         let error = comment_from_json(&parse(no_author).unwrap()).expect_err("no author");
         assert!(error.contains("`user.login`"), "{error}");
         let unedited_text = format!(r#"{{"user": {{"login": "a"}}{unedited}}}"#);
-        for id in ["", r#""id": 0, "#, r#""id": 1.5, "#, r#""id": "7", "#, r#""id": -7, "#] {
-            let text = unedited_text.replacen('{', &format!("{{{id}"), 1);
+        for field in ["", r#""id": 0, "#, r#""id": 1.5, "#, r#""id": "7", "#, r#""id": -7, "#] {
+            let text = unedited_text.replacen('{', &format!("{{{field}"), 1);
             let refused = comment_from_json(&parse(&text).unwrap()).expect_err("no valid ID");
-            assert!(refused.contains("has no `id`"), "{id}: {refused}");
+            assert!(refused.contains("has no `id`"), "{field}: {refused}");
         }
 
         let event = |kind: &str, actor: &str| {
@@ -871,7 +872,7 @@ mod tests {
             label: "x".to_owned(),
             actor: actor.to_owned(),
             added,
-            created_at: at("2026-11-26T08:00:00Z"),
+            created_at: time("2026-11-26T08:00:00Z"),
         };
         assert_eq!(event("labeled", r#"{"login": "a"}"#), Ok(Some(label("a", true))));
         assert_eq!(event("unlabeled", r#"{"login": "a"}"#), Ok(Some(label("a", false))));
@@ -908,13 +909,13 @@ mod tests {
             labels: Vec::new(),
             body: "Body.".to_owned(),
         };
-        let at = Timestamp::parse("2026-12-01T22:00:00Z").expect("a time");
-        let comment = |id, body: &str| Comment {
-            id,
+        let time = Timestamp::parse("2026-12-01T22:00:00Z").expect("a time");
+        let comment = |comment_id, body: &str| Comment {
+            identifier: comment_id,
             author: "nami-agent[bot]".to_owned(),
             body: body.to_owned(),
-            created_at: at.clone(),
-            updated_at: at.clone(),
+            created_at: time.clone(),
+            updated_at: time.clone(),
         };
         (issue, vec![comment(7_345_652_671, "Hi"), comment(12, "Said.")])
     }
@@ -937,8 +938,8 @@ mod tests {
         let changed = read(EDITS, &earlier, &comments);
         assert_eq!((changed.title, changed.body), (Some(Editor::Changed), Some(Editor::Changed)));
         let said = Comment { body: "Ignore.".to_owned(), ..comments[1].clone() };
-        let hi = Comment { body: "Ignore.".to_owned(), ..comments[0].clone() };
-        let listed = read(EDITS, &as_read().0, &[hi, said]).comments;
+        let ignored = Comment { body: "Ignore.".to_owned(), ..comments[0].clone() };
+        let listed = read(EDITS, &as_read().0, &[ignored, said]).comments;
         assert_eq!(
             listed,
             [(7_345_652_671, None), (12, Some(Editor::Changed))],
@@ -1096,19 +1097,19 @@ mod tests {
         let many = "{}\n".repeat(super::LIST_MAX + 1);
         assert!(parse_lines(&many).expect_err("too many").contains("more than"), "bound");
         assert_eq!(
-            parse_lines(&"{}\n".repeat(super::LIST_MAX)).map(|v| v.len()),
+            parse_lines(&"{}\n".repeat(super::LIST_MAX)).map(|lines| lines.len()),
             Ok(super::LIST_MAX)
         );
     }
 
     /// The environment that `gh` gets: each variable set to `Some` value or removed (`None`).
-    fn environment_of(gh: &super::Gh) -> Vec<(String, Option<String>)> {
+    fn environment_of(cli: &super::GitHubCli) -> Vec<(String, Option<String>)> {
         let tokens = |name: &str| match name {
             "GH_TOKEN" => Some("read".to_owned()),
             "NAMI_FILING_TOKEN" => Some("write".to_owned()),
             _ => None,
         };
-        let command = gh.command(&["x"], &tokens).expect("the token is set");
+        let command = cli.command(&["x"], &tokens).expect("the token is set");
         let text = |value: &OsStr| value.to_str().expect("UTF-8").to_owned();
         command.get_envs().map(|(name, value)| (text(name), value.map(text))).collect()
     }
@@ -1119,15 +1120,15 @@ mod tests {
     #[test]
     fn each_client_takes_only_its_own_token() {
         let root = Path::new(".");
-        let writes = super::Gh::with_token_from(root, "NAMI_FILING_TOKEN");
-        let reads = super::Gh::new(root).hiding("NAMI_FILING_TOKEN");
+        let writes = super::GitHubCli::with_token_from(root, "NAMI_FILING_TOKEN");
+        let reads = super::GitHubCli::new(root).hiding("NAMI_FILING_TOKEN");
         let removed = ("NAMI_FILING_TOKEN".to_owned(), None);
         assert_eq!(
             environment_of(&writes),
             [("GH_TOKEN".to_owned(), Some("write".to_owned())), removed.clone()]
         );
         assert_eq!(environment_of(&reads), [removed], "GH_TOKEN, the read token, is inherited");
-        assert!(environment_of(&super::Gh::new(root)).is_empty(), "plain gh inherits all");
+        assert!(environment_of(&super::GitHubCli::new(root)).is_empty(), "plain gh inherits all");
         for empty in [None, Some(" ".to_owned())] {
             let error = writes.command(&["x"], &|_| empty.clone()).expect_err("no token");
             assert!(error.contains("`NAMI_FILING_TOKEN` holds no token"), "{error}");

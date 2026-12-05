@@ -53,7 +53,7 @@ const QUOTED_LINES: usize = 8;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Fixture {
     /// The id of the rule it tests, from its file name.
-    pub id: String,
+    pub identifier: String,
     /// True for `<id>.fires.fixture`, false for `<id>.passes.fixture`.
     pub fires: bool,
     /// Its path below the base root, for the findings.
@@ -93,10 +93,10 @@ pub(crate) fn fixtures(base: &Path) -> Result<Vec<Fixture>, String> {
     names.sort();
     let mut found = Vec::new();
     for name in names {
-        let (id, fires) = if let Some(id) = name.strip_suffix(FIRES_SUFFIX) {
-            (id, true)
-        } else if let Some(id) = name.strip_suffix(PASSES_SUFFIX) {
-            (id, false)
+        let (rule_id, fires) = if let Some(rule_id) = name.strip_suffix(FIRES_SUFFIX) {
+            (rule_id, true)
+        } else if let Some(rule_id) = name.strip_suffix(PASSES_SUFFIX) {
+            (rule_id, false)
         } else {
             continue;
         };
@@ -107,9 +107,12 @@ pub(crate) fn fixtures(base: &Path) -> Result<Vec<Fixture>, String> {
         let virtual_path = tidy::fixture_virtual_path(first_line)
             .filter(|path| is_plain_relative(path))
             .ok_or_else(|| format!("the base's {file} names no plain relative path"))?;
-        found.push(Fixture { id: id.to_owned(), fires, file, virtual_path, text });
+        found.push(Fixture { identifier: rule_id.to_owned(), fires, file, virtual_path, text });
     }
-    assert!(found.iter().all(|fixture| !fixture.id.is_empty()), "every fixture names a rule");
+    assert!(
+        found.iter().all(|fixture| !fixture.identifier.is_empty()),
+        "every fixture names a rule"
+    );
     Ok(found)
 }
 
@@ -407,8 +410,8 @@ fn run_tidy(corpus: &Corpus<'_>, planting: &Planting, root: &Path, target: Targe
         placement: placement.to_string_lossy().into_owned(),
         mode: mode.to_owned(),
         exit: output.as_ref().ok().and_then(|finished| finished.status.code()),
-        stdout: output.as_ref().map_or_else(ToString::to_string, |o| lossy(&o.stdout)),
-        stderr: output.as_ref().map_or_else(|_| String::new(), |o| lossy(&o.stderr)),
+        stdout: output.as_ref().map_or_else(ToString::to_string, |ran| lossy(&ran.stdout)),
+        stderr: output.as_ref().map_or_else(|_| String::new(), |ran| lossy(&ran.stderr)),
         files: BTreeMap::new(),
     }
 }
@@ -427,11 +430,11 @@ fn base_reports(
 ) -> Result<BTreeSet<(String, u32)>, String> {
     let reports = plant::reports_at(base, &fixture.virtual_path, text)
         .ok_or_else(|| format!("the base's tidy cannot check {}", fixture.file))?;
-    if fixture.fires && !reports.iter().any(|(rule, _)| *rule == fixture.id) {
+    if fixture.fires && !reports.iter().any(|(rule, _)| *rule == fixture.identifier) {
         return Err(format!(
             "the base's {} does not fire `{}` under the base's own tidy; the base is broken, \
              and the ratchet cannot judge against it",
-            fixture.file, fixture.id
+            fixture.file, fixture.identifier
         ));
     }
     Ok(reports)
@@ -487,13 +490,13 @@ pub(crate) fn judge(
     let mut found_runs = 0_usize;
     for planting in &plantings {
         let fixture = fixtures.get(planting.fixture).expect("a planting names a fixture");
-        let at = planting.placement.to_string_lossy().into_owned();
+        let site = planting.placement.to_string_lossy().into_owned();
         let modes: &[&str] = if fixture.fires { &["file", "tree"] } else { &["file"] };
         for mode in modes {
-            let Some(run) = observed.runs_of(&fixture.file, mode).find(|run| run.placement == at)
+            let Some(run) = observed.runs_of(&fixture.file, mode).find(|run| run.placement == site)
             else {
                 let reason = format!(
-                    "no `tidy` {mode} run of {} at {at}, which the seed draws",
+                    "no `tidy` {mode} run of {} at {site}, which the seed draws",
                     fixture.file
                 );
                 verdict.fail(Step::TidyCorpus, reason);
@@ -539,10 +542,10 @@ fn judge_run(
     let expected = plant::reports_at(base, placement, text).ok_or_else(|| {
         format!("the base's tidy cannot check {} at {}", fixture.file, run.placement)
     })?;
-    if fixture.fires && !expected.iter().any(|(rule, _)| *rule == fixture.id) {
+    if fixture.fires && !expected.iter().any(|(rule, _)| *rule == fixture.identifier) {
         return Err(format!(
             "{} was planted at {}, where the base does not report `{}`",
-            fixture.file, run.placement, fixture.id
+            fixture.file, run.placement, fixture.identifier
         ));
     }
     let reports = reports_of(run)?;
@@ -587,7 +590,7 @@ fn compare(
     expected: &BTreeSet<(String, u32)>,
     found: &BTreeSet<(String, u32)>,
 ) -> Vec<Finding> {
-    let at = &run.placement;
+    let placement = &run.placement;
     let (check, missing): (Check, Vec<&(String, u32)>) = if run.mode == "tree" {
         (Check::EndToEnd, expected.difference(found).collect())
     } else if fixture.fires {
@@ -597,17 +600,17 @@ fn compare(
     };
     let message = |rule: &str, line: u32| match (run.mode.as_str(), fixture.fires) {
         ("tree", _) => format!(
-            "planted at {at}, this case breaks `{rule}` on line {line}, and the head's \
+            "planted at {placement}, this case breaks `{rule}` on line {line}, and the head's \
              `cargo xtask tidy` does not report it; the PR changes which files tidy checks \
              (ADR-0022)"
         ),
         (_, true) => format!(
-            "at {at}, the base's tidy reports `{rule}` here and the head's does not, so the PR \
-             loosens `{rule}`; make it report this case again (ADR-0022)"
+            "at {placement}, the base's tidy reports `{rule}` here and the head's does not, so the \
+             PR loosens `{rule}`; make it report this case again (ADR-0022)"
         ),
         (_, false) => format!(
-            "at {at}, the head's tidy reports `{rule}` on this passing fixture, which the base \
-             accepts, so the PR makes `{rule}` fire on correct code (ADR-0022)"
+            "at {placement}, the head's tidy reports `{rule}` on this passing fixture, which the \
+             base accepts, so the PR makes `{rule}` fire on correct code (ADR-0022)"
         ),
     };
     missing
@@ -683,7 +686,7 @@ mod tests {
     /// A fixture of rule `a` that passes.
     fn passing() -> Fixture {
         Fixture {
-            id: "a".to_owned(),
+            identifier: "a".to_owned(),
             fires: false,
             file: "a.passes.fixture".to_owned(),
             virtual_path: "a.rs".into(),
@@ -729,10 +732,10 @@ mod tests {
         let expected: Vec<(String, &str)> = plantings
             .iter()
             .flat_map(|planting| {
-                let at = planting.placement.to_string_lossy().into_owned();
+                let placement = planting.placement.to_string_lossy().into_owned();
                 let modes: &[&str] =
                     if planting.fixture == 0 { &["file", "tree"] } else { &["file"] };
-                modes.iter().map(move |mode| (at.clone(), *mode))
+                modes.iter().map(move |mode| (placement.clone(), *mode))
             })
             .collect();
         let recorded: Vec<(String, &str)> =
@@ -822,7 +825,9 @@ mod tests {
         let found = fixtures(base.root()).unwrap();
         let summary: Vec<(&str, bool, &Path)> = found
             .iter()
-            .map(|fixture| (fixture.id.as_str(), fixture.fires, fixture.virtual_path.as_path()))
+            .map(|fixture| {
+                (fixture.identifier.as_str(), fixture.fires, fixture.virtual_path.as_path())
+            })
             .collect();
         assert_eq!(
             summary,

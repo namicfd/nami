@@ -80,7 +80,7 @@ pub fn report_lists(
         }
     }
     let returns_list =
-        matches!(&signature.output, syn::ReturnType::Type(_, ty) if is_report_list(ty));
+        matches!(&signature.output, syn::ReturnType::Type(_, written) if is_report_list(written));
     let tail = tail_of(block).and_then(place_name).filter(|_| returns_list);
     for statement in &block.stmts {
         let syn::Stmt::Local(local) = statement else {
@@ -237,8 +237,8 @@ fn report_fields(owner: &str, file: &syn::File) -> Vec<String> {
 
 /// True for exactly `Vec<Violation>`.
 #[must_use]
-pub fn is_report_list(ty: &syn::Type) -> bool {
-    let syn::Type::Path(path) = ty else {
+pub fn is_report_list(written: &syn::Type) -> bool {
+    let syn::Type::Path(path) = written else {
         return false;
     };
     let [segment] = path.path.segments.iter().collect::<Vec<_>>()[..] else {
@@ -257,8 +257,8 @@ pub fn is_report_list(ty: &syn::Type) -> bool {
 }
 
 /// True for exactly `&mut Vec<Violation>`.
-fn is_mut_report_list(ty: &syn::Type) -> bool {
-    matches!(ty, syn::Type::Reference(reference)
+fn is_mut_report_list(written: &syn::Type) -> bool {
+    matches!(written, syn::Type::Reference(reference)
         if reference.mutability.is_some() && is_report_list(&reference.elem))
 }
 

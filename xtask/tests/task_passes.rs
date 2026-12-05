@@ -38,8 +38,16 @@ struct FakeTests {
 impl Acceptance for FakeTests {
     fn check(&self, tasks: &[&Task]) -> Result<Vec<Result<(), String>>, String> {
         let checked = tasks.iter().map(|task| {
-            self.ran.borrow_mut().push(format!("{}={}", task.id, task.acceptance.join(",")));
-            if self.failing.contains(&task.id) { Err("a test failed".to_owned()) } else { Ok(()) }
+            self.ran.borrow_mut().push(format!(
+                "{}={}",
+                task.identifier,
+                task.acceptance.join(",")
+            ));
+            if self.failing.contains(&task.identifier) {
+                Err("a test failed".to_owned())
+            } else {
+                Ok(())
+            }
         });
         let mut verdicts: Vec<Result<(), String>> = checked.collect();
         if self.short {
@@ -70,12 +78,12 @@ enum Status {
 
 /// The plan, one field per line as the plans write it: `a`, and `b`, which depends on `a`.
 fn tasks_json(a_status: Status, b_status: Status) -> String {
-    let task = |id: &str, depends: &str, status: Status| {
+    let task = |task_id: &str, depends: &str, status: Status| {
         let passes = status == Status::Passing;
         format!(
-            "    {{\n      \"id\": \"{id}\",\n      \"title\": \"Task {id}\",\n      \
-             \"depends_on\": [{depends}],\n      \"owner_paths\": [\"src/{id}\"],\n      \
-             \"acceptance\": [\"{id}::works\"],\n      \"passes\": {passes}\n    }}"
+            "    {{\n      \"id\": \"{task_id}\",\n      \"title\": \"Task {task_id}\",\n      \
+             \"depends_on\": [{depends}],\n      \"owner_paths\": [\"src/{task_id}\"],\n      \
+             \"acceptance\": [\"{task_id}::works\"],\n      \"passes\": {passes}\n    }}"
         )
     };
     format!(
@@ -515,10 +523,10 @@ fn fixture_workspace(root: &Path) -> PathBuf {
     workspace
 }
 
-fn task(id: &str, acceptance: &[&str]) -> Task {
+fn task(task_id: &str, acceptance: &[&str]) -> Task {
     Task {
-        id: id.to_owned(),
-        title: id.to_owned(),
+        identifier: task_id.to_owned(),
+        title: task_id.to_owned(),
         depends_on: Vec::new(),
         owner_paths: Vec::new(),
         acceptance: acceptance.iter().map(|&name| name.to_owned()).collect(),

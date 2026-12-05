@@ -142,7 +142,7 @@ struct Scan<'a> {
 
 impl Scan<'_> {
     /// The byte `offset` bytes past the position, if the command has one.
-    fn at(&self, offset: usize) -> Option<u8> {
+    fn byte_at(&self, offset: usize) -> Option<u8> {
         self.bytes.get(self.position + offset).copied()
     }
 
@@ -176,7 +176,7 @@ impl Scan<'_> {
             Context::Backquoted => b'`',
             Context::DoubleQuoted => b'"',
         };
-        assert_eq!(self.at(0), Some(closing), "{innermost:?} closes only at its closing byte");
+        assert_eq!(self.byte_at(0), Some(closing), "{innermost:?} closes only at its closing byte");
         if self.stack.len() > 1 {
             self.stack.truncate(self.stack.len() - 1);
         }
@@ -194,7 +194,7 @@ impl Scan<'_> {
     /// One step in shell words, outside any quotes.
     fn words(&mut self, context: Context) -> Step {
         assert!(matches!(context, Context::Words | Context::Backquoted), "{context:?} is words");
-        let byte = self.at(0).expect("the caller checked the end");
+        let byte = self.byte_at(0).expect("the caller checked the end");
         match byte {
             b'\\' => self.skip_escaped(),
             b'\'' => self.skip_single_quoted(),
@@ -202,7 +202,7 @@ impl Scan<'_> {
             b'`' if context == Context::Backquoted => self.close(1),
             b'`' => self.open(Context::Backquoted, 1),
             b'$' => self.dollar(context),
-            b'(' if self.at(1) == Some(b'(') => self.open(Context::Arithmetic(0), 2),
+            b'(' if self.byte_at(1) == Some(b'(') => self.open(Context::Arithmetic(0), 2),
             b'(' => self.open(Context::Words, 1),
             b')' if context == Context::Words => self.close(1),
             b'#' if self.starts_word() => self.skip_comment(context),
@@ -213,7 +213,7 @@ impl Scan<'_> {
 
     /// One step inside double quotes.
     fn double_quoted(&mut self) -> Step {
-        let byte = self.at(0).expect("the caller checked the end");
+        let byte = self.byte_at(0).expect("the caller checked the end");
         match byte {
             b'\\' => self.advance(2),
             b'"' => self.close(1),
@@ -225,13 +225,13 @@ impl Scan<'_> {
 
     /// One step inside arithmetic with `open` inner parentheses still open.
     fn arithmetic(&mut self, open: u32) -> Step {
-        let byte = self.at(0).expect("the caller checked the end");
+        let byte = self.byte_at(0).expect("the caller checked the end");
         match byte {
             b'(' => {
                 self.set_innermost(Context::Arithmetic(open + 1));
                 self.advance(1)
             }
-            b')' if open == 0 && self.at(1) == Some(b')') => self.close(2),
+            b')' if open == 0 && self.byte_at(1) == Some(b')') => self.close(2),
             b')' if open == 0 => self.close(1),
             b')' => {
                 self.set_innermost(Context::Arithmetic(open - 1));
@@ -253,7 +253,7 @@ impl Scan<'_> {
     /// A `$` in `context` and what it opens: arithmetic, a command substitution, or, in shell
     /// words, an ANSI-C quoted string.
     fn dollar(&mut self, context: Context) -> Step {
-        assert_eq!(self.at(0), Some(b'$'), "the scan is at a dollar sign");
+        assert_eq!(self.byte_at(0), Some(b'$'), "the scan is at a dollar sign");
         let in_words = matches!(context, Context::Words | Context::Backquoted);
         if self.continues_with(b"$((") {
             self.open(Context::Arithmetic(0), 3)
@@ -268,9 +268,9 @@ impl Scan<'_> {
 
     /// Moves past a single-quoted string, or to the end of the command if nothing closes it.
     fn skip_single_quoted(&mut self) -> Step {
-        assert_eq!(self.at(0), Some(b'\''), "the scan is at an opening quote");
+        assert_eq!(self.byte_at(0), Some(b'\''), "the scan is at an opening quote");
         let rest = self.bytes.get(self.position + 1..).unwrap_or_default();
-        let length = rest.iter().position(|&byte| byte == b'\'').map_or(rest.len(), |at| at + 1);
+        let length = rest.iter().position(|&byte| byte == b'\'').map_or(rest.len(), |end| end + 1);
         let step = self.advance(1 + length);
         self.assert_past_quote();
         step
@@ -305,9 +305,9 @@ impl Scan<'_> {
     /// continuations it ends is remembered instead, so that what precedes the run decides
     /// whether a `#` after it starts a word.
     fn skip_escaped(&mut self) -> Step {
-        assert_eq!(self.at(0), Some(b'\\'), "the scan is at a backslash");
+        assert_eq!(self.byte_at(0), Some(b'\\'), "the scan is at a backslash");
         let start = self.position;
-        let continuation = self.at(1) == Some(b'\n');
+        let continuation = self.byte_at(1) == Some(b'\n');
         let step = self.advance(2);
         if continuation {
             if self.continued != start {
@@ -353,7 +353,7 @@ impl Scan<'_> {
     /// At a `<` in shell words: a here-string, a heredoc operator, or a plain redirection, with
     /// any line continuations between the `<`s removed.
     fn less_than(&mut self) -> Step {
-        assert_eq!(self.at(0), Some(b'<'), "the scan is at a `<`");
+        assert_eq!(self.byte_at(0), Some(b'<'), "the scan is at a `<`");
         let second = self.past_continuations(self.position + 1);
         if self.bytes.get(second) != Some(&b'<') {
             return self.advance(1);
@@ -372,7 +372,7 @@ impl Scan<'_> {
     /// closing backquote that no backslash escapes, if that comes first, or to the end of the
     /// command.
     fn skip_comment(&mut self, context: Context) -> Step {
-        assert_eq!(self.at(0), Some(b'#'), "a comment starts with `#`");
+        assert_eq!(self.byte_at(0), Some(b'#'), "a comment starts with `#`");
         let backquoted = context == Context::Backquoted;
         let rest = self.bytes.get(self.position..).unwrap_or_default();
         let mut escaped = false;
@@ -522,8 +522,8 @@ mod tests {
         assert_eq!(found, Some(Finding::Heredoc(2 * DEPTH_MAX + 4)), "found at the limit");
         for body in [heredoc, "ls"] {
             let too_deep = operator(&deep(DEPTH_MAX + 1, body));
-            let at = Some(Finding::TooDeep(2 * DEPTH_MAX));
-            assert_eq!(too_deep, at, "past the limit: {body:?}");
+            let finding = Some(Finding::TooDeep(2 * DEPTH_MAX));
+            assert_eq!(too_deep, finding, "past the limit: {body:?}");
         }
         assert_eq!(operator(&deep(DEPTH_MAX, "ls")), None, "deep but within the limit");
     }
