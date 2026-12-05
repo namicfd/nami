@@ -69,11 +69,18 @@ fi
 outputs="$TEST_TMPDIR/outputs"
 mkdir -p "$outputs"
 
+# A test passes only when libtest reports it run and passed. libtest also exits 0 for an
+# `#[ignore]`d test ("0 passed; ... 1 ignored"), as nextest skips one: it is reported as not
+# run, never counted as passed. Any other outcome fails, with its log.
 run_one() {
   local name="$1"
   local out="$outputs/${name//::/__}"
   if "$test_binary" --exact "$name" > "$out.log" 2>&1; then
-    : > "$out.ok"
+    if grep -q '^test result: ok\. 1 passed;' "$out.log"; then
+      : > "$out.ok"
+    elif grep -q '^test result: ok\. 0 passed; 0 failed; 1 ignored;' "$out.log"; then
+      : > "$out.ignored"
+    fi
   fi
 }
 export -f run_one
@@ -81,13 +88,21 @@ export test_binary outputs
 xargs -P "${NAMI_TEST_PROCESSES:-4}" -I{} bash -c 'run_one "$1"' _ {} < "$TEST_TMPDIR/tests.txt"
 
 failed=0
+ignored=0
 while read -r name; do
-  if [[ ! -e "$outputs/${name//::/__}.ok" ]]; then
+  out="$outputs/${name//::/__}"
+  if [[ -e "$out.ok" ]]; then
+    continue
+  elif [[ -e "$out.ignored" ]]; then
+    echo "not run: $name is #[ignore]d"
+    ignored=$((ignored + 1))
+  else
     echo "---- $name ----"
-    cat "$outputs/${name//::/__}.log"
+    cat "$out.log"
     failed=$((failed + 1))
   fi
 done < "$TEST_TMPDIR/tests.txt"
-passed=$((count - failed))
-echo "test result: $([[ $failed -eq 0 ]] && echo ok || echo FAILED). $passed passed; $failed failed"
+passed=$((count - failed - ignored))
+result="$([[ $failed -eq 0 ]] && echo ok || echo FAILED)"
+echo "test result: $result. $passed passed; $failed failed; $ignored ignored, not run"
 [[ $failed -eq 0 ]]

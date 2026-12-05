@@ -88,7 +88,7 @@ pub mod class;
 pub mod cli;
 mod corpus;
 pub mod dialect;
-mod digest;
+pub(crate) mod digest;
 mod escapes;
 pub mod hunks;
 mod lint;
