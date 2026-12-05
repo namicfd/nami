@@ -786,22 +786,26 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "Under `crates/`, no platform condition (`target_*`, `unix`, `windows`) in a \
                   `cfg` attribute, a `cfg_attr`, `cfg!` or `cfg_select!`, outside \
-                  `crates/kernels/src/math.rs` and `crates/solver/src/build_fields.rs`.",
+                  `crates/kernels/src/math.rs`; `crates/solver/src/build_fields.rs` may write \
+                  `target_feature` in a `cfg!`.",
         detail: "Results must not depend on the platform (ADR-0005), so \
                  `crates/kernels/src/math.rs` is the one place where platform differences may \
                  be handled. It covers `crates/` and leaves `apps/`, `xtask/` and `lints/` \
                  alone, since a tool's output is not a nami result. \
-                 `crates/solver/src/build_fields.rs` is the one named exception, because it only \
-                 records the build's target features and branches on none. Both depart from \
-                 ADR-0033, point 10, which names `kernels::math` alone; the code owner confirms \
-                 them on the pull request that adds the rule. A name that starts with \
-                 `target_`, or is `unix` or `windows`, is reported anywhere inside the \
-                 parentheses of a `cfg(..)` or `cfg_attr(..)` that starts a token sequence or \
-                 follows a comma, as in an attribute, of a `cfg!(..)`, and in the condition of \
-                 each arm of a `cfg_select!`, macro bodies included. A function named `cfg` \
-                 called with an argument named so is a false positive. Not seen: a manifest's \
+                 `crates/solver/src/build_fields.rs` may write `target_feature` in a `cfg!(..)`, \
+                 because it only records the build's target features and branches on none; any \
+                 other platform name there is reported. Both depart from ADR-0033, point 10, \
+                 which names `kernels::math` alone; the code owner confirms them on the pull \
+                 request that adds the rule. A name that starts with `target_`, or is `unix` or \
+                 `windows`, is reported anywhere inside the parentheses of a `cfg(..)` or \
+                 `cfg_attr(..)` that starts a token sequence or follows a comma, as in an \
+                 attribute, of a `cfg!(..)`, and in the condition of each arm of a \
+                 `cfg_select!`, macro bodies included. A function named `cfg` called with an \
+                 argument named so is a false positive. Not seen: a manifest's \
                  `[target.'cfg(..)']` tables, a build script's `CARGO_CFG_TARGET_*` variables, \
-                 and branches at run time on `std::env::consts` or `is_*_feature_detected!`.",
+                 branches at run time on `std::env::consts` or `is_*_feature_detected!`, a \
+                 function compiled with `#[target_feature(enable = ..)]`, and calls into \
+                 `core::arch` or `std::arch`.",
         reference: "ADR-0005",
     },
     Rule {

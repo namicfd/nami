@@ -423,16 +423,17 @@ impl<'ast> Visit<'ast> for AssertionFinder {
 /// the parentheses of a `cfg(..)` or `cfg_attr(..)` that starts a token sequence or follows a
 /// comma, of a `cfg!(..)`, or in the condition of an arm of a `cfg_select!`. Results must not
 /// depend on the platform (ADR-0005), so only `crates/kernels/src/math.rs` may handle a platform
-/// difference, and `crates/solver/src/build_fields.rs`, which only records the build's target
-/// features and branches on none. Text that does not tokenise yields nothing: the `parse` rule
-/// reports it.
+/// difference. `crates/solver/src/build_fields.rs` may write `target_feature` in a `cfg!(..)`,
+/// because it only records the build's target features and branches on none; any other platform
+/// name there is reported. Text that does not tokenise yields nothing: the `parse` rule reports
+/// it.
 #[must_use]
 pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
-    let exempt = ["crates/kernels/src/math.rs", "crates/solver/src/build_fields.rs"];
     let mut violations = Vec::new();
-    if !path.starts_with("crates") || exempt.iter().any(|allowed| path == Path::new(allowed)) {
+    if !path.starts_with("crates") || path == Path::new("crates/kernels/src/math.rs") {
         return violations;
     }
+    let records_features = path == Path::new("crates/solver/src/build_fields.rs");
     let Ok(stream) = text.parse::<TokenStream>() else {
         return violations;
     };
@@ -450,7 +451,10 @@ pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
                 continue;
             };
             if let Some(condition) = condition_group(before, name, after) {
-                found.extend(platform_names(condition));
+                let is_macro = after.first().is_some_and(|bang| is_punct(bang, '!'));
+                let recorded = records_features && is_macro;
+                let names = platform_names(condition).into_iter();
+                found.extend(names.filter(|(_, _, key)| !recorded || key != "target_feature"));
             }
             if let [bang, TokenTree::Group(arms), ..] = after
                 && name == "cfg_select"
@@ -702,9 +706,9 @@ mod tests {
 
     // Goal: a platform name in a `cfg` attribute, a `cfg_attr`'s condition, a `cfg!` or the
     // condition of a `cfg_select!` arm, but not its body, under `crates/` is reported on its own
-    // line, once even when a `cfg` nests in a `cfg_attr`;
-    // `crates/kernels/src/math.rs`, `crates/solver/src/build_fields.rs` and paths outside
-    // `crates/` are exempt, and other conditions and names are not reported.
+    // line, once even when a `cfg` nests in a `cfg_attr`. `crates/kernels/src/math.rs` and paths
+    // outside `crates/` are exempt, and so is `target_feature` in a `cfg!` in
+    // `crates/solver/src/build_fields.rs`; other conditions and names are not reported.
     #[test]
     fn target_configuration_rule_fires() {
         let none: [u32; 0] = [];
@@ -732,6 +736,11 @@ mod tests {
         let feature = "const F: bool = cfg!(target_feature = \"avx\");\n";
         assert_eq!(platform_lines("crates/kernels/src/math.rs", feature), none);
         assert_eq!(platform_lines("crates/solver/src/build_fields.rs", feature), none);
+        let fields = "crates/solver/src/build_fields.rs";
+        let branch = "#[cfg(target_feature = \"avx\")]\nfn a() {}\n";
+        assert_eq!(platform_lines(fields, branch), [1], "a branch on a feature, even there");
+        let other = "const L: bool = cfg!(target_os = \"linux\");\n";
+        assert_eq!(platform_lines(fields, other), [1], "another name in its `cfg!`");
         assert_eq!(platform_lines("crates/kernels/src/update.rs", feature), [1]);
         assert_eq!(platform_lines("apps/taskui/src/headless.rs", feature), none);
         assert_eq!(platform_lines("xtask/src/hook.rs", feature), none);
