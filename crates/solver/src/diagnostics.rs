@@ -295,7 +295,10 @@ impl fmt::Write for ErrorEscaper<'_> {
             assert!(bytes.len() <= UTF8_LENGTH_MAX, "a character takes at most four bytes");
             if self.truncated || bytes.len() > self.remaining.len() {
                 self.truncated = true;
-                assert!(self.remaining.len() < UTF8_LENGTH_MAX, "a cut leaves no room for more");
+                assert!(
+                    self.remaining.len() < UTF8_LENGTH_MAX,
+                    "a cut leaves less room than one character can need"
+                );
                 return Ok(());
             }
             let (head, tail) = mem::take(&mut self.remaining).split_at_mut(bytes.len());
@@ -318,7 +321,7 @@ mod tests {
 
     // The solver's unit tests run in one binary, and a binary has one global allocator. This
     // one counts, so that `assert_no_allocations` can see an allocation (ADR-0003). The other
-    // modules' tests rely on it too.
+    // solver modules' unit tests that check allocation, such as the time loop's, will rely on it.
     #[global_allocator]
     static ALLOCATOR: alloc_guard::CountingAllocator = alloc_guard::CountingAllocator;
 
