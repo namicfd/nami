@@ -677,17 +677,17 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
 Five acceptance tests pin this list. In the first four, each failing case fails without the
 label and passes with a code owner's, and each passing case passes without it:
 
-- `added_cfg_attr_ignore_needs_the_label`: fails for an added
+- `added_configuration_attribute_ignore_needs_the_label`: fails for an added
   `#[cfg_attr(miri, ignore = "...")]` and a `should_panic` in a nested `cfg_attr`; passes for a
   changed reason and a removed Miri skip;
 - `changed_ignore_predicate_needs_the_label`: fails for `cfg_attr(feature = "slow", ignore)`
   becoming `cfg_attr(any(feature = "slow", test), ignore)`, and becoming a bare `#[ignore]`;
-- `gained_cfg_predicate_needs_the_label`: fails for `#[cfg(not(feature = "slow"))]` on a test
-  and on its module, `if cfg!(feature = "slow") { return; }` in a test, and a new test in a
-  module gated by `not(feature = "slow")`, the same gate moved from one test to another, from
-  one assertion to another in one test, and kept at its index over a replaced assertion, and a
-  gate added to the second of two identical assertions; passes for a new test in an unchanged
-  `#[cfg(test)] mod tests`, an unchanged gate on a statement and a removed gate;
+- `gained_configuration_predicate_needs_the_label`: fails for `#[cfg(not(feature = "slow"))]`
+  on a test and on its module, `if cfg!(feature = "slow") { return; }` in a test, and a new test
+  in a module gated by `not(feature = "slow")`, the same gate moved from one test to another,
+  from one assertion to another in one test, and kept at its index over a replaced assertion,
+  and a gate added to the second of two identical assertions; passes for a new test in an
+  unchanged `#[cfg(test)] mod tests`, an unchanged gate on a statement and a removed gate;
 - `undecidable_change_counts_as_gained`: fails for a non-Miri predicate inside a macro
   invocation whose tokens the check cannot split into a predicate, and for a gate whose
   position shifted because a statement was inserted above it;
