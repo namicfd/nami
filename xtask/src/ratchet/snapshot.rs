@@ -767,7 +767,6 @@ mod tests {
         assert!(written.written);
         assert_eq!(fs::read_to_string(&file).unwrap_or_default(), current);
         assert!(!orphan.exists(), "the orphan is removed");
-        assert!(!Path::new(&orphan).is_file(), "the orphan is removed");
         let again = sync(scratch.root(), Mode::Update).expect("the update runs");
         assert!(again.stale.is_empty(), "{again:?}");
         assert!(!again.written, "{again:?}");

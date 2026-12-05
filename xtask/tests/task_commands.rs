@@ -1342,7 +1342,7 @@ fn check_pr_compares_a_test_merge_with_its_first_parent() {
     // `gate (bazel)`, each with its two calls.
     let calls = workflow.matches("cargo xtask task check-pr ").count();
     let on_base = workflow.matches("cargo xtask task check-pr \"$base\" ").count();
-    assert_eq!(calls, 4, "every check-pr call of both steps takes \"$base\": {on_base}/{calls}");
+    assert_eq!(calls, 4, "both gate paths make two check-pr calls each: {calls}");
     assert_eq!(
         on_base, calls,
         "every check-pr call of both steps takes \"$base\": {on_base}/{calls}"
