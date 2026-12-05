@@ -64,6 +64,7 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/deny/` | The inputs of cargo deny (`crate_sources.bzl`) and its test script |
 | `bazel/dylint/` | The dylint aspect, driver and the driver's checked-in build output |
 | `bazel/ratchet.sh` | `bazel run //:ratchet` |
+| `bazel/workspace_status.sh`, `bazel/build_info_stamped.env`, `bazel/build_info_unstamped.env` | The commit and dirty flag, and the two sets of values a build script's library gets with and without `--stamp` |
 | `bazel/bazel.sh`, `bazel/check.sh`, `bazel/check-full.sh`, `bazel/measure.sh`, `bazel/sweep.sh` | Wrapper, the stop hook's gate, full gate, timings, stale output bases |
 
 Every file above but the packages' own `BUILD.bazel` is protected (`.github/CODEOWNERS`,
@@ -95,7 +96,10 @@ does. It runs in Bazel's sandbox, without git, and gets the lockfile's absolute 
 `NAMI_BUILD_DIRTY` for output headers (ADR-0041): under `--stamp`, the commit and `true` or
 `false` from `bazel/workspace_status.sh`, which `.bazelrc` runs on every build; otherwise the
 literal `unstamped`, so that builds and tests without `--stamp` stay cached when the commit
-changes.
+changes. Dirty has the meaning m0-output gives it under cargo: a file under `crates/`,
+`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `.cargo/` differs from the commit, or an
+untracked file that git does not ignore lies under them. The script fails, and the build with
+it, on a git error or outside a git checkout.
 
 So `//xtask` is xtask's binary and `//crates/kernels` the kernels library. (`cargo xtask`
 stays the way to run xtask: under `bazel run` it starts in the runfiles, outside the checkout it

@@ -12,9 +12,10 @@ does this macro, so that the two builds cannot drift apart:
   `OUT_DIR`, ...) reaches the library, the binary and the integration tests, as cargo's does.
   It runs in Bazel's sandbox, without the checkout's git, so it is given the lockfile's path
   in `NAMI_CARGO_LOCK` and `NAMI_BUILD_SYSTEM=bazel`, and the library is given the commit and
-  whether the tree was dirty in `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY` (output headers,
-  ADR-0041). Those two come from `bazel/workspace_status.sh` under `--stamp`, and are the
-  literal `unstamped` otherwise, so that ordinary builds and tests stay cached;
+  whether the build's inputs differ from it in `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY`
+  (output headers, ADR-0041). Those two come from `bazel/workspace_status.sh`, which says
+  which files count, under `--stamp`, and are the literal `unstamped` otherwise, so that
+  ordinary builds and tests stay cached;
 - crates.io and git dependencies, through crate_universe's `all_crate_deps`, which reads
   Cargo.toml; only path dependencies on other workspace packages are listed by hand, the
   normal ones in `workspace_deps` and the dev-dependencies, which only the tests get, in
