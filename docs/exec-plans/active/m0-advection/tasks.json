@@ -241,7 +241,7 @@
         "kernels::integrator::tests::stage_combination_matches_hand_computed_values",
         "kernels::integrator::tests::every_table_integrates_a_constant_rate_exactly"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-block",
