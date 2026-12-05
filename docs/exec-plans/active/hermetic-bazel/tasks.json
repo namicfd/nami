@@ -1,0 +1,97 @@
+{
+  "tasks": [
+    {
+      "id": "hermetic-test-tools",
+      "title": "Bazel test wrappers copy without cpio, and the xtask tests get git, bash and openssl as pinned Bazel inputs, with no host directory on PATH (#545)",
+      "depends_on": [],
+      "owner_paths": [
+        "bazel",
+        "MODULE.bazel",
+        "MODULE.bazel.lock",
+        "xtask/BUILD.bazel",
+        "xtask/tests/bazel_hermetic.rs"
+      ],
+      "acceptance": [
+        "xtask::bazel_hermetic::the_wrappers_copy_with_only_the_base_programs",
+        "xtask::bazel_hermetic::a_test_sees_only_the_pinned_tools_and_the_base"
+      ],
+      "passes": false
+    },
+    {
+      "id": "hermetic-rust-tools",
+      "title": "The rustup tests and fmt_check run Bazel's pinned rustup, toolchains and nextest with no host environment or cargo configuration; the crates' tests get an empty PATH (#545)",
+      "depends_on": [
+        "hermetic-test-tools"
+      ],
+      "owner_paths": [
+        "bazel",
+        "BUILD.bazel",
+        "MODULE.bazel",
+        "MODULE.bazel.lock",
+        "xtask/BUILD.bazel",
+        "xtask/tests/bazel_hermetic.rs"
+      ],
+      "acceptance": [
+        "xtask::bazel_hermetic::rust_tools_come_from_the_pinned_toolchains",
+        "xtask::bazel_hermetic::no_cargo_configuration_from_the_host_reaches_a_test"
+      ],
+      "passes": false
+    },
+    {
+      "id": "hermetic-guard",
+      "title": "taskui's tests are the one named local-only exception, a policy ADR records it, and a test keeps every other Bazel test hermetic (#545, amends ADR-20261204-1907)",
+      "depends_on": [
+        "hermetic-rust-tools",
+        "miri"
+      ],
+      "owner_paths": [
+        "bazel",
+        "xtask/tests/bazel_hermetic.rs",
+        "docs/design"
+      ],
+      "acceptance": [
+        "xtask::bazel_hermetic::no_test_reads_the_host_environment",
+        "xtask::bazel_hermetic::taskui_tests_are_the_one_local_exception"
+      ],
+      "passes": false
+    },
+    {
+      "id": "taskui-task-model",
+      "title": "taskui depends on a code-owned task-model package instead of xtask, so an xtask edit no longer relinks the GUI app (#545, amends ADR-20261201-2115)",
+      "depends_on": [
+        "hermetic-guard",
+        "bans-and-file-rules"
+      ],
+      "owner_paths": [
+        "task-model",
+        "Cargo.toml",
+        "Cargo.lock",
+        "MODULE.bazel",
+        "MODULE.bazel.lock",
+        "xtask/Cargo.toml",
+        "xtask/BUILD.bazel",
+        "xtask/src/lib.rs",
+        "xtask/src/json.rs",
+        "xtask/src/task.rs",
+        "xtask/src/task",
+        "xtask/src/tidy.rs",
+        "xtask/src/issue.rs",
+        "xtask/src/ratchet/scope.rs",
+        "xtask/src/pull_request.rs",
+        "xtask/tests/crate_graph.rs",
+        "apps/taskui/Cargo.toml",
+        "apps/taskui/BUILD.bazel",
+        "apps/taskui/src",
+        "docs/design",
+        "AGENTS.md",
+        ".github/CODEOWNERS"
+      ],
+      "acceptance": [
+        "xtask::crate_graph::taskui_does_not_depend_on_xtask",
+        "xtask::crate_graph::task_model_has_no_dependencies",
+        "xtask::crate_graph::bazel_workspace_deps_match_the_path_dependencies"
+      ],
+      "passes": false
+    }
+  ]
+}

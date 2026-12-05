@@ -68,6 +68,8 @@ assertion-comment-shape ─┬─ literal-and-cfg-forms* ──┐
 same-type-params* ── test-cheat-lints* (beside the bans and rustdoc-gate)
 m0-riemann, m0-reconstruct, m0-update, m0-integrator (m0-advection) ── miri
 m0-restart, m0-wire-references (m0-advection) ── rustdoc-gate
+miri ── hermetic-guard (hermetic-bazel)
+bans-and-file-rules, hermetic-guard ── taskui-task-model (hermetic-bazel) ── rustdoc-gate
 test-integrity ── thresholds-file (m0-advection)
 rustdoc-gate ── markdown-title* ── retag-style-guide (also after test-cheat-lints)
 retag-style-guide ── review-tag-ratchet* ── usize-alias (guardrails)
