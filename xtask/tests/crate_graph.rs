@@ -1,12 +1,13 @@
 //! The crate graph keeps the layers apart where the compiler does not (ADR-0038).
 //!
-//! A `no_std` crate can depend on a `std` crate, so nothing but this test stops `kernels` from
-//! depending on `mesh` or any other `std` crate (`solver` already depends on `kernels`, so cargo
-//! refuses that cycle itself). `reference` checks the solver, so it shares no code with it beyond
-//! `base` (`docs/exec-plans/active/m0-advection/plan.md`, "m0-scaffold"). The test reads the
-//! graph from `cargo metadata` and follows the dependencies that are built into a crate, normal
-//! and build ones, through the workspace's packages; a dev-dependency is built only into the
-//! crate's tests, so they are followed only from the checked crate itself. Known limit: a
+//! A `no_std` crate can depend on a `std` crate, so nothing but this test stops `kernels` or its
+//! tests from depending on `mesh`, `solver` or any other `std` crate (cargo refuses only a
+//! normal or build dependency of `kernels` on `solver`, which depends on it). `reference` checks
+//! the solver, so it shares no code with it beyond `base`
+//! (`docs/exec-plans/active/m0-advection/plan.md`, "m0-scaffold"). The test reads the graph from
+//! `cargo metadata` and follows the dependencies that are built into a crate, normal and build
+//! ones, through the workspace's packages; a dev-dependency is built only into the crate's tests,
+//! so they are followed only from the checked crate itself. Known limit: a
 //! `[patch]` entry, or a path dependency named `base` or `libm` that points outside the
 //! workspace, passes by its name, since `--no-deps` lists only the workspace's packages.
 
@@ -99,8 +100,8 @@ fn reachable(graph: &Graph, package: &str) -> BTreeSet<String> {
         }
     }
     assert!(pending.is_empty(), "the walk from `{package}` expands each package once");
+    // A dev-dependency can lead back to `package` itself, which is no dependency of its own.
     let _itself = found.remove(package);
-    assert!(!found.contains(package), "the walk from `{package}` leaves `{package}` out");
     found
 }
 
@@ -135,8 +136,8 @@ fn kernels_depends_only_on_base_and_libm() {
 #[test]
 fn reference_depends_only_on_base() {
     let graph = workspace_graph();
-    let base = graph["reference"].built.contains("base");
-    assert!(base, "`reference` depends on `base` directly");
+    let depends_on_base = graph["reference"].built.contains("base");
+    assert!(depends_on_base, "`reference` depends on `base` directly");
     assert_depends_only_on(&graph, "reference", &["base"], M0_SCAFFOLD);
 }
 
