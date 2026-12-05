@@ -10,8 +10,8 @@
 //! (Toro), generated source terms (from a planned generator, `tools/reference-gen/`, with
 //! `SymPy`), or independent reference data (`PyClaw`) with a provenance file.
 //!
-//! It depends on nothing but `base`, so that it shares no code with what it checks beyond the
-//! index types (`xtask/tests/crate_graph.rs` checks it).
+//! It depends on nothing but `base`, so that it shares no code with what it checks beyond `base`
+//! (`xtask/tests/crate_graph.rs` checks it).
 
 pub mod advection;
 pub mod checks;

@@ -64,11 +64,12 @@ fn reachable(graph: &Graph, package: &str) -> BTreeSet<String> {
     assert!(graph.contains_key(package), "`{package}` is a package of the workspace");
     let mut found = BTreeSet::new();
     let mut pending = vec![package.to_owned()];
-    // Each package is expanded at most once, so the loop ends within the graph's size.
+    // Only workspace packages are pushed, each once, when first found, so the walk pops at most
+    // every package and then once more to find `pending` empty.
     for _ in 0..=graph.len() {
         let Some(next) = pending.pop() else { break };
         for dependency in graph.get(&next).into_iter().flatten() {
-            if found.insert(dependency.clone()) {
+            if found.insert(dependency.clone()) && graph.contains_key(dependency) {
                 pending.push(dependency.clone());
             }
         }
@@ -98,7 +99,7 @@ fn assert_depends_only_on(graph: &Graph, package: &str, allowed: &[&str]) {
 #[test]
 fn kernels_depends_only_on_base_and_libm() {
     let graph = workspace_graph();
-    assert!(graph["kernels"].contains("libm"), "the kernels reach libm only through `math`");
+    assert!(graph["kernels"].contains("libm"), "`kernels` depends on `libm` directly");
     assert_depends_only_on(&graph, "kernels", &["base", "libm"]);
 }
 
@@ -107,7 +108,7 @@ fn kernels_depends_only_on_base_and_libm() {
 #[test]
 fn reference_depends_only_on_base() {
     let graph = workspace_graph();
-    assert!(graph["reference"].contains("base"), "the references use the index types");
+    assert!(graph["reference"].contains("base"), "`reference` depends on `base` directly");
     assert_depends_only_on(&graph, "reference", &["base"]);
 }
 
