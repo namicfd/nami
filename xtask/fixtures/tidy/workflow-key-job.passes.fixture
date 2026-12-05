@@ -52,7 +52,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NAMI_AGENT_APP: ci
-          NAMI_AGENT_PERMISSIONS: '{"issues":"write","contents":"write"}'
+          NAMI_AGENT_PERMISSIONS: '{"issues":"write"}'
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           key="${RUNNER_TEMP}/nami-ci.pem"

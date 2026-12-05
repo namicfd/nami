@@ -4,8 +4,8 @@
 //! Each diff anchors its edits on text that both the frozen copies of the files it edits
 //! ([`super::frozen`]) and the live files hold once: the places by name where a new rule or
 //! lint goes, which other rules added beside them leave whole. The unit tests here run both
-//! diffs through the classifier and the mutant coverage on the frozen copies, so that a change
-//! to the ratchet that would stop them from passing fails in CI. The end-to-end tests in
+//! diffs through the classifier on the frozen copies, so that a change to the ratchet that would
+//! stop them from passing fails in CI. The end-to-end tests in
 //! `xtask/tests/ratchet.rs` apply the same diffs to the live files in a copy of the tree and
 //! run the whole ratchet with the real tools, nightly in `post-merge.yml`; an anchor that the
 //! live file no longer holds once stops them, and is named. The frozen copies stay as they
@@ -278,40 +278,21 @@ impl Diff {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::{DIFFS, Diff};
-    use crate::ratchet::mutants::{Covered, uncovered_hunks};
     use crate::tidy::scratch::Scratch;
 
-    /// The first line of every new function's body in `text`, where cargo-mutants puts the
-    /// mutant that replaces the function: the end-to-end runs found one in each.
-    fn function_bodies(text: &str, names: &[&str]) -> Vec<u32> {
-        let lines: Vec<&str> = text.lines().collect();
-        let mut starts = Vec::new();
-        for (index, line) in lines.iter().enumerate() {
-            if names.iter().any(|name| line.contains(&format!("fn {name}("))) {
-                starts.push(u32::try_from(index + 2).expect("files have fewer than 2^32 lines"));
-            }
-        }
-        starts
-    }
-
-    // Goal: both canonical diffs stay additive and fully covered as the ratchet changes. On the
-    // frozen copies, the classifier calls each additive with no edit, and with a mutant in each
-    // new function's body, no hunk of a changed source is left without one: the dispatch calls
-    // and the declarations are exempt. A diff that broke either fails here in CI, not only in
-    // the ignored end-to-end runs.
+    // Goal: both canonical diffs stay additive as the ratchet changes: on the frozen copies, the
+    // classifier calls each additive with no edit, and each dispatches its rule. A diff that
+    // broke that fails here in CI, not only in the ignored end-to-end runs.
     #[test]
-    fn the_canonical_diffs_are_additive_and_covered() {
+    fn the_canonical_diffs_are_additive() {
         for diff in DIFFS {
-            assert_additive_and_covered(diff);
+            assert_additive(diff);
         }
     }
 
-    /// Asserts that `diff`, on the frozen copies, is additive and leaves no hunk of a changed
-    /// source without a mutant, with one in each new function's body.
-    fn assert_additive_and_covered(diff: Diff) {
+    /// Asserts that `diff`, on the frozen copies, is additive and dispatches its rule.
+    fn assert_additive(diff: Diff) {
         let scratch = Scratch::new(&format!("canonical-{}", diff.name));
         let changes = diff.changes().unwrap();
         for (path, base, head) in &changes {
@@ -325,20 +306,6 @@ mod tests {
         let class = super::super::class::classify(&base, &head, &paths).unwrap();
         assert_eq!(class.edits, Vec::<String>::new(), "{} is additive", diff.name);
         assert!(!class.dispatch.is_empty(), "{} dispatches its rule", diff.name);
-        let code = ["xtask/src/tidy/text.rs", "lints/src/lib.rs", "lints/src/empty_match.rs"];
-        let sources = changes.iter().filter(|(path, _, _)| code.contains(&path.as_str()));
-        let starts: BTreeMap<String, Vec<u32>> = sources
-            .clone()
-            .map(|(path, _, text)| {
-                (path.clone(), function_bodies(text, &["trailing_space", "check_expr"]))
-            })
-            .collect();
-        let work = scratch.root().join("work");
-        for (path, _, _) in sources {
-            let covered = Covered { path, starts: &starts, class: &class };
-            let uncovered = uncovered_hunks(&base, &head, &covered, &work).unwrap();
-            assert_eq!(uncovered, Vec::<String>::new(), "{}: {path}", diff.name);
-        }
     }
 
     // Goal: an anchor that its frozen copy does not hold exactly once is named, with what to

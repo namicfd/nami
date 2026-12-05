@@ -16,7 +16,7 @@
 //!
 //! The head may change or delete its own copy of a fixture; the base's cases still hold.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic;
@@ -412,7 +412,6 @@ fn run_tidy(corpus: &Corpus<'_>, planting: &Planting, root: &Path, target: Targe
         exit: output.as_ref().ok().and_then(|finished| finished.status.code()),
         stdout: output.as_ref().map_or_else(ToString::to_string, |ran| lossy(&ran.stdout)),
         stderr: output.as_ref().map_or_else(|_| String::new(), |ran| lossy(&ran.stderr)),
-        files: BTreeMap::new(),
     }
 }
 
@@ -623,7 +622,6 @@ fn compare(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::fs;
     use std::fs::Permissions;
     use std::path::{Path, PathBuf};
@@ -856,7 +854,6 @@ mod tests {
             exit,
             stdout: String::new(),
             stderr: stderr.to_owned(),
-            files: BTreeMap::new(),
         };
         let violation = "a.rs:3: error[unbounded-loop]: a loop; bound it\n";
         assert_eq!(reports_of(&run("file", Some(0), "")), Ok(Vec::new()));

@@ -484,7 +484,6 @@ fn wait_within(
 }
 
 /// Starts the child in a process group of its own, so that a kill reaches its children too.
-/// The ratchet's null-mutant run uses it as well.
 pub(crate) fn in_own_process_group(command: &mut Command) -> &mut Command {
     #[cfg(unix)]
     let grouped = CommandExt::process_group(command, 0);

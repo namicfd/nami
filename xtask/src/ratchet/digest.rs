@@ -1,7 +1,6 @@
-//! SHA-256 (FIPS 180-4), for the outcome key ([`super::reuse`]): a key that gates reusing a
-//! check's outcomes must resist a collision made on purpose, which the 64-bit FNV-1a of the tree
-//! fingerprints does not (ADR-20261204-1241). No crate may be added (ADR-0001), so it is written
-//! here and pinned by the standard's test vectors.
+//! SHA-256 (FIPS 180-4), for the digests that tidy compares with `MODULE.bazel.lock`'s entries
+//! (`tidy::workspace`). No crate may be added (ADR-0001), so it is written here and pinned by
+//! the standard's test vectors.
 
 /// The first 32 bits of the fractional parts of the cube roots of the first 64 primes.
 const ROUND_CONSTANTS: [u32; 64] = [

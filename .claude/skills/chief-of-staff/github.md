@@ -108,11 +108,6 @@ decision.
   the queue sets the method.
   - If gh fails with "Something went wrong", use the GraphQL `enqueuePullRequest` mutation with
     `expectedHeadOid`.
-- **Rule-path PRs that touch the same files invalidate each other in the queue.** The
-  ratchet's carried evidence fails with "another rule-path diff". You set their order: one at a
-  time. The next one merges `main` and pushes, which dismisses its approvals, so it waits for
-  the bot's approval of the new head, and the maintainer's if AGENTS.md requires it, before
-  it is queued again. The queue order is yours to decide.
 - **When a PR that switches on new lints merges,** tell every agent with unmerged new code to
   merge `main` and re-run `bazel/check-full.sh` (or `just check-full`) before it marks its PR
   ready or queues it. A PR

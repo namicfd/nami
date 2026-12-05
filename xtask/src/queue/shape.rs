@@ -357,7 +357,7 @@ pub(crate) mod tests {
         let both = Vocabulary::from_workflow(&texts.join("\n"), &root).expect("lints are readable");
         let steps = [
             "Check out the base next to the PR",
-            "The pull request's mutation evidence (merge group)",
+            "The base's ratchet judges",
             "Toolchains and the pinned dylint, installed in this job",
         ];
         let observe = ["Check out the base next to the PR"];

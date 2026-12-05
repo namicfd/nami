@@ -1,5 +1,6 @@
 # ADR-20261204-1241: Ratchet reuses mutant outcomes
 
+- Status: Superseded by ADR-20261205-1116
 - Date: 2026-12-04
 - Deciders: maintainer
 - Amends: ADR-0022 (point 3, the Mutants row: where a mutation run's outcomes may come from;

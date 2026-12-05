@@ -5,36 +5,25 @@
 //!
 //!   observe:  --out <file>                      write what the head's tools print
 //!   judge:    --observations <file>             judge what they printed
-//!             [--carried <dir>]                 mutation evidence of an earlier observation
 //!   neither:  observe and judge in one process
 //!
 //!   (--pr <number> --pr-head <sha> [--reviewer <app login>]
 //!    | --no-review)                                           judge and neither
 //!   [--commits <base>..<head>]                                judge and neither
 //!   [--pr-head <sha>] [--commit <sha>]                        observe
-//!   [--prior <file>]                                          observe
 //!   [--no-mutants] [--work <dir>]                             all
 //!   [--head-xtask <file>] [--seed <number>]                   observe and neither
-//!
-//! cargo xtask ratchet rule-paths [--base <ref>] [--head <ref>]
 //! ```
-//!
-//! `rule-paths` prints the rule paths, as this build names them, that differ between the merge
-//! base of the two refs and the head ref, one a line; by default the refs are `origin/main`
-//! and `HEAD`. They are the paths whose mutants the ratchet tests when it runs with them.
 //!
 //! `--base` must be the checkout whose ratchet runs, because the base's tidy judges in-process.
 //! `--pr-head` is the pull request's head commit that was judged: reviews count only on it,
 //! and the judge gives no verdict if the pull request has moved on. `--commits` names the
 //! commits whose trees are judged, for the summary; its head must be the commit that `observe`
 //! recorded with `--commit`, if it did. Without `--seed`, the placements are drawn
-//! from a seed of the head's content, so that a re-run draws the same ones. `--carried` names a
-//! directory with a pull request's `observations.json` and the trees `base/` and `head/` it
-//! observed; a merge group's judge reads its mutation evidence when the rule-path diffs are
-//! identical, and gives no verdict otherwise ([`super::carry`]). `--prior` names the pull
-//! request's previous `observations.json`, whose mutation and null-mutant runs a workspace
-//! with the same outcome key takes instead of running them ([`super::reuse`]); one that cannot
-//! be read is left out, with a warning, and every mutant runs.
+//! from a seed of the head's content, so that a re-run draws the same ones. `--no-mutants` is
+//! accepted and does nothing: the ratchet runs no mutation testing, and the workflows still pass
+//! the flag, because CI runs the base's ratchet with the pull request's workflows, so the flag
+//! leaves them only after this binary is the base (ADR-20261205-1116).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -55,9 +44,8 @@ const EXIT_NO_VERDICT: u8 = 2;
 const USAGE: &str = "usage: cargo xtask ratchet [observe --out <file> | judge --observations \
                      <file>] --base <dir> --head <dir> [(--pr <number> --pr-head <sha> \
                      [--reviewer <login>]) | --no-review] [--commits <base>..<head>] \
-                     [--commit <sha>] [--carried <dir>] [--prior <file>] \
-                     [--no-mutants] [--head-xtask <file>] [--seed <number>] [--work <dir>] \
-                     | rule-paths [--base <ref>] [--head <ref>]";
+                     [--commit <sha>] [--no-mutants] [--head-xtask <file>] [--seed <number>] \
+                     [--work <dir>]";
 
 /// True for a full commit hash.
 fn is_commit(text: &str) -> bool {
@@ -95,20 +83,12 @@ struct Arguments {
     commits: Option<String>,
     /// `--commit`: the commit whose tree `observe` copies.
     commit: Option<String>,
-    /// False with `--no-mutants`, which skips mutation testing.
-    mutants: bool,
     /// `--head-xtask`: the head's xtask binary; `None` builds it from the head.
     head_xtask: Option<PathBuf>,
     /// `--seed`: the seed of the placements; `None` derives it.
     seed: Option<u64>,
     /// `--work`: the directory for scratch trees and build output.
     work: Option<PathBuf>,
-    /// A directory with a pull request's observation and the trees it observed, whose mutation
-    /// evidence a merge group's judge reads ([`super::carry`]).
-    carried: Option<PathBuf>,
-    /// `--prior`: the pull request's previous observations, whose mutation runs `observe`
-    /// may reuse ([`super::reuse`]).
-    prior: Option<PathBuf>,
 }
 
 /// The value `text` of the option `option`, parsed as a number.
@@ -124,11 +104,10 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
         _ => ("", command_line),
     };
     let mut rest = options.iter();
-    let (mut base, mut head, mut pull, mut reviewer, mut no_review, mut prior) =
-        (None, None, None, None, NoReview::Absent, None);
-    let (mut pull_head, mut commits, mut commit, mut carried) = (None, None, None, None);
-    let (mut mutants, mut head_xtask, mut seed, mut work, mut file) =
-        (true, None, None, None, None);
+    let (mut base, mut head, mut pull, mut reviewer, mut no_review) =
+        (None, None, None, None, NoReview::Absent);
+    let (mut pull_head, mut commits, mut commit) = (None, None, None);
+    let (mut head_xtask, mut seed, mut work, mut file) = (None, None, None, None);
     for _ in 0..options.len() {
         let Some(option) = rest.next() else {
             break;
@@ -143,14 +122,13 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
             "--commit" => commit = Some(value()?.to_owned()),
             "--reviewer" => reviewer = Some(value()?.to_owned()).filter(|login| !login.is_empty()),
             "--no-review" => no_review = NoReview::Given,
-            "--no-mutants" => mutants = false,
+            // Accepted while the workflows pass it; see the module documentation.
+            "--no-mutants" => {}
             "--head-xtask" => head_xtask = Some(PathBuf::from(value()?)),
             "--seed" => seed = Some(number::<u64>("--seed", value()?)?),
             "--work" => work = Some(PathBuf::from(value()?)),
             "--out" if subcommand == "observe" => file = Some(PathBuf::from(value()?)),
             "--observations" if subcommand == "judge" => file = Some(PathBuf::from(value()?)),
-            "--carried" if subcommand == "judge" => carried = Some(PathBuf::from(value()?)),
-            "--prior" if subcommand == "observe" => prior = Some(PathBuf::from(value()?)),
             other => return Err(format!("unknown option `{other}`; {USAGE}")),
         }
     }
@@ -171,12 +149,9 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
         reviewer,
         commits,
         commit,
-        mutants,
         head_xtask,
         seed,
         work,
-        carried,
-        prior,
     })
 }
 
@@ -252,19 +227,6 @@ fn work_directory(work: Option<&Path>, head: &Path) -> Result<PathBuf, String> {
     Ok(chosen)
 }
 
-/// The prior observations in `file`, or `None`, with a warning, if they cannot be read: reuse
-/// only saves time, so without them every mutant runs.
-fn prior_observations(file: &Path) -> Option<Observations> {
-    assert!(!file.as_os_str().is_empty(), "`--prior` names a file");
-    match Observations::read(file) {
-        Ok(prior) => Some(prior),
-        Err(error) => {
-            eprintln!("ratchet observe: the prior observations are not used: {error}");
-            None
-        }
-    }
-}
-
 /// Resolves a directory argument to an absolute, canonical path.
 fn directory(path: &Path, what: &str) -> Result<PathBuf, String> {
     let canonical =
@@ -275,27 +237,8 @@ fn directory(path: &Path, what: &str) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
-/// `cargo xtask ratchet rule-paths`: prints the changed rule paths, one a line.
-fn run_rule_paths(options: &[&str]) -> ExitCode {
-    match super::scope::changed_rule_paths(&crate::workspace_root(), options) {
-        Ok(paths) => {
-            for path in &paths {
-                println!("{path}");
-            }
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("error[ratchet rule-paths]: {error}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
 /// `cargo xtask ratchet`: see the module documentation of [`super`] for the protocol.
 pub fn run(options: &[&str]) -> ExitCode {
-    if let Some((&"rule-paths", rest)) = options.split_first() {
-        return run_rule_paths(rest);
-    }
     match run_checked(options) {
         Ok(None) => ExitCode::SUCCESS,
         Ok(Some(verdict)) => {
@@ -337,14 +280,10 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
     }
     let work = work_directory(arguments.work.as_deref(), &head)?;
     let github = GhReviews::new(&head);
-    // Carried evidence that cannot be read fails its step only, and the observations are
-    // judged all the same.
-    let carried = arguments.carried.as_deref().map(super::carry::Carried::read);
     let tools = Tools {
         head_xtask: arguments.head_xtask.clone(),
         cargo: OsString::from("cargo"),
         work: path::absolute(&work).map_err(|error| format!("`--work`: {error}"))?,
-        mutants: arguments.mutants,
         review: arguments.pull.zip(arguments.pull_head.clone()).map(|(pull, pull_head)| {
             ReviewSource {
                 reviews: &github,
@@ -357,8 +296,6 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
         commits: arguments.commits.clone(),
         pr_head: arguments.pull_head.clone(),
         commit: arguments.commit.clone(),
-        carried,
-        prior: arguments.prior.as_deref().and_then(prior_observations),
         faults: super::Faults::default(),
     };
     match &arguments.mode {
@@ -388,11 +325,9 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
 #[cfg(test)]
 mod tests {
     use std::env;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     use super::{Mode, parse};
-    use crate::ratchet::observations::Observations;
-    use crate::tidy::scratch::Scratch;
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -419,8 +354,8 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(
-            (both.pull, both.reviewer.as_deref(), both.mutants, both.seed),
-            (Some(12), Some("r[bot]"), false, Some(5))
+            (both.pull, both.reviewer.as_deref(), both.seed),
+            (Some(12), Some("r[bot]"), Some(5))
         );
         assert_eq!(both.mode, Mode::Both);
         assert_eq!((both.pull_head.as_deref(), both.commits), (Some(SHA), Some(range.clone())));
@@ -468,23 +403,6 @@ mod tests {
             (recorded.pull_head.as_deref(), recorded.commit.as_deref()),
             (Some(SHA), Some(SHA))
         );
-    }
-
-    // Goal: only `observe` takes `--prior`; prior observations that cannot be read are left
-    // out, and readable ones are used.
-    #[test]
-    fn observe_takes_the_prior_observations() {
-        let observing = ["observe", "--base", "b", "--head", "h", "--out", "o", "--prior", "p"];
-        assert_eq!(parse(&observing).unwrap().prior, Some(PathBuf::from("p")));
-        let judging = ["judge", "--base", "b", "--head", "h", "--observations", "o", "--prior"];
-        assert!(parse(&[&judging[..], &["p", "--no-review"]].concat()).is_err(), "judge");
-        let scratch = Scratch::new("ratchet-cli-prior");
-        scratch.write("prior.json", &Observations::default().to_json());
-        scratch.write("broken.json", "{");
-        let read = super::prior_observations(&scratch.root().join("prior.json"));
-        assert_eq!(read, Some(Observations::default()));
-        assert_eq!(super::prior_observations(&scratch.root().join("broken.json")), None);
-        assert_eq!(super::prior_observations(&scratch.root().join("missing.json")), None);
     }
 
     // Goal: the work directory is never inside the head, by default or by choice.

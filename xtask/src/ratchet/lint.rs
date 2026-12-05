@@ -30,7 +30,7 @@
 //! random package name of its own. The base's library runs in the judging job, on the base's
 //! own checkout ([`judge`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::{fs, io};
@@ -369,7 +369,6 @@ pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &
             exit: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: other,
-            files: BTreeMap::new(),
         }),
         Err(reason) => observed.fail(Step::LintLibrary, reason),
     }
@@ -422,7 +421,6 @@ fn observe_head_cases(head: &Path, tools: &Tools<'_>, observed: &mut Observation
             exit: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: other,
-            files: BTreeMap::new(),
         }),
         Err(reason) => observed.fail(Step::LintHeadCases, reason),
     }
@@ -518,7 +516,6 @@ impl Dylint<'_> {
             exit: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-            files: BTreeMap::new(),
         })
     }
 }
@@ -1155,7 +1152,6 @@ fn missing_diagnostics(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     #[cfg(unix)]
     use std::os::unix::fs::symlink;
     use std::path::Path;
@@ -1516,7 +1512,6 @@ mod tests {
             exit,
             stdout: String::new(),
             stderr: stderr.to_owned(),
-            files: BTreeMap::new(),
         };
         let expected = diagnostic("main.rs:4:1", "nami_recursion", "error");
         let placement = "crates/a/examples/r1.rs";
@@ -1559,7 +1554,6 @@ mod tests {
             exit,
             stdout: String::new(),
             stderr: stderr.to_owned(),
-            files: BTreeMap::new(),
         };
         let expected = diagnostic("tests/probe.rs:3:1", "nami_recursion", "error");
         let placement = "crates/a/tests/r1.rs";
