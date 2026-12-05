@@ -36,9 +36,10 @@ jobs:
   # maintainer's self-hosted `nami-home` runner while the repository variable
   # `NAMI_CHECKS_RUNNER` holds its labels, `["self-hosted","nami-home"]`, and on `ubuntu-latest`
   # when it is unset. Every other event, a merge group or a push to `main`, and a pull request
-  # from a fork always ask for `ubuntu-latest`: the merge queue never waits for the home pool,
-  # and `main`'s push runs save on GitHub the caches that merge groups restore (the setup
-  # action saves none at home). The aggregator `gate` stays on GitHub's runners
+  # from a fork always ask for `ubuntu-latest`: the merge queue never waits for the home pool
+  # for these jobs (its `gate (bazel)` does, while `NAMI_BAZEL_RUNNER` is set), and `main`'s
+  # push runs save on GitHub the caches that merge groups restore (the setup action saves none
+  # at home). The aggregator `gate` stays on GitHub's runners
   # (ADR-20261203-0937, ADR-20261204-1236, ADR-20261204-0829,
   # docs/operations/self-hosted-runners.md). The `if:` of the first three is the cargo path of
   # the gate: they are skipped when `gate (bazel)` runs in their place (ADR-20261204-1907).

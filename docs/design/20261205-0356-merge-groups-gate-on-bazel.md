@@ -15,11 +15,12 @@
 
 ## Context
 
-Two pull requests that each passed Bazel merged into a `main` that failed it (#455): #399 made
-`xtask/tests/workflows.rs` read `lints/Cargo.toml`, and #407 declared that test's Bazel data
-without the file. Each pull request's checks saw its own base, and the merge queue ran only
-cargo, so `main` at 7d02249 failed `bazel/check.sh` while `just check` passed (#454). The next
-agent's stop hook was the first to see it.
+Two pull requests merged into a `main` that failed Bazel (#455): #399 made
+`xtask/tests/workflows.rs` read `lints/Cargo.toml`, and #407, which added Bazel, declared that
+test's Bazel data against a base without #399's change, so without the file. No check in CI
+ran Bazel then, on pull requests or in the merge queue, so `main` at 7d02249 failed
+`bazel/check.sh` while `just check` passed (#454). The next agent's stop hook was the first to
+see it.
 
 ADR-20261204-1907 runs the gate through Bazel for pull requests only. Merge groups stayed on
 the cargo path on GitHub's runners (ADR-20261204-0829), so the race stayed open: a pull

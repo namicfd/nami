@@ -32,7 +32,7 @@ Three repository variables, each read as a job's `runs-on`, send three sets of j
 | `NAMI_CHECKS_RUNNER` | `base gate`, `ratchet (head)` and `ratchet` (`base-gate`, `ratchet-head`, `ratchet`) | `guardrails.yml` |
 | `NAMI_BAZEL_RUNNER` | `gate (bazel)` (`bazel`), for pull requests from `namicfd/nami` only, in place of `gate (checks)`, `gate (tests)` and `gate (release-checked tests)`; see "The Bazel path" below | `ci.yml` |
 
-The jobs behind `NAMI_CHECKS_RUNNER` run at home only for pull requests from `namicfd/nami`. Every other event, a merge group or a push to `main`, and a pull request from a fork always ask for `ubuntu-latest` (ADR-20261204-1236, ADR-20261204-0829): home queueing cannot time out the merge queue, and `main`'s pushes save on GitHub the caches that the merge groups restore, which a run at home never saves. Their `runs-on` is
+The jobs behind `NAMI_CHECKS_RUNNER` run at home only for pull requests from `namicfd/nami`. Every other event, a merge group or a push to `main`, and a pull request from a fork always ask for `ubuntu-latest` (ADR-20261204-1236, ADR-20261204-0829): home queueing of these jobs cannot time out the merge queue (a merge group's `gate (bazel)` can, while `NAMI_BAZEL_RUNNER` is set, ADR-20261205-0356), and `main`'s pushes save on GitHub the caches that the merge groups restore, which a run at home never saves. Their `runs-on` is
 
 ```text
 ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
