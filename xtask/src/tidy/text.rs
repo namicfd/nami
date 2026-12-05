@@ -54,7 +54,9 @@ const SENTENCE_ENDS: [char; 3] = ['.', ':', '?'];
 /// A block is a run of `//`, `///` or `//!` comments of one kind on consecutive lines, as in
 /// `comment-history`, but a comment after code on its line is no part of one: an end-of-line
 /// comment can be a phrase. Lines with no prose at either end of a block are skipped: blank
-/// ones, and rulers such as `// -----`, made of one character repeated. The compiler test
+/// ones, rulers such as `// -----`, made of one character repeated, and a `//` line that
+/// starts with `#[`, an attribute that a tool reads from a comment, such as cargo-gamma's
+/// `// #[gamma::skip(reason = ..)]` (ADR-20261204-1926). The compiler test
 /// input in `lints/ui/` is exempt, as in `comment-history`, and so is a `//` comment on the
 /// first line of a file, which is a header: a fixture's virtual path, or the random name that
 /// the ratchet puts in its place (ADR-0022).
@@ -74,7 +76,8 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
         let mut lines = block.iter().zip(&fenced).filter(|&(comment, &is_code)| {
             let content = comment.content.trim();
             let is_ruler = content.chars().all(|next| content.starts_with(next));
-            !content.is_empty() && (is_code || !is_ruler)
+            let is_directive = comment.marker == "//" && content.starts_with("#[");
+            !content.is_empty() && (is_code || !is_ruler && !is_directive)
         });
         let Some((opening, _)) = lines.next() else {
             continue;
@@ -2043,6 +2046,9 @@ mod tests {
         assert_eq!(sentence_lines("/// [`a`] fills (b.)\nfn a() {}\n"), none);
         assert_eq!(sentence_lines("/// # A\n///\n/// ```\n/// a\n/// ```\nfn a() {}\n"), none);
         assert_eq!(sentence_lines("//\nfn a() {}\n"), none, "an empty comment");
+        let directive = "fn a() {}\n// Glue.\n// #[gamma::skip(reason = \"x\")]\nfn b() {}\n";
+        assert_eq!(sentence_lines(directive), none, "a tool's attribute in a comment");
+        assert_eq!(sentence_lines("fn a() {}\n/// #[a]\nfn b() {}\n"), [2], "only in `//`");
     }
 
     // Goal: end-of-line comments, `lints/ui/` and a `//` header on a file's first line, such

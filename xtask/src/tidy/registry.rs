@@ -390,7 +390,9 @@ pub const RULES: &[Rule] = &[
         detail: "Reads every `//`, `///` and `//!` comment that no code precedes on its line, \
                  and takes each run of one kind on consecutive lines as one block, as \
                  `comment-history` does. Lines with no prose at either end are skipped: blank \
-                 ones, and rulers such as `// -----`, made of one character repeated. It \
+                 ones, rulers such as `// -----`, made of one character repeated, and a `//` \
+                 line that starts with `#[`, an attribute that a tool reads from a comment, \
+                 such as `// #[gamma::skip(reason = ..)]` (ADR-20261204-1926). It \
                  checks only the block's first and last characters, so a sentence inside it \
                  may start in lower case or end without a stop. A block may also start with a \
                  numeral, an intra-doc link to code such as ``[`check`]``, or, in a doc \
