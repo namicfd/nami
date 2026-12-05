@@ -107,7 +107,7 @@ root except the lints' (whose `[lib]` sets `crate-type`, and which `.github/CODE
 instead) and those below `bazel/`; a package that needs one needs the macro extended. A path
 dependency on another workspace package is the one thing listed by hand: `workspace_deps`, and
 `workspace_dev_deps` for a dev-dependency, which only the tests get. One that is missing fails
-the compile.
+the compile of the first target that uses it.
 
 ## How to
 

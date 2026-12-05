@@ -10,7 +10,8 @@ does this macro, so that the two builds cannot drift apart:
 - crates.io and git dependencies, through crate_universe's `all_crate_deps`, which reads
   Cargo.toml; only path dependencies on other workspace packages are listed by hand, the
   normal ones in `workspace_deps` and the dev-dependencies, which only the tests get, in
-  `workspace_dev_deps`; one that is missing fails the compile;
+  `workspace_dev_deps`; one that is missing fails the compile of the first target that uses
+  it;
 - the edition, through `crate_edition`, from Cargo.toml.
 
 Explicit target tables in Cargo.toml (`[lib]`, `[[bin]]`, `[[test]]`, ...) and the `[package]`
