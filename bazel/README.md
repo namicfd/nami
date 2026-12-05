@@ -86,6 +86,16 @@ crate_universe:
 | the binary's unit tests | `:<name>_bin_unit_test` |
 | doctests | `:<name>_doc_test` |
 | `tests/<test>.rs` | `:<test>_test` |
+| `build.rs` | `:<name>_build_script` (rules_rust's `cargo_build_script`), and `:<name>_build_script_binary`, which puts the script's binary in `//...` so that clippy, rustfmt and dylint check it |
+
+A build script's output reaches the library, the binary and the integration tests, as cargo's
+does. It runs in Bazel's sandbox, without git, and gets the lockfile's absolute path in
+`NAMI_CARGO_LOCK` and `NAMI_BUILD_SYSTEM=bazel`. The library of a package with a build script
+(and its unit test, which compiles the same sources) gets `NAMI_BUILD_COMMIT` and
+`NAMI_BUILD_DIRTY` for output headers (ADR-0041): under `--stamp`, the commit and `true` or
+`false` from `bazel/workspace_status.sh`, which `.bazelrc` runs on every build; otherwise the
+literal `unstamped`, so that builds and tests without `--stamp` stay cached when the commit
+changes.
 
 So `//xtask` is xtask's binary and `//crates/kernels` the kernels library. (`cargo xtask`
 stays the way to run xtask: under `bazel run` it starts in the runfiles, outside the checkout it
@@ -94,7 +104,7 @@ looks for; `bazel run //:ratchet` changes back to it.)
 The build fails, rather than silently building less than cargo, when:
 
 - a package has a layout the macro does not model (`src/bin/`, `benches/`, `examples/`,
-  `build.rs`, `tests/<dir>/main.rs`);
+  `tests/<dir>/main.rs`);
 - a `Cargo.toml`, such as a new workspace member's, lies in no Bazel package (the root
   `BUILD.bazel` globs for them, `check_workspace_members`) or below another package's own
   (`all_files`, which every package calls), so every member has a `BUILD.bazel` of its own;

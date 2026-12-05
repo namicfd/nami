@@ -378,8 +378,8 @@ pub const RULES: &[Rule] = &[
                  `build`, `autolib`, `autobins`, `autotests`, `autobenches` or \
                  `autoexamples`, in that table, as `package.build` or in `package = { ... }`, \
                  and a line that starts with a byte order mark, which cargo skips at the start \
-                 of a file. The macro builds the targets that Cargo finds by its default layout \
-                 and refuses a `build.rs`, so a table or key would make Bazel build other code \
+                 of a file. The macro builds the targets and the `build.rs` that Cargo finds \
+                 by its default layout, so a table or key would make Bazel build other code \
                  than cargo. Not seen: a key spelled with an escape, which tidy does not decode.",
         reference: "ADR-20261204-1031",
     },
