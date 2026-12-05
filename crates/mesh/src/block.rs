@@ -41,8 +41,9 @@ impl BlockLayout {
     ///
     /// The values of a block, every cell, ghost cells included, of every variable, are at most
     /// `u32::MAX`, the largest [`CellCount`] (ADR-0002); [`BlockLayout::fits`] says whether they
-    /// are. A caller whose cell counts come from the configuration refuses a layout that does
-    /// not fit as an operating error before it calls this.
+    /// are. A caller whose cell counts come from the configuration refuses, as operating errors,
+    /// a layout that `fits` rejects and one that breaks the other conditions above, which `fits`
+    /// asserts or leaves to this function, before it calls this.
     #[must_use]
     pub fn new(interior: InteriorCells, ghosts: CellCount, variables: VariableCount) -> Self {
         assert!(
@@ -71,18 +72,21 @@ impl BlockLayout {
         assert!(ghosts.value() > 0, "a block has ghost cells along its active axes");
         assert!(variables.value() > 0, "a block holds at least one variable");
         let extents = block_layout_extents(interior, ghosts);
-        let mut values = Some(variables.value());
+        let mut checked_values = Some(variables.value());
         for extent in [extents.row, extents.along_y, extents.along_z] {
             let both_sides = extent.ghosts.value().checked_mul(2);
-            let cells =
+            let axis_cells =
                 both_sides.and_then(|ghost_cells| ghost_cells.checked_add(extent.interior.value()));
-            values = values.zip(cells).and_then(|(running, axis)| running.checked_mul(axis));
+            checked_values = checked_values
+                .zip(axis_cells)
+                .and_then(|(running, cells)| running.checked_mul(cells));
         }
         assert!(
-            values.is_none_or(|count| BlockShape::new(extents).values(variables).value() == count),
+            checked_values
+                .is_none_or(|count| BlockShape::new(extents).values(variables).value() == count),
             "the checked count equals the values of the block's shape"
         );
-        values.is_some()
+        checked_values.is_some()
     }
 
     /// Returns the shape of a block: its cells along each axis, ghost cells included.
@@ -452,13 +456,21 @@ mod tests {
         // With variables: 65537 · 257 cells of 255 variables, then of 256.
         assert!(fits(interior(1, 65535, 255), 255), "255 variables of 65537 · 257 cells fit");
         assert!(!fits(interior(1, 65535, 255), 256), "256 variables of them do not");
+        // Two ghost cells per side: n + 4 cells. And a ghost width whose two sides alone pass
+        // u32::MAX is refused, not overflowed.
+        let two = CellCount::new(2);
+        let single = VariableCount::new(1);
+        assert!(BlockLayout::fits(interior(u32::MAX - 4, 1, 1), two, single), "n + 4 fits");
+        assert!(!BlockLayout::fits(interior(u32::MAX - 3, 1, 1), two, single), "n + 4 does not");
+        let wide = CellCount::new(1 << 31);
+        assert!(!BlockLayout::fits(interior(u32::MAX, 1, 1), wide, single), "2 · 2^31 does not");
         let largest = BlockLayout::new(interior(u32::MAX - 2, 1, 1), one, VariableCount::new(1));
         assert_eq!(largest.values(), CellCount::new(u32::MAX), "the largest layout is built");
     }
 
     // Goal: a layout whose values exceed u32::MAX is refused with a message that names the
-    // limit, not by an overflow inside `base`. Method: u32::MAX interior cells with one ghost
-    // cell per side, which a configuration's cell count allows.
+    // limit, not by an overflow inside `base`. Method: u32::MAX interior cells, the largest
+    // `CellCount` (ADR-0002), with one ghost cell per side.
     #[test]
     #[should_panic(expected = "a block's values, ghost cells included, are at most u32::MAX")]
     fn values_above_u32_max_are_rejected() {
