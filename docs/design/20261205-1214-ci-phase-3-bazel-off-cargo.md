@@ -6,8 +6,11 @@
   ADR-20261204-1907 (point 1: a fork's pull request takes the cargo path, `lints (UI tests)`
   runs on both paths and check-pr stays on cargo; point 2: the Bazel job runs only at home);
   ADR-20261205-0356 (point 1: a fork's pull request stays on the cargo path, and
-  `lints (UI tests)` runs on both paths; point 6: `lints (UI tests)` still runs on a push and
-  saves its cache); ADR-20261204-0829 (point 1: a merge group's `ratchet (head)` and
+  `lints (UI tests)` runs on both paths; point 2: in a merge group the seven jobs behind
+  `NAMI_CHECKS_RUNNER`, `ratchet (head)` and `ratchet` among them, ask for `ubuntu-latest`;
+  point 5: a merge group's code runs at home only
+  through `gate (bazel)`; point 6: `lints (UI tests)` still runs on a push and saves its
+  cache); ADR-20261204-0829 (point 1: a merge group's `ratchet (head)` and
   `ratchet` run on GitHub's runners; point 2: the nightly `ratchet (canonical diffs)` saves on
   GitHub's runners the build cache that `ratchet (head)` restores; point 3: no merge group's
   code runs at home through these jobs; point 4 and Consequences: of `main`'s runs only the
@@ -19,7 +22,8 @@
   except the nightly's cargo-gamma. For now, only the macOS jobs get a cache on GitHub's
   runners: Bazel's disk cache in GitHub's cache action, keyed by runner image and saved only
   by `gate (macOS arm64)` on a push to `main`. Every Linux check that can run at home does so
-  on the host's cache, a merge group's ratchet jobs included; forks build without a cache.
+  on the host's cache, a merge group's ratchet jobs included, a fork's merge group's too;
+  forks' pull requests build without a cache. The lints' UI tests leave `main`'s pushes.
   A remote cache on R2, written only by `main`'s push jobs, is the plan if Linux checks leave
   the home pool. Revisited after step 3's measurements.
 
@@ -84,12 +88,20 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
    cargo by itself (ADR-20261205-0442, points 1 and 3). Deleting it returns every job to
    cargo. Each job's cargo form stays in the workflows only as that way back.
 2. **Each cargo check gets its Bazel form:**
-   - **The cargo gate for forks:** `gate (bazel)` drops its fork guard; a fork's pull request
-     runs it on `ubuntu-latest` and never at home: the gatekeeper still refuses it
-     (ADR-20261203-0937, point 4).
+   - **The cargo gate for forks:** `gate (bazel)`'s `if:` drops its fork guard, and its
+     `runs-on:` gains a fork clause, so that a fork's pull request asks for `ubuntu-latest`,
+     as the cargo jobs' `runs-on:` does today; it never runs at home, where the
+     gatekeeper would refuse it (ADR-20261203-0937, point 4). The three cargo jobs' `if:`
+     loses its fork clause, so that a fork's pull request runs one path, not both.
+     `xtask/tests/workflow_runners.rs` and `ci_gate_recipes.rs` pin both lines.
    - **The lints' UI tests:** a new `just` recipe joins `check-full`, and a Bazel test target
      runs them as that recipe's part of `bazel/check-full.sh`. `lints (UI tests)` joins the
-     cargo path, and `gate` needs it.
+     cargo path, and `gate` needs it. So, while the switch is set, they no longer run on a
+     push to `main`, which runs no gate path (ADR-20261205-0356, point 6). That removes the
+     check that ADR-20261205-0356 names for a bypass merge: the merge group still runs them
+     through `gate (bazel)`, and the host's cache builder runs `bazel/check-full.sh` on
+     `main`, which is no CI check. This removal waits for the code owner's decision on this
+     pull request.
    - **check-pr:** it runs a task's acceptance tests with `bazel test`, each test's nextest
      binary ID mapped to its Bazel target as `bazel/cargo_package.bzl` names it, and the test
      selected by name; xtask comes from Bazel. The setup action and nextest leave
@@ -104,8 +116,8 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
    - **macOS:** `gate (macOS arm64)` runs `bazel/check-full.sh --config=ci`, and
      `taskui (macos)` the Bazel targets of `taskui`, then the binary's render, as today. This
      needs a pinned bazelisk for `darwin-arm64` and a Bazel build that passes on macOS.
-     `taskui (macos)` runs on pull requests only: on a push the macOS gate builds `taskui`
-     too.
+     `taskui (macos)` keeps its events, pushes to `main` included, as its render is a check
+     that the macOS gate does not run (ADR-20261201-2115, point 5).
    - **`ratchet (canonical diffs)`** runs the Bazel ratchet, as a Bazel test.
    - **The exception, cargo-gamma:** `mutants (full) shards` and `mutants (full)` stay on
      cargo whatever the switch. Mutation testing edits the source and builds and tests each
@@ -125,7 +137,12 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
      - *Jobs:* every Linux check that may run at home runs there on the host's cache: the
        gate with the lints' UI tests and check-pr, as today; `base gate`; `ratchet (head)`
        and `ratchet`, a merge group's too, which moves them home from ADR-20261204-0829's
-       point 1; and `ratchet (canonical diffs)`, nightly. The Linux jobs that must stay on
+       point 1; and `ratchet (canonical diffs)`, nightly. A merge group names no pull
+       request, so a fork's merge group's `ratchet (head)` runs the fork's code at home too,
+       as its `gate (bazel)` already does under ADR-20261205-0356, point 5, whose reason
+       holds here: only a fork pull request that the code owner approved reaches the queue.
+       The maintainer chose the merge groups' ratchet jobs at home on 2026-12-05; that this
+       covers forks' merge groups waits for the code owner's decision on this pull request. The Linux jobs that must stay on
        GitHub's runners are point 8's; they build without a cache.
      - *Writer:* `gate (macOS arm64)`, on a push to `main` only, saves Bazel's disk cache
        with GitHub's cache action. Every macOS job but a fork's restores it.
@@ -142,7 +159,10 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
        nothing `ratchet (head)`, `ratchet` or `base gate` builds there reaches another job.
        Within `ratchet (head)`, the head's xtask builds with no disk cache in an output base
        of its own (`bazel/ratchet.sh`; ADR-20261204-1907, point 9); the judge `ratchet`
-       builds only the base, `main`'s code, in a machine of its own. What leaves a job is the
+       builds only the base, in a machine of its own: `main`'s code for a pull request, and
+       for a merge group the group's parent commit, the entry ahead in the queue or `main`,
+       which may hold queued code not yet on `main`, a fork's included, admitted as for
+       `gate (bazel)` (ADR-20261205-0356, point 5). What leaves a job is the
        `ratchet-observations` artifact, which the judge and `ratchet-review.yml` read as data
        with the base's code (ADR-0022), never as a cache. The host's cache builder alone
        writes the cache, from `main`.
@@ -222,7 +242,7 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
     1. **macOS on Bazel, with its cache.** A pinned bazelisk for `darwin-arm64`, a Bazel
        build that passes on macOS, `gate (macOS arm64)` on `bazel/check-full.sh --config=ci`
        saving the disk cache on a push to `main`, and `taskui (macos)` on its Bazel targets,
-       on pull requests only, restoring it.
+       on its present events, restoring it.
     2. **The remaining cargo checks on Bazel,** each when its Bazel form passes: the lints'
        UI tests; check-pr; the ratchet and `base gate`, with a merge group's ratchet jobs
        moved home; `ratchet (canonical diffs)`, moved home; forks' `gate (bazel)` on
@@ -256,8 +276,9 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
 - **The merge queue leans more on the home pool:** a merge group's
   `ratchet (head)` and `ratchet` wait for home slots beside `gate (bazel)`, within the
   queue's 30 minutes. ADR-20261205-0356 already made the queue depend on the pool; this adds
-  two jobs to each group. Two merge groups building at once take 6 jobs, the home pool's 6
-  slots, and pull requests' jobs wait behind them. The runner side watches first; if pull
+  two jobs to each group. A group's `ratchet` starts only once its `ratchet (head)` ends, so
+  a group holds at most 2 home slots at a time, and two merge groups building at once hold 4
+  of the pool's 6; pull requests' jobs wait for the rest. The runner side watches first; if pull
   requests wait more than about 5 minutes, its levers are one merge group building at a
   time, `ratchet (head)` back on GitHub's runners, or 8 slots. Nothing is built for this
   in advance.
@@ -268,8 +289,9 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
   cache.
 - **The lints' UI tests no longer run on a push to `main`,** as the rest of the gate has not
   since ADR-20261205-0356, point 6: the merge group runs them through `gate (bazel)`, and the
-  host's cache builder runs them on `main`. A bypass merge, which skips the merge queue, gets
-  no CI run of them, as it already gets none of the gate.
+  host's cache builder runs them on `main`, which is no CI check. A bypass merge, which skips
+  the merge queue, gets no CI run of them, as it already gets none of the gate. The code
+  owner decides this on this pull request (point 2).
 - **No job builds `main` on GitHub's Linux runners** for now; under option B one would,
   beside the host's builder (point 4).
 - **The macOS cache goes cold on each new runner image** (point 6).
