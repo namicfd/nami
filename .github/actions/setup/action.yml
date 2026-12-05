@@ -21,6 +21,12 @@ inputs:
       keep within the repository's 10 GB of caches beside the others. 'true': a run on `main`
       saves it.
     default: 'true'
+  restore-build:
+    description: >-
+      'false' for a job that builds with Bazel, which keeps its own cache, and takes from this
+      action only the toolchains and the tools: it neither restores nor saves the build cache.
+      'true': the build cache as `save-build` says.
+    default: 'true'
 
 # Caches are saved only by runs on `main` (pushes, the schedule and dispatches on `main`), and
 # pull requests and the merge queue only restore them. A cache saved in a pull request's scope
@@ -47,6 +53,7 @@ runs:
       env:
         TOOLS: ${{ inputs.tools }}
         SAVE_BUILD: ${{ inputs.save-build }}
+        RESTORE_BUILD: ${{ inputs.restore-build }}
       run: |
         known=(just cargo-nextest cargo-deny cargo-gamma cargo-dylint)
         # Split on any whitespace, newlines too, and selected from these words below. `read`
@@ -73,6 +80,11 @@ runs:
         if [[ "$SAVE_BUILD" != true && "$SAVE_BUILD" != false ]]; then
           echo "::error::The setup action's input save-build is '${SAVE_BUILD}'; give 'true'" \
             "or 'false'."
+          exit 1
+        fi
+        if [[ "$RESTORE_BUILD" != true && "$RESTORE_BUILD" != false ]]; then
+          echo "::error::The setup action's input restore-build is '${RESTORE_BUILD}'; give" \
+            "'true' or 'false'."
           exit 1
         fi
         echo "set=$(IFS=+; echo "${chosen[*]}")" >> "$GITHUB_OUTPUT"
@@ -177,7 +189,7 @@ runs:
     - name: Cache dependencies and build output (saved, on main)
       if: >-
         runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&
-        inputs.save-build == 'true'
+        inputs.save-build == 'true' && inputs.restore-build == 'true'
       uses: actions/cache@v6
       with:
         path: |
@@ -194,7 +206,7 @@ runs:
 
     - name: Restore dependencies and build output
       if: >-
-        runner.environment == 'github-hosted' &&
+        runner.environment == 'github-hosted' && inputs.restore-build == 'true' &&
         (github.ref != 'refs/heads/main' || inputs.save-build != 'true')
       uses: actions/cache/restore@v6
       with:

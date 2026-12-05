@@ -18,12 +18,14 @@ inputs:
 runs:
   using: composite
   steps:
-    # `xtask fmt --check` runs rustup's rustfmt from the nightly (bazel/checks.bzl, `rustup`).
-    - name: Install the toolchains of rust-toolchain.toml and lints/rust-toolchain.toml
-      shell: bash
-      run: |
-        rustup toolchain install
-        (cd lints && rustup toolchain install)
+    # The tests tagged `rustup` run rustup's cargo, clippy and rustfmt, and nextest, from PATH
+    # (bazel/xtask.bzl, xtask/BUILD.bazel), as the home runner's image holds them: the setup
+    # action installs both toolchains and the pinned nextest, from its tools cache, and leaves
+    # cargo's build cache alone.
+    - uses: ./.github/actions/setup
+      with:
+        tools: cargo-nextest
+        restore-build: 'false'
 
     # bazel/bazel.sh runs it only if its sha256 is the one pinned there, and fails otherwise.
     - name: The pinned bazelisk
