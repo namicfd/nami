@@ -156,7 +156,7 @@
         "base::rows::tests::stencil_rows_are_neighbours_in_j_and_k",
         "base::rows::tests::a_shape_mismatch_is_rejected"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-system",
