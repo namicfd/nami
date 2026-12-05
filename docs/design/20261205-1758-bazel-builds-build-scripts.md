@@ -41,7 +41,8 @@ flag is exact: the whole tree, untracked files included.
    Bazel runs the script on every build; under cargo, the value is only as fresh as the
    build script's `rerun-if-changed` lines make it. Git runs with `--no-optional-locks`, so it
    never rewrites the index. A git error fails the script, and with it the build, as does a
-   build outside a git checkout.
+   build in a tree whose root has no `.git`: git searches upward, so a tree exported into
+   another checkout would otherwise report that checkout's commit.
 4. **Stamping is Bazel's `--stamp`.** The library of a package with a build script, and its
    unit test, which compiles the same sources, get `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY`:
    the workspace status under `--stamp`, the literal `unstamped` otherwise. Every gate and test
@@ -84,11 +85,19 @@ review. No manifest sets `build` today.
 
 - A package may have a `build.rs` under both builds. Under cargo, the script must set
   `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY` itself; under Bazel (`NAMI_BUILD_SYSTEM=bazel`)
-  it must not, since the macro sets them.
-- A build without `--stamp` reports `unstamped` in place of the commit: a binary meant to
-  record its commit must be built with `--stamp`.
+  it must not, since the macro sets them for the library.
+- Under Bazel, the library and its unit test carry `NAMI_BUILD_COMMIT` and
+  `NAMI_BUILD_DIRTY`. So does the doc test, which rules_rust gives the library's env files,
+  but its rustdoc action never reads the status files: under `--stamp` it sees the literal
+  `{STABLE_NAMI_COMMIT}` and `{STABLE_NAMI_DIRTY}`, and `unstamped` otherwise; no gate runs
+  with `--stamp`. The package's binary, its unit test and the integration tests carry
+  neither: `env!` on them fails to compile there, and `option_env!` gives `None`. Code that
+  records the commit reads it in the library, and a binary gets it by calling that code.
+  Giving the values to other targets is outside this ADR and needs a request of its own.
+- A build without `--stamp` gives the library `unstamped` in place of the commit: a build
+  meant to record its commit must use `--stamp`.
 - Every Bazel build runs `git rev-parse` and `git status`, a few milliseconds, and fails
-  outside a git checkout or on a git error.
+  outside a git checkout, in a tree whose root has no `.git`, or on a git error.
 - Known gap: the macro gives the script no workspace build-dependencies. One that a script
   needs fails its compile, as a missing `workspace_deps` entry does.
 
@@ -121,6 +130,9 @@ A scratch `crates/solver/build.rs`, never pushed, read `NAMI_CARGO_LOCK` and ran
 - `bazel/workspace_status.sh` in a scratch repository: `false` when clean and when only an
   ignored file was added; `true` with a changed `README` and with an untracked `crates/new.rs`;
   exit 128, with git's `fatal: .git/index: index file smaller than expected`, on a corrupt
-  index, and outside a git repository.
+  index; `true` with `status.showUntrackedFiles no` and an untracked file. Exit 1, with
+  `has no .git`, outside a git repository and in a tree without `.git` copied into this
+  worktree's `target/`, where git alone would have reported the worktree's commit. In the
+  worktree itself, whose `.git` is a file, it printed the worktree's commit.
 - With an `unwrap()` planted in the script, `bazel build --config=clippy` failed on
   `//crates/solver:solver_build_script_` with `used unwrap() on a Result value`.
