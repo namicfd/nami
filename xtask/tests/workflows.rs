@@ -191,7 +191,8 @@ fn ci_gate_builds_the_no_std_crates_for_bare_metal() {
     let recipe: Vec<&str> = body.lines().take(2).map(str::trim).collect();
     assert_eq!(recipe, [add, build], "`just bare-metal` runs the same commands");
     let toolchain = read("rust-toolchain.toml");
-    assert!(!toolchain.contains("x86_64-unknown-none"), "rust-toolchain.toml lists no target");
+    let listed = toolchain.lines().any(|line| line.trim_start().starts_with("targets"));
+    assert!(!listed, "rust-toolchain.toml lists no target");
 }
 
 // Goal: every recipe of `just check` but tidy, which prints the sentence itself, ends each
