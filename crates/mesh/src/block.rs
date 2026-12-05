@@ -70,9 +70,7 @@ impl BlockLayout {
     /// every variable.
     #[must_use]
     pub fn values(&self) -> CellCount {
-        let values = self.shape.values(self.variables);
-        assert!(values >= self.shape.cells(), "each variable holds every cell");
-        values
+        self.shape.values(self.variables)
     }
 }
 
@@ -127,9 +125,10 @@ pub struct Geometry {
 }
 
 impl Geometry {
-    /// Asserts that every origin is finite and every spacing positive and finite. The
-    /// configuration rejects other values before a block is built, and a block's views assert
-    /// this again.
+    /// Asserts that every origin is finite and every spacing positive and finite.
+    ///
+    /// Callers reject other values as operating errors before they build a block. [`Block::new`],
+    /// [`BlockMut::new`] and `Pool::take` call this, so a geometry that reaches a block holds it.
     pub fn assert_admissible(&self) {
         for axis in [self.row, self.along_y, self.along_z] {
             assert!(axis.origin.is_finite(), "the origin is finite: {axis:?}");
@@ -338,5 +337,44 @@ mod tests {
         let mut values = vec![0.0; layout.values().to_usize()];
         let block = BlockMut::new(layout, flat, &mut values);
         unreachable!("BlockMut::new must panic, not return {block:?}");
+    }
+
+    // Goal: a spacing that is infinite is refused. A NaN spacing also fails the positivity
+    // check, so the infinite one is what only the finiteness check catches.
+    #[test]
+    #[should_panic(expected = "the spacing is finite")]
+    fn an_infinite_spacing_is_rejected() {
+        let wide = AxisGeometry { origin: 0.0, spacing: f64::INFINITY };
+        let geometry = Geometry { along_z: wide, ..geometry() };
+        geometry.assert_admissible();
+        unreachable!("assert_admissible must panic on {geometry:?}");
+    }
+
+    // Goal: an origin that is not finite is refused, so that no cell lies at an infinite or NaN
+    // position.
+    #[test]
+    #[should_panic(expected = "the origin is finite")]
+    fn a_non_finite_origin_is_rejected() {
+        let lost = AxisGeometry { origin: f64::NAN, spacing: 0.25 };
+        let geometry = Geometry { row: lost, ..geometry() };
+        geometry.assert_admissible();
+        unreachable!("assert_admissible must panic on {geometry:?}");
+    }
+
+    // Goal: a layout without ghost cells is refused: every scheme reads across the faces of an
+    // active axis, so it needs at least one ghost layer.
+    #[test]
+    #[should_panic(expected = "a block has ghost cells along its active axes")]
+    fn a_zero_ghost_width_is_rejected() {
+        let layout = BlockLayout::new(interior(4, 1, 1), CellCount::new(0), VariableCount::new(1));
+        unreachable!("BlockLayout::new must panic, not return {layout:?}");
+    }
+
+    // Goal: a layout without variables, whose blocks would hold no state, is refused.
+    #[test]
+    #[should_panic(expected = "a block holds at least one variable")]
+    fn zero_variables_are_rejected() {
+        let layout = BlockLayout::new(interior(4, 1, 1), CellCount::new(1), VariableCount::new(0));
+        unreachable!("BlockLayout::new must panic, not return {layout:?}");
     }
 }

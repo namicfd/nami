@@ -70,9 +70,13 @@ impl BlockCount {
 }
 
 /// Why a pool could not be built, or could not give out a block.
+///
+/// The variants are `non_exhaustive`, so only this crate builds one, where its fields hold the
+/// invariant that `Display` asserts. Other crates read the fields by matching with `..`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PoolError {
     /// The budget does not hold the state of a single block.
+    #[non_exhaustive]
     BudgetBelowOneBlock {
         /// The configured budget.
         budget_bytes: u64,
@@ -80,11 +84,13 @@ pub enum PoolError {
         block_bytes: u64,
     },
     /// The budget holds more blocks than a [`BlockCount`] can count.
+    #[non_exhaustive]
     CapacityBeyondCount {
         /// The blocks that the budget holds.
         blocks: u64,
     },
     /// Every slot of the pool is taken.
+    #[non_exhaustive]
     Exhausted {
         /// The slots of the pool, every one taken.
         capacity: BlockCount,
@@ -168,6 +174,8 @@ impl Pool {
         let pool = Self { layout, slots };
         assert_eq!(pool.capacity(), BlockCount::new(capacity), "every slot is allocated");
         assert!(u64::from(capacity) * block_bytes <= budget.bytes, "the pool fits the budget");
+        let next_bytes = (u64::from(capacity) + 1) * block_bytes;
+        assert!(next_bytes > budget.bytes, "the pool holds as many blocks as the budget does");
         assert_eq!(pool.taken(), BlockCount::new(0), "every slot starts free");
         Ok(pool)
     }
@@ -205,6 +213,7 @@ impl Pool {
     /// would need.
     pub fn take(&mut self, geometry: Geometry) -> Result<BlockIndex, PoolError> {
         geometry.assert_admissible();
+        let taken_before = self.taken();
         let capacity = self.capacity();
         let block_bytes = pool_block_bytes(self.layout);
         let mut free = self.slots.iter_mut().zip(capacity.indices());
@@ -212,10 +221,9 @@ impl Pool {
             let needed_bytes = (u64::from(capacity.value()) + 1) * block_bytes;
             return Err(PoolError::Exhausted { capacity, needed_bytes });
         };
-        assert!(slot.geometry.is_none(), "a block takes a free slot");
         slot.geometry = Some(geometry);
-        assert!(index.value() < capacity.value(), "the slot is one of the pool's");
-        assert!(self.taken() <= capacity, "no more blocks are taken than there are slots");
+        let taken_after = self.taken().value();
+        assert_eq!(taken_after, taken_before.value() + 1, "taking a block takes one slot");
         Ok(index)
     }
 
@@ -245,9 +253,7 @@ impl Pool {
 fn pool_block_bytes(layout: BlockLayout) -> u64 {
     let values = u64::from(layout.values().value());
     assert!(values > 0, "a block holds values");
-    let bytes = values * VALUE_BYTES;
-    assert!(bytes >= values, "a value takes at least a byte");
-    bytes
+    values * VALUE_BYTES
 }
 
 #[cfg(test)]
@@ -352,5 +358,51 @@ mod tests {
             }
         }
         assert_eq!(values_read, 2 * 20, "every value of both blocks is read");
+    }
+
+    // Goal: the two errors of `Pool::new` say what was configured and what one block needs.
+    // Method: build each from a budget and format it.
+    #[test]
+    fn budget_errors_report_the_bytes() {
+        let below = Pool::new(layout(), MemoryBudget { bytes: 100 }).unwrap_err();
+        assert_eq!(
+            below.to_string(),
+            "the memory budget of 100 bytes does not hold one block, which needs 160 bytes"
+        );
+        let beyond = Pool::new(layout(), MemoryBudget { bytes: u64::MAX }).unwrap_err();
+        assert_eq!(
+            beyond.to_string(),
+            "the memory budget holds 115292150460684697 blocks, more than a pool can count"
+        );
+    }
+
+    // Goal: formatting a `BudgetBelowOneBlock` whose budget does hold a block, which `Pool::new`
+    // never builds, fails its assertion instead of printing a false message.
+    #[test]
+    #[should_panic(expected = "the budget is below one block")]
+    fn a_budget_error_with_room_for_a_block_is_a_bug() {
+        let wrong = PoolError::BudgetBelowOneBlock { budget_bytes: 160, block_bytes: 160 };
+        let text = wrong.to_string();
+        unreachable!("formatting must panic, not return {text}");
+    }
+
+    // Goal: as `a_budget_error_with_room_for_a_block_is_a_bug`, for a `CapacityBeyondCount`
+    // whose blocks fit in a count.
+    #[test]
+    #[should_panic(expected = "the blocks exceed a count")]
+    fn a_capacity_error_within_a_count_is_a_bug() {
+        let wrong = PoolError::CapacityBeyondCount { blocks: u64::from(u32::MAX) };
+        let text = wrong.to_string();
+        unreachable!("formatting must panic, not return {text}");
+    }
+
+    // Goal: as `a_budget_error_with_room_for_a_block_is_a_bug`, for an `Exhausted` that claims
+    // one block more needs no memory.
+    #[test]
+    #[should_panic(expected = "one block more needs memory")]
+    fn an_exhausted_error_needing_no_memory_is_a_bug() {
+        let wrong = PoolError::Exhausted { capacity: BlockCount::new(2), needed_bytes: 0 };
+        let text = wrong.to_string();
+        unreachable!("formatting must panic, not return {text}");
     }
 }

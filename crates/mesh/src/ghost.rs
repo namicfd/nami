@@ -103,9 +103,11 @@ impl PeriodicFill {
         assert_eq!(CellCount::from_usize(self.scratch.len()), row_length, "the scratch is a row");
         for wrap in wraps(extent) {
             for offset in 0..wrap.ghosts.value() {
-                let source = axis.position(CellIndex::new(wrap.source.value() + offset));
-                let target = axis.position(CellIndex::new(wrap.target.value() + offset));
-                assert_ne!(source, target, "a ghost row copies another row");
+                let source_along = CellIndex::new(wrap.source.value() + offset);
+                let target_along = CellIndex::new(wrap.target.value() + offset);
+                assert!(is_interior(extent, source_along), "a ghost row copies an interior row");
+                assert!(!is_interior(extent, target_along), "a ghost row is outside the interior");
+                let (source, target) = (axis.position(source_along), axis.position(target_along));
                 self.scratch.copy_from_slice(state.as_rows().row(variable, source));
                 state.row_mut(variable, target).copy_from_slice(&self.scratch);
             }
@@ -139,13 +141,20 @@ impl RowAxis {
     }
 }
 
-/// Fills the ghost cells at both ends of one row, periodic along x.
+/// Fills the ghost cells at both ends of one row, periodic along x. A row along an inactive
+/// x axis has no ghost cells and is left as it is.
 fn fill_along_x(row: &mut [f64], extent: AxisExtent) {
     let row_length = CellCount::from_usize(row.len());
     assert_eq!(row_length.value(), extent.interior.value() + 2 * extent.ghosts.value(), "a row");
+    if extent.ghosts.value() == 0 {
+        return;
+    }
     for wrap in wraps(extent) {
         let source_end = CellIndex::new(wrap.source.value() + wrap.ghosts.value());
+        assert!(is_interior(extent, wrap.source), "the ghosts copy interior cells");
         assert!(source_end.value() <= row_length.value(), "the source lies within the row");
+        let target_end = wrap.target.value() + wrap.ghosts.value();
+        assert!(target_end <= row_length.value(), "the ghosts lie within the row");
         row.copy_within(wrap.source.to_usize()..source_end.to_usize(), wrap.target.to_usize());
     }
 }
@@ -162,9 +171,13 @@ fn wraps(extent: AxisExtent) -> [Wrap; 2] {
         source: CellIndex::new(ghosts),
         ghosts: extent.ghosts,
     };
-    assert!(low.source.value() >= ghosts, "the low ghosts copy interior cells");
-    assert!(high.source.value() + ghosts <= ghosts + interior, "the high ghosts copy interior");
     [low, high]
+}
+
+/// Returns true if `position` along an axis of `extent` is an interior cell, not a ghost cell.
+fn is_interior(extent: AxisExtent, position: CellIndex) -> bool {
+    let (ghosts, interior) = (extent.ghosts.value(), extent.interior.value());
+    position.value() >= ghosts && position.value() < ghosts + interior
 }
 
 /// The positions of the interior cells along an axis.
@@ -177,7 +190,6 @@ fn interior_positions(extent: AxisExtent) -> impl Iterator<Item = CellIndex> {
 /// The positions of every cell along an axis, ghost cells included.
 fn all_positions(extent: AxisExtent) -> impl Iterator<Item = CellIndex> {
     let cells = extent.interior.value() + 2 * extent.ghosts.value();
-    assert!(cells >= extent.interior.value(), "every cell includes the interior ones");
     CellCount::new(cells).indices()
 }
 
@@ -285,25 +297,58 @@ mod tests {
         }
     }
 
-    // Goal: every ghost cell, edges and corners included, is written, with the value of its
-    // periodic image. Method: a 3D block of 3 × 4 × 5 interior cells with 2 ghost cells per
-    // side, NaN before the fill; afterwards every value is finite, and the cell at position p
-    // along an axis of n interior cells holds the label of interior cell (p − 2) mod n.
-    #[test]
-    fn every_ghost_cell_is_written() {
-        let interior = [3, 4, 5];
+    /// Asserts that after the fill, every value of a block with `interior` cells is finite and
+    /// is the label of its periodic image: along an axis of n interior cells and g ghost cells
+    /// per side, the cell at position p holds interior cell (p + n − g) mod n.
+    fn assert_periodic(interior: [u32; 3]) {
         let layout = layout(interior);
         let values = filled(layout);
         assert!(values.iter().all(|value| value.is_finite()), "every value is written");
+        let extents = layout.shape().extents();
+        let ghosts =
+            [extents.row, extents.along_y, extents.along_z].map(|axis| axis.ghosts.value());
+        let total = [0, 1, 2].map(|axis| interior[axis] + 2 * ghosts[axis]);
         let rows = Rows::new(layout.shape(), layout.variables(), &values);
         let mut checked = 0;
-        for (variable, position) in cells([7, 8, 9]) {
-            let cell = [0, 1, 2]
-                .map(|axis| (position[axis] + interior[axis] - GHOSTS).rem_euclid(interior[axis]));
+        for (variable, position) in cells(total) {
+            let cell = [0, 1, 2].map(|axis| {
+                (position[axis] + interior[axis] - ghosts[axis]).rem_euclid(interior[axis])
+            });
             let value = value_at(&rows, variable, position);
-            assert_eq!(value, label(variable, cell), "at {position:?}");
+            assert_eq!(value, label(variable, cell), "{interior:?} at {position:?}");
             checked += 1;
         }
-        assert_eq!(checked, VARIABLES * 7 * 8 * 9, "every cell of both variables is checked");
+        assert_eq!(checked, VARIABLES * total.iter().product::<u32>(), "every value is checked");
+    }
+
+    // Goal: every ghost cell, edges and corners included, is written, with the value of its
+    // periodic image. Method: a 3D block of 3 × 4 × 5 interior cells with 2 ghost cells per
+    // side, NaN before the fill, checked cell by cell by `assert_periodic`.
+    #[test]
+    fn every_ghost_cell_is_written() {
+        assert_periodic([3, 4, 5]);
+    }
+
+    // Goal: as `every_ghost_cell_is_written`, where an axis has exactly as many interior cells
+    // as ghost cells, the smallest that `BlockLayout::new` accepts: there the low ghosts copy
+    // the whole interior, and so do the high ones. Method: a 2D block of 2 × 3 interior cells
+    // and 2 ghost cells per side, and a 1D one of 2 cells along z.
+    #[test]
+    fn a_ghost_width_equal_to_the_interior_wraps() {
+        assert_periodic([2, 3, 1]);
+        assert_periodic([1, 1, 2]);
+    }
+
+    // Goal: a fill built for one layout refuses a block of another, whose extents it would
+    // wrap wrongly. Method: a fill for 5 cells along x, and a block of 6.
+    #[test]
+    #[should_panic(expected = "the block has the fill's layout")]
+    fn a_block_of_another_layout_is_rejected() {
+        let mut fill = PeriodicFill::new(layout([5, 1, 1]));
+        let other = layout([6, 1, 1]);
+        let mut values = vec![0.0; other.values().to_usize()];
+        let mut block = BlockMut::new(other, geometry(), &mut values);
+        fill.fill(&mut block);
+        unreachable!("fill must panic, not fill {block:?}");
     }
 }
