@@ -2324,7 +2324,7 @@ mod tests {
 
     // Goal: each new item adds its own name: two functions and three lints, added one by one,
     // give two functions and three lints, and `add`'s check that an item defines at most one
-    // name holds however many names came before, which a wrong count of them would trip.
+    // name holds however many names came before, which a count of them that is too low would trip.
     #[test]
     fn new_names_count_each_item_once() {
         let text = "fn first() {}\nfn second() {}\n\
