@@ -270,7 +270,7 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 
 `miri` no longer makes `mutants (diff)` a required check. On 2026-12-05, after
 ADR-20261204-2002, which turned mutation testing on pull requests off and removed `mutants.yml`,
-that part was withdrawn; the cargo-gamma ADR (#443) decides the per-PR question.
+that part was withdrawn; ADR-20261204-1926 (#443) keeps mutation testing off pull requests.
 
 ## Tasks
 
@@ -767,10 +767,10 @@ decision for after the sentence has been measured.
 Miri and the bare-metal build: two CI checks, which wait for the owner. It adds the toolchain's
 target and may mark crate tests that Miri cannot run. Its first part, making `mutants (diff)` a
 required check (the task `mutants-required` before 2026-12-02), was withdrawn on 2026-12-05:
-ADR-20261204-2002 turned mutation testing on pull requests off and removed `mutants.yml`, and the
-cargo-gamma ADR (#443) decides the per-PR question. It owns the manifest and every source file
-of `crates/kernels/src` except `math.rs`, which `bans-and-file-rules` edits beside it; the
-three tests there are plain arithmetic that Miri runs. Since 2026-12-05 it waits for M0's
+ADR-20261204-2002 turned mutation testing on pull requests off and removed `mutants.yml`, and
+ADR-20261204-1926 (#443) keeps it off. It owns the manifest and every source file of
+`crates/kernels/src` except `math.rs`, which `bans-and-file-rules` edits beside it; Miri runs
+`math.rs`'s three tests too. Since 2026-12-05 it waits for M0's
 kernels tasks (`m0-riemann`, `m0-reconstruct`, `m0-update`, `m0-integrator`), and owns the
 kernels source files they write (`m0-scaffold` creates them empty; `m0-update` also extends
 `update.rs`), so that M0's edits to those files land first and Miri runs their tests; only
