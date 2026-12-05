@@ -54,7 +54,10 @@ only that image restores, from an empty cache: one cold build. On Linux a cold `
 - The repository holds one macOS Bazel cache per runner image in use, each at most 5 GiB. An
   image rollout takes 2 to 3 days (ADR-20261205-1214, point 6), and GitHub evicts an entry
   after 7 days unused, so two can exist for the rollout and 7 days after the old image's last
-  use.
+  use. Two at the budget would hold about 10.7 GB, over the repository's 10 GB, and GitHub
+  would then evict the least recently used entries, cargo's caches among them, which slows
+  those builds and fails none. At the measured 1.85 GiB, two hold about 4 GB. A lower budget
+  would rule that out, but would leave less room for the build to grow.
 
 ## Alternatives considered
 
