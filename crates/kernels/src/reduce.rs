@@ -41,6 +41,8 @@ pub fn sum_fixed(values: &[f64]) -> f64 {
 /// can be compared to round-off between time steps.
 #[must_use]
 pub fn sum_compensated(values: &[f64]) -> f64 {
+    // Compensation turns an infinite summand into NaN (`inf - inf`), so reject it up front.
+    assert!(all_finite(values), "summands must be finite; NaN is always a bug (ADR-0005)");
     let mut sum = 0.0_f64;
     let mut compensation = 0.0_f64;
     for &value in values {
@@ -113,5 +115,14 @@ mod tests {
     fn sum_fixed_rejects_nan() {
         let sum = sum_fixed(&[1.0, f64::NAN]);
         unreachable!("sum_fixed must panic, not return {sum}");
+    }
+
+    // Goal: an infinite summand is rejected before the compensated loop, which would turn it
+    // into NaN (negative space).
+    #[test]
+    #[should_panic(expected = "summands must be finite")]
+    fn sum_compensated_rejects_infinite_summands() {
+        let sum = sum_compensated(&[1.0, f64::INFINITY]);
+        unreachable!("sum_compensated must panic, not return {sum}");
     }
 }
