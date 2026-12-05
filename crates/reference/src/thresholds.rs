@@ -1,10 +1,10 @@
 //! Every test tolerance, as a documented constant (ADR-0007, ADR-0042).
 //!
 //! Tolerances live here and nowhere else. Each constant's doc comment derives its value from
-//! theory, never from a solver's output, or cites its source, and the tests below recompute
-//! each derivation. The values serve the reference runs of the M0 plan,
-//! `docs/exec-plans/active/m0-advection/plan.md` ("How the references plug in"): linear
-//! advection on [0, 1) with N cells, Δx = 1/N, speed |a| = 1 of either sign, the smooth profile
+//! theory, never from a solver's output, or cites its source. The tests below pin each value
+//! and recompute the derivations that have one. The values serve the reference runs of
+//! milestone M0 (ADR-0035) and its plan's "How the references plug in": linear advection on
+//! [0, 1) with N cells, Δx = 1/N, speed |a| = 1 of either sign, the smooth profile
 //! u₀(x) = 16 x² (1 − x)² and square pulses.
 //!
 //! Notation: ε is `f64::EPSILON` (2⁻⁵²) and u = ε/2 is the unit round-off, the largest relative
@@ -42,10 +42,14 @@ pub const ERROR_RATIO_FIRST_ORDER: f64 = 1.866_065_983_073_614_8;
 
 /// The tolerance on the residual c¹⁰ − 2⁹ that tests [`ERROR_RATIO_FIRST_ORDER`].
 ///
-/// Half the least change that one ulp of c makes in c¹⁰. On [1, 2) the ulp is ε, and it moves
-/// c¹⁰ by about 10 c⁹ ε = 10 · 2⁹ ε / c, more than 2560 ε because c < 2. Half of that is
-/// 1280 ε = 5 · 2⁻⁴⁴ ≈ 2.84e-13. The residual is computed with four multiplications, each
-/// adding at most u relative error; the test asserts that c passes and both neighbours fail.
+/// Half of a lower bound on the change that one ulp of c makes in c¹⁰. On [1, 2) the ulp is
+/// ε, and it moves c¹⁰ by about 10 c⁹ ε = 10 · 2⁹ ε / c, more than 2560 ε for any c < 2 (about
+/// 2744 ε for this c). Half of 2560 ε is 1280 ε = 5 · 2⁻⁴⁴ ≈ 2.84e-13. The computed c¹⁰ =
+/// ((c²)²)² · c² can err by up to about 9u relative (the rounding of c² enters it five times,
+/// of c⁴ twice), about 2300 ε at c¹⁰ ≈ 2⁹, more than this tolerance. So the residual test
+/// alone does not prove correct rounding: the exact test of [`ERROR_RATIO_FIRST_ORDER`] does,
+/// and the residual test, the plan's named check, asserts that c passes and that both
+/// neighbours fail.
 pub const ERROR_RATIO_RESIDUAL_TOLERANCE: f64 = 1280.0 * f64::EPSILON;
 
 /// The factor on the first-order error ceiling: the L1 error at time t is at most this times
@@ -89,12 +93,17 @@ pub const MOVED_CORRECTLY_RATIO: f64 = 0.5;
 /// distance 2 h √(D t / π) from the jump. The pulse has two jumps, so E ≈ 4 h √(D t / π) and
 /// (E / h)² ≈ 8 (1 − ν)/π · s Δx. The squared form needs no square root, which `reference`
 /// cannot take. With [`ERROR_CEILING_FACTOR`] on E, and π replaced by 3, which raises the
-/// ceiling by under 5 %, K = (3/2)² · 8 (1 − ν)/3 = 33/10 at ν = 9/20. The ceiling falls like
+/// ceiling by under 5 % and keeps K rational, so that its test is exact,
+/// K = (3/2)² · 8 (1 − ν)/3 = 33/10 at ν = 9/20. The ceiling falls like
 /// √Δx, so from N = 64 on it is tighter than [`MOVED_CORRECTLY_RATIO`], which bounds E by
 /// 0.15 h at every N. It does not catch everything: a scheme with exactly twice the diffusion
 /// doubles (E / h)², to about 2.8 · s Δx by the estimate above, and stays under it; the smooth
-/// profile's error ceiling ([`ERROR_CEILING_FACTOR`]) catches that scheme. A wrap that is off by
-/// one cell is caught by the conservation check ([`CONSERVATION_CONSTANT`]).
+/// profile's error ceiling ([`ERROR_CEILING_FACTOR`]) catches that scheme. A wrong periodic
+/// wrap is left to the periodic-boundaries check, which moves a pulse across x = 0 and compares
+/// it with its exact shift by [`MOVED_CORRECTLY_RATIO`]. Whether conservation sees it too
+/// depends on how the wrap is built: wrong ghost values give the faces at x = 0 and x = 1
+/// different fluxes and change the mass, but a scheme that computes one shared flux for that
+/// face conserves mass whichever cell it reads.
 pub const MOVED_CORRECTLY_CEILING_COEFFICIENT: f64 = 3.3;
 
 /// The conservation constant `C_mass`: `|M_end − M_0| ≤ C_mass · ε · scale · steps`.
@@ -124,9 +133,10 @@ pub const CONSERVATION_CONSTANT: f64 = 8.0;
 /// - the rounding of the new average, at most u M;
 /// - the k = 4 roundings of δᵢ, at most k u |δᵢ|, with |δᵢ| = ν |ūᵢ − ūᵢ₋₁| ≤ 2ν M;
 /// - the roundings of the two face fluxes. Unlike in the mass, they do not cancel per cell. The LLF
-///   flux `F = ½ (a u_L + a u_R) − ½ s (u_R − u_L)`, with s = |a|, errs by at most j u |a| M with j
-///   = 5 (2 for the half sum, 2 for the half difference, 1 for the final subtraction), and Δt / Δx
-///   times the two fluxes adds at most 2jν u M.
+///   flux `F = ½ (a u_L + a u_R) − ½ s (u_R − u_L)`, with s = |a|, has six roundings, which
+///   together err by at most j u |a| M with j = 5: 2 for the half sum (its two products and the
+///   sum), 2 for the half difference (the difference and the product with s) and 1 for the final
+///   subtraction. Δt / Δx times the two fluxes adds at most 2jν u M.
 ///
 /// A convex combination does not amplify an earlier excursion, so the excursions of the steps
 /// add: η ≤ (1 + 2(k + j)ν)/2 · ε · M · steps to first order in ε, which is 4.55 at ν = 0.45.
@@ -166,7 +176,8 @@ mod tests {
         ORDER_SHORTFALL, OVERSHOOT_CONSTANT, SMOOTH_CURVATURE_L1_NORM, STEP_COUNT_ROUNDING,
     };
 
-    /// Every threshold with its name, for the checks that apply to all of them.
+    /// Every threshold with its name, for the checks that apply to all of them. Every `pub const`
+    /// of this file belongs in this list.
     const THRESHOLDS: [(&str, f64); 11] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("ORDER_SHORTFALL", ORDER_SHORTFALL),
@@ -306,7 +317,16 @@ mod tests {
         // Upwind at N = 32, t = 0.3: E² ≤ 8 (1 − ν)/3 · s Δx = (88/60) · (3/10) · (1/32) =
         // 264/19200, against (½ · 2w)² = (½ · 3/10)² = 9/400 for the ratio ½.
         let upwind = Fraction { numerator: 88 * 3, denominator: 60 * 10 * 32 };
-        let allowed = Fraction { numerator: 9, denominator: 400 };
+        // The ratio ½ (`MOVED_CORRECTLY_RATIO`, checked bitwise above) of the initial distance
+        // 2w, with w = 3/20, squared.
+        let ratio = Fraction { numerator: 1, denominator: 2 };
+        let width = Fraction { numerator: 3, denominator: 20 };
+        let distance_allowed = ratio.numerator * 2 * width.numerator;
+        let allowed = Fraction {
+            numerator: distance_allowed * distance_allowed,
+            denominator: (ratio.denominator * width.denominator).pow(2),
+        };
+        assert_eq!(allowed.numerator * 400, 9 * allowed.denominator, "(½ · 2w)² must be 9/400");
         assert!(
             upwind.numerator * allowed.denominator < allowed.numerator * upwind.denominator,
             "upwind's estimated distance at N = 32 must be below the ratio ½",
