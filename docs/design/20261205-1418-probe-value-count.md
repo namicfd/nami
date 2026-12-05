@@ -7,7 +7,7 @@
   number
 - Summary: The determinism probe is `crates/kernels/tests/determinism.rs` with every check
   that file makes, in every build that ADR-20261204-1031 names; a PR that adds a check to it
-  needs no ADR.
+  needs no amendment of ADR-20261204-1031.
 
 ## Context
 
@@ -24,13 +24,18 @@ probe's number of values, and later checks need no amendment.
 1. **The probe is its file.** The determinism probe is every check in
    `crates/kernels/tests/determinism.rs`, and every build that ADR-20261204-1031 names must pass
    all of them. Its count of seven values is evidence of the probe on 2026-12-04, not a limit.
-2. **Adding a check needs no ADR.** A PR may add a check to the probe without amending any ADR.
-   Changing or removing one is not covered by this ADR.
+2. **Adding a check needs no amendment of ADR-20261204-1031.** Whether it needs an ADR of its
+   own is unchanged: ADR-0020 ("When an ADR is needed") and ADR-20261129-1613 (point 7) decide
+   it. A check of a rule that an ADR or `TIGER_STYLE.md` already states, such as this PR's
+   conservation check (ADR-0005; `TIGER_STYLE.md`, conservative flux-difference form), needs
+   none. Changing or removing a check is not covered by this ADR.
 3. **The advected total is checked against the inputs.** Besides its golden `ADVECTED_TOTAL`,
    the advection probe asserts that the bits of the advected state's compensated total equal
-   those of `sum_compensated` over the inputs, computed in the test (#484). The scheme
-   conserves the total only up to rounding, so this equality holds for the probe's inputs,
-   Courant number and step count, not in general.
+   those of `sum_compensated` over the inputs, computed in the test (#484). The flux
+   differences telescope, so the total is conserved exactly in exact arithmetic and up to
+   rounding in floating point: the bitwise equality is a property of the probe's inputs,
+   Courant number, step count and operation order. A mismatch is never fixed with a tolerance
+   or by editing the assertion alone.
 
 ## Enforcement
 
