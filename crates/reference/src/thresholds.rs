@@ -1,4 +1,376 @@
 //! Every test tolerance, as a documented constant (ADR-0007, ADR-0042).
 //!
-//! Each constant's doc comment gives its derivation. The task `thresholds-file` of
-//! `docs/exec-plans/active/m0-advection/plan.md` builds it.
+//! Tolerances live here and nowhere else. Each constant's doc comment derives its value from
+//! theory, never from a solver's output, or cites its source, and the tests below recompute
+//! each derivation. The values serve the reference runs of the M0 plan,
+//! `docs/exec-plans/active/m0-advection/plan.md` ("How the references plug in"): linear
+//! advection on [0, 1) with N cells, Δx = 1/N, speed |a| = 1 of either sign, the smooth profile
+//! u₀(x) = 16 x² (1 − x)² and square pulses.
+//!
+//! Notation: ε is `f64::EPSILON` (2⁻⁵²) and u = ε/2 is the unit round-off, the largest relative
+//! error of one rounding. ν is the Courant number, t the end time. FVM is R. J. `LeVeque`'s
+//! *Finite Volume Methods for Hyperbolic Problems* (Cambridge University Press, 2002).
+//!
+//! `reference` uses arithmetic only, with neither `libm` nor `kernels::math`, so the irrational
+//! values the checks need are constants here too, each correctly rounded and tested with
+//! integer or plain floating-point arithmetic.
+
+/// The Courant number ν of the reference runs: Δt = ν Δx / |a|.
+///
+/// ν = 0.45 = 9/20 is below 1, where upwind with forward Euler is stable and monotone
+/// (FVM §4.4), and is not 1, where upwind is an exact shift whose observed order and error
+/// collapse to zero. With |a| = 1 the step count
+/// t |a| / (ν Δx) = 20 t N / 9 is 5N/9 at t = 1/4 and 2N/3 at t = 3/10, never an integer for
+/// N a power of two. So a scheme that never shortens its last step overshoots the end time and
+/// fails, where a dyadic ν such as ½ would give whole step counts and let it pass.
+pub const COURANT_NUMBER: f64 = 0.45;
+
+/// The allowed shortfall δ of the observed order: on the finest pair, `p ≥ p_formal − δ`.
+///
+/// ADR-0007's default, δ = 0.1 (Rules for writing references). It enters the checks only
+/// through [`ERROR_RATIO_FIRST_ORDER`].
+pub const ORDER_SHORTFALL: f64 = 0.1;
+
+/// The least error ratio `e_coarse / e_fine` of formal order 1 on resolutions N and 2N.
+///
+/// p ≥ 1 − δ is `e_coarse / e_fine ≥ 2^(1 − δ)` = 2^0.9, written without a logarithm. The value
+/// is 2^0.9 correctly rounded, m · 2⁻⁵² with m = 8 404 014 066 019 090: the one m for which
+/// (2m − 1)¹⁰ < 2⁵³⁹ < (2m + 1)¹⁰, checked in exact integer arithmetic outside the repository
+/// (540-bit integers, beyond `u128`). The test checks it through the residual c¹⁰ − 2⁹ against
+/// [`ERROR_RATIO_RESIDUAL_TOLERANCE`], which both neighbouring `f64` values fail.
+pub const ERROR_RATIO_FIRST_ORDER: f64 = 1.866_065_983_073_614_8;
+
+/// The tolerance on the residual c¹⁰ − 2⁹ that tests [`ERROR_RATIO_FIRST_ORDER`].
+///
+/// Half the least change that one ulp of c makes in c¹⁰. On [1, 2) the ulp is ε, and it moves
+/// c¹⁰ by about 10 c⁹ ε = 10 · 2⁹ ε / c, more than 2560 ε because c < 2. Half of that is
+/// 1280 ε = 5 · 2⁻⁴⁴ ≈ 2.84e-13. The residual is computed with four multiplications, each
+/// adding at most u relative error; the test asserts that c passes and both neighbours fail.
+pub const ERROR_RATIO_RESIDUAL_TOLERANCE: f64 = 1280.0 * f64::EPSILON;
+
+/// The factor on the first-order error ceiling: the L1 error at time t is at most this times
+/// t D ‖u₀″‖₁.
+///
+/// The modified equation of upwind is `u_t + a u_x = D u_xx + O(Δx²)`, with the numerical
+/// diffusion D = |a| Δx (1 − ν) / 2 (FVM §8.6). So the leading error at time t is t D u₀″
+/// shifted by a t, with L1 norm t D ‖u₀″‖₁ ([`SMOOTH_CURVATURE_L1_NORM`]). The factor 1.5 leaves
+/// room for the higher-order terms, which are smaller by O(Δx), and fails a scheme with twice
+/// the diffusion, whose leading error is twice the leading term.
+pub const ERROR_CEILING_FACTOR: f64 = 1.5;
+
+/// The L1 norm ‖u₀″‖₁ over [0, 1) of the second derivative of the smooth profile.
+///
+/// u₀ = 16 x² (1 − x)², so u₀′ = 32 x (1 − x)(1 − 2x) and u₀″ = 32 (6x² − 6x + 1). u₀″ changes
+/// sign at x = ½ ± s with s² = 1/12 (s = √3/6), and u₀′ vanishes at 0 and 1 and is odd about ½,
+/// so ‖u₀″‖₁ = 4 u₀′(½ − s) = 4 · 32 · (¼ − s²) · 2s = 64√3/9, whose square is 12288/81. The
+/// value is 64√3/9 correctly rounded, m · 2⁻⁴⁹ with 8 ≤ c < 16, exactly when
+/// (2m − 1)² · 81 < 3 · 2¹¹² < (2m + 1)² · 81. The test checks that in `u128`.
+pub const SMOOTH_CURVATURE_L1_NORM: f64 = 12.316_805_742_712_017;
+
+/// The moved-correctly ratio: the L1 distance to the exact solution is at most this fraction
+/// of the L1 distance from the initial data to the exact solution.
+///
+/// The pulse of width w = 0.15 moves by s = |a| t = 0.3, twice its width. A no-op scheme has
+/// ratio 1, and so do a scheme that moves the pulse the wrong way and one that moves it at half
+/// speed: their pulses do not overlap the exact one. Upwind smears each of the pulse's two
+/// jumps (see [`MOVED_CORRECTLY_CEILING_COEFFICIENT`]): its distance E satisfies
+/// E² ≈ 8 (1 − ν)/π · s Δx h² for a pulse of height h, against the initial distance 2 w h.
+/// With π replaced by 3 (which raises E) that is a ratio of 0.39 at N = 32, falling as N grows.
+/// ½ separates the two.
+pub const MOVED_CORRECTLY_RATIO: f64 = 0.5;
+
+/// The absolute L1 ceiling of the moved-correctly check, as the coefficient K in
+/// (E / h)² ≤ K · s · Δx.
+///
+/// E is the L1 distance to the exact solution, h the pulse height and s = |a| t the shift.
+/// Upwind acts on a jump like the diffusion D = |a| Δx (1 − ν) / 2 of its modified equation
+/// (FVM §8.6): a jump of height h becomes an error function of variance 2 D t, at L1
+/// distance 2 h √(D t / π) from the jump. The pulse has two jumps, so E ≈ 4 h √(D t / π) and
+/// (E / h)² ≈ 8 (1 − ν)/π · s Δx. The squared form needs no square root, which `reference`
+/// cannot take. With [`ERROR_CEILING_FACTOR`] on E, and π replaced by 3, which raises the
+/// ceiling by under 5 %, K = (3/2)² · 8 (1 − ν)/3 = 33/10 at ν = 9/20. The ceiling falls like
+/// √Δx, so from N = 64 on it is tighter than [`MOVED_CORRECTLY_RATIO`], which bounds E by
+/// 0.15 h at every N.
+pub const MOVED_CORRECTLY_CEILING_COEFFICIENT: f64 = 3.3;
+
+/// The conservation constant `C_mass`: `|M_end − M_0| ≤ C_mass · ε · scale · steps`.
+///
+/// M = Σ ū Δx is a compensated sum and scale = Σ |ū⁰| Δx. One forward-Euler step in
+/// flux-difference form is ūᵢ ← ūᵢ − δᵢ, with δᵢ = (Δt / V)(A F(i + ½) − A F(i − ½)). Each
+/// face has one flux, so the fluxes and their roundings cancel in Σ δᵢ. What remains per cell:
+/// the rounding of the new average, at most u |ūᵢ|, and the k roundings of δᵢ (the difference,
+/// and the products with A/V, Δt and the stage weight: k = 4), at most k u |δᵢ|. The LLF flux
+/// of linear advection is a times the upwind average, so Σ |δᵢ| ≤ 2ν Σ |ūᵢ|, and upwind with
+/// ν ≤ 1 never increases Σ |ū| Δx. A step thus changes M by at most (1 + 2kν) u · scale. Each
+/// of the two compensated sums errs by at most (2u + O(N u²)) · scale (Higham, *Accuracy and
+/// Stability of Numerical Algorithms*, 2nd ed., §4.3), at most 4u · scale · steps for both. In
+/// all, (5 + 2kν)/2 · ε · scale · steps, which is 6.5 at ν = 1 and k = 4. `C_mass` = 8 allows
+/// one rounding more than counted (k = 5 gives 7.5), not two (8.5). A leak of 10⁻⁶ of the mass
+/// per step is more than 10⁸ times larger.
+pub const CONSERVATION_CONSTANT: f64 = 8.0;
+
+/// The maximum principle's round-off margin: every average stays within
+/// [min ū⁰ − η, max ū⁰ + η], with η = this · ε · max |ū⁰| · steps.
+///
+/// Derived like [`CONSERVATION_CONSTANT`]. In exact arithmetic an upwind step is the convex
+/// combination (1 − ν) ūᵢ + ν ūᵢ₋₁ (for a > 0), within the previous range. The computed
+/// average differs from it by at most u |ūᵢ| + k u |δᵢ|, with |δᵢ| = ν |ūᵢ − ūᵢ₋₁| ≤
+/// 2ν max |ū|. A convex combination does not amplify an earlier excursion, so the excursions
+/// of the steps add: η ≤ (1 + 2kν)/2 · ε · max |ū⁰| · steps to first order in ε, which is 4.5
+/// at ν = 1 and k = 4. No sum is involved, since the comparisons are exact. 6 allows one
+/// rounding more than counted (k = 5 gives 5.5), not two (6.5).
+pub const OVERSHOOT_CONSTANT: f64 = 6.0;
+
+/// The step-count round-off factor: a scheme takes at least ⌈Q (1 − this)⌉ steps, where Q is
+/// the computed quotient t |a| / (ν Δx).
+///
+/// Q carries three roundings (t |a|, ν Δx and the quotient) and its product with 1 − 4ε one
+/// more, a relative error of at most 4u. A correct scheme computes its step ν Δx / |a| with
+/// about as many roundings, so its step may be up to 4u longer, and its count up to 4u lower,
+/// than the exact ones. 4ε = 8u covers both, so a correct scheme passes when the exact quotient
+/// is an integer. The factor lowers
+/// the bound by a step only when Q lies within 4ε Q above an integer, and the reference runs'
+/// quotients are at least 1/9 above one (see [`COURANT_NUMBER`]).
+pub const STEP_COUNT_ROUNDING: f64 = 4.0 * f64::EPSILON;
+
+const _: () = assert!(COURANT_NUMBER < 1.0, "upwind at ν = 1 is an exact shift (COURANT_NUMBER)");
+const _: () = assert!(ORDER_SHORTFALL < 1.0, "a first-order scheme must still have to converge");
+const _: () = assert!(ERROR_RATIO_FIRST_ORDER < 2.0, "2^(1 − δ) must be below first order's 2");
+const _: () = assert!(ERROR_CEILING_FACTOR > 1.0, "the leading error term must pass the ceiling");
+const _: () = assert!(ERROR_CEILING_FACTOR < 2.0, "twice the diffusion must fail the ceiling");
+const _: () = assert!(MOVED_CORRECTLY_RATIO < 1.0, "a no-op scheme, at ratio 1, must fail");
+const _: () = assert!(ERROR_RATIO_FIRST_ORDER > 1.0, "2^(1 − δ) must be above zeroth order's 1");
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CONSERVATION_CONSTANT, COURANT_NUMBER, ERROR_CEILING_FACTOR, ERROR_RATIO_FIRST_ORDER,
+        ERROR_RATIO_RESIDUAL_TOLERANCE, MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO,
+        ORDER_SHORTFALL, OVERSHOOT_CONSTANT, SMOOTH_CURVATURE_L1_NORM, STEP_COUNT_ROUNDING,
+    };
+
+    /// Every threshold with its name, for the checks that apply to all of them.
+    const THRESHOLDS: [(&str, f64); 11] = [
+        ("COURANT_NUMBER", COURANT_NUMBER),
+        ("ORDER_SHORTFALL", ORDER_SHORTFALL),
+        ("ERROR_RATIO_FIRST_ORDER", ERROR_RATIO_FIRST_ORDER),
+        ("ERROR_RATIO_RESIDUAL_TOLERANCE", ERROR_RATIO_RESIDUAL_TOLERANCE),
+        ("ERROR_CEILING_FACTOR", ERROR_CEILING_FACTOR),
+        ("SMOOTH_CURVATURE_L1_NORM", SMOOTH_CURVATURE_L1_NORM),
+        ("MOVED_CORRECTLY_RATIO", MOVED_CORRECTLY_RATIO),
+        ("MOVED_CORRECTLY_CEILING_COEFFICIENT", MOVED_CORRECTLY_CEILING_COEFFICIENT),
+        ("CONSERVATION_CONSTANT", CONSERVATION_CONSTANT),
+        ("OVERSHOOT_CONSTANT", OVERSHOOT_CONSTANT),
+        ("STEP_COUNT_ROUNDING", STEP_COUNT_ROUNDING),
+    ];
+
+    /// The end times of the reference runs, as fractions: t = 1/4 (order) and t = 3/10 (pulse).
+    const END_TIMES: [Fraction; 2] =
+        [Fraction { numerator: 1, denominator: 4 }, Fraction { numerator: 3, denominator: 10 }];
+
+    /// A non-negative rational number, for derivations that must be exact.
+    #[derive(Clone, Copy)]
+    struct Fraction {
+        /// The numerator.
+        numerator: u128,
+        /// The denominator, positive.
+        denominator: u128,
+    }
+
+    // Goal: no threshold is zero, negative, infinite or NaN, any of which would make a check
+    // pass or fail whatever the scheme does. Method: each value of the list of all thresholds
+    // must be finite and above zero; the comparisons fail on NaN.
+    #[test]
+    fn every_threshold_is_finite_and_positive() {
+        for (name, value) in THRESHOLDS {
+            assert!(value.is_finite(), "{name} must be finite, is {value}");
+            assert!(value > 0.0, "{name} must be positive, is {value}");
+        }
+    }
+
+    // Goal: each M0 constant has the value its doc comment derives, so an empty or edited file
+    // fails. Method: redo each derivation in integers or in exactly representable floating-point
+    // values, and compare bitwise or against the bounds that the derivation sets.
+    #[test]
+    fn m0_constants_match_their_derivations() {
+        m0_constants_courant_number();
+        m0_constants_order();
+        m0_constants_moved_correctly();
+        m0_constants_rounding();
+    }
+
+    // Goal: the two irrational constants are correctly rounded, and a value one ulp off is
+    // caught. Method: ‖u₀″‖₁ exactly, in `u128`, from its derivation; 2^0.9 through the residual
+    // c¹⁰ − 2⁹ against its named tolerance. Both neighbours of each constant must fail.
+    #[test]
+    fn derived_constants_are_correctly_rounded_and_their_neighbours_fail() {
+        let norm_squared = curvature_norm_squared();
+        assert!(
+            is_root_correctly_rounded(SMOOTH_CURVATURE_L1_NORM, norm_squared),
+            "SMOOTH_CURVATURE_L1_NORM must be √(4096/27) correctly rounded",
+        );
+        for neighbour in [SMOOTH_CURVATURE_L1_NORM.next_down(), SMOOTH_CURVATURE_L1_NORM.next_up()]
+        {
+            assert!(
+                !is_root_correctly_rounded(neighbour, norm_squared),
+                "the neighbour {neighbour} of SMOOTH_CURVATURE_L1_NORM must fail",
+            );
+        }
+
+        let residual = ratio_residual(ERROR_RATIO_FIRST_ORDER);
+        assert!(
+            residual.abs() <= ERROR_RATIO_RESIDUAL_TOLERANCE,
+            "ERROR_RATIO_FIRST_ORDER must solve c¹⁰ = 2⁹, residual {residual}",
+        );
+        for neighbour in [ERROR_RATIO_FIRST_ORDER.next_down(), ERROR_RATIO_FIRST_ORDER.next_up()] {
+            let neighbour_residual = ratio_residual(neighbour);
+            assert!(
+                neighbour_residual.abs() > ERROR_RATIO_RESIDUAL_TOLERANCE,
+                "the neighbour {neighbour} of ERROR_RATIO_FIRST_ORDER must fail, residual \
+                 {neighbour_residual}",
+            );
+        }
+    }
+
+    /// The Courant number is 9/20, below 1, and no reference run has a whole step count.
+    fn m0_constants_courant_number() {
+        assert_eq!(COURANT_NUMBER.to_bits(), (9.0_f64 / 20.0).to_bits(), "ν must be 9/20");
+        for exponent in 5_u32..=12 {
+            let cells = u128::from(1_u32 << exponent);
+            for time in END_TIMES {
+                // The count t N / ν = 20 t N / 9 = (20 · numerator · N) / (9 · denominator).
+                let remainder = (20 * time.numerator * cells).rem_euclid(9 * time.denominator);
+                assert_ne!(remainder, 0, "the step count at N = {cells} must not be an integer");
+            }
+        }
+    }
+
+    /// The shortfall is 1/10, the ceiling factor 3/2 lies in (1, 2), and the ratio solves c¹⁰ = 2⁹.
+    fn m0_constants_order() {
+        assert_eq!(ORDER_SHORTFALL.to_bits(), (1.0_f64 / 10.0).to_bits(), "δ must be 1/10");
+        assert_eq!(ERROR_CEILING_FACTOR.to_bits(), (3.0_f64 / 2.0).to_bits(), "factor is 3/2");
+        // With δ = 1/10, 2^(1 − δ) = 2^(9/10) solves c¹⁰ = 2⁹, the equation that
+        // `ratio_residual` tests.
+        assert_eq!(
+            ERROR_RATIO_RESIDUAL_TOLERANCE.to_bits(),
+            (1280.0 * f64::EPSILON).to_bits(),
+            "the tolerance is half of 10 · 2⁹ ε / 2, the least one-ulp change in c¹⁰",
+        );
+    }
+
+    /// The ratio ½ separates upwind from a no-op, and K = (3/2)² · 8 (1 − ν)/3 = 33/10.
+    fn m0_constants_moved_correctly() {
+        assert_eq!(MOVED_CORRECTLY_RATIO.to_bits(), 0.5_f64.to_bits(), "the ratio must be ½");
+        // With ν = 9/20, 1 − ν = 11/20, and (3/2)² · 8 · (11/20) / 3 = 792/240 = 33/10.
+        let coefficient = Fraction { numerator: 9 * 8 * 11, denominator: 4 * 20 * 3 };
+        assert_eq!(coefficient.numerator * 10, 33 * coefficient.denominator, "K must be 33/10");
+        assert_eq!(
+            MOVED_CORRECTLY_CEILING_COEFFICIENT.to_bits(),
+            (33.0_f64 / 10.0).to_bits(),
+            "MOVED_CORRECTLY_CEILING_COEFFICIENT must be 33/10",
+        );
+        // Upwind at N = 32, t = 0.3: E² ≤ 8 (1 − ν)/3 · s Δx = (88/60) · (3/10) · (1/32) =
+        // 264/19200, against (½ · 2w)² = (½ · 3/10)² = 9/400 for the ratio ½.
+        let upwind = Fraction { numerator: 88 * 3, denominator: 60 * 10 * 32 };
+        let allowed = Fraction { numerator: 9, denominator: 400 };
+        assert!(
+            upwind.numerator * allowed.denominator < allowed.numerator * upwind.denominator,
+            "upwind's estimated distance at N = 32 must be below the ratio ½",
+        );
+    }
+
+    /// `C_mass`, the overshoot margin and the step-count factor bound the roundings they count.
+    fn m0_constants_rounding() {
+        // At ν = 1, the largest admissible Courant number, with k roundings in the increment:
+        // (5 + 2kν)/2 = 5/2 + kν and (1 + 2kν)/2 = 1/2 + kν.
+        let courant_limit = 1.0;
+        let mass_bound = |roundings: f64| 2.5 + roundings * courant_limit;
+        let overshoot_bound = |roundings: f64| 0.5 + roundings * courant_limit;
+        assert!(mass_bound(5.0) <= CONSERVATION_CONSTANT, "C_mass must allow k = 5");
+        assert!(CONSERVATION_CONSTANT < mass_bound(6.0), "C_mass must not allow k = 6");
+        assert!(overshoot_bound(5.0) <= OVERSHOOT_CONSTANT, "the margin must allow k = 5");
+        assert!(OVERSHOOT_CONSTANT < overshoot_bound(6.0), "the margin must not allow k = 6");
+
+        assert_eq!(STEP_COUNT_ROUNDING.to_bits(), (4.0 * f64::EPSILON).to_bits(), "it is 4ε");
+        // Four roundings in the reference's quotient and four in the scheme's step, u = ε/2 each.
+        for exponent in 5_u32..=12 {
+            let cells = 1_u32 << exponent;
+            for time in END_TIMES {
+                // The quotient 20 t N / 9 lies `fraction` above an integer.
+                let denominator = 9 * time.denominator;
+                let remainder = (20 * time.numerator * u128::from(cells)).rem_euclid(denominator);
+                let fraction = fraction_to_f64(Fraction { numerator: remainder, denominator });
+                let quotient = 20.0 * fraction_to_f64(time) * f64::from(cells) / 9.0;
+                assert!(
+                    quotient * STEP_COUNT_ROUNDING < fraction,
+                    "1 − 4ε must not lower the step count's ceiling at N = {cells}",
+                );
+            }
+        }
+    }
+
+    /// The square of ‖u₀″‖₁, 4096/27, from its derivation (4 · 32)² · (¼ − s²)² · 4s², s² = 1/12.
+    fn curvature_norm_squared() -> Fraction {
+        // The root x = ½ − s of u₀″ = 32 (6x² − 6x + 1): 6 (¼ − s + s²) − 6 (½ − s) + 1 =
+        // 6 s² − ½, zero for s² = 1/12.
+        let s_squared = Fraction { numerator: 1, denominator: 12 };
+        assert_eq!(12 * s_squared.numerator, s_squared.denominator, "6 s² = ½ at the root");
+        // At x = ½ − s, x (1 − x) = ¼ − s² = 8/48 and (1 − 2x)² = 4 s² = 4/12.
+        let product = Fraction {
+            numerator: s_squared.denominator - 4 * s_squared.numerator,
+            denominator: 4 * s_squared.denominator,
+        };
+        let slope_squared =
+            Fraction { numerator: 4 * s_squared.numerator, denominator: s_squared.denominator };
+        let norm_squared = Fraction {
+            numerator: (4 * 32)
+                * (4 * 32)
+                * product.numerator
+                * product.numerator
+                * slope_squared.numerator,
+            denominator: product.denominator * product.denominator * slope_squared.denominator,
+        };
+        assert_eq!(
+            norm_squared.numerator * 81,
+            12_288 * norm_squared.denominator,
+            "‖u₀″‖₁² must be (64√3/9)² = 12288/81",
+        );
+        norm_squared
+    }
+
+    /// Whether `value` in [8, 16) is √`square` correctly rounded. There `value` = m · 2⁻⁴⁹, and
+    /// it is exactly when (2m − 1)² · den < num · 2¹⁰⁰ < (2m + 1)² · den.
+    fn is_root_correctly_rounded(value: f64, square: Fraction) -> bool {
+        assert!(square.numerator < 1 << 27, "num · 2¹⁰⁰ must fit in u128");
+        assert!(square.denominator < 1 << 19, "(2m + 1)² · den must fit in u128");
+        let bits = value.to_bits();
+        assert_eq!(bits >> 52, 1023 + 3, "the value must be positive and in [8, 16)");
+        let fraction_mask = (1_u64 << 52) - 1;
+        let significand = u128::from((bits & fraction_mask) | (1_u64 << 52));
+        let lower = (2 * significand - 1) * (2 * significand - 1) * square.denominator;
+        let upper = (2 * significand + 1) * (2 * significand + 1) * square.denominator;
+        let target = square.numerator << 100;
+        lower < target && target < upper
+    }
+
+    /// The residual c¹⁰ − 2⁹, with c¹⁰ as ((c²)²)² · c². The subtraction is exact near 2⁹.
+    fn ratio_residual(ratio: f64) -> f64 {
+        assert!(ratio > 1.0, "the error ratio of order 0.9 must be above 1");
+        assert!(ratio < 2.0, "the error ratio of order 0.9 must be below 2");
+        let square = ratio * ratio;
+        let fourth = square * square;
+        let eighth = fourth * fourth;
+        let tenth = eighth * square;
+        assert!(tenth.is_finite(), "c¹⁰ must be finite");
+        tenth - 512.0
+    }
+
+    /// `fraction` as the nearest `f64`; exact for the small, dyadic or not, values used here
+    /// up to one rounding.
+    fn fraction_to_f64(fraction: Fraction) -> f64 {
+        assert!(fraction.denominator > 0, "a fraction must have a positive denominator");
+        let numerator = u32::try_from(fraction.numerator).expect("the numerator fits in u32");
+        let denominator = u32::try_from(fraction.denominator).expect("the denominator fits in u32");
+        f64::from(numerator) / f64::from(denominator)
+    }
+}
