@@ -301,7 +301,7 @@
         "solver::output::tests::header_records_every_version_field",
         "solver::output::tests::blocks_land_at_their_offsets"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-diagnostics",
