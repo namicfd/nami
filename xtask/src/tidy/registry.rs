@@ -231,7 +231,8 @@ pub const RULES: &[Rule] = &[
                  lockfile fails every Bazel run with `--config=ci` (`--lockfile_mode=error`), \
                  and the cargo path never runs Bazel, so this rule is what catches it there. A \
                  tree without the lockfile passes. The entries are found by their text, not by \
-                 parsing the JSON, so an entry written in another form goes unread; the \
+                 parsing the JSON, so a lockfile that holds no entry in this form is reported \
+                 as a whole, at line 0: a new form fails rather than leaving nothing checked. The \
                  lockfile's other inputs, such as `MODULE.bazel` itself, are Bazel's to check.",
         reference: "ADR-20261204-1031",
     },

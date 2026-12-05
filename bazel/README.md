@@ -184,10 +184,10 @@ release configs. crate_universe unifies features across the workspace, as
 changes no code.
 
 `crates/kernels/tests/determinism.rs` pins the bits of the kernels' results on fixed inputs. The
-gates run it under cargo and Bazel in the dev and release-checked profiles. The release profile
-is run by no gate: it passed under both, by hand, when the probe was added and again on
-2026-12-05 (#451). If it fails under one build only, a flag or feature differs, so compare
-`cargo build -vv` with `bazel aquery 'mnemonic("Rustc", ...)'`.
+gates run it under cargo and Bazel in the dev and release-checked profiles. No gate runs the
+release profile: run it by hand, with `bazel test //crates/kernels/... --config=release` and
+`cargo test --release`. If it fails under one build only, a flag or feature differs, so
+compare `cargo build -vv` with `bazel aquery 'mnemonic("Rustc", ...)'`.
 
 ## The ratchet
 

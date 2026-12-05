@@ -1,0 +1,14 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> MODULE.bazel.lock <==
+{
+  "lockFileVersion": 99,
+  "recordedInputs": {
+    "@@//Cargo.toml": "0143e666a02b15303ee849ddc0043560fc3c6723d044fecec41c90ffffaaddb0"
+  }
+}
+==> Cargo.toml <==
+[workspace]
+members = ["crates/demo", "crates/other"]

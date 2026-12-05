@@ -184,9 +184,9 @@ const BAZEL_LOCKFILE_ENTRY: &str = "\"FILE:@@//";
 /// still has that SHA-256 (ADR-20261204-1031). An edit to a `Cargo.toml` or `Cargo.lock`,
 /// even a comment, leaves the lockfile stale, and `--lockfile_mode=error` (`--config=ci`)
 /// then fails every Bazel run; this catches it without Bazel, on the cargo path too. A tree
-/// without the lockfile passes. Known limit: the entries are found by their text, line by
-/// line, not by parsing the JSON, so an entry that `rules_rust` wrote in another form would go
-/// unread.
+/// without the lockfile passes. The entries are found by their text, line by line, not by
+/// parsing the JSON: a lockfile that holds none in this form is reported too, so that a new
+/// form, after a `rules_rust` or Bazel bump, fails here instead of leaving nothing checked.
 pub(crate) fn check_bazel_lockfile(root: &Path) -> io::Result<Vec<Violation>> {
     let lockfile = Path::new(BAZEL_LOCKFILE);
     let text = match fs::read_to_string(root.join(lockfile)) {
@@ -197,10 +197,12 @@ pub(crate) fn check_bazel_lockfile(root: &Path) -> io::Result<Vec<Violation>> {
     let fix = "run `bazel/bazel.sh build --nobuild //...` and commit `MODULE.bazel.lock` (not \
                `bazel mod deps`, which adds entries the build never uses)";
     let mut violations = Vec::new();
+    let mut entries: u32 = 0;
     for (line_index, line) in text.lines().enumerate() {
         let Some(start) = line.find(BAZEL_LOCKFILE_ENTRY) else {
             continue;
         };
+        entries += 1;
         let rest = &line[start + BAZEL_LOCKFILE_ENTRY.len()..];
         let entry = rest.split('"').next().expect("split yields at least one part");
         let line_number = u32::try_from(line_index + 1).expect("fewer than 2^32 lines");
@@ -219,7 +221,18 @@ pub(crate) fn check_bazel_lockfile(root: &Path) -> io::Result<Vec<Violation>> {
         let message = format!("{problem}; {fix}");
         violations.push(Violation::new(lockfile, line_number, "bazel-lockfile-fresh", message));
     }
-    assert!(violations.len() <= text.lines().count(), "at most one violation per line");
+    assert!(
+        violations.len() <= usize::try_from(entries).expect("u32 fits in usize"),
+        "at most one violation per entry"
+    );
+    if entries == 0 {
+        let message = format!(
+            "no line holds an entry `{BAZEL_LOCKFILE_ENTRY}<path> <sha256>\"`, so no digest is \
+             checked; if `rules_rust` now writes its entries in another form, teach this rule \
+             that form"
+        );
+        violations.push(Violation::new(lockfile, 0, "bazel-lockfile-fresh", message));
+    }
     Ok(violations)
 }
 
@@ -339,7 +352,8 @@ mod tests {
 
     // Goal: the lockfile's recorded digests must match the files: no lockfile and a current
     // one pass; an edited, a missing and an outside file, and an entry without a digest, fail,
-    // each on its own line. Method: digests of `a\n` from `sha256sum`.
+    // each on its own line; a lockfile with no entry in the form read fails as a whole.
+    // Method: digests of `a\n` from `sha256sum`.
     #[test]
     fn bazel_lockfile_digests_match_the_files() {
         let scratch = Scratch::new("bazel-lockfile");
@@ -366,5 +380,8 @@ mod tests {
         );
         scratch.write(super::BAZEL_LOCKFILE, &broken);
         assert_eq!(lines(scratch.root()), [1, 2, 3], "missing, outside, no digest");
+        scratch
+            .write(super::BAZEL_LOCKFILE, &format!("{{\n  \"@@//Cargo.toml\": \"{digest}\"\n}}\n"));
+        assert_eq!(lines(scratch.root()), [0], "entries in another form check nothing");
     }
 }
