@@ -276,8 +276,8 @@ pub const RULES: &[Rule] = &[
                  which a test holds to `.github/CODEOWNERS`). The file is tokenized, \
                  comments and a docstring dropped, and must be exactly \
                  `load(\"//bazel:cargo_package.bzl\", \"cargo_package\")` and \
-                 `cargo_package(...)` with `name` as a string and `workspace_deps`, `data` \
-                 and `test_data` as lists of strings: no \
+                 `cargo_package(...)` with `name` as a string and `workspace_deps`, \
+                 `workspace_dev_deps`, `data` and `test_data` as lists of strings: no \
                  `run_tests`, `test_env` or `test_tags`, no other rule or macro, no \
                  expression. A string with a backslash is reported, since tidy does not \
                  decode escapes. Not seen: `.bazelignore`, `.bazelrc` and the `bazel/` macros, \
