@@ -22,9 +22,15 @@ shift 2
 
 checkout="$TEST_TMPDIR/checkout"
 mkdir -p "$checkout"
-# Copy the data, not the two binaries.
+# Copy the data, not the two binaries, with the files' modes and times. The directories come
+# first, writable: `cp --parents` gives a directory it creates its source's mode, and a read-only
+# one would refuse the next file.
+files="$TEST_TMPDIR/files"
 (cd "$runfiles" && find -L . -type f ! -path "./$test_relative" ! -path "./$xtask_relative" \
-  -print0 | cpio --null --quiet -pdmL "$checkout")
+  -print0 > "$files")
+(cd "$checkout" && sed -z 's|/[^/]*$||' "$files" | xargs -0 -r mkdir -p)
+(cd "$runfiles" && xargs -0 -r cp -L --parents --preserve=mode,timestamps -t "$checkout" \
+  < "$files")
 
 # git must not find a repository above the copy: the output base may sit inside a checkout.
 export GIT_CEILING_DIRECTORIES="$TEST_TMPDIR"

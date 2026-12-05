@@ -15,7 +15,12 @@ shift
 
 checkout="$TEST_TMPDIR/checkout"
 mkdir -p "$checkout"
-(find -L . -type f ! -path "./$tool_relative" -print0 | cpio --null --quiet -pdmL "$checkout")
+# Copy the data, not the tool, as xtask_test.sh does: the directories first, writable, then the
+# files with their modes and times.
+files="$TEST_TMPDIR/files"
+find -L . -type f ! -path "./$tool_relative" -print0 > "$files"
+(cd "$checkout" && sed -z 's|/[^/]*$||' "$files" | xargs -0 -r mkdir -p)
+xargs -0 -r cp -L --parents --preserve=mode,timestamps -t "$checkout" < "$files"
 
 # git must not find a repository above the copy: the output base may sit inside a checkout.
 export GIT_CEILING_DIRECTORIES="$TEST_TMPDIR"
