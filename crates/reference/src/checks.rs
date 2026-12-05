@@ -5,7 +5,8 @@
 //! ([`SPEEDS`]) and at every resolution of the case, and fails with one `ERROR` line (ADR-0007,
 //! Rules for writing references). A correct scheme of a 1D conservation law passes the generic
 //! checks that its properties select ([`select`]), and they show whether a given scheme does;
-//! what they compare with is the scheme's own runs, never an exact solution:
+//! what they compare with is the scheme's own runs and the problem's data (the step count's
+//! bounds, |a|, the initial averages), never an exact solution:
 //!
 //! - **finite first:** every value a run produces is finite, so that no comparison passes on a NaN
 //!   (`invariants`);
@@ -173,8 +174,8 @@ impl Case {
 /// A correct scheme of a conservation law in flux-difference form takes its steps, conserves,
 /// is deterministic, mirror- and rotation-symmetric, and bounds its wave speed, so those checks
 /// always run: they show whether a given scheme does. A correct monotone scheme also obeys the
-/// maximum principle. The observed order and the
-/// boundary checks compare with an exact solution and come with the system's references.
+/// maximum principle. The observed order and the boundary checks compare with an exact
+/// solution and come with the system's references.
 ///
 /// A monotone scheme is at most first order (Harten, Hyman and Lax, Comm. Pure Appl. Math. 29,
 /// 1976), so properties that claim both are refused.

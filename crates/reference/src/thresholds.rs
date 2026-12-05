@@ -376,6 +376,12 @@ mod tests {
                 // The quotient 20 t N / 9 lies `fraction` above an integer.
                 let denominator = 9 * time.denominator;
                 let remainder = (20 * time.numerator * u128::from(cells)).rem_euclid(denominator);
+                // At least 1/9 from a whole number on either side, exactly.
+                assert!(9 * remainder >= denominator, "Q lies 1/9 or more above a whole number");
+                assert!(
+                    9 * (denominator - remainder) >= denominator,
+                    "Q lies 1/9 or more below a whole number",
+                );
                 let fraction = fraction_to_f64(Fraction { numerator: remainder, denominator });
                 let quotient = 20.0 * fraction_to_f64(time) * f64::from(cells) / 9.0;
                 assert!(

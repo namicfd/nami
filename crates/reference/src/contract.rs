@@ -24,11 +24,6 @@ pub enum Axis {
     AlongZ,
 }
 
-impl Axis {
-    /// The three axes, x first.
-    pub const ALL: [Self; 3] = [Self::AlongX, Self::AlongY, Self::AlongZ];
-}
-
 impl fmt::Display for Axis {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let letter = match self {
