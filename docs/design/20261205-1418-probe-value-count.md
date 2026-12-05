@@ -45,7 +45,7 @@ are checked by hand. No mechanism counts the probe's checks; there is nothing to
 
 ## Consequences
 
-The probe can grow without an ADR. ADR-20261204-1031's list of values stays as the record of
+The probe can grow without amending ADR-20261204-1031. ADR-20261204-1031's list of values stays as the record of
 what was measured then.
 
 ## Alternatives considered
