@@ -85,10 +85,25 @@ def _dylint_aspect_impl(target, ctx):
     env["DYLINT_TOML"] = ""
     env["DYLINT_LIBS"] = '["${{pwd}}/{}"]'.format(library.path)
     # The driver and the library link against the compiler's shared library.
-    env["LD_LIBRARY_PATH"] = "${{pwd}}/{}".format(toolchain.rustc_lib.to_list()[0].dirname)
+    rustc_lib_dir = "${{pwd}}/{}".format(toolchain.rustc_lib.to_list()[0].dirname)
+    extra_inputs = [library]
+    macos = ctx.attr._macos[platform_common.ConstraintValueInfo]
+    if ctx.target_platform_has_constraint(macos):
+        # macOS drops DYLD_* variables when it starts a protected binary, such as the
+        # sandbox-exec that Bazel's sandbox runs the action in, so the process wrapper sets
+        # DYLD_LIBRARY_PATH itself, from a file, when it starts the driver.
+        env_file = ctx.actions.declare_file(
+            ctx.label.name + ".dylint.env",
+            sibling = crate_info.output,
+        )
+        ctx.actions.write(env_file, "DYLD_LIBRARY_PATH={}\n".format(rustc_lib_dir))
+        args.process_wrapper_flags.add("--env-file", env_file)
+        extra_inputs.append(env_file)
+    else:
+        env["LD_LIBRARY_PATH"] = rustc_lib_dir
     ctx.actions.run(
         executable = ctx.executable._process_wrapper,
-        inputs = depset([library], transitive = [compile_inputs, toolchain.rustc_lib]),
+        inputs = depset(extra_inputs, transitive = [compile_inputs, toolchain.rustc_lib]),
         outputs = [marker],
         env = env,
         tools = [driver],
@@ -114,9 +129,12 @@ dylint_aspect = aspect(
             default = Label("@rules_rust//rust/settings:extra_rustc_flag"),
         ),
         "_library": attr.label(
-            default = Label("//lints:nami_lints_for_driver"),
+            default = Label("//lints:nami_lints_for_platform"),
             allow_single_file = True,
             cfg = "exec",
+        ),
+        "_macos": attr.label(
+            default = Label("@platforms//os:macos"),
         ),
         "_per_crate_rustc_flag": attr.label(
             default = Label("@rules_rust//rust/settings:per_crate_rustc_flag"),
