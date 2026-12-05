@@ -48,8 +48,9 @@ parked and is superseded: ADR-20261204-1959 asks for the least machinery.
    a repository secret. The model job names only `CLAUDE_CODE_OAUTH_TOKEN`, and the post job
    only `NAMI_REVIEWER_PRIVATE_KEY`. **The trade-off, accepted by the maintainer on
    2026-12-05:** the environment no longer separates the model job, which reads the PR, from
-   the app's key. Both secrets are open to every job of `review.yml` on `main`; what keeps the
-   key out of the model job is the job's text, which the code owner reviews.
+   the app's key. Both secrets are open to any job on `main`, in any workflow, that names
+   `nami-reviewer`; what keeps the key out of the model job, and every other job out of the
+   environment, is the workflows' text, which the code owner reviews (`.github/` is owned).
 3. **The federation rule matches the environment.** With an environment named, GitHub's OIDC
    subject is `repo:namicfd@360887709/nami@1470964610:environment:nami-reviewer` (the
    repository's immutable subject) instead of `…:ref:refs/heads/main`. The rule becomes a

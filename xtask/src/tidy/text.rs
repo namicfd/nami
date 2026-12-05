@@ -1227,14 +1227,13 @@ fn key_job_shape(
 /// app's key but never sets `NAMI_AGENT_PERMISSIONS` (ADR-0023, rule 2).
 fn key_job_permissions(job_line: usize, block: &[(usize, usize, &str)]) -> Option<(usize, String)> {
     let sets = ["NAMI_AGENT_PERMISSIONS:", "NAMI_AGENT_PERMISSIONS=", "NAMI_AGENT_PERMISSIONS\":"];
+    assert!(block.iter().all(|line| line.0 > job_line), "a job's lines follow its key");
+    assert!(!block.is_empty(), "a job that names a secret has lines");
     let narrowed = block.iter().any(|&(_, _, text)| sets.iter().any(|set| text.contains(set)));
     let message = "a job that names a secret never sets `NAMI_AGENT_PERMISSIONS`, so its token \
                    is not narrowed; set it to what the app's identity is needed for where the \
                    job runs `xtask/agent-token.sh` (ADR-0023, rule 2)";
-    assert!(message.contains("ADR-0023"), "the report cites why");
-    let report = (!narrowed).then(|| (job_line, message.to_owned()));
-    assert!(report.as_ref().is_none_or(|(line, _)| *line == job_line), "on the job's line");
-    report
+    (!narrowed).then(|| (job_line, message.to_owned()))
 }
 
 /// What `code` reads that leads to a PR's code, in any case, with an index read as a field
@@ -2234,6 +2233,14 @@ mod tests {
         let other = model.replace("secrets.CLAUDE_CODE_OAUTH_TOKEN", "secrets.API_KEY");
         assert_eq!(key_job_lines(&other), [3]);
         assert!(key_job_reports(&other)[0].1.contains("`NAMI_AGENT_PERMISSIONS`"));
+        // Beside an app's key, the token exempts nothing: the job must narrow the key's token,
+        // and the second secret is reported too.
+        let token = "          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n";
+        let key = "          KEY: ${{ secrets.NAMI_REVIEWER_PRIVATE_KEY }}\n";
+        let both = model.replace(token, &format!("{token}{key}"));
+        let reports = key_job_reports(&both);
+        assert!(reports.iter().any(|(_, text)| text.contains("`NAMI_AGENT_PERMISSIONS`")));
+        assert!(reports.iter().any(|(_, text)| text.contains("second secret")), "{reports:?}");
     }
 
     // Goal: a key job may run on `workflow_run`, `schedule` and a `push` to `main` only; any
