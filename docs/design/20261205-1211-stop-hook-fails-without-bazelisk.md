@@ -4,8 +4,9 @@
 - Deciders: maintainer
 - Amends: ADR-20261204-1031 (point 6.1, "where the checkout has `MODULE.bazel` and bazelisk is
   installed" and "where Bazel is missing it runs `just check dylint` and says so when it
-  blocks"; Enforcement, "an untracked executable at `tools-local/bazelisk` or on `PATH`
-  switches the gate to Bazel only when it is the pinned binary")
+  blocks"; Consequences, "Bazelisk is pinned by sha256", "an untracked executable at
+  `tools-local/bazelisk` or on `PATH` switches the gate to Bazel only when it is the pinned
+  binary")
 - Summary: In a checkout with a Bazel build (`MODULE.bazel`), the Claude Code stop hook runs
   `bazel/check.sh`, and fails, naming the pinned bazelisk and where to install it, when no
   bazelisk with the pinned sha256 is on `PATH` or in `tools-local/`; it never falls back to
@@ -39,8 +40,7 @@ fails hard there instead (ADR-20261204-1959: fail hard, one path, least machiner
 ## Enforcement
 
 - `GateRun::choose` in `xtask/src/hook.rs`; its unit test
-  `the_gate_runs_with_bazel_where_the_checkout_has_a_bazel_build` covers no build, no
-  bazelisk, a bazelisk that is not executable, one with another sha256, and the pinned one on
+  `the_gate_runs_with_bazel_only_where_it_can` covers no build, no bazelisk, a bazelisk that is not executable, one with another sha256, and the pinned one on
   `PATH` and in `tools-local/`, and checks that the failure names the fix.
   `a_bazel_build_without_bazelisk_fails_the_stop` in `xtask/tests/checkout.rs` runs the hook
   in a scratch checkout with `MODULE.bazel` and no bazelisk on `PATH`: the stop is blocked

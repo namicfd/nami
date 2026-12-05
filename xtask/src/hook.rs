@@ -1874,7 +1874,7 @@ mod tests {
     // stand-in bazelisk, judged once against the real pin, which it cannot match, and once
     // against a pin of its own bytes.
     #[test]
-    fn the_gate_runs_with_bazel_where_the_checkout_has_a_bazel_build() {
+    fn the_gate_runs_with_bazel_only_where_it_can() {
         let scratch = Scratch::new("hook-gate-run");
         let root = scratch.root();
         let bin = root.join("bin");
