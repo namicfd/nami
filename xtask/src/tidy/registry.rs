@@ -220,13 +220,13 @@ pub const RULES: &[Rule] = &[
                  `lints/ui/`, whose files are compiler test input. It also reads an `assert!` \
                  inside another macro's tokens, such as a `macro_rules!` body or a closure in \
                  another `assert!`'s condition, where a metavariable `$a` reads as `a` and a \
-                 repetition with a separator reads as written out twice: `assert!($($c)&&+)` \
-                 is a conjunction, but not when a logical or joins it to the rest of the \
-                 condition. Not read: `debug_assert!`, a condition that does not parse as an \
-                 expression, and \
-                 a condition bound to a name first, as in `let both = a && b; assert!(both)`, \
-                 and an `assert!` inside a macro's tokens spelt as a raw identifier, \
-                 `r#assert!`.",
+                 repetition with a separator, at any depth, reads as written out twice: \
+                 `assert!($($c)&&+)` is a conjunction, but not when a logical or joins it to \
+                 the rest of the condition, and `assert!($x == [$($e),*])` an equality. Not \
+                 read: `debug_assert!`, a condition that does not parse as an expression, such \
+                 as a repetition whose operator an `=` joins, `$($c)*==1`, a condition \
+                 bound to a name first, as in `let both = a && b; assert!(both)`, and an \
+                 `assert!` inside a macro's tokens spelt as a raw identifier, `r#assert!`.",
         reference: "TIGER_STYLE.md, Assertions",
     },
     Rule {
