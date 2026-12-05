@@ -18,3 +18,8 @@ jobs:
           cargo mutants --test-tool nextest \
             --cargo-arg=--locked --no-shuffle
           echo "run 'cargo test' to see it"
+      - name: Gamma
+        run: |
+          cargo gamma list mutants --json > mutants.json
+          cargo gamma run --whole-test-binaries \
+            --cargo-arg=--locked --min-score 100

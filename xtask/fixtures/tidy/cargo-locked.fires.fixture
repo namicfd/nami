@@ -1,5 +1,5 @@
 # path: .github/workflows/example.yml
-# A cargo command that may rewrite Cargo.lock: no `--locked`, and a mutants run without it.
+# A cargo command that may rewrite Cargo.lock: no `--locked`, and mutants runs without it.
 name: example
 
 on: push
@@ -13,3 +13,5 @@ jobs:
         run: |
           cargo mutants --test-tool nextest \
             --no-shuffle
+      - name: Gamma
+        run: cargo gamma run --whole-test-binaries --min-score 100

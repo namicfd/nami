@@ -643,8 +643,8 @@ fn without_comment(value: &str) -> &str {
 const CARGO_LOCKED: &str = "cargo-locked";
 
 /// Reports every cargo command in the workflow, composite action or justfile `text` that may
-/// rewrite `Cargo.lock` instead of failing: one without `--locked`, or a `cargo mutants` run
-/// without `--cargo-arg=--locked` (ADR-0001).
+/// rewrite `Cargo.lock` instead of failing: one without `--locked`, or a `cargo mutants` or
+/// `cargo gamma` run without `--cargo-arg=--locked` (ADR-0001).
 ///
 /// Tidy adds no crate for a shell or YAML parser (ADR-0001), so this reads words. A command is the
 /// words after a word `cargo`, alone or after `(` or `@`, outside quotes, up to `|`, `||`, `&&`,
@@ -743,9 +743,11 @@ fn quote_after(before: Option<char>, text: &str) -> Option<char> {
 }
 
 /// Why the cargo command whose arguments start `rest` may rewrite `Cargo.lock`, or `None` if
-/// it cannot. `cargo xtask` is the alias in `.cargo/config.toml`, which passes `--locked`, and
-/// `cargo mutants --list` builds nothing. The words after `--` go to the program that cargo
-/// runs, not to cargo.
+/// it cannot or is exempt. `cargo xtask` is the alias in `.cargo/config.toml`, which passes
+/// `--locked`, and `cargo mutants --list` builds nothing. `cargo gamma list` is exempt: it
+/// refuses `--locked` and has no `--cargo-arg`, so no form of it could pass
+/// (ADR-20261204-1926, point 12). The words after `--` go to the program that cargo runs, not
+/// to cargo.
 fn unlocked_message(rest: &[(usize, &str)]) -> Option<&'static str> {
     assert!(rest.iter().all(|&(_, word)| !word.is_empty()), "words have text");
     let mut arguments = Vec::new();
@@ -760,7 +762,8 @@ fn unlocked_message(rest: &[(usize, &str)]) -> Option<&'static str> {
         }
     }
     assert!(!arguments.contains(&"--"), "the program's arguments are not cargo's");
-    let subcommand = arguments.iter().find(|argument| !argument.starts_with(['-', '+']));
+    let mut commands = arguments.iter().filter(|argument| !argument.starts_with(['-', '+']));
+    let subcommand = commands.next();
     match subcommand {
         Some(&"xtask") => None,
         Some(&"mutants") => (!arguments.contains(&"--list")
@@ -769,6 +772,13 @@ fn unlocked_message(rest: &[(usize, &str)]) -> Option<&'static str> {
             "`cargo mutants` without `--cargo-arg=--locked` lets its builds and test runs \
              rewrite `Cargo.lock` instead of failing; add `--cargo-arg=--locked`, which it \
              passes to each of them (ADR-0001)",
+        ),
+        Some(&"gamma") => (commands.next() != Some(&"list")
+            && !arguments.contains(&"--cargo-arg=--locked"))
+        .then_some(
+            "`cargo gamma` without `--cargo-arg=--locked` lets its builds resolve crates \
+             from the network; add `--cargo-arg=--locked`, which gamma turns into `--offline` \
+             for its builds and test runs (ADR-0001)",
         ),
         _ => (!arguments.contains(&"--locked")).then_some(
             "a cargo command without `--locked` may rewrite `Cargo.lock` instead of failing; \
@@ -2098,8 +2108,8 @@ mod tests {
         assert_eq!(unlocked_lines("cargo test \\\n\ncargo b --locked\n"), [1]);
     }
 
-    // Goal: `cargo xtask` and `cargo mutants --list` are exempt; any other `cargo mutants` run
-    // needs `--cargo-arg=--locked`, and is told so.
+    // Goal: `cargo xtask`, `cargo mutants --list` and `cargo gamma list` are exempt; any other
+    // `cargo mutants` or `cargo gamma` run needs `--cargo-arg=--locked`, and is told so.
     #[test]
     fn cargo_xtask_and_mutants_listings_are_exempt() {
         let none = Vec::<u32>::new();
@@ -2107,6 +2117,12 @@ mod tests {
         assert_eq!(unlocked_lines("cargo mutants --in-diff pr.diff --list\n"), none);
         assert_eq!(unlocked_lines("cargo mutants --cargo-arg=--locked\n"), none);
         assert_eq!(unlocked_lines("cargo mutants --locked\n"), [1]);
+        assert_eq!(unlocked_lines("cargo gamma list mutants --json\n"), none);
+        assert_eq!(unlocked_lines("cargo gamma run --cargo-arg=--locked\n"), none);
+        assert_eq!(unlocked_lines("cargo gamma run --locked\n"), [1]);
+        assert_eq!(unlocked_lines("cargo gamma run --re list\n"), [1], "list as a value");
+        let gamma = super::check_cargo_locked(Path::new("justfile"), "cargo gamma run\n");
+        assert!(gamma[0].message.contains("`cargo gamma` without"), "{gamma:?}");
         let violations =
             super::check_cargo_locked(Path::new("justfile"), "cargo mutants\ncargo nextest\n");
         assert!(violations[0].message.contains("add `--cargo-arg=--locked`"));

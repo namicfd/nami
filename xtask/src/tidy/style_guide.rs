@@ -49,7 +49,7 @@ const REFERENCE: &str = "(TIGER_STYLE.md, How rules are enforced)";
 /// Words and phrases, in lower case, that name a checking tool. Rule prose that names one is
 /// describing what the tool sees, which belongs in the registry (`doc-tool-name`). `just` is
 /// left out: it is an everyday English word.
-const TOOL_NAMES: [&str; 13] = [
+const TOOL_NAMES: [&str; 15] = [
     "tidy",
     "clippy",
     "dylint",
@@ -62,6 +62,8 @@ const TOOL_NAMES: [&str; 13] = [
     "cargo deny",
     "cargo-mutants",
     "cargo mutants",
+    "cargo-gamma",
+    "cargo gamma",
     "the lint",
 ];
 
@@ -902,6 +904,16 @@ mod tests {
         assert!(violations[0].message.contains("`the lint`"), "{}", violations[0].message);
         assert!(violations[0].message.contains("registry.rs"), "names where the text goes");
         assert!(violations[0].message.ends_with("(TIGER_STYLE.md, How rules are enforced)"));
+    }
+
+    // Goal: the nightly's mutation tool is a tool name in rule prose, under both its names.
+    #[test]
+    fn the_mutation_tool_is_a_tool_name() {
+        let text =
+            "## Rules\n\n- Run `cargo gamma run`. `[review]`\n- And cargo-gamma. `[review]`\n";
+        assert_eq!(tool_names(text), [3, 4], "`cargo gamma` and `cargo-gamma` are reported");
+        let violations = check_tool_names(Path::new("docs/TIGER_STYLE.md"), text);
+        assert!(violations[0].message.contains("`cargo gamma`"), "{}", violations[0].message);
     }
 
     // Goal: a rule line whose backticks do not pair up is reported once, whatever it names, so

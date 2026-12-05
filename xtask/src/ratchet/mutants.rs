@@ -8,9 +8,13 @@
 //!
 //! **Off in CI.** CI runs the ratchet with `--no-mutants`, on pull requests and in the merge
 //! queue (ADR-20261204-2002): mutation testing is then no part of the verdict, which says so
-//! in a note. The nightly `mutants (full)` run tests `xtask`'s rule code after merge, and nothing
-//! in CI the lint library's. A local run
-//! without the flag still runs and judges everything below.
+//! in a note. The nightly `mutants (full)` run tests the rule code of `xtask` and of the lint
+//! library after merge, with cargo-gamma (ADR-20261204-1926). What follows describes a run
+//! without the flag, which fails: it calls cargo-mutants, which the setup action does not
+//! install, and tidy's tests refuse `NAMI_UNMUTATED_ROOT` outside gamma's copy
+//! (`tidy::unmutated`), so the `xtask` baseline fails. ADR-20261204-1926, point 3, leaves
+//! this path to a follow-up that removes it, unless the ADR that brings per-PR runs back ports
+//! it to gamma.
 //!
 //! cargo-mutants runs the head's tests, so it runs in the observing job ([`observe`]), which
 //! records its exit code, the number of mutants it listed, `outcomes.json` and `missed.txt`.
@@ -705,8 +709,8 @@ fn null_step(inputs: &Inputs<'_>, starts: &Starts, verdict: &mut Verdict) {
 /// The note of a verdict judged with `--no-mutants`.
 pub(crate) const NO_MUTANTS: &str = "Mutation testing is off (`--no-mutants`), and no part of \
                                      this verdict: the nightly `mutants (full)` run tests \
-                                     `xtask`'s rule code after merge, and nothing in CI \
-                                     tests the lint library's (ADR-20261204-2002).";
+                                     the rule code of `xtask` and the lint library after \
+                                     merge (ADR-20261204-2002, ADR-20261204-1926).";
 
 /// Why the mutation steps skip without evidence.
 const NO_EVIDENCE: &str =
@@ -973,8 +977,8 @@ fn run_mutants(
             .map_err(|error| format!("cannot clear {}: {error}", output_directory.display()))?;
     }
     let directory = head.join(workspace.directory);
-    // The head's tidy tests read this checkout instead of cargo-mutants' copy, which holds the
-    // mutant and its marker (`crate::UNMUTATED_ROOT`).
+    // Names the unmutated checkout for the head's tidy tests, which refuse it in cargo-mutants'
+    // copy (`crate::UNMUTATED_ROOT`), so this path fails (ADR-20261204-1926, point 3).
     let unmutated = absolute(head)
         .map_err(|error| format!("cannot name the head as an absolute path: {error}"))?;
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);

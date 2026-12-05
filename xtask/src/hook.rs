@@ -214,6 +214,7 @@ impl Event {
 
 /// Runs the hook named `event_name`, reading its JSON payload from stdin, on the checkout the
 /// payload is about (see [`hook_root`]).
+// #[gamma::skip(reason = "process glue (stdin, env, exit codes); everything it calls is tested")]
 pub fn run(event_name: &str) -> ExitCode {
     let Some(event) = Event::parse(event_name) else {
         eprintln!(
@@ -517,6 +518,7 @@ fn output_log(root: &Path, purpose: &str) -> PathBuf {
 /// Handles `PostToolUse` for an edit in the checkout at `root`.
 ///
 /// In another worktree, its own code formats and checks the file first, within one budget.
+// #[gamma::skip(reason = "process glue (stdin, env, exit codes); everything it calls is tested")]
 fn post_edit(root: &Path, payload: &str) -> ExitCode {
     // One budget for all of the worktree's own work, so that the fallback in `check_edit`
     // always has time before the hook's timeout.

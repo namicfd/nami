@@ -1,28 +1,29 @@
 //! Test support: the tree that tidy's tests over the whole workspace read.
 //!
-//! cargo-mutants (27.1.0) tests each mutant in a copy of the checkout, in a temporary directory
-//! named `cargo-mutants-<name>-<random>.tmp`, and marks the mutated line with the comment
-//! `/* ~ changed by cargo-mutants ~ */`. That comment can push the line past the length limit.
-//! A test that runs tidy over the copy then fails although nothing noticed the mutant's
-//! behaviour, and the mutant counts as caught. So, in such a copy, those tests read the
-//! checkout that cargo-mutants copied, which [`UNMUTATED_ROOT`] names: the mutant is still in
-//! the tidy code that the test runs, and only the tree it reads is the unmutated one.
+//! cargo-gamma (0.8.0) tests mutants in one copy of the checkout, its scratch workspace at
+//! `<cache>/cargo-gamma/<16 hex digits>/workspace`, where every file with mutants is rewritten
+//! into a schema that holds all of them behind a runtime switch. A test that runs tidy over the
+//! copy reads that instrumented text, which tidy refuses, so the test fails before any mutant
+//! runs: gamma's baseline fails. So, in such a copy, those tests read the checkout that gamma
+//! copied, which [`UNMUTATED_ROOT`] names: the mutant is still in the tidy code that the test
+//! runs, and only the tree it reads is the unmutated one (ADR-20261204-1926, point 9). So a
+//! mutant counts as caught only when a test notices its behaviour, never because of the text a
+//! tool wrote into the tree.
 //!
-//! The switch holds only in a cargo-mutants copy. Anywhere else the tests read the workspace on
-//! disk, and a set [`UNMUTATED_ROOT`] fails them, so that the variable can never point a normal
-//! test run at another, clean tree. A cargo-mutants copy without the variable fails them too:
-//! cargo-mutants 27.1.0 sets no variable of its own in the tests' environment that would say
-//! where the checkout is, and reading the copy would count marker-only catches again.
+//! The switch holds only in a gamma copy. Anywhere else the tests read the workspace on disk,
+//! and a set [`UNMUTATED_ROOT`] fails them, so that the variable can never point a normal test
+//! run at another, clean tree. A gamma copy without the variable fails them too: gamma sets no
+//! variable in the tests' environment that names the checkout.
 //!
 //! Known limits, none of them reachable from CI, where the variable is always the root of the
-//! checkout that the run copies from (all of it, or only `lints/` in the ratchet's run for the
-//! lint library, whose tests do not read the variable) and no run uses `--in-place`:
-//! - a copy is told by its directory name only, so a checkout named `cargo-mutants-*.tmp` with the
+//! checkout that the nightly run copies from (all of it, or only `lints/` in the shards of the
+//! lint library, whose tests do not read the variable) and no run passes `--cache-dir`:
+//! - a copy is told by its path only, so a checkout at `.../cargo-gamma/<hex>/workspace` with the
 //!   variable set reads the tree it names;
 //! - any checkout's root is accepted, so a local run that names another worktree, or a symlink to
 //!   the copy, reads that tree;
-//! - `cargo mutants --in-place` mutates the checkout itself, which is no copy: with the variable
-//!   set the tests fail, and without it they read the marked tree as before.
+//! - `--cache-dir` moves the copy elsewhere, where it is no copy by its path: with the variable set
+//!   the tests fail, and without it they read the instrumented tree and fail.
 
 use std::env;
 use std::ffi::OsStr;
@@ -30,15 +31,17 @@ use std::path::{Path, PathBuf};
 
 use crate::UNMUTATED_ROOT;
 
-/// The start of the name of the temporary directory that cargo-mutants copies the tree to
-/// (`BuildDir::copy_from` in cargo-mutants 27.1.0).
-const COPY_PREFIX: &str = "cargo-mutants-";
+/// The name of gamma's scratch workspace, the copy of the checkout.
+const COPY_NAME: &str = "workspace";
 
-/// The end of that name (`copy_tree` in cargo-mutants 27.1.0).
-const COPY_SUFFIX: &str = ".tmp";
+/// The name of gamma's cache directory, two levels above the copy.
+const CACHE_NAME: &str = "cargo-gamma";
+
+/// The number of lowercase hexadecimal digits that name the campaign between them.
+const CAMPAIGN_DIGITS: usize = 16;
 
 /// The tree that tidy's tests over the workspace read: the workspace on disk, or, in a
-/// cargo-mutants copy, the checkout that [`UNMUTATED_ROOT`] names.
+/// cargo-gamma copy, the checkout that [`UNMUTATED_ROOT`] names.
 ///
 /// # Panics
 ///
@@ -53,15 +56,28 @@ pub(crate) fn tidied_root() -> PathBuf {
     root
 }
 
-/// Whether `workspace` is a copy that cargo-mutants made to test mutants in.
+/// Whether `workspace` is the copy that cargo-gamma made to test mutants in:
+/// `.../cargo-gamma/<16 lowercase hex digits>/workspace`.
 fn is_mutants_copy(workspace: &Path) -> bool {
     assert!(workspace.is_absolute(), "the workspace is an absolute path");
-    let name = workspace.file_name().and_then(OsStr::to_str);
-    name.is_some_and(|text| text.starts_with(COPY_PREFIX) && text.ends_with(COPY_SUFFIX))
+    let campaign = workspace.parent();
+    let cache = campaign.and_then(Path::parent);
+    let hex = |text: &str| {
+        text.len() == CAMPAIGN_DIGITS
+            && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    };
+    name(Some(workspace)) == Some(COPY_NAME)
+        && name(campaign).is_some_and(hex)
+        && name(cache) == Some(CACHE_NAME)
+}
+
+/// The last component of `path` as text, if there is a path and its last component is UTF-8.
+fn name(path: Option<&Path>) -> Option<&str> {
+    path.and_then(Path::file_name).and_then(OsStr::to_str)
 }
 
 /// The tree to read, given the workspace that the tests run in and the value of
-/// [`UNMUTATED_ROOT`]: the workspace itself outside a cargo-mutants copy, and the named checkout
+/// [`UNMUTATED_ROOT`]: the workspace itself outside a cargo-gamma copy, and the named checkout
 /// inside one. Refused: the variable set outside a copy, a copy without it, and a value that is
 /// relative, the copy itself, or not the root of a checkout.
 pub(crate) fn tree_to_read(workspace: &Path, unmutated: Option<&OsStr>) -> Result<PathBuf, String> {
@@ -71,9 +87,9 @@ pub(crate) fn tree_to_read(workspace: &Path, unmutated: Option<&OsStr>) -> Resul
     let Some(value) = unmutated else {
         return if copy {
             Err(format!(
-                "{shown} is a cargo-mutants copy, and {UNMUTATED_ROOT} is not set; set it to the \
-                 absolute path of the checkout that cargo-mutants copies, as in \
-                 `{UNMUTATED_ROOT}=\"$PWD\" cargo mutants ...` run at its root"
+                "{shown} is a cargo-gamma copy, and {UNMUTATED_ROOT} is not set; set it to the \
+                 absolute path of the checkout that cargo-gamma copies, as in \
+                 `{UNMUTATED_ROOT}=\"$PWD\" cargo gamma run ...` run at its root"
             ))
         } else {
             Ok(workspace.to_path_buf())
@@ -82,7 +98,7 @@ pub(crate) fn tree_to_read(workspace: &Path, unmutated: Option<&OsStr>) -> Resul
     let root = Path::new(value);
     if !copy {
         return Err(format!(
-            "{UNMUTATED_ROOT} is set to {}, but {shown} is not a cargo-mutants copy; the \
+            "{UNMUTATED_ROOT} is set to {}, but {shown} is not a cargo-gamma copy; the \
              variable is only for mutation runs, so unset it",
             root.display()
         ));
@@ -111,17 +127,18 @@ mod tests {
     use crate::UNMUTATED_ROOT;
     use crate::tidy::scratch::Scratch;
 
-    // Goal: the switch holds only in a cargo-mutants copy that names the unmutated checkout.
+    // Goal: the switch holds only in a cargo-gamma copy that names the unmutated checkout.
     // Outside a copy the tests read the workspace as it is, and the variable cannot change
     // that; inside one they read the named checkout, and nothing else is accepted.
     #[test]
     fn only_a_mutants_copy_reads_the_unmutated_checkout() {
         let scratch = Scratch::new("unmutated");
         let checkout = scratch.root().join("checkout");
-        let copy = scratch.root().join("cargo-mutants-checkout-Ab12Cd.tmp");
-        for root in [&checkout, &copy] {
-            scratch.write(&format!("{}/Cargo.toml", name(root)), "[workspace]\n");
-            scratch.write(&format!("{}/xtask/Cargo.toml", name(root)), "[package]\n");
+        let copy_name = "cargo-gamma/16e2e14ea32533a6/workspace";
+        let copy = scratch.root().join(copy_name);
+        for root in ["checkout", copy_name] {
+            scratch.write(&format!("{root}/Cargo.toml"), "[workspace]\n");
+            scratch.write(&format!("{root}/xtask/Cargo.toml"), "[package]\n");
         }
         let unmutated = Some(checkout.as_os_str());
         assert_eq!(tree_to_read(&checkout, None), Ok(checkout.clone()), "a normal test run");
@@ -138,16 +155,17 @@ mod tests {
         refused(&copy, Some(scratch.root().as_os_str()), "a directory that is not a checkout");
         let nested = checkout.join("xtask");
         refused(&copy, Some(nested.as_os_str()), "a directory inside the checkout");
-        // Only the name that cargo-mutants gives its copies counts, with both of its ends.
-        for name in ["cargo-mutants-checkout", "checkout.tmp", "a-cargo-mutants-b.tmp"] {
-            let other = scratch.root().join(name);
-            assert_eq!(tree_to_read(&other, None), Ok(other.clone()), "{name} is no copy");
+        // Only the path that gamma gives its copy counts, with all three of its names.
+        for path in [
+            "cargo-gamma/16e2e14ea32533a6/copy",
+            "cargo-gamma/16e2e14ea32533a/workspace",
+            "cargo-gamma/16E2E14EA32533A6/workspace",
+            "cargo-gamma/16e2e14ea32533g6/workspace",
+            "cache/16e2e14ea32533a6/workspace",
+            "cargo-mutants-checkout-Ab12Cd.tmp",
+        ] {
+            let other = scratch.root().join(path);
+            assert_eq!(tree_to_read(&other, None), Ok(other.clone()), "{path} is no copy");
         }
-    }
-
-    /// The last component of `root`, which the scratch tree writes below.
-    fn name(root: &Path) -> &str {
-        let name = root.file_name().and_then(OsStr::to_str);
-        name.expect("a scratch directory has a UTF-8 name")
     }
 }

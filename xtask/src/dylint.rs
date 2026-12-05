@@ -69,6 +69,7 @@ pub fn arguments() -> Vec<String> {
 }
 
 /// Runs `cargo dylint` over the workspace with the library's fingerprint in `DYLINT_RUSTFLAGS`.
+// #[gamma::skip(reason = "process glue (stdin, env, exit codes); everything it calls is tested")]
 pub fn run(root: &Path) -> ExitCode {
     let fingerprint = match fingerprint(root) {
         Ok(fingerprint) => fingerprint,

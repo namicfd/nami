@@ -394,6 +394,7 @@ fn body_request(body: &str) -> String {
     format!("{{\"body\": {}}}", json::quote(body))
 }
 
+// #[gamma::skip(reason = "runs gh api; its parsing is tested on JSON, the trait on fakes")]
 impl Forge for GitHubCli {
     fn adr_names_on(&self, branch: &str) -> Result<Vec<String>, String> {
         // `docs/decisions/` may not exist yet, and GitHub answers a missing directory with an

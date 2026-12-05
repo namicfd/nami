@@ -2510,14 +2510,15 @@ fn apply(head: &Path, diff: &canonical::Diff) {
     }
 }
 
-/// The tools of a canonical run: the real cargo, dylint and cargo-mutants, scratch output in
-/// `work`, and the review of a pull request nobody reviewed, with no reviewer app set up.
-fn real_tools(work: PathBuf, carried: Option<carry::Carried>) -> Tools<'static> {
+/// The tools of a canonical run: the real cargo and dylint, no mutation testing, as CI runs the
+/// ratchet (ADR-20261204-2002), scratch output in `work`, and the review of a pull request
+/// nobody reviewed, with no reviewer app set up.
+fn real_tools(work: PathBuf) -> Tools<'static> {
     Tools {
         head_xtask: None,
         cargo: "cargo".into(),
         work,
-        mutants: true,
+        mutants: false,
         review: Some(ReviewSource {
             reviews: &Unreviewed,
             pull: 1,
@@ -2528,7 +2529,7 @@ fn real_tools(work: PathBuf, carried: Option<carry::Carried>) -> Tools<'static> 
         commits: None,
         pr_head: None,
         commit: None,
-        carried: carried.map(Ok),
+        carried: None,
         prior: None,
         faults: Faults::default(),
     }
@@ -2542,10 +2543,9 @@ struct Canonical {
 
 /// The full ratchet as CI runs it, with the real tools. The base is a copy of this checkout,
 /// and the head a copy with the canonical `diff` applied; no rules document is written, since
-/// none is committed (ADR-20261201-1517). The pull request's run observes with mutation
-/// testing and the null mutant and judges. The merge group's run then observes the queued
-/// merge without them, as `guardrails.yml` does, and judges with the pull request's
-/// observation carried over; its base has moved on outside the rule paths.
+/// none is committed (ADR-20261201-1517). The pull request's run observes and judges. The merge
+/// group's run then observes the queued merge and judges it; its base has moved on outside the
+/// rule paths. Neither tests mutants, as CI's runs do not (`guardrails.yml`).
 fn run_canonical(diff: &canonical::Diff) -> Canonical {
     let place = Temporary::new(&format!("canonical-{}", diff.name));
     let checkout = xtask::workspace_root();
@@ -2555,15 +2555,10 @@ fn run_canonical(diff: &canonical::Diff) -> Canonical {
     };
     let (base, head) = (copy("base"), copy("head"));
     apply(&head, diff);
-    let tools = real_tools(place.path("work-pr"), None);
+    let tools = real_tools(place.path("work-pr"));
     let observed = observed_cleanly(&base, &head, &tools);
     let pull_request = judge(&base, &head, &observed, &tools).expect("a verdict on the PR");
     println!("{}", pull_request.summary());
-    let carried_directory = place.path("carried");
-    for (tree, from) in [("carried/base", &base), ("carried/head", &head)] {
-        let _copy = Scratch::copy_of(from, &place.path(tree)).expect("the trees can be copied");
-    }
-    fs::write(carried_directory.join(carry::OBSERVATIONS), observed.to_json()).expect("writable");
     let (queue_base, queue_head) = (copy("queue-base"), copy("queue-head"));
     for tree in [&queue_base, &queue_head] {
         write(tree, "docs/queued-meanwhile.md", "Another PR merged ahead in the queue.\n");
@@ -2572,47 +2567,45 @@ fn run_canonical(diff: &canonical::Diff) -> Canonical {
     // The clock is no input of a test (ADR-0005); whoever measures the queue's cost timestamps
     // these two lines of the output.
     println!("canonical {}: the merge group starts", diff.name);
-    let queue_observe = Tools { mutants: false, ..real_tools(place.path("work-queue"), None) };
-    let queued = observed_cleanly(&queue_base, &queue_head, &queue_observe);
-    let carried = carry::Carried::read(&carried_directory).expect("the carried evidence reads");
-    let queue_judge = real_tools(place.path("work-queue-judge"), Some(carried));
-    let merge_group = judge(&queue_base, &queue_head, &queued, &queue_judge).expect("a verdict");
+    let queue_tools = real_tools(place.path("work-queue"));
+    let queued = observed_cleanly(&queue_base, &queue_head, &queue_tools);
+    let merge_group = judge(&queue_base, &queue_head, &queued, &queue_tools).expect("a verdict");
     println!("canonical {}: the merge group ends\n{}", diff.name, merge_group.summary());
     Canonical { pull_request, merge_group }
 }
 
-/// Asserts what a canonical run must show: both verdicts additive passes, with mutation
-/// testing, the merge group's from the carried evidence.
+/// Asserts what a canonical run must show: both verdicts additive passes, with mutation testing
+/// off and no part of them.
 fn assert_canonical(run: &Canonical) {
     for verdict in [&run.pull_request, &run.merge_group] {
         assert_eq!(verdict.line_after(), "ratchet: pass (additive)", "{}", verdict.summary());
-        assert!(verdict.checks.contains(&Check::Mutants), "mutants: {}", verdict.summary());
+        assert!(!verdict.checks.contains(&Check::Mutants), "mutants: {}", verdict.summary());
+        let off = verdict.notes.iter().any(|note| note.starts_with("Mutation testing is off"));
+        assert!(off, "the verdict says mutation testing is off: {}", verdict.summary());
     }
-    let carried = run.merge_group.notes.iter().any(|note| note.contains("carried over"));
-    assert!(carried, "the merge group reads the PR's evidence: {}", run.merge_group.summary());
 }
 
 // Goal: the ratchet is complete for a canonical new text rule. The full ratchet, with real
-// tools and mutants, on this checkout plus the rule, its dispatch call, its registry row and
-// its two fixtures, passes as additive with no review; and so does the
-// merge group's run, with the PR's mutation evidence carried over. The clock is no input of a
-// test (ADR-0005), so the queue's time is measured from the timestamps of the output lines.
+// tools, on this checkout plus the rule, its dispatch call, its registry row and its two
+// fixtures, passes as additive with no review; and so does the merge group's run. Neither tests
+// mutants, as CI does not (ADR-20261204-2002). The clock is no input of a test (ADR-0005), so
+// the queue's time is measured from the timestamps of the output lines.
 #[test]
-#[ignore = "runs the full ratchet with real cargo, dylint and cargo-mutants for many minutes, \
-            past nextest's limit; run it with `cargo test --locked -p xtask --test ratchet -- \
-            --ignored canonical`"]
+#[ignore = "runs the full ratchet with real cargo and dylint for minutes, past nextest's \
+            limit; run it with `cargo test --locked -p xtask --test ratchet -- --ignored \
+            canonical`"]
 fn canonical_new_text_rule_passes_as_additive() {
     assert_canonical(&run_canonical(&canonical::TEXT_RULE));
 }
 
-// Goal: the ratchet is complete for a canonical new lint. The full ratchet, with real tools and
-// mutants, on this checkout plus the lint, its registration and a UI case, passes as additive
-// with no review; and so does the merge group's run, with the PR's mutation evidence carried
-// over; the time is measured outside, as for the text rule.
+// Goal: the ratchet is complete for a canonical new lint. The full ratchet, with real tools,
+// on this checkout plus the lint, its registration and a UI case, passes as additive with no
+// review; and so does the merge group's run, both without mutants; the time is measured
+// outside, as for the text rule.
 #[test]
-#[ignore = "runs the full ratchet with real cargo, dylint and cargo-mutants for many minutes, \
-            past nextest's limit; run it with `cargo test --locked -p xtask --test ratchet -- \
-            --ignored canonical`"]
+#[ignore = "runs the full ratchet with real cargo and dylint for minutes, past nextest's \
+            limit; run it with `cargo test --locked -p xtask --test ratchet -- --ignored \
+            canonical`"]
 fn canonical_new_lint_passes_as_additive() {
     assert_canonical(&run_canonical(&canonical::LINT));
 }

@@ -148,10 +148,9 @@ the workspace rules of `workspace.rs` and `rules_doc.rs`, `lints/src/`, the fixt
 workspace cases, the UI cases and `docs/RULES.md`, which is no longer committed), the
 required `ratchet` check runs `main`'s `cargo xtask ratchet` on your tree. It fails when a case
 that `main` writes down no longer holds through your tools. It runs no mutation testing
-(ADR-20261204-2002): for a change below `xtask/src/`, the nightly `mutants (full)` run reports
-a mutant of your changed lines that survives your tests, after merge; below `lints/src/`,
-nothing in CI does. A finding
-names the fixture or UI case and the line. Fix the rule, never the case: `main`'s cases count,
+(ADR-20261204-2002): for a change below `xtask/src/` or `lints/src/`, the nightly
+`mutants (full)` run reports a mutant of your changed lines that survives your tests, after
+merge (ADR-20261204-1926). A finding names the fixture or UI case and the line. Fix the rule, never the case: `main`'s cases count,
 whatever your branch did to its own copies. Only the reviewer app's review counts, not the agents'
 bot. What else the PR needs depends on its class, which the summary names (`pass (additive)`,
 `no verdict (edit)`):

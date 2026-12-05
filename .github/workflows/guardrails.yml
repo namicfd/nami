@@ -177,13 +177,13 @@ jobs:
   #
   # It observes without mutation testing and the null mutant (`--no-mutants`), on a pull request
   # and in a merge group alike: no mutation testing runs on a PR (ADR-20261204-2002), and the
-  # nightly `mutants (full)` run tests `xtask`'s rule code after merge. So the three jobs fit in the
-  # queue's 30 minutes: 2 for the pull request head, 15 here and 10 for the judge, against
-  # seconds for the first and about 2 minutes each for the others, measured on the canonical
-  # diffs, which leaves 3 for runners to pick the jobs up. This job waits for the pull request
-  # head, in a merge group too: the placements' seed is drawn from it (`Tools::seed`), and the
-  # judge, given the same head, checks the observed seed and `pr_head` against it, so an
-  # observation without it gives no verdict.
+  # nightly `mutants (full)` run tests the rule code of `xtask` and `lints/` after merge. So the
+  # three jobs fit in the queue's 30 minutes: 2 for the pull request head, 15 here and 10 for
+  # the judge, against seconds for the first and about 2 minutes each for the others, measured
+  # on the canonical diffs, which leaves 3 for runners to pick the jobs up. This job waits for
+  # the pull request head, in a merge group too: the placements' seed is drawn from it
+  # (`Tools::seed`), and the judge, given the same head, checks the observed seed and `pr_head`
+  # against it, so an observation without it gives no verdict.
   ratchet-head:
     name: ratchet (head)
     needs: pull-head
@@ -197,6 +197,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          # The observation runs only `cargo dylint` of the pinned tools, so a cold tools cache,
+          # after any pin change, builds only it within this job's 15 minutes.
+          tools: cargo-dylint
       - name: Check out the base next to the PR
         env:
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
