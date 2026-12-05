@@ -66,9 +66,12 @@ rerun only when taskui or gpui change. So they stay local-only: they run in ever
 executed remotely nor shared through a remote cache. A test in `hermetic-guard` names this
 exception as the only one allowed, so a second one cannot be added quietly.
 
-**This exception awaits the maintainer's confirmation on this PR.** #545 proposes Mesa's
-software Vulkan driver and a font as Bazel inputs instead. If the maintainer says no, the plan
-gets a task for that (lavapipe and pinned fonts) in place of the exception.
+**This exception is provisional, awaiting the lavapipe spike.** #545 proposes Mesa's software
+Vulkan driver and a font as Bazel inputs instead. The maintainer would like everything hermetic,
+and accepts the exception only if that turns out to be a major pain (2026-12-05, through his
+proxy). A short spike runs taskui's tests under Bazel on lavapipe with pinned fonts. If it shows
+that this is cheap enough, a lavapipe task replaces the exception in `hermetic-guard`; otherwise
+the exception stands as written here.
 
 **Git at the workspace root.** Since #544, `bazel/workspace_status.sh` runs as Bazel's
 `--workspace_status_command` and fails unless git's top level is the workspace root. So every
@@ -322,8 +325,10 @@ taskui test ever needs a program, that program is pinned like the xtask tests' t
   tagged `no-remote`, every other test result depends only on declared inputs and the base, and
   `no_test_reads_the_host_environment` keeps it so.
 
-It states the exception with its reason. It also records that the maintainer confirmed it on the
-plan's PR, or, if he did not, the plan has a lavapipe task instead and this ADR says so.
+It states the exception with its reason, and the lavapipe spike's result that kept it. This
+section is the provisional path, awaiting that spike: if the spike finds lavapipe and pinned
+fonts cheap enough, a lavapipe task replaces the taskui exception here, and the guard then allows
+no exception at all.
 
 **The guard.** `no_test_reads_the_host_environment` in `xtask/tests/bazel_hermetic.rs`. It reads
 every `*.bzl` and `BUILD.bazel` file of the checkout (those below `bazel/dylint/` and
