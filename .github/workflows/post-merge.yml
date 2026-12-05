@@ -271,6 +271,10 @@ jobs:
           # GitHub's default `bash -e` has no `pipefail`: without it the pipe through `tee`
           # would report `tee`'s status, and the shard would pass whatever gamma found.
           set -o pipefail
+          # gamma turns `--cargo-arg=--locked` into `--offline`: this fails if `Cargo.lock` is
+          # not current, and fetches the crates its offline builds need (ADR-20261204-1926,
+          # point 12).
+          cargo fetch --locked
           mkdir -p "$OUT"
           status=0
           cargo gamma run --no-config "${selection[@]}" --whole-test-binaries \

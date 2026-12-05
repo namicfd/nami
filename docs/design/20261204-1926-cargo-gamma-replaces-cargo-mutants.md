@@ -149,9 +149,17 @@ proxy: "let's go with option 1 for now until we have the mutant under better con
     superseded: the file and the slices go, and gamma's identity, hash shards and
     `cargo gamma merge` cover what the store did. #426's 19 missed mutants stay filed.
 12. **`cargo-locked` covers gamma.** Tidy's rule asks a `cargo gamma` command for
-    `--cargo-arg=--locked`, which gamma passes to every cargo command it runs (its builds; under
-    libtest it runs the test binaries itself), as it asks a `cargo mutants` run. `cargo gamma list`,
-    which builds nothing, is exempt.
+    `--cargo-arg=--locked`, as it asks a `cargo mutants` run. gamma cannot keep a lockfile as it is:
+    it adds its runtime to its scratch copy's manifest, so it turns `--locked` into `--offline` for
+    its builds and test runs (cargo-gamma-lib 0.8.0, `adjust_lock_flags` in
+    `src/exec/cargo_options.rs`). They then resolve nothing from the network, and the lockfile they
+    change is the copy's. Its discovery runs `cargo metadata` in the checkout without these
+    arguments, in `list` and `run` alike. So each shard first runs `cargo fetch --locked`, which
+    fails if the checkout's `Cargo.lock` is not current and fetches the crates that the offline
+    builds need. `cargo gamma list` is exempt: it refuses `--locked` (cargo-gamma 0.8.0 fails with
+    "unexpected argument '--locked' found") and has no `--cargo-arg`, so no form of it could pass.
+    Its `cargo metadata` may then update `Cargo.lock` in the checkout of the job that plans the
+    shards, which builds nothing after it.
 
 ## Enforcement
 
