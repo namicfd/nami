@@ -89,29 +89,125 @@ fn job_named(workflow: &str, name: &str) -> Job {
     job
 }
 
+/// The two conditions of the switch between cargo and Bazel (ADR-20261205-1214, point 1): a
+/// step of a job that has both paths runs on one of them, or on both without a condition.
+const CARGO_PATH: &str = "vars.NAMI_BAZEL_RUNNER == ''";
+const BAZEL_PATH: &str = "vars.NAMI_BAZEL_RUNNER != ''";
+
+/// Fails unless every `if:` of `job` is one of the switch's two conditions, so that no step is
+/// skipped on both paths or on some other condition.
+fn assert_only_the_switch(job: &Job) {
+    for line in &job.lines {
+        let step = line.strip_prefix("- ").unwrap_or(line);
+        if let Some(condition) = step.strip_prefix("if: ") {
+            assert!(
+                condition == CARGO_PATH || condition == BAZEL_PATH,
+                "job `{}` has only the switch's conditions: {line}",
+                job.key
+            );
+        }
+    }
+}
+
+/// The condition of the step that holds the line at `index`: the value of its `if:`, which
+/// comes between the step's start (its `- ` line) and `index`, or fails.
+fn condition_of(job: &Job, index: usize) -> &str {
+    let lines = job.lines.get(..=index).expect("the line is in the job");
+    let found_start = lines.iter().rposition(|line| line.starts_with("- "));
+    let start = found_start.unwrap_or_else(|| panic!("job `{}` has a step at {index}", job.key));
+    let step = job.lines.get(start..=index).expect("the step is in the job");
+    let found = step.iter().find_map(|line| {
+        let key = line.strip_prefix("- ").unwrap_or(line);
+        key.strip_prefix("if: ")
+    });
+    found.unwrap_or_else(|| panic!("job `{}`: the step of {:?} has a condition", job.key, step))
+}
+
 // Goal: the macOS job builds and tests taskui as ADR-20261201-2115, point 5, says: on
-// `macos-latest`, the tests that do not render through nextest (failing when it finds none),
-// then the binary, which renders on the main thread, and a check that its PNG was written. The
-// binary exits non-zero when the render is one colour. Each step comes after the one it needs,
-// and none may fail or be skipped while the job passes.
+// `macos-latest`, the tests that do not render, then the binary, which renders on the main
+// thread, and a check that its PNG was written. The binary exits non-zero when the render is one
+// colour. While `NAMI_BAZEL_RUNNER` is unset the tests run through nextest (failing when it
+// finds none) and cargo builds the binary; while it is set, Bazel tests the app's targets and
+// builds the binary (ADR-20261205-1214, point 2). Each step comes after the one it needs, each
+// path's steps hold that path's condition, the render runs on both, and no step may fail or be
+// skipped on another condition while the job passes.
 #[test]
 fn the_macos_job_runs_the_tests_and_the_binary() {
     let job = job_named(&read(".github/workflows/taskui.yml"), "taskui (macos)");
     assert_eq!(job.value("runs-on"), Some("macos-latest"), "the job runs on macOS");
-    assert_unconditional(&job, &["continue-on-error:", "if:"]);
+    assert_unconditional(&job, &["continue-on-error:"]);
+    assert_only_the_switch(&job);
     let tests = job.position("run: cargo nextest run --locked --no-tests=fail -p taskui");
-    let build = job.position("run: cargo build --locked -p taskui");
-    let render = job.position("target/debug/taskui \"$png\"");
-    let written = job.position("test -s \"$png\"");
-    assert!(tests < build, "in order: {:?}", job.lines);
-    assert!(build < render, "in order: {:?}", job.lines);
+    let build = job.position("cargo build --locked -p taskui");
+    let cargo_binary = job.position(r#"echo "TASKUI_BINARY=target/debug/taskui" >> "$GITHUB_ENV""#);
+    let bazel_tests = job.position("bazel/bazel.sh test --config=ci //apps/taskui/...");
+    let bazel_build = job.position("bazel/bazel.sh build --config=ci //apps/taskui:taskui");
+    let bazel_binary =
+        job.position(r#"echo "TASKUI_BINARY=.bazel/bin/apps/taskui/taskui" >> "$GITHUB_ENV""#);
+    let render = job.position(r#""${TASKUI_BINARY}" "$png""#);
+    let written = job.position(r#"test -s "$png""#);
+    assert!(tests < build, "cargo, in order: {:?}", job.lines);
+    assert!(build < cargo_binary, "cargo, in order: {:?}", job.lines);
+    assert!(bazel_tests < bazel_build, "Bazel, in order: {:?}", job.lines);
+    assert!(bazel_build < bazel_binary, "Bazel, in order: {:?}", job.lines);
+    assert!(cargo_binary < render, "the render after cargo's path: {:?}", job.lines);
+    assert!(bazel_binary < render, "the render after Bazel's path: {:?}", job.lines);
     assert!(render < written, "in order: {:?}", job.lines);
+    for index in [tests, build, cargo_binary] {
+        assert_eq!(
+            condition_of(&job, index),
+            CARGO_PATH,
+            "cargo's step at {index}: {:?}",
+            job.lines
+        );
+    }
+    for index in [bazel_tests, bazel_build, bazel_binary] {
+        assert_eq!(
+            condition_of(&job, index),
+            BAZEL_PATH,
+            "Bazel's step at {index}: {:?}",
+            job.lines
+        );
+    }
+    let saves = job.lines.iter().find(|line| line.contains("actions/cache"));
+    assert_eq!(saves, None, "only the macOS gate saves the macOS Bazel cache");
     let output = job.lines.get(render - 2..render).expect("the render's block has a start");
     assert_eq!(
         output,
-        ["run: |", "png=\"${RUNNER_TEMP}/taskui-board.png\""],
+        ["run: |", r#"png="${RUNNER_TEMP}/taskui-board.png""#],
         "the binary writes into the runner's temporary directory, in a step of its own"
     );
+}
+
+// Goal: the macOS gate runs the whole gate on `macos-latest` on one path of the switch:
+// `just check-full` while `NAMI_BAZEL_RUNNER` is unset, `bazel/check-full.sh --config=ci` while
+// it is set (ADR-20261205-1214, point 2). It is the one writer of the macOS Bazel cache: one
+// save step, after the gate, on the Bazel path, only on a push to `main` and only when the
+// image's cache was not restored (points 5 and 6). The cargo path saves no build cache, and no
+// step may fail while the job passes.
+#[test]
+fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
+    let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
+    assert_eq!(job.value("runs-on"), Some("macos-latest"), "the job runs on macOS");
+    assert_unconditional(&job, &["continue-on-error:"]);
+    let cargo = job.position("run: just --timestamp check-full");
+    let bazel = job.position("run: bazel/check-full.sh --config=ci");
+    assert_eq!(condition_of(&job, cargo), CARGO_PATH, "cargo's gate: {:?}", job.lines);
+    assert_eq!(condition_of(&job, bazel), BAZEL_PATH, "Bazel's gate: {:?}", job.lines);
+    let setup = job.position("uses: ./.github/actions/setup");
+    let no_save = job.lines.get(setup + 1..setup + 3);
+    assert_eq!(no_save, Some(["with:", "save-build: 'false'"].map(String::from).as_slice()));
+    let saves: Vec<usize> = (0..job.lines.len())
+        .filter(|&index| job.lines.get(index).is_some_and(|line| line.contains("actions/cache")))
+        .collect();
+    let save = job.position("uses: actions/cache/save@v6");
+    assert_eq!(saves, [save], "one cache step, the save: {:?}", job.lines);
+    assert!(bazel < save, "the save after the gate: {:?}", job.lines);
+    let start = job.position("- name: Save the Bazel disk cache");
+    let condition = job.lines.get(start + 1..save).expect("the save's condition").join(" ");
+    let wanted = "if: >- vars.NAMI_BAZEL_RUNNER != '' && github.event_name == 'push' && \
+                  github.ref == 'refs/heads/main' && env.NAMI_BAZEL_CACHE_HIT != 'true'";
+    assert_eq!(condition, wanted, "only a push to `main` saves, on a miss, on the Bazel path");
 }
 
 // Goal: every job of `ci` that runs the workspace's tests, taskui's renders among them, first

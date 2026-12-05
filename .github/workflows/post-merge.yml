@@ -36,10 +36,14 @@ jobs:
   # push would leave many, on busy days, without one of GitHub's scarce macOS arm64 runners. A
   # dispatch from another branch gets a group of its own, its run's ID, so that it never
   # replaces `main`'s waiting job.
+  # While `NAMI_BAZEL_RUNNER` is set, it runs `bazel/check-full.sh` instead, and is the only
+  # writer of the macOS Bazel cache (ADR-20261205-1214, option A); unset, it runs cargo, as
+  # before. A cold Bazel run builds the toolchains, every crate and gpui twice: its timeout
+  # allows for that.
   macos:
     name: gate (macOS arm64)
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: ${{ vars.NAMI_BAZEL_RUNNER != '' && 90 || 45 }}
     concurrency:
       group: post-merge-macos-${{ github.ref == 'refs/heads/main' && 'main' || github.run_id }}
       cancel-in-progress: false
@@ -48,13 +52,32 @@ jobs:
       # It restores the most recent macOS build cache, `taskui (macos)`'s, and saves none: its
       # own, several GB with both builds, would not fit in the repository's 10 GB beside the
       # others.
-      - uses: ./.github/actions/setup
+      - if: vars.NAMI_BAZEL_RUNNER == ''
+        uses: ./.github/actions/setup
         with:
           save-build: 'false'
       # `--timestamp` prints the time before each command, so the log shows which recipe was
       # slow.
       - name: just check-full
+        if: vars.NAMI_BAZEL_RUNNER == ''
         run: just --timestamp check-full
+      - if: vars.NAMI_BAZEL_RUNNER != ''
+        uses: ./.github/actions/bazel-macos
+      - name: bazel/check-full.sh --config=ci
+        if: vars.NAMI_BAZEL_RUNNER != ''
+        run: bazel/check-full.sh --config=ci
+      # Saved once per runner image, by the first push to `main` on it, so that the repository
+      # holds one macOS Bazel cache, the size of one cold build, beside the others; a new image
+      # starts a new one (ADR-20261205-1214, point 6). Only `main`'s pushes save it, and only
+      # this job: every other macOS job restores it.
+      - name: Save the Bazel disk cache
+        if: >-
+          vars.NAMI_BAZEL_RUNNER != '' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && env.NAMI_BAZEL_CACHE_HIT != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.NAMI_BAZEL_CACHE }}/disk
+          key: ${{ env.NAMI_BAZEL_CACHE_KEY }}
 
   # The ratchet's two canonical additive diffs end to end (ADR-0022): a new text rule and a new
   # lint, applied to the live files of this commit and judged by the whole ratchet with the real

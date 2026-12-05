@@ -8,7 +8,8 @@
 # job checks of the render: that every label is drawn and that the image has the window's size
 # are checked only by the render tests, on Linux. The job uploads the PNG for a person to look at.
 #
-# It runs when something the app builds from changes, and is not a required check.
+# It runs when something the app builds from changes, through cargo or Bazel, and is not a
+# required check.
 name: taskui
 
 on:
@@ -23,7 +24,15 @@ on:
       - '.cargo/**'
       - '.config/**'
       - '.github/actions/setup/**'
+      - '.github/actions/bazel-macos/**'
       - '.github/workflows/taskui.yml'
+      - 'MODULE.bazel'
+      - 'MODULE.bazel.lock'
+      - '.bazelrc'
+      - '.bazelversion'
+      - '.bazeliskrc'
+      - 'bazel/**'
+      - '**/BUILD.bazel'
   push:
     branches: [main]
     paths:
@@ -35,7 +44,15 @@ on:
       - '.cargo/**'
       - '.config/**'
       - '.github/actions/setup/**'
+      - '.github/actions/bazel-macos/**'
       - '.github/workflows/taskui.yml'
+      - 'MODULE.bazel'
+      - 'MODULE.bazel.lock'
+      - '.bazelrc'
+      - '.bazelversion'
+      - '.bazeliskrc'
+      - 'bazel/**'
+      - '**/BUILD.bazel'
 
 permissions:
   contents: read
@@ -48,25 +65,44 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # While `NAMI_BAZEL_RUNNER` is set, it builds and tests through Bazel, restoring the macOS
+  # gate's Bazel cache except on a fork's pull request (ADR-20261205-1214, option A); unset, it
+  # runs cargo, as before. A cold Bazel run builds the toolchains too: its timeout allows for it.
   macos:
     name: taskui (macos)
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: ${{ vars.NAMI_BAZEL_RUNNER != '' && 60 || 45 }}
     steps:
       - uses: actions/checkout@v7
       # Only nextest: on a miss, the other tools would take minutes to build on macOS.
-      - uses: ./.github/actions/setup
+      - if: vars.NAMI_BAZEL_RUNNER == ''
+        uses: ./.github/actions/setup
         with:
           cache: taskui-macos
           tools: cargo-nextest
       - name: The tests that do not render
+        if: vars.NAMI_BAZEL_RUNNER == ''
         run: cargo nextest run --locked --no-tests=fail -p taskui
       - name: Build the app
-        run: cargo build --locked -p taskui
+        if: vars.NAMI_BAZEL_RUNNER == ''
+        run: |
+          cargo build --locked -p taskui
+          echo "TASKUI_BINARY=target/debug/taskui" >> "$GITHUB_ENV"
+      - if: vars.NAMI_BAZEL_RUNNER != ''
+        uses: ./.github/actions/bazel-macos
+        with:
+          restore: ${{ github.event.pull_request.head.repo.fork != true }}
+      # The app's tests and doctests, and the binary, in the gate's configuration.
+      - name: The tests that do not render, and the app, through Bazel
+        if: vars.NAMI_BAZEL_RUNNER != ''
+        run: |
+          bazel/bazel.sh test --config=ci //apps/taskui/...
+          bazel/bazel.sh build --config=ci //apps/taskui:taskui
+          echo "TASKUI_BINARY=.bazel/bin/apps/taskui/taskui" >> "$GITHUB_ENV"
       - name: The binary renders the fixed board to a PNG that is not one colour
         run: |
           png="${RUNNER_TEMP}/taskui-board.png"
-          target/debug/taskui "$png"
+          "${TASKUI_BINARY}" "$png"
           test -s "$png"
       # For a person to look at: the render the job checked.
       - uses: actions/upload-artifact@v7
