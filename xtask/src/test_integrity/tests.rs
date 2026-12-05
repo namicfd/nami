@@ -253,7 +253,8 @@ fn test_with(body: &str) -> String {
 
 // Goal: a gate that test code gains needs the label: on a test and on its module, as `cfg!` in
 // a test, around a new test, moved between tests, between assertions, kept at its index over a
-// replaced assertion and moved between two identical ones; a new test in an unchanged
+// replaced assertion, added to the second of two identical ones and moved between them; a new
+// test in an unchanged
 // `#[cfg(test)]` module, an unchanged gate and a removed one do not (ADR-20261202-1021, point 4).
 #[test]
 fn gained_configuration_predicate_needs_the_label() {
@@ -292,6 +293,7 @@ fn gained_configuration_predicate_needs_the_label() {
     let same = |first: &str, second: &str| {
         test_with(&format!("{first}assert!(x());\n{second}assert!(x());"))
     };
+    needs_label("added to the second of two identical ones", &same("", ""), &same("", &gate));
     needs_label("moved between two identical assertions", &same(&gate, ""), &same("", &gate));
     let unchanged = tests("#[test]\nfn a() {}");
     passes_alone(
@@ -304,9 +306,11 @@ fn gained_configuration_predicate_needs_the_label() {
 }
 
 // Goal: a gate that test code gains beyond its test functions needs the label: on the file, on
-// the declaration of a module whose file holds tests, on a helper in a file that `#[cfg(test)]
-// mod tests;` reaches, and inside a method or a trait's default method in a test module. A gate
-// on the declaration of a module without tests does not (ADR-20261202-1021, point 4).
+// the declaration of a module whose file holds tests, also one file further down, on a helper in
+// a file that `#[cfg(test)] mod tests;` reaches, and inside a method or a trait's default method
+// in a test module; and a new test under an out-of-line module that is gated already. A gate on
+// the declaration of a module without tests does not, nor does an item gate in a crate whose
+// `cfg_attr(not(test), ..)` is no test code (ADR-20261202-1021, point 4).
 #[test]
 fn gates_beyond_test_functions_need_the_label() {
     let slow = "#[cfg(not(feature = \"slow\"))]";
@@ -337,6 +341,24 @@ fn gates_beyond_test_functions_need_the_label() {
         tests(&format!("struct H;\nimpl H {{\nfn check(&self) {{\n{gate}\nassert!(x());\n}}\n}}"))
     };
     needs_label("inside a method", &method(""), &method(slow));
+    let review = ("crates/a/src/review.rs", "#[cfg(test)]\nmod tests;\n");
+    let below = ("crates/a/src/review/tests.rs", "#[test]\nfn a() {}\n");
+    let gated_review = format!("{slow}\npub mod review;\n");
+    needs_label_in(
+        "on a module's declaration, one file further down",
+        &[(PATH, "pub mod review;\n"), review, below],
+        &[(PATH, &gated_review), review, below],
+    );
+    let declaration = (PATH, gated_io.as_str());
+    let with_new = tests("#[test]\nfn a() {}\n#[test]\nfn b() {}");
+    needs_label_in(
+        "a new test under a gated out-of-line module",
+        &[declaration, ("crates/a/src/io.rs", &plain)],
+        &[declaration, ("crates/a/src/io.rs", &with_new)],
+    );
+    let library = "#![cfg_attr(not(test), no_std)]\npub fn f() {}\n";
+    let with_gate = format!("{library}#[cfg(feature = \"std\")]\npub fn g() {{}}\n");
+    passes_alone("an item gate where `not(test)` is no test code", library, &with_gate);
     let default = |gate: &str| {
         tests(&format!("trait T {{\nfn check(&self) {{\n{gate}\nassert!(x());\n}}\n}}"))
     };

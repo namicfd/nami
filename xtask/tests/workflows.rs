@@ -120,7 +120,8 @@ fn the_macos_job_runs_the_tests_and_the_binary() {
 // base commit. The step checks the base out in a worktree of its own and runs the command from
 // there, with `--root` at the pull request's checkout and `--base` at the base; no step may fail
 // or be skipped while the job passes. The one way to the pull request's own `xtask` is a base
-// that does not have the command yet.
+// that does not have the command yet, found by a probe for the command's arm in `main.rs`,
+// which `main.rs` still holds.
 #[test]
 fn ci_gate_runs_test_integrity() {
     let job = job_named(&read(".github/workflows/ci.yml"), "test integrity");
@@ -132,6 +133,10 @@ fn ci_gate_runs_test_integrity() {
     let first_parent = job.position("base=\"$(git rev-parse HEAD^1)\"");
     let checkout = job.position("git worktree add --detach \"${RUNNER_TEMP}/base\" \"${base}\"");
     let in_base = job.position("tool=\"${RUNNER_TEMP}/base\"");
+    let probe =
+        job.position("if ! grep --quiet '\"test-integrity\"' \"${tool}/xtask/src/main.rs\"; then");
+    let main = read("xtask/src/main.rs");
+    assert!(main.contains("[\"test-integrity\", "), "the probe finds the command's arm in main.rs");
     let fallback = job.position("tool=\"${GITHUB_WORKSPACE}\"");
     let enter = job.position("cd \"${tool}\"");
     let run = job.position(
@@ -139,7 +144,8 @@ fn ci_gate_runs_test_integrity() {
     );
     assert!(first_parent < checkout, "the base is found first: {:?}", job.lines);
     assert!(checkout < in_base, "then checked out: {:?}", job.lines);
-    assert!(in_base < fallback, "the fallback overrides the base: {:?}", job.lines);
+    assert!(in_base < probe, "the base is probed: {:?}", job.lines);
+    assert!(probe < fallback, "only then the fallback: {:?}", job.lines);
     assert!(fallback < enter, "the tool is chosen before it runs: {:?}", job.lines);
     assert!(enter < run, "the command runs in the chosen tree: {:?}", job.lines);
     let fallbacks = job.lines.iter().filter(|line| line.starts_with("tool=")).count();

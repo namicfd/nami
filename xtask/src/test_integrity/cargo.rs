@@ -55,7 +55,13 @@ enum Token {
 
 /// The findings in the Cargo file at `path`, relative to the root, whose text is `text`.
 pub(crate) fn cargo_findings(path: &str, text: &str) -> Vec<Finding> {
-    assert!(text.len() <= CHARACTERS_MAX, "{path} is too long to be a Cargo file");
+    if text.len() > CHARACTERS_MAX {
+        let message = format!(
+            "a Cargo file longer than {CHARACTERS_MAX} characters, which the check does not read; \
+             no label lifts this (ADR-20261202-1021, point 6)"
+        );
+        return vec![Finding::new(path, 1, message, Lift::Never)];
+    }
     let mut found = Vec::new();
     let mut table = String::new();
     for line in logical_lines(text) {

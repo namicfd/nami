@@ -9,10 +9,12 @@
 //! gates of test code.
 //!
 //! **Gates** (ADR-20261202-1021, point 4; the plan's "Skips under a `cfg` predicate"). Test code
-//! is every test, every module that encloses one (the file itself, and a module declared without
-//! a body, by the files it may stand in), every item in a module whose predicate names `test`,
-//! the items and methods of impls and traits there, every file under `tests/`, and every file
-//! that a module declaration in test code reaches, such as `#[cfg(test)] mod tests;`. A gate is a
+//! is every test, every module that encloses one, every item in a module whose predicate
+//! requires `test` (names it outside a `not(..)`), the items and methods of impls and traits
+//! there, every file under `tests/`, and every file that a module declaration in test code
+//! reaches, such as `#[cfg(test)] mod tests;`. The modules that enclose a test include its file
+//! and, across files, every module declared without a body on the way down to it, at any depth,
+//! with the modules around each declaration. A gate is a
 //! predicate there, of a `cfg`, a `cfg_attr`, one nested in those or a `cfg!`, keyed by the place
 //! it gates. An item's place is its path and the tokens that name it (`fn helper`), with its own
 //! predicates. Inside a function, a statement's place is the function, the statement's index, the
@@ -160,23 +162,72 @@ fn read_all(
         reader.read(file);
     }
     for gate in pending {
-        let encloses = |test: &String| gate.prefixes.iter().any(|prefix| test.starts_with(prefix));
-        if model.tests.keys().any(encloses) {
+        if model.tests.keys().any(|test| test.starts_with(&gate.prefix)) {
             let _: Option<Spot> = model.gates.insert(gate.gate, gate.spot);
         }
+    }
+    let inherited = inherited_gates(&declared);
+    for test in model.tests.values_mut() {
+        let Some(gates) = inherited.get(&test.spot.path) else {
+            continue;
+        };
+        test.enclosing_gates.extend(gates.keys().map(|(_, predicate)| predicate.clone()));
+        model.gates.extend(gates.iter().map(|(gate, spot)| (gate.clone(), spot.clone())));
     }
     assert!(model.gates.values().all(|spot| spot.line > 0), "lines count from 1");
     (model, declared)
 }
 
-/// A module declared without a body, `mod name;`: the files it may stand in, and whether the
-/// declaration stands in test code.
+/// The gates that enclose each file through the module declarations `declared`, at any depth:
+/// those of every module around a declaration, its file's own included, and of the declaration
+/// itself, passed down to the files it may stand in. A gate travels down at most one
+/// declaration per round, so every chain is done within as many rounds as there are
+/// declarations, cycles included.
+fn inherited_gates(declared: &[Declared]) -> BTreeMap<String, BTreeMap<(String, String), Spot>> {
+    let mut inherited = BTreeMap::new();
+    for _ in 0..=declared.len() {
+        if !inherit_once(declared, &mut inherited) {
+            return inherited;
+        }
+    }
+    panic!("the gates of {} module declarations spread in more rounds than that", declared.len());
+}
+
+/// One round of [`inherited_gates`]: true if a file gained a gate.
+fn inherit_once(
+    declared: &[Declared],
+    inherited: &mut BTreeMap<String, BTreeMap<(String, String), Spot>>,
+) -> bool {
+    let mut grew = false;
+    for declaration in declared {
+        let mut gates: BTreeMap<(String, String), Spot> =
+            declaration.gates.iter().cloned().collect();
+        gates.extend(inherited.get(&declaration.from).cloned().unwrap_or_default());
+        for file in &declaration.files {
+            let held = inherited.entry(file.clone()).or_default();
+            let before = held.len();
+            held.extend(gates.clone());
+            grew |= held.len() > before;
+        }
+    }
+    grew
+}
+
+/// One gate of a module: its place and predicate, and where it stands.
+type Gate = ((String, String), Spot);
+
+/// A module declared without a body, `mod name;`: the file that declares it, the files it may
+/// stand in, whether the declaration stands in test code, and the gates around it.
 struct Declared {
+    /// The declaring file.
+    from: String,
     /// The files: `name.rs` and `name/mod.rs`, both beside the declaring file and in the
     /// directory named after it, since the check cannot tell a crate root from another file.
     files: Vec<String>,
-    /// True if the declaration stands in test code, or its predicates name `test`.
+    /// True if the declaration stands in test code, or its predicates require `test`.
     in_test_code: bool,
+    /// The gates of the declaration and of every module around it in the declaring file.
+    gates: Vec<Gate>,
 }
 
 /// A file's text, with where each line starts, to read a node's tokens again by its span.
@@ -221,16 +272,16 @@ struct Module {
     /// Its name; `file` for the file itself.
     name: String,
     /// Its gates.
-    gates: Vec<String>,
-    /// True if one of its predicates names `test`, which makes everything in it test code.
+    gates: Vec<Gate>,
+    /// True if one of its predicates requires `test`, which makes everything in it test code.
     names_test: bool,
 }
 
 /// A module's gate, which counts only if the module turns out to enclose a test.
 struct PendingGate {
     /// What the identity of a test inside the module starts with: the module's identity, or
-    /// the path of a file it may stand in, followed by `::`.
-    prefixes: Vec<String>,
+    /// the file's path, followed by `::`.
+    prefix: String,
     /// The gate.
     gate: (String, String),
     /// Where it stands.
@@ -284,31 +335,43 @@ impl Reader<'_> {
 
     /// Enters `module` with `predicates`, or the file itself for `None`, and records its gates:
     /// at once in test code, otherwise once the files show that the module encloses a test. A
-    /// module without a body is recorded as declared, with the files it may stand in.
+    /// module without a body is recorded as declared, with the files it may stand in and the
+    /// gates around it, which [`inherited_gates`] passes down to them.
     fn enter_module(&mut self, module: Option<&syn::ItemMod>, predicates: &[String]) {
         let name = module.map_or_else(|| "file".to_owned(), |node| node.ident.to_string());
         let line = module.map_or(1, |node| line_of(node.ident.span()));
-        let names_test = predicates.iter().any(|predicate| names(predicate, "test"));
+        let names_test = predicates.iter().any(|predicate| requires_test(predicate));
         let is_test_code = self.in_test_code() || names_test;
-        let prefixes: Vec<String> = match module {
-            None => vec![format!("{}::", self.path)],
-            Some(node) if node.content.is_none() => {
-                let files = self.module_files(&name);
-                self.declared.push(Declared { files: files.clone(), in_test_code: is_test_code });
-                files.iter().map(|file| format!("{file}::")).collect()
-            }
-            Some(_) => vec![format!("{}::", self.identity(&name))],
-        };
-        let gates = gates_only(predicates);
         let place = format!("{} mod [{}]", self.identity(&name), predicates.join("; "));
         let spot = Spot { path: self.path.to_owned(), line };
-        for predicate in &gates {
-            let gate = (place.clone(), predicate.clone());
-            if is_test_code {
-                let _: Option<Spot> = self.model.gates.insert(gate, spot.clone());
-            } else {
-                let held = PendingGate { prefixes: prefixes.clone(), gate, spot: spot.clone() };
-                self.pending.push(held);
+        let gates: Vec<Gate> = gates_only(predicates)
+            .into_iter()
+            .map(|predicate| ((place.clone(), predicate), spot.clone()))
+            .collect();
+        if is_test_code {
+            self.model.gates.extend(gates.iter().cloned());
+        }
+        match module {
+            Some(node) if node.content.is_none() => {
+                let mut around: Vec<Gate> =
+                    self.modules.iter().flat_map(|outer| outer.gates.clone()).collect();
+                around.extend(gates.iter().cloned());
+                let files = self.module_files(&name);
+                let from = self.path.to_owned();
+                let in_test_code = is_test_code;
+                self.declared.push(Declared { from, files, in_test_code, gates: around });
+            }
+            _ if is_test_code => {}
+            _ => {
+                let prefix = match module {
+                    None => format!("{}::", self.path),
+                    Some(_) => format!("{}::", self.identity(&name)),
+                };
+                self.pending.extend(gates.iter().cloned().map(|(gate, standing)| PendingGate {
+                    prefix: prefix.clone(),
+                    gate,
+                    spot: standing,
+                }));
             }
         }
         self.modules.push(Module { name, gates, names_test });
@@ -374,7 +437,11 @@ impl Reader<'_> {
     fn add_test(&mut self, identity: &str, node: &syn::ItemFn) {
         let (ignores, should_panics) = skips(&self.attribute_tokens(&node.attrs));
         let body = self.source.tokens(node.block.span());
-        let enclosing_gates = self.modules.iter().flat_map(|module| module.gates.clone()).collect();
+        let enclosing_gates = self
+            .modules
+            .iter()
+            .flat_map(|module| module.gates.iter().map(|((_, predicate), _)| predicate.clone()))
+            .collect();
         let test = Test {
             spot: Spot { path: self.path.to_owned(), line: line_of(node.sig.ident.span()) },
             assertions: assertions(body.clone()),
@@ -662,6 +729,36 @@ fn gates_only(predicates: &[String]) -> Vec<String> {
 /// True if `predicate` is a gate: not the bare `test`, and not naming `miri`.
 fn is_gate(predicate: &str) -> bool {
     predicate != "test" && !names(predicate, "miri")
+}
+
+/// True if `predicate` names `test` outside every `not(..)`, so that what it gates is compiled
+/// for the tests; `not(test)`, as in `#![cfg_attr(not(test), no_std)]`, is the opposite. A
+/// predicate that does not lex counts if it names `test` at all.
+fn requires_test(predicate: &str) -> bool {
+    let Ok(tokens) = TokenStream::from_str(predicate) else {
+        return names(predicate, "test");
+    };
+    let mut pending = vec![tokens];
+    for _ in 0..GROUPS_MAX {
+        let Some(stream) = pending.pop() else {
+            return false;
+        };
+        let trees: Vec<TokenTree> = stream.into_iter().collect();
+        let mut previous: Option<String> = None;
+        for tree in &trees {
+            let name = ident_name(tree);
+            if name.as_deref() == Some("test") {
+                return true;
+            }
+            if let TokenTree::Group(group) = tree
+                && previous.as_deref() != Some("not")
+            {
+                pending.push(group.stream());
+            }
+            previous = name;
+        }
+    }
+    panic!("more than {GROUPS_MAX} groups in the predicate {predicate}");
 }
 
 /// True if the tokens printed as `text` hold the identifier `name`, raw or not.
