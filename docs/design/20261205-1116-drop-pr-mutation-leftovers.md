@@ -55,7 +55,7 @@ ask for this dead code to go. ADR-20261204-1959: less machinery, delete rather t
 
 ## Enforcement
 
-- The code is gone: `xtask/src/ratchet/{mutants,reuse,carry,hunks,digest}.rs` and
+- The code is gone: `xtask/src/ratchet/{mutants,reuse,carry,hunks}.rs` and
   `xtask/src/queue/requeue.rs`, with their tests. `ratchet::STEPS` lists no mutation,
   null-run or carry step, and the fault-injection test runs over the steps that are left.
 - `xtask/src/ratchet/cli.rs` accepts `--no-mutants` and tests it as a flag that changes
@@ -65,7 +65,7 @@ ask for this dead code to go. ADR-20261204-1959: less machinery, delete rather t
 
 ## Consequences
 
-- Less to read and maintain: about 4,500 lines of ratchet and queue code, tests and docs.
+- Less to read and maintain: about 4,300 lines of ratchet and queue code, tests and docs.
 - A merge-queue ejection for an infrastructure failure is filed as an issue, as any other, and
   a human or agent re-queues the PR. The download that the egress limit refused in #178 is
   gone.
