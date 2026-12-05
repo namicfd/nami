@@ -2,7 +2,8 @@
 //!
 //! nami allocates only during initialisation. This crate proves it: a test binary installs
 //! [`CountingAllocator`] as its global allocator, and [`assert_no_allocations`] fails if the
-//! code it runs allocates, reallocates or zero-allocates even once.
+//! code it runs allocates, reallocates or zero-allocates even once. It also fails in a binary
+//! without the counting allocator, where no allocation would be seen.
 //!
 //! ```ignore
 //! #[global_allocator]
@@ -19,6 +20,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::hint::black_box;
 
 thread_local! {
     // Const-initialised and without a destructor, so reading it never allocates.
@@ -81,12 +83,33 @@ pub fn allocations_on_this_thread() -> u64 {
 /// Runs `operation` and asserts that it did not allocate on this thread.
 ///
 /// Use it around everything that runs after initialisation: a time step, a boundary fill, a
-/// diagnostic reduction.
+/// diagnostic reduction. It first checks that the binary counts allocations at all, so that a
+/// test binary without [`CountingAllocator`] fails instead of passing without checking.
 pub fn assert_no_allocations<R, Operation: FnOnce() -> R>(operation: Operation) -> R {
+    assert_counting_allocator_installed();
     let before = allocations_on_this_thread();
     let result = operation();
     let after = allocations_on_this_thread();
     assert!(after >= before, "allocation count never decreases");
     assert_eq!(after - before, 0, "allocated after init; allocate in init only (ADR-0003)");
     result
+}
+
+/// Makes one probe allocation and asserts that this thread's count rose by exactly one.
+///
+/// The count moves only when [`CountingAllocator`] is the binary's global allocator. Without
+/// it, every count stays at zero and [`assert_no_allocations`] would pass whatever the code
+/// allocates. `black_box` keeps the optimiser from removing the allocation.
+fn assert_counting_allocator_installed() {
+    let before = allocations_on_this_thread();
+    let probe = black_box(Box::new(0_u8));
+    let after = allocations_on_this_thread();
+    drop(probe);
+    assert!(after >= before, "allocation count never decreases");
+    assert_eq!(
+        after - before,
+        1,
+        "allocations are not counted; install `alloc_guard::CountingAllocator` as this test \
+         binary's `#[global_allocator]` (ADR-0003)"
+    );
 }
