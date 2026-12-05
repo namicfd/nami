@@ -14,6 +14,10 @@
 //!
 //! CI runs the base branch's `xtask` on the pull request's tree, as `guardrails`' base gate does
 //! for tidy (ADR-0020), so that a pull request cannot weaken the check and a test in one change.
+//!
+//! Known limits, left to review: a test that a macro generates is invisible to the model, since
+//! the check does not expand macros; and the label, read when the check runs, lifts the test
+//! changes of every later push to the pull request until a code owner removes it.
 
 pub(crate) mod cargo;
 pub(crate) mod compare;
@@ -194,7 +198,11 @@ pub fn base_files(root: &Path, base: &str) -> Result<BaseTree, String> {
         .map_err(|error| format!("cannot list the files of `{base}`: {error}"))?;
     let mut paths = Vec::new();
     let mut blobs = Vec::new();
-    for entry in listing.split('\0').filter(|entry| !entry.is_empty()).take(BASE_FILES_MAX) {
+    let entries: Vec<&str> = listing.split('\0').filter(|entry| !entry.is_empty()).collect();
+    if entries.len() > BASE_FILES_MAX {
+        return Err(format!("`{base}` holds more than {BASE_FILES_MAX} files"));
+    }
+    for entry in entries {
         let Some((header, path)) = entry.split_once('\t') else {
             return Err(format!("git listed a line without a path: {entry}"));
         };

@@ -9,23 +9,24 @@
 //! gates of test code.
 //!
 //! **Gates** (ADR-20261202-1021, point 4; the plan's "Skips under a `cfg` predicate"). Test code
-//! is every test, every module that encloses one, every item in a module whose predicate names
-//! `test`, and every file under `tests/`. A gate is a predicate there, of a `cfg`, a `cfg_attr`,
-//! one nested in those or a `cfg!`, keyed by the place it gates. An item's place is its path and
-//! the tokens that name it (`fn helper`), with its own predicates. Inside a function, a
-//! statement's place is the function, the statement's index, the predicate's position among the
-//! statement's and the statement's tokens. That is stricter than the node the predicate gates:
-//! any change to a gated statement, or a shift of its index, makes its gates new, as "when in
-//! doubt, it counts" asks. A `cfg` or `cfg_attr` that the check cannot split into a predicate,
-//! such as `cfg` as a macro's argument, is a gate whose predicate is `?` and the tokens around
-//! it. The bare predicate `test` is no gate, and a predicate that names `miri` is left to the
-//! rule that no label lifts.
+//! is every test, every module that encloses one (the file itself, and a module declared without
+//! a body, by the files it may stand in), every item in a module whose predicate names `test`,
+//! the items and methods of impls and traits there, every file under `tests/`, and every file
+//! that a module declaration in test code reaches, such as `#[cfg(test)] mod tests;`. A gate is a
+//! predicate there, of a `cfg`, a `cfg_attr`, one nested in those or a `cfg!`, keyed by the place
+//! it gates. An item's place is its path and the tokens that name it (`fn helper`), with its own
+//! predicates. Inside a function, a statement's place is the function, the statement's index, the
+//! predicate's position among the statement's and the statement's tokens. That is stricter than the
+//! node the predicate gates: any change to a gated statement, or a shift of its index, makes its
+//! gates new, as "when in doubt, it counts" asks. A `cfg` or `cfg_attr` that the check cannot split
+//! into a predicate, such as `cfg` as a macro's argument, is a gate whose predicate is `?` and the
+//! tokens around it. The bare predicate `test` is no gate, and a predicate that names `miri` is
+//! left to the rule that no label lifts.
 //!
 //! The tokens of a syntax node are read again from the file's text, by the node's span: `syn`
 //! prints a node only through `quote`, which is not a dependency of `xtask` (ADR-0001).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
 use std::str::FromStr;
 
 use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
@@ -105,26 +106,77 @@ pub(crate) struct Model {
 
 /// The model of the Rust files `files`, each a path relative to the root and its text. A file
 /// that `syn` cannot parse adds nothing, so its tests in the other tree read as removed or new.
+///
+/// A file that a module declaration in test code reaches, such as `#[cfg(test)] mod tests;`, is
+/// test code throughout. Which files those are shows only once the files that declare them are
+/// read, so the files are read again until no new one is reached; each round reaches at least
+/// one more file, so there are at most as many rounds as files.
 pub(crate) fn model(files: &[(String, String)]) -> Model {
+    let parsed: Vec<(&str, Source<'_>, syn::File)> = files
+        .iter()
+        .filter_map(|(path, text)| {
+            let file = syn::parse_file(text).ok()?;
+            Some((path.as_str(), Source::new(text), file))
+        })
+        .collect();
+    let mut test_files: BTreeSet<String> = BTreeSet::new();
+    for _ in 0..=parsed.len() {
+        let (model, declared) = read_all(&parsed, &test_files);
+        let reached: BTreeSet<String> = declared
+            .into_iter()
+            .filter(|declaration| declaration.in_test_code)
+            .flat_map(|declaration| declaration.files)
+            .collect();
+        if reached.is_subset(&test_files) {
+            assert!(model.tests.values().all(|test| test.spot.line > 0), "lines count from 1");
+            return model;
+        }
+        test_files.extend(reached);
+    }
+    panic!("the files that test code reaches grew in more rounds than there are files");
+}
+
+/// The model of the parsed files `parsed`, each a path, its source and its syntax tree, where
+/// `test_files` are test code throughout; and every module declaration without a body in them.
+/// A module's gate counts once a test stands in it, in any of the files.
+fn read_all(
+    parsed: &[(&str, Source<'_>, syn::File)],
+    test_files: &BTreeSet<String>,
+) -> (Model, Vec<Declared>) {
     let mut model = Model::default();
-    for (path, text) in files {
-        let Ok(file) = syn::parse_file(text) else {
-            continue;
-        };
-        let source = Source::new(text);
+    let mut pending = Vec::new();
+    let mut declared = Vec::new();
+    for (path, source, file) in parsed {
         let mut reader = Reader {
             path,
-            source: &source,
-            in_tests: super::walk::is_under_tests(path),
+            source,
+            in_tests: super::walk::is_under_tests(path) || test_files.contains(*path),
             modules: Vec::new(),
             scope: Vec::new(),
-            pending: Vec::new(),
+            pending: &mut pending,
+            declared: &mut declared,
             model: &mut model,
         };
-        reader.read(&file);
+        reader.read(file);
     }
-    assert!(model.tests.values().all(|test| test.spot.line > 0), "lines count from 1");
-    model
+    for gate in pending {
+        let encloses = |test: &String| gate.prefixes.iter().any(|prefix| test.starts_with(prefix));
+        if model.tests.keys().any(encloses) {
+            let _: Option<Spot> = model.gates.insert(gate.gate, gate.spot);
+        }
+    }
+    assert!(model.gates.values().all(|spot| spot.line > 0), "lines count from 1");
+    (model, declared)
+}
+
+/// A module declared without a body, `mod name;`: the files it may stand in, and whether the
+/// declaration stands in test code.
+struct Declared {
+    /// The files: `name.rs` and `name/mod.rs`, both beside the declaring file and in the
+    /// directory named after it, since the check cannot tell a crate root from another file.
+    files: Vec<String>,
+    /// True if the declaration stands in test code, or its predicates name `test`.
+    in_test_code: bool,
 }
 
 /// A file's text, with where each line starts, to read a node's tokens again by its span.
@@ -166,6 +218,8 @@ impl<'text> Source<'text> {
 
 /// A module that the reader is inside.
 struct Module {
+    /// Its name; `file` for the file itself.
+    name: String,
     /// Its gates.
     gates: Vec<String>,
     /// True if one of its predicates names `test`, which makes everything in it test code.
@@ -174,8 +228,9 @@ struct Module {
 
 /// A module's gate, which counts only if the module turns out to enclose a test.
 struct PendingGate {
-    /// The module's identity followed by `::`, which a test inside it starts with.
-    prefix: String,
+    /// What the identity of a test inside the module starts with: the module's identity, or
+    /// the path of a file it may stand in, followed by `::`.
+    prefixes: Vec<String>,
     /// The gate.
     gate: (String, String),
     /// Where it stands.
@@ -195,24 +250,21 @@ struct Reader<'model> {
     modules: Vec<Module>,
     /// The names of the modules, impls, traits and functions around the item being read.
     scope: Vec<String>,
-    /// The modules' gates, kept until the file is read.
-    pending: Vec<PendingGate>,
+    /// The modules' gates, kept until every file is read.
+    pending: &'model mut Vec<PendingGate>,
+    /// The modules declared without a body.
+    declared: &'model mut Vec<Declared>,
     /// The model being built.
     model: &'model mut Model,
 }
 
 impl Reader<'_> {
-    /// Reads `file`, then keeps each pending module gate whose module encloses a test.
+    /// Reads `file`.
     fn read(&mut self, file: &syn::File) {
         let predicates = self.attribute_predicates(&file.attrs);
-        self.enter_module("file", &predicates, 1);
+        self.enter_module(None, &predicates);
         self.visit_file(file);
         let _: Option<Module> = self.modules.pop();
-        for pending in mem::take(&mut self.pending) {
-            if self.model.tests.keys().any(|test| test.starts_with(&pending.prefix)) {
-                let _: Option<Spot> = self.model.gates.insert(pending.gate, pending.spot);
-            }
-        }
         assert!(self.modules.is_empty(), "every module was left");
         assert!(self.scope.is_empty(), "every scope was left");
     }
@@ -230,24 +282,58 @@ impl Reader<'_> {
         parts.join("::")
     }
 
-    /// Enters the module `name` with `predicates` at `line`, and records its gates: at once in
-    /// test code, otherwise once the file shows that the module encloses a test.
-    fn enter_module(&mut self, name: &str, predicates: &[String], line: u32) {
+    /// Enters `module` with `predicates`, or the file itself for `None`, and records its gates:
+    /// at once in test code, otherwise once the files show that the module encloses a test. A
+    /// module without a body is recorded as declared, with the files it may stand in.
+    fn enter_module(&mut self, module: Option<&syn::ItemMod>, predicates: &[String]) {
+        let name = module.map_or_else(|| "file".to_owned(), |node| node.ident.to_string());
+        let line = module.map_or(1, |node| line_of(node.ident.span()));
         let names_test = predicates.iter().any(|predicate| names(predicate, "test"));
-        let gates = gates_only(predicates);
-        let place = format!("{} mod [{}]", self.identity(name), predicates.join("; "));
-        let spot = Spot { path: self.path.to_owned(), line };
         let is_test_code = self.in_test_code() || names_test;
-        let prefix = format!("{}::", self.identity(name));
+        let prefixes: Vec<String> = match module {
+            None => vec![format!("{}::", self.path)],
+            Some(node) if node.content.is_none() => {
+                let files = self.module_files(&name);
+                self.declared.push(Declared { files: files.clone(), in_test_code: is_test_code });
+                files.iter().map(|file| format!("{file}::")).collect()
+            }
+            Some(_) => vec![format!("{}::", self.identity(&name))],
+        };
+        let gates = gates_only(predicates);
+        let place = format!("{} mod [{}]", self.identity(&name), predicates.join("; "));
+        let spot = Spot { path: self.path.to_owned(), line };
         for predicate in &gates {
             let gate = (place.clone(), predicate.clone());
             if is_test_code {
                 let _: Option<Spot> = self.model.gates.insert(gate, spot.clone());
             } else {
-                self.pending.push(PendingGate { prefix: prefix.clone(), gate, spot: spot.clone() });
+                let held = PendingGate { prefixes: prefixes.clone(), gate, spot: spot.clone() };
+                self.pending.push(held);
             }
         }
-        self.modules.push(Module { gates, names_test });
+        self.modules.push(Module { name, gates, names_test });
+    }
+
+    /// The files that the module `name`, declared without a body inside the current modules,
+    /// may stand in. `path` attributes are forbidden, so these are Cargo's two forms, beside the
+    /// file for a crate root or `mod.rs` and in the directory named after it otherwise; the
+    /// check cannot tell which, so it takes both.
+    fn module_files(&self, name: &str) -> Vec<String> {
+        let (directory, file) = self.path.rsplit_once('/').unwrap_or(("", self.path));
+        let stem = file.strip_suffix(".rs").unwrap_or(file);
+        let inline: Vec<&str> =
+            self.modules.iter().skip(1).map(|module| module.name.as_str()).collect();
+        let mut files = Vec::new();
+        for base in [directory.to_owned(), join_path(directory, stem)] {
+            let mut module = base;
+            for part in inline.iter().copied().chain([name]) {
+                module = join_path(&module, part);
+            }
+            files.push(format!("{module}.rs"));
+            files.push(format!("{module}/mod.rs"));
+        }
+        assert_eq!(files.len(), 4, "two forms in two directories");
+        files
     }
 
     /// Records the gates of the item named `naming` with `predicates` at `line`.
@@ -337,9 +423,8 @@ impl<'ast> Visit<'ast> for Reader<'_> {
 
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
         let predicates = self.attribute_predicates(&node.attrs);
-        let name = node.ident.to_string();
-        self.enter_module(&name, &predicates, line_of(node.ident.span()));
-        self.scope.push(name);
+        self.enter_module(Some(node), &predicates);
+        self.scope.push(node.ident.to_string());
         visit::visit_item_mod(self, node);
         let _: Option<String> = self.scope.pop();
         let _: Option<Module> = self.modules.pop();
@@ -359,6 +444,46 @@ impl<'ast> Visit<'ast> for Reader<'_> {
         }
         self.scope.push(name);
         visit::visit_item_fn(self, node);
+        let _: Option<String> = self.scope.pop();
+    }
+
+    fn visit_impl_item(&mut self, node: &'ast syn::ImplItem) {
+        if self.in_test_code() {
+            let (attributes, naming) = leading_attributes(self.source.tokens(node.span()));
+            self.item_gates(&naming, &token_predicates(attributes), line_of(node.span()));
+        }
+        visit::visit_impl_item(self, node);
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        let name = node.sig.ident.to_string();
+        if self.in_test_code() {
+            let identity = self.identity(&name);
+            self.statement_gates(&identity, &node.block);
+        }
+        self.scope.push(name);
+        visit::visit_impl_item_fn(self, node);
+        let _: Option<String> = self.scope.pop();
+    }
+
+    fn visit_trait_item(&mut self, node: &'ast syn::TraitItem) {
+        if self.in_test_code() {
+            let (attributes, naming) = leading_attributes(self.source.tokens(node.span()));
+            self.item_gates(&naming, &token_predicates(attributes), line_of(node.span()));
+        }
+        visit::visit_trait_item(self, node);
+    }
+
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        let name = node.sig.ident.to_string();
+        if let Some(block) = &node.default
+            && self.in_test_code()
+        {
+            let identity = self.identity(&name);
+            self.statement_gates(&identity, block);
+        }
+        self.scope.push(name);
+        visit::visit_trait_item_fn(self, node);
         let _: Option<String> = self.scope.pop();
     }
 
@@ -395,6 +520,12 @@ impl<'ast> Visit<'ast> for Reader<'_> {
         }
         visit::visit_trait_item_const(self, node);
     }
+}
+
+/// `name` in `directory`, both relative to the root, with `/` between them.
+fn join_path(directory: &str, name: &str) -> String {
+    assert!(!name.is_empty(), "a path component has a name");
+    if directory.is_empty() { name.to_owned() } else { format!("{directory}/{name}") }
 }
 
 /// The tokens inside the brackets of each of `attributes`, read from `source`.

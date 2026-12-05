@@ -331,10 +331,10 @@ jobs:
         with:
           fetch-depth: 0
       # The job runs no pinned tool, but the setup action asks for at least one. Not `just`:
-      # `xtask/tests/ci_gate_recipes.rs` reads every `just` in `ci` as a recipe that runs.
+      # `xtask/tests/ci_gate_recipes.rs` reads every `just` in `ci` as a recipe that runs. The
+      # job builds no cache of its own: it never runs on `main`, where caches are saved.
       - uses: ./.github/actions/setup
         with:
-          cache: test-integrity
           tools: cargo-nextest
       # A pull request's base is its test merge's first parent, and a merge group's is the
       # group's parent, as in `A PR sets only its own task's passes` above: the event's base

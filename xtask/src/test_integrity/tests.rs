@@ -19,8 +19,16 @@ const PATH: &str = "crates/a/src/lib.rs";
 
 /// The findings for one file whose text is `base` in the base and `head` in the head.
 fn compared(base: &str, head: &str) -> Vec<Finding> {
-    let before = model(&[(PATH.to_owned(), base.to_owned())]);
-    let after = model(&[(PATH.to_owned(), head.to_owned())]);
+    compared_trees(&[(PATH, base)], &[(PATH, head)])
+}
+
+/// The findings for the files `head`, each a path and a text, against the files `base`.
+fn compared_trees(base: &[(&str, &str)], head: &[(&str, &str)]) -> Vec<Finding> {
+    let owned = |files: &[(&str, &str)]| -> Vec<(String, String)> {
+        files.iter().map(|(path, text)| ((*path).to_owned(), (*text).to_owned())).collect()
+    };
+    let before = model(&owned(base));
+    let after = model(&owned(head));
     compare(&before, &after)
 }
 
@@ -32,7 +40,13 @@ fn absent() -> Label {
 /// Fails unless the change from `base` to `head` fails without the label and passes with a code
 /// owner's.
 fn needs_label(case: &str, base: &str, head: &str) {
-    let found = compared(base, head);
+    needs_label_in(case, &[(PATH, base)], &[(PATH, head)]);
+}
+
+/// Fails unless the change from the files `base` to the files `head` fails without the label
+/// and passes with a code owner's.
+fn needs_label_in(case: &str, base: &[(&str, &str)], head: &[(&str, &str)]) {
+    let found = compared_trees(base, head);
     assert!(!passes(&found, &absent()), "{case}: fails without the label");
     assert!(passes(&found, &Label::ByOwner), "{case}: passes with a code owner's: {found:#?}");
 }
@@ -239,7 +253,7 @@ fn test_with(body: &str) -> String {
 
 // Goal: a gate that test code gains needs the label: on a test and on its module, as `cfg!` in
 // a test, around a new test, moved between tests, between assertions, kept at its index over a
-// replaced assertion and added to the second of two identical ones; a new test in an unchanged
+// replaced assertion and moved between two identical ones; a new test in an unchanged
 // `#[cfg(test)]` module, an unchanged gate and a removed one do not (ADR-20261202-1021, point 4).
 #[test]
 fn gained_configuration_predicate_needs_the_label() {
@@ -278,7 +292,7 @@ fn gained_configuration_predicate_needs_the_label() {
     let same = |first: &str, second: &str| {
         test_with(&format!("{first}assert!(x());\n{second}assert!(x());"))
     };
-    needs_label("on the second of two identical assertions", &same("", ""), &same("", &gate));
+    needs_label("moved between two identical assertions", &same(&gate, ""), &same("", &gate));
     let unchanged = tests("#[test]\nfn a() {}");
     passes_alone(
         "a new test in `#[cfg(test)]`",
@@ -287,6 +301,46 @@ fn gained_configuration_predicate_needs_the_label() {
     );
     passes_alone("an unchanged gate", &two(&gate, ""), &two(&gate, ""));
     passes_alone("a removed gate", &two(&gate, ""), &two("", ""));
+}
+
+// Goal: a gate that test code gains beyond its test functions needs the label: on the file, on
+// the declaration of a module whose file holds tests, on a helper in a file that `#[cfg(test)]
+// mod tests;` reaches, and inside a method or a trait's default method in a test module. A gate
+// on the declaration of a module without tests does not (ADR-20261202-1021, point 4).
+#[test]
+fn gates_beyond_test_functions_need_the_label() {
+    let slow = "#[cfg(not(feature = \"slow\"))]";
+    let plain = tests("#[test]\nfn a() {}");
+    needs_label("on the file", &plain, &format!("#![cfg(not(feature = \"slow\"))]\n{plain}"));
+    let tested = ("crates/a/src/io.rs", plain.as_str());
+    let gated_io = format!("{slow}\npub mod io;\n");
+    needs_label_in(
+        "on a module's declaration",
+        &[(PATH, "pub mod io;\n"), tested],
+        &[(PATH, &gated_io), tested],
+    );
+    let util = ("crates/a/src/util.rs", "pub fn f() {}\n");
+    let gated_util = format!("{slow}\npub mod util;\n");
+    let found = compared_trees(&[(PATH, "pub mod util;\n"), util], &[(PATH, &gated_util), util]);
+    assert!(found.is_empty(), "a module without tests: {found:#?}");
+    let declared = (PATH, "#[cfg(test)]\nmod tests;\n");
+    let file = "crates/a/src/tests.rs";
+    let helper =
+        |gate: &str| format!("{gate}\nfn helper() {{}}\n#[test]\nfn a() {{ helper(); }}\n");
+    let (before, after) = (helper(""), helper(slow));
+    needs_label_in(
+        "on a helper in a test file",
+        &[declared, (file, &before)],
+        &[declared, (file, &after)],
+    );
+    let method = |gate: &str| {
+        tests(&format!("struct H;\nimpl H {{\nfn check(&self) {{\n{gate}\nassert!(x());\n}}\n}}"))
+    };
+    needs_label("inside a method", &method(""), &method(slow));
+    let default = |gate: &str| {
+        tests(&format!("trait T {{\nfn check(&self) {{\n{gate}\nassert!(x());\n}}\n}}"))
+    };
+    needs_label("inside a trait's default method", &default(""), &default(slow));
 }
 
 // Goal: what the check cannot decide counts as a gained gate: a predicate inside a macro whose
