@@ -139,6 +139,11 @@ jobs:
           # The mutants of each workspace, selected as the `mutants (full)` step selects them.
           # A failed listing stops the step.
           # The listing names the mutants that a `gamma::skip` comment suppresses too.
+          # gamma reads each workspace's Cargo metadata offline, which needs every crate in the
+          # lockfile downloaded: the build cache may hold the root workspace's, never those of
+          # `lints/`. Fetched as the shards fetch them, failing if `Cargo.lock` is not current.
+          cargo fetch --locked
+          (cd lints && cargo fetch --locked)
           count='[.[] | select(.suppression == null)] | length'
           root=$(cargo gamma list mutants --no-config --workspace --mutators all \
             --exclude-file xtask/src/main.rs --json | jq "$count")
@@ -237,9 +242,17 @@ jobs:
           fi
       # On GitHub's runners the setup action restores a build cache, which may hold gamma's
       # record of an earlier run: it would withdraw mutants as unviable without building them,
-      # whatever `--incremental` says.
+      # whatever `--incremental` says. gamma keeps it in the workspace's target directory, which
+      # follows `CARGO_TARGET_DIR` (set on the home runner), so cargo names the directory.
       - name: Remove gamma's state from an earlier run
-        run: rm -rf target/cargo-gamma lints/target/cargo-gamma
+        run: |
+          # Without `pipefail`, a failed `cargo metadata` would leave the path empty.
+          set -o pipefail
+          for dir in . lints; do
+            target=$(cd "$dir" && cargo metadata --locked --format-version 1 --no-deps \
+              | jq -r .target_directory)
+            rm -rf "${target}/cargo-gamma"
+          done
       # All of gamma's mutators, every test of each reachable test binary (no selection), under
       # libtest, from a cold start: no gamma state from an earlier run (the step above) and
       # `--incremental no` (ADR-20261204-1926, points 4, 7 and 8). `--min-score 100` fails the
@@ -297,8 +310,12 @@ jobs:
         run: |
           status=$(cat gamma.out/exit 2> /dev/null || true)
           # gamma writes its reports when it ends, and its progress log, a line for each
-          # verdict, as it goes: what a shard that ran out of time tested is there.
-          progress=$(find "${DIR}/target/cargo-gamma" -name gamma-progress.log 2> /dev/null \
+          # verdict, as it goes: what a shard that ran out of time tested is there. It is in the
+          # workspace's target directory, as in the step that removes gamma's state.
+          set -o pipefail
+          target=$(cd "$DIR" && cargo metadata --locked --format-version 1 --no-deps \
+            | jq -r .target_directory)
+          progress=$(find "${target}/cargo-gamma" -name gamma-progress.log 2> /dev/null \
             | head -n 1) || true
           if [ -n "$progress" ]; then
             cp "$progress" gamma.out/progress.log
