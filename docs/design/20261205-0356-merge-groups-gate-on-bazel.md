@@ -47,7 +47,7 @@ The maintainer then asked, relayed by the same proxy session, that a push to `ma
 cargo gate while the variable is set: the merge queue already checked the commit, and the
 host's cache builder builds it with Bazel. So each event runs one path, or, on a push while
 the variable is set, none. This rests on that decision, which the code owner decides on this
-pull request, not on ADR-20261204-1959, whose point 8 does not cover a skipped check.
+pull request, not on ADR-20261204-1959, whose point 8 does not justify a skipped check.
 
 ## Decision
 
@@ -152,24 +152,24 @@ pull request, not on ADR-20261204-1959, whose point 8 does not cover a skipped c
   cache of their own name, or, once GitHub evicts it after 7 days unused, the setup action's
   fallback: the newest other Linux build cache, such as `lints`'s, which pushes still save. Mesa's
   packages stay saved on `main` by the nightly `mutants (full)` shards while they run on GitHub's
-  runners. Merge groups run at home then and restore no GitHub cache, so the GitHub caches matter
-  only for forks' pull requests. The maintainer accepted that cost, which the code owner decides on
-  this pull request. `ratchet (head)` restores the shared cache that the nightly saves, and its
-  fallback to a cache that a push saved finds `lints (UI tests)`'s. After the variable is deleted,
-  the merge groups restore the same aged caches until `main`'s next push saves new ones: slower, not
-  wrong.
+  runners. No merge group runs those three jobs then, so their caches matter only for forks' pull
+  requests. The maintainer accepted that cost, which the code owner decides on this pull request.
+  `ratchet (head)` restores the shared cache that the nightly saves, and its fallback to a cache
+  that a push saved finds `lints (UI tests)`'s. After the variable is deleted, the merge groups
+  restore the same aged caches until `main`'s next push saves new ones: slower, not wrong.
 - **A merge group can wait for the pool.** When many pull requests are open, a merge group's
   Bazel job waits behind them, as #375's merge group did on 2026-12-04 (ADR-20261204-0829,
   Evidence), and may time out. The code owner's decision on this pull request accepts that
   dependence for catching the break before the merge; deleting the variable ends it.
-- **Known limit: a bypass merge gets no CI gate on `main`.** Nobody can push to `main`
+- **Known limit: a bypass merge gets no Linux gate on `main`.** Nobody can push to `main`
   directly; the maintainer can merge a pull request past the rules with the bypass
   (`docs/operations/github-setup.md`, the Bypass row), so its commit skips the merge queue.
-  While the variable is set, its push then runs no gate job, so it is checked only by its pull
-  request's own checks, if they ran, and by the host's cache builder's Bazel run of `main`,
-  which fills the cache and is no CI check. Nothing is built for this.
+  While the variable is set, its push then runs no gate job on Linux: it is checked by its
+  pull request's own checks, if they ran, by `lints (UI tests)` on the push, by the macOS gate,
+  late and only if no newer push replaces its job, and by the host's cache builder's Bazel run
+  of `main`, which fills the cache and is no CI check. Nothing is built for this.
 - **Unset, everything returns to cargo:** pull requests, merge groups and pushes to `main`
-  run the cargo path on GitHub's runners, and Bazel runs only in the agents' stop hooks, so
+  run the cargo path, on the runners ADR-20261204-0829 gives them, and Bazel runs only in the agents' stop hooks, so
   #455's race is open again, as before this ADR. The host's cache builder may go on building
   `main`; that changes nothing for CI, as it only fills the cache that `gate (bazel)` reads.
 
