@@ -1,0 +1,72 @@
+{
+  "tasks": [
+    {
+      "id": "hermetic-test-tools",
+      "title": "Bazel test wrappers copy without cpio, and the xtask tests get git, bash and openssl as pinned Bazel inputs, with no host directory on PATH (#545)",
+      "depends_on": [],
+      "owner_paths": [
+        "bazel",
+        "MODULE.bazel",
+        "MODULE.bazel.lock",
+        "xtask/BUILD.bazel",
+        "xtask/tests/bazel_hermetic.rs"
+      ],
+      "acceptance": [
+        "xtask::bazel_hermetic::the_wrappers_copy_with_only_the_base_programs",
+        "xtask::bazel_hermetic::a_test_sees_only_the_pinned_tools_and_the_base"
+      ],
+      "passes": false
+    },
+    {
+      "id": "hermetic-rust-tools",
+      "title": "The rustup tests and fmt_check run Bazel's pinned rustup, toolchains and nextest with no host environment; taskui's tests are the one named local-only exception (#545)",
+      "depends_on": [
+        "hermetic-test-tools"
+      ],
+      "owner_paths": [
+        "bazel",
+        "BUILD.bazel",
+        "MODULE.bazel",
+        "MODULE.bazel.lock",
+        "xtask/BUILD.bazel",
+        "xtask/tests/bazel_hermetic.rs"
+      ],
+      "acceptance": [
+        "xtask::bazel_hermetic::no_test_reads_the_host_environment",
+        "xtask::bazel_hermetic::rust_tools_come_from_the_pinned_toolchains"
+      ],
+      "passes": false
+    },
+    {
+      "id": "taskui-task-model",
+      "title": "taskui depends on a small task-model package instead of xtask, so an xtask edit no longer relinks the GUI app (#545, amends ADR-20261201-2115)",
+      "depends_on": [
+        "hermetic-rust-tools",
+        "bans-and-file-rules",
+        "miri"
+      ],
+      "owner_paths": [
+        "task-model",
+        "Cargo.toml",
+        "Cargo.lock",
+        "MODULE.bazel",
+        "MODULE.bazel.lock",
+        "xtask/Cargo.toml",
+        "xtask/BUILD.bazel",
+        "xtask/src/task.rs",
+        "xtask/src/task",
+        "xtask/tests/crate_graph.rs",
+        "apps/taskui/Cargo.toml",
+        "apps/taskui/BUILD.bazel",
+        "apps/taskui/src",
+        "docs/design",
+        "AGENTS.md"
+      ],
+      "acceptance": [
+        "xtask::crate_graph::taskui_does_not_depend_on_xtask",
+        "xtask::crate_graph::task_model_has_no_dependencies"
+      ],
+      "passes": false
+    }
+  ]
+}

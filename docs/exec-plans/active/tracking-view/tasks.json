@@ -62,7 +62,11 @@
       ],
       "owner_paths": [
         "apps/taskui/src",
-        "apps/taskui/tests"
+        "apps/taskui/tests",
+        "task-model",
+        "xtask/src/task.rs",
+        "xtask/src/task",
+        "xtask/src/json.rs"
       ],
       "acceptance": [
         "taskui::model::tests::states_match_a_hand_written_fixture",
