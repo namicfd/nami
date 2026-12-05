@@ -33,10 +33,11 @@ flag is exact: the whole tree, untracked files included.
    `NAMI_BUILD_SYSTEM=bazel`, beside what rules_rust sets, such as `RUSTC`.
 3. **The commit and dirty flag come from Bazel's workspace status.** `.bazelrc` runs
    `bazel/workspace_status.sh` on every build: it prints `STABLE_NAMI_COMMIT` (`git rev-parse
-   HEAD`) and `STABLE_NAMI_DIRTY`. Dirty is exact, and means the same under cargo, so that
-   both builds record the same for the same tree: `true` when a tracked file differs from the
-   commit or an untracked file exists that git does not ignore, that is when `git status
-   --porcelain` prints anything. Git runs with `--no-optional-locks`, so it never rewrites the
+   HEAD`) and `STABLE_NAMI_DIRTY`. Dirty is exact, and a build script under cargo uses the
+   same definition: `true` when a tracked file differs from the commit or an untracked file
+   exists that git does not ignore, that is when `git status --porcelain` prints anything.
+   Bazel runs the script on every build; under cargo, the value is only as fresh as the
+   build script's `rerun-if-changed` lines make it. Git runs with `--no-optional-locks`, so it never rewrites the
    index. A git error fails the script, and with it the build, as does a build outside a git
    checkout.
 4. **Stamping is Bazel's `--stamp`.** The library of a package with a build script, and its
@@ -63,8 +64,8 @@ fails the build.
   it.
 - Point 3: `.bazelrc` and `bazel/workspace_status.sh`, protected.
 - Point 6: `**/build.rs @cxkoda` in `.github/CODEOWNERS`, which `cargo xtask protected` reads.
-  The rule paths' lines come last and the last match wins, so a build script under a rule
-  path, such as `lints/src/build.rs`, stays a rule path: the ratchet already calls a change
+  The rule paths' lines come last and the last match wins, so a file named `build.rs` under a
+  rule path, such as `lints/src/build.rs`, stays a rule path: the ratchet already calls a change
   to it an edit that only a code owner's approval settles (AGENTS.md, Protected paths).
 - tidy's `build-file-form` is unchanged: a package's `BUILD.bazel` is still one `cargo_package`
   call with the same arguments, so it gains no way to switch a test off.
