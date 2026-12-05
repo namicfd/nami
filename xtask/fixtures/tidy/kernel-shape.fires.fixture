@@ -1,0 +1,39 @@
+// path: crates/kernels/src/example.rs
+//! Kernels that leave the template of `update.rs`.
+
+use crate::reduce::all_finite;
+
+/// A pencil of cells that a kernel updates through `self`.
+pub struct Pencil {
+    /// The value in each cell.
+    pub cells: [f64; 4],
+}
+
+impl Pencil {
+    /// Scales every cell; a kernel takes slices, not `self`.
+    pub fn scale(&mut self, factor: f64) {
+        assert!(factor.is_finite(), "factor must be finite");
+        for cell in &mut self.cells {
+            *cell *= factor;
+        }
+        assert!(all_finite(&self.cells), "scaled cells must be finite");
+    }
+}
+
+/// Fills `output` with `value`, without asserting on `value` before the loop.
+pub fn fill(value: f64, output: &mut [f64]) {
+    assert!(!output.is_empty(), "the output has cells");
+    for cell in output.iter_mut() {
+        *cell = value;
+    }
+    assert!(all_finite(output), "filled cells must be finite");
+}
+
+/// Doubles `input` into `output`, without the backstop after the loop.
+pub fn double(input: &[f64], output: &mut [f64]) {
+    assert_eq!(input.len(), output.len(), "the buffers must match");
+    assert!(all_finite(output), "a check before the loop is not the backstop");
+    for (next, &current) in output.iter_mut().zip(input) {
+        *next = 2.0 * current;
+    }
+}

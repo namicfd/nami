@@ -1,0 +1,12 @@
+# What tidy reports on the cases of `kernel-shape`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires crates/kernels/src/example.rs
+home passes crates/kernels/src/example.rs
+fires crates/kernels/src/snapshot.rs kernel-shape 14
+fires crates/kernels/src/snapshot.rs kernel-shape 24
+fires crates/kernels/src/snapshot.rs kernel-shape 33
+fires home kernel-shape 14
+fires home kernel-shape 24
+fires home kernel-shape 33
+passes home -

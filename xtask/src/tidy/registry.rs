@@ -529,6 +529,25 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1111",
     },
     Rule {
+        id: "kernel-shape",
+        kind: RuleKind::Source,
+        summary: "In `crates/kernels` outside tests, functions follow the template of \
+                  `crates/kernels/src/update.rs`: a public function takes no `self` and asserts \
+                  on each argument before its first loop, and a function with a `&mut [f64]` \
+                  parameter asserts `all_finite` on it after its last loop.",
+        detail: "Public means any visibility written out. A loop is a `for`, `while` or `loop` \
+                 anywhere in a top-level statement of the body, closures included; an iterator \
+                 adaptor such as `fold` is not one, so a public function without a loop needs \
+                 no argument assertions. An argument is asserted when its name appears in an \
+                 `assert!`, `assert_eq!` or `assert_ne!` in a statement before the first loop; \
+                 the `debug_` forms are not credited. The backstop is one of those assertions \
+                 that calls `all_finite` with the slice's name in its arguments, in a statement \
+                 after the last loop, or anywhere in a body without a loop. Not seen: a helper \
+                 that asserts on the caller's behalf is not credited, nor is an assertion \
+                 written inside another macro's arguments.",
+        reference: "TIGER_STYLE.md, Numerical code",
+    },
+    Rule {
         id: "line-length",
         kind: RuleKind::Source,
         summary: "Lines in Rust sources are at most 100 columns.",
