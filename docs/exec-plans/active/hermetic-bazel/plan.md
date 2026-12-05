@@ -59,8 +59,10 @@ program. It never falls back to whatever the host has.
 
 **No exception, taskui's tests included.** They need a Vulkan driver and fonts, and those
 become pinned inputs too: Mesa's software Vulkan driver (lavapipe), the Vulkan loader, a font
-and their libraries, which the test process loads (`hermetic-taskui-lavapipe`). A pinned driver
-loaded into a test process counts as a pinned tool. The maintainer would like everything
+and their libraries, which the test process loads (`hermetic-taskui-lavapipe`). This plan
+counts a pinned driver loaded into a test process as a pinned tool; `hermetic-guard`'s ADR writes
+that down, and the code owner decides at `hermetic-taskui-lavapipe`'s review whether an ADR must
+come first (that task's section says how). The maintainer would like everything
 hermetic, and would have accepted a local-only exception for taskui only if this were a major
 pain (2026-12-05, through his proxy). The lavapipe spike of 2026-12-05 found it cheap: 39
 pinned Ubuntu packages and a few environment variables. So no test is tagged `no-remote`, and
@@ -83,8 +85,9 @@ hermetic-guard, bans-and-file-rules (strict-rust) ── taskui-task-model
 taskui-task-model ── rustdoc-gate (strict-rust)
 ```
 
-`hermetic-test-tools` also waits for `miri` if, and only if, the code owner asks it for an ADR
-(its section says why); the diagram shows the case without one.
+`hermetic-test-tools` and `hermetic-taskui-lavapipe` each also wait for `miri` if, and only if,
+the code owner asks that task for an ADR (their sections say why); the diagram shows the case
+without one.
 
 - **The Bazel tasks run in series.** They all change `bazel/`, `xtask/BUILD.bazel` and
   `xtask/tests/bazel_hermetic.rs`, and the first three also `MODULE.bazel` and
@@ -94,8 +97,8 @@ taskui-task-model ── rustdoc-gate (strict-rust)
   are too much for that. `hermetic-test-tools` comes first: it is the smaller change, and it
   alone makes every xtask test but the rustup ones, and tidy's three checks, run on a stock
   image. `hermetic-taskui-lavapipe` follows it, because it reuses its rule for Ubuntu packages.
-  The two later tasks also change `bazel/` and `MODULE.bazel`, so `hermetic-rust-tools` waits
-  for it.
+  `hermetic-taskui-lavapipe` and `hermetic-rust-tools` both change `bazel/` and `MODULE.bazel`,
+  so `hermetic-rust-tools` waits for it.
 - **`hermetic-guard` waits for `miri` too.** Its policy ADR goes in `docs/design`, which `miri`
   (strict-rust) owns, and tidy requires that tasks which may run at the same time own disjoint
   paths. Until it merges, nothing stops a new test from reading the host: a known gap that this
@@ -289,15 +292,23 @@ cargo runs taskui's tests with the host's driver (Out of scope).
 
 **Acceptance** (in `xtask/tests/bazel_hermetic.rs`):
 
-- `taskui_tests_get_only_the_pinned_driver_and_fonts`: `bazel/cargo_package.bzl` gives the tests
-  of `taskui`, on Linux, exactly the variables above with the values above, every path among
-  them inside the pinned tree or one that does not exist, and no other package's tests get
-  them. The tree's `lvp_icd` manifest names a library inside the tree.
+- `taskui_tests_get_only_the_pinned_driver_and_fonts`: it reads `bazel/cargo_package.bzl` as
+  text, under cargo, where the pinned tree itself does not exist. The macro gives the tests of
+  `taskui`, on Linux, exactly the variables above with the values above, every path among them
+  referring to the pinned tree or to one that does not exist, and no other package's tests get
+  them.
 
 The PR also reports `bazel test //apps/taskui/...` passing in a container without Mesa, Vulkan
 or fonts installed, with an `strace -f -e trace=openat` (or equivalent) of the run that shows
 that the only libraries and data files opened from the host are glibc's (the kernel's files
-under `/proc`, `/sys` and `/dev` aside).
+under `/proc`, `/sys` and `/dev` aside), and so that the `lvp_icd` manifest it loads names the
+tree's driver.
+
+**The ADR question.** These packages put a pinned driver into the test process, not only a
+program the test runs. This plan treats such a driver as a pinned tool, and `hermetic-guard`'s
+ADR writes that down. Whether it already falls under ADR-20261204-1031, point 2, is the code
+owner's question at this task's review, as for `hermetic-test-tools`' packages. If they judge
+that it needs an ADR first, this task waits for `miri`, which owns `docs/design`, and adds it.
 
 **Out of scope:** the rustup tests (next task).
 
