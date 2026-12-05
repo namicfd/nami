@@ -29,23 +29,27 @@ m0-diagnostics (`alloc-guard`) and m0-wire-references (`reference`).
 2. **ADR-20261204-1031, point 4:** read "`name`, and optionally `workspace_deps`, `data` and
    `test_data`" as "`name`, and optionally `workspace_deps`, `workspace_dev_deps`, `data` and
    `test_data`". The rest of point 4 holds: the new argument is a list of strings, like
-   `workspace_deps`, and it cannot switch a test off.
+   `workspace_deps`, and it is not one of the arguments that switch a test off (`run_tests`,
+   `test_env`, `test_tags`). Its labels are checked no more than `workspace_deps`' are: tidy
+   does not read what a label points to.
 
 ## Enforcement
 
 - Point 1: `bazel/cargo_package.bzl`, protected by `.github/CODEOWNERS`. A dev-dependency that
-  is missing from `workspace_dev_deps` fails the test's compile under Bazel, as a missing
-  `workspace_deps` entry fails the library's.
+  is missing from `workspace_dev_deps` fails the compile of a test that uses it under Bazel,
+  as a missing `workspace_deps` entry fails the library's once the library uses it.
 - Point 2: tidy's `build-file-form` (`BUILD_ARGUMENTS` in `xtask/src/tidy/manifest.rs`) accepts
   the argument as a list of strings, and still refuses `run_tests`, `test_env`, `test_tags` and
   every other argument; its unit test `plain_build_files_pass` passes a file with it.
 
 ## Consequences
 
-- A package's tests under Bazel see the same workspace crates as under cargo.
-- A label in `workspace_dev_deps` that Cargo.toml does not list compiles under Bazel and fails
-  under cargo only if a test uses it. Nothing compares the two lists, as nothing does for
-  `workspace_deps`: a missing entry fails the compile, an extra one goes unseen.
+- A package's tests under Bazel can see the same workspace crates as under cargo; until now
+  they could not see its workspace dev-dependencies.
+- Known gap: nothing compares `workspace_dev_deps` with Cargo.toml, as nothing does for
+  `workspace_deps`. A missing label fails the compile of the first target that uses the
+  crate, and goes unseen until then; an extra one goes unseen, so a test could use a crate
+  under Bazel that cargo does not give it. Issue #533 proposes a tidy check.
 
 ## Alternatives considered
 
