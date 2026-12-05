@@ -534,6 +534,21 @@ Two tidy rules:
   `crates/kernels/src/math.rs`, the one place where platform differences may be handled
   (ADR-0005). This is rust-lang's `pal` check.
 
+Decided in the task:
+
+- The suffix half of `float-literal-form` needs types in general (a function argument, a field
+  or an operand), so the rule reports only what the syntax decides: a suffixed float literal that
+  is the whole value of a `let`, `const`, `static` or associated `const` whose written type is
+  `f32` or `f64`. The rule's detail says what it does not see. `1.e-12` needs no rule: Rust reads
+  it as `1`, `.` and a field `e`, which the compiler rejects.
+- `target-cfg` also reports `unix` and `windows`, which are platform conditions too. The
+  supervisor set its scope, since ADR-0005's reason is that results must not depend on the
+  platform: it covers `crates/`, and leaves `apps/` alone, since a tool's output is not a nami
+  result. `crates/solver/src/build_fields.rs` is the one named exception, because it only
+  records the build's target features and branches on none.
+- The test of `target-cfg` is `target_configuration_rule_fires`: the `abbreviation` rule
+  rejects `cfg` in the name `target_cfg_rule_fires`.
+
 ### same-type-params
 
 Dylint lint `nami_same_type_params`: a function in a nami crate with two adjacent parameters of

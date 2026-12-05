@@ -212,7 +212,7 @@
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
         "xtask::tidy::fixtures::every_source_rule_passes_on_its_fixture",
         "xtask::tidy::rust_source::tests::float_literal_form_rule_fires",
-        "xtask::tidy::tokens::tests::target_cfg_rule_fires"
+        "xtask::tidy::tokens::tests::target_configuration_rule_fires"
       ],
       "passes": false
     },
