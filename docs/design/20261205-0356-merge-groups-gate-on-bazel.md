@@ -5,8 +5,10 @@
 - Amends: ADR-20261204-1907 (point 1, the switch's third bullet, which kept merge groups on the
   cargo path; point 2, "its `if:` keeps forks, merge groups and pushes away"; Consequences, "The
   merge queue still runs the cargo path"); ADR-20261204-0829 (point 3, "No merge group's code
-  runs at home through these jobs"; Consequences, "The merge queue no longer depends on the home
-  pool")
+  runs at home through these jobs"; point 4, "no merge group asks for the runner, so its
+  `merge_group` rule admits nothing"; Consequences, "The merge queue no longer depends on the
+  home pool" and "The pool serves pull requests only, besides the nightly shards"), each while
+  `NAMI_BAZEL_RUNNER` is set
 - Summary: While `NAMI_BAZEL_RUNNER` is set, a merge group runs `gate (bazel)` at home in place
   of the three cargo jobs, as a pull request from `namicfd/nami` does, so the merge queue checks
   with Bazel the tree it merges; a push to `main` and a fork's pull request stay on the cargo

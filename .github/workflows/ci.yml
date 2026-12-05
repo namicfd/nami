@@ -338,10 +338,11 @@ jobs:
       pull-requests: read
     steps:
       # A diagnostic only: the host's note on its cache (which commit of `main` built it, or
-      # why there is none) goes to the job's summary, to explain a cold build. It never fails
-      # the job; GitHub's runners have no such file.
+      # why there is none) goes to the job's summary and to its log, to explain a cold build.
+      # The log is the copy that GitHub's API serves (`gh run view --log`); a summary is not.
+      # It never fails the job; GitHub's runners have no such file.
       - name: The host's Bazel cache status
-        run: cat /run/nami-cache-status >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+        run: cat /run/nami-cache-status 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
       # Two commits deep, as in `gate (tests)`, for check-pr.
       - uses: actions/checkout@v7
         with:
