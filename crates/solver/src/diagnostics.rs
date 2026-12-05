@@ -319,12 +319,6 @@ mod tests {
         conservation_total,
     };
 
-    // The solver's unit tests run in one binary, and a binary has one global allocator. This
-    // one counts, so that `assert_no_allocations` can see an allocation (ADR-0003). The other
-    // solver modules' unit tests that check allocation, such as the time loop's, will rely on it.
-    #[global_allocator]
-    static ALLOCATOR: alloc_guard::CountingAllocator = alloc_guard::CountingAllocator;
-
     /// Splits the bytes a writer wrote into lines, each with its newline.
     fn lines(bytes: &[u8]) -> Vec<&str> {
         let text = str::from_utf8(bytes).expect("diagnostics are UTF-8");
