@@ -67,8 +67,8 @@ jobs:
   miri:
     name: miri
     runs-on: ubuntu-latest
-    # Each seed takes about two minutes on a warm local build; the first builds the std library
-    # for Miri.
+    # A seed takes under a minute on a warm local build; the first also builds the std library
+    # for Miri. The timeout leaves room for GitHub's slower runners.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
