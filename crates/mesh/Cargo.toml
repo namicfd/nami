@@ -1,0 +1,14 @@
+[package]
+name = "mesh"
+description = "Blocks, their pools and ghost cells: the mesh that the kernels run over."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+base = { path = "../base", version = "=0.0.0" }
+
+[lints]
+workspace = true

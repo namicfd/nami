@@ -2562,6 +2562,7 @@ dependencies = [
 name = "kernels"
 version = "0.0.0"
 dependencies = [
+ "base",
  "libm",
 ]
 
@@ -2809,6 +2810,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "mesh"
+version = "0.0.0"
+dependencies = [
+ "base",
 ]
 
 [[package]]
@@ -4116,6 +4124,9 @@ dependencies = [
 [[package]]
 name = "reference"
 version = "0.0.0"
+dependencies = [
+ "base",
+]
 
 [[package]]
 name = "refineable"
@@ -4591,6 +4602,13 @@ dependencies = [
 [[package]]
 name = "solver"
 version = "0.0.0"
+dependencies = [
+ "alloc-guard",
+ "base",
+ "kernels",
+ "mesh",
+ "reference",
+]
 
 [[package]]
 name = "spin"

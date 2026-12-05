@@ -2,4 +2,7 @@
 
 load("//bazel:cargo_package.bzl", "cargo_package")
 
-cargo_package(name = "reference")
+cargo_package(
+    name = "reference",
+    workspace_deps = ["//crates/base"],
+)

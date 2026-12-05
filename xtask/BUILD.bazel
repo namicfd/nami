@@ -71,6 +71,7 @@ INTEGRATION = {
     "checkout": [],
     "ci_gate_recipes": ["//:workflows", "//:justfile", "//bazel:check-full.sh"],
     "clippy_fixtures": [],
+    "crate_graph": [],
     "pre_bash": [],
     "ratchet": [":fixtures"],
     "style_guide_examples": [],
@@ -107,7 +108,7 @@ check_integration_tests(INTEGRATION.keys())
         data = data,
     )
     for test, data in INTEGRATION.items()
-    if test not in ["clippy_fixtures", "style_guide_examples", "task_passes"]
+    if test not in ["clippy_fixtures", "crate_graph", "style_guide_examples", "task_passes"]
 ]
 
 # The binary's own unit tests (src/main.rs), as cargo runs them; it has none yet.
@@ -126,6 +127,15 @@ xtask_test(
     name = "clippy_fixtures_rustup",
     binary = "clippy_fixtures_bin",
     data = [":fixtures", "//:style_guide", "//:toolchains"],
+    rustup = True,
+)
+
+# Runs rustup's `cargo metadata` on the workspace, so it reads every manifest and the layout that
+# cargo discovers targets from.
+xtask_test(
+    name = "crate_graph_rustup",
+    binary = "crate_graph_bin",
+    data = ["//:walked"],
     rustup = True,
 )
 
