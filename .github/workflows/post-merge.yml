@@ -73,8 +73,8 @@ jobs:
       - name: bazel/check-full.sh --config=ci
         if: vars.NAMI_BAZEL_RUNNER != ''
         run: bazel/check-full.sh --config=ci
-      # The disk cache's size after the gate, in the job's summary on every Bazel run
-      # (ADR-20261205-1214, point 10).
+      # The disk cache's size after the gate, in the job's summary on every Bazel run whose gate
+      # passes (ADR-20261205-1214, point 10).
       - name: The Bazel disk cache's size
         if: vars.NAMI_BAZEL_RUNNER != ''
         run: |
@@ -82,8 +82,8 @@ jobs:
           echo "The macOS Bazel cache after the gate: ${size} KiB." | tee -a "$GITHUB_STEP_SUMMARY"
       # The cache the save step would keep must leave room in the repository's 10 GB for cargo's
       # caches: over its budget, the job fails and saves nothing (ADR-20261205-1817). Only a run
-      # that saves checks it, under the save step's condition, so a run on a restored cache
-      # never fails for its size (ADR-20261205-1214, point 7).
+      # that saves checks it, under the save step's condition, so the size fails no run that
+      # does not save.
       - name: The Bazel disk cache to save is within its budget of 5 GiB
         if: >-
           vars.NAMI_BAZEL_RUNNER != '' && github.event_name == 'push' &&
@@ -96,10 +96,11 @@ jobs:
               "${budget} KiB (ADR-20261205-1817)."
             exit 1
           fi
-      # Saved once per runner image, by the first push to `main` on it, so that the repository
-      # holds one macOS Bazel cache per runner image in use, each the size of one cold build,
-      # beside the others; a new image starts a new one, and the old one goes 7 days after its
-      # last use (ADR-20261205-1214, point 6). Only `main`'s pushes save it, and only
+      # Saved once per runner image, by the first push to `main` on it whose gate passes within
+      # the budget, so that the repository holds one macOS Bazel cache per runner image in use,
+      # each the size of one cold build, beside the others; a new image starts a new one
+      # (ADR-20261205-1214, point 6), and GitHub evicts the old one 7 days after its last use
+      # (that ADR's Context). Only `main`'s pushes save it, and only
       # this job: every other macOS job restores it.
       - name: Save the Bazel disk cache
         if: >-

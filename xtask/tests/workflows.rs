@@ -207,10 +207,10 @@ fn the_macos_job_runs_the_tests_and_the_binary() {
 // it is set (ADR-20261205-1214, point 2), each after its own setup on its own path. It is the
 // one writer of the macOS Bazel cache: one save step, after the gate, on the Bazel path, only on
 // a push to `main` and only when the image's cache was not restored (points 5 and 6). Every
-// Bazel run writes the cache's size after the gate (point 10); only a run that saves checks it
-// against the budget of 5 GiB, under the save step's condition, and fails above it
-// (ADR-20261205-1817). The cargo path saves no
-// build cache, and no step may fail while the job passes.
+// Bazel run whose gate passes writes the cache's size after the gate (point 10); only a run
+// that saves checks it against the budget of 5 GiB, under the save step's condition, and fails
+// above it (ADR-20261205-1817). The cargo path saves no build cache, and no step may fail while
+// the job passes.
 #[test]
 fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
     let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
@@ -229,13 +229,17 @@ fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
     assert_eq!(condition_of(&job, prepare), BAZEL_PATH, "Bazel's setup: {:?}", job.lines);
     assert!(prepare < bazel, "Bazel's setup before its gate: {:?}", job.lines);
     let size = job.position("- name: The Bazel disk cache's size");
-    assert_eq!(condition_of(&job, size), BAZEL_PATH, "every Bazel run: {:?}", job.lines);
+    assert_eq!(condition_of(&job, size), BAZEL_PATH, "the Bazel path: {:?}", job.lines);
     assert!(bazel < size, "the size after the gate: {:?}", job.lines);
     let budget = job.position("- name: The Bazel disk cache to save is within its budget of 5 GiB");
     assert!(size < budget, "the budget after the size: {:?}", job.lines);
     let limit = job.position("budget=$((5 * 1024 * 1024))");
     let step = step_at(&job, budget);
     assert!(step.iter().any(|line| line == "budget=$((5 * 1024 * 1024))"), "its limit: {step:?}");
+    let over = step.iter().position(|line| line == "if (( size > budget )); then");
+    let fails = step.iter().position(|line| line == "exit 1");
+    assert!(over.is_some(), "the step compares the size with the budget: {step:?}");
+    assert!(over < fails, "and fails above it: {step:?}");
     assert!(budget < limit, "the budget's step holds its limit: {:?}", job.lines);
     let saves: Vec<usize> = (0..job.lines.len())
         .filter(|&index| job.lines.get(index).is_some_and(|line| line.contains("actions/cache")))
