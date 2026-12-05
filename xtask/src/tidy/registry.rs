@@ -217,11 +217,12 @@ pub const RULES: &[Rule] = &[
                  says to compare floats within a named tolerance, because `float_cmp` does not \
                  look inside `assert_eq!`. Exempt: const contexts (constants, statics, \
                  `const fn` bodies and `const` blocks), where `assert_eq!` cannot run, and \
-                 `lints/ui/`, whose files are compiler test input. Not read: `debug_assert!`, \
-                 a condition that does not parse as an expression, an `assert!` inside another \
-                 macro's arguments (a `macro_rules!` body, or a closure in another \
-                 `assert!`'s condition), and a condition bound to a name first, as in \
-                 `let both = a && b; assert!(both)`.",
+                 `lints/ui/`, whose files are compiler test input. It also reads an `assert!` \
+                 inside another macro's tokens, such as a `macro_rules!` body or a closure in \
+                 another `assert!`'s condition, where a metavariable `$a` reads as `a`. Not \
+                 read: `debug_assert!`, a condition that does not parse as an expression, such \
+                 as one with a repetition `$($a)&&*`, and a condition bound to a name first, \
+                 as in `let both = a && b; assert!(both)`.",
         reference: "TIGER_STYLE.md, Assertions",
     },
     Rule {
@@ -390,9 +391,9 @@ pub const RULES: &[Rule] = &[
         detail: "Reads every `//`, `///` and `//!` comment that no code precedes on its line, \
                  and takes each run of one kind on consecutive lines as one block, as \
                  `comment-history` does. Lines with no prose at either end are skipped: blank \
-                 ones, rulers such as `// -----`, one character three times or more, and a `//` \
-                 line that starts with `#[`, an attribute that a tool reads from a comment, \
-                 such as `// #[gamma::skip(reason = ..)]` (ADR-20261204-1926). It \
+                 ones, rulers such as `// -----`, one character three times or more, and \
+                 cargo-gamma's markers, `// #[gamma::skip(reason = ..)]`, which it reads from \
+                 a comment (ADR-20261204-1926); any other `// #[..]` line is read. It \
                  checks only the block's first and last characters, so a sentence inside it \
                  may start in lower case or end without a stop. A block may also start with a \
                  numeral, an intra-doc link to code such as ``[`check`]``, or, in a doc \
@@ -402,9 +403,10 @@ pub const RULES: &[Rule] = &[
                  cannot start a block: write `The gh program ..` or put it in a code span. \
                  Exempt: \
                  end-of-line comments, which can be phrases, `lints/ui/`, whose files are \
-                 compiler test input, and a `//` comment on the first line of a file, which is \
-                 a header: a fixture's virtual path, or the random name that the ratchet puts \
-                 in its place. Not read: block comments.",
+                 compiler test input, and two headers on a file's first line: a fixture's \
+                 `// path: ..` line, and the random name, `// r` and eight lower-case hexadecimal \
+                 digits, that the ratchet puts in its place. Any other first line is read. Not \
+                 read: block comments (`/* .. */`).",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {

@@ -54,17 +54,14 @@ const SENTENCE_ENDS: [char; 3] = ['.', ':', '?'];
 /// A block is a run of `//`, `///` or `//!` comments of one kind on consecutive lines, as in
 /// `comment-history`, but a comment after code on its line is no part of one: an end-of-line
 /// comment can be a phrase. Lines with no prose at either end of a block are skipped: blank
-/// ones, rulers such as `// -----`, one character three times or more, and a `//` line that
-/// starts with `#[`, an attribute that a tool reads from a comment, such as cargo-gamma's
-/// `// #[gamma::skip(reason = ..)]` (ADR-20261204-1926). The compiler test
-/// input in `lints/ui/` is exempt, as in `comment-history`, and so is a `//` comment on the
-/// first line of a file, which is a header: a fixture's virtual path, or the random name that
-/// the ratchet puts in its place (ADR-0022).
+/// ones, rulers such as `// -----`, one character three times or more, and cargo-gamma's
+/// markers, `// #[gamma::skip(reason = ..)]`, which it reads from a comment
+/// (ADR-20261204-1926). The compiler test input in `lints/ui/` is exempt, as in
+/// `comment-history`, and so is a header on a file's first line, as [`is_header`] says.
 fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
     if path.starts_with(COMMENT_HISTORY_EXEMPT) {
         return Vec::new();
     }
-    let is_header = |comment: &LineComment<'_>| comment.line == 1 && comment.marker == "//";
     let comments: Vec<LineComment<'_>> = line_comments(text)
         .into_iter()
         .filter(|comment| !comment.trailing && !is_header(comment))
@@ -77,7 +74,7 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
             let content = comment.content.trim();
             let is_ruler = content.chars().count() >= 3
                 && content.chars().all(|next| content.starts_with(next));
-            let is_directive = comment.marker == "//" && content.starts_with("#[");
+            let is_directive = comment.marker == "//" && content.starts_with(GAMMA_MARKER);
             !content.is_empty() && (is_code || !is_ruler && !is_directive)
         });
         let Some((opening, _)) = lines.next() else {
@@ -102,6 +99,29 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
     }
     assert!(violations.len() <= blocks.len() * 2, "at most two reports per comment block");
     violations
+}
+
+/// The start of cargo-gamma's markers, which it reads from `//` comments (ADR-20261204-1926).
+const GAMMA_MARKER: &str = "#[gamma::";
+
+/// The prefix of the random name that the ratchet puts in place of a fixture's `// path:` line,
+/// before its eight hexadecimal digits (`xtask/src/ratchet/plant.rs`, `Rng::stem`).
+const DISGUISED_PATH_PREFIX: &str = "r";
+
+/// True if `comment` is a header on the first line of a file, which is no prose: a fixture's
+/// `// path: ..` line, or the random name such as `// r1a2b3c4d` that the ratchet puts in its
+/// place (ADR-0022). Any other first line is read.
+fn is_header(comment: &LineComment<'_>) -> bool {
+    if comment.line != 1 || comment.marker != "//" {
+        return false;
+    }
+    let content = comment.content.trim();
+    let digits = content.strip_prefix(DISGUISED_PATH_PREFIX).unwrap_or_default();
+    let is_disguised = digits.len() == 8
+        && digits.bytes().all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit));
+    let is_path = super::fixture_virtual_path(&format!("//{}", comment.content)).is_some();
+    assert!(!(is_disguised && is_path), "a header is one of the two");
+    is_disguised || is_path
 }
 
 /// True if `comment` can start a sentence: with a capital letter, a numeral, a code span, an
@@ -2054,11 +2074,13 @@ mod tests {
         let directive = "fn a() {}\n// Glue.\n// #[gamma::skip(reason = \"x\")]\nfn b() {}\n";
         assert_eq!(sentence_lines(directive), none, "a tool's attribute in a comment");
         assert_eq!(sentence_lines("fn a() {}\n/// #[a]\nfn b() {}\n"), [2], "only in `//`");
+        let attribute = "fn a() {}\n// Glue\n// #[expect(dead_code)] stays\nfn b() {}\n";
+        assert_eq!(sentence_lines(attribute), [3], "only cargo-gamma's markers");
     }
 
-    // Goal: end-of-line comments, `lints/ui/` and a `//` header on a file's first line, such
-    // as a fixture's virtual path or the ratchet's random name for it, are exempt, and an
-    // end-of-line comment joins no block below it.
+    // Goal: end-of-line comments, `lints/ui/` and the two `//` headers on a file's first line,
+    // a fixture's virtual path and the ratchet's random name for it, are exempt, no other first
+    // line is, and an end-of-line comment joins no block below it.
     #[test]
     fn comment_sentence_exemptions_hold() {
         let none: [u32; 0] = [];
@@ -2068,9 +2090,11 @@ mod tests {
         assert_eq!(sentence_lines_at("lints/ui/a.rs", "// a phrase\nfn a() {}\n"), none);
         assert_eq!(sentence_lines("// path: crates/solver/src/b.rs\n// Fixture.\n"), none);
         assert_eq!(sentence_lines("// r1a2b3c4d\n//! A fixture.\n"), none, "a disguised path");
-        assert_eq!(sentence_lines("// a header\n// then\n"), [2, 2], "only the first line");
+        assert_eq!(sentence_lines("// a note\n// then\n"), [1, 2], "another first line is read");
+        assert_eq!(sentence_lines("// r1a2b3c4dx\n"), [1, 1], "not the ratchet's name");
+        assert_eq!(sentence_lines("// r1A2B3C4D\n"), [1, 1], "its digits are lower case");
         assert_eq!(sentence_lines("/// a doc\nfn a() {}\n"), [1, 1], "a doc comment is read");
-        assert_eq!(sentence_lines("fn a() {}\n// a header\n"), [2, 2], "only on line 1");
+        assert_eq!(sentence_lines("fn a() {}\n// r1a2b3c4d\n"), [2, 2], "only on line 1");
     }
 
     /// The lines on which `workflow-event` reports in the workflow `text`.

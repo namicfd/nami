@@ -169,6 +169,33 @@ pub(crate) fn assertion_shape(arguments: TokenStream) -> Option<AssertionShape> 
     }
 }
 
+/// Every `assert!` inside the tokens of a macro, at any depth, as the line of its `!` and its
+/// shape problem: syn keeps a macro's arguments and a `macro_rules!` body as tokens, so the
+/// syntax walk does not see them. A metavariable such as `$a` is read as the name `a`, so that
+/// `assert!($a == $b)` parses; a repetition such as `$($a)&&*` does not, and is not read.
+#[must_use]
+pub(crate) fn nested_assertion_shapes(tokens: TokenStream) -> Vec<(u32, AssertionShape)> {
+    let mut found = Vec::new();
+    for sequence in sequences(tokens) {
+        for window in sequence.array_windows::<3>() {
+            let [TokenTree::Ident(name), bang, TokenTree::Group(arguments)] = window else {
+                continue;
+            };
+            if name != "assert" || !is_punct(bang, '!') {
+                continue;
+            }
+            let named = arguments.stream().to_string().replace('$', "");
+            let Some(shape) = named.parse::<TokenStream>().ok().and_then(assertion_shape) else {
+                continue;
+            };
+            let line = u32::try_from(bang.span().start().line);
+            found.push((line.expect("source files have fewer than 2^32 lines"), shape));
+        }
+    }
+    assert!(found.iter().all(|&(line, _)| line > 0), "lines count from 1");
+    found
+}
+
 /// True if `expression` is a float literal, negated or not: `0.0` or `-1.5e3`.
 fn is_float_literal(expression: &Expr) -> bool {
     let operand = if let Expr::Unary(unary) = expression
@@ -182,7 +209,8 @@ fn is_float_literal(expression: &Expr) -> bool {
 }
 
 /// Reports every `assert!` in `file` whose condition has an [`AssertionShape`] problem, except
-/// in const contexts, where `assert_eq!` cannot run, and in `lints/ui/`.
+/// in const contexts, where `assert_eq!` cannot run, and in `lints/ui/`. An `assert!` inside a
+/// macro's tokens counts too ([`nested_assertion_shapes`]).
 #[must_use]
 pub(crate) fn assertion_shapes(path: &Path, file: &syn::File) -> Vec<Violation> {
     if path.starts_with(ASSERTION_SHAPE_EXEMPT) {
@@ -233,6 +261,9 @@ impl<'ast> Visit<'ast> for AssertionFinder {
         {
             let line = u32::try_from(node.bang_token.span.start().line);
             self.found.push((line.expect("source files have fewer than 2^32 lines"), shape));
+        }
+        if self.const_depth == 0 {
+            self.found.extend(nested_assertion_shapes(node.tokens.clone()));
         }
         visit::visit_macro(self, node);
     }
@@ -370,6 +401,14 @@ mod tests {
         assert_eq!(shape_lines("    core::assert!(\n        a == b,\n    );"), [2]);
         assert_eq!(shape_lines("    debug_assert!(a && b);\n    assert_eq!(a, b);"), []);
         assert_eq!(shape_lines("    let f = |x| { assert!(x != 1); };"), [2], "in a closure");
+        assert_eq!(shape_lines("    m!(1, assert!(a && b));"), [2], "in a macro's arguments");
+        let inner = "    assert!(f(|x| {\n        assert!(x != 1);\n        x\n    }));";
+        assert_eq!(shape_lines(inner), [3], "in another assertion's condition");
+        let rules =
+            "macro_rules! m {\n    ($a:expr) => {\n        assert!($a == 1, \"m\");\n    };\n}\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", rules), [3], "in a `macro_rules!` body");
+        let repeated = "macro_rules! m {\n    ($($a:expr),*) => { assert!($($a)&&*); };\n}\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", repeated), [0_u32; 0], "a repetition");
     }
 
     // Goal: const contexts, where `assert_eq!` cannot run, and `lints/ui/` are exempt, and the

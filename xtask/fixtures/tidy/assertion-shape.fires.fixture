@@ -8,3 +8,10 @@ fn split(cells: u32, parts: u32) -> u32 {
     assert!(part != 0, "every part holds a cell");
     part
 }
+
+/// Asserts that `parts` split `cells` with none left over.
+macro_rules! assert_split {
+    ($cells:expr, $parts:expr) => {
+        assert!($cells % $parts == 0, "the parts must split the cells with none left over");
+    };
+}
