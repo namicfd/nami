@@ -79,6 +79,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::str::Chars;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use std::{env, fs, path, process, thread};
 
@@ -510,13 +511,21 @@ pub(crate) fn kill_process_group(child: &mut Child) -> Result<(), String> {
     group
 }
 
-/// A file in the gate's state directory of `root` for one run's output, named for this process.
+/// The output logs named so far in this process, which numbers the next one.
+static LOGS_NAMED: AtomicU32 = AtomicU32::new(0);
+
+/// A file in the gate's state directory of `root` for one run's output, named for this process
+/// and this call: concurrent hooks are processes of their own, and tests under libtest, which
+/// cargo-gamma runs them under, are threads of one process.
 fn output_log(root: &Path, purpose: &str) -> PathBuf {
+    assert!(!purpose.is_empty(), "a log's name says what it is for");
     let state = gate_state(root);
     if let Err(error) = fs::create_dir_all(&state) {
         eprintln!("hook: cannot create {}: {error}", state.display());
     }
-    state.join(format!("{purpose}-{}.log", process::id()))
+    let count = LOGS_NAMED.fetch_add(1, Ordering::Relaxed);
+    assert!(count < u32::MAX, "a process names fewer than 2^32 logs");
+    state.join(format!("{purpose}-{}-{count}.log", process::id()))
 }
 
 /// Handles `PostToolUse` for an edit in the checkout at `root`.
@@ -1058,7 +1067,8 @@ fn export_cargo_bin(env_file: Option<&Path>) -> io::Result<()> {
 
 /// Appends `line` to `env_file` on a line of its own, unless the file has it already.
 fn append_once(env_file: &Path, line: &str) -> io::Result<()> {
-    assert!(!line.is_empty() && !line.contains('\n'), "one line is appended");
+    assert!(!line.is_empty(), "one line is appended");
+    assert!(!line.contains('\n'), "one line is appended");
     let existing = read_env_file(env_file)?;
     match env_file_addition(&existing, line) {
         Some(addition) => append(env_file, &addition),

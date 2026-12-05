@@ -226,7 +226,8 @@ pub(crate) fn cases(root: &Path, side: &str) -> Result<Vec<UiCase>, String> {
 /// `compiletest-ignore-dir` is there, so such an entry would escape the ratchet's judgement.
 fn check_ui_entry(side: &str, name: &str, kind: fs::FileType) -> Result<(), String> {
     assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
-    assert!(!name.is_empty() && !name.contains('/'), "an entry's name is one component: {name}");
+    assert!(!name.is_empty(), "an entry's name is one component: {name}");
+    assert!(!name.contains('/'), "an entry's name is one component: {name}");
     let is_read_name =
         matches!(Path::new(name).extension().and_then(|e| e.to_str()), Some("rs" | "stderr"));
     let what = if kind.is_symlink() {
@@ -717,7 +718,8 @@ fn head_cases_step(
     verdict: &mut Verdict,
 ) {
     let Compared { base, head, tools } = *compared;
-    assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
+    assert!(base.is_absolute(), "the trees have absolute paths");
+    assert!(head.is_absolute(), "the trees have absolute paths");
     verdict.enter(Step::LintHeadCases);
     if lint_tooling == LintTooling::Unchanged {
         return verdict.skip(Step::LintHeadCases, "nothing below `lints/` changed");

@@ -432,7 +432,10 @@ fn hidden_code_is_rejected() {
     ];
     for (text, line, phrase) in hidden {
         let payload = panic::catch_unwind(|| blocks(text)).expect_err(text);
-        let message = payload.downcast_ref::<String>().map_or("", String::as_str);
+        let panicked = payload.downcast_ref::<String>().map_or("", String::as_str);
+        // An `assert_eq!` puts its own words before the report.
+        let message =
+            panicked.strip_prefix("assertion `left == right` failed: ").unwrap_or(panicked);
         let place = format!("docs/TIGER_STYLE.md:{line}: ");
         assert!(message.starts_with(&place), "{text}: {message}");
         assert!(message.contains(phrase), "{text}: {message}");
@@ -613,8 +616,13 @@ fn blocks(text: &str) -> Vec<Block> {
         open = match (open.take(), fence) {
             (Some((block, opener)), Some(rest)) => {
                 lists.after_text = false;
+                assert_eq!(
+                    indent, opener,
+                    "{STYLE_GUIDE}:{number}: close a code block with a bare `{FENCE}` at the \
+                     indentation of its opener, which is {opener} spaces"
+                );
                 assert!(
-                    indent == opener && rest.trim().is_empty(),
+                    rest.trim().is_empty(),
                     "{STYLE_GUIDE}:{number}: close a code block with a bare `{FENCE}` at the \
                      indentation of its opener, which is {opener} spaces"
                 );
@@ -1192,7 +1200,7 @@ fn format_problems(root: &Path, directory: &Path, examples: &[&Block]) -> Vec<St
         }
     }
     if !canary_fired {
-        // rustfmt reports nothing when an example does not parse: say so at the examples.
+        // The formatter reports nothing when an example does not parse: say so at the examples.
         let stderr = String::from_utf8_lossy(&format.stderr);
         assert!(!stderr.trim().is_empty(), "rustfmt must report the canary; it said: {stdout}");
         problems.push(format!("{STYLE_GUIDE}: rustfmt cannot read the examples:\n{stderr}"));

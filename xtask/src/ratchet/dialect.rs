@@ -552,7 +552,8 @@ mod tests {
         let before = rules::call_sites(module, &base).unwrap();
         let after = rules::call_sites(module, &head).unwrap();
         let site = ("Visitor::visit_item_struct".to_owned(), "self.check_derives".to_owned());
-        assert!(before.contains(&site) && !after.contains(&site), "{after:?}");
+        assert!(before.contains(&site), "{after:?}");
+        assert!(!after.contains(&site), "{after:?}");
     }
 
     /// A tree whose lint library is the real one, with `edit` applied to `lib.rs` and `extra`

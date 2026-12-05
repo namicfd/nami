@@ -1,0 +1,22 @@
+// path: crates/solver/src/example.rs
+//! Assertions that print both sides and say which condition failed.
+
+/// The cells must split into a whole number of parts.
+const _: () = assert!(CELLS % PARTS == 0, "the parts must split the cells");
+
+/// The cells of the example grid.
+const CELLS: u32 = 64;
+
+/// The parts that the example grid is split into.
+const PARTS: u32 = 4;
+
+fn split(cells: u32, parts: u32, density: f64) -> u32 {
+    assert!(parts > 0, "the parts must not be empty");
+    assert!(parts <= cells, "the parts must not outnumber the cells");
+    assert!(density != 0.0, "a float literal stays in `assert!`");
+    assert!(parts == 1 || cells > 1, "one part, or more than one cell");
+    let part = cells / parts;
+    assert_eq!(part * parts, cells, "the parts must split the cells with none left over");
+    assert_ne!(part, 0, "every part holds a cell");
+    part
+}

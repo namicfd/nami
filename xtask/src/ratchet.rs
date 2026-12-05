@@ -798,7 +798,8 @@ fn owners_of(base: &Path, changed: &[String]) -> Result<(bool, bool), String> {
 /// phase fails on its recorded failure.
 #[must_use]
 pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
-    assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
+    assert!(base.is_absolute(), "the trees have absolute paths");
+    assert!(head.is_absolute(), "the trees have absolute paths");
     let mut scoped = Verdict::default();
     scope_step(base, head, tools, &mut scoped);
     let mut observed = Observations {
@@ -919,7 +920,8 @@ pub fn judge_with(
     observed: Result<&Observations, &str>,
     tools: &Tools<'_>,
 ) -> Verdict {
-    assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
+    assert!(base.is_absolute(), "the trees have absolute paths");
+    assert!(head.is_absolute(), "the trees have absolute paths");
     let range = tools.commits.clone().unwrap_or_else(|| "the two trees given".to_owned());
     let mut verdict = Verdict { range, ..Verdict::default() };
     scope_step(base, head, tools, &mut verdict);
@@ -1452,7 +1454,8 @@ mod tests {
         let tree = scratch.root().join("tree");
         let outside = scratch.root().join("outside");
         let missing = super::cargo(OsStr::new("cargo"), &tree, &outside).unwrap_err();
-        assert!(missing.starts_with("cannot read") && missing.contains("rust-toolchain"));
+        assert!(missing.starts_with("cannot read"));
+        assert!(missing.contains("rust-toolchain"));
         scratch.write("tree/rust-toolchain.toml", "[toolchain]\nprofile = \"minimal\"\n");
         let none = super::cargo(OsStr::new("cargo"), &tree, &outside).unwrap_err();
         assert!(none.contains("names no toolchain"), "{none}");
@@ -1530,7 +1533,8 @@ mod tests {
         assert_eq!(still.unproven_after.len(), 1, "only the earlier item; the owner still reviews");
         let mut approved = Verdict { owner_approved: true, ..Verdict::default() };
         approved.unprovable(Reason::BuildFile, "a build file".to_owned());
-        assert!(approved.unproven.is_empty() && approved.unproven_after.is_empty());
+        assert_eq!(approved.unproven, Vec::<String>::new());
+        assert_eq!(approved.unproven_after, Vec::<String>::new());
         assert!(approved.is_settleable(), "a build file is settleable");
         approved.unprovable(Reason::Evidence, "the review check was skipped".to_owned());
         assert_eq!(approved.unproven, ["the review check was skipped"], "missing evidence stays");
@@ -1547,7 +1551,8 @@ mod tests {
         assert!(!Reason::Evidence.settleable());
         let mut refused = Verdict::default();
         refused.fail_for(Step::Scope, Reason::Refused, "a symbolic link");
-        assert!(refused.is_settleable() && refused.has_failed(Step::Scope));
+        assert!(refused.is_settleable());
+        assert!(refused.has_failed(Step::Scope));
         assert!(refused.line().ends_with("; the code owner decides"), "{}", refused.line());
         refused.fail(Step::LintLibrary, "the library run was killed");
         assert!(!refused.is_settleable(), "{:?}", refused.failed);

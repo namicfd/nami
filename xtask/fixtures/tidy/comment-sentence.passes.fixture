@@ -1,0 +1,22 @@
+// path: crates/solver/src/example.rs
+//! Comments on lines of their own that are sentences. End-of-line comments can be phrases.
+
+/// Fills the ghost cells before the first step: the update reads one cell past each end.
+fn fill_ghosts() {}
+
+/// `fill_ghosts` once more, after the last step. Is that needed?
+fn fill_ghosts_again() {}
+
+/// [`fill_ghosts`] for a grid of `cells` cells (the ghost cells are not counted.)
+///
+/// # Panics
+///
+/// If the grid is empty, as here:
+///
+/// ```
+/// fill_ghosts_counted(0);
+/// ```
+fn fill_ghosts_counted(cells: u32) {
+    let ghosts = cells + 2; // one per end
+    assert!(ghosts > cells, "the ghost cells are counted");
+}

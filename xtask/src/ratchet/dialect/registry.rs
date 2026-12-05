@@ -87,7 +87,7 @@ pub fn check(head_text: &str) -> Result<(), String> {
             "tables other than RULES, PATH_BANS, MACRO_BANS and PLANNED, once each",
         ));
     }
-    assert!(seen.len() == ROW_TYPES.len(), "each table was read once");
+    assert_eq!(seen.len(), ROW_TYPES.len(), "each table was read once");
     Ok(())
 }
 

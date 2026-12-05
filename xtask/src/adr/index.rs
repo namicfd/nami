@@ -284,7 +284,7 @@ pub fn present_kinds(root: &Path) -> Vec<Kind> {
         .into_iter()
         .filter(|kind| *kind == Kind::Policy || root.join(kind.directory()).is_dir())
         .collect();
-    assert!(kinds.first() == Some(&Kind::Policy), "the policy index is always checked");
+    assert_eq!(kinds.first(), Some(&Kind::Policy), "the policy index is always checked");
     kinds
 }
 

@@ -517,7 +517,8 @@ fn a_loosened_tidy_rule_fails() {
     let case = Case::new("loosened");
     let verdict = case.run("error\\[unbounded-loop\\]", "any");
     let checks: Vec<Check> = found(&verdict).into_iter().map(|(check, _)| check).collect();
-    assert!(checks.contains(&Check::TidyCorpus) && checks.contains(&Check::EndToEnd), "{checks:?}");
+    assert!(checks.contains(&Check::TidyCorpus), "{checks:?}");
+    assert!(checks.contains(&Check::EndToEnd), "{checks:?}");
     let fixture = "xtask/fixtures/tidy/unbounded-loop.fires.fixture:";
     assert!(verdict.findings.iter().all(|finding| finding.place.starts_with(fixture)));
     let drawn = verdict.findings.iter().any(|finding| !finding.message.contains("example.rs"));
@@ -552,7 +553,8 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     assert!(commented.unproven[0].starts_with(edit), "{}", commented.summary());
     assert!(commented.line().starts_with("ratchet: no verdict (edit), 1"), "{}", commented.line());
     let shown = commented.summary();
-    assert!(shown.contains("- Class: edit (1 change(s)") && shown.contains("- **Edit:** "));
+    assert!(shown.contains("- Class: edit (1 change(s)"));
+    assert!(shown.contains("- **Edit:** "));
     assert!(shown.contains("after ADR-0022 (rule paths unowned): `ratchet: no verdict (edit)"));
     let judged = check(&case.base(), &case.head(), &case.tools(&HONEST, &APPROVED));
     let approved = judged.unwrap();
@@ -583,7 +585,8 @@ fn a_pure_new_ban_row_passes() {
         replaced(&replaced(&real(registry), rule, &format!("{new_rule}{rule}")), ban, new_ban);
     write(&case.head(), registry, &edited);
     let outcome = case.run(NOTHING, "any");
-    assert!(outcome.findings.is_empty() && outcome.unproven.is_empty(), "{}", outcome.summary());
+    assert!(outcome.findings.is_empty(), "{}", outcome.summary());
+    assert!(outcome.unproven.is_empty(), "{}", outcome.summary());
     assert_eq!(outcome.line(), "ratchet: pass (additive)", "{}", outcome.summary());
 }
 
@@ -597,7 +600,8 @@ fn a_registry_change_is_covered_only_in_the_fields_the_checks_read() {
     let reworded = replaced(&real(registry), "direct use of `libm`;", "a direct use of `libm`;");
     write(&case.head(), registry, &reworded);
     let message = case.run(NOTHING, "any");
-    assert!(message.findings.is_empty() && message.unproven.is_empty(), "{}", message.summary());
+    assert!(message.findings.is_empty(), "{}", message.summary());
+    assert!(message.unproven.is_empty(), "{}", message.summary());
     assert!(message.line().starts_with("ratchet: pass"), "{}", message.summary());
     let alloc = "        \"alloc-after-init\",\n        \"test\",";
     let mechanism = replaced(&reworded, alloc, &alloc.replace("\"test\"", "\"ci\""));
@@ -653,10 +657,8 @@ fn a_walk_that_skips_crates_fails_end_to_end() {
     let case = Case::new("walk");
     let verdict = case.run("^crates/", "--root");
     let checks: Vec<Check> = found(&verdict).into_iter().map(|(check, _)| check).collect();
-    assert!(
-        !checks.is_empty() && checks.iter().all(|check| *check == Check::EndToEnd),
-        "{checks:?}"
-    );
+    assert!(!checks.is_empty(), "{checks:?}");
+    assert!(checks.iter().all(|check| *check == Check::EndToEnd), "{checks:?}");
     assert!(verdict.findings[0].message.contains("changes which files tidy checks"));
 }
 
@@ -956,7 +958,8 @@ fn the_after_line_is_the_verdict_after_the_flip() {
         }
         let shadow = run(today);
         let after = run(&flipped);
-        assert!(shadow.owner_reviews && !after.owner_reviews, "{}", after.summary());
+        assert!(shadow.owner_reviews, "{}", after.summary());
+        assert!(!after.owner_reviews, "{}", after.summary());
         assert_eq!(shadow.line_after(), after.line(), "{}", after.summary());
         assert_eq!(after.line_after(), after.line(), "the flip is idempotent");
     }
@@ -980,7 +983,8 @@ fn changes_outside_the_rule_paths_are_neutral() {
     let mixed = case.run(NOTHING, "any");
     assert_eq!(mixed.rule_paths, ["lints/ui/main.rs"]);
     assert_eq!(mixed.outside, ["crates/solver/src/lib.rs", "docs/TIGER_STYLE.md"]);
-    assert!(mixed.checks.contains(&Check::LintCorpus) && mixed.findings.is_empty());
+    assert!(mixed.checks.contains(&Check::LintCorpus));
+    assert_eq!(mixed.findings, []);
 }
 
 // Goal: an additive diff merges on the ratchet's proof alone: it passes when the reviewer app
@@ -1342,7 +1346,8 @@ fn a_symlinked_head_keeps_its_findings() {
     assert!(verdict.line().starts_with("ratchet: fail"), "{}", verdict.summary());
     let checks: Vec<Check> = verdict.findings.iter().map(|finding| finding.check).collect();
     let shown = verdict.summary();
-    assert!(checks.contains(&Check::RuleSet) && checks.contains(&Check::Review), "{shown}");
+    assert!(checks.contains(&Check::RuleSet), "{shown}");
+    assert!(checks.contains(&Check::Review), "{shown}");
     assert!(verdict.failed.iter().any(|why| why.starts_with("scope: the head holds 1 symbolic")));
 }
 
@@ -1453,10 +1458,12 @@ fn observe_records_its_commits_and_what_it_skipped() {
     (tools.pr_head, tools.commit) = (Some("pr-head".to_owned()), Some("merge".to_owned()));
     let observed = observed_cleanly(&case.base(), &case.head(), &tools);
     assert_eq!((observed.pr_head.as_str(), observed.commit.as_str()), ("pr-head", "merge"));
-    assert!(!observed.skipped && !observed.runs.is_empty(), "a rule path changed");
+    assert!(!observed.skipped, "a rule path changed");
+    assert!(!observed.runs.is_empty(), "a rule path changed");
     fs::remove_file(case.head().join("docs/RULES.md")).expect("the head's change");
     let untouched = observed_cleanly(&case.base(), &case.head(), &tools);
-    assert!(untouched.skipped && untouched.runs.is_empty(), "{untouched:?}");
+    assert!(untouched.skipped, "{untouched:?}");
+    assert!(untouched.runs.is_empty(), "{untouched:?}");
 }
 
 /// Observes the head with `tools`, and asserts that no phase failed.
@@ -1505,7 +1512,10 @@ fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, what: &str) {
             let listed = verdict.notes.iter().any(|note| note.contains("an injected failure"));
             assert!(listed, "{what}: the settled refusal is listed: {}", verdict.summary());
         }
-        Err(reason) => assert!(!kept && !refused, "{what}: {reason}"),
+        Err(reason) => {
+            assert!(!kept, "{what}: {reason}");
+            assert!(!refused, "{what}: {reason}");
+        }
     }
 }
 
@@ -1533,7 +1543,8 @@ fn no_failed_step_drops_another_step_s_finding() {
     let (base, head) = (case.base(), case.head());
     let observed = observed_cleanly(&base, &head, &tools);
     let clean = judge_all(&base, &head, &observed, &tools);
-    assert!(clean.findings.is_empty() && clean.failed.is_empty(), "{}", clean.summary());
+    assert!(clean.findings.is_empty(), "{}", clean.summary());
+    assert!(clean.failed.is_empty(), "{}", clean.summary());
     assert_eq!(clean.reached, STEPS, "with everything to read, every step reaches its body");
     assert_accounted(&judge_unobserved(&base, &head, &tools, "lost"), "without observations");
     let failing = half(&STEPS, Half::First);
@@ -1938,7 +1949,8 @@ fn a_code_owner_approval_stands_in_for_what_is_unproven() {
     let unapproved = verdict(None);
     assert_eq!(unapproved.unproven.len(), 1, "{}", unapproved.summary());
     let approved = verdict(Some(("owner", "head")));
-    assert!(approved.owner_approved && approved.unproven.is_empty(), "{}", approved.summary());
+    assert!(approved.owner_approved, "{}", approved.summary());
+    assert!(approved.unproven.is_empty(), "{}", approved.summary());
     assert_eq!(approved.line(), "ratchet: pass (edit)");
     assert!(approved.notes.iter().any(|note| note.contains("approval of the head stands in")));
     assert_eq!(verdict(Some(("owner", "earlier"))).unproven.len(), 1, "an earlier commit");

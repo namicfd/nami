@@ -678,7 +678,8 @@ mod tests {
         };
         let (found, failed, settleable) = checked();
         assert!(found.is_empty(), "{found:?}");
-        assert!(failed.len() == 1 && failed[0].contains("outside the dialect"), "{failed:?}");
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert!(failed[0].contains("outside the dialect"), "{failed:?}");
         assert!(settleable, "a head outside the dialect is a form the ratchet refuses");
         let narrowed =
             base.replace("self == Self::Everywhere || scope.is_nami()", "scope.is_nami()");

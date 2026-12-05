@@ -529,8 +529,9 @@ mod tests {
             .collect();
         let vocabulary =
             Vocabulary::from_workflow(&texts.join("\n"), &root).expect("lints are readable");
+        assert!(vocabulary.names.contains("gate"), "the required gate job and a step of ci.yml");
         assert!(
-            vocabulary.names.contains("gate") && vocabulary.names.contains("just test"),
+            vocabulary.names.contains("just test"),
             "the required gate job and a step of ci.yml"
         );
         assert!(vocabulary.names.contains("ratchet"), "the required ratchet job");

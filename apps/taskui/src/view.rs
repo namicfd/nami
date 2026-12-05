@@ -68,7 +68,8 @@ impl Render for BoardView {
 
 /// A `div` at `rect`, positioned from the window's top left corner.
 fn placed(rect: Rect) -> Div {
-    assert!(rect.width > 0 && rect.height > 0, "a label area is not empty: {rect:?}");
+    assert!(rect.width > 0, "a label area is not empty: {rect:?}");
+    assert!(rect.height > 0, "a label area is not empty: {rect:?}");
     div()
         .absolute()
         .left(px(f32::from(rect.left)))

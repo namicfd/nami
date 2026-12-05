@@ -140,7 +140,8 @@ fn repository_at(value: &Value, path: &[&str]) -> Result<String, String> {
     if !valid {
         return Err(format!("GitHub sent `{name}` as `{}`, not `<owner>/<name>`", path.join(".")));
     }
-    assert!(name.contains('/') && !name.starts_with('/'), "an owner, then its repository");
+    assert!(name.contains('/'), "an owner, then its repository");
+    assert!(!name.starts_with('/'), "an owner, then its repository");
     Ok(name)
 }
 
@@ -152,7 +153,7 @@ mod tests {
     use crate::json;
     use crate::task::passes::{PullHead, Pulls};
 
-    /// gh with a fixed answer, which logs each call.
+    /// A gh program with a fixed answer, which logs each call.
     struct Fake {
         answer: String,
         calls: RefCell<Vec<String>>,

@@ -4,10 +4,21 @@
 //! so a syntax rule sees neither `assert!(libm::sqrt(x) > 0.0)` nor
 //! `#[cfg_attr(all(), expect(..))]`. The rules here read those tokens directly.
 //!
-//! Token trees nest. Every walk here uses an explicit work list with a bound and no recursion,
-//! because the no-recursion lint also checks `xtask` (ADR-0006).
+//! Token trees nest. Every walk over tokens here uses an explicit work list with a bound and no
+//! recursion, because the no-recursion lint also checks `xtask` (ADR-0006). The one walk over a
+//! syntax tree, the `assertion-shape` rule's search for `assert!` invocations, goes through
+//! `syn::visit` under the tooling exception that `rust_source` states: the depth is bounded by
+//! the nesting of one file, and the recursion happens inside `syn`. That rule then reads each
+//! condition's tokens.
 
-use proc_macro2::{Ident, Literal, TokenStream, TokenTree};
+use std::path::Path;
+
+use proc_macro2::{Delimiter, Group, Ident, Literal, Spacing, TokenStream, TokenTree};
+use syn::parse::{ParseStream, Parser};
+use syn::visit::{self, Visit};
+use syn::{BinOp, Expr, Lit, UnOp};
+
+use super::Violation;
 
 /// Upper bound on the token groups in one file, so the walk is bounded.
 const TOKEN_GROUPS_MAX: u32 = 4_000_000;
@@ -95,11 +106,328 @@ pub(crate) fn is_punct(tree: &TokenTree, character: char) -> bool {
     matches!(tree, TokenTree::Punct(punct) if punct.as_char() == character)
 }
 
+/// The id of the rule that an assertion's condition is neither an equality nor a conjunction.
+const ASSERTION_SHAPE: &str = "assertion-shape";
+
+/// Files that `assertion-shape` skips: compiler test input, whose code is part of the case.
+const ASSERTION_SHAPE_EXEMPT: &str = "lints/ui";
+
+/// What is wrong with the condition of an `assert!`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AssertionShape {
+    /// `a == b`, which `assert_eq!` says better.
+    Equality,
+    /// `a != b`, which `assert_ne!` says better.
+    Inequality,
+    /// `a && b`, which two assertions say better.
+    Conjunction,
+}
+
+impl AssertionShape {
+    /// The fix that the report names.
+    const fn fix(self) -> &'static str {
+        match self {
+            Self::Equality => {
+                "write `assert_eq!(a, b, ..)`, which prints both sides. If the sides are \
+                 floats, compare within a named tolerance instead: `assert_eq!` is only for \
+                 an exact sentinel or a bitwise determinism test"
+            }
+            Self::Inequality => {
+                "write `assert_ne!(a, b, ..)`, which prints both sides. If the sides are \
+                 floats, compare within a named tolerance instead: `assert_ne!` is only for \
+                 an exact sentinel or a bitwise determinism test"
+            }
+            Self::Conjunction => {
+                "write one assertion per condition, which says which of them failed"
+            }
+        }
+    }
+}
+
+/// The shape problem of an `assert!` whose arguments are `arguments`, if it has one: its
+/// condition is `a == b`, `a != b` or `a && b` at the top. A comparison with a float literal
+/// on either side is no problem here, because `clippy::float_cmp` covers it.
+#[must_use]
+pub(crate) fn assertion_shape(arguments: TokenStream) -> Option<AssertionShape> {
+    let condition = |input: ParseStream<'_>| {
+        let condition: Expr = input.parse()?;
+        let _rest: TokenStream = input.parse()?;
+        Ok(condition)
+    };
+    let Ok(Expr::Binary(binary)) = condition.parse2(arguments) else {
+        return None;
+    };
+    let compares_float = is_float_literal(&binary.left) || is_float_literal(&binary.right);
+    if matches!(binary.op, BinOp::And(_)) {
+        Some(AssertionShape::Conjunction)
+    } else if compares_float {
+        None
+    } else if matches!(binary.op, BinOp::Eq(_)) {
+        Some(AssertionShape::Equality)
+    } else {
+        matches!(binary.op, BinOp::Ne(_)).then_some(AssertionShape::Inequality)
+    }
+}
+
+/// Every `assert!` inside the tokens of a macro, at any depth, as the line of its `!` and its
+/// shape problem: syn keeps a macro's arguments and a `macro_rules!` body as tokens, so the
+/// syntax walk does not see them. Their conditions are read as [`macro_assertion_shape`] says.
+#[must_use]
+pub(crate) fn nested_assertion_shapes(tokens: TokenStream) -> Vec<(u32, AssertionShape)> {
+    let mut found = Vec::new();
+    for sequence in sequences(tokens) {
+        for window in sequence.array_windows::<3>() {
+            let [TokenTree::Ident(name), bang, TokenTree::Group(arguments)] = window else {
+                continue;
+            };
+            if name != "assert" || !is_punct(bang, '!') {
+                continue;
+            }
+            let Some(shape) = macro_assertion_shape(&arguments.stream()) else {
+                continue;
+            };
+            let line = u32::try_from(bang.span().start().line);
+            found.push((line.expect("source files have fewer than 2^32 lines"), shape));
+        }
+    }
+    assert!(found.iter().all(|&(line, _)| line > 0), "lines count from 1");
+    found
+}
+
+/// The shape problem of an `assert!` whose arguments `arguments` lie in a macro's tokens, where
+/// metavariables may stand in the condition. Each repetition, at any depth, is written out
+/// twice with its separator, so `$($c)&&+` reads as `($c) && ($c)` and `[$($e),*]` as
+/// `[($e), ($e)]`, and the parser decides the top operator: `assert!($($c)&&+)` is a
+/// conjunction, and `assert!($x || $($c)&&+)` is not. Then a metavariable such as `$a` is read
+/// as the name `a`, so that `assert!($a == $b)` parses: the `$` sign is dropped where the token
+/// printer sets it apart, `$ a`, which leaves literals such as `'$'` alone.
+fn macro_assertion_shape(arguments: &TokenStream) -> Option<AssertionShape> {
+    let unrolled = unrolled_repetitions(arguments);
+    let named = unrolled.replace("$ ", "");
+    named.parse::<TokenStream>().ok().and_then(assertion_shape)
+}
+
+/// Upper bound on the separator tokens of one repetition: a separator is one Rust token, which
+/// `proc_macro2` splits into one punctuation per character, and the longest, such as `<<=` or
+/// `..=`, have three.
+const REPETITION_SEPARATOR_MAX: usize = 3;
+
+/// How a token sequence that [`unrolled_repetitions`] rewrites closes.
+enum Closing {
+    /// The arguments themselves: their text is the result.
+    Arguments,
+    /// A group, rebuilt with its delimiter.
+    Group(Delimiter),
+    /// The inside of a repetition, written out with its separator, which may be empty.
+    Repetition(Vec<TokenTree>),
+}
+
+/// One token sequence that [`unrolled_repetitions`] rewrites.
+struct Rewrite {
+    /// The sequence's tokens.
+    trees: Vec<TokenTree>,
+    /// The index of the next token to read.
+    next: usize,
+    /// The tokens written so far.
+    written: TokenStream,
+    /// How the sequence closes.
+    closing: Closing,
+}
+
+/// The text of `arguments` with each repetition `$(inner) sep op`, at any depth, written out as
+/// `(inner) sep (inner)`, or as `(inner)` when it has no separator. A `$` before a group that
+/// [`repetition_at`] does not read as a repetition is left as it is. The walk keeps the open
+/// groups on a stack, without recursion.
+fn unrolled_repetitions(arguments: &TokenStream) -> String {
+    let rewrite = |stream: TokenStream, closing| Rewrite {
+        trees: stream.into_iter().collect(),
+        next: 0,
+        written: TokenStream::new(),
+        closing,
+    };
+    let mut open = vec![rewrite(arguments.clone(), Closing::Arguments)];
+    for _ in 0..TOKEN_GROUPS_MAX {
+        let top = open.last_mut().expect("the arguments close last, and then the walk ends");
+        if let Some((inner, separator)) = repetition_at(&top.trees, top.next) {
+            top.next += 3 + separator.len();
+            open.push(rewrite(inner, Closing::Repetition(separator)));
+        } else if let Some(tree) = top.trees.get(top.next).cloned() {
+            top.next += 1;
+            if let TokenTree::Group(group) = tree {
+                open.push(rewrite(group.stream(), Closing::Group(group.delimiter())));
+            } else {
+                top.written.extend([tree]);
+            }
+        } else {
+            let done = open.pop().expect("a sequence was open");
+            let once = TokenTree::Group(Group::new(Delimiter::Parenthesis, done.written.clone()));
+            let closed = match done.closing {
+                Closing::Arguments => {
+                    assert!(open.is_empty(), "the arguments close last");
+                    return done.written.to_string();
+                }
+                Closing::Group(delimiter) => {
+                    vec![TokenTree::Group(Group::new(delimiter, done.written))]
+                }
+                Closing::Repetition(separator) if separator.is_empty() => vec![once],
+                Closing::Repetition(separator) => {
+                    [vec![once.clone()], separator, vec![once]].concat()
+                }
+            };
+            open.last_mut().expect("a group closes inside the arguments").written.extend(closed);
+        }
+    }
+    panic!(
+        "more than {TOKEN_GROUPS_MAX} steps, a token or the end of a group each, in an `assert!`"
+    );
+}
+
+/// The repetition that starts at `trees[index]`, as its inside and its separator: a `$`, a
+/// parenthesised group, a separator of at most [`REPETITION_SEPARATOR_MAX`] tokens and an
+/// operator `*`, `+` or `?`. An operator joined to an `=` after it is the start of a token
+/// such as `*=` or `+=`, so the separator `*=` in `$($a)*=*` is not read as the operator
+/// `*`; any other punctuation after it, such as the comma in `$($c)&&+, "message"`, is not.
+fn repetition_at(trees: &[TokenTree], index: usize) -> Option<(TokenStream, Vec<TokenTree>)> {
+    let Some(TokenTree::Group(inner)) = trees.get(index + 1) else {
+        return None;
+    };
+    if !trees.get(index).is_some_and(|sign| is_punct(sign, '$'))
+        || inner.delimiter() != Delimiter::Parenthesis
+    {
+        return None;
+    }
+    let after = trees.get(index + 2..).unwrap_or_default();
+    let is_operator = |(position, tree): &(usize, &TokenTree)| {
+        let joins_equals = after.get(position + 1).is_some_and(|next| is_punct(next, '='));
+        matches!(tree, TokenTree::Punct(punct)
+            if ['*', '+', '?'].contains(&punct.as_char())
+                && !(punct.spacing() == Spacing::Joint && joins_equals))
+    };
+    let window = after.iter().take(REPETITION_SEPARATOR_MAX + 1);
+    let (count, _) = window.clone().enumerate().find(is_operator)?;
+    let separator: Vec<TokenTree> = window.take(count).cloned().collect();
+    assert!(separator.len() <= REPETITION_SEPARATOR_MAX, "a separator is one token");
+    Some((inner.stream(), separator))
+}
+
+/// True if `expression` is a float literal, negated or not: `0.0` or `-1.5e3`.
+fn is_float_literal(expression: &Expr) -> bool {
+    let operand = if let Expr::Unary(unary) = expression
+        && matches!(unary.op, UnOp::Neg(_))
+    {
+        &*unary.expr
+    } else {
+        expression
+    };
+    matches!(operand, Expr::Lit(literal) if matches!(literal.lit, Lit::Float(_)))
+}
+
+/// Reports every `assert!` in `file` whose condition has an [`AssertionShape`] problem, except
+/// in const contexts, where `assert_eq!` cannot run, and in `lints/ui/`. An `assert!` inside a
+/// macro's tokens counts too ([`nested_assertion_shapes`]).
+#[must_use]
+pub(crate) fn assertion_shapes(path: &Path, file: &syn::File) -> Vec<Violation> {
+    if path.starts_with(ASSERTION_SHAPE_EXEMPT) {
+        return Vec::new();
+    }
+    let mut finder = AssertionFinder { const_depth: 0, found: Vec::new() };
+    finder.visit_file(file);
+    assert_eq!(finder.const_depth, 0, "every const context that was entered was left");
+    let violations: Vec<Violation> = finder
+        .found
+        .iter()
+        .map(|&(line, shape)| {
+            let message = format!("{} (TIGER_STYLE.md, Assertions)", shape.fix());
+            Violation::new(path, line, ASSERTION_SHAPE, message)
+        })
+        .collect();
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
+    violations
+}
+
+/// Finds the `assert!` invocations whose condition has a shape problem, outside const contexts.
+struct AssertionFinder {
+    /// Depth of const contexts around the current node: constants, statics, `const fn` bodies
+    /// and `const` blocks.
+    const_depth: u32,
+    /// The line of each problem, and the problem.
+    found: Vec<(u32, AssertionShape)>,
+}
+
+impl AssertionFinder {
+    /// Visits a node with `visit`, `levels` const contexts deeper: one for a const context,
+    /// none for any other node.
+    fn within(&mut self, levels: u32, visit: impl FnOnce(&mut Self)) {
+        assert!(levels <= 1, "a node opens at most one const context");
+        self.const_depth += levels;
+        visit(self);
+        assert!(self.const_depth >= levels, "a const context is left once");
+        self.const_depth -= levels;
+    }
+}
+
+impl<'ast> Visit<'ast> for AssertionFinder {
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        let is_assert = node.path.segments.last().is_some_and(|last| last.ident == "assert");
+        if is_assert
+            && self.const_depth == 0
+            && let Some(shape) = assertion_shape(node.tokens.clone())
+        {
+            let line = u32::try_from(node.bang_token.span.start().line);
+            self.found.push((line.expect("source files have fewer than 2^32 lines"), shape));
+        }
+        if self.const_depth == 0 {
+            self.found.extend(nested_assertion_shapes(node.tokens.clone()));
+        }
+        visit::visit_macro(self, node);
+    }
+
+    fn visit_item_const(&mut self, node: &'ast syn::ItemConst) {
+        self.within(1, |finder| visit::visit_item_const(finder, node));
+    }
+
+    fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
+        self.within(1, |finder| visit::visit_impl_item_const(finder, node));
+    }
+
+    fn visit_trait_item_const(&mut self, node: &'ast syn::TraitItemConst) {
+        self.within(1, |finder| visit::visit_trait_item_const(finder, node));
+    }
+
+    fn visit_item_static(&mut self, node: &'ast syn::ItemStatic) {
+        self.within(1, |finder| visit::visit_item_static(finder, node));
+    }
+
+    fn visit_expr_const(&mut self, node: &'ast syn::ExprConst) {
+        self.within(1, |finder| visit::visit_expr_const(finder, node));
+    }
+
+    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+        let levels = u32::from(node.sig.constness.is_some());
+        self.within(levels, |finder| visit::visit_item_fn(finder, node));
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        let levels = u32::from(node.sig.constness.is_some());
+        self.within(levels, |finder| visit::visit_impl_item_fn(finder, node));
+    }
+
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        let levels = u32::from(node.sig.constness.is_some());
+        self.within(levels, |finder| visit::visit_trait_item_fn(finder, node));
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use proc_macro2::TokenStream;
 
-    use super::{findings, sequences};
+    use super::{
+        AssertionShape, assertion_shape, assertion_shapes, findings, sequences,
+        unrolled_repetitions,
+    };
 
     fn names(idents: &[&proc_macro2::Ident]) -> Vec<String> {
         idents.iter().map(ToString::to_string).collect()
@@ -153,6 +481,91 @@ mod tests {
         assert_eq!(found("m! { a![1]; b!(2) }").1, ["a", "b", "m"]);
         assert_eq!(found("debug_assert != x").1, Vec::<String>::new());
         assert_eq!(found("!debug_assert").1, Vec::<String>::new());
+    }
+
+    /// The lines on which `assertion-shape` reports in the Rust source `text` at `path`.
+    fn shape_lines_at(path: &str, text: &str) -> Vec<u32> {
+        let file = syn::parse_file(text).unwrap();
+        let violations = assertion_shapes(Path::new(path), &file);
+        assert!(violations.iter().all(|violation| violation.rule == "assertion-shape"));
+        violations.iter().map(|violation| violation.line).collect()
+    }
+
+    /// The lines on which `assertion-shape` reports in `body`, the body of a function.
+    fn shape_lines(body: &str) -> Vec<u32> {
+        shape_lines_at("xtask/src/a.rs", &format!("fn a() {{\n{body}\n}}\n"))
+    }
+
+    // Goal: an `assert!` whose condition is `==`, `!=` or `&&` at the top is reported, on the
+    // line of its `!`, with the fix that suits its operator, also inside a macro's tokens, where
+    // `$a` reads as `a`, a literal `'$'` stays, and a repetition with a separator, at any depth,
+    // reads as written out twice, so one joined by `&&` is a conjunction unless `||` is the top
+    // operator, and `[$($e),*]` is an array.
+    #[test]
+    fn assertion_shape_rule_fires() {
+        let shape = |text: &str| assertion_shape(text.parse().unwrap());
+        assert_eq!(shape("a == b, \"m\""), Some(AssertionShape::Equality));
+        assert_eq!(shape("a.len() != b + 1"), Some(AssertionShape::Inequality));
+        assert_eq!(shape("a && b && c, \"m {x}\""), Some(AssertionShape::Conjunction));
+        assert_eq!(shape("a == b && c"), Some(AssertionShape::Conjunction), "`&&` binds last");
+        assert_eq!(shape("x == y, \"{}\", a == b"), Some(AssertionShape::Equality));
+        assert_eq!(shape("x == f64::MAX"), Some(AssertionShape::Equality), "not a literal");
+        assert_eq!(shape("a == b || c"), None, "`||` is at the top");
+        assert_eq!(shape("!(a && b)"), None, "a negation is at the top");
+        assert_eq!(shape("(a == b)"), None, "parentheses are at the top");
+        assert_eq!(shape("a <= b, \"a == b\""), None, "the message is no condition");
+        assert_eq!(shape("x == 0.0"), None, "float literals are left to `float_cmp`");
+        assert_eq!(shape("-1.5e3 != x"), None, "a negated float literal too");
+        assert_eq!(shape("$a == $b"), None, "a condition that does not parse");
+        assert_eq!(shape_lines("    assert!(a && b);"), [2]);
+        assert_eq!(shape_lines("    core::assert!(\n        a == b,\n    );"), [2]);
+        assert_eq!(shape_lines("    debug_assert!(a && b);\n    assert_eq!(a, b);"), []);
+        assert_eq!(shape_lines("    let f = |x| { assert!(x != 1); };"), [2], "in a closure");
+        assert_eq!(shape_lines("    m!(1, assert!(a && b));"), [2], "in a macro's arguments");
+        let inner = "    assert!(f(|x| {\n        assert!(x != 1);\n        x\n    }));";
+        assert_eq!(shape_lines(inner), [3], "in another assertion's condition");
+        let rules =
+            "macro_rules! m {\n    ($a:expr) => {\n        assert!($a == 1, \"m\");\n    };\n}\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", rules), [3], "in a `macro_rules!` body");
+        let repeated = "macro_rules! m {\n    ($($a:expr),*) => { assert!($($a)&&*); };\n}\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", repeated), [2], "a repetition joined by &&");
+        let listed = "macro_rules! m {\n    ($($a:expr),*) => { assert!($($a)||*); };\n}\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", listed), [0_u32; 0], "one joined by ||");
+        let under_or = "macro_rules! m {\n    ($x:expr, $($a:expr),*) => {\n        \
+                        assert!($x || $($a)&&*, \"m\");\n    };\n}\n";
+        let found = shape_lines_at("xtask/src/a.rs", under_or);
+        assert_eq!(found, [0_u32; 0], "a && repetition under a top-level ||");
+        let equal = "macro_rules! m {\n    ($($a:expr),*) => { assert!($($a)-* == 1); };\n}\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", equal), [2], "a difference compared");
+        let shifted = unrolled_repetitions(&"$($a)<<=* == 1".parse().unwrap());
+        assert!(!shifted.contains('*'), "a three-character separator is unrolled: {shifted}");
+        assert_eq!(shifted.matches('a').count(), 2, "written out twice: {shifted}");
+        let compound = unrolled_repetitions(&"$($a)*=* == 1".parse().unwrap());
+        assert_eq!(compound.matches('a').count(), 2, "`*=` is a separator: {compound}");
+        let message = "macro_rules! m {\n    ($($c:expr),*) => { assert!($($c)&&+, \"m\"); };\n}\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", message), [2], "with a message after it");
+        let nested = "macro_rules! m {\n    ($x:expr, $($e:expr),*) => {\n        \
+                      assert!($x == [$($e),*]);\n        assert!(f(&[$($e),*]) && $x);\n    \
+                      };\n}\n";
+        let in_groups = shape_lines_at("xtask/src/a.rs", nested);
+        assert_eq!(in_groups, [3, 4], "repetitions inside groups are written out too");
+        let sign = "macro_rules! m {\n    ($a:expr) => { assert!($a != '$', \"m\"); };\n}\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", sign), [2], "a literal `'$'` stays");
+    }
+
+    // Goal: const contexts, where `assert_eq!` cannot run, and `lints/ui/` are exempt, and the
+    // exemption ends with the const context.
+    #[test]
+    fn assertion_shape_exemptions_hold() {
+        let none: [u32; 0] = [];
+        let contexts = "const _: () = assert!(A == B);\nstatic S: () = assert!(A && B);\n\
+                        const fn f() { assert!(A != B); }\n\
+                        impl T { const C: () = assert!(A == B); const fn g() { assert!(A); } }\n\
+                        fn h() { const { assert!(A == B) }; }\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", contexts), none);
+        let after = "const fn f() {}\nfn g() { assert!(a == b); }\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", after), [2], "the exemption ends with f");
+        assert_eq!(shape_lines_at("lints/ui/a.rs", "fn a() { assert!(a == b); }"), none);
     }
 
     // Goal: literals of every kind are collected, at the depth of the sequence only.

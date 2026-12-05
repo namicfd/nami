@@ -172,7 +172,8 @@ fn check_pr_lets_a_task_set_only_its_own_passes() {
 
     let rejected = |runner: &FakeTests, branch: &str, reason: &str| {
         let output = check(&clone, &offline, runner, &["check-pr", &base, branch]);
-        assert!(output.starts_with("error: ") && output.contains(reason), "{reason}: {output}");
+        assert!(output.starts_with("error: "), "{reason}: {output}");
+        assert!(output.contains(reason), "{reason}: {output}");
         assert!(output.contains("only its own task's `passes`"), "{output}");
     };
     for branch in ["task/b", "feature/a", "task/issue-3", "task/"] {
@@ -211,7 +212,8 @@ fn check_pr_accepts_requested_work_but_no_flip_from_it() {
     assert!(tests.ran.borrow().is_empty(), "nothing ran");
     let _: String = finish_a(&clone, "Do a from a requested branch");
     let flip = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "req/a"]);
-    assert!(flip.starts_with("error: ") && flip.contains("comes from `req/a`"), "{flip}");
+    assert!(flip.starts_with("error: "), "{flip}");
+    assert!(flip.contains("comes from `req/a`"), "{flip}");
     assert!(tests.ran.borrow().is_empty(), "nothing ran");
 }
 
@@ -453,7 +455,8 @@ fn check_pr_refuses_a_task_pr_that_leaves_its_passes_unset() {
     let tests = FakeTests::default();
     let refusal = "error: error: this PR from `task/b` leaves `passes` of `b` false";
     let own = check(&clone, &offline, &tests, &["check-pr", &base, "task/b"]);
-    assert!(own.starts_with(refusal) && own.contains("ready again"), "{own}");
+    assert!(own.starts_with(refusal), "{own}");
+    assert!(own.contains("ready again"), "{own}");
     assert!(own.contains("`cargo xtask task release b`"), "{own}");
     let event = |head_repository: &str| {
         let event_arguments = ["check-pr", &base, "task/b", "12", "--author", "a"];
@@ -465,10 +468,8 @@ fn check_pr_refuses_a_task_pr_that_leaves_its_passes_unset() {
     for branch in ["task/issue-3", "plan/p", "feature", "task/a", "task/c", ""] {
         let other = check(&clone, &offline, &tests, &["check-pr", &base, branch]);
         let only_warnings = other.lines().skip(1).all(|line| line.starts_with("warning: "));
-        assert!(
-            other.starts_with("ok: ") && only_warnings,
-            "{branch} need not set passes: {other}"
-        );
+        assert!(other.starts_with("ok: "), "{branch} need not set passes: {other}");
+        assert!(only_warnings, "{branch} need not set passes: {other}");
     }
     assert!(tests.ran.borrow().is_empty(), "no flip, so no acceptance test runs");
     assert!(offline.asked.borrow().is_empty(), "nothing asks GitHub outside the queue");

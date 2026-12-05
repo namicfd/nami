@@ -151,10 +151,13 @@ mod tests {
     // the lint library or the wrapper that runs it, and for nothing else.
     #[test]
     fn tooling_changes_select_the_checks() {
-        assert!(is_tooling("docs/RULES.md") && is_tooling("xtask/src/hook.rs"));
+        assert!(is_tooling("docs/RULES.md"));
+        assert!(is_tooling("xtask/src/hook.rs"));
         assert!(is_tooling("lints/Cargo.lock"));
-        assert!(!is_tooling("crates/kernels/src/lib.rs") && !is_tooling("docs/design/README.md"));
-        assert!(is_lint_tooling("lints/ui/main.rs") && is_lint_tooling("xtask/src/dylint.rs"));
+        assert!(!is_tooling("crates/kernels/src/lib.rs"));
+        assert!(!is_tooling("docs/design/README.md"));
+        assert!(is_lint_tooling("lints/ui/main.rs"));
+        assert!(is_lint_tooling("xtask/src/dylint.rs"));
         assert!(!is_lint_tooling("xtask/src/tidy/registry.rs"));
     }
 }
