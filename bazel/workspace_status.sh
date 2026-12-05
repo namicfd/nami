@@ -10,15 +10,18 @@
 # rewriting the index. A git error fails the script, and with it the build: the assignments
 # below run under `set -e`.
 #
-# Bazel runs the script in the workspace root. Git searches upward for a repository, so a tree
-# with no `.git` of its own, such as an exported tree placed inside a checkout, would report the
-# outer checkout's commit and status: the script fails unless the root has a `.git` (a
-# directory, or a worktree's file).
+# Bazel runs the script in the workspace root. Git searches upward for a repository, past a
+# root with no `.git` or with a `.git` that is not a repository, such as an exported tree placed
+# inside a checkout, and would report the outer checkout's commit and status. So the script
+# fails unless git names the workspace root itself as the top level of its checkout or
+# worktree, and fails with git outside any repository.
 set -euo pipefail
 
-if [[ ! -e .git ]]; then
-    echo "workspace_status.sh: ${PWD} has no .git; build from a git checkout or worktree" \
-        "(git would search the parent directories and could report another tree's commit)" >&2
+top="$(git --no-optional-locks rev-parse --show-toplevel)"
+root="$(pwd -P)"
+if [[ "${top}" != "${root}" ]]; then
+    echo "workspace_status.sh: ${root} is not the top level of a git checkout or worktree;" \
+        "git found ${top}, whose commit it would report" >&2
     exit 1
 fi
 

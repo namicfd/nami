@@ -101,8 +101,9 @@ literal `unstamped`, so that builds and tests without `--stamp` stay cached when
 changes. Dirty is defined as under cargo: a tracked file differs from the commit, or an
 untracked file exists that git does not ignore (`git status --porcelain
 --untracked-files=normal` prints anything, whatever the user's `status.showUntrackedFiles`).
-The script fails, and the build with it, on a git error or when the workspace root has no
-`.git`, such as outside a git checkout or in a tree exported into another checkout. Every
+The script fails, and the build with it, on a git error, outside a git checkout, or when git
+does not name the workspace root as its top level, such as in a tree exported into another
+checkout, with or without an empty `.git`. Every
 `build.rs` is code-owned (`.github/CODEOWNERS`, ADR-20261205-1758).
 
 So `//xtask` is xtask's binary and `//crates/kernels` the kernels library. (`cargo xtask`
