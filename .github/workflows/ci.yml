@@ -367,6 +367,21 @@ jobs:
           cargo xtask test-integrity --root "${GITHUB_WORKSPACE}" --base "${base}" \
             --pr "${number}"
 
+  # `base` and `kernels` build for `x86_64-unknown-none`, a target with no `std`, so that a
+  # dependency or a `cfg` that pulls in `std` fails, whatever their `no_std` attribute says
+  # (ADR-0003). `just bare-metal` runs the same build. A required check once the maintainer
+  # adds it to the ruleset (docs/operations/github-setup.md, step 14).
+  bare-metal:
+    name: bare metal
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the toolchain of rust-toolchain.toml, with its targets
+        run: rustup toolchain install
+      - name: cargo build for x86_64-unknown-none
+        run: cargo build --locked -p base -p kernels --target x86_64-unknown-none
+
   # The dylint library's own UI tests: each lint fires where it must and stays silent elsewhere.
   lints:
     name: lints (UI tests)

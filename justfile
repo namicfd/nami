@@ -59,6 +59,11 @@ deny:
         bans licenses sources; \
     done
 
+# Build `base` and `kernels` for a target with no `std`, as CI's `bare metal` job does: a
+# dependency or a `cfg` that pulls in `std` fails (ADR-0003).
+bare-metal:
+    cargo build --locked -p base -p kernels --target x86_64-unknown-none
+
 # Check that the installed tools are the versions that CI pins.
 doctor:
     cargo xtask doctor

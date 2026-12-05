@@ -87,6 +87,8 @@ INTEGRATION = {
         "//apps/taskui:Cargo.toml",
         # `in_root_workspace` reads it to tell `lints/`'s own workspace from the root's.
         "//lints:Cargo.toml",
+        # `ci_gate_builds_the_no_std_crates_for_bare_metal` reads the toolchain's targets.
+        "//:rust-toolchain.toml",
     ],
     "workspace_root": [],
 }
