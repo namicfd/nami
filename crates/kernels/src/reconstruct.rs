@@ -15,11 +15,13 @@
 //!   of that face at every i.
 //!
 //! Across rows, the stencil is centred on a face, so it has an even number of rows, which the
-//! caller gathers with `base::rows::Rows::row`. That is a choice: a kernel centred on a cell would
-//! read the `2 * GHOST_WIDTH + 1` rows of `base::rows::Rows::stencil` and write the states of the
-//! cell's two faces. It costs nothing for donor cell. For a limited scheme such as PLM, a stencil
-//! centred on a face computes each cell's slope twice, once for each of its faces, where along x
-//! one call covers the whole row. The plan that adds PLM decides whether to keep it.
+//! caller gathers with `base::rows::Rows::row`. That is a choice. A kernel centred on cell j could
+//! instead write only the states inside that cell: the right state of the face between j − 1 and
+//! j, and the left state of the face between j and j + 1. It would read the `2 * GHOST_WIDTH − 1`
+//! rows around j with `base::rows::Rows::stencil`. The choice costs nothing for donor cell. For a
+//! limited scheme such as PLM, a stencil centred on a face computes each cell's slope twice, once
+//! for each of the cell's faces, where the kernel centred on a cell computes it once. Whoever adds
+//! PLM in M0b decides which form to keep.
 
 use base::index::CellCount;
 
@@ -55,8 +57,8 @@ impl Reconstruction for DonorCell {
         let ghosts = 2 * Self::GHOST_WIDTH.value();
         assert!(cell_count.value() > ghosts, "a row holds an interior cell and its ghost cells");
         let faces = CellCount::from_usize(left.len());
-        let expected = cell_count.value() - ghosts + 1;
-        assert_eq!(faces.value(), expected, "one face state per interior face");
+        let interior_faces = cell_count.value() - ghosts + 1;
+        assert_eq!(faces.value(), interior_faces, "one face state per interior face");
         assert_eq!(right.len(), left.len(), "as many right states as left states");
 
         let face_states = left.iter_mut().zip(right.iter_mut());
@@ -118,8 +120,9 @@ mod tests {
 
     // Goal: donor cell asks for one ghost cell on each side, the width the plan gives it, and its
     // across-rows kernel takes twice that many rows, one on each side of the face. Method: two
-    // rows of different values give one state each; `a_stencil_of_three_rows_is_rejected` shows
-    // that no other number is taken.
+    // rows of different values give one state each. The kernel's `let &[below, above] = rows`
+    // refuses any other number of rows, which `a_stencil_of_three_rows_is_rejected` checks for
+    // three.
     #[test]
     fn donor_cell_ghost_width_is_one() {
         assert_eq!(DonorCell::GHOST_WIDTH, CellCount::new(1));
