@@ -2706,8 +2706,8 @@ fn kernel_shape_messages(
             messages.push((
                 line,
                 format!(
-                    "`{name}` takes `{argument}` as `&mut [f64]` but does not assert \
-                     `all_finite` on it after its last loop; add \
+                    "`{name}` takes `{argument}` as `&mut [f64]` or `&mut [f64; N]` but does \
+                     not assert `all_finite` on it after its last loop; add \
                      `assert!(all_finite({argument}), \"..\")` there, the per-pencil backstop \
                      (ADR-0004, TIGER_STYLE.md, Numerical code)"
                 ),
