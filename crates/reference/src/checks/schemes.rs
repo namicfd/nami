@@ -47,6 +47,9 @@ pub(crate) enum Defect {
     Nondeterministic,
     /// Steps at twice the problem's Courant number, so it takes half the required steps.
     LargeStep,
+    /// Steps at 8/9 of the problem's Courant number, ν = 0.4 for 0.45, so it takes about 9/8 of
+    /// the steps the plan's ν Δx / |a| gives.
+    ShortStep,
     /// Lax–Wendroff: the LLF flux with the dissipation a² Δt / Δx in place of |a|, second
     /// order and not monotone, so it overshoots at the pulse's jumps.
     NonMonotone,
@@ -88,6 +91,7 @@ flaws! {
     AxisDependent => AxisDependent,
     Nondeterministic => Nondeterministic,
     LargeStep => LargeStep,
+    ShortStep => ShortStep,
     NonMonotone => NonMonotone,
     SpeedUnderestimated => SpeedUnderestimated,
     CountsStages => CountsStages,
@@ -136,6 +140,8 @@ impl<F: Flaw> Scheme for Upwind<F> {
             1.0
         } else if F::DEFECT == Defect::LargeStep {
             2.0 * problem.courant()
+        } else if F::DEFECT == Defect::ShortStep {
+            8.0 / 9.0 * problem.courant()
         } else {
             problem.courant()
         };

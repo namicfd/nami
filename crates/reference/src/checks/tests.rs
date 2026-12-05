@@ -9,7 +9,7 @@
 
 use super::schemes::{
     AxisDependent, CountsStages, Flaw, LargeStep, Leaks, MirrorAsymmetric, NoOp, NonMonotone,
-    Nondeterministic, ProducesNan, Shift, Sound, SpeedUnderestimated, Upwind,
+    Nondeterministic, ProducesNan, Shift, ShortStep, Sound, SpeedUnderestimated, Upwind,
 };
 use super::{Case, Check, Report, run_check, run_checks, select};
 use crate::combinations::TABLE;
@@ -160,6 +160,14 @@ fn a_large_step_scheme_fails_the_step_count() {
 #[test]
 fn an_overcounting_scheme_fails_the_step_count() {
     assert_failed(&report::<CountsStages>(), &[Check::StepCount]);
+}
+
+// Goal: a scheme whose step is shorter than the plan's ν Δx / |a| by enough to raise the count
+// fails the step count's upper bound (invariants tier). Method: upwind at ν = 0.4 for the
+// problem's 0.45, which takes 24 steps at N = 32 where the bounds allow 22.
+#[test]
+fn a_short_step_scheme_fails_the_step_count() {
+    assert_failed(&report::<ShortStep>(), &[Check::StepCount]);
 }
 
 // Goal: a scheme that overshoots fails the maximum principle (invariants tier, TVD / maximum

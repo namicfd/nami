@@ -59,7 +59,7 @@ pub(super) fn mirror_symmetry<S: Scheme>(cases: &[Case]) -> Result<(), Failure> 
 
 /// The problem along y and along z gives the averages and steps of the problem along x, bitwise.
 pub(super) fn rotation<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
-    assert_eq!(Axis::ALL[0], Axis::AlongX, "the rotation check compares with the run along x");
+    assert!(!cases.is_empty(), "the rotation check runs at least one case");
     each_run(cases, |case, problem| {
         let along_x = run::<S>(&problem, case.end_time(), Check::Rotation, case.label())?;
         for axis in [Axis::AlongY, Axis::AlongZ] {

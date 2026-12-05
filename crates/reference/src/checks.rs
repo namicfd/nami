@@ -3,8 +3,9 @@
 //! A combination's [`Properties`] select its checks ([`select`]); the implementer does not pick
 //! them. Each check runs a [`Scheme`] on every [`Case`] it is given, with both signs of the speed
 //! ([`SPEEDS`]) and at every resolution of the case, and fails with one `ERROR` line (ADR-0007,
-//! Rules for writing references). The generic checks hold for any scheme of a 1D conservation
-//! law; what they compare with is the scheme's own runs, never an exact solution:
+//! Rules for writing references). A correct scheme of a 1D conservation law passes the generic
+//! checks that its properties select ([`select`]), and they show whether a given scheme does;
+//! what they compare with is the scheme's own runs, never an exact solution:
 //!
 //! - **finite first:** every value a run produces is finite, so that no comparison passes on a NaN
 //!   (`invariants`);
@@ -109,7 +110,6 @@ pub struct Failure {
 
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        assert!(!self.message.contains('\n'), "a failure is one line");
         write!(f, "ERROR {}: {}", self.check, self.message)
     }
 }
@@ -170,9 +170,10 @@ impl Case {
 
 /// The checks that `properties` select, in the order of [`Check::GENERIC`].
 ///
-/// Every scheme of a conservation law in flux-difference form takes its steps, conserves,
+/// A correct scheme of a conservation law in flux-difference form takes its steps, conserves,
 /// is deterministic, mirror- and rotation-symmetric, and bounds its wave speed, so those checks
-/// always run. A monotone scheme also obeys the maximum principle. The observed order and the
+/// always run: they show whether a given scheme does. A correct monotone scheme also obeys the
+/// maximum principle. The observed order and the
 /// boundary checks compare with an exact solution and come with the system's references.
 ///
 /// A monotone scheme is at most first order (Harten, Hyman and Lax, Comm. Pure Appl. Math. 29,
@@ -193,7 +194,8 @@ pub fn select(properties: &Properties) -> Box<[Check]> {
     selected
 }
 
-/// Runs `check` on `scheme` for every case, speed and resolution, stopping at its first failure.
+/// Runs `check` on the scheme type `S` for every case, speed and resolution, stopping at its
+/// first failure.
 ///
 /// # Errors
 ///
@@ -217,6 +219,7 @@ pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure>
             "{check} fails as itself or as finite first, not as {}",
             failure.check,
         );
+        assert!(!failure.message.contains('\n'), "a failure is one line: {}", failure.message);
     }
     outcome
 }
@@ -256,7 +259,7 @@ impl Report {
     }
 }
 
-/// Runs each of `checks` on `scheme` for every case, and reports every failure.
+/// Runs each of `checks` on the scheme type `S` for every case, and reports every failure.
 #[must_use]
 pub fn run_checks<S: Scheme>(checks: &[Check], cases: &[Case]) -> Report {
     assert!(!checks.is_empty(), "a report runs at least one check");

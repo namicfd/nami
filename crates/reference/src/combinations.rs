@@ -29,7 +29,6 @@ pub struct Combination<'name> {
 
 impl fmt::Display for Combination<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        assert!(!self.system.is_empty(), "a combination names its system");
         let Self { system, reconstruction, riemann_solver, integrator, coordinates, boundaries } =
             self;
         write!(
@@ -78,10 +77,6 @@ pub struct MissingRow<'name> {
 
 impl fmt::Display for MissingRow<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        assert!(
-            !TABLE.iter().any(|row| row.combination == self.combination),
-            "only a combination without a row is missing one",
-        );
         write!(
             f,
             "ERROR combinations: `{}` has no row in the table of combinations; reference decides \

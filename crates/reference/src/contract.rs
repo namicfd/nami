@@ -25,7 +25,7 @@ pub enum Axis {
 }
 
 impl Axis {
-    /// The three axes, in the order the rotation check compares them.
+    /// The three axes, x first.
     pub const ALL: [Self; 3] = [Self::AlongX, Self::AlongY, Self::AlongZ];
 }
 
