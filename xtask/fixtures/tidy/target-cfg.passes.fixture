@@ -1,0 +1,9 @@
+// path: crates/kernels/src/math.rs
+//! The one place where a platform difference may be handled.
+
+/// Whether the build has hardware fused multiply-add.
+const HAS_FMA: bool = cfg!(target_feature = "fma");
+
+/// The width of a vector register in doubles, on x86-64.
+#[cfg(target_arch = "x86_64")]
+const VECTOR_WIDTH: u32 = 4;

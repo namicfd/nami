@@ -418,6 +418,90 @@ impl<'ast> Visit<'ast> for AssertionFinder {
     }
 }
 
+/// Reports each platform condition in a `cfg` under `crates/`: a name that starts with `target_`
+/// (`target_os`, `target_feature`, `target_arch` and the rest) or is `unix` or `windows`, inside
+/// the parentheses of a `cfg(..)` or `cfg_attr(..)` that starts a token sequence or follows a
+/// comma, or of a `cfg!(..)`. Results must not depend on the platform (ADR-0005), so only
+/// `crates/kernels/src/math.rs` may handle a platform difference, and
+/// `crates/solver/src/build_fields.rs`, which only records the build's target features and
+/// branches on none. Text that does not tokenise yields nothing: the `parse` rule reports it.
+#[must_use]
+pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
+    let exempt = ["crates/kernels/src/math.rs", "crates/solver/src/build_fields.rs"];
+    let mut violations = Vec::new();
+    if !path.starts_with("crates") || exempt.iter().any(|allowed| path == Path::new(allowed)) {
+        return violations;
+    }
+    let Ok(stream) = text.parse::<TokenStream>() else {
+        return violations;
+    };
+    let mut found: Vec<(usize, usize, String)> = Vec::new();
+    for sequence in sequences(stream) {
+        let mut previous: Option<&TokenTree> = None;
+        let mut rest = sequence.as_slice();
+        for _ in 0..sequence.len() {
+            let [tree, after @ ..] = rest else {
+                break;
+            };
+            rest = after;
+            let before = previous.replace(tree);
+            let TokenTree::Ident(name) = tree else {
+                continue;
+            };
+            if let Some(condition) = condition_group(before, name, after) {
+                found.extend(platform_names(condition));
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    for (line_number, _, key_name) in found {
+        let line = u32::try_from(line_number).expect("source files have fewer than 2^32 lines");
+        let message = format!(
+            "`{key_name}` makes code depend on the platform, which nami's results must not \
+             (ADR-0005); handle a platform difference only in `crates/kernels/src/math.rs`"
+        );
+        violations.push(Violation::new(path, line, "target-cfg", message));
+    }
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
+    violations
+}
+
+/// The parenthesised condition after the identifier `name`, if `name` and the tokens `after` it
+/// open a `cfg(..)` or `cfg_attr(..)` that starts an item, because the token `before` it is a
+/// comma or there is none, or a `cfg!(..)` anywhere.
+fn condition_group<'a>(
+    before: Option<&TokenTree>,
+    name: &Ident,
+    after: &'a [TokenTree],
+) -> Option<&'a Group> {
+    let starts_item = before.is_none_or(|token| is_punct(token, ','));
+    let is_attribute = starts_item && (name == "cfg" || name == "cfg_attr");
+    match after {
+        [TokenTree::Group(group), ..] if is_attribute => Some(group),
+        [bang, TokenTree::Group(group), ..] if name == "cfg" && is_punct(bang, '!') => Some(group),
+        _ => None,
+    }
+}
+
+/// The line, column and name of each platform name in `condition`, at any depth: a name that
+/// starts with `target_`, or is `unix` or `windows`.
+fn platform_names(condition: &Group) -> Vec<(usize, usize, String)> {
+    let mut found = Vec::new();
+    for inner in sequences(condition.stream()).iter().flatten() {
+        let TokenTree::Ident(key) = inner else {
+            continue;
+        };
+        let key_name = key.to_string();
+        if key_name.starts_with("target_") || key_name == "unix" || key_name == "windows" {
+            let start = key.span().start();
+            found.push((start.line, start.column, key_name));
+        }
+    }
+    assert!(found.iter().all(|(line, _, _)| *line > 0), "lines count from 1");
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -566,6 +650,46 @@ mod tests {
         let after = "const fn f() {}\nfn g() { assert!(a == b); }\n";
         assert_eq!(shape_lines_at("xtask/src/a.rs", after), [2], "the exemption ends with f");
         assert_eq!(shape_lines_at("lints/ui/a.rs", "fn a() { assert!(a == b); }"), none);
+    }
+
+    /// The lines on which `target-cfg` reports in the Rust source `text` at `path`.
+    fn platform_lines(path: &str, text: &str) -> Vec<u32> {
+        let violations = super::platform_conditions(Path::new(path), text);
+        assert!(violations.iter().all(|violation| violation.rule == "target-cfg"));
+        violations.iter().map(|violation| violation.line).collect()
+    }
+
+    // Goal: a platform name in a `cfg` attribute, a `cfg_attr`'s condition or a `cfg!` under
+    // `crates/` is reported on its own line, once even when a `cfg` nests in a `cfg_attr`;
+    // `crates/kernels/src/math.rs`, `crates/solver/src/build_fields.rs` and paths outside
+    // `crates/` are exempt, and other conditions and names are not reported.
+    #[test]
+    fn target_configuration_rule_fires() {
+        let none: [u32; 0] = [];
+        let solver = "crates/solver/src/a.rs";
+        assert_eq!(platform_lines(solver, "#[cfg(target_os = \"linux\")]\nfn a() {}\n"), [1]);
+        assert_eq!(platform_lines(solver, "#![cfg(unix)]\n"), [1], "an inner attribute");
+        assert_eq!(platform_lines(solver, "#[cfg(not(windows))]\nfn a() {}\n"), [1], "nested");
+        let any = "#[cfg(any(\n    target_arch = \"x86_64\",\n    target_feature = \"avx\",\n))]\n";
+        assert_eq!(platform_lines(solver, &format!("{any}fn a() {{}}\n")), [2, 3], "each name");
+        let attr = "#[cfg_attr(target_family = \"unix\", inline)]\nfn a() {}\n";
+        assert_eq!(platform_lines(solver, attr), [1], "a `cfg_attr`'s condition");
+        let inner = "#[cfg_attr(test, cfg(target_endian = \"big\"))]\nfn a() {}\n";
+        assert_eq!(platform_lines(solver, inner), [1], "a `cfg` inside a `cfg_attr`, once");
+        let call = "fn a() -> bool {\n    cfg!(target_pointer_width = \"64\")\n}\n";
+        assert_eq!(platform_lines(solver, call), [2], "a `cfg!`");
+        let in_macro =
+            "macro_rules! m {\n    () => {\n        #[cfg(unix)]\n        fn a() {}\n    };\n}\n";
+        assert_eq!(platform_lines(solver, in_macro), [3], "in a macro body");
+        assert_eq!(platform_lines(solver, "#[cfg(all(test, feature = \"x\"))]\nfn a() {}\n"), none);
+        assert_eq!(platform_lines(solver, "fn a(target_dir: u32) -> u32 { target_dir }\n"), none);
+        assert_eq!(platform_lines(solver, "fn a() { f(x, target_os) }\n"), none, "no `cfg`");
+        let feature = "const F: bool = cfg!(target_feature = \"avx\");\n";
+        assert_eq!(platform_lines("crates/kernels/src/math.rs", feature), none);
+        assert_eq!(platform_lines("crates/solver/src/build_fields.rs", feature), none);
+        assert_eq!(platform_lines("crates/kernels/src/update.rs", feature), [1]);
+        assert_eq!(platform_lines("apps/taskui/src/headless.rs", feature), none);
+        assert_eq!(platform_lines("xtask/src/hook.rs", feature), none);
     }
 
     // Goal: literals of every kind are collected, at the depth of the sequence only.

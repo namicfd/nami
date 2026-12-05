@@ -1,0 +1,9 @@
+// path: crates/solver/src/example.rs
+//! Code that depends on the platform outside `kernels::math`.
+
+/// Whether the build runs on Linux.
+const ON_LINUX: bool = cfg!(target_os = "linux");
+
+/// The separator between paths in a search list.
+#[cfg(unix)]
+const PATH_SEPARATOR: char = ':';

@@ -1,0 +1,12 @@
+// path: crates/solver/src/example.rs
+//! Float literals whose mantissa has a fractional part before the exponent, and an annotation
+//! that fixes the type without a suffix.
+
+/// The speed of light in a vacuum, in metres per second.
+const LIGHT_SPEED: f64 = 2.997_924_58e8;
+
+/// The Avogadro constant, per mole.
+const AVOGADRO: f64 = 6.022_140_76e23;
+
+/// The ghost layers on each side of a block: an integer, so its literal has no exponent.
+const GHOST_LAYERS: u32 = 2_u32;

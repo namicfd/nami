@@ -1,0 +1,22 @@
+# What tidy reports on the cases of `target-cfg`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires crates/solver/src/example.rs
+home passes crates/kernels/src/math.rs
+fires crates/alloc-guard/src/snapshot.rs target-cfg 5
+fires crates/alloc-guard/src/snapshot.rs target-cfg 8
+fires crates/alloc-guard/tests/snapshot.rs target-cfg 5
+fires crates/alloc-guard/tests/snapshot.rs target-cfg 8
+fires crates/base/src/snapshot.rs target-cfg 5
+fires crates/base/src/snapshot.rs target-cfg 8
+fires crates/kernels/src/snapshot.rs target-cfg 5
+fires crates/kernels/src/snapshot.rs target-cfg 8
+fires crates/kernels/tests/snapshot.rs target-cfg 5
+fires crates/kernels/tests/snapshot.rs target-cfg 8
+fires crates/reference/src/snapshot.rs target-cfg 5
+fires crates/reference/src/snapshot.rs target-cfg 8
+fires crates/solver/src/snapshot.rs target-cfg 5
+fires crates/solver/src/snapshot.rs target-cfg 8
+fires home target-cfg 5
+fires home target-cfg 8
+passes home -

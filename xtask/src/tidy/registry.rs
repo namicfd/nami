@@ -585,6 +585,23 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0006",
     },
     Rule {
+        id: "float-literal-form",
+        kind: RuleKind::Source,
+        summary: "A float literal with an exponent has a fractional mantissa (`1.0e-12`, not \
+                  `1e-12`), and one whose type an annotation already fixes has no suffix.",
+        detail: "Every Rust file that tidy walks. The exponent half reads every token of the \
+                 file, macro bodies included, and reports a decimal float literal with an \
+                 exponent and no digit after a decimal point before it, such as `1e-12` or \
+                 `1_000E3`. `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field \
+                 `e`, which the compiler rejects. The suffix half needs types in general, for a \
+                 function argument, a field or an operand, so only what the syntax decides is \
+                 reported: a suffixed float literal, negated or not, that is the whole value of a \
+                 `let`, `const`, `static` or associated `const` whose written type is `f32` or \
+                 `f64`, as in `let x: f64 = 1.0_f64;`. Not seen there: a literal inside a larger \
+                 expression, a trait's default constant and macro bodies.",
+        reference: "TIGER_STYLE.md, Floating point",
+    },
+    Rule {
         id: "function-length",
         kind: RuleKind::Source,
         summary: "Functions are at most 70 physical lines, closures included.",
@@ -760,6 +777,25 @@ pub const RULES: &[Rule] = &[
         summary: "No unreviewed insta snapshots (`*.snap.new`).",
         detail: "",
         reference: "ADR-0006",
+    },
+    Rule {
+        id: "target-cfg",
+        kind: RuleKind::Source,
+        summary: "Under `crates/`, no platform condition (`target_*`, `unix`, `windows`) in a \
+                  `cfg` attribute, a `cfg_attr` or `cfg!`, outside `crates/kernels/src/math.rs`.",
+        detail: "Results must not depend on the platform (ADR-0005), so \
+                 `crates/kernels/src/math.rs` is the one place where platform differences may \
+                 be handled. It covers `crates/` and leaves `apps/`, `xtask/` and `lints/` \
+                 alone, since a tool's output is not a nami result. \
+                 `crates/solver/src/build_fields.rs` is the one named exception, \
+                 because it only records the build's target features and branches on none. A \
+                 name that starts with `target_`, or is `unix` or `windows`, is reported anywhere \
+                 inside the parentheses of a `cfg(..)` or `cfg_attr(..)` that starts a token \
+                 sequence or follows a comma, as in an attribute, or of a `cfg!(..)`, macro \
+                 bodies included. A function named `cfg` called with an argument named so is a \
+                 false positive. Not seen: a manifest's `[target.'cfg(..)']` tables and a build \
+                 script's `CARGO_CFG_TARGET_*` variables.",
+        reference: "ADR-0005",
     },
     Rule {
         id: "task-graph",
