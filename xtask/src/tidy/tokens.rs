@@ -421,10 +421,11 @@ impl<'ast> Visit<'ast> for AssertionFinder {
 /// Reports each platform condition in a `cfg` under `crates/`: a name that starts with `target_`
 /// (`target_os`, `target_feature`, `target_arch` and the rest) or is `unix` or `windows`, inside
 /// the parentheses of a `cfg(..)` or `cfg_attr(..)` that starts a token sequence or follows a
-/// comma, or of a `cfg!(..)`. Results must not depend on the platform (ADR-0005), so only
-/// `crates/kernels/src/math.rs` may handle a platform difference, and
-/// `crates/solver/src/build_fields.rs`, which only records the build's target features and
-/// branches on none. Text that does not tokenise yields nothing: the `parse` rule reports it.
+/// comma, of a `cfg!(..)`, or in the condition of an arm of a `cfg_select!`. Results must not
+/// depend on the platform (ADR-0005), so only `crates/kernels/src/math.rs` may handle a platform
+/// difference, and `crates/solver/src/build_fields.rs`, which only records the build's target
+/// features and branches on none. Text that does not tokenise yields nothing: the `parse` rule
+/// reports it.
 #[must_use]
 pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
     let exempt = ["crates/kernels/src/math.rs", "crates/solver/src/build_fields.rs"];
@@ -450,6 +451,12 @@ pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
             };
             if let Some(condition) = condition_group(before, name, after) {
                 found.extend(platform_names(condition));
+            }
+            if let [bang, TokenTree::Group(arms), ..] = after
+                && name == "cfg_select"
+                && is_punct(bang, '!')
+            {
+                found.extend(selected_platform_names(arms));
             }
         }
     }
@@ -482,6 +489,40 @@ fn condition_group<'a>(
         [bang, TokenTree::Group(group), ..] if name == "cfg" && is_punct(bang, '!') => Some(group),
         _ => None,
     }
+}
+
+/// The platform names in the conditions of the arms of a `cfg_select! { .. }`, whose body is
+/// `arms`: the tokens before each `=>` at the top, back to the end of the arm before, which is a
+/// comma or a block. An arm's body is code, which the caller reads as such.
+fn selected_platform_names(arms: &Group) -> Vec<(usize, usize, String)> {
+    let trees: Vec<TokenTree> = arms.stream().into_iter().collect();
+    let mut found = Vec::new();
+    let mut condition: Vec<TokenTree> = Vec::new();
+    let mut in_arrow = false;
+    let mut rest = trees.as_slice();
+    for _ in 0..trees.len() {
+        let [tree, after @ ..] = rest else {
+            break;
+        };
+        rest = after;
+        if in_arrow {
+            in_arrow = false;
+            assert!(is_punct(tree, '>'), "the arrow `=>` ends with `>`");
+            continue;
+        }
+        let ends_arm = is_punct(tree, ',')
+            || matches!(tree, TokenTree::Group(block) if block.delimiter() == Delimiter::Brace);
+        if is_punct(tree, '=') && after.first().is_some_and(|next| is_punct(next, '>')) {
+            let tokens: TokenStream = condition.drain(..).collect();
+            found.extend(platform_names(&Group::new(Delimiter::Parenthesis, tokens)));
+            in_arrow = true;
+        } else if ends_arm {
+            condition.clear();
+        } else {
+            condition.push(tree.clone());
+        }
+    }
+    found
 }
 
 /// The line, column and name of each platform name in `condition`, at any depth: a name that
@@ -659,8 +700,9 @@ mod tests {
         violations.iter().map(|violation| violation.line).collect()
     }
 
-    // Goal: a platform name in a `cfg` attribute, a `cfg_attr`'s condition or a `cfg!` under
-    // `crates/` is reported on its own line, once even when a `cfg` nests in a `cfg_attr`;
+    // Goal: a platform name in a `cfg` attribute, a `cfg_attr`'s condition, a `cfg!` or the
+    // condition of a `cfg_select!` arm, but not its body, under `crates/` is reported on its own
+    // line, once even when a `cfg` nests in a `cfg_attr`;
     // `crates/kernels/src/math.rs`, `crates/solver/src/build_fields.rs` and paths outside
     // `crates/` are exempt, and other conditions and names are not reported.
     #[test]
@@ -681,6 +723,9 @@ mod tests {
         let in_macro =
             "macro_rules! m {\n    () => {\n        #[cfg(unix)]\n        fn a() {}\n    };\n}\n";
         assert_eq!(platform_lines(solver, in_macro), [3], "in a macro body");
+        let select = "fn a() -> u32 {\n    cfg_select! {\n        target_os = \"macos\" => { 1 }\n\
+                      \x20       any(unix, test) => 2,\n        _ => { target_dir() }\n    }\n}\n";
+        assert_eq!(platform_lines(solver, select), [3, 4], "each arm of a `cfg_select!`");
         assert_eq!(platform_lines(solver, "#[cfg(all(test, feature = \"x\"))]\nfn a() {}\n"), none);
         assert_eq!(platform_lines(solver, "fn a(target_dir: u32) -> u32 { target_dir }\n"), none);
         assert_eq!(platform_lines(solver, "fn a() { f(x, target_os) }\n"), none, "no `cfg`");

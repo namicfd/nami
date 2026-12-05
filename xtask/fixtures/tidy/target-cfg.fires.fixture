@@ -7,3 +7,9 @@ const ON_LINUX: bool = cfg!(target_os = "linux");
 /// The separator between paths in a search list.
 #[cfg(unix)]
 const PATH_SEPARATOR: char = ':';
+
+/// The separator between entries of a list of paths.
+const LIST_SEPARATOR: char = cfg_select! {
+    windows => { ';' }
+    _ => { ':' }
+};
