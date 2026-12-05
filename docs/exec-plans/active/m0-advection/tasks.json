@@ -4,9 +4,7 @@
       "id": "m0-scaffold",
       "title": "Crate structure for M0: the mesh crate, empty modules, dependencies, and a test over the crate graph (ADR-0038)",
       "depends_on": [
-        "rustdoc-gate",
-        "miri",
-        "test-cheat-lints"
+        "assertion-comment-shape"
       ],
       "owner_paths": [
         "Cargo.lock",
@@ -26,7 +24,7 @@
         "crates/solver/src/lib.rs",
         "crates/solver/src/config.rs",
         "crates/solver/src/output.rs",
-        "crates/solver/src/build_info.rs",
+        "crates/solver/src/build_fields.rs",
         "crates/solver/src/diagnostics.rs",
         "crates/solver/src/problem.rs",
         "crates/solver/src/time_loop.rs",
@@ -36,10 +34,17 @@
         "crates/reference/src/lib.rs",
         "crates/reference/src/thresholds.rs",
         "crates/reference/src/contract.rs",
-        "crates/reference/src/checks/mod.rs",
+        "crates/reference/src/checks.rs",
         "crates/reference/src/combinations.rs",
         "crates/reference/src/advection.rs",
-        "xtask/tests/crate_graph.rs"
+        "xtask/tests/crate_graph.rs",
+        "crates/kernels/BUILD.bazel",
+        "crates/solver/BUILD.bazel",
+        "crates/reference/BUILD.bazel",
+        "MODULE.bazel",
+        "MODULE.bazel.lock",
+        "BUILD.bazel",
+        "xtask/BUILD.bazel"
       ],
       "acceptance": [
         "xtask::crate_graph::kernels_depends_only_on_base_and_libm",
@@ -67,7 +72,8 @@
       "title": "crates/reference/src/thresholds.rs: every test tolerance as a documented Rust constant (ADR-0007, ADR-0042)",
       "depends_on": [
         "m0-scaffold",
-        "claim-session-id"
+        "claim-session-id",
+        "test-integrity"
       ],
       "owner_paths": [
         "crates/reference/src/thresholds.rs"
@@ -88,6 +94,7 @@
       "owner_paths": [
         "crates/reference/src/contract.rs",
         "crates/reference/src/checks",
+        "crates/reference/src/checks.rs",
         "crates/reference/src/combinations.rs",
         "crates/reference/src/thresholds.rs"
       ],
@@ -117,6 +124,7 @@
       "owner_paths": [
         "crates/reference/src/advection.rs",
         "crates/reference/src/checks",
+        "crates/reference/src/checks.rs",
         "crates/reference/src/thresholds.rs"
       ],
       "acceptance": [
@@ -285,7 +293,7 @@
       ],
       "owner_paths": [
         "crates/solver/src/output.rs",
-        "crates/solver/src/build_info.rs",
+        "crates/solver/src/build_fields.rs",
         "crates/solver/build.rs"
       ],
       "acceptance": [

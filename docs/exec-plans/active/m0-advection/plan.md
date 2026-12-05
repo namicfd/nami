@@ -234,7 +234,7 @@ the code of M0 runs in parallel beside it.
 ## Order
 
 ```
-rustdoc-gate, miri, test-cheat-lints (strict-rust) ── m0-scaffold
+assertion-comment-shape (strict-rust) ── m0-scaffold
 claim-session-id (beside clippy-fixtures) ── thresholds-file (also after m0-scaffold)
 m0-scaffold ─┬─ thresholds-file ── reference-suite ── m0-reference-advection
              ├─ m0-rows ─┬─ m0-reconstruct ─┐                                      │
@@ -247,30 +247,28 @@ m0-time-loop ─┬─ m0-wire-references (also after m0-reference-advection)
               ├─ m0-cli (also after m0-output, m0-diagnostics) ── m0-restart
               └─ alloc-after-init (guardrails)
 m0-config ── m0-output;   m0-scaffold ── m0-diagnostics
+m0-riemann, m0-reconstruct, m0-update, m0-integrator ── miri (strict-rust)
+m0-restart, m0-wire-references ── rustdoc-gate (strict-rust)
+test-integrity (strict-rust) ── thresholds-file
 glossary (guardrails) ── tier-tag ── alloc-after-init ── determinism-hash ── m0-style-guide
 ```
 
-`m0-scaffold` waits for `rustdoc-gate` and `miri` of `strict-rust`, not for the whole plan: the
-maintainer put that plan first (2026-11-28), and #115 narrowed the wait on 2026-11-29, as that
-plan records. It also waits for `test-cheat-lints`, whose dylint lints check `crates/` and,
-since that plan's re-plan for parallelism on 2026-12-03, run beside `rustdoc-gate` instead of
-before it. By then every rule of that plan that checks code in `crates/`, and its guards
-against weakened tests, have landed, so M0's code is written under them. Only three rules that
-check documents land beside M0, and no later task of that plan owns a path of M0's code.
-On 2026-12-02 the maintainer moved the tracking-view plan's `taskui-scaffold` into strict-rust's
-line, so `m0-scaffold` waited for it through `naming-rules`. The scaffold stalled the same day
-(#288), and by the maintainer's fallback it left the line again. The maintainer then decided on
-#288 (2026-12-02) that the tracking-view plan's `lints-nightly-port` and then `taskui-scaffold`
-go into strict-rust's line right after `lints-signatures-division`, accepting that M0 slips by
-these two tasks, with the same fallback. The port stalled on 2026-12-02 (#309), and by that
-fallback both left the line again. The maintainer then decided on #309 (2026-12-03) that the
-lints stay on their nightly and `just dylint` skips `apps/` (the scaffold skips its one app,
-`taskui`, by name, under a policy ADR), so the scaffold goes back into
-strict-rust's line after `lints-signatures-division` without the port: `m0-scaffold` waits for it
-through `naming-rules`, and M0 slips by that one task. The port stays out of the line, and M0
-does not wait for it, as both plans record.
+Since 2026-12-05 `m0-scaffold` no longer waits for `rustdoc-gate`, `miri` and `test-cheat-lints`
+of `strict-rust`: the maintainer made M0 the main focus, asked through his supervisor session,
+and strict-rust continues beside it, one task at a time. Before, M0 waited for those three so
+that its code would be written under that plan's rules (the maintainer put that plan first on
+2026-11-28, and #115 narrowed the wait on 2026-11-29); the strict-rust plan records the history.
+Where the plans share a path, M0 goes first: `m0-scaffold` waits for `assertion-comment-shape`,
+whose `xtask/tests` holds `crate_graph.rs`; `miri` waits for M0's kernels tasks; `thresholds-file`
+waits for `test-integrity`, the guard against weakened tests; and `rustdoc-gate`,
+which owns all of `crates`, waits for `m0-restart` and `m0-wire-references`, the last of M0's
+code tasks but `m0-style-guide`, which still comes after `rustdoc-gate` through the guardrails
+chain. The cost: a strict-rust rule that lands after M0 code fires on it, and its PR fixes that
+code in the same PR, never narrowing the rule.
 Two dylint rules of `guardrails` over `crates/`, `usize-alias` and `recursion-cross-crate`,
-also run beside M0, as they did before #115; M0 code they fire on is fixed in their own PRs.
+come after `rustdoc-gate` in the guardrails chain, so after M0's code tasks but
+`m0-style-guide`; M0 code they fire on is fixed in their own PRs, outside their `owner_paths`
+(the strict-rust plan names the rules and this gap).
 `claim-session-id` edits only `xtask/`, so it does not wait for `m0-scaffold`; it runs beside
 `clippy-fixtures`, and `rustfmt-nightly` waits for it. `m0-time-loop` waits for
 `m0-reference-advection`, so that the references land before the solver they test (ADR-0007).
@@ -288,7 +286,7 @@ Create the crate structure, so that later tasks own disjoint files.
 - Empty modules, each with a doc comment saying what will live there and which ADR governs it:
   - `base::rows`;
   - `kernels::{system, advection, riemann, reconstruct, coordinates, integrator}`;
-  - `solver::{config, output, build_info, diagnostics, problem, time_loop, cli, restart}`;
+  - `solver::{config, output, build_fields, diagnostics, problem, time_loop, cli, restart}`;
   - `reference::{thresholds, contract, checks, combinations, advection}`.
 - Dependencies: `kernels` → `base`, `libm`; `mesh` → `base`; `solver` → `base`, `kernels`,
   `mesh`; `solver` dev-dependencies → `reference`, `alloc-guard`; `reference` → `base` only (it
@@ -299,8 +297,19 @@ Create the crate structure, so that later tasks own disjoint files.
     beyond the index types.
 
   The compiler does not enforce either (ADR-0038).
+- The Bazel build follows: `crates/mesh/BUILD.bazel`, the new path dependencies in the crates'
+  `BUILD.bazel`, `mesh` in the manifest lists of `MODULE.bazel` and the root `BUILD.bazel`, the
+  `MODULE.bazel.lock` that Bazel then rewrites, and the new test in `xtask/BUILD.bazel`.
 
-The manifests and `Cargo.lock` are protected: put them in a commit of their own.
+`reference::checks` is `checks.rs`, not `checks/mod.rs`: clippy's `mod_module_files` refuses a
+`mod.rs`. The module is `build_fields`, not `build_info`: tidy's `abbreviation` rule refuses
+`info`. The manifests, `Cargo.lock`, `MODULE.bazel` and its lock, the root `BUILD.bazel` and
+`xtask/BUILD.bazel` are protected, and so are `xtask/tests/crate_graph.rs` and every file of
+`crates/reference`, its
+`BUILD.bazel` included (a package's own `BUILD.bazel` is not protected elsewhere): put the
+manifests, the lock and the Bazel files in a commit of their own. `cargo_package` takes only normal path dependencies (`workspace_deps`), so
+`solver`'s dev-dependencies on `reference` and `alloc-guard` are not in its Bazel targets yet;
+the first `solver` test that uses one needs `bazel/cargo_package.bzl` extended (#490).
 
 ### claim-session-id
 
@@ -483,7 +492,7 @@ floats and booleans.
 
   The data is raw little-endian `f64`, each block at an offset computed in advance and written
   with `write_at`. It includes a reader for the round-trip tests.
-- `solver::build_info` and `crates/solver/build.rs` (`std` only): the commit and dirty flag, the
+- `solver::build_fields` and `crates/solver/build.rs` (`std` only): the commit and dirty flag, the
   `rustc` version, the `Cargo.lock` hash, the target and its CPU flags.
 
 The numpy reader in `tools/` is a separate later task.

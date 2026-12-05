@@ -51,8 +51,9 @@ the owner.
 ## Order
 
 Most of the plan is one line, inserted into the guardrails chain between `doc-example-sync` and
-`usize-alias`. A few tasks run beside it, and M0 starts after `rustdoc-gate`, `miri` and
-`test-cheat-lints`, not at the end. A `*` marks the tasks that merge on the ratchet's proof:
+`usize-alias`. A few tasks run beside it. Since 2026-12-05 M0 runs beside this plan too:
+`m0-scaffold` waits only for `assertion-comment-shape`, and `miri` and `rustdoc-gate` wait for
+M0's code where they share its paths. A `*` marks the tasks that merge on the ratchet's proof:
 
 ```
 clippy-fixtures ── doc-example-sync ──┬─ rustfmt-nightly ── lints-shadowing-visibility
@@ -62,11 +63,13 @@ lints-signatures-division ── taskui-scaffold (tracking-view) ── naming-r
 naming-rules ── kernel-shape* ── assertion-comment-shape
 assertion-comment-shape ─┬─ literal-and-cfg-forms* ──┐
                          ├─ same-type-params* ───────┴─ bans-and-file-rules ── rustdoc-gate
-                         └─ test-integrity ── miri ── rustdoc-gate (beside them)
+                         ├─ test-integrity ── miri ── rustdoc-gate (beside them)
+                         └─ m0-scaffold (m0-advection): M0 runs beside this plan
 same-type-params* ── test-cheat-lints* (beside the bans and rustdoc-gate)
-rustdoc-gate ─┬─ m0-scaffold (m0-advection, also after miri and test-cheat-lints): M0 runs
-              │  beside the rest of this plan
-              └─ markdown-title* ── retag-style-guide (also after test-cheat-lints)
+m0-riemann, m0-reconstruct, m0-update, m0-integrator (m0-advection) ── miri
+m0-restart, m0-wire-references (m0-advection) ── rustdoc-gate
+test-integrity ── thresholds-file (m0-advection)
+rustdoc-gate ── markdown-title* ── retag-style-guide (also after test-cheat-lints)
 retag-style-guide ── review-tag-ratchet* ── usize-alias (guardrails)
 determinism-hash (guardrails, after M0's commands) ── determinism-matrix
 ```
@@ -103,9 +106,42 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   `mutants-required` instead of before it, and the way-out messages, now part of
   `test-integrity`, come before `miri` instead of after it. The kept IDs are those that
   other plans name (`rustfmt-nightly`, `miri`, `rustdoc-gate`) and `test-integrity`.
-- **Beside M0.** Only `markdown-title`, `retag-style-guide` and `review-tag-ratchet`, which
-  check documents, and none of which owns a path of M0's code. `retag-style-guide` and M0's
-  `m0-style-guide` both own `docs/TIGER_STYLE.md`; the guardrails chain keeps them apart.
+- **M0 no longer waits for this plan (2026-12-05).** The maintainer made M0 the main focus, asked
+  through his supervisor session: M0 starts now, and this plan continues beside it, one task at
+  a time. This replaces the waits that the bullets above and below describe. Where the plans
+  share a path, M0 goes first: `m0-scaffold` waits for `assertion-comment-shape`, whose
+  `xtask/tests` holds the scaffold's `crate_graph.rs`; `miri`, which owns `crates/base` and the
+  manifest and every source file of `crates/kernels` but `math.rs`, waits for every M0 task
+  that owns one of them but `m0-style-guide`: `m0-riemann`, `m0-reconstruct`, `m0-update` and
+  `m0-integrator`, and through them `m0-scaffold`, `m0-rows` and `m0-system`; and `rustdoc-gate`, which owns all of
+  `crates`, waits for `m0-restart` and `m0-wire-references`, the last of M0's code tasks but
+  `m0-style-guide`. `m0-style-guide`, which edits `update.rs`, comes after both. So
+  `rustdoc-gate` and everything after it, guardrails' `usize-alias` and
+  tracking-view's `taskui-model` included, wait for that code. `m0-style-guide` still comes
+  after `determinism-hash`, and so after `rustdoc-gate` through the guardrails chain: it is
+  written under the gate. The cost: a rule of this plan that lands after M0 code fires on it,
+  and its PR fixes that code in the same PR, never narrowing the rule.
+  - **Which rules, and where their fixes land.** The rules of `literal-and-cfg-forms`,
+    `same-type-params`, `test-cheat-lints` and `bans-and-file-rules` here, and of guardrails'
+    `usize-alias` and `recursion-cross-crate`, check `crates/` and can land after M0 code. None
+    of these tasks owns M0's files in `crates/` (the bans own only `math.rs`); the bans and
+    the two guardrails tasks share only `docs/TIGER_STYLE.md` with M0's `m0-style-guide`,
+    which comes after all three. The first four wait for no M0 task; the two guardrails tasks
+    come after M0's code tasks but `m0-style-guide`, through `rustdoc-gate`. So each fixes its
+    firings in M0's files in its own PR, outside its `owner_paths`. `check-pr` lists such files only as advice (`docs/exec-plans/README.md`), and
+    a file that an M0 task in flight also edits conflicts at merge, which whichever PR lands
+    second resolves by merging `main`. This is a known gap in the owner-path order. It closes
+    as these tasks land, the last of them `recursion-cross-crate`. `rustdoc-gate` and `miri` are
+    ordered after the M0 code they own but `m0-style-guide`'s, as above.
+  - **The guard against weakened tests.** M0 no longer waits for `test-integrity` through
+    `rustdoc-gate`. M0's `thresholds-file`, and so the reference tasks after it, wait for it
+    directly, so that the tolerances are guarded from the start. The other M0 tasks that land
+    before it are not guarded against weakening an earlier M0 test; `test-integrity` closes
+    that gap, and it runs beside `m0-scaffold`, one task after `assertion-comment-shape`.
+- **Beside M0 (before 2026-12-05).** Only `markdown-title`, `retag-style-guide` and
+  `review-tag-ratchet`, which check documents, and none of which owns a path of M0's code.
+  `retag-style-guide` and M0's `m0-style-guide` both own `docs/TIGER_STYLE.md`; the guardrails
+  chain keeps them apart.
 - **Beside the line.** `test-integrity` and `miri` share no path with `literal-and-cfg-forms`,
   `same-type-params` or `test-cheat-lints`, so they run at the same time as those, and `miri`
   shares none with `bans-and-file-rules` either. The bans wait for `test-integrity`, so that the
@@ -733,10 +769,15 @@ decision for after the sentence has been measured.
 Two parts, in this order: `mutants (diff)` becomes a required check (the task `mutants-required`
 before 2026-12-02), then Miri and the bare-metal build. Both add CI checks, and both wait for the
 owner. The first also extends the queue tooling; the second adds the
-toolchain's target and may mark crate tests that Miri cannot run. It owns every file of
-`crates/kernels` except `math.rs`, which `bans-and-file-rules` edits beside it; the three tests
-there are plain arithmetic that Miri runs. If the first needs shards, split it out first, as the
-note after the table says.
+toolchain's target and may mark crate tests that Miri cannot run. It owns the manifest and
+every source file of `crates/kernels/src` except `math.rs`, which `bans-and-file-rules` edits
+beside it; the three tests there are plain arithmetic that Miri runs. Since 2026-12-05 it waits
+for M0's kernels tasks (`m0-riemann`, `m0-reconstruct`, `m0-update`, `m0-integrator`), and
+owns the kernels source files they write (`m0-scaffold` creates them empty; `m0-update` also
+extends `update.rs`), so that M0's edits
+to those files land first and Miri runs their tests; only `m0-style-guide`'s edit of
+`update.rs` comes after it. If the first needs shards, split it out
+first, as the note after the table says.
 
 #### Mutants required
 
@@ -891,7 +932,9 @@ Two parts, in this order: what a file cites exists (the task `citations-exist` b
 then the crate headers and rustdoc with warnings denied. Both are checks of the documentation and
 the crate roots across the whole tree: the first that what a file cites exists, the second that
 each crate root has its fixed header and that rustdoc, broken intra-doc links included, warns
-about nothing. Both wait for the owner.
+about nothing. Both wait for the owner. Since 2026-12-05 it waits for M0's `m0-restart` and
+`m0-wire-references`, so it checks, and fixes, all of M0's code but `m0-style-guide`, which
+comes after it through the guardrails chain.
 
 #### Citations exist
 
