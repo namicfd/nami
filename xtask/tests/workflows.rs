@@ -100,45 +100,70 @@ const SAVE_CONDITION: &str = "vars.NAMI_BAZEL_RUNNER != '' && github.event_name 
                               github.ref == 'refs/heads/main' && \
                               env.NAMI_BAZEL_CACHE_HIT != 'true'";
 
-/// Every `if:` of `job`'s steps, with its line's index: a block value (`>-`, `|`) is its
-/// deeper lines joined by spaces. Fails on an `if:` of the job itself, at the job's level of
-/// four, which skips every step at once.
-fn conditions(job: &Job) -> Vec<(usize, String)> {
+/// The column of the `if` key in `line`, as `Job` keeps it, and its value, when the line is an
+/// `if` key after an optional `-` and any spaces: bare or quoted, with any spaces before its
+/// colon.
+fn if_key(line: &str) -> Option<(usize, &str)> {
+    let key = line.strip_prefix('-').map_or(line, str::trim_start);
+    let spellings = ["if", "\"if\"", "'if'"];
+    let name = spellings.iter().find_map(|spelling| key.strip_prefix(spelling))?;
+    let value = name.trim_start().strip_prefix(':')?;
+    Some((line.len() - key.len(), value.trim()))
+}
+
+/// Every `if:` of `job`'s steps, with its line's index. A value on the lines below the key,
+/// plain or a block (`>-`, `|`), is those deeper lines joined by spaces. Fails on an `if:` of
+/// the job itself, at the job's level of four, which skips every step at once, on an `if:`
+/// without a value, and on a step written as a flow mapping (`- {...}`), whose keys it cannot
+/// read.
+fn conditions(job: &Job) -> Result<Vec<(usize, String)>, String> {
     let mut found = Vec::new();
     for (index, (line, depth)) in job.lines.iter().zip(&job.indents).enumerate() {
-        let key = line.strip_prefix("- ").unwrap_or(line);
-        let Some(value) = key.strip_prefix("if: ") else { continue };
-        assert_ne!(*depth, 4, "job `{}` has no condition of its own: {line}", job.key);
-        let block = value.starts_with('>') || value.starts_with('|');
-        let condition = if block {
+        if line.strip_prefix('-').is_some_and(|step| step.trim_start().starts_with('{')) {
+            return Err(format!("job `{}` writes a step as a flow mapping: {line}", job.key));
+        }
+        let Some((column, value)) = if_key(line) else { continue };
+        if *depth == 4 {
+            return Err(format!("job `{}` has a condition of its own: {line}", job.key));
+        }
+        let below = value.is_empty() || value.starts_with('>') || value.starts_with('|');
+        let condition = if below {
+            let key_depth = depth + column;
             let after = job.lines.iter().zip(&job.indents).skip(index + 1);
-            let deeper = after.take_while(|(_, below)| *below > depth);
+            let deeper = after.take_while(|(_, under)| **under > key_depth);
             deeper.map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ")
         } else {
             value.to_owned()
         };
-        assert!(!condition.is_empty(), "job `{}`: the `if:` at {index} has a value", job.key);
+        if condition.is_empty() {
+            return Err(format!("job `{}`: the `if:` at {index} has no value", job.key));
+        }
         found.push((index, condition));
     }
-    found
+    Ok(found)
 }
 
-/// Fails unless every step's `if:` of `job` is one of the switch's two conditions or one of
+/// Whether every step's `if:` of `job` is one of the switch's two conditions or one of
 /// `others`, and the job has no `if:` of its own, so that no step is skipped on both paths or
 /// on some other condition.
-fn assert_only_the_switch(job: &Job, others: &[&str]) {
-    let all = conditions(job);
-    assert!(!all.is_empty(), "job `{}` has the switch's conditions", job.key);
-    for (index, condition) in all {
+fn check_only_the_switch(job: &Job, others: &[&str]) -> Result<(), String> {
+    for (index, condition) in conditions(job)? {
         let switch = condition == CARGO_PATH || condition == BAZEL_PATH;
-        assert!(
-            switch || others.contains(&condition.as_str()),
-            "job `{}` has only the switch's conditions and {others:?}: {condition} at {index}",
-            job.key
-        );
+        if !switch && !others.contains(&condition.as_str()) {
+            let key = &job.key;
+            return Err(format!("job `{key}` skips the step at {index} on: {condition}"));
+        }
     }
+    Ok(())
 }
 
+/// Fails unless `check_only_the_switch` accepts `job`, and `job` has a condition.
+fn assert_only_the_switch(job: &Job, others: &[&str]) {
+    let all = conditions(job).unwrap_or_else(|error| panic!("{error}"));
+    assert!(!all.is_empty(), "job `{}` has the switch's conditions", job.key);
+    let checked = check_only_the_switch(job, others);
+    assert_eq!(checked, Ok(()), "job `{}` has only the switch's conditions", job.key);
+}
 /// The lines of the step that holds the line at `index`: from the step's start, its `- ` line,
 /// to the next `- ` line at the same indentation, or the job's end.
 fn step_at(job: &Job, index: usize) -> &[String] {
@@ -242,7 +267,7 @@ fn the_macos_job_runs_the_tests_and_the_binary() {
 // that saves checks it against the budget of 5 GiB, under the save step's condition, and fails
 // above it (ADR-20261205-1817). The cargo path saves no build cache, and no step may fail, or be
 // skipped on another condition, while the job passes: the job has no condition of its own, and
-// its steps none but the switch's and the save's.
+// its steps none but the switch's, and the save's on the budget and save steps alone.
 #[test]
 fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
     let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
@@ -286,6 +311,64 @@ fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
     assert_eq!(condition, wanted, "only a push to `main` saves, on a miss, on the Bazel path");
     let checked = job.lines.get(budget + 1..budget + 4).expect("the budget's condition").join(" ");
     assert_eq!(checked, wanted, "only a run that saves checks the budget (ADR-20261205-1817)");
+    let all = conditions(&job).unwrap_or_else(|error| panic!("{error}"));
+    let on_save = all.iter().filter(|(_, held)| held == SAVE_CONDITION);
+    let saving: Vec<usize> = on_save.map(|(index, _)| *index).collect();
+    let only = [budget + 1, start + 1];
+    assert_eq!(saving, only, "no other step is skipped but on a save: {:?}", job.lines);
+}
+
+// Goal: the check of a job's conditions accepts steps that hold the switch's conditions, on the
+// key's line, on the lines below it or as a block, and rejects a step's other condition in any of
+// those forms, after a `-` with more spaces, with a quoted key or a space before its colon, an
+// `if:` without a value, a step written as a flow mapping, and any condition of the job's own:
+// each would let a step, or the whole job, be skipped while the workflow passes.
+#[test]
+fn a_condition_other_than_the_switch_is_rejected() {
+    let check = |head: &str, step: &str| {
+        let workflow = format!(
+            "on: push\njobs:\n  shape:\n    name: shape\n    runs-on: macos-latest\n{head}    \
+             steps:\n{step}"
+        );
+        let all = jobs(&workflow);
+        let job = all.first().unwrap_or_else(|| panic!("one job in {workflow}"));
+        check_only_the_switch(job, &[])
+    };
+    let run = "        run: echo\n";
+    let plain = "      - uses: actions/checkout@v7\n".to_owned();
+    let accepted = [
+        plain.clone(),
+        format!("      - if: {BAZEL_PATH}\n{run}"),
+        format!("      - if: >-\n          {BAZEL_PATH}\n{run}"),
+        format!("      - name: a\n        if:\n          {CARGO_PATH}\n{run}"),
+        format!("      - name: a\n        if: >-\n          {CARGO_PATH}\n{run}"),
+    ];
+    for step in &accepted {
+        assert_eq!(check("", step), Ok(()), "accepted: {step:?}");
+    }
+    let own = [
+        format!("    if: {CARGO_PATH}\n"),
+        format!("    if:\n      {CARGO_PATH}\n"),
+        format!("    if: >-\n      {CARGO_PATH}\n"),
+    ];
+    for head in &own {
+        let rejected = check(head, &plain);
+        assert!(rejected.is_err_and(|error| error.contains("of its own")), "rejected: {head:?}");
+    }
+    let other = [
+        format!("      - if: false\n{run}"),
+        format!("      -   if: false\n{run}"),
+        format!("      - name: a\n        if:\n          false\n{run}"),
+        format!("      - name: a\n        if: >-\n          false\n{run}"),
+        format!("      - name: a\n        if:\n{run}"),
+        format!("      - name: a\n        if : false\n{run}"),
+        format!("      - name: a\n        \"if\": false\n{run}"),
+        format!("      - name: a\n        'if': false\n{run}"),
+        "      - {if: false, run: echo}\n".to_owned(),
+    ];
+    for step in &other {
+        assert!(check("", step).is_err(), "rejected: {step:?}");
+    }
 }
 
 // Goal: a dispatch of `post-merge` with `only: macos-gate` runs the macOS gate alone, to test
