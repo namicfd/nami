@@ -169,7 +169,7 @@
         "xtask::tidy::fixtures::every_source_rule_passes_on_its_fixture",
         "xtask::tidy::rust_source::tests::kernel_shape_rule_fires"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "assertion-comment-shape",
