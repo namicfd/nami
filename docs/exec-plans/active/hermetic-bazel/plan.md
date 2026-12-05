@@ -113,8 +113,8 @@ taskui-task-model ── rustdoc-gate (strict-rust)
     `BUILD.bazel`, `xtask/`;
   - `hermetic-guard`: `bazel/`, `xtask/`, `docs/design/`;
   - `taskui-task-model`: `Cargo.toml`, `Cargo.lock`, `MODULE.bazel`, `MODULE.bazel.lock`,
-    `xtask/`, `.github/CODEOWNERS`, `docs/design/`, `AGENTS.md`, and the manifests of taskui
-    and the new package.
+    `xtask/`, `.github/CODEOWNERS`, `.github/workflows/taskui.yml`, `docs/design/`, `AGENTS.md`,
+    and the manifests of taskui and the new package.
 
   None of them is a rule path, so none can merge on the ratchet's proof alone.
 

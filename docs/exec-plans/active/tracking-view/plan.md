@@ -215,7 +215,7 @@ gives its claims as data, not as git branches.
   is a pure function of the board.
 
 Acceptance: `states_match_a_hand_written_fixture` builds a board from a fixture tree of plans and
-claim branches and compares it with states written out by hand: ready, claimed with its holder and
+claims given as data and compares it with states written out by hand: ready, claimed with its holder and
 session, blocked on named tasks, and can stack on a named branch. It also pins the stacking state,
 which the model computes itself; `the_state_round_trips_through_json`;
 `every_dependency_sits_in_an_earlier_layer`; `the_layout_is_deterministic` lays out the same board

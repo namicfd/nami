@@ -2,7 +2,7 @@
   "tasks": [
     {
       "id": "hermetic-test-tools",
-      "title": "Bazel test wrappers copy without cpio, and the xtask tests get git, bash and openssl as pinned Bazel inputs; every test script, cargo deny's included, gets a base-only PATH (#545)",
+      "title": "Bazel test wrappers copy without cpio, and the xtask tests get git, bash and openssl as pinned Bazel inputs; every test script but the rustup tests, which follow in hermetic-rust-tools, gets a base-only PATH (#545)",
       "depends_on": [],
       "owner_paths": [
         "bazel",
