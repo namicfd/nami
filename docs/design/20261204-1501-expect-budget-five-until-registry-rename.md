@@ -52,7 +52,13 @@ and `min_ident_chars` and tidy's `abbreviation` already spare them; `disallowed_
    - `abbreviation` and `qualifier-last` do not read a name that a macro call passes to a
      `macro_rules!` body to declare, such as `tmp` in `make_fn!(tmp)` with `fn $name() {}`
      (#446; comment 4805407289, 2026-12-04,
-     <https://github.com/namicfd/nami/pull/336#discussion_r4805407289>).
+     <https://github.com/namicfd/nami/pull/336#discussion_r4805407289>);
+   - in `lints/`, which the workspace's lint table does not cover, clippy's
+     `renamed_function_params` does not run, and `abbreviation` spares the parameters of a
+     trait implementation other than those of `From`, `FromStr`, `TryFrom` and `Visit`, so a
+     parameter renamed from the trait's name to a forbidden abbreviation, such as `val` for the
+     `ex` of rustc's `Visitor::visit_expr`, is not reported (#460; comment 4807970978, 2026-12-05,
+     <https://github.com/namicfd/nami/pull/336#discussion_r4807970978>).
 
 The maintainer decided points 1 and 2 in a code-owner comment on pull request #336 on
 2026-12-04 (comment 4798515281, on its `xtask/expect-budget.txt` thread), and point 3 in another
@@ -71,8 +77,8 @@ code-owner comment on the same pull request on 2026-12-04 (comment 4802989265, o
   `abbreviations_are_tidy_s_alone` holds `clippy.toml` free of `disallowed-names`.
 - Point 4: the type-alias limit is recorded in the `callbacks-last` row of
   `xtask/src/tidy/registry.rs`, and the macro-argument limit in the `abbreviation` and
-  `qualifier-last` rows and in `rust_source.rs`'s module doc; issues #442 and #446 track their
-  fixes.
+  `qualifier-last` rows and in `rust_source.rs`'s module doc; issues #442, #446 and #460 track
+  their fixes.
 
 ## Consequences
 
