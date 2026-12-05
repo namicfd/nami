@@ -436,8 +436,10 @@ fn harmless_configuration_attributes_are_no_gate() {
 }
 
 // Goal: what the check cannot decide counts as a gained gate: a predicate inside a macro whose
-// tokens it cannot split, and a gate whose position shifts because a statement was inserted
-// above it (ADR-20261202-1021, point 4: when in doubt, it counts).
+// tokens it cannot split, a gate whose position shifts because a statement was inserted above
+// it, and a new or changed file that lexes but does not parse, which hides its tests from the
+// model; the same file unchanged in the base does not (ADR-20261202-1021, point 4: when in
+// doubt, it counts).
 #[test]
 fn undecidable_change_counts_as_gained() {
     let plain = test_with("assert!(x());");
@@ -449,6 +451,15 @@ fn undecidable_change_counts_as_gained() {
     let gate = "#[cfg(not(feature = \"slow\"))]\n";
     let base = test_with(&format!("{gate}assert!(x());"));
     needs_label("a shifted gate", &base, &test_with(&format!("let y = 1;\n{gate}assert!(x());")));
+    let scratch = Scratch::new("test-integrity-unparsed");
+    let (path, text) = ("crates/a/tests/new.rs", "#[test]\n#[ignore]\nfn a() {}\nfn fn() {}\n");
+    scratch.write(path, text);
+    let found = findings(scratch.root(), &[], &[]).expect("the scratch tree is readable");
+    assert!(!passes(&found, &absent()), "a new file that does not parse fails: {found:#?}");
+    assert!(passes(&found, &Label::ByOwner), "and passes with the label: {found:#?}");
+    let unchanged = [(path.to_owned(), text.to_owned())];
+    let same = findings(scratch.root(), &[path.to_owned()], &unchanged).expect("readable");
+    assert!(same.is_empty(), "the same file in the base: {same:#?}");
 }
 
 /// One tree for the Miri and path cases: its files (path and text), its symbolic links (path and

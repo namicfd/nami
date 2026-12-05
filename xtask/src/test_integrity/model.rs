@@ -9,22 +9,22 @@
 //! anywhere: `MASS_TOLERANCE`, and `PRESSURE_TOLERANCE_RELATIVE` in the qualifier-last form
 //! that the naming rules ask for (ADR-0033); and the `cfg` gates of test code.
 //!
-//! **Gates** (ADR-20261202-1021, point 4; the plan's "Skips under a `cfg` predicate"). Test code
-//! is every test, every module that encloses one, every item in a module whose predicate
-//! requires `test` (names it outside a `not(..)`), the items and methods of impls and traits
-//! there, every file under `tests/`, and every file that a module declaration in test code
-//! reaches, such as `#[cfg(test)] mod tests;`. The modules that enclose a test include its file
-//! and, across files, every module declared without a body on the way down to it, at any depth,
-//! with the modules around each declaration. A gate is a
-//! predicate there, of a `cfg`, a `cfg_attr`, one nested in those or a `cfg!`, keyed by the place
-//! it gates. An item's place is its path and the tokens that name it (`fn helper`), with its own
-//! predicates. Inside a function, a statement's place is the function, the statement's index, the
-//! predicate's position among the statement's and the statement's tokens. That is stricter than the
-//! node the predicate gates: any change to a gated statement, or a shift of its index, makes its
-//! gates new, as "when in doubt, it counts" asks. A `cfg` or `cfg_attr` that the check cannot split
-//! into a predicate, such as `cfg` as a macro's argument, is a gate whose predicate is `?` and the
-//! tokens around it. The bare predicate `test` is no gate, and a predicate that names `miri` is
-//! left to the rule that no label lifts.
+//! **Gates** (ADR-20261202-1021, point 4, amended by ADR-20261205-1700; the plan's "Skips under a
+//! `cfg` predicate"). Test code is every test, every module that encloses one, every item in a
+//! module whose predicate requires `test` (names it outside a `not(..)`), the items and methods of
+//! impls and traits there, every file under `tests/`, and every file that a module declaration in
+//! test code reaches, such as `#[cfg(test)] mod tests;`. The modules that enclose a test include
+//! its file and, across files, every module declared without a body on the way down to it, at any
+//! depth, with the modules around each declaration. A gate is a predicate there, of a `cfg`, a
+//! `cfg_attr`, one nested in those or a `cfg!`, keyed by the place it gates. An item's place is its
+//! path and the tokens that name it (`fn helper`), with its own predicates. Inside a function, a
+//! statement's place is the function, the statement's index, the predicate's position among the
+//! statement's and the statement's tokens. That is stricter than the node the predicate gates: any
+//! change to a gated statement, or a shift of its index, makes its gates new, as "when in doubt, it
+//! counts" asks. A `cfg` or `cfg_attr` that the check cannot split into a predicate, such as `cfg`
+//! as a macro's argument, is a gate whose predicate is `?` and the tokens around it. The bare
+//! predicate `test` is no gate, nor is that of a `cfg_attr` that applies only [`HARMLESS`]
+//! attributes, and a predicate that names `miri` is left to the rule that no label lifts.
 //!
 //! The tokens of a syntax node are read again from the file's text, by the node's span: `syn`
 //! prints a node only through `quote`, which is not a dependency of `xtask` (ADR-0001).
@@ -108,7 +108,9 @@ pub(crate) struct Model {
 }
 
 /// The model of the Rust files `files`, each a path relative to the root and its text. A file
-/// that `syn` cannot parse adds nothing, so its tests in the other tree read as removed or new.
+/// that `syn` cannot parse adds nothing, so its tests in the other tree read as removed or new;
+/// a new or changed head file that does not parse is a finding of its own (`unparsed` in the
+/// parent module).
 ///
 /// A file that a module declaration in test code reaches, such as `#[cfg(test)] mod tests;`, is
 /// test code throughout. Which files those are shows only once the files that declare them are
@@ -670,7 +672,8 @@ fn leading_attributes(tokens: TokenStream) -> (TokenStream, String) {
 /// The attributes that change neither whether an item is compiled nor whether a test runs: a
 /// `cfg_attr` that applies only these, each named by one identifier, gates nothing, as in the
 /// crate roots' `#![cfg_attr(not(test), no_std)]`. Any other attribute, a path such as
-/// `tool::name` included, may be a macro that removes the item, so it counts.
+/// `tool::name` included, may be a macro that removes the item, so it counts
+/// (ADR-20261205-1700, point 1; adding a name needs a policy ADR, point 3).
 const HARMLESS: [&str; 13] = [
     "no_std",
     "no_main",
@@ -814,8 +817,8 @@ fn is_gate(predicate: &str) -> bool {
 }
 
 /// True if `predicate` names `test` outside every `not(..)`, so that what it gates is compiled
-/// for the tests; `not(test)`, as in `#![cfg_attr(not(test), no_std)]`, is the opposite. A
-/// predicate that does not lex counts if it names `test` at all.
+/// for the tests; `not(test)`, as in `#![cfg_attr(not(test), no_std)]`, is the opposite
+/// (ADR-20261205-1700, point 2). A predicate that does not lex counts if it names `test` at all.
 fn requires_test(predicate: &str) -> bool {
     let Ok(tokens) = TokenStream::from_str(predicate) else {
         return names(predicate, "test");

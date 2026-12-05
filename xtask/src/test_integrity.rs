@@ -26,9 +26,9 @@
 //!   then reached from a crate root, or is a root itself;
 //! - a float literal is compared by value, not by its place: a new factor beside a kept literal
 //!   passes, and literals in the helpers that a test calls are not compared;
-//! - Cargo's `test = false`, `harness = false` and `autotests = false` switch tests off without a
-//!   finding: they are left to the code owner's review of every manifest (ADR-20261202-1021, point
-//!   8).
+//! - Cargo's `test = false`, `harness = false`, `autotests = false` and a test target's
+//!   `required-features` switch tests off without a finding: they are left to the code owner's
+//!   review of every manifest (ADR-20261202-1021, point 8).
 
 pub(crate) mod cargo;
 pub(crate) mod compare;
@@ -43,6 +43,7 @@ use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write as _};
 use std::path::Path;
 use std::process::{ExitCode, Stdio};
+use std::str::FromStr as _;
 use std::{fmt, fs};
 
 use proc_macro2::{TokenStream, TokenTree};
@@ -189,8 +190,37 @@ pub fn findings(
                        `changes-tests` label (ADR-0033, point 7)";
         found.push(Finding::new(removed, 1, message.to_owned(), Lift::Label));
     }
+    found.extend(unparsed(base_rust, &head_rust));
     found.extend(compare::compare(&model::model(base_rust), &model::model(&head_rust)));
     Ok(found)
+}
+
+/// A finding for each Rust file of `head` that lexes but that `syn` cannot parse, unless the
+/// base holds it with the same text: the model leaves such a file out, so the check cannot tell
+/// what changed in its tests, and when in doubt, a change counts (ADR-20261202-1021, point 4). A
+/// file that does not lex is already a finding that no label lifts ([`forbidden`]).
+fn unparsed(base: &[(String, String)], head: &[(String, String)]) -> Vec<Finding> {
+    let unchanged: BTreeSet<(&str, &str)> =
+        base.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
+    let mut found = Vec::new();
+    for (path, text) in head {
+        if unchanged.contains(&(path.as_str(), text.as_str()))
+            || TokenStream::from_str(text).is_err()
+        {
+            continue;
+        }
+        if let Err(error) = syn::parse_file(text) {
+            let line = u32::try_from(error.span().start().line).unwrap_or(1).max(1);
+            let message = format!(
+                "the check cannot parse this new or changed file ({error}), so it cannot tell what \
+                 changed in its tests; when in doubt, a change counts: it needs the \
+                 `changes-tests` label (ADR-20261202-1021, point 4)"
+            );
+            found.push(Finding::new(path, line, message, Lift::Label));
+        }
+    }
+    assert!(found.len() <= head.len(), "at most one finding per file");
+    found
 }
 
 /// The files of the base: every file's path, and every Rust file's path and text.
