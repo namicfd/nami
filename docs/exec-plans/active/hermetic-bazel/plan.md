@@ -87,9 +87,9 @@ bans-and-file-rules (strict-rust) ───────────────�
 taskui-task-model ── rustdoc-gate (strict-rust)
 ```
 
-- **The Bazel tasks run in series.** They all change `bazel/` and
-  `xtask/tests/bazel_hermetic.rs`, and the first two also `MODULE.bazel`, `MODULE.bazel.lock` and
-  `xtask/BUILD.bazel`. All of them wait for the code owner anyway, so the plans README would merge
+- **The Bazel tasks run in series.** They all change `bazel/`, `xtask/BUILD.bazel` and
+  `xtask/tests/bazel_hermetic.rs`, and the first two also `MODULE.bazel` and
+  `MODULE.bazel.lock`. All of them wait for the code owner anyway, so the plans README would merge
   them into one task if a reviewer could read the result in one sitting. Pinned system packages,
   rustup over Bazel's toolchains, the guard and its policy ADR together are too much for that.
   `hermetic-test-tools` comes first: it is the smaller change, and it alone makes every xtask
@@ -118,8 +118,12 @@ taskui-task-model ── rustdoc-gate (strict-rust)
 
   None of them is a rule path, so none can merge on the ratchet's proof alone.
 
-This PR changes one other plan, only as far as the order needs: `rustdoc-gate` (strict-rust)
-gains the dependency on `taskui-task-model`.
+This PR changes two other plans, only as far as this plan needs:
+
+- strict-rust: `rustdoc-gate` gains the dependency on `taskui-task-model`;
+- tracking-view: a note at the top of `taskui-model`'s section says that after
+  `taskui-task-model` it reads `task_model::...` instead of `xtask::...`, and that its fixture
+  gives its claims as data, not as git branches. Its tasks do not change.
 
 ## Rules for every task
 
