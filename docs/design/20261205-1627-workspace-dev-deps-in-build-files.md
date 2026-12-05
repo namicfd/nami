@@ -17,7 +17,8 @@ argument: crate_universe's dev-dependencies hold only crates.io and git crates.
 
 M0's scaffold gives `solver` the dev-dependencies `alloc-guard` and `reference`. The first
 `solver` test that uses one compiles under cargo and fails under Bazel, with the crate
-unresolved (#490). Every M0 task that tests the solver needs it.
+unresolved (#490). It blocks the M0 tasks whose `solver` tests use one, such as
+m0-diagnostics (`alloc-guard`) and m0-wire-references (`reference`).
 
 ## Decision
 
