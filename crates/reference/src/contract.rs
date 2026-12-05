@@ -115,7 +115,7 @@ pub struct Problem<'initial> {
     axis: Axis,
     /// The advection speed a, either sign, not zero.
     speed: f64,
-    /// The Courant number ν: the scheme's time step is at most ν Δx / |a|.
+    /// The Courant number ν: the scheme's time step is ν Δx / |a|, but for a shortened last step.
     courant: f64,
     /// The initial cell averages, which also give the cell count N.
     initial: &'initial Initial,
@@ -144,7 +144,8 @@ impl<'initial> Problem<'initial> {
         self.speed
     }
 
-    /// The Courant number ν, in (0, 1]: the time step is at most ν Δx / |a|.
+    /// The Courant number ν, in (0, 1]: the time step is ν Δx / |a|, but for a shortened last
+    /// step.
     #[must_use]
     pub fn courant(&self) -> f64 {
         assert!(self.courant > 0.0, "the Courant number is positive");
@@ -172,8 +173,9 @@ pub trait Scheme {
     /// Sets up the periodic run `problem`, at time 0 with no step taken.
     fn new(problem: &Problem<'_>) -> Self;
 
-    /// Advances to exactly `time`, at least the current time, shortening the last step so that
-    /// no step is longer than ν Δx / |a|.
+    /// Advances to exactly `time`, at least the current time, in steps of ν Δx / |a|, the last
+    /// one shortened to end there (the plan's time step). The step count check holds a scheme
+    /// to that count from both sides, so a shorter step fails as a longer one does.
     fn advance_to(&mut self, time: f64);
 
     /// The current cell averages along the axis, `cells` values, cell i at position i.

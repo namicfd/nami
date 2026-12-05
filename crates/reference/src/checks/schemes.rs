@@ -10,7 +10,8 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use crate::contract::{Axis, Problem, Scheme};
 
-/// The most steps a run may take: far above the reference runs' few hundred.
+/// The most steps a run may take: far above the at most 86 of the reference runs
+/// (⌈20 t N / 9⌉ at t = 0.3, N = 128).
 const STEP_LIMIT: u32 = 1 << 20;
 
 /// The fraction of every average that [`Defect::Leaks`] loses per step: the leak that
@@ -33,7 +34,7 @@ pub(crate) enum Defect {
     Shift,
     /// Takes no step and leaves the averages; reports no wave speed.
     NoOp,
-    /// Writes a NaN into one cell after its first step.
+    /// Writes a NaN into the first cell after each step.
     ProducesNan,
     /// Loses 10⁻⁶ of every average each step.
     Leaks,

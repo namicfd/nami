@@ -2,9 +2,10 @@
 //! upwind passes every check, so a check that does nothing or always fails is caught. The shift
 //! scheme, upwind at ν = 1, passes every check but the step count, whose limit it breaks.
 //!
-//! Each runs the M0 row's selection ([`select`]) on the square pulse on [0.3, 0.45), advanced
-//! by t = 0.3 at N = 32, 64 and 128, with both signs of a, and asserts the exact set of checks
-//! that fail.
+//! Each scheme's test runs the M0 row's selection ([`select`]) on the square pulse on
+//! [0.3, 0.45), advanced by t = 0.3 at N = 32, 64 and 128, with both signs of a, and asserts the
+//! exact set of checks that fail. The other tests check the selection, the `ERROR` line and the
+//! run conditions.
 
 use super::schemes::{
     AxisDependent, CountsStages, Flaw, LargeStep, Leaks, MirrorAsymmetric, NoOp, NonMonotone,
@@ -95,8 +96,9 @@ fn the_shift_scheme_passes_its_checks() {
 
 // Goal: a scheme that does nothing fails (ADR-0007: a no-op solver must fail). Method: the
 // no-op takes no step and reports no wave speed, so it fails the step count and the
-// wave-speed bound. A no-op that counted steps would fail only the moved-correctly check of the
-// system's references, which compares with the exact solution.
+// wave-speed bound. A no-op that counted its steps and reported |a| would pass every generic
+// check; the checks of the system's references that compare with the exact solution (moved
+// correctly, the observed order and the error ceiling) catch it.
 #[test]
 fn a_no_op_scheme_fails() {
     assert_failed(&report::<NoOp>(), &[Check::StepCount, Check::WaveSpeedBound]);
