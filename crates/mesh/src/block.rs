@@ -59,9 +59,13 @@ impl BlockLayout {
     }
 
     /// Returns true if the values of blocks with `interior` cells, `ghosts` ghost cells on each
-    /// side of every active axis, and `variables` variables are at most `u32::MAX`, so that
-    /// [`BlockLayout::new`] accepts them. Every sum and product is checked, so no count
-    /// overflows here.
+    /// side of every active axis, and `variables` variables are at most `u32::MAX`. Every sum
+    /// and product is checked, so no count overflows here.
+    ///
+    /// That bound is the only condition of [`BlockLayout::new`] that this decides. Like `new`,
+    /// it asserts that `ghosts` and `variables` are positive, that every axis has an interior
+    /// cell, and that an active axis holds at least as many interior cells as ghost cells; `new`
+    /// also asserts that at least one axis is active.
     #[must_use]
     pub fn fits(interior: InteriorCells, ghosts: CellCount, variables: VariableCount) -> bool {
         assert!(ghosts.value() > 0, "a block has ghost cells along its active axes");
@@ -75,8 +79,8 @@ impl BlockLayout {
             values = values.zip(cells).and_then(|(running, axis)| running.checked_mul(axis));
         }
         assert!(
-            values.is_none_or(|count| count >= variables.value()),
-            "a block's values hold every variable of every cell"
+            values.is_none_or(|count| BlockShape::new(extents).values(variables).value() == count),
+            "the checked count equals the values of the block's shape"
         );
         values.is_some()
     }
@@ -124,8 +128,12 @@ fn block_layout_extents(interior: InteriorCells, ghosts: CellCount) -> Extents {
         "the extents keep the interior cells"
     );
     assert!(
-        axes.iter().all(|extent| extent.ghosts == ghosts || extent.ghosts.value() == 0),
-        "every axis has the ghost width or no ghost cells"
+        axes.iter().all(|extent| if extent.interior.value() == 1 {
+            extent.ghosts.value() == 0
+        } else {
+            extent.ghosts == ghosts
+        }),
+        "an axis of one cell has no ghost cells and every other axis has the ghost width"
     );
     extents
 }
