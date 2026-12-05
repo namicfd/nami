@@ -207,7 +207,7 @@
         "kernels::reconstruct::tests::donor_cell_ghost_width_is_one",
         "kernels::reconstruct::tests::row_lengths_are_asserted"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-update",
