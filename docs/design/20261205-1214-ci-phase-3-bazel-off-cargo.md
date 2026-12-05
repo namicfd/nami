@@ -72,8 +72,8 @@ downloads of toolchains and crates are not in that cache: a remote cache never h
 
 ## Decision
 
-Points 1 to 4 are the maintainer's decisions of 2026-12-05; points 5 to 7 are pending his
-choice and carry this ADR's recommendation. Nothing is built by this pull request.
+Points 1 to 4, 6 and 7 are the maintainer's decisions of 2026-12-05; point 5 is pending his
+choice and carries this ADR's recommendation. Nothing is built by this pull request.
 
 1. **One switch, and every check on Bazel.** `NAMI_BAZEL_RUNNER` decides Bazel or cargo for
    every job that checks the code; there is no other variable (ADR-20261204-1959, point 2).
@@ -161,18 +161,19 @@ choice and carry this ADR's recommendation. Nothing is built by this pull reques
        request's gate on GitHub's runners as well would add about 10,500 reads a run.
      - B2 instead of R2 would make reads and writes free and charge egress above three times
        the stored data; BuildBuddy would need no sidecar but adds a third party.
-6. **Keys per runner image (pending; recommended).** A cache key or prefix holds the runner's
-   OS, architecture, `ImageOS` and `ImageVersion`, as `.github/actions/mesa-cache` already
-   does, because ADR-20261204-1907, point 7, caches machine-dependent results per image. The
-   cost: GitHub updates its images about weekly, a rollout takes 2 to 3 days, and each new
-   image starts with an empty cache.
-7. **A cache that is down slows a build and never fails it (pending; recommended).** With
-   option A, a failed or missed restore leaves an empty disk cache, which only slows the
-   build. With option B, Bazel fails a build whose remote cache it cannot reach unless
-   `--remote_local_fallback` and `--incompatible_remote_local_fallback_for_remote_cache` are
-   set, and the recommendation is to set them: building locally is not a fallback to the old
-   path, which ADR-20261205-0442, point 3, forbids, but what ADR-20261204-1959, point 3, asks
-   of a cache.
+6. **Keys per runner image, for now.** The maintainer accepted them on 2026-12-05. Under
+   option A the macOS cache's key, and under option B the remote cache's prefix, holds the
+   runner's OS, architecture, `ImageOS` and `ImageVersion`, as `.github/actions/mesa-cache`
+   already does, because ADR-20261204-1907, point 7, caches machine-dependent results per
+   image. The cost: GitHub updates its images about weekly, a rollout takes 2 to 3 days, and
+   each new image starts with an empty cache.
+7. **A cache that is down slows a build and never fails it.** The maintainer decided this on
+   2026-12-05. With option A, a failed or missed restore leaves an empty disk cache, which
+   only slows the build, and nothing is set. With option B, Bazel fails a build whose remote
+   cache it cannot reach unless `--remote_local_fallback` and
+   `--incompatible_remote_local_fallback_for_remote_cache` are set, so both are set for the
+   remote cache: building locally is not a fallback to the old path, which
+   ADR-20261205-0442, point 3, forbids, but what ADR-20261204-1959, point 3, asks of a cache.
 8. **The Linux jobs that stay on GitHub's runners,** whichever option, and why:
    - **A fork's jobs** of `ci.yml` and `guardrails.yml`: the gatekeeper refuses forks
      (ADR-20261203-0937, point 4). They build with no cache (point 3).
