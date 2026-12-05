@@ -7,8 +7,10 @@
   runs on both paths and check-pr stays on cargo; point 2: the Bazel job runs only at home);
   ADR-20261205-0356 (point 1: a fork's pull request stays on the cargo path);
   ADR-20261204-0829 (point 1: a merge group's `ratchet (head)` and `ratchet` run on GitHub's
-  runners), under option A of point 5; under option B instead ADR-20261205-0356 (point 6: a
-  push to `main` runs no gate path) and ADR-20261204-1031 (point 2: bazel-remote joins the
+  runners; point 2: the nightly `ratchet (canonical diffs)` saves on GitHub's runners the
+  build cache that `ratchet (head)` restores) and ADR-20261203-0937 (points 1 and 2: the list
+  of jobs that may run at home gains `ratchet (canonical diffs)`), under option A of point 5;
+  under option B instead ADR-20261205-0356 (point 6: a push to `main` runs no gate path) and ADR-20261204-1031 (point 2: bazel-remote joins the
   pinned tools); each only while `NAMI_BAZEL_RUNNER` is set
 - Summary: Proposal, not yet built. While `NAMI_BAZEL_RUNNER` is set, every check runs on
   Bazel and none on cargo, except the nightly's cargo-gamma; forks build without a cache;
@@ -47,8 +49,8 @@ lays out the choice still open.
 | `taskui (macos)` | `taskui.yml` | `macos-latest` | pull request (forks too) and push, on `apps/`, `xtask/` and build files | nextest and a build of `taskui` |
 | `gate (macOS arm64)` | `post-merge.yml` | `macos-latest` | push to `main` (newest only), schedule, dispatch | `just check-full` |
 | `ratchet (canonical diffs)` | `post-merge.yml` | `ubuntu-latest` | schedule, dispatch | `cargo test -p xtask` of the cargo ratchet |
-| `mutants (full) shards`, `mutants (full)` | `post-merge.yml` | `ubuntu-latest`; shards at home behind `NAMI_NIGHTLY_RUNNER` | schedule, dispatch | `cargo gamma` |
-| `pr body`, `adr clashes`, `file queue failure`, `ratchet review`, `review (select)`, `review (model)`, `review (post)` | `pr-body.yml`, `queue.yml`, `ratchet-review.yml`, `review.yml` | `ubuntu-latest` | pull request, `workflow_run`, review | build and run xtask; `ratchet review` also installs dylint |
+| `mutants (full) shards`, `mutants (full)` | `post-merge.yml` | `ubuntu-latest`; the matrix `mutants (full) <label>` at home behind `NAMI_NIGHTLY_RUNNER` | schedule, dispatch | `cargo gamma` |
+| `pr body`, `adr clashes`, `file queue failure`, `ratchet-review.yml`'s judge, `review (select)`, `review (model)`, `review (post)` | `pr-body.yml`, `queue.yml`, `ratchet-review.yml`, `review.yml` | `ubuntu-latest` | pull request, `workflow_run`, review | build and run xtask; the judge also installs dylint when `lints/` or `xtask/src/dylint.rs` changed |
 
 **How much a cache must hold,** measured on this branch on 2026-12-05 (Evidence): one cold run
 of `bazel/check-full.sh --config=ci` puts 3.06 GB into an empty Bazel disk cache, in 2,841
@@ -180,7 +182,8 @@ choice and carry this ADR's recommendation. Nothing is built by this pull reques
    - **`adr clashes`:** it comments on the pull request with a token that can write, while a
      job at home holds only read-only tokens (ADR-20261203-0937, point 5), and its workflow
      is not one the gatekeeper admits.
-   - **`ratchet review` and `pr body`:** their workflows are not ones the gatekeeper admits
+   - **`ratchet-review.yml`'s judge and `pr body`:** their workflows are not ones the
+     gatekeeper admits
      (ADR-20261203-0937, point 3). Neither holds a key, so admitting them at home is a host
      change and an amendment of that point, which would let them read the host's cache; until
      then they build without a cache.
@@ -221,8 +224,10 @@ choice and carry this ADR's recommendation. Nothing is built by this pull reques
   queue's 30 minutes. ADR-20261205-0356 already made the queue depend on the pool; this adds
   two jobs to each group.
 - **The jobs that stay on GitHub's Linux runners build xtask with Bazel from nothing,** each
-  run, toolchains and crates included. Cargo built them cold too; Bazel's cold start is
-  slower.
+  run, toolchains and crates included. Today the key jobs, `review (select)` and
+  `ratchet-review.yml`'s judge build cold with cargo already, while `pr body` and
+  `adr clashes` restore `main`'s cargo caches through the setup action: those two lose a warm
+  cache.
 - **Under option A, no job builds `main` on GitHub's Linux runners;** under option B one does,
   beside the host's builder (point 4).
 - **The cache goes cold on each new runner image,** if point 6 is chosen.
