@@ -117,7 +117,13 @@ zed_layout(
 )
 """,
     build_script_data = [":nami_zed_layout"],
-    build_script_env = {"CARGO_MANIFEST_DIR": "$(execpath :nami_zed_layout)/gpui_apple"},
+    # A path from the execution root, which the build script runner joins to it. Not
+    # `$(execpath)`: rules_rust prefixes that with `${pwd}`, which the runner expands only after
+    # it has read CARGO_MANIFEST_DIR.
+    build_script_env = {
+        "CARGO_MANIFEST_DIR": "$(BINDIR)/external/rules_rust++crate+crates__gpui_apple-0.1.0/" +
+                              "nami_zed_layout/gpui_apple",
+    },
     crate = "gpui_apple",
     repositories = ["crates"],
 )
