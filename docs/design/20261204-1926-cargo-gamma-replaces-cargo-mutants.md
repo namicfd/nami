@@ -175,8 +175,8 @@ proxy: "let's go with option 1 for now until we have the mutant under better con
 - **No mutation tests on pull requests,** as under ADR-20261204-2002. A change whose tests do
   not pin its code merges, and the nightly reports its mutants after merge, as a red shard.
 - **The lint library is mutation-tested,** nightly, for the first time in CI.
-- **More mutants, more survivors at first.** All of gamma's mutators make about 23,500
-  unsuppressed mutants in the root workspace (23,955 listed, 408 of them suppressed) and 697
+- **More mutants, more survivors at first.** All of gamma's mutators make about 24,000
+  unsuppressed mutants in the root workspace (24,436 listed, 408 of them suppressed) and 697
   in `lints/`, against about 5,700 cargo-mutants mutants. The first rotation will report many
   survivors that cargo-mutants never made. Each is a gap to fix in the tests, or an equivalent
   mutant to answer with a directive.
@@ -219,6 +219,6 @@ proxy: "let's go with option 1 for now until we have the mutant under better con
   crate): verdicts and the score, `--min-score`, exit codes, hash sharding, directives, and
   that `.cargo/mutants.toml` is not read.
 - The condition run (2026-12-04, on #443): #366's rule-path diff, the numbers in Context.
-- Local runs on `main` with #443 applied (2026-12-05): `cargo gamma list mutants` (23,955
+- Local runs on `main` with #443 applied (2026-12-05): `cargo gamma list mutants` (24,436
   mutants in the root workspace, 408 suppressed by the 17 directives, and 697 in `lints/`),
   and one `lints/` shard of 6 mutants (baseline passed, 4 killed by UI tests, 2 survived, 91 s).
