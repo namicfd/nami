@@ -22,7 +22,8 @@
 //! and every read (runs, jobs, logs, pull requests, the merge queue, commits, the repository's
 //! contents and the open issues) acts as `GH_TOKEN`, with `NAMI_FILING_TOKEN` removed from gh's
 //! environment. In CI, `GH_TOKEN` is the workflow's own read-only token and `NAMI_FILING_TOKEN`
-//! the CI app's, narrowed to `issues: write` (ADR-0023, rule 2).
+//! the CI app's, narrowed to `issues: write` and, until `queue.yml` drops it, `contents: write`,
+//! which no command uses (ADR-0023, rule 2; ADR-20261205-1116).
 
 use std::path::Path;
 use std::{env, fmt};

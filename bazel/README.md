@@ -195,8 +195,8 @@ xtask from Bazel's cache, and builds the head's xtask with Bazel in the head tre
 tidy and dylint runs are its own, with cargo where it uses cargo. A head
 without Bazel files, or whose Bazel build fails, falls back to the ratchet's own cargo build.
 
-On a probe head (one rule-path file changed), `cargo xtask ratchet --no-review`
-and `bazel run //:ratchet` printed the same summary in about the same time: 56 s and 37 s with
+On a probe head (one rule-path file changed), `cargo xtask ratchet --no-review`, without
+mutation testing, and `bazel run //:ratchet` printed the same summary in about the same time: 56 s and 37 s with
 cargo, 49 s and 40 s with Bazel (load about 29). Caching the ratchet would mean splitting the
 observer into Bazel actions, a change to the ratchet itself; a cached test of the whole ratchet
 was sketched and dropped (below), and its redesign is a separate piece of work.
