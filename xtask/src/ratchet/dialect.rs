@@ -395,8 +395,8 @@ mod tests {
         }
     }
 
-    // Goal: a registry that starts with a byte order mark, a shebang line or both has the rows
-    // of the same registry without them, on either side.
+    // Goal: a registry that starts with a byte order mark, a shebang line or both reads with no
+    // unproven change against the same registry without them, on either side.
     #[test]
     fn a_marked_registry_reads_the_same_rows() {
         let base = real(super::super::source::REGISTRY);
