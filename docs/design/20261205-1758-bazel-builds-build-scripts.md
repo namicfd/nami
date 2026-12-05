@@ -1,0 +1,93 @@
+# ADR-20261205-1758: Bazel builds build scripts
+
+- Date: 2026-12-05
+- Deciders: maintainer
+- Amends: ADR-20261204-1031 (Enforcement, point 1: the layouts on which `cargo_package` fails)
+- Summary: `cargo_package` builds a package's `build.rs` with rules_rust's
+  `cargo_build_script`, lints it like any target, and gives the script `NAMI_CARGO_LOCK` and
+  `NAMI_BUILD_SYSTEM=bazel`. Under `--stamp`, the package's library gets the commit and dirty
+  flag in `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY`; without it, the literal `unstamped`.
+
+## Context
+
+ADR-20261204-1031 has `cargo_package` fail on a `build.rs`, because the macro did not model
+one. M0's output header (ADR-0041) needs the rustc version, a hash of `Cargo.lock`, the commit
+and whether the tree was dirty, and the task m0-output reads them in `crates/solver/build.rs`.
+Under cargo a build script can run git and find the lockfile next to the manifest. Under Bazel
+it runs in a sandbox, without the checkout's git, and only sees the files it declares.
+
+The design was proposed by the m0-output agent and approved by the maintainer through their
+supervisor session on 2026-12-05.
+
+## Decision
+
+1. **`cargo_package` builds `build.rs`** when a package has one, as cargo finds it, with
+   rules_rust's `cargo_build_script`. Its output reaches the library, the binary and the
+   integration tests, as cargo's does. A package's `BUILD.bazel` is unchanged: the macro finds
+   the file, and takes no new argument.
+2. **The script sees** `NAMI_CARGO_LOCK`, the lockfile's absolute path, and
+   `NAMI_BUILD_SYSTEM=bazel`, beside what rules_rust sets, such as `RUSTC`.
+3. **The commit and dirty flag come from Bazel's workspace status.** `.bazelrc` runs
+   `bazel/workspace_status.sh` on every build: it prints `STABLE_NAMI_COMMIT` (`git rev-parse
+   HEAD`) and `STABLE_NAMI_DIRTY` (`true` if a tracked file differs from it). A build outside
+   a git checkout fails.
+4. **Stamping is Bazel's `--stamp`.** The library of a package with a build script, and its
+   unit test, which compiles the same sources, get `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY`:
+   the workspace status under `--stamp`, the literal `unstamped` otherwise. Every gate and test
+   runs without `--stamp`, so their results stay cached when the commit changes.
+5. **The build script is checked like any target:** clippy, rustfmt and dylint run on it, as
+   `--all-targets` does under cargo.
+
+ADR-20261204-1031, Enforcement, point 1: read "`cargo_package` fails on `src/bin/`,
+`benches/`, `examples/`, `build.rs` and `tests/<dir>/main.rs`" as "`cargo_package` fails on
+`src/bin/`, `benches/`, `examples/` and `tests/<dir>/main.rs`, and builds `build.rs`
+(ADR-20261205-1758)". Its Decision, point 1, holds: a layout the macro does not model still
+fails the build.
+
+## Enforcement
+
+- Points 1, 2, 4 and 5: `bazel/cargo_package.bzl`, protected by `.github/CODEOWNERS`. rules_rust
+  tags the script's binary `manual`, so the macro adds the alias `<name>_build_script_binary`,
+  which puts it in `//...`, where the aspects of `--config=check` and `--config=dylint` reach
+  it.
+- Point 3: `.bazelrc` and `bazel/workspace_status.sh`, protected.
+- tidy's `build-file-form` is unchanged: a package's `BUILD.bazel` is still one `cargo_package`
+  call with the same arguments, so it gains no way to switch a test off.
+
+## Consequences
+
+- A package may have a `build.rs` under both builds. Under cargo, the script must set
+  `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY` itself; under Bazel (`NAMI_BUILD_SYSTEM=bazel`)
+  it must not, since the macro sets them.
+- A build without `--stamp` reports `unstamped` in place of the commit: a binary meant to
+  record its commit must be built with `--stamp`.
+- Every Bazel build runs `git rev-parse` and `git diff`, a few milliseconds, and fails outside
+  a git checkout.
+- Known gap: the macro gives the script no workspace build-dependencies. One that a script
+  needs fails its compile, as a missing `workspace_deps` entry does.
+
+## Alternatives considered
+
+- **Let the script run git under Bazel.** The sandbox has no checkout, and a result that
+  depends on the commit would rebuild the library on every commit, cold for every gate.
+- **Leave `{STABLE_NAMI_COMMIT}` unreplaced when not stamping.** rules_rust does that by
+  default; `unstamped` says what happened instead of looking like a broken substitution, at the
+  cost of a `select` and two small env files.
+- **A `build_script` argument to `cargo_package`.** It would widen `build-file-form`'s
+  allow-list, a rule change, for nothing the macro cannot find itself.
+- **Edit ADR-20261204-1031 in place.** ADR-20261129-1613 forbids it.
+
+## Evidence
+
+A scratch `crates/solver/build.rs`, never pushed, read `NAMI_CARGO_LOCK` and ran `$RUSTC
+--version`, and a scratch unit test printed what reached the library, on a clean tree:
+
+- `bazel/check.sh` passed, with the build script built, run and linted.
+- Without `--stamp`: `["unstamped", "unstamped", "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "159873", ".../execroot/_main/./Cargo.lock", "bazel"]`. 159873 is the size of `Cargo.lock`
+  in bytes. A run two commits later printed the same sandbox path, which the build script's
+  run records: neither the script's run nor the test's compile was redone for the new commit.
+- With `--stamp`: `["e23537626fc796729d2b8ea5c30a8f254bde064e", "false", ...]`, the scratch
+  commit, clean.
+- With an `unwrap()` planted in the script, `bazel build --config=clippy` failed on
+  `//crates/solver:solver_build_script_` with `used unwrap() on a Result value`.
