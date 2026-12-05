@@ -175,7 +175,8 @@ pub trait Scheme {
 
     /// Advances to exactly `time`, at least the current time, in steps of ν Δx / |a|, the last
     /// one shortened to end there (the plan's time step). The step count check holds a scheme
-    /// to that count from both sides, so a shorter step fails as a longer one does.
+    /// to that count from both sides, so a step short enough to raise the count at one of the
+    /// resolutions fails as one long enough to lower it does.
     fn advance_to(&mut self, time: f64);
 
     /// The current cell averages along the axis, `cells` values, cell i at position i.

@@ -162,6 +162,9 @@ pub const OVERSHOOT_CONSTANT: f64 = 6.0;
 /// to 4u shorter than the exact one, so its count up to 4u higher, and 1 + 4ε covers that with
 /// Q's own 4u. When the exact quotient is a whole number, the bound leaves room for the one
 /// short step that rounding may add.
+/// Neither bound counts the drift of a clock advanced by adding the step n times, about n u / 2
+/// relative, so both hold for a quotient that is a whole number or further than that drift
+/// from one, as the reference runs' are.
 pub const STEP_COUNT_ROUNDING: f64 = 4.0 * f64::EPSILON;
 
 const _: () = assert!(COURANT_NUMBER < 1.0, "upwind at ν = 1 is an exact shift (COURANT_NUMBER)");
