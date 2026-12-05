@@ -64,7 +64,7 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/deny/` | The inputs of cargo deny (`crate_sources.bzl`) and its test script |
 | `bazel/dylint/` | The dylint aspect, driver and the driver's checked-in build output |
 | `bazel/ratchet.sh` | `bazel run //:ratchet` |
-| `bazel/bazel.sh`, `bazel/check.sh`, `bazel/check-full.sh`, `bazel/measure.sh`, `bazel/sweep.sh` | Wrapper, the stop hook's gate, full gate, timings, stale output bases |
+| `bazel/bazel.sh`, `bazel/check.sh`, `bazel/check-full.sh`, `bazel/measure.sh` | Wrapper, the stop hook's gate, full gate, timings |
 
 Every file above but the packages' own `BUILD.bazel` is protected (`.github/CODEOWNERS`,
 ADR-20261204-1031): it decides what runs. A package's `BUILD.bazel` is not, and tidy's

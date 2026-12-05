@@ -2,15 +2,17 @@
 # Lists the Bazel output bases whose checkout is gone, and with --delete removes them:
 #   bazel/sweep.sh [--delete] <cache>...
 #
-# <cache> is a directory that bazel/bazel.sh keeps its caches in (NAMI_BAZEL_CACHE, or the
-# main checkout's .claude/worktrees/bazel-cache). Bazel puts a checkout's output base at
-# <cache>/out/<md5 of the checkout's path> and writes that path to the base's DO_NOT_BUILD_HERE.
-# A worktree deleted without `bazel clean --expunge` leaves its base behind, 3 to 5 GB.
+# <cache> is a directory that bazel/bazel.sh keeps its caches in (NAMI_BAZEL_CACHE, the main
+# checkout's .claude/worktrees/bazel-cache, or ${XDG_CACHE_HOME:-~/.cache}/nami-bazel). Bazel
+# puts a checkout's output base at <cache>/out/<md5 of the checkout's path> and writes that path
+# to the base's DO_NOT_BUILD_HERE. A worktree deleted without `bazel clean --expunge` leaves its
+# base behind, up to about 5 GB.
 #
 # A base is removed only when its name is the md5 of the path it records and nothing exists at
 # that path. Nothing else is touched: not out/install or out/cache, nor disk/, repo/ or
 # bazelisk/. A checkout this shell cannot see counts as gone, so --delete is refused in the
-# agents' sandbox (NAMI_AGENT_SANDBOX=1), which shows a session only its own worktree and /tmp.
+# agents' sandbox (NAMI_AGENT_SANDBOX=1): it shows a session only the checkout it started in,
+# and a session in a worktree sees no other worktree.
 set -euo pipefail
 
 delete=0

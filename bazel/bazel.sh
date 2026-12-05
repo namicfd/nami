@@ -93,12 +93,14 @@ fi
 mkdir -p "$cache/bazelisk" "$cache/out" "$cache/disk" "$cache/repo"
 # In the agents' sandbox $HOME and /tmp are RAM disks: a cache there builds cold every session
 # and fills memory, so it is refused, not used. The sandbox binds a directory on disk instead.
-filesystem="$(stat -f -c %T "$cache")"
-if [[ "${NAMI_AGENT_SANDBOX:-}" == "1" && "$filesystem" == "tmpfs" ]]; then
-  echo "bazel.sh: the cache $cache is on a tmpfs (a RAM disk) in the agents' sandbox." >&2
-  echo "The sandbox must bind a cache directory on disk, such as ~/.cache/nami-bazel," >&2
-  echo "read-write, and set NAMI_BAZEL_CACHE to it." >&2
-  exit 1
+if [[ "${NAMI_AGENT_SANDBOX:-}" == "1" ]]; then
+  filesystem="$(stat -f -c %T "$cache")"
+  if [[ "$filesystem" == "tmpfs" ]]; then
+    echo "bazel.sh: the cache $cache is on a tmpfs (a RAM disk) in the agents' sandbox." >&2
+    echo "The sandbox must bind a cache directory on disk, such as ~/.cache/nami-bazel," >&2
+    echo "read-write, and set NAMI_BAZEL_CACHE to it." >&2
+    exit 1
+  fi
 fi
 
 jobs="${NAMI_BAZEL_JOBS:-8}"
