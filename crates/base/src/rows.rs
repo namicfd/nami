@@ -7,8 +7,9 @@
 //! offsets of that layout are computed.
 //!
 //! Positions count every cell of the block, ghost cells included: along an axis with ghost width
-//! g and n interior cells, position 0 is the first ghost cell, g the first interior cell, and
-//! n + 2g − 1 the last cell (a ghost cell when g > 0).
+//! g and n interior cells, positions 0 to g − 1 are the ghost cells before the interior, g is the
+//! first interior cell, and n + 2g − 1 is the last cell. With g = 0, position 0 is the first
+//! interior cell and there are no ghost cells.
 
 use core::array;
 
