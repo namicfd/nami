@@ -4,7 +4,9 @@
 - Deciders: maintainer
 - Amends: ADR-20261204-1031 (point 6.3: the cache it leaves open is chosen in point 5 here);
   ADR-20261204-1907 (point 1: `lints (UI tests)` runs on both paths); ADR-20261205-0356
-  (point 1: a fork's pull request stays on the cargo path); each only while
+  (point 1: a fork's pull request stays on the cargo path, and `lints (UI tests)` runs on
+  both paths; point 6: `lints (UI tests)` still runs on a push; Consequences: a bypass merge
+  is checked by `lints (UI tests)` on its push); each only while
   `NAMI_BAZEL_RUNNER` is set, and only once the maintainer has decided point 5
 - Summary: Proposal, decision pending: while `NAMI_BAZEL_RUNNER` is set, no check of the
   gate runs on cargo. A fork's pull request runs `gate (bazel)` on GitHub's runner with no
@@ -80,10 +82,14 @@ maintainer approves this pull request.
    builds from nothing. The cargo path's three jobs then run only while the variable is unset. The
    switch is set for forks only once a cold run of `gate (bazel)` has passed on
    `ubuntu-latest` within the job's timeout and the runner's 14 GB of disk.
-3. **The lints' UI tests join `bazel/check-full.sh`.** A Bazel test target runs them, so that
-   `gate (bazel)` covers them, and `lints (UI tests)` becomes a part of the cargo path: the
-   cargo path's `if:`, and a job that `gate` needs. While the variable is set it is skipped;
-   the maintainer then removes it from the required checks, as `gate` covers it. If such a
+3. **The lints' UI tests join `just check-full` and `bazel/check-full.sh`.** A new `just`
+   recipe for them joins `check-full`, and a Bazel test target runs them as that recipe's
+   part of `bazel/check-full.sh`, so that `gate (bazel)` covers them. `lints (UI tests)`
+   becomes a part of the cargo path: it runs the new recipe, takes the cargo path's `if:`,
+   and `gate` needs it. While the variable is set it is skipped, on a push to `main` too,
+   where no gate runs since ADR-20261205-0356, point 6; the merge group has run the tests
+   through `gate (bazel)`, and the host's cache builder runs them on `main`. The maintainer
+   then removes it from the required checks, as `gate` covers it. If such a
    target cannot be built simply, `lints (UI tests)` stays as it is: Bazel does not run those
    tests, so it runs beside nothing.
 4. **The macOS jobs run Bazel.** `gate (macOS arm64)` runs `bazel/check-full.sh --config=ci`
@@ -104,9 +110,10 @@ maintainer approves this pull request.
 self-run form).
 
 - *Cost:* BuildBuddy's free plan includes 100 GB of cache transfer a month; above it, the
-  Team plan's price per GB is not published (Evidence). `taskui (macos)` started 433 runs in
-  the 8 days from 2026-11-28, about 54 a day: at even 1 GB a run that is about 1.6 TB a
-  month, so a paid plan at an unknown price. No load on the home host.
+  Team plan's price per GB is not published (Evidence). `taskui (macos)` started 433 runs
+  between 2026-12-03, when its workflow was added, and 2026-12-05, well over 100 a day: at
+  even 1 GB a run that is over 3 TB a month, so a paid plan at an unknown price. No load on
+  the home host.
 - *Trust:* a write key lives in an environment that only `main` may use, given to
   `gate (macOS arm64)`'s run on `main`; a pull request from `namicfd/nami` reads with a
   read-only key (whether BuildBuddy's keys can be read-only is to be confirmed). A fork gets no
@@ -164,8 +171,9 @@ snapshot published).
 
 - Points 1 to 4: when built, `xtask/tests/ci_gate_recipes.rs` and
   `xtask/tests/workflow_runners.rs` pin the new `if:` and `runs-on:` lines, as they do for the
-  gate's paths today, and `ci_gate_recipes`'s table `BAZEL_PARTS` names the part of
-  `bazel/check-full.sh` that runs the lints' UI tests. CODEOWNERS on `.github/`, `.bazelrc`,
+  gate's paths today. Point 3's new recipe joins `check-full`, so `ci_gate_recipes` fails
+  until a cargo-path job runs it and its table `BAZEL_PARTS` names its part of
+  `bazel/check-full.sh`. CODEOWNERS on `.github/`, `.bazelrc`,
   `bazel/` and `MODULE.bazel` makes every change wait for the code owner.
 - Point 5: the cache's save step runs only on `main`, as the setup action's does today; no
   test reads which job saves which key, so review checks it, as for ADR-20261204-1236.
@@ -185,8 +193,12 @@ snapshot published).
 - **A fork's pull request builds cold,** with neither a cache nor the cargo caches it has
   today. That is slower for a case that has not happened yet; its merge group runs at home
   with the home cache.
-- **The macOS cache lags `main`** by up to the newest-main wait of ADR-20261204-1032, as the
-  cargo cache does today.
+- **The macOS cache lags `main`** by up to the newest-main wait of ADR-20261204-1032, since
+  only `gate (macOS arm64)` saves it. Today the macOS cargo cache is saved by
+  `taskui (macos)` on each push that its paths match, which does not wait.
+- **The lints' UI tests no longer run on a push to `main`** while the variable is set
+  (point 3), so a bypass merge, which skips the merge queue, gets no CI run of them; the
+  host's cache builder still runs them, as no CI check.
 - **One switch moves everything,** so a Bazel failure on macOS can only be undone by sending
   every job back to cargo. That is the trade ADR-20261204-1959, point 2, asks for; the macOS
   jobs block no merge, so such a failure can also wait for a fix.
@@ -237,7 +249,8 @@ Read on 2026-12-05:
 - The repository's caches, from GitHub's API at about 12:15 UTC: 11.5 GB in use; on `main`,
   four Linux build caches of 2.4 to 2.8 GB, one macOS build cache of 1.1 GB, and tool and
   Mesa caches of under 0.1 GB.
-- Runs since 2026-11-28, from GitHub's API: `taskui.yml` 433, `post-merge.yml` 183.
+- Runs created since 2026-11-28, from GitHub's API: `taskui.yml` 433 (the workflow was added
+  on 2026-12-03, #324), `post-merge.yml` 183.
 - Pull requests: 233 in all, none from a fork (`gh pr list --state all`).
 - Not measured: a cold `gate (bazel)` on `ubuntu-latest`, any Bazel build on macOS, and the
   size of a macOS disk cache. Point 2's switch waits for the first; point 4's for the others.
