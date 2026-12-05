@@ -135,6 +135,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     visitor.violations.extend(naming(&visitor, &file));
     visitor.violations.extend(miscounted_indirection_exceptions(&visitor));
     visitor.violations.extend(compile_time_paths(&visitor, text));
+    visitor.violations.extend(kernel_shape(&visitor, &file));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
     assert!(visitor.function.is_none(), "every function that was entered was left");
@@ -2495,6 +2496,279 @@ fn arrow_arms(tokens: &proc_macro2::TokenStream) -> Vec<ArrowArm> {
     arms
 }
 
+/// Checks the functions of a file for `kernel-shape` as the walk meets them: every function with
+/// a body, except inside `#[cfg(test)]` modules, impls, functions and methods and `#[test]`
+/// functions.
+struct KernelFinder {
+    /// The lines and messages found, in the order the walk finds them.
+    messages: Vec<(u32, String)>,
+    /// Depth of test-only items around the current item.
+    test_depth: u32,
+}
+
+impl KernelFinder {
+    /// Checks a function unless it lies in test code. A trait's method has no `visibility` of
+    /// its own.
+    fn record(&mut self, signature: &Signature, block: &Block, visibility: Option<&Visibility>) {
+        if self.test_depth > 0 {
+            return;
+        }
+        self.messages.extend(kernel_shape_messages(signature, block, visibility));
+    }
+}
+
+impl<'ast> Visit<'ast> for KernelFinder {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        let is_test = is_test_only(&node.attrs);
+        self.test_depth += u32::from(is_test);
+        visit::visit_item_mod(self, node);
+        self.test_depth -= u32::from(is_test);
+    }
+
+    fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+        let is_test = is_test_only(&node.attrs);
+        self.test_depth += u32::from(is_test);
+        visit::visit_item_impl(self, node);
+        self.test_depth -= u32::from(is_test);
+    }
+
+    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+        let is_test = has_attribute(&node.attrs, "test") || is_test_only(&node.attrs);
+        self.test_depth += u32::from(is_test);
+        self.record(&node.sig, &node.block, Some(&node.vis));
+        visit::visit_item_fn(self, node);
+        self.test_depth -= u32::from(is_test);
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        let is_test = is_test_only(&node.attrs);
+        self.test_depth += u32::from(is_test);
+        self.record(&node.sig, &node.block, Some(&node.vis));
+        visit::visit_impl_item_fn(self, node);
+        self.test_depth -= u32::from(is_test);
+    }
+
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        let is_test = is_test_only(&node.attrs);
+        self.test_depth += u32::from(is_test);
+        if let Some(block) = &node.default {
+            self.record(&node.sig, block, None);
+        }
+        visit::visit_trait_item_fn(self, node);
+        self.test_depth -= u32::from(is_test);
+    }
+}
+
+/// True if `invocation` is an assertion that `kernel-shape` credits: `assert!`, `assert_eq!` or
+/// `assert_ne!`, by the last segment of its path. The `debug_` forms are not among them: in
+/// `crates/kernels` they are for per-cell checks inside a loop (ADR-0004).
+fn is_credited_assertion(invocation: &syn::Macro) -> bool {
+    let credited = ["assert", "assert_eq", "assert_ne"];
+    credited.iter().any(|name| last_segment_is(&invocation.path, name))
+}
+/// What one top-level statement of a body holds, for `kernel-shape`.
+struct StatementScan {
+    /// The identifiers in the credited assertions in it, at any depth outside nested items.
+    asserted: Vec<String>,
+    /// The identifiers in the arguments of each `all_finite` call in those assertions.
+    checked_finite: Vec<String>,
+    /// True if it holds a `for`, `while` or `loop`, or a call of `for_each` or `try_for_each`,
+    /// inside a closure or not.
+    has_loop: bool,
+}
+
+impl StatementScan {
+    /// Scans one top-level statement of a body.
+    fn scan(statement: &syn::Stmt) -> Self {
+        let mut scan =
+            StatementScan { asserted: Vec::new(), checked_finite: Vec::new(), has_loop: false };
+        scan.visit_stmt(statement);
+        scan
+    }
+}
+
+impl<'ast> Visit<'ast> for StatementScan {
+    fn visit_item(&mut self, _item: &'ast syn::Item) {
+        // A nested item's functions are functions of their own, which the rule checks apart.
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        if is_credited_assertion(node) {
+            self.asserted.extend(macro_identifiers(node));
+            self.checked_finite.extend(finite_checked(node));
+        }
+        visit::visit_macro(self, node);
+    }
+
+    fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
+        self.has_loop = true;
+        visit::visit_expr_for_loop(self, node);
+    }
+
+    fn visit_expr_while(&mut self, node: &'ast syn::ExprWhile) {
+        self.has_loop = true;
+        visit::visit_expr_while(self, node);
+    }
+
+    fn visit_expr_loop(&mut self, node: &'ast syn::ExprLoop) {
+        self.has_loop = true;
+        visit::visit_expr_loop(self, node);
+    }
+
+    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        // `for_each` and `try_for_each` are loops written as calls. `fold` is not counted: it
+        // is how a reduction such as `all_finite` visits every value without a loop body.
+        self.has_loop |= node.method == "for_each" || node.method == "try_for_each";
+        visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        // The same loops called by path, such as `Iterator::for_each(cells, ..)`.
+        if let Expr::Path(callee) = &*node.func {
+            let path = &callee.path;
+            self.has_loop |=
+                last_segment_is(path, "for_each") || last_segment_is(path, "try_for_each");
+        }
+        visit::visit_expr_call(self, node);
+    }
+}
+
+/// Reports the functions of `crates/kernels`, outside test code, that break the template of
+/// `crates/kernels/src/update.rs` (`kernel-shape`). `syn` does not parse macro arguments, so an
+/// assertion or a loop written inside another macro's arguments is not seen.
+fn kernel_shape(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
+    if visitor.scope != Scope::Kernels || visitor.is_test_file {
+        return Vec::new();
+    }
+    let mut finder = KernelFinder { messages: Vec::new(), test_depth: 0 };
+    finder.visit_file(file);
+    assert_eq!(finder.test_depth, 0, "every test item that was entered was left");
+    let mut violations = Vec::new();
+    for (line, message) in finder.messages {
+        assert!(line > 0, "a report lies on a line of the file");
+        violations.push(Violation::new(visitor.path, line, "kernel-shape", message));
+    }
+    violations
+}
+
+/// The lines and messages of `kernel-shape` for one function with `signature`, `block` and
+/// `visibility`, which a trait's method does not have.
+fn kernel_shape_messages(
+    signature: &Signature,
+    block: &Block,
+    visibility: Option<&Visibility>,
+) -> Vec<(u32, String)> {
+    let name = &signature.ident;
+    let is_public = visibility.is_some_and(is_public);
+    let scans: Vec<StatementScan> = block.stmts.iter().map(StatementScan::scan).collect();
+    let first_loop = scans.iter().position(|scan| scan.has_loop);
+    let after_last_loop = scans.iter().rposition(|scan| scan.has_loop).map_or(0, |last| last + 1);
+    let mut messages = Vec::new();
+    if is_public
+        && first_loop.is_some()
+        && let Some(receiver) = signature.receiver()
+    {
+        messages.push((
+            line_of(receiver.span()),
+            format!(
+                "`{name}` loops and takes `self`; a public function of `crates/kernels` with a \
+                 loop is a free function over slices and primitives, as `update_pencil` in \
+                 `crates/kernels/src/update.rs` is (TIGER_STYLE.md, Numerical code)"
+            ),
+        ));
+    }
+    let typed = signature
+        .inputs
+        .iter()
+        .filter_map(|input| if let syn::FnArg::Typed(typed) = input { Some(typed) } else { None });
+    let before = scans.iter().take(first_loop.unwrap_or(0));
+    let asserted: Vec<&String> = before.flat_map(|scan| &scan.asserted).collect();
+    let after = scans.iter().skip(after_last_loop);
+    let checked_finite: Vec<&String> = after.flat_map(|scan| &scan.checked_finite).collect();
+    for parameter in typed {
+        let syn::Pat::Ident(named) = &*parameter.pat else {
+            continue;
+        };
+        let argument = named.ident.to_string();
+        let line = line_of(named.ident.span());
+        if is_public && first_loop.is_some() && !asserted.contains(&&argument) {
+            messages.push((
+                line,
+                format!(
+                    "`{name}` asserts nothing on its argument `{argument}` before its first loop; \
+                     assert what the loop relies on, such as its length or range, as \
+                     `update_pencil` in `crates/kernels/src/update.rs` does (TIGER_STYLE.md, \
+                     Numerical code). A helper that asserts for the caller is not credited"
+                ),
+            ));
+        }
+        if is_mutable_float_slice(&parameter.ty) && !checked_finite.contains(&&argument) {
+            messages.push((
+                line,
+                format!(
+                    "`{name}` takes `{argument}` as a mutable slice or array of `f64` but does not \
+                     assert `all_finite` on it after its last loop, or anywhere if the body has \
+                     no loop; add `assert!(all_finite({argument}), \"..\")` there, the \
+                     per-pencil backstop (ADR-0004, TIGER_STYLE.md, Numerical code)"
+                ),
+            ));
+        }
+    }
+    messages
+}
+
+/// The identifiers in the tokens of `invocation`, at any depth.
+fn macro_identifiers(invocation: &syn::Macro) -> Vec<String> {
+    let sequences = tokens::sequences(invocation.tokens.clone());
+    let found: Vec<String> =
+        sequences.iter().flatten().filter_map(identifier).map(ToString::to_string).collect();
+    found
+}
+
+/// The identifiers in the arguments of every call of `all_finite`, the per-pencil backstop
+/// (ADR-0004), in the tokens of `invocation`: `state_next` in `all_finite(state_next)`.
+fn finite_checked(invocation: &syn::Macro) -> Vec<String> {
+    let sequences = tokens::sequences(invocation.tokens.clone());
+    let mut found = Vec::new();
+    for pair in sequences.iter().flat_map(|sequence| sequence.windows(2)) {
+        let [callee, TokenTree::Group(arguments)] = pair else {
+            continue;
+        };
+        let is_backstop = identifier(callee).is_some_and(|ident| ident == "all_finite");
+        if is_backstop && arguments.delimiter() == proc_macro2::Delimiter::Parenthesis {
+            let inner = tokens::sequences(arguments.stream());
+            found.extend(inner.iter().flatten().filter_map(identifier).map(ToString::to_string));
+        }
+    }
+    found
+}
+
+/// True if `written` is a kernel's output: a mutable reference to a slice or an array of `f64`,
+/// nested up to four deep, such as `&mut [f64]`, `&mut [f64; N]` or the states of
+/// `&mut [[f64; N]]`. A type alias is not resolved.
+fn is_mutable_float_slice(written: &Type) -> bool {
+    let Type::Reference(reference) = written else {
+        return false;
+    };
+    let mut element = &*reference.elem;
+    let mut is_sequence = false;
+    for _ in 0..4 {
+        element = if let Type::Slice(slice) = element {
+            &*slice.elem
+        } else if let Type::Array(array) = element {
+            &*array.elem
+        } else {
+            break;
+        };
+        is_sequence = true;
+    }
+    let Type::Path(element_path) = element else {
+        return false;
+    };
+    let is_float = element_path.qself.is_none() && element_path.path.is_ident("f64");
+    reference.mutability.is_some() && is_sequence && is_float
+}
+
 /// The line on which `span` starts, counted from 1.
 fn line_of(span: Span) -> u32 {
     u32::try_from(span.start().line).expect("source files have fewer than 2^32 lines")
@@ -3817,5 +4091,101 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
                     }\n";
         assert_eq!(compile_time_path_lines(text), Vec::<u32>::new());
         assert_eq!(compile_time_path_lines("fn a( {"), Vec::<u32>::new(), "no tokens, no report");
+    }
+
+    /// The reports of `kernel-shape` alone on `text` in `crates/kernels`: `while` and `loop`
+    /// are also `unbounded-loop`, and `rules` checks the path `fixture.rs`, outside
+    /// `crates/kernels`, where a `debug_assert!` is also `debug-assert-placement`.
+    fn kernel(text: &str) -> Vec<&'static str> {
+        let mut found = rules(text, Scope::Kernels);
+        found.retain(|rule| *rule == "kernel-shape");
+        found
+    }
+
+    // Goal: a kernel in `crates/kernels` follows the template of `update.rs`. A public method
+    // with a loop and `self`, an argument not asserted before the first loop and an output slice
+    // or array without `all_finite` after the last loop are each reported; other crates,
+    // private helpers' arguments, loop-free functions, `debug_assert!` credit and the loops
+    // written as calls are told apart.
+    #[test]
+    fn kernel_shape_rule_fires() {
+        let template = "pub fn a(x: &[f64], y: &mut [f64]) {\n\
+                        assert_eq!(x.len(), y.len(), \"m\");\n\
+                        for v in y.iter_mut() { *v = 1.0; }\n\
+                        assert!(all_finite(y), \"m\");\n}";
+        assert_eq!(kernel(template), NONE, "the template passes");
+        assert_eq!(rules(template, Scope::Crate), NONE, "only the kernels are checked");
+        let receiver = "impl S { pub fn a(&self) { for _ in 0..1 {} } }";
+        assert_eq!(kernel(receiver), ["kernel-shape"], "a public method with a loop takes `self`");
+        assert_eq!(kernel("impl S { fn a(&self) { loop {} } }"), NONE, "a private method may");
+        let accessor = "impl S { pub fn a(&self) -> f64 { self.x } }";
+        assert_eq!(kernel(accessor), NONE, "and so may a public method without a loop");
+        let unasserted = "pub fn a(x: f64, n: u32) {\nassert!(n > 0, \"m\");\nfor _ in 0..n {}\n}";
+        assert_eq!(kernel(unasserted), ["kernel-shape"], "`x` is not asserted");
+        let late = "pub fn a(n: u32) {\nfor _ in 0..1 {}\nassert!(n > 0, \"m\");\n}";
+        assert_eq!(kernel(late), ["kernel-shape"], "an assertion after the loop is too late");
+        let debug = "pub fn a(n: u32) {\ndebug_assert!(n > 0, \"m\");\nwhile false {}\n}";
+        assert_eq!(kernel(debug), ["kernel-shape"], "`debug_assert!` is not credited");
+        assert_eq!(kernel("pub fn a(x: f64) -> f64 { x }"), NONE, "no loop, nothing to precede");
+        assert_eq!(kernel("fn a(n: u32) { loop {} }"), NONE, "a private function's arguments");
+        let unchecked = "fn a(y: &mut [f64]) {\nfor v in y.iter_mut() { *v = 1.0; }\n}";
+        assert_eq!(kernel(unchecked), ["kernel-shape"], "no backstop");
+        let early = "fn a(y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\nloop {}\n}";
+        assert_eq!(kernel(early), ["kernel-shape"], "a backstop before the loop is too early");
+        let other = "fn a(y: &mut [f64], z: &[f64]) {\nassert!(all_finite(z), \"m\");\n}";
+        assert_eq!(kernel(other), ["kernel-shape"], "the backstop names the output");
+        let qualified = "fn a(y: &mut [f64]) {\nassert!(reduce::all_finite(&y[..]), \"m\");\n}";
+        assert_eq!(kernel(qualified), NONE, "a qualified call on a reborrow counts");
+        let integers = "fn a(y: &mut [u32]) {\nfor v in y.iter_mut() { *v = 1; }\n}";
+        assert_eq!(kernel(integers), NONE, "only float output slices need the backstop");
+        assert_eq!(kernel("fn a(y: &mut [f64; 3]) {}"), ["kernel-shape"], "and float arrays");
+        assert_eq!(kernel("fn a(y: &mut [u32; 3]) {}"), NONE, "but not integer arrays");
+        let array = "fn a(y: &mut [f64; 3]) {\nfor v in y.iter_mut() { *v = 1.0; }\n\
+                     assert!(all_finite(y), \"m\");\n}";
+        assert_eq!(kernel(array), NONE, "a float array with its backstop passes");
+        let states = "fn a(y: &mut [[f64; 3]]) {}";
+        assert_eq!(kernel(states), ["kernel-shape"], "and nested arrays of states need one");
+        let for_each = "pub fn a(x: f64, y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\n\
+                        y.iter_mut().for_each(|v| *v = x);\n}";
+        let found = kernel(for_each);
+        assert_eq!(found, ["kernel-shape"; 2], "`for_each` is a loop: `x` and the backstop");
+        let by_path = "fn a(y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\n\
+                       Iterator::for_each(y.iter_mut(), |v| *v = 1.0);\n}";
+        assert_eq!(
+            kernel(by_path),
+            ["kernel-shape"],
+            "a loop called by path: the backstop is early"
+        );
+        let try_for_each = "fn a(y: &mut [f64]) -> Option<()> {\nassert!(all_finite(y), \"m\");\n\
+                            y.iter_mut().try_for_each(|v| Some(*v = 1.0))\n}";
+        assert_eq!(kernel(try_for_each), ["kernel-shape"], "and so is `try_for_each`");
+        let fold =
+            "pub fn a(y: &[f64]) -> bool {\ny.iter().fold(true, |all, v| all & v.is_finite())\n}";
+        assert_eq!(kernel(fold), NONE, "`fold` is not a loop, as in `all_finite`");
+    }
+
+    // Goal: `kernel-shape` leaves test code alone: `#[cfg(test)]` modules, impls, functions and
+    // methods, `#[test]` functions and test files. Other modules and trait bodies are checked.
+    #[test]
+    fn kernel_shape_rule_exempts_test_code() {
+        let tests = "#[cfg(test)]\nmod tests {\nfn a(y: &mut [f64]) { loop {} }\n}";
+        assert_eq!(kernel(tests), NONE, "test modules are exempt");
+        let module = "mod inner {\nfn a(y: &mut [f64]) {}\n}";
+        assert_eq!(kernel(module), ["kernel-shape"], "other modules are not");
+        let test_method =
+            "impl S {\n#[cfg(test)]\nfn a(y: &mut [f64]) {}\nfn b(y: &mut [f64]) {}\n}";
+        assert_eq!(kernel(test_method), ["kernel-shape"], "a test-only method is exempt alone");
+        let trait_default = "trait T {\nfn a(y: &mut [f64]) {}\n}";
+        assert_eq!(kernel(trait_default), ["kernel-shape"], "a trait's default body is checked");
+        let test_trait =
+            "trait T {\n#[cfg(test)]\nfn a(y: &mut [f64]) {}\nfn b(y: &mut [f64]) {}\n}";
+        assert_eq!(kernel(test_trait), ["kernel-shape"], "a test-only trait method is exempt");
+        let test_impl = "#[cfg(test)]\nimpl S {\nfn a(y: &mut [f64]) {}\n}\nfn b(y: &mut [f64]) {}";
+        assert_eq!(kernel(test_impl), ["kernel-shape"], "a test-only impl is exempt");
+        let test_function = "#[cfg(test)]\nfn a(y: &mut [f64]) {}\nfn b(y: &mut [f64]) {}";
+        assert_eq!(kernel(test_function), ["kernel-shape"], "a test-only function is exempt");
+        assert_eq!(kernel("#[test]\nfn a() { fn b(y: &mut [f64]) {} }"), NONE, "and tests");
+        let path = "crates/kernels/tests/a.rs";
+        assert_eq!(rules_at(path, "fn a(y: &mut [f64]) {}"), NONE, "and test files");
     }
 }

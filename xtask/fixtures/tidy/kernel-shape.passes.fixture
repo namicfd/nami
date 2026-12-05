@@ -1,0 +1,39 @@
+// path: crates/kernels/src/example.rs
+//! A kernel in the shape of `update.rs`: a free function that asserts on its arguments before
+//! its loop and checks its output for finite values after it.
+
+use crate::reduce::all_finite;
+
+/// Scales `input` by `factor` into `output`.
+pub fn scale(input: &[f64], factor: f64, output: &mut [f64]) {
+    assert_eq!(output.len(), input.len(), "the buffers must match");
+    assert!(factor.is_finite(), "the factor must be finite");
+    for (next, &current) in output.iter_mut().zip(input) {
+        *next = factor * current;
+    }
+    assert!(all_finite(output), "scaled values must be finite");
+}
+
+/// Returns the magnitude of `value`. Without a loop, there is no loop for assertions to precede.
+#[must_use]
+pub fn magnitude(value: f64) -> f64 {
+    value.abs()
+}
+
+#[cfg(test)]
+mod tests {
+    /// Fills `buffer` with ones. Test code is exempt, so it needs no backstop after its loop.
+    fn fill(buffer: &mut [f64]) {
+        for cell in buffer.iter_mut() {
+            *cell = 1.0;
+        }
+    }
+
+    // Goal: a test helper may write a buffer without the backstop, because test code is exempt.
+    #[test]
+    fn buffer_is_filled() {
+        let mut buffer = [0.0; 2];
+        fill(&mut buffer);
+        assert_eq!(buffer, [1.0, 1.0], "every cell is filled");
+    }
+}
