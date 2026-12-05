@@ -58,7 +58,21 @@ and `min_ident_chars` and tidy's `abbreviation` already spare them; `disallowed_
      trait implementation other than those of `From`, `FromStr`, `TryFrom` and `Visit`, so a
      parameter renamed from the trait's name to a forbidden abbreviation, such as `val` for the
      `ex` of rustc's `Visitor::visit_expr`, is not reported (#460; comment 4807970978, 2026-12-05,
-     <https://github.com/namicfd/nami/pull/336#discussion_r4807970978>).
+     <https://github.com/namicfd/nami/pull/336#discussion_r4807970978>); nor does
+     `min_ident_chars` run there, so a short name in `lints/` is not reported either (#462;
+     the code owner's decision of 2026-12-05 below);
+   - a parameter that a trait declares as `_` or with a leading `_` is named by the
+     implementation, which clippy's `renamed_function_params` allows, and `abbreviation`
+     spares it as a trait-implementation parameter, so a forbidden abbreviation there is not
+     reported; no trait that nami declares has such a parameter, and the implementations of
+     rustc's `LateLintPass` in `lints/src/lib.rs` name them `cx`, `expression` and `local`
+     (#461; the code owner's decision of 2026-12-05 below).
+
+   The code owner decided on 2026-12-05 that, for pull request #336, further corner cases of
+   these rules that no nami code hits are follow-up issues and known limits listed here, and do
+   not block it, while gaps that nami code hits still block
+   (<https://github.com/namicfd/nami/pull/336#issuecomment-7429191606>, posted by the
+   maintainer's proxy session as cxkoda and relayed by the supervisor session).
 
 The maintainer decided points 1 and 2 in a code-owner comment on pull request #336 on
 2026-12-04 (comment 4798515281, on its `xtask/expect-budget.txt` thread), and point 3 in another
@@ -77,8 +91,8 @@ code-owner comment on the same pull request on 2026-12-04 (comment 4802989265, o
   `abbreviations_are_tidy_s_alone` holds `clippy.toml` free of `disallowed-names`.
 - Point 4: the type-alias limit is recorded in the `callbacks-last` row of
   `xtask/src/tidy/registry.rs`, and the macro-argument limit in the `abbreviation` and
-  `qualifier-last` rows and in `rust_source.rs`'s module doc; issues #442, #446 and #460 track
-  their fixes.
+  `qualifier-last` rows and in `rust_source.rs`'s module doc; issues #442, #446, #460, #461
+  and #462 track their fixes.
 
 ## Consequences
 
