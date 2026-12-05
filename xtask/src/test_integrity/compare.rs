@@ -7,7 +7,7 @@
 //!   wherever it stands in the name;
 //! - an `ignore` or `should_panic` whose predicate a test of the base did not have (the bare
 //!   attribute's predicate is empty; ADR-20261202-1021, points 1 and 3). A new test may carry
-//!   either (ADR-20261205-1811);
+//!   either, except the Miri skip (ADR-20261205-1811);
 //! - a weakened `should_panic` (ADR-20261202-2046): for a predicate under which the test has a
 //!   `should_panic` in both trees, the head's `expected` must equal or contain the base's; one the
 //!   check cannot read as a string counts unless its tokens are unchanged, and so does a predicate
@@ -21,7 +21,7 @@
 
 use std::collections::BTreeMap;
 
-use super::model::{Expected, Model, ShouldPanic, Spot, Test};
+use super::model::{Expected, Model, ShouldPanic, Spot, Test, names};
 use super::{Finding, Lift};
 
 /// The findings in `head` against `base`, all of which the label lifts.
@@ -41,7 +41,7 @@ pub(crate) fn compare(base: &Model, head: &Model) -> Vec<Finding> {
     }
     for (identity, after) in &head.tests {
         if !base.tests.contains_key(identity) {
-            found.extend(new_test(after));
+            found.extend(new_test(identity, after));
         }
     }
     for (identity, before) in &base.constants {
@@ -80,15 +80,18 @@ fn finding(spot: &Spot, message: String) -> Finding {
     Finding::new(&spot.path, spot.line, message, Lift::Label)
 }
 
-/// The findings for a test new in the head as `after`: the gates of the modules around it. Its
-/// own `ignore` and `should_panic` need no label (ADR-20261205-1811).
-fn new_test(after: &Test) -> Vec<Finding> {
-    let found: Vec<Finding> = after
-        .enclosing_gates
-        .iter()
-        .map(|predicate| finding(&after.spot, gained(predicate)))
-        .collect();
-    assert_eq!(found.len(), after.enclosing_gates.len(), "one finding per gate around the test");
+/// The findings for the test `identity`, new in the head as `after`: its Miri skip and the gates
+/// of the modules around it. Its bare `ignore` and `should_panic` need no label
+/// (ADR-20261205-1811); `compare` reports the `cfg` predicates of its other ones as gates.
+fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
+    let mut found = Vec::new();
+    for predicate in after.ignores.iter().filter(|predicate| names(predicate, "miri")) {
+        found.push(finding(&after.spot, added("ignore", identity, predicate)));
+    }
+    for predicate in &after.enclosing_gates {
+        found.push(finding(&after.spot, gained(predicate)));
+    }
+    assert!(found.len() >= after.enclosing_gates.len(), "a finding per gate around the test");
     found
 }
 
