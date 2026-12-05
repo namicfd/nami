@@ -12,7 +12,8 @@
 
 ADR-20261204-1031 has `cargo_package` fail on a `build.rs`, because the macro did not model
 one. M0's output header (ADR-0041) needs the rustc version, a hash of `Cargo.lock`, the commit
-and whether the tree was dirty, and the task m0-output reads them in `crates/solver/build.rs`.
+and whether the build's inputs differ from it, and the task m0-output reads them in
+`crates/solver/build.rs`.
 Under cargo a build script can run git and find the lockfile next to the manifest. Under Bazel
 it runs in a sandbox, without the checkout's git, and only sees the files it declares.
 
@@ -29,8 +30,12 @@ supervisor session on 2026-12-05.
    `NAMI_BUILD_SYSTEM=bazel`, beside what rules_rust sets, such as `RUSTC`.
 3. **The commit and dirty flag come from Bazel's workspace status.** `.bazelrc` runs
    `bazel/workspace_status.sh` on every build: it prints `STABLE_NAMI_COMMIT` (`git rev-parse
-   HEAD`) and `STABLE_NAMI_DIRTY` (`true` if a tracked file differs from it). A build outside
-   a git checkout fails.
+   HEAD`) and `STABLE_NAMI_DIRTY`. Dirty has the meaning m0-output gives it under cargo, so
+   that both builds record the same for the same tree: `true` when a file under `crates/`,
+   `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `.cargo/` differs from the commit, or
+   an untracked file that git does not ignore lies under them, which Bazel's globs would
+   compile. Git runs with `--no-optional-locks`, so it never rewrites the index. A git error
+   fails the script, and with it the build, as does a build outside a git checkout.
 4. **Stamping is Bazel's `--stamp`.** The library of a package with a build script, and its
    unit test, which compiles the same sources, get `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY`:
    the workspace status under `--stamp`, the literal `unstamped` otherwise. Every gate and test
@@ -61,8 +66,8 @@ fails the build.
   it must not, since the macro sets them.
 - A build without `--stamp` reports `unstamped` in place of the commit: a binary meant to
   record its commit must be built with `--stamp`.
-- Every Bazel build runs `git rev-parse` and `git diff`, a few milliseconds, and fails outside
-  a git checkout.
+- Every Bazel build runs `git rev-parse` and `git status`, a few milliseconds, and fails
+  outside a git checkout or on a git error.
 - Known gap: the macro gives the script no workspace build-dependencies. One that a script
   needs fails its compile, as a missing `workspace_deps` entry does.
 
@@ -89,5 +94,8 @@ A scratch `crates/solver/build.rs`, never pushed, read `NAMI_CARGO_LOCK` and ran
   run records: neither the script's run nor the test's compile was redone for the new commit.
 - With `--stamp`: `["e23537626fc796729d2b8ea5c30a8f254bde064e", "false", ...]`, the scratch
   commit, clean.
+- `bazel/workspace_status.sh` in a scratch repository: `false` when clean and when only a file
+  outside the inputs (`README`) changed; `true` with an untracked `crates/new.rs`; exit 128,
+  with git's `fatal: .git/index: index file smaller than expected`, on a corrupt index.
 - With an `unwrap()` planted in the script, `bazel build --config=clippy` failed on
   `//crates/solver:solver_build_script_` with `used unwrap() on a Result value`.
