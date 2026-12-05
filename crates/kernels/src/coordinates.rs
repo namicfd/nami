@@ -8,12 +8,12 @@
 //! it: for a sweep along x, divided by `Δy Δz`. Neighbours along the sweep then see the same
 //! area for the face they share, and the update stays conservative.
 //!
-//! Cartesian coordinates override `flux_change` with the 1D form `(Δt/Δx) (F_{i+½} − F_{i−½})`,
-//! written per direction, as ADR-0042 (point 4) and `docs/ARCHITECTURE.md` (§ 4(b), § 7.4) ask:
-//! the override, not the areas and volumes, gives the 1D bits, so that a 1D problem embedded in
-//! 3D gives exactly the bits of the 1D problem. Written with `A = Δy Δz` and `V = Δx Δy Δz`, the
-//! update would round differently. Cartesian's areas and volumes per unit cross-section, 1 and
-//! `Δx`, are those that the default form would use.
+//! Cartesian coordinates override `flux_change` and write the 1D form
+//! `(Δt/Δx) (F_{i+½} − F_{i−½})` literally, per direction, as ADR-0042 (point 4) and
+//! `docs/ARCHITECTURE.md` (§ 4(b), § 7.4) ask, so that a 1D problem embedded in 3D gives exactly
+//! the bits of the 1D problem. With Cartesian's areas and volumes per unit cross-section, 1 and
+//! `Δx`, the default form gives the same bits, since `1 × F` is exact. Only the physical
+//! `A = Δy Δz` and `V = Δx Δy Δz` would round differently.
 //!
 //! The geometric source term `S_geom` is the coordinates' part of the source phase
 //! (`docs/ARCHITECTURE.md`, § 4(c)): it acts on the conserved variables of an equation system,
@@ -195,8 +195,8 @@ mod tests {
     }
 
     // Goal: Cartesian areas are exactly 1 and volumes exactly the spacing along the sweep, in
-    // every cell: per unit cross-section, the constants of a uniform block. (The update's 1D bits
-    // come from Cartesian's own `flux_change`, which `crate::update`'s tests check.) Method:
+    // every cell: per unit cross-section, the constants of a uniform block, with which the
+    // default `flux_change` gives the same bits as Cartesian's 1D form. Method:
     // spacings that differ per axis and are not powers of two, so that a direction mixed up
     // with another, or an area computed as `Δy Δz`, gives other bits; and cells spread over the
     // block.
