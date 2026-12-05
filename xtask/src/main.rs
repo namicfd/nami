@@ -6,7 +6,8 @@ use std::env;
 use std::process::ExitCode;
 
 use xtask::{
-    adr, deny, doctor, dylint, fmt, hook, issue, pull_request, queue, ratchet, review, task, tidy,
+    adr, deny, doctor, dylint, fmt, hook, issue, pull_request, queue, ratchet, review, task,
+    test_integrity, tidy,
 };
 
 fn main() -> ExitCode {
@@ -34,6 +35,8 @@ fn main() -> ExitCode {
         ["issue", rest @ ..] => issue::run(rest),
         ["queue", rest @ ..] => queue::run(rest),
         ["review", rest @ ..] => review::run(rest),
+        ["test-integrity", options @ ..] => test_integrity::run(options),
+        ["way-out"] => way_out(),
         _ => {
             eprintln!(
                 "usage: cargo xtask tidy [--file <path> | --part <sources|documents|references>"
@@ -45,6 +48,9 @@ fn main() -> ExitCode {
             eprintln!("       | pr-body [--base <ref>]");
             eprintln!("       | hook <post-edit|stop|session-start|pre-bash> | task <command>");
             eprintln!("       | issue <command> | queue <command> | review <command>");
+            eprintln!(
+                "       | test-integrity --base <ref> [--root <dir>] [--pr <number>] | way-out"
+            );
             ExitCode::FAILURE
         }
     }
@@ -59,12 +65,21 @@ fn run_tidy() -> ExitCode {
             for violation in &violations {
                 eprintln!("{violation}");
             }
-            eprintln!("tidy: {} violation(s)", violations.len());
+            eprintln!("{}", tidy::cli::failure_summary(violations.len()));
             ExitCode::FAILURE
         }
         Err(error) => {
             eprintln!("tidy: cannot read the workspace: {error}");
+            eprintln!("{}", xtask::WAY_OUT);
             ExitCode::FAILURE
         }
     }
+}
+
+/// Prints the sentence that ends every gate failure (ADR-0033, point 8), for a `justfile`
+/// recipe whose failing command does not print it itself. It fails, so that the recipe still
+/// does.
+fn way_out() -> ExitCode {
+    eprintln!("{}", xtask::WAY_OUT);
+    ExitCode::FAILURE
 }

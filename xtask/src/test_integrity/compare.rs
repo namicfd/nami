@@ -1,0 +1,195 @@
+//! The comparison of the base's tests with the head's: what needs the `changes-tests` label.
+//!
+//! - a test of the base that the head lacks, removed or renamed;
+//! - fewer assertion macros in a test that both have;
+//! - a float literal of the base's test missing from the head's (changed or removed), and a changed
+//!   or removed constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between underscores,
+//!   wherever it stands in the name;
+//! - an `ignore` or `should_panic` whose predicate a test of the base did not have (the bare
+//!   attribute's predicate is empty; ADR-20261202-1021, points 1 and 3). A new test may carry
+//!   either, except the Miri skip (ADR-20261205-1811);
+//! - a weakened `should_panic` (ADR-20261202-2046): for a predicate under which the test has a
+//!   `should_panic` in both trees, the head's `expected` must equal or contain the base's; one the
+//!   check cannot read as a string counts unless its tokens are unchanged, and so does a predicate
+//!   under which either tree has more than one. A `should_panic` removed from a test whose head
+//!   body names `catch_unwind` or an identifier beginning with `spawn` counts too;
+//! - a gate of test code that the base does not have at the same place, and each gate of the
+//!   modules around a test that is new (ADR-20261202-1021, point 4).
+//!
+//! Removing a predicate, an `ignore` or a `should_panic` otherwise, and changing only the
+//! reason of `ignore = ".."`, is never a finding.
+
+use std::collections::BTreeMap;
+
+use super::model::{Expected, Model, ShouldPanic, Spot, Test, names};
+use super::{Finding, Lift};
+
+/// The findings in `head` against `base`, all of which the label lifts.
+pub(crate) fn compare(base: &Model, head: &Model) -> Vec<Finding> {
+    let mut found = Vec::new();
+    for (identity, before) in &base.tests {
+        match head.tests.get(identity) {
+            None => found.push(finding(
+                &before.spot,
+                format!(
+                    "the test `{identity}` is gone from the head: removing or renaming a test \
+                     needs the `changes-tests` label (ADR-0033, point 7)"
+                ),
+            )),
+            Some(after) => found.extend(kept_test(identity, before, after)),
+        }
+    }
+    for (identity, after) in &head.tests {
+        if !base.tests.contains_key(identity) {
+            found.extend(new_test(identity, after));
+        }
+    }
+    for (identity, before) in &base.constants {
+        let current = head.constants.get(identity);
+        if current.is_none_or(|constant| constant.value != before.value) {
+            let spot = current.map_or(&before.spot, |constant| &constant.spot);
+            found.push(finding(
+                spot,
+                format!(
+                    "the constant `{identity}` was `{}` and changed or is gone: a tolerance or \
+                     threshold changes only with the `changes-tests` label (ADR-0033, point 7)",
+                    before.value
+                ),
+            ));
+        }
+    }
+    for ((place, predicate), spot) in &head.gates {
+        if !base.gates.contains_key(&(place.clone(), predicate.clone())) {
+            found.push(finding(spot, gained(predicate)));
+        }
+    }
+    assert!(found.iter().all(|finding| finding.lift == Lift::Label), "the label lifts these");
+    found
+}
+
+/// The message for a gained gate with `predicate`.
+fn gained(predicate: &str) -> String {
+    format!(
+        "test code gains the gate `{predicate}`, or a gate moved to a new place: a skip under a \
+         `cfg` predicate needs the `changes-tests` label (ADR-20261202-1021, point 4)"
+    )
+}
+
+/// A finding at `spot` that the label lifts.
+fn finding(spot: &Spot, message: String) -> Finding {
+    Finding::new(&spot.path, spot.line, message, Lift::Label)
+}
+
+/// The findings for the test `identity`, new in the head as `after`: its Miri skip and the gates
+/// of the modules around it. Its bare `ignore` and `should_panic` need no label
+/// (ADR-20261205-1811); `compare` reports the `cfg` predicates of its other ones as gates.
+fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
+    let mut found = Vec::new();
+    for predicate in after.ignores.iter().filter(|predicate| names(predicate, "miri")) {
+        found.push(finding(&after.spot, added("ignore", identity, predicate)));
+    }
+    for predicate in &after.enclosing_gates {
+        found.push(finding(&after.spot, gained(predicate)));
+    }
+    assert!(found.len() >= after.enclosing_gates.len(), "a finding per gate around the test");
+    found
+}
+
+/// The message for an `attribute` that the test `identity` gains under `predicate`.
+fn added(attribute: &str, identity: &str, predicate: &str) -> String {
+    let form = if predicate.is_empty() {
+        format!("`#[{attribute}]`")
+    } else {
+        format!("`{attribute}` under `cfg_attr({predicate})`")
+    };
+    format!(
+        "the test `{identity}` gains {form}: an added or re-gated `{attribute}` needs the \
+         `changes-tests` label (ADR-0033, point 7; ADR-20261202-1021, points 1 and 3)"
+    )
+}
+
+/// The findings for the test `identity`, which is `before` in the base and `after` in the head.
+fn kept_test(identity: &str, before: &Test, after: &Test) -> Vec<Finding> {
+    let mut found = Vec::new();
+    if after.assertions < before.assertions {
+        found.push(finding(
+            &after.spot,
+            format!(
+                "the test `{identity}` invokes {} assertion macros, {} in the base: removing an \
+                 assertion needs the `changes-tests` label (ADR-0033, point 7)",
+                after.assertions, before.assertions
+            ),
+        ));
+    }
+    if !contains_all(&after.floats, &before.floats) {
+        found.push(finding(
+            &after.spot,
+            format!(
+                "a float literal of the test `{identity}` changed or is gone: that needs the \
+                 `changes-tests` label (ADR-0033, point 7)"
+            ),
+        ));
+    }
+    for predicate in after.ignores.difference(&before.ignores) {
+        found.push(finding(&after.spot, added("ignore", identity, predicate)));
+    }
+    for message in should_panic_changes(identity, before, after) {
+        found.push(finding(&after.spot, message));
+    }
+    found
+}
+
+/// True if `outer` holds each of `inner`'s items at least as often; both are sorted.
+fn contains_all(outer: &[String], inner: &[String]) -> bool {
+    let mut rest = outer.iter();
+    inner.iter().all(|wanted| rest.by_ref().any(|item| item == wanted))
+}
+
+/// The `should_panic` attributes of `test` by predicate.
+fn by_predicate(test: &Test) -> BTreeMap<&str, Vec<&Expected>> {
+    let mut grouped: BTreeMap<&str, Vec<&Expected>> = BTreeMap::new();
+    for ShouldPanic { predicate, expected } in &test.should_panics {
+        grouped.entry(predicate.as_str()).or_default().push(expected);
+    }
+    grouped
+}
+
+/// The messages for the `should_panic` changes of the test `identity` from `before` to `after`.
+fn should_panic_changes(identity: &str, before: &Test, after: &Test) -> Vec<String> {
+    let (base, head) = (by_predicate(before), by_predicate(after));
+    let weakened = |predicate: &str| {
+        format!(
+            "the test `{identity}` weakens its `should_panic` under `{predicate}`: its `expected` \
+             no longer contains the base's, cannot be read or paired, or its panic is now caught \
+             in the body; that needs the `changes-tests` label (ADR-20261202-2046)"
+        )
+    };
+    let mut found = Vec::new();
+    for (predicate, after_panics) in &head {
+        match base.get(predicate) {
+            None => found.push(added("should_panic", identity, predicate)),
+            Some(before_panics) => {
+                let paired = matches!((before_panics.as_slice(), after_panics.as_slice()),
+                    ([one], [other]) if !is_weakened(one, other));
+                if !paired {
+                    found.push(weakened(predicate));
+                }
+            }
+        }
+    }
+    let removed = base.keys().any(|predicate| !head.contains_key(predicate));
+    if removed && after.catches_panics {
+        found.push(weakened("a removed `should_panic`"));
+    }
+    found
+}
+
+/// True if `after` lets through a panic that `before` rejected, or the check cannot tell.
+fn is_weakened(before: &Expected, after: &Expected) -> bool {
+    match (before, after) {
+        (Expected::Absent, _) => false,
+        (Expected::Text(old), Expected::Text(new)) => !new.contains(old.as_str()),
+        (Expected::Unread(old), Expected::Unread(new)) => old != new,
+        (Expected::Text(_) | Expected::Unread(_), _) => true,
+    }
+}

@@ -22,7 +22,8 @@ build step and test result by its declared inputs, so it reruns only what an edi
   `${XDG_CACHE_HOME:-~/.cache}/nami-bazel` (`NAMI_BAZEL_CACHE`, an absolute path outside the
   checkouts, moves them; in the agents' sandbox, `NAMI_AGENT_SANDBOX=1`, a cache in RAM
   is refused); at most
-  `NAMI_BAZEL_JOBS` cores (8), and mold as the linker where installed. Plain `bazel` works too, with your own `~/.bazelrc`.
+  `NAMI_BAZEL_JOBS` cores (8), a server that exits after 15 minutes idle
+  (`--max_idle_secs=900`), and mold as the linker where installed. Plain `bazel` works too, with your own `~/.bazelrc`.
 - **`bazel/sweep.sh [--delete] <cache>...`** lists, and with `--delete` removes, the output
   bases under `<cache>/out` whose checkout no longer exists; `--delete` runs outside the sandbox.
 - Nothing else: Bazel downloads the Rust toolchains, every crate and the tools, each pinned by
@@ -66,12 +67,14 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/deny/` | The inputs of cargo deny (`crate_sources.bzl`) and its test script |
 | `bazel/dylint/` | The dylint aspect, driver and the driver's checked-in build output |
 | `bazel/ratchet.sh` | `bazel run //:ratchet` |
+| `bazel/workspace_status.sh`, `bazel/build_info_stamped.env`, `bazel/build_info_unstamped.env` | The commit and dirty flag, and the two sets of values a build script's library gets with and without `--stamp` |
 | `bazel/bazel.sh`, `bazel/check.sh`, `bazel/check-full.sh`, `bazel/measure.sh`, `bazel/sweep.sh` | Wrapper, the stop hook's gate, full gate, timings, stale output bases |
 
 Every file above but the packages' own `BUILD.bazel` is protected (`.github/CODEOWNERS`,
 ADR-20261204-1031): it decides what runs. A package's `BUILD.bazel` is not, and tidy's
 `build-file-form` holds it to the `load` and one `cargo_package` call with `name`,
-`workspace_deps`, `data` or `test_data`, so that it cannot switch a test off.
+`workspace_deps`, `workspace_dev_deps`, `data` or `test_data`, so that it cannot switch a
+test off.
 
 ## Targets
 
@@ -87,6 +90,24 @@ crate_universe:
 | the binary's unit tests | `:<name>_bin_unit_test` |
 | doctests | `:<name>_doc_test` |
 | `tests/<test>.rs` | `:<test>_test` |
+| `build.rs` | `:<name>_build_script` (rules_rust's `cargo_build_script`), and `:<name>_build_script_binary`, which puts the script's binary in `//...` so that clippy, rustfmt and dylint check it |
+
+A build script's output reaches the library, the binary and the integration tests, as cargo's
+does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
+checkout's git state, and gets the lockfile's absolute path in `NAMI_CARGO_LOCK` and
+`NAMI_BUILD_SYSTEM=bazel`. It must not run git itself: in a worktree whose output base lies
+inside the main checkout, git would find that checkout's repository and report its commit. The library of a package with a build script
+(and its unit test, which compiles the same sources) gets `NAMI_BUILD_COMMIT` and
+`NAMI_BUILD_DIRTY` for output headers (ADR-0041): under `--stamp`, the commit and `true` or
+`false` from `bazel/workspace_status.sh`, which `.bazelrc` runs on every build; otherwise the
+literal `unstamped`, so that builds and tests without `--stamp` stay cached when the commit
+changes. Dirty is defined as under cargo: a tracked file differs from the commit, or an
+untracked file exists that git does not ignore (`git status --porcelain
+--untracked-files=normal` prints anything, whatever the user's `status.showUntrackedFiles`).
+The script fails, and the build with it, on a git error, outside a git checkout, or when git
+does not name the workspace root as its top level, such as in a tree exported into another
+checkout, with or without an empty `.git`. Every
+`build.rs` is code-owned (`.github/CODEOWNERS`, ADR-20261205-1758).
 
 So `//xtask` is xtask's binary and `//crates/kernels` the kernels library. (`cargo xtask`
 stays the way to run xtask: under `bazel run` it starts in the runfiles, outside the checkout it
@@ -95,7 +116,7 @@ looks for; `bazel run //:ratchet` changes back to it.)
 The build fails, rather than silently building less than cargo, when:
 
 - a package has a layout the macro does not model (`src/bin/`, `benches/`, `examples/`,
-  `build.rs`, `tests/<dir>/main.rs`);
+  `tests/<dir>/main.rs`);
 - a `Cargo.toml`, such as a new workspace member's, lies in no Bazel package (the root
   `BUILD.bazel` globs for them, `check_workspace_members`) or below another package's own
   (`all_files`, which every package calls), so every member has a `BUILD.bazel` of its own;
@@ -106,8 +127,9 @@ The macro does not read Cargo's target tables (`[lib]`, `[[bin]]`, `[[test]]`, `
 refuses them in every manifest below the
 root except the lints' (whose `[lib]` sets `crate-type`, and which `.github/CODEOWNERS` protects
 instead) and those below `bazel/`; a package that needs one needs the macro extended. A path
-dependency on another workspace package is the one thing listed by hand (`workspace_deps`); one
-that is missing fails the compile.
+dependency on another workspace package is the one thing listed by hand: `workspace_deps`, and
+`workspace_dev_deps` for a dev-dependency, which only the tests get. One that is missing fails
+the compile of the first target that uses it.
 
 ## How to
 
@@ -127,7 +149,8 @@ and nothing else (tidy's `build-file-form`), and its manifest to `WORKSPACE_MANI
 
 **Add a dependency.** Add it to `Cargo.toml` and run `cargo update -p <crate>` as usual: crate_universe
 reads `Cargo.lock`, and `cargo_package` reads the dependency from `Cargo.toml`. A path dependency
-on a workspace package also goes in `workspace_deps`.
+on a workspace package also goes in `workspace_deps`, or in `workspace_dev_deps` for a
+dev-dependency.
 
 **Add a test.** A `#[test]` or a file in `tests/` needs nothing: `cargo_package` finds it. An
 xtask integration test needs an entry in `INTEGRATION` in `xtask/BUILD.bazel`, with its data.

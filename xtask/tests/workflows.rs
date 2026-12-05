@@ -6,9 +6,9 @@
 //! keys are indented by four, and a step's command is a `run:` line or the lines of its `run: |`
 //! block. A workflow in any other shape fails these tests.
 
-use std::fs;
 use std::ops::Range;
 use std::path::Path;
+use std::{fs, mem};
 
 /// The text of the file at `relative` from the repository root.
 fn read(relative: &str) -> String {
@@ -408,6 +408,92 @@ fn a_macos_gate_dispatch_runs_no_nightly_job() {
         .zip(&matrix.lines)
         .any(|(&indent, line)| indent == 4 && line.starts_with("if:"));
     assert!(!own, "the matrix job runs only when the shards' job ran and passed");
+}
+
+// Goal: `ci` runs `test integrity` (ADR-0033, point 7) on every pull request and merge group,
+// with the base's `xtask` on the pull request's tree, as the base gate does (ADR-0020). The base
+// is the test merge's first parent, as `check-pr` takes it, never the event's possibly stale
+// base commit. The step checks the base out in a worktree of its own and runs the command from
+// there, with `--root` at the pull request's checkout and `--base` at the base; no step may fail
+// or be skipped while the job passes. The one way to the pull request's own `xtask` is a base
+// that does not have the command yet, found by a probe for the command's arm in `main.rs`,
+// which `main.rs` still holds.
+#[test]
+fn ci_gate_runs_test_integrity() {
+    let job = job_named(&read(".github/workflows/ci.yml"), "test integrity");
+    let on_both = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
+    assert_eq!(job.value("if"), Some(on_both), "the job runs on both events");
+    let conditions = job.lines.iter().filter(|line| line.starts_with("if:")).count();
+    assert_eq!(conditions, 1, "only the job's own `if:`: {:?}", job.lines);
+    assert_unconditional(&job, &["continue-on-error:"]);
+    let first_parent = job.position("base=\"$(git rev-parse HEAD^1)\"");
+    let checkout = job.position("git worktree add --detach \"${RUNNER_TEMP}/base\" \"${base}\"");
+    let in_base = job.position("tool=\"${RUNNER_TEMP}/base\"");
+    let probe =
+        job.position("if ! grep --quiet '\"test-integrity\"' \"${tool}/xtask/src/main.rs\"; then");
+    let main = read("xtask/src/main.rs");
+    assert!(main.contains("[\"test-integrity\", "), "the probe finds the command's arm in main.rs");
+    let fallback = job.position("tool=\"${GITHUB_WORKSPACE}\"");
+    let enter = job.position("cd \"${tool}\"");
+    let run = job.position(
+        "cargo xtask test-integrity --root \"${GITHUB_WORKSPACE}\" --base \"${base}\" \\",
+    );
+    assert!(first_parent < checkout, "the base is found first: {:?}", job.lines);
+    assert!(checkout < in_base, "then checked out: {:?}", job.lines);
+    assert!(in_base < probe, "the base is probed: {:?}", job.lines);
+    assert!(probe < fallback, "only then the fallback: {:?}", job.lines);
+    assert!(fallback < enter, "the tool is chosen before it runs: {:?}", job.lines);
+    assert!(enter < run, "the command runs in the chosen tree: {:?}", job.lines);
+    let numbered = job.position("--pr \"${number}\"");
+    assert_eq!(numbered, run + 1, "the command names the pull request: {:?}", job.lines);
+    let fallbacks = job.lines.iter().filter(|line| line.starts_with("tool=")).count();
+    assert_eq!(fallbacks, 2, "the base, and only the bootstrap fallback: {:?}", job.lines);
+    let stale = job.lines.iter().any(|line| line.contains("pull_request.base.sha"));
+    assert!(!stale, "the job names no stale base: {:?}", job.lines);
+}
+
+// Goal: every recipe of `just check` but tidy, which prints the sentence itself, ends each
+// command's failure with `cargo xtask way-out`, so that `just check` names the way out
+// (ADR-0033, point 8).
+#[test]
+fn check_recipes_name_the_way_out() {
+    let justfile = read("justfile");
+    let check = justfile.lines().find(|line| line.starts_with("check:")).expect("a `check` recipe");
+    let recipes: Vec<&str> = check.trim_start_matches("check:").split_whitespace().collect();
+    assert!(recipes.contains(&"tidy"), "`check` runs tidy: {check}");
+    for recipe in recipes.into_iter().filter(|recipe| *recipe != "tidy") {
+        let commands = recipe_commands(&justfile, recipe);
+        assert!(!commands.is_empty(), "`{recipe}` runs a command");
+        for command in &commands {
+            assert!(
+                command.contains("cargo xtask way-out"),
+                "`{recipe}` names the way out: {command}"
+            );
+        }
+    }
+}
+
+/// The commands of the justfile recipe `name`: its indented lines, each continued line joined.
+fn recipe_commands(justfile: &str, name: &str) -> Vec<String> {
+    let header = format!("{name}:");
+    let body = justfile
+        .lines()
+        .skip_while(|line| !line.starts_with(header.as_str()))
+        .skip(1)
+        .take_while(|line| line.starts_with(' '));
+    let mut commands = Vec::new();
+    let mut current = String::new();
+    for line in body {
+        let trimmed = line.trim();
+        if let Some(head) = trimmed.strip_suffix('\\') {
+            current.push_str(head);
+            continue;
+        }
+        current.push_str(trimmed);
+        commands.push(mem::take(&mut current));
+    }
+    assert!(current.is_empty(), "`{name}` ends with a whole command");
+    commands
 }
 
 // Goal: every job of `ci` that runs the workspace's tests, taskui's renders among them, first

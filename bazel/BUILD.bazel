@@ -2,6 +2,20 @@
 
 load("//bazel:cargo_package.bzl", "all_files")
 
-exports_files(["check-full.sh", "checkout_test.sh", "ratchet.sh", "xtask_test.sh"])
+exports_files([
+    "build_info_stamped.env",
+    "build_info_unstamped.env",
+    "check-full.sh",
+    "checkout_test.sh",
+    "ratchet.sh",
+    "xtask_test.sh",
+])
+
+# A build with --stamp: cargo_package gives the library of a package with a build script the
+# workspace status (bazel/workspace_status.sh) instead of `unstamped`.
+config_setting(
+    name = "stamped",
+    values = {"stamp": "true"},
+)
 
 all_files()

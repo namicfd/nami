@@ -162,12 +162,15 @@ reference says where the reason is written down.
 
 ## When a check fails
 
+If the check, the test or the reference is wrong, do not work around it: stop, and file it with
+`cargo xtask issue file --kind bug`.
+
 - **Fix the code.** Never silence a check:
   - `#[allow]` is banned.
   - `#[expect(lint, reason = "...")]` needs a real reason, and the number of them is budgeted.
 - **Never loosen a tolerance, threshold or reference value.** Never edit a test so that it matches
   the output, and never clamp a value to make a test pass.
-- **If a rule is wrong for your case, change it openly. Never work around it.**
+- **If your task needs a wrong rule changed, change it openly:**
   - Change the check or configuration in the same PR.
   - Add a policy ADR (`cargo xtask adr new --policy <slug>`) that explains why. The PR is the
     proposal: the maintainer decides by approving it, or rejects it by closing the PR. An ADR

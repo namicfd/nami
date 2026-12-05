@@ -1,7 +1,7 @@
 //! Orchestration for nami: the control plane (`TIGER_STYLE.md`, Performance).
 //!
-//! The modules are empty yet. What each will hold, and in which order it is built, is planned in
-//! `docs/exec-plans/active/m0-advection/plan.md`.
+//! Some modules are still empty. What each holds or will hold, and in which order it is built, is
+//! planned in `docs/exec-plans/active/m0-advection/plan.md`.
 
 pub mod build_fields;
 pub mod cli;
@@ -11,3 +11,11 @@ pub mod output;
 pub mod problem;
 pub mod restart;
 pub mod time_loop;
+
+/// Counts allocations in the solver's unit-test binary, so that
+/// `alloc_guard::assert_no_allocations` sees them in every module's tests (ADR-0003).
+///
+/// A binary has one global allocator, so it is declared here, at the crate root, once.
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: alloc_guard::CountingAllocator = alloc_guard::CountingAllocator;

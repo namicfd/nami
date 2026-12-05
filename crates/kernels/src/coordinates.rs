@@ -1,4 +1,268 @@
-//! Coordinates: face areas, cell volumes and geometric source terms (ADR-0037).
+//! Coordinates: face areas, cell volumes and geometric source terms (ADR-0035, ADR-0037).
 //!
-//! The coordinates trait and its Cartesian case will live here. The task `m0-update` of
-//! `docs/exec-plans/active/m0-advection/plan.md` builds them.
+//! The update in area/volume form is `ū_i ← ū_i − (Δt/V_i) Δ(A F)_i + Δt S_geom`, where
+//! `Δ(A F)_i = A_{i+½} F_{i+½} − A_{i−½} F_{i−½}`, with one sweep per direction for the flux
+//! terms (`crate::update`). That form is the default of [`Coordinates::flux_change`]. It uses
+//! only the ratios of a cell's face areas to its volume, so a coordinate system gives areas and
+//! volumes per unit of a cross-section across the sweep that is the same for every cell along
+//! it: for a sweep along x, divided by `Δy Δz`. Neighbours along the sweep then see the same
+//! area for the face they share, and the update stays conservative.
+//!
+//! Cartesian coordinates override `flux_change` and write the 1D form
+//! `(Δt/Δx) (F_{i+½} − F_{i−½})` literally, per direction, as ADR-0042 (point 4) and
+//! `docs/ARCHITECTURE.md` (§ 4(b), § 7.4) ask, so that a 1D problem embedded in 3D gives exactly
+//! the bits of the 1D problem. With Cartesian's areas and volumes per unit cross-section, 1 and
+//! `Δx`, the default form gives the same bits, since `1 × F` is exact. Only the physical
+//! `A = Δy Δz` and `V = Δx Δy Δz` would round differently.
+//!
+//! The geometric source term `S_geom` is the coordinates' part of the source phase
+//! (`docs/ARCHITECTURE.md`, § 4(c)): it acts on the conserved variables of an equation system,
+//! so it is generic over the system. Cartesian coordinates have none.
+
+use base::index::CellIndex;
+use base::rows::RowPosition;
+
+use crate::system::{Direction, EquationSystem};
+
+/// The geometry of a block that the update reads: face areas, cell volumes and the geometric
+/// source term.
+///
+/// Areas and volumes are given per unit of a cross-section across `direction` that does not
+/// change along it (see the module doc), so only their ratios have a meaning. Both are positive
+/// and finite.
+pub trait Coordinates {
+    /// The area of the face normal to `direction` on the low side of `cell`, per unit of the
+    /// cross-section across `direction`.
+    ///
+    /// `cell` may lie one past the block's last cell along `direction`: that is the face at the
+    /// block's high end.
+    fn face_area(&self, direction: Direction, cell: CellPosition) -> f64;
+
+    /// The volume of `cell`, per unit of the cross-section across `direction`.
+    fn cell_volume(&self, direction: Direction, cell: CellPosition) -> f64;
+
+    /// The change that the fluxes at the two faces of `cell` normal to `direction` make to its
+    /// average over the time step, which the update subtracts:
+    /// `(Δt/V_i) (A_{i+½} F_{i+½} − A_{i−½} F_{i−½})`, from [`Coordinates::face_area`] and
+    /// [`Coordinates::cell_volume`].
+    ///
+    /// Called once per cell in the update's loop, so its checks are `debug_assert!` (ADR-0043).
+    /// Coordinates whose update has a form of its own write it here: Cartesian's is
+    /// `(Δt/Δxₐ) (F_{i+½} − F_{i−½})` (ADR-0042, point 4).
+    fn flux_change(&self, direction: Direction, cell: CellPosition, fluxes: CellFluxes) -> f64 {
+        let area_low = self.face_area(direction, cell);
+        let area_high = self.face_area(direction, cell.next(direction));
+        let time_step_over_volume = fluxes.time_step / self.cell_volume(direction, cell);
+        debug_assert!(area_low > 0.0, "a face area must be positive: {cell:?}");
+        debug_assert!(area_low.is_finite(), "a face area must be finite: {cell:?}");
+        debug_assert!(area_high > 0.0, "a face area must be positive: {cell:?}");
+        debug_assert!(area_high.is_finite(), "a face area must be finite: {cell:?}");
+        debug_assert!(time_step_over_volume > 0.0, "Δt/V must be positive: {cell:?}");
+        debug_assert!(time_step_over_volume.is_finite(), "Δt/V must be finite: {cell:?}");
+        time_step_over_volume * (area_high * fluxes.flux_high - area_low * fluxes.flux_low)
+    }
+
+    /// The geometric source term `S_geom` of the system `E` in `cell`, for the state `primitive`
+    /// there in the global frame: the rate that the update adds as `Δt S_geom`. `None` where the
+    /// coordinates have no such term.
+    ///
+    /// The signature is provisional: only Cartesian coordinates implement it so far, and the
+    /// cylindrical and spherical sources (M6, ADR-0035) will likely need the momentum components
+    /// and the face fluxes as well.
+    fn geometric_source<E: EquationSystem>(
+        &self,
+        cell: CellPosition,
+        primitive: E::Primitive,
+        parameters: &E::Parameters,
+    ) -> Option<E::Conserved>;
+}
+
+/// The fluxes at a cell's two faces normal to a sweep, and the time step they act over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellFluxes {
+    /// The flux at the face on the side of lower i, j or k.
+    pub flux_low: f64,
+    /// The flux at the face on the side of higher i, j or k.
+    pub flux_high: f64,
+    /// The time step `Δt`: positive and finite.
+    pub time_step: f64,
+}
+
+/// The position of a cell in a block, ghost cells included (`base::rows`): its row, and its
+/// place along the row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellPosition {
+    /// The row: the position along y (j) and along z (k).
+    pub row: RowPosition,
+    /// The position along x (i), within the row.
+    pub along_x: CellIndex,
+}
+
+impl CellPosition {
+    /// The position of the next cell along `direction`: the cell whose low face is this cell's
+    /// high face.
+    #[must_use]
+    pub fn next(self, direction: Direction) -> Self {
+        let step = |position: CellIndex| {
+            debug_assert!(position.value() < u32::MAX, "the next position fits in u32 (ADR-0002)");
+            CellIndex::new(position.value() + 1)
+        };
+        match direction {
+            Direction::AlongX => Self { along_x: step(self.along_x), ..self },
+            Direction::AlongY => {
+                let row = RowPosition { along_y: step(self.row.along_y), ..self.row };
+                Self { row, ..self }
+            }
+            Direction::AlongZ => {
+                let row = RowPosition { along_z: step(self.row.along_z), ..self.row };
+                Self { row, ..self }
+            }
+        }
+    }
+}
+
+/// Cartesian coordinates on a uniform block: areas of exactly 1, volumes of exactly the spacing,
+/// and no geometric source term.
+///
+/// Its flux change is written per direction as `(Δt/Δxₐ) (F_{i+½} − F_{i−½})`, the 1D form, as
+/// ADR-0042 (point 4) and `docs/ARCHITECTURE.md` (§ 4(b), § 7.4) ask, not as areas over a
+/// volume. Its areas and volumes are those that give the same form: 1, and the spacing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cartesian {
+    /// The cell's lengths along x, y and z, in the global frame `[Δx, Δy, Δz]`: positive and
+    /// finite.
+    spacing: [f64; 3],
+}
+
+impl Cartesian {
+    /// Coordinates with the cell lengths `spacing`, `[Δx, Δy, Δz]`, each asserted positive and
+    /// finite.
+    #[must_use]
+    pub fn new(spacing: [f64; 3]) -> Self {
+        let positive = spacing.iter().all(|length| *length > 0.0);
+        assert!(positive, "a cell length must be positive: {spacing:?}");
+        let finite = spacing.iter().all(|length| length.is_finite());
+        assert!(finite, "a cell length must be finite: {spacing:?}");
+        Self { spacing }
+    }
+}
+
+impl Coordinates for Cartesian {
+    /// Exactly 1: a face normal to `direction` covers the whole cross-section across it.
+    fn face_area(&self, _direction: Direction, _cell: CellPosition) -> f64 {
+        1.0
+    }
+
+    /// The spacing along `direction`, positive and finite since [`Cartesian::new`].
+    fn cell_volume(&self, direction: Direction, _cell: CellPosition) -> f64 {
+        let [length_normal, _, _] = direction.to_face_frame(self.spacing);
+        length_normal
+    }
+
+    /// `(Δt/Δxₐ) (F_{i+½} − F_{i−½})`, with `Δxₐ` the spacing along `direction`.
+    fn flux_change(&self, direction: Direction, _cell: CellPosition, fluxes: CellFluxes) -> f64 {
+        let [length_normal, _, _] = direction.to_face_frame(self.spacing);
+        let time_step_over_length = fluxes.time_step / length_normal;
+        debug_assert!(time_step_over_length > 0.0, "Δt/Δx must be positive: {direction:?}");
+        debug_assert!(time_step_over_length.is_finite(), "Δt/Δx must be finite: {direction:?}");
+        time_step_over_length * (fluxes.flux_high - fluxes.flux_low)
+    }
+
+    /// None: Cartesian coordinates add no geometric source term.
+    fn geometric_source<E: EquationSystem>(
+        &self,
+        _cell: CellPosition,
+        _primitive: E::Primitive,
+        _parameters: &E::Parameters,
+    ) -> Option<E::Conserved> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use base::index::CellIndex;
+    use base::rows::RowPosition;
+
+    use super::{Cartesian, CellPosition, Coordinates};
+    use crate::advection::{Advection, AdvectionParameters, Scalar};
+    use crate::system::Direction;
+
+    fn position(along_x: u32, along_y: u32, along_z: u32) -> CellPosition {
+        let row =
+            RowPosition { along_y: CellIndex::new(along_y), along_z: CellIndex::new(along_z) };
+        CellPosition { row, along_x: CellIndex::new(along_x) }
+    }
+
+    // Goal: Cartesian areas are exactly 1 and volumes exactly the spacing along the sweep, in
+    // every cell: per unit cross-section, the constants of a uniform block, with which the
+    // default `flux_change` gives the same bits as Cartesian's 1D form. Method:
+    // spacings that differ per axis and are not powers of two, so that a direction mixed up
+    // with another, or an area computed as `Δy Δz`, gives other bits; and cells spread over the
+    // block.
+    #[test]
+    fn cartesian_areas_and_volumes_are_constant() {
+        let coordinates = Cartesian::new([0.1, 0.3, 0.7]);
+        let expected = [
+            (Direction::AlongX, 0.1_f64),
+            (Direction::AlongY, 0.3_f64),
+            (Direction::AlongZ, 0.7_f64),
+        ];
+        let cells = [position(0, 0, 0), position(5, 1, 0), position(2, 7, 3), position(9, 9, 9)];
+        for (direction, length) in expected {
+            for cell in cells {
+                let area = coordinates.face_area(direction, cell);
+                let volume = coordinates.cell_volume(direction, cell);
+                assert_eq!(area.to_bits(), 1.0_f64.to_bits(), "area along {direction:?}");
+                assert_eq!(volume.to_bits(), length.to_bits(), "volume along {direction:?}");
+            }
+        }
+    }
+
+    // Goal: Cartesian coordinates add no geometric source term.
+    #[test]
+    fn cartesian_has_no_geometric_source() {
+        let coordinates = Cartesian::new([0.1, 0.3, 0.7]);
+        let parameters = AdvectionParameters { velocity: [1.0, 0.0, 0.0] };
+        let source = coordinates.geometric_source::<Advection>(
+            position(1, 2, 3),
+            Scalar { value: 2.5 },
+            &parameters,
+        );
+        assert!(source.is_none(), "Cartesian has no geometric source: {source:?}");
+    }
+
+    // Goal: `next` steps one cell along the asked direction and leaves the other positions.
+    #[test]
+    fn positions_step_along_their_direction() {
+        let cell = position(4, 5, 6);
+        assert_eq!(cell.next(Direction::AlongX), position(5, 5, 6));
+        assert_eq!(cell.next(Direction::AlongY), position(4, 6, 6));
+        assert_eq!(cell.next(Direction::AlongZ), position(4, 5, 7));
+    }
+
+    // Goal: a cell of zero length, which would divide the update by zero, is refused when the
+    // coordinates are made.
+    #[test]
+    #[should_panic(expected = "a cell length must be positive")]
+    fn zero_spacing_is_rejected() {
+        let coordinates = Cartesian::new([0.1, 0.0, 0.7]);
+        unreachable!("Cartesian::new must panic, not return {coordinates:?}");
+    }
+
+    // Goal: a NaN spacing is refused too: it fails the positivity comparison.
+    #[test]
+    #[should_panic(expected = "a cell length must be positive")]
+    fn nan_spacing_is_rejected() {
+        let coordinates = Cartesian::new([0.1, 0.3, f64::NAN]);
+        unreachable!("Cartesian::new must panic, not return {coordinates:?}");
+    }
+
+    // Goal: an infinite spacing, which would make every update a no-op, is refused.
+    #[test]
+    #[should_panic(expected = "a cell length must be finite")]
+    fn infinite_spacing_is_rejected() {
+        let coordinates = Cartesian::new([f64::INFINITY, 0.3, 0.7]);
+        unreachable!("Cartesian::new must panic, not return {coordinates:?}");
+    }
+}

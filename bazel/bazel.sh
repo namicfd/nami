@@ -14,6 +14,8 @@
 #   `.claude/worktrees/bazel-cache`. In the agents' sandbox (NAMI_AGENT_SANDBOX=1), where
 #   $HOME and /tmp are RAM disks, a cache on a tmpfs or ramfs is refused.
 # - At most NAMI_BAZEL_JOBS cores (8 unless set): the machine is shared.
+# - A Bazel server that exits after 15 minutes without a command, not Bazel's three hours: the
+#   machine runs many checkouts, and each idle server holds gigabytes of memory.
 # - mold as the linker where it is installed, as the machine's cargo uses it.
 #
 # It runs the first of PATH's bazelisk and tools-local/bazelisk (gitignored) that has the pinned
@@ -107,6 +109,7 @@ fi
 
 jobs="${NAMI_BAZEL_JOBS:-8}"
 wanted="startup --output_user_root=$cache/out
+startup --max_idle_secs=900
 common --disk_cache=$cache/disk
 common --repository_cache=$cache/repo
 common --jobs=$jobs

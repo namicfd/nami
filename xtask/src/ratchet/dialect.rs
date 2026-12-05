@@ -395,6 +395,23 @@ mod tests {
         }
     }
 
+    // Goal: a registry that starts with a byte order mark, a shebang line or both reads with no
+    // unproven change against the same registry without them, on either side.
+    #[test]
+    fn a_marked_registry_reads_the_same_rows() {
+        let base = real(super::super::source::REGISTRY);
+        let marked = [
+            format!("\u{feff}{base}"),
+            format!("#!/bin/sh —\n{base}"),
+            format!("\u{feff}#!/bin/sh\n{base}"),
+        ];
+        for text in &marked {
+            let first = text.lines().next();
+            assert_eq!(registry::unproven_rows(&base, text), Ok(Vec::new()), "{first:?}");
+            assert_eq!(registry::unproven_rows(text, &base), Ok(Vec::new()), "{first:?}");
+        }
+    }
+
     // Goal: a registry row change needs no mutant if every field it changes is one the
     // rule-set check compares or one that only documents: a reworded message, summary,
     // reference, description or detail, a shrunk allowed list and a new ban row are covered.

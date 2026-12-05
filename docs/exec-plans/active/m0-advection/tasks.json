@@ -191,7 +191,7 @@
         "kernels::riemann::tests::llf_is_antisymmetric_under_mirroring",
         "kernels::riemann::tests::a_speed_below_the_bound_is_rejected"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-reconstruct",
@@ -207,7 +207,7 @@
         "kernels::reconstruct::tests::donor_cell_ghost_width_is_one",
         "kernels::reconstruct::tests::row_lengths_are_asserted"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-update",
@@ -225,7 +225,7 @@
         "kernels::update::tests::uniform_flux_leaves_the_row_unchanged",
         "kernels::coordinates::tests::cartesian_areas_and_volumes_are_constant"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-integrator",
@@ -241,7 +241,7 @@
         "kernels::integrator::tests::stage_combination_matches_hand_computed_values",
         "kernels::integrator::tests::every_table_integrates_a_constant_rate_exactly"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-block",
@@ -263,7 +263,7 @@
         "mesh::ghost::tests::periodic_fill_wraps_both_ends",
         "mesh::ghost::tests::every_ghost_cell_is_written"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-config",
@@ -283,7 +283,7 @@
         "solver::config::tests::resolved_config_round_trips",
         "solver::config::tests::an_invalid_courant_speed_or_cell_count_is_rejected"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-output",
@@ -317,7 +317,7 @@
         "solver::diagnostics::tests::writing_a_step_does_not_allocate",
         "solver::diagnostics::tests::an_error_is_one_line_starting_with_error"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-time-loop",

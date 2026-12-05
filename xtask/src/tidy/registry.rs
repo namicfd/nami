@@ -276,8 +276,8 @@ pub const RULES: &[Rule] = &[
                  which a test holds to `.github/CODEOWNERS`). The file is tokenized, \
                  comments and a docstring dropped, and must be exactly \
                  `load(\"//bazel:cargo_package.bzl\", \"cargo_package\")` and \
-                 `cargo_package(...)` with `name` as a string and `workspace_deps`, `data` \
-                 and `test_data` as lists of strings: no \
+                 `cargo_package(...)` with `name` as a string and `workspace_deps`, \
+                 `workspace_dev_deps`, `data` and `test_data` as lists of strings: no \
                  `run_tests`, `test_env` or `test_tags`, no other rule or macro, no \
                  expression. A string with a backslash is reported, since tidy does not \
                  decode escapes. Not seen: `.bazelignore`, `.bazelrc` and the `bazel/` macros, \
@@ -378,8 +378,8 @@ pub const RULES: &[Rule] = &[
                  `build`, `autolib`, `autobins`, `autotests`, `autobenches` or \
                  `autoexamples`, in that table, as `package.build` or in `package = { ... }`, \
                  and a line that starts with a byte order mark, which cargo skips at the start \
-                 of a file. The macro builds the targets that Cargo finds by its default layout \
-                 and refuses a `build.rs`, so a table or key would make Bazel build other code \
+                 of a file. The macro builds the targets and the `build.rs` that Cargo finds \
+                 by its default layout, so a table or key would make Bazel build other code \
                  than cargo. Not seen: a key spelled with an escape, which tidy does not decode.",
         reference: "ADR-20261204-1031",
     },
