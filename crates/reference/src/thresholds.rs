@@ -208,9 +208,10 @@ mod tests {
         }
     }
 
-    // Goal: each M0 constant has the value its doc comment derives, so an empty or edited file
-    // fails. Method: redo each derivation in integers or in exactly representable floating-point
-    // values, and compare bitwise or against the bounds that the derivation sets.
+    // Goal: each M0 constant but the two irrational ones, which the test below checks, has the
+    // value its doc comment derives, so an empty or edited file fails. Method: redo each
+    // derivation in integers where it is exact, else in floating point where the bound it checks
+    // leaves a wide margin, and compare bitwise or against the bounds that the derivation sets.
     #[test]
     fn m0_constants_match_their_derivations() {
         m0_constants_courant_number();
