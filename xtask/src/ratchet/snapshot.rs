@@ -1,0 +1,772 @@
+//! Committed snapshots of what tidy reports on its own cases (ADR-20261204-1253).
+//!
+//! For every rule id, `xtask/fixtures/tidy/<id>.snapshot` holds, as plain data, the id's rows in
+//! tidy's tables and what this tree's tidy reports on the id's two fixtures: at the fixture's
+//! virtual path, and for a firing fixture at a fixed path in each of [`CLASS_DIRECTORIES`] where
+//! it reports anything. A fixture whose check reads the tree (an ADR, the style guide, a crate's
+//! manifest) is written `tree`: only the ratchet judges it, on a real tree (ADR-0022). One file
+//! per id, so that two rule pull requests share a snapshot file only when they change what one
+//! rule reports (ADR-20261201-1517).
+//!
+//! `cargo xtask ratchet snapshot` checks the committed files, and `--update` writes them. The
+//! update refuses a change that loosens them ([`loosenings`]) unless `--loosen` is given; a
+//! loosening still needs an ADR and the code owner (ADR-0022, point 8). The unit test
+//! `the_committed_snapshots_are_current` runs the check, so `just check` catches a stale
+//! snapshot, and `bazel test //xtask:unit_test` from cache. The ratchet in CI does not read the
+//! snapshots yet: that is the ADR's third stage.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use super::corpus::{self, FIXTURE_DIRECTORY, Fixture};
+use super::plant;
+use super::source::{self, Ban, Registry};
+use crate::tidy::registry::{self, MACRO_BANS, PATH_BANS, RULES};
+
+/// The name ending of a snapshot file, whose stem is the rule id.
+const SUFFIX: &str = ".snapshot";
+
+/// The stem of the file that a firing case is checked at in each of [`CLASS_DIRECTORIES`].
+const CLASS_STEM: &str = "snapshot";
+
+/// One directory per class of paths that tidy's rules tell apart, each one that tidy's walk
+/// reads: the code of each crate under `crates/`, the integration tests of those that have them,
+/// and `lints` and `xtask`. `apps/` is left out, as the ratchet's scope classes leave it out. The
+/// list is fixed, so that a snapshot does not depend on the tree; the ratchet's placements cover
+/// the tree's own classes (ADR-0022, point 3).
+const CLASS_DIRECTORIES: [&str; 10] = [
+    "crates/alloc-guard/src",
+    "crates/alloc-guard/tests",
+    "crates/base/src",
+    "crates/kernels/src",
+    "crates/kernels/tests",
+    "crates/reference/src",
+    "crates/solver/src",
+    "lints/src",
+    "xtask/src",
+    "xtask/tests",
+];
+
+/// The command that writes the snapshots, which every message about a stale one names.
+const UPDATE: &str = "cargo xtask ratchet snapshot --update";
+
+/// The usage line, printed with an error about the command line.
+const USAGE: &str = "usage: cargo xtask ratchet snapshot [--update [--loosen]]";
+
+/// What tidy reports at one path: `(rule, line)` pairs.
+type Pairs = BTreeSet<(String, u32)>;
+
+/// Which of a rule's two fixtures a line is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Outcome {
+    /// `<id>.fires.fixture`: what tidy reports there may only grow.
+    Fires,
+    /// `<id>.passes.fixture`: what tidy reports there stays as it is.
+    Passes,
+}
+
+impl Outcome {
+    /// The word that starts the outcome's lines in a snapshot file.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Fires => "fires",
+            Self::Passes => "passes",
+        }
+    }
+
+    /// The outcome that `word` names, if any.
+    fn of_word(word: &str) -> Option<Self> {
+        [Self::Fires, Self::Passes].into_iter().find(|outcome| outcome.word() == word)
+    }
+}
+
+/// What one snapshot file says about its rule id.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Snapshot {
+    /// The variant of the id's `RuleKind` in `RULES`, if it has a row there.
+    kind: Option<String>,
+    /// The id's rows in `PATH_BANS` and `MACRO_BANS`.
+    bans: Vec<Ban>,
+    /// The virtual path of each fixture that does not read the tree.
+    homes: BTreeMap<Outcome, String>,
+    /// What tidy reports on each fixture, at each path it is checked at; its virtual path is
+    /// [`HOME`], so that a fixture moved to another virtual path is compared with itself.
+    cells: BTreeMap<(Outcome, String), Pairs>,
+    /// The fixtures whose check reads the tree, which the snapshot leaves to the ratchet.
+    tree: BTreeSet<Outcome>,
+}
+
+/// The path field of the cell at a fixture's own virtual path: a word that no class path is.
+const HOME: &str = "home";
+
+/// The snapshots of every rule id, keyed by id.
+pub(crate) type Snapshots = BTreeMap<String, Snapshot>;
+
+/// What the snapshots of the tree at `root` are: its fixtures checked by the tidy that runs here,
+/// and the rows of the tables compiled into it.
+///
+/// # Errors
+///
+/// Returns what is wrong if the fixtures cannot be read.
+pub(crate) fn generate(root: &Path) -> Result<Snapshots, String> {
+    let fixtures = corpus::fixtures(root)?;
+    let mut snapshots = Snapshots::new();
+    for rule in RULES {
+        snapshots.entry(rule.id.to_owned()).or_default().kind = Some(format!("{:?}", rule.kind));
+    }
+    let path_bans = PATH_BANS.iter().map(|ban| Ban {
+        identifier: ban.id.to_owned(),
+        banned: vec![ban.segment.to_owned()],
+        allowed: ban.allowed.iter().map(|entry| (*entry).to_owned()).collect(),
+        scope: format!("{:?}", ban.scope),
+        table: "PATH_BANS".to_owned(),
+    });
+    let macro_bans = MACRO_BANS.iter().map(|ban| Ban {
+        identifier: ban.id.to_owned(),
+        banned: ban.names.iter().map(|name| (*name).to_owned()).collect(),
+        allowed: ban.allowed.iter().map(|entry| (*entry).to_owned()).collect(),
+        scope: format!("{:?}", ban.scope),
+        table: "MACRO_BANS".to_owned(),
+    });
+    for ban in path_bans.chain(macro_bans) {
+        snapshots.entry(ban.identifier.clone()).or_default().bans.push(ban);
+    }
+    let nowhere = absent_root(root);
+    for fixture in &fixtures {
+        record(&nowhere, fixture, snapshots.entry(fixture.identifier.clone()).or_default());
+    }
+    let ids: BTreeSet<String> = registry::rule_ids()
+        .map(str::to_owned)
+        .chain(fixtures.iter().map(|fixture| fixture.identifier.clone()))
+        .collect();
+    assert!(snapshots.keys().eq(ids.iter()), "one snapshot a rule and a case");
+    assert!(snapshots.keys().all(|rule_id| is_word(rule_id)), "rule ids are single words");
+    Ok(snapshots)
+}
+
+/// The root that the snapshot's checks run against: a directory that does not exist, so that a
+/// check that reads the tree fails, and its case is written `tree`, instead of depending on the
+/// tree that the snapshot is made in.
+fn absent_root(root: &Path) -> PathBuf {
+    let nowhere = root.join(FIXTURE_DIRECTORY).join(".no-tree");
+    assert!(!nowhere.exists(), "{} must not exist", nowhere.display());
+    assert!(nowhere.is_absolute() == root.is_absolute(), "the root keeps its form");
+    nowhere
+}
+
+/// Records into `snapshot` what tidy reports on `fixture`: at its virtual path, and for a firing
+/// one at each class path where it reports anything; or `tree` if its check reads the tree.
+fn record(nowhere: &Path, fixture: &Fixture, snapshot: &mut Snapshot) {
+    let outcome = if fixture.fires { Outcome::Fires } else { Outcome::Passes };
+    let Some(at_home) = plant::reports_at(nowhere, &fixture.virtual_path, &fixture.text) else {
+        let _new = snapshot.tree.insert(outcome);
+        return;
+    };
+    let _old_home = snapshot.homes.insert(outcome, path_text(&fixture.virtual_path));
+    let _old = snapshot.cells.insert((outcome, HOME.to_owned()), at_home);
+    if !fixture.fires {
+        return;
+    }
+    for path in class_paths(&fixture.virtual_path) {
+        let reported = plant::reports_at(nowhere, &path, &fixture.text);
+        if let Some(pairs) = reported.filter(|pairs| !pairs.is_empty()) {
+            let _class_cell = snapshot.cells.insert((outcome, path_text(&path)), pairs);
+        }
+    }
+    assert!(
+        snapshot.cells.contains_key(&(outcome, HOME.to_owned())),
+        "a case that does not read the tree has a line at its own path"
+    );
+}
+
+/// The fixed path in each of [`CLASS_DIRECTORIES`] that a firing case at `virtual_path` is also
+/// checked at: [`CLASS_STEM`] with the case's kind, the name from its first dot. A kind without a
+/// dot, such as `justfile`, is a name of its own and gets none.
+fn class_paths(virtual_path: &Path) -> Vec<PathBuf> {
+    let name = virtual_path.file_name().map_or_default(|name| name.to_string_lossy());
+    let kind = plant::suffix(&name).to_owned();
+    if !kind.starts_with('.') {
+        return Vec::new();
+    }
+    let paths: Vec<PathBuf> = CLASS_DIRECTORIES
+        .iter()
+        .map(|directory| Path::new(directory).join(format!("{CLASS_STEM}{kind}")))
+        .filter(|path| path != virtual_path)
+        .collect();
+    assert!(
+        CLASS_DIRECTORIES.is_sorted_by(|left, right| left < right),
+        "distinct class directories"
+    );
+    paths
+}
+
+/// `path` as a snapshot writes it: plain text without whitespace.
+fn path_text(path: &Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    assert!(is_word(&text), "a snapshot path is one word: {text}");
+    assert_ne!(text, HOME, "no path is the word that names a fixture's own path");
+    text
+}
+
+/// True for a non-empty text without whitespace, which a snapshot line can hold as one field.
+fn is_word(text: &str) -> bool {
+    !text.is_empty() && !text.chars().any(char::is_whitespace)
+}
+
+/// The list as one field: its items joined by commas, or `-` when it is empty.
+fn list_field(items: &[String]) -> String {
+    assert!(
+        items.iter().all(|item| is_word(item) && !item.contains(',') && item != "-"),
+        "every item fits a field: {items:?}"
+    );
+    if items.is_empty() { "-".to_owned() } else { items.join(",") }
+}
+
+/// The items of a field written by [`list_field`].
+fn list_items(field: &str) -> Vec<String> {
+    if field == "-" { Vec::new() } else { field.split(',').map(str::to_owned).collect() }
+}
+
+/// The text of the snapshot file of `id`.
+fn render(rule_id: &str, snapshot: &Snapshot) -> String {
+    assert!(is_word(rule_id), "a rule id is one word: {rule_id}");
+    let mut text = format!(
+        "# What tidy reports on the cases of `{rule_id}`, and its table rows. Written by\n\
+         # `{UPDATE}` (ADR-20261204-1253); do not edit it by hand.\n"
+    );
+    let mut line = |words: &[&str]| {
+        assert!(words.iter().all(|word| is_word(word)), "every field is one word: {words:?}");
+        text.push_str(&words.join(" "));
+        text.push('\n');
+    };
+    if let Some(kind) = &snapshot.kind {
+        line(&["rule", kind]);
+    }
+    for ban in &snapshot.bans {
+        let banned = format!("banned={}", list_field(&ban.banned));
+        let allowed = format!("allowed={}", list_field(&ban.allowed));
+        line(&["ban", &ban.table, &ban.scope, &banned, &allowed]);
+    }
+    for outcome in &snapshot.tree {
+        line(&[outcome.word(), "tree"]);
+    }
+    for (outcome, path) in &snapshot.homes {
+        line(&[HOME, outcome.word(), path]);
+    }
+    for ((outcome, path), pairs) in &snapshot.cells {
+        if pairs.is_empty() {
+            line(&[outcome.word(), path, "-"]);
+        }
+        for (rule, number) in pairs {
+            line(&[outcome.word(), path, rule, &number.to_string()]);
+        }
+    }
+    text
+}
+
+/// Reads the snapshot file of `id` back, as [`render`] writes it.
+///
+/// # Errors
+///
+/// Returns the first line that is not in the form [`render`] writes.
+fn parse(rule_id: &str, text: &str) -> Result<Snapshot, String> {
+    let mut snapshot = Snapshot::default();
+    for (index, line) in text.lines().enumerate().filter(|(_, line)| !line.starts_with('#')) {
+        let words: Vec<&str> = line.split(' ').collect();
+        let named = words.first().and_then(|word| Outcome::of_word(word));
+        match (words.as_slice(), named) {
+            (["rule", kind], _) => snapshot.kind = Some((*kind).to_owned()),
+            (["ban", table, scope, banned_field, allowed_field], _) => {
+                let (Some(banned), Some(allowed)) =
+                    (banned_field.strip_prefix("banned="), allowed_field.strip_prefix("allowed="))
+                else {
+                    return Err(format!("line {}: a ban without its lists", index + 1));
+                };
+                snapshot.bans.push(Ban {
+                    identifier: rule_id.to_owned(),
+                    banned: list_items(banned),
+                    allowed: list_items(allowed),
+                    scope: (*scope).to_owned(),
+                    table: (*table).to_owned(),
+                });
+            }
+            ([HOME, word, path], None) if Outcome::of_word(word).is_some() => {
+                let outcome = Outcome::of_word(word).expect("the guard found the outcome");
+                let _old = snapshot.homes.insert(outcome, (*path).to_owned());
+            }
+            ([_, "tree"], Some(outcome)) => {
+                let _new = snapshot.tree.insert(outcome);
+            }
+            ([_, path, "-"], Some(outcome)) => {
+                let _cell = snapshot.cells.entry((outcome, (*path).to_owned())).or_default();
+            }
+            ([_, path, rule, digits], Some(outcome)) => {
+                let number: u32 = digits
+                    .parse()
+                    .map_err(|_| format!("line {}: `{digits}` is not a line number", index + 1))?;
+                let cell = snapshot.cells.entry((outcome, (*path).to_owned())).or_default();
+                let _new = cell.insert(((*rule).to_owned(), number));
+            }
+            _ => return Err(format!("line {}: `{line}` is not a snapshot line", index + 1)),
+        }
+    }
+    assert!(snapshot.cells.keys().all(|(_, path)| is_word(path)), "every path is one word");
+    Ok(snapshot)
+}
+
+/// The registry rows that `snapshots` record, for [`source::loosened_rows`].
+fn registry_of(snapshots: &Snapshots) -> Registry {
+    let rules = snapshots.iter().filter_map(|(rule_id, snapshot)| {
+        snapshot.kind.clone().map(|kind| (rule_id.clone(), kind))
+    });
+    let registry = Registry {
+        rules: rules.collect(),
+        bans: snapshots.values().flat_map(|snapshot| snapshot.bans.clone()).collect(),
+    };
+    assert!(
+        registry.ids().iter().all(|rule_id| snapshots.contains_key(rule_id)),
+        "rows of known ids"
+    );
+    registry
+}
+
+/// Every way in which `head` loosens `base`, one message each: a table row as the ratchet's
+/// rule-set check judges it ([`source::loosened_rows`]); a pair that a firing case no longer
+/// reports at a path; a passing case that reports anything else at a path; a case that the
+/// snapshot left to the ratchet and that is gone, or, if it fires, no longer reports its own rule
+/// at its own path. An id missing from `head` loosens everything that `base` records for it.
+/// What `head` adds loosens nothing.
+#[must_use]
+pub(crate) fn loosenings(base: &Snapshots, head: &Snapshots) -> Vec<String> {
+    let rows = source::loosened_rows(&registry_of(base), &registry_of(head));
+    let mut found: Vec<String> = rows.into_iter().map(|finding| finding.message).collect();
+    let empty = Snapshot::default();
+    for (rule_id, before) in base {
+        let after = head.get(rule_id).unwrap_or(&empty);
+        found.extend(cell_loosenings(rule_id, before, after));
+    }
+    assert!(found.iter().all(|message| !message.is_empty()), "every loosening says what");
+    found
+}
+
+/// The ways in which the cases of `id` in `after` loosen those in `before` ([`loosenings`]).
+fn cell_loosenings(rule_id: &str, before: &Snapshot, after: &Snapshot) -> Vec<String> {
+    let mut found = Vec::new();
+    for outcome in &before.tree {
+        let at_home = after.cells.get(&(*outcome, HOME.to_owned()));
+        if after.tree.contains(outcome) {
+            continue;
+        }
+        match (outcome, at_home) {
+            (_, None) => found.push(format!("the {} case of `{rule_id}` is gone", outcome.word())),
+            (Outcome::Fires, Some(pairs)) if !pairs.iter().any(|(rule, _)| rule == rule_id) => {
+                found.push(format!(
+                    "the firing case of `{rule_id}` was left to the ratchet and now does not \
+                     report `{rule_id}` at its own path"
+                ));
+            }
+            (Outcome::Fires | Outcome::Passes, Some(_)) => {}
+        }
+    }
+    let nothing = Pairs::new();
+    for ((outcome, path), pairs) in &before.cells {
+        let now = after.cells.get(&(*outcome, path.clone()));
+        match outcome {
+            Outcome::Fires => {
+                let reported = now.unwrap_or(&nothing);
+                let missing: Pairs = pairs.difference(reported).cloned().collect();
+                if !missing.is_empty() {
+                    let listed = pairs_text(&missing);
+                    found.push(format!(
+                        "the firing case of `{rule_id}` at {path} no longer reports {listed}"
+                    ));
+                }
+            }
+            Outcome::Passes if now != Some(pairs) => {
+                let (was, now_text) =
+                    (pairs_text(pairs), now.map_or("no line".to_owned(), pairs_text));
+                found.push(format!(
+                    "the passing case of `{rule_id}` at {path} reported {was} and now {now_text}"
+                ));
+            }
+            Outcome::Passes => {}
+        }
+    }
+    assert!(found.len() <= before.tree.len() + before.cells.len(), "at most one a case");
+    found
+}
+
+/// `pairs` as `rule:line`, comma-separated, or `nothing`.
+fn pairs_text(pairs: &Pairs) -> String {
+    if pairs.is_empty() {
+        return "nothing".to_owned();
+    }
+    let texts: Vec<String> = pairs.iter().map(|(rule, line)| format!("{rule}:{line}")).collect();
+    texts.join(", ")
+}
+
+/// The committed snapshot files of the tree at `root`: file name to text.
+///
+/// # Errors
+///
+/// Returns what is wrong if the fixture directory or a snapshot file cannot be read.
+fn committed(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    let directory = root.join(FIXTURE_DIRECTORY);
+    let entries = fs::read_dir(&directory)
+        .map_err(|error| format!("cannot read {FIXTURE_DIRECTORY}: {error}"))?;
+    let mut files = BTreeMap::new();
+    for listed in entries {
+        let entry = listed.map_err(|error| format!("cannot read {FIXTURE_DIRECTORY}: {error}"))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(SUFFIX) {
+            let text = fs::read_to_string(entry.path())
+                .map_err(|error| format!("cannot read {FIXTURE_DIRECTORY}/{name}: {error}"))?;
+            let _old = files.insert(name, text);
+        }
+    }
+    assert!(files.keys().all(|name| name.len() > SUFFIX.len()), "every snapshot names its rule");
+    Ok(files)
+}
+
+/// What [`sync`] does with the snapshots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Compare only.
+    Check,
+    /// Write the fresh snapshots, unless they loosen the committed ones.
+    Update,
+    /// Write the fresh snapshots, loosenings included.
+    UpdateLoosening,
+}
+
+/// What [`sync`] found and did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SyncReport {
+    /// The snapshot files that differ from fresh ones, are missing or have no rule.
+    pub stale: Vec<String>,
+    /// How the fresh snapshots loosen the committed ones ([`loosenings`]).
+    pub loosenings: Vec<String>,
+    /// Whether the fresh snapshots were written.
+    pub written: bool,
+}
+
+/// Compares the committed snapshots of the tree at `root` with fresh ones from the tidy that
+/// runs here and, as `mode` says, writes the fresh ones and removes those of ids that are gone.
+/// [`Mode::Update`] writes nothing when the fresh ones loosen the committed ones.
+///
+/// # Errors
+///
+/// Returns what failed: the fixtures cannot be read, or a snapshot cannot be read or written.
+pub(crate) fn sync(root: &Path, mode: Mode) -> Result<SyncReport, String> {
+    let fresh = generate(root)?;
+    let files: BTreeMap<String, String> = fresh
+        .iter()
+        .map(|(rule_id, snapshot)| (format!("{rule_id}{SUFFIX}"), render(rule_id, snapshot)))
+        .collect();
+    let old = committed(root)?;
+    let names: BTreeSet<&String> = files.keys().chain(old.keys()).collect();
+    let stale: Vec<String> =
+        names.into_iter().filter(|name| files.get(*name) != old.get(*name)).cloned().collect();
+    let mut base = Snapshots::new();
+    let mut report = SyncReport { stale, ..SyncReport::default() };
+    for (name, text) in &old {
+        let rule_id = name.strip_suffix(SUFFIX).expect("a committed snapshot ends in the suffix");
+        match parse(rule_id, text) {
+            Ok(snapshot) => drop(base.insert(rule_id.to_owned(), snapshot)),
+            Err(problem) => report.loosenings.push(format!(
+                "{FIXTURE_DIRECTORY}/{name} cannot be read ({problem}), so whether this loosens \
+                 it is not known"
+            )),
+        }
+    }
+    report.loosenings.extend(loosenings(&base, &fresh));
+    let allowed = mode == Mode::UpdateLoosening || report.loosenings.is_empty();
+    if mode != Mode::Check && allowed && !report.stale.is_empty() {
+        write(root, &files, &old)?;
+        report.written = true;
+    }
+    assert!(
+        report.stale.is_sorted_by(|first, second| first < second),
+        "stale files are sorted, once"
+    );
+    Ok(report)
+}
+
+/// Writes `files` into the fixture directory of `root`, and removes the files of `old` that
+/// `files` does not hold.
+fn write(
+    root: &Path,
+    files: &BTreeMap<String, String>,
+    old: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let directory = root.join(FIXTURE_DIRECTORY);
+    for (name, text) in files.iter().filter(|(name, text)| old.get(*name) != Some(*text)) {
+        fs::write(directory.join(name), text)
+            .map_err(|error| format!("cannot write {FIXTURE_DIRECTORY}/{name}: {error}"))?;
+    }
+    for name in old.keys().filter(|name| !files.contains_key(*name)) {
+        fs::remove_file(directory.join(name))
+            .map_err(|error| format!("cannot remove {FIXTURE_DIRECTORY}/{name}: {error}"))?;
+    }
+    assert!(files.keys().all(|name| directory.join(name).is_file()), "every file is written");
+    Ok(())
+}
+
+/// `cargo xtask ratchet snapshot [--update [--loosen]]`: checks or writes the snapshots.
+///
+/// Exits 0 when they are current or were written, 1 when they are stale or an update would
+/// loosen them, and 2 when the command line is wrong or something cannot be read or written.
+pub fn run(options: &[&str]) -> ExitCode {
+    let mode = match options {
+        [] => Mode::Check,
+        ["--update"] => Mode::Update,
+        ["--update", "--loosen"] | ["--loosen", "--update"] => Mode::UpdateLoosening,
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match sync(&crate::workspace_root(), mode) {
+        Ok(report) => {
+            let lines = messages(mode, &report);
+            for line in &lines {
+                eprintln!("{line}");
+            }
+            if lines.is_empty() || report.written { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+        }
+        Err(problem) => {
+            eprintln!("ratchet snapshot: {problem}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// What to print about `report`: for a check, one line per stale file; in every mode, one line
+/// per loosening, saying how to fix it; for an update, one line on what it wrote.
+fn messages(mode: Mode, report: &SyncReport) -> Vec<String> {
+    if report.stale.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    if mode == Mode::Check {
+        lines.extend(report.stale.iter().map(|name| {
+            format!(
+                "{FIXTURE_DIRECTORY}/{name}: error[snapshot]: does not match what tidy reports; \
+                 run `{UPDATE}` (ADR-20261204-1253)"
+            )
+        }));
+    }
+    let (level, advice) = match mode {
+        Mode::UpdateLoosening if report.written => ("warning", "written with `--loosen`"),
+        Mode::Check | Mode::Update | Mode::UpdateLoosening => (
+            "error",
+            "an update refuses it; if the loosening is deliberate, it needs `--loosen`, an ADR \
+             and the code owner (ADR-0022, point 8)",
+        ),
+    };
+    lines.extend(
+        report
+            .loosenings
+            .iter()
+            .map(|loosening| format!("{level}[snapshot]: {loosening}; {advice}")),
+    );
+    match (report.written, mode) {
+        (true, _) => {
+            lines.push(format!("ratchet snapshot: wrote {} file(s)", report.stale.len()));
+        }
+        (false, Mode::Update | Mode::UpdateLoosening) => {
+            lines.push(
+                "ratchet snapshot: the update loosens the snapshots; it wrote nothing".into(),
+            );
+        }
+        (false, Mode::Check) => {}
+    }
+    assert!(!lines.is_empty(), "a stale snapshot is always reported");
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use super::{
+        Mode, Outcome, Pairs, SUFFIX, Snapshots, generate, loosenings, parse, render, sync,
+    };
+    use crate::ratchet::corpus::FIXTURE_DIRECTORY;
+    use crate::tidy;
+    use crate::tidy::scratch::Scratch;
+
+    // Goal: the committed snapshots are what this tree's tidy reports on its fixtures, with
+    // this tree's table rows; a stale one fails here, in `just check` and in Bazel's unit test.
+    #[test]
+    fn the_committed_snapshots_are_current() {
+        let report = sync(&crate::workspace_root(), Mode::Check).expect("the snapshots read");
+        assert!(!report.written, "a check writes nothing");
+        assert!(
+            report.stale.is_empty() && report.loosenings.is_empty(),
+            "stale snapshots {:?}, loosening {:?}; run `cargo xtask ratchet snapshot --update`",
+            report.stale,
+            report.loosenings
+        );
+    }
+
+    // Goal: a snapshot file reads back as what it was written from, for every rule.
+    #[test]
+    fn snapshots_round_trip() {
+        let snapshots = generate(&crate::workspace_root()).expect("the fixtures read");
+        assert!(snapshots.len() > 30, "every rule has a snapshot");
+        for (rule_id, snapshot) in &snapshots {
+            let text = render(rule_id, snapshot);
+            assert_eq!(
+                &parse(rule_id, &text).expect("a written snapshot reads"),
+                snapshot,
+                "{text}"
+            );
+        }
+        assert!(parse("a", "rule Source\nfires a.rs x y\n").is_err(), "a line number is a number");
+        assert!(parse("a", "fires\n").is_err(), "a line names its path");
+        assert!(parse("a", "ban PATH_BANS Everywhere libm -\n").is_err(), "a ban names its lists");
+    }
+
+    // Goal: a case is checked at its own path and, if it fires, at the class paths where it
+    // reports anything, each a path that tidy's walk reads; a case whose check reads the tree is
+    // left to the ratchet.
+    #[test]
+    fn cases_are_checked_at_fixed_paths() {
+        let root = crate::workspace_root();
+        for directory in super::CLASS_DIRECTORIES {
+            let path = Path::new(directory).join("snapshot.rs");
+            assert!(tidy::is_walked(&root, &path), "tidy's walk reads {directory}");
+        }
+        let snapshots = generate(&root).expect("the fixtures read");
+        let libm = &snapshots["direct-libm"];
+        let home = (Outcome::Fires, super::HOME.to_owned());
+        assert!(libm.cells.contains_key(&home), "{libm:?}");
+        assert_eq!(libm.homes[&Outcome::Fires], "crates/kernels/src/example.rs", "{libm:?}");
+        let tooling = (Outcome::Fires, "xtask/src/snapshot.rs".to_owned());
+        assert!(libm.cells[&tooling].iter().any(|(rule, _)| rule == "direct-libm"), "{libm:?}");
+        assert_eq!(libm.bans.len(), 1, "its path ban");
+        let adr = &snapshots["adr-number"];
+        assert!(adr.tree.contains(&Outcome::Fires) && adr.cells.is_empty(), "{adr:?}");
+        let passing = &snapshots["unbounded-loop"];
+        assert_eq!(
+            passing.cells.keys().filter(|(outcome, _)| *outcome == Outcome::Passes).count(),
+            1,
+            "a passing case is checked at its own path only"
+        );
+    }
+
+    /// The generated snapshots of this tree, changed by `change`, and the loosenings found from
+    /// the unchanged ones to the changed ones.
+    fn loosened(change: impl FnOnce(&mut Snapshots)) -> Vec<String> {
+        let base = generate(&crate::workspace_root()).expect("the fixtures read");
+        let mut head = base.clone();
+        change(&mut head);
+        loosenings(&base, &head)
+    }
+
+    // Goal: what only adds, and a fixture moved to another virtual path, is no loosening; a lost
+    // pair, a changed passing case, a lost case left to the ratchet, a lost id and a widened ban
+    // are, each said in its message.
+    #[test]
+    fn loosenings_are_found() {
+        let grown = loosened(|head| {
+            let snapshot = head.get_mut("unbounded-loop").expect("the rule");
+            let _moved = snapshot.homes.insert(Outcome::Fires, "crates/base/src/x.rs".to_owned());
+            let cell = snapshot.cells.values_mut();
+            let _new = cell.into_iter().next().expect("a cell").insert(("extra".to_owned(), 1));
+            let _absent = head.insert("new-rule".to_owned(), super::Snapshot::default());
+        });
+        assert!(grown.is_empty(), "{grown:?}");
+        let lost = loosened(|head| {
+            let snapshot = head.get_mut("unbounded-loop").expect("the rule");
+            let home = (Outcome::Fires, super::HOME.to_owned());
+            snapshot.cells.get_mut(&home).expect("its firing case").clear();
+        });
+        assert!(
+            lost.len() == 1 && lost[0].contains("no longer reports unbounded-loop:"),
+            "{lost:?}"
+        );
+        let changed = loosened(|head| {
+            let snapshot = head.get_mut("unbounded-loop").expect("the rule");
+            let home = (Outcome::Passes, super::HOME.to_owned());
+            let _new = snapshot
+                .cells
+                .get_mut(&home)
+                .expect("its passing case")
+                .insert(("x".to_owned(), 2));
+        });
+        assert!(changed.len() == 1 && changed[0].contains("now x:2"), "{changed:?}");
+        let gone = loosened(|head| drop(head.remove("adr-number")));
+        assert!(gone.iter().any(|message| message.contains("fires case of `adr-number` is gone")));
+        let row = "`adr-number` is registered in the base and not in the head";
+        assert!(gone.iter().any(|message| message.contains(row)), "its row: {gone:?}");
+        let widened = loosened(|head| {
+            let ban = &mut head.get_mut("direct-libm").expect("the ban").bans[0];
+            ban.allowed.push("crates/solver".to_owned());
+        });
+        assert!(widened.len() == 1 && widened[0].contains("as well"), "{widened:?}");
+    }
+
+    // Goal: a firing case left to the ratchet may become a case at its own path that reports its
+    // rule; one that reports nothing there, or only another rule, is a loosening.
+    #[test]
+    fn a_tree_case_keeps_its_rule() {
+        let at_home = |reported: &[(&str, u32)]| {
+            let pairs: Pairs =
+                reported.iter().map(|&(rule, line)| (rule.to_owned(), line)).collect();
+            loosened(move |head| {
+                let snapshot = head.get_mut("adr-number").expect("the rule");
+                assert!(snapshot.tree.remove(&Outcome::Fires), "its firing case reads the tree");
+                let home = (Outcome::Fires, super::HOME.to_owned());
+                let _cell = snapshot.cells.insert(home, pairs);
+            })
+        };
+        let kept = at_home(&[("adr-number", 3)]);
+        assert!(kept.is_empty(), "its own rule at its own path: {kept:?}");
+        for silent in [at_home(&[]), at_home(&[("unbounded-loop", 3)])] {
+            assert!(
+                silent.len() == 1 && silent[0].contains("does not report `adr-number`"),
+                "{silent:?}"
+            );
+        }
+    }
+
+    // Goal: an update writes fresh snapshots and removes those of ids that are gone, but refuses a
+    // loosening unless told to; a check only reports.
+    #[test]
+    fn an_update_refuses_a_loosening() {
+        let scratch = Scratch::new("snapshot-update");
+        let source = crate::workspace_root().join(FIXTURE_DIRECTORY);
+        for entry in fs::read_dir(&source).expect("the fixtures list") {
+            let name = entry.expect("an entry").file_name().to_string_lossy().into_owned();
+            let text = fs::read_to_string(source.join(&name)).expect("a fixture reads");
+            scratch.write(&format!("{FIXTURE_DIRECTORY}/{name}"), &text);
+        }
+        let file = scratch.root().join(FIXTURE_DIRECTORY).join(format!("unbounded-loop{SUFFIX}"));
+        let current = fs::read_to_string(&file).expect("the snapshot reads");
+        let claimed = format!("{current}fires home claimed 9\n");
+        fs::write(&file, &claimed).expect("the scratch tree is writable");
+        let orphan = scratch.root().join(FIXTURE_DIRECTORY).join(format!("gone{SUFFIX}"));
+        fs::write(&orphan, "rule Source\n").expect("the scratch tree is writable");
+        let checked = sync(scratch.root(), Mode::Check).expect("the check runs");
+        assert_eq!(checked.stale, [format!("gone{SUFFIX}"), format!("unbounded-loop{SUFFIX}")]);
+        assert_eq!(checked.loosenings.len(), 2, "{:?}", checked.loosenings);
+        let refused = sync(scratch.root(), Mode::Update).expect("the update runs");
+        assert!(!refused.written && fs::read_to_string(&file).unwrap_or_default() == claimed);
+        let written = sync(scratch.root(), Mode::UpdateLoosening).expect("the update runs");
+        assert!(written.written && fs::read_to_string(&file).unwrap_or_default() == current);
+        assert!(!orphan.exists() && !Path::new(&orphan).is_file(), "the orphan is removed");
+        let again = sync(scratch.root(), Mode::Update).expect("the update runs");
+        assert!(again.stale.is_empty() && !again.written, "{again:?}");
+        let pair = "fires home unbounded-loop 6\n";
+        assert!(current.contains(pair), "{current}");
+        fs::write(&file, current.replacen(pair, "", 1)).expect("the scratch tree is writable");
+        let grown = sync(scratch.root(), Mode::Update).expect("the update runs");
+        assert!(grown.loosenings.is_empty() && grown.written, "a pair more is no loosening");
+        assert_eq!(fs::read_to_string(&file).unwrap_or_default(), current, "written");
+    }
+}

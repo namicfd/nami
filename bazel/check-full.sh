@@ -12,24 +12,45 @@
 # Each part reports its own failures; the script runs all three and fails if any failed. The
 # extra flags, such as --config=ci, go to each invocation. BAZEL names the bazel to run,
 # bazel/bazel.sh unless set.
+#
+# When CHECK_FULL_STATUS_FILE is set, the script writes to that file one line per part,
+# `<part> <bazel's exit code>`, for the parts `check`, `dylint` and `test-checked`, in that
+# order; the file is replaced, not appended to. The script's own exit code does not change,
+# except that it fails at once, before any part, when it cannot write the file. The home
+# runner's cache builder reads it to tell a test that failed (Bazel's exit code 3, after which
+# the build and the passing tests are still cached) from a build or download that broke
+# (ADR-20261204-1907).
 set -uo pipefail
 
 bazel="${BAZEL:-$(dirname "${BASH_SOURCE[0]}")/bazel.sh}"
+status_file="${CHECK_FULL_STATUS_FILE:-}"
+# Bazel never sees the variable: the cache builder sets it and the CI job does not, so in
+# Bazel's client environment it could make their cache keys differ (ADR-20261204-1907, point 6).
+unset CHECK_FULL_STATUS_FILE
+if [[ -n "$status_file" ]]; then
+  : > "$status_file" || exit 1
+fi
 failed=()
 
 run() {
-  local name="$1"
-  shift
+  local part="$1"
+  local name="$2"
+  shift 2
   echo "check-full: $name" >&2
-  if ! "$bazel" "$@"; then
+  local code=0
+  "$bazel" "$@" || code=$?
+  if [[ -n "$status_file" ]]; then
+    echo "$part $code" >> "$status_file"
+  fi
+  if [[ $code -ne 0 ]]; then
     failed+=("$name")
   fi
 }
 
-run "check and deny" test //... --config=check "$@"
+run check "check and deny" test //... --config=check "$@"
 # taskui is left out, as `just dylint` leaves it out: gpui does not build on the nightly.
-run "dylint" build --config=dylint "$@" -- //... -//apps/...
-run "test-checked" test //... --config=release-checked "$@"
+run dylint "dylint" build --config=dylint "$@" -- //... -//apps/...
+run test-checked "test-checked" test //... --config=release-checked "$@"
 
 if [[ ${#failed[@]} -gt 0 ]]; then
   echo "check-full: failed: ${failed[*]}" >&2

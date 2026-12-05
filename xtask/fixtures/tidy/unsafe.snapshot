@@ -1,0 +1,42 @@
+# What tidy reports on the cases of `unsafe`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires crates/solver/src/example.rs
+home passes crates/alloc-guard/src/example.rs
+fires crates/base/src/snapshot.rs unsafe 8
+fires crates/base/src/snapshot.rs unsafe 11
+fires crates/base/src/snapshot.rs unsafe 13
+fires crates/base/src/snapshot.rs unsafe 15
+fires crates/kernels/src/snapshot.rs unsafe 8
+fires crates/kernels/src/snapshot.rs unsafe 11
+fires crates/kernels/src/snapshot.rs unsafe 13
+fires crates/kernels/src/snapshot.rs unsafe 15
+fires crates/kernels/tests/snapshot.rs unsafe 8
+fires crates/kernels/tests/snapshot.rs unsafe 11
+fires crates/kernels/tests/snapshot.rs unsafe 13
+fires crates/kernels/tests/snapshot.rs unsafe 15
+fires crates/reference/src/snapshot.rs unsafe 8
+fires crates/reference/src/snapshot.rs unsafe 11
+fires crates/reference/src/snapshot.rs unsafe 13
+fires crates/reference/src/snapshot.rs unsafe 15
+fires crates/solver/src/snapshot.rs unsafe 8
+fires crates/solver/src/snapshot.rs unsafe 11
+fires crates/solver/src/snapshot.rs unsafe 13
+fires crates/solver/src/snapshot.rs unsafe 15
+fires home unsafe 8
+fires home unsafe 11
+fires home unsafe 13
+fires home unsafe 15
+fires lints/src/snapshot.rs unsafe 8
+fires lints/src/snapshot.rs unsafe 11
+fires lints/src/snapshot.rs unsafe 13
+fires lints/src/snapshot.rs unsafe 15
+fires xtask/src/snapshot.rs unsafe 8
+fires xtask/src/snapshot.rs unsafe 11
+fires xtask/src/snapshot.rs unsafe 13
+fires xtask/src/snapshot.rs unsafe 15
+fires xtask/tests/snapshot.rs unsafe 8
+fires xtask/tests/snapshot.rs unsafe 11
+fires xtask/tests/snapshot.rs unsafe 13
+fires xtask/tests/snapshot.rs unsafe 15
+passes home -

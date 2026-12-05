@@ -1,0 +1,46 @@
+# What tidy reports on the cases of `usize`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires crates/solver/src/example.rs
+home passes crates/solver/src/example.rs
+fires crates/alloc-guard/src/snapshot.rs usize 5
+fires crates/alloc-guard/src/snapshot.rs usize 9
+fires crates/alloc-guard/src/snapshot.rs usize 14
+fires crates/alloc-guard/src/snapshot.rs usize 17
+fires crates/alloc-guard/src/snapshot.rs usize 19
+fires crates/alloc-guard/tests/snapshot.rs usize 5
+fires crates/alloc-guard/tests/snapshot.rs usize 9
+fires crates/alloc-guard/tests/snapshot.rs usize 14
+fires crates/alloc-guard/tests/snapshot.rs usize 17
+fires crates/alloc-guard/tests/snapshot.rs usize 19
+fires crates/base/src/snapshot.rs usize 5
+fires crates/base/src/snapshot.rs usize 9
+fires crates/base/src/snapshot.rs usize 14
+fires crates/base/src/snapshot.rs usize 17
+fires crates/base/src/snapshot.rs usize 19
+fires crates/kernels/src/snapshot.rs usize 5
+fires crates/kernels/src/snapshot.rs usize 9
+fires crates/kernels/src/snapshot.rs usize 14
+fires crates/kernels/src/snapshot.rs usize 17
+fires crates/kernels/src/snapshot.rs usize 19
+fires crates/kernels/tests/snapshot.rs usize 5
+fires crates/kernels/tests/snapshot.rs usize 9
+fires crates/kernels/tests/snapshot.rs usize 14
+fires crates/kernels/tests/snapshot.rs usize 17
+fires crates/kernels/tests/snapshot.rs usize 19
+fires crates/reference/src/snapshot.rs usize 5
+fires crates/reference/src/snapshot.rs usize 9
+fires crates/reference/src/snapshot.rs usize 14
+fires crates/reference/src/snapshot.rs usize 17
+fires crates/reference/src/snapshot.rs usize 19
+fires crates/solver/src/snapshot.rs usize 5
+fires crates/solver/src/snapshot.rs usize 9
+fires crates/solver/src/snapshot.rs usize 14
+fires crates/solver/src/snapshot.rs usize 17
+fires crates/solver/src/snapshot.rs usize 19
+fires home usize 5
+fires home usize 9
+fires home usize 14
+fires home usize 17
+fires home usize 19
+passes home -

@@ -1,0 +1,8 @@
+# What tidy reports on the cases of `cargo-locked`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires .github/workflows/example.yml
+home passes .github/workflows/example.yml
+fires home cargo-locked 11
+fires home cargo-locked 14
+passes home -
