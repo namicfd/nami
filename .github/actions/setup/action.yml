@@ -12,8 +12,9 @@ inputs:
     description: >-
       The pinned tools the job runs, separated by spaces: any of just, cargo-nextest,
       cargo-deny, cargo-gamma and cargo-dylint (which brings dylint-link). Each set has a
-      tools cache of its own, so a job never restores another job's smaller set.
-    default: just cargo-nextest cargo-deny cargo-gamma cargo-dylint
+      tools cache of its own. The default leaves out cargo-gamma, which only the nightly's
+      mutation jobs run (ADR-20261204-1926), so that no other job builds it.
+    default: just cargo-nextest cargo-deny cargo-dylint
   save-build:
     description: >-
       'false' for a job that restores a build cache but never saves one: a build too large to

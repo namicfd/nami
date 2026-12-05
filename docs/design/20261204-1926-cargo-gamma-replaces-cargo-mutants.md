@@ -71,9 +71,11 @@ proxy: "let's go with option 1 for now until we have the mutant under better con
      `cargo install --locked cargo-gamma@0.8.0`, which checks the downloaded `.crate` against
      the index. 0.9.0 is evaluated in a change of its own; any bump states the new version and
      checksum.
-   - The setup action installs it in place of cargo-mutants, and `cargo xtask doctor` checks
-     its version. The home runner's image holds it once the maintainer rebuilds the image;
-     until then a job there installs it itself, about 2 min 20 s in the trial.
+   - The setup action installs it in place of cargo-mutants, only in the jobs that ask for it: its
+     default tool set leaves it out, and only the nightly's two mutation jobs ask, so no other job
+     builds it. `cargo xtask doctor` checks its version. The home runner's image holds it once the
+     maintainer rebuilds the image; until then a mutation job there installs it itself, about 2 min
+     20 s in the trial.
    - **Bazel** does not fetch it: mutation testing stays on cargo (`bazel/README.md`).
    - It is a dev tool. gamma injects its runtime crate `cargo-gamma-rt` into its scratch copy's
      manifests and lockfile only, so `Cargo.lock`, `deny.toml` and ADR-0014's `unsafe` rule are
@@ -160,6 +162,13 @@ proxy: "let's go with option 1 for now until we have the mutant under better con
     "unexpected argument '--locked' found") and has no `--cargo-arg`, so no form of it could pass.
     Its `cargo metadata` may then update `Cargo.lock` in the checkout of the job that plans the
     shards, which builds nothing after it.
+13. **`ratchet (head)` asks the setup action for `cargo-dylint` only,** the one pinned tool its
+    observation runs. The tools cache is saved only on `main`, so after any pin change, as this
+    ADR's, a merge group's job on GitHub's runners finds no tools cache and builds its tools from
+    source. In this ADR's first merge-group run the default set, gamma included, took the setup step
+    11 min 48 s, and the observation did not finish within the job's 15 minutes. cargo-dylint and
+    dylint-link took 1 min 46 s of that, so the job keeps its 15 minutes, which ADR-0022 point 5 and
+    ADR-20261203-0937 point 8 fit into the merge queue's 30.
 
 ## Enforcement
 

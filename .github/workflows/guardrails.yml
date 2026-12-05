@@ -197,6 +197,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          # The observation runs only `cargo dylint` of the pinned tools, so a cold tools cache,
+          # after any pin change, builds only it within this job's 15 minutes.
+          tools: cargo-dylint
       - name: Check out the base next to the PR
         env:
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
