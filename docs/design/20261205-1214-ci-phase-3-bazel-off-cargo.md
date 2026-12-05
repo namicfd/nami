@@ -137,6 +137,15 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
        pull request could save into its own ref by changing its workflow; that reaches only
        its own non-required `taskui (macos)`. The Linux gate reads only the host's cache, as
        today.
+     - *The ratchet at home only reads the host's cache.* Each job's machine gets the cache
+       as a copy-on-write layer that is thrown away with it (ADR-20261204-1907, point 5), so
+       nothing `ratchet (head)`, `ratchet` or `base gate` builds there reaches another job.
+       Within `ratchet (head)`, the head's xtask builds with no disk cache in an output base
+       of its own (`bazel/ratchet.sh`; ADR-20261204-1907, point 9); the judge `ratchet`
+       builds only the base, `main`'s code, in a machine of its own. What leaves a job is the
+       `ratchet-observations` artifact, which the judge and `ratchet-review.yml` read as data
+       with the base's code (ADR-0022), never as a cache. The host's cache builder alone
+       writes the cache, from `main`.
      - *Machinery:* a restore step in both macOS jobs, a save step in the macOS gate, and
        Bazel's disk-cache size limit (`--experimental_disk_cache_gc_max_size`, from Bazel 7.4)
        so that the archive stays well inside the 10 GB. No account, key, environment or
@@ -217,7 +226,12 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
     2. **The remaining cargo checks on Bazel,** each when its Bazel form passes: the lints'
        UI tests; check-pr; the ratchet and `base gate`, with a merge group's ratchet jobs
        moved home; `ratchet (canonical diffs)`, moved home; forks' `gate (bazel)` on
-       `ubuntu-latest`; and xtask's commands in the jobs of point 8.
+       `ubuntu-latest`; and xtask's commands in the jobs of point 8. At home the canonical
+       diffs keep clear of the host's own nightly work, its image builds from 00:30 to
+       01:30 UTC and its cold run and image switch from 02:00 to 03:30 UTC, which
+       `post-merge.yml`'s one cron, `17 3 * * *`, falls in: they get a cron of their own,
+       `17 4 * * *`, and an `if:` on `github.event.schedule`, while the mutants keep 03:17,
+       from which their rotation counts its nights.
     3. **Measure, then revisit point 5:** the macOS jobs' warm and cold times and restored
        archive, the cold times of the Linux jobs that stay on GitHub's runners, and the home
        pool's load with the merge groups' ratchet jobs on it.
@@ -242,7 +256,11 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
 - **The merge queue leans more on the home pool:** a merge group's
   `ratchet (head)` and `ratchet` wait for home slots beside `gate (bazel)`, within the
   queue's 30 minutes. ADR-20261205-0356 already made the queue depend on the pool; this adds
-  two jobs to each group.
+  two jobs to each group. Two merge groups building at once take 6 jobs, the home pool's 6
+  slots, and pull requests' jobs wait behind them. The runner side watches first; if pull
+  requests wait more than about 5 minutes, its levers are one merge group building at a
+  time, `ratchet (head)` back on GitHub's runners, or 8 slots. Nothing is built for this
+  in advance.
 - **The jobs that stay on GitHub's Linux runners build xtask with Bazel from nothing,** each
   run, toolchains and crates included. Today the key jobs, `review (select)` and
   `ratchet-review.yml`'s judge build cold with cargo already, while `pr body` and
