@@ -5,13 +5,14 @@
 # STABLE_ keys rebuild what reads them when they change.
 #
 # Dirty is defined as under cargo (ADR-20261205-1758): a tracked file differs from the
-# commit, or an untracked file exists that git does not ignore. `--no-optional-locks` keeps git
-# from rewriting the index. A git error fails the script, and with it the build: the
-# assignments below run under `set -e`.
+# commit, or an untracked file exists that git does not ignore. `--untracked-files=normal`
+# overrides a user's `status.showUntrackedFiles=no`, and `--no-optional-locks` keeps git from
+# rewriting the index. A git error fails the script, and with it the build: the assignments
+# below run under `set -e`.
 set -euo pipefail
 
 commit="$(git --no-optional-locks rev-parse HEAD)"
-changes="$(git --no-optional-locks status --porcelain)"
+changes="$(git --no-optional-locks status --porcelain --untracked-files=normal)"
 if [[ -n "${changes}" ]]; then
     dirty=true
 else

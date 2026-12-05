@@ -99,8 +99,9 @@ inside the main checkout, git would find that checkout's repository and report i
 `false` from `bazel/workspace_status.sh`, which `.bazelrc` runs on every build; otherwise the
 literal `unstamped`, so that builds and tests without `--stamp` stay cached when the commit
 changes. Dirty is defined as under cargo: a tracked file differs from the commit, or an
-untracked file exists that git does not ignore (`git status --porcelain` prints anything). The
-script fails, and the build with it, on a git error or outside a git checkout. Every
+untracked file exists that git does not ignore (`git status --porcelain
+--untracked-files=normal` prints anything, whatever the user's `status.showUntrackedFiles`).
+The script fails, and the build with it, on a git error or outside a git checkout. Every
 `build.rs` is code-owned (`.github/CODEOWNERS`, ADR-20261205-1758).
 
 So `//xtask` is xtask's binary and `//crates/kernels` the kernels library. (`cargo xtask`
