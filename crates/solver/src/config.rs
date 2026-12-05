@@ -64,8 +64,8 @@ pub enum Kind {
     /// ν ≤ 1, and ν ≤ 0 would never advance the run.
     Courant,
     /// A signal speed: a finite float that is not zero, of either sign. At zero the time step
-    /// ν Δx / |a| is not a number; a speed so small that the step overflows is for the code
-    /// that computes the step to refuse.
+    /// ν Δx / |a| is infinite; a speed so small that the step overflows to infinity is for the
+    /// code that computes the step to refuse.
     Speed,
     /// A number of cells: an integer from 1 to `u32::MAX`, since counts are `u32` (ADR-0002).
     Cells,
@@ -967,8 +967,8 @@ fn parse_scalar(token: &str, place: Place<'_>) -> Result<Value, ConfigError> {
         _ => {
             let problem = format!("`{}` is not a value nami reads", echo(token));
             let fix = "write a string in quotes, a decimal integer, a float with a decimal point \
-                       or an exponent, `inf`, `true` or `false`; underscores, other bases and \
-                       dates are not in nami's subset";
+                       or an exponent, `true` or `false`; underscores, other bases and dates \
+                       are not in nami's subset";
             return Err(ConfigError::new(Reason::Syntax, place, &problem, Fix(fix)));
         }
     };
@@ -999,7 +999,7 @@ fn parse_float(token: &str, place: Place<'_>) -> Result<Value, ConfigError> {
     let parsed = token.parse::<f64>();
     let Some(float) = parsed.ok().filter(|float| float.is_finite()) else {
         let problem = format!("`{token}` is beyond the range of a 64-bit float");
-        let fix = "write a float of magnitude below 1.8e308";
+        let fix = "write a float of magnitude at most 1.7976931348623157e308";
         return Err(ConfigError::new(Reason::Syntax, place, &problem, Fix(fix)));
     };
     // A literal that is not zero must not read as zero: that would change the value silently.
@@ -1011,8 +1011,8 @@ fn parse_float(token: &str, place: Place<'_>) -> Result<Value, ConfigError> {
         let fix = "write a float of magnitude at least 5e-324, or write zero as `0.0`";
         return Err(ConfigError::new(Reason::Syntax, place, &problem, Fix(fix)));
     }
-    if digit_nonzero {
-        assert!(float.abs() > 0.0, "a literal that is not zero reads as a float that is not zero");
+    if float.is_sign_positive() {
+        assert!(!token.starts_with('-'), "a float written with a minus reads as negative");
     }
     if float.is_sign_negative() {
         assert!(token.starts_with('-'), "a negative float is written with a minus");
@@ -1137,6 +1137,12 @@ mod tests {
         Key { name: "output.enabled", kind: Kind::Boolean, meaning: "whether to write outputs" },
     ];
 
+    /// A schema with a key three segments deep, for the innermost header of a missing key.
+    const NESTED: &[Key] = &[
+        Key { name: "a.b.c", kind: Kind::Integer, meaning: "a nested key" },
+        Key { name: "a.d", kind: Kind::Integer, meaning: "a key beside it" },
+    ];
+
     /// A configuration that `SCHEMA` accepts. The comments give the line numbers.
     const VALID: &str = concat!(
         "# Advection along x.\n", // 1
@@ -1213,8 +1219,8 @@ mod tests {
     }
 
     // Goal: a missing key is reported with its name, its meaning, where to add it and what to
-    // write. Method: remove a key below an existing header, a whole table, and a key outside
-    // any table.
+    // write. Method: remove a key below an existing header, a key whose innermost header is
+    // its table's parent, a whole table, and a key outside any table.
     #[test]
     fn a_missing_key_names_the_key_and_the_fix() {
         let below_header = refused(&replaced("courant = 0.45\n", ""), &[], Reason::Missing);
@@ -1231,6 +1237,18 @@ mod tests {
              `advection.speed = ` and a finite float that is not zero before the first table \
              header",
         );
+
+        // The fix names the line below the innermost header that holds the key.
+        let nested =
+            |text: &str| Config::parse(Input { file: "run.toml", text, overrides: &[] }, NESTED);
+        let inner = nested("# Only a.d.\n[a]\nd = 1\n").expect_err("a.b.c is missing");
+        assert_eq!(
+            &*inner.message,
+            "run.toml:2: `a.b.c` (a nested key) is missing: add `b.c = ` and an integer below \
+             this header",
+        );
+        let fixed = nested("# Only a.d.\n[a]\nd = 1\nb.c = 2\n").expect("the line is valid");
+        assert_eq!(fixed.integer("a.b.c"), 2);
 
         let root = refused(&replaced("name = \"pulse\"\n", ""), &[], Reason::Missing);
         assert!(root.starts_with("run.toml: `name` (the run's name) is missing"), "{root}");
@@ -1446,7 +1464,15 @@ mod tests {
 
         // The fix for a float beyond range names a value that a float key accepts.
         let overflow = refused(&replaced("end = 2.5e-1", "end = 1e400"), &[], Reason::Syntax);
-        assert!(overflow.ends_with("write a float of magnitude below 1.8e308"), "{overflow}");
+        assert!(overflow.ends_with("magnitude at most 1.7976931348623157e308"), "{overflow}");
+        // Rounding up to infinity counts as beyond range too.
+        let rounded =
+            refused(&replaced("end = 2.5e-1", "end = 1.7976931348623159e308"), &[], Reason::Syntax);
+        assert!(rounded.contains("beyond the range of a 64-bit float"), "{rounded}");
+        // No fix names `inf`, which every key refuses.
+        let infinity = refused(&replaced("end = 2.5e-1", "end = Inf"), &[], Reason::Syntax);
+        assert!(infinity.starts_with("run.toml:13: `Inf` is not a value nami reads"), "{infinity}");
+        assert!(!infinity.contains("`inf`"), "{infinity}");
         // A zero written with an exponent beyond range is still zero.
         let zero = read(&replaced("end = 2.5e-1", "end = 0.0e-400"), &[]).expect("zero");
         assert_eq!(zero.float("time.end").to_bits(), 0_u64);
