@@ -480,7 +480,7 @@
           "REPO_MAPPING:rules_rust+,rules_cc rules_cc+",
           "REPO_MAPPING:rules_rust+,rules_rust rules_rust+",
           "FILE:@@//Cargo.lock f510d4f891edfb1988baf92dc3becd6891279dd8937312fb1282256b0b91031e",
-          "FILE:@@//Cargo.toml a13f04635609274aeba3635a0a4dd05bdc4c000696176b63fa81f1c56cb84450",
+          "FILE:@@//Cargo.toml 02126afcf1798c63d9429c29a2a245fd232f5ed2ea77bf3a479bd5145a77273c",
           "FILE:@@//crates/alloc-guard/Cargo.toml 28468f6df886c10e5a0d4958030b56714bb18f8c532e477cd206f4ce78250969",
           "FILE:@@//crates/base/Cargo.toml b1b1f32124d0d48c80dfae3b4d7adb709a1c29fcafb00f3819951afd00f8420f",
           "FILE:@@//crates/kernels/Cargo.toml 1dde357c27932a0aee96b93414c8838a92718b539b090f547963b149381f81e1",
