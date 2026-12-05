@@ -1519,7 +1519,10 @@ fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<
 /// command with the permissions allowed for it, and runs no program but the mint, `rm`,
 /// `export`, `trap` and `echo`.
 fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<String> {
-    let allowed = [("queue failed", r#"{"issues":"write","contents":"write"}"#)];
+    let allowed = [
+        ("queue failed", r#"{"issues":"write"}"#),
+        ("queue failed", r#"{"issues":"write","contents":"write"}"#),
+    ];
     let value = |key: &str| vars.iter().find(|entry| entry.key == key).map(|entry| entry.value);
     let words: Vec<&str> = script.iter().flat_map(|line| line.split_whitespace()).collect();
     let commands = xtask_commands(&words);
@@ -2175,7 +2178,7 @@ mod tests {
             "      - name: cargo xtask queue failed",
             "        env:",
             "          NAMI_AGENT_APP: ci",
-            "          NAMI_AGENT_PERMISSIONS: '{\"issues\":\"write\",\"contents\":\"write\"}'",
+            "          NAMI_AGENT_PERMISSIONS: '{\"issues\":\"write\"}'",
             "        run: |",
             "          NAMI_FILING_TOKEN=$(xtask/agent-token.sh)",
             "          cargo xtask queue failed --run 1",
@@ -2462,7 +2465,9 @@ mod tests {
             |from: &str, target: &str| key_job_lines(&ci_key_workflow().replace(from, target));
         assert_eq!(with("NAMI_AGENT_APP: ci", "NAMI_AGENT_APP: reviewer"), [10]);
         assert_eq!(with("NAMI_AGENT_APP: ci", "NAMI_AGENT_APP: 'ci'"), none);
-        assert_eq!(with(",\"contents\":\"write\"", ""), [10]);
+        assert_eq!(with("\"write\"}", "\"write\",\"contents\":\"write\"}"), none);
+        assert_eq!(with("\"write\"}", "\"write\",\"actions\":\"write\"}"), [10]);
+        assert_eq!(with("{\"issues\":\"write\"}", "{}"), [10]);
         assert_eq!(with("queue failed --run", "issue file --run"), [10]);
         assert_eq!(with("--run 1", "--run 1\n          cargo xtask queue failed"), [10]);
         assert_eq!(with("--run 1", "--run 1\n          gh issue list"), [10]);
