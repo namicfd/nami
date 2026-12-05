@@ -125,20 +125,25 @@ This PR changes two other plans, only as far as this plan needs:
 
 - strict-rust: `rustdoc-gate` gains the dependency on `taskui-task-model`;
 - tracking-view: a note at the top of `taskui-model`'s section says that after
-  `taskui-task-model` it reads `task_model::...` instead of `xtask::...`, and that its fixture
-  gives its claims as data, not as git branches. Its tasks do not change.
+  `taskui-task-model` merges it reads `task_model::...` instead of `xtask::...`, and that its
+  fixture gives its claims as data, not as git branches. The wording of its acceptance test
+  `states_match_a_hand_written_fixture` changes to match; `claims::list` itself stays covered by
+  xtask's `xtask/tests/task_claims.rs`. Its `tasks.json` entry does not change.
 
 ## Rules for every task
 
 - **Fail hard, with one way.** A missing program is "command not found". A wrong sha256 fails
-  the fetch. There is no fallback to the host's tool, no "if installed" branch and no switch
-  between the old and new way.
+  the fetch. There is no fallback to the host's tool, no "if installed" branch and no new switch
+  between the old and new way. The one interim is named in `hermetic-test-tools`: per target,
+  the existing `rustup` parameter keeps the rustup tests on their old environment until
+  `hermetic-rust-tools` removes it. Each target runs one way, and nothing falls back.
 - **No side by side.** The PR that adds the hermetic way removes the old one: the `cpio` copy,
   the `*_rustup` targets, `RUSTUP_ENV`, the `rustup` and `external` tags. The short gaps between
   tasks are named in the task that opens them, with the task that closes them.
 - **The xtask tests' code stays as it is.** The wrappers give the tests the environment they
   need: a scratch `HOME` with no git configuration, the pinned tools on `PATH`. If a test cannot
-  pass that way, the PR says why and changes the test as little as it can.
+  pass that way, the PR says why and changes only the test's environment, never an expected
+  value.
 - **Nothing is skipped.** Every test that runs today still runs in `bazel test //...`. Each PR
   lists the test targets before and after, and the counts of tests each target ran.
 - **Document the result.** `bazel/README.md`, sections "xtask's tests" and "Known limits", says
@@ -175,18 +180,20 @@ coreutils, for example `cp -L --parents` per file. The copy still takes only the
 and leaves out the binaries and the tool trees below. The wrappers use only base programs, which
 the copy loop and `run_one` already do apart from `cpio`.
 
-**The tools.** Pin `git`, `bash` and `openssl`, and any other program outside the base that a
-test runs (for example `kill`, which a test starts, unless the base's packages provide it, or
-`jq`, if `xtask/tests/agent_token.rs` reaches it), as Ubuntu 24.04 packages from
-`snapshot.ubuntu.com`. Pin each by URL and sha256 in `MODULE.bazel`, together with every library
+**The tools.** Pin `git`, `bash`, `openssl` and `jq`, which `xtask/agent-token.sh` runs and
+`xtask/tests/agent_token.rs` runs that script; `kill`, which `xtask/src/hook.rs` runs to stop a
+process group (`kill -KILL -- <group>`, the program, not bash's builtin); and any other program
+outside the base that a test runs, as Ubuntu 24.04 packages from `snapshot.ubuntu.com`. Pin each by URL and sha256 in `MODULE.bazel`, together with every library
 they load beyond glibc. One repository rule in `bazel/` unpacks them into one tree and exposes
 its `bin` directory.
 
-These are pinned build-time tools under ADR-20261204-1031, point 2, and of the kind it already
-allows: like cargo-deny's release binary, each is a prebuilt program downloaded by URL, checked
-by sha256 and never linked into a nami crate. A package format with its libraries is a way to
-download such a program, not a new kind of tool such as a second language's toolchain. The code
-owner reviews the `MODULE.bazel` edit and can ask for an ADR there.
+Whether these need an ADR is the code owner's question, when they review the `MODULE.bazel`
+edit. ADR-20261204-1031, point 2, allows pinned build-time tools by an edit of `MODULE.bazel`,
+and asks for an ADR for a new kind of tool, such as a second language's toolchain. This plan's
+view is that they are the kind it allows: like cargo-deny's release binary, each is a prebuilt
+program downloaded by URL, checked by sha256 and never linked into a nami crate. The PR asks the
+question explicitly. If the code owner judges them a new kind, the task waits for `miri`, which
+owns `docs/design`, and adds the policy ADR.
 
 **The environment.** The wrappers run each test with:
 
@@ -328,23 +335,26 @@ taskui test ever needs a program, that program is pinned like the xtask tests' t
 It states the exception with its reason, and the lavapipe spike's result that kept it. This
 section is the provisional path, awaiting that spike: if the spike finds lavapipe and pinned
 fonts cheap enough, a lavapipe task replaces the taskui exception here, and the guard then allows
-no exception at all.
+no exception at all. **This task does not start until this plan records the spike's result and
+the maintainer's choice that follows from it.** The planner adds that record, with the task or
+the confirmed exception, when the spike reports.
 
 **The guard.** `no_test_reads_the_host_environment` in `xtask/tests/bazel_hermetic.rs`. It reads
 every `*.bzl` and `BUILD.bazel` file of the checkout (those below `bazel/dylint/` and
-`bazel/deny/` included), `.bazelrc`, and the scripts in `bazel/` that pass Bazel flags
-(`bazel.sh` with the flags it writes into `.bazelrc.local`, `check.sh`, `check-full.sh`,
-`ratchet.sh`, `measure.sh`). Its `INTEGRATION` entry in `xtask/BUILD.bazel` declares those
-files as its data. It fails on:
+`bazel/deny/` included), `.bazelrc`, the scripts in `bazel/` that pass Bazel flags (`bazel.sh`
+with the flags it writes into `.bazelrc.local`, `check.sh`, `check-full.sh`, `ratchet.sh`,
+`measure.sh`), and the workflows in `.github/workflows/`, whose `run:` steps can pass flags too.
+Its `INTEGRATION` entry in `xtask/BUILD.bazel` declares those files as its data. It fails on:
 
 - `env_inherit`;
 - the tags `no-remote`, `no-remote-exec`, `no-remote-cache`, `no-cache`, `external`, `local`,
   `no-sandbox` and `requires-network`;
 - `local = True`;
 - a `--test_env`, `--action_env` or `--host_action_env` that passes a host variable through (a
-  name without a value);
-- any test rule (`sh_test`, `rust_test` or another `*_test`) that neither sets its own `PATH`
-  nor runs through one of the scripts that build the base-only `PATH`. This covers
+  name without a value), or that names `PATH` or `HOME`, with or without a value;
+- any test rule (`sh_test`, `rust_test` or another `*_test`) whose `PATH` is neither empty nor
+  the base-only directory that the shared script in `bazel/` builds: a test that sets
+  `PATH = "/usr/bin:/bin"` fails, as does one that sets none and so gets Bazel's. This covers
   `cargo_package`'s tests and `deny_test` as well as any new test.
 
 The one exception is taskui's tag, which the test names. The test scans text, so a tag assembled
@@ -359,7 +369,9 @@ that is also run on short planted texts, one per banned form, each of which must
 
 - `no_test_reads_the_host_environment`, as above, on the checkout.
 - `the_guard_fires_on_every_banned_form`: the guard's checker, run on one planted text per
-  banned form above, reports each one, and reports nothing on a clean text.
+  banned form above, reports each one, and reports nothing on a clean text. The planted forms
+  include a test rule with `PATH = "/usr/bin:/bin"`, `--test_env=PATH=/usr/bin`,
+  `--action_env=HOME` and such a flag in a workflow's `run:` step.
 - `taskui_tests_are_the_one_local_exception`: `bazel/cargo_package.bzl` tags the tests of
   `taskui` `no-remote`, and no other package's. Today it fails: nothing tags them.
 
@@ -380,9 +392,10 @@ twice.
   `cargo xtask task` behaves as before.
 - **Rule code stays in xtask.** The checks that report tidy violations (`plan-files`,
   `plan-stage`, `tasks-json`, `task-graph`, `task-owner-paths`, `plan-section`) stay in
-  `xtask/src/task/plan.rs`. The loader in `task-model` returns its own errors, which xtask turns
-  into those violations, so `tidy::Violation` and `issue::ID_PREFIX` stay where they are and the
-  tidy rules do not change.
+  `xtask/src/task/plan.rs`. The loader in `task-model` returns its own error type (file, line,
+  rule id and message), which xtask's wrapper of the loader turns into `tidy::Violation`s. The
+  check that a task id does not start with `issue-` (ADR-0021) stays in that wrapper too, so
+  `issue::ID_PREFIX` keeps one source in xtask, and the tidy rules do not change.
 - **It stays guarded like xtask.** The moved code includes what `task check-pr` and tidy use to
   read plans, and what the ratchet, the review and the queue use to parse JSON. So
   `/task-model/ @cxkoda` goes in `.github/CODEOWNERS`, `task-model/` in AGENTS.md's protected

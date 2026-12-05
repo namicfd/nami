@@ -196,9 +196,10 @@ nightly that builds gpui (`lints-nightly-port`).
 
 ### taskui-model
 
-Since `taskui-task-model` (plan hermetic-bazel), taskui depends on `task-model`, not xtask: read
-every `xtask::...` below as `task_model::...`. taskui's tests run with no `PATH`, so the fixture
-gives its claims as data, not as git branches.
+After `taskui-task-model` (plan hermetic-bazel) merges, taskui depends on `task-model`, not
+xtask: read every `xtask::...` below as `task_model::...`. taskui's tests run with no `PATH`, so
+the fixture gives its claims as data, not as git branches; `claims::list` itself is tested in
+`xtask/tests/task_claims.rs`.
 
 - `model.rs`: a `Board` of plans and tasks, built from `xtask::task::plan::load`,
   `xtask::task::claims::list` and `xtask::task::states`, so done, claimed, ready and blocked never
