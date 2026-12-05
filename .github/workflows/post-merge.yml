@@ -140,8 +140,8 @@ jobs:
           # A failed listing stops the step.
           # The listing names the mutants that a `gamma::skip` comment suppresses too.
           # gamma reads each workspace's Cargo metadata offline, which needs every crate in the
-          # lockfile downloaded: the build cache may hold the root workspace's, never those of
-          # `lints/`. Fetched as the shards fetch them, failing if `Cargo.lock` is not current.
+          # lockfile downloaded, and the restored build cache need not hold every crate of either
+          # lockfile. Fetched as the shards fetch them, failing if `Cargo.lock` is not current.
           cargo fetch --locked
           (cd lints && cargo fetch --locked)
           count='[.[] | select(.suppression == null)] | length'
