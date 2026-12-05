@@ -9,7 +9,18 @@
 # overrides a user's `status.showUntrackedFiles=no`, and `--no-optional-locks` keeps git from
 # rewriting the index. A git error fails the script, and with it the build: the assignments
 # below run under `set -e`.
+#
+# Bazel runs the script in the workspace root. Git searches upward for a repository, so a tree
+# with no `.git` of its own, such as an exported tree placed inside a checkout, would report the
+# outer checkout's commit and status: the script fails unless the root has a `.git` (a
+# directory, or a worktree's file).
 set -euo pipefail
+
+if [[ ! -e .git ]]; then
+    echo "workspace_status.sh: ${PWD} has no .git; build from a git checkout or worktree" \
+        "(git would search the parent directories and could report another tree's commit)" >&2
+    exit 1
+fi
 
 commit="$(git --no-optional-locks rev-parse HEAD)"
 changes="$(git --no-optional-locks status --porcelain --untracked-files=normal)"
