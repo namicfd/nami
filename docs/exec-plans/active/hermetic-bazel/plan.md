@@ -5,7 +5,7 @@
 Every Bazel test reads only its declared inputs, so that it can run on any machine, locally or
 by remote execution, and so that a cached result from one machine can be trusted on another. The
 maintainer decided on 2026-12-05 that the tests must be made hermetic (#545). This plan does that
-in four PRs.
+in five PRs.
 
 The BuildBuddy remote-execution spike of 2026-12-05 found what is not hermetic today. On a stock
 Ubuntu 24.04 image, the crates built and their tests passed, but these did not:
@@ -15,7 +15,7 @@ Ubuntu 24.04 image, the crates built and their tests passed, but these did not:
 | Every xtask test, `//:tidy_*` and `//:fmt_check` | `bazel/xtask_test.sh` and `bazel/checkout_test.sh` copy the declared data with `cpio`, which the image lacks | `hermetic-test-tools` |
 | The xtask tests that run `git`, `bash` or `openssl` | they take them from the host's `/usr/bin` | `hermetic-test-tools` |
 | `unit_test_rustup`, `clippy_fixtures_rustup`, `crate_graph_rustup`, `style_guide_examples_rustup`, `task_passes_rustup` and `//:fmt_check` | they run rustup's cargo, clippy, rustfmt and nextest, and whatever `RUSTC_WRAPPER` the host's cargo configuration sets (one failed through the host's sccache) | `hermetic-rust-tools` |
-| taskui's unit tests | they need a Vulkan driver and fonts | `hermetic-guard` keeps them local-only, openly |
+| taskui's unit tests | they need a Vulkan driver and fonts, and take Mesa's and the fonts from the host | `hermetic-taskui-lavapipe` |
 
 A related cost is that `apps/taskui` depends on `//xtask:xtask_lib`, so every xtask edit relinks
 the GUI app and its tests in two configurations. That is about half of what a fresh runner
@@ -34,8 +34,8 @@ that choice. Nothing in this plan assumes R2, BuildBuddy or neither. The tasks m
 hermetic, which any of them needs. The cache and executor settings are not part of this plan
 (see Out of scope).
 
-**#545.** This plan is part of #545. The last of its tasks to merge, `taskui-task-model`, says
-`Fixes #545`.
+**#545.** This plan covers every point of #545, and its tasks do the work, so the PR that adds
+it closes the issue.
 
 ## What hermetic means here
 
@@ -57,21 +57,14 @@ Nothing else. In particular, the test process gets no `PATH`, `HOME`, `RUSTUP_HO
 program outside the base and the pinned tools is not found, so the test fails hard and names the
 program. It never falls back to whatever the host has.
 
-One exception stays, and is stated openly: **taskui's tests** need a Vulkan driver and fonts,
-and nothing else from the host. Pinning those would mean Mesa's software Vulkan driver with the
-LLVM library it loads, the Vulkan loader, fontconfig, a font and their libraries: many packages
-and a large download, all for the tests of a local viewer. After `taskui-task-model`, those tests
-rerun only when taskui or gpui change. So they stay local-only: they run in every
-`bazel test //...` as now, with an empty `PATH`, and are tagged `no-remote`, so that they are
-neither executed remotely nor shared through a remote cache. A test in `hermetic-guard` names this
-exception as the only one allowed, so a second one cannot be added quietly.
-
-**This exception is provisional, awaiting the lavapipe spike.** #545 proposes Mesa's software
-Vulkan driver and a font as Bazel inputs instead. The maintainer would like everything hermetic,
-and accepts the exception only if that turns out to be a major pain (2026-12-05, through his
-proxy). A short spike runs taskui's tests under Bazel on lavapipe with pinned fonts. If it shows
-that this is cheap enough, a lavapipe task replaces the exception in `hermetic-guard`; otherwise
-the exception stands as written here.
+**No exception, taskui's tests included.** They need a Vulkan driver and fonts, and those
+become pinned inputs too: Mesa's software Vulkan driver (lavapipe), the Vulkan loader, a font
+and their libraries, which the test process loads (`hermetic-taskui-lavapipe`). A pinned driver
+loaded into a test process counts as a pinned tool. The maintainer would like everything
+hermetic, and would have accepted a local-only exception for taskui only if this were a major
+pain (2026-12-05, through his proxy). The lavapipe spike of 2026-12-05 found it cheap: 39
+pinned Ubuntu packages and a few environment variables. So no test is tagged `no-remote`, and
+the guard allows no exception.
 
 **Git at the workspace root.** Since #544, `bazel/workspace_status.sh` runs as Bazel's
 `--workspace_status_command` and fails unless git's top level is the workspace root. So every
@@ -84,9 +77,9 @@ them, not Bazel.
 ## Order
 
 ```
-hermetic-test-tools ── hermetic-rust-tools ──┐
-miri (strict-rust) ──────────────────────────┴── hermetic-guard ──┐
-bans-and-file-rules (strict-rust) ────────────────────────────────┴── taskui-task-model
+hermetic-test-tools ── hermetic-taskui-lavapipe ── hermetic-rust-tools ──┐
+miri (strict-rust) ──────────────────────────────────────────────────────┴── hermetic-guard
+hermetic-guard, bans-and-file-rules (strict-rust) ── taskui-task-model
 taskui-task-model ── rustdoc-gate (strict-rust)
 ```
 
@@ -94,15 +87,18 @@ taskui-task-model ── rustdoc-gate (strict-rust)
 (its section says why); the diagram shows the case without one.
 
 - **The Bazel tasks run in series.** They all change `bazel/`, `xtask/BUILD.bazel` and
-  `xtask/tests/bazel_hermetic.rs`, and the first two also `MODULE.bazel` and
+  `xtask/tests/bazel_hermetic.rs`, and the first three also `MODULE.bazel` and
   `MODULE.bazel.lock`. All of them wait for the code owner anyway, so the plans README would merge
   them into one task if a reviewer could read the result in one sitting. Pinned system packages,
-  rustup over Bazel's toolchains, the guard and its policy ADR together are too much for that.
-  `hermetic-test-tools` comes first: it is the smaller change, and it alone makes every xtask
-  test but the rustup ones, and tidy's three checks, run on a stock image.
+  a pinned Vulkan driver, rustup over Bazel's toolchains, the guard and its policy ADR together
+  are too much for that. `hermetic-test-tools` comes first: it is the smaller change, and it
+  alone makes every xtask test but the rustup ones, and tidy's three checks, run on a stock
+  image. `hermetic-taskui-lavapipe` follows it, because it reuses its rule for Ubuntu packages.
+  The two later tasks also change `bazel/` and `MODULE.bazel`, so `hermetic-rust-tools` waits
+  for it.
 - **`hermetic-guard` waits for `miri` too.** Its policy ADR goes in `docs/design`, which `miri`
   (strict-rust) owns, and tidy requires that tasks which may run at the same time own disjoint
-  paths. Until it merges, taskui's tests are untagged, as they are today: a known gap that this
+  paths. Until it merges, nothing stops a new test from reading the host: a known gap that this
   task closes.
 - **`taskui-task-model` comes last.** It also changes `MODULE.bazel` (a new workspace
   manifest), `xtask/BUILD.bazel` and `docs/design`. It changes `apps/taskui/src`, the root
@@ -115,6 +111,7 @@ taskui-task-model ── rustdoc-gate (strict-rust)
   and strict-rust should not slip.
 - **Every task touches protected paths, so each waits for the code owner:**
   - `hermetic-test-tools`: `bazel/`, `MODULE.bazel`, `MODULE.bazel.lock`, `xtask/`;
+  - `hermetic-taskui-lavapipe`: `bazel/`, `MODULE.bazel`, `MODULE.bazel.lock`, `xtask/`;
   - `hermetic-rust-tools`: `bazel/`, `MODULE.bazel`, `MODULE.bazel.lock`, the root
     `BUILD.bazel`, `xtask/`;
   - `hermetic-guard`: `bazel/`, `xtask/`, `docs/design/`;
@@ -169,6 +166,8 @@ This PR changes two other plans, only as far as this plan needs:
   match the cached ones. It is still needed for the repository rules, which see `PATH` and
   `CARGO_TARGET_DIR`. Other open tasks own `ci.yml`, so `hermetic-rust-tools` files a docs issue
   for the comment that it makes stale, and does not edit the file.
+- **taskui's tests under cargo,** in `ci.yml`'s and `post-merge.yml`'s cargo jobs, which keep
+  installing Mesa and a font on the runner. Only Bazel's tests are made hermetic.
 
 ## Tasks
 
@@ -254,7 +253,53 @@ script as the test binary:
 The PR also reports `bazel test //...` passing on the agents' machine, whose `/usr/bin` has
 `git`, `cpio` and `openssl`, and the targets and test counts before and after.
 
-**Out of scope:** the rustup tests (next task); taskui.
+**Out of scope:** taskui's driver and fonts (next task); the rustup tests
+(`hermetic-rust-tools`).
+
+### hermetic-taskui-lavapipe
+
+Give taskui's tests a pinned Vulkan driver and font, so that under Bazel they load nothing from
+the host but glibc.
+
+**The packages.** Pin 39 Ubuntu 24.04 packages from `snapshot.ubuntu.com`, each by URL and
+sha256 in `MODULE.bazel`: `mesa-vulkan-drivers` 25.2.8, `libvulkan1`, `fonts-dejavu-core`,
+`libegl1` and `libglvnd0`, with every library they load, but not `libc6`. They are unpacked with
+Bazel 9's own `.deb` extraction, by the rule for Ubuntu packages that `hermetic-test-tools`
+added, into a tree of their own. Its glob keeps only the lavapipe driver, its library and its
+`lvp_icd` manifest, of the drivers that `mesa-vulkan-drivers` ships. The driver needs glibc
+2.38 or later, within the base.
+
+**The environment.** `bazel/cargo_package.bzl` sets it for the tests of the package `taskui`,
+on Linux only: tidy's `build-file-form` refuses `test_env` in a package's `BUILD.bazel`, so it
+cannot go in `apps/taskui/BUILD.bazel`. macOS does not change: its taskui job runs cargo.
+
+- `LD_LIBRARY_PATH`: the tree's library directories, derived through the runfiles, never from
+  the repository's canonical name;
+- `VK_DRIVER_FILES` and `VK_ICD_FILENAMES`: the tree's `lvp_icd` manifest;
+- `VK_LOADER_LAYERS_DISABLE=~implicit~`, so that no layer from the host loads;
+- `XDG_DATA_DIRS=/nonexistent` and `__EGL_VENDOR_LIBRARY_FILENAMES` set to a path that does not
+  exist, so that neither the Vulkan loader nor libglvnd reads the host's manifests;
+- `MESA_SHADER_CACHE_DISABLE=true`, so that Mesa writes no cache to `HOME`;
+- `FONTCONFIG_FILE`: a `fonts.conf` that the rule generates, whose fonts directory is relative,
+  in the tree.
+
+**CI.** `gate (bazel)` runs on the home runner's image and has no Mesa step, so `ci.yml` does
+not change. The cargo jobs in `ci.yml` and `post-merge.yml` keep their Mesa steps, because
+cargo runs taskui's tests with the host's driver (Out of scope).
+
+**Acceptance** (in `xtask/tests/bazel_hermetic.rs`):
+
+- `taskui_tests_get_only_the_pinned_driver_and_fonts`: `bazel/cargo_package.bzl` gives the tests
+  of `taskui`, on Linux, exactly the variables above with the values above, every path among
+  them inside the pinned tree or one that does not exist, and no other package's tests get
+  them. The tree's `lvp_icd` manifest names a library inside the tree.
+
+The PR also reports `bazel test //apps/taskui/...` passing in a container without Mesa, Vulkan
+or fonts installed, with an `strace -f -e trace=openat` (or equivalent) of the run that shows
+that the only libraries and data files opened from the host are glibc's (the kernel's files
+under `/proc`, `/sys` and `/dev` aside).
+
+**Out of scope:** the rustup tests (next task).
 
 ### hermetic-rust-tools
 
@@ -334,29 +379,20 @@ task does not, because `docs/design` belongs to `miri` until then.
 
 ### hermetic-guard
 
-Make taskui's tests the one named local-only exception, record it in a policy ADR, and add the
-test that keeps every other test hermetic.
-
-**taskui.** `bazel/cargo_package.bzl` tags the tests of the package `taskui`, and only those,
-`no-remote`, with the reason next to the tag. They keep the empty `PATH` that
-`hermetic-rust-tools` gave them: the exception covers the Vulkan driver and fonts only. If a
-taskui test ever needs a program, that program is pinned like the xtask tests' tools.
+Record in a policy ADR that every Bazel test is hermetic, with no local-only exception, and add
+the test that keeps it so.
 
 **The policy ADR** (`cargo xtask adr new --policy`) amends ADR-20261204-1907:
 
 - point 6, which lists `RUSTUP_ENV` as the only variables a test inherits: no test inherits a
   variable any more;
 - point 7, which says the rustup tests carry `no-remote`, that `task_passes_rustup` is never
-  cached, and that no other test gets a tag for this. Now taskui's tests are the one test set
-  tagged `no-remote`, every other test result depends only on declared inputs and the base, and
+  cached, and that no other test gets a tag for this. Now no test is tagged `no-remote`, every
+  test result depends only on declared inputs and the base, and
   `no_test_reads_the_host_environment` keeps it so.
 
-It states the exception with its reason, and the lavapipe spike's result that kept it. This
-section is the provisional path, awaiting that spike: if the spike finds lavapipe and pinned
-fonts cheap enough, a lavapipe task replaces the taskui exception here, and the guard then allows
-no exception at all. **This task does not start until this plan records the spike's result and
-the maintainer's choice that follows from it.** The planner adds that record, with the task or
-the confirmed exception, when the spike reports.
+It also says that a pinned driver loaded into a test process, such as taskui's lavapipe, counts
+as a pinned tool.
 
 **The guard.** `no_test_reads_the_host_environment` in `xtask/tests/bazel_hermetic.rs`. It reads
 every `*.bzl` and `BUILD.bazel` file of the checkout (those below `bazel/dylint/` and
@@ -379,12 +415,12 @@ with the flags it writes into `.bazelrc.local`, `check.sh`, `check-full.sh`, `ra
   `checkout_test`, `deny_test` and `cargo_package`'s tests, which those two tasks give
   `PATH = ""`, as well as any new test. The one rule it allows without that is `rust_doc_test`
   in `bazel/cargo_package.bzl`: rules_rust 0.75.0 gives it no `env` attribute, so no rule can
-  set it, and it gets Bazel's `PATH`. This task's ADR names that gap beside taskui's exception;
-  `hermetic-rust-tools` makes the doc tests use the pinned toolchains' rustdoc and linker.
+  set it, and it gets Bazel's `PATH`. This task's ADR names that gap; `hermetic-rust-tools`
+  makes the doc tests use the pinned toolchains' rustdoc and linker.
 
-The one exception is taskui's tag, which the test names. The test scans text, so a tag assembled
-from pieces gets past it. That would be a deliberate act, not an honest mistake
-(ADR-20261202-1638), and the test's module doc says so as a known limit.
+The guard allows no exception: no test is tagged `no-remote`, taskui's included. The test scans
+text, so a tag assembled from pieces gets past it. That would be a deliberate act, not an
+honest mistake (ADR-20261202-1638), and the test's module doc says so as a known limit.
 
 By the time this task runs, `hermetic-rust-tools` has removed every form the guard bans, so the
 guard on the real tree alone would also pass if it checked nothing. So its checker is a function
@@ -399,8 +435,9 @@ that is also run on short planted texts, one per banned form, each of which must
   `--test_env=PATH=/usr/bin`, `--action_env=HOME`, and such a flag in a workflow's `run:` step
   and in a composite action's. The clean texts include an `xtask_test`-style rule with
   `PATH = ""`.
-- `taskui_tests_are_the_one_local_exception`: `bazel/cargo_package.bzl` tags the tests of
-  `taskui` `no-remote`, and no other package's. Today it fails: nothing tags them.
+- `no_test_is_tagged_no_remote`: no `*.bzl` or `BUILD.bazel` file of the checkout tags a test
+  `no-remote`, `bazel/cargo_package.bzl` and taskui's tests included. Today it fails: the
+  `*_rustup` targets carry the tag, until `hermetic-rust-tools` removes it.
 
 **Also:** update `bazel/README.md`'s Known limits.
 
@@ -468,4 +505,3 @@ tracking-view plan says so.
 
 The PR also reports what an xtask-only edit rebuilds before and after, for example with
 `bazel build //... --explain`. taskui's binary and test binaries must no longer be among them.
-Its description says `Fixes #545`.
