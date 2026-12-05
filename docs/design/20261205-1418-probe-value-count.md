@@ -15,8 +15,9 @@ ADR-20261204-1031 records, as evidence, that the probe gave "the same seven valu
 builds". Issue #484 found that one of them, the advected state's compensated total, has the
 same golden as the inputs' total, so conservation was checked only through a second copy of
 the input golden. The fix adds a check; a fixed count in the ADR would make that check, and
-each later one, a question of whether it needs an amendment. The maintainer decided on 2026-12-05, on #484, to add the check and to reword the ADR so
-that it does not fix the probe's number of values, and later checks need no amendment.
+each later one, a question of whether it needs an amendment. The maintainer decided on
+2026-12-05, on #484, to add the check and to reword the ADR so that it does not fix the
+probe's number of values, and later checks need no amendment.
 
 ## Decision
 
@@ -44,10 +45,11 @@ what was measured then.
 
 ## Alternatives considered
 
-- **Amend the count to eight.** Lost: the next check would need another amendment, for no
-  safeguard.
-- **Make the new comparison a plain assertion outside the probe's named values.** Lost: the
-  maintainer chose to be explicit; the assertion is part of the probe either way.
+- **Keep a count in ADR-20261204-1031 and amend it with each new check.** Lost: every check
+  would need an amendment, for no safeguard.
+- **Leave the ADR as it is, and keep the new check out of the probe's named values.** Lost:
+  the maintainer chose to be explicit. The new check is a plain `assert_eq!`, not a named
+  `check`, but it is part of the probe all the same.
 
 ## Evidence
 
