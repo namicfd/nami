@@ -14,8 +14,8 @@
 ADR-20261204-1031 records, as evidence, that the probe gave "the same seven values in all six
 builds". Issue #484 found that one of them, the advected state's compensated total, has the
 same golden as the inputs' total, so conservation was checked only through a second copy of
-the input golden. The fix adds an eighth check, which "seven" would have needed an amendment
-for. The maintainer decided on 2026-12-05, on #484, to add the check and to reword the ADR so
+the input golden. The fix adds a check; a fixed count in the ADR would make that check, and
+each later one, a question of whether it needs an amendment. The maintainer decided on 2026-12-05, on #484, to add the check and to reword the ADR so
 that it does not fix the probe's number of values, and later checks need no amendment.
 
 ## Decision
@@ -31,8 +31,9 @@ that it does not fix the probe's number of values, and later checks need no amen
 
 ## Enforcement
 
-The probe runs in `just check` and in CI's cargo and Bazel builds. No mechanism counts its
-checks; there is nothing to count against.
+The gates run the probe under cargo and Bazel in the dev and release-checked profiles. The
+release profile (`bazel/README.md`) and cargo at `-Ctarget-cpu=x86-64` run in no gate: they
+are checked by hand. No mechanism counts the probe's checks; there is nothing to count against.
 
 ## Consequences
 
