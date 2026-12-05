@@ -4,9 +4,17 @@ Cargo finds a package's targets by its layout and takes its dependencies from Ca
 does this macro, so that the two builds cannot drift apart:
 
 - targets, by cargo's discovery: `src/lib.rs` is the library, `src/main.rs` the binary named
-  after the package, and each `tests/<name>.rs` an integration test. A layout that cargo reads
-  and this macro does not model (`src/bin/`, `benches/`, `examples/`, `build.rs`, and
-  `tests/<dir>/main.rs`) fails the build, so a new kind of target cannot go unbuilt by Bazel;
+  after the package, each `tests/<name>.rs` an integration test, and `build.rs` the build
+  script. A layout that cargo reads and this macro does not model (`src/bin/`, `benches/`,
+  `examples/` and `tests/<dir>/main.rs`) fails the build, so a new kind of target cannot go
+  unbuilt by Bazel;
+- the build script, as rules_rust's `cargo_build_script`: its output (`cargo:rustc-env`,
+  `OUT_DIR`, ...) reaches the library, the binary and the integration tests, as cargo's does.
+  It runs in Bazel's sandbox, without the checkout's git, so it is given the lockfile's path
+  in `NAMI_CARGO_LOCK` and `NAMI_BUILD_SYSTEM=bazel`, and the library is given the commit and
+  whether the tree was dirty in `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY` (output headers,
+  ADR-0041). Those two come from `bazel/workspace_status.sh` under `--stamp`, and are the
+  literal `unstamped` otherwise, so that ordinary builds and tests stay cached;
 - crates.io and git dependencies, through crate_universe's `all_crate_deps`, which reads
   Cargo.toml; only path dependencies on other workspace packages are listed by hand, the
   normal ones in `workspace_deps` and the dev-dependencies, which only the tests get, in
@@ -30,6 +38,7 @@ for the protected BUILD files, such as xtask's.
 """
 
 load("@crates//:crates.bzl", "all_crate_deps", "crate_edition")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
 
 # `[workspace.lints]` of Cargo.toml, as rustc and clippy flags (//:workspace_lints).
@@ -40,9 +49,15 @@ UNMODELLED = [
     "src/bin/**",
     "benches/**",
     "examples/**",
-    "build.rs",
     "tests/*/main.rs",
 ]
+
+# The commit and dirty flag of a build, for the library of a package with a build script:
+# Bazel's workspace status under --stamp, the literal `unstamped` otherwise.
+BUILD_INFO = select({
+    "//bazel:stamped": ["//bazel:build_info_stamped.env"],
+    "//conditions:default": ["//bazel:build_info_unstamped.env"],
+})
 
 def cargo_package(
         name,
@@ -81,6 +96,24 @@ def cargo_package(
     deps = all_crate_deps(normal = True) + workspace_deps
     dev_deps = all_crate_deps(normal_dev = True) + workspace_dev_deps
     proc_macro_deps = all_crate_deps(proc_macro = True)
+    has_build_script = bool(native.glob(["build.rs"], allow_empty = True))
+    if has_build_script:
+        cargo_build_script(
+            name = name + "_build_script",
+            srcs = ["build.rs"],
+            crate_name = "build_script_build",
+            pkg_name = name,
+            edition = edition,
+            deps = all_crate_deps(build = True),
+            proc_macro_deps = all_crate_deps(build_proc_macro = True),
+            data = ["//:Cargo.lock"],
+            build_script_env = {
+                "NAMI_BUILD_SYSTEM": "bazel",
+                "NAMI_CARGO_LOCK": "$(execpath //:Cargo.lock)",
+            },
+            lint_config = LINTS,
+        )
+        deps = deps + [":" + name + "_build_script"]
     lib = (name + "_lib") if has_bin else name
     if has_lib:
         rust_library(
@@ -92,6 +125,8 @@ def cargo_package(
             deps = deps,
             proc_macro_deps = proc_macro_deps,
             data = data,
+            rustc_env_files = BUILD_INFO if has_build_script else [],
+            stamp = -1 if has_build_script else 0,
             lint_config = LINTS,
             visibility = ["//visibility:public"],
         )
