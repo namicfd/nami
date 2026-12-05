@@ -29,8 +29,6 @@ const FUSED: u64 = 0x31D3_9C76_398C_D921;
 const UNFUSED: u64 = 0x6CB0_E716_0F09_66A8;
 /// Golden checksum of the state after [`STEPS`] steps of periodic upwind advection.
 const ADVECTED: u64 = 0xE966_AEE3_C2DA_5EEB;
-/// Golden bits of the advected state's compensated total.
-const ADVECTED_TOTAL: u64 = 0x40E7_8207_A453_DED7;
 
 /// Time steps of the advection probe.
 const STEPS: u32 = 100;
@@ -52,7 +50,8 @@ fn inputs() -> Pencil {
     values
 }
 
-/// FNV-1a over the bits of `values`: equal checksums mean equal bits, up to a collision.
+/// A checksum of the bits of `values`, with FNV-1a's offset basis and prime but over whole
+/// 64-bit words, not bytes: equal checksums mean equal bits, up to a collision.
 fn checksum(values: &[f64]) -> u64 {
     assert!(!values.is_empty(), "a checksum needs values");
     let mut hash = 0xCBF2_9CE4_8422_2325_u64;
@@ -124,11 +123,13 @@ fn mul_add_is_fused_only_where_written() {
     check("unfused", checksum(&unfused), UNFUSED);
 }
 
-// Goal: a hundred conservative updates give the same state, and the same total, in every
-// build.
+// Goal: a hundred conservative updates give the same state in every build, and conserve the
+// compensated total of the inputs to the bit: compared with the inputs' total computed here,
+// not with a second copy of its golden.
 #[test]
 fn advection_matches_golden() {
     let state = advect(inputs());
     check("advected", checksum(&state), ADVECTED);
-    check("advected_total", sum_compensated(&state).to_bits(), ADVECTED_TOTAL);
+    let total = sum_compensated(&inputs()).to_bits();
+    check("advected_total", sum_compensated(&state).to_bits(), total);
 }
