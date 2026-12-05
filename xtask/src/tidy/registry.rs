@@ -278,8 +278,8 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "Every cargo command in a workflow in `.github/workflows/`, in a composite action \
                   in `.github/actions/` and in the `justfile` passes `--locked`, and every \
-                  `cargo mutants` run passes `--cargo-arg=--locked`, so that no build in CI or \
-                  `just` rewrites `Cargo.lock`.",
+                  `cargo mutants` or `cargo gamma` run passes `--cargo-arg=--locked`, so that \
+                  no build in CI or `just` rewrites `Cargo.lock`.",
         detail: "Reads every `.yml` or `.yaml` file directly in `.github/workflows/`, every \
                  `action.yml` or `action.yaml` below `.github/actions/` (the walk enters an \
                  action's directories whatever their names), and the root file named \
@@ -292,10 +292,12 @@ pub const RULES: &[Rule] = &[
                  skipped. Exempt: \
                  `cargo xtask`, whose alias in `.cargo/config.toml` passes `--locked` (the rule \
                  does not read the alias, and the alias locks only xtask's own build, not the \
-                 cargo commands xtask runs: #270), and `cargo mutants --list`, which builds \
-                 nothing. It misses a command inside quotes, as in `\"$(cargo ..)\"` or \
-                 `bash -c 'cargo ..'`, after a backtick or a `;` with no space, after a ` #` \
-                 inside quotes, a YAML-quoted value such as `run: \"cargo ..\"`, an operator \
+                 cargo commands xtask runs: #270), and `cargo mutants --list` and \
+                 `cargo gamma list` (`list` the first word after `gamma` that is no option), \
+                 which build nothing. It misses a command inside quotes, as in \
+                 `\"$(cargo ..)\"` or `bash -c 'cargo ..'`, after a backtick or a `;` with no \
+                 space, after a ` #` inside quotes, a YAML-quoted value such as \
+                 `run: \"cargo ..\"`, an operator \
                  glued to a word, as in `cargo build&&x --locked`, a shell line in a literal \
                  `run` block that starts like a YAML key, such as `foo:cargo test`, a local \
                  action outside `.github/actions/`, such as a root `action.yml`, and an action \
@@ -306,7 +308,8 @@ pub const RULES: &[Rule] = &[
                  continuation line of a block scalar under another key, such as a multi-line \
                  `description`, which it reads as shell. `cargo mutants` hands `--cargo-arg` to \
                  its build and test runs (cargo-mutants 27.1.0, `cargo_argv` in \
-                 `src/cargo.rs`).",
+                 `src/cargo.rs`), and so does `cargo gamma run` (cargo-gamma 0.8.0, \
+                 `--cargo-arg` in `cargo gamma run --help`).",
         reference: "ADR-0001",
     },
     Rule {
