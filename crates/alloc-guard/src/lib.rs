@@ -99,7 +99,9 @@ pub fn assert_no_allocations<R, Operation: FnOnce() -> R>(operation: Operation) 
 ///
 /// The count moves only when [`CountingAllocator`] is the binary's global allocator. Without
 /// it, every count stays at zero and [`assert_no_allocations`] would pass whatever the code
-/// allocates. `black_box` keeps the optimiser from removing the allocation.
+/// allocates. `black_box` asks the optimiser, as a best effort that std does not guarantee, to
+/// keep the allocation; were it removed anyway, the count would not rise and this check would
+/// fail loudly rather than pass.
 fn assert_counting_allocator_installed() {
     let before = allocations_on_this_thread();
     let probe = black_box(Box::new(0_u8));
