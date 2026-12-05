@@ -32,7 +32,7 @@ use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::Path;
 use std::process::{ExitCode, Stdio};
-use std::{fmt, fs};
+use std::{fmt, fs, thread};
 
 use proc_macro2::{TokenStream, TokenTree};
 
@@ -232,9 +232,17 @@ fn blob_texts(root: &Path, objects: &[&str]) -> Result<Vec<String>, String> {
         .map_err(|error| format!("cannot run git cat-file: {error}"))?;
     let input = format!("{}\n", objects.join("\n"));
     let mut stdin = child.stdin.take().ok_or("git cat-file has no stdin")?;
-    stdin.write_all(input.as_bytes()).map_err(|error| format!("cannot write to git: {error}"))?;
-    drop(stdin);
-    let output = child.wait_with_output().map_err(|error| format!("git cat-file: {error}"))?;
+    // Git answers while it reads, so the ids are written from a thread of their own while this
+    // one reads the answers: written first, both pipes fill and each side waits on the other.
+    let (written, answered) = thread::scope(|scope| {
+        let writer = scope.spawn(move || stdin.write_all(input.as_bytes()));
+        let answers = child.wait_with_output();
+        (writer.join(), answers)
+    });
+    written
+        .map_err(|_| "the thread that writes to git panicked".to_owned())?
+        .map_err(|error| format!("cannot write to git: {error}"))?;
+    let output = answered.map_err(|error| format!("git cat-file: {error}"))?;
     if !output.status.success() {
         return Err(format!("git cat-file failed: {}", String::from_utf8_lossy(&output.stderr)));
     }

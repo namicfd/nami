@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::os::unix::fs::symlink;
+use std::path::Path;
 
 use super::compare::compare;
 use super::model::model;
@@ -12,6 +13,7 @@ use super::walk::is_rust;
 use super::{Finding, Label, Lift, findings, label_of, passes};
 use crate::issue::github::{Comment, Edits, GitHub, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
+use crate::task::claims;
 use crate::tidy::scratch::Scratch;
 
 /// The file that the comparison cases put their code in.
@@ -678,3 +680,41 @@ const CAUGHT: [&str; 7] = [
         let handle = std::thread::Builder::new().spawn_scoped(scope, || f());\n\
         assert!(handle.unwrap().join().is_err());\n});",
 ];
+
+/// Runs git with `arguments` in `root`, and returns what it prints; fails if git fails.
+fn git(root: &Path, arguments: &[&str]) -> String {
+    let output = claims::git_command(root, arguments, &[]).output().expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {arguments:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("git prints UTF-8")
+}
+
+// Goal: the base's Rust files are read through one `git cat-file --batch` without a deadlock
+// when both the ids written to git and its answers are larger than a pipe's buffer. Git stops
+// reading ids once its answers fill their pipe, after some 64 blobs of 1 KB, and the ids left
+// over still exceed the buffer of the pipe they are written to.
+#[test]
+fn a_base_larger_than_a_pipe_is_read() {
+    let scratch = Scratch::new("test-integrity-many-blobs");
+    let names: Vec<String> = (0..2_000).map(|index| format!("f{index}.rs")).collect();
+    let padding = "x".repeat(1_000);
+    for (index, name) in names.iter().enumerate() {
+        scratch.write(name, &format!("pub fn f{index}() {{}} // {padding}\n"));
+    }
+    let _: String = git(scratch.root(), &["init", "--quiet"]);
+    let mut arguments = vec!["hash-object", "-w", "--"];
+    arguments.extend(names.iter().map(String::as_str));
+    let ids = git(scratch.root(), &arguments);
+    let objects: Vec<&str> = ids.lines().collect();
+    assert!(objects.len() * 41 > 65_536, "the ids alone are larger than a pipe's buffer");
+    let texts = super::blob_texts(scratch.root(), &objects).expect("git answers for every blob");
+    assert_eq!(texts.len(), names.len(), "one text per blob");
+    let in_order = texts
+        .iter()
+        .enumerate()
+        .all(|(index, text)| text.starts_with(&format!("pub fn f{index}()")));
+    assert!(in_order, "each text is its own blob's, in order");
+}

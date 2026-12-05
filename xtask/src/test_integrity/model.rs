@@ -180,9 +180,10 @@ fn read_all(
 
 /// The gates that enclose each file through the module declarations `declared`, at any depth:
 /// those of every module around a declaration, its file's own included, and of the declaration
-/// itself, passed down to the files it may stand in. A gate travels down at most one
-/// declaration per round, so every chain is done within as many rounds as there are
-/// declarations, cycles included.
+/// itself, passed down to the files it may stand in. A round updates the files in place, so a
+/// gate may cross several declarations in one; after `k` rounds it has reached at least every
+/// file `k` declarations below it. No chain is longer than the declarations, cycles included, so
+/// one round after that many nothing changes.
 fn inherited_gates(declared: &[Declared]) -> BTreeMap<String, BTreeMap<(String, String), Spot>> {
     let mut inherited = BTreeMap::new();
     for _ in 0..=declared.len() {
