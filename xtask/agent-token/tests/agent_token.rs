@@ -565,8 +565,8 @@ fn env_sets_the_variables_that_the_settings_set() {
     fs::remove_dir_all(&directory).unwrap();
 }
 
-// Goal: a credential request longer than the helper reads, with no blank line to end it, is
-// refused instead of answered from its first lines.
+// Goal: a credential request that does not end, with a blank line or the end of the input,
+// within the 64 lines the helper reads is refused instead of answered from its first lines.
 #[test]
 fn a_credential_request_without_its_end_is_refused() {
     let directory = scratch("credential-length");
@@ -579,7 +579,8 @@ fn a_credential_request_without_its_end_is_refused() {
     let (succeeded, output, refusal) =
         run_with(&["git-credential", "get"], &environment, &long, &mut github);
     assert!(!succeeded, "refused: {output}");
-    assert!(refusal.contains("no blank line, which ends it, in its first 64"), "{refusal}");
+    assert!(refusal.contains("does not end"), "{refusal}");
+    assert!(refusal.contains("within its first 64 lines"), "{refusal}");
     assert_eq!(github.mints(), 0, "no token minted");
     let ended = format!("{long}\n");
     let (answered, _, error) =
@@ -590,8 +591,11 @@ fn a_credential_request_without_its_end_is_refused() {
     fs::remove_dir_all(&directory).unwrap();
 }
 
-/// What git sends a credential helper before it talks to GitHub over HTTPS.
-const CREDENTIAL_REQUEST: &str = "protocol=https\nhost=github.com\npath=namicfd/nami.git\n\n";
+/// What git sends a credential helper before it talks to GitHub over HTTPS: its attributes,
+/// ended by the end of the input, with no blank line, as git 2.53 sends them for a fetch from
+/// GitHub (no `path`, since nothing sets `credential.useHttpPath`).
+const CREDENTIAL_REQUEST: &str = "capability[]=authtype\ncapability[]=state\nprotocol=https\n\
+                                  host=github.com\nwwwauth[]=Basic realm=\"GitHub\"\n";
 
 // Goal: `git-credential get` and `env` never hand out a token that a refusal stopped. Each case
 // fails, prints no credential or token, and the fake GitHub mints nothing. Method: a valid key

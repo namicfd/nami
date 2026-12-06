@@ -83,7 +83,7 @@ const HELPER: &str = "!cargo run --quiet --locked --manifest-path \
                       \"$(git rev-parse --show-toplevel)/Cargo.toml\" --package agent-token -- \
                       git-credential";
 
-/// How many lines of git's credential request are read; git sends a handful.
+/// How many lines of git's credential request are read, its end included; git sends a handful.
 const REQUEST_LINES_MAX: u32 = 64;
 
 /// The refusal of a value of `NAMI_AGENT_PERMISSIONS` that is not a JSON object.
@@ -386,7 +386,9 @@ fn git_credential(
         let outcome = input.read_line(&mut read);
         let _bytes: usize =
             outcome.map_err(|error| format!("cannot read git's request: {error}"))?;
-        // Like the shell's `read`, a last line without its newline is not read.
+        // The request ends at a blank line or at the end of the input (git-credential(1)); git
+        // itself sends no blank line. Like the shell's `read`, a last line without its newline
+        // is not read.
         let Some(line) = read.strip_suffix('\n').filter(|line| !line.is_empty()) else {
             ended = true;
             break;
@@ -401,8 +403,8 @@ fn git_credential(
     }
     if !ended {
         return Err(format!(
-            "git's request has no blank line, which ends it, in its first {REQUEST_LINES_MAX} \
-             lines"
+            "git's request does not end, with a blank line or the end of the input, within \
+             its first {REQUEST_LINES_MAX} lines"
         ));
     }
     if protocol != "https" || host != "github.com" {
