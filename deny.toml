@@ -43,6 +43,15 @@ allow = [
   "quote",
   "syn",
   "unicode-ident",
+  # Tooling, xtask only: a process group's kill (ADR-20261206-1448). `cargo deny` checks every
+  # target, so the crates that only some targets build are listed too.
+  "bitflags",
+  "errno",
+  "libc",
+  "linux-raw-sys",
+  "rustix",
+  "windows-link",
+  "windows-sys",
 ]
 allow-workspace = true
 deny = []
