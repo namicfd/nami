@@ -576,6 +576,13 @@ impl<P: Problem> Solver<P> {
                  {courant:e} is unbounded; give the problem a signal speed that is not zero"
             );
         }
+        if speed.is_infinite() {
+            return format!(
+                "the largest signal speed is infinite, so the time step ν Δx / s is zero at \
+                 time.courant = {courant:e} and at any other; the state holds a value whose \
+                 signal speed overflows"
+            );
+        }
         let time_step = courant * spacing / speed;
         if time_step.is_infinite() {
             assert!(time_step > 0.0, "a time step of positive factors overflows upwards");

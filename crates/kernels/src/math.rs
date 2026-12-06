@@ -32,10 +32,7 @@ pub fn sqrt(value: f64) -> f64 {
 pub fn min(first: f64, second: f64) -> f64 {
     assert!(first.is_finite(), "min's first argument must be finite, got {first}");
     assert!(second.is_finite(), "min's second argument must be finite, got {second}");
-    let smaller = if second < first { second } else { first };
-    assert!(smaller <= first, "min returns at most its first argument");
-    assert!(smaller <= second, "min returns at most its second argument");
-    smaller
+    if second < first { second } else { first }
 }
 
 /// The larger of two finite values, `first` when they compare equal.
@@ -52,10 +49,7 @@ pub fn min(first: f64, second: f64) -> f64 {
 pub fn max(first: f64, second: f64) -> f64 {
     assert!(first.is_finite(), "max's first argument must be finite, got {first}");
     assert!(second.is_finite(), "max's second argument must be finite, got {second}");
-    let larger = if second > first { second } else { first };
-    assert!(larger >= first, "max returns at least its first argument");
-    assert!(larger >= second, "max returns at least its second argument");
-    larger
+    if second > first { second } else { first }
 }
 
 #[cfg(test)]
