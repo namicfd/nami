@@ -142,7 +142,8 @@ pub(crate) fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
 }
 
 /// The findings for the head tree at `root` against the files of the base: `base_paths`, every
-/// file's path, and `base_rust`, every Rust file's path and text.
+/// file's path, `base_rust`, every Rust file's path and text, and `base_manifests`, every
+/// manifest's path and text.
 ///
 /// # Errors
 ///
@@ -151,6 +152,7 @@ pub fn findings(
     root: &Path,
     base_paths: &[String],
     base_rust: &[(String, String)],
+    base_manifests: &[(String, String)],
 ) -> Result<Vec<Finding>, String> {
     let tree =
         walk::walk(root).map_err(|error| format!("cannot walk {}: {error}", root.display()))?;
@@ -192,7 +194,8 @@ pub fn findings(
         found.push(Finding::new(removed, 1, message.to_owned(), Lift::Label));
     }
     found.extend(unparsed(base_rust, &head_rust));
-    found.extend(compare::compare(&model::model(base_rust), &model::model(&head_rust)));
+    let packages = compare::packages(base_manifests);
+    found.extend(compare::compare(&model::model(base_rust), &model::model(&head_rust), &packages));
     Ok(found)
 }
 
@@ -224,13 +227,16 @@ fn unparsed(base: &[(String, String)], head: &[(String, String)]) -> Vec<Finding
     found
 }
 
-/// The files of the base: every file's path, and every Rust file's path and text.
+/// The files of the base: every file's path, and every Rust file's and manifest's path and
+/// text.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct BaseTree {
     /// Every file's path, relative to the root.
     pub paths: Vec<String>,
     /// Every Rust file's path and text.
     pub rust: Vec<(String, String)>,
+    /// Every manifest's path and text.
+    pub manifests: Vec<(String, String)>,
 }
 
 /// The files of the commit `base` in the repository at `root`.
@@ -254,15 +260,16 @@ pub fn base_files(root: &Path, base: &str) -> Result<BaseTree, String> {
         let fields: Vec<&str> = header.split(' ').collect();
         if let [_, "blob", object] = fields.as_slice() {
             paths.push(path.to_owned());
-            if walk::is_rust(path) {
+            if walk::is_rust(path) || walk::is_manifest(path) {
                 blobs.push((path.to_owned(), (*object).to_owned()));
             }
         }
     }
     let texts =
         blob_texts(root, &blobs.iter().map(|(_, object)| object.as_str()).collect::<Vec<_>>())?;
-    let rust = blobs.into_iter().map(|(path, _)| path).zip(texts).collect();
-    Ok(BaseTree { paths, rust })
+    let read: Vec<(String, String)> = blobs.into_iter().map(|(path, _)| path).zip(texts).collect();
+    let (rust, manifests) = read.into_iter().partition(|(path, _)| walk::is_rust(path));
+    Ok(BaseTree { paths, rust, manifests })
 }
 
 /// The texts of the git blobs `objects`, in order, read in one `git cat-file --batch`; a blob
@@ -416,7 +423,7 @@ pub fn run(options: &[&str]) -> ExitCode {
 fn checked(root: &Path, base: &str, pull_request: Option<u32>) -> Result<String, String> {
     let way_out = |error: String| format!("test-integrity: {error}\n{}", crate::WAY_OUT);
     let tree = base_files(root, base).map_err(way_out)?;
-    let found = findings(root, &tree.paths, &tree.rust).map_err(way_out)?;
+    let found = findings(root, &tree.paths, &tree.rust, &tree.manifests).map_err(way_out)?;
     if found.is_empty() {
         return Ok(format!("test-integrity: no finding against `{base}`"));
     }
