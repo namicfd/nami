@@ -10,7 +10,9 @@
 //!   of the caller's `PATH` or environment reaches it;
 //! - rustup's and cargo's homes lie below the scratch directory, and the wrapper fails, naming the
 //!   file, when a cargo configuration lies above it;
-//! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base.
+//! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base;
+//! - `cargo_package.bzl` gives taskui's tests, on Linux, the environment that loads the pinned
+//!   lavapipe driver and fonts, and no other package's tests get it: read as text.
 //!
 //! This test runs on Linux, with its pinned trees. On macOS the Bazel gate runs the wrappers
 //! themselves (ADR-20261206-1406, point 5).
@@ -25,6 +27,9 @@ use std::{env, fs, process};
 
 /// The file that lists the base programs and builds the environment.
 const HERMETIC: &str = "bazel/hermetic.sh";
+
+/// The macro that defines each package's tests, and taskui's test environment.
+const CARGO_PACKAGE: &str = "bazel/cargo_package.bzl";
 
 /// The fake test, which serves as the test binary and the xtask binary alike. It lists one test,
 /// and the test records where it ran, its arguments, a copy of its working directory, its
@@ -294,6 +299,46 @@ fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
         assert_eq!(!found.is_empty(), sed, "sed is found only on the base's PATH: {found:?}");
     }
     fake.remove();
+}
+
+// Goal: on Linux, taskui's tests, and no other package's, get exactly the environment that
+// loads the pinned lavapipe driver and fonts, every path in it in the pinned tree or one that
+// does not exist. It reads `bazel/cargo_package.bzl` as text: under cargo, the tree itself
+// does not exist.
+#[test]
+fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
+    let source = read(&xtask::workspace_root().join(CARGO_PACKAGE));
+    let lvp_icd = "$(rootpath @taskui_tools//:root/usr/share/vulkan/icd.d/lvp_icd.json)";
+    let pairs = [
+        ("LD_LIBRARY_PATH", "$(TASKUI_LIBRARY_DIR)"),
+        ("VK_DRIVER_FILES", lvp_icd),
+        ("VK_ICD_FILENAMES", lvp_icd),
+        ("VK_LOADER_LAYERS_DISABLE", "~implicit~"),
+        ("VK_LAYER_PATH", "/nonexistent"),
+        ("XDG_DATA_DIRS", "/nonexistent"),
+        ("XDG_CONFIG_DIRS", "/nonexistent"),
+        ("__EGL_VENDOR_LIBRARY_FILENAMES", "/nonexistent"),
+        ("MESA_SHADER_CACHE_DISABLE", "true"),
+        ("FONTCONFIG_FILE", "$(rootpath @taskui_tools//:root/fonts.conf)"),
+    ];
+    let expected: Vec<(String, String)> =
+        pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+    assert_eq!(string_dict(&source, "TASKUI_TEST_ENV = {"), expected, "taskui's test env");
+    let library = "TASKUI_LIBRARY = \"@taskui_tools//:root/usr/lib/x86_64-linux-gnu/";
+    assert!(source.contains(library), "the library directory is the tree's: {library}");
+    let gated = [
+        "    if name != \"taskui\":\n        return struct(env = None, data = [], toolchains = [])",
+        "        file = by_host(TASKUI_LIBRARY, None),\n        variable = \"TASKUI_LIBRARY_DIR\",",
+        "        env = by_host(TASKUI_TEST_ENV, {}),",
+    ];
+    for line in gated {
+        assert_eq!(source.matches(line).count(), 1, "taskui only, Linux only: {line}");
+    }
+    let uses: Vec<&str> = source
+        .lines()
+        .filter(|line| line.contains("TASKUI_TEST_ENV") && !line.trim_start().starts_with('#'))
+        .collect();
+    assert_eq!(uses.len(), 2, "TASKUI_TEST_ENV is defined and used once: {uses:?}");
 }
 
 /// The fake runfiles tree, base programs and pinned trees, below a scratch directory.
@@ -572,6 +617,26 @@ fn base_list() -> Vec<String> {
     assert!(programs.iter().any(|program| program == "bash"), "bash is in the base");
     assert!(!programs.iter().any(|program| program == "cpio"), "cpio is not in the base");
     programs
+}
+
+/// The entries of the Starlark dict that starts with the line `opening` in `source`, in their
+/// order: each a line `"NAME": "value",`, between comment lines, up to the line `}`.
+fn string_dict(source: &str, opening: &str) -> Vec<(String, String)> {
+    let start = source.find(&format!("\n{opening}\n")).unwrap_or_else(|| panic!("{opening}"));
+    let body = &source[start + opening.len() + 2..];
+    let end = body.find("\n}\n").unwrap_or_else(|| panic!("{opening} ends with a line `}}`"));
+    let mut entries = Vec::new();
+    for line in body[..end].lines().map(str::trim).filter(|line| !line.starts_with('#')) {
+        let entry = line.strip_suffix(',').unwrap_or_else(|| panic!("{line} ends with a comma"));
+        let (name, value) = entry.split_once(": ").unwrap_or_else(|| panic!("{line} is a pair"));
+        let unquote = |text: &str| -> String {
+            let inner = text.strip_prefix('"').and_then(|rest| rest.strip_suffix('"'));
+            inner.unwrap_or_else(|| panic!("{text} is a plain string, in {line}")).to_owned()
+        };
+        entries.push((unquote(name), unquote(value)));
+    }
+    assert!(!entries.is_empty(), "{opening} has entries");
+    entries
 }
 
 /// A directory of links to the base programs, each found on this test's own `PATH`, for the

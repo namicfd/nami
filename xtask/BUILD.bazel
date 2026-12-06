@@ -55,6 +55,7 @@ STYLE_GUIDE_DATA = ["//:style_guide", "//:toolchains", "//crates/kernels:sources
 # Integration tests: one binary per file in tests/, with the data it reads.
 INTEGRATION = {
     "bazel_hermetic": [
+        "//bazel:cargo_package.bzl",
         "//bazel:checkout_test.sh",
         "//bazel:crate_test.sh",
         "//bazel:xtask_test.sh",
