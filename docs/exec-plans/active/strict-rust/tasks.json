@@ -291,7 +291,7 @@
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
         "xtask::tidy::fixtures::every_source_rule_passes_on_its_fixture",
         "xtask::tidy::rust_source::tests::shared_state_type_rule_fires",
-        "xtask::tidy::rust_source::tests::ignore_reason_rule_fires_in_cfg_attr",
+        "xtask::tidy::rust_source::tests::ignore_reason_rule_fires_in_conditional_attributes",
         "kernels::math::tests::max_of_equal_zeros_is_the_first_argument",
         "xtask::tidy::tests::file_kind_rule_fires",
         "xtask::tidy::tests::executable_rule_fires",

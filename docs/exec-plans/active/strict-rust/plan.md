@@ -930,8 +930,9 @@ ignores any other file, so its tests never run and its code is never checked.
 
 Tidy's `ignore-reason` reports an `ignore` without a reason inside a `cfg_attr`, at any depth,
 as it reports a bare `#[ignore]` (ADR-20261202-1021, point 5). Its acceptance test
-`ignore_reason_rule_fires_in_cfg_attr` covers a nested `cfg_attr`. Today it matches only a bare
-`ignore` path. This task does it because it already owns `xtask/src/tidy/rust_source.rs`, where
+`ignore_reason_rule_fires_in_conditional_attributes` (not `.._in_cfg_attr`, which the
+`abbreviation` rule rejects) covers a nested `cfg_attr`. Today it matches only a bare `ignore`
+path. This task does it because it already owns `xtask/src/tidy/rust_source.rs`, where
 the rule lives; `test-integrity` runs beside `literal-and-cfg-forms`, which owns the same file.
 If `miri` lands first, its skips each carry a reason, as its section requires, so the rule has
 nothing to report there. A firing there would be one that the scan missed, in files this task
