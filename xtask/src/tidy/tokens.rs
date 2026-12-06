@@ -520,10 +520,11 @@ fn table_entries(all: &[Vec<TokenTree>]) -> Vec<(usize, usize)> {
 
 /// The array that initialises `const FEATURES` in the token sequence `top`: the bracket group
 /// right after the first `=` that follows the first `const FEATURES` that is not after `<` or
-/// `,`, if there is one. A `const FEATURES` after `<` or `,` is a const generic parameter.
+/// `,`, if there is one. A `const FEATURES` after `<` or `,`, with or without attributes
+/// `#[..]` between them, is a const generic parameter.
 fn features_table(top: &[TokenTree]) -> Option<&Group> {
     let start = (0..top.len()).find(|&index| {
-        let before = index.checked_sub(1).and_then(|previous| top.get(previous));
+        let before = before_attributes(top, index);
         let parameter = before.is_some_and(|token| is_punct(token, '<') || is_punct(token, ','));
         let named = matches!(top.get(index..),
             Some([TokenTree::Ident(keyword), TokenTree::Ident(name), ..])
@@ -539,6 +540,26 @@ fn features_table(top: &[TokenTree]) -> Option<&Group> {
     } else {
         None
     }
+}
+
+/// The token before `top[index]` once each attribute `#[..]` right before it is stepped over,
+/// if there is one: `<` in `<#[allow(unused)] const N: bool>`.
+fn before_attributes(top: &[TokenTree], index: usize) -> Option<&TokenTree> {
+    assert!(index <= top.len(), "the index is within the sequence or just past it");
+    let mut start = index;
+    for _ in 0..index {
+        let Some([pound, TokenTree::Group(attribute)]) =
+            start.checked_sub(2).and_then(|first| top.get(first..start))
+        else {
+            break;
+        };
+        if !is_punct(pound, '#') || attribute.delimiter() != Delimiter::Bracket {
+            break;
+        }
+        start -= 2;
+    }
+    assert!(start <= index, "stepping back only moves the start earlier");
+    start.checked_sub(1).and_then(|previous| top.get(previous))
 }
 
 /// The parenthesised condition after the identifier `name`, if `name` and the tokens `after` it
@@ -839,6 +860,10 @@ mod tests {
                        const OTHER: [(&str, bool); 1] =\n    \
                        [(\"fma\", cfg!(target_feature = \"fma\"))];\n";
         assert_eq!(platform_lines(fields, generic), [3], "a const generic named `FEATURES`");
+        let attributed = "fn scale<#[allow(unused)] const FEATURES: bool>(x: f64) -> f64 { x }\n\
+                          const OTHER: [(&str, bool); 1] =\n    \
+                          [(\"fma\", cfg!(target_feature = \"fma\"))];\n";
+        assert_eq!(platform_lines(fields, attributed), [3], "an attributed const generic");
         assert_eq!(platform_lines(fields, feature), [1], "a feature outside the table");
         let tested = "fn a() -> u32 {\n    if cfg!(target_feature = \"fma\") { 1 } else { 2 }\n}\n";
         assert_eq!(platform_lines(fields, tested), [2], "a branch on a `cfg!` there");
