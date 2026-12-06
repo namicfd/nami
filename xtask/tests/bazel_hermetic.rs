@@ -253,6 +253,23 @@ fn a_declared_link_that_points_nowhere_fails() {
     fake.remove();
 }
 
+// Goal: a C compiler (`--cc`) that is no file fails the wrapper, naming it, instead of leaving a
+// `cc` that points nowhere.
+#[test]
+fn a_compiler_that_is_missing_fails() {
+    let fake = Fake::new("cc");
+    let parent = fake.scratch_parent("parent");
+    let compiler = fake.scratch.join("missing-cc");
+    assert!(!compiler.exists(), "the compiler is missing");
+    let mut arguments: Vec<OsString> = vec!["--cc".into(), compiler.clone().into()];
+    arguments.extend(fake.arguments(&parent, &[TEST_BINARY, XTASK_BINARY]));
+    let output = fake.run(&fake.call("xtask_test.sh", "cc", arguments));
+    assert!(!output.status.success(), "the wrapper fails on a missing compiler");
+    let said = text(&output);
+    assert!(said.contains(&*compiler.to_string_lossy()), "it names the compiler: {said}");
+    fake.remove();
+}
+
 // Goal: a crate's test runs with the empty `PATH`, a doc test with the base's.
 #[test]
 fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {

@@ -47,14 +47,25 @@ def _options(host):
         options += ["--tools", "$(rootpath {}//:ROOT)".format(host.git)]
     return options
 
-PINNED_TOOLS = select({
-    "@platforms//os:macos": _pinned(_MACOS),
-    "//conditions:default": _pinned(_LINUX),
-})
+# The wrappers run on these two systems only; on any other, the build fails here.
+_HOSTS = "the hermetic test wrappers run on Linux and macOS only (ADR-20261206-1406)"
 
-# The C toolchain that the build links with, for a test whose cargo links a binary: its compiler
-# goes on the test's PATH as `cc` (bazel/hermetic.sh), a known gap until gcc is pinned.
+def _by_host(linux, macos):
+    """A select between the Linux and the macOS value, failing on any other system."""
+    return select(
+        {"@platforms//os:linux": linux, "@platforms//os:macos": macos},
+        no_match_error = _HOSTS,
+    )
+
+PINNED_TOOLS = _by_host(_pinned(_LINUX), _pinned(_MACOS))
+
+# For a test whose cargo links a binary, the C compiler that goes on its PATH as `cc`
+# (bazel/hermetic.sh). On Linux it is the compiler of the C toolchain that the build links with,
+# a known gap until gcc is pinned. On macOS rules_cc's `$(CC)` is a relative path to a wrapper
+# script that the test's files do not hold, so it is the image's clang, like git a known gap
+# (#606).
 CC_TOOLCHAIN = "@rules_cc//cc:current_cc_toolchain"
+_MACOS_CC = "/usr/bin/clang"
 
 def hermetic_options(cc = False):
     """The options of bazel/hermetic.sh that give a test the pinned tools.
@@ -68,12 +79,9 @@ def hermetic_options(cc = False):
     # The scratch directory, with the copy of the checkout and cargo's and rustup's homes: below
     # /tmp, never below the output base, which may lie below a home or a checkout whose cargo
     # configuration cargo would read.
-    options = ["--scratch-parent", "/tmp"] + select({
-        "@platforms//os:macos": _options(_MACOS),
-        "//conditions:default": _options(_LINUX),
-    })
+    options = ["--scratch-parent", "/tmp"] + _by_host(_options(_LINUX), _options(_MACOS))
     if cc:
-        options += ["--cc", "$(CC)"]
+        options += _by_host(["--cc", "$(CC)"], ["--cc", _MACOS_CC])
     return options + ["--"]
 
 def xtask_test_binary(name, srcs = None, crate = None):
@@ -123,7 +131,7 @@ def xtask_test(name, binary, data = [], args = [], cc = False, size = "medium"):
         data = [":" + binary, "//xtask:xtask", HERMETIC] + PINNED_TOOLS + ROOT_MARKERS + data,
         # xtask_test.sh runs four test processes at a time.
         tags = ["cpu:4"],
-        toolchains = [CC_TOOLCHAIN] if cc else [],
+        toolchains = _by_host([CC_TOOLCHAIN], []) if cc else [],
     )
 
 def skip(names):

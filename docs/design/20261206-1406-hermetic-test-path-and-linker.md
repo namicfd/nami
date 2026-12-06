@@ -54,8 +54,10 @@ GNU coreutils, glibc and the Ubuntu git.
    crate with, on its `PATH` as `cc` (`xtask_test(cc = True)`). This is a known gap: that
    compiler, its binutils and its C library's development files are the host's. The task
    `hermetic-c-toolchain` closes it: it pins gcc, binutils and libc6-dev as Ubuntu packages, for
-   the build and the tests together, in one switch. On macOS the compiler is Apple's clang,
-   the image's.
+   the build and the tests together, in one switch. On macOS rules_cc's compiler is a relative
+   path to a wrapper script that the test's files do not hold, so the test gets the image's
+   `/usr/bin/clang` as `cc` instead, a known gap like git's (#606). On both, the wrapper fails
+   when the compiler it is given is no executable file.
 5. **macOS: the Rust tools pinned, git and the base the image's.** On the macOS jobs' aarch64
    macOS, the wrappers give a test the same pinned Rust tools as on Linux: rules_rust's
    aarch64-apple-darwin toolchains through rustup 1.29.3 and cargo-nextest 0.9.152, each by
@@ -77,12 +79,14 @@ for compiled tests (2026-12-06, on #588).
   `no_cargo_configuration_from_the_host_reaches_a_test`). A test rule written by hand outside
   these macros is caught only in review until `hermetic-guard` merges.
 - Rule 3: `hermetic-guard`'s `no_test_reads_the_host_environment`, a planned task.
-- Rule 4: `xtask_test`'s `cc` argument is the one way to give a test `cc`; the gap closes with
-  the task `hermetic-c-toolchain`.
-- Rule 5: `bazel/xtask.bzl` picks the host's pinned tools with `select`, and
-  `bazel/hermetic.sh` fails on any system but Linux and Darwin, on a missing base program, and
-  on Linux without `--tools`. The macOS Bazel gate (`post-merge.yml`) runs every wrapper on
-  bash 3.2; `xtask/tests/bazel_hermetic.rs` runs them on Linux.
+- Rule 4: `xtask_test`'s `cc` argument is the one way to give a test `cc`, and
+  `bazel/hermetic.sh` fails when that compiler is no executable file
+  (`a_compiler_that_is_missing_fails`); the gap closes with the task `hermetic-c-toolchain`.
+- Rule 5: `bazel/xtask.bzl` picks the host's pinned tools with a `select` that fails the build
+  on any system but Linux and macOS, and `bazel/hermetic.sh` fails on any system but Linux and
+  Darwin, on a missing base program, and on Linux without `--tools`. The macOS Bazel gate
+  (`post-merge.yml`) runs every wrapper on bash 3.2; `xtask/tests/bazel_hermetic.rs` runs them
+  on Linux.
 
 ## Consequences
 
@@ -92,7 +96,7 @@ for compiled tests (2026-12-06, on #588).
   targets in `bazel query`, though not what `bazel test //...` runs.
 - Until `hermetic-c-toolchain` merges, `task_passes` reads the host's gcc, binutils and C
   library files, as every Rust link action of the build already does.
-- On macOS, a new runner image can change the git and base programs that the tests run. The
+- On macOS, a new runner image can change the git, clang and base programs that the tests run. The
   macOS Bazel cache is keyed by the image (ADR-20261205-1214, point 6), so a new image starts a
   new cache, but within one image those programs are pinned by nothing (#606).
 

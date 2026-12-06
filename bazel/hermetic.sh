@@ -9,8 +9,9 @@
 #   later, which hermetic_check_glibc checks;
 # - the pinned tools that Bazel downloads by sha256: on Linux, git from the Ubuntu packages of
 #   @test_tools; rustup over the toolchains of @rustup_toolchains; cargo-nextest; and, for a
-#   test that links, the C compiler of Bazel's C toolchain as `cc`, which the build itself links
-#   with (ADR-20261206-1406: a known gap until the task hermetic-c-toolchain pins gcc).
+#   test that links, a C compiler as `cc`: on Linux Bazel's C toolchain's, which the build
+#   itself links with, on macOS the image's /usr/bin/clang (ADR-20261206-1406: known gaps until
+#   the task hermetic-c-toolchain pins gcc, and #606).
 #
 # Nothing else: a program outside them is not found, and the test fails, naming it. The
 # variables a pinned tool needs to find its own files point into its tree, and no variable of
@@ -198,7 +199,8 @@ directory $scratch; move it, or give the wrapper another scratch parent"
 #   --toolchains <file>     the ROOT marker of @rustup_toolchains (required)
 #   --rustup <file>         rustup-init (required)
 #   --nextest <file>        cargo-nextest (required)
-#   --cc <file>             the C compiler of Bazel's C toolchain, as `cc` (optional)
+#   --cc <file>             the C compiler for `cc` (optional): Bazel's C toolchain's on Linux,
+#                           the image's clang on macOS; it must be an executable file
 #
 # Relative paths are runfiles paths. The arguments after `--` are left in HERMETIC_ARGUMENTS.
 hermetic_options() {
@@ -235,6 +237,9 @@ hermetic_options() {
     variable="${pair#*:}"
     [[ -n "${!variable}" ]] || hermetic_fail "the option --${pair%%:*} is missing"
   done
+  if [[ -n "$HERMETIC_CC" && ! ( -f "$HERMETIC_CC" && -x "$HERMETIC_CC" ) ]]; then
+    hermetic_fail "the C compiler $HERMETIC_CC (--cc) is no executable file"
+  fi
   HERMETIC_ARGUMENTS=("$@")
 }
 

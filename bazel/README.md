@@ -336,10 +336,13 @@ or a pin changes:
     (`@rustup_toolchains`, `@rustup_toolchains_macos`, `bazel/rust_tools.bzl`). rustup cannot
     install another: `RUSTUP_AUTO_INSTALL=0`, and its download addresses do not resolve;
   - cargo-nextest (`@cargo_nextest`, `@cargo_nextest_macos`);
-  - for `task_passes` alone, whose nextest links a fixture crate, `cc`: the compiler of Bazel's
-    C toolchain, the host's (gcc on Linux, Apple's clang on macOS), which the build links every
-    crate with. A known gap, which the task `hermetic-c-toolchain` closes on Linux by pinning
-    gcc, binutils and libc6-dev for the build and the tests together.
+  - for `task_passes` alone, whose nextest links a fixture crate, `cc`. On Linux it is the
+    compiler of Bazel's C toolchain, the host's gcc, which the build links every crate with: a
+    known gap, which the task `hermetic-c-toolchain` closes by pinning gcc, binutils and
+    libc6-dev for the build and the tests together. On macOS it is the image's
+    `/usr/bin/clang`, since rules_cc's compiler there is a relative path to a wrapper script
+    that the test's files do not hold: a known gap like git's (#606). The wrapper fails when the
+    compiler is no executable file.
 
 `unit_test` runs all but 6 unit tests over the tooling files, never crate code;
 `unit_test_tree` runs those 6, which read the whole checkout. `xtask/tests/bazel_hermetic.rs`
