@@ -46,8 +46,8 @@ toolchain to the tools.
 3. **The dependencies** (amends ADR-0001's tooling list). `agent-token`, and no other crate,
    may depend on `rsa =0.10.0` (default features off; `encoding` and `pkcs1v15` on) and
    `base64ct =1.8.3` (`alloc`), and through them on the `sha2` that `rsa` re-exports and the
-   crates that `deny.toml` lists under this ADR. The code owner approved the 28 crates on
-   2026-12-06. A later version of any of them is an edit of `Cargo.lock` and `deny.toml`, which
+   crates that `deny.toml` lists under this ADR, and `libc`, which it lists under
+   ADR-20261206-1448. The code owner approved the 28 crates, `libc` included, on 2026-12-06. A later version of any of them is an edit of `Cargo.lock` and `deny.toml`, which
    the code owner reviews; a new crate needs a new ADR, as before. Another crate can take one
   of them up only through a manifest edit, which the code owner reviews too.
 4. **The clock** (amends ADR-20261204-1501, point 1). A JWT's `iat` and `exp` are wall-clock
