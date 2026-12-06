@@ -4,8 +4,9 @@
 - Deciders: maintainer
 - Amends: ADR-20261202-1021 (point 4) and ADR-20261205-1811 (point 3)
 - Summary: For `cargo xtask test-integrity`, a new test needs no `changes-tests` label for its
-  file's own gate, such as `#![cfg(unix)]`, when the base has that gate unchanged over tests. A
-  file gate that is added or changed, or that stands in a new file, still needs the label.
+  file's own gate, such as `#![cfg(unix)]`, when the base has that gate unchanged over test
+  code. A file gate that is added or changed, or that stands in a new file, still needs the
+  label.
 
 ## Context
 
@@ -40,8 +41,10 @@ each case that still needs the label.
 ## Consequences
 
 - A test added to a gated file under `tests/` needs no label.
-- A file whose gate gated no test in the base, such as a crate source without tests, still
-  needs the label for its first test: the base's model keeps only the gates of test code.
+- A crate source whose gate gated no test code in the base, one without tests, still needs the
+  label for its first test: the base's model keeps only the gates of test code. A file under
+  `tests/`, or one that `#[cfg(test)] mod x;` reaches, is test code throughout, so its first
+  test needs none.
 - Removing a file's only gate leaves no gate over the new test; a removed gate is no finding,
   as before (ADR-20261202-1021, point 4).
 
