@@ -40,8 +40,8 @@ main. So the first test in a `#[cfg(test)] mod x;` file with no test on main nee
    the file's inner attributes, needs no label when the base has it at the same place (the same
    file, with the same inner attributes' predicates) and the file is in a Cargo `tests/`
    directory or held a test on the base. A Cargo `tests/` directory is the `tests/` in the
-   directory that holds a package's `Cargo.toml` on the base, for the package nearest above the
-   file.
+   directory that holds a package's `Cargo.toml` on the base, one with a `[package]` table, for
+   the package nearest above the file.
 2. **Every other gate still counts.** A file gate that is added, changed, or left alone when
    another one of the file's gates is removed, a new file with a gate, and the gates of the
    modules inside the file or of the module declarations above it still need the label on a
@@ -54,19 +54,25 @@ which `new_test` in `compare.rs` reports for a new test. `compare` reports every
 code that the base lacks at the same place, a file gate included; a file's place has a name no
 module can have, so an inline `mod file` cannot stand in for it. `untested_file_gates` in
 `compare.rs` reports the file gates that the base holds for a new test in a file outside a
-Cargo `tests/` directory (`in_cargo_tests`, over the base's manifests) that held no test on the
-base. The tests
-`xtask::test_integrity::tests::new_tests_under_an_unchanged_file_gate` and
-`new_tests_under_other_file_gates_need_the_label` pin the exempt cases and each case that still
+Cargo `tests/` directory (`in_cargo_tests`, over the base's manifests with `[package]`, which
+`packages` keeps) that held no test on the base. The tests
+`xtask::test_integrity::tests::new_tests_under_an_unchanged_file_gate`,
+`new_tests_under_other_file_gates_need_the_label` and
+`first_tests_outside_cargo_tests_need_the_label` pin the exempt cases and each case that still
 needs the label.
 
 ## Consequences
 
 - A test added to a gated file in a Cargo `tests/` directory, such as `crates/a/tests/x.rs`,
   needs no label, its first one included. A file below another directory named `tests`, such
-  as `crates/a/src/tests/x.rs`, `crates/a/benches/tests/x.rs`, or `tests/src/lib.rs` of a
-  package named `tests`, is not in one: the check counts it as test code, but its first test
-  still needs the label.
+  as `crates/a/src/tests/x.rs`, `crates/a/benches/tests/x.rs`, `tests/src/lib.rs` of a
+  package named `tests`, `tests/x.rs` below a root manifest with only `[workspace]`, or a
+  `tests/` with no package manifest above it on the base, is not in one: the check counts it
+  as test code, but its first test still needs the label.
+- Known limit: the check does not read whether Cargo builds a Cargo `tests/` file as a test
+  target. A manifest with `autotests = false` and no `[[test]]` for it leaves the file unbuilt,
+  and a new test there still needs no label; the code owner reviews every manifest change
+  (ADR-20261202-1021, point 8).
 - A crate source that held no test on the base still needs the label for its first test,
   whether or not a module declaration in test code reaches it, such as `#[cfg(test)] mod x;`.
   The check counts every file that such a declaration may reach as test code, by both of
