@@ -20,7 +20,9 @@ mkdir -p "$checkout"
 files="$TEST_TMPDIR/files"
 find -L . -type f ! -path "./$tool_relative" -print0 > "$files"
 while IFS= read -r -d '' file; do
-  [[ -d "$checkout/${file%/*}" ]] || mkdir -p "$checkout/${file%/*}"
+  if [[ ! -d "$checkout/${file%/*}" ]]; then
+    mkdir -p "$checkout/${file%/*}"
+  fi
   cp -p "$file" "$checkout/$file"
 done < "$files"
 

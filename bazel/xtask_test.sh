@@ -24,14 +24,18 @@ checkout="$TEST_TMPDIR/checkout"
 mkdir -p "$checkout"
 # Copy the data, not the two binaries, with the files' modes and times. Portable to bash 3.2 and
 # BSD tools, as on macOS: each file's directory is made first, writable, then `cp -p`, which on
-# GNU and BSD cp alike follows a link given as its source and keeps the mode and times.
+# GNU and BSD cp alike follows a link given as its source and keeps the mode and times. Every
+# step that can fail is a simple command, outside any subshell or `||`: macOS's bash 3.2
+# applies `set -e` to simple commands only (4.0 adds pipelines, 4.1 any command). The current
+# directory is the runfiles.
 files="$TEST_TMPDIR/files"
-(cd "$runfiles" && find -L . -type f ! -path "./$test_relative" ! -path "./$xtask_relative" \
-  -print0 > "$files")
-(cd "$runfiles" && while IFS= read -r -d '' file; do
-  [[ -d "$checkout/${file%/*}" ]] || mkdir -p "$checkout/${file%/*}"
+find -L . -type f ! -path "./$test_relative" ! -path "./$xtask_relative" -print0 > "$files"
+while IFS= read -r -d '' file; do
+  if [[ ! -d "$checkout/${file%/*}" ]]; then
+    mkdir -p "$checkout/${file%/*}"
+  fi
   cp -p "$file" "$checkout/$file"
-done < "$files")
+done < "$files"
 
 # git must not find a repository above the copy: the output base may sit inside a checkout.
 export GIT_CEILING_DIRECTORIES="$TEST_TMPDIR"
@@ -45,8 +49,11 @@ export HOME="${HOME:-$TEST_TMPDIR/home}"
 mkdir -p "$HOME"
 cd "$checkout"
 
-"$test_binary" --list --format terse "$@" | sed -n 's/: test$//p' > "$TEST_TMPDIR/tests.txt"
-count="$(wc -l < "$TEST_TMPDIR/tests.txt")"
+# Two simple commands, not a pipeline, so that a failed listing stops the script on bash 3.2.
+"$test_binary" --list --format terse "$@" > "$TEST_TMPDIR/list.txt"
+sed -n 's/: test$//p' "$TEST_TMPDIR/list.txt" > "$TEST_TMPDIR/tests.txt"
+# BSD wc pads the count with spaces.
+count="$(wc -l < "$TEST_TMPDIR/tests.txt" | tr -d ' ')"
 # A filter that matches nothing, such as a renamed test, would pass with "0 passed": refuse it,
 # and with --exact, refuse fewer tests than the names given. A binary run without arguments may
 # hold no test (xtask's binary has none yet).
