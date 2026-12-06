@@ -6,7 +6,7 @@
 //! [0.3, 0.45), advanced by t = 0.3 at N = 32, 64 and 128, with both signs of a, and asserts the
 //! exact set of checks that fail. The other tests check the selection, the `ERROR` line, the run
 //! conditions, and that every boundary type has a check of its own; the boundary checks
-//! themselves are proved with the exact solution in `crate::advection`.
+//! themselves are proved in `crate::advection`.
 
 use super::schemes::{
     AxisDependent, CountsStages, Flaw, LargeStep, Leaks, MirrorAsymmetric, NoOp, NonMonotone,

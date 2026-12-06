@@ -775,8 +775,8 @@ mod tests {
 
     // Goal: a wrong periodic wrap fails the periodic check (ADR-0007: each boundary type gets
     // its own reference). Method: zero-gradient ghosts, the plan's wrong wrap; the periodic
-    // check alone fails on it, as itself. The scheme also breaks conservation, the order and
-    // translation invariance.
+    // check alone fails on it, as itself. The scheme also breaks conservation, the order, the
+    // error ceiling and translation invariance.
     #[test]
     fn a_wrong_wrap_scheme_fails_the_periodic_check() {
         assert_fails::<Upwind<ZeroGradientWrap>>(Check::Periodic);
