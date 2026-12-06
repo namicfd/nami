@@ -117,7 +117,11 @@ the loader would read `VK_ICD_FILENAMES`, which names the same manifest, and wit
 any host driver whose manifest lies in `/etc/vulkan/icd.d`; with the manifest missing, it
 finds no driver at all. Under strace, the test process opens nothing from the host but glibc
 (`libc.so.6`, `libm.so.6`, `/etc/ld.so.cache`) and the kernel's files, besides the limits
-below. On macOS they render with Metal and get none of it.
+below. On macOS they render with Metal and get none of it. taskui's doc test gets none of it
+either: rules_rust's runner starts rustdoc's process wrapper with `env -`, passing through only
+`TEST_*` and `RUNFILES_*` beside fixed values of its own (`CARGO_*`, and `TMPDIR` from
+`TEST_TMPDIR`), so no variable of the wrapper's reaches a doc example. taskui has no doc example
+today; one that rendered would use the host's driver and fonts, a known gap (#625).
 
 A build script's output reaches the library, the binary and the integration tests, as cargo's
 does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
@@ -409,7 +413,8 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 ## Known limits
 
-- **Not hermetic:** the git fetches of `@crate_sources` (the host's `git`; integrity
+- **Not hermetic:** a taskui doc example that renders, should one be added (#625, above), the
+  git fetches of `@crate_sources` (the host's `git`; integrity
   from the commit hash), `task_passes`'s `cc` and every Rust link action of the build (the
   host's gcc, binutils and C library files, until the task `hermetic-c-toolchain`), the base,
   which comes from the machine (`bazel/hermetic.sh`), and on macOS the image's git (#606) and

@@ -261,6 +261,12 @@ def cargo_package(
             deps = dev_deps,
             tags = ["manual"],
         )
+
+        # No pinned tools: rules_rust's runner starts rustdoc's process wrapper with `env -`,
+        # passing through only TEST_* and RUNFILES_* beside fixed values of its own, so an env
+        # here would reach no doc example. taskui has none that
+        # renders; one that did would use the host's driver and fonts, a known gap
+        # (bazel/README.md).
         wrapped_test(name + "_doc_test", "base")
     if has_bin:
         rust_binary(
