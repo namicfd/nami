@@ -23,18 +23,18 @@ fn compared(base: &str, head: &str) -> Vec<Finding> {
 }
 
 /// The findings for the files `head`, each a path and a text, against the files `base`. The
-/// base's packages are `crates/a`, which most cases' paths stand in, and the directory of each
-/// manifest among `base`; only the Rust files go into the models.
+/// base's manifests are a package manifest for `crates/a`, which most cases' paths stand in,
+/// and each manifest among `base`; only the Rust files go into the models.
 fn compared_trees(base: &[(&str, &str)], head: &[(&str, &str)]) -> Vec<Finding> {
-    let owned = |files: &[(&str, &str)]| -> Vec<(String, String)> {
-        let rust = files.iter().filter(|(path, _)| is_rust(path));
-        rust.map(|(path, text)| ((*path).to_owned(), (*text).to_owned())).collect()
+    let owned = |files: &[(&str, &str)], wanted: fn(&str) -> bool| -> Vec<(String, String)> {
+        let kept = files.iter().filter(|(path, _)| wanted(path));
+        kept.map(|(path, text)| ((*path).to_owned(), (*text).to_owned())).collect()
     };
-    let mut paths: Vec<String> = base.iter().map(|(path, _)| (*path).to_owned()).collect();
-    paths.push("crates/a/Cargo.toml".to_owned());
-    let before = model(&owned(base));
-    let after = model(&owned(head));
-    compare(&before, &after, &packages(&paths))
+    let mut manifests = owned(base, |path| path.ends_with("Cargo.toml"));
+    manifests.push(("crates/a/Cargo.toml".to_owned(), "[package]\nname = \"a\"\n".to_owned()));
+    let before = model(&owned(base, is_rust));
+    let after = model(&owned(head, is_rust));
+    compare(&before, &after, &packages(&manifests))
 }
 
 /// A label that does not lift the check.
@@ -88,7 +88,8 @@ fn removed_test_fails() {
     let scratch = Scratch::new("test-integrity-removed-file");
     scratch.write("crates/a/src/lib.rs", "");
     let base_paths = ["crates/a/src/lib.rs".to_owned(), "crates/a/tests/data.txt".to_owned()];
-    let found = findings(scratch.root(), &base_paths, &[]).expect("the scratch tree is readable");
+    let found =
+        findings(scratch.root(), &base_paths, &[], &[]).expect("the scratch tree is readable");
     assert!(!passes(&found, &absent()), "a removed file under `tests/` fails");
     assert!(passes(&found, &Label::ByOwner), "and the label lifts it: {found:#?}");
 }
@@ -456,11 +457,10 @@ fn new_tests_under_an_unchanged_file_gate() {
 
 // Goal: a new test still needs the label under a file gate other than an unchanged one of its own
 // file that gated tests on the base: the first test in a crate source that `#[cfg(test)] mod x;`
-// reaches, in `src/bar.rs` named by `#[cfg(test)] mod bar;` in `src/foo.rs` (with or without
-// `src/foo/bar.rs` present), in a `tests` directory inside `src/` or below `benches/`, and in
-// the sources of a package named `tests`; in a new file whose gate and a test stand in another
-// file on the base; and under the file gate of the file that declares its module, which reaches
-// it as an enclosing gate (ADR-20261206-1321).
+// reaches, and in `src/bar.rs` named by `#[cfg(test)] mod bar;` in `src/foo.rs` (with or without
+// `src/foo/bar.rs` present); in a new file whose gate and a test stand in another file on the
+// base; and under the file gate of the file that declares its module, which reaches it as an
+// enclosing gate (ADR-20261206-1321).
 #[test]
 fn new_tests_under_other_file_gates_need_the_label() {
     let gated = "#![cfg(unix)]\npub fn f() {}\n";
@@ -484,24 +484,6 @@ fn new_tests_under_other_file_gates_need_the_label() {
         &[declaring, real, (ordinary, gated)],
         &[declaring, real, (ordinary, &with_test)],
     );
-    let inside_sources = "crates/a/src/tests/x.rs";
-    needs_label_in(
-        "the first test in a `tests` directory inside `src/`",
-        &[(inside_sources, gated)],
-        &[(inside_sources, &with_test)],
-    );
-    let benches = "crates/a/benches/tests/x.rs";
-    needs_label_in(
-        "the first test in a `tests` directory below `benches/`",
-        &[(benches, gated)],
-        &[(benches, &with_test)],
-    );
-    let (manifest, named_tests) = (("tests/Cargo.toml", ""), "tests/src/lib.rs");
-    needs_label_in(
-        "the first test in the sources of a package named `tests`",
-        &[manifest, (named_tests, gated)],
-        &[manifest, (named_tests, &with_test)],
-    );
     let unix = "crates/a/tests/unix.rs";
     let new_file = "crates/a/tests/linux.rs";
     let base = [(unix, with_test.as_str())];
@@ -515,6 +497,33 @@ fn new_tests_under_other_file_gates_need_the_label() {
         &[root, (declared, &one)],
         &[root, (declared, &two)],
     );
+}
+
+// Goal: only a Cargo `tests/` directory, the one beside a package's manifest on the base,
+// exempts the first test under an unchanged file gate: one in a `tests` directory inside `src/`
+// or below `benches/`, in the sources of a package named `tests`, below a root manifest with only
+// `[workspace]`, or with no manifest above it still needs the label (ADR-20261206-1321).
+#[test]
+fn first_tests_outside_cargo_tests_need_the_label() {
+    let gated = "#![cfg(unix)]\npub fn f() {}\n";
+    let with_test = format!("{gated}#[test]\nfn a() {{}}\n");
+    let first = |case: &str, path: &str, manifests: &[(&str, &str)]| {
+        let mut base = manifests.to_vec();
+        base.push((path, gated));
+        let mut head = manifests.to_vec();
+        head.push((path, &with_test));
+        needs_label_in(case, &base, &head);
+    };
+    first("a `tests` directory inside `src/`", "crates/a/src/tests/x.rs", &[]);
+    first("a `tests` directory below `benches/`", "crates/a/benches/tests/x.rs", &[]);
+    let named = ("tests/Cargo.toml", "[package]\nname = \"tests\"\n");
+    first("the sources of a package named `tests`", "tests/src/lib.rs", &[named]);
+    let workspace = ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+    first("below a root manifest with only `[workspace]`", "tests/x.rs", &[workspace]);
+    first("with no manifest above it", "crates/new/tests/x.rs", &[]);
+    let found =
+        compared_trees(&[(("crates/a/tests/x.rs"), gated)], &[("crates/a/tests/x.rs", &with_test)]);
+    assert!(found.is_empty(), "the first test in a package's `tests/`: {found:#?}");
 }
 
 // Goal: a `cfg!` that test code gains in an item's tokens needs the label: in a constant's or a
@@ -600,11 +609,11 @@ fn undecidable_change_counts_as_gained() {
     let scratch = Scratch::new("test-integrity-unparsed");
     let (path, text) = ("crates/a/tests/new.rs", "#[test]\n#[ignore]\nfn a() {}\nfn fn() {}\n");
     scratch.write(path, text);
-    let found = findings(scratch.root(), &[], &[]).expect("the scratch tree is readable");
+    let found = findings(scratch.root(), &[], &[], &[]).expect("the scratch tree is readable");
     assert!(!passes(&found, &absent()), "a new file that does not parse fails: {found:#?}");
     assert!(passes(&found, &Label::ByOwner), "and passes with the label: {found:#?}");
     let unchanged = [(path.to_owned(), text.to_owned())];
-    let same = findings(scratch.root(), &[path.to_owned()], &unchanged).expect("readable");
+    let same = findings(scratch.root(), &[path.to_owned()], &unchanged, &[]).expect("readable");
     assert!(same.is_empty(), "the same file in the base: {same:#?}");
 }
 
@@ -808,7 +817,7 @@ fn case_findings(case: &Case, name: &str, base_files: &[(&str, &str)]) -> Vec<Fi
         .filter(|(path, _)| is_rust(path))
         .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
         .collect();
-    findings(scratch.root(), &paths, &rust).expect("the scratch tree is readable")
+    findings(scratch.root(), &paths, &rust, &[]).expect("the scratch tree is readable")
 }
 
 // Goal: every form the plan lists for Miri, `include!`, `path`, Cargo files and symbolic links

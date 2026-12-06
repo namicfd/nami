@@ -17,8 +17,8 @@
 //!   modules around a test that is new (ADR-20261202-1021, point 4), except a gate of the new
 //!   test's own file, such as `#![cfg(unix)]`, that the base has at the same place (one whose file
 //!   holds the same inner attributes' predicates) over tests: the file is in a Cargo `tests/`
-//!   directory, the `tests/` of the package nearest above it on the base (by its manifest), or it
-//!   held a test on the base (ADR-20261206-1321).
+//!   directory, the `tests/` of the package nearest above it on the base (by its manifest with
+//!   `[package]`), or it held a test on the base (ADR-20261206-1321).
 //!
 //! Removing a predicate, an `ignore` or a `should_panic` otherwise, and changing only the
 //! reason of `ignore = ".."`, is never a finding.
@@ -144,37 +144,46 @@ fn untested_file_gates(
         .collect()
 }
 
-/// The directories of the manifests among `paths`, each relative to the root, the root itself
-/// as the empty path: the packages whose `tests/` directory [`in_cargo_tests`] accepts.
-pub(crate) fn packages(paths: &[String]) -> BTreeSet<String> {
-    let manifests = paths.iter().filter(|path| is_manifest(path));
-    let found: BTreeSet<String> = manifests
-        .map(|path| path.rsplit_once('/').map_or("", |(directory, _)| directory).to_owned())
+/// The directories of the packages among `manifests`, each a manifest's path and text: those
+/// whose manifest has a `[package]` table, on a line of its own. A virtual manifest, with only
+/// `[workspace]`, such as the root's, is no package: Cargo builds no test from its `tests/`.
+/// Each directory is relative to the root, the root itself as the empty path; these are the
+/// packages whose `tests/` directory [`in_cargo_tests`] accepts.
+pub(crate) fn packages(manifests: &[(String, String)]) -> BTreeSet<String> {
+    let declared = manifests.iter().filter(|(path, text)| {
+        is_manifest(path) && text.lines().any(|line| line.trim() == "[package]")
+    });
+    let found: BTreeSet<String> = declared
+        .map(|(path, _)| path.rsplit_once('/').map_or("", |(directory, _)| directory).to_owned())
         .collect();
-    assert!(found.len() <= paths.len(), "at most a package per path");
+    assert!(
+        found.iter().all(|directory| !directory.starts_with('/') && !directory.ends_with('/')),
+        "a package directory is relative, without a trailing slash"
+    );
     found
 }
 
-/// True for a file in a Cargo `tests/` directory: one whose nearest directory above it that
-/// holds a manifest, among `packages`, holds it below `tests/`, such as `crates/a/tests/x.rs` or
-/// `crates/a/tests/common/mod.rs` beside `crates/a/Cargo.toml`. Not `crates/a/src/tests/x.rs`,
-/// `crates/a/benches/tests/x.rs`, or `tests/src/lib.rs` beside `tests/Cargo.toml`, which Cargo
-/// does not build as tests. Narrower than `walk::is_under_tests`, which matches a `tests`
-/// directory at any depth.
+/// True for a file in a Cargo `tests/` directory: one whose nearest package above it, among
+/// `packages`, holds it below `tests/`, such as `crates/a/tests/x.rs` or
+/// `crates/a/tests/common/mod.rs` beside a `crates/a/Cargo.toml` with `[package]`. Not
+/// `crates/a/src/tests/x.rs`, `crates/a/benches/tests/x.rs`, `tests/src/lib.rs` of a package
+/// named `tests`, or `tests/x.rs` below a root manifest with only `[workspace]`, which Cargo does
+/// not build as tests. Narrower than `walk::is_under_tests`, which matches a `tests` directory at
+/// any depth.
 fn in_cargo_tests(path: &str, packages: &BTreeSet<String>) -> bool {
     assert!(!path.is_empty(), "a file has a path");
-    let mut directory = path;
+    let mut ancestor = path;
     for _ in 0..=path.matches('/').count() {
-        directory = directory.rsplit_once('/').map_or("", |(parent, _)| parent);
-        if packages.contains(directory) {
-            let inside = if directory.is_empty() {
+        ancestor = ancestor.rsplit_once('/').map_or("", |(parent, _)| parent);
+        if packages.contains(ancestor) {
+            let below_package = if ancestor.is_empty() {
                 Some(path)
             } else {
-                path.strip_prefix(directory).and_then(|rest| rest.strip_prefix('/'))
+                path.strip_prefix(ancestor).and_then(|rest| rest.strip_prefix('/'))
             };
-            return inside.is_some_and(|rest| rest.starts_with("tests/"));
+            return below_package.is_some_and(|rest| rest.starts_with("tests/"));
         }
-        if directory.is_empty() {
+        if ancestor.is_empty() {
             return false;
         }
     }
