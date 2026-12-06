@@ -15,10 +15,9 @@
 //!   body names `catch_unwind` or an identifier beginning with `spawn` counts too;
 //! - a gate of test code that the base does not have at the same place, and each gate of the
 //!   modules around a test that is new (ADR-20261202-1021, point 4), except a gate of the new
-//!   test's own file, such as `#![cfg(unix)]`, that the base has at the same place: one whose file
-//!   holds the same inner attributes' predicates, and which gates test code there
-//!   (ADR-20261206-1321). Where the check cannot tell that the file is test code, on the base or in
-//!   the head (`Model::ambiguous`), and the base had no test in it, its gate counts for a new test.
+//!   test's own file, such as `#![cfg(unix)]`, that the base has at the same place (one whose file
+//!   holds the same inner attributes' predicates) over tests: the file is under `tests/`, or held a
+//!   test on the base (ADR-20261206-1321).
 //!
 //! Removing a predicate, an `ignore` or a `should_panic` otherwise, and changing only the
 //! reason of `ignore = ".."`, is never a finding.
@@ -26,6 +25,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::model::{Expected, Model, ShouldPanic, Spot, Test, names};
+use super::walk::is_under_tests;
 use super::{Finding, Lift};
 
 /// The findings in `head` against `base`, all of which the label lifts.
@@ -44,16 +44,10 @@ pub(crate) fn compare(base: &Model, head: &Model) -> Vec<Finding> {
         }
     }
     let tested: BTreeSet<&str> = base.tests.values().map(|test| test.spot.path.as_str()).collect();
-    let unsure: BTreeSet<&str> = base
-        .ambiguous
-        .union(&head.ambiguous)
-        .map(String::as_str)
-        .filter(|path| !tested.contains(path))
-        .collect();
     for (identity, after) in &head.tests {
         if !base.tests.contains_key(identity) {
             found.extend(new_test(identity, after));
-            found.extend(unsure_file_gates(base, &unsure, after));
+            found.extend(untested_file_gates(base, &tested, after));
         }
     }
     for (identity, before) in &base.constants {
@@ -95,7 +89,8 @@ fn finding(spot: &Spot, message: String) -> Finding {
 /// The findings for the test `identity`, new in the head as `after`: its Miri skip and the gates
 /// of the modules around it other than its file's own. Its bare `ignore` and `should_panic` need
 /// no label (ADR-20261205-1811); `compare` reports the `cfg` predicates of its other ones as
-/// gates, and its file's own gates only where the base lacks them at the same place
+/// gates, and its file's own gates where the base lacks them at the same place, and
+/// [`untested_file_gates`] where the base holds them but had no test in a file outside `tests/`
 /// (ADR-20261206-1321).
 fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
     let mut found = Vec::new();
@@ -109,28 +104,32 @@ fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
     found
 }
 
-/// The findings for the file gates of `after`, a new test, that `base` holds although the check
-/// cannot tell that they gated test code there: its file is among the `unsure` ones, ambiguous
-/// in the base or the head and without a test on the base. A file gate that `base` lacks is
-/// `compare`'s to report.
-fn unsure_file_gates(base: &Model, unsure: &BTreeSet<&str>, after: &Test) -> Vec<Finding> {
-    if !unsure.contains(after.spot.path.as_str()) {
+/// The findings for the file gates of `after`, a new test, that `base` holds in a file outside
+/// `tests/` where the base had no test; `tested` holds the files of the base's tests. Such a file
+/// may count as test code only because a module declaration in test code may reach it, by one of
+/// the two forms that the check cannot tell apart, so its gate vouches for nothing. A file gate
+/// that `base` lacks is `compare`'s to report.
+fn untested_file_gates(base: &Model, tested: &BTreeSet<&str>, after: &Test) -> Vec<Finding> {
+    let path = after.spot.path.as_str();
+    if is_under_tests(path) || tested.contains(path) {
         return Vec::new();
     }
-    let held = after.file_gates.iter().filter(|gate| base.gates.contains_key(*gate));
-    let found: Vec<Finding> = held
+    let held: Vec<&(String, String)> =
+        after.file_gates.iter().filter(|gate| base.gates.contains_key(*gate)).collect();
+    assert!(
+        held.iter().all(|(place, _)| place.starts_with(&format!("{path}::"))),
+        "a file gate's place starts with its file"
+    );
+    held.iter()
         .map(|(_, predicate)| {
             let message = format!(
-                "a new test under the file gate `{predicate}`, in a file that the check cannot \
-                 tell is test code (several forms of a module that test code declares exist, on \
-                 the base or in the head) and that had no test on the base: it needs the \
-                 `changes-tests` label (ADR-20261206-1321)"
+                "a new test under the file gate `{predicate}`, in a file outside `tests/` that \
+                 held no test on the base: only a file gate that gated tests there exempts a new \
+                 test, so this needs the `changes-tests` label (ADR-20261206-1321)"
             );
             finding(&after.spot, message)
         })
-        .collect();
-    assert!(found.len() <= after.file_gates.len(), "at most a finding per file gate");
-    found
+        .collect()
 }
 
 /// The message for an `attribute` that the test `identity` gains under `predicate`.

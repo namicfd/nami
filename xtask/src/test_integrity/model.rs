@@ -17,9 +17,9 @@
 //! test code reaches, such as `#[cfg(test)] mod tests;`. The modules that enclose a test include
 //! its file and, across files, every module declared without a body on the way down to it, at any
 //! depth, with the modules around each declaration; a test keeps its file's own gates apart from
-//! those of the other modules around it, since a new test under an unchanged file gate needs no
-//! label (ADR-20261206-1321). A gate is a predicate in test code, of a `cfg`, a `cfg_attr`, one
-//! nested in those or a `cfg!`, keyed by the place it gates. An item's
+//! those of the other modules around it, since a new test may stand under an unchanged file gate
+//! without the label (ADR-20261206-1321). A gate is a predicate in test code, of a `cfg`, a
+//! `cfg_attr`, one nested in those or a `cfg!`, keyed by the place it gates. An item's
 //! place is its path and the tokens that name it (`fn helper`), with its own predicates. Inside a
 //! function, a statement's place is the function, the statement's index, the predicate's position
 //! among the statement's and the statement's tokens. That is stricter than the node the predicate
@@ -117,11 +117,6 @@ pub(crate) struct Model {
     pub constants: BTreeMap<String, Constant>,
     /// The gates of test code, as (place, predicate), with where each stands.
     pub gates: BTreeMap<(String, String), Spot>,
-    /// The files outside `tests/` that a module declaration in test code reaches by one of
-    /// several of its forms present in the tree, such as `src/bar.rs` beside `src/foo/bar.rs`
-    /// for `#[cfg(test)] mod bar;` in `src/foo.rs`: the check counts each as test code, but
-    /// cannot tell whether it is.
-    pub ambiguous: BTreeSet<String>,
 }
 
 /// The model of the Rust files `files`, each a path relative to the root and its text. A file
@@ -141,11 +136,14 @@ pub(crate) fn model(files: &[(String, String)]) -> Model {
             Some((path.as_str(), Source::new(text), file))
         })
         .collect();
-    let present: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
     let mut test_files: BTreeSet<String> = BTreeSet::new();
     for _ in 0..=parsed.len() {
-        let (mut model, declared) = read_all(&parsed, &test_files);
-        let reached = reached_files(declared, &present, &mut model.ambiguous);
+        let (model, declared) = read_all(&parsed, &test_files);
+        let reached: BTreeSet<String> = declared
+            .into_iter()
+            .filter(|declaration| declaration.in_test_code)
+            .flat_map(|declaration| declaration.files)
+            .collect();
         if reached.is_subset(&test_files) {
             assert!(model.tests.values().all(|test| test.spot.line > 0), "lines count from 1");
             return model;
@@ -153,28 +151,6 @@ pub(crate) fn model(files: &[(String, String)]) -> Model {
         test_files.extend(reached);
     }
     panic!("the files that test code reaches grew in more rounds than there are files");
-}
-
-/// The files that the module declarations in test code among `declared` reach. Where more than
-/// one of a declaration's forms is among the `present` files, outside `tests/`, those go into
-/// `ambiguous`: the check cannot tell which of them the declaration reaches.
-fn reached_files(
-    declared: Vec<Declared>,
-    present: &BTreeSet<&str>,
-    ambiguous: &mut BTreeSet<String>,
-) -> BTreeSet<String> {
-    let mut reached = BTreeSet::new();
-    for declaration in declared.into_iter().filter(|declaration| declaration.in_test_code) {
-        let found: Vec<&String> =
-            declaration.files.iter().filter(|file| present.contains(file.as_str())).collect();
-        if found.len() > 1 {
-            let unsure = found.into_iter().filter(|file| !super::walk::is_under_tests(file));
-            ambiguous.extend(unsure.cloned());
-        }
-        reached.extend(declaration.files);
-    }
-    assert!(ambiguous.iter().all(|file| reached.contains(file)), "only reached files");
-    reached
 }
 
 /// The model of the parsed files `parsed`, each a path, its source and its syntax tree, where

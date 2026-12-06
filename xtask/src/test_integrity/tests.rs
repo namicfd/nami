@@ -402,12 +402,12 @@ fn gates_beyond_test_functions_need_the_label() {
     needs_label("inside a trait's default method", &default(""), &default(slow));
 }
 
-// Goal: a new test in a file whose own gate, such as `#![cfg(unix)]`, gates test code unchanged
-// in the base passes, under `tests/` and in a crate's sources, and so does the first test in such
-// a file under `tests/` or reached by `#[cfg(test)] mod x;`; a gate added to a file, changed,
-// or one of two removed, a new file with a gate, an existing test moved under a gate, the gate
-// of a crate source without test code in the base, and a file gate added beside an inline
-// `mod file` with the same gate still need the label (ADR-20261206-1321).
+// Goal: a new test in a file whose own gate, such as `#![cfg(unix)]`, is unchanged on the base
+// passes where the file is under `tests/` (its first test included) or held a test on the base;
+// a gate added to a file, changed, or one of two removed, a new file with a gate, an existing
+// test moved under a gate, the gate of a crate source without a test on the base, and a file
+// gate added beside an inline `mod file` with the same gate still need the label
+// (ADR-20261206-1321).
 #[test]
 fn new_tests_under_an_unchanged_file_gate() {
     let unix = "crates/a/tests/unix.rs";
@@ -424,10 +424,6 @@ fn new_tests_under_an_unchanged_file_gate() {
     let empty = gated("#![cfg(unix)]", &[]);
     let first_under_tests = compared_trees(&[(unix, &empty)], &[(unix, &one)]);
     assert!(first_under_tests.is_empty(), "a first test under `tests/`: {first_under_tests:#?}");
-    let (declared, reached) = ((PATH, "#[cfg(test)]\nmod x;\n"), "crates/a/src/x.rs");
-    let first_reached =
-        compared_trees(&[declared, (reached, &empty)], &[declared, (reached, &one)]);
-    assert!(first_reached.is_empty(), "a first test in `mod x;`'s file: {first_reached:#?}");
     let plain = gated("", &["a"]);
     needs_label_in("an added gate", &[(unix, &plain)], &[(unix, &two)]);
     let linux = gated("#![cfg(target_os = \"linux\")]", &["a", "b"]);
@@ -454,25 +450,31 @@ fn new_tests_under_an_unchanged_file_gate() {
 }
 
 // Goal: a new test still needs the label under a file gate other than an unchanged one of its own
-// file over test code: in a crate source that `#[cfg(test)] mod bar;` may reach by one of two forms
-// present, on the base or only in the head, with no test on the base; in a new file whose gate
-// and a test stand in another file on the base; and under the file gate of the file that declares
-// its module, which reaches it as an enclosing gate (ADR-20261206-1321).
+// file that gated tests on the base: the first test in a crate source that `#[cfg(test)] mod x;`
+// reaches, or may reach by one of Cargo's two forms, with or without the other form present; in
+// a new file whose gate and a test stand in another file on the base; and under the file gate of
+// the file that declares its module, which reaches it as an enclosing gate (ADR-20261206-1321).
 #[test]
 fn new_tests_under_other_file_gates_need_the_label() {
     let gated = "#![cfg(unix)]\npub fn f() {}\n";
     let with_test = format!("{gated}#[test]\nfn a() {{}}\n");
+    let (declared_x, reached) = ((PATH, "#[cfg(test)]\nmod x;\n"), "crates/a/src/x.rs");
+    needs_label_in(
+        "the first test in `mod x;`'s file",
+        &[declared_x, (reached, gated)],
+        &[declared_x, (reached, &with_test)],
+    );
     let declaring = ("crates/a/src/foo.rs", "#[cfg(test)]\nmod bar;\n");
     let real = ("crates/a/src/foo/bar.rs", "#[test]\nfn b() {}\n");
     let ordinary = "crates/a/src/bar.rs";
     needs_label_in(
         "a crate source that a declaration in test code may reach",
-        &[declaring, real, (ordinary, gated)],
-        &[declaring, real, (ordinary, &with_test)],
+        &[declaring, (ordinary, gated)],
+        &[declaring, (ordinary, &with_test)],
     );
     needs_label_in(
-        "a crate source whose second form the head adds",
-        &[declaring, (ordinary, gated)],
+        "the same, beside the other form",
+        &[declaring, real, (ordinary, gated)],
         &[declaring, real, (ordinary, &with_test)],
     );
     let unix = "crates/a/tests/unix.rs";
