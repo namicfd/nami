@@ -401,8 +401,8 @@ fn git_credential(
     }
     if !ended {
         return Err(format!(
-            "git's request has more than {REQUEST_LINES_MAX} lines before the blank line that \
-             ends it"
+            "git's request has no blank line, which ends it, in its first {REQUEST_LINES_MAX} \
+             lines"
         ));
     }
     if protocol != "https" || host != "github.com" {
@@ -443,7 +443,7 @@ fn env_exports(identity: &Identity, github: &mut dyn Github) -> Result<String, S
     let mut lines = vec![format!("export GH_TOKEN='{gh_token}'")];
     for pair in EXPORTS.iter().chain([&RERERE]) {
         let quoted = pair.map(|(name, value)| {
-            assert!(!value.contains('\''), "a single-quoted value holds no quote: {value}");
+            assert!(!value.contains('\''), "the single-quoted value of {name} holds no quote");
             format!("{name}='{value}'")
         });
         lines.push(format!("export {}", quoted.join(" ")));

@@ -579,12 +579,12 @@ fn a_credential_request_without_its_end_is_refused() {
     let (succeeded, output, refusal) =
         run_with(&["git-credential", "get"], &environment, &long, &mut github);
     assert!(!succeeded, "refused: {output}");
-    assert!(refusal.contains("more than 64 lines"), "{refusal}");
+    assert!(refusal.contains("no blank line, which ends it, in its first 64"), "{refusal}");
     assert_eq!(github.mints(), 0, "no token minted");
     let ended = format!("{long}\n");
     let (answered, _, error) =
         run_with(&["git-credential", "get"], &environment, &ended, &mut github);
-    assert!(!answered, "65 lines are refused too: {error}");
+    assert!(!answered, "64 lines and the blank line are refused too: {error}");
     let fits = format!("protocol=https\nhost=github.com\n{}\n", "path=x\n".repeat(61));
     assert!(run_with(&["git-credential", "get"], &environment, &fits, &mut github).0, "64 fit");
     fs::remove_dir_all(&directory).unwrap();
