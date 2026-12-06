@@ -291,9 +291,9 @@ jobs:
         timeout-minutes: 185
         working-directory: ${{ matrix.dir }}
         env:
-          # The checkout that gamma copies: tidy's tests over the workspace read it, not the
-          # copy with the mutants in it (`xtask/src/tidy/unmutated.rs`). The lint library's
-          # tests do not read it.
+          # The checkout that gamma copies: the tests over the workspace, tidy's and the crate
+          # graph's, read it, not the copy with the mutants in it (`xtask/src/tidy/unmutated.rs`).
+          # The lint library's tests do not read it.
           NAMI_UNMUTATED_ROOT: ${{ github.workspace }}
           SHARDS: ${{ matrix.shards }}
           INDEX: ${{ matrix.k }}
@@ -356,7 +356,8 @@ jobs:
             0) result="every mutant was killed, unviable or ignored." ;;
             2) result="some mutants were not detected, or could not be judged." ;;
             3) result="gamma could not proceed: the baseline failed or the tree did not build."
-              result+=" The artifact's baseline-failures/ holds each failed test's output." ;;
+              result+=" If the baseline failed, the artifact's baseline-failures/ holds each"
+              result+=" failed test's output." ;;
             *) result="cargo-gamma exited with ${status}; read the step's log." ;;
           esac
           {
