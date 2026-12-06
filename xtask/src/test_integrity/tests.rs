@@ -402,6 +402,41 @@ fn gates_beyond_test_functions_need_the_label() {
     needs_label("inside a trait's default method", &default(""), &default(slow));
 }
 
+// Goal: a new test in a file whose own gate, such as `#![cfg(unix)]`, gates tests unchanged in
+// the base passes, under `tests/` and in a crate's sources; a gate added to a file, changed, or
+// one of two removed, a new file with a gate, an existing test moved under a gate, and a file gate
+// that gated no test in the base still need the label (ADR-20261206-1321).
+#[test]
+fn new_tests_under_an_unchanged_file_gate() {
+    let unix = "crates/a/tests/unix.rs";
+    let gated = |gate: &str, names: &[&str]| {
+        let tests: Vec<String> =
+            names.iter().map(|name| format!("#[test]\nfn {name}() {{}}\n")).collect();
+        format!("{gate}\n{}", tests.concat())
+    };
+    let (one, two) = (gated("#![cfg(unix)]", &["a"]), gated("#![cfg(unix)]", &["a", "b"]));
+    let under_tests = compared_trees(&[(unix, &one)], &[(unix, &two)]);
+    assert!(under_tests.is_empty(), "a new test under `tests/`: {under_tests:#?}");
+    let source = |names: &[&str]| format!("#![cfg(unix)]\n{}", tests(&gated("", names)));
+    passes_alone("a new test in a crate's sources", &source(&["a"]), &source(&["a", "b"]));
+    let plain = gated("", &["a"]);
+    needs_label_in("an added gate", &[(unix, &plain)], &[(unix, &two)]);
+    let linux = gated("#![cfg(target_os = \"linux\")]", &["a", "b"]);
+    needs_label_in("a changed gate", &[(unix, &one)], &[(unix, &linux)]);
+    let both = gated("#![cfg(unix)]\n#![cfg(not(feature = \"slow\"))]", &["a"]);
+    needs_label_in("one of two gates removed", &[(unix, &both)], &[(unix, &two)]);
+    needs_label_in("a new file with a gate", &[], &[(unix, &one)]);
+    let other = "crates/a/tests/other.rs";
+    let only_b = gated("#![cfg(unix)]", &["b"]);
+    let moved_from = [(other, plain.as_str()), (unix, only_b.as_str())];
+    let moved_to = [(other, ""), (unix, two.as_str())];
+    needs_label_in("an existing test moved under a gate", &moved_from, &moved_to);
+    let untested = "#![cfg(unix)]\npub fn f() {}\n";
+    let tested = format!("{untested}{}", tests(&plain));
+    let first = compared_trees(&[(PATH, untested)], &[(PATH, &tested)]);
+    assert!(!passes(&first, &absent()), "a file gate that gated no test: {first:#?}");
+}
+
 // Goal: a `cfg!` that test code gains in an item's tokens needs the label: in a constant's or a
 // static's value, an impl's constant and an item macro in a test module (ADR-20261202-1021,
 // point 4).
