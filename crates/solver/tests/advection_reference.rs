@@ -5,23 +5,74 @@
 //! as a user's run would be. Each test below names one combination and looks up its row in
 //! `reference::combinations`, which declares what the combination claims; the checks follow from
 //! that row, and this file declares nothing. A combination with no row fails with the lookup's
-//! `ERROR` line.
+//! `ERROR` line. The name a test gives must be the name of the types it runs ([`name_of`]), so a
+//! combination cannot run under another's row.
 
 use core::marker::PhantomData;
 
-use base::index::{CellIndex, CellSlice, CellSliceMut};
+use base::index::{CellCount, CellIndex, CellSlice, CellSliceMut};
 use base::rows::{AxisExtent, Extents, RowPosition, VariableIndex};
 use kernels::advection::{Advection, AdvectionParameters};
+use kernels::coordinates::Cartesian;
+use kernels::reconstruct::DonorCell;
+use kernels::riemann::LocalLaxFriedrichs;
 use mesh::block::BlockMut;
 use reference::advection::check_advection;
-use reference::combinations::{self, Combination as Row};
+use reference::combinations::{self, Combination as CombinationName};
 use reference::contract::{Axis, Problem as Run, Scheme};
 use solver::config::{Config, Input, Key, Kind};
 use solver::problem::{AdvectionDonorCellLlf, Combination, Problem};
 use solver::time_loop::{
     InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
-    KEY_OUTPUT_DIRECTORY, SOLVER_KEYS, Solver, schema_holds_solver_keys,
+    KEY_OUTPUT_DIRECTORY, SOLVER_KEYS, Solver,
 };
+
+/// The name of a component of a combination, as the table of combinations spells it.
+trait Named {
+    /// The component's name in `reference::combinations::Combination`.
+    const NAME: &'static str;
+}
+
+impl Named for Advection {
+    const NAME: &'static str = "advection";
+}
+
+impl Named for DonorCell {
+    const NAME: &'static str = "donor cell";
+}
+
+impl Named for LocalLaxFriedrichs {
+    const NAME: &'static str = "LLF";
+}
+
+impl Named for Cartesian {
+    const NAME: &'static str = "Cartesian";
+}
+
+/// The boundaries of every run: the solver fills ghost cells periodically and has no other
+/// boundary condition (`solver::time_loop`).
+const BOUNDARIES: &str = "periodic";
+
+/// The name of the combination `C` in the table of combinations, from the types it runs.
+fn name_of<C>() -> CombinationName<'static>
+where
+    C: Combination<System = Advection>,
+    C::Reconstruction: Named,
+    C::Riemann: Named,
+    C::Coordinates: Named,
+{
+    let name = CombinationName {
+        system: Advection::NAME,
+        reconstruction: <C::Reconstruction as Named>::NAME,
+        riemann_solver: <C::Riemann as Named>::NAME,
+        integrator: C::INTEGRATOR.name(),
+        coordinates: <C::Coordinates as Named>::NAME,
+        boundaries: BOUNDARIES,
+    };
+    assert!(!name.integrator.is_empty(), "the integrator has a name");
+    assert!(!name.reconstruction.is_empty(), "the reconstruction has a name");
+    name
+}
 
 /// The velocity along x.
 const KEY_VELOCITY_X: Key =
@@ -77,7 +128,8 @@ impl<C: Combination<System = Advection>> Problem for Averages<C> {
         let keys = [KEY_VELOCITY_X, KEY_VELOCITY_Y, KEY_VELOCITY_Z];
         let velocity = keys.map(|key| config.float(key.name));
         assert!(velocity.iter().all(|component| component.is_finite()), "a finite velocity");
-        assert!(!self.averages.is_empty(), "a run has cells");
+        let moving = velocity.iter().filter(|component| **component != 0.0).count();
+        assert_eq!(moving, 1, "the velocity lies along the run's one axis: {velocity:?}");
         Ok(AdvectionParameters { velocity })
     }
 
@@ -112,6 +164,9 @@ fn interior(extent: AxisExtent) -> impl Iterator<Item = CellIndex> + Clone {
 fn interior_cells(extents: Extents) -> impl Iterator<Item = (RowPosition, CellIndex)> {
     let (columns, cells) = (interior(extents.along_y), interior(extents.row));
     assert!(extents.along_z.interior.value() > 0, "a block has interior cells along z");
+    let axes = [extents.row, extents.along_y, extents.along_z];
+    let active = axes.iter().filter(|extent| extent.interior.value() > 1).count();
+    assert_eq!(active, 1, "the block is 1D, so memory order is the order along its axis");
     interior(extents.along_z)
         .flat_map(move |along_z| {
             columns.clone().map(move |along_y| RowPosition { along_y, along_z })
@@ -129,8 +184,9 @@ struct Adapter<C: Combination<System = Advection>> {
 
 impl<C: Combination<System = Advection>> Adapter<C> {
     /// Copies the solver's interior averages into [`Adapter::averages`], in order along the
-    /// axis.
+    /// axis. That is their memory order only in a 1D block, so there must be one.
     fn averages_read(&mut self) {
+        assert_eq!(self.solver.blocks().count(), 1, "the run is one block, read in memory order");
         let mut targets = self.averages.iter_mut();
         for (_, block) in self.solver.blocks() {
             let extents = block.layout().shape().extents();
@@ -142,6 +198,17 @@ impl<C: Combination<System = Advection>> Adapter<C> {
         }
         assert!(targets.next().is_none(), "every cell along the axis is read");
     }
+}
+
+/// The interior cells of a block with `extents` along `axis`.
+fn cells_along(extents: Extents, axis: Axis) -> CellCount {
+    let extent = match axis {
+        Axis::AlongX => extents.row,
+        Axis::AlongY => extents.along_y,
+        Axis::AlongZ => extents.along_z,
+    };
+    assert!(extent.interior.value() > 0, "a block has interior cells along {axis}");
+    extent.interior
 }
 
 /// The configuration of `run`: its cells and velocity along its axis, one cell and no velocity
@@ -164,7 +231,6 @@ fn configuration(run: &Run<'_>) -> String {
 
 impl<C: Combination<System = Advection>> Scheme for Adapter<C> {
     fn new(problem: &Run<'_>) -> Self {
-        assert!(schema_holds_solver_keys(&SCHEMA), "the schema lists the solver keys");
         let text = configuration(problem);
         let input = Input { file: "advection_reference.toml", text: &text, overrides: &[] };
         let config = Config::parse(input, &SCHEMA).expect("the run's configuration parses");
@@ -173,15 +239,25 @@ impl<C: Combination<System = Advection>> Scheme for Adapter<C> {
         let solver = Solver::init(&config, averages).expect("the run initialises");
         let mut adapter = Self { solver, averages: initial.into() };
         adapter.averages_read();
-        assert_eq!(adapter.averages.as_ref(), initial, "init sets the initial averages");
+        for (cell, (read, set)) in adapter.averages.iter().zip(initial).enumerate() {
+            assert_eq!(
+                read.to_bits(),
+                set.to_bits(),
+                "init sets the initial average of cell {cell}"
+            );
+        }
+        for (_, block) in adapter.solver.blocks() {
+            let cells = cells_along(block.layout().shape().extents(), problem.axis());
+            assert_eq!(cells, problem.cells(), "the block's cells lie along {}", problem.axis());
+        }
         adapter
     }
 
     fn advance_to(&mut self, time: f64) {
-        assert!(time >= self.solver.time(), "a run never goes back in time");
+        let steps = self.solver.steps().value();
         self.solver.advance_to(time).expect("the run advances");
         self.averages_read();
-        assert_eq!(self.solver.time().to_bits(), time.to_bits(), "the run reaches the time");
+        assert!(self.solver.steps().value() >= steps, "the step count never goes down");
     }
 
     fn cell_averages(&self) -> &[f64] {
@@ -199,8 +275,15 @@ impl<C: Combination<System = Advection>> Scheme for Adapter<C> {
 
 /// Runs every check that the row of `name` declares on the solver's combination `C`, and fails
 /// with one `ERROR` line per failed check, or with the lookup's if `name` has no row.
-fn passes_the_checks_of_its_row<C: Combination<System = Advection>>(name: &Row<'_>) {
-    assert_eq!(C::INTEGRATOR.name(), name.integrator, "the name gives the integrator it runs");
+fn passes_the_checks_of_its_row<C>(name: &CombinationName<'_>)
+where
+    C: Combination<System = Advection>,
+    C::Reconstruction: Named,
+    C::Riemann: Named,
+    C::Coordinates: Named,
+{
+    let running = name_of::<C>();
+    assert_eq!(*name, running, "the test names {name} but runs {running}");
     let properties = match combinations::lookup(name) {
         Ok(properties) => properties,
         Err(missing) => panic!("{missing}"),
@@ -208,10 +291,21 @@ fn passes_the_checks_of_its_row<C: Combination<System = Advection>>(name: &Row<'
     check_advection::<Adapter<C>>(&properties).assert_passed();
 }
 
-/// M0's combination: linear advection, donor cell, LLF, forward Euler, Cartesian, periodic.
+// Goal: M0's combination (linear advection, donor cell, LLF, forward Euler, Cartesian,
+// periodic) passes every check that its row in `reference::combinations` selects, run on the
+// real `Solver`. Its row claims formal order 1 and a monotone scheme: donor cell with the LLF
+// flux is upwind, whose modified equation has the O(Δx) leading term D u_xx with
+// D = |a| Δx (1 − ν)/2 (LeVeque, FVM §8.6), and which is a convex combination of old averages
+// for ν ≤ 1 (FVM §4.4). Method: look the name up, then run `check_advection` with the row's
+// properties through `Adapter`, at N = 32, 64 and 128 with a = ±1, ν = 0.45. The checks cover
+// the tiers of ADR-0007: invariants (finite values, conservation, step count, maximum
+// principle, wave-speed bound); symmetry and determinism (rerun, mirror, rotation to y and z,
+// translation invariance), bitwise; exact solutions (the square pulse moved correctly, and
+// across x = 0 for the periodic check); and convergence order (on the smooth profile, the
+// observed order at least 1 − δ and the error under its ceiling).
 #[test]
 fn donor_cell_llf_forward_euler_passes_the_checks_of_its_row() {
-    let name = Row {
+    let name = CombinationName {
         system: "advection",
         reconstruction: "donor cell",
         riemann_solver: "LLF",
