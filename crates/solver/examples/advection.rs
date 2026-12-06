@@ -1,11 +1,11 @@
 //! Linear advection along one axis of the unit cube, as a problem binary (ADR-0037, ADR-0041).
 //!
 //! The scalar u moves with the constant speed a along the one active axis, with periodic
-//! boundaries, from one of two initial profiles, as the M0 plan states the problem
-//! (`docs/exec-plans/active/m0-advection/plan.md`):
+//! boundaries, from one of the two initial profiles of the M0 plan
+//! (`docs/exec-plans/active/m0-advection/plan.md`, "How the references plug in"):
 //!
 //! - `smooth`: u₀(x) = 16 x² (1 − x)², which is C² across the periodic wrap;
-//! - `pulse`: 1 on [1/4, 1/2), and 0 elsewhere.
+//! - `pulse`: 1 on [0.3, 0.45), and 0 elsewhere, the pulse that the plan moves by 0.3.
 //!
 //! Each cell starts from the exact average of the profile over the cell. Run it with
 //! `cargo run --locked --example advection -- run <config>`, or `check <config>`, and a
@@ -80,10 +80,10 @@ const SCHEMA: [Key; 11] = [
 ];
 
 /// The lower edge of the pulse.
-const PULSE_START: f64 = 0.25;
+const PULSE_START: f64 = 0.3;
 
 /// The upper edge of the pulse.
-const PULSE_END: f64 = 0.5;
+const PULSE_END: f64 = 0.45;
 
 /// The edges of a cell along the active axis: it covers [`low`, `high`).
 #[derive(Clone, Copy, Debug)]

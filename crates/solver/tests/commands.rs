@@ -181,23 +181,70 @@ fn run_writes_outputs_and_diagnostics() {
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
-// Goal: `check` refuses a value that the solver refuses, a Courant number above 1, and one that
-// only the command line reads, an output interval of 0, each with one `ERROR` line that names
-// the file and the key, and it writes nothing: no report, and no output directory.
+// Goal: an output holds the state that the run reached, ghost cells filled periodically. With
+// ν = 1/2 and a = 1, one step of 1/32 moves the step of 1s on the lower half of the 16 cells:
+// upwind gives u_i − (u_i − u_{i−1}) / 2, so cells 0 and 8, after the jumps across the wrap
+// and in the middle, become 1/2, and the rest keep their value. Every value is exact in binary,
+// so the comparison is bitwise; the output at time 0 holds the initial step.
+#[test]
+fn run_outputs_hold_one_upwind_step_and_periodic_ghosts() {
+    let directory = scratch("one-step");
+    let outputs = directory.join("outputs");
+    let file = directory.join("step.toml");
+    let values = Values { courant: "0.5", interval: "0.03125" };
+    fs::write(&file, configuration(&outputs, values)).expect("the configuration is written");
+    let path = file.to_str().expect("the path is UTF-8");
+    let (status, _, errors) = command(&["run", path, "--set", "time.end=0.03125"]);
+    assert_eq!((status, errors.as_str()), (Status::Success, ""), "the run succeeds");
+
+    let half = usize::try_from(CELLS.div_euclid(2)).expect("a u32 fits in usize");
+    let initial: Vec<f64> = (0..2 * half).map(|cell| if cell < half { 1.0 } else { 0.0 }).collect();
+    let mut stepped = initial.clone();
+    for cell in [0, half] {
+        *stepped.get_mut(cell).expect("the cell is in the row") = 0.5;
+    }
+    for (number, expected) in [(0, &initial), (1, &stepped)] {
+        let read = output::read(&outputs.join(format!("output-{number:05}.nami")));
+        let written = read.expect("the output reads back");
+        assert_eq!(written.header.steps, number, "output {number} follows {number} steps");
+        let row = written.header.blocks.first().expect("one block").extents.row;
+        let ghosts = row.ghosts.to_usize();
+        assert!(ghosts > 0, "the active axis has ghost cells");
+        let block = written.blocks.first().expect("one block of values");
+        let interior = block.get(ghosts..ghosts + 2 * half).expect("the interior is stored");
+        let bits = |cells: &[f64]| cells.iter().map(|value| value.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(interior), bits(expected), "output {number}: the interior");
+        let (low, high) = (block.get(..ghosts), block.get(ghosts + 2 * half..));
+        let low_source = block.get(2 * half..2 * half + ghosts);
+        let high_source = block.get(ghosts..2 * ghosts);
+        assert_eq!(low.map(bits), low_source.map(bits), "output {number}: the low ghosts wrap");
+        assert_eq!(high.map(bits), high_source.map(bits), "output {number}: the high ghosts wrap");
+    }
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: `check` refuses a value that only `Solver::init` refuses, a mesh with two active axes
+// (the parser takes any cell counts from 1), and one that only the command line reads, an
+// output interval of 0, each with one `ERROR` line that names the file and the key, and it
+// writes nothing: no report, and no output directory.
 #[test]
 fn check_reports_a_bad_config_without_running() {
     let directory = scratch("check-bad");
     let outputs = directory.join("outputs");
-    let cases = [("1.5", "0.25", "time.courant"), ("0.5", "0.0", "output.time_interval")];
-    for (courant, interval, key) in cases {
-        let file = directory.join("bad.toml");
-        fs::write(&file, configuration(&outputs, Values { courant, interval }))
+    let file = directory.join("bad.toml");
+    let path = file.to_str().expect("the path is UTF-8");
+    let cases: [(&str, &[&str], &str); 2] = [
+        ("0.25", &["--set", "mesh.cells_y=4"], "mesh.cells_y"),
+        ("0.0", &[], "output.time_interval"),
+    ];
+    for (interval, overrides, key) in cases {
+        fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval }))
             .expect("the configuration is written");
-        let path = file.to_str().expect("the path is UTF-8");
-        let (status, report, errors) = command(&["check", path]);
+        let arguments: Vec<&str> = ["check", path].iter().chain(overrides).copied().collect();
+        let (status, report, errors) = command(&arguments);
         assert_eq!(status, Status::Failure, "check refuses {key}");
         assert_eq!(report, "", "check reports nothing on stdout for {key}");
-        assert!(errors.starts_with(&format!("ERROR {path}")), "it names the file: {errors}");
+        assert!(errors.starts_with(&format!("ERROR {path}: ")), "it names the file: {errors}");
         assert!(errors.contains(key), "it names the key: {errors}");
         assert_eq!(errors.lines().count(), 1, "one line: {errors}");
         assert!(!outputs.exists(), "check creates no output directory");

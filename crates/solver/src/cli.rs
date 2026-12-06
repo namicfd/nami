@@ -204,7 +204,8 @@ where
     SystemOf<P::Combination>: VariableNames,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        assert!(self.intervals.output > 0.0, "a run's output interval is positive");
+        let capacity = usize::try_from(PATH_BYTES).expect("a u32 fits in usize");
+        assert!(self.path.capacity() >= capacity, "the path buffer holds the longest path");
         f.debug_struct("Run")
             .field("solver", &self.solver)
             .field("intervals", &self.intervals)
@@ -279,7 +280,7 @@ where
         drop(errors.write_error(format_args!("an argument is not UTF-8; {USAGE}")));
         return ExitCode::FAILURE;
     };
-    assert_eq!(texts.len(), arguments.len(), "every argument is text");
+    assert!(texts.iter().all(|text| !text.contains('\0')), "an argument holds no NUL byte");
     execute(problem, &texts, io::stdout().lock(), io::stderr().lock()).into()
 }
 
@@ -348,9 +349,9 @@ where
     let line = match parsed.command {
         Command::Check => {
             let solver = Solver::init(&config, problem).map_err(|error| refused(&error.message))?;
-            let intervals =
+            let Intervals { .. } =
                 intervals_read(&config, solver.end_time()).map_err(|message| refused(&message))?;
-            assert!(intervals.diagnostics > 0, "a checked step interval is positive");
+            assert_eq!(solver.steps().value(), 0, "check takes no step");
             format!("{}: valid", parsed.file)
         }
         Command::Run => {
@@ -394,17 +395,23 @@ fn arguments_parse<'text>(arguments: &[&'text str]) -> Result<Arguments<'text>, 
         let Some(&argument) = remaining.next() else {
             break;
         };
-        if argument == "--set" {
-            let Some(&assignment) = remaining.next() else {
-                return Err(usage("`--set` needs a `key=value` after it"));
-            };
-            overrides.push(assignment);
-        } else if argument.starts_with('-') {
-            return Err(usage(&format!("unknown option `{argument}`")));
-        } else if path.replace(argument).is_some() {
-            return Err(usage(&format!("a second configuration `{argument}`")));
-        } else {
-            assert_eq!(path, Some(argument), "the argument is the configuration's path");
+        match argument {
+            "--set" => {
+                let Some(&assignment) = remaining.next() else {
+                    return Err(usage("`--set` needs a `key=value` after it"));
+                };
+                overrides.push(assignment);
+            }
+            option if option.starts_with('-') => {
+                return Err(usage(&format!("unknown option `{option}`")));
+            }
+            configuration => {
+                if let Some(first) = path.replace(configuration) {
+                    let problem =
+                        format!("a second configuration `{configuration}` after `{first}`");
+                    return Err(usage(&problem));
+                }
+            }
         }
     }
     assert!(remaining.next().is_none(), "every argument is read");
@@ -463,6 +470,24 @@ fn path_set(path: &mut String, directory: &str, name: fmt::Arguments<'_>) {
         "a file name is at most OUTPUT_NAME_BYTES_MAX: {path}"
     );
     assert_eq!(path.capacity(), capacity, "the path buffer does not grow after init");
+}
+
+/// Writes the path of the output numbered `number` in `directory` into `path`: its name is
+/// [`OUTPUT_PREFIX`], the number in at least five digits, and [`OUTPUT_SUFFIX`].
+fn output_path_set(path: &mut String, directory: &str, number: u32) {
+    path_set(path, directory, format_args!("{OUTPUT_PREFIX}{number:05}{OUTPUT_SUFFIX}"));
+    assert!(path.ends_with(OUTPUT_SUFFIX), "an output's name ends with its suffix: {path}");
+    assert!(path.len() > directory.len() + OUTPUT_PREFIX.len(), "the name follows the directory");
+}
+
+/// The time of the output numbered `number`: `number` output intervals, or the end time when
+/// that is not earlier than the float just below the end time. The output before the end time
+/// is then always more than one float earlier, and never joined to it by a step of an ulp.
+fn output_time(number: u32, interval: f64, end: f64) -> f64 {
+    assert!(interval > 0.0, "the output interval is positive: {interval}");
+    assert!(end > 0.0, "the end time is positive: {end}");
+    let time = f64::from(number) * interval;
+    if time.next_up() >= end { end } else { time }
 }
 
 /// The positions of an axis's interior cells.
@@ -551,6 +576,8 @@ where
                 variables: block.layout().variables(),
             })
             .collect();
+        // Several blocks need ADR-0039's exact accumulator to add their conservation totals.
+        assert_eq!(layouts.len(), 1, "M0 runs one block");
         let (_, block) = solver.blocks().next().expect("a solver holds a block");
         let layout = block.layout();
         let writer = Writer::new(
@@ -602,7 +629,7 @@ where
         let end = self.solver.end_time();
         assert_eq!(self.solver.steps().value(), 0, "a run completes from its initial state");
         for number in 0..OUTPUTS_MAX {
-            let target = (f64::from(number) * self.intervals.output).min(end);
+            let target = output_time(number, self.intervals.output, end);
             self.advance_to(target)?;
             self.output_write(number)?;
             if target >= end {
@@ -643,21 +670,20 @@ where
 
     /// Writes the output numbered `number`, of the state reached.
     fn output_write(&mut self, number: u32) -> Result<(), CommandError> {
-        let name = format_args!("{OUTPUT_PREFIX}{number:05}{OUTPUT_SUFFIX}");
-        path_set(&mut self.path, self.solver.output_directory(), name);
+        output_path_set(&mut self.path, self.solver.output_directory(), number);
         let steps = u64::from(self.solver.steps().value());
         let file = self.writer.create(Path::new(&self.path), self.solver.time(), steps)?;
         let mut written = 0_u32;
         for (block_number, (_, block)) in (0..u32::MAX).zip(self.solver.blocks()) {
             block_gather(&block, &mut self.values);
+            // M0's boundaries are periodic, the only kind `Solver::init` sets up.
             let mut gathered = BlockMut::new(block.layout(), block.geometry(), &mut self.values);
             self.fill.fill(&mut gathered);
             file.write_block(BlockNumber::new(block_number), &self.values)?;
             written += 1;
         }
-        assert!(written > 0, "an output holds a block");
+        assert_eq!(written, 1, "M0 runs one block, as init checked");
         file.finish()?;
-        assert!(self.path.ends_with(OUTPUT_SUFFIX), "the output is named for its number");
         Ok(())
     }
 
@@ -710,8 +736,8 @@ fn diagnostics_error(directory: &str, error: &io::Error) -> CommandError {
 #[cfg(test)]
 mod tests {
     use super::{
-        Command, CommandReason, DIAGNOSTICS_NAME, OUTPUT_NAME_LONGEST, OUTPUT_PREFIX,
-        OUTPUT_SUFFIX, PATH_BYTES, arguments_parse, path_set,
+        Command, CommandReason, DIAGNOSTICS_NAME, OUTPUT_NAME_LONGEST, PATH_BYTES, arguments_parse,
+        output_path_set, output_time,
     };
     use crate::time_loop::{OUTPUT_DIRECTORY_BYTES_LIMIT, OUTPUT_NAME_BYTES_MAX};
 
@@ -723,8 +749,8 @@ mod tests {
         let bytes = |count: u32| usize::try_from(count).expect("a u32 fits in usize");
         let directory = "d".repeat(bytes(OUTPUT_DIRECTORY_BYTES_LIMIT - 1));
         let mut path = String::with_capacity(bytes(PATH_BYTES));
-        let number = u32::MAX;
-        path_set(&mut path, &directory, format_args!("{OUTPUT_PREFIX}{number:05}{OUTPUT_SUFFIX}"));
+
+        output_path_set(&mut path, &directory, u32::MAX);
         let name = path.strip_prefix(&format!("{directory}/")).expect("the directory comes first");
         assert_eq!(name, OUTPUT_NAME_LONGEST, "the largest number gives the longest name");
         assert!(name.len() <= bytes(OUTPUT_NAME_BYTES_MAX), "{name} is too long");
@@ -738,8 +764,25 @@ mod tests {
     #[test]
     fn output_names_have_five_digits_at_least() {
         let mut path = String::with_capacity(64);
-        path_set(&mut path, "out", format_args!("{OUTPUT_PREFIX}{:05}{OUTPUT_SUFFIX}", 7_u32));
+        output_path_set(&mut path, "out", 7);
         assert_eq!(path, "out/output-00007.nami", "the number is padded to five digits");
+    }
+
+    // Goal: the outputs are at whole multiples of the interval and at the end time, and a
+    // multiple that rounds to the float just below the end time is the end time's output, so
+    // that no step of an ulp joins two outputs. With end 0.11 and interval 0.011, 10 × 0.011
+    // is 0.10999999999999999, the float below 0.11.
+    #[test]
+    fn output_times_are_multiples_of_the_interval_and_the_end() {
+        let (end, interval) = (0.11_f64, 0.011_f64);
+        let tenth = 10.0 * interval;
+        assert_eq!(tenth.next_up().to_bits(), end.to_bits(), "the example rounds to just below");
+        let times = [0, 1, 9, 10].map(|number| output_time(number, interval, end).to_bits());
+        let expected = [0.0, interval, 9.0 * interval, end].map(f64::to_bits);
+        assert_eq!(times, expected, "the tenth output is the end time's");
+        let past = output_time(4, 0.25, 1.0);
+        assert_eq!(past.to_bits(), 1.0_f64.to_bits(), "a multiple at the end is the end");
+        assert_eq!(output_time(5, 0.25, 1.0).to_bits(), 1.0_f64.to_bits(), "no time past the end");
     }
 
     // Goal: the command line is a command, one configuration and any `--set key=value`, before
