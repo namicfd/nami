@@ -1581,9 +1581,20 @@ fn names_yaml_key(code: &str, key: &str) -> bool {
     found
 }
 
-/// The reports on a job that names the CI app's key: each step that runs
-/// `target/debug/agent-token` mints the CI app's token, narrowed for one allowed command, and runs
-/// no other program that could read the token.
+/// Whether `script` is one `cargo build` and nothing else, such as the step that builds
+/// `agent-token` before a key job mints with it.
+fn builds_only(script: &[&str]) -> bool {
+    let words: Vec<&str> = script.iter().flat_map(|line| line.split_whitespace()).collect();
+    let programs = script_programs(script);
+    let build = words.first() == Some(&"cargo") && words.get(1) == Some(&"build");
+    assert!(!build || !programs.is_empty(), "a build runs cargo");
+    build && programs == ["cargo"]
+}
+
+/// The reports on a job that names the CI app's key: each step that names `agent-token`, in any
+/// spelling, mints the CI app's token, narrowed for one allowed command, and runs no other
+/// program that could read the token; a step that only builds it with `cargo build` mints
+/// nothing.
 fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<(usize, String)> {
     let mut reports = Vec::new();
     let mut minted = false;
@@ -1594,7 +1605,9 @@ fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<
             let value = (!entry.value.starts_with(['|', '>'])).then_some(entry.value);
             value.into_iter().chain(entry.body.iter().map(|&(_, _, text)| text)).collect()
         });
-        if !script.iter().any(|line| line.contains("target/debug/agent-token")) {
+        // Any spelling of the mint counts, `cargo run -p agent-token` too; only a step that
+        // builds it and runs nothing else does not mint.
+        if !script.iter().any(|line| line.contains("agent-token")) || builds_only(&script) {
             continue;
         }
         minted = true;
@@ -2647,6 +2660,27 @@ mod tests {
         assert!(unminted[0].1.contains("mints no token"), "{unminted:?}");
         let reports = key_job_reports(&ci_key_workflow().replace("queue failed", "queue a"));
         assert!(reports[0].1.contains("found the commands [\"queue a\"]"), "{reports:?}");
+    }
+
+    // Goal: a second mint in a key job, spelled as agents run it, is checked like the first,
+    // and a step that only builds `agent-token` is no mint.
+    #[test]
+    fn every_spelling_of_the_mint_is_checked() {
+        let none = Vec::<u32>::new();
+        let second = "      - run: GH_TOKEN=$(cargo run -q --locked -p agent-token) gh api x\n";
+        let twice = ci_key_workflow()
+            .replace("      - name: Write", &format!("{second}      - name: Write"));
+        assert_eq!(key_job_lines(&twice), [6], "the second mint is reported");
+        let build =
+            "      - run: cargo build --quiet --locked --package xtask --package agent-token\n";
+        let built = ci_key_workflow()
+            .replace("      - name: Write", &format!("{build}      - name: Write"));
+        assert_eq!(key_job_lines(&built), none, "a build is no mint");
+        let unminted = ci_key_workflow().replace("$(target/debug/agent-token)", "1");
+        let only_built =
+            unminted.replace("      - name: Write", &format!("{build}      - name: Write"));
+        let reports = key_job_reports(&only_built);
+        assert!(reports[0].1.contains("mints no token"), "{reports:?}");
     }
 
     // Goal: the `cargo xtask` command is the lower-case words after it, up to an option or
