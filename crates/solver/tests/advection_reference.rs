@@ -129,7 +129,7 @@ impl<C: Combination<System = Advection>> Problem for Averages<C> {
         let velocity = keys.map(|key| config.float(key.name));
         assert!(velocity.iter().all(|component| component.is_finite()), "a finite velocity");
         let moving = velocity.iter().filter(|component| **component != 0.0).count();
-        assert_eq!(moving, 1, "the velocity lies along the run's one axis: {velocity:?}");
+        assert_eq!(moving, 1, "the velocity lies along one axis: {velocity:?}");
         Ok(AdvectionParameters { velocity })
     }
 
@@ -254,10 +254,12 @@ impl<C: Combination<System = Advection>> Scheme for Adapter<C> {
     }
 
     fn advance_to(&mut self, time: f64) {
-        let steps = self.solver.steps().value();
+        let (steps, start) = (self.solver.steps().value(), self.solver.time());
         self.solver.advance_to(time).expect("the run advances");
         self.averages_read();
-        assert!(self.solver.steps().value() >= steps, "the step count never goes down");
+        let stepped = self.solver.steps().value() > steps;
+        let later = time.to_bits() != start.to_bits();
+        assert!(stepped || !later, "an advance to a later time {time} takes a step");
     }
 
     fn cell_averages(&self) -> &[f64] {
