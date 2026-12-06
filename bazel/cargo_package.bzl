@@ -5,9 +5,9 @@ does this macro, so that the two builds cannot drift apart:
 
 - targets, by cargo's discovery: `src/lib.rs` is the library, `src/main.rs` the binary named
   after the package, each `tests/<name>.rs` an integration test, each `examples/<name>.rs` an
-  example binary, and `build.rs` the build script. A layout that cargo reads and this macro
-  does not model (`src/bin/`, `benches/`, `examples/<dir>/main.rs` and `tests/<dir>/main.rs`)
-  fails the build, so a new kind of target cannot go unbuilt by Bazel;
+  example binary (ADR-20261206-1902), and `build.rs` the build script. A layout that cargo
+  reads and this macro does not model (`src/bin/`, `benches/`, `examples/<dir>/main.rs` and
+  `tests/<dir>/main.rs`) fails the build, so a new kind of target cannot go unbuilt by Bazel;
 - the build script, as rules_rust's `cargo_build_script`: its output (`cargo:rustc-env`,
   `OUT_DIR`, ...) reaches the library, the binary and the integration tests, as cargo's does.
   It runs in Bazel's sandbox, which holds only its declared inputs and none of the checkout's
