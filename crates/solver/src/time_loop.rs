@@ -414,8 +414,8 @@ impl<P: Problem> Solver<P> {
         // A tiny end time over a huge time step underflows to zero steps; the run then takes one
         // step of the end time's length, so that quotient is not checked from below.
         assert!(
-            steps_needed.is_finite() || steps_needed.is_infinite(),
-            "a positive end time over a positive step is a number"
+            steps_needed.is_finite(),
+            "a quotient of more than {STEPS_MAX} steps, infinity too, was refused above"
         );
         assert!(end > 0.0, "the settings hold a positive end time");
         Ok(())
@@ -577,17 +577,15 @@ impl<P: Problem> Solver<P> {
             );
         }
         let time_step = courant * spacing / speed;
-        assert!(
-            time_step.is_finite() || time_step.is_infinite(),
-            "a positive speed gives a time step that is a number"
-        );
-        if time_step > 0.0 {
-            assert!(time_step.is_infinite(), "a positive time step that is refused overflowed");
+        if time_step.is_infinite() {
+            assert!(time_step > 0.0, "a time step of positive factors overflows upwards");
             format!(
                 "the time step ν Δx / s = {courant:e} × {spacing:e} / {speed:e} overflows; the \
                  largest signal speed is too small to step with"
             )
         } else {
+            assert!(time_step.is_finite(), "a positive speed gives a time step that is a number");
+            assert!(time_step <= 0.0, "a finite positive time step is not refused");
             format!(
                 "the time step ν Δx / s = {courant:e} × {spacing:e} / {speed:e} rounds to zero; \
                  raise time.courant = {courant:e}"
@@ -1066,10 +1064,11 @@ fn signal_speed_max<C: Combination>(state: &Pool, frame: &Frame<C>) -> f64 {
             speed_max = if speed > speed_max { speed } else { speed_max };
         }
     }
-    assert!(
-        speed_max.is_finite() || speed_max.is_infinite(),
-        "the largest signal speed is a number"
-    );
+    if speed_max.is_infinite() {
+        assert!(speed_max > 0.0, "an infinite signal speed is +inf, which the time step refuses");
+    } else {
+        assert!(speed_max.is_finite(), "the largest signal speed is a number");
+    }
     speed_max
 }
 

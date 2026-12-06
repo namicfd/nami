@@ -307,8 +307,8 @@ mod tests {
 
     // Goal: a NaN bound is rejected at the face with a message that names it (checked builds).
     // Without the check the ordering check would still fire, but with a message about the
-    // order. `f64::max` drops a NaN and takes the other bound, so a build without checks
-    // computes the flux from that bound alone.
+    // order. A build without debug checks still panics, in `math::max`, whose assertion that its
+    // arguments are finite always runs.
     #[test]
     #[should_panic(expected = "the fan's slowest bound must be finite")]
     fn a_nan_bound_is_rejected() {

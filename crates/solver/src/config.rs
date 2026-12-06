@@ -470,10 +470,10 @@ impl fmt::Display for Value {
             // Debug writes the shortest digits that read back to the same bits, and always a
             // decimal point or an exponent, so that the text reads back as a float.
             Self::Float(float) => {
-                assert!(
-                    float.is_finite() || float.is_infinite(),
-                    "the parser refuses NaN (ADR-0005)"
-                );
+                // The parser reads `inf` and `-inf`; any other float it gives is finite.
+                if !float.is_infinite() {
+                    assert!(float.is_finite(), "the parser refuses NaN (ADR-0005)");
+                }
                 write!(f, "{float:?}")
             }
             Self::Boolean(boolean) => write!(f, "{boolean}"),
@@ -1025,8 +1025,11 @@ fn parse_scalar(token: &str, place: Place<'_>) -> Result<Value, ConfigError> {
             return Err(ConfigError::new(Reason::Syntax, place, &problem, Fix(fix)));
         }
     };
-    if let Value::Float(float) = value {
-        assert!(float.is_finite() || float.is_infinite(), "NaN is always a bug (ADR-0005)");
+    // `inf` and `-inf` are read, so that a range error can name them; any other float is finite.
+    if let Value::Float(float) = value
+        && !float.is_infinite()
+    {
+        assert!(float.is_finite(), "NaN is always a bug (ADR-0005)");
     }
     Ok(value)
 }
@@ -1112,8 +1115,11 @@ fn digits_hold(text: &str) -> bool {
 /// Checks the entry's value against its key's kind, and returns it.
 fn resolve(key: &Key, entry: &Entry<'_>) -> Result<Value, ConfigError> {
     assert_eq!(key.name, entry.name, "an entry is resolved against its own key");
-    if let Value::Float(float) = entry.value {
-        assert!(float.is_finite() || float.is_infinite(), "parse_scalar refuses NaN (ADR-0005)");
+    // `parse_scalar` reads `inf` and `-inf`; any other float it gives is finite.
+    if let Value::Float(float) = entry.value
+        && !float.is_infinite()
+    {
+        assert!(float.is_finite(), "parse_scalar refuses NaN (ADR-0005)");
     }
     let Wording { expectation, fix } = key.kind.wording();
     if !key.kind.type_holds(&entry.value) {
