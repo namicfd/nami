@@ -54,7 +54,7 @@
       "acceptance": [
         "xtask::bazel_hermetic::taskui_tests_get_only_the_pinned_driver_and_fonts"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "hermetic-guard",
