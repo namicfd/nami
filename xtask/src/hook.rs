@@ -1678,8 +1678,9 @@ mod tests {
         assert!(!log.with_extension("err").exists(), "both of them");
         scratch.write("input.txt", "from the file\n");
         let input = scratch.root().join("input.txt");
-        // Copies stdin to stdout with the shell's built-ins alone.
-        let copy = r#"while read -r line; do printf '%s\n' "$line"; done"#;
+        // Copies stdin to stdout, line by line, with the shell's built-ins alone. `IFS=` keeps
+        // each line's blanks; a last line without a newline is dropped, and the input has none.
+        let copy = r#"while IFS= read -r line; do printf '%s\n' "$line"; done"#;
         let piped = shell(copy, Some(&input), &mut ample());
         let Outcome::Exited(0, read) = piped else {
             panic!("the copy of the input fails: {piped:?}")
