@@ -43,6 +43,7 @@ use std::process::ExitCode;
 use base::index::CellIndex;
 use base::rows::{AxisExtent, RowPosition, VariableIndex};
 use kernels::advection::AdvectionParameters;
+use kernels::math;
 use mesh::block::{AxisGeometry, BlockMut};
 use solver::cli::{self, KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL};
 use solver::config::{Config, Key, Kind};
@@ -122,7 +123,7 @@ impl Profile {
                 (antiderivative(high) - antiderivative(low)) / (high - low)
             }
             Self::Pulse => {
-                let overlap = high.min(PULSE_END) - low.max(PULSE_START);
+                let overlap = math::min(high, PULSE_END) - math::max(low, PULSE_START);
                 if overlap > 0.0 { overlap / (high - low) } else { 0.0 }
             }
         };
