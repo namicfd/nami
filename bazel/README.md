@@ -10,9 +10,11 @@ build step and test result by its declared inputs, so it reruns only what an edi
 - **bazelisk** on `PATH`, or `tools-local/bazelisk` (gitignored): v1.31.0,
   `bazelisk-linux-amd64`, sha256
   `37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1`. `bazel/bazel.sh` and the
-  stop hook check that sha256 before use and refuse any other file; no other platform is
-  pinned yet. It runs the Bazel of
-  `.bazelversion` and checks it against the sha256 in `.bazeliskrc`.
+  stop hook check that sha256 before use and refuse any other file. For the macOS jobs,
+  `bazel/bazel.sh` also pins `bazelisk-darwin-arm64`, sha256
+  `c3e737c6728970d967a9b0a06d1314fe1b829224f13ffc2360b9b97dae8db0d8`; no other platform is
+  pinned. It runs the Bazel of `.bazelversion` and checks it against the sha256 in
+  `.bazeliskrc`, or on macOS the one `bazel/bazel.sh` exports.
 - **`bazel/bazel.sh`** runs bazelisk with the machine-local settings it writes to the
   gitignored `.bazelrc.local`: every cache on one disk, never where tidy or the ratchet walks:
   in the main checkout's `.claude/worktrees/bazel-cache`, which both skip, shared by every
@@ -202,7 +204,9 @@ The test has no crates.io index and no cargo, so cargo deny logs two errors abou
 ## Same results as cargo
 
 Each config builds the numerical crates with cargo's flags for the matching profile
-(ADR-20261204-1031, Evidence, has the table): `target-cpu=x86-64-v3` on every target crate,
+(ADR-20261204-1031, Evidence, has the table): `target-cpu=x86-64-v3` on every target crate on
+x86_64 Linux, as `.cargo/config.toml` sets it there only (`build:linux` in `.bazelrc`, which
+applies on any Linux host; x86_64 is the only Linux the Bazel build supports),
 dependencies at opt-level 2 with debug assertions in the default build as cargo's `dev` has
 them, and opt-level 3 with overflow checks (and debug assertions in release-checked) in the
 release configs. crate_universe unifies features across the workspace, as
@@ -316,12 +320,12 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 | What | Pinned in | To bump |
 |---|---|---|
-| Bazel | `.bazelversion`, `.bazeliskrc` | the version, and the release's `bazel-<v>-linux-x86_64.sha256` |
+| Bazel | `.bazelversion`, `.bazeliskrc`, `bazel/bazel.sh` | the version, and the release's `bazel-<v>-linux-x86_64.sha256` in `.bazeliskrc` and `bazel-<v>-darwin-arm64.sha256` in `bazel/bazel.sh` |
 | Bazel modules | `MODULE.bazel`, `MODULE.bazel.lock` | the `bazel_dep` version; the build updates the lock |
 | Rust toolchains | `MODULE.bazel` (`versions`, `RUST_SHA256S`) | the version, and `static.rust-lang.org/dist/<archive>.sha256` for each archive rules_rust's table lacks; a wrong sha256 fails the fetch |
 | Crates | `Cargo.lock`, then `MODULE.bazel.lock` | `cargo update`; the next build updates the lock |
 | dylint driver | `MODULE.bazel` (`crate.spec`), `bazel/dylint/out_dir/extra_symbols.rs` | the versions, then regenerate the file: build once with the annotation's `gen_build_script = "off"` removed and copy `OUT_DIR/extra_symbols.rs` |
-| cargo-deny | `MODULE.bazel` (`cargo_deny`) | the release URL and its `.sha256`, the version `.github/actions/setup` installs |
+| cargo-deny | `MODULE.bazel` (`cargo_deny`, `cargo_deny_macos`) | each release URL and its `.sha256`, the version `.github/actions/setup` installs |
 | git dependencies | `Cargo.lock` (commit) | through cargo, as above |
 
 ## What stays on cargo

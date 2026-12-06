@@ -57,16 +57,21 @@ def deny_test(name, metadata, manifest, config):
         name = name,
         size = "small",
         srcs = ["//bazel/deny:deny_test.sh"],
-        args = [
-            "$(rootpath @cargo_deny//:cargo-deny)",
+        # The release binary for the platform: Linux's, or the macOS jobs'.
+        args = select({
+            "@platforms//os:macos": ["$(rootpath @cargo_deny_macos//:cargo-deny)"],
+            "//conditions:default": ["$(rootpath @cargo_deny//:cargo-deny)"],
+        }) + [
             "$(rootpath {})".format(metadata),
             "$(rootpath {})".format(config),
             manifest,
         ],
-        data = [
+        data = select({
+            "@platforms//os:macos": ["@cargo_deny_macos//:cargo-deny"],
+            "//conditions:default": ["@cargo_deny//:cargo-deny"],
+        }) + [
             config,
             metadata,
-            "@cargo_deny//:cargo-deny",
             "@crate_sources//:top_level_files",
             "@crate_sources//:workspace",
         ],

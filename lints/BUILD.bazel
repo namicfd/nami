@@ -29,11 +29,30 @@ rust_shared_library(
     ],
 )
 
-# The name the dylint driver parses: lib<name>@<toolchain>.so.
+# The name the dylint driver parses: lib<name>@<toolchain> and the platform's suffix for a
+# shared library, .so on Linux and .dylib on macOS.
 genrule(
     name = "nami_lints_for_driver",
     srcs = [":nami_lints"],
     outs = ["libnami_lints@nightly-2026-08-20-x86_64-unknown-linux-gnu.so"],
     cmd = "cp $< $@",
+    tags = ["manual"],
+)
+
+genrule(
+    name = "nami_lints_for_driver_macos",
+    srcs = [":nami_lints"],
+    outs = ["libnami_lints@nightly-2026-08-20-aarch64-apple-darwin.dylib"],
+    cmd = "cp $< $@",
+    tags = ["manual"],
+)
+
+# The library for the platform, which the dylint aspect (bazel/dylint/dylint.bzl) loads.
+alias(
+    name = "nami_lints_for_platform",
+    actual = select({
+        "@platforms//os:macos": ":nami_lints_for_driver_macos",
+        "//conditions:default": ":nami_lints_for_driver",
+    }),
     tags = ["manual"],
 )

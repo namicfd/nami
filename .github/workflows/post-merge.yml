@@ -18,6 +18,16 @@ on:
           schedule picks it.
         required: false
         default: ""
+      # A dispatch without the nightly's jobs, as to test a branch's macOS gate
+      # (ADR-20261205-1920).
+      only:
+        description: >-
+          'macos-gate' runs the macOS gate and Miri, which run on every event, without the
+          nightly's mutants and canonical diffs, as to test a branch on macOS; 'all' runs every
+          job the schedule runs.
+        type: choice
+        options: [all, macos-gate]
+        default: all
 
 permissions:
   contents: read
@@ -36,10 +46,14 @@ jobs:
   # push would leave many, on busy days, without one of GitHub's scarce macOS arm64 runners. A
   # dispatch from another branch gets a group of its own, its run's ID, so that it never
   # replaces `main`'s waiting job.
+  # While `NAMI_BAZEL_RUNNER` is set, it runs `bazel/check-full.sh` instead, and is the only
+  # writer of the macOS Bazel cache (ADR-20261205-1214, option A); unset, it runs cargo
+  # (point 1 there). A cold Bazel run fetches the toolchains and builds every crate and gpui
+  # twice: its timeout allows for that.
   macos:
     name: gate (macOS arm64)
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: ${{ vars.NAMI_BAZEL_RUNNER != '' && 90 || 45 }}
     concurrency:
       group: post-merge-macos-${{ github.ref == 'refs/heads/main' && 'main' || github.run_id }}
       cancel-in-progress: false
@@ -48,13 +62,57 @@ jobs:
       # It restores the most recent macOS build cache, `taskui (macos)`'s, and saves none: its
       # own, several GB with both builds, would not fit in the repository's 10 GB beside the
       # others.
-      - uses: ./.github/actions/setup
+      - if: vars.NAMI_BAZEL_RUNNER == ''
+        uses: ./.github/actions/setup
         with:
           save-build: 'false'
       # `--timestamp` prints the time before each command, so the log shows which recipe was
       # slow.
       - name: just check-full
+        if: vars.NAMI_BAZEL_RUNNER == ''
         run: just --timestamp check-full
+      - if: vars.NAMI_BAZEL_RUNNER != ''
+        uses: ./.github/actions/bazel-macos
+      - name: bazel/check-full.sh --config=ci
+        if: vars.NAMI_BAZEL_RUNNER != ''
+        run: bazel/check-full.sh --config=ci
+      # The disk cache's size after the gate, in the job's summary on every Bazel run whose gate
+      # passes (ADR-20261205-1214, point 10).
+      - name: The Bazel disk cache's size
+        if: vars.NAMI_BAZEL_RUNNER != ''
+        run: |
+          size=$(du -sk "${NAMI_BAZEL_CACHE}/disk" | cut -f 1)
+          echo "The macOS Bazel cache after the gate: ${size} KiB." | tee -a "$GITHUB_STEP_SUMMARY"
+      # The cache the save step would keep must leave room in the repository's 10 GB for cargo's
+      # caches: over its budget, the job fails and saves nothing (ADR-20261205-1817). Only a run
+      # that saves checks it, under the save step's condition, so the size fails no run that
+      # does not save.
+      - name: The Bazel disk cache to save is within its budget of 5 GiB
+        if: >-
+          vars.NAMI_BAZEL_RUNNER != '' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && env.NAMI_BAZEL_CACHE_HIT != 'true'
+        run: |
+          size=$(du -sk "${NAMI_BAZEL_CACHE}/disk" | cut -f 1)
+          budget=$((5 * 1024 * 1024))
+          if (( size > budget )); then
+            echo "::error::The macOS Bazel cache holds ${size} KiB, over its budget of" \
+              "${budget} KiB (ADR-20261205-1817)."
+            exit 1
+          fi
+      # Saved once per runner image, by the first push to `main` on it whose gate passes within
+      # the budget, so that the repository holds one macOS Bazel cache per runner image in use,
+      # each the size of one cold build, beside the others; a new image starts a new one
+      # (ADR-20261205-1214, point 6), and GitHub evicts the old one 7 days after its last use
+      # (that ADR's Context). Only `main`'s pushes save it, and only
+      # this job: every other macOS job restores it.
+      - name: Save the Bazel disk cache
+        if: >-
+          vars.NAMI_BAZEL_RUNNER != '' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && env.NAMI_BAZEL_CACHE_HIT != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.NAMI_BAZEL_CACHE }}/disk
+          key: ${{ env.NAMI_BAZEL_CACHE_KEY }}
 
   # Miri runs the whole test suites of `base`, `kernels` and `alloc-guard`, which holds the
   # repository's only `unsafe` (ADR-0014), on the dylint library's pinned nightly, once under each
@@ -93,7 +151,9 @@ jobs:
   # insertion out of order: move that anchor in `canonical.rs` to the new neighbour.
   ratchet-canonical:
     name: ratchet (canonical diffs)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.only != 'macos-gate')
     runs-on: ubuntu-latest
     # Both take about 3 minutes on a warm local build; setup and the build add the rest.
     timeout-minutes: 45
@@ -119,7 +179,9 @@ jobs:
   # some mutants twice and miss others.
   mutants-full-shards:
     name: mutants (full) shards
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.only != 'macos-gate')
     runs-on: ubuntu-latest
     # Setup takes about a minute with the tools cache, as on every pull request. A cache miss
     # builds the tools from source and may run out of these 20 minutes; the night then tests
