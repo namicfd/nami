@@ -454,7 +454,7 @@ fn answers(
     if posted.author != BOT_LOGIN {
         return Err(format!(
             "it was posted as `{}`, not as the bot; run it as the bot, with \
-             `GH_TOKEN=$(xtask/agent-token.sh)`",
+             `GH_TOKEN=$(cargo run -q --locked -p agent-token)`",
             posted.author
         ));
     }

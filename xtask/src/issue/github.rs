@@ -601,7 +601,7 @@ impl GitHubCli {
         }
         Err(format!(
             "`gh api {}` failed: {}; check that GitHub is reachable and that `GH_TOKEN` is set \
-             (`GH_TOKEN=$(xtask/agent-token.sh)`)",
+             (`GH_TOKEN=$(cargo run -q --locked -p agent-token)`)",
             arguments.join(" "),
             String::from_utf8_lossy(&output.stderr).trim()
         ))
