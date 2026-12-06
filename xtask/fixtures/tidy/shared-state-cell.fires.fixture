@@ -1,0 +1,9 @@
+// path: crates/solver/src/example.rs
+//! A step counter that any holder of a shared reference can change.
+
+use std::cell::Cell;
+
+/// Counts the steps taken.
+struct Steps {
+    taken: Cell<u32>,
+}

@@ -22,9 +22,9 @@
 //! - the label, read when the check runs, lifts the test changes of every later push to the pull
 //!   request until a code owner removes it;
 //! - every `#[test]` in every walked file counts, whether or not a `mod` reaches its file, so
-//!   removing `mod tests;` and keeping `tests.rs` turns its tests off unseen. Tidy's planned
-//!   `orphan-module` rule closes this (strict-rust task `bans-and-file-rules`): every `.rs` file is
-//!   then reached from a crate root, or is a root itself;
+//!   removing `mod tests;` and keeping `tests.rs` turns its tests off unseen. Tidy's
+//!   `orphan-module` rule closes this: every `.rs` file of a package is reached from a crate root,
+//!   or is a root itself;
 //! - a float literal is compared by value, not by its place: a new factor beside a kept literal
 //!   passes, and literals in the helpers that a test calls are not compared;
 //! - Cargo's `test = false`, `harness = false`, `autotests = false` and a test target's

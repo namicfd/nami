@@ -38,8 +38,12 @@ use std::path::Path;
 
 use proc_macro2::{TokenStream, TokenTree};
 
-/// The names of the registry's tables that the rule-set check reads.
-pub const TABLES: [&str; 3] = ["RULES", "PATH_BANS", "MACRO_BANS"];
+/// The names of the registry's tables of rules and bans.
+///
+/// Rule code may not bind these names, nor import or name them from anywhere but the registry
+/// ([`rules`]). The rule-set check reads the rows of all but `NAME_BANS` ([`registry`]); to it, a
+/// change to `NAME_BANS` is rule code.
+pub const TABLES: [&str; 4] = ["RULES", "PATH_BANS", "MACRO_BANS", "NAME_BANS"];
 
 /// Upper bound on the token trees of one file, so that every walk is bounded.
 const TOKENS_MAX: u32 = 2_000_000;

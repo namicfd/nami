@@ -167,9 +167,15 @@ impl Range {
         let mut range = Self { least: f64::INFINITY, greatest: f64::NEG_INFINITY, magnitude: 0.0 };
         for average in averages {
             assert!(average.is_finite(), "the initial averages are finite");
-            range.least = range.least.min(*average);
-            range.greatest = range.greatest.max(*average);
-            range.magnitude = range.magnitude.max(average.abs());
+            if *average < range.least {
+                range.least = *average;
+            }
+            if *average > range.greatest {
+                range.greatest = *average;
+            }
+            if average.abs() > range.magnitude {
+                range.magnitude = average.abs();
+            }
         }
         assert!(range.least <= range.greatest, "the range is not empty");
         range

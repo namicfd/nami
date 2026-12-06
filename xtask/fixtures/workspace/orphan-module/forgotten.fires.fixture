@@ -1,0 +1,15 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> xtask/Cargo.toml <==
+[package]
+name = "xtask"
+==> xtask/src/main.rs <==
+mod reached;
+
+fn main() {}
+==> xtask/src/reached.rs <==
+//! A module that `main.rs` declares.
+==> xtask/src/forgotten.rs <==
+//! A module that no `mod` item declares, so Rust never compiles it.

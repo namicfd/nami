@@ -231,6 +231,57 @@ fn trait_parameter_names_stay_silent() {
     assert!(!reported.contains(&nth_line), "`n` in `Iterator::nth` is reported: {reported:?}");
 }
 
+// Goal: `exit`, `abort`, `mem::forget`, `Box::leak` and `thread::spawn` stay banned everywhere
+// (ADR-0033, point 5): clippy.toml lists each, and clippy reports each planted call. Method:
+// clippy on the `disallowed_methods` fixture alone.
+#[test]
+fn escape_hatch_bans_fire() {
+    let paths = [
+        "std::process::exit",
+        "std::process::abort",
+        "std::mem::forget",
+        "std::boxed::Box::leak",
+        "std::thread::spawn",
+    ];
+    assert_methods_banned(&paths, "escape-hatch");
+}
+
+// Goal: `f64::min`, `max`, `clamp` and `is_nan` stay banned (ADR-0033, point 5), so a selection
+// goes through `kernels::math::min` and `max`, which assert finite arguments. Method: as
+// `escape_hatch_bans_fire`.
+#[test]
+fn float_selection_bans_fire() {
+    let paths = ["f64::min", "f64::max", "f64::clamp", "f64::is_nan"];
+    assert_methods_banned(&paths, "float-selection");
+}
+
+/// Asserts that clippy.toml's `disallowed-methods` lists each of `paths`, and that clippy reports
+/// a call of each in the `disallowed_methods` fixture. `family` names the bans in the messages.
+fn assert_methods_banned(paths: &[&str], family: &str) {
+    assert!(!paths.is_empty(), "the {family} bans are listed");
+    let root = xtask::workspace_root();
+    let manifest = read(&root.join("Cargo.toml"));
+    let configuration = read(&root.join("clippy.toml"));
+    let banned = banned_paths(&configuration, "disallowed-methods");
+    let unlisted: Vec<&&str> =
+        paths.iter().filter(|path| !banned.iter().any(|listed| listed == **path)).collect();
+    assert!(unlisted.is_empty(), "clippy.toml does not ban {unlisted:?} (ADR-0033, point 5)");
+    let fixtures: Vec<(String, String)> =
+        fixtures(&root).into_iter().filter(|(name, _text)| name == "disallowed_methods").collect();
+    assert_eq!(fixtures.len(), 1, "the fixture of disallowed_methods");
+    let diagnostics = run_clippy(&root, &manifest, &configuration, &fixtures);
+    let silent: Vec<&&str> = paths
+        .iter()
+        .filter(|path| {
+            let named = format!("`{path}`");
+            !diagnostics.iter().any(|found| {
+                found.code == "clippy::disallowed_methods" && found.message.contains(&named)
+            })
+        })
+        .collect();
+    assert!(silent.is_empty(), "these {family} bans did not fire: {silent:?}");
+}
+
 /// Asserts that the root's lint tables switch on each of `lints`, and that clippy reports the
 /// planted violation of each, in a crate of their fixtures alone. `family` names the lints in
 /// the messages.

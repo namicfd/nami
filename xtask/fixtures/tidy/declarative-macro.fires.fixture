@@ -1,0 +1,10 @@
+// path: crates/solver/src/example.rs
+//! A declarative macro in a nami crate, which writes a function for each name.
+
+macro_rules! getters {
+    ($($name:ident),*) => {
+        $(fn $name(values: &[f64; 2]) -> f64 { values[0] })*
+    };
+}
+
+getters!(density, pressure);

@@ -138,14 +138,15 @@ fn rules_section() -> Vec<String> {
     lines
 }
 
-/// The section that tables the bans of [`registry::PATH_BANS`] and [`registry::MACRO_BANS`].
+/// The section that tables the bans of [`registry::PATH_BANS`], [`registry::MACRO_BANS`] and
+/// [`registry::NAME_BANS`].
 fn bans_section() -> Vec<String> {
     let mut lines = vec![
         String::new(),
         "## Tidy bans".to_owned(),
         String::new(),
-        "Declarative source rules: a ban is one row in `PATH_BANS` or `MACRO_BANS` plus two \
-         fixtures. Bans also apply inside macro invocations."
+        "Declarative source rules: a ban is one row in `PATH_BANS`, `MACRO_BANS` or `NAME_BANS` \
+         plus two fixtures. Bans also apply inside macro invocations."
             .to_owned(),
         String::new(),
         row(&["Rule", "Bans", "Allowed in", "Applies to", "Message"]),
@@ -154,10 +155,7 @@ fn bans_section() -> Vec<String> {
     for ban in registry::PATH_BANS {
         let bans =
             format!("paths that start with `{}::`, as calls, types and imports", ban.segment);
-        let scope = match ban.scope {
-            BanScope::Everywhere => "every Rust file",
-            BanScope::NamiCrates => "nami crates",
-        };
+        let scope = scope_text(ban.scope);
         lines.push(row(&[&code(ban.id), &bans, &code_list(ban.allowed), scope, ban.message]));
     }
     for ban in registry::MACRO_BANS {
@@ -165,9 +163,26 @@ fn bans_section() -> Vec<String> {
         let names: Vec<&str> = invocations.iter().map(String::as_str).collect();
         let bans = format!("the macros {}", code_list(&names));
         let allowed = code_list(ban.allowed);
-        lines.push(row(&[&code(ban.id), &bans, &allowed, "every Rust file", ban.message]));
+        let scope = scope_text(ban.scope);
+        lines.push(row(&[&code(ban.id), &bans, &allowed, scope, ban.message]));
     }
+    for ban in registry::NAME_BANS {
+        let bans =
+            format!("the names {} anywhere in a path, a type or an import", code_list(ban.names));
+        let allowed = code_list(ban.allowed);
+        let scope = scope_text(ban.scope);
+        lines.push(row(&[&code(ban.identifier), &bans, &allowed, scope, ban.message]));
+    }
+    assert!(lines.len() > 6, "the bans section lists at least one ban");
     lines
+}
+
+/// The files that a ban of `scope` applies to, in words.
+fn scope_text(scope: BanScope) -> &'static str {
+    match scope {
+        BanScope::Everywhere => "every Rust file",
+        BanScope::NamiCrates => "nami crates",
+    }
 }
 
 /// The section that tables the `declared` dylint lints, each with its `documented` detail,

@@ -71,6 +71,20 @@ disallowed-methods = [
   { path = "f64::algebraic_mul", reason = "not deterministic; use plain * (ADR-0005)" },
   { path = "f64::algebraic_div", reason = "not deterministic; use plain / (ADR-0005)" },
   { path = "f64::algebraic_rem", reason = "not deterministic; use plain % (ADR-0005)" },
+  # Float selection (ADR-0033, point 5): std's `min` and `max` return the other argument for a
+  # NaN, which hides it, and leave the sign of an equal zero result unspecified.
+  { path = "f64::min", reason = "use kernels::math::min, which asserts finite arguments and returns the first of two equal ones (ADR-0033)" },
+  { path = "f64::max", reason = "use kernels::math::max, which asserts finite arguments and returns the first of two equal ones (ADR-0033)" },
+  { path = "f64::clamp", reason = "a clamp is a silent floor; assert the range instead, or bound the value with kernels::math::min and max where the scheme says so (ADR-0033)" },
+  # `f64::minimum` and `f64::maximum` are unstable on the pinned toolchain, so the compiler
+  # rejects them already; they join this list when a toolchain stabilises them.
+  { path = "f64::is_nan", reason = "NaN is always a bug: assert `value.is_finite()` instead (ADR-0005, ADR-0033)" },
+  # Escape hatches (ADR-0033, point 5): each leaves the program in a state no check sees.
+  { path = "std::process::exit", reason = "return an ExitCode from main, or an error with `?`; exit skips destructors (ADR-0033)" },
+  { path = "std::process::abort", reason = "use an assertion with a message, which says what failed (ADR-0033)" },
+  { path = "std::mem::forget", reason = "let the value drop; a forgotten value leaks and skips its destructor (ADR-0033)" },
+  { path = "std::boxed::Box::leak", reason = "keep the Box and pass a reference; a leak is never freed (ADR-0033)" },
+  { path = "std::thread::spawn", reason = "use std::thread::scope, whose threads end before it returns (ADR-0033)" },
   # Wall-clock time is not deterministic (ADR-0005).
   { path = "std::time::Instant::now", reason = "not deterministic; count steps instead, and measure performance with benchmarks (ADR-0005)" },
   { path = "std::time::SystemTime::now", reason = "not deterministic; pass time in explicitly (ADR-0005)" },

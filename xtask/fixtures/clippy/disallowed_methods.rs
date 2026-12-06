@@ -42,3 +42,25 @@ pub fn algebraic(x: f64) -> [f64; 3] {
 pub fn clocks() -> (std::time::Instant, std::time::SystemTime) {
     (std::time::Instant::now(), std::time::SystemTime::now())
 }
+
+/// Selects with each banned float method once.
+pub fn selection(x: f64) -> ([f64; 3], bool) {
+    ([x.min(1.0), x.max(1.0), x.clamp(0.0, 1.0)], x.is_nan())
+}
+
+/// Ends the process with `exit`.
+pub fn exits() -> ! {
+    std::process::exit(1)
+}
+
+/// Ends the process with `abort`.
+pub fn aborts() -> ! {
+    std::process::abort()
+}
+
+/// Forgets a value, leaks a box and spawns a detached thread.
+pub fn escapes(value: String, boxed: Box<u32>) -> &'static mut u32 {
+    std::mem::forget(value);
+    let _handle: std::thread::JoinHandle<()> = std::thread::spawn(|| ());
+    Box::leak(boxed)
+}

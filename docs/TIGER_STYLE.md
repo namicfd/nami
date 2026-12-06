@@ -114,6 +114,17 @@ TigerStyle starts from NASA's [Power of Ten](https://spinroot.com/gerard/pdf/P10
   `[tidy:kernel-indirection]`
 - **No `async`.** Functions run to completion, so precondition assertions hold for the whole
   function. `[tidy:async]`
+- **No escape hatches.** `std::process::exit`, `std::process::abort`, `std::mem::forget`,
+  `Box::leak` and `std::thread::spawn` leave the program in a state that no check sees. Return an
+  `ExitCode` or an error, fail with an assertion that says what failed, let values drop, and run
+  threads in `std::thread::scope`. Threads need an ADR of their own (ADR-0033).
+  `[clippy:disallowed_methods]`
+- **No shared ownership, no shared mutable state and no declarative macros in nami's crates.**
+  `Rc`, `Arc`, `Cell`, `RefCell`, `Mutex` and `macro_rules!` hide data flow and control flow
+  from the reader and from the checks. Give each value one owner and pass `&` or `&mut`; write a
+  function, a generic or a trait instead of a macro. The counting allocator's thread-local
+  counter in `alloc-guard` is the one `Cell` (ADR-0033). `[tidy:shared-state-type]`
+  `[tidy:shared-state-cell]` `[tidy:declarative-macro]`
 
 ### Put a limit on everything
 
@@ -367,6 +378,11 @@ finite-volume codes, and especially in agent-written ones.
   - Transcendental functions come only from `libm`, through `kernels::math`; the std methods are
     banned. `[clippy:disallowed_methods]` `[tidy:direct-libm]`
   - No `algebraic_*` operations. No fast-math of any kind. `[clippy:disallowed_methods]`
+  - The smaller and the larger of two values come from `kernels::math::min` and `max`. They
+    assert finite arguments and return the first of two equal ones, so the sign of a zero
+    result is the same on every platform. `f64::min`, `max` and `clamp` return the other
+    argument for a NaN, which hides it. NaN is always a bug, so code asks `is_finite`, never
+    `is_nan` (ADR-0033). `[clippy:disallowed_methods]`
   - `mul_add` is allowed where written explicitly. Never rewrite an expression into `mul_add`
     without a reason, because doing so changes results. `[review]`
   - **Sums use `sum_fixed`** (or `sum_compensated` for conservation totals), never a naive fold.
@@ -389,8 +405,10 @@ finite-volume codes, and especially in agent-written ones.
 ### Physical admissibility
 
 - **No silent floors, clamps or fix-ups.** `rho.max(1e-12)` hides a bug. It makes a failing test
-  pass while the physics is wrong. A positivity-preserving limiter or a floor that is part of the
-  scheme must:
+  pass while the physics is wrong, which is one reason why `f64::max` and `f64::clamp` are
+  banned. A bound that the scheme needs goes through `kernels::math::min` and `max`, which assert
+  finite arguments. `[clippy:disallowed_methods]` A positivity-preserving limiter or a floor that
+  is part of the scheme must:
   - be a named, documented component in the plan;
   - be configured explicitly (see *Pass options explicitly at the call site* above);
   - **count every activation** and report the count per step.
@@ -611,6 +629,15 @@ hide.
   `env!("CARGO_BIN_EXE_xtask")`. The one exception is `env!("OUT_DIR")`, for data that a build
   script writes for the same build and that `include_str!` or `include_bytes!` reads; code is
   never included, generated or not. `[tidy:compile-time-path]`
+- **The tree holds only what it needs.** Every file has a kind that the repository holds, only
+  the scripts that are run directly are executable, and no file is over 256 KiB but those
+  listed, so that no stray binary, build output or data dump slips in. `[tidy:file-kind]`
+  `[tidy:executable]` `[tidy:file-size]`
+- **Text is plain.** No tab, no carriage return, no trailing whitespace, and a newline at the
+  end, so that a diff shows only real changes. `[tidy:text-bytes]`
+- **Every Rust file is compiled.** A `.rs` file of a package is a crate root that Cargo finds or
+  is declared with `mod`. Rust ignores any other file without a word, so its tests never run
+  (ADR-20261202-1021). `[tidy:orphan-module]`
 
 > "The right tool for the job is often the tool you are already using — adding new tools has a
 > higher cost than many people appreciate." — John Carmack

@@ -7,7 +7,8 @@
 //! (`assertions.rs`).
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -263,6 +264,248 @@ pub(crate) fn density_violations(
         }
     }
     violations
+}
+
+/// The extensions of the files that the tree may hold (`file-kind`).
+const FILE_EXTENSIONS: [&str; 13] = [
+    "bazel", "bzl", "fixture", "frozen", "json", "lock", "md", "rs", "sh", "stderr", "toml", "txt",
+    "yml",
+];
+
+/// The names of the files without such an extension that the tree may hold (`file-kind`).
+/// `.git-blame-ignore-revs` is not one: a revision it lists hides a change from `git blame`
+/// (ADR-20261202-0710).
+const FILE_NAMES: [&str; 9] = [
+    ".bazelignore",
+    ".bazeliskrc",
+    ".bazelrc",
+    ".bazelversion",
+    ".gitignore",
+    ".gitkeep",
+    "CODEOWNERS",
+    "LICENSE",
+    "justfile",
+];
+
+/// Files of another kind that the tree holds on purpose, or directories of them: Bazel's
+/// workspace status files and the images of the branding (`file-kind`).
+const FILE_KIND_EXCEPTIONS: [&str; 3] =
+    ["bazel/build_info_stamped.env", "bazel/build_info_unstamped.env", "docs/branding"];
+
+/// `file-kind`: every file of `files` has an extension of [`FILE_EXTENSIONS`], a name of
+/// [`FILE_NAMES`], or lies in [`FILE_KIND_EXCEPTIONS`].
+pub(crate) fn file_kind_violations(files: &[PathBuf]) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for file in files {
+        let has_extension = file
+            .extension()
+            .is_some_and(|extension| FILE_EXTENSIONS.iter().any(|known| extension == *known));
+        let has_name =
+            file.file_name().is_some_and(|name| FILE_NAMES.iter().any(|known| name == *known));
+        let is_exception = FILE_KIND_EXCEPTIONS.iter().any(|exception| file.starts_with(exception));
+        if !has_extension && !has_name && !is_exception {
+            let message = "a file of a kind the repository does not hold; keep it out, or, for a \
+                           kind that belongs, add its extension or name to `FILE_EXTENSIONS` or \
+                           `FILE_NAMES` in xtask/src/tidy/workspace.rs (TIGER_STYLE.md, Tooling)";
+            violations.push(Violation::new(file, 0, "file-kind", message));
+        }
+    }
+    assert!(violations.len() <= files.len(), "one violation per file at most");
+    violations
+}
+
+/// `text-bytes`: no line of a text file holds a tab or a carriage return or ends in whitespace,
+/// and a text file that is not empty ends in a newline. A file that is not UTF-8, such as an
+/// image, is not text.
+///
+/// # Errors
+///
+/// Returns an error if a file cannot be read.
+pub(crate) fn text_bytes_violations(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Violation>> {
+    let mut violations = Vec::new();
+    for file in files {
+        let Ok(text) = String::from_utf8(fs::read(root.join(file))?) else {
+            continue;
+        };
+        for (index, line) in text.split('\n').enumerate() {
+            let problem = if line.contains('\t') {
+                "a tab; indent with spaces"
+            } else if line.contains('\r') {
+                "a carriage return; end lines with `\\n` alone"
+            } else if line.ends_with(char::is_whitespace) {
+                "trailing whitespace; remove it"
+            } else {
+                continue;
+            };
+            let line_number = u32::try_from(index + 1).expect("fewer than 2^32 lines");
+            let message = format!("{problem} (TIGER_STYLE.md, Tooling)");
+            violations.push(Violation::new(file, line_number, "text-bytes", message));
+        }
+        if !text.is_empty() && !text.ends_with('\n') {
+            let message = "no newline at the end of the file; add one (TIGER_STYLE.md, Tooling)";
+            violations.push(Violation::new(file, 0, "text-bytes", message));
+        }
+    }
+    assert!(violations.iter().all(|violation| violation.rule == "text-bytes"), "one rule");
+    Ok(violations)
+}
+
+/// The directories of Rust files that no crate compiles as a module, which `orphan-module`
+/// spares: the lint library's UI cases, which its test compiles one by one.
+const ORPHAN_FIXTURES: [&str; 1] = ["lints/ui"];
+
+/// The crate roots that Cargo finds in a package without a manifest entry, relative to the
+/// package: `*` stands for one file or directory name.
+const CRATE_ROOTS: [&str; 10] = [
+    "build.rs",
+    "src/lib.rs",
+    "src/main.rs",
+    "src/bin/*.rs",
+    "src/bin/*/main.rs",
+    "tests/*.rs",
+    "tests/*/main.rs",
+    "benches/*.rs",
+    "examples/*.rs",
+    "examples/*/main.rs",
+];
+
+/// Upper bound on the module files that the walk from the crate roots visits.
+const MODULE_FILES_MAX: u32 = 100_000;
+
+/// `orphan-module`: every `.rs` file of a Cargo package in `files` is a crate root that Cargo
+/// finds ([`CRATE_ROOTS`]), or is reached from one through `mod name;` items, or lies in
+/// [`ORPHAN_FIXTURES`]. Rust ignores any other file without a word, so its tests never run.
+/// A package is a directory whose `Cargo.toml` has a `[package]` table. `#[path]` is not
+/// followed, since ADR-20261202-1021 forbids it, so the file it names is reported.
+///
+/// # Errors
+///
+/// Returns an error if a manifest or a module file cannot be read.
+pub(crate) fn orphan_module_violations(
+    root: &Path,
+    files: &[PathBuf],
+) -> io::Result<Vec<Violation>> {
+    let mut packages = Vec::new();
+    for manifest in
+        files.iter().filter(|file| file.file_name().is_some_and(|name| name == "Cargo.toml"))
+    {
+        let text = fs::read_to_string(root.join(manifest))?;
+        if text.lines().any(|line| line.trim() == "[package]") {
+            packages.push(manifest.parent().expect("a manifest lies in a directory").to_path_buf());
+        }
+    }
+    let package_of = |file: &Path| -> Option<PathBuf> {
+        file.ancestors()
+            .skip(1)
+            .find(|directory| packages.iter().any(|package| package == directory))
+            .map(Path::to_path_buf)
+    };
+    let sources: Vec<(&PathBuf, PathBuf)> = files
+        .iter()
+        .filter(|file| file.extension().is_some_and(|extension| extension == "rs"))
+        .filter_map(|file| package_of(file).map(|package| (file, package)))
+        .collect();
+    let roots: Vec<PathBuf> = sources
+        .iter()
+        .filter(|(file, package)| is_crate_root(file, package))
+        .map(|(file, _)| (*file).clone())
+        .collect();
+    let reached = reached_modules(root, roots, files)?;
+    let mut violations = Vec::new();
+    for (file, _) in &sources {
+        let is_fixture = ORPHAN_FIXTURES.iter().any(|fixture| file.starts_with(fixture));
+        if !reached.contains(*file) && !is_fixture {
+            let message = "no `mod` item reaches this file, so Rust never compiles it and \
+                           its tests never run; declare it with `mod`, or delete it \
+                           (ADR-20261202-1021)";
+            violations.push(Violation::new(file, 0, "orphan-module", message));
+        }
+    }
+    assert!(violations.len() <= sources.len(), "one violation per source at most");
+    Ok(violations)
+}
+
+/// True if `file` is a crate root that Cargo finds in `package` ([`CRATE_ROOTS`]).
+fn is_crate_root(file: &Path, package: &Path) -> bool {
+    let Ok(inside) = file.strip_prefix(package) else {
+        return false;
+    };
+    let parts: Vec<&OsStr> = inside.iter().collect();
+    CRATE_ROOTS.iter().any(|pattern| {
+        let pattern_parts: Vec<&str> = pattern.split('/').collect();
+        pattern_parts.len() == parts.len()
+            && pattern_parts.iter().zip(&parts).all(|(expected, part)| match *expected {
+                "*" => true,
+                "*.rs" => Path::new(part).extension().is_some_and(|extension| extension == "rs"),
+                name => *part == name,
+            })
+    })
+}
+
+/// Every module file that a `mod name;` chain from `roots` reaches, the roots included, among
+/// `files`. A crate root and a `mod.rs` own their directory; any other file `a.rs` owns `a/`.
+/// An inline `mod a { .. }` adds `a/` to the directory of the `mod` items inside it.
+fn reached_modules(
+    root: &Path,
+    roots: Vec<PathBuf>,
+    files: &[PathBuf],
+) -> io::Result<BTreeSet<PathBuf>> {
+    let owns_directory: BTreeSet<PathBuf> = roots.iter().cloned().collect();
+    let mut reached = BTreeSet::new();
+    let mut pending = roots;
+    for _ in 0..MODULE_FILES_MAX {
+        let Some(file) = pending.pop() else {
+            return Ok(reached);
+        };
+        if !reached.insert(file.clone()) {
+            continue;
+        }
+        let parent = file.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
+        let is_mod_file = file.file_name().is_some_and(|name| name == "mod.rs");
+        let directory = if owns_directory.contains(&file) || is_mod_file {
+            parent
+        } else {
+            parent.join(file.file_stem().unwrap_or_default())
+        };
+        let text = fs::read_to_string(root.join(&file))?;
+        for (name, module_directory) in declared_modules(&text, &directory) {
+            let candidates = [
+                module_directory.join(format!("{name}.rs")),
+                module_directory.join(&name).join("mod.rs"),
+            ];
+            pending.extend(candidates.into_iter().filter(|candidate| files.contains(candidate)));
+        }
+    }
+    panic!("the crate roots reach more than {MODULE_FILES_MAX} module files");
+}
+
+/// The `mod name;` items of a file whose modules live in `directory`, at any depth of inline
+/// modules, each with the directory its file lies in. A `mod` with `#[path]` is left out, and so
+/// is every item of a file that does not parse, which the `parse` rule reports.
+fn declared_modules(text: &str, directory: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(file) = syn::parse_file(text) else {
+        return Vec::new();
+    };
+    let mut declared = Vec::new();
+    let mut pending: Vec<(Vec<syn::Item>, PathBuf)> = vec![(file.items, directory.to_path_buf())];
+    for _ in 0..MODULE_FILES_MAX {
+        let Some((items, inside)) = pending.pop() else {
+            return declared;
+        };
+        for item in items {
+            let syn::Item::Mod(module) = item else {
+                continue;
+            };
+            let name = module.ident.to_string().trim_start_matches("r#").to_owned();
+            let has_path = module.attrs.iter().any(|attribute| attribute.path().is_ident("path"));
+            match module.content {
+                Some((_, inner)) => pending.push((inner, inside.join(&name))),
+                None if !has_path => declared.push((name, inside.clone())),
+                None => {}
+            }
+        }
+    }
+    panic!("a file nests more than {MODULE_FILES_MAX} inline modules");
 }
 
 #[cfg(test)]

@@ -1,0 +1,8 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> docs/notes.docx <==
+A word processor's document, a kind the repository does not hold.
+==> .git-blame-ignore-revs <==
+0123456789abcdef0123456789abcdef01234567
