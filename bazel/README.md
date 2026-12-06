@@ -341,8 +341,8 @@ or a pin changes:
     known gap, which the task `hermetic-c-toolchain` closes by pinning gcc, binutils and
     libc6-dev for the build and the tests together. On macOS it is the image's
     `/usr/bin/clang`, since rules_cc's compiler there is a relative path to a wrapper script
-    that the test's files do not hold: a known gap like git's (#606). The wrapper fails when the
-    compiler is no executable file.
+    that the test's files do not hold: a known gap (#617). The wrapper fails when the compiler
+    is no executable file.
 
 `unit_test` runs all but 6 unit tests over the tooling files, never crate code;
 `unit_test_tree` runs those 6, which read the whole checkout. `xtask/tests/bazel_hermetic.rs`
@@ -394,7 +394,8 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
   `hermetic-taskui-lavapipe`), the git fetches of `@crate_sources` (the host's `git`; integrity
   from the commit hash), `task_passes`'s `cc` and every Rust link action of the build (the
   host's gcc, binutils and C library files, until the task `hermetic-c-toolchain`), the base,
-  which comes from the machine (`bazel/hermetic.sh`), and on macOS the image's git (#606).
+  which comes from the machine (`bazel/hermetic.sh`), and on macOS the image's git (#606) and
+  the image's clang as `task_passes`'s `cc` (#617).
 - **Bazel's test runner keeps Bazel's `PATH`.** Its own scripts (`test-setup.sh`,
   `generate-xml.sh`) need `bash` and coreutils; the wrappers give the test program its own
   `PATH` (ADR-20261206-1406). A test rule written without a wrapper is caught in review until

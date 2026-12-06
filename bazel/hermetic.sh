@@ -11,7 +11,7 @@
 #   @test_tools; rustup over the toolchains of @rustup_toolchains; cargo-nextest; and, for a
 #   test that links, a C compiler as `cc`: on Linux Bazel's C toolchain's, which the build
 #   itself links with, on macOS the image's /usr/bin/clang (ADR-20261206-1406: known gaps until
-#   the task hermetic-c-toolchain pins gcc, and #606).
+#   the task hermetic-c-toolchain pins gcc, and #617).
 #
 # Nothing else: a program outside them is not found, and the test fails, naming it. The
 # variables a pinned tool needs to find its own files point into its tree, and no variable of

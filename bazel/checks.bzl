@@ -2,7 +2,7 @@
 
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":cargo_package.bzl", "HERMETIC")
-load(":xtask.bzl", "PINNED_TOOLS", "hermetic_options")
+load(":xtask.bzl", "PINNED_TOOLS", "by_host", "hermetic_options")
 
 def checkout_test(name, data, args, size = "small"):
     """Runs `xtask <args>` in a copied tree that holds only `data`, with the pinned tools of
@@ -59,18 +59,15 @@ def deny_test(name, metadata, manifest, config):
         # The scratch directory's parent, which deny_test.sh copies the workspace below so that
         # no cargo configuration lies above it (as hermetic_options's --scratch-parent); then the
         # release binary for the platform: Linux's, or the macOS jobs'.
-        args = ["/tmp"] + select({
-            "@platforms//os:macos": ["$(rootpath @cargo_deny_macos//:cargo-deny)"],
-            "//conditions:default": ["$(rootpath @cargo_deny//:cargo-deny)"],
-        }) + [
+        args = ["/tmp"] + by_host(
+            ["$(rootpath @cargo_deny//:cargo-deny)"],
+            ["$(rootpath @cargo_deny_macos//:cargo-deny)"],
+        ) + [
             "$(rootpath {})".format(metadata),
             "$(rootpath {})".format(config),
             manifest,
         ],
-        data = select({
-            "@platforms//os:macos": ["@cargo_deny_macos//:cargo-deny"],
-            "//conditions:default": ["@cargo_deny//:cargo-deny"],
-        }) + [
+        data = by_host(["@cargo_deny//:cargo-deny"], ["@cargo_deny_macos//:cargo-deny"]) + [
             HERMETIC,
             config,
             metadata,
