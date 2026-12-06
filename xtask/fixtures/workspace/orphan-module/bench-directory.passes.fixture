@@ -1,0 +1,15 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> xtask/Cargo.toml <==
+[package]
+name = "xtask"
+==> xtask/src/main.rs <==
+fn main() {}
+==> xtask/benches/throughput/main.rs <==
+mod setup;
+
+fn main() {}
+==> xtask/benches/throughput/setup.rs <==
+//! A module that the bench's `main.rs` declares.
