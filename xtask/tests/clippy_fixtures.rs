@@ -231,9 +231,10 @@ fn trait_parameter_names_stay_silent() {
     assert!(!reported.contains(&nth_line), "`n` in `Iterator::nth` is reported: {reported:?}");
 }
 
-// Goal: `exit`, `abort`, `mem::forget`, `Box::leak` and `thread::spawn` stay banned everywhere
-// (ADR-0033, point 5): clippy.toml lists each, and clippy reports each planted call. Method:
-// clippy on the `disallowed_methods` fixture alone.
+// Goal: `exit`, `abort`, `mem::forget`, the three `leak`s and both thread spawns stay banned
+// everywhere (ADR-0033, point 5, which names `Box::leak` and `thread::spawn`; the other leaks
+// and `Builder::spawn` are the same escapes by another path): clippy.toml lists each, and
+// clippy reports each planted call. Method: clippy on the `disallowed_methods` fixture alone.
 #[test]
 fn escape_hatch_bans_fire() {
     let paths = [
@@ -241,7 +242,10 @@ fn escape_hatch_bans_fire() {
         "std::process::abort",
         "std::mem::forget",
         "std::boxed::Box::leak",
+        "std::vec::Vec::leak",
+        "std::string::String::leak",
         "std::thread::spawn",
+        "std::thread::Builder::spawn",
     ];
     assert_methods_banned(&paths, "escape-hatch");
 }

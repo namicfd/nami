@@ -89,14 +89,6 @@ const ROOT_LOCAL_FILES: [&str; 2] = [".git", ".bazelrc.local"];
 /// `.gitignore` names.
 const FOLDER_SETTINGS: &str = ".DS_Store";
 
-/// Directories that the tree walk skips wherever they are: cargo-mutants' output and logs, which
-/// quote old text and are no part of the repository (as for `adr-reference`).
-const SCRATCH_DIRECTORIES: [&str; 2] = ["mutants.out", "mutants.out.old"];
-
-/// Extensions of files that the tree walk skips: scratch files that quote old text, such as the
-/// `pr.diff` that CI writes for cargo-mutants (as for `adr-reference`).
-const SCRATCH_EXTENSIONS: [&str; 4] = ["diff", "orig", "patch", "rej"];
-
 /// The files that may have the executable bit (`executable`): the scripts that are run directly.
 const EXECUTABLES: [&str; 11] = [
     "bazel/bazel.sh",
@@ -678,8 +670,8 @@ pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>>
 /// `root`, sorted: `docs/` and `.claude/` included, which [`files_below`] skips. It skips the
 /// root's `.git` and `.bazelrc.local` files and its `.git/`, `target/`, `lints/target/`,
 /// `.claude/worktrees/`, `.bazel/` and `tools-local/` directories, tidy's fixtures
-/// (`xtask/fixtures/`), every nested checkout, and, anywhere, `.DS_Store` and the scratch files
-/// and directories of CI and cargo-mutants: what is no part of the repository.
+/// (`xtask/fixtures/`), every nested checkout, and `.DS_Store` anywhere: the machine-local files
+/// that the root's `.gitignore` names, and what is no part of this checkout.
 pub(crate) fn tree_files(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = walk(root, Path::new(""), is_skipped_in_tree)?;
     files.retain(|file| !is_local_file(file));
@@ -701,20 +693,14 @@ fn is_skipped_in_tree(root: &Path, relative: &Path) -> bool {
         LOCAL_TOOLS_DIRECTORY,
     ];
     let is_excluded = excluded.map(Path::new).contains(&relative);
-    let is_scratch = relative
-        .file_name()
-        .is_some_and(|name| SCRATCH_DIRECTORIES.iter().any(|scratch| name == *scratch));
-    is_checkout || is_excluded || is_scratch
+    is_checkout || is_excluded
 }
 
 /// True for a file that the tree walk skips ([`tree_files`]).
 fn is_local_file(relative: &Path) -> bool {
     let is_root_local = ROOT_LOCAL_FILES.map(Path::new).contains(&relative);
     let is_folder_settings = relative.file_name().is_some_and(|name| name == FOLDER_SETTINGS);
-    let is_scratch = relative
-        .extension()
-        .is_some_and(|extension| SCRATCH_EXTENSIONS.iter().any(|scratch| extension == *scratch));
-    is_root_local || is_folder_settings || is_scratch
+    is_root_local || is_folder_settings
 }
 
 /// Lists every file below the directory `start` of `root`, as paths relative to `root`, sorted,
@@ -1375,13 +1361,23 @@ mod tests {
     }
 
     // Goal: a file of an unlisted kind is reported anywhere in the tree, `docs/` and `.claude/`
-    // included, and `.git-blame-ignore-revs` with it; the listed extensions and names, the
-    // exceptions, and what the walk skips (the root's `.git` file, machine-local and scratch
-    // files, tidy's fixtures, worktrees) are not.
+    // included, and `.git-blame-ignore-revs`, scratch files and, in `docs/branding/`, a kind
+    // that neither the lists nor the PNG exception allow; the listed extensions and names, the
+    // exceptions, and what the
+    // walk skips (the root's `.git` file, machine-local files, tidy's fixtures, worktrees) are
+    // not.
     #[test]
     fn file_kind_rule_fires() {
         let scratch = Scratch::new("tree-file-kind");
-        for path in ["docs/notes.docx", ".claude/agents/a.py", "crates/a/data.bin"] {
+        let firing = [
+            "docs/notes.docx",
+            ".claude/agents/a.py",
+            "crates/a/data.bin",
+            "docs/branding/logo.zip",
+            "pr.diff",
+            "mutants.out/log.log",
+        ];
+        for path in firing {
             scratch.write(path, "x\n");
         }
         scratch.write(".git-blame-ignore-revs", "0123\n");
@@ -1396,8 +1392,6 @@ mod tests {
             ".git",
             ".bazelrc.local",
             "crates/a/.DS_Store",
-            "pr.diff",
-            "mutants.out/log.log",
             "xtask/fixtures/tidy/a.exe",
             ".claude/worktrees/a/b.exe",
             "tools-local/bin/tool",
@@ -1410,7 +1404,10 @@ mod tests {
             ".claude/agents/a.py",
             ".git-blame-ignore-revs",
             "crates/a/data.bin",
+            "docs/branding/logo.zip",
             "docs/notes.docx",
+            "mutants.out/log.log",
+            "pr.diff",
         ];
         assert_eq!(reported, expected, "the unlisted kinds and nothing else");
     }

@@ -58,9 +58,16 @@ pub fn aborts() -> ! {
     std::process::abort()
 }
 
-/// Forgets a value, leaks a box and spawns a detached thread.
+/// Forgets a value, spawns two detached threads and leaks a box.
 pub fn escapes(value: String, boxed: Box<u32>) -> &'static mut u32 {
     std::mem::forget(value);
     let _handle: std::thread::JoinHandle<()> = std::thread::spawn(|| ());
+    let _named: std::io::Result<std::thread::JoinHandle<()>> =
+        std::thread::Builder::new().name("worker".to_owned()).spawn(|| ());
     Box::leak(boxed)
+}
+
+/// Leaks a vector and a string.
+pub fn leaks(values: Vec<u32>, text: String) -> (&'static mut [u32], &'static mut str) {
+    (values.leak(), text.leak())
 }

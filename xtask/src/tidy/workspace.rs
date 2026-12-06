@@ -287,13 +287,16 @@ const FILE_NAMES: [&str; 9] = [
     "justfile",
 ];
 
-/// Files of another kind that the tree holds on purpose, or directories of them: Bazel's
-/// workspace status files and the images of the branding (`file-kind`).
-const FILE_KIND_EXCEPTIONS: [&str; 3] =
-    ["bazel/build_info_stamped.env", "bazel/build_info_unstamped.env", "docs/branding"];
+/// Files of another kind that the tree holds on purpose: Bazel's workspace status files
+/// (`file-kind`).
+const FILE_KIND_EXCEPTIONS: [&str; 2] =
+    ["bazel/build_info_stamped.env", "bazel/build_info_unstamped.env"];
+
+/// The directory of the branding's images, and their one kind, PNG (`file-kind`).
+const BRANDING_IMAGES: (&str, &str) = ("docs/branding", "png");
 
 /// `file-kind`: every file of `files` has an extension of [`FILE_EXTENSIONS`], a name of
-/// [`FILE_NAMES`], or lies in [`FILE_KIND_EXCEPTIONS`].
+/// [`FILE_NAMES`], is one of [`FILE_KIND_EXCEPTIONS`], or is a PNG of [`BRANDING_IMAGES`].
 pub(crate) fn file_kind_violations(files: &[PathBuf]) -> Vec<Violation> {
     let mut violations = Vec::new();
     for file in files {
@@ -302,8 +305,11 @@ pub(crate) fn file_kind_violations(files: &[PathBuf]) -> Vec<Violation> {
             .is_some_and(|extension| FILE_EXTENSIONS.iter().any(|known| extension == *known));
         let has_name =
             file.file_name().is_some_and(|name| FILE_NAMES.iter().any(|known| name == *known));
-        let is_exception = FILE_KIND_EXCEPTIONS.iter().any(|exception| file.starts_with(exception));
-        if !has_extension && !has_name && !is_exception {
+        let is_exception = FILE_KIND_EXCEPTIONS.map(Path::new).contains(&file.as_path());
+        let (branding, image_kind) = BRANDING_IMAGES;
+        let is_branding_image = file.starts_with(branding)
+            && file.extension().is_some_and(|extension| extension == image_kind);
+        if !has_extension && !has_name && !is_exception && !is_branding_image {
             let message = "a file of a kind the repository does not hold; keep it out, or, for a \
                            kind that belongs, add its extension or name to `FILE_EXTENSIONS` or \
                            `FILE_NAMES` in xtask/src/tidy/workspace.rs (TIGER_STYLE.md, Tooling)";
@@ -356,7 +362,7 @@ const ORPHAN_FIXTURES: [&str; 1] = ["lints/ui"];
 
 /// The crate roots that Cargo finds in a package without a manifest entry, relative to the
 /// package: `*` stands for one file or directory name.
-const CRATE_ROOTS: [&str; 10] = [
+const CRATE_ROOTS: [&str; 11] = [
     "build.rs",
     "src/lib.rs",
     "src/main.rs",
@@ -365,6 +371,7 @@ const CRATE_ROOTS: [&str; 10] = [
     "tests/*.rs",
     "tests/*/main.rs",
     "benches/*.rs",
+    "benches/*/main.rs",
     "examples/*.rs",
     "examples/*/main.rs",
 ];

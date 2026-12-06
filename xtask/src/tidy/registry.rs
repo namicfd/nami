@@ -568,10 +568,11 @@ pub const RULES: &[Rule] = &[
                   `xtask/src/tidy.rs` lists, have an executable bit.",
         detail: "Reads the mode of every file of the tree walk: every file below the root, \
                  `docs/` and `.claude/` included, but the root's `.git`, `target/`, \
-                 `lints/target/`, `.claude/worktrees/`, `.bazel/`, `tools-local/` and \
-                 `.bazelrc.local`, tidy's fixtures, nested checkouts, `.DS_Store` and the \
-                 scratch output of CI and cargo-mutants. Any of the three executable bits counts. \
-                 Its code is core, in `xtask/src/tidy.rs`, since a workspace case sets no mode.",
+                 `lints/target/`, `.claude/worktrees/` and `.bazel/`, tidy's fixtures, nested \
+                 checkouts, and the machine-local files that the root's `.gitignore` names: \
+                 `tools-local/` and `.bazelrc.local` at the root and `.DS_Store` anywhere. Any of \
+                 the three executable bits counts. Its code is core, in `xtask/src/tidy.rs`, \
+                 since a workspace case sets no mode.",
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
@@ -592,7 +593,7 @@ pub const RULES: &[Rule] = &[
                  `.lock`, `.md`, `.rs`, `.sh`, `.stderr`, `.toml`, `.txt` and `.yml`; the names \
                  `.bazelignore`, `.bazeliskrc`, `.bazelrc`, `.bazelversion`, `.gitignore`, \
                  `.gitkeep`, `CODEOWNERS`, `LICENSE` and `justfile`; and Bazel's two \
-                 `bazel/build_info_*.env` files and the images in `docs/branding/`. \
+                 `bazel/build_info_*.env` files and the PNG images in `docs/branding/`. \
                  `.git-blame-ignore-revs` is not allowed (ADR-20261202-0710).",
         reference: "TIGER_STYLE.md, Tooling",
     },

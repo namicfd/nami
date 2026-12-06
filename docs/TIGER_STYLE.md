@@ -114,10 +114,11 @@ TigerStyle starts from NASA's [Power of Ten](https://spinroot.com/gerard/pdf/P10
   `[tidy:kernel-indirection]`
 - **No `async`.** Functions run to completion, so precondition assertions hold for the whole
   function. `[tidy:async]`
-- **No escape hatches.** `std::process::exit`, `std::process::abort`, `std::mem::forget`,
-  `Box::leak` and `std::thread::spawn` leave the program in a state that no check sees. Return an
-  `ExitCode` or an error, fail with an assertion that says what failed, let values drop, and run
-  threads in `std::thread::scope`. Threads need an ADR of their own (ADR-0033).
+- **No escape hatches.** `std::process::exit`, `std::process::abort`, `std::mem::forget`, the
+  `leak` of `Box`, `Vec` and `String`, and the detached spawns `std::thread::spawn` and
+  `thread::Builder::spawn` leave the program in a state that no check sees. Return an `ExitCode`
+  or an error, fail with an assertion that says what failed, let values drop, and run threads in
+  `std::thread::scope`. Threads need an ADR of their own (ADR-0033).
   `[clippy:disallowed_methods]`
 - **No shared ownership, no shared mutable state and no declarative macros in nami's crates.**
   `Rc`, `Arc`, `Cell`, `RefCell`, `Mutex` and `macro_rules!` hide data flow and control flow
