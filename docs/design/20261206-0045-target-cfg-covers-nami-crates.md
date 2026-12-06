@@ -70,6 +70,8 @@ and snapshot in `xtask/fixtures/tidy/`. Its registry row lists what it does not 
   - in `build_fields.rs`, a branch on a value that the table recorded. Today the only use of
     those values selects the names for `cpu_flags`; a later branch on one is reviewed, not
     checked.
+  - a construct built to imitate the `FEATURES` table, which may pass because the rule matches
+    tokens. Such a construct is evasion, which review covers (ADR-20261202-1638), not this rule.
 
 ## Alternatives considered
 
