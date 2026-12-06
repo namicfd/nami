@@ -424,10 +424,11 @@ impl<'ast> Visit<'ast> for AssertionFinder {
 /// comma, of a `cfg!(..)`, or in the condition of an arm of a `cfg_select!`. Results must not
 /// depend on the platform (ADR-0005), so only `crates/kernels/src/math.rs` may handle a platform
 /// difference. `crates/solver/src/build_fields.rs` may write `target_feature` in a `cfg!(..)`
-/// that is an entry of a table ([`table_entries`]), because the table only records the build's
-/// target features; any other platform name there is reported, and so is a `cfg!` anywhere
-/// else, such as an `if` or a call's argument. Text that does not tokenise yields
-/// nothing: the `parse` rule reports it.
+/// that is an entry of the array that initialises its `const FEATURES` ([`table_entries`]),
+/// because that table records the build's target features for the output header; any other
+/// platform name there is reported, and so is a `cfg!` anywhere else, such as in another
+/// array, an `if` or a call's argument. Text that does not tokenise yields nothing: the
+/// `parse` rule reports it.
 #[must_use]
 pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
@@ -481,46 +482,58 @@ pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
     violations
 }
 
-/// The start, as line and column, of the `cfg` of each entry of a table in `all`: a
-/// parenthesised `("name", cfg!(..))` that is an element of an array `[..]`, first or after a
-/// comma. Such an entry records the value and branches on nothing where it stands.
+/// The start, as line and column, of the `cfg` of each entry of the `FEATURES` table in `all`:
+/// a parenthesised `("name", cfg!(..))`, first or after a comma, in the array `[..]` that
+/// initialises a `const FEATURES` at the top level of the file ([`features_table`]). A `cfg!`
+/// in any other array, call or condition is no entry.
 fn table_entries(all: &[Vec<TokenTree>]) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
-    let arrays = all.iter().flatten().filter_map(|tree| {
-        if let TokenTree::Group(array) = tree
-            && array.delimiter() == Delimiter::Bracket
+    let top = all.first().expect("the stream itself is the first sequence");
+    let Some(array) = features_table(top) else {
+        return found;
+    };
+    let elements: Vec<TokenTree> = array.stream().into_iter().collect();
+    let mut previous: Option<&TokenTree> = None;
+    for element in &elements {
+        let before = previous.replace(element);
+        let starts_element = before.is_none_or(|token| is_punct(token, ','));
+        let TokenTree::Group(entry) = element else {
+            continue;
+        };
+        let inner: Vec<TokenTree> = entry.stream().into_iter().collect();
+        if let [TokenTree::Literal(label), comma, TokenTree::Ident(name), bang, condition] =
+            inner.as_slice()
+            && starts_element
+            && label.to_string().starts_with('"')
+            && matches!(condition, TokenTree::Group(_))
+            && entry.delimiter() == Delimiter::Parenthesis
+            && is_punct(comma, ',')
+            && name == "cfg"
+            && is_punct(bang, '!')
         {
-            Some(array)
-        } else {
-            None
-        }
-    });
-    for array in arrays {
-        let elements: Vec<TokenTree> = array.stream().into_iter().collect();
-        let mut previous: Option<&TokenTree> = None;
-        for element in &elements {
-            let before = previous.replace(element);
-            let starts_element = before.is_none_or(|token| is_punct(token, ','));
-            let TokenTree::Group(entry) = element else {
-                continue;
-            };
-            let inner: Vec<TokenTree> = entry.stream().into_iter().collect();
-            if let [TokenTree::Literal(label), comma, TokenTree::Ident(name), bang, condition] =
-                inner.as_slice()
-                && starts_element
-                && label.to_string().starts_with('"')
-                && matches!(condition, TokenTree::Group(_))
-                && entry.delimiter() == Delimiter::Parenthesis
-                && is_punct(comma, ',')
-                && name == "cfg"
-                && is_punct(bang, '!')
-            {
-                found.push((name.span().start().line, name.span().start().column));
-            }
+            found.push((name.span().start().line, name.span().start().column));
         }
     }
     assert!(found.iter().all(|(line, _)| *line > 0), "lines count from 1");
     found
+}
+
+/// The array that initialises `const FEATURES` in the token sequence `top`: the bracket group
+/// right after the first `=` that follows `const FEATURES`, if there is one.
+fn features_table(top: &[TokenTree]) -> Option<&Group> {
+    let start = top.windows(2).position(|pair| {
+        matches!(pair, [TokenTree::Ident(keyword), TokenTree::Ident(name)]
+            if keyword == "const" && name == "FEATURES")
+    })?;
+    let rest = top.get(start..).expect("`position` found the start within `top`");
+    let equals = rest.iter().position(|token| is_punct(token, '='))?;
+    if let Some([_, TokenTree::Group(array), ..]) = rest.get(equals..)
+        && array.delimiter() == Delimiter::Bracket
+    {
+        Some(array)
+    } else {
+        None
+    }
 }
 
 /// The parenthesised condition after the identifier `name`, if `name` and the tokens `after` it
@@ -752,9 +765,8 @@ mod tests {
     // Goal: a platform name in a `cfg` attribute, a `cfg_attr`'s condition, a `cfg!` or the
     // condition of a `cfg_select!` arm, but not its body, under `crates/` is reported on its own
     // line, once even when a `cfg` nests in a `cfg_attr`. `crates/kernels/src/math.rs` and paths
-    // outside `crates/` are exempt, and so is `target_feature` in a `cfg!` that is an entry of a
-    // table in `crates/solver/src/build_fields.rs`, but not one in a call's argument or a lone
-    // tuple there; other conditions and names are not reported.
+    // outside `crates/` are exempt, and `crates/solver/src/build_fields.rs` is checked too; other
+    // conditions and names are not reported.
     #[test]
     fn target_configuration_rule_fires() {
         let none: [u32; 0] = [];
@@ -782,27 +794,59 @@ mod tests {
         let feature = "const F: bool = cfg!(target_feature = \"avx\");\n";
         assert_eq!(platform_lines("crates/kernels/src/math.rs", feature), none);
         let fields = "crates/solver/src/build_fields.rs";
-        let table = "const T: [(&str, bool); 1] = [(\"avx\", cfg!(target_feature = \"avx\"))];\n";
+        assert_eq!(platform_lines(fields, feature), [1], "a feature outside the table");
+        assert_eq!(platform_lines("crates/kernels/src/update.rs", feature), [1]);
+        assert_eq!(platform_lines("apps/taskui/src/headless.rs", feature), none);
+        assert_eq!(platform_lines("xtask/src/hook.rs", feature), none);
+    }
+
+    // Goal: in `crates/solver/src/build_fields.rs`, `target_feature` passes only in a `cfg!` that
+    // is a `("name", cfg!(..))` entry of the array that initialises the top-level
+    // `const FEATURES`; one in another array, a `vec!`, a call's argument, a condition, a lone
+    // tuple or a `FEATURES` inside a function is reported, and so is any other platform name.
+    #[test]
+    fn feature_table_entries_alone_pass() {
+        let none: [u32; 0] = [];
+        let feature = "const F: bool = cfg!(target_feature = \"avx\");\n";
+        let fields = "crates/solver/src/build_fields.rs";
+        let table = "pub const FEATURES: [(&str, bool); 2] = [\n    \
+                     (\"avx\", cfg!(target_feature = \"avx\")),\n    \
+                     (\"fma\", cfg!(target_feature = \"fma\")),\n];\n";
         assert_eq!(platform_lines(fields, table), none, "the table of features");
+        let elsewhere = "const T: [(&str, bool); 1] =\n    \
+                         [(\"avx\", cfg!(target_feature = \"avx\"))];\n";
+        assert_eq!(platform_lines(fields, elsewhere), [2], "an entry of another array");
+        let passed = "fn a() -> u32 {\n    \
+                      pick(&[(\"fma\", cfg!(target_feature = \"fma\"))])\n}\n";
+        assert_eq!(platform_lines(fields, passed), [2], "an array passed to a call");
+        let listed = "fn a() -> u32 {\n    \
+                      pick(vec![(\"fma\", cfg!(target_feature = \"fma\"))])\n}\n";
+        assert_eq!(platform_lines(fields, listed), [2], "a `vec!`");
+        let condition = "fn a() -> u32 {\n    \
+                         if [(\"fma\", cfg!(target_feature = \"fma\"))].iter().any(|f| f.1) \
+                         { 1 } else { 2 }\n}\n";
+        assert_eq!(platform_lines(fields, condition), [2], "an array in a condition");
+        let nested = "fn a() {\n    const FEATURES: [(&str, bool); 1] =\n        \
+                      [(\"fma\", cfg!(target_feature = \"fma\"))];\n}\n";
+        assert_eq!(platform_lines(fields, nested), [3], "a `FEATURES` inside a function");
         assert_eq!(platform_lines(fields, feature), [1], "a feature outside the table");
         let tested = "fn a() -> u32 {\n    if cfg!(target_feature = \"fma\") { 1 } else { 2 }\n}\n";
         assert_eq!(platform_lines(fields, tested), [2], "a branch on a `cfg!` there");
         let branch = "#[cfg(target_feature = \"avx\")]\nfn a() {}\n";
         assert_eq!(platform_lines(fields, branch), [1], "a branch on a feature, even there");
-        let other = "const T: [(&str, bool); 1] =\n    \
+        let other = "const FEATURES: [(&str, bool); 1] =\n    \
                      [(\"x\", cfg!(any(target_feature = \"avx\", target_os = \"linux\")))];\n";
         assert_eq!(platform_lines(fields, other), [2], "another name in a table's `cfg!`");
         let argument = "fn a() -> u32 {\n    pick(1, cfg!(target_feature = \"fma\"))\n}\n";
         assert_eq!(platform_lines(fields, argument), [2], "a call's argument, after a comma");
         let tuple = "const T: (&str, bool) = (\"fma\", cfg!(target_feature = \"fma\"));\n";
         assert_eq!(platform_lines(fields, tuple), [1], "a tuple outside an array");
-        let in_array = "const T: [bool; 1] = [pick(1, cfg!(target_feature = \"fma\"))];\n";
-        assert_eq!(platform_lines(fields, in_array), [1], "a call's argument in an array");
-        let unnamed = "const T: [(u8, bool); 1] = [(1, cfg!(target_feature = \"fma\"))];\n";
-        assert_eq!(platform_lines(fields, unnamed), [1], "an entry without a name");
-        assert_eq!(platform_lines("crates/kernels/src/update.rs", feature), [1]);
-        assert_eq!(platform_lines("apps/taskui/src/headless.rs", feature), none);
-        assert_eq!(platform_lines("xtask/src/hook.rs", feature), none);
+        let in_array = "const FEATURES: [bool; 1] =\n    \
+                        [pick(1, cfg!(target_feature = \"fma\"))];\n";
+        assert_eq!(platform_lines(fields, in_array), [2], "a call's argument in an array");
+        let unnamed = "const FEATURES: [(u8, bool); 1] =\n    \
+                       [(1, cfg!(target_feature = \"fma\"))];\n";
+        assert_eq!(platform_lines(fields, unnamed), [2], "an entry without a name");
     }
 
     // Goal: literals of every kind are collected, at the depth of the sequence only.
