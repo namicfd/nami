@@ -443,8 +443,18 @@ tree's driver.
   `/etc/vulkan/implicit_layer.d` and `/etc/vulkan/loader_settings.d`, so it reads the host's
   manifests there, though `~implicit~` loads none of their libraries; and the environment also
   reaches the programs that start the test, Bazel's `test-setup.sh` and `crate_test.sh`.
-- **Mechanics:** `deb_tree` gains `files`, which writes the `fonts.conf` into the tree, and
-  exports each file of the tree as a target, for `$(rootpath)`. `LD_LIBRARY_PATH` is a make
+- **Failing hard instead of falling back:** the `lvp_icd` manifest is the tree's own, written
+  by `deb_tree`, and names lavapipe by a path relative to itself, which the loader resolves in
+  the manifest's directory, so a missing driver cannot load the host's. `crate_test.sh`
+  refuses to start a taskui test whose `FONTCONFIG_FILE` or `VK_DRIVER_FILES` is unset or
+  names no readable file (`--needs`); `a_needed_file_that_is_missing_fails_the_test` tests
+  it, and the acceptance test also checks that `cargo_package` hands the environment and
+  `--needs` to taskui's test wrappers.
+- **The container run:** the agents' sandbox cannot start a container, so the strace of the
+  tests on a host with its own Mesa, NVIDIA EGL and fonts stands in for it, until the code owner
+  runs it or decides to skip it.
+- **Mechanics:** `deb_tree` gains `files`, which writes the `fonts.conf` and the manifest into
+  the tree, and exports each file of the tree as a target, for `$(rootpath)`. `LD_LIBRARY_PATH` is a make
   variable of a small rule in `bazel/cargo_package.bzl` that takes a file's runfiles directory,
   which `$(rootpath)` cannot give. `by_host` moves there from `bazel/xtask.bzl`, which loads
   `cargo_package.bzl`. The integration tests of taskui, if it gets any, get the environment
