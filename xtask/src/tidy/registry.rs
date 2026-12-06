@@ -954,12 +954,13 @@ pub const RULES: &[Rule] = &[
                  `./.github/actions/setup` or an action whose name contains `cache`, in any \
                  case, or has a `cache:` key other than `cache: false`; an `actions/checkout` \
                  step has a `ref:` or `repository:` key, in any case. A job that names \
-                 `NAMI_CI_PRIVATE_KEY` must have a step whose `run:` names `agent-token.sh`, \
+                 `NAMI_CI_PRIVATE_KEY` must have a step whose `run:` names \
+                 `target/debug/agent-token`, \
                  and each such step sets `NAMI_AGENT_APP: ci` and `NAMI_AGENT_PERMISSIONS` in \
                  its block `env:`; runs exactly one cargo command, a `cargo xtask` command that \
                  with those permissions is on the allow-list (`queue failed` with issues write, \
                  ADR-20261205-1116); runs no program but \
-                 `xtask/agent-token.sh`, `rm`, `export`, `trap` and `echo`, and no word `gh`, \
+                 `target/debug/agent-token`, `rm`, `export`, `trap` and `echo`, and no word `gh`, \
                  `curl` or `wget` after a separator or `/`; has no redirect; has a `trap` only \
                  as `trap 'rm -f <file>' <SIGNALS>`, with no `$(`, backtick or separator in \
                  the action; and exports only the variable that the mint is assigned to. A \

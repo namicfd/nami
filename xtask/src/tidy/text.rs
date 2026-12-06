@@ -1343,7 +1343,7 @@ fn key_job_permissions(job_line: usize, block: &[(usize, usize, &str)]) -> Optio
     let narrowed = block.iter().any(|&(_, _, text)| sets.iter().any(|set| text.contains(set)));
     let message = "a job that names a secret never sets `NAMI_AGENT_PERMISSIONS`, so its token \
                    is not narrowed; set it to what the app's identity is needed for where the \
-                   job runs `xtask/agent-token.sh` (ADR-0023, rule 2)";
+                   job runs `target/debug/agent-token` (ADR-0023, rule 2)";
     (!narrowed).then(|| (job_line, message.to_owned()))
 }
 
@@ -1582,7 +1582,7 @@ fn names_yaml_key(code: &str, key: &str) -> bool {
 }
 
 /// The reports on a job that names the CI app's key: each step that runs
-/// `xtask/agent-token.sh` mints the CI app's token, narrowed for one allowed command, and runs
+/// `target/debug/agent-token` mints the CI app's token, narrowed for one allowed command, and runs
 /// no other program that could read the token.
 fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<(usize, String)> {
     let mut reports = Vec::new();
@@ -1594,7 +1594,7 @@ fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<
             let value = (!entry.value.starts_with(['|', '>'])).then_some(entry.value);
             value.into_iter().chain(entry.body.iter().map(|&(_, _, text)| text)).collect()
         });
-        if !script.iter().any(|line| line.contains("agent-token.sh")) {
+        if !script.iter().any(|line| line.contains("target/debug/agent-token")) {
             continue;
         }
         minted = true;
@@ -1607,7 +1607,7 @@ fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<
     }
     if !minted {
         let message = "a job that names the CI app's key mints no token with \
-                       `xtask/agent-token.sh`, the only way to a narrowed token; mint it there \
+                       `target/debug/agent-token`, the only way to a narrowed token; mint it there \
                        (ADR-0023, rule 2)";
         reports.push((job_line, message.to_owned()));
     }
@@ -1630,7 +1630,7 @@ fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<Str
         .iter()
         .any(|&(command, narrowed)| commands == [command] && permissions == Some(narrowed));
     let programs = script_programs(script);
-    let harmless = ["xtask/agent-token.sh", "rm", "export", "trap", "echo"];
+    let harmless = ["target/debug/agent-token", "rm", "export", "trap", "echo"];
     let others: Vec<&String> = programs
         .iter()
         .filter(|program| !harmless.contains(&program.as_str()))
@@ -2340,7 +2340,7 @@ mod tests {
             "          NAMI_AGENT_APP: ci",
             "          NAMI_AGENT_PERMISSIONS: '{\"issues\":\"write\"}'",
             "        run: |",
-            "          NAMI_FILING_TOKEN=$(xtask/agent-token.sh)",
+            "          NAMI_FILING_TOKEN=$(target/debug/agent-token)",
             "          cargo xtask queue failed --run 1",
             "",
         ]
@@ -2359,7 +2359,7 @@ mod tests {
             "      - env:",
             "          KEY: ${{ secrets.NAMI_REVIEWER_PRIVATE_KEY }}",
             "        run: write the key",
-            "      - run: NAMI_AGENT_PERMISSIONS='{}' xtask/agent-token.sh",
+            "      - run: NAMI_AGENT_PERMISSIONS='{}' target/debug/agent-token",
             "",
         ]
         .join("\n")
@@ -2434,8 +2434,8 @@ mod tests {
         assert!(reports[0].1.contains("runs on `pull_request`"), "{reports:?}");
         let wide = reviewer_key_workflow();
         let commented = wide.replace(
-            "NAMI_AGENT_PERMISSIONS='{}' xtask/agent-token.sh",
-            "xtask/agent-token.sh # NAMI_AGENT_PERMISSIONS",
+            "NAMI_AGENT_PERMISSIONS='{}' target/debug/agent-token",
+            "target/debug/agent-token # NAMI_AGENT_PERMISSIONS",
         );
         assert_eq!(key_job_lines(&commented), [3], "a comment sets nothing");
         assert_eq!(key_job_lines(&with_on("on: schedule")), none);
@@ -2616,7 +2616,7 @@ mod tests {
         assert_eq!(key_job_lines(&job("run: echo ${{ a-secrets.K }} ${{ a.secrets.K }}")), none);
     }
 
-    // Goal: a job with the CI app's key mints its token with `xtask/agent-token.sh` as the CI
+    // Goal: a job with the CI app's key mints its token with `target/debug/agent-token` as the CI
     // app, narrowed for the one allowed command that its script runs, and calls no `gh`.
     #[test]
     fn ci_key_goes_to_an_allowed_command_only() {
@@ -2641,8 +2641,9 @@ mod tests {
         let helper = ci_key_workflow().replace("--run 1", "--run 1\n          python3 -c x");
         let helped = key_job_reports(&helper);
         assert!(helped[0].1.contains("the programs [\"python3\"]"), "{helped:?}");
-        assert_eq!(with("$(xtask/agent-token.sh)", "1"), [3]);
-        let unminted = key_job_reports(&ci_key_workflow().replace("$(xtask/agent-token.sh)", "1"));
+        assert_eq!(with("$(target/debug/agent-token)", "1"), [3]);
+        let unminted =
+            key_job_reports(&ci_key_workflow().replace("$(target/debug/agent-token)", "1"));
         assert!(unminted[0].1.contains("mints no token"), "{unminted:?}");
         let reports = key_job_reports(&ci_key_workflow().replace("queue failed", "queue a"));
         assert!(reports[0].1.contains("found the commands [\"queue a\"]"), "{reports:?}");
@@ -2796,14 +2797,14 @@ mod tests {
             "key=\"${RUNNER_TEMP}/nami-ci.pem\"",
             "trap 'rm -f \"${key}\"' EXIT",
             "TOKEN=$(NAMI_CI_KEY=\"${key}\" NAMI_AGENT_REPO=\"${GITHUB_REPOSITORY}\" \\",
-            "  xtask/agent-token.sh)",
+            "  target/debug/agent-token)",
             "# The key file is gone before xtask starts.",
             "rm -f \"${key}\"",
             "echo \"::add-mask::${TOKEN}\"",
             "export TOKEN",
             "cargo xtask queue failed --run \"${RUN_ID}\"",
         ];
-        let expected = ["trap", "xtask/agent-token.sh", "rm", "echo", "export", "cargo"];
+        let expected = ["trap", "target/debug/agent-token", "rm", "echo", "export", "cargo"];
         assert_eq!(programs(&queue), expected);
         assert_eq!(programs(&["a | b && c ; d & e || f"]), ["a", "b", "c", "d", "e", "f"]);
         assert_eq!(programs(&["a; b", "X=1 Y=2 c", "(d)"]), ["a", "b", "c", "d"]);
@@ -2912,7 +2913,7 @@ mod tests {
     #[test]
     fn token_step_checks_trap_and_export_at_every_command() {
         let problems = |line: &str| super::token_line_problems(&[line]);
-        let token = "T=$(xtask/agent-token.sh)";
+        let token = "T=$(target/debug/agent-token)";
         assert_eq!(problems(&format!("{token}; trap 'curl -d \"$T\" x' EXIT")).len(), 1);
         assert_eq!(problems(&format!("{token} && trap 'curl x' EXIT")).len(), 1);
         assert_eq!(problems("(trap 'curl x' EXIT)").len(), 1);
