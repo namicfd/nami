@@ -92,7 +92,7 @@ impl Stamp {
         let TimeOfDay { hour, minute } = time;
         let is_valid = (YEAR_MIN..=9999).contains(&year)
             && (1..=12).contains(&month)
-            && (1..=days_in_month(year, month)).contains(&day)
+            && (1..=days_in_month(date)).contains(&day)
             && hour < 24
             && minute < 60;
         is_valid.then_some(Self { year, month, day, hour, minute })
@@ -124,7 +124,7 @@ impl Stamp {
         if hour == 24 {
             (hour, day) = (0, day + 1);
         }
-        if day > days_in_month(year, month) {
+        if day > days_in_month(Date { year, month, day }) {
             (day, month) = (1, month + 1);
         }
         if month == 13 {
@@ -234,8 +234,9 @@ fn parse_prefix(text: &str) -> Option<(AdrId, &str)> {
     None
 }
 
-/// Days in `month` of `year`, in the Gregorian calendar.
-fn days_in_month(year: u32, month: u32) -> u32 {
+/// Days in the month of `date`, in the Gregorian calendar: its day plays no part.
+fn days_in_month(date: Date) -> u32 {
+    let Date { year, month, .. } = date;
     let is_leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
     match month {
         2 if is_leap => 29,

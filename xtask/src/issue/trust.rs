@@ -583,15 +583,20 @@ mod tests {
         [added(BOT_LOGIN, 2), removed(BOT_LOGIN, 10)]
     }
 
-    /// A comment posted at `posted` and last edited at `edited`, whose ID is `posted + 1`.
-    fn comment(author: &str, body: &str, posted: u32, edited: u32) -> Comment {
+    /// A comment posted at `posted` and never edited, whose ID is `posted + 1`.
+    fn comment(author: &str, body: &str, posted: u32) -> Comment {
         Comment {
             identifier: u64::from(posted) + 1,
             author: author.to_owned(),
             body: body.to_owned(),
             created_at: at_minute(posted),
-            updated_at: at_minute(edited),
+            updated_at: at_minute(posted),
         }
+    }
+
+    /// `original`, last edited at `minute`.
+    fn edited(original: Comment, minute: u32) -> Comment {
+        Comment { updated_at: at_minute(minute), ..original }
     }
 
     // Goal: users named in CODEOWNERS are owners, in any case; the bot is trusted but is no
@@ -672,7 +677,7 @@ mod tests {
         let ghost = history(&[("owner", 2), ("ghost", 10)]);
         let nobody = unworkable(&bug, &ghost, &[], &trust).expect("a deleted account");
         assert!(nobody.contains("by `ghost`, who is not a code owner"), "{nobody}");
-        let records = [comment(BOT_LOGIN, RECORD, 5, 5)];
+        let records = [comment(BOT_LOGIN, RECORD, 5)];
         assert!(unworkable(&bug, &ghost, &records, &trust).is_some(), "the record is the bot's");
         let owner_last = history(&[(BOT_LOGIN, 1), (BOT_LOGIN, 2), ("owner", 3), ("owner", 10)]);
         assert_eq!(unworkable(&bug, &owner_last, &[], &trust), None, "an owner lifts it");
@@ -687,7 +692,7 @@ mod tests {
     fn any_other_hand_on_the_label_leaves_it_to_a_code_owner() {
         let trust = trust();
         let bug = issue(BOT_LOGIN, &["bug"]);
-        let records = [comment(BOT_LOGIN, RECORD, 6, 6)];
+        let records = [comment(BOT_LOGIN, RECORD, 6)];
         let bot = BOT_LOGIN;
         let touched = [
             (history(&[("owner", 1), (bot, 4), (bot, 5), (bot, 10)]), "`owner` added"),
@@ -734,33 +739,33 @@ mod tests {
         let bug = issue(BOT_LOGIN, &["bug"]);
         let removed = round();
         let decided = |comments: &[Comment]| unworkable(&bug, &removed, comments, &trust);
-        let note = comment(BOT_LOGIN, "Working on it.", 3, 3);
-        assert_eq!(decided(&[note.clone(), comment(BOT_LOGIN, RECORD, 5, 9)]), None);
-        assert_eq!(decided(&[comment(BOT_LOGIN, RECORD, 10, 10)]), None, "the same second");
-        let later = comment(BOT_LOGIN, "Done.", 11, 11);
-        assert_eq!(decided(&[comment(BOT_LOGIN, RECORD, 5, 5), later]), None, "after it");
-        let reversed = [comment(BOT_LOGIN, RECORD, 5, 5), note];
+        let note = comment(BOT_LOGIN, "Working on it.", 3);
+        assert_eq!(decided(&[note.clone(), edited(comment(BOT_LOGIN, RECORD, 5), 9)]), None);
+        assert_eq!(decided(&[comment(BOT_LOGIN, RECORD, 10)]), None, "the same second");
+        let later = comment(BOT_LOGIN, "Done.", 11);
+        assert_eq!(decided(&[comment(BOT_LOGIN, RECORD, 5), later]), None, "after it");
+        let reversed = [comment(BOT_LOGIN, RECORD, 5), note];
         assert_eq!(decided(&reversed), None, "the latest by time, in any order");
         let answer = answering_record(&bug, &removed, &reversed, &trust);
         assert_eq!(answer, Ok(&reversed[0]), "the record");
 
         let not_owner = RECORD.replace("@owner", "@outsider");
-        let working = comment(BOT_LOGIN, "Working on it.", 7, 7);
+        let working = comment(BOT_LOGIN, "Working on it.", 7);
         let cases = [
-            (vec![comment(BOT_LOGIN, &RECORD.replace("decision", "decided"), 5, 5)], "first line"),
-            (vec![comment(BOT_LOGIN, &RECORD.replace("Source: lead session\n", ""), 5, 5)], "3 l"),
-            (vec![comment(BOT_LOGIN, &not_owner, 5, 5)], "`@outsider`, who is not a code owner"),
-            (vec![comment(BOT_LOGIN, &RECORD.replace("11-26\n", "11-31\n"), 5, 5)], "its date"),
-            (vec![comment(BOT_LOGIN, &RECORD.replace("11-26\n", "11-27\n"), 5, 5)], "-27, after"),
-            (vec![comment(BOT_LOGIN, &RECORD.replace("11-26\n", "11-25\n"), 5, 5)], "-25, before"),
-            (vec![comment(BOT_LOGIN, RECORD, 11, 11)], "posted no comment before"),
-            (vec![comment(BOT_LOGIN, RECORD, 1, 1)], "not newer than the label"),
-            (vec![comment(BOT_LOGIN, RECORD, 2, 2)], "not newer than the label"),
-            (vec![comment("owner", RECORD, 5, 5)], "posted no comment before"),
-            (vec![comment("outsider", RECORD, 5, 5)], "posted no comment before"),
-            (vec![comment(BOT_LOGIN, RECORD, 5, 11)], "edited after it"),
-            (vec![comment(BOT_LOGIN, RECORD, 5, 5), working.clone()], "no record: it has 1 l"),
-            (vec![working, comment(BOT_LOGIN, RECORD, 5, 5)], "no record: it has 1 l"),
+            (vec![comment(BOT_LOGIN, &RECORD.replace("decision", "decided"), 5)], "first line"),
+            (vec![comment(BOT_LOGIN, &RECORD.replace("Source: lead session\n", ""), 5)], "3 l"),
+            (vec![comment(BOT_LOGIN, &not_owner, 5)], "`@outsider`, who is not a code owner"),
+            (vec![comment(BOT_LOGIN, &RECORD.replace("11-26\n", "11-31\n"), 5)], "its date"),
+            (vec![comment(BOT_LOGIN, &RECORD.replace("11-26\n", "11-27\n"), 5)], "-27, after"),
+            (vec![comment(BOT_LOGIN, &RECORD.replace("11-26\n", "11-25\n"), 5)], "-25, before"),
+            (vec![comment(BOT_LOGIN, RECORD, 11)], "posted no comment before"),
+            (vec![comment(BOT_LOGIN, RECORD, 1)], "not newer than the label"),
+            (vec![comment(BOT_LOGIN, RECORD, 2)], "not newer than the label"),
+            (vec![comment("owner", RECORD, 5)], "posted no comment before"),
+            (vec![comment("outsider", RECORD, 5)], "posted no comment before"),
+            (vec![edited(comment(BOT_LOGIN, RECORD, 5), 11)], "edited after it"),
+            (vec![comment(BOT_LOGIN, RECORD, 5), working.clone()], "no record: it has 1 l"),
+            (vec![working, comment(BOT_LOGIN, RECORD, 5)], "no record: it has 1 l"),
         ];
         for (comments, expected) in cases {
             let reason = decided(&comments).expect("no decision");
@@ -773,7 +778,7 @@ mod tests {
     #[test]
     fn a_record_answers_only_its_own_round() {
         let trust = trust();
-        let first = comment(BOT_LOGIN, RECORD, 5, 5);
+        let first = comment(BOT_LOGIN, RECORD, 5);
         let mut events = round().to_vec();
         events.push(added(BOT_LOGIN, 20));
         let open = issue(BOT_LOGIN, &["bug", "needs-decision"]);
@@ -787,12 +792,12 @@ mod tests {
         let decided = |comments: &[Comment]| unworkable(&bug, &events, comments, &trust);
         let stale = decided(slice::from_ref(&first)).expect("a bare removal");
         assert!(stale.contains("not newer than the label"), "{stale}");
-        let tie = decided(&[first.clone(), comment(BOT_LOGIN, RECORD, 20, 20)]);
+        let tie = decided(&[first.clone(), comment(BOT_LOGIN, RECORD, 20)]);
         assert!(tie.expect("a tie is broken closed").contains("not newer than the label"));
-        assert_eq!(decided(&[first, comment(BOT_LOGIN, RECORD, 25, 25)]), None, "a new record");
+        assert_eq!(decided(&[first, comment(BOT_LOGIN, RECORD, 25)]), None, "a new record");
 
         let unlabelled = [removed(BOT_LOGIN, 10)];
-        let records = [comment(BOT_LOGIN, RECORD, 5, 5)];
+        let records = [comment(BOT_LOGIN, RECORD, 5)];
         let reason = unworkable(&bug, &unlabelled, &records, &trust).expect("no addition");
         assert!(reason.contains("no addition of `needs-decision` is on record"), "{reason}");
     }
@@ -861,7 +866,7 @@ mod tests {
     // Goal: comments by anyone but the bot and the code owners are left out and counted.
     #[test]
     fn untrusted_comments_are_left_out() {
-        let comment = |author: &str| comment(author, &format!("by {author}"), 1, 1);
+        let comment = |author: &str| comment(author, &format!("by {author}"), 1);
         let comments = [comment(BOT_LOGIN), comment("outsider"), comment("owner"), comment("x")];
         let (kept, left_out) = trusted_comments(&comments, &unedited(&comments), &trust());
         let authors: Vec<&str> =
@@ -958,7 +963,7 @@ mod tests {
         let trust = trust();
         let said = |comment_id, author: &str| Comment {
             identifier: comment_id,
-            ..comment(author, "Said.", 1, 1)
+            ..comment(author, "Said.", 1)
         };
         let comments = [
             said(1, BOT_LOGIN),
@@ -994,7 +999,7 @@ mod tests {
     fn an_edited_record_lets_no_older_record_answer() {
         let trust = trust();
         let bug = issue(BOT_LOGIN, &["bug"]);
-        let (older, latest) = (comment(BOT_LOGIN, RECORD, 5, 5), comment(BOT_LOGIN, RECORD, 8, 8));
+        let (older, latest) = (comment(BOT_LOGIN, RECORD, 5), comment(BOT_LOGIN, RECORD, 8));
         let comments = [older, latest.clone()];
         let decided = |editor: Option<Editor>| {
             let edits = Edits { title: None, body: None, comments: vec![(6, None), (9, editor)] };
@@ -1069,7 +1074,7 @@ mod tests {
         assert!(refused(&pull, &trust).is_some(), "a pull request is no issue");
         assert!(!trust.is_trusted(CI_LOGIN), "no comment, no decision");
         assert!(!trust.is_owner(CI_LOGIN), "no comment, no decision");
-        let comments = [comment(CI_LOGIN, "b", 1, 1)];
+        let comments = [comment(CI_LOGIN, "b", 1)];
         assert_eq!(
             trusted_comments(&comments, &unedited(&comments), &trust).1,
             1,
@@ -1085,10 +1090,10 @@ mod tests {
     fn a_ci_decision_record_does_not_count() {
         let trust = trust();
         let bug = issue(BOT_LOGIN, &["bug"]);
-        let by_ci = [comment(CI_LOGIN, RECORD, 5, 5)];
+        let by_ci = [comment(CI_LOGIN, RECORD, 5)];
         let reason = unworkable(&bug, &round(), &by_ci, &trust).expect("no bot record");
         assert!(reason.contains("posted no comment before"), "{reason}");
-        let by_bot = [comment(BOT_LOGIN, RECORD, 5, 5)];
+        let by_bot = [comment(BOT_LOGIN, RECORD, 5)];
         assert_eq!(unworkable(&bug, &round(), &by_bot, &trust), None, "the bot's record counts");
     }
 
@@ -1100,7 +1105,7 @@ mod tests {
         let trust = trust().with_ci(shape::tests::vocabulary(), "namicfd/nami");
         let failure = ci_issue(51, 9);
         let events = [added(CI_LOGIN, 2), removed(BOT_LOGIN, 10)];
-        let records = [comment(BOT_LOGIN, RECORD, 5, 5)];
+        let records = [comment(BOT_LOGIN, RECORD, 5)];
         let reason = unworkable(&failure, &events, &records, &trust).expect("a code owner's call");
         let expected = "`nami-ci[bot]` opened the issue, so only a code owner";
         assert!(reason.contains(expected), "{reason}");

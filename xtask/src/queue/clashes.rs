@@ -286,7 +286,12 @@ mod tests {
         list.iter().map(|name| (*name).to_owned()).collect()
     }
 
-    fn stamp(hour: u32, minute: u32) -> AdrId {
+    /// The ID stamp of 2026-11-28 at `clock`, its hour and minute written as in an ID: `1856` is
+    /// 18:56.
+    fn stamp(clock: u32) -> AdrId {
+        let (hour, minute) = (clock.div_euclid(100), clock.rem_euclid(100));
+        assert!(hour < 24, "{clock} has an hour of the day before its minute");
+        assert!(minute < 60, "{clock} ends in a minute of the hour");
         AdrId::Stamp(
             Stamp::new(Date { year: 2026, month: 11, day: 28 }, TimeOfDay { hour, minute })
                 .expect("a valid minute"),
@@ -298,7 +303,7 @@ mod tests {
     fn adr_ids_come_from_file_names() {
         assert_eq!(adr_id("0022-ratchet.md"), Some(AdrId::Legacy(22)));
         assert_eq!(adr_id("0000-records.md"), Some(AdrId::Legacy(0)));
-        assert_eq!(adr_id("20261128-1856-ids.md"), Some(stamp(18, 56)));
+        assert_eq!(adr_id("20261128-1856-ids.md"), Some(stamp(1856)));
         assert_eq!(adr_id("README.md"), None);
         assert_eq!(adr_id("0022_ratchet.md"), None);
     }
@@ -359,7 +364,7 @@ mod tests {
         let expected: BTreeSet<Clash> = [
             Clash { identifier: AdrId::Legacy(22), holder: Holder::Main },
             Clash { identifier: AdrId::Legacy(22), holder: Holder::Pull(45) },
-            Clash { identifier: stamp(18, 56), holder: Holder::Pull(47) },
+            Clash { identifier: stamp(1856), holder: Holder::Pull(47) },
         ]
         .into();
         assert_eq!(found, expected);
@@ -370,8 +375,8 @@ mod tests {
     // the other PR is newer, so that two open PRs never both move.
     #[test]
     fn the_newer_pull_request_moves() {
-        let on_main = Clash { identifier: stamp(18, 56), holder: Holder::Main };
-        let with_45 = Clash { identifier: stamp(18, 56), holder: Holder::Pull(45) };
+        let on_main = Clash { identifier: stamp(1856), holder: Holder::Main };
+        let with_45 = Clash { identifier: stamp(1856), holder: Holder::Pull(45) };
         assert!(on_main.moves(45));
         assert!(on_main.moves(51));
         assert!(with_45.moves(51), "45 is older than 51");
@@ -384,9 +389,9 @@ mod tests {
     fn a_moved_adr_takes_the_next_free_minute() {
         let taken =
             ids_of(&["20261128-1856-a.md", "20261128-1857-b.md", "README.md"].map(String::from));
-        assert_eq!(taken, BTreeSet::from([stamp(18, 56), stamp(18, 57)]));
-        assert_eq!(free_after(stamp(18, 56), &taken), Some(stamp(18, 58)));
-        assert_eq!(free_after(stamp(18, 57), &BTreeSet::new()), Some(stamp(18, 58)));
+        assert_eq!(taken, BTreeSet::from([stamp(1856), stamp(1857)]));
+        assert_eq!(free_after(stamp(1856), &taken), Some(stamp(1858)));
+        assert_eq!(free_after(stamp(1857), &BTreeSet::new()), Some(stamp(1858)));
         assert_eq!(free_after(AdrId::Legacy(22), &taken), None);
     }
 
@@ -395,18 +400,18 @@ mod tests {
     #[test]
     fn each_moved_adr_gets_its_own_minute() {
         let found: BTreeSet<Clash> = [
-            Clash { identifier: stamp(18, 56), holder: Holder::Main },
-            Clash { identifier: stamp(18, 56), holder: Holder::Pull(45) },
-            Clash { identifier: stamp(18, 57), holder: Holder::Main },
-            Clash { identifier: stamp(19, 0), holder: Holder::Pull(60) },
+            Clash { identifier: stamp(1856), holder: Holder::Main },
+            Clash { identifier: stamp(1856), holder: Holder::Pull(45) },
+            Clash { identifier: stamp(1857), holder: Holder::Main },
+            Clash { identifier: stamp(1900), holder: Holder::Pull(60) },
         ]
         .into();
-        let taken = BTreeSet::from([stamp(18, 56), stamp(18, 57), stamp(19, 0)]);
+        let taken = BTreeSet::from([stamp(1856), stamp(1857), stamp(1900)]);
         let moves = destinations(51, &found, &taken);
         let target = |adr_id: AdrId| format!("ADR-{adr_id}, the next free minute");
         let expected = BTreeMap::from([
-            (stamp(18, 56), target(stamp(18, 58))),
-            (stamp(18, 57), target(stamp(18, 59))),
+            (stamp(1856), target(stamp(1858))),
+            (stamp(1857), target(stamp(1859))),
         ]);
         assert_eq!(moves, expected, "#60 is newer and moves its own ADR");
     }
@@ -417,11 +422,11 @@ mod tests {
     fn comments_name_ids_and_holders() {
         let found: BTreeSet<Clash> = [
             Clash { identifier: AdrId::Legacy(22), holder: Holder::Main },
-            Clash { identifier: stamp(18, 56), holder: Holder::Pull(45) },
-            Clash { identifier: stamp(18, 56), holder: Holder::Pull(60) },
+            Clash { identifier: stamp(1856), holder: Holder::Pull(45) },
+            Clash { identifier: stamp(1856), holder: Holder::Pull(60) },
         ]
         .into();
-        let taken = BTreeSet::from([stamp(18, 56), stamp(18, 57)]);
+        let taken = BTreeSet::from([stamp(1856), stamp(1857)]);
         let text = render(51, &found, &taken);
         assert!(text.starts_with(MARKER), "{text}");
         assert!(text.contains("- ADR-0022 is already on `main`: move this PR's ADR to a new ID"));
