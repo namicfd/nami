@@ -112,11 +112,13 @@ dylint_linting::declare_lint! {
     /// type when that type is a scalar (`f32`, `f64`, an integer type, `bool`) or a newtype (a
     /// struct with exactly one field, such as `CellIndex`). Free functions, inherent methods
     /// and the methods of a trait's definition are checked; the methods of a trait's `impl`
-    /// keep the trait's signature and are not. A symmetric function opts out with a
+    /// keep the trait's signature and are not. Lifetimes are erased before the types are
+    /// compared. A function with exactly one such pair opts out if it is symmetric, with a
     /// `# Symmetric` section in its doc comment that says, in at least one line, why swapping
-    /// the arguments gives the same result. Not seen, and for review: references and slices
-    /// (`&[f64]`), generics, parameters that are not neighbours, closures, and functions that a
-    /// macro from another crate writes.
+    /// the arguments gives the same result; with two or more pairs, every pair is reported.
+    /// Not seen, and for review: references, slices (`&[f64]`), arrays, tuples, generics,
+    /// parameters that are not neighbours, closures, and functions that a macro from another
+    /// crate writes.
     ///
     /// ### Why is this bad?
     ///

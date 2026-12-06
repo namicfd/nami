@@ -5,31 +5,40 @@
 //! The lint reads the signature of every function and method that has a name: free functions,
 //! inherent methods, and the methods of a trait's definition, required or provided. For each pair
 //! of neighbouring parameters, `self` included, it compares their types as the compiler sees
-//! them, after aliases are resolved. A pair is reported when both have the same type and that
-//! type is one of:
+//! them, after aliases are resolved and with lifetimes erased, so `View<'_>` beside `View<'_>`
+//! counts as the same type. A pair is reported when both have the same type and that type is one
+//! of:
 //!
 //! - a scalar: `f32`, `f64`, an integer type or `bool`;
 //! - a newtype: a struct with exactly one field, such as `CellIndex(u32)`, also from another crate
 //!   (`Wrapping<u32>`).
 //!
-//! References, slices, arrays, tuples, generics and every other type are out of scope: the
-//! kernels take several `&[f64]` of different lengths, which their assertions check.
+//! A symmetric function, whose result is the same when its two arguments trade places, opts out
+//! with a `# Symmetric` section in its doc comment that says why, in at least one line of text
+//! before the next heading. A heading with no text under it opts nothing out. The section names
+//! no pair, so it is honoured only when the function has exactly one reported pair: in a function
+//! with two or more, every pair is reported, whatever its doc says.
 //!
-//! A symmetric function, whose result is the same when two arguments trade places, opts out with
-//! a `# Symmetric` section in its doc comment that says why, in at least one line of text before
-//! the next heading. A heading with no text under it opts nothing out.
+//! # Not checked, and why
 //!
-//! The methods of a trait's `impl` are not checked: their signature is the trait's, and the
-//! trait's definition is where it is reported, if it is local. Functions that a macro from
-//! another crate writes are not checked either.
+//! - Slices: the kernels take several `&[f64]` of different lengths, and their assertions check
+//!   each length, so a swap fails at once (the plan's scope).
+//! - References (`&CellIndex`, `&mut f64`), arrays, tuples and every other type outside the two
+//!   kinds above: the plan names scalars and newtypes, and a borrow, an array or a tuple usually
+//!   carries values that the function reads together, not two roles a caller can confuse.
+//! - Generics (`T` beside `T`): the type is not known where the function is defined, and a caller
+//!   may choose one that is out of scope, such as a slice.
+//! - The methods of a trait's `impl`: their signature is the trait's, so the `impl` cannot change
+//!   it; the trait's definition is where the pair is reported, if it is local. The impl of a trait
+//!   from another crate, `impl Sub for CellCount { fn sub(self, rhs: Self) }`, is therefore never
+//!   reported.
+//! - Functions that a macro from another crate writes: their signature is not in nami's source, so
+//!   nami cannot change it.
 //!
 //! # Known gaps
 //!
 //! - Closures are not checked, nor are functions in `extern` blocks.
 //! - Parameters that are not neighbours (`fn f(a: f64, n: u32, b: f64)`) are not reported.
-//! - Two parameters of the same type behind references (`&CellIndex`, `&mut f64`) are not reported.
-//! - The impl of a trait from another crate keeps that trait's signature: `impl Sub for CellCount {
-//!   fn sub(self, rhs: Self) }` is not reported.
 
 use clippy_utils::diagnostics::span_lint;
 use rustc_hir::attrs::AttributeKind;
@@ -68,7 +77,7 @@ pub fn check_trait_item(cx: &LateContext<'_>, lint: &'static Lint, item: &TraitI
 }
 
 /// Reports each pair of neighbouring parameters of `function` that share a scalar type or a
-/// newtype, unless its doc comment has a `# Symmetric` section.
+/// newtype, unless it has exactly one such pair and its doc comment has a `# Symmetric` section.
 fn check_signature(
     cx: &LateContext<'_>,
     lint: &'static Lint,
@@ -79,17 +88,22 @@ fn check_signature(
     if span.in_external_macro(cx.sess().source_map()) || decl.inputs.len() < 2 {
         return;
     }
-    let signature = cx.tcx.fn_sig(function).instantiate_identity().skip_binder();
+    let signature = cx.tcx.instantiate_bound_regions_with_erased(
+        cx.tcx.fn_sig(function).instantiate_identity().skip_norm_wip(),
+    );
     let types = signature.inputs();
     assert_eq!(types.len(), decl.inputs.len(), "the signature has one type per parameter");
     let names = cx.tcx.fn_arg_idents(function);
     let mut pairs = Vec::new();
     for index in 1..types.len() {
-        if types[index - 1] == types[index] && is_swappable(types[index]) {
+        let same = cx.tcx.erase_and_anonymize_regions(types[index - 1])
+            == cx.tcx.erase_and_anonymize_regions(types[index]);
+        if same && is_swappable(types[index]) {
             pairs.push(index);
         }
     }
-    if pairs.is_empty() || is_documented_symmetric(cx, function) {
+    let is_symmetric = pairs.len() == 1 && is_documented_symmetric(cx, function);
+    if pairs.is_empty() || is_symmetric {
         return;
     }
     for index in pairs {

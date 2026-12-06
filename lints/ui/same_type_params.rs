@@ -15,6 +15,8 @@ struct Length {
 #[derive(Clone, Copy)]
 struct Pair(u32, u32);
 
+struct View<'a>(&'a [f64]);
+
 type Seconds = f64;
 
 // Each signature here has neighbours that a caller can swap.
@@ -77,6 +79,24 @@ trait Window {
 /// # Symmetric
 fn unexplained(left: f64, right: f64) -> f64 {
     left.min(right)
+}
+
+// Lifetimes are erased before the types are compared.
+fn elided(head: View<'_>, tail: View<'_>) -> usize {
+    head.0.len() + tail.0.len()
+}
+
+fn lifetimes<'a, 'b>(head: View<'a>, tail: View<'b>) -> usize {
+    head.0.len() - tail.0.len()
+}
+
+/// A `# Symmetric` section covers a function with one pair only: both pairs here fire.
+///
+/// # Symmetric
+///
+/// The sum of `first` and `second` does not depend on their order.
+fn mixed(first: u32, second: u32, low: f64, high: f64) -> f64 {
+    f64::from(first + second) * (high - low)
 }
 
 // Nothing here has two swappable neighbours.
@@ -150,5 +170,8 @@ fn main() {
     let _ = unexplained(1.0, 2.0) + larger(1.0, 2.0) + distinct(1, 2.0, true) + apart(0.0, 2, 1.0);
     let _ = references(&1, &2) + slices(&[1.0], &[2.0]) as u32 + arrays([1, 2], [3, 4]);
     let _ = tuples((1, 2), (3, 4)) + wide(Pair(1, 2), Pair(3, 4)) + generic(4, 1) + one(1);
+    let values = [1.0, 2.0];
+    let _ = elided(View(&values), View(&values)) + lifetimes(View(&values), View(&values));
+    let _ = mixed(1, 2, 0.0, 1.0);
     let _ = (count - count).0;
 }

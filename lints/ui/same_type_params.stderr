@@ -1,5 +1,5 @@
 error: `width` and `height` are neighbours of the same type `f64`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:21:18
+  --> $DIR/same_type_params.rs:23:18
    |
 LL | fn floats(width: f64, height: f64) -> f64 {
    |                  ^^^^^^^^^^^^^^^^
@@ -7,88 +7,112 @@ LL | fn floats(width: f64, height: f64) -> f64 {
    = note: `#[deny(nami_same_type_params)]` on by default
 
 error: `first` and `last` are neighbours of the same type `u32`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:25:20
+  --> $DIR/same_type_params.rs:27:20
    |
 LL | fn integers(first: u32, last: u32) -> u32 {
    |                    ^^^^^^^^^^^^^^
 
 error: `offset` and `shift` are neighbours of the same type `i64`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:29:19
+  --> $DIR/same_type_params.rs:31:19
    |
 LL | fn signed(offset: i64, shift: i64) -> i64 {
    |                   ^^^^^^^^^^^^^^^
 
 error: `verbose` and `strict` are neighbours of the same type `bool`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:33:19
+  --> $DIR/same_type_params.rs:35:19
    |
 LL | fn flags(verbose: bool, strict: bool) -> bool {
    |                   ^^^^^^^^^^^^^^^^^^
 
 error: `along_x` and `along_y` are neighbours of the same type `u8`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:37:19
+  --> $DIR/same_type_params.rs:39:19
    |
 LL | fn three(along_x: u8, along_y: u8, along_z: u8) -> u8 {
    |                   ^^^^^^^^^^^^^^^
 
 error: `along_y` and `along_z` are neighbours of the same type `u8`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:37:32
+  --> $DIR/same_type_params.rs:39:32
    |
 LL | fn three(along_x: u8, along_y: u8, along_z: u8) -> u8 {
    |                                ^^^^^^^^^^^^^^^
 
 error: `interior` and `ghosts` are neighbours of the same type `Count`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:41:23
+  --> $DIR/same_type_params.rs:43:23
    |
 LL | fn newtypes(interior: Count, ghosts: Count) -> u32 {
    |                       ^^^^^^^^^^^^^^^^^^^^
 
 error: `start` and `end` are neighbours of the same type `Length`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:45:26
+  --> $DIR/same_type_params.rs:47:26
    |
 LL | fn named_newtypes(start: Length, end: Length) -> f64 {
    |                          ^^^^^^^^^^^^^^^^^^^
 
 error: `elapsed` and `step` are neighbours of the same type `f64`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:49:21
+  --> $DIR/same_type_params.rs:51:21
    |
 LL | fn aliased(elapsed: Seconds, step: f64) -> f64 {
    |                     ^^^^^^^^^^^^^^^^^^
 
 error: `_` and `scale` are neighbours of the same type `f32`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:53:14
+  --> $DIR/same_type_params.rs:55:14
    |
 LL | fn single(_: f32, scale: f32) -> f32 {
    |              ^^^^^^^^^^^^^^^
 
 error: `self` and `other` are neighbours of the same type `Count`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:58:13
+  --> $DIR/same_type_params.rs:60:13
    |
 LL |     fn take(self, other: Self) -> u32 {
    |             ^^^^^^^^^^^^^^^^^
 
 error: `low` and `high` are neighbours of the same type `u32`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:62:28
+  --> $DIR/same_type_params.rs:64:28
    |
 LL |     fn between(&self, low: u32, high: u32) -> bool {
    |                            ^^^^^^^^^^^^^^
 
 error: `from` and `to` are neighbours of the same type `u32`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:68:27
+  --> $DIR/same_type_params.rs:70:27
    |
 LL |     fn shift(&self, from: u32, to: u32) -> u32;
    |                           ^^^^^^^^^^^^
 
 error: `numerator` and `denominator` are neighbours of the same type `u64`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:70:33
+  --> $DIR/same_type_params.rs:72:33
    |
 LL |     fn scaled(&self, numerator: u64, denominator: u64) -> u64 {
    |                                 ^^^^^^^^^^^^^^^^^^^^^
 
 error: `left` and `right` are neighbours of the same type `f64`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:78:22
+  --> $DIR/same_type_params.rs:80:22
    |
 LL | fn unexplained(left: f64, right: f64) -> f64 {
    |                      ^^^^^^^^^^^^^^^
 
-error: aborting due to 15 previous errors
+error: `head` and `tail` are neighbours of the same type `View<'_>`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
+  --> $DIR/same_type_params.rs:85:17
+   |
+LL | fn elided(head: View<'_>, tail: View<'_>) -> usize {
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `head` and `tail` are neighbours of the same type `View<'_>`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
+  --> $DIR/same_type_params.rs:89:28
+   |
+LL | fn lifetimes<'a, 'b>(head: View<'a>, tail: View<'b>) -> usize {
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `first` and `second` are neighbours of the same type `u32`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
+  --> $DIR/same_type_params.rs:98:17
+   |
+LL | fn mixed(first: u32, second: u32, low: f64, high: f64) -> f64 {
+   |                 ^^^^^^^^^^^^^^^^
+
+error: `low` and `high` are neighbours of the same type `f64`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
+  --> $DIR/same_type_params.rs:98:40
+   |
+LL | fn mixed(first: u32, second: u32, low: f64, high: f64) -> f64 {
+   |                                        ^^^^^^^^^^^^^^
+
+error: aborting due to 19 previous errors
 
