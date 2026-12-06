@@ -59,9 +59,8 @@ CODEOWNERS sends every manifest, `Cargo.lock` and `deny.toml` to the code owner.
 
 - **nami's own `unsafe` call to `killpg`.** Rejected: it would amend ADR-0014, whose point is
   that `unsafe` lives in one crate.
-- **The shell's built-in `kill`, run as `sh -c 'kill -KILL -- -<pgid>'`.** Rejected: it still
-  runs a process, and the built-ins differ: dash, Ubuntu's `/bin/sh`, refuses that `--` form
-  ("Illegal number"), so the hook would depend on which shell `sh` is.
+- **The shell's built-in `kill`, run as `sh -c 'kill -KILL -<pgid>'`.** Rejected: it still runs a
+  process, a shell, to send one signal, where the maintainer asked for a direct call.
 - **Killing only the child.** Rejected: its children, such as cargo's `rustc` or the gate's
   `just` recipes, would outlive the deadline.
 
