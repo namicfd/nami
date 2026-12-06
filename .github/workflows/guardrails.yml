@@ -176,18 +176,20 @@ jobs:
   # re-run draws the same ones.
   #
   # It runs no mutation testing, on a pull request and in a merge group alike (ADR-20261204-2002):
-  # the nightly `mutants (full)` run tests the rule code of `xtask` and `lints/` after merge. So
-  # the three jobs fit in the queue's 30 minutes: 2 for the pull request head, 15 here and 10
-  # for the judge, against seconds for the first and about 2 minutes each for the others,
-  # measured on the canonical diffs, which leaves 3 for runners to pick the jobs up. This job
-  # waits for the pull request head, in a merge group too: the placements' seed is drawn from it
-  # (`Tools::seed`), and the judge, given the same head, checks the observed seed and `pr_head`
-  # against it, so an observation without it gives no verdict.
+  # the nightly `mutants (full)` run tests the rule code of `xtask` and `lints/` after merge. It
+  # has 15 minutes on a pull request, where it takes 4 to 5 at home, and 30 in a merge group,
+  # where GitHub's 4-vCPU runner takes 3 to 15 (ADR-20261206-1739). In a merge group the queue's
+  # own 30 minutes bound the chain, not the jobs' timeouts: the pull request head takes seconds
+  # and the judge about 2 minutes, or about 4 when the group changes `lints/` or
+  # `xtask/src/dylint.rs` and it installs dylint, which leaves this job about 27 or 25. This
+  # job waits for the pull request head, in a merge group too: the placements' seed is drawn
+  # from it (`Tools::seed`), and the judge, given the same head, checks the observed seed and
+  # `pr_head` against it, so an observation without it gives no verdict.
   ratchet-head:
     name: ratchet (head)
     needs: pull-head
     runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.event_name == 'merge_group' && 30 || 15 }}
     permissions:
       contents: read
     steps:
@@ -198,7 +200,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           # The observation runs only `cargo dylint` of the pinned tools, so a cold tools cache,
-          # after any pin change, builds only it within this job's 15 minutes.
+          # after any pin change, builds only it within this job's timeout.
           tools: cargo-dylint
       - name: Check out the base next to the PR
         env:
