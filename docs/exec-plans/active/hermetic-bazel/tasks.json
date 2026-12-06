@@ -36,7 +36,7 @@
         "xtask::bazel_hermetic::no_cargo_configuration_from_the_host_reaches_a_test",
         "xtask::bazel_hermetic::a_declared_link_that_points_nowhere_fails"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "hermetic-taskui-lavapipe",
