@@ -105,11 +105,12 @@ fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
 
 /// The findings for the file gates of `after`, a new test, that `base` holds in a file outside
 /// a Cargo `tests/` directory ([`in_cargo_tests`]) where the base had no test; `tested` holds
-/// the files of the base's tests. Such a file counts as test code only because a module
-/// declaration in test code may reach it, by one of the two forms that the check cannot tell
-/// apart, because its own predicate requires `test`, or because it lies below a `tests`
-/// directory inside `src/`; either way its gate covered no test. A file gate that `base` lacks
-/// is `compare`'s to report.
+/// the files of the base's tests. The base may hold such a gate without any test under it in
+/// the file: for example where a module declaration in test code may reach the file, by one of
+/// the two forms that the check cannot tell apart, where its own predicate requires `test`,
+/// where it lies below a `tests` directory inside `src/`, or where a file it declares held a
+/// test ([`super::model`]'s inherited gates). So only a test that stood in the file shows that
+/// its gate covered one. A file gate that `base` lacks is `compare`'s to report.
 fn untested_file_gates(base: &Model, tested: &BTreeSet<&str>, after: &Test) -> Vec<Finding> {
     let path = after.spot.path.as_str();
     if in_cargo_tests(path) || tested.contains(path) {
