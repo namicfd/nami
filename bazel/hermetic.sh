@@ -143,14 +143,20 @@ hermetic_link_programs() {
 # directory, the runfiles, into <checkout>, dereferenced, with the files' modes and times. xtask
 # walks the tree and rejects symlinks, and Bazel's runfiles are symlinks. Only declared data is
 # copied: the test sees exactly its inputs, which is what makes its cached result trustworthy.
-# A declared file whose link points nowhere fails, naming it, instead of being left out.
+# A declared file whose link points nowhere fails, naming it, instead of being left out. The
+# test's own executable (Bazel's TEST_BINARY) is left out too: it is in the runfiles but no file
+# of the repository, and tidy's `file-kind` and `executable` would report it in the copy. A run
+# outside Bazel, such as xtask's test of the wrappers, may not set TEST_BINARY.
 hermetic_copy() {
-  local checkout="$1" relative
+  local checkout="$1" relative own="${TEST_BINARY:-}"
   shift
   local leave_out=()
   for relative in "$@"; do
     leave_out+=(! -path "./$relative")
   done
+  if [[ -n "$own" ]]; then
+    leave_out+=(! -path "./${own#./}")
+  fi
   local files="$TEST_TMPDIR/files" broken="$TEST_TMPDIR/broken" file
   # With -L, find follows every link: one that is still a link points nowhere.
   find -L . -type l > "$broken"
