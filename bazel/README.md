@@ -112,10 +112,12 @@ tree's library directory, `VK_DRIVER_FILES` an `lvp_icd.json` and `FONTCONFIG_FI
 itself, so that lavapipe and the fonts come from the tree or not at all, and the loader's and
 libglvnd's search paths are `/nonexistent`. `crate_test.sh` refuses to start a taskui test
 whose `FONTCONFIG_FILE` or `VK_DRIVER_FILES` is unset or names no readable file (`--needs`):
-without its `fonts.conf`, fontdb would read the host's fonts; with `VK_DRIVER_FILES` unset,
-the loader would find the host's driver, and with its manifest missing, no driver at all. Under strace, the test process opens
-nothing from the host but glibc (`libc.so.6`, `libm.so.6`, `/etc/ld.so.cache`) and the
-kernel's files, besides the limits below. On macOS they render with Metal and get none of it.
+without its `fonts.conf`, fontdb would read the host's fonts. With `VK_DRIVER_FILES` unset,
+the loader would read `VK_ICD_FILENAMES`, which names the same manifest, and with both unset,
+any host driver whose manifest lies in `/etc/vulkan/icd.d`; with the manifest missing, it
+finds no driver at all. Under strace, the test process opens nothing from the host but glibc
+(`libc.so.6`, `libm.so.6`, `/etc/ld.so.cache`) and the kernel's files, besides the limits
+below. On macOS they render with Metal and get none of it.
 
 A build script's output reaches the library, the binary and the integration tests, as cargo's
 does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
@@ -391,7 +393,7 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | The tests' rustup toolchains | `MODULE.bazel` (`rustup_toolchains`, `rustup_toolchains_macos`) | follow the Rust toolchains above; a component archive that replaces rules_rust's programs (today 1.100.0's rustfmt) needs its version and its sha256 in `RUST_SHA256S` |
 | cargo-nextest | `MODULE.bazel` (`cargo_nextest`, `cargo_nextest_macos`) | each release URL (macOS's is `universal-apple-darwin`), the version `.github/actions/setup` installs; the release publishes no sha256, so download the archive twice, check that both sha256s agree, and pin that one |
 | git and its libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `test_tools`) | a newer snapshot, then each package's `Filename` and `SHA256` from that snapshot's `dists/noble-updates/main/binary-amd64/Packages.xz` (or `noble`'s, `noble-security`'s); a library git newly loads (`readelf -d`, `NEEDED`) gets a package of its own |
-| taskui's driver, fonts and their libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `taskui_tools`) | as for git; the packages are the Depends closure of `mesa-vulkan-drivers`, `libvulkan1`, `libegl1`, `libglvnd0` and `fonts-dejavu-core` but `libc6`, each at its highest version in the snapshot, and `libegl-dev` alone for its link `libEGL.so`; a driver or layer that a new `mesa-vulkan-drivers` adds is excluded by name |
+| taskui's driver, fonts and their libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `taskui_tools`) | as for git; the packages are the Depends closure of `mesa-vulkan-drivers`, `libvulkan1`, `libegl1`, `libglvnd0` and `fonts-dejavu-core` but `libc6`, each at its highest version in the snapshot, and `libegl-dev` alone for its link `libEGL.so`; the tree's own `lvp_icd.json` (`files`) copies `api_version` from the new package's `usr/share/vulkan/icd.d/lvp_icd.json`; a driver or layer that a new `mesa-vulkan-drivers` adds is excluded by name |
 | git dependencies | `Cargo.lock` (commit) | through cargo, as above |
 
 ## What stays on cargo

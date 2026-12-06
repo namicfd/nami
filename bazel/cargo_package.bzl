@@ -122,9 +122,10 @@ TASKUI_TEST_ENV = {
 }
 
 # The files of TASKUI_TEST_ENV that crate_test.sh checks before it starts a taskui test. Without
-# its fonts.conf, fontdb would read the host's fonts; with VK_DRIVER_FILES unset, the loader
-# would find the host's driver, and with its manifest missing, no driver at all. The check
-# fails the test early instead, naming the variable.
+# its fonts.conf, fontdb would read the host's fonts. With VK_DRIVER_FILES unset, the loader
+# would read VK_ICD_FILENAMES, which names the same manifest, and with both unset, any host
+# driver whose manifest lies in /etc/vulkan/icd.d; with the manifest missing, it finds no driver
+# at all. The check fails the test early instead, naming the variable.
 TASKUI_NEEDS = ["--needs", "FONTCONFIG_FILE", "--needs", "VK_DRIVER_FILES"]
 
 def _runfiles_dir_impl(ctx):
