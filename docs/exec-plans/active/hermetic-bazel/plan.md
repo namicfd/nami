@@ -93,8 +93,9 @@ taskui-task-model ── hermetic-c-toolchain
 ```
 
 `hermetic-c-toolchain`, added by `hermetic-rust-tools` (ADR-20261206-1406), changes
-`MODULE.bazel`, `bazel/` and `xtask/BUILD.bazel`, as every task of this plan does, so it comes
-after the last of them.
+`MODULE.bazel`, `bazel/` and `xtask/BUILD.bazel`. Every task of this plan owns
+`xtask/BUILD.bazel`, and most also `MODULE.bazel` or `bazel/`, so it comes after the last of
+them.
 
 `hermetic-rust-tools` and `hermetic-taskui-lavapipe` each also wait for `miri` if, and only if,
 the code owner asks that task for an ADR (their sections say why); the diagram shows the case
@@ -265,8 +266,9 @@ after it is updated to match:
 **The packages.** Pin `git` and any other program outside the base that a test runs, as Ubuntu
 24.04 packages from `snapshot.ubuntu.com`. Pin each by URL and sha256 in `MODULE.bazel`,
 together with every library they load beyond glibc. One repository rule in `bazel/` unpacks them
-into one tree and exposes its `bin` directory; `hermetic-taskui-lavapipe` reuses it. That is
-git alone (As built, above).
+into one tree and exposes the files it keeps (`:tree`) and a marker (`:ROOT`) by which the
+wrappers find them; `hermetic-taskui-lavapipe` reuses it. That is git alone (As built, above),
+without its http and imap helpers, which load libcurl.
 
 Whether these need an ADR is the code owner's question, when they review the `MODULE.bazel`
 edit. ADR-20261204-1031, point 2, allows pinned build-time tools by an edit of `MODULE.bazel`,
@@ -375,8 +377,9 @@ makes stale (Out of scope).
 **A known gap until `hermetic-guard`.** Policy ADR-20261204-1907, points 6 and 7, describes
 `RUSTUP_ENV`, the rustup tests' `no-remote` and `task_passes_rustup`'s `external` tag, which this
 task removes. From this task's merge to `hermetic-guard`'s, the ADR still describes that older,
-looser setup while `main` is stricter, which loosens nothing. `hermetic-guard` amends it; this
-task does not, because `docs/design` belongs to `miri` until then.
+looser setup while `main` is stricter, which loosens nothing. `hermetic-guard`, which changes
+the check those points describe, amends it; this task's own ADR, ADR-20261206-1406, decides
+only what the plan did not.
 
 **Out of scope:** taskui's driver and fonts, the named gap above, which the next task closes.
 
