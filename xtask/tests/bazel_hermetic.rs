@@ -301,34 +301,49 @@ fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
     fake.remove();
 }
 
-// Goal: `crate_test.sh --needs <variable>` starts the test only when the variable names a
-// readable file; unset, or naming a missing file, it fails, naming the variable, so that a
-// taskui test fails early instead of reading the host's fonts or driver, or finding no driver.
+// Goal: `crate_test.sh --needs <variable>` starts the test only when each variable it names
+// names a readable file; unset, empty, naming a missing file or a directory, it fails, naming
+// the variable, also when it is the second of two, so that a taskui test fails early instead of
+// reading the host's fonts or driver, or finding no driver.
 #[test]
 fn a_needed_file_that_is_missing_fails_the_test() {
     let fake = Fake::new("needs");
-    let present = fake.scratch.join("fonts.conf");
-    write(&present, "<fontconfig/>\n", 0o644);
-    let missing = fake.scratch.join("missing.conf");
-    let arguments = || -> Vec<OsString> {
-        ["--path", "empty", "--needs", "FONTCONFIG_FILE", "--", CRATE_TEST]
-            .iter()
-            .map(OsString::from)
-            .collect()
-    };
-    let cases = [("unset", None), ("missing", Some(&missing)), ("present", Some(&present))];
-    for (name, file) in cases {
-        let mut call = fake.call("crate_test.sh", name, arguments());
-        if let Some(path) = file {
-            call.environment.push(("FONTCONFIG_FILE", path.into()));
+    let fonts = fake.scratch.join("fonts.conf");
+    write(&fonts, "<fontconfig/>\n", 0o644);
+    let driver = fake.scratch.join("lvp_icd.json");
+    write(&driver, "{}\n", 0o644);
+    let present = |path: &Path| Some(path.as_os_str().to_owned());
+    let missing = present(&fake.scratch.join("missing.conf"));
+    let cases = [
+        ("unset", None, present(&driver), Some("FONTCONFIG_FILE")),
+        ("empty", Some(OsString::new()), present(&driver), Some("FONTCONFIG_FILE")),
+        ("missing", missing.clone(), present(&driver), Some("FONTCONFIG_FILE")),
+        ("directory", present(&fake.scratch), present(&driver), Some("FONTCONFIG_FILE")),
+        ("second", present(&fonts), missing, Some("VK_DRIVER_FILES")),
+        ("present", present(&fonts), present(&driver), None),
+    ];
+    let needs = ["--needs", "FONTCONFIG_FILE", "--needs", "VK_DRIVER_FILES"];
+    let arguments: Vec<OsString> = ["--path", "empty"]
+        .iter()
+        .chain(&needs)
+        .chain(&["--", CRATE_TEST])
+        .map(OsString::from)
+        .collect();
+    for (name, fonts_file, driver_file, failing) in cases {
+        let mut call = fake.call("crate_test.sh", name, arguments.clone());
+        for (variable, value) in [("FONTCONFIG_FILE", fonts_file), ("VK_DRIVER_FILES", driver_file)]
+        {
+            if let Some(file) = value {
+                call.environment.push((variable, file));
+            }
         }
         let output = fake.run(&call);
         let said = text(&output);
         let ran = call.test_tmpdir.join("record").exists();
-        assert_eq!(output.status.success(), name == "present", "{name}: {said}");
-        assert_eq!(ran, name == "present", "the test starts only with its file: {name}");
-        if name != "present" {
-            assert!(said.contains("FONTCONFIG_FILE"), "{name}: it names the variable: {said}");
+        assert_eq!(output.status.success(), failing.is_none(), "{name}: {said}");
+        assert_eq!(ran, failing.is_none(), "the test starts only with its files: {name}");
+        if let Some(variable) = failing {
+            assert!(said.contains(variable), "{name}: it names {variable}: {said}");
         }
     }
     fake.remove();
