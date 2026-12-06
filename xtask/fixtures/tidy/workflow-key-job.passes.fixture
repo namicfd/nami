@@ -56,6 +56,47 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           key="${RUNNER_TEMP}/nami-ci.pem"
+          NAMI_FILING_TOKEN=$(NAMI_CI_KEY="${key}" xtask/agent-token.sh)
+          rm -f "${key}"
+          export NAMI_FILING_TOKEN
+          cargo xtask queue failed --run "${RUN_ID}"
+      - name: Delete the CI app's key
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/nami-ci.pem"
+
+  # The same job with the mint that replaced `xtask/agent-token.sh` (ADR-20261206-1451): the
+  # build of `agent-token` is no mint, and `target/debug/agent-token` is.
+  queue-failure-binary:
+    name: file queue failure with the binary
+    if: >-
+      github.event_name == 'workflow_run' &&
+      (github.event.workflow_run.path == '.github/workflows/ci.yml' ||
+       github.event.workflow_run.path == '.github/workflows/guardrails.yml') &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    environment: nami-ci
+    permissions:
+      issues: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Build xtask
+        run: cargo build --quiet --locked --package xtask --package agent-token
+      - name: Write the CI app's key
+        env:
+          NAMI_CI_PRIVATE_KEY: ${{ secrets.NAMI_CI_PRIVATE_KEY }}
+        run: |
+          (umask 077 && printf '%s\n' "${NAMI_CI_PRIVATE_KEY}" > "${RUNNER_TEMP}/nami-ci.pem")
+      - name: cargo xtask queue failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAMI_AGENT_APP: ci
+          NAMI_AGENT_PERMISSIONS: '{"issues":"write"}'
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          key="${RUNNER_TEMP}/nami-ci.pem"
           NAMI_FILING_TOKEN=$(NAMI_CI_KEY="${key}" target/debug/agent-token)
           rm -f "${key}"
           export NAMI_FILING_TOKEN

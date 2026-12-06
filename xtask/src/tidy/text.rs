@@ -1643,7 +1643,10 @@ fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<Str
         .iter()
         .any(|&(command, narrowed)| commands == [command] && permissions == Some(narrowed));
     let programs = script_programs(script);
-    let harmless = ["target/debug/agent-token", "rm", "export", "trap", "echo"];
+    // The deleted script's path stays accepted: main's passing fixture mints with it, and a
+    // step that runs it now fails at run time, as it no longer exists.
+    let harmless =
+        ["target/debug/agent-token", "xtask/agent-token.sh", "rm", "export", "trap", "echo"];
     let others: Vec<&String> = programs
         .iter()
         .filter(|program| !harmless.contains(&program.as_str()))

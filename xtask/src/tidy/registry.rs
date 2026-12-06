@@ -960,8 +960,9 @@ pub const RULES: &[Rule] = &[
                  `NAMI_AGENT_PERMISSIONS` in \
                  its block `env:`; runs exactly one cargo command, a `cargo xtask` command that \
                  with those permissions is on the allow-list (`queue failed` with issues write, \
-                 ADR-20261205-1116); runs no program but \
-                 `target/debug/agent-token`, `rm`, `export`, `trap` and `echo`, and no word `gh`, \
+                 ADR-20261205-1116); runs no program but the mint (`target/debug/agent-token`, \
+                 or the deleted script's path `xtask/agent-token.sh`, which fails at run time), \
+                 `rm`, `export`, `trap` and `echo`, and no word `gh`, \
                  `curl` or `wget` after a separator or `/`; has no redirect; has a `trap` only \
                  as `trap 'rm -f <file>' <SIGNALS>`, with no `$(`, backtick or separator in \
                  the action; and exports only the variable that the mint is assigned to. A \
