@@ -162,7 +162,19 @@ fn line(line: usize) -> u32 {
 mod tests {
     use super::{AssertionStats, Scope, stats};
 
-    fn function_with_lines(name: &str, body_lines: u32, assertions: u32) -> String {
+    /// How many lines a test function's body has, and how many of them are assertions.
+    #[derive(Clone, Copy)]
+    struct Body {
+        /// The lines of the body.
+        lines: u32,
+        /// The assertions among them, which come first.
+        assertions: u32,
+    }
+
+    /// A function `name` whose body has `body.lines` lines, the first `body.assertions` of them
+    /// assertions.
+    fn function_with_lines(name: &str, body: Body) -> String {
+        let Body { lines: body_lines, assertions } = body;
         let mut text = format!("fn {name}() {{\n");
         for _ in 0..assertions {
             text.push_str("    assert!(true, \"x\");\n");
@@ -178,9 +190,18 @@ mod tests {
     // macro, and skips test modules, test functions and tooling.
     #[test]
     fn density_counts_non_trivial_functions() {
-        assert_eq!(stats(&function_with_lines("a", 3, 0), Scope::Crate), AssertionStats::zero());
-        assert_eq!(stats(&function_with_lines("a", 4, 0), Scope::Crate).functions, 1, "6 lines");
-        let dense = stats(&function_with_lines("a", 8, 2), Scope::Crate);
+        assert_eq!(
+            stats(&function_with_lines("a", Body { lines: 3, assertions: 0 }), Scope::Crate),
+            AssertionStats::zero()
+        );
+        assert_eq!(
+            stats(&function_with_lines("a", Body { lines: 4, assertions: 0 }), Scope::Crate)
+                .functions,
+            1,
+            "6 lines"
+        );
+        let dense =
+            stats(&function_with_lines("a", Body { lines: 8, assertions: 2 }), Scope::Crate);
         assert_eq!(dense, AssertionStats { functions: 1, assertions: 2 });
         assert!(dense.meets_density(), "two assertions meet the density");
         let macros = "fn a() {\n assert_eq!(1, 1);\n assert_ne!(1, 2);\n debug_assert!(true);\n \
@@ -188,20 +209,23 @@ mod tests {
         assert_eq!(stats(macros, Scope::Kernels).assertions, 5, "println! is no assertion");
         let tests = format!(
             "#[cfg(test)]\nmod tests {{ {} }}\n#[test]\n{}impl A {{ {} }}\ntrait T {{ {} }}",
-            function_with_lines("a", 8, 0),
-            function_with_lines("b", 8, 0),
-            function_with_lines("c", 8, 1),
-            function_with_lines("d", 8, 1),
+            function_with_lines("a", Body { lines: 8, assertions: 0 }),
+            function_with_lines("b", Body { lines: 8, assertions: 0 }),
+            function_with_lines("c", Body { lines: 8, assertions: 1 }),
+            function_with_lines("d", Body { lines: 8, assertions: 1 }),
         );
         assert_eq!(stats(&tests, Scope::Crate), AssertionStats { functions: 2, assertions: 2 });
         let modules = format!(
             "mod inner {{ {} }}\n#[cfg(unix)]\nmod unix {{ {} }}",
-            function_with_lines("e", 8, 1),
-            function_with_lines("f", 8, 0),
+            function_with_lines("e", Body { lines: 8, assertions: 1 }),
+            function_with_lines("f", Body { lines: 8, assertions: 0 }),
         );
         let counted = stats(&modules, Scope::Crate);
         assert_eq!(counted, AssertionStats { functions: 2, assertions: 1 }, "other modules count");
-        assert_eq!(stats(&function_with_lines("a", 8, 0), Scope::Tooling), AssertionStats::zero());
+        assert_eq!(
+            stats(&function_with_lines("a", Body { lines: 8, assertions: 0 }), Scope::Tooling),
+            AssertionStats::zero()
+        );
         assert_eq!(stats("fn a( {", Scope::Crate), AssertionStats::zero(), "does not parse");
     }
 

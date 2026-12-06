@@ -564,6 +564,12 @@ Declare it at `Deny`, so that the PR is additive. Its acceptance tests are the U
 xtask test that it is declared at `Deny`, a test that cannot pass before the lint exists.
 `retag-style-guide` tags the rule.
 
+Built (2026-12-06): by then M0 and xtask had added code, and the lint fired on 36 pairs in 29
+functions, many of them test helpers, in `kernels`, `mesh`, `solver`, `reference` and `xtask`.
+The PR fixes them in the same change (AGENTS.md, "When a check is missing"), so it also touches
+files outside the `owner_paths`, among them the protected `crates/reference/` and `xtask/`, and
+waits for the code owner.
+
 ### test-cheat-lints
 
 Two dylint lints against known ways of passing a test without doing the work:
@@ -677,7 +683,10 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
   predicate in the base. So a gate moved to another test, statement or assertion, added to the
   second of two identical assertions, or kept at its index over a replaced statement, is
   gained; a gate whose position shifts because of an edit above it counts too (when in doubt,
-  it counts). A test new in the PR also gains the predicates of the modules that enclose it.
+  it counts). A test new in the PR also gains the predicates of the modules that enclose it,
+  except a gate of its own file, such as `#![cfg(unix)]`, that the base has unchanged in a
+  file in a Cargo `tests/` directory (the `tests/` beside a `Cargo.toml` with `[package]`) or
+  one that held a test on the base (ADR-20261206-1321).
 - **When the check cannot decide,** for example an item it cannot identify or a macro it cannot
   read, it reports a gained skip.
 - **Never a finding:** removing a predicate, an `ignore` or a `should_panic`, and changing only

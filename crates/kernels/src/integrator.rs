@@ -152,10 +152,20 @@ mod tests {
         values.iter().map(|value| value.to_bits()).collect()
     }
 
-    /// Runs `table` for one step of `step` on du/dt = `rate`, as a driver would: S2 starts at
-    /// zero and S3 as a copy of S1, and β Δt `rate` is added after each stage's combination.
-    /// Returns S1.
-    fn integrate_constant_rate(table: &Table, state: &[f64], rate: f64, step: f64) -> Vec<f64> {
+    /// A constant rate of change and the step to integrate it over, named at the call site.
+    #[derive(Clone, Copy)]
+    struct ConstantRate {
+        /// The rate of change du/dt.
+        rate: f64,
+        /// The step Δt.
+        step: f64,
+    }
+
+    /// Runs `table` for one step of `drive.step` on du/dt = `drive.rate`, as a driver would: S2
+    /// starts at zero and S3 as a copy of S1, and β Δt du/dt is added after each stage's
+    /// combination. Returns S1.
+    fn integrate_constant_rate(table: &Table, state: &[f64], drive: ConstantRate) -> Vec<f64> {
+        let ConstantRate { rate, step } = drive;
         let mut current = state.to_vec();
         let mut accumulated = vec![0.0; state.len()];
         let initial = state.to_vec();
@@ -212,7 +222,7 @@ mod tests {
         let (rate, step) = (3.0, 0.125);
         let expected: Vec<f64> = state.iter().map(|start| start + rate * step).collect();
         for table in &TABLES {
-            let integrated = integrate_constant_rate(table, &state, rate, step);
+            let integrated = integrate_constant_rate(table, &state, ConstantRate { rate, step });
             assert_eq!(bits(&integrated), bits(&expected), "{}", table.name());
         }
     }

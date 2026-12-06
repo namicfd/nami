@@ -270,6 +270,16 @@ mod tests {
         assert_eq!(documented(&crate::workspace_root().join("no-such-dir")).unwrap(), []);
     }
 
+    // Goal: `nami_same_type_params` gates: it is declared, at a level that fails `just dylint`
+    // (strict-rust task `same-type-params`).
+    #[test]
+    fn same_type_params_is_declared_at_deny() {
+        let declared = declared(&crate::workspace_root()).unwrap();
+        let found = declared.iter().find(|lint| lint.name == "nami_same_type_params");
+        assert!(found.is_some(), "the dylint library declares `nami_same_type_params`");
+        assert!(found.is_some_and(DylintLint::is_enforced), "`nami_same_type_params` is at `Deny`");
+    }
+
     // Goal: every lint that gates says what it sees and misses, because `cargo xtask rules` shows
     // that section and the style guide no longer does.
     #[test]

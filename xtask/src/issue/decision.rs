@@ -17,6 +17,8 @@
 
 use std::ops::Range;
 
+use crate::adr::identifier::Date;
+
 /// The first line of every decision record. An HTML comment, so GitHub does not show it.
 pub const MARKER: &str = "<!-- nami:decision -->";
 
@@ -129,11 +131,13 @@ pub fn is_date(text: &str) -> bool {
     let (Some(year), Some(month), Some(day)) = (number(0..4), number(5..7), number(8..10)) else {
         return false;
     };
-    (1..=days_in_month(year, month)).contains(&day)
+    (1..=days_in_month(Date { year, month, day })).contains(&day)
 }
 
-/// The number of days in `month` of `year`, or 0 if there is no such month.
-fn days_in_month(year: u32, month: u32) -> u32 {
+/// The number of days in the month of `date`, or 0 if there is no such month: its day plays no
+/// part.
+fn days_in_month(date: Date) -> u32 {
+    let Date { year, month, .. } = date;
     let is_leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,

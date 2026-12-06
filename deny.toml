@@ -43,8 +43,17 @@ allow = [
   "quote",
   "syn",
   "unicode-ident",
+  # Tooling, xtask only: a process group's kill (ADR-20261206-1448). `cargo deny` checks every
+  # target, so the crates that only some targets build are listed too.
+  "bitflags",
+  "errno",
+  "libc",
+  "linux-raw-sys",
+  "rustix",
+  "windows-link",
+  "windows-sys",
   # Tooling, the `agent-token` crate in xtask/ only: RS256 for the GitHub Apps' JWTs, pure
-  # Rust (ADR-20261206-1451).
+  # Rust (ADR-20261206-1451). It needs `libc` too, listed with the hook's crates above.
   "autocfg",
   "base64ct",
   "block-buffer",
@@ -61,7 +70,6 @@ allow = [
   "digest",
   "hmac",
   "hybrid-array",
-  "libc",
   "num-traits",
   "pem-rfc7468",
   "pkcs1",

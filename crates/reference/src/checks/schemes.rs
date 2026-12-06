@@ -4,11 +4,19 @@
 //! one [`Defect`] chosen by a marker type. Upwind on its own is the sound scheme; with
 //! [`Defect::Shift`] it steps at ν = 1, where a step moves every average one whole cell, and
 //! shortens only its last step. Each other defect is a bug that one check exists to catch.
+//!
+//! [`Exact`] returns the exact cell averages of the profile it starts from, which only
+//! `reference` knows; with a [`Perturbation`] it is the known-order scheme, whose error falls
+//! by a chosen factor per resolution.
 
 use core::marker::PhantomData;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use base::index::CellCount;
+
+use crate::advection::{Profile, RESOLUTIONS, SETUPS, exact_cell_averages, initial};
 use crate::contract::{Axis, Problem, Scheme};
+use crate::thresholds::{COURANT_NUMBER, SMOOTH_CURVATURE_L1_NORM};
 
 /// The most steps a run may take: far above the at most 86 of the reference runs
 /// (⌈20 t N / 9⌉ at t = 0.3, N = 128).
@@ -34,6 +42,10 @@ pub(crate) enum Defect {
     Shift,
     /// Takes no step and leaves the averages; reports no wave speed.
     NoOp,
+    /// Steps its clock, counts its steps and reports the wave-speed bound |a|, but leaves the
+    /// averages: every generic check passes it, so only the checks against the exact solution
+    /// catch it.
+    CountingNoOp,
     /// Writes a NaN into the first cell after each step.
     ProducesNan,
     /// Loses 10⁻⁶ of every average each step.
@@ -55,6 +67,20 @@ pub(crate) enum Defect {
     NonMonotone,
     /// Reports the wave-speed bound |a| / 2.
     SpeedUnderestimated,
+    /// Moves the averages with the speed a / 2 and otherwise steps correctly.
+    HalfSpeed,
+    /// Moves the averages with the speed −a and otherwise steps correctly.
+    Reversed,
+    /// Adds upwind's numerical diffusion a second time: the LLF dissipation |a| (2 − ν) in
+    /// place of |a|, so that D = (Δx/2)(s − |a| ν) doubles to |a| Δx (1 − ν). Still monotone at
+    /// ν = 0.45, since s Δt/Δx = 0.70 ≤ 1.
+    DoubleDiffusion,
+    /// Fills the ghosts by copying the edge cells (zero gradient), so that the faces at x = 0
+    /// and x = 1 get two different fluxes.
+    ZeroGradientWrap,
+    /// Shares one flux at x = 0, but reads the upwind cell one too far: ū_{N−2} for a > 0, ū₁
+    /// for a < 0. It conserves mass, since the flux still telescopes.
+    OffByOneWrap,
     /// Counts two steps for each step it takes, as if it counted the stages of a two-stage
     /// integrator.
     CountsStages,
@@ -85,6 +111,7 @@ flaws! {
     Sound => Sound,
     Shift => Shift,
     NoOp => NoOp,
+    CountingNoOp => CountingNoOp,
     ProducesNan => ProducesNan,
     Leaks => Leaks,
     MirrorAsymmetric => MirrorAsymmetric,
@@ -94,6 +121,11 @@ flaws! {
     ShortStep => ShortStep,
     NonMonotone => NonMonotone,
     SpeedUnderestimated => SpeedUnderestimated,
+    HalfSpeed => HalfSpeed,
+    Reversed => Reversed,
+    DoubleDiffusion => DoubleDiffusion,
+    ZeroGradientWrap => ZeroGradientWrap,
+    OffByOneWrap => OffByOneWrap,
     CountsStages => CountsStages,
 }
 
@@ -113,6 +145,9 @@ pub(crate) struct Upwind<F: Flaw> {
     averages: Box<[f64]>,
     /// The face fluxes of the current step: face i is the left face of cell i.
     fluxes: Box<[f64]>,
+    /// The flux at the right face of the last cell, which is `fluxes[0]` unless the defect
+    /// gives the faces at x = 0 and x = 1 different fluxes.
+    flux_end: f64,
     /// The speed a.
     speed: f64,
     /// The Courant number the scheme steps at.
@@ -152,6 +187,7 @@ impl<F: Flaw> Scheme for Upwind<F> {
         Self {
             averages,
             fluxes,
+            flux_end: 0.0,
             speed,
             courant,
             axis,
@@ -209,6 +245,9 @@ impl<F: Flaw> Upwind<F> {
         } else {
             self.speed.abs()
         };
+        if F::DEFECT == Defect::CountingNoOp {
+            return;
+        }
         if F::DEFECT == Defect::Shift && length == StepLength::Whole {
             if self.speed > 0.0 {
                 self.averages.rotate_right(1);
@@ -221,8 +260,8 @@ impl<F: Flaw> Upwind<F> {
         let ratio = step * f64::from(u32::try_from(cells).expect("cells fit in u32"));
         self.compute_fluxes(ratio);
         for cell in 0..cells {
-            let (flux_left, flux_right) =
-                (self.fluxes[cell], self.fluxes[(cell + 1).rem_euclid(cells)]);
+            let flux_left = self.fluxes[cell];
+            let flux_right = if cell + 1 == cells { self.flux_end } else { self.fluxes[cell + 1] };
             let average = self.averages[cell];
             self.averages[cell] = if F::DEFECT == Defect::AxisDependent && self.axis == Axis::AlongZ
             {
@@ -244,18 +283,182 @@ impl<F: Flaw> Upwind<F> {
     fn compute_fluxes(&mut self, ratio: f64) {
         assert!(ratio > 0.0, "the step is positive");
         let cells = self.averages.len();
-        let speed = self.speed;
+        let speed = if F::DEFECT == Defect::HalfSpeed {
+            self.speed / 2.0
+        } else if F::DEFECT == Defect::Reversed {
+            -self.speed
+        } else {
+            self.speed
+        };
         assert_eq!(self.fluxes.len(), cells, "a periodic row has one face per cell");
-        let dissipation =
-            if F::DEFECT == Defect::NonMonotone { speed * speed * ratio } else { speed.abs() };
-        for face in 0..cells {
-            let left = self.averages[(face + cells - 1).rem_euclid(cells)];
-            let right = self.averages[face];
-            self.fluxes[face] = if F::DEFECT == Defect::MirrorAsymmetric && speed < 0.0 {
+        let dissipation = if F::DEFECT == Defect::NonMonotone {
+            speed * speed * ratio
+        } else if F::DEFECT == Defect::DoubleDiffusion {
+            speed.abs() * (2.0 - speed.abs() * ratio)
+        } else {
+            speed.abs()
+        };
+        let flux = |left: f64, right: f64| {
+            if F::DEFECT == Defect::MirrorAsymmetric && speed < 0.0 {
                 speed * right
             } else {
                 f64::midpoint(speed * left, speed * right) - 0.5 * dissipation * (right - left)
+            }
+        };
+        for face in 0..cells {
+            let left = self.averages[(face + cells - 1).rem_euclid(cells)];
+            let right = self.averages[face];
+            self.fluxes[face] = flux(left, right);
+        }
+        assert!(self.averages.len() >= 3, "the wraps read three cells");
+        let (first, last) = (self.averages[0], self.averages[cells - 1]);
+        self.flux_end = self.fluxes[0];
+        if F::DEFECT == Defect::ZeroGradientWrap {
+            self.fluxes[0] = flux(first, first);
+            self.flux_end = flux(last, last);
+        } else if F::DEFECT == Defect::OffByOneWrap {
+            self.fluxes[0] = if speed > 0.0 {
+                flux(self.averages[cells - 2], first)
+            } else {
+                flux(last, self.averages[1])
             };
+            self.flux_end = self.fluxes[0];
+        } else {
+            let wrapped = flux(last, first).to_bits();
+            assert_eq!(self.fluxes[0].to_bits(), wrapped, "face 0 reads the last and first cells");
+        }
+    }
+}
+
+/// The error the known-order scheme adds: none, or c q^k g at the k-th resolution of
+/// [`RESOLUTIONS`] (the plan's known-order scheme).
+pub(crate) trait Perturbation {
+    /// The factor q by which the error falls per resolution, or none for the exact scheme.
+    const FACTOR: Option<f64>;
+}
+
+/// The exact scheme: no error at all.
+#[derive(Debug)]
+pub(crate) struct Unperturbed;
+
+impl Perturbation for Unperturbed {
+    const FACTOR: Option<f64> = None;
+}
+
+/// An error that halves with Δx, as first order's does: q = ½.
+#[derive(Debug)]
+pub(crate) struct HalvingError;
+
+impl Perturbation for HalvingError {
+    const FACTOR: Option<f64> = Some(0.5);
+}
+
+/// An error that falls by q = 0.6 per resolution, order log₂(5/3) ≈ 0.74, below 1 − δ.
+#[derive(Debug)]
+pub(crate) struct SlowError;
+
+impl Perturbation for SlowError {
+    const FACTOR: Option<f64> = Some(0.6);
+}
+
+/// The exact solution as a scheme: it steps its clock like upwind, so that its step count is
+/// right, and returns the exact cell averages of its profile, plus the perturbation `P`.
+///
+/// It recognises its profile by comparing the initial averages bitwise with those of every
+/// setup of `crate::advection`, unmoved or moved by N/2 cells, so it runs only those.
+#[derive(Debug)]
+pub(crate) struct Exact<P: Perturbation> {
+    /// The profile the run started from.
+    profile: Profile,
+    /// The cell averages at the time reached.
+    averages: Box<[f64]>,
+    /// The speed a.
+    speed: f64,
+    /// The Courant number of the clock's steps.
+    courant: f64,
+    /// The time reached.
+    time: f64,
+    /// The steps taken.
+    steps: u32,
+    /// The perturbation.
+    perturbation: PhantomData<P>,
+}
+
+impl<P: Perturbation> Scheme for Exact<P> {
+    fn new(problem: &Problem<'_>) -> Self {
+        let averages: Box<[f64]> = problem.initial().averages().into();
+        let cells = problem.cells().value();
+        let rotations = [0, cells.div_euclid(2)];
+        let candidates = SETUPS
+            .iter()
+            .flat_map(|setup| rotations.map(|rotation| Profile { shape: setup.shape, rotation }));
+        let found = candidates.into_iter().find(|candidate| {
+            let moved = initial(*candidate, cells);
+            let bits = moved.averages().iter().map(|average| average.to_bits());
+            bits.eq(averages.iter().map(|average| average.to_bits()))
+        });
+        let profile = found.expect("the exact scheme runs only the profiles of reference");
+        assert!(problem.courant() <= 1.0, "the clock steps at ν ≤ 1");
+        Self {
+            profile,
+            averages,
+            speed: problem.speed(),
+            courant: problem.courant(),
+            time: 0.0,
+            steps: 0,
+            perturbation: PhantomData,
+        }
+    }
+
+    fn advance_to(&mut self, time: f64) {
+        assert!(time >= self.time, "a scheme never goes back in time");
+        let cells = CellCount::from_usize(self.averages.len());
+        let step_whole = self.courant / (f64::from(cells.value()) * self.speed.abs());
+        for _ in 0..STEP_LIMIT {
+            if self.time >= time {
+                break;
+            }
+            self.steps += 1;
+            let remaining = time - self.time;
+            self.time = if remaining <= step_whole { time } else { self.time + step_whole };
+        }
+        assert_eq!(self.time.to_bits(), time.to_bits(), "the run ends exactly at the time");
+        self.averages = exact_cell_averages(self.profile, cells, self.speed * time);
+        if let Some(factor) = P::FACTOR {
+            self.perturb(factor);
+        }
+    }
+
+    fn cell_averages(&self) -> &[f64] {
+        &self.averages
+    }
+
+    fn steps(&self) -> u32 {
+        self.steps
+    }
+
+    fn wave_speed_max(&self) -> f64 {
+        self.speed.abs()
+    }
+}
+
+impl<P: Perturbation> Exact<P> {
+    /// Adds c q^k g, with g = (−1)^i, so ‖g‖₁ = 1 and Σ g = 0, k the index of N in
+    /// [`RESOLUTIONS`], and c = t D₃₂ ‖u₀″‖₁: at N = 32 the error is the leading error term of
+    /// upwind, so with q = ½ it stays at 1/1.5 of the error ceiling.
+    fn perturb(&mut self, factor: f64) {
+        let cells = CellCount::from_usize(self.averages.len()).value();
+        let position = RESOLUTIONS.iter().position(|resolution| *resolution == cells);
+        let level = position.expect("the known-order scheme runs at the reference resolutions");
+        let coarsest = f64::from(RESOLUTIONS[0]);
+        let diffusion = self.speed.abs() / coarsest * (1.0 - COURANT_NUMBER) / 2.0;
+        let mut size = self.time * diffusion * SMOOTH_CURVATURE_L1_NORM;
+        for _ in 0..level {
+            size *= factor;
+        }
+        assert!(size > 0.0, "the perturbation is positive");
+        for (cell, average) in self.averages.iter_mut().enumerate() {
+            *average += if cell.is_multiple_of(2) { size } else { -size };
         }
     }
 }

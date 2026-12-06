@@ -233,7 +233,7 @@
         "nami_lints::ui",
         "xtask::tidy::lints::tests::same_type_params_is_declared_at_deny"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "test-cheat-lints",

@@ -15,12 +15,16 @@ shift
 
 checkout="$TEST_TMPDIR/checkout"
 mkdir -p "$checkout"
-# Copy the data, not the tool, as xtask_test.sh does: the directories first, writable, then the
-# files with their modes and times.
+# Copy the data, not the tool, as xtask_test.sh does, portable to bash 3.2 and BSD tools: each
+# file's directory first, writable, then the file with its mode and times.
 files="$TEST_TMPDIR/files"
 find -L . -type f ! -path "./$tool_relative" -print0 > "$files"
-(cd "$checkout" && sed -z 's|/[^/]*$||' "$files" | xargs -0 -r mkdir -p)
-xargs -0 -r cp -L --parents --preserve=mode,timestamps -t "$checkout" < "$files"
+while IFS= read -r -d '' file; do
+  if [[ ! -d "$checkout/${file%/*}" ]]; then
+    mkdir -p "$checkout/${file%/*}"
+  fi
+  cp -p "$file" "$checkout/$file"
+done < "$files"
 
 # git must not find a repository above the copy: the output base may sit inside a checkout.
 export GIT_CEILING_DIRECTORIES="$TEST_TMPDIR"

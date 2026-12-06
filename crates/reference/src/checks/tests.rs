@@ -4,14 +4,15 @@
 //!
 //! Each scheme's test runs the M0 row's selection ([`select`]) on the square pulse on
 //! [0.3, 0.45), advanced by t = 0.3 at N = 32, 64 and 128, with both signs of a, and asserts the
-//! exact set of checks that fail. The other tests check the selection, the `ERROR` line and the
-//! run conditions.
+//! exact set of checks that fail. The other tests check the selection, the `ERROR` line, the run
+//! conditions, and that every boundary type has a check of its own; the boundary checks
+//! themselves are proved in `crate::advection`.
 
 use super::schemes::{
     AxisDependent, CountsStages, Flaw, LargeStep, Leaks, MirrorAsymmetric, NoOp, NonMonotone,
     Nondeterministic, ProducesNan, Shift, ShortStep, Sound, SpeedUnderestimated, Upwind,
 };
-use super::{Case, Check, Report, run_check, run_checks, select};
+use super::{Case, Check, Report, boundary_checks, run_check, run_checks, select};
 use crate::combinations::TABLE;
 use crate::contract::{Boundary, Initial, Properties};
 
@@ -97,8 +98,8 @@ fn the_shift_scheme_passes_its_checks() {
 // Goal: a scheme that does nothing fails (ADR-0007: a no-op solver must fail). Method: the
 // no-op takes no step and reports no wave speed, so it fails the step count and the
 // wave-speed bound. A no-op that counted its steps and reported |a| would pass every generic
-// check; the checks of the system's references that compare with the exact solution (moved
-// correctly, the observed order and the error ceiling) catch it.
+// check; four checks that compare with the exact solution catch it: moved correctly, the
+// observed order, the error ceiling and the periodic check (`crate::advection` tests it).
 #[test]
 fn a_no_op_scheme_fails() {
     assert_failed(&report::<NoOp>(), &[Check::StepCount, Check::WaveSpeedBound]);
@@ -231,4 +232,23 @@ fn a_case_coarser_than_32_cells_is_refused() {
     let initials: Box<[Initial]> = [16, 32].into_iter().map(pulse).collect();
     let case = Case::new("pulse", END_TIME, initials);
     assert!(case.initials().is_empty(), "unreachable: the case must be refused");
+}
+
+// Goal: every boundary type a combination can declare selects a check of its own (ADR-0007:
+// each boundary type gets its own reference). Method: the compile-time guarantee is the
+// exhaustive `match` of `boundary_checks`, which a new variant fails until it selects checks.
+// This test lists the variants by hand, and asserts that each, declared alone, selects at least
+// one check (`boundary_checks` itself asserts that none is generic); its own `match` only
+// reminds whoever adds a variant to list it.
+#[test]
+fn each_declared_boundary_has_a_check() {
+    let every = [Boundary::Periodic];
+    for boundary in every {
+        let declared: &'static [Boundary] = match boundary {
+            Boundary::Periodic => &[Boundary::Periodic],
+        };
+        let properties = Properties { boundaries: declared, ..TABLE[0].properties };
+        let selected = boundary_checks(&properties);
+        assert!(!selected.is_empty(), "{boundary:?} selects a check of its own");
+    }
 }

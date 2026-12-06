@@ -138,9 +138,12 @@
         "reference::advection::tests::upwind_passes_the_periodic_check",
         "reference::advection::tests::a_wrong_wrap_scheme_fails_the_periodic_check",
         "reference::checks::tests::each_declared_boundary_has_a_check",
-        "reference::advection::tests::declaring_periodic_boundaries_selects_the_periodic_check"
+        "reference::advection::tests::declaring_periodic_boundaries_selects_the_periodic_check",
+        "reference::advection::tests::an_off_by_one_shared_flux_wrap_fails_translation_invariance",
+        "reference::advection::tests::a_no_op_that_counts_its_steps_fails_only_against_the_exact_solution",
+        "reference::advection::tests::the_moved_correctly_ceiling_fails_what_the_ratio_passes"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-rows",
@@ -343,7 +346,7 @@
         "solver::time_loop::tests::one_step_matches_a_hand_computed_upwind_step",
         "solver::time_loop::tests::the_backstop_rejects_a_non_finite_block"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-cli",
