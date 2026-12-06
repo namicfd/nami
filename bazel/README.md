@@ -107,9 +107,13 @@ taskui's unit tests render with wgpu, which on Linux needs a Vulkan driver and f
 Mesa's software driver, lavapipe, the Vulkan loader, libglvnd's libEGL and the DejaVu fonts from
 the Ubuntu packages of `@taskui_tools`, and an environment that points at them and away from
 the host's (`TASKUI_TEST_ENV` in `bazel/cargo_package.bzl`): `LD_LIBRARY_PATH` is the
-tree's library directory, `VK_DRIVER_FILES` its `lvp_icd.json`, `FONTCONFIG_FILE` a
-`fonts.conf` that `deb_tree` writes into the tree, whose font directory is relative to it, and
-the loader's and libglvnd's search paths are `/nonexistent`. Under strace, the test process opens
+tree's library directory, `VK_DRIVER_FILES` an `lvp_icd.json` and `FONTCONFIG_FILE` a
+`fonts.conf` that `deb_tree` writes into the tree, each naming its files by a path relative to
+itself, so that lavapipe and the fonts come from the tree or not at all, and the loader's and
+libglvnd's search paths are `/nonexistent`. `crate_test.sh` refuses to start a taskui test
+whose `FONTCONFIG_FILE` or `VK_DRIVER_FILES` is unset or names no readable file (`--needs`):
+without its `fonts.conf`, fontdb would read the host's fonts; with `VK_DRIVER_FILES` unset,
+the loader would find the host's driver, and with its manifest missing, no driver at all. Under strace, the test process opens
 nothing from the host but glibc (`libc.so.6`, `libm.so.6`, `/etc/ld.so.cache`) and the
 kernel's files, besides the limits below. On macOS they render with Metal and get none of it.
 

@@ -321,15 +321,17 @@ deb_tree(
 # depend on but libc6. wgpu opens libEGL.so as well as libEGL.so.1, so libegl-dev is pinned for
 # its link libEGL.so alone, without the headers' packages it depends on: without the link, a
 # host with libegl-dev would give the test a second libEGL. Of the drivers and layers that
-# mesa-vulkan-drivers ships, the globs keep only lavapipe and its manifest. The fonts.conf is
-# the tree's own: its font directory is relative to it.
+# mesa-vulkan-drivers ships, the globs keep only lavapipe's library. Its manifest and the
+# fonts.conf are the tree's own: the manifest names the library by a path relative to it, which
+# the Vulkan loader resolves against the manifest's directory, so that it loads the tree's
+# lavapipe or fails, never the host's; the fonts.conf's font directory is relative to it too.
 deb_tree(
     name = "taskui_tools",
     include = [
         "fonts.conf",
+        "lvp_icd.json",
         "usr/lib/x86_64-linux-gnu/*.so*",
         "usr/share/fonts/truetype/dejavu/*.ttf",
-        "usr/share/vulkan/icd.d/lvp_icd.json",
     ],
     exclude = [
         "usr/lib/x86_64-linux-gnu/libVkLayer_*",
@@ -347,6 +349,17 @@ deb_tree(
             "<fontconfig>",
             "  <dir prefix=\"relative\">usr/share/fonts</dir>",
             "</fontconfig>",
+            "",
+        ]),
+        # mesa-vulkan-drivers' usr/share/vulkan/icd.d/lvp_icd.json, with a relative path.
+        "lvp_icd.json": "\n".join([
+            "{",
+            '    "ICD": {',
+            '        "api_version": "1.4.318",',
+            '        "library_path": "./usr/lib/x86_64-linux-gnu/libvulkan_lvp.so"',
+            "    },",
+            '    "file_format_version": "1.0.1"',
+            "}",
             "",
         ]),
     },
