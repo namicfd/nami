@@ -6,8 +6,8 @@
 - Summary: Under `crates/`, a platform condition (a name that starts with `target_`, or `unix`
   or `windows`) in a `cfg`, `cfg_attr`, `cfg!` or `cfg_select!` appears only in
   `crates/kernels/src/math.rs`, except that `crates/solver/src/build_fields.rs` records the
-  build's target features as `("name", cfg!(target_feature = ..))` entries of an array.
-  `apps/`, `xtask/` and `lints/` are not covered.
+  build's target features as `("name", cfg!(target_feature = ..))` entries of the array that
+  initialises its `const FEATURES`. `apps/`, `xtask/` and `lints/` are not covered.
 
 ## Context
 
@@ -44,10 +44,12 @@ and its reason part:
 3. **`crates/kernels/src/math.rs` is the one place where a platform difference may be handled,**
    as ADR-0033 says.
 4. **`crates/solver/src/build_fields.rs` may write `target_feature` in a `cfg!(..)` that is an
-   entry of a table:** a `("name", cfg!(..))` element of an array `[..]`, as in
+   entry of its `FEATURES` table:** a `("name", cfg!(..))` element of the array `[..]` that
+   initialises the `const FEATURES` at the top level of the file, as in
    `("sse2", cfg!(target_feature = "sse2"))`. The table records the build, and its values only
    select what the header's `cpu_flags` lists. Any other platform condition in that file is
-   reported, and so is a `cfg!` anywhere else there, such as an `if` or a call's argument.
+   reported, and so is a `cfg!` anywhere else there, such as in another array, an `if` or a
+   call's argument.
 
 ## Enforcement
 
