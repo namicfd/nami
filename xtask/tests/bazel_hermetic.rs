@@ -301,6 +301,39 @@ fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
     fake.remove();
 }
 
+// Goal: `crate_test.sh --needs <variable>` starts the test only when the variable names a
+// readable file; unset, or naming a missing file, it fails, naming the variable, so that a
+// taskui test fails early instead of reading the host's fonts or driver, or finding no driver.
+#[test]
+fn a_needed_file_that_is_missing_fails_the_test() {
+    let fake = Fake::new("needs");
+    let present = fake.scratch.join("fonts.conf");
+    write(&present, "<fontconfig/>\n", 0o644);
+    let missing = fake.scratch.join("missing.conf");
+    let arguments = || -> Vec<OsString> {
+        ["--path", "empty", "--needs", "FONTCONFIG_FILE", "--", CRATE_TEST]
+            .iter()
+            .map(OsString::from)
+            .collect()
+    };
+    let cases = [("unset", None), ("missing", Some(&missing)), ("present", Some(&present))];
+    for (name, file) in cases {
+        let mut call = fake.call("crate_test.sh", name, arguments());
+        if let Some(path) = file {
+            call.environment.push(("FONTCONFIG_FILE", path.into()));
+        }
+        let output = fake.run(&call);
+        let said = text(&output);
+        let ran = call.test_tmpdir.join("record").exists();
+        assert_eq!(output.status.success(), name == "present", "{name}: {said}");
+        assert_eq!(ran, name == "present", "the test starts only with its file: {name}");
+        if name != "present" {
+            assert!(said.contains("FONTCONFIG_FILE"), "{name}: it names the variable: {said}");
+        }
+    }
+    fake.remove();
+}
+
 // Goal: on Linux, taskui's tests, and no other package's, get exactly the environment that
 // loads the pinned lavapipe driver and fonts, every path in it in the pinned tree or one that
 // does not exist. It reads `bazel/cargo_package.bzl` as text: under cargo, the tree itself
@@ -308,7 +341,7 @@ fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
 #[test]
 fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
     let source = read(&xtask::workspace_root().join(CARGO_PACKAGE));
-    let lvp_icd = "$(rootpath @taskui_tools//:root/usr/share/vulkan/icd.d/lvp_icd.json)";
+    let lvp_icd = "$(rootpath @taskui_tools//:root/lvp_icd.json)";
     let pairs = [
         ("LD_LIBRARY_PATH", "$(TASKUI_LIBRARY_DIR)"),
         ("VK_DRIVER_FILES", lvp_icd),
@@ -327,9 +360,14 @@ fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
     let library = "TASKUI_LIBRARY = \"@taskui_tools//:root/usr/lib/x86_64-linux-gnu/";
     assert!(source.contains(library), "the library directory is the tree's: {library}");
     let gated = [
-        "    if name != \"taskui\":\n        return struct(env = None, data = [], toolchains = [])",
+        concat!(
+            "    if name != \"taskui\":\n",
+            "        return struct(env = None, needs = [], data = [], toolchains = [])",
+        ),
         "        file = by_host(TASKUI_LIBRARY, None),\n        variable = \"TASKUI_LIBRARY_DIR\",",
         "        env = by_host(TASKUI_TEST_ENV, {}),",
+        "        needs = by_host(TASKUI_NEEDS, []),",
+        "TASKUI_NEEDS = [\"--needs\", \"FONTCONFIG_FILE\", \"--needs\", \"VK_DRIVER_FILES\"]",
     ];
     for line in gated {
         assert_eq!(source.matches(line).count(), 1, "taskui only, Linux only: {line}");
@@ -339,6 +377,26 @@ fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
         .filter(|line| line.contains("TASKUI_TEST_ENV") && !line.trim_start().starts_with('#'))
         .collect();
     assert_eq!(uses.len(), 2, "TASKUI_TEST_ENV is defined and used once: {uses:?}");
+    assert_tests_get_the_pinned_tools(&source);
+}
+
+/// Asserts that `cargo_package` hands `_pinned_test_tools`'s environment, `--needs`, data and
+/// toolchains to the wrappers of the unit tests, the binary's unit tests and the integration
+/// tests, and that `wrapped_test` passes `--needs` to `crate_test.sh`.
+fn assert_tests_get_the_pinned_tools(source: &str) {
+    let wiring = [
+        ("    pinned = _pinned_test_tools(name)\n", 1),
+        ("    test_env = pinned.env or test_env\n", 1),
+        ("env = test_env,\n", 2),
+        ("env = pinned.env or {},\n", 1),
+        ("needs = pinned.needs,\n", 3),
+        ("data = pinned.data,\n", 3),
+        ("toolchains = pinned.toolchains,\n", 3),
+        ("args = [\"--path\", path] + needs + [\"--\", ", 1),
+    ];
+    for (line, count) in wiring {
+        assert_eq!(source.matches(line).count(), count, "the tests get the pinned tools: {line}");
+    }
 }
 
 /// The fake runfiles tree, base programs and pinned trees, below a scratch directory.
