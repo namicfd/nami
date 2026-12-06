@@ -116,9 +116,19 @@ pub struct Problem<'initial> {
     initial: &'initial Initial,
 }
 
+/// A Courant number ν, passed to [`Problem::new`] as its own type, so that a caller cannot swap
+/// it with the speed beside it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Courant(pub(crate) f64);
+
 impl<'initial> Problem<'initial> {
     /// Sets up a run, asserting a non-zero finite speed and a Courant number in (0, 1].
-    pub(crate) fn new(axis: Axis, speed: f64, courant: f64, initial: &'initial Initial) -> Self {
+    pub(crate) fn new(
+        axis: Axis,
+        speed: f64,
+        Courant(courant): Courant,
+        initial: &'initial Initial,
+    ) -> Self {
         assert!(speed.is_finite(), "the speed {speed} is finite");
         assert!(speed.abs() > 0.0, "the speed is not zero");
         assert!(courant > 0.0, "the Courant number {courant} is positive");
@@ -187,7 +197,7 @@ pub trait Scheme {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axis, Initial, Problem};
+    use super::{Axis, Courant, Initial, Problem};
 
     // Goal: the mirror reverses the cells and a problem reports what it was set up with, so the
     // checks hand a scheme the run they mean. Method: a three-cell profile, mirrored and wrapped
@@ -197,7 +207,7 @@ mod tests {
         let initial = Initial::new(Box::new([1.0, 2.0, 4.0]));
         let mirrored = initial.mirrored();
         assert_eq!(mirrored.averages(), [4.0, 2.0, 1.0], "the mirror reverses the cells");
-        let problem = Problem::new(Axis::AlongY, -1.0, 0.5, &initial);
+        let problem = Problem::new(Axis::AlongY, -1.0, Courant(0.5), &initial);
         assert_eq!(problem.axis(), Axis::AlongY, "the axis is kept");
         assert_eq!(problem.speed().to_bits(), (-1.0_f64).to_bits(), "the speed is kept");
         assert_eq!(problem.courant().to_bits(), 0.5_f64.to_bits(), "the Courant number is kept");
@@ -218,6 +228,6 @@ mod tests {
     #[should_panic(expected = "the speed is not zero")]
     fn a_zero_speed_is_refused() {
         let initial = Initial::new(Box::new([0.0, 1.0]));
-        let _: Problem<'_> = Problem::new(Axis::AlongX, 0.0, 0.5, &initial);
+        let _: Problem<'_> = Problem::new(Axis::AlongX, 0.0, Courant(0.5), &initial);
     }
 }

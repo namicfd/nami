@@ -28,7 +28,7 @@ mod symmetry;
 
 use core::fmt;
 
-use crate::contract::{Axis, Initial, Problem, Properties, Scheme};
+use crate::contract::{Axis, Courant, Initial, Problem, Properties, Scheme};
 use crate::thresholds::COURANT_NUMBER;
 
 /// The speeds of every run: |a| = 1, both signs, as the thresholds assume (`crate::thresholds`).
@@ -342,7 +342,7 @@ where
     for case in cases {
         for initial in case.initials() {
             for speed in SPEEDS {
-                body(case, Problem::new(Axis::AlongX, speed, COURANT_NUMBER, initial))?;
+                body(case, Problem::new(Axis::AlongX, speed, Courant(COURANT_NUMBER), initial))?;
             }
         }
     }
