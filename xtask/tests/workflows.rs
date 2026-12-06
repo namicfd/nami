@@ -399,10 +399,12 @@ fn a_condition_other_than_the_switch_is_rejected() {
     }
 }
 
-// Goal: a dispatch of `post-merge` with `only: macos-gate` runs the macOS gate alone, to test
-// a branch on macOS, while the nightly's jobs, the canonical diffs and the mutants' shards (and
+// Goal: a dispatch of `post-merge` with `only: macos-gate` runs no nightly job, to test a
+// branch's macOS gate, while the nightly's jobs, the canonical diffs and the mutants' shards (and
 // the shards' matrix, which needs them), run only on the schedule or a dispatch of `all`, never
-// on a push. The input is a choice of those two, `all` by default (ADR-20261205-1920).
+// on a push; Miri runs on every event (`post_merge_runs_miri_with_several_seeds`). The input
+// is a choice of those two, `all` by default (ADR-20261205-1920). The job list is pinned, so
+// that a new job decides whether a dispatch of the macOS gate runs it.
 #[test]
 fn a_macos_gate_dispatch_runs_no_nightly_job() {
     let workflow = read(".github/workflows/post-merge.yml");
@@ -412,7 +414,8 @@ fn a_macos_gate_dispatch_runs_no_nightly_job() {
     assert!(workflow.contains(options), "`only` chooses `all` or `macos-gate`, `all` by default");
     let all = jobs(&workflow);
     let keys: Vec<&str> = all.iter().map(|job| job.key.as_str()).collect();
-    assert_eq!(keys, ["macos", "ratchet-canonical", "mutants-full-shards", "mutants-full"]);
+    let pinned = ["macos", "miri", "ratchet-canonical", "mutants-full-shards", "mutants-full"];
+    assert_eq!(keys, pinned, "each job decides whether a dispatch of the macOS gate runs it");
     let wanted = [
         "if: >-",
         "github.event_name == 'schedule' ||",

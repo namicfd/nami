@@ -18,11 +18,13 @@ on:
           schedule picks it.
         required: false
         default: ""
-      # A dispatch of the macOS gate alone, as to test a branch (ADR-20261205-1920).
+      # A dispatch without the nightly's jobs, as to test a branch's macOS gate
+      # (ADR-20261205-1920).
       only:
         description: >-
-          'macos-gate' runs only the macOS gate, as to test a branch on macOS without the
-          nightly's mutants and canonical diffs; 'all' runs every job the schedule runs.
+          'macos-gate' runs the macOS gate and Miri, which run on every event, without the
+          nightly's mutants and canonical diffs, as to test a branch on macOS; 'all' runs every
+          job the schedule runs.
         type: choice
         options: [all, macos-gate]
         default: all
