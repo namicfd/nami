@@ -192,7 +192,7 @@ def cargo_package(
         rust_binary(
             name = example + "_example",
             srcs = ["examples/{}.rs".format(example)],
-            crate_name = example,
+            crate_name = example.replace("-", "_"),
             edition = edition,
             deps = deps + dev_deps + ([":" + lib] if has_lib else []),
             proc_macro_deps = proc_macro_deps,
