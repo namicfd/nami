@@ -564,11 +564,11 @@ Declare it at `Deny`, so that the PR is additive. Its acceptance tests are the U
 xtask test that it is declared at `Deny`, a test that cannot pass before the lint exists.
 `retag-style-guide` tags the rule.
 
-Built (2026-12-06): by then M0 and xtask had added code, and the lint fired on 26 pairs in 21
-functions, mostly test helpers, in `kernels`, `mesh`, `solver`, `reference` and `xtask`. The PR
-fixes them in the same change (AGENTS.md, "When a check is missing"), so it also touches files
-outside the `owner_paths`, among them the protected `crates/reference/` and `xtask/`. The lint
-library's own change stays additive.
+Built (2026-12-06): by then M0 and xtask had added code, and the lint fired on 36 pairs in 29
+functions, many of them test helpers, in `kernels`, `mesh`, `solver`, `reference` and `xtask`.
+The PR fixes them in the same change (AGENTS.md, "When a check is missing"), so it also touches
+files outside the `owner_paths`, among them the protected `crates/reference/` and `xtask/`, and
+waits for the code owner.
 
 ### test-cheat-lints
 
