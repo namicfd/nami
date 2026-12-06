@@ -12,7 +12,7 @@
       "acceptance": [
         "xtask::bazel_hermetic::the_wrappers_copy_with_only_the_base_programs"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "hermetic-rust-tools",

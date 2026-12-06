@@ -113,7 +113,7 @@
         "reference::combinations::tests::a_combination_without_a_row_fails",
         "reference::combinations::tests::the_m0_row_declares_order_one_monotone_periodic"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-reference-advection",

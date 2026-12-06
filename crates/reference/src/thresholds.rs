@@ -155,8 +155,19 @@ pub const OVERSHOOT_CONSTANT: f64 = 6.0;
 /// about as many roundings, so its step may be up to 4u longer, and its count up to 4u lower,
 /// than the exact ones. 4ε = 8u covers both, so a correct scheme passes when the exact quotient
 /// is a whole number. The factor lowers the bound by a step only when Q lies within 4ε Q above
-/// a whole number, and the reference runs' quotients are at least 1/9 above a whole number
-/// (see [`COURANT_NUMBER`]).
+/// a whole number. The reference runs' quotients, 20 t N / 9 at |a| = 1, ν = 9/20
+/// ([`COURANT_NUMBER`]), t = 1/4 or 3/10 and N a power of two, lie at least 1/9 from a whole
+/// number on either side: their fractional parts are 1/9 to 8/9 at t = 1/4, and 1/3 or 2/3 at
+/// t = 3/10. The test pins both sides for N = 32 to 4096.
+///
+/// The same factor bounds the count from above, at ⌈Q (1 + this)⌉: a correct step may be up
+/// to 4u shorter than the exact one, so its count up to 4u higher, and 1 + 4ε covers that with
+/// Q's own 4u. When the exact quotient is a whole number, the bound leaves room for the one
+/// short step that rounding may add.
+///
+/// Neither bound counts the drift of a clock advanced by adding the step n times, about n u / 2
+/// relative, so both hold for a quotient that is a whole number or further than that drift
+/// from one, as the reference runs' are.
 pub const STEP_COUNT_ROUNDING: f64 = 4.0 * f64::EPSILON;
 
 const _: () = assert!(COURANT_NUMBER < 1.0, "upwind at ν = 1 is an exact shift (COURANT_NUMBER)");
@@ -365,11 +376,21 @@ mod tests {
                 // The quotient 20 t N / 9 lies `fraction` above an integer.
                 let denominator = 9 * time.denominator;
                 let remainder = (20 * time.numerator * u128::from(cells)).rem_euclid(denominator);
+                // At least 1/9 from a whole number on either side, exactly.
+                assert!(9 * remainder >= denominator, "Q lies 1/9 or more above a whole number");
+                assert!(
+                    9 * (denominator - remainder) >= denominator,
+                    "Q lies 1/9 or more below a whole number",
+                );
                 let fraction = fraction_to_f64(Fraction { numerator: remainder, denominator });
                 let quotient = 20.0 * fraction_to_f64(time) * f64::from(cells) / 9.0;
                 assert!(
                     quotient * STEP_COUNT_ROUNDING < fraction,
                     "1 − 4ε must not lower the step count's ceiling at N = {cells}",
+                );
+                assert!(
+                    quotient * STEP_COUNT_ROUNDING < 1.0 - fraction,
+                    "1 + 4ε must not raise the step count's ceiling at N = {cells}",
                 );
             }
         }
