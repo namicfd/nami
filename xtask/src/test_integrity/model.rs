@@ -4,7 +4,8 @@
 //! depth, identified by its file, module path and name, so that a renamed or moved test counts
 //! as removed. For each the model keeps the assertion macros its body invokes, the float
 //! literals in it, its `ignore` and `should_panic` attributes by predicate, whether its body
-//! names a way to catch a panic, and the predicates of the modules that enclose it. It also keeps
+//! names a way to catch a panic, and the predicates of the modules that enclose it, except its
+//! file's own inner attributes (ADR-20261206-1321). It also keeps
 //! every constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between underscores,
 //! anywhere: `MASS_TOLERANCE`, and `PRESSURE_TOLERANCE_RELATIVE` in the qualifier-last form
 //! that the naming rules ask for (ADR-0033); and the `cfg` gates of test code.
@@ -15,15 +16,17 @@
 //! impls and traits there, every file under `tests/`, and every file that a module declaration in
 //! test code reaches, such as `#[cfg(test)] mod tests;`. The modules that enclose a test include
 //! its file and, across files, every module declared without a body on the way down to it, at any
-//! depth, with the modules around each declaration. A gate is a predicate there, of a `cfg`, a
-//! `cfg_attr`, one nested in those or a `cfg!`, keyed by the place it gates. An item's place is its
-//! path and the tokens that name it (`fn helper`), with its own predicates. Inside a function, a
-//! statement's place is the function, the statement's index, the predicate's position among the
-//! statement's and the statement's tokens. That is stricter than the node the predicate gates: any
-//! change to a gated statement, or a shift of its index, makes its gates new, as "when in doubt, it
-//! counts" asks. A `cfg` or `cfg_attr` that the check cannot split into a predicate, such as `cfg`
-//! as a macro's argument, is a gate whose predicate is `?` and the tokens around it. The bare
-//! predicate `test` is no gate, nor is that of a `cfg_attr` that applies only [`HARMLESS`]
+//! depth, with the modules around each declaration; a test keeps its file's own gates apart from
+//! those of the other modules around it, since a new test may stand under an unchanged file gate
+//! without the label (ADR-20261206-1321). A gate is a predicate in test code, of a `cfg`, a
+//! `cfg_attr`, one nested in those or a `cfg!`, keyed by the place it gates. An item's
+//! place is its path and the tokens that name it (`fn helper`), with its own predicates. Inside a
+//! function, a statement's place is the function, the statement's index, the predicate's position
+//! among the statement's and the statement's tokens. That is stricter than the node the predicate
+//! gates: any change to a gated statement, or a shift of its index, makes its gates new, as "when
+//! in doubt, it counts" asks. A `cfg` or `cfg_attr` that the check cannot split into a predicate,
+//! such as `cfg` as a macro's argument, is a gate whose predicate is `?` and the tokens around it.
+//! The bare predicate `test` is no gate, nor is that of a `cfg_attr` that applies only [`HARMLESS`]
 //! attributes, and a predicate that names `miri` is left to the rule that no label lifts.
 //!
 //! The tokens of a syntax node are read again from the file's text, by the node's span: `syn`
@@ -38,6 +41,10 @@ use syn::visit::{self, Visit};
 use syn::{Attribute, Lit};
 
 use super::{GROUPS_MAX, sequences};
+
+/// The name of the module that a file itself is: no module identifier can spell it, so the
+/// place of a file's own gates differs from that of any module's, an inline `mod file` included.
+const FILE: &str = "<file>";
 
 /// Where something stands: a file, relative to the root, and a line, from 1.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,7 +90,12 @@ pub(crate) struct Test {
     pub should_panics: Vec<ShouldPanic>,
     /// True if its body names `catch_unwind` or an identifier that begins with `spawn`.
     pub catches_panics: bool,
-    /// The gates of the modules that enclose it.
+    /// The gates of its file's own inner attributes, such as `#![cfg(unix)]`, as (place,
+    /// predicate), the keys under which [`Model::gates`] holds them.
+    pub file_gates: Vec<(String, String)>,
+    /// The gates of the modules that enclose it, except its file's own (ADR-20261206-1321):
+    /// those of the modules inside its file, and those of the files and module declarations
+    /// above it.
     pub enclosing_gates: Vec<String>,
 }
 
@@ -282,7 +294,7 @@ enum Members {
 
 /// A module that the reader is inside.
 struct Module {
-    /// Its name; `file` for the file itself.
+    /// Its name; [`FILE`] for the file itself.
     name: String,
     /// Its gates.
     gates: Vec<Gate>,
@@ -351,7 +363,7 @@ impl Reader<'_> {
     /// module without a body is recorded as declared, with the files it may stand in and the
     /// gates around it, which [`inherited_gates`] passes down to them.
     fn enter_module(&mut self, module: Option<&syn::ItemMod>, predicates: &[String]) {
-        let name = module.map_or_else(|| "file".to_owned(), |node| node.ident.to_string());
+        let name = module.map_or_else(|| FILE.to_owned(), |node| node.ident.to_string());
         let line = module.map_or(1, |node| line_of(node.ident.span()));
         let names_test = predicates.iter().any(|predicate| requires_test(predicate));
         let is_test_code = self.in_test_code() || names_test;
@@ -464,8 +476,11 @@ impl Reader<'_> {
     fn add_test(&mut self, identity: &str, node: &syn::ItemFn) {
         let (ignores, should_panics) = skips(&self.attribute_tokens(&node.attrs));
         let body = self.source.tokens(node.block.span());
-        let enclosing_gates = self
-            .modules
+        let (file, inner) = self.modules.split_first().expect("the file is the first module");
+        assert_eq!(file.name, FILE, "the first module is the file itself");
+        assert!(inner.iter().all(|module| module.name != FILE), "only the first is the file");
+        let file_gates = file.gates.iter().map(|(gate, _)| gate.clone()).collect();
+        let enclosing_gates = inner
             .iter()
             .flat_map(|module| module.gates.iter().map(|((_, predicate), _)| predicate.clone()))
             .collect();
@@ -476,6 +491,7 @@ impl Reader<'_> {
             ignores,
             should_panics,
             catches_panics: catches_panics(body),
+            file_gates,
             enclosing_gates,
         };
         let key =

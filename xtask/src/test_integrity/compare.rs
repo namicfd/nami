@@ -14,18 +14,24 @@
 //!   under which either tree has more than one. A `should_panic` removed from a test whose head
 //!   body names `catch_unwind` or an identifier beginning with `spawn` counts too;
 //! - a gate of test code that the base does not have at the same place, and each gate of the
-//!   modules around a test that is new (ADR-20261202-1021, point 4).
+//!   modules around a test that is new (ADR-20261202-1021, point 4), except a gate of the new
+//!   test's own file, such as `#![cfg(unix)]`, that the base has at the same place (one whose file
+//!   holds the same inner attributes' predicates) over tests: the file is in a Cargo `tests/`
+//!   directory, the `tests/` of the package nearest above it on the base (by its manifest with
+//!   `[package]`), or it held a test on the base (ADR-20261206-1321).
 //!
 //! Removing a predicate, an `ignore` or a `should_panic` otherwise, and changing only the
 //! reason of `ignore = ".."`, is never a finding.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::model::{Expected, Model, ShouldPanic, Spot, Test, names};
+use super::walk::is_manifest;
 use super::{Finding, Lift};
 
-/// The findings in `head` against `base`, all of which the label lifts.
-pub(crate) fn compare(base: &Model, head: &Model) -> Vec<Finding> {
+/// The findings in `head` against `base`, all of which the label lifts; `packages` are the
+/// base's package directories ([`packages`]).
+pub(crate) fn compare(base: &Model, head: &Model, packages: &BTreeSet<String>) -> Vec<Finding> {
     let mut found = Vec::new();
     for (identity, before) in &base.tests {
         match head.tests.get(identity) {
@@ -39,9 +45,11 @@ pub(crate) fn compare(base: &Model, head: &Model) -> Vec<Finding> {
             Some(after) => found.extend(kept_test(identity, before, after)),
         }
     }
+    let tested: BTreeSet<&str> = base.tests.values().map(|test| test.spot.path.as_str()).collect();
     for (identity, after) in &head.tests {
         if !base.tests.contains_key(identity) {
             found.extend(new_test(identity, after));
+            found.extend(untested_file_gates(base, &tested, packages, after));
         }
     }
     for (identity, before) in &base.constants {
@@ -81,8 +89,11 @@ fn finding(spot: &Spot, message: String) -> Finding {
 }
 
 /// The findings for the test `identity`, new in the head as `after`: its Miri skip and the gates
-/// of the modules around it. Its bare `ignore` and `should_panic` need no label
-/// (ADR-20261205-1811); `compare` reports the `cfg` predicates of its other ones as gates.
+/// of the modules around it other than its file's own. Its bare `ignore` and `should_panic` need
+/// no label (ADR-20261205-1811); `compare` reports the `cfg` predicates of its other ones as
+/// gates, and its file's own gates where the base lacks them at the same place, and
+/// [`untested_file_gates`] where the base holds them but had no test in a file outside a Cargo
+/// `tests/` directory (ADR-20261206-1321).
 fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
     let mut found = Vec::new();
     for predicate in after.ignores.iter().filter(|predicate| names(predicate, "miri")) {
@@ -93,6 +104,90 @@ fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
     }
     assert!(found.len() >= after.enclosing_gates.len(), "a finding per gate around the test");
     found
+}
+
+/// The findings for the file gates of `after`, a new test, that `base` holds in a file outside
+/// a Cargo `tests/` directory of `packages` ([`in_cargo_tests`]) where the base had no test;
+/// `tested` holds the files of the base's tests. The base may hold such a gate without any test
+/// under it in the file: for example where a module declaration in test code may reach the
+/// file, by one of the two forms that the check cannot tell apart, where its own predicate
+/// requires `test`, where it lies below some other directory named `tests`, such as one inside
+/// `src/` or `benches/`, or where a file it declares held a
+/// test ([`super::model`]'s inherited gates). So only a test that stood in the file shows that
+/// its gate covered one. A file gate that `base` lacks is `compare`'s to report.
+fn untested_file_gates(
+    base: &Model,
+    tested: &BTreeSet<&str>,
+    packages: &BTreeSet<String>,
+    after: &Test,
+) -> Vec<Finding> {
+    let path = after.spot.path.as_str();
+    if in_cargo_tests(path, packages) || tested.contains(path) {
+        return Vec::new();
+    }
+    let held: Vec<&(String, String)> =
+        after.file_gates.iter().filter(|gate| base.gates.contains_key(*gate)).collect();
+    assert!(
+        held.iter().all(|(place, _)| place.starts_with(&format!("{path}::"))),
+        "a file gate's place starts with its file"
+    );
+    held.iter()
+        .map(|(_, predicate)| {
+            let message = format!(
+                "a new test under the file gate `{predicate}`, in a file outside a Cargo \
+                 `tests/` directory that held no test on the base: only a file gate that gated \
+                 tests there exempts a new test, so this needs the `changes-tests` label \
+                 (ADR-20261206-1321)"
+            );
+            finding(&after.spot, message)
+        })
+        .collect()
+}
+
+/// The directories of the packages among `manifests`, each a manifest's path and text: those
+/// whose manifest has a `[package]` table, on a line of its own. A virtual manifest, with only
+/// `[workspace]`, such as the root's, is no package: Cargo builds no test from its `tests/`.
+/// Each directory is relative to the root, the root itself as the empty path; these are the
+/// packages whose `tests/` directory [`in_cargo_tests`] accepts.
+pub(crate) fn packages(manifests: &[(String, String)]) -> BTreeSet<String> {
+    let declared = manifests.iter().filter(|(path, text)| {
+        is_manifest(path) && text.lines().any(|line| line.trim() == "[package]")
+    });
+    let found: BTreeSet<String> = declared
+        .map(|(path, _)| path.rsplit_once('/').map_or("", |(directory, _)| directory).to_owned())
+        .collect();
+    assert!(
+        found.iter().all(|directory| !directory.starts_with('/') && !directory.ends_with('/')),
+        "a package directory is relative, without a trailing slash"
+    );
+    found
+}
+
+/// True for a file in a Cargo `tests/` directory: one whose nearest package above it, among
+/// `packages`, holds it below `tests/`, such as `crates/a/tests/x.rs` or
+/// `crates/a/tests/common/mod.rs` beside a `crates/a/Cargo.toml` with `[package]`. Not
+/// `crates/a/src/tests/x.rs`, `crates/a/benches/tests/x.rs`, `tests/src/lib.rs` of a package
+/// named `tests`, or `tests/x.rs` below a root manifest with only `[workspace]`, which Cargo does
+/// not build as tests. Narrower than `walk::is_under_tests`, which matches a `tests` directory at
+/// any depth.
+fn in_cargo_tests(path: &str, packages: &BTreeSet<String>) -> bool {
+    assert!(!path.is_empty(), "a file has a path");
+    let mut ancestor = path;
+    for _ in 0..=path.matches('/').count() {
+        ancestor = ancestor.rsplit_once('/').map_or("", |(parent, _)| parent);
+        if packages.contains(ancestor) {
+            let below_package = if ancestor.is_empty() {
+                Some(path)
+            } else {
+                path.strip_prefix(ancestor).and_then(|rest| rest.strip_prefix('/'))
+            };
+            return below_package.is_some_and(|rest| rest.starts_with("tests/"));
+        }
+        if ancestor.is_empty() {
+            return false;
+        }
+    }
+    panic!("a path of n separators has n + 1 directories above its file, the root included");
 }
 
 /// The message for an `attribute` that the test `identity` gains under `predicate`.
