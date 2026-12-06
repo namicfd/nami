@@ -15,20 +15,24 @@
 //! - **determinism,** **mirror symmetry** and **rotation:** the symmetry and determinism tier, all
 //!   bitwise (`symmetry`).
 //!
-//! The checks that compare with an exact solution, and the boundary checks, come with the
-//! system's references (`docs/exec-plans/active/m0-advection/plan.md`, `m0-reference-advection`).
-//! The self-tests below prove each check on a bad scheme that fails it (`schemes`), and on upwind,
-//! which passes every check. The shift scheme, upwind at ν = 1, passes every check but the step
-//! count, whose limit it breaks by stepping at ν = 1.
+//! The checks that compare with an exact solution come with the system's references, and set up
+//! their own runs: moved correctly, the observed order and the error ceiling for linear
+//! advection (`crate::advection`, which also runs every check a combination's properties imply).
+//! The boundary checks follow from the declared boundary types ([`boundary_checks`]).
+//! The self-tests below prove each generic check on a bad scheme that fails it (`schemes`), and
+//! on upwind, which passes every check. The shift scheme, upwind at ν = 1, passes every generic
+//! check but the step count, whose limit it breaks by stepping at ν = 1. `crate::advection`
+//! proves the rest.
 
-mod invariants;
+pub(crate) mod invariants;
 #[cfg(test)]
 pub(crate) mod schemes;
 mod symmetry;
 
 use core::fmt;
 
-use crate::contract::{Axis, Initial, Problem, Properties, Scheme};
+use crate::advection;
+use crate::contract::{Axis, Boundary, Initial, Problem, Properties, Scheme};
 use crate::thresholds::COURANT_NUMBER;
 
 /// The speeds of every run: |a| = 1, both signs, as the thresholds assume (`crate::thresholds`).
@@ -58,6 +62,25 @@ pub enum Check {
     MaximumPrinciple,
     /// The scheme's wave-speed bound is at least the true largest wave speed |a|.
     WaveSpeedBound,
+    /// A pulse moved by twice its width is near its exact shift (`crate::advection`).
+    MovedCorrectly,
+    /// On the smooth profile, the error falls at least as fast as the formal order claims, up to
+    /// the shortfall δ (`crate::advection`).
+    Order {
+        /// The formal order the combination claims.
+        formal_order: u8,
+    },
+    /// On the smooth profile, the error is under the ceiling that the formal order's leading
+    /// error term sets (`crate::advection`).
+    ErrorCeiling {
+        /// The formal order the combination claims.
+        formal_order: u8,
+    },
+    /// A pulse moved across x = 0 is near its exact periodic shift (`crate::advection`).
+    Periodic,
+    /// The same run from the data rotated by half the cells gives the rotated result, bitwise,
+    /// as on a periodic grid every cell is treated alike (`crate::advection`).
+    TranslationInvariance,
 }
 
 impl Check {
@@ -85,6 +108,11 @@ impl Check {
             Self::Rotation => "rotation",
             Self::MaximumPrinciple => "maximum-principle",
             Self::WaveSpeedBound => "wave-speed-bound",
+            Self::MovedCorrectly => "moved-correctly",
+            Self::Order { .. } => "order",
+            Self::ErrorCeiling { .. } => "error-ceiling",
+            Self::Periodic => "periodic",
+            Self::TranslationInvariance => "translation-invariance",
         };
         assert!(
             name.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-'),
@@ -195,8 +223,35 @@ pub fn select(properties: &Properties) -> Box<[Check]> {
     selected
 }
 
+/// The boundary checks that the declared boundary types select, each type's in the order
+/// `properties` lists the types (ADR-0007: each boundary type gets its own reference).
+///
+/// The `match` is exhaustive, so a new [`Boundary`] does not compile without its checks. A
+/// periodic boundary gets two: the pulse moved across x = 0 against its exact shift, and
+/// translation invariance, which catches a wrong wrap whose error is too small for the first,
+/// such as one shared flux at x = 0 that reads a cell one off.
+#[must_use]
+pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
+    let selected: Box<[Check]> = properties
+        .boundaries
+        .iter()
+        .flat_map(|boundary| match boundary {
+            Boundary::Periodic => [Check::Periodic, Check::TranslationInvariance],
+        })
+        .collect();
+    assert!(
+        selected.len() >= properties.boundaries.len(),
+        "every declared boundary type selects at least one check",
+    );
+    selected
+}
+
 /// Runs `check` on the scheme type `S` for every case, speed and resolution, stopping at its
 /// first failure.
+///
+/// The checks against an exact solution, [`Check::MovedCorrectly`] to
+/// [`Check::TranslationInvariance`], set up their own runs (`crate::advection`) and do not read
+/// `cases`.
 ///
 /// # Errors
 ///
@@ -205,6 +260,11 @@ pub fn select(properties: &Properties) -> Box<[Check]> {
 pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "{check} runs on at least one case");
     let outcome = match check {
+        Check::MovedCorrectly
+        | Check::Order { .. }
+        | Check::ErrorCeiling { .. }
+        | Check::Periodic
+        | Check::TranslationInvariance => advection::run_exact_check::<S>(check),
         Check::Finite => invariants::finite::<S>(cases),
         Check::Conservation => invariants::conservation::<S>(cases),
         Check::StepCount => invariants::step_count::<S>(cases),

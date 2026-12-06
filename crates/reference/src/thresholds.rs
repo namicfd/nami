@@ -100,11 +100,13 @@ pub const MOVED_CORRECTLY_RATIO: f64 = 0.5;
 /// √Δx, so from N = 64 on it is tighter than [`MOVED_CORRECTLY_RATIO`], which bounds E by
 /// 0.15 h at every N. It does not catch everything: a scheme with exactly twice the diffusion
 /// doubles (E / h)², to about 2.8 · s Δx by the estimate above, and stays under it; the smooth
-/// profile's error ceiling ([`ERROR_CEILING_FACTOR`]) catches that scheme. The plan's
-/// periodic-boundaries check moves a pulse across x = 0 and compares it with its exact shift
-/// by [`MOVED_CORRECTLY_RATIO`]; the one wrong wrap the plan measures, zero-gradient ghosts,
-/// fails it. Other wrong wraps are not shown to fail any check here, in particular one shared
-/// flux at x = 0 that reads a cell one off, which conserves mass.
+/// profile's error ceiling ([`ERROR_CEILING_FACTOR`]) catches that scheme. The periodic check
+/// moves a pulse across x = 0 and compares it with its exact shift by [`MOVED_CORRECTLY_RATIO`]
+/// and this ceiling, which zero-gradient ghosts fail. Neither catches one shared flux at x = 0
+/// that reads a cell one off: it conserves mass, and its ratios of 0.48, 0.31 and 0.21 and its
+/// (E / h)² of 2.2, 1.9 and 1.8 · s Δx at N = 32, 64 and 128 pass. So periodic boundaries also
+/// select translation invariance, bitwise, which the off-by-one shared flux fails
+/// (`reference::advection`).
 pub const MOVED_CORRECTLY_CEILING_COEFFICIENT: f64 = 3.3;
 
 /// The conservation constant `C_mass`: `|M_end − M_0| ≤ C_mass · ε · scale · steps`.
@@ -170,6 +172,38 @@ pub const OVERSHOOT_CONSTANT: f64 = 6.0;
 /// from one, as the reference runs' are.
 pub const STEP_COUNT_ROUNDING: f64 = 4.0 * f64::EPSILON;
 
+/// The rounding bound of the exact cell averages: each is within this · N · ε of the exact
+/// average, on N cells, N a power of two and at least 4.
+///
+/// `reference::advection` computes the averages in cell units, where a cell's edges are k − φ
+/// and k + 1 − φ for a whole k below N and φ in [0, 1). N is a power of two, so a scaling by N
+/// or 1/N is exact. Each edge is one subtraction of a value at most N, so it errs by at most u N.
+///
+/// - A pulse's ends scaled by N are exact, and the copies a period before and after add or subtract
+///   N, one rounding, at most u (N + 1) where they meet the cell. The average is 1 minus the parts
+///   of the cell outside the pulse. Each part is a difference of a cell edge and a pulse end, which
+///   carry u N and u (N + 1), and rounds once more, by u: 2u N + 2u. The two parts, the two
+///   subtractions from 1 and the sum of the three copies, of which at most two are not zero, give
+///   at most 4u N + 7u, which is at most 3N ε = 6u N for N ≥ 4.
+/// - The smooth profile's average is a Taylor sum about the cell's midpoint m with half-width h ≈
+///   1/(2N). An edge divided by N errs by at most u, so m, rounded once more, errs by at most 2u,
+///   which moves u₀(m) by at most 2u · max |u₀′|, with max |u₀′| = 16√3/9 < 3.1 at ½ ± √3/6: 6.2u.
+///   Evaluating u₀(m) = 16 (m (1 − m))², at most 1, adds at most 5u. The h² term is at most 4/(3N²)
+///   times the curvature 6m² − 6m + 1, which is at most 1 in magnitude and errs by at most 27u (12u
+///   from m, through its slope of at most 6, and 15u from its four roundings), so the term errs by
+///   at most 2.3u from the curvature, 1.5u from h (which errs by at most 1.125u, u from each edge
+///   and u/N from their difference, halved) and 0.4u from its own roundings, at N = 4 and less
+///   above. The h⁴ term is below 10⁻³ and its error far below u. The two additions, of values at
+///   most 1.1, add 2.2u. In all 18u. The cell across the wrap weights two such means by φ and 1 − φ
+///   and adds its four roundings: 22u, which is at most 3N ε = 6u N for N ≥ 4.
+///
+/// 4 covers the 3 counted and the comparison's own roundings, 8u N in all: the conversion of a
+/// rational average or of the mass 8/15 to `f64`, u, and the plain sum of N averages of at most
+/// 1 in the mass test, which errs by at most (N − 1) u N, (N − 1) u on their mean. The checks
+/// compare L1 distances of order 10⁻³ and more, so this bound matters only to the tests of the
+/// averages themselves.
+pub const EXACT_AVERAGE_ROUNDING: f64 = 4.0;
+
 const _: () = assert!(COURANT_NUMBER < 1.0, "upwind at ν = 1 is an exact shift (COURANT_NUMBER)");
 const _: () = assert!(ORDER_SHORTFALL < 1.0, "a first-order scheme must still have to converge");
 const _: () = assert!(ERROR_RATIO_FIRST_ORDER < 2.0, "2^(1 − δ) must be below first order's 2");
@@ -184,13 +218,14 @@ mod tests {
 
     use super::{
         CONSERVATION_CONSTANT, COURANT_NUMBER, ERROR_CEILING_FACTOR, ERROR_RATIO_FIRST_ORDER,
-        ERROR_RATIO_RESIDUAL_TOLERANCE, MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO,
-        ORDER_SHORTFALL, OVERSHOOT_CONSTANT, SMOOTH_CURVATURE_L1_NORM, STEP_COUNT_ROUNDING,
+        ERROR_RATIO_RESIDUAL_TOLERANCE, EXACT_AVERAGE_ROUNDING,
+        MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO, ORDER_SHORTFALL,
+        OVERSHOOT_CONSTANT, SMOOTH_CURVATURE_L1_NORM, STEP_COUNT_ROUNDING,
     };
 
     /// Every threshold with its name, for the checks that apply to all of them. Every `pub const`
     /// of this file belongs in this list.
-    const THRESHOLDS: [(&str, f64); 11] = [
+    const THRESHOLDS: [(&str, f64); 12] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("ORDER_SHORTFALL", ORDER_SHORTFALL),
         ("ERROR_RATIO_FIRST_ORDER", ERROR_RATIO_FIRST_ORDER),
@@ -202,6 +237,7 @@ mod tests {
         ("CONSERVATION_CONSTANT", CONSERVATION_CONSTANT),
         ("OVERSHOOT_CONSTANT", OVERSHOOT_CONSTANT),
         ("STEP_COUNT_ROUNDING", STEP_COUNT_ROUNDING),
+        ("EXACT_AVERAGE_ROUNDING", EXACT_AVERAGE_ROUNDING),
     ];
 
     /// The end times of the reference runs, as fractions: t = 1/4 (order) and t = 3/10 (pulse).
@@ -241,6 +277,7 @@ mod tests {
         m0_constants_order();
         m0_constants_moved_correctly();
         m0_constants_rounding();
+        m0_constants_exact_averages();
     }
 
     // Goal: the two irrational constants are correctly rounded, and a value one ulp off is
@@ -394,6 +431,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The exact averages' bound, 4 N ε, covers the roundings it counts, in units of u = ε/2.
+    fn m0_constants_exact_averages() {
+        assert_eq!(EXACT_AVERAGE_ROUNDING.to_bits(), 4.0_f64.to_bits(), "the bound must be 4");
+        // The smooth profile's roundings, term by term as the doc comment counts them: the
+        // midpoint, the evaluation, the h² term, the two additions and the wrap's weighting.
+        let smooth = 6.2 + 5.0 + (2.3 + 1.5 + 0.4) + 2.2 + 4.0;
+        for exponent in 2_u32..=12 {
+            let units = f64::from(1_u32 << exponent);
+            // A pulse, from its two edges (u N each), the pulse ends (u (N + 1) each), the two
+            // differences, the two subtractions from 1 and the sum of the copies (u each).
+            let pulse = 2.0 * units + 2.0 * (units + 1.0) + 2.0 + 2.0 + 1.0;
+            let counted = 6.0 * units;
+            assert!(pulse <= counted, "the pulse's roundings must fit 3N ε at N = {units}");
+            assert!(smooth <= counted, "the smooth profile's must fit 3N ε at N = {units}");
+            // The comparison adds the plain mean's (N − 1) u and a conversion's u.
+            let compared = counted + (units - 1.0) + 1.0;
+            assert!(
+                compared <= 2.0 * EXACT_AVERAGE_ROUNDING * units,
+                "the bound must cover the comparison's roundings at N = {units}",
+            );
+        }
+        assert!(smooth <= 22.0, "the smooth count is within the 22u that the doc comment states");
     }
 
     /// The square of ‖u₀″‖₁, 4096/27, from its derivation (4 · 32)² · (¼ − s²)² · 4s², s² = 1/12.
