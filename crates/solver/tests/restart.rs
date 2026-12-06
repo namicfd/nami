@@ -48,16 +48,22 @@ struct Step;
 
 impl Problem for Step {
     type Combination = AdvectionDonorCellLlf;
+    type Settings = ();
 
     const SCHEMA: &'static [Key] = &SCHEMA;
 
-    fn parameters(&self, config: &Config) -> Result<AdvectionParameters, InitError> {
+    fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
         let speed = config.float(KEY_SPEED.name);
         assert!(speed > 0.0, "the test configuration moves the step along +x: {speed}");
-        Ok(AdvectionParameters { velocity: [speed, 0.0, 0.0] })
+        Ok((AdvectionParameters { velocity: [speed, 0.0, 0.0] }, ()))
     }
 
-    fn initial_conditions(&self, _parameters: &AdvectionParameters, block: &mut BlockMut<'_>) {
+    fn initial_conditions(
+        &self,
+        _parameters: &AdvectionParameters,
+        _settings: &(),
+        block: &mut BlockMut<'_>,
+    ) {
         assert_eq!(block.layout().variables().value(), 1, "advection has one variable");
         let extents = block.layout().shape().extents();
         let ghosts = extents.row.ghosts.to_usize();
@@ -189,6 +195,14 @@ fn header_edit(path: &Path, key: &str) {
     fs::write(path, bytes).expect("the checkpoint can be written");
 }
 
+/// The diagnostics file of the run in `outputs`.
+fn diagnostics(outputs: &Path) -> String {
+    let text = fs::read_to_string(outputs.join("diagnostics.jsonl"));
+    let lines = text.expect("the diagnostics file is written");
+    assert!(lines.ends_with('\n'), "the diagnostics end with a whole line");
+    lines
+}
+
 /// The names of the files in `directory`, sorted.
 fn listing(directory: &Path) -> Vec<String> {
     let entries = fs::read_dir(directory).expect("the directory can be listed");
@@ -225,6 +239,7 @@ fn an_interrupted_run_matches_an_uninterrupted_one_bitwise() {
     let last = output_read(&stopped, OUTPUTS - 1);
     assert!(last.header.configuration.contains("end = 0.5\n"), "the restart's configuration");
     assert_eq!(&*last.header.different_build, "", "the same build differs in nothing");
+    assert_eq!(diagnostics(&stopped), diagnostics(&whole), "the uninterrupted run's diagnostics");
 
     let middle = output_path(&whole, 3);
     let resumed_set = format!("output.directory=\"{}\"", resumed.display());
@@ -232,11 +247,61 @@ fn an_interrupted_run_matches_an_uninterrupted_one_bitwise() {
     succeeds(&["restart", middle_path, "--set", &resumed_set]);
     assert!(!output_path(&resumed, 3).exists(), "the restart writes only later outputs");
     outputs_match(&whole, &resumed, 4..OUTPUTS);
-    let diagnostics = fs::read_to_string(resumed.join("diagnostics.jsonl")).expect("diagnostics");
-    let first = diagnostics.lines().next().expect("the restart writes diagnostics");
+    let resumed_lines = diagnostics(&resumed);
+    let first = resumed_lines.lines().next().expect("the restart writes diagnostics");
     let steps = output_read(&whole, 3).header.steps;
     let next = (steps.div_euclid(3) + 1) * 3;
     assert!(first.contains(&format!("\"step\":{next},")), "the steps go on from {steps}: {first}");
+
+    let again = directory.join("again");
+    let again_set = format!("output.directory=\"{}\"", again.display());
+    succeeds(&["run", &whole_path, "--set", &again_set]);
+    let own = output_path(&again, 3);
+    succeeds(&["restart", own.to_str().expect("the path is UTF-8")]);
+    outputs_match(&whole, &again, 0..OUTPUTS);
+    assert_eq!(
+        diagnostics(&again),
+        diagnostics(&whole),
+        "the lines after the checkpoint's step are cut"
+    );
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a run stopped by `time.end` at a time that is not a whole number of output intervals in
+// f64, 0.3 or 0.7 with an interval of 0.1, goes on from its own last output. The restart leaves
+// the checkpoint as it is, numbers its outputs on from it, and reaches each later output at the
+// uninterrupted run's time and with its step count, and two restarts from it agree bit for bit.
+// The values are not compared with the uninterrupted run's: `3 × 0.1` is 0.30000000000000004,
+// so that run never stops at 0.3, and the two differ by rounding.
+#[test]
+fn a_run_stopped_off_the_output_times_goes_on_from_its_own_output() {
+    let directory = scratch("off-times");
+    let whole = directory.join("whole");
+    let path = configuration(&directory, &whole);
+    succeeds(&["run", &path, "--set", "time.end=1.0"]);
+    for (stop, number) in [("0.3", 3_u32), ("0.7", 7)] {
+        let stopped = directory.join(format!("stopped-{stop}"));
+        let again = directory.join(format!("again-{stop}"));
+        let stopped_set = format!("output.directory=\"{}\"", stopped.display());
+        let end_set = format!("time.end={stop}");
+        succeeds(&["run", &path, "--set", &stopped_set, "--set", &end_set]);
+        let checkpoint = output_path(&stopped, number);
+        let written = fs::read(&checkpoint).expect("the checkpoint can be read");
+        let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+        succeeds(&["restart", checkpoint_path, "--set", "time.end=1.0"]);
+        let after = fs::read(&checkpoint).expect("the checkpoint can be read");
+        assert_eq!(after, written, "{stop}: the checkpoint is left as it is");
+        for later in number + 1..=10 {
+            let (ours, theirs) = (output_read(&stopped, later), output_read(&whole, later));
+            let (time, time_whole) = (ours.header.time.to_bits(), theirs.header.time.to_bits());
+            assert_eq!(time, time_whole, "{stop}: output {later} is at the same time");
+            assert_eq!(ours.header.steps, theirs.header.steps, "{stop}: output {later}'s steps");
+        }
+        let again_set = format!("output.directory=\"{}\"", again.display());
+        succeeds(&["restart", checkpoint_path, "--set", "time.end=1.0", "--set", &again_set]);
+        assert!(!output_path(&again, number).exists(), "{stop}: the checkpoint is not written");
+        outputs_match(&stopped, &again, number + 1..11);
+    }
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
@@ -311,9 +376,11 @@ fn allow_different_build_is_recorded() {
 }
 
 // Goal: a restart that has nothing to run, from a checkpoint at the end time, and one whose
-// `--set` gives another mesh than the checkpoint's are each refused as one `ERROR` line that
-// names the checkpoint and the fix, and write no output; a file that is not an output is
-// refused by the reader.
+// `--set` changes what the run computes (the mesh, the Courant number, the speed, the output
+// interval, whose output times shorten steps) are each
+// refused as one `ERROR` line that names the checkpoint and the fix, and write no output, nor
+// change the diagnostics. A file that is not an output is refused by the reader, and a
+// diagnostics file with a line that is not one of diagnostics by the restart.
 #[test]
 fn a_checkpoint_that_the_configuration_does_not_fit_is_refused() {
     let directory = scratch("misfit");
@@ -323,9 +390,16 @@ fn a_checkpoint_that_the_configuration_does_not_fit_is_refused() {
     let before = listing(&outputs);
     let checkpoint = output_path(&outputs, 2);
     let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
-    let cases: [(&[&str], &str); 3] = [
+    let diagnostics_before = diagnostics(&outputs);
+    let cases: [(&[&str], &str); 6] = [
         (&[], "not before time.end = 2e-1"),
-        (&["--set", "time.end=0.5", "--set", "mesh.cells_x=16"], "the checkpoint holds the blocks"),
+        (&["--set", "output.time_interval=0.05"], "--set of output.time_interval would"),
+        (&["--set", "time.end=0.5", "--set", "mesh.cells_x=16"], "--set of mesh.cells_x would"),
+        (&["--set", "time.courant=0.5", "--set", "time.end=0.5"], "--set of time.courant would"),
+        (
+            &["--set", "advection.speed=2.0"],
+            "set only time.end, memory.budget_bytes, output.directory, diagnostics.",
+        ),
         (&["--set", "time.end=0.1"], "set a later end time with --set time.end=<time>"),
     ];
     for (overrides, problem) in cases {
@@ -338,8 +412,14 @@ fn a_checkpoint_that_the_configuration_does_not_fit_is_refused() {
         assert_eq!(errors.lines().count(), 1, "one line: {errors}");
         assert_eq!(listing(&outputs), before, "{overrides:?}: no output is written");
     }
+    assert_eq!(diagnostics(&outputs), diagnostics_before, "the diagnostics stay as they were");
     let (status, _, errors) = command(&["restart", &path]);
     assert_eq!(status, Status::Failure, "a configuration is not a checkpoint");
     assert!(errors.contains("is not a nami output"), "{errors}");
+    fs::write(outputs.join("diagnostics.jsonl"), "not a line\n").expect("the file is written");
+    let (status_damaged, _, damaged) =
+        command(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+    assert_eq!(status_damaged, Status::Failure, "a damaged diagnostics file is refused");
+    assert!(damaged.contains("line 1 is not a line of diagnostics"), "{damaged}");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }

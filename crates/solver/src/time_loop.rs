@@ -847,13 +847,16 @@ fn interior_span(extent: AxisExtent) -> Range<u32> {
 fn cells_span(extent: AxisExtent) -> Range<u32> {
     let end = extent.interior.value() + 2 * extent.ghosts.value();
     assert!(extent.interior.value() > 0, "an axis has an interior cell");
-    assert!(end > extent.ghosts.value(), "an axis holds more cells than ghost cells on a side");
+    assert!(
+        end >= 3 * extent.ghosts.value(),
+        "an axis's interior holds at least its ghost cells on a side"
+    );
     0..end
 }
 
 /// Every variable and every row of a block of `layout`, ghost rows included, in the block's
-/// storage order `[var][k][j]` (`base::rows`).
-fn all_rows(layout: BlockLayout) -> impl Iterator<Item = (VariableIndex, RowPosition)> {
+/// storage order `[var][k][j]` (`base::rows`): the order in which outputs store the rows.
+pub(crate) fn all_rows(layout: BlockLayout) -> impl Iterator<Item = (VariableIndex, RowPosition)> {
     let extents = layout.shape().extents();
     assert!(layout.values().value() > 0, "a block holds values");
     variables(layout).flat_map(move |variable| {

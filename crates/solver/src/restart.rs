@@ -5,10 +5,20 @@
 //! configuration. `restart <checkpoint>` (`crate::cli`) opens it ([`open`]), which compares its
 //! build with the running one, reads its configuration with the command line's `--set`s, sets
 //! the solver's state, time and steps from it (`Solver::restore` in `crate::time_loop`), and
-//! runs on to the end time. It writes the outputs that the uninterrupted run writes after the
-//! checkpoint's time, under the same numbers, and appends to the diagnostics. With the same
-//! build and configuration, the restarted run's outputs therefore hold the same bits, the same
-//! times and the same step counts as the uninterrupted run's (ADR-0041, point 8).
+//! runs on to the end time. It writes the outputs after the checkpoint's, numbered on from the
+//! checkpoint's own number, which its recorded configuration and time give. It keeps the
+//! diagnostics up to the checkpoint's step and appends its own ([`diagnostics_kept`]).
+//!
+//! **Bit for bit.** A `--set` on restart may change only what cannot change bits: the end
+//! time, the output directory, the diagnostics interval and the memory budget
+//! (`crate::cli::RESTART_KEYS`), not the output interval, whose output times shorten steps. With
+//! the same build, the restarted run's outputs then hold the same bits, times and step counts as
+//! the uninterrupted run's (ADR-0041, point 8), when the checkpoint is one of the uninterrupted
+//! run's outputs: an output of the middle of a run, or the last output of a run stopped by
+//! `time.end` at a time that is a whole number of output intervals in `f64`. A run stopped at
+//! another time, such as 0.3 with an interval of 0.1, whose `3 × 0.1` is
+//! 0.30000000000000004, ends at a time that the uninterrupted run never stops at, so the two
+//! agree in their times and step counts, and in their values only to rounding.
 //!
 //! **What refuses a restart.** A difference in a field that affects bits ([`COMPARED`]): the
 //! results version, the `rustc` version, the `Cargo.lock` hash and the compiled combination.
@@ -17,10 +27,12 @@
 //! the target and its CPU flags are recorded and not compared: ADR-0041 promises the same bits
 //! across them. A refusal is an operating error ([`Reason::Build`]), never a panic.
 //!
-//! **`--allow-different-build`** restarts anyway. Every output of the restarted run then names
-//! the fields that differed in its header's `different_build`, together with those that the
-//! checkpoint's own `different_build` named ([`Checkpoint::different_build`]): once a run has
-//! crossed builds, each later output says so, also after a restart by the same build.
+//! **`--allow-different-build`** restarts anyway, from a checkpoint of the same format
+//! version: it cannot override the reader's refusal of another layout. Every output of the
+//! restarted run then names the fields that differed in its header's `different_build`, together
+//! with those that the checkpoint's own `different_build` named ([`Checkpoint::different_build`]):
+//! once a run has crossed builds, each later output says so, also after a restart by the same
+//! build.
 
 use core::fmt;
 use std::error::Error;
@@ -149,17 +161,50 @@ pub fn open(
     if !found.is_empty() && different_build == DifferentBuild::Refused {
         return Err(refused(Reason::Build, &refusal(&found), FIX_BUILD));
     }
-    assert!(found.len() <= COMPARED.len(), "each compared field differs at most once");
-    assert!(
-        different_build == DifferentBuild::Allowed || found.is_empty(),
-        "a different build is refused unless allowed"
-    );
+    let blocks = (output.blocks.len(), output.header.blocks.len());
+    assert_eq!(blocks.0, blocks.1, "the reader gives one block of values per layout");
     let checkpoint = Checkpoint {
         steps: StepCount::new(steps),
         different_build: record.into_boxed_str(),
         output,
     };
     Ok(checkpoint)
+}
+
+/// The start of the diagnostics file `text` that a restart from a checkpoint after `steps` steps
+/// keeps.
+///
+/// It keeps the lines of the steps before the checkpoint's, and the line of that step itself
+/// when the step falls on the diagnostics interval, `interval` steps. Up to the checkpoint, the
+/// uninterrupted run writes exactly those lines, so the restarted run's lines, appended to them,
+/// make the file that the uninterrupted run writes. The lines after them are those of steps
+/// that the restart takes again, or of the end of a run stopped at the checkpoint. A last line
+/// without its line break, which a run cut short leaves, is dropped too.
+///
+/// # Errors
+///
+/// What is wrong, naming the line, when a whole line kept so far does not start with its step.
+pub fn diagnostics_kept(text: &str, steps: StepCount, interval: u32) -> Result<&str, String> {
+    assert!(interval > 0, "the diagnostics interval is positive");
+    let checkpoint = u64::from(steps.value());
+    let mut kept = 0;
+    for (line, number) in text.split_inclusive('\n').zip(1_u32..) {
+        let Some(body) = line.strip_suffix('\n') else {
+            break;
+        };
+        let digits = body.strip_prefix("{\"step\":").and_then(|rest| rest.split_once(','));
+        let step = digits.and_then(|(count, _)| count.parse::<u64>().ok()).ok_or_else(|| {
+            format!("line {number} is not a line of diagnostics with its step: `{body}`")
+        })?;
+        let on_interval = checkpoint.is_multiple_of(u64::from(interval));
+        if step > checkpoint || (step == checkpoint && !on_interval) {
+            break;
+        }
+        kept += line.len();
+    }
+    let lines = text.get(..kept).expect("the kept lines lie within the file");
+    assert!(lines.is_empty() || lines.ends_with('\n'), "a restart keeps whole lines");
+    Ok(lines)
 }
 
 /// The fields of [`COMPARED`] in which `checkpoint` differs from `running`, in that order.
@@ -246,9 +291,10 @@ pub fn recorded(previous: &str, differences: &[Difference]) -> Result<String, St
 mod tests {
     use core::slice;
 
-    use super::{COMPARED, Difference, Running, differences, recorded, refusal};
+    use super::{COMPARED, Difference, Running, diagnostics_kept, differences, recorded, refusal};
     use crate::build_fields::{BuildFields, TreeState};
     use crate::output::{FORMAT_VERSION, Header, RESULTS_VERSION};
+    use crate::time_loop::StepCount;
 
     /// The combination that the tests' running build compiled.
     const COMBINATION: &str = "solver::problem::AdvectionDonorCellLlf";
@@ -346,5 +392,31 @@ mod tests {
         assert_eq!(recorded("rustc", &[]).as_deref(), Ok("rustc"), "a crossing stays recorded");
         let error = recorded("rustc,commit", &[]).expect_err("commit is not compared");
         assert!(error.contains("names `commit`"), "{error}");
+    }
+
+    // Goal: a restart keeps the lines of the steps before its checkpoint's, and the line of
+    // that step only when it falls on the interval: the lines that the uninterrupted run wrote
+    // up to there. The end line of a run stopped off the interval, later lines and a last line
+    // cut short are cut; a whole line without its step is refused.
+    #[test]
+    fn a_restart_keeps_the_diagnostics_up_to_its_checkpoint() {
+        let lines = [
+            "{\"step\":3,\"time\":1e-1}\n",
+            "{\"step\":6,\"time\":2e-1}\n",
+            "{\"step\":7,\"time\":2.5e-1}\n",
+            "{\"step\":9,\"ti",
+        ];
+        let text = lines.concat();
+        let first = |count: usize| lines.get(..count).expect("four lines").concat();
+        let kept = |steps: u32| diagnostics_kept(&text, StepCount::new(steps), 3).map(str::len);
+        assert_eq!(kept(2), Ok(0), "before the first line, none");
+        assert_eq!(kept(6), Ok(first(2).len()), "the checkpoint's own line on the interval");
+        assert_eq!(kept(7), Ok(first(2).len()), "not the end line of a run stopped off it");
+        assert_eq!(kept(8), Ok(first(3).len()), "the lines before the checkpoint");
+        assert_eq!(kept(9), Ok(first(3).len()), "not a line cut short");
+        let error =
+            diagnostics_kept("{\"step\":3,\"time\":1e-1}\nnot a line\n", StepCount::new(6), 3)
+                .expect_err("a line without its step");
+        assert!(error.starts_with("line 2 is not a line of diagnostics"), "{error}");
     }
 }
