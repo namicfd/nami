@@ -238,7 +238,8 @@ fn a_case_coarser_than_32_cells_is_refused() {
 // each boundary type gets its own reference). Method: the compile-time guarantee is the
 // exhaustive `match` of `boundary_checks`, which a new variant fails until it selects checks.
 // This test lists the variants by hand, and asserts that each, declared alone, selects at least
-// one check and no generic one; its own `match` only reminds whoever adds a variant to list it.
+// one check (`boundary_checks` itself asserts that none is generic); its own `match` only
+// reminds whoever adds a variant to list it.
 #[test]
 fn each_declared_boundary_has_a_check() {
     let every = [Boundary::Periodic];
@@ -249,8 +250,5 @@ fn each_declared_boundary_has_a_check() {
         let properties = Properties { boundaries: declared, ..TABLE[0].properties };
         let selected = boundary_checks(&properties);
         assert!(!selected.is_empty(), "{boundary:?} selects a check of its own");
-        for check in &selected {
-            assert!(!Check::GENERIC.contains(check), "{check} is not a boundary check");
-        }
     }
 }

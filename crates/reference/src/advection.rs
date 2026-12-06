@@ -8,12 +8,13 @@
 //! The averages are computed in cell units: the shift a t is N a t = j + φ cells, with j whole
 //! and φ in [0, 1), and cell i is the image of the cell (i − j) mod N of the initial profile,
 //! moved by φ. So moving a profile by a whole number of cells moves its exact averages by an
-//! index rotation alone, bitwise, which the periodic check's translation invariance relies on.
+//! index rotation alone, bitwise, which translation invariance, the second periodic-boundary
+//! check, relies on.
 //!
 //! The advection checks set up their own runs, with both signs of a, |a| = 1, at N = 32, 64 and
 //! 128, at the Courant number `crate::thresholds::COURANT_NUMBER`, and each fails with one
-//! `ERROR` line. The first four compare with the exact solution; translation invariance compares
-//! two runs of the scheme:
+//! `ERROR` line. Moved correctly, the order, the error ceiling and the periodic check compare with
+//! the exact solution; translation invariance compares two runs of the scheme:
 //!
 //! - **moved correctly:** the pulse on [0.3, 0.45), moved by 0.3, is near its exact shift, by the
 //!   ratio and the ceiling of `crate::thresholds::MOVED_CORRECTLY_RATIO` and
@@ -467,6 +468,12 @@ pub fn checks(properties: &Properties) -> Box<[Check]> {
 
 /// Runs every check that `properties` imply on the scheme `S` (ADR-0042, point 1), and reports
 /// each failure as one `ERROR` line.
+///
+/// # Panics
+///
+/// If `properties` do not declare [`Boundary::Periodic`] exactly once (the runs and their exact
+/// solution are periodic), or if [`select`] refuses them: an order below 1, or a monotone
+/// scheme that claims more than first order.
 #[must_use]
 pub fn check_advection<S: Scheme>(properties: &Properties) -> Report {
     assert!(
@@ -947,9 +954,9 @@ mod tests {
     }
 
     // Goal: moving a profile by whole cells, by a shift or by a rotation, only rotates its
-    // averages, bitwise, which the periodic check's translation invariance needs from the exact
-    // scheme. Method: compare the averages rotated by m cells, shifted by m/N, and the
-    // unmoved averages read m cells back, bit for bit.
+    // averages, bitwise, which translation invariance, the second periodic-boundary check, needs
+    // from the exact scheme. Method: compare the averages rotated by m cells, shifted by m/N, and
+    // the unmoved averages read m cells back, bit for bit.
     #[test]
     fn a_whole_cell_move_rotates_the_averages_bitwise() {
         let cells = CellCount::new(ROTATION_CELLS);

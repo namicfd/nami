@@ -102,10 +102,11 @@ pub const MOVED_CORRECTLY_RATIO: f64 = 0.5;
 /// doubles (E / h)², to about 2.8 · s Δx by the estimate above, and stays under it; the smooth
 /// profile's error ceiling ([`ERROR_CEILING_FACTOR`]) catches that scheme. The periodic check
 /// moves a pulse across x = 0 and compares it with its exact shift by [`MOVED_CORRECTLY_RATIO`]
-/// and this ceiling, which zero-gradient ghosts fail. Neither catches one shared flux at x = 0
-/// that reads a cell one off: it conserves mass, and its ratios of 0.48, 0.31 and 0.21 and its
-/// (E / h)² of 2.2, 1.9 and 1.8 · s Δx at N = 32, 64 and 128 pass. So periodic boundaries also
-/// select translation invariance, bitwise, which the off-by-one shared flux fails
+/// and this ceiling, which zero-gradient ghosts fail. One shared flux at x = 0 that reads a cell
+/// one off conserves mass, and as measured its ratios of 0.48, 0.31 and 0.21 and its (E / h)² of
+/// 2.2, 1.9 and 1.8 · s Δx at N = 32, 64 and 128 pass both, the ratio at N = 32 by a thin margin
+/// below ½; no test pins that it passes. So periodic boundaries also select translation
+/// invariance, bitwise, which fails that wrap whatever the periodic check does
 /// (`reference::advection`).
 pub const MOVED_CORRECTLY_CEILING_COEFFICIENT: f64 = 3.3;
 
