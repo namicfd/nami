@@ -4,10 +4,10 @@ Cargo finds a package's targets by its layout and takes its dependencies from Ca
 does this macro, so that the two builds cannot drift apart:
 
 - targets, by cargo's discovery: `src/lib.rs` is the library, `src/main.rs` the binary named
-  after the package, each `tests/<name>.rs` an integration test, and `build.rs` the build
-  script. A layout that cargo reads and this macro does not model (`src/bin/`, `benches/`,
-  `examples/` and `tests/<dir>/main.rs`) fails the build, so a new kind of target cannot go
-  unbuilt by Bazel;
+  after the package, each `tests/<name>.rs` an integration test, each `examples/<name>.rs` an
+  example binary, and `build.rs` the build script. A layout that cargo reads and this macro
+  does not model (`src/bin/`, `benches/`, `examples/<dir>/main.rs` and `tests/<dir>/main.rs`)
+  fails the build, so a new kind of target cannot go unbuilt by Bazel;
 - the build script, as rules_rust's `cargo_build_script`: its output (`cargo:rustc-env`,
   `OUT_DIR`, ...) reaches the library, the binary and the integration tests, as cargo's does.
   It runs in Bazel's sandbox, which holds only its declared inputs and none of the checkout's
@@ -30,7 +30,9 @@ that needs one needs this macro extended.
 Target names: the target named after the package directory is what `bazel run` or a dependent
 wants: the binary when there is one, else the library. With a binary, the library is
 `<name>_lib`. Tests: `<name>_unit_test` (the library's unit tests), `<name>_bin_unit_test` (the
-binary's), `<name>_doc_test`, and `<test>_test` for `tests/<test>.rs`. Build script:
+binary's), `<name>_doc_test`, and `<test>_test` for `tests/<test>.rs`. Examples:
+`<example>_example` for `examples/<example>.rs`, built with the dev-dependencies, as cargo
+builds it, and not run. Build script:
 `<name>_build_script`, and `<name>_build_script_binary` for the linting aspects. Files:
 `all_files` (see `all_files`), and `sources` for `src/`.
 
@@ -50,7 +52,7 @@ LINTS = "//:workspace_lints"
 UNMODELLED = [
     "src/bin/**",
     "benches/**",
-    "examples/**",
+    "examples/*/main.rs",
     "tests/*/main.rs",
 ]
 
@@ -186,6 +188,17 @@ def cargo_package(
                 data = data,
                 lint_config = LINTS,
             )
+    for example in example_names():
+        rust_binary(
+            name = example + "_example",
+            srcs = ["examples/{}.rs".format(example)],
+            crate_name = example,
+            edition = edition,
+            deps = deps + dev_deps + ([":" + lib] if has_lib else []),
+            proc_macro_deps = proc_macro_deps,
+            data = data,
+            lint_config = LINTS,
+        )
     native.exports_files(["Cargo.toml"], visibility = ["//visibility:public"])
     all_files()
 
@@ -237,6 +250,17 @@ def integration_test_names():
     """
     return [path.removeprefix("tests/").removesuffix(".rs") for path in native.glob(
         ["tests/*.rs"],
+        allow_empty = True,
+    )]
+
+def example_names():
+    """The names of this package's examples: the stems of examples/*.rs.
+
+    Returns:
+        a list of names.
+    """
+    return [path.removeprefix("examples/").removesuffix(".rs") for path in native.glob(
+        ["examples/*.rs"],
         allow_empty = True,
     )]
 
