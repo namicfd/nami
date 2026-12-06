@@ -1,4 +1,223 @@
 //! The contract a scheme implements, and the properties it declares (ADR-0042).
 //!
-//! The checks follow from the declared properties; the implementer does not pick them. The
-//! task `reference-suite` of `docs/exec-plans/active/m0-advection/plan.md` builds it.
+//! A scheme for a 1D conservation law implements [`Scheme`]. The checks set up each run as a
+//! [`Problem`] and read back the cell averages, the step count and the wave-speed bound. What a
+//! combination claims is its [`Properties`], which the table of combinations
+//! (`crate::combinations`) holds and the checks follow from (`crate::checks`); the implementer
+//! does not pick them.
+//!
+//! The initial data reaches a scheme only as cell averages ([`Initial`]). The profile they came
+//! from stays private to `reference`, so a scheme cannot evaluate the exact solution.
+
+use core::fmt;
+
+use base::index::CellCount;
+
+/// The axis of the 3D data model that a 1D problem lies along (ADR-0042, point 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    /// The problem varies along x, with one cell along y and z.
+    AlongX,
+    /// The problem varies along y, with one cell along z and x.
+    AlongY,
+    /// The problem varies along z, with one cell along x and y.
+    AlongZ,
+}
+
+impl fmt::Display for Axis {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let letter = match self {
+            Self::AlongX => "x",
+            Self::AlongY => "y",
+            Self::AlongZ => "z",
+        };
+        f.write_str(letter)
+    }
+}
+
+/// A boundary type that a combination can declare.
+///
+/// Each type is to get its own reference (ADR-0007, Rules for writing references). The generic
+/// checks do not read the declared boundaries: the mapping from declared types to boundary
+/// checks, an exhaustive `match` so that a new variant does not compile without its check, and
+/// the periodic check come with `m0-reference-advection`
+/// (`docs/exec-plans/active/m0-advection/plan.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Boundary {
+    /// Periodic on [0, 1): the cell after the last is the first.
+    Periodic,
+}
+
+/// What a combination claims. The checks follow from the claims (ADR-0042, point 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Properties {
+    /// The formal order of accuracy p on smooth data, at least 1: the observed order on the
+    /// finest pair must be at least p − δ (ADR-0007).
+    pub formal_order: u8,
+    /// Whether the scheme is monotone, so that no cell average leaves the range of the initial
+    /// data (the maximum principle).
+    pub monotone: bool,
+    /// The boundary types the combination supports. The boundary checks they select come with
+    /// `m0-reference-advection`; the generic checks of `crate::checks` do not read them.
+    pub boundaries: &'static [Boundary],
+}
+
+/// The initial cell averages of a run, `cells` values along the axis.
+///
+/// Only `reference` makes one, from a profile that it keeps to itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Initial {
+    /// The average of cell i over [i Δx, (i + 1) Δx), Δx = 1/N, at position i. Finite.
+    averages: Box<[f64]>,
+}
+
+impl Initial {
+    /// Wraps the cell averages of a profile, asserting that each is finite.
+    pub(crate) fn new(averages: Box<[f64]>) -> Self {
+        assert!(!averages.is_empty(), "the initial data has at least one cell");
+        for (position, average) in averages.iter().enumerate() {
+            assert!(average.is_finite(), "the initial average {average} at {position} is finite");
+        }
+        Self { averages }
+    }
+
+    /// The initial data reflected about x = ½: cell i takes the average of cell N − 1 − i.
+    pub(crate) fn mirrored(&self) -> Self {
+        let reversed: Box<[f64]> = self.averages.iter().rev().copied().collect();
+        Self::new(reversed)
+    }
+
+    /// The number of cells N along the axis.
+    #[must_use]
+    pub fn cells(&self) -> CellCount {
+        let cells = CellCount::from_usize(self.averages.len());
+        assert!(cells.value() > 0, "the initial data has at least one cell");
+        cells
+    }
+
+    /// The cell averages, cell i at position i.
+    #[must_use]
+    pub fn averages(&self) -> &[f64] {
+        assert!(!self.averages.is_empty(), "the initial data has at least one cell");
+        &self.averages
+    }
+}
+
+/// One run that a check sets up: a periodic problem on [0, 1) along an axis.
+#[derive(Clone, Copy, Debug)]
+pub struct Problem<'initial> {
+    /// The axis the problem varies along.
+    axis: Axis,
+    /// The advection speed a, either sign, not zero.
+    speed: f64,
+    /// The Courant number ν: the scheme's time step is ν Δx / |a|, but for a shortened last step.
+    courant: f64,
+    /// The initial cell averages, which also give the cell count N.
+    initial: &'initial Initial,
+}
+
+impl<'initial> Problem<'initial> {
+    /// Sets up a run, asserting a non-zero finite speed and a Courant number in (0, 1].
+    pub(crate) fn new(axis: Axis, speed: f64, courant: f64, initial: &'initial Initial) -> Self {
+        assert!(speed.is_finite(), "the speed {speed} is finite");
+        assert!(speed.abs() > 0.0, "the speed is not zero");
+        assert!(courant > 0.0, "the Courant number {courant} is positive");
+        assert!(courant <= 1.0, "the Courant number {courant} is at most 1");
+        Self { axis, speed, courant, initial }
+    }
+
+    /// The axis the problem varies along.
+    #[must_use]
+    pub fn axis(&self) -> Axis {
+        self.axis
+    }
+
+    /// The advection speed a, either sign, not zero.
+    #[must_use]
+    pub fn speed(&self) -> f64 {
+        assert!(self.speed.abs() > 0.0, "the speed is not zero");
+        self.speed
+    }
+
+    /// The Courant number ν, in (0, 1]: the time step is ν Δx / |a|, but for a shortened last
+    /// step.
+    #[must_use]
+    pub fn courant(&self) -> f64 {
+        assert!(self.courant > 0.0, "the Courant number is positive");
+        self.courant
+    }
+
+    /// The initial cell averages along the axis.
+    #[must_use]
+    pub fn initial(&self) -> &'initial Initial {
+        self.initial
+    }
+
+    /// The number of cells N along the axis; Δx = 1/N.
+    #[must_use]
+    pub fn cells(&self) -> CellCount {
+        self.initial.cells()
+    }
+}
+
+/// What the checks need from a scheme for a 1D conservation law.
+///
+/// The checks create a scheme per run with [`Scheme::new`], advance it, and read it back. They
+/// never see its state between steps.
+pub trait Scheme {
+    /// Sets up the periodic run `problem`, at time 0 with no step taken.
+    fn new(problem: &Problem<'_>) -> Self;
+
+    /// Advances to exactly `time`, at least the current time, in steps of ν Δx / |a|, the last
+    /// one shortened to end there (the plan's time step). The step count check holds a scheme
+    /// to that count from both sides, so a step short enough to raise the count at one of the
+    /// resolutions fails as one long enough to lower it does.
+    fn advance_to(&mut self, time: f64);
+
+    /// The current cell averages along the axis, `cells` values, cell i at position i.
+    fn cell_averages(&self) -> &[f64];
+
+    /// The number of time steps taken so far.
+    fn steps(&self) -> u32;
+
+    /// The largest signal speed the scheme used in its last step: its wave-speed bound, which
+    /// must be at least the true largest wave speed |a|.
+    fn wave_speed_max(&self) -> f64;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Axis, Initial, Problem};
+
+    // Goal: the mirror reverses the cells and a problem reports what it was set up with, so the
+    // checks hand a scheme the run they mean. Method: a three-cell profile, mirrored and wrapped
+    // in a problem, compared bitwise; the values are exact sentinels.
+    #[test]
+    fn a_problem_reports_its_set_up() {
+        let initial = Initial::new(Box::new([1.0, 2.0, 4.0]));
+        let mirrored = initial.mirrored();
+        assert_eq!(mirrored.averages(), [4.0, 2.0, 1.0], "the mirror reverses the cells");
+        let problem = Problem::new(Axis::AlongY, -1.0, 0.5, &initial);
+        assert_eq!(problem.axis(), Axis::AlongY, "the axis is kept");
+        assert_eq!(problem.speed().to_bits(), (-1.0_f64).to_bits(), "the speed is kept");
+        assert_eq!(problem.courant().to_bits(), 0.5_f64.to_bits(), "the Courant number is kept");
+        assert_eq!(problem.cells().value(), 3, "the cell count comes from the initial data");
+    }
+
+    // Goal: initial data with a NaN is refused, so no check starts from a non-finite state.
+    // Method: wrap a NaN average; the constructor's assertion must fire.
+    #[test]
+    #[should_panic(expected = "is finite")]
+    fn initial_averages_with_nan_are_refused() {
+        let _: Initial = Initial::new(Box::new([0.0, f64::NAN]));
+    }
+
+    // Goal: a zero speed is refused, since Δt = ν Δx / |a| would divide by it. Method: set up a
+    // problem with a = 0; the constructor's assertion must fire.
+    #[test]
+    #[should_panic(expected = "the speed is not zero")]
+    fn a_zero_speed_is_refused() {
+        let initial = Initial::new(Box::new([0.0, 1.0]));
+        let _: Problem<'_> = Problem::new(Axis::AlongX, 0.0, 0.5, &initial);
+    }
+}
