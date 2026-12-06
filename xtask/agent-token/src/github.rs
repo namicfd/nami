@@ -5,8 +5,8 @@ use std::fmt;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-/// One call of GitHub's REST API.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One call of GitHub's REST API. Its debug output leaves the bearer out.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Call<'call> {
     /// The HTTP method, `GET` or `POST`.
     pub method: &'call str,
@@ -16,6 +16,17 @@ pub struct Call<'call> {
     pub bearer: &'call str,
     /// The request's JSON body, if any.
     pub body: Option<&'call str>,
+}
+
+impl fmt::Debug for Call<'_> {
+    /// Leaves the bearer out, so that no debug output prints the JWT.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Call")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("body", &self.body)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What answers GitHub's API calls: curl for real, a fake in the tests.
@@ -35,6 +46,7 @@ pub struct Curl;
 
 impl Github for Curl {
     fn call(&mut self, call: &Call<'_>) -> Result<String, String> {
+        assert!(call.url.starts_with("https://"), "GitHub's API is called over HTTPS");
         let mut child = Command::new("curl")
             .args(curl_arguments(call))
             .stdin(Stdio::piped())
@@ -48,7 +60,6 @@ impl Github for Curl {
         let output = child.wait_with_output().map_err(|error| format!("curl fails: {error}"))?;
         written.map_err(|error| format!("curl does not read the bearer: {error}"))?;
         let body = String::from_utf8_lossy(&output.stdout).into_owned();
-        assert!(output.stderr.is_empty(), "curl's stderr is not captured");
         if output.status.success() { Ok(body) } else { Err(body) }
     }
 }
@@ -100,6 +111,7 @@ mod tests {
             body: Some(r#"{"repositories":["name"]}"#),
         };
         let arguments = curl_arguments(&call);
+        assert!(!format!("{call:?}").contains("signature"), "no bearer in debug output");
         assert!(!arguments.iter().any(|argument| argument.contains("signature")));
         let tail = ["--data", r#"{"repositories":["name"]}"#, call.url];
         assert!(arguments.ends_with(&tail.map(str::to_owned)), "{arguments:?}");

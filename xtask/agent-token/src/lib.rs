@@ -51,13 +51,13 @@
 //! An empty variable counts as unset. Needs curl.
 
 mod github;
-mod json;
+pub mod json;
 mod jwt;
 
 use std::ffi::OsString;
-use std::fs;
 use std::io::BufRead;
 use std::path::PathBuf;
+use std::{fmt, fs};
 
 pub use github::{Call, Curl, Github};
 
@@ -78,7 +78,7 @@ const BOT_NAME: &str = "nami-agent[bot]";
 const BOT_EMAIL: &str = "360897210+nami-agent[bot]@users.noreply.github.com";
 
 /// The git credential helper: this crate's `git-credential`, in the checkout that git works in.
-/// `.claude/settings.json` sets the same value, and a unit test holds them equal.
+/// `.claude/settings.json` sets the same value, and a test holds them equal.
 const HELPER: &str = "!cargo run --quiet --locked --manifest-path \
                       \"$(git rev-parse --show-toplevel)/Cargo.toml\" --package agent-token -- \
                       git-credential";
@@ -177,14 +177,13 @@ pub fn run(
 /// The value of the variable `name`, or `None` when it is unset or empty.
 fn value(variable: Variable<'_>, name: &str) -> Option<OsString> {
     let found = variable(name).filter(|value| !value.is_empty());
-    assert!(found.as_ref().is_none_or(|value| !value.is_empty()), "empty counts as unset");
+    assert!(!name.is_empty(), "a variable has a name");
     found
 }
 
 /// The text of the variable `name`, empty when it is unset.
 fn text(variable: Variable<'_>, name: &str) -> String {
     let found = value(variable, name).map(|value| value.to_string_lossy().into_owned());
-    assert!(!name.is_empty(), "a variable has a name");
     found.unwrap_or_default()
 }
 
@@ -223,7 +222,7 @@ fn identity(variable: Variable<'_>) -> Result<Identity, String> {
         must_narrow: in_ci || app != App::Agent,
     };
     assert!(!identity.client_id.is_empty(), "every app has a client ID");
-    assert!(!(in_ci && app == App::Agent), "the agents' app never acts in CI");
+    assert!(app == App::Agent || identity.key.is_some(), "a CI app's key has no default");
     Ok(identity)
 }
 
@@ -258,7 +257,6 @@ fn ci_settings(
             "{client_name} is not set; see docs/operations/github-setup.md, step {step}"
         ));
     }
-    assert!(!key.is_empty(), "a CI app's key has a path");
     Ok((Some(PathBuf::from(key)), client_id))
 }
 
@@ -308,12 +306,18 @@ fn token_request(identity: &Identity) -> Result<String, String> {
 }
 
 /// GitHub's API, as the app whose JWT is `bearer`.
-#[derive(Debug)]
 struct Api<'api> {
     /// What answers the calls.
     github: &'api mut dyn Github,
     /// The app's JWT.
     bearer: &'api str,
+}
+
+impl fmt::Debug for Api<'_> {
+    /// Leaves the JWT out, so that no debug output prints it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Api").field("github", &self.github).finish_non_exhaustive()
+    }
 }
 
 impl Api<'_> {
@@ -376,16 +380,17 @@ fn git_credential(
         return Ok(String::new());
     }
     let (mut protocol, mut host) = (String::new(), String::new());
+    let mut ended = false;
     for _ in 0..REQUEST_LINES_MAX {
         let mut read = String::new();
         let outcome = input.read_line(&mut read);
         let _bytes: usize =
             outcome.map_err(|error| format!("cannot read git's request: {error}"))?;
         // Like the shell's `read`, a last line without its newline is not read.
-        let Some(line) = read.strip_suffix('\n') else { break };
-        if line.is_empty() {
+        let Some(line) = read.strip_suffix('\n').filter(|line| !line.is_empty()) else {
+            ended = true;
             break;
-        }
+        };
         if let Some(value) = line.strip_prefix("protocol=") {
             value.clone_into(&mut protocol);
         } else if let Some(value) = line.strip_prefix("host=") {
@@ -393,6 +398,12 @@ fn git_credential(
         } else {
             // Git's other attributes, such as `path`, do not change the answer.
         }
+    }
+    if !ended {
+        return Err(format!(
+            "git's request has more than {REQUEST_LINES_MAX} lines before the blank line that \
+             ends it"
+        ));
     }
     if protocol != "https" || host != "github.com" {
         return Ok(String::new());
@@ -439,43 +450,4 @@ fn env_exports(identity: &Identity, github: &mut dyn Github) -> Result<String, S
     }
     assert_eq!(lines.len(), EXPORTS.len() + 2, "one line per pair, and the token's");
     Ok(lines.join("\n") + "\n")
-}
-
-#[cfg(test)]
-mod tests {
-    use std::{env, fs};
-
-    use super::{EXPORTS, RERERE, json};
-
-    // Goal: `env` sets up a shell as a Claude Code session is set up: it exports exactly the
-    // variables, besides `GH_TOKEN`, that the `env` block of `.claude/settings.json` sets, each
-    // with the same value, the credential helper included.
-    #[test]
-    fn env_sets_the_variables_that_the_settings_set() {
-        let current = env::current_dir().unwrap();
-        let settings = current
-            .ancestors()
-            .take(8)
-            .map(|directory| directory.join(".claude/settings.json"))
-            .find(|path| path.is_file())
-            .expect("the checkout's .claude/settings.json is above the test's directory");
-        let source = fs::read_to_string(settings).unwrap();
-        let document = json::parse(&source).unwrap();
-        let block = json::parse(document.member("env").unwrap()).unwrap();
-        let mut from_settings: Vec<(String, String)> = block
-            .members
-            .unwrap()
-            .into_iter()
-            .map(|(name, value)| (name, json::decode(&value)))
-            .collect();
-        from_settings.sort_unstable();
-        let mut from_env: Vec<(String, String)> = EXPORTS
-            .iter()
-            .chain([&RERERE])
-            .flatten()
-            .map(|&(name, value)| (name.to_owned(), value.to_owned()))
-            .collect();
-        from_env.sort_unstable();
-        assert_eq!(from_env, from_settings, "env exports exactly the settings' variables");
-    }
 }

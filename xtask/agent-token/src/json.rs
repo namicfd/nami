@@ -7,6 +7,8 @@
 //! no-recursion rule (ADR-0006) covers the tooling too. It is not xtask's `json` module: this
 //! crate depends on nothing in xtask, so that a broken edit of xtask never locks the agents out
 //! of GitHub (ADR-20261206-1451).
+//!
+//! It is public for the crate's tests, which read `.claude/settings.json` with it.
 
 use std::mem;
 
@@ -15,17 +17,18 @@ const DEPTH_MAX: usize = 64;
 
 /// A JSON text that [`parse`] accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Document {
+pub struct Document {
     /// The text without the whitespace between its tokens.
-    pub(crate) compact: String,
+    pub compact: String,
     /// The members of an object, each its key decoded and its value's compact text; `None` for
     /// any other kind of value.
-    pub(crate) members: Option<Vec<(String, String)>>,
+    pub members: Option<Vec<(String, String)>>,
 }
 
 impl Document {
     /// The compact text of the value stored under `key`, if this is an object that has it.
-    pub(crate) fn member(&self, key: &str) -> Option<&str> {
+    #[must_use]
+    pub fn member(&self, key: &str) -> Option<&str> {
         let members = self.members.as_ref()?;
         let found = members.iter().find(|(name, _)| name == key).map(|(_, value)| value.as_str());
         assert!(found.is_none_or(|value| !value.is_empty()), "a member has a value");
@@ -34,10 +37,11 @@ impl Document {
 
     /// The decoded text of the string stored under `key`; `None` if there is none, or the value
     /// is not a string.
-    pub(crate) fn string(&self, key: &str) -> Option<String> {
+    #[must_use]
+    pub fn string(&self, key: &str) -> Option<String> {
         let value = self.member(key)?;
         let text = value.starts_with('"').then(|| decode(value));
-        assert!(text.is_none() || value.ends_with('"'), "a string value is quoted: {value}");
+        assert!(text.is_none() || value.ends_with('"'), "a string value is quoted");
         text
     }
 }
@@ -100,7 +104,7 @@ struct Parser {
 /// # Errors
 ///
 /// Says what is wrong with a text that is not one JSON value.
-pub(crate) fn parse(text: &str) -> Result<Document, String> {
+pub fn parse(text: &str) -> Result<Document, String> {
     let mut parser = Parser::default();
     let mut expect = Expect::Value;
     let mut rest = text;
@@ -287,7 +291,8 @@ fn is_scalar(text: &str) -> bool {
 
 /// The text of the string literal `literal`, which [`string_length`] accepted, escapes decoded.
 /// An unpaired surrogate becomes U+FFFD.
-pub(crate) fn decode(literal: &str) -> String {
+#[must_use]
+pub fn decode(literal: &str) -> String {
     let unquoted = literal.strip_prefix('"').and_then(|text| text.strip_suffix('"'));
     let inner = unquoted.unwrap_or_default();
     let mut text = String::with_capacity(inner.len());
@@ -355,7 +360,8 @@ fn push_unit(text: &mut String, high: Option<u32>, unit: u32) -> Option<u32> {
 }
 
 /// `text` as a JSON string literal, quotes included.
-pub(crate) fn quote(text: &str) -> String {
+#[must_use]
+pub fn quote(text: &str) -> String {
     let mut literal = String::with_capacity(text.len() + 2);
     literal.push('"');
     for character in text.chars() {

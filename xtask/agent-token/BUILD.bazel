@@ -4,6 +4,6 @@ load("//bazel:cargo_package.bzl", "cargo_package")
 
 cargo_package(
     name = "agent-token",
-    # The unit test `env_sets_the_variables_that_the_settings_set` reads the settings.
-    test_data = ["//:.claude/settings.json"],
+    # The test `env_sets_the_variables_that_the_settings_set` reads the settings.
+    data = ["//:.claude/settings.json"],
 )

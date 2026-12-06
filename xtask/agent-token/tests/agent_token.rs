@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{self, AtomicU32};
 use std::{env, fs, process};
 
-use agent_token::{Call, Github};
+use agent_token::{Call, Github, json};
 use base64ct::{Base64UrlUnpadded, Encoding};
 use rsa::pkcs1::{EncodeRsaPrivateKey, LineEnding};
 use rsa::pkcs1v15::{Signature, VerifyingKey};
@@ -493,6 +493,101 @@ fn a_ci_app_never_falls_back(app: CiApp, other: CiApp) {
         assert!(github.requests.is_empty(), "{app:?}, {expected}: GitHub is not asked");
     }
     fs::remove_dir_all(&directory).expect("temporary directory is removable");
+}
+
+/// The `NAME='VALUE'` assignments of `export` lines, in order. Panics on a line that is not
+/// `export` followed by single-quoted assignments, or a value that holds a quote: only single
+/// quotes keep the shell from expanding `$(git rev-parse --show-toplevel)` in the helper.
+fn exported_pairs(exports: &str) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    for line in exports.lines() {
+        let mut rest = line.strip_prefix("export ").expect("every line exports");
+        for _ in 0..line.len() {
+            if rest.is_empty() {
+                break;
+            }
+            let (name, quoted) = rest.split_once("='").expect("NAME='VALUE'");
+            let (value, after) = quoted.split_once('\'').expect("the value's quote closes");
+            assert!(!name.is_empty(), "a name before = in {line}");
+            pairs.push((name.to_owned(), value.to_owned()));
+            assert!(after.is_empty() || after.starts_with(' '), "a blank between: {line}");
+            rest = after.strip_prefix(' ').unwrap_or(after);
+        }
+        assert!(rest.is_empty(), "the whole line is read: {line}");
+    }
+    pairs
+}
+
+/// The `env` block of the checkout's `.claude/settings.json`, as sorted pairs. The settings are
+/// found above the test's directory: the package's directory under cargo, the runfiles' root
+/// under Bazel, which gets them as data.
+fn settings_env() -> Vec<(String, String)> {
+    let current = env::current_dir().expect("the current directory is readable");
+    let settings = current
+        .ancestors()
+        .take(8)
+        .map(|directory| directory.join(".claude/settings.json"))
+        .find(|path| path.is_file())
+        .expect("the checkout's .claude/settings.json is above the test's directory");
+    let source = fs::read_to_string(settings).expect("the settings are readable");
+    let document = json::parse(&source).expect("the settings are JSON");
+    let block = document.member("env").expect("the settings have an env block");
+    let members = json::parse(block).expect("JSON").members.expect("an object");
+    let mut pairs: Vec<(String, String)> =
+        members.into_iter().map(|(name, value)| (name, json::decode(&value))).collect();
+    pairs.sort_unstable();
+    pairs
+}
+
+// Goal: a shell set up with `env` runs git as a Claude Code session does. Besides `GH_TOKEN`, it
+// exports exactly the variables that the `env` block of `.claude/settings.json` sets, each with
+// the same value, the credential helper included, and single-quotes every value. Method: run
+// `env` with a fake GitHub and read its lines in Rust.
+#[test]
+fn env_sets_the_variables_that_the_settings_set() {
+    let directory = scratch("env-parity");
+    let key = directory.join("key.pem");
+    write_key(&key, 0, Form::Pkcs1);
+    let environment =
+        [("NAMI_AGENT_REPO", OsStr::new("owner/name")), ("NAMI_AGENT_KEY", key.as_os_str())];
+    let mut github = FakeGithub::default();
+    let (exported, exports, failure) = run_with(&["env"], &environment, "", &mut github);
+    assert!(exported, "env exports the variables: {failure}");
+    let mut pairs = exported_pairs(&exports);
+    assert!(!pairs.is_empty(), "env exports GH_TOKEN first");
+    let first = pairs.remove(0);
+    assert_eq!(first, ("GH_TOKEN".to_owned(), "ghs_fake".to_owned()), "GH_TOKEN comes first");
+    pairs.sort_unstable();
+    assert_eq!(pairs, settings_env(), "env exports exactly the settings' variables");
+    let helper = pairs.iter().find(|(name, _)| name == "GIT_CONFIG_VALUE_1");
+    let expected = "$(git rev-parse --show-toplevel)/Cargo.toml";
+    assert!(helper.is_some_and(|(_, value)| value.contains(expected)), "{helper:?}");
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+// Goal: a credential request longer than the helper reads, with no blank line to end it, is
+// refused instead of answered from its first lines.
+#[test]
+fn a_credential_request_without_its_end_is_refused() {
+    let directory = scratch("credential-length");
+    let key = directory.join("key.pem");
+    write_key(&key, 0, Form::Pkcs1);
+    let environment =
+        [("NAMI_AGENT_REPO", OsStr::new("owner/name")), ("NAMI_AGENT_KEY", key.as_os_str())];
+    let long = format!("protocol=https\nhost=github.com\n{}", "path=x\n".repeat(62));
+    let mut github = FakeGithub::default();
+    let (succeeded, output, refusal) =
+        run_with(&["git-credential", "get"], &environment, &long, &mut github);
+    assert!(!succeeded, "refused: {output}");
+    assert!(refusal.contains("more than 64 lines"), "{refusal}");
+    assert_eq!(github.mints(), 0, "no token minted");
+    let ended = format!("{long}\n");
+    let (answered, _, error) =
+        run_with(&["git-credential", "get"], &environment, &ended, &mut github);
+    assert!(!answered, "65 lines are refused too: {error}");
+    let fits = format!("protocol=https\nhost=github.com\n{}\n", "path=x\n".repeat(61));
+    assert!(run_with(&["git-credential", "get"], &environment, &fits, &mut github).0, "64 fit");
+    fs::remove_dir_all(&directory).unwrap();
 }
 
 /// What git sends a credential helper before it talks to GitHub over HTTPS.
