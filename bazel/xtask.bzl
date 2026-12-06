@@ -70,7 +70,8 @@ PINNED_TOOLS = by_host(_pinned(_LINUX), _pinned(_MACOS))
 # For a test whose cargo links a binary, the C compiler that goes on its PATH as `cc`
 # (bazel/hermetic.sh). On Linux it is the compiler of the C toolchain that the build links with,
 # a known gap until gcc is pinned. On macOS rules_cc's `$(CC)` is a relative path to a wrapper
-# script that the test's files do not hold, so it is the image's clang, a known gap (#617).
+# script that the test's files do not hold, so it is the image's clang, a known gap
+# (ADR-20261206-1406, point 4).
 CC_TOOLCHAIN = "@rules_cc//cc:current_cc_toolchain"
 _MACOS_CC = "/usr/bin/clang"
 

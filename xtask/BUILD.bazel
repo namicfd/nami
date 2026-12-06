@@ -3,7 +3,7 @@
 Each test declares the checkout files it reads (traced with strace, bazel/README.md), so that
 Bazel reruns it only when one of them changes. Every test runs with the pinned tools of
 bazel/hermetic.sh: rustup over the toolchains that rules_rust pins, cargo-nextest, and on Linux
-git (on macOS git is the image's, #606).
+git (on macOS git is the image's, a known gap: ADR-20261206-1406, point 5).
 """
 
 load("//bazel:cargo_package.bzl", "cargo_package", "check_integration_tests")
