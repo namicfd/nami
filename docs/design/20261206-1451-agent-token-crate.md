@@ -58,8 +58,8 @@ toolchain to the tools.
 5. **Earlier ADRs.** Where ADR-0021, ADR-0022, ADR-0023, ADR-0032, ADR-20261204-1039 and
    ADR-20261205-0519 name `xtask/agent-token.sh`, read the `agent-token` crate. In the key-job
    rule of ADR-20261204-1039 (tidy's `workflow-key-job`), the program that mints is
-   `target/debug/agent-token`, and it replaces the script in the rule's list of harmless
-   programs. A step that names `agent-token` in any other spelling, such as
+   `target/debug/agent-token`, and it joins the script in the rule's list of harmless
+   programs; the script's path stays there, as a step that runs it fails at run time. A step that names `agent-token` in any other spelling, such as
    `cargo run -p agent-token`, is checked as a mint too; only a step that does nothing but
    `cargo build` it is not.
 
