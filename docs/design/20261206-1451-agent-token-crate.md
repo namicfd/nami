@@ -59,7 +59,11 @@ toolchain to the tools.
    ADR-20261205-0519 name `xtask/agent-token.sh`, read the `agent-token` crate. In the key-job
    rule of ADR-20261204-1039 (tidy's `workflow-key-job`), the program that mints is
    `target/debug/agent-token`, and it joins the script in the rule's list of harmless
-   programs; the script's path stays there, as a step that runs it fails at run time. A step that names `agent-token` in any other spelling, such as
+   programs. The script's path stays there: a step that runs it fails at run time, since no
+   file has that path, and `main`'s passing fixture mints with it, which the ratchet holds
+   (ADR-0022). The cost: a later change that puts a file at that path passes the rule with that
+   file unchecked. Dropping the entry takes two pull requests: one that changes the passing
+   fixture to mint with the binary, then one that drops the entry. A step that names `agent-token` in any other spelling, such as
    `cargo run -p agent-token`, is checked as a mint too; only a step that does nothing but
    `cargo build` it is not.
 
