@@ -18,9 +18,6 @@ rustup toolchain has its own, so `components` replaces those programs with the o
 toolchain's own rustfmt archive, pinned by the sha256 that MODULE.bazel gives rules_rust.
 """
 
-# The target of every toolchain: the only one Bazel builds for (bazel/bazel.sh).
-TARGET = "x86_64-unknown-linux-gnu"
-
 # The directory of the rustc-dev component's sources, which only its manifest lists.
 RUSTC_DEV_SOURCES = "lib/rustlib/rustc-src/"
 
@@ -30,14 +27,14 @@ DIST = "https://static.rust-lang.org/dist/"
 def _component_programs(rctx, version, archive, sha256):
     """Unpacks a component archive of `version`; returns its programs by name, as paths."""
     stem = archive.removesuffix(".tar.xz")
-    if stem == archive or not stem.endswith("-{}-{}".format(version, TARGET)):
+    if stem == archive or not stem.endswith("-{}-{}".format(version, rctx.attr.target)):
         fail("{}: {} is no .tar.xz archive of {} for {}".format(
             rctx.attr.name,
             archive,
             version,
-            TARGET,
+            rctx.attr.target,
         ))
-    component = stem.removesuffix("-{}-{}".format(version, TARGET))
+    component = stem.removesuffix("-{}-{}".format(version, rctx.attr.target))
     output = "components/{}/{}".format(version, component)
     rctx.download_and_extract(url = DIST + archive, sha256 = sha256, output = output)
     found = [
@@ -58,7 +55,7 @@ def _rustup_toolchains_impl(rctx):
     names = []
     for label, version in rctx.attr.toolchains.items():
         tools = rctx.path(label).dirname.dirname
-        name = "{}-{}".format(version, TARGET)
+        name = "{}-{}".format(version, rctx.attr.target)
         names.append(name)
         programs = {program.basename: program for program in tools.get_child("bin").readdir()}
         for archive in rctx.attr.components.get(version, []):
@@ -81,7 +78,7 @@ def _rustup_toolchains_impl(rctx):
         excluded += ["toolchains/{}/{}".format(name, path) for path in files]
     if len({name: None for name in names}) != len(names):
         fail("{}: two toolchains share a name: {}".format(rctx.attr.name, names))
-    default = "{}-{}".format(rctx.attr.default, TARGET)
+    default = "{}-{}".format(rctx.attr.default, rctx.attr.target)
     if default not in names:
         fail("{}: the default toolchain {} is none of {}".format(rctx.attr.name, default, names))
     rctx.file("ROOT", "The toolchains are in toolchains/, beside this file.\n")
@@ -121,6 +118,11 @@ rustup_toolchains = repository_rule(
         ),
         "sha256s": attr.string_dict(
             doc = "The sha256 of each archive of `components`: MODULE.bazel's RUST_SHA256S.",
+        ),
+        "target": attr.string(
+            doc = "The target triple of every toolchain, the host's: `x86_64-unknown-linux-gnu` " +
+                  "or the macOS jobs' `aarch64-apple-darwin` (bazel/bazel.sh).",
+            mandatory = True,
         ),
         "toolchains": attr.label_keyed_string_dict(
             doc = "A file in `bin/` of each rules_rust tools repository, and the toolchain's " +

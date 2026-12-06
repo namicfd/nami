@@ -50,6 +50,8 @@ use_repo(
     rust,
     "rust_linux_x86_64__x86_64-unknown-linux-gnu__nightly_tools",
     "rust_linux_x86_64__x86_64-unknown-linux-gnu__stable_tools",
+    "rust_macos_aarch64__aarch64-apple-darwin__nightly_tools",
+    "rust_macos_aarch64__aarch64-apple-darwin__stable_tools",
     "rust_toolchains",
 )
 
@@ -57,23 +59,31 @@ register_toolchains("@rust_toolchains//:all")
 
 # The same two toolchains in a rustup home's layout, for xtask's tests, which run rustup's
 # interface (bazel/rust_tools.bzl): linked from the repositories above, not downloaded again.
+# One per host, Linux's and the macOS jobs'; bazel/xtask.bzl picks the host's.
 rustup_toolchains = use_repo_rule("//bazel:rust_tools.bzl", "rustup_toolchains")
 
-# A program in each of the two tools repositories of rules_rust above.
-RUST_TOOLS = "@rust_linux_x86_64__x86_64-unknown-linux-gnu__{}_tools//:bin/cargo"
+# A program in each tools repository of rules_rust above, by host and channel.
+RUST_TOOLS = "@rust_{}__{}__{}_tools//:bin/cargo"
 
-rustup_toolchains(
-    name = "rustup_toolchains",
-    # rules_rust gives the stable toolchain the nightly's rustfmt (rustfmt_version); rustup's
-    # 1.100.0 has its own.
-    components = {"1.100.0": ["rustfmt-1.100.0-x86_64-unknown-linux-gnu.tar.xz"]},
-    default = "1.100.0",
-    sha256s = RUST_SHA256S,
-    toolchains = {
-        RUST_TOOLS.format("nightly"): "nightly-2026-08-20",
-        RUST_TOOLS.format("stable"): "1.100.0",
-    },
-)
+[
+    rustup_toolchains(
+        name = name,
+        # rules_rust gives the stable toolchain the nightly's rustfmt (rustfmt_version); rustup's
+        # 1.100.0 has its own.
+        components = {"1.100.0": ["rustfmt-1.100.0-{}.tar.xz".format(target)]},
+        default = "1.100.0",
+        sha256s = RUST_SHA256S,
+        target = target,
+        toolchains = {
+            RUST_TOOLS.format(host, target, "nightly"): "nightly-2026-08-20",
+            RUST_TOOLS.format(host, target, "stable"): "1.100.0",
+        },
+    )
+    for name, host, target in [
+        ("rustup_toolchains", "linux_x86_64", "x86_64-unknown-linux-gnu"),
+        ("rustup_toolchains_macos", "macos_aarch64", "aarch64-apple-darwin"),
+    ]
+]
 
 # cargo for crate_universe's splicing: the same version as the build.
 rust_host_tools = use_extension("@rules_rust//rust:extensions.bzl", "rust_host_tools")
@@ -234,13 +244,31 @@ http_file(
           "rustup-init",
 )
 
-# cargo-nextest's release binary, the version .github/actions/setup installs.
+# The same release for the macOS jobs; bazel/xtask.bzl picks one per platform.
+http_file(
+    name = "rustup_macos",
+    executable = True,
+    sha256 = "63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f",
+    url = "https://static.rust-lang.org/rustup/archive/1.29.3/aarch64-apple-darwin/rustup-init",
+)
+
+# cargo-nextest's release binary, the version .github/actions/setup installs. The release
+# publishes no sha256: each is the one of the first download, checked against a second.
 http_archive(
     name = "cargo_nextest",
     build_file_content = 'exports_files(["cargo-nextest"])',
     sha256 = "d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a",
     url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/" +
           "cargo-nextest-0.9.152-x86_64-unknown-linux-gnu.tar.gz",
+)
+
+# The same release for the macOS jobs, whose only macOS build is universal.
+http_archive(
+    name = "cargo_nextest_macos",
+    build_file_content = 'exports_files(["cargo-nextest"])',
+    sha256 = "2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76",
+    url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/" +
+          "cargo-nextest-0.9.152-universal-apple-darwin.tar.gz",
 )
 
 # git, the one program outside the base that xtask's tests run, as Ubuntu 24.04 packages with

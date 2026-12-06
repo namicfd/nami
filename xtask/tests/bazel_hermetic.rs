@@ -6,14 +6,14 @@
 //!   below the scratch parent they are given, dereferenced and with the files' modes and times, and
 //!   leave out their binaries; a declared link that points nowhere fails;
 //! - the test's `PATH` is one directory below `$TEST_TMPDIR`, holding the base programs that
-//!   `HERMETIC_BASE` lists, found on the caller's `PATH`, and the pinned tools; nothing of the
-//!   caller's `PATH` or environment reaches it;
+//!   `HERMETIC_BASE` lists for Linux, found on the caller's `PATH`, and the pinned tools; nothing
+//!   of the caller's `PATH` or environment reaches it;
 //! - rustup's and cargo's homes lie below the scratch directory, and the wrapper fails, naming the
 //!   file, when a cargo configuration lies above it;
 //! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base.
 //!
-//! Bazel runs only on linux-amd64 (`bazel/bazel.sh`), so the wrappers are Linux scripts and this
-//! test runs only there.
+//! This test runs on Linux, with its pinned trees. On macOS the Bazel gate runs the wrappers
+//! themselves (ADR-20261206-1406, point 5).
 #![cfg(target_os = "linux")]
 
 use std::ffi::OsString;
@@ -537,13 +537,17 @@ fn assert_ran_below(test_tmpdir: &Path, parent: &Path) {
     assert!(!scratch.exists(), "the wrapper removes its scratch directory");
 }
 
-/// The programs that `HERMETIC_BASE` in `bazel/hermetic.sh` lists.
+/// The programs that `HERMETIC_BASE` in `bazel/hermetic.sh` lists on Linux: the common list, and
+/// the line that adds Linux's own.
 fn base_list() -> Vec<String> {
     let script = read(&xtask::workspace_root().join(HERMETIC));
-    let start = script.find("HERMETIC_BASE=(").expect("hermetic.sh lists HERMETIC_BASE");
-    let rest = &script[start + "HERMETIC_BASE=(".len()..];
-    let end = rest.find(')').expect("the list ends");
-    let programs: Vec<String> = rest[..end].split_whitespace().map(str::to_owned).collect();
+    let mut programs = Vec::new();
+    for opening in ["HERMETIC_BASE=(", "Linux) HERMETIC_BASE+=("] {
+        let start = script.find(opening).unwrap_or_else(|| panic!("hermetic.sh has {opening}"));
+        let rest = &script[start + opening.len()..];
+        let end = rest.find(')').expect("the list ends");
+        programs.extend(rest[..end].split_whitespace().map(str::to_owned));
+    }
     assert!(programs.iter().any(|program| program == "bash"), "bash is in the base");
     assert!(!programs.iter().any(|program| program == "cpio"), "cpio is not in the base");
     programs

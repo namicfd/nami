@@ -9,17 +9,48 @@ load(":cargo_package.bzl", "HERMETIC", "LINTS", "RUN_BY_WRAPPER")
 # Every xtask test finds the root by these two manifests.
 ROOT_MARKERS = ["//:Cargo.toml", "//xtask:Cargo.toml"]
 
-# The pinned tools of bazel/hermetic.sh, which every xtask test and checkout test gets: git,
-# rustup over the toolchains that rules_rust pins, and cargo-nextest.
-PINNED_TOOLS = [
-    "@cargo_nextest//:cargo-nextest",
-    "@rustup//file",
-    # The markers, whose runfiles paths name the trees for bazel/hermetic.sh, and the trees.
-    "@rustup_toolchains//:ROOT",
-    "@rustup_toolchains//:toolchains",
-    "@test_tools//:ROOT",
-    "@test_tools//:tree",
-]
+# The pinned tools of bazel/hermetic.sh, which every xtask test and checkout test gets, by host:
+# rustup over the toolchains that rules_rust pins, cargo-nextest, and on Linux git. On the macOS
+# jobs' host, git is the base's: a known gap (ADR-20261206-1406).
+_LINUX = struct(
+    nextest = "@cargo_nextest//:cargo-nextest",
+    rustup = "@rustup//file",
+    toolchains = "@rustup_toolchains",
+    git = "@test_tools",
+)
+_MACOS = struct(
+    nextest = "@cargo_nextest_macos//:cargo-nextest",
+    rustup = "@rustup_macos//file",
+    toolchains = "@rustup_toolchains_macos",
+    git = None,
+)
+
+def _pinned(host):
+    """The pinned tools' targets: the markers, whose runfiles paths name the trees, and trees."""
+    tools = [host.nextest, host.rustup]
+    tools += [host.toolchains + "//:ROOT", host.toolchains + "//:toolchains"]
+    if host.git:
+        tools += [host.git + "//:ROOT", host.git + "//:tree"]
+    return tools
+
+def _options(host):
+    """bazel/hermetic.sh's options that name the host's pinned tools."""
+    options = [
+        "--toolchains",
+        "$(rootpath {}//:ROOT)".format(host.toolchains),
+        "--rustup",
+        "$(rootpath {})".format(host.rustup),
+        "--nextest",
+        "$(rootpath {})".format(host.nextest),
+    ]
+    if host.git:
+        options += ["--tools", "$(rootpath {}//:ROOT)".format(host.git)]
+    return options
+
+PINNED_TOOLS = select({
+    "@platforms//os:macos": _pinned(_MACOS),
+    "//conditions:default": _pinned(_LINUX),
+})
 
 # The C toolchain that the build links with, for a test whose cargo links a binary: its compiler
 # goes on the test's PATH as `cc` (bazel/hermetic.sh), a known gap until gcc is pinned.
@@ -34,21 +65,13 @@ def hermetic_options(cc = False):
     Returns:
         the options, ending with `--`.
     """
-    options = [
-        # The scratch directory, with the copy of the checkout and cargo's and rustup's homes:
-        # below /tmp, never below the output base, which may lie below a home or a checkout
-        # whose cargo configuration cargo would read.
-        "--scratch-parent",
-        "/tmp",
-        "--tools",
-        "$(rootpath @test_tools//:ROOT)",
-        "--toolchains",
-        "$(rootpath @rustup_toolchains//:ROOT)",
-        "--rustup",
-        "$(rootpath @rustup//file)",
-        "--nextest",
-        "$(rootpath @cargo_nextest//:cargo-nextest)",
-    ]
+    # The scratch directory, with the copy of the checkout and cargo's and rustup's homes: below
+    # /tmp, never below the output base, which may lie below a home or a checkout whose cargo
+    # configuration cargo would read.
+    options = ["--scratch-parent", "/tmp"] + select({
+        "@platforms//os:macos": _options(_MACOS),
+        "//conditions:default": _options(_LINUX),
+    })
     if cc:
         options += ["--cc", "$(CC)"]
     return options + ["--"]

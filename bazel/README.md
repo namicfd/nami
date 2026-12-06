@@ -299,9 +299,16 @@ cached (an undone edit, or a tree another worktree passed) 4.4 to 6.7 s, against
 xtask's tests find the root from the current directory, walk the tree and reject symlinks, and
 they assume nextest's process per test. `xtask_test.sh` copies the test's declared data into a
 real tree and runs each test in a process of its own. It and `checkout_test.sh` copy with
-coreutils, findutils and sed alone (`cp -L --parents`, after `mkdir -p` of the directories), the
-same way for every target, so they need no `cpio`. A declared file whose link points nowhere
-fails the copy, naming the file, rather than going missing from it.
+`find`, `mkdir -p` and `cp -p` alone, file by file (`hermetic_copy`), the same way for every
+target, so they need no `cpio`. A declared file whose link points nowhere fails the copy, naming
+the file, rather than going missing from it.
+
+The wrappers and `bazel/hermetic.sh` run on Linux and on the macOS jobs' aarch64 macOS, whose
+bash is 3.2 and whose tools are BSD's. So they keep to what both have: no `mapfile`, `${x^^}`,
+`sed -z`, `xargs -r` or `cp --parents`, every step that can fail a simple command (bash 3.2
+applies `set -e` to nothing else), and an array that may be empty expanded as
+`${a[@]+"${a[@]}"}`. BSD `xargs -I` replaces at most 255 bytes, so a test name longer than that
+would not run on macOS, and `xtask_test.sh` fails it as one that left no log.
 
 Every xtask test and checkout test (tidy, `fmt_check`) runs in the hermetic environment of
 `bazel/hermetic.sh` (ADR-20261206-1406), and so is cached and rerun only when a declared input
@@ -316,21 +323,23 @@ or a pin changes:
   variables each pinned tool needs to find its own files.
 - **A `PATH` of one directory** below `TEST_TMPDIR`, with links to the base and the pinned tools
   and nothing else:
-  - the base: coreutils, findutils, grep, sed, bash and `sh` (the fake programs of xtask's tests
-    start with `#!/bin/sh`, and the hook runs `sh`), from the machine, which must have glibc 2.39 or later
-    (Ubuntu 24.04's); the wrapper checks it;
-  - git, from the Ubuntu packages of `@test_tools` (`bazel/debs.bzl`), with the libraries it
-    needs beyond glibc;
-  - rustup 1.29.3 (`@rustup`) and its proxies (`cargo`, `rustc`, `rustfmt`, `cargo-clippy` and
-    the rest), over a rustup home whose only toolchains are the two that rules_rust pins,
-    1.100.0 (the default) and nightly-2026-08-20 (`@rustup_toolchains`,
-    `bazel/rust_tools.bzl`). rustup cannot install another: `RUSTUP_AUTO_INSTALL=0`, and its
-    download addresses do not resolve;
-  - cargo-nextest (`@cargo_nextest`);
+  - the base, from the machine (`HERMETIC_BASE`): coreutils' POSIX programs, find, xargs,
+    grep, sed, bash and `sh` (the fake programs of xtask's tests start with `#!/bin/sh`, and the
+    hook runs `sh`), and a sha256 tool for the hook: `sha256sum` on Linux, `shasum` on macOS.
+    On Linux the machine must have glibc 2.39 or later (Ubuntu 24.04's), which the wrapper
+    checks; on macOS the base is the image's BSD programs and bash 3.2, and also git;
+  - on Linux, git, from the Ubuntu packages of `@test_tools` (`bazel/debs.bzl`), with the
+    libraries it needs beyond glibc. On macOS git is the image's, a known gap (#606);
+  - rustup 1.29.3 (`@rustup`, `@rustup_macos`) and its proxies (`cargo`, `rustc`, `rustfmt`,
+    `cargo-clippy` and the rest), over a rustup home whose only toolchains are the two that
+    rules_rust pins for the host, 1.100.0 (the default) and nightly-2026-08-20
+    (`@rustup_toolchains`, `@rustup_toolchains_macos`, `bazel/rust_tools.bzl`). rustup cannot
+    install another: `RUSTUP_AUTO_INSTALL=0`, and its download addresses do not resolve;
+  - cargo-nextest (`@cargo_nextest`, `@cargo_nextest_macos`);
   - for `task_passes` alone, whose nextest links a fixture crate, `cc`: the compiler of Bazel's
-    C toolchain, the host's gcc, which the build links every crate with. A known gap, which the
-    task `hermetic-c-toolchain` closes by pinning gcc, binutils and libc6-dev for the build and
-    the tests together.
+    C toolchain, the host's (gcc on Linux, Apple's clang on macOS), which the build links every
+    crate with. A known gap, which the task `hermetic-c-toolchain` closes on Linux by pinning
+    gcc, binutils and libc6-dev for the build and the tests together.
 
 `unit_test` runs all but 6 unit tests over the tooling files, never crate code;
 `unit_test_tree` runs those 6, which read the whole checkout. `xtask/tests/bazel_hermetic.rs`
@@ -359,9 +368,9 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | Crates | `Cargo.lock`, then `MODULE.bazel.lock` | `cargo update`; the next build updates the lock |
 | dylint driver | `MODULE.bazel` (`crate.spec`), `bazel/dylint/out_dir/extra_symbols.rs` | the versions, then regenerate the file: build once with the annotation's `gen_build_script = "off"` removed and copy `OUT_DIR/extra_symbols.rs` |
 | cargo-deny | `MODULE.bazel` (`cargo_deny`, `cargo_deny_macos`) | each release URL and its `.sha256`, the version `.github/actions/setup` installs |
-| rustup | `MODULE.bazel` (`rustup`) | the version in the URL, and `rustup-init.sha256` beside it |
-| The tests' rustup toolchains | `MODULE.bazel` (`rustup_toolchains`) | follow the Rust toolchains above; a component archive that replaces rules_rust's programs (today 1.100.0's rustfmt) needs its version and its sha256 in `RUST_SHA256S` |
-| cargo-nextest | `MODULE.bazel` (`cargo_nextest`) | the release URL, the version `.github/actions/setup` installs; the release publishes no sha256, so put a wrong one and copy the one Bazel's fetch error reports, then check it against a second download |
+| rustup | `MODULE.bazel` (`rustup`, `rustup_macos`) | the version in each URL, and the `rustup-init.sha256` beside it |
+| The tests' rustup toolchains | `MODULE.bazel` (`rustup_toolchains`, `rustup_toolchains_macos`) | follow the Rust toolchains above; a component archive that replaces rules_rust's programs (today 1.100.0's rustfmt) needs its version and its sha256 in `RUST_SHA256S` |
+| cargo-nextest | `MODULE.bazel` (`cargo_nextest`, `cargo_nextest_macos`) | each release URL (macOS's is `universal-apple-darwin`), the version `.github/actions/setup` installs; the release publishes no sha256, so download the archive twice, check that both sha256s agree, and pin that one |
 | git and its libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `test_tools`) | a newer snapshot, then each package's `Filename` and `SHA256` from that snapshot's `dists/noble-updates/main/binary-amd64/Packages.xz` (or `noble`'s, `noble-security`'s); a library git newly loads (`readelf -d`, `NEEDED`) gets a package of its own |
 | git dependencies | `Cargo.lock` (commit) | through cargo, as above |
 
@@ -381,8 +390,8 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 - **Not hermetic:** taskui's tests (the host's Vulkan driver and fonts, until the task
   `hermetic-taskui-lavapipe`), the git fetches of `@crate_sources` (the host's `git`; integrity
   from the commit hash), `task_passes`'s `cc` and every Rust link action of the build (the
-  host's gcc, binutils and C library files, until the task `hermetic-c-toolchain`), and the
-  base, which comes from the machine (`bazel/hermetic.sh`).
+  host's gcc, binutils and C library files, until the task `hermetic-c-toolchain`), the base,
+  which comes from the machine (`bazel/hermetic.sh`), and on macOS the image's git (#606).
 - **Bazel's test runner keeps Bazel's `PATH`.** Its own scripts (`test-setup.sh`,
   `generate-xml.sh`) need `bash` and coreutils; the wrappers give the test program its own
   `PATH` (ADR-20261206-1406). A test rule written without a wrapper is caught in review until
