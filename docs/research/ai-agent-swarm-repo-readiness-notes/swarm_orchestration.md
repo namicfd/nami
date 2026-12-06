@@ -22,7 +22,7 @@ The best-documented large runs are Anthropic's C compiler (16 agents, about $20k
   - Its generated code is "less efficient code than GCC with all optimizations _disabled_".
   - Code quality is "nowhere near the quality of what an expert Rust programmer might produce".
   - New features frequently broke existing functionality until CI was added late in the project.
-  
+
   — [Anthropic Engineering](https://www.anthropic.com/engineering/building-c-compiler)
 - [FACT] The Linux kernel phase broke parallelism. Agents "would hit the same bug, fix that bug, and then overwrite each other's changes", and adding agents didn't help. The fix was to use GCC as an oracle: compile a random subset of kernel files with GCC and the rest with Claude's compiler, then delta-debug the failing combinations. Each agent could then chase a different bug — [Anthropic Engineering](https://www.anthropic.com/engineering/building-c-compiler)
 - [FACT] On model progression, Opus 4 was "barely capable", Opus 4.5 passed test suites but couldn't compile large real projects, and Opus 4.6 "nearly reached the limits of Opus's abilities" — [Anthropic Engineering](https://www.anthropic.com/engineering/building-c-compiler)
@@ -34,14 +34,14 @@ The best-documented large runs are Anthropic's C compiler (16 agents, about $20k
   - Java LSP: 7.4K commits, 550K LoC.
   - Windows 7 emulator: 14.6K commits, 1.2M LoC.
   - Excel clone: 12K commits, 1.6M LoC.
-  
+
   — [Cursor blog](https://cursor.com/blog/scaling-agents)
 - [FACT] From a Simon Willison interview with Wilson Lin (Jan 23, 2026):
   - About 2,000 agents ran concurrently at peak, producing "thousands of commits per hour" and about 30,000 commits in total.
   - About 300 agents ran per large machine, which worked because agents "spend a lot of time thinking".
   - Runs cannot be steered once started ("there's actually no way to steer it"). The longest runs lasted about a week.
   - No cost figure was disclosed.
-  
+
   — [Simon Willison](https://simonwillison.net/2026/jan/23/fastrender)
 - [FACT] Agents chose nearly all Cargo dependencies (Skia, HarfBuzz). They vendored and modified Taffy, which was not intended, and pulled in QuickJS as a stopgap. JS was feature-flagged off at the demo — [Simon Willison](https://simonwillison.net/2026/jan/23/fastrender)
 - [FACT/SECONDARY] Critics report the repo did not compile ("could not compile 'fastrender' (lib) due to 34 previous errors") and that GitHub Actions on main were failing. Some developers did get it to build after fixes — [The Register opinion, Jan 26, 2026](https://www.theregister.com/2026/01/26/cursor_opinion/); [The Register news, Jan 22, 2026](https://www.theregister.com/2026/01/22/cursor_ai_wrote_a_browser/). Lin's own position is that a "stable rate of errors" fixed within a few commits was an acceptable trade-off for throughput — [Simon Willison](https://simonwillison.net/2026/jan/23/fastrender)
@@ -57,7 +57,7 @@ The best-documented large runs are Anthropic's C compiler (16 agents, about $20k
   - Jan 1, 2026: Gas Town open-sourced.
   - Mar 2026: "Wasteland", a federated wanted-board of Gas Towns, launched (now retired).
   - Apr 2026: Gas Town v1.0 ("From Clown Show to v1.0"), then "Welcome to Gas City".
-  
+
   Gas Town is "now retired" and succeeded by Gas City, an SDK of reusable parts that "can run hundreds of concurrent agents". The original could run "dozens of parallel agents". Yegge: "Beads outlived Gas Town. I still use it every day" — [yegge.ai/gastown](https://yegge.ai/gastown); [search summary of Yegge page](https://yegge.ai/gastown)
 - [FACT] Gas Town itself was built in "17 days, 75k lines of code, 2000 commits" (Yegge quoted) — [Maggie Appleton](https://maggieappleton.com/gastown)
 - [OPINION/SECONDARY] Cost and quality critiques:
@@ -73,14 +73,14 @@ The best-documented large runs are Anthropic's C compiler (16 agents, about $20k
   - An initializer agent writes `init.sh`, a progress log and a JSON feature list (over 200 features for a claude.ai clone, each `passes:false`).
   - Coding agents then do one feature per session, may only flip `passes`, and it is "unacceptable to remove or edit tests".
   - JSON was chosen because models are less likely to clobber it than Markdown.
-  
+
   — [Anthropic Engineering](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)
 - [FACT] Failure modes it documents:
   - Declaring victory early or one-shotting.
   - A later agent seeing progress and stopping.
   - Leaving a broken or undocumented state.
   - Marking features done after only unit tests or curl, which missed end-to-end failures.
-  
+
   — [Anthropic Engineering](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)
 
 **Codex cloud, Devin, Factory (thin, mostly secondary sources)**
@@ -121,19 +121,19 @@ Fine-grained locking and dedicated integrator agents created bottlenecks. Empiri
   - The cycle is: work, pull, merge, push, remove lock.
   - "Merge conflicts are frequent, but Claude is smart enough to figure that out."
   - There was no orchestrator agent and no inter-agent messaging. Each agent picks "the next most obvious" problem.
-  
+
   — [Anthropic Engineering](https://www.anthropic.com/engineering/building-c-compiler)
 - [FACT] Cursor tried three designs:
   1. A flat structure with a shared file and locks failed. Locks were held too long or never released, agents crashed while holding locks, and the system was brittle. "Twenty agents ran at the throughput of two or three."
   2. Optimistic concurrency control (writes fail if state changed since the last read) was more robust, but agents became risk-averse, avoided hard tasks and churned on small safe changes.
   3. A planner/worker/judge hierarchy worked best.
-  
+
   A dedicated integrator role for quality control and conflict resolution "created more bottlenecks than it solved", and workers could handle conflicts themselves — [Cursor blog](https://cursor.com/blog/scaling-agents)
 - [FACT] Lin says "most commits do not have merge conflicts" because planners split work into largely non-overlapping scopes and commits touch different files at different times. Work was later split into multiple streams, each with its own harness on a separate machine — [Simon Willison](https://simonwillison.net/2026/jan/23/fastrender)
 - [FACT] OpenAI:
   - Each git worktree can boot its own app instance plus an ephemeral observability stack (logs and metrics queryable via LogQL and PromQL), and Chrome DevTools Protocol lets agents drive the UI.
   - Merge gates are minimal, PRs are short-lived, and flaky tests are usually rerun rather than blocking. The team calls this irresponsible at low throughput but "often the right tradeoff" at agent throughput.
-  
+
   — [OpenAI](https://openai.com/index/harness-engineering/)
 - [FACT] Gas Town uses a "Refinery", a merge-queue processor that "serializes merges so nothing collides", and a "Witness" patrol agent that watches workers ("polecats") — [yegge.ai/gastown](https://yegge.ai/gastown). [SECONDARY] A third-party write-up says the Refinery is a Bors-style bisecting merge queue, and that most of Gas Town's engineering effort went into the Refinery, Witness and Deacon rather than into the workers — [search summary citing augusteo.com](https://www.augusteo.com/blog/inside-gas-town/). [OPINION] Appleton notes the Refinery can "re-imagine" an implementation when conflicts get hairy — [Maggie Appleton](https://maggieappleton.com/gastown)
 - [FACT] Beads (current README):
@@ -144,7 +144,7 @@ Fine-grained locking and dedicated integrator agents created bottlenecks. Empiri
   - `.beads/issues.jsonl` is now only an export, "not the source of truth".
   - "Memory decay" summarizes old closed tasks. `bd prime` injects workflow context and memories.
   - About 29k stars, MIT licence.
-  
+
   — [GitHub steveyegge/beads](https://github.com/steveyegge/beads)
 - [FACT] Claude Code agent teams (experimental, behind `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`):
   - A lead plus teammates, each a separate Claude instance with its own context.
@@ -153,20 +153,20 @@ Fine-grained locking and dedicated integrator agents created bottlenecks. Empiri
   - Hooks act as quality gates: `TeammateIdle`, `TaskCreated` and `TaskCompleted`, where exit code 2 blocks the action and sends feedback.
   - Limitations: no nested teams, one team per session, task status "can lag" and block dependents, and no resumption of in-process teammates.
   - The docs warn: "Two teammates editing the same file leads to overwrites. Break the work so each teammate owns a different set of files." Worktrees are documented as the manual parallel option.
-  
+
   — [Claude Code docs: agent teams](https://code.claude.com/docs/en/agent-teams)
 - [FACT] AgenticFlict (Ogenrwot and Businge, arXiv 2604.03551, Apr 2026, AIware 2026):
   - 142K+ agent PRs from 59K+ repos, of which 107K+ went through deterministic merge simulation.
   - 27.67% had merge conflicts (29K+ PRs), with 336K+ conflict regions.
   - Rates vary across agents, but per-agent figures were not in the abstract.
-  
+
   — [arXiv 2604.03551](https://arxiv.org/abs/2604.03551). [SECONDARY] A blog claims Claude Code's rate is 25.93% and cross-agent conflicts run about 2x same-agent ones; I could not verify either — [search summary](https://codex.danielvaughan.com/2026/07/28/agent-pr-merge-conflicts-concurrent-coding-agents-codex-cli-worktree-isolation-coordination-defence/)
 - [FACT] CooperBench (arXiv 2601.13295, ICLR 2026):
   - Two agents each implement features that are independent but could conflict.
   - The abstract reports an average 30% drop in success versus solo. The body reports GPT-5 and Sonnet 4.5 pairs at about 25%, roughly 50% below solo; the two figures may measure different things.
   - Agents spend up to 20% of their budget on communication, which cuts merge conflicts but does not raise success.
   - Agents rarely showed role division or negotiation spontaneously.
-  
+
   — [arXiv 2601.13295](https://arxiv.org/html/2601.13295); [Stanford HAI](https://hai.stanford.edu/news/ai-coding-agents-fail-at-teamwork)
 - [FACT/SECONDARY] "Passes Alone, Fails Together" (arXiv 2609.25396) benchmarks semantic conflicts, where patches pass individually but fail once merged. A separate SBES 2026 study of 14,960 conflicting merges found that resolution in agent-authored PRs is "overwhelmingly human-driven" — [arXiv 2609.25396](https://arxiv.org/pdf/2609.25396); [SBES 2026 paper](https://cbsoft.sbc.org.br/2026/data/papers/sbes/How%20AI%20Coding%20Agents%20Resolve%20Merge%20Conflicts%20An%20Empirical%20Study.pdf) (both from search snippets only; full text not read)
 
@@ -196,14 +196,14 @@ A shallow hierarchy works best: planners (recursive), stateless workers that don
   - Planners explore the codebase, create tasks, and can spawn sub-planners.
   - Workers complete tasks without coordinating with each other.
   - A judge decides at the end of each cycle whether to continue, and the next iteration starts fresh.
-  
+
   — [Cursor blog](https://cursor.com/blog/scaling-agents)
 - [FACT/OPINION] Cursor on models per role:
   - GPT-5.2 was better at extended autonomous work and at planning, even compared with GPT-5.1-Codex.
   - Opus 4.5 "tended to stop early and take shortcuts".
   - The team now picks a model per role.
   - "The harness and models matter, but the prompts matter more."
-  
+
   — [Cursor blog](https://cursor.com/blog/scaling-agents)
 - [FACT] Cursor's open problems: planners should wake when their tasks finish, agents sometimes run far too long, and "periodic fresh restarts are still needed to combat drift and tunnel vision" — [Cursor blog](https://cursor.com/blog/scaling-agents)
 - [FACT] The C compiler used specialized parallel agents for:
@@ -212,13 +212,13 @@ A shallow hierarchy works best: planners (recursive), stateless workers that don
   - Efficiency of the compiled output.
   - A "Rust developer"-style critic making structural and code-quality changes.
   - Documentation.
-  
+
   — [Anthropic Engineering](https://www.anthropic.com/engineering/building-c-compiler)
 - [FACT] OpenAI:
   - Codex reviews its own changes, requests agent reviews locally and in the cloud, and loops until reviewers are satisfied (a "Ralph Wiggum Loop"). Review is "agent-to-agent"; humans may review but are not required to.
   - A recurring "doc-gardening" agent opens fix-up PRs for stale docs.
   - Background tasks scan for deviations from "golden principles", update quality grades, and open refactoring PRs.
-  
+
   — [OpenAI](https://openai.com/index/harness-engineering/)
 - [FACT] Gas Town roles:
   - Mayor: talks to the human and never writes code.
@@ -226,7 +226,7 @@ A shallow hierarchy works best: planners (recursive), stateless workers that don
   - Witness: patrols the workers.
   - Refinery: merge queue.
   - Formulas: work templates.
-  
+
   — [yegge.ai/gastown](https://yegge.ai/gastown); [Maggie Appleton](https://maggieappleton.com/gastown). [OPINION] "Giving each agent a single job means you can prompt them more precisely" — [Maggie Appleton](https://maggieappleton.com/gastown)
 - [FACT] Claude Code agent teams support reusable role definitions (for example security-reviewer or test-runner) via subagent definition files. Parallel review splits lenses (security, performance, test coverage), and "competing hypotheses" debugging uses adversarial teammates. The docs recommend 3–5 teammates and 5–6 tasks per teammate; "Three focused teammates often outperform five scattered ones" — [Claude Code docs](https://code.claude.com/docs/en/agent-teams)
 - [FACT] Anthropic's Nov 2025 harness post lists as open research whether a single general agent beats a multi-agent setup with specialized testing, QA or cleanup agents — [Anthropic Engineering](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)
@@ -266,7 +266,7 @@ How good the verifier is sets the ceiling for the whole swarm. Carlini: "the tas
   - A `--fast` option runs a 1% or 10% random sample, deterministic per agent but random across VMs.
   - Agents maintain extensive READMEs and progress files.
   - The author was "writing this test harness for Claude and not for myself".
-  
+
   — [Anthropic Engineering](https://www.anthropic.com/engineering/building-c-compiler)
 - [FACT] Regressions were frequent until a CI pipeline was added late so that new commits couldn't break existing code. Parallelism only worked once there were many independent failing tests; one shared failure (the kernel) caused agents to collide until GCC was used as a differential oracle with delta debugging — [Anthropic Engineering](https://www.anthropic.com/engineering/building-c-compiler)
 - [FACT] FastRender's oracles were rustc compilation, screenshots compared to golden samples, progress diffs, and specs vendored as git submodules (WHATWG, CSSWG, TC39) that agents cited in comments. Vision models consumed the screenshots — [Simon Willison](https://simonwillison.net/2026/jan/23/fastrender)
@@ -275,13 +275,13 @@ How good the verifier is sets the ceiling for the whole swarm. Carlini: "the tas
   - Lint error messages contain remediation instructions for the agent.
   - The team enforces invariants, not implementations.
   - Linters and CI also verify the docs knowledge base is current and cross-linked.
-  
+
   — [OpenAI](https://openai.com/index/harness-engineering/)
 - [FACT] Anthropic's harness post:
   - JSON feature lists with `passes` flags; agents are forbidden from removing or editing tests.
   - End-to-end browser testing (Puppeteer MCP) substantially improved bug detection compared with unit tests or curl.
   - Each session starts by running `init.sh` and a basic end-to-end check.
-  
+
   — [Anthropic Engineering](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)
 - [FACT] Claude Code hooks can enforce gates. A `TaskCompleted` hook exiting with code 2 blocks completion and returns feedback, which can be used to require tests to pass before a task is marked done — [Claude Code docs](https://code.claude.com/docs/en/agent-teams)
 - [OPINION] "For autonomous systems, it is easy to see tests pass and assume the job is done, when this is rarely the case" — [Anthropic Engineering](https://www.anthropic.com/engineering/building-c-compiler)
@@ -320,7 +320,7 @@ Design and planning become the bottleneck. Drift and slop are handled by periodi
   - Anything not in the repo (Slack, Google Docs) is "effectively invisible" to agents.
   - A single large AGENTS.md failed: it crowded context, rotted and couldn't be mechanically checked. It was replaced by an AGENTS.md of about 100 lines that acts as a table of contents, with a structured `docs/` directory (design-docs, exec-plans with progress and decision logs, product-specs, references, quality and reliability) as the system of record.
   - Open question: how architectural coherence evolves over years.
-  
+
   — [OpenAI](https://openai.com/index/harness-engineering/)
 - [FACT] OpenAI spent 20% of the week on manual slop cleanup before automating garbage collection — [OpenAI](https://openai.com/index/harness-engineering/)
 - [FACT] Cursor's Solid-to-React migration passed CI but "still needed careful review". Too little structure causes "conflicts, duplicated work, and drift"; too much causes fragility. Fresh restarts are needed against drift — [Cursor blog](https://cursor.com/blog/scaling-agents)
@@ -333,7 +333,7 @@ Design and planning become the bottleneck. Drift and slop are handled by periodi
   - The lead may start implementing itself or declare the work done early.
   - Teammates may stop on errors.
   - Start with research or review before parallel implementation.
-  
+
   — [Claude Code docs](https://code.claude.com/docs/en/agent-teams)
 - [FACT] On safety and cost, the C compiler loop ran with `--dangerously-skip-permissions` inside containers, and an agent killed its own harness with `pkill -9 bash` — [Anthropic Engineering](https://www.anthropic.com/engineering/building-c-compiler)
 - [OPINION/SECONDARY] Public scepticism of showcase claims: "check the repo before believing the hype" — [The Register, Jan 26, 2026](https://www.theregister.com/2026/01/26/cursor_opinion/)

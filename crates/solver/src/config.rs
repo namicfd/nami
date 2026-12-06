@@ -470,7 +470,10 @@ impl fmt::Display for Value {
             // Debug writes the shortest digits that read back to the same bits, and always a
             // decimal point or an exponent, so that the text reads back as a float.
             Self::Float(float) => {
-                assert!(!float.is_nan(), "the parser refuses NaN (ADR-0005)");
+                assert!(
+                    float.is_finite() || float.is_infinite(),
+                    "the parser refuses NaN (ADR-0005)"
+                );
                 write!(f, "{float:?}")
             }
             Self::Boolean(boolean) => write!(f, "{boolean}"),
@@ -1023,7 +1026,7 @@ fn parse_scalar(token: &str, place: Place<'_>) -> Result<Value, ConfigError> {
         }
     };
     if let Value::Float(float) = value {
-        assert!(!float.is_nan(), "NaN is always a bug (ADR-0005)");
+        assert!(float.is_finite() || float.is_infinite(), "NaN is always a bug (ADR-0005)");
     }
     Ok(value)
 }
@@ -1110,7 +1113,7 @@ fn digits_hold(text: &str) -> bool {
 fn resolve(key: &Key, entry: &Entry<'_>) -> Result<Value, ConfigError> {
     assert_eq!(key.name, entry.name, "an entry is resolved against its own key");
     if let Value::Float(float) = entry.value {
-        assert!(!float.is_nan(), "parse_scalar refuses NaN (ADR-0005)");
+        assert!(float.is_finite() || float.is_infinite(), "parse_scalar refuses NaN (ADR-0005)");
     }
     let Wording { expectation, fix } = key.kind.wording();
     if !key.kind.type_holds(&entry.value) {

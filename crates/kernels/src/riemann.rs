@@ -9,6 +9,7 @@
 //! The local Lax-Friedrichs (LLF, or Rusanov) flux is implemented once, for every system with
 //! wave-speed bounds (ADR-0037, point 2).
 
+use crate::math;
 use crate::system::{EquationSystem, WaveSpeedBounds};
 
 /// The numerical flux at a face for the equation system `E`.
@@ -37,7 +38,7 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
         debug_assert!(speeds.slowest.is_finite(), "the fan's slowest bound must be finite");
         debug_assert!(speeds.fastest.is_finite(), "the fan's fastest bound must be finite");
         debug_assert!(speeds.slowest <= speeds.fastest, "the fan's bounds must be ordered");
-        let speed = speeds.slowest.abs().max(speeds.fastest.abs());
+        let speed = math::max(speeds.slowest.abs(), speeds.fastest.abs());
         debug_assert!(
             speed >= E::signal_speed_max(left, parameters),
             "the LLF speed must bound the left state's signal speed",

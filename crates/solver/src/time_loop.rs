@@ -52,6 +52,7 @@ use base::index::{CellCount, CellIndex, CellSlice, CellSliceMut};
 use base::rows::{AxisExtent, Extents, RowPosition, Rows, RowsMut, VariableIndex};
 use kernels::coordinates::CellPosition;
 use kernels::integrator::{Stage, combine_registers};
+use kernels::math;
 use kernels::reconstruct::Reconstruction as _;
 use kernels::reduce::all_finite;
 use kernels::riemann::RiemannSolver;
@@ -412,7 +413,10 @@ impl<P: Problem> Solver<P> {
         }
         // A tiny end time over a huge time step underflows to zero steps; the run then takes one
         // step of the end time's length, so that quotient is not checked from below.
-        assert!(!steps_needed.is_nan(), "a positive end time over a positive step is a number");
+        assert!(
+            steps_needed.is_finite() || steps_needed.is_infinite(),
+            "a positive end time over a positive step is a number"
+        );
         assert!(end > 0.0, "the settings hold a positive end time");
         Ok(())
     }
@@ -517,7 +521,7 @@ impl<P: Problem> Solver<P> {
         let remaining = end - self.time;
         let reaches_end = remaining <= time_step_cfl || self.time + time_step_cfl >= end;
         let (time_step, time_next) = if reaches_end {
-            (remaining.min(time_step_cfl), end)
+            (math::min(remaining, time_step_cfl), end)
         } else {
             (time_step_cfl, self.time + time_step_cfl)
         };
@@ -573,7 +577,10 @@ impl<P: Problem> Solver<P> {
             );
         }
         let time_step = courant * spacing / speed;
-        assert!(!time_step.is_nan(), "a positive speed gives a time step that is a number");
+        assert!(
+            time_step.is_finite() || time_step.is_infinite(),
+            "a positive speed gives a time step that is a number"
+        );
         if time_step > 0.0 {
             assert!(time_step.is_infinite(), "a positive time step that is refused overflowed");
             format!(
@@ -1047,19 +1054,22 @@ fn signal_speed_max<C: Combination>(state: &Pool, frame: &Frame<C>) -> f64 {
     for (_, block) in state.blocks() {
         let extents = block.layout().shape().extents();
         let rows = block.state();
-        for row in interior_positions(extents) {
-            for along_x in interior(extents.row) {
-                let cell = CellPosition { row, along_x };
-                let conserved = SystemOf::<C>::conserved_load(|index| gather(rows, index, cell));
-                let primitive = SystemOf::<C>::primitive_from_conserved(conserved, &frame.global);
-                let face = primitive.to_face_frame(frame.direction);
-                let speed = SystemOf::<C>::signal_speed_max(face, &frame.face);
-                assert!(speed >= 0.0, "a bound on the signal speed is not negative: {speed}");
-                speed_max = speed_max.max(speed);
-            }
+        let cells = interior_positions(extents).flat_map(|row| {
+            interior(extents.row).map(move |along_x| CellPosition { row, along_x })
+        });
+        for cell in cells {
+            let conserved = SystemOf::<C>::conserved_load(|index| gather(rows, index, cell));
+            let primitive = SystemOf::<C>::primitive_from_conserved(conserved, &frame.global);
+            let face = primitive.to_face_frame(frame.direction);
+            let speed = SystemOf::<C>::signal_speed_max(face, &frame.face);
+            assert!(speed >= 0.0, "a bound on the signal speed is not negative: {speed}");
+            speed_max = if speed > speed_max { speed } else { speed_max };
         }
     }
-    assert!(!speed_max.is_nan(), "the largest signal speed is a number");
+    assert!(
+        speed_max.is_finite() || speed_max.is_infinite(),
+        "the largest signal speed is a number"
+    );
     speed_max
 }
 
