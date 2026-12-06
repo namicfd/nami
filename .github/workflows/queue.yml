@@ -78,9 +78,9 @@ jobs:
   #   the issue;
   # - no cache is restored (rule 5). Main's caches are written by jobs without a key, which run
   #   the build scripts and tests of code that no human may have read, so the job does not use
-  #   ./.github/actions/setup. It builds xtask from a clean checkout, with the toolchain that
-  #   rust-toolchain.toml pins and the crates that Cargo.lock pins, and needs no cargo tools:
-  #   openssl, curl, jq and gh are the runner's.
+  #   ./.github/actions/setup. It builds xtask and `agent-token` from a clean checkout, with the
+  #   toolchain that rust-toolchain.toml pins and the crates that Cargo.lock pins, and needs no
+  #   cargo tools: curl and gh are the runner's.
   queue-failure:
     name: file queue failure
     if: >-
