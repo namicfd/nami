@@ -1446,6 +1446,10 @@ mod tests {
     use crate::tidy::scratch::Scratch;
 
     /// `ExitCode` has no equality, so compare what it prints.
+    ///
+    /// # Symmetric
+    ///
+    /// It compares the two codes for equality, which does not depend on their order.
     fn exits_with(code: ExitCode, expected: ExitCode) -> bool {
         format!("{code:?}") == format!("{expected:?}")
     }

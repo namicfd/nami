@@ -393,7 +393,7 @@ impl<P: Perturbation> Scheme for Exact<P> {
             .iter()
             .flat_map(|setup| rotations.map(|rotation| Profile { shape: setup.shape, rotation }));
         let found = candidates.into_iter().find(|candidate| {
-            let moved = initial(candidate.shape, candidate.rotation, cells);
+            let moved = initial(*candidate, cells);
             let bits = moved.averages().iter().map(|average| average.to_bits());
             bits.eq(averages.iter().map(|average| average.to_bits()))
         });

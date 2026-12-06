@@ -734,9 +734,14 @@ mod tests {
         }
     }
 
-    /// An axis of `interior` cells with `ghosts` ghost cells on each side.
-    fn axis(interior: u32, ghosts: u32) -> AxisExtent {
-        AxisExtent { interior: CellCount::new(interior), ghosts: CellCount::new(ghosts) }
+    /// An axis of `interior` cells without ghost cells.
+    fn axis(interior: u32) -> AxisExtent {
+        AxisExtent { interior: CellCount::new(interior), ghosts: CellCount::new(0) }
+    }
+
+    /// An axis of `interior` cells with one ghost cell on each side.
+    fn ghosted(interior: u32) -> AxisExtent {
+        AxisExtent { interior: CellCount::new(interior), ghosts: CellCount::new(1) }
     }
 
     /// Three blocks of different shapes:
@@ -746,9 +751,9 @@ mod tests {
     /// - a row of 661 cells with one ghost cell on each side, one variable: 663 values, more than
     ///   the writer's buffer holds and not a multiple of it.
     fn layouts() -> Box<[BlockLayout]> {
-        let row = Extents { row: axis(4, 1), along_y: axis(1, 0), along_z: axis(1, 0) };
-        let plane = Extents { row: axis(2, 0), along_y: axis(3, 0), along_z: axis(1, 0) };
-        let long = Extents { row: axis(661, 1), along_y: axis(1, 0), along_z: axis(1, 0) };
+        let row = Extents { row: ghosted(4), along_y: axis(1), along_z: axis(1) };
+        let plane = Extents { row: axis(2), along_y: axis(3), along_z: axis(1) };
+        let long = Extents { row: ghosted(661), along_y: axis(1), along_z: axis(1) };
         let one = VariableCount::new(1);
         Box::new([
             BlockLayout { extents: row, variables: one },
