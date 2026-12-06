@@ -37,7 +37,10 @@ hung. On a pull request, on the home runner, it takes 4 to 5 minutes.
    longer have to add up to it: the queue's own timeout is the limit, and a merge group whose
    checks have not finished in 30 minutes leaves the queue, as before (ADR-20261203-0937,
    Consequences). With the pull request head in seconds and the judge at about 2 minutes, the
-   head job can use about 27 of them. This is how ADR-20261203-0937, point 8's "the ratchet's
+   head job can use about 27 of them. When the group changes `lints/` or `xtask/src/dylint.rs`,
+   the judge also installs `cargo-dylint` and `dylint-link` from source, which took 1 min 46 s
+   on GitHub's runners (ADR-20261204-1926, point 13), so it takes about 4 and the head job
+   gets about 25. This is how ADR-20261203-0937, point 8's "the ratchet's
    budget in the merge queue's 30 minutes" reads from now on; that point's rule, that the
    budget fits a GitHub-hosted runner, stands, and this decision is made for such a runner.
 3. **No check changes.** The ratchet runs the same steps and judges the same way; only the
@@ -54,7 +57,7 @@ hung. On a pull request, on the home runner, it takes 4 to 5 minutes.
 
 ## Consequences
 
-- A merge group whose head job takes 15 to about 27 minutes now merges instead of leaving the
+- A merge group whose head job takes 15 to about 25 or 27 minutes now merges instead of leaving the
   queue. One that takes longer still leaves it, now at the queue's 30 minutes rather than the
   job's 15, so a hung job holds the queue up to 15 minutes longer than before.
 - The per-job timeouts no longer show at a glance that the chain fits the queue; the queue's
@@ -69,7 +72,10 @@ hung. On a pull request, on the home runner, it takes 4 to 5 minutes.
 
 ## Evidence
 
-- The maintainer's measurements of `ratchet (head)` on GitHub's runners in a merge group: 3 to
-  15 minutes, 10 to 13 commonly; 4 to 5 minutes on the home runner on a pull request.
+- `ratchet (head)`'s times as the maintainer's supervisor session reported them, over runs it
+  did not list: 3 to 15 minutes on GitHub's runners in a merge group, 10 to 13 commonly
+  (`bazel/README.md` gives 586 to 726 s for the merge-queue runs of 2026-12-03 and 12-04);
+  4 to 5 minutes on the home runner on a pull request.
+  The pull request head's "seconds" is that session's report as well.
 - 2026-12-06: the merge group of #594 (run 47674909686) cancelled at 15 minutes while still
   building, and then that of #589, on the same timeout.

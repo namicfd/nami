@@ -180,10 +180,11 @@ jobs:
   # has 15 minutes on a pull request, where it takes 4 to 5 at home, and 30 in a merge group,
   # where GitHub's 4-vCPU runner takes 3 to 15 (ADR-20261206-1739). In a merge group the queue's
   # own 30 minutes bound the chain, not the jobs' timeouts: the pull request head takes seconds
-  # and the judge about 2 minutes, which leaves this job about 27. This job waits for the pull
-  # request head, in a merge group too: the placements' seed is drawn from it (`Tools::seed`),
-  # and the judge, given the same head, checks the observed seed and `pr_head` against it, so an
-  # observation without it gives no verdict.
+  # and the judge about 2 minutes, or about 4 when the group changes `lints/` or
+  # `xtask/src/dylint.rs` and it installs dylint, which leaves this job about 27 or 25. This
+  # job waits for the pull request head, in a merge group too: the placements' seed is drawn
+  # from it (`Tools::seed`), and the judge, given the same head, checks the observed seed and
+  # `pr_head` against it, so an observation without it gives no verdict.
   ratchet-head:
     name: ratchet (head)
     needs: pull-head
