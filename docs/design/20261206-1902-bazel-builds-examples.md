@@ -3,7 +3,7 @@
 - Date: 2026-12-06
 - Deciders: maintainer
 - Amends: ADR-20261204-1031 (Enforcement, point 1: the layouts on which `cargo_package`
-  fails), as ADR-20261205-1758 amended it
+  fails, as ADR-20261205-1758 amended it)
 - Summary: `cargo_package` builds each `examples/<name>.rs` as the binary `<name>_example`,
   with the library and the dev-dependencies, as cargo does; it still fails on
   `examples/<dir>/main.rs` and every other layout it does not model.
