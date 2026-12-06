@@ -418,6 +418,219 @@ impl<'ast> Visit<'ast> for AssertionFinder {
     }
 }
 
+/// Reports each platform condition in a `cfg` under `crates/`: a name that starts with `target_`
+/// (`target_os`, `target_feature`, `target_arch` and the rest) or is `unix` or `windows`, inside
+/// the parentheses of a `cfg(..)` or `cfg_attr(..)` that starts a token sequence or follows a
+/// comma, of a `cfg!(..)`, or in the condition of an arm of a `cfg_select!`. Results must not
+/// depend on the platform (ADR-0005), so only `crates/kernels/src/math.rs` may handle a platform
+/// difference. `crates/solver/src/build_fields.rs` may write `target_feature` in a `cfg!(..)`
+/// that is an entry of the array that initialises its `const FEATURES` ([`table_entries`]),
+/// because that table records the build's target features for the output header; any other
+/// platform name there is reported, and so is a `cfg!` anywhere else, such as in another
+/// array, an `if` or a call's argument. Text that does not tokenise yields nothing: the
+/// `parse` rule reports it.
+#[must_use]
+pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    if !path.starts_with("crates") || path == Path::new("crates/kernels/src/math.rs") {
+        return violations;
+    }
+    let records_features = path == Path::new("crates/solver/src/build_fields.rs");
+    let Ok(stream) = text.parse::<TokenStream>() else {
+        return violations;
+    };
+    let all = sequences(stream);
+    let entries = if records_features { table_entries(&all) } else { Vec::new() };
+    let mut found: Vec<(usize, usize, String)> = Vec::new();
+    for sequence in &all {
+        let mut previous: Option<&TokenTree> = None;
+        let mut rest = sequence.as_slice();
+        for _ in 0..sequence.len() {
+            let [tree, after @ ..] = rest else {
+                break;
+            };
+            rest = after;
+            let before = previous.replace(tree);
+            let TokenTree::Ident(name) = tree else {
+                continue;
+            };
+            if let Some(condition) = condition_group(before, name, after) {
+                let start = name.span().start();
+                let recorded = entries.contains(&(start.line, start.column));
+                let names = platform_names(condition).into_iter();
+                found.extend(names.filter(|(_, _, key)| !recorded || key != "target_feature"));
+            }
+            if let [bang, TokenTree::Group(arms), ..] = after
+                && name == "cfg_select"
+                && is_punct(bang, '!')
+            {
+                found.extend(selected_platform_names(arms));
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    for (line_number, _, key_name) in found {
+        let line = u32::try_from(line_number).expect("source files have fewer than 2^32 lines");
+        let message = format!(
+            "`{key_name}` makes code depend on the platform, which nami's results must not \
+             (ADR-0005); handle a platform difference only in `crates/kernels/src/math.rs`"
+        );
+        violations.push(Violation::new(path, line, "target-cfg", message));
+    }
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
+    violations
+}
+
+/// The start, as line and column, of the `cfg` of each entry of the `FEATURES` table in `all`:
+/// a parenthesised `("name", cfg!(..))`, first or after a comma, in the array `[..]` that
+/// initialises a `const FEATURES` at the top level of the file ([`features_table`]). A `cfg!`
+/// in any other array, call or condition is no entry.
+fn table_entries(all: &[Vec<TokenTree>]) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    let top = all.first().expect("the stream itself is the first sequence");
+    let Some(array) = features_table(top) else {
+        return found;
+    };
+    let elements: Vec<TokenTree> = array.stream().into_iter().collect();
+    let mut previous: Option<&TokenTree> = None;
+    for element in &elements {
+        let before = previous.replace(element);
+        let starts_element = before.is_none_or(|token| is_punct(token, ','));
+        let TokenTree::Group(entry) = element else {
+            continue;
+        };
+        let inner: Vec<TokenTree> = entry.stream().into_iter().collect();
+        if let [TokenTree::Literal(label), comma, TokenTree::Ident(name), bang, condition] =
+            inner.as_slice()
+            && starts_element
+            && label.to_string().starts_with('"')
+            && matches!(condition, TokenTree::Group(_))
+            && entry.delimiter() == Delimiter::Parenthesis
+            && is_punct(comma, ',')
+            && name == "cfg"
+            && is_punct(bang, '!')
+        {
+            found.push((name.span().start().line, name.span().start().column));
+        }
+    }
+    assert!(found.iter().all(|(line, _)| *line > 0), "lines count from 1");
+    found
+}
+
+/// The array that initialises `const FEATURES` in the token sequence `top`: the bracket group
+/// right after the first `=` that follows the first `const FEATURES` that is not after `<` or
+/// `,`, if there is one. A `const FEATURES` after `<` or `,`, with or without attributes
+/// `#[..]` between them, is a const generic parameter.
+fn features_table(top: &[TokenTree]) -> Option<&Group> {
+    let start = (0..top.len()).find(|&index| {
+        let before = before_attributes(top, index);
+        let parameter = before.is_some_and(|token| is_punct(token, '<') || is_punct(token, ','));
+        let named = matches!(top.get(index..),
+            Some([TokenTree::Ident(keyword), TokenTree::Ident(name), ..])
+                if keyword == "const" && name == "FEATURES");
+        named && !parameter
+    })?;
+    let rest = top.get(start..).expect("`find` found the start within `top`");
+    let equals = rest.iter().position(|token| is_punct(token, '='))?;
+    if let Some([_, TokenTree::Group(array), ..]) = rest.get(equals..)
+        && array.delimiter() == Delimiter::Bracket
+    {
+        Some(array)
+    } else {
+        None
+    }
+}
+
+/// The token before `top[index]` once each attribute `#[..]` right before it is stepped over,
+/// if there is one: `<` in `<#[allow(unused)] const N: bool>`.
+fn before_attributes(top: &[TokenTree], index: usize) -> Option<&TokenTree> {
+    assert!(index <= top.len(), "the index is within the sequence or just past it");
+    let mut start = index;
+    for _ in 0..index {
+        let Some([pound, TokenTree::Group(attribute)]) =
+            start.checked_sub(2).and_then(|first| top.get(first..start))
+        else {
+            break;
+        };
+        if !is_punct(pound, '#') || attribute.delimiter() != Delimiter::Bracket {
+            break;
+        }
+        start -= 2;
+    }
+    assert!(start <= index, "stepping back only moves the start earlier");
+    start.checked_sub(1).and_then(|previous| top.get(previous))
+}
+
+/// The parenthesised condition after the identifier `name`, if `name` and the tokens `after` it
+/// open a `cfg(..)` or `cfg_attr(..)` that starts an item, because the token `before` it is a
+/// comma or there is none, or a `cfg!(..)` anywhere.
+fn condition_group<'a>(
+    before: Option<&TokenTree>,
+    name: &Ident,
+    after: &'a [TokenTree],
+) -> Option<&'a Group> {
+    let starts_item = before.is_none_or(|token| is_punct(token, ','));
+    let is_attribute = starts_item && (name == "cfg" || name == "cfg_attr");
+    match after {
+        [TokenTree::Group(group), ..] if is_attribute => Some(group),
+        [bang, TokenTree::Group(group), ..] if name == "cfg" && is_punct(bang, '!') => Some(group),
+        _ => None,
+    }
+}
+
+/// The platform names in the conditions of the arms of a `cfg_select! { .. }`, whose body is
+/// `arms`: the tokens before each `=>` at the top, back to the end of the arm before, which is a
+/// comma or a block. An arm's body is code, which the caller reads as such.
+fn selected_platform_names(arms: &Group) -> Vec<(usize, usize, String)> {
+    let trees: Vec<TokenTree> = arms.stream().into_iter().collect();
+    let mut found = Vec::new();
+    let mut condition: Vec<TokenTree> = Vec::new();
+    let mut in_arrow = false;
+    let mut rest = trees.as_slice();
+    for _ in 0..trees.len() {
+        let [tree, after @ ..] = rest else {
+            break;
+        };
+        rest = after;
+        if in_arrow {
+            in_arrow = false;
+            assert!(is_punct(tree, '>'), "the arrow `=>` ends with `>`");
+            continue;
+        }
+        let ends_arm = is_punct(tree, ',')
+            || matches!(tree, TokenTree::Group(block) if block.delimiter() == Delimiter::Brace);
+        if is_punct(tree, '=') && after.first().is_some_and(|next| is_punct(next, '>')) {
+            let tokens: TokenStream = condition.drain(..).collect();
+            found.extend(platform_names(&Group::new(Delimiter::Parenthesis, tokens)));
+            in_arrow = true;
+        } else if ends_arm {
+            condition.clear();
+        } else {
+            condition.push(tree.clone());
+        }
+    }
+    found
+}
+
+/// The line, column and name of each platform name in `condition`, at any depth: a name that
+/// starts with `target_`, or is `unix` or `windows`.
+fn platform_names(condition: &Group) -> Vec<(usize, usize, String)> {
+    let mut found = Vec::new();
+    for inner in sequences(condition.stream()).iter().flatten() {
+        let TokenTree::Ident(key) = inner else {
+            continue;
+        };
+        let key_name = key.to_string();
+        if key_name.starts_with("target_") || key_name == "unix" || key_name == "windows" {
+            let start = key.span().start();
+            found.push((start.line, start.column, key_name));
+        }
+    }
+    assert!(found.iter().all(|(line, _, _)| *line > 0), "lines count from 1");
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -566,6 +779,109 @@ mod tests {
         let after = "const fn f() {}\nfn g() { assert!(a == b); }\n";
         assert_eq!(shape_lines_at("xtask/src/a.rs", after), [2], "the exemption ends with f");
         assert_eq!(shape_lines_at("lints/ui/a.rs", "fn a() { assert!(a == b); }"), none);
+    }
+
+    /// The lines on which `target-cfg` reports in the Rust source `text` at `path`.
+    fn platform_lines(path: &str, text: &str) -> Vec<u32> {
+        let violations = super::platform_conditions(Path::new(path), text);
+        assert!(violations.iter().all(|violation| violation.rule == "target-cfg"));
+        violations.iter().map(|violation| violation.line).collect()
+    }
+
+    // Goal: a platform name in a `cfg` attribute, a `cfg_attr`'s condition, a `cfg!` or the
+    // condition of a `cfg_select!` arm, but not its body, under `crates/` is reported on its own
+    // line, once even when a `cfg` nests in a `cfg_attr`. `crates/kernels/src/math.rs` and paths
+    // outside `crates/` are exempt, and `crates/solver/src/build_fields.rs` is checked too; other
+    // conditions and names are not reported.
+    #[test]
+    fn target_configuration_rule_fires() {
+        let none: [u32; 0] = [];
+        let solver = "crates/solver/src/a.rs";
+        assert_eq!(platform_lines(solver, "#[cfg(target_os = \"linux\")]\nfn a() {}\n"), [1]);
+        assert_eq!(platform_lines(solver, "#![cfg(unix)]\n"), [1], "an inner attribute");
+        assert_eq!(platform_lines(solver, "#[cfg(not(windows))]\nfn a() {}\n"), [1], "nested");
+        let any = "#[cfg(any(\n    target_arch = \"x86_64\",\n    target_feature = \"avx\",\n))]\n";
+        assert_eq!(platform_lines(solver, &format!("{any}fn a() {{}}\n")), [2, 3], "each name");
+        let attr = "#[cfg_attr(target_family = \"unix\", inline)]\nfn a() {}\n";
+        assert_eq!(platform_lines(solver, attr), [1], "a `cfg_attr`'s condition");
+        let inner = "#[cfg_attr(test, cfg(target_endian = \"big\"))]\nfn a() {}\n";
+        assert_eq!(platform_lines(solver, inner), [1], "a `cfg` inside a `cfg_attr`, once");
+        let call = "fn a() -> bool {\n    cfg!(target_pointer_width = \"64\")\n}\n";
+        assert_eq!(platform_lines(solver, call), [2], "a `cfg!`");
+        let in_macro =
+            "macro_rules! m {\n    () => {\n        #[cfg(unix)]\n        fn a() {}\n    };\n}\n";
+        assert_eq!(platform_lines(solver, in_macro), [3], "in a macro body");
+        let select = "fn a() -> u32 {\n    cfg_select! {\n        target_os = \"macos\" => { 1 }\n\
+                      \x20       any(unix, test) => 2,\n        _ => { target_dir() }\n    }\n}\n";
+        assert_eq!(platform_lines(solver, select), [3, 4], "each arm of a `cfg_select!`");
+        assert_eq!(platform_lines(solver, "#[cfg(all(test, feature = \"x\"))]\nfn a() {}\n"), none);
+        assert_eq!(platform_lines(solver, "fn a(target_dir: u32) -> u32 { target_dir }\n"), none);
+        assert_eq!(platform_lines(solver, "fn a() { f(x, target_os) }\n"), none, "no `cfg`");
+        let feature = "const F: bool = cfg!(target_feature = \"avx\");\n";
+        assert_eq!(platform_lines("crates/kernels/src/math.rs", feature), none);
+        let fields = "crates/solver/src/build_fields.rs";
+        assert_eq!(platform_lines(fields, feature), [1], "a feature outside the table");
+        assert_eq!(platform_lines("crates/kernels/src/update.rs", feature), [1]);
+        assert_eq!(platform_lines("apps/taskui/src/headless.rs", feature), none);
+        assert_eq!(platform_lines("xtask/src/hook.rs", feature), none);
+    }
+
+    // Goal: in `crates/solver/src/build_fields.rs`, `target_feature` passes only in a `cfg!` that
+    // is a `("name", cfg!(..))` entry of the array that initialises the top-level
+    // `const FEATURES`; one in another array, a `vec!`, a call's argument, a condition, a lone
+    // tuple, a `FEATURES` inside a function or an array after a const generic parameter named
+    // `FEATURES` is reported, and so is any other platform name.
+    #[test]
+    fn feature_table_entries_alone_pass() {
+        let none: [u32; 0] = [];
+        let feature = "const F: bool = cfg!(target_feature = \"avx\");\n";
+        let fields = "crates/solver/src/build_fields.rs";
+        let table = "pub const FEATURES: [(&str, bool); 2] = [\n    \
+                     (\"avx\", cfg!(target_feature = \"avx\")),\n    \
+                     (\"fma\", cfg!(target_feature = \"fma\")),\n];\n";
+        assert_eq!(platform_lines(fields, table), none, "the table of features");
+        let elsewhere = "const T: [(&str, bool); 1] =\n    \
+                         [(\"avx\", cfg!(target_feature = \"avx\"))];\n";
+        assert_eq!(platform_lines(fields, elsewhere), [2], "an entry of another array");
+        let passed = "fn a() -> u32 {\n    \
+                      pick(&[(\"fma\", cfg!(target_feature = \"fma\"))])\n}\n";
+        assert_eq!(platform_lines(fields, passed), [2], "an array passed to a call");
+        let listed = "fn a() -> u32 {\n    \
+                      pick(vec![(\"fma\", cfg!(target_feature = \"fma\"))])\n}\n";
+        assert_eq!(platform_lines(fields, listed), [2], "a `vec!`");
+        let condition = "fn a() -> u32 {\n    \
+                         if [(\"fma\", cfg!(target_feature = \"fma\"))].iter().any(|f| f.1) \
+                         { 1 } else { 2 }\n}\n";
+        assert_eq!(platform_lines(fields, condition), [2], "an array in a condition");
+        let nested = "fn a() {\n    const FEATURES: [(&str, bool); 1] =\n        \
+                      [(\"fma\", cfg!(target_feature = \"fma\"))];\n}\n";
+        assert_eq!(platform_lines(fields, nested), [3], "a `FEATURES` inside a function");
+        let generic = "fn scale<const FEATURES: bool>(x: f64) -> f64 { x }\n\
+                       const OTHER: [(&str, bool); 1] =\n    \
+                       [(\"fma\", cfg!(target_feature = \"fma\"))];\n";
+        assert_eq!(platform_lines(fields, generic), [3], "a const generic named `FEATURES`");
+        let attributed = "fn scale<#[allow(unused)] const FEATURES: bool>(x: f64) -> f64 { x }\n\
+                          const OTHER: [(&str, bool); 1] =\n    \
+                          [(\"fma\", cfg!(target_feature = \"fma\"))];\n";
+        assert_eq!(platform_lines(fields, attributed), [3], "an attributed const generic");
+        assert_eq!(platform_lines(fields, feature), [1], "a feature outside the table");
+        let tested = "fn a() -> u32 {\n    if cfg!(target_feature = \"fma\") { 1 } else { 2 }\n}\n";
+        assert_eq!(platform_lines(fields, tested), [2], "a branch on a `cfg!` there");
+        let branch = "#[cfg(target_feature = \"avx\")]\nfn a() {}\n";
+        assert_eq!(platform_lines(fields, branch), [1], "a branch on a feature, even there");
+        let other = "const FEATURES: [(&str, bool); 1] =\n    \
+                     [(\"x\", cfg!(any(target_feature = \"avx\", target_os = \"linux\")))];\n";
+        assert_eq!(platform_lines(fields, other), [2], "another name in a table's `cfg!`");
+        let argument = "fn a() -> u32 {\n    pick(1, cfg!(target_feature = \"fma\"))\n}\n";
+        assert_eq!(platform_lines(fields, argument), [2], "a call's argument, after a comma");
+        let tuple = "const T: (&str, bool) = (\"fma\", cfg!(target_feature = \"fma\"));\n";
+        assert_eq!(platform_lines(fields, tuple), [1], "a tuple outside an array");
+        let in_array = "const FEATURES: [bool; 1] =\n    \
+                        [pick(1, cfg!(target_feature = \"fma\"))];\n";
+        assert_eq!(platform_lines(fields, in_array), [2], "a call's argument in an array");
+        let unnamed = "const FEATURES: [(u8, bool); 1] =\n    \
+                       [(1, cfg!(target_feature = \"fma\"))];\n";
+        assert_eq!(platform_lines(fields, unnamed), [2], "an entry without a name");
     }
 
     // Goal: literals of every kind are collected, at the depth of the sequence only.

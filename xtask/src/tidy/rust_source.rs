@@ -137,6 +137,8 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     visitor.violations.extend(compile_time_paths(&visitor, text));
     visitor.violations.extend(kernel_shape(&visitor, &file));
     visitor.violations.extend(tokens::assertion_shapes(path, &file));
+    visitor.violations.extend(tokens::platform_conditions(path, text));
+    visitor.violations.extend(float_literal_forms(&visitor, text));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
     assert!(visitor.function.is_none(), "every function that was entered was left");
@@ -2919,6 +2921,65 @@ fn out_dir_reads_in(arguments: &proc_macro2::Group) -> Vec<(usize, usize)> {
     found
 }
 
+/// Reports the float literals that `float-literal-form` rejects, in the file that `visitor`
+/// checks: each one with an exponent whose mantissa has no fractional digits, such as `1e-12`,
+/// anywhere in the tokens of `text`, macro bodies included. Text that does not tokenise yields
+/// nothing: the `parse` rule reports it.
+#[must_use]
+fn float_literal_forms(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
+    let path = visitor.path;
+    let mut violations = Vec::new();
+    for (line, written) in bare_exponents(text) {
+        let message = format!(
+            "`{written}` has no digit after a decimal point before its exponent; write the \
+             mantissa with a fractional part, as in `1.0e-12` (ADR-0033, point 10)"
+        );
+        violations.push(Violation::new(path, line, "float-literal-form", message));
+    }
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
+    violations
+}
+
+/// The line and text of each float literal in the tokens of `text` whose exponent follows a
+/// mantissa without fractional digits ([`lacks_fractional_mantissa`]), in the order of the file.
+fn bare_exponents(text: &str) -> Vec<(u32, String)> {
+    let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
+        return Vec::new();
+    };
+    let mut found: Vec<(u32, usize, String)> = tokens::sequences(stream)
+        .iter()
+        .flat_map(|sequence| {
+            let literals = tokens::findings(sequence).literals;
+            let bare = literals.into_iter().filter(|literal| lacks_fractional_mantissa(literal));
+            bare.map(|literal| {
+                let column = literal.span().start().column;
+                (line_of(literal.span()), column, literal.to_string())
+            })
+            .collect::<Vec<_>>()
+        })
+        .collect();
+    found.sort();
+    assert!(found.iter().all(|(line, _, _)| *line > 0), "lines count from 1");
+    found.into_iter().map(|(line, _, written)| (line, written)).collect()
+}
+
+/// True if `literal` is a float with an exponent whose mantissa has no digit after a decimal
+/// point: `1e-12`, `1_000E3_f64`. An integer is none, also one whose suffix holds an `e`, such as
+/// `0_usize`, and so is a hexadecimal integer such as `0x1e3`.
+fn lacks_fractional_mantissa(literal: &proc_macro2::Literal) -> bool {
+    let syn::Lit::Float(float) = syn::Lit::new(literal.clone()) else {
+        return false;
+    };
+    let written = float.to_string();
+    let unsuffixed = written.strip_suffix(float.suffix()).unwrap_or(&written);
+    assert!(!unsuffixed.is_empty(), "a float literal has digits");
+    let Some((mantissa, _exponent)) = unsuffixed.split_once(['e', 'E']) else {
+        return false;
+    };
+    let fraction = mantissa.split_once('.').map_or("", |(_, fraction)| fraction);
+    !fraction.chars().any(|character| character.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -2944,6 +3005,28 @@ mod tests {
     /// The rules that fire on `text` in an ordinary nami crate.
     fn rules_in_crate(text: &str) -> Vec<&'static str> {
         rules_at("crates/solver/src/example.rs", text)
+    }
+
+    // Goal: a float literal whose exponent follows a mantissa without fractional digits is
+    // reported anywhere in the file, macro bodies and other scopes included, but not an integer
+    // with an `e` in its suffix or digits, nor a literal without an exponent, suffixed or not.
+    #[test]
+    fn float_literal_form_rule_fires() {
+        let rule = ["float-literal-form"];
+        let tooling = |text: &str| rules(text, Scope::Tooling);
+        assert_eq!(rules_in_crate("const A: f64 = 1e-3;"), rule);
+        assert_eq!(rules_in_crate("const A: f64 = 1_000E3;"), rule, "an upper-case exponent");
+        assert_eq!(tooling("fn a() -> f64 { 2e3_f64 }"), rule, "with a suffix, in tooling too");
+        assert_eq!(tooling("fn a() { m!(1e-6); }"), rule, "in a macro's arguments");
+        assert_eq!(tooling("macro_rules! m {\n    () => { 5e2 };\n}\n"), rule, "in a body");
+        assert_eq!(rules_in_crate("const A: f64 = 1.0e3;"), NONE);
+        assert_eq!(rules_in_crate("const A: f64 = 1.5E+3;"), NONE);
+        assert_eq!(tooling("fn a() -> f64 { 1.0e3_f64 }"), NONE);
+        assert_eq!(tooling("fn a() -> usize { 0_usize + 0x1e3 }"), NONE, "integers");
+        assert_eq!(tooling("fn a() -> &'static str { \"1e-12\" }"), NONE, "a string");
+        let annotated = "fn a() { let x: f64 = 1.0_f64; }";
+        assert_eq!(tooling(annotated), NONE, "a suffix is no concern of the rule");
+        assert_eq!(rules_in_crate("const A: f64 = 1.5;"), NONE, "no exponent");
     }
 
     fn function_with_lines(name: &str, body_lines: u32, assertions: u32) -> String {
@@ -3343,7 +3426,7 @@ mod tests {
     fn magic_tolerance_rule_fires() {
         let fires = [
             "fn a(rho: f64) -> f64 { rho.max(1.0e-12) }",
-            "fn a(x: f64) -> bool { x < 1e-9 }",
+            "fn a(x: f64) -> bool { x < 1.0e-9 }",
             "fn a(x: f64) -> bool { x > -1.0e-12 }",
             "fn a(x: f64) -> bool { x < 1.0e-12_f64 }",
             "fn a(x: f64) -> bool { x < 0.000_000_5 }",
@@ -3377,20 +3460,21 @@ mod tests {
         assert_eq!(rules_in_crate(documented), NONE);
         let derived = "/// Twice the round-off.\nconst TOLERANCE: f64 = 2.0 * (1.0e-12);";
         assert_eq!(rules_in_crate(derived), NONE);
-        let associated = "impl S {\n    /// Floor of the scheme.\n    const FLOOR: f64 = 1e-9;\n}";
+        let associated =
+            "impl S {\n    /// Floor of the scheme.\n    const FLOOR: f64 = 1.0e-9;\n}";
         assert_eq!(rules_in_crate(associated), NONE);
-        let in_trait = "trait T {\n    /// Floor of the scheme.\n    const FLOOR: f64 = 1e-9;\n}";
+        let in_trait = "trait T {\n    /// Floor of the scheme.\n    const FLOOR: f64 = 1.0e-9;\n}";
         assert_eq!(rules_in_crate(in_trait), NONE);
         assert_eq!(rules_in_crate("const TOLERANCE: f64 = 1.0e-12;"), ["magic-tolerance"]);
-        assert_eq!(rules_in_crate("impl S { const FLOOR: f64 = 1e-9; }"), ["magic-tolerance"]);
-        assert_eq!(rules_in_crate("trait T { const FLOOR: f64 = 1e-9; }"), ["magic-tolerance"]);
+        assert_eq!(rules_in_crate("impl S { const FLOOR: f64 = 1.0e-9; }"), ["magic-tolerance"]);
+        assert_eq!(rules_in_crate("trait T { const FLOOR: f64 = 1.0e-9; }"), ["magic-tolerance"]);
         let hidden = "#[doc(hidden)]\nconst TOLERANCE: f64 = 1.0e-12;";
         assert_eq!(rules_in_crate(hidden), ["magic-tolerance"]);
         let large = "const CFL: f64 = 0.5;";
         assert_eq!(rules_in_crate(large), NONE, "a constant without a tolerance needs no doc");
-        let after = "/// Documented.\nconst A: f64 = 1e-9;\nfn a(x: f64) -> bool { x < 1e-9 }";
+        let after = "/// Documented.\nconst A: f64 = 1.0e-9;\nfn a(x: f64) -> bool { x < 1.0e-9 }";
         assert_eq!(rules_in_crate(after), ["magic-tolerance"], "the exemption ends with the item");
-        let nested = "/// Outer.\nconst A: f64 = {\n    const B: f64 = 1e-9;\n    B\n};";
+        let nested = "/// Outer.\nconst A: f64 = {\n    const B: f64 = 1.0e-9;\n    B\n};";
         assert_eq!(rules_in_crate(nested), ["magic-tolerance"], "the inner constant needs a doc");
     }
 
@@ -3398,9 +3482,9 @@ mod tests {
     // `#[test]` functions and files under `tests/`. The exemption ends with the test.
     #[test]
     fn tolerance_rule_exempts_test_code() {
-        let literal = "fn a(x: f64) -> bool { x < 1e-9 }";
+        let literal = "fn a(x: f64) -> bool { x < 1.0e-9 }";
         assert_eq!(rules_in_crate(&format!("#[cfg(test)]\nmod tests {{ {literal} }}")), NONE);
-        assert_eq!(rules_in_crate("#[test]\nfn a() { let _x = 1e-9; }"), NONE);
+        assert_eq!(rules_in_crate("#[test]\nfn a() { let _x = 1.0e-9; }"), NONE);
         assert_eq!(rules_at("crates/solver/tests/sod.rs", literal), NONE);
         assert_eq!(rules_at("xtask/src/example.rs", literal), NONE);
         let after = format!("#[test]\nfn t() {{}}\n{literal}");

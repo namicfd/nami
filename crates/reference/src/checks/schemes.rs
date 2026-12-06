@@ -16,7 +16,7 @@ const STEP_LIMIT: u32 = 1 << 20;
 
 /// The fraction of every average that [`Defect::Leaks`] loses per step: the leak that
 /// `crate::thresholds::CONSERVATION_CONSTANT` says is over 10⁸ times its bound.
-const LEAK: f64 = 1e-6;
+const LEAK: f64 = 1.0e-6;
 
 /// The perturbation unit of [`Defect::Nondeterministic`], 2⁻⁶⁰: far below the conservation and
 /// overshoot bounds of a run, far above the smallest normal `f64`.

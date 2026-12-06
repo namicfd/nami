@@ -9,7 +9,7 @@ fn density_floored(density: f64) -> f64 {
 }
 
 fn is_converged(change_relative: f64) -> bool {
-    change_relative < 1e-9
+    change_relative < 1.0e-9
 }
 
 fn check_wave_speed(wave_speed: f64) {

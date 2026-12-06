@@ -214,7 +214,7 @@
         "xtask::tidy::rust_source::tests::float_literal_form_rule_fires",
         "xtask::tidy::tokens::tests::target_configuration_rule_fires"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "same-type-params",

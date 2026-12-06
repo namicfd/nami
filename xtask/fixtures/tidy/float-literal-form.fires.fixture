@@ -1,0 +1,8 @@
+// path: crates/solver/src/example.rs
+//! Float literals whose exponent follows a whole-number mantissa.
+
+/// The speed of light in a vacuum, in metres per second.
+const LIGHT_SPEED: f64 = 3e8;
+
+/// The Avogadro constant, per mole.
+const AVOGADRO: f64 = 6_022E20;

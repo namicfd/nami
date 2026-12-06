@@ -585,6 +585,21 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0006",
     },
     Rule {
+        id: "float-literal-form",
+        kind: RuleKind::Source,
+        summary: "A float literal with an exponent has a fractional mantissa: `1.0e-12`, not \
+                  `1e-12`.",
+        detail: "Every Rust file that tidy walks. The rule reads every token of the file, macro \
+                 bodies included, and reports a decimal float literal with an exponent and no \
+                 digit after a decimal point before it, such as `1e-12` or `1_000E3`. Code in a \
+                 doc comment is a string to the tokenizer, so a doctest's `1e-3` is not seen \
+                 (#574). `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which \
+                 the compiler rejects. The plan's second half, no suffix where an annotation \
+                 already fixes the type, was dropped: it needs types in general, for a function \
+                 argument, a field or an operand, and ADR-0033, point 10, does not ask for it.",
+        reference: "ADR-0033",
+    },
+    Rule {
         id: "function-length",
         kind: RuleKind::Source,
         summary: "Functions are at most 70 physical lines, closures included.",
@@ -760,6 +775,42 @@ pub const RULES: &[Rule] = &[
         summary: "No unreviewed insta snapshots (`*.snap.new`).",
         detail: "",
         reference: "ADR-0006",
+    },
+    Rule {
+        id: "target-cfg",
+        kind: RuleKind::Source,
+        summary: "Under `crates/`, no platform condition (`target_*`, `unix`, `windows`) in a \
+                  `cfg` attribute, a `cfg_attr`, `cfg!` or `cfg_select!`, outside \
+                  `crates/kernels/src/math.rs`; `crates/solver/src/build_fields.rs` may write \
+                  `target_feature` in a `cfg!` entry of its `FEATURES` table.",
+        detail: "Results must not depend on the platform (ADR-0005), so \
+                 `crates/kernels/src/math.rs` is the one place where platform differences may be \
+                 handled. It covers `crates/` and leaves `apps/`, `xtask/` and `lints/` alone, \
+                 since a tool's output is not a nami result. `crates/solver/src/build_fields.rs` \
+                 may write `target_feature` in a `cfg!(..)` that is an entry of its `FEATURES` \
+                 table, a `(\"name\", cfg!(..))` element of the array `[..]` that initialises the \
+                 `const FEATURES` at the top level of the file, because that table records the \
+                 build's target features: the only use of the recorded values selects the names \
+                 that the header's `cpu_flags` lists, which writes metadata and changes no result. \
+                 Any other platform name there is reported, and so is a `cfg!` anywhere else, such \
+                 as in another array or a `vec!`, in `if cfg!(target_feature = \"fma\")` or in a \
+                 call's argument. A const generic parameter named `FEATURES`, with attributes or \
+                 without, is not the table. Not seen there: a branch on a value that the table \
+                 recorded. The rule matches tokens, so a construct built to imitate the `FEATURES` \
+                 table may pass; such a construct is evasion, which review covers \
+                 (ADR-20261202-1638), not this rule. The `crates/` scope and this exemption depart \
+                 from ADR-0033, point 10, which names `kernels::math` alone; ADR-20261206-0045 \
+                 amends it. A name that starts with `target_`, or is `unix` or `windows`, is \
+                 reported anywhere inside the parentheses of a `cfg(..)` or `cfg_attr(..)` that \
+                 starts a token sequence or follows a comma, as in an attribute, of a `cfg!(..)`, \
+                 and in the condition of each arm of a `cfg_select!`, macro bodies included. A \
+                 function named `cfg` called with an argument named so is a false positive. Not \
+                 seen: a manifest's `[target.'cfg(..)']` tables, a build script's \
+                 `CARGO_CFG_TARGET_*` variables, branches at run time on `std::env::consts` or \
+                 `is_*_feature_detected!`, a function compiled with `#[target_feature(enable = \
+                 ..)]`, calls into `core::arch` or `std::arch`, and code in doc comments, which \
+                 the tokenizer reads as a string (#574).",
+        reference: "ADR-20261206-0045",
     },
     Rule {
         id: "task-graph",
