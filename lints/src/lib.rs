@@ -2,6 +2,8 @@
 //!
 //! - `nami_float_reduction`: no naive float sums outside test code (ADR-0005).
 //! - `nami_recursion`: no function may reach itself through calls (ADR-0006).
+//! - `nami_same_type_params`: no two adjacent parameters of the same scalar type or newtype
+//!   (TIGER_STYLE.md, Naming).
 //! - `nami_unbounded_for`: no `for` over an iterator that never ends (TIGER_STYLE.md, Put a limit
 //!   on everything).
 //! - `nami_underscore_must_use`: no `#[must_use]` value bound to an `_name` and dropped
@@ -21,6 +23,7 @@ extern crate rustc_span;
 
 mod float_reduction;
 mod recursion;
+mod same_type_params;
 mod unbounded_for;
 mod underscore_must_use;
 
@@ -99,6 +102,45 @@ impl<'tcx> LateLintPass<'tcx> for NamiRecursion {
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         recursion::check_crate(cx, NAMI_RECURSION);
         recursion::check_types(cx, NAMI_RECURSION);
+    }
+}
+
+dylint_linting::declare_lint! {
+    /// ### What it does
+    ///
+    /// Reports two neighbouring parameters of a function, `self` included, that have the same
+    /// type when that type is a scalar (`f32`, `f64`, an integer type, `bool`) or a newtype (a
+    /// struct with exactly one field, such as `CellIndex`). Free functions, inherent methods
+    /// and the methods of a trait's definition are checked; the methods of a trait's `impl`
+    /// keep the trait's signature and are not. A symmetric function opts out with a
+    /// `# Symmetric` section in its doc comment that says, in at least one line, why swapping
+    /// the arguments gives the same result. Not seen, and for review: references and slices
+    /// (`&[f64]`), generics, parameters that are not neighbours, closures, and functions that a
+    /// macro from another crate writes.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// A caller can swap two such arguments and the compiler says nothing. Give them distinct
+    /// newtypes, or pass a struct whose fields name them at the call site (TIGER_STYLE.md,
+    /// Naming, "Make arguments impossible to mix up").
+    pub NAMI_SAME_TYPE_PARAMS,
+    Deny,
+    "adjacent parameters of the same type, which a caller can swap (TIGER_STYLE.md, Naming)"
+}
+
+dylint_linting::declare_lint_pass!(NamiSameTypeParams => [NAMI_SAME_TYPE_PARAMS]);
+
+impl<'tcx> LateLintPass<'tcx> for NamiSameTypeParams {
+    fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx rustc_hir::Item<'tcx>) {
+        same_type_params::check_item(cx, NAMI_SAME_TYPE_PARAMS, item);
+    }
+
+    fn check_impl_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx rustc_hir::ImplItem<'tcx>) {
+        same_type_params::check_impl_item(cx, NAMI_SAME_TYPE_PARAMS, item);
+    }
+
+    fn check_trait_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx rustc_hir::TraitItem<'tcx>) {
+        same_type_params::check_trait_item(cx, NAMI_SAME_TYPE_PARAMS, item);
     }
 }
 
@@ -186,6 +228,8 @@ pub fn register_lints(session: &Session, lint_store: &mut LintStore) {
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));
     lint_store.register_lints(&[NAMI_RECURSION]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiRecursion)));
+    lint_store.register_lints(&[NAMI_SAME_TYPE_PARAMS]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiSameTypeParams)));
     lint_store.register_lints(&[NAMI_UNBOUNDED_FOR]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiUnboundedFor)));
     lint_store.register_lints(&[NAMI_UNDERSCORE_MUST_USE]);

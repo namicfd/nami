@@ -1,0 +1,156 @@
+//! `nami_same_type_params`: no two adjacent parameters of the same scalar type or newtype, which
+//! a caller can swap without a compiler error (TIGER_STYLE.md, Naming, "Make arguments impossible
+//! to mix up").
+//!
+//! The lint reads the signature of every function and method that has a name: free functions,
+//! inherent methods, and the methods of a trait's definition, required or provided. For each pair
+//! of neighbouring parameters, `self` included, it compares their types as the compiler sees
+//! them, after aliases are resolved. A pair is reported when both have the same type and that
+//! type is one of:
+//!
+//! - a scalar: `f32`, `f64`, an integer type or `bool`;
+//! - a newtype: a struct with exactly one field, such as `CellIndex(u32)`, also from another crate
+//!   (`Wrapping<u32>`).
+//!
+//! References, slices, arrays, tuples, generics and every other type are out of scope: the
+//! kernels take several `&[f64]` of different lengths, which their assertions check.
+//!
+//! A symmetric function, whose result is the same when two arguments trade places, opts out with
+//! a `# Symmetric` section in its doc comment that says why, in at least one line of text before
+//! the next heading. A heading with no text under it opts nothing out.
+//!
+//! The methods of a trait's `impl` are not checked: their signature is the trait's, and the
+//! trait's definition is where it is reported, if it is local. Functions that a macro from
+//! another crate writes are not checked either.
+//!
+//! # Known gaps
+//!
+//! - Closures are not checked, nor are functions in `extern` blocks.
+//! - Parameters that are not neighbours (`fn f(a: f64, n: u32, b: f64)`) are not reported.
+//! - Two parameters of the same type behind references (`&CellIndex`, `&mut f64`) are not reported.
+//! - The impl of a trait from another crate keeps that trait's signature: `impl Sub for CellCount {
+//!   fn sub(self, rhs: Self) }` is not reported.
+
+use clippy_utils::diagnostics::span_lint;
+use rustc_hir::attrs::AttributeKind;
+use rustc_hir::def_id::LocalDefId;
+use rustc_hir::{
+    Attribute, FnDecl, ImplItem, ImplItemKind, Item, ItemKind, TraitItem, TraitItemKind,
+};
+use rustc_lint::{LateContext, Lint, LintContext};
+use rustc_middle::ty::{self, Ty};
+use rustc_span::Span;
+
+/// The heading of the doc section with which a symmetric function opts out.
+const SYMMETRIC_HEADING: &str = "# Symmetric";
+
+/// Reports a free function's adjacent parameters of the same type.
+pub fn check_item(cx: &LateContext<'_>, lint: &'static Lint, item: &Item<'_>) {
+    if let ItemKind::Fn { sig, .. } = item.kind {
+        check_signature(cx, lint, item.owner_id.def_id, sig.decl, item.span);
+    }
+}
+
+/// Reports an inherent method's adjacent parameters of the same type. A method of a trait's
+/// `impl` is skipped: the trait's definition is checked instead.
+pub fn check_impl_item(cx: &LateContext<'_>, lint: &'static Lint, item: &ImplItem<'_>) {
+    let ImplItemKind::Fn(sig, _) = item.kind else {
+        return;
+    };
+    let in_trait_impl = cx.tcx.trait_impl_of_assoc(item.owner_id.to_def_id()).is_some();
+    if !in_trait_impl {
+        check_signature(cx, lint, item.owner_id.def_id, sig.decl, item.span);
+    }
+}
+
+/// Reports the adjacent parameters of the same type of a method in a trait's definition.
+pub fn check_trait_item(cx: &LateContext<'_>, lint: &'static Lint, item: &TraitItem<'_>) {
+    if let TraitItemKind::Fn(sig, _) = item.kind {
+        check_signature(cx, lint, item.owner_id.def_id, sig.decl, item.span);
+    }
+}
+
+/// Reports each pair of neighbouring parameters of `function` that share a scalar type or a
+/// newtype, unless its doc comment has a `# Symmetric` section.
+fn check_signature(
+    cx: &LateContext<'_>,
+    lint: &'static Lint,
+    function: LocalDefId,
+    decl: &FnDecl<'_>,
+    span: Span,
+) {
+    if span.in_external_macro(cx.sess().source_map()) || decl.inputs.len() < 2 {
+        return;
+    }
+    let signature = cx.tcx.fn_sig(function).instantiate_identity().skip_binder();
+    let types = signature.inputs();
+    assert_eq!(types.len(), decl.inputs.len(), "the signature has one type per parameter");
+    let names = cx.tcx.fn_arg_idents(function);
+    let mut pairs = Vec::new();
+    for index in 1..types.len() {
+        if types[index - 1] == types[index] && is_swappable(types[index]) {
+            pairs.push(index);
+        }
+    }
+    if pairs.is_empty() || is_documented_symmetric(cx, function) {
+        return;
+    }
+    for index in pairs {
+        let first = name(names, index - 1);
+        let second = name(names, index);
+        let both = decl.inputs[index - 1].span.to(decl.inputs[index].span);
+        span_lint(
+            cx,
+            lint,
+            both,
+            format!(
+                "`{first}` and `{second}` are neighbours of the same type `{}`, so a caller can \
+                 swap them unnoticed; give them distinct newtypes or pass a struct whose fields \
+                 name them, or, if swapping them gives the same result, say why in a \
+                 `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)",
+                types[index]
+            ),
+        );
+    }
+}
+
+/// True for the types whose values a caller can pass in the wrong order without an error: a
+/// float, an integer or `bool`, or a struct with exactly one field.
+fn is_swappable(ty: Ty<'_>) -> bool {
+    match ty.kind() {
+        ty::Bool | ty::Int(_) | ty::Uint(_) | ty::Float(_) => true,
+        ty::Adt(definition, _) => {
+            definition.is_struct() && definition.non_enum_variant().fields.len() == 1
+        }
+        _ => false,
+    }
+}
+
+/// The name of parameter `index`, or `_` for a pattern without one.
+fn name(names: &[Option<rustc_span::Ident>], index: usize) -> String {
+    names.get(index).copied().flatten().map_or_else(|| "_".to_owned(), |ident| ident.to_string())
+}
+
+/// True if the doc comment of `function` has a `# Symmetric` heading with a line of text under
+/// it, before the next heading.
+fn is_documented_symmetric(cx: &LateContext<'_>, function: LocalDefId) -> bool {
+    let hir_id = cx.tcx.local_def_id_to_hir_id(function);
+    let mut text = String::new();
+    for attribute in cx.tcx.hir_attrs(hir_id) {
+        if let Attribute::Parsed(AttributeKind::DocComment { comment, .. }) = attribute {
+            text.push_str(comment.as_str());
+            text.push('\n');
+        }
+    }
+    has_symmetric_section(&text)
+}
+
+/// True if `doc` has a line `# Symmetric`, followed by a non-blank line before the next heading.
+fn has_symmetric_section(doc: &str) -> bool {
+    let mut lines = doc.lines().map(str::trim);
+    if !lines.any(|line| line == SYMMETRIC_HEADING) {
+        return false;
+    }
+    let mut section = lines.take_while(|line| !line.starts_with('#'));
+    section.any(|line| !line.is_empty())
+}
