@@ -453,6 +453,37 @@ fn new_tests_under_an_unchanged_file_gate() {
     );
 }
 
+// Goal: a new test still needs the label under a file gate that the base cannot vouch for: in a
+// crate source that `#[cfg(test)] mod bar;` reaches only by one of two forms present, with no test
+// on the base; in a new file whose gate and a test stand in another file on the base; and under
+// the file gate of the file that declares its module (ADR-20261206-1321).
+#[test]
+fn new_tests_under_other_file_gates_need_the_label() {
+    let gated = "#![cfg(unix)]\npub fn f() {}\n";
+    let with_test = format!("{gated}#[test]\nfn a() {{}}\n");
+    let declaring = ("crates/a/src/foo.rs", "#[cfg(test)]\nmod bar;\n");
+    let real = ("crates/a/src/foo/bar.rs", "#[test]\nfn b() {}\n");
+    let ordinary = "crates/a/src/bar.rs";
+    needs_label_in(
+        "a crate source that a declaration in test code may reach",
+        &[declaring, real, (ordinary, gated)],
+        &[declaring, real, (ordinary, &with_test)],
+    );
+    let unix = "crates/a/tests/unix.rs";
+    let new_file = "crates/a/tests/linux.rs";
+    let base = [(unix, with_test.as_str())];
+    let head = [(unix, with_test.as_str()), (new_file, with_test.as_str())];
+    needs_label_in("a new file whose gate stands in another file", &base, &head);
+    let root = (PATH, "#![cfg(unix)]\npub mod io;\n");
+    let declared = "crates/a/src/io.rs";
+    let (one, two) = (tests("#[test]\nfn a() {}"), tests("#[test]\nfn a() {}\n#[test]\nfn b() {}"));
+    needs_label_in(
+        "under the declaring file's gate",
+        &[root, (declared, &one)],
+        &[root, (declared, &two)],
+    );
+}
+
 // Goal: a `cfg!` that test code gains in an item's tokens needs the label: in a constant's or a
 // static's value, an impl's constant and an item macro in a test module (ADR-20261202-1021,
 // point 4).

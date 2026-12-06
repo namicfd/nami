@@ -16,15 +16,17 @@
 //! impls and traits there, every file under `tests/`, and every file that a module declaration in
 //! test code reaches, such as `#[cfg(test)] mod tests;`. The modules that enclose a test include
 //! its file and, across files, every module declared without a body on the way down to it, at any
-//! depth, with the modules around each declaration. A gate is a predicate there, of a `cfg`, a
-//! `cfg_attr`, one nested in those or a `cfg!`, keyed by the place it gates. An item's place is its
-//! path and the tokens that name it (`fn helper`), with its own predicates. Inside a function, a
-//! statement's place is the function, the statement's index, the predicate's position among the
-//! statement's and the statement's tokens. That is stricter than the node the predicate gates: any
-//! change to a gated statement, or a shift of its index, makes its gates new, as "when in doubt, it
-//! counts" asks. A `cfg` or `cfg_attr` that the check cannot split into a predicate, such as `cfg`
-//! as a macro's argument, is a gate whose predicate is `?` and the tokens around it. The bare
-//! predicate `test` is no gate, nor is that of a `cfg_attr` that applies only [`HARMLESS`]
+//! depth, with the modules around each declaration; a test keeps its file's own gates apart from
+//! those of the other modules around it, since a new test under an unchanged file gate needs no
+//! label (ADR-20261206-1321). A gate is a predicate in test code, of a `cfg`, a `cfg_attr`, one
+//! nested in those or a `cfg!`, keyed by the place it gates. An item's
+//! place is its path and the tokens that name it (`fn helper`), with its own predicates. Inside a
+//! function, a statement's place is the function, the statement's index, the predicate's position
+//! among the statement's and the statement's tokens. That is stricter than the node the predicate
+//! gates: any change to a gated statement, or a shift of its index, makes its gates new, as "when
+//! in doubt, it counts" asks. A `cfg` or `cfg_attr` that the check cannot split into a predicate,
+//! such as `cfg` as a macro's argument, is a gate whose predicate is `?` and the tokens around it.
+//! The bare predicate `test` is no gate, nor is that of a `cfg_attr` that applies only [`HARMLESS`]
 //! attributes, and a predicate that names `miri` is left to the rule that no label lifts.
 //!
 //! The tokens of a syntax node are read again from the file's text, by the node's span: `syn`
@@ -88,9 +90,12 @@ pub(crate) struct Test {
     pub should_panics: Vec<ShouldPanic>,
     /// True if its body names `catch_unwind` or an identifier that begins with `spawn`.
     pub catches_panics: bool,
-    /// The gates of the modules that enclose it, except its file's own inner attributes, such as
-    /// `#![cfg(unix)]`, which [`Model::gates`] holds (ADR-20261206-1321): those of the modules
-    /// inside its file, and those of the files and module declarations above it.
+    /// The gates of its file's own inner attributes, such as `#![cfg(unix)]`, as (place,
+    /// predicate), the keys under which [`Model::gates`] holds them.
+    pub file_gates: Vec<(String, String)>,
+    /// The gates of the modules that enclose it, except its file's own (ADR-20261206-1321):
+    /// those of the modules inside its file, and those of the files and module declarations
+    /// above it.
     pub enclosing_gates: Vec<String>,
 }
 
@@ -112,6 +117,11 @@ pub(crate) struct Model {
     pub constants: BTreeMap<String, Constant>,
     /// The gates of test code, as (place, predicate), with where each stands.
     pub gates: BTreeMap<(String, String), Spot>,
+    /// The files outside `tests/` that a module declaration in test code reaches by one of
+    /// several of its forms present in the tree, such as `src/bar.rs` beside `src/foo/bar.rs`
+    /// for `#[cfg(test)] mod bar;` in `src/foo.rs`: the check counts each as test code, but
+    /// cannot tell whether it is.
+    pub ambiguous: BTreeSet<String>,
 }
 
 /// The model of the Rust files `files`, each a path relative to the root and its text. A file
@@ -131,14 +141,11 @@ pub(crate) fn model(files: &[(String, String)]) -> Model {
             Some((path.as_str(), Source::new(text), file))
         })
         .collect();
+    let present: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
     let mut test_files: BTreeSet<String> = BTreeSet::new();
     for _ in 0..=parsed.len() {
-        let (model, declared) = read_all(&parsed, &test_files);
-        let reached: BTreeSet<String> = declared
-            .into_iter()
-            .filter(|declaration| declaration.in_test_code)
-            .flat_map(|declaration| declaration.files)
-            .collect();
+        let (mut model, declared) = read_all(&parsed, &test_files);
+        let reached = reached_files(declared, &present, &mut model.ambiguous);
         if reached.is_subset(&test_files) {
             assert!(model.tests.values().all(|test| test.spot.line > 0), "lines count from 1");
             return model;
@@ -146,6 +153,28 @@ pub(crate) fn model(files: &[(String, String)]) -> Model {
         test_files.extend(reached);
     }
     panic!("the files that test code reaches grew in more rounds than there are files");
+}
+
+/// The files that the module declarations in test code among `declared` reach. Where more than
+/// one of a declaration's forms is among the `present` files, outside `tests/`, those go into
+/// `ambiguous`: the check cannot tell which of them the declaration reaches.
+fn reached_files(
+    declared: Vec<Declared>,
+    present: &BTreeSet<&str>,
+    ambiguous: &mut BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut reached = BTreeSet::new();
+    for declaration in declared.into_iter().filter(|declaration| declaration.in_test_code) {
+        let found: Vec<&String> =
+            declaration.files.iter().filter(|file| present.contains(file.as_str())).collect();
+        if found.len() > 1 {
+            let unsure = found.into_iter().filter(|file| !super::walk::is_under_tests(file));
+            ambiguous.extend(unsure.cloned());
+        }
+        reached.extend(declaration.files);
+    }
+    assert!(ambiguous.iter().all(|file| reached.contains(file)), "only reached files");
+    reached
 }
 
 /// The model of the parsed files `parsed`, each a path, its source and its syntax tree, where
@@ -474,6 +503,7 @@ impl Reader<'_> {
         let (file, inner) = self.modules.split_first().expect("the file is the first module");
         assert_eq!(file.name, FILE, "the first module is the file itself");
         assert!(inner.iter().all(|module| module.name != FILE), "only the first is the file");
+        let file_gates = file.gates.iter().map(|(gate, _)| gate.clone()).collect();
         let enclosing_gates = inner
             .iter()
             .flat_map(|module| module.gates.iter().map(|((_, predicate), _)| predicate.clone()))
@@ -485,6 +515,7 @@ impl Reader<'_> {
             ignores,
             should_panics,
             catches_panics: catches_panics(body),
+            file_gates,
             enclosing_gates,
         };
         let key =
