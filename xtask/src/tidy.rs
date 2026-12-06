@@ -90,7 +90,7 @@ const ROOT_LOCAL_FILES: [&str; 2] = [".git", ".bazelrc.local"];
 const FOLDER_SETTINGS: &str = ".DS_Store";
 
 /// The files that may have the executable bit (`executable`): the scripts that are run directly.
-const EXECUTABLES: [&str; 11] = [
+const EXECUTABLES: [&str; 10] = [
     "bazel/bazel.sh",
     "bazel/check-full.sh",
     "bazel/check.sh",
@@ -101,7 +101,6 @@ const EXECUTABLES: [&str; 11] = [
     "bazel/sweep.sh",
     "bazel/workspace_status.sh",
     "bazel/xtask_test.sh",
-    "xtask/agent-token.sh",
 ];
 
 /// The largest file that the tree may hold, in bytes, but for [`LARGE_FILES`] (`file-size`).
@@ -1422,9 +1421,9 @@ mod tests {
             let permissions = fs::Permissions::from_mode(mode);
             fs::set_permissions(scratch.root().join(path), permissions).unwrap();
         }
-        scratch.write("xtask/agent-token.sh", "x\n");
+        scratch.write("bazel/check.sh", "x\n");
         let listed = fs::Permissions::from_mode(0o755);
-        fs::set_permissions(scratch.root().join("xtask/agent-token.sh"), listed).unwrap();
+        fs::set_permissions(scratch.root().join("bazel/check.sh"), listed).unwrap();
         scratch.write("xtask/plain.sh", "x\n");
         let reported = tree_paths(scratch.root(), "executable");
         assert_eq!(reported, ["crates/a/b.rs", "docs/a.md", "xtask/run.sh"], "any bit counts");
