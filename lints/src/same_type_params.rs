@@ -21,13 +21,10 @@
 //!
 //! # Not checked, and why
 //!
-//! - Slices, by the plan's choice. Many of the kernels' `&[f64]` neighbours differ in length, and
-//!   their assertions catch a swap of those. Not all: `Reconstruction::faces_along_row` and
-//!   `Reconstruction::faces_across_rows` each take a `left` and a `right` of the same length, and
-//!   nothing catches a swap of those two.
-//! - References, arrays, tuples and every other type outside the two kinds above, by the plan's
-//!   scope, which names scalars and newtypes only. Neighbours of such a type can be swapped just
-//!   the same; that is a known gap, below.
+//! - Every type outside the two kinds above, by the plan's scope, which names scalars and newtypes
+//!   only: slices (`&[f64]`, `&mut [f64]`, which the plan leaves out by name), references, arrays,
+//!   tuples, enums and structs with two or more fields. Neighbours of such a type can be swapped
+//!   just the same; that is a known gap, below.
 //! - Generics (`T` beside `T`): the type is not known where the function is defined, and a caller
 //!   may choose one that is out of scope, such as a slice.
 //! - The methods of a trait's `impl`: their signature is the trait's, so the `impl` cannot change
@@ -41,8 +38,11 @@
 //!
 //! - Closures are not checked, nor are functions in `extern` blocks.
 //! - Parameters that are not neighbours (`fn f(a: f64, n: u32, b: f64)`) are not reported.
-//! - Neighbours of the same reference, array or tuple type (`&CellIndex` beside `&CellIndex`,
-//!   `[u32; 2]` beside `[u32; 2]`) are not reported.
+//! - Neighbours of the same type outside scalars and newtypes are not reported. Among them are
+//!   slices of the same length, which pass every length assertion when swapped, such as `low` and
+//!   `high` of `FaceFluxes::across_rows` and `left` and `right` of
+//!   `Reconstruction::faces_along_row`; and `&CellIndex` beside `&CellIndex`, `[u32; 2]` beside
+//!   `[u32; 2]`, and `Direction` beside `Direction`.
 //! - A known limit, the other way: a symmetric function with two or more reported pairs, such as
 //!   `fn sum(first: f64, second: f64, third: f64)`, cannot opt out, because the `# Symmetric`
 //!   section names no pair.
