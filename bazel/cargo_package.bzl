@@ -30,7 +30,14 @@ that needs one needs this macro extended.
 Target names: the target named after the package directory is what `bazel run` or a dependent
 wants: the binary when there is one, else the library. With a binary, the library is
 `<name>_lib`. Tests: `<name>_unit_test` (the library's unit tests), `<name>_bin_unit_test` (the
-binary's), `<name>_doc_test`, and `<test>_test` for `tests/<test>.rs`. Build script:
+binary's), `<name>_doc_test`, and `<test>_test` for `tests/<test>.rs`.
+
+Every test runs through `bazel/crate_test.sh` (`wrapped_test`), which gives it the PATH of
+bazel/hermetic.sh in place of Bazel's: none for a unit or integration test, the base for a doc
+test. The test of each name is that wrapper; the compiled test it runs is `<test name>_bin`,
+tagged `run_by_wrapper` (.bazelrc keeps `bazel test` from running it on its own, while `//...`
+still builds it for the linting aspects), and a doc test's is tagged `manual`, since no aspect
+reads it. Build script:
 `<name>_build_script`, and `<name>_build_script_binary` for the linting aspects. Files:
 `all_files` (see `all_files`), and `sources` for `src/`.
 
@@ -42,9 +49,16 @@ for the protected BUILD files, such as xtask's.
 load("@crates//:crates.bzl", "all_crate_deps", "crate_edition")
 load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # `[workspace.lints]` of Cargo.toml, as rustc and clippy flags (//:workspace_lints).
 LINTS = "//:workspace_lints"
+
+# The hermetic environment that every test wrapper sources.
+HERMETIC = "//bazel:hermetic.sh"
+
+# The tag of a compiled test that runs only through its wrapper (.bazelrc filters it).
+RUN_BY_WRAPPER = "run_by_wrapper"
 
 # Layouts that cargo turns into targets and cargo_package does not model.
 UNMODELLED = [
@@ -141,17 +155,23 @@ def cargo_package(
         )
         if run_tests:
             rust_test(
-                name = name + "_unit_test",
+                name = name + "_unit_test_bin",
                 crate = ":" + lib,
                 deps = dev_deps,
                 data = test_data,
-                env = test_env,
                 # It compiles the library's sources again, with the library's rustc_env_files.
                 stamp = -1 if has_build_script else 0,
                 lint_config = LINTS,
-                tags = test_tags,
+                tags = [RUN_BY_WRAPPER],
             )
-        rust_doc_test(name = name + "_doc_test", crate = ":" + lib, deps = dev_deps)
+            wrapped_test(name + "_unit_test", "empty", env = test_env, tags = test_tags)
+        rust_doc_test(
+            name = name + "_doc_test_bin",
+            crate = ":" + lib,
+            deps = dev_deps,
+            tags = ["manual"],
+        )
+        wrapped_test(name + "_doc_test", "base")
     if has_bin:
         rust_binary(
             name = name,
@@ -166,18 +186,18 @@ def cargo_package(
         )
     if has_bin and run_tests:
         rust_test(
-            name = name + "_bin_unit_test",
+            name = name + "_bin_unit_test_bin",
             crate = ":" + name,
             deps = dev_deps,
             data = test_data,
-            env = test_env,
             lint_config = LINTS,
-            tags = test_tags,
+            tags = [RUN_BY_WRAPPER],
         )
+        wrapped_test(name + "_bin_unit_test", "empty", env = test_env, tags = test_tags)
     if run_tests:
         for test in integration_test_names():
             rust_test(
-                name = test + "_test",
+                name = test + "_test_bin",
                 srcs = ["tests/{}.rs".format(test)],
                 crate_name = test,
                 edition = edition,
@@ -185,7 +205,9 @@ def cargo_package(
                 proc_macro_deps = proc_macro_deps,
                 data = data,
                 lint_config = LINTS,
+                tags = [RUN_BY_WRAPPER],
             )
+            wrapped_test(test + "_test", "empty")
     native.exports_files(["Cargo.toml"], visibility = ["//visibility:public"])
     all_files()
 
@@ -194,6 +216,24 @@ def cargo_package(
         name = "sources",
         srcs = native.glob(["src/**"]),
         visibility = ["//visibility:public"],
+    )
+
+def wrapped_test(name, path, env = {}, tags = []):
+    """The test `name`: bazel/crate_test.sh, running the compiled test `<name>_bin` with `path`.
+
+    Args:
+        name: the test's name.
+        path: the test's PATH, as crate_test.sh names it: `empty`, or `base` for a doc test.
+        env: the test's environment besides PATH.
+        tags: the test's tags.
+    """
+    sh_test(
+        name = name,
+        srcs = ["//bazel:crate_test.sh"],
+        args = ["--path", path, "--", "$(rootpath :{}_bin)".format(name)],
+        data = [":" + name + "_bin", HERMETIC],
+        env = env,
+        tags = tags,
     )
 
 def all_files(exclude = []):

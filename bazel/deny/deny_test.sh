@@ -7,6 +7,7 @@
 # The first three are runfiles paths, as $(rootpath) gives them; the manifest is the graph's root
 # below the workspace copy of crate_sources.
 set -euo pipefail
+source "$PWD/bazel/hermetic.sh"
 
 cargo_deny="$PWD/$1"
 metadata_runfile="$PWD/$2"
@@ -18,17 +19,19 @@ crate_sources="$(cd "$(dirname "$metadata_runfile")" && pwd)"
 metadata="$TEST_TMPDIR/metadata.json"
 sed "s|@@CRATE_SOURCES@@|${crate_sources}|g" "$metadata_runfile" > "$metadata"
 
-# An empty cargo home: no advisory database, no index, nothing the checks could read besides
-# their declared inputs.
-export CARGO_HOME="$TEST_TMPDIR/cargo-home"
-mkdir -p "$CARGO_HOME"
+# The base's PATH, which holds no cargo, and an empty cargo home: no advisory database, no
+# index, nothing the checks could read besides their declared inputs (bazel/hermetic.sh).
+hermetic_base_env
+cargo_home="$TEST_TMPDIR/cargo-home"
+mkdir -p "$cargo_home"
+HERMETIC_ENV+=("CARGO_HOME=$cargo_home")
 
 cd "$TEST_TMPDIR"
 log="$TEST_TMPDIR/deny.log"
 status=0
-"$cargo_deny" --offline --manifest-path "$crate_sources/ws/$manifest_relative" \
-  --metadata-path "$metadata" --config "$config" check bans licenses sources 2> "$log" \
-  || status=$?
+env -i "${HERMETIC_ENV[@]}" "$cargo_deny" --offline \
+  --manifest-path "$crate_sources/ws/$manifest_relative" --metadata-path "$metadata" \
+  --config "$config" check bans licenses sources 2> "$log" || status=$?
 cat "$log"
 
 # The test has no cargo and no crates.io index, by design: the metadata and the sources are its
