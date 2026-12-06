@@ -46,9 +46,34 @@ rust.toolchain(
     # The nightly of lints/rust-toolchain.toml, selected by --config=dylint.
     versions = ["1.100.0", "nightly/2026-08-20"],
 )
-use_repo(rust, "rust_toolchains")
+use_repo(
+    rust,
+    "rust_linux_x86_64__x86_64-unknown-linux-gnu__nightly_tools",
+    "rust_linux_x86_64__x86_64-unknown-linux-gnu__stable_tools",
+    "rust_toolchains",
+)
 
 register_toolchains("@rust_toolchains//:all")
+
+# The same two toolchains in a rustup home's layout, for xtask's tests, which run rustup's
+# interface (bazel/rust_tools.bzl): linked from the repositories above, not downloaded again.
+rustup_toolchains = use_repo_rule("//bazel:rust_tools.bzl", "rustup_toolchains")
+
+# A program in each of the two tools repositories of rules_rust above.
+RUST_TOOLS = "@rust_linux_x86_64__x86_64-unknown-linux-gnu__{}_tools//:bin/cargo"
+
+rustup_toolchains(
+    name = "rustup_toolchains",
+    # rules_rust gives the stable toolchain the nightly's rustfmt (rustfmt_version); rustup's
+    # 1.100.0 has its own.
+    components = {"1.100.0": ["rustfmt-1.100.0-x86_64-unknown-linux-gnu.tar.xz"]},
+    default = "1.100.0",
+    sha256s = RUST_SHA256S,
+    toolchains = {
+        RUST_TOOLS.format("nightly"): "nightly-2026-08-20",
+        RUST_TOOLS.format("stable"): "1.100.0",
+    },
+)
 
 # cargo for crate_universe's splicing: the same version as the build.
 rust_host_tools = use_extension("@rules_rust//rust:extensions.bzl", "rust_host_tools")
@@ -195,6 +220,60 @@ http_archive(
     strip_prefix = "cargo-deny-0.22.1-aarch64-apple-darwin",
     url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/" +
           "cargo-deny-0.22.1-aarch64-apple-darwin.tar.gz",
+)
+
+# rustup itself, which xtask's tests run as cargo, rustfmt and the other proxies over the
+# toolchains of @rustup_toolchains; the sha256 is static.rust-lang.org's rustup-init.sha256.
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+http_file(
+    name = "rustup",
+    executable = True,
+    sha256 = "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55",
+    url = "https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/" +
+          "rustup-init",
+)
+
+# cargo-nextest's release binary, the version .github/actions/setup installs.
+http_archive(
+    name = "cargo_nextest",
+    build_file_content = 'exports_files(["cargo-nextest"])',
+    sha256 = "d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a",
+    url = "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/" +
+          "cargo-nextest-0.9.152-x86_64-unknown-linux-gnu.tar.gz",
+)
+
+# git, the one program outside the base that xtask's tests run, as Ubuntu 24.04 packages with
+# every library it loads beyond glibc (bazel/debs.bzl, bazel/hermetic.sh). Each pin is a pool
+# path below the snapshot and its sha256, from the snapshot's Packages index; bazel/README.md says
+# how to bump them.
+deb_tree = use_repo_rule("//bazel:debs.bzl", "deb_tree")
+
+UBUNTU_SNAPSHOT = "https://snapshot.ubuntu.com/ubuntu/20261201T000000Z/"
+
+deb_tree(
+    name = "test_tools",
+    include = [
+        "usr/bin/**",
+        "usr/lib/git-core/**",
+        "usr/lib/x86_64-linux-gnu/**",
+        "usr/share/git-core/templates/**",
+    ],
+    packages = {
+        "git": [
+            "pool/main/g/git/git_2.43.0-1ubuntu7.4_amd64.deb",
+            "c79b7948ef9860c97ec74293a90178676e63368a0711c95c28a55af4edf1adab",
+        ],
+        "libpcre2-8-0": [
+            "pool/main/p/pcre2/libpcre2-8-0_10.42-4ubuntu2.2_amd64.deb",
+            "f41da7cb7e979d6b037ea92650c72ec8ec532ec3c93aa8d5b997207de56695ea",
+        ],
+        "zlib1g": [
+            "pool/main/z/zlib/zlib1g_1.3.dfsg-3.1ubuntu2.3_amd64.deb",
+            "376249c8de139568221dbb242318cc8cb8f02299e3a62b7432948e1754fbddf9",
+        ],
+    },
+    snapshot = UBUNTU_SNAPSHOT,
 )
 
 # Every crates.io package of Cargo.lock, and the metadata of the two graphs cargo deny checks:

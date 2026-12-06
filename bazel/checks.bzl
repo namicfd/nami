@@ -1,27 +1,25 @@
 """Checks of the checkout as tests: tidy's parts and cargo deny."""
 
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load(":xtask.bzl", "RUSTUP_ENV")
+load(":cargo_package.bzl", "HERMETIC")
+load(":xtask.bzl", "PINNED_TOOLS", "hermetic_options")
 
-def checkout_test(name, data, args, size = "small", rustup = False):
-    """Runs `xtask <args>` in a copied tree that holds only `data`.
+def checkout_test(name, data, args, size = "small"):
+    """Runs `xtask <args>` in a copied tree that holds only `data`, with the pinned tools of
+    bazel/hermetic.sh.
 
     Args:
         name: the test's name.
         data: the files of the checkout the command reads, the root markers included.
         args: the xtask command and its arguments.
         size: Bazel's test size.
-        rustup: whether the command runs rustup's tools from PATH: not hermetic, since the
-            toolchains rustup has installed are no declared input.
     """
     sh_test(
         name = name,
         size = size,
         srcs = ["//bazel:checkout_test.sh"],
-        args = ["$(rootpath //xtask:xtask)"] + args,
-        data = ["//xtask:xtask"] + data,
-        env_inherit = RUSTUP_ENV if rustup else [],
-        tags = ["rustup", "no-remote"] if rustup else [],
+        args = hermetic_options() + ["$(rootpath //xtask:xtask)"] + args,
+        data = ["//xtask:xtask", HERMETIC] + PINNED_TOOLS + data,
     )
 
 def tidy_test(name, part, data):
@@ -36,13 +34,14 @@ def tidy_test(name, part, data):
 
 def fmt_test(name, data):
     """Runs `cargo xtask fmt --check` over `data`, as `just fmt-check`: the workspace, `lints/`
-    and its UI cases, with the rustfmt of the nightly that `lints/rust-toolchain.toml` pins.
+    and its UI cases, with the rustfmt of the nightly that `lints/rust-toolchain.toml` pins,
+    through the pinned rustup (bazel/rust_tools.bzl).
 
     Args:
         name: the test's name.
         data: the files the formatter reads: every Rust source and manifest, and the pins.
     """
-    checkout_test(name = name, data = data, args = ["fmt", "--check"], rustup = True)
+    checkout_test(name = name, data = data, args = ["fmt", "--check"])
 
 def deny_test(name, metadata, manifest, config):
     """Runs `cargo deny --offline check bans licenses sources` on a graph of crate_sources.
@@ -70,6 +69,7 @@ def deny_test(name, metadata, manifest, config):
             "@platforms//os:macos": ["@cargo_deny_macos//:cargo-deny"],
             "//conditions:default": ["@cargo_deny//:cargo-deny"],
         }) + [
+            HERMETIC,
             config,
             metadata,
             "@crate_sources//:top_level_files",

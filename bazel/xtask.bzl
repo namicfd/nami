@@ -1,18 +1,57 @@
-"""xtask tests: one compiled test binary, run by xtask_test.sh in a copy of its declared data."""
+"""xtask tests: one compiled test binary, run by xtask_test.sh in a copy of its declared data, in
+the hermetic environment of bazel/hermetic.sh."""
 
 load("@crates//:crates.bzl", "all_crate_deps", "crate_edition")
 load("@rules_rust//rust:defs.bzl", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load(":cargo_package.bzl", "LINTS")
+load(":cargo_package.bzl", "HERMETIC", "LINTS", "RUN_BY_WRAPPER")
 
 # Every xtask test finds the root by these two manifests.
 ROOT_MARKERS = ["//:Cargo.toml", "//xtask:Cargo.toml"]
 
-# The tag of a test binary that runs only through xtask_test (.bazelrc filters it).
-XTASK_TEST_BINARY = "xtask_test_binary"
+# The pinned tools of bazel/hermetic.sh, which every xtask test and checkout test gets: git,
+# rustup over the toolchains that rules_rust pins, and cargo-nextest.
+PINNED_TOOLS = [
+    "@cargo_nextest//:cargo-nextest",
+    "@rustup//file",
+    # The markers, whose runfiles paths name the trees for bazel/hermetic.sh, and the trees.
+    "@rustup_toolchains//:ROOT",
+    "@rustup_toolchains//:toolchains",
+    "@test_tools//:ROOT",
+    "@test_tools//:tree",
+]
 
-# The environment a test needs to run rustup's cargo, clippy, rustfmt or nextest.
-RUSTUP_ENV = ["PATH", "HOME", "RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
+# The C toolchain that the build links with, for a test whose cargo links a binary: its compiler
+# goes on the test's PATH as `cc` (bazel/hermetic.sh), a known gap until gcc is pinned.
+CC_TOOLCHAIN = "@rules_cc//cc:current_cc_toolchain"
+
+def hermetic_options(cc = False):
+    """The options of bazel/hermetic.sh that give a test the pinned tools.
+
+    Args:
+        cc: whether the test links a binary, and so needs Bazel's C compiler as `cc`.
+
+    Returns:
+        the options, ending with `--`.
+    """
+    options = [
+        # The scratch directory, with the copy of the checkout and cargo's and rustup's homes:
+        # below /tmp, never below the output base, which may lie below a home or a checkout
+        # whose cargo configuration cargo would read.
+        "--scratch-parent",
+        "/tmp",
+        "--tools",
+        "$(rootpath @test_tools//:ROOT)",
+        "--toolchains",
+        "$(rootpath @rustup_toolchains//:ROOT)",
+        "--rustup",
+        "$(rootpath @rustup//file)",
+        "--nextest",
+        "$(rootpath @cargo_nextest//:cargo-nextest)",
+    ]
+    if cc:
+        options += ["--cc", "$(CC)"]
+    return options + ["--"]
 
 def xtask_test_binary(name, srcs = None, crate = None):
     """Compiles an xtask test binary: an integration test (`srcs`) or unit tests (`crate`).
@@ -36,10 +75,10 @@ def xtask_test_binary(name, srcs = None, crate = None):
         # Run only through an xtask_test: .bazelrc's `--test_tag_filters` keeps `bazel test`
         # from running it on its own. Not `manual`: `//...` still builds it, so the clippy and
         # dylint aspects check the test code as `just clippy` and `just dylint` do.
-        tags = [XTASK_TEST_BINARY],
+        tags = [RUN_BY_WRAPPER],
     )
 
-def xtask_test(name, binary, data = [], args = [], rustup = False, cached = True, size = "medium"):
+def xtask_test(name, binary, data = [], args = [], cc = False, size = "medium"):
     """Runs `binary` in a copied tree that holds only `data` and the root markers.
 
     Args:
@@ -47,24 +86,21 @@ def xtask_test(name, binary, data = [], args = [], rustup = False, cached = True
         binary: the test binary, from xtask_test_binary.
         data: the files of the checkout the test reads.
         args: arguments of the test binary, such as filters or `--skip`.
-        rustup: whether the test runs rustup's tools from PATH: not hermetic.
-        cached: whether Bazel may cache the result (False for undeclared tool versions).
+        cc: whether the test links a binary, and so needs Bazel's C compiler as `cc`.
         size: Bazel's test size.
     """
-    # xtask_test.sh runs four test processes at a time.
-    tags = ["cpu:4"]
-    if rustup:
-        tags += ["rustup", "no-remote"]
-    if not cached:
-        tags.append("external")
     sh_test(
         name = name,
         size = size,
         srcs = ["//bazel:xtask_test.sh"],
-        args = ["$(rootpath :{})".format(binary), "$(rootpath //xtask:xtask)"] + args,
-        data = [":" + binary, "//xtask:xtask"] + ROOT_MARKERS + data,
-        env_inherit = RUSTUP_ENV if rustup else [],
-        tags = tags,
+        args = hermetic_options(cc = cc) + [
+            "$(rootpath :{})".format(binary),
+            "$(rootpath //xtask:xtask)",
+        ] + args,
+        data = [":" + binary, "//xtask:xtask", HERMETIC] + PINNED_TOOLS + ROOT_MARKERS + data,
+        # xtask_test.sh runs four test processes at a time.
+        tags = ["cpu:4"],
+        toolchains = [CC_TOOLCHAIN] if cc else [],
     )
 
 def skip(names):
