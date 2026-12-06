@@ -323,13 +323,15 @@ or a pin changes:
   variables each pinned tool needs to find its own files.
 - **A `PATH` of one directory** below `TEST_TMPDIR`, with links to the base and the pinned tools
   and nothing else:
-  - the base, from the machine (`HERMETIC_BASE`): coreutils' POSIX programs, find, xargs,
-    grep, sed, bash and `sh` (the fake programs of xtask's tests start with `#!/bin/sh`, and the
-    hook runs `sh`), and a sha256 tool for the hook: `sha256sum` on Linux, `shasum` on macOS.
+  - the base, from the machine (`HERMETIC_BASE`): the coreutils programs that GNU and BSD both
+    ship, find, xargs, grep, sed, bash and `sh` (the fake programs of xtask's tests start with
+    `#!/bin/sh`, and the hook runs `sh`), and a sha256 tool for the hook: `sha256sum` on Linux,
+    `shasum` on macOS.
     On Linux the machine must have glibc 2.39 or later (Ubuntu 24.04's), which the wrapper
     checks; on macOS the base is the image's BSD programs and bash 3.2, and also git;
   - on Linux, git, from the Ubuntu packages of `@test_tools` (`bazel/debs.bzl`), with the
-    libraries it needs beyond glibc. On macOS git is the image's, a known gap (#606);
+    libraries it needs beyond glibc. Its http, ftp and imap helpers, which load libcurl, are
+    left out, so git over those fails. On macOS git is the image's, a known gap (#606);
   - rustup 1.29.3 (`@rustup`, `@rustup_macos`) and its proxies (`cargo`, `rustc`, `rustfmt`,
     `cargo-clippy` and the rest), over a rustup home whose only toolchains are the two that
     rules_rust pins for the host, 1.100.0 (the default) and nightly-2026-08-20

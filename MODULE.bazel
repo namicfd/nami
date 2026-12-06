@@ -287,6 +287,17 @@ deb_tree(
         "usr/lib/x86_64-linux-gnu/**",
         "usr/share/git-core/templates/**",
     ],
+    # git's helpers for http and imap load libcurl (and git-http-push libexpat), which no pin
+    # provides: left out, a test that runs git over http fails, instead of loading the host's.
+    exclude = [
+        "usr/lib/git-core/git-http-fetch",
+        "usr/lib/git-core/git-http-push",
+        "usr/lib/git-core/git-imap-send",
+        "usr/lib/git-core/git-remote-ftp",
+        "usr/lib/git-core/git-remote-ftps",
+        "usr/lib/git-core/git-remote-http",
+        "usr/lib/git-core/git-remote-https",
+    ],
     packages = {
         "git": [
             "pool/main/g/git/git_2.43.0-1ubuntu7.4_amd64.deb",

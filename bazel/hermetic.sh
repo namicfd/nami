@@ -35,9 +35,9 @@ hermetic_fail() {
 # The system: Linux or Darwin, the two that bazel/bazel.sh runs Bazel on.
 HERMETIC_OS="$(uname -s)"
 
-# The programs of the base that both systems have: POSIX utilities of coreutils (BSD's on macOS),
-# find and xargs, grep, sed, bash, and the POSIX shell `sh`, which the tests' fake programs name
-# in `#!/bin/sh` lines.
+# The programs of the base that both systems have: the coreutils programs that GNU and BSD both
+# ship (BSD's on macOS), find and xargs, grep, sed, bash, and the POSIX shell `sh`, which the
+# tests' fake programs name in `#!/bin/sh` lines.
 HERMETIC_BASE=(
   base64 basename cat chmod comm cp cut date dd df dirname du echo env expr false head id
   install join ln ls mkdir mkfifo mktemp mv od paste printf pwd readlink realpath rm rmdir seq

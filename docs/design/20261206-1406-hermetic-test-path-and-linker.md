@@ -18,8 +18,9 @@ owner decides, through a policy ADR.
 It cannot. Bazel runs every test through `test-setup.sh` and then `generate-xml.sh`, both from
 `@bazel_tools`, which start with `#!/usr/bin/env bash` and run `mkdir`, `dirname`, `date`, `sed`
 and `grep`. A test rule with `env = {"PATH": ""}` passes that `PATH` to them, so `env` finds no
-`bash`, and every test fails with exit code 127 before any test code runs: an `sh_test`, a
-`rust_test` and a doc test alike. No Bazel flag changes how that runner starts on Linux.
+`bash`, and every test fails with exit code 127 before any test code runs: an `sh_test` and a
+`rust_test` alike, and so would a doc test's wrapper, an `sh_test` too. No Bazel flag changes how
+that runner starts on Linux.
 
 The plan also missed a program: `task_passes` runs `cargo nextest` on a fixture crate, which
 builds and links its tests, so it needs a C compiler driver as `cc`. That is neither in the
