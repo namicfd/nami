@@ -7,7 +7,9 @@
 //! (`docs/exec-plans/active/m0-advection/plan.md`, "m0-scaffold"). The test reads the graph from
 //! `cargo metadata` and follows the dependencies that are built into a crate, normal and build
 //! ones, through the workspace's packages; a dev-dependency is built only into the crate's tests,
-//! so they are followed only from the checked crate itself. Known limit: a
+//! so they are followed only from the checked crate itself. In cargo-gamma's copy of the
+//! checkout, every package with mutants depends on gamma's runtime crate, so there the test reads
+//! the graph of the checkout that gamma copied ([`xtask::unmutated_root`]). Known limit: a
 //! `[patch]` entry, or a path dependency named `base` or `libm` that points outside the
 //! workspace, passes by its name, since `--no-deps` lists only the workspace's packages.
 
@@ -33,9 +35,10 @@ struct Dependencies {
 /// Every package of the workspace, with its dependencies.
 type Graph = BTreeMap<String, Dependencies>;
 
-/// The graph of the workspace that holds this test, as `cargo metadata` reports it.
+/// The graph of the workspace that holds this test, as `cargo metadata` reports it: of the
+/// unmutated checkout in a cargo-gamma run.
 fn workspace_graph() -> Graph {
-    let root = xtask::workspace_root();
+    let root = xtask::unmutated_root();
     let output = Command::new("cargo")
         .args(["metadata", "--no-deps", "--locked", "--offline", "--format-version", "1"])
         .current_dir(&root)

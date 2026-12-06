@@ -33,7 +33,6 @@ pub(crate) mod scratch;
 mod style_guide;
 mod text;
 mod tokens;
-#[cfg(test)]
 pub(crate) mod unmutated;
 mod workspace;
 
