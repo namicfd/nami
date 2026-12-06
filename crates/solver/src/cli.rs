@@ -354,6 +354,7 @@ where
     let line = match parsed.command {
         Command::Check => {
             let solver = Solver::init(&config, problem).map_err(|error| refused(&error.message))?;
+            assert_eq!(solver.steps().value(), 0, "a check takes no step");
             let Intervals { .. } =
                 intervals_read(&config, solver.end_time()).map_err(|message| refused(&message))?;
             format!("{}: valid", echo(parsed.file))
@@ -426,6 +427,11 @@ fn arguments_parse<'text>(arguments: &[&'text str]) -> Result<Arguments<'text>, 
     let Some(file) = path.filter(|text| !text.is_empty()) else {
         return Err(usage("no configuration file"));
     };
+    assert_eq!(
+        arguments.len(),
+        2 + 2 * overrides.len(),
+        "every argument is the command, the configuration or a `--set` with its value"
+    );
     Ok(Arguments { command, file, overrides: overrides.into_boxed_slice() })
 }
 
@@ -510,6 +516,10 @@ fn interior_span(extent: AxisExtent) -> Range<u32> {
     assert!(extent.interior.value() > 0, "an axis has an interior cell");
     let inactive = extent.interior.value() == 1;
     assert!(!inactive || extent.ghosts.value() == 0, "an inactive axis has no ghost cells");
+    assert!(
+        extent.ghosts.value() <= extent.interior.value(),
+        "the periodic fill copies the ghost cells from the interior, which holds as many"
+    );
     let start = extent.ghosts.value();
     start..start + extent.interior.value()
 }
@@ -655,6 +665,7 @@ where
             if target >= end {
                 assert_eq!(self.solver.time().to_bits(), end.to_bits(), "the run ends at time.end");
                 let reached = (self.solver.time(), self.solver.steps().value());
+                assert!(reached.1 > 0, "a run to a positive end time takes a step");
                 self.diagnostics_finish()?;
                 return Ok(reached);
             }

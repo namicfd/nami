@@ -150,6 +150,7 @@ fn interior(extent: AxisExtent) -> impl Iterator<Item = (u32, CellIndex)> {
 /// The edges of interior cell `cell` along `axis`.
 fn edges(axis: AxisGeometry, cell: u32) -> Edges {
     assert!(axis.origin >= 0.0, "a block of the unit cube starts at 0 or above");
+    assert!(axis.spacing > 0.0, "an axis's cells have a positive spacing: {}", axis.spacing);
     let low = axis.origin + f64::from(cell) * axis.spacing;
     let high = axis.origin + f64::from(cell + 1) * axis.spacing;
     assert!(high > low, "a cell has a positive width");
