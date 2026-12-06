@@ -21,12 +21,13 @@
 //!
 //! # Not checked, and why
 //!
-//! - Slices, by the plan's choice: the kernels take several `&[f64]`, most of them of different
-//!   lengths that their assertions check, so that most swaps fail at once. Not all: the `left` and
-//!   `right` of `Reconstruction::faces_along_row` have the same length.
-//! - References (`&CellIndex`, `&mut f64`), arrays, tuples and every other type outside the two
-//!   kinds above: the plan names scalars and newtypes, and a borrow, an array or a tuple usually
-//!   carries values that the function reads together, not two roles a caller can confuse.
+//! - Slices, by the plan's choice. Many of the kernels' `&[f64]` neighbours differ in length, and
+//!   their assertions catch a swap of those. Not all: `Reconstruction::faces_along_row` and
+//!   `Reconstruction::faces_across_rows` each take a `left` and a `right` of the same length, and
+//!   nothing catches a swap of those two.
+//! - References, arrays, tuples and every other type outside the two kinds above, by the plan's
+//!   scope, which names scalars and newtypes only. Neighbours of such a type can be swapped just
+//!   the same; that is a known gap, below.
 //! - Generics (`T` beside `T`): the type is not known where the function is defined, and a caller
 //!   may choose one that is out of scope, such as a slice.
 //! - The methods of a trait's `impl`: their signature is the trait's, so the `impl` cannot change
@@ -40,6 +41,11 @@
 //!
 //! - Closures are not checked, nor are functions in `extern` blocks.
 //! - Parameters that are not neighbours (`fn f(a: f64, n: u32, b: f64)`) are not reported.
+//! - Neighbours of the same reference, array or tuple type (`&CellIndex` beside `&CellIndex`,
+//!   `[u32; 2]` beside `[u32; 2]`) are not reported.
+//! - A known limit, the other way: a symmetric function with two or more reported pairs, such as
+//!   `fn sum(first: f64, second: f64, third: f64)`, cannot opt out, because the `# Symmetric`
+//!   section names no pair.
 
 use clippy_utils::diagnostics::span_lint;
 use rustc_hir::attrs::AttributeKind;
@@ -92,14 +98,13 @@ fn check_signature(
     let signature = cx.tcx.instantiate_bound_regions_with_erased(
         cx.tcx.fn_sig(function).instantiate_identity().skip_norm_wip(),
     );
-    let types = signature.inputs();
+    let types: Vec<Ty<'_>> =
+        signature.inputs().iter().map(|ty| cx.tcx.erase_and_anonymize_regions(*ty)).collect();
     assert_eq!(types.len(), decl.inputs.len(), "the signature has one type per parameter");
     let names = cx.tcx.fn_arg_idents(function);
     let mut pairs = Vec::new();
     for index in 1..types.len() {
-        let same = cx.tcx.erase_and_anonymize_regions(types[index - 1])
-            == cx.tcx.erase_and_anonymize_regions(types[index]);
-        if same && is_swappable(types[index]) {
+        if types[index - 1] == types[index] && is_swappable(types[index]) {
             pairs.push(index);
         }
     }

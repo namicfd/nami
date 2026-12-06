@@ -102,17 +102,23 @@ error: `head` and `tail` are neighbours of the same type `View<'_>`, so a caller
 LL | fn lifetimes<'a, 'b>(head: View<'a>, tail: View<'b>) -> usize {
    |                            ^^^^^^^^^^^^^^^^^^^^^^^^
 
+error: `head` and `tail` are neighbours of the same type `View<'_>`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
+  --> $DIR/same_type_params.rs:95:24
+   |
+LL | fn early<'a, 'b>(head: View<'a>, tail: View<'b>) -> usize
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^
+
 error: `first` and `second` are neighbours of the same type `u32`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them: a `# Symmetric` section covers a function with one such pair only (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:99:17
+  --> $DIR/same_type_params.rs:107:17
    |
 LL | fn mixed(first: u32, second: u32, low: f64, high: f64) -> f64 {
    |                 ^^^^^^^^^^^^^^^^
 
 error: `low` and `high` are neighbours of the same type `f64`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them: a `# Symmetric` section covers a function with one such pair only (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:99:40
+  --> $DIR/same_type_params.rs:107:40
    |
 LL | fn mixed(first: u32, second: u32, low: f64, high: f64) -> f64 {
    |                                        ^^^^^^^^^^^^^^
 
-error: aborting due to 19 previous errors
+error: aborting due to 20 previous errors
 

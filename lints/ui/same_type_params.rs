@@ -91,6 +91,14 @@ fn lifetimes<'a, 'b>(head: View<'a>, tail: View<'b>) -> usize {
     head.0.len() - tail.0.len()
 }
 
+// Early-bound lifetimes, here bound by the `where` clause, are erased too.
+fn early<'a, 'b>(head: View<'a>, tail: View<'b>) -> usize
+where
+    'a: 'b,
+{
+    head.0.len() * tail.0.len()
+}
+
 /// A `# Symmetric` section covers a function with one pair only: both pairs here fire.
 ///
 /// # Symmetric
@@ -173,6 +181,7 @@ fn main() {
     let _ = tuples((1, 2), (3, 4)) + wide(Pair(1, 2), Pair(3, 4)) + generic(4, 1) + one(1);
     let values = [1.0, 2.0];
     let _ = elided(View(&values), View(&values)) + lifetimes(View(&values), View(&values));
+    let _ = early(View(&values), View(&values));
     let _ = mixed(1, 2, 0.0, 1.0);
     let _ = (count - count).0;
 }
