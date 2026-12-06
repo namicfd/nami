@@ -192,7 +192,8 @@ pub fn findings(
         found.push(Finding::new(removed, 1, message.to_owned(), Lift::Label));
     }
     found.extend(unparsed(base_rust, &head_rust));
-    found.extend(compare::compare(&model::model(base_rust), &model::model(&head_rust)));
+    let packages = compare::packages(base_paths);
+    found.extend(compare::compare(&model::model(base_rust), &model::model(&head_rust), &packages));
     Ok(found)
 }
 

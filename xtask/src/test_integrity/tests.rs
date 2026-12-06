@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-use super::compare::compare;
+use super::compare::{compare, packages};
 use super::model::model;
 use super::walk::is_rust;
 use super::{Finding, Label, Lift, findings, label_of, passes};
@@ -22,14 +22,19 @@ fn compared(base: &str, head: &str) -> Vec<Finding> {
     compared_trees(&[(PATH, base)], &[(PATH, head)])
 }
 
-/// The findings for the files `head`, each a path and a text, against the files `base`.
+/// The findings for the files `head`, each a path and a text, against the files `base`. The
+/// base's packages are `crates/a`, which every case's paths stand in, and the directory of each
+/// manifest among `base`; only the Rust files go into the models.
 fn compared_trees(base: &[(&str, &str)], head: &[(&str, &str)]) -> Vec<Finding> {
     let owned = |files: &[(&str, &str)]| -> Vec<(String, String)> {
-        files.iter().map(|(path, text)| ((*path).to_owned(), (*text).to_owned())).collect()
+        let rust = files.iter().filter(|(path, _)| is_rust(path));
+        rust.map(|(path, text)| ((*path).to_owned(), (*text).to_owned())).collect()
     };
+    let mut paths: Vec<String> = base.iter().map(|(path, _)| (*path).to_owned()).collect();
+    paths.push("crates/a/Cargo.toml".to_owned());
     let before = model(&owned(base));
     let after = model(&owned(head));
-    compare(&before, &after)
+    compare(&before, &after, &packages(&paths))
 }
 
 /// A label that does not lift the check.
@@ -452,9 +457,10 @@ fn new_tests_under_an_unchanged_file_gate() {
 // Goal: a new test still needs the label under a file gate other than an unchanged one of its own
 // file that gated tests on the base: the first test in a crate source that `#[cfg(test)] mod x;`
 // reaches, in `src/bar.rs` named by `#[cfg(test)] mod bar;` in `src/foo.rs` (with or without
-// `src/foo/bar.rs` present), and in a `tests` directory inside `src/`; in a new file whose gate
-// and a test stand in another file on the base; and under the file gate of the file that
-// declares its module, which reaches it as an enclosing gate (ADR-20261206-1321).
+// `src/foo/bar.rs` present), in a `tests` directory inside `src/` or below `benches/`, and in
+// the sources of a package named `tests`; in a new file whose gate and a test stand in another
+// file on the base; and under the file gate of the file that declares its module, which reaches
+// it as an enclosing gate (ADR-20261206-1321).
 #[test]
 fn new_tests_under_other_file_gates_need_the_label() {
     let gated = "#![cfg(unix)]\npub fn f() {}\n";
@@ -483,6 +489,18 @@ fn new_tests_under_other_file_gates_need_the_label() {
         "the first test in a `tests` directory inside `src/`",
         &[(inside_sources, gated)],
         &[(inside_sources, &with_test)],
+    );
+    let benches = "crates/a/benches/tests/x.rs";
+    needs_label_in(
+        "the first test in a `tests` directory below `benches/`",
+        &[(benches, gated)],
+        &[(benches, &with_test)],
+    );
+    let (manifest, named_tests) = (("tests/Cargo.toml", ""), "tests/src/lib.rs");
+    needs_label_in(
+        "the first test in the sources of a package named `tests`",
+        &[manifest, (named_tests, gated)],
+        &[manifest, (named_tests, &with_test)],
     );
     let unix = "crates/a/tests/unix.rs";
     let new_file = "crates/a/tests/linux.rs";

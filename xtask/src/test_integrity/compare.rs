@@ -17,7 +17,8 @@
 //!   modules around a test that is new (ADR-20261202-1021, point 4), except a gate of the new
 //!   test's own file, such as `#![cfg(unix)]`, that the base has at the same place (one whose file
 //!   holds the same inner attributes' predicates) over tests: the file is in a Cargo `tests/`
-//!   directory, not one inside `src/`, or held a test on the base (ADR-20261206-1321).
+//!   directory, the `tests/` of the directory that holds a package's manifest on the base, or it
+//!   held a test on the base (ADR-20261206-1321).
 //!
 //! Removing a predicate, an `ignore` or a `should_panic` otherwise, and changing only the
 //! reason of `ignore = ".."`, is never a finding.
@@ -25,10 +26,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::model::{Expected, Model, ShouldPanic, Spot, Test, names};
+use super::walk::is_manifest;
 use super::{Finding, Lift};
 
-/// The findings in `head` against `base`, all of which the label lifts.
-pub(crate) fn compare(base: &Model, head: &Model) -> Vec<Finding> {
+/// The findings in `head` against `base`, all of which the label lifts; `packages` are the
+/// base's package directories ([`packages`]).
+pub(crate) fn compare(base: &Model, head: &Model, packages: &BTreeSet<String>) -> Vec<Finding> {
     let mut found = Vec::new();
     for (identity, before) in &base.tests {
         match head.tests.get(identity) {
@@ -46,7 +49,7 @@ pub(crate) fn compare(base: &Model, head: &Model) -> Vec<Finding> {
     for (identity, after) in &head.tests {
         if !base.tests.contains_key(identity) {
             found.extend(new_test(identity, after));
-            found.extend(untested_file_gates(base, &tested, after));
+            found.extend(untested_file_gates(base, &tested, packages, after));
         }
     }
     for (identity, before) in &base.constants {
@@ -104,16 +107,22 @@ fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
 }
 
 /// The findings for the file gates of `after`, a new test, that `base` holds in a file outside
-/// a Cargo `tests/` directory ([`in_cargo_tests`]) where the base had no test; `tested` holds
-/// the files of the base's tests. The base may hold such a gate without any test under it in
-/// the file: for example where a module declaration in test code may reach the file, by one of
-/// the two forms that the check cannot tell apart, where its own predicate requires `test`,
-/// where it lies below a `tests` directory inside `src/`, or where a file it declares held a
+/// a Cargo `tests/` directory of `packages` ([`in_cargo_tests`]) where the base had no test;
+/// `tested` holds the files of the base's tests. The base may hold such a gate without any test
+/// under it in the file: for example where a module declaration in test code may reach the
+/// file, by one of the two forms that the check cannot tell apart, where its own predicate
+/// requires `test`, where it lies below some other directory named `tests`, such as one inside
+/// `src/` or `benches/`, or where a file it declares held a
 /// test ([`super::model`]'s inherited gates). So only a test that stood in the file shows that
 /// its gate covered one. A file gate that `base` lacks is `compare`'s to report.
-fn untested_file_gates(base: &Model, tested: &BTreeSet<&str>, after: &Test) -> Vec<Finding> {
+fn untested_file_gates(
+    base: &Model,
+    tested: &BTreeSet<&str>,
+    packages: &BTreeSet<String>,
+    after: &Test,
+) -> Vec<Finding> {
     let path = after.spot.path.as_str();
-    if in_cargo_tests(path) || tested.contains(path) {
+    if in_cargo_tests(path, packages) || tested.contains(path) {
         return Vec::new();
     }
     let held: Vec<&(String, String)> =
@@ -135,16 +144,41 @@ fn untested_file_gates(base: &Model, tested: &BTreeSet<&str>, after: &Test) -> V
         .collect()
 }
 
-/// True for a file in a Cargo `tests/` directory: below a directory named `tests` with no `src`
-/// directory above that one, such as `crates/a/tests/x.rs` or `crates/a/tests/common/mod.rs`,
-/// but not `crates/a/src/tests/x.rs`, which is a crate source. Narrower than
-/// `walk::is_under_tests`, which matches a `tests` directory at any depth.
-fn in_cargo_tests(path: &str) -> bool {
+/// The directories of the manifests among `paths`, each relative to the root, the root itself
+/// as the empty path: the packages whose `tests/` directory [`in_cargo_tests`] accepts.
+pub(crate) fn packages(paths: &[String]) -> BTreeSet<String> {
+    let manifests = paths.iter().filter(|path| is_manifest(path));
+    let found: BTreeSet<String> = manifests
+        .map(|path| path.rsplit_once('/').map_or("", |(directory, _)| directory).to_owned())
+        .collect();
+    assert!(found.len() <= paths.len(), "at most a package per path");
+    found
+}
+
+/// True for a file in a Cargo `tests/` directory: one whose nearest directory above it that
+/// holds a manifest, among `packages`, holds it below `tests/`, such as `crates/a/tests/x.rs` or
+/// `crates/a/tests/common/mod.rs` beside `crates/a/Cargo.toml`. Not `crates/a/src/tests/x.rs`,
+/// `crates/a/benches/tests/x.rs`, or `tests/src/lib.rs` beside `tests/Cargo.toml`, which Cargo
+/// does not build as tests. Narrower than `walk::is_under_tests`, which matches a `tests`
+/// directory at any depth.
+fn in_cargo_tests(path: &str, packages: &BTreeSet<String>) -> bool {
     assert!(!path.is_empty(), "a file has a path");
-    let mut directories = path.split('/').collect::<Vec<&str>>();
-    let _: Option<&str> = directories.pop();
-    let first = directories.iter().position(|directory| *directory == "tests");
-    first.is_some_and(|depth| directories.iter().take(depth).all(|directory| *directory != "src"))
+    let mut directory = path;
+    for _ in 0..=path.matches('/').count() {
+        directory = directory.rsplit_once('/').map_or("", |(parent, _)| parent);
+        if packages.contains(directory) {
+            let inside = if directory.is_empty() {
+                Some(path)
+            } else {
+                path.strip_prefix(directory).and_then(|rest| rest.strip_prefix('/'))
+            };
+            return inside.is_some_and(|rest| rest.starts_with("tests/"));
+        }
+        if directory.is_empty() {
+            return false;
+        }
+    }
+    panic!("a path of n separators has n directories above its file");
 }
 
 /// The message for an `attribute` that the test `identity` gains under `predicate`.
