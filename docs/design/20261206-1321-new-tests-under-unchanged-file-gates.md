@@ -30,8 +30,10 @@ main. A newly added or changed file gate still needs the label."
 
 ## Enforcement
 
-`xtask/src/test_integrity/compare.rs`, `new_test`, reports a new test's file gates that the
-base's `gates` lack. The test
+`xtask/src/test_integrity/model.rs` leaves a test's own file gates out of the gates around it,
+which `new_test` in `compare.rs` reports for a new test. `compare` reports every gate of test
+code that the base lacks at the same place, a file gate included; a file's place has a name no
+module can have, so an inline `mod file` cannot stand in for it. The test
 `xtask::test_integrity::tests::new_tests_under_an_unchanged_file_gate` pins the exempt cases and
 each case that still needs the label.
 
