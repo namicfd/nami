@@ -306,10 +306,7 @@ pub(crate) fn file_kind_violations(files: &[PathBuf]) -> Vec<Violation> {
         let has_name =
             file.file_name().is_some_and(|name| FILE_NAMES.iter().any(|known| name == *known));
         let is_exception = FILE_KIND_EXCEPTIONS.map(Path::new).contains(&file.as_path());
-        let (branding, image_kind) = BRANDING_IMAGES;
-        let is_branding_image = file.starts_with(branding)
-            && file.extension().is_some_and(|extension| extension == image_kind);
-        if !has_extension && !has_name && !is_exception && !is_branding_image {
+        if !has_extension && !has_name && !is_exception && !is_branding_image(file) {
             let message = "a file of a kind the repository does not hold; keep it out, or, for a \
                            kind that belongs, add its extension or name to `FILE_EXTENSIONS` or \
                            `FILE_NAMES` in xtask/src/tidy/workspace.rs (TIGER_STYLE.md, Tooling)";
@@ -320,25 +317,29 @@ pub(crate) fn file_kind_violations(files: &[PathBuf]) -> Vec<Violation> {
     violations
 }
 
-/// `text-bytes`: no line of a text file holds a tab or a carriage return or ends in whitespace,
-/// and a text file that is not empty ends in a newline. A file that is not UTF-8, such as an
-/// image, is not text.
+/// True if `file` is a PNG of [`BRANDING_IMAGES`], the one kind of file that is not text.
+fn is_branding_image(file: &Path) -> bool {
+    let (branding, image_kind) = BRANDING_IMAGES;
+    file.starts_with(branding) && file.extension().is_some_and(|extension| extension == image_kind)
+}
+
+/// `text-bytes`: no line of a file holds a tab or a carriage return or ends in whitespace, and a
+/// file that is not empty ends in a newline. Every file is text, read as bytes, so that a byte
+/// that is not UTF-8 hides nothing, but the PNGs of [`BRANDING_IMAGES`].
 ///
 /// # Errors
 ///
 /// Returns an error if a file cannot be read.
 pub(crate) fn text_bytes_violations(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Violation>> {
     let mut violations = Vec::new();
-    for file in files {
-        let Ok(text) = String::from_utf8(fs::read(root.join(file))?) else {
-            continue;
-        };
-        for (index, line) in text.split('\n').enumerate() {
-            let problem = if line.contains('\t') {
+    for file in files.iter().filter(|file| !is_branding_image(file)) {
+        let bytes = fs::read(root.join(file))?;
+        for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
+            let problem = if line.contains(&b'\t') {
                 "a tab; indent with spaces"
-            } else if line.contains('\r') {
+            } else if line.contains(&b'\r') {
                 "a carriage return; end lines with `\\n` alone"
-            } else if line.ends_with(char::is_whitespace) {
+            } else if String::from_utf8_lossy(line).ends_with(char::is_whitespace) {
                 "trailing whitespace; remove it"
             } else {
                 continue;
@@ -347,7 +348,7 @@ pub(crate) fn text_bytes_violations(root: &Path, files: &[PathBuf]) -> io::Resul
             let message = format!("{problem} (TIGER_STYLE.md, Tooling)");
             violations.push(Violation::new(file, line_number, "text-bytes", message));
         }
-        if !text.is_empty() && !text.ends_with('\n') {
+        if bytes.last().is_some_and(|last| *last != b'\n') {
             let message = "no newline at the end of the file; add one (TIGER_STYLE.md, Tooling)";
             violations.push(Violation::new(file, 0, "text-bytes", message));
         }
@@ -359,6 +360,11 @@ pub(crate) fn text_bytes_violations(root: &Path, files: &[PathBuf]) -> io::Resul
 /// The directories of Rust files that no crate compiles as a module, which `orphan-module`
 /// spares: the lint library's UI cases, which its test compiles one by one.
 const ORPHAN_FIXTURES: [&str; 1] = ["lints/ui"];
+
+/// The Rust files outside every package that Bazel compiles, not Cargo, which `orphan-module`
+/// spares: the dylint driver and the symbols file of its build script's output.
+const BAZEL_SOURCES: [&str; 2] =
+    ["bazel/dylint/driver.rs", "bazel/dylint/out_dir/extra_symbols.rs"];
 
 /// The crate roots that Cargo finds in a package without a manifest entry, relative to the
 /// package: `*` stands for one file or directory name.
@@ -379,11 +385,12 @@ const CRATE_ROOTS: [&str; 11] = [
 /// Upper bound on the module files that the walk from the crate roots visits.
 const MODULE_FILES_MAX: u32 = 100_000;
 
-/// `orphan-module`: every `.rs` file of a Cargo package in `files` is a crate root that Cargo
-/// finds ([`CRATE_ROOTS`]), or is reached from one through `mod name;` items, or lies in
-/// [`ORPHAN_FIXTURES`]. Rust ignores any other file without a word, so its tests never run.
-/// A package is a directory whose `Cargo.toml` has a `[package]` table. `#[path]` is not
-/// followed, since ADR-20261202-1021 forbids it, so the file it names is reported.
+/// `orphan-module`: every `.rs` file in `files` lies in a Cargo package and is a crate root that
+/// Cargo finds ([`CRATE_ROOTS`]), or is reached from one through `mod name;` items, or lies in
+/// [`ORPHAN_FIXTURES`], or is one of [`BAZEL_SOURCES`]. Rust ignores any other file without a
+/// word, so its tests never run. A package is a directory whose `Cargo.toml` has a `[package]`
+/// table ([`is_package_header`]). `#[path]` is not followed, since ADR-20261202-1021 forbids it,
+/// so the file it names is reported.
 ///
 /// # Errors
 ///
@@ -397,7 +404,7 @@ pub(crate) fn orphan_module_violations(
         files.iter().filter(|file| file.file_name().is_some_and(|name| name == "Cargo.toml"))
     {
         let text = fs::read_to_string(root.join(manifest))?;
-        if text.lines().any(|line| line.trim() == "[package]") {
+        if text.lines().any(is_package_header) {
             packages.push(manifest.parent().expect("a manifest lies in a directory").to_path_buf());
         }
     }
@@ -407,29 +414,43 @@ pub(crate) fn orphan_module_violations(
             .find(|directory| packages.iter().any(|package| package == directory))
             .map(Path::to_path_buf)
     };
-    let sources: Vec<(&PathBuf, PathBuf)> = files
+    let sources: Vec<(&PathBuf, Option<PathBuf>)> = files
         .iter()
         .filter(|file| file.extension().is_some_and(|extension| extension == "rs"))
-        .filter_map(|file| package_of(file).map(|package| (file, package)))
+        .filter(|file| !ORPHAN_FIXTURES.iter().any(|fixture| file.starts_with(fixture)))
+        .filter(|file| !BAZEL_SOURCES.map(Path::new).contains(&file.as_path()))
+        .map(|file| (file, package_of(file)))
         .collect();
     let roots: Vec<PathBuf> = sources
         .iter()
+        .filter_map(|(file, owner)| owner.as_ref().map(|package| (file, package)))
         .filter(|(file, package)| is_crate_root(file, package))
         .map(|(file, _)| (*file).clone())
         .collect();
     let reached = reached_modules(root, roots, files)?;
     let mut violations = Vec::new();
-    for (file, _) in &sources {
-        let is_fixture = ORPHAN_FIXTURES.iter().any(|fixture| file.starts_with(fixture));
-        if !reached.contains(*file) && !is_fixture {
-            let message = "no `mod` item reaches this file, so Rust never compiles it and \
-                           its tests never run; declare it with `mod`, or delete it \
-                           (ADR-20261202-1021)";
-            violations.push(Violation::new(file, 0, "orphan-module", message));
-        }
+    for (file, package) in &sources {
+        let message = if package.is_none() {
+            "no package holds this file, so Cargo never compiles it and its tests never run; \
+             move it into a crate, or delete it (ADR-20261202-1021)"
+        } else if reached.contains(*file) {
+            continue;
+        } else {
+            "no `mod` item reaches this file, so Rust never compiles it and its tests never run; \
+             declare it with `mod`, or delete it (ADR-20261202-1021)"
+        };
+        violations.push(Violation::new(file, 0, "orphan-module", message));
     }
     assert!(violations.len() <= sources.len(), "one violation per source at most");
     Ok(violations)
+}
+
+/// True if the manifest line `line` opens the `[package]` table, whatever its spaces and a
+/// trailing comment: `[ package ] # the crate`.
+fn is_package_header(line: &str) -> bool {
+    let header = line.split('#').next().expect("split yields at least one part");
+    let compact: String = header.chars().filter(|character| !character.is_whitespace()).collect();
+    compact == "[package]"
 }
 
 /// True if `file` is a crate root that Cargo finds in `package` ([`CRATE_ROOTS`]).

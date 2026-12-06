@@ -381,9 +381,9 @@ finite-volume codes, and especially in agent-written ones.
   - No `algebraic_*` operations. No fast-math of any kind. `[clippy:disallowed_methods]`
   - The smaller and the larger of two values come from `kernels::math::min` and `max`. They
     assert finite arguments and return the first of two equal ones, so the sign of a zero
-    result is the same on every platform. `f64::min`, `max` and `clamp` return the other
-    argument for a NaN, which hides it. NaN is always a bug, so code asks `is_finite`, never
-    `is_nan` (ADR-0033). `[clippy:disallowed_methods]`
+    result is the same on every platform. `f64::min` and `max` return the other argument for a
+    NaN, which hides it, and `f64::clamp` is a silent floor (see below). NaN is always a bug, so
+    code asks `is_finite`, never `is_nan` (ADR-0033). `[clippy:disallowed_methods]`
   - `mul_add` is allowed where written explicitly. Never rewrite an expression into `mul_add`
     without a reason, because doing so changes results. `[review]`
   - **Sums use `sum_fixed`** (or `sum_compensated` for conservation totals), never a naive fold.
@@ -636,8 +636,8 @@ hide.
   `[tidy:executable]` `[tidy:file-size]`
 - **Text is plain.** No tab, no carriage return, no trailing whitespace, and a newline at the
   end, so that a diff shows only real changes. `[tidy:text-bytes]`
-- **Every Rust file is compiled.** A `.rs` file of a package is a crate root that Cargo finds or
-  is declared with `mod`. Rust ignores any other file without a word, so its tests never run
+- **Every Rust file is compiled.** A `.rs` file lies in a package and is a crate root that Cargo
+  finds or is declared with `mod`. Rust ignores any other file without a word, so its tests never run
   (ADR-20261202-1021). `[tidy:orphan-module]`
 
 > "The right tool for the job is often the tool you are already using — adding new tools has a

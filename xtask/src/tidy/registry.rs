@@ -567,12 +567,13 @@ pub const RULES: &[Rule] = &[
         summary: "Only the scripts that are run directly, which `EXECUTABLES` in \
                   `xtask/src/tidy.rs` lists, have an executable bit.",
         detail: "Reads the mode of every file of the tree walk: every file below the root, \
-                 `docs/` and `.claude/` included, but the root's `.git`, `target/`, \
-                 `lints/target/`, `.claude/worktrees/` and `.bazel/`, tidy's fixtures, nested \
-                 checkouts, and the machine-local files that the root's `.gitignore` names: \
-                 `tools-local/` and `.bazelrc.local` at the root and `.DS_Store` anywhere. Any of \
-                 the three executable bits counts. Its code is core, in `xtask/src/tidy.rs`, \
-                 since a workspace case sets no mode.",
+                 `docs/`, `.claude/` and tidy's fixtures included, but the root's `.git/`, \
+                 `target/`, `lints/target/` and `.bazel/`, nested checkouts, the root's `.git` \
+                 file of a worktree, and the machine-local paths that the root's `.gitignore` \
+                 names, unless git tracks the file: `.claude/worktrees/`, `tools-local/` and \
+                 `.bazelrc.local` at the root, and `.DS_Store` anywhere. Any of the three \
+                 executable bits counts. Its code is core, in `xtask/src/tidy.rs`, since a \
+                 workspace case sets no mode.",
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
@@ -588,7 +589,8 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Workspace,
         summary: "Every file of the tree has an extension or a name that \
                   `xtask/src/tidy/workspace.rs` lists.",
-        detail: "Reads the path of every file of the tree walk (`executable` says which). \
+        detail: "Reads the path of every file of the tree walk (`executable` says which) but \
+                 tidy's fixtures, whose planted cases hold other kinds. \
                  Allowed: the extensions `.bazel`, `.bzl`, `.fixture`, `.frozen`, `.json`, \
                  `.lock`, `.md`, `.rs`, `.sh`, `.stderr`, `.toml`, `.txt` and `.yml`; the names \
                  `.bazelignore`, `.bazeliskrc`, `.bazelrc`, `.bazelversion`, `.gitignore`, \
@@ -738,10 +740,11 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "orphan-module",
         kind: RuleKind::Workspace,
-        summary: "Every `.rs` file of a Cargo package is a crate root that Cargo finds, or is \
-                  reached from one through `mod` items, or is a lint UI case.",
+        summary: "Every `.rs` file lies in a Cargo package and is a crate root that Cargo \
+                  finds, or is reached from one through `mod` items, or is a lint UI case.",
         detail: "A package is a directory of the tree walk whose `Cargo.toml` has a `[package]` \
-                 table; the walk is `executable`'s. The roots are `build.rs`, `src/lib.rs`, \
+                 table, whatever its spaces and a trailing comment; the walk is `executable`'s, \
+                 but tidy's fixtures. The roots are `build.rs`, `src/lib.rs`, \
                  `src/main.rs`, and the `.rs` files and `*/main.rs` of `src/bin/`, `tests/`, \
                  `benches/` and `examples/`. Every `mod name;` is followed, gated by `cfg` or \
                  not, to `name.rs` or `name/mod.rs` in the directory its file owns, through \
@@ -749,7 +752,8 @@ pub const RULES: &[Rule] = &[
                  `a.rs` owns `a/`. Not followed: `#[path]`, which ADR-20261202-1021 forbids, so \
                  the file it names is reported; a `mod` inside a function or written by a \
                  macro; a root that a manifest names with `path`. The UI cases in `lints/ui/` \
-                 are spared. Files outside a package, such as `bazel/`'s, are not judged.",
+                 are spared, and so are Bazel's two sources in `bazel/dylint/`; any other \
+                 `.rs` file outside a package is reported.",
         reference: "ADR-20261202-1021",
     },
     Rule {
@@ -903,8 +907,9 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Workspace,
         summary: "No text file holds a tab, a carriage return or trailing whitespace, and each \
                   one that is not empty ends in a newline.",
-        detail: "Reads every file of the tree walk (`executable` says which) that is UTF-8; \
-                 any other, such as an image, is not text. Each line that holds a tab, a \
+        detail: "Reads the bytes of every file of the tree walk (`executable` says which) \
+                 but tidy's fixtures and the PNG images in `docs/branding/`, so that a byte \
+                 that is not UTF-8 hides nothing. Each line that holds a tab, a \
                  carriage return or trailing whitespace is reported on its own line, and a \
                  missing final newline at line 0.",
         reference: "TIGER_STYLE.md, Tooling",
