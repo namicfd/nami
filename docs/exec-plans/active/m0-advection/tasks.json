@@ -398,7 +398,7 @@
       "acceptance": [
         "solver::advection_reference::donor_cell_llf_forward_euler_passes_the_checks_of_its_row"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-style-guide",
