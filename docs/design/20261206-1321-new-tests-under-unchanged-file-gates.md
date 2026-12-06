@@ -36,8 +36,8 @@ which `new_test` in `compare.rs` reports for a new test. `compare` reports every
 code that the base lacks at the same place, a file gate included; a file's place has a name no
 module can have, so an inline `mod file` cannot stand in for it. `unsure_file_gates` in
 `compare.rs` reports the file gates of a new test whose file the base cannot vouch for: one
-that a module declaration in test code reaches by one of several forms present
-(`Model::ambiguous`), with no test there on the base. The tests
+that a module declaration in test code reaches by one of several forms present, on the base or
+in the head (`Model::ambiguous`), with no test there on the base. The tests
 `xtask::test_integrity::tests::new_tests_under_an_unchanged_file_gate` and
 `new_tests_under_other_file_gates_need_the_label` pin the exempt cases and each case that still
 needs the label.
@@ -49,8 +49,9 @@ needs the label.
   label for its first test: the base's model keeps only the gates of test code. A file under
   `tests/`, or one that `#[cfg(test)] mod x;` reaches, is test code throughout, so its first
   test needs none. The check takes both of Cargo's forms for a declared module, since it cannot
-  tell a crate root from another file; where both are present outside `tests/`, it cannot tell
-  which one is test code, so the first test in either still needs the label.
+  tell a crate root from another file; where both are present outside `tests/`, on the base or
+  in the head, it cannot tell which one is test code, so the first test in either still needs
+  the label.
 - Removing a file's only gate leaves no gate over the new test; a removed gate is no finding,
   as before (ADR-20261202-1021, point 4).
 
