@@ -309,7 +309,8 @@ fn a_run_stopped_off_the_output_times_goes_on_from_its_own_output() {
 // later output time of the schedule, as the uninterrupted run does: its first output is 3, at
 // `3 × 0.1`, and each output from 3 to 10 has the uninterrupted run's time and step count. Its
 // checkpoint is output 3 too, at 0.25, so a restart into the run's own directory, which would
-// replace it, is refused before anything is written, and a restart from a copy of it there
+// replace it, is refused before anything is written and leaves the checkpoint's bytes as they
+// were, and a restart from a copy of it there
 // agrees bit for bit with one into another directory. From the stopped run's output 2, a state
 // that the uninterrupted run passes through, the restart is bitwise that run's.
 #[test]
@@ -325,6 +326,7 @@ fn a_run_stopped_between_output_times_stops_at_each_later_one() {
     assert_eq!(output_read(&stopped, 3).header.time.to_bits(), 0.25_f64.to_bits(), "at 0.25");
     let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
     let (before, diagnostics_before) = (listing(&stopped), diagnostics(&stopped));
+    let written = fs::read(&checkpoint).expect("the checkpoint can be read");
     let (status, _, errors) = command(&["restart", checkpoint_path, "--set", "time.end=1.0"]);
     assert_eq!(status, Status::Failure, "a restart that would replace its checkpoint");
     assert!(errors.starts_with(&format!("ERROR {checkpoint_path}: ")), "{errors}");
@@ -332,6 +334,8 @@ fn a_run_stopped_between_output_times_stops_at_each_later_one() {
                    would replace the checkpoint; restart from a copy of it";
     assert!(errors.contains(refusal), "{errors}");
     assert_eq!(listing(&stopped), before, "nothing is written");
+    let after = fs::read(&checkpoint).expect("the checkpoint can be read");
+    assert_eq!(after, written, "the checkpoint is left as it is");
     assert_eq!(diagnostics(&stopped), diagnostics_before, "the diagnostics stay as they were");
     let again = directory.join("again");
     let again_set = format!("output.directory=\"{}\"", again.display());
@@ -353,6 +357,31 @@ fn a_run_stopped_between_output_times_stops_at_each_later_one() {
     let middle_path = middle.to_str().expect("the path is UTF-8");
     succeeds(&["restart", middle_path, "--set", "time.end=1.0", "--set", &third_set]);
     outputs_match(&whole, &third, 3..11);
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a restart whose first output's path cannot be resolved, because the output directory
+// it is given is an existing file whose name holds a line break, is refused as one `ERROR`
+// line that shows the line break escaped, and leaves the file as it is.
+#[test]
+fn a_path_with_a_line_break_is_refused_on_one_line() {
+    let directory = scratch("line-break");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path, "--set", "time.end=0.2"]);
+    let file = directory.join("a\nb");
+    fs::write(&file, "not a directory").expect("the file is written");
+    let checkpoint = output_path(&outputs, 2);
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let directory_set = format!("output.directory=\"{}\\nb\"", directory.join("a").display());
+    let arguments = ["restart", checkpoint_path, "--set", "time.end=0.5", "--set", &directory_set];
+    let (status, _, errors) = command(&arguments);
+    assert_eq!(status, Status::Failure, "an output directory that is a file is refused");
+    assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+    assert!(errors.starts_with("ERROR "), "{errors}");
+    assert!(errors.contains("a\\nb/output-00003.nami: "), "the line break is escaped: {errors}");
+    let kept = fs::read_to_string(&file).expect("the file can be read");
+    assert_eq!(kept, "not a directory", "the file is left as it is");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 

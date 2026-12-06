@@ -736,11 +736,12 @@ impl Intervals {
     /// `output_time` folds an output one float below the end time into the end time's: a run
     /// stopped by `time.end = 0.3` with an interval of 0.1 stops one float before
     /// `3 × 0.1 = 0.30000000000000004`, and its restart goes on to 0.4, never joined to its
-    /// output 3 by a step of an ulp. A product `n × interval` lies within one float of the
-    /// end time `n` intervals that a person types in decimals: the interval's relative rounding
-    /// error, at most 2⁻⁵³, moves the exact product by less than one float, and two numbers less
-    /// than one float apart round to floats at most one apart. A run stopped between output
-    /// times, at 0.25, goes on to output 3 at `3 × 0.1`, as the run that never stopped does.
+    /// output 3 by a step of an ulp. The interval `I` is the decimal interval rounded, with a
+    /// relative error of at most 2⁻⁵³, so the exact product `n·I` lies within `E·2⁻⁵³` of the
+    /// end time `E` of `n` decimal intervals that a person types, `|n·I − E| ≤ E·2⁻⁵³`, about
+    /// one float at `E`: 0.3 and 0.7 lie one float before `3 × 0.1` and `7 × 0.1`. A run stopped
+    /// between output times, at 0.25, goes on to output 3 at `3 × 0.1`, as the run that never
+    /// stopped does.
     fn output_after(self, times: Times) -> u32 {
         let Times { reached: time, end } = times;
         assert!(time < end, "a time before the end time has an output after it: {time}");
@@ -1158,7 +1159,7 @@ fn restart_first<P: Problem>(
     assert!(first - number <= 1, "the restart's first output is at most the checkpoint's next");
     let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
     output_path_set(&mut path, solver.output_directory(), first);
-    if same_file(&checkpoint.path, Path::new(&path))? {
+    if same_file(&checkpoint.path, &path)? {
         let next = intervals.output_time(first, end);
         return Err(configuration(format!(
             "the restart's first output {}, at the next output time {next:e} after the \
@@ -1172,19 +1173,22 @@ fn restart_first<P: Problem>(
 
 /// Whether `output`, a file that a restart writes, is the file `checkpoint`: an output that is
 /// not written yet is none.
-fn same_file(checkpoint: &Path, output: &Path) -> Result<bool, CommandError> {
+fn same_file(checkpoint: &Path, output: &str) -> Result<bool, CommandError> {
     assert!(!checkpoint.as_os_str().is_empty(), "the arguments name the checkpoint");
-    assert!(output.extension().is_some(), "an output's name has its suffix");
+    assert!(output.ends_with(OUTPUT_SUFFIX), "an output's name has its suffix: {output}");
     let read = fs::canonicalize(checkpoint).map_err(|error| {
-        let message = format!("{}: {error}: check that it can be read", checkpoint.display());
+        let shown = echo(&checkpoint.to_string_lossy());
+        let message = format!("{shown}: {error}: check that it can be read");
         CommandError::new(CommandReason::Read, message)
     })?;
     match fs::canonicalize(output) {
         Ok(written) => Ok(written == read),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => {
-            let message =
-                format!("{}: {error}: check that the directory can be read", output.display());
+            let message = format!(
+                "{}: {error}: check that the output directory is a directory",
+                echo(output)
+            );
             Err(CommandError::new(CommandReason::Write, message))
         }
     }
