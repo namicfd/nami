@@ -52,7 +52,7 @@ A test may use:
   message that names it, and `bazel/README.md` names both. As built (`hermetic-rust-tools`),
   the base also holds `sh`, which the fake programs of xtask's tests name in `#!/bin/sh` lines
   and `xtask/src/hook.rs` runs, and a test's `bash` is the base's: with `xtask/agent-token.sh`
-  replaced by Rust (`req/agent-token-rust`), no test needs a pinned one.
+  replaced by Rust (#591), no test needs a pinned one.
 
 Nothing else. In particular, the test process gets no `PATH`, `HOME`, `RUSTUP_HOME` or
 `CARGO_HOME` from the host, and no directory of the host such as `/usr/bin` on its `PATH`.
@@ -240,10 +240,10 @@ after it is updated to match:
   the base. Doc tests' `rust_doc_test` is tagged `manual`. The compiled tests are tagged
   `run_by_wrapper`, which `.bazelrc` filters out of `bazel test`, and not `manual`, so that
   `//...` still builds them and the clippy, rustfmt and dylint aspects still check them.
-- **The packages are git and its two libraries** (libpcre2-8-0, zlib1g). `req/agent-token-rust`
-  replaces `xtask/agent-token.sh` with Rust, and `req/hook-no-process-tools` stops `hook.rs`
-  and its tests running `kill`, `cat` and `mkfifo` (the code owner, 2026-12-06), so no test
-  runs `openssl`, `jq`, `kill` or a pinned `bash`. `sh` joins the base instead of being pinned.
+- **The packages are git and its two libraries** (libpcre2-8-0, zlib1g). #591 replaced
+  `xtask/agent-token.sh` with Rust, and #589 stopped `hook.rs` and its tests running `kill`,
+  `cat` and `mkfifo` (both at the code owner's request, 2026-12-06), so no test runs `openssl`,
+  `jq`, `kill` or a pinned `bash`. `sh` joins the base instead of being pinned.
 - **rustup accepts the toolchains** that `bazel/rust_tools.bzl` links into its home, so no proxy.
   One component is downloaded beside them: rules_rust gives the stable toolchain the nightly's
   rustfmt, which cannot load the stable compiler's library, so the 1.100.0 toolchain gets
