@@ -4,8 +4,9 @@
 //! the files' modes and modification times, leaves out its binaries (the test and xtask binaries
 //! for `xtask_test.sh`, the tool for `checkout_test.sh`), and runs the test or the tool there.
 //!
-//! Bazel runs only on linux-amd64 (`bazel/bazel.sh`), so the wrappers are Linux scripts and this
-//! test runs only there.
+//! The wrappers also run on macOS, whose bash 3.2 and BSD tools they keep to, but this test links
+//! the base from Ubuntu's `/usr/bin`, so it runs only on Linux; the macOS Bazel gate runs the
+//! wrappers there.
 #![cfg(target_os = "linux")]
 
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -146,7 +147,7 @@ fn fake_runfiles(scratch: &Path) -> PathBuf {
     write(&runfiles.join(TEST_BINARY), FAKE_TEST, 0o755);
     write(&runfiles.join(XTASK_BINARY), FAKE_XTASK, 0o755);
     write(&outside.join("data.txt"), "linked/data.txt", 0o644);
-    // Two files: `cp --parents` copies a directory's mode once its first file is in.
+    // Two files: a copy that gave a directory its read-only mode would refuse the second.
     for relative in ["tree/deep/file.txt", "tree/deep/other.txt"] {
         write(&outside.join(relative), relative, 0o644);
     }

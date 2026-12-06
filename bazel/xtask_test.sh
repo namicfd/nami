@@ -22,15 +22,16 @@ shift 2
 
 checkout="$TEST_TMPDIR/checkout"
 mkdir -p "$checkout"
-# Copy the data, not the two binaries, with the files' modes and times. The directories come
-# first, writable: `cp --parents` gives a directory it creates its source's mode, and a read-only
-# one would refuse the next file.
+# Copy the data, not the two binaries, with the files' modes and times. Portable to bash 3.2 and
+# BSD tools, as on macOS: each file's directory is made first, writable, then `cp -p`, which on
+# GNU and BSD cp alike follows a link given as its source and keeps the mode and times.
 files="$TEST_TMPDIR/files"
 (cd "$runfiles" && find -L . -type f ! -path "./$test_relative" ! -path "./$xtask_relative" \
   -print0 > "$files")
-(cd "$checkout" && sed -z 's|/[^/]*$||' "$files" | xargs -0 -r mkdir -p)
-(cd "$runfiles" && xargs -0 -r cp -L --parents --preserve=mode,timestamps -t "$checkout" \
-  < "$files")
+(cd "$runfiles" && while IFS= read -r -d '' file; do
+  [[ -d "$checkout/${file%/*}" ]] || mkdir -p "$checkout/${file%/*}"
+  cp -p "$file" "$checkout/$file"
+done < "$files")
 
 # git must not find a repository above the copy: the output base may sit inside a checkout.
 export GIT_CEILING_DIRECTORIES="$TEST_TMPDIR"
