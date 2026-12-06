@@ -21,8 +21,9 @@
 //!
 //! # Not checked, and why
 //!
-//! - Slices: the kernels take several `&[f64]` of different lengths, and their assertions check
-//!   each length, so a swap fails at once (the plan's scope).
+//! - Slices, by the plan's choice: the kernels take several `&[f64]`, most of them of different
+//!   lengths that their assertions check, so that most swaps fail at once. Not all: the `left` and
+//!   `right` of `Reconstruction::faces_along_row` have the same length.
 //! - References (`&CellIndex`, `&mut f64`), arrays, tuples and every other type outside the two
 //!   kinds above: the plan names scalars and newtypes, and a borrow, an array or a tuple usually
 //!   carries values that the function reads together, not two roles a caller can confuse.
@@ -106,6 +107,13 @@ fn check_signature(
     if pairs.is_empty() || is_symmetric {
         return;
     }
+    let way_out = if pairs.len() == 1 {
+        "; give them distinct newtypes or pass a struct whose fields name them, or, if swapping \
+         them gives the same result, say why in a `# Symmetric` section of the function's doc"
+    } else {
+        "; give them distinct newtypes or pass a struct whose fields name them: a `# Symmetric` \
+         section covers a function with one such pair only"
+    };
     for index in pairs {
         let first = name(names, index - 1);
         let second = name(names, index);
@@ -116,9 +124,7 @@ fn check_signature(
             both,
             format!(
                 "`{first}` and `{second}` are neighbours of the same type `{}`, so a caller can \
-                 swap them unnoticed; give them distinct newtypes or pass a struct whose fields \
-                 name them, or, if swapping them gives the same result, say why in a \
-                 `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)",
+                 swap them unnoticed{way_out} (TIGER_STYLE.md, Naming)",
                 types[index]
             ),
         );

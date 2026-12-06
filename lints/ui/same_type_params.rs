@@ -1,6 +1,7 @@
 // UI test for `nami_same_type_params`: neighbouring parameters of the same scalar type or newtype
 // fire, in free functions, inherent methods and trait definitions; distinct types, references,
-// slices, generics, non-neighbours, trait impls and documented symmetric functions do not.
+// slices, generics, non-neighbours, trait impls and documented symmetric functions with one pair
+// do not.
 
 use std::ops::Sub;
 
