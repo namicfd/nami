@@ -679,7 +679,8 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
   gained; a gate whose position shifts because of an edit above it counts too (when in doubt,
   it counts). A test new in the PR also gains the predicates of the modules that enclose it,
   except a gate of its own file, such as `#![cfg(unix)]`, that the base has unchanged in a
-  file under `tests/` or one that held a test there (ADR-20261206-1321).
+  file in a Cargo `tests/` directory (not one inside `src/`) or one that held a test there
+  (ADR-20261206-1321).
 - **When the check cannot decide,** for example an item it cannot identify or a macro it cannot
   read, it reports a gained skip.
 - **Never a finding:** removing a predicate, an `ignore` or a `should_panic`, and changing only
