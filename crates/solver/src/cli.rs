@@ -11,7 +11,9 @@
 //!   and at the end time, each named `output-<number>.nami` with the number counted from 0 in at
 //!   least five digits ([`OUTPUT_PREFIX`]). The steps are shortened to reach each of those times
 //!   exactly. It writes one line to `diagnostics.jsonl` ([`DIAGNOSTICS_NAME`]) every
-//!   `diagnostics.step_interval` steps, and after the last step.
+//!   `diagnostics.step_interval` steps, and after the last step. A file of an earlier run in the
+//!   directory is replaced when this run writes the same name, and left as it is when it does not:
+//!   a shorter run leaves the earlier run's later outputs, so give each run a directory of its own.
 //!
 //! An output holds each block with its ghost cells (`crate::output`). The solver fills them only
 //! within a step, from the state before its update, so each output fills the ghost cells of its
@@ -168,9 +170,9 @@ struct Arguments<'text> {
 #[derive(Clone, Copy, Debug)]
 struct Intervals {
     /// The simulation time between outputs: positive and finite.
-    output: f64,
+    output_time_interval: f64,
     /// The steps between lines of diagnostics: positive.
-    diagnostics: u32,
+    diagnostics_step_interval: u32,
 }
 
 /// A run, initialised: the solver and everything that writes its outputs and diagnostics.
@@ -190,8 +192,8 @@ where
     diagnostics: StepWriter<BufWriter<File>>,
     /// One block's values, ghost cells included, gathered for an output.
     values: Box<[f64]>,
-    /// The periodic ghost fill of a gathered block: the ghost cells that a step last filled
-    /// are from before its update, and before the first step none is filled.
+    /// Fills the ghost cells of a gathered block periodically from its interior, so that an
+    /// output holds the ghost cells of the state it records, before the first step too.
     fill: PeriodicFill,
     /// One variable's interior cells of one block, gathered for its conservation total.
     cells: Box<[f64]>,
@@ -340,21 +342,21 @@ where
     let text = fs::read_to_string(parsed.file).map_err(|error| {
         let message = format!(
             "{}: {error}: check that the path names a configuration file that you may read",
-            parsed.file
+            echo(parsed.file)
         );
         CommandError::new(CommandReason::Read, message)
     })?;
     let input = Input { file: parsed.file, text: &text, overrides: &parsed.overrides };
     let config = Config::parse(input, P::SCHEMA)?;
     let refused = |message: &str| {
-        CommandError::new(CommandReason::Configuration, format!("{}: {message}", parsed.file))
+        CommandError::new(CommandReason::Configuration, format!("{}: {message}", echo(parsed.file)))
     };
     let line = match parsed.command {
         Command::Check => {
             let solver = Solver::init(&config, problem).map_err(|error| refused(&error.message))?;
             let Intervals { .. } =
                 intervals_read(&config, solver.end_time()).map_err(|message| refused(&message))?;
-            format!("{}: valid", parsed.file)
+            format!("{}: valid", echo(parsed.file))
         }
         Command::Run => {
             let run = Run::init(&config, problem).map_err(|error| match error.reason {
@@ -367,8 +369,9 @@ where
             let directory = Box::<str>::from(run.solver.output_directory());
             let (time, steps) = run.complete()?;
             format!(
-                "{}: reached time {time:e} in {steps} steps; outputs in {directory}",
-                parsed.file
+                "{}: reached time {time:e} in {steps} steps; outputs in {}",
+                echo(parsed.file),
+                echo(&directory)
             )
         }
     };
@@ -388,7 +391,7 @@ fn arguments_parse<'text>(arguments: &[&'text str]) -> Result<Arguments<'text>, 
     let command = match command_text {
         "run" => Command::Run,
         "check" => Command::Check,
-        other => return Err(usage(&format!("unknown command `{other}`"))),
+        other => return Err(usage(&format!("unknown command `{}`", echo(other)))),
     };
     let mut path = None;
     let mut overrides = Vec::new();
@@ -405,12 +408,15 @@ fn arguments_parse<'text>(arguments: &[&'text str]) -> Result<Arguments<'text>, 
                 overrides.push(assignment);
             }
             option if option.starts_with('-') => {
-                return Err(usage(&format!("unknown option `{option}`")));
+                return Err(usage(&format!("unknown option `{}`", echo(option))));
             }
             configuration => {
                 if let Some(first) = path.replace(configuration) {
-                    let problem =
-                        format!("a second configuration `{configuration}` after `{first}`");
+                    let problem = format!(
+                        "a second configuration `{}` after `{}`",
+                        echo(configuration),
+                        echo(first)
+                    );
                     return Err(usage(&problem));
                 }
             }
@@ -452,7 +458,7 @@ fn intervals_read(config: &Config, end: f64) -> Result<Intervals, String> {
         ));
     };
     assert!(output.is_finite(), "a float of the configuration is finite");
-    Ok(Intervals { output, diagnostics })
+    Ok(Intervals { output_time_interval: output, diagnostics_step_interval: diagnostics })
 }
 
 /// Writes `directory`, a separator and the file name that `name` formats into `path`, which
@@ -488,9 +494,13 @@ impl Intervals {
     /// time. The output before the end time is then always more than one float earlier, and
     /// never joined to it by a step of an ulp.
     fn output_time(self, number: u32, end: f64) -> f64 {
-        assert!(self.output > 0.0, "the output interval is positive: {}", self.output);
+        assert!(
+            self.output_time_interval > 0.0,
+            "the output interval is positive: {}",
+            self.output_time_interval
+        );
         assert!(end > 0.0, "the end time is positive: {end}");
-        let time = f64::from(number) * self.output;
+        let time = f64::from(number) * self.output_time_interval;
         if time.next_up() >= end { end } else { time }
     }
 }
@@ -574,7 +584,8 @@ where
         let intervals = intervals_read(config, solver.end_time()).map_err(configuration)?;
         let directory = solver.output_directory();
         fs::create_dir_all(directory).map_err(|error| {
-            let message = format!("{directory}: {error}: check that the directory can be created");
+            let message =
+                format!("{}: {error}: check that the directory can be created", echo(directory));
             CommandError::new(CommandReason::Write, message)
         })?;
 
@@ -598,7 +609,7 @@ where
         let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
         path_set(&mut path, directory, format_args!("{DIAGNOSTICS_NAME}"));
         let file = File::create(&path).map_err(|error| {
-            let message = format!("{path}: {error}: check that the directory is writable");
+            let message = format!("{}: {error}: check that the directory is writable", echo(&path));
             CommandError::new(CommandReason::Write, message)
         })?;
         let names = <SystemOf<P::Combination> as VariableNames>::NAMES;
@@ -663,7 +674,9 @@ where
             let time_step = self.solver.step(target)?;
             assert!(self.solver.time() <= target, "a step never passes the time it goes toward");
             let steps = self.solver.steps().value();
-            if steps.is_multiple_of(self.intervals.diagnostics) || self.solver.time() >= end {
+            if steps.is_multiple_of(self.intervals.diagnostics_step_interval)
+                || self.solver.time() >= end
+            {
                 self.diagnostics_write(time_step)?;
             }
         }
@@ -737,10 +750,28 @@ where
 fn diagnostics_error(directory: &str, error: &io::Error) -> CommandError {
     assert!(!directory.is_empty(), "the solver checked that the directory is named");
     let message = format!(
-        "{directory}/{DIAGNOSTICS_NAME}: {error}: check that the directory exists, is writable \
-         and has space"
+        "{}/{DIAGNOSTICS_NAME}: {error}: check that the directory exists, is writable \
+         and has space",
+        echo(directory)
     );
     CommandError::new(CommandReason::Write, message)
+}
+
+/// The user's `text` as a message quotes it: control characters escaped, so that the message
+/// stays one line, and everything else as written. Arguments, paths and the output directory
+/// are the user's, and may hold a line break.
+fn echo(text: &str) -> String {
+    let mut echoed = String::with_capacity(text.len());
+    for character in text.chars() {
+        if character.is_control() {
+            echoed.extend(character.escape_debug());
+        } else {
+            echoed.push(character);
+        }
+    }
+    assert!(!echoed.contains('\n'), "an echo holds no line break");
+    assert!(echoed.len() >= text.len(), "escaping never shortens the text");
+    echoed
 }
 
 #[cfg(test)]
@@ -787,11 +818,11 @@ mod tests {
         let (end, interval) = (0.11_f64, 0.011_f64);
         let tenth = 10.0 * interval;
         assert_eq!(tenth.next_up().to_bits(), end.to_bits(), "the example rounds to just below");
-        let intervals = Intervals { output: interval, diagnostics: 1 };
+        let intervals = Intervals { output_time_interval: interval, diagnostics_step_interval: 1 };
         let times = [0, 1, 9, 10].map(|number| intervals.output_time(number, end).to_bits());
         let expected = [0.0, interval, 9.0 * interval, end].map(f64::to_bits);
         assert_eq!(times, expected, "the tenth output is the end time's");
-        let quarters = Intervals { output: 0.25, diagnostics: 1 };
+        let quarters = Intervals { output_time_interval: 0.25, diagnostics_step_interval: 1 };
         let at_end = quarters.output_time(4, 1.0);
         assert_eq!(at_end.to_bits(), 1.0_f64.to_bits(), "a multiple at the end is the end");
         assert_eq!(quarters.output_time(5, 1.0).to_bits(), 1.0_f64.to_bits(), "none past the end");

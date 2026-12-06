@@ -9,7 +9,7 @@ use base::rows::{RowPosition, VariableIndex};
 use kernels::advection::AdvectionParameters;
 use mesh::block::BlockMut;
 use solver::cli::{KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Status, execute};
-use solver::config::{Config, Input, Key, Kind};
+use solver::config::{Config, Key, Kind};
 use solver::output;
 use solver::problem::{AdvectionDonorCellLlf, Problem};
 use solver::time_loop::{
@@ -37,6 +37,11 @@ const SCHEMA: [Key; 10] = [
 
 /// The cells along x of the test configurations.
 const CELLS: u32 = 16;
+
+/// How far a conservation total of the step may be from its mass, 1/2: about 90 ulps of 1/2.
+/// The update conserves the mass in exact arithmetic; rounding in each step and in the
+/// compensated sum of the 16 averages moves it by a few ulps.
+const MASS_TOLERANCE: f64 = 1.0e-14;
 
 /// Linear advection along x of a step: 1 in the lower half of the cells, 0 in the upper.
 #[derive(Debug)]
@@ -174,7 +179,7 @@ fn run_writes_outputs_and_diagnostics() {
         let written: u64 = field(line, "step").parse().expect("the step is an integer");
         assert_eq!(written, step.min(steps_end), "{line}");
         let total: f64 = field(line, "u").parse().expect("the total is a float");
-        assert!((total - 0.5).abs() < 1.0e-14, "the mass of the step stays 1/2: {line}");
+        assert!((total - 0.5).abs() < MASS_TOLERANCE, "the mass of the step stays 1/2: {line}");
     }
     let last = lines.last().expect("a line of diagnostics is written");
     assert_eq!(field(last, "time"), "2.5e-1", "the last line is at the end time: {last}");
@@ -252,6 +257,41 @@ fn check_reports_a_bad_config_without_running() {
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
+// Goal: a line break in the user's text stays out of the line it is echoed in: a command, a
+// configuration's path and an output directory with a line break each give one line, an
+// `ERROR` line with a failing status for the first two, and the report of a run for the third,
+// with the break escaped as `\n`.
+#[test]
+fn a_line_break_in_user_text_stays_on_one_line() {
+    let directory = scratch("line-break");
+    let (status_command, _, errors_command) = command(&["ru\nn", "a.toml"]);
+    assert_eq!(status_command, Status::Failure, "an unknown command fails");
+    assert!(errors_command.starts_with("ERROR unknown command `ru\\nn`"), "{errors_command}");
+    assert_eq!(errors_command.lines().count(), 1, "one line: {errors_command}");
+
+    let missing = directory.join("missing\n.toml");
+    let missing_path = missing.to_str().expect("the path is UTF-8");
+    let (status_missing, _, errors_missing) = command(&["check", missing_path]);
+    assert_eq!(status_missing, Status::Failure, "a missing file fails");
+    let escaped = missing_path.replace('\n', "\\n");
+    assert!(errors_missing.starts_with(&format!("ERROR {escaped}: ")), "{errors_missing}");
+    assert_eq!(errors_missing.lines().count(), 1, "one line: {errors_missing}");
+
+    let file = directory.join("step.toml");
+    let outputs = directory.join("outputs");
+    let values = Values { courant: "0.5", interval: "0.03125" };
+    fs::write(&file, configuration(&outputs, values)).expect("the configuration is written");
+    let path = file.to_str().expect("the path is UTF-8");
+    let broken = format!("output.directory=\"{}/out\\nx\"", directory.display());
+    let arguments = ["run", path, "--set", "time.end=0.03125", "--set", &broken];
+    let (status, report, errors) = command(&arguments);
+    assert_eq!((status, errors.as_str()), (Status::Success, ""), "the run succeeds");
+    assert_eq!(report.lines().count(), 1, "the report is one line: {report}");
+    assert!(report.ends_with("/out\\nx\n"), "the directory is escaped: {report}");
+    assert!(directory.join("out\nx").join("output-00001.nami").exists(), "the outputs are written");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
 // Goal: `check` of a valid configuration reports it valid on stdout and creates nothing, and
 // a missing configuration file is one `ERROR` line that names it.
 #[test]
@@ -272,14 +312,6 @@ fn check_accepts_a_valid_config_and_writes_nothing() {
     let (status_missing, _, errors_missing) = command(&["run", missing_path]);
     assert_eq!(status_missing, Status::Failure, "a missing file fails");
     assert!(errors_missing.starts_with(&format!("ERROR {missing_path}: ")), "{errors_missing}");
-    let config = Config::parse(
-        Input {
-            file: path,
-            text: &configuration(&outputs, Values { courant: "0.5", interval: "0.25" }),
-            overrides: &[],
-        },
-        &SCHEMA,
-    );
-    assert!(config.is_ok(), "the test's configuration holds every key of its schema");
+    assert_eq!(errors_missing.lines().count(), 1, "one line: {errors_missing}");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
