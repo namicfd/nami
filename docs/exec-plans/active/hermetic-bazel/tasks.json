@@ -16,22 +16,25 @@
     },
     {
       "id": "hermetic-rust-tools",
-      "title": "The switch-over: every Bazel test gets an empty PATH and only pinned tools (git, bash, openssl, jq and kill as Ubuntu packages; rustup, the toolchains and nextest), with no host environment or cargo configuration; doc tests run wrapped; taskui's driver and fonts follow in hermetic-taskui-lavapipe (#545)",
+      "title": "The switch-over: every Bazel test runs through a hermetic wrapper that gives it only the base and pinned tools (git as Ubuntu packages; rustup over the toolchains, and nextest), with no host environment or cargo configuration (ADR-20261206-1406); taskui's driver and fonts follow in hermetic-taskui-lavapipe, gcc in hermetic-c-toolchain (#545)",
       "depends_on": [
         "hermetic-test-tools"
       ],
       "owner_paths": [
+        ".bazelrc",
         "bazel",
         "BUILD.bazel",
         "MODULE.bazel",
         "MODULE.bazel.lock",
+        "docs/design/20261206-1406-hermetic-test-path-and-linker.md",
         "xtask/BUILD.bazel",
         "xtask/tests/bazel_hermetic.rs"
       ],
       "acceptance": [
         "xtask::bazel_hermetic::a_test_sees_only_the_pinned_tools_and_the_base",
         "xtask::bazel_hermetic::rust_tools_come_from_the_pinned_toolchains",
-        "xtask::bazel_hermetic::no_cargo_configuration_from_the_host_reaches_a_test"
+        "xtask::bazel_hermetic::no_cargo_configuration_from_the_host_reaches_a_test",
+        "xtask::bazel_hermetic::a_declared_link_that_points_nowhere_fails"
       ],
       "passes": false
     },
@@ -109,6 +112,25 @@
         "xtask::crate_graph::taskui_does_not_depend_on_xtask",
         "xtask::crate_graph::task_model_has_no_dependencies",
         "xtask::crate_graph::bazel_workspace_deps_match_the_path_dependencies"
+      ],
+      "passes": false
+    },
+    {
+      "id": "hermetic-c-toolchain",
+      "title": "Pin gcc, binutils and libc6-dev as Ubuntu packages and register them as the C toolchain of the build and the tests, in one switch (ADR-20261206-1406, #545)",
+      "depends_on": [
+        "taskui-task-model"
+      ],
+      "owner_paths": [
+        ".bazelrc",
+        "bazel",
+        "MODULE.bazel",
+        "MODULE.bazel.lock",
+        "xtask/BUILD.bazel",
+        "xtask/tests/bazel_hermetic.rs"
+      ],
+      "acceptance": [
+        "xtask::bazel_hermetic::cc_comes_from_the_pinned_c_toolchain"
       ],
       "passes": false
     }
