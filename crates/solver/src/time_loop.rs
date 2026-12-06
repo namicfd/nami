@@ -7,9 +7,8 @@
 //! conditions and checks them.
 //!
 //! **A step** ([`Solver::step`]) first runs the per-block backstop on the state it reads (see
-//! below), then
-//! takes the CFL time step from it, and runs the integrator's table: per stage, over every block,
-//! in the phases of ADR-0038:
+//! below), then takes the CFL time step from it, and runs the integrator's table: per stage, over
+//! every block, in the phases of ADR-0038:
 //!
 //! 1. the periodic ghost fill;
 //! 2. the fluxes along each active direction: primitive variables, reconstruction, and the Riemann
@@ -22,7 +21,9 @@
 //!
 //! **What catches a value that is not finite.** The kernels assert, in release builds too, that
 //! every row they write is finite: the reconstruction its face states, the register combination
-//! S1 and S2, and the update the new state. A value that a step makes non-finite from finite
+//! S1 and S2, and the update the new state. Nothing asserts the fluxes themselves: the update
+//! reads every flux it is given, so a flux that is not finite makes the new state not finite and
+//! is caught by the update's assertion. A value that a step makes non-finite from finite
 //! data, such as a flux that overflows, therefore stops the run with a panic in the first of
 //! those assertions that sees it; NaN is always a bug (ADR-0005). The per-block backstop checks
 //! the state that comes from outside a step: the initial conditions in init, and before every
@@ -341,7 +342,8 @@ impl<P: Problem> Solver<P> {
     /// active axis or more than one, an active axis with fewer cells than the ghost width, a
     /// block too large to count in `u32`, an end time that is not positive or that needs more
     /// than [`STEPS_MAX`] steps, a budget below one block, an output directory that is empty or
-    /// too long, or a time step that is not a positive finite number. And one that names the
+    /// too long, or a time step that is not a positive finite number. The problem's own refusal
+    /// of a parameter, from [`Problem::parameters`], as it returned it. And one that names the
     /// block, for initial conditions that are not finite.
     pub fn init(config: &Config, problem: P) -> Result<Self, InitError> {
         assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
@@ -508,6 +510,7 @@ impl<P: Problem> Solver<P> {
 
     /// Why the CFL time step ν Δx / s is not a positive finite number, naming what to change.
     fn time_step_refusal(&self) -> String {
+        assert!(self.time_step_cfl().is_none(), "the CFL time step is not positive and finite");
         let speed = self.signal_speed_max_now();
         let Settings { courant, spacing, .. } = self.settings;
         assert!(courant > 0.0, "the Courant number is positive");
@@ -520,6 +523,7 @@ impl<P: Problem> Solver<P> {
         let time_step = courant * spacing / speed;
         assert!(!time_step.is_nan(), "a positive speed gives a time step that is a number");
         if time_step > 0.0 {
+            assert!(time_step.is_infinite(), "a positive time step that is refused overflowed");
             format!(
                 "the time step ν Δx / s = {courant:e} × {spacing:e} / {speed:e} overflows; the \
                  largest signal speed is too small to step with"
@@ -1690,8 +1694,9 @@ mod tests {
 
     // Goal: values that the configuration's kinds allow but the run cannot use are refused,
     // each naming its key: an end time that is not positive, a budget that is not positive or
-    // below one block, an output directory that is empty or too long, and a speed of zero
-    // along the active axis. A directory one byte shorter than the limit is accepted.
+    // below one block, an output directory that is empty or too long, a speed of zero along
+    // the active axis, and a time step that rounds to zero or overflows. A directory one byte
+    // shorter than the limit is accepted.
     #[test]
     fn configuration_values_the_run_cannot_use_are_refused() {
         let run =
@@ -1706,6 +1711,10 @@ mod tests {
             (
                 "time.courant=5e-324",
                 "the time step ν Δx / s = 5e-324 × 2.5e-1 / 1e0 rounds to zero",
+            ),
+            (
+                "advection.velocity_x=1e-320",
+                "the time step ν Δx / s = 4.5e-1 × 2.5e-1 / 1e-320 overflows",
             ),
         ];
         for (set, start) in starts {
