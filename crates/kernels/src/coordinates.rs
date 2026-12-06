@@ -188,7 +188,7 @@ mod tests {
     use crate::advection::{Advection, AdvectionParameters, Scalar};
     use crate::system::Direction;
 
-    fn position(along_x: u32, along_y: u32, along_z: u32) -> CellPosition {
+    fn position([along_x, along_y, along_z]: [u32; 3]) -> CellPosition {
         let row =
             RowPosition { along_y: CellIndex::new(along_y), along_z: CellIndex::new(along_z) };
         CellPosition { row, along_x: CellIndex::new(along_x) }
@@ -208,7 +208,8 @@ mod tests {
             (Direction::AlongY, 0.3_f64),
             (Direction::AlongZ, 0.7_f64),
         ];
-        let cells = [position(0, 0, 0), position(5, 1, 0), position(2, 7, 3), position(9, 9, 9)];
+        let cells =
+            [position([0, 0, 0]), position([5, 1, 0]), position([2, 7, 3]), position([9, 9, 9])];
         for (direction, length) in expected {
             for cell in cells {
                 let area = coordinates.face_area(direction, cell);
@@ -225,7 +226,7 @@ mod tests {
         let coordinates = Cartesian::new([0.1, 0.3, 0.7]);
         let parameters = AdvectionParameters { velocity: [1.0, 0.0, 0.0] };
         let source = coordinates.geometric_source::<Advection>(
-            position(1, 2, 3),
+            position([1, 2, 3]),
             Scalar { value: 2.5 },
             &parameters,
         );
@@ -235,10 +236,10 @@ mod tests {
     // Goal: `next` steps one cell along the asked direction and leaves the other positions.
     #[test]
     fn positions_step_along_their_direction() {
-        let cell = position(4, 5, 6);
-        assert_eq!(cell.next(Direction::AlongX), position(5, 5, 6));
-        assert_eq!(cell.next(Direction::AlongY), position(4, 6, 6));
-        assert_eq!(cell.next(Direction::AlongZ), position(4, 5, 7));
+        let cell = position([4, 5, 6]);
+        assert_eq!(cell.next(Direction::AlongX), position([5, 5, 6]));
+        assert_eq!(cell.next(Direction::AlongY), position([4, 6, 6]));
+        assert_eq!(cell.next(Direction::AlongZ), position([4, 5, 7]));
     }
 
     // Goal: a cell of zero length, which would divide the update by zero, is refused when the

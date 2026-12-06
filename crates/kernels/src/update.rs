@@ -159,7 +159,7 @@ mod tests {
     type CellUpdate<'a> = &'a dyn Fn(f64, f64) -> f64;
 
     /// The cell at positions `along_x`, `along_y` and `along_z` of a block.
-    fn position(along_x: u32, along_y: u32, along_z: u32) -> CellPosition {
+    fn position([along_x, along_y, along_z]: [u32; 3]) -> CellPosition {
         let row =
             RowPosition { along_y: CellIndex::new(along_y), along_z: CellIndex::new(along_z) };
         CellPosition { row, along_x: CellIndex::new(along_x) }
@@ -246,7 +246,7 @@ mod tests {
 
     /// A sweep of `time_step` over the row that starts at the block's first cell.
     fn from_origin(time_step: f64) -> Sweep {
-        Sweep { time_step, cell_first: position(0, 0, 0) }
+        Sweep { time_step, cell_first: position([0, 0, 0]) }
     }
 
     // Goal: the row update matches hand-computed values bit for bit, uses each direction's own
@@ -274,7 +274,7 @@ mod tests {
             assert_eq!(bits(&row), bits(&values), "swept along {direction:?}");
         }
         // Graded, along x from x = 1: areas 2, 3, 4, 5 at the faces, volumes 4, 2, 4.
-        let sweep = Sweep { time_step: 1.0, cell_first: position(1, 2, 0) };
+        let sweep = Sweep { time_step: 1.0, cell_first: position([1, 2, 0]) };
         let graded_x = along_x(&Graded, sweep, &flux, &state);
         assert_eq!(bits(&graded_x), bits(&[-0.5, -7.0, 0.0]));
         // Graded, across rows at y = 2: areas 3 below and 4 above every cell.
@@ -314,7 +314,7 @@ mod tests {
     // so the identity holds bitwise.
     #[test]
     fn graded_row_conserves_the_volume_weighted_total() {
-        let sweep = Sweep { time_step: 1.0, cell_first: position(1, 2, 0) };
+        let sweep = Sweep { time_step: 1.0, cell_first: position([1, 2, 0]) };
         let state = [1.0, 2.0, 4.0];
         let swept = along_x(&Graded, sweep, &[0.0, 2.0, 6.0, 8.0], &state);
         let weighted = |values: &[f64]| -> f64 {
@@ -336,8 +336,8 @@ mod tests {
         let (bottom, shared, top) = ([2.0, 7.0, 1.0], [8.0, 2.0, 8.0], [1.0, 8.0, 2.0]);
         let (state_lower, state_upper) = ([3.0, 1.0, 4.0], [1.0, 5.0, 9.0]);
         let (mut lower, mut upper) = (state_lower, state_upper);
-        let sweep_lower = Sweep { time_step: 1.0, cell_first: position(0, 0, 0) };
-        let sweep_upper = Sweep { time_step: 1.0, cell_first: position(0, 1, 0) };
+        let sweep_lower = Sweep { time_step: 1.0, cell_first: position([0, 0, 0]) };
+        let sweep_upper = Sweep { time_step: 1.0, cell_first: position([0, 1, 0]) };
         let fluxes_lower = FaceFluxes::across_rows(Direction::AlongY, &bottom, &shared);
         let fluxes_upper = FaceFluxes::across_rows(Direction::AlongY, &shared, &top);
         update_row(&coordinates, sweep_lower, fluxes_lower, &mut lower);
@@ -502,7 +502,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "the row's positions fit in u32")]
     fn a_row_past_u32_is_rejected() {
-        let sweep = Sweep { time_step: 0.5, cell_first: position(u32::MAX, 0, 0) };
+        let sweep = Sweep { time_step: 0.5, cell_first: position([u32::MAX, 0, 0]) };
         let swept = along_x(&Cartesian::new([1.0; 3]), sweep, &[0.0, 0.0], &[1.0]);
         unreachable!("update_row must panic, not return {swept:?}");
     }
@@ -513,7 +513,7 @@ mod tests {
     #[should_panic(expected = "the row's high faces fit in u32")]
     fn a_row_whose_high_faces_pass_u32_is_rejected() {
         let mut row = [1.0];
-        let sweep = Sweep { time_step: 0.5, cell_first: position(0, u32::MAX, 0) };
+        let sweep = Sweep { time_step: 0.5, cell_first: position([0, u32::MAX, 0]) };
         let fluxes = FaceFluxes::across_rows(Direction::AlongY, &[0.0], &[0.0]);
         // `Given` keeps the default `flux_change`, which reads the area of each cell's high face
         // at the next position along y: without the check before the loop, `CellPosition::next`

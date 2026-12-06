@@ -121,9 +121,9 @@ fn is_active(extent: AxisExtent) -> bool {
 /// active axis.
 fn block_layout_extents(interior: InteriorCells, ghosts: CellCount) -> Extents {
     let extents = Extents {
-        row: block_layout_extent(interior.row, ghosts),
-        along_y: block_layout_extent(interior.along_y, ghosts),
-        along_z: block_layout_extent(interior.along_z, ghosts),
+        row: block_layout_extent(AxisExtent { interior: interior.row, ghosts }),
+        along_y: block_layout_extent(AxisExtent { interior: interior.along_y, ghosts }),
+        along_z: block_layout_extent(AxisExtent { interior: interior.along_z, ghosts }),
     };
     let axes = [extents.row, extents.along_y, extents.along_z];
     assert_eq!(
@@ -142,9 +142,10 @@ fn block_layout_extents(interior: InteriorCells, ghosts: CellCount) -> Extents {
     extents
 }
 
-/// The extent along an axis of `interior` cells: `ghosts` ghost cells on each side if the axis
-/// is active, none if it has a single cell.
-fn block_layout_extent(interior: CellCount, ghosts: CellCount) -> AxisExtent {
+/// The extent along an axis of the `requested` interior cells: its ghost cells on each side if
+/// the axis is active, none if it has a single cell.
+fn block_layout_extent(requested: AxisExtent) -> AxisExtent {
+    let AxisExtent { interior, ghosts } = requested;
     assert!(interior.value() > 0, "every axis of a block has an interior cell");
     if interior.value() == 1 {
         return AxisExtent { interior, ghosts: CellCount::new(0) };
@@ -292,7 +293,7 @@ mod tests {
     use super::{AxisGeometry, BlockLayout, BlockMut, Geometry, InteriorCells};
 
     /// Interior cells along x, y and z.
-    fn interior(along_x: u32, along_y: u32, along_z: u32) -> InteriorCells {
+    fn interior([along_x, along_y, along_z]: [u32; 3]) -> InteriorCells {
         InteriorCells {
             row: CellCount::new(along_x),
             along_y: CellCount::new(along_y),
@@ -318,7 +319,8 @@ mod tests {
     // the values in memory order are exactly those numbers in increasing order.
     #[test]
     fn layout_is_var_k_j_i() {
-        let layout = BlockLayout::new(interior(3, 2, 2), CellCount::new(1), VariableCount::new(2));
+        let layout =
+            BlockLayout::new(interior([3, 2, 2]), CellCount::new(1), VariableCount::new(2));
         let shape = layout.shape();
         assert_eq!(shape.row_length(), CellCount::new(5));
         assert_eq!(layout.values(), CellCount::new(2 * 5 * 4 * 4));
@@ -354,16 +356,16 @@ mod tests {
         let variables = VariableCount::new(1);
         let active = AxisExtent { interior: CellCount::new(8), ghosts };
         let inactive = AxisExtent { interior: CellCount::new(1), ghosts: CellCount::new(0) };
-        let along_x = BlockLayout::new(interior(8, 1, 1), ghosts, variables).shape().extents();
+        let along_x = BlockLayout::new(interior([8, 1, 1]), ghosts, variables).shape().extents();
         assert_eq!([along_x.row, along_x.along_y, along_x.along_z], [active, inactive, inactive]);
-        let along_y = BlockLayout::new(interior(1, 8, 1), ghosts, variables).shape().extents();
+        let along_y = BlockLayout::new(interior([1, 8, 1]), ghosts, variables).shape().extents();
         assert_eq!([along_y.row, along_y.along_y, along_y.along_z], [inactive, active, inactive]);
-        let along_z = BlockLayout::new(interior(1, 1, 8), ghosts, variables).shape();
+        let along_z = BlockLayout::new(interior([1, 1, 8]), ghosts, variables).shape();
         let extents = along_z.extents();
         assert_eq!([extents.row, extents.along_y, extents.along_z], [inactive, inactive, active]);
         assert_eq!(along_z.cells(), CellCount::new(12));
         assert_eq!(along_z.row_length(), CellCount::new(1));
-        let plane = BlockLayout::new(interior(8, 8, 1), ghosts, variables).shape();
+        let plane = BlockLayout::new(interior([8, 8, 1]), ghosts, variables).shape();
         assert_eq!(plane.cells(), CellCount::new(12 * 12));
         assert_eq!(plane.extents().along_z, inactive);
     }
@@ -373,7 +375,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "an active axis holds at least as many interior cells as ghost")]
     fn too_few_interior_cells_are_rejected() {
-        let layout = BlockLayout::new(interior(2, 1, 1), CellCount::new(3), VariableCount::new(1));
+        let layout =
+            BlockLayout::new(interior([2, 1, 1]), CellCount::new(3), VariableCount::new(1));
         unreachable!("BlockLayout::new must panic, not return {layout:?}");
     }
 
@@ -381,7 +384,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "a block has at least one active axis")]
     fn a_single_cell_is_rejected() {
-        let layout = BlockLayout::new(interior(1, 1, 1), CellCount::new(1), VariableCount::new(1));
+        let layout =
+            BlockLayout::new(interior([1, 1, 1]), CellCount::new(1), VariableCount::new(1));
         unreachable!("BlockLayout::new must panic, not return {layout:?}");
     }
 
@@ -390,7 +394,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "the spacing is positive")]
     fn a_zero_spacing_is_rejected() {
-        let layout = BlockLayout::new(interior(4, 1, 1), CellCount::new(1), VariableCount::new(1));
+        let layout =
+            BlockLayout::new(interior([4, 1, 1]), CellCount::new(1), VariableCount::new(1));
         let flat = Geometry { along_y: AxisGeometry { origin: 0.0, spacing: 0.0 }, ..geometry() };
         let mut values = vec![0.0; layout.values().to_usize()];
         let block = BlockMut::new(layout, flat, &mut values);
@@ -424,7 +429,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "a block has ghost cells along its active axes")]
     fn a_zero_ghost_width_is_rejected() {
-        let layout = BlockLayout::new(interior(4, 1, 1), CellCount::new(0), VariableCount::new(1));
+        let layout =
+            BlockLayout::new(interior([4, 1, 1]), CellCount::new(0), VariableCount::new(1));
         unreachable!("BlockLayout::new must panic, not return {layout:?}");
     }
 
@@ -433,7 +439,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "every axis of a block has an interior cell")]
     fn zero_interior_cells_are_rejected() {
-        let layout = BlockLayout::new(interior(4, 0, 1), CellCount::new(1), VariableCount::new(1));
+        let layout =
+            BlockLayout::new(interior([4, 0, 1]), CellCount::new(1), VariableCount::new(1));
         unreachable!("BlockLayout::new must panic, not return {layout:?}");
     }
 
@@ -448,23 +455,23 @@ mod tests {
             BlockLayout::fits(cells, one, VariableCount::new(variables))
         };
         // Along one axis: n + 2 cells.
-        assert!(fits(interior(u32::MAX - 2, 1, 1), 1), "u32::MAX cells fit");
-        assert!(!fits(interior(u32::MAX - 1, 1, 1), 1), "u32::MAX + 1 cells do not");
+        assert!(fits(interior([u32::MAX - 2, 1, 1]), 1), "u32::MAX cells fit");
+        assert!(!fits(interior([u32::MAX - 1, 1, 1]), 1), "u32::MAX + 1 cells do not");
         // Across axes: 65537 · 65535 cells, then 65537 · 65536.
-        assert!(fits(interior(65535, 65533, 1), 1), "65537 · 65535 cells fit");
-        assert!(!fits(interior(65535, 65534, 1), 1), "65537 · 65536 cells do not");
+        assert!(fits(interior([65535, 65533, 1]), 1), "65537 · 65535 cells fit");
+        assert!(!fits(interior([65535, 65534, 1]), 1), "65537 · 65536 cells do not");
         // With variables: 65537 · 257 cells of 255 variables, then of 256.
-        assert!(fits(interior(1, 65535, 255), 255), "255 variables of 65537 · 257 cells fit");
-        assert!(!fits(interior(1, 65535, 255), 256), "256 variables of them do not");
+        assert!(fits(interior([1, 65535, 255]), 255), "255 variables of 65537 · 257 cells fit");
+        assert!(!fits(interior([1, 65535, 255]), 256), "256 variables of them do not");
         // Two ghost cells per side: n + 4 cells. And a ghost width whose two sides alone pass
         // u32::MAX is refused, not overflowed.
         let two = CellCount::new(2);
         let single = VariableCount::new(1);
-        assert!(BlockLayout::fits(interior(u32::MAX - 4, 1, 1), two, single), "n + 4 fits");
-        assert!(!BlockLayout::fits(interior(u32::MAX - 3, 1, 1), two, single), "n + 4 does not");
+        assert!(BlockLayout::fits(interior([u32::MAX - 4, 1, 1]), two, single), "n + 4 fits");
+        assert!(!BlockLayout::fits(interior([u32::MAX - 3, 1, 1]), two, single), "n + 4 does not");
         let wide = CellCount::new(1 << 31);
-        assert!(!BlockLayout::fits(interior(u32::MAX, 1, 1), wide, single), "2 · 2^31 does not");
-        let largest = BlockLayout::new(interior(u32::MAX - 2, 1, 1), one, VariableCount::new(1));
+        assert!(!BlockLayout::fits(interior([u32::MAX, 1, 1]), wide, single), "2 · 2^31 does not");
+        let largest = BlockLayout::new(interior([u32::MAX - 2, 1, 1]), one, VariableCount::new(1));
         assert_eq!(largest.values(), CellCount::new(u32::MAX), "the largest layout is built");
     }
 
@@ -474,7 +481,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "a block's values, ghost cells included, are at most u32::MAX")]
     fn values_above_u32_max_are_rejected() {
-        let cells = interior(u32::MAX, 1, 1);
+        let cells = interior([u32::MAX, 1, 1]);
         let layout = BlockLayout::new(cells, CellCount::new(1), VariableCount::new(1));
         unreachable!("BlockLayout::new must panic, not return {layout:?}");
     }
@@ -483,7 +490,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "a block holds at least one variable")]
     fn zero_variables_are_rejected() {
-        let layout = BlockLayout::new(interior(4, 1, 1), CellCount::new(1), VariableCount::new(0));
+        let layout =
+            BlockLayout::new(interior([4, 1, 1]), CellCount::new(1), VariableCount::new(0));
         unreachable!("BlockLayout::new must panic, not return {layout:?}");
     }
 }
