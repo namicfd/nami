@@ -355,7 +355,8 @@ jobs:
             "") result="ran out of time before it tested every mutant." ;;
             0) result="every mutant was killed, unviable or ignored." ;;
             2) result="some mutants were not detected, or could not be judged." ;;
-            3) result="gamma could not proceed: the baseline failed or the tree did not build." ;;
+            3) result="gamma could not proceed: the baseline failed or the tree did not build."
+              result+=" The artifact's baseline-failures/ holds each failed test's output." ;;
             *) result="cargo-gamma exited with ${status}; read the step's log." ;;
           esac
           {
@@ -374,6 +375,8 @@ jobs:
               "workspace below its cap of shards a night)."
             exit 1
           fi
+      # gamma writes a failed baseline test's output, as failure.json and diags.json, to
+      # `baseline-failures/<package>/<target>/tests/<test>/`, and stops before its report.
       - uses: actions/upload-artifact@v7
         if: always() && steps.mutants.outcome != 'skipped'
         with:
@@ -382,6 +385,7 @@ jobs:
             gamma.out/run.log
             gamma.out/progress.log
             gamma.out/gamma-report.json
+            gamma.out/baseline-failures/
           retention-days: 14
           if-no-files-found: warn
       # After the mutants, whatever they concluded, and on `main` only: the packages the
