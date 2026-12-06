@@ -359,7 +359,9 @@ jobs:
           NAMI_UNMUTATED_ROOT: ${{ github.workspace }}
           SHARDS: ${{ matrix.shards }}
           INDEX: ${{ matrix.k }}
-          OUT: ${{ github.workspace }}/gamma.out
+          # gamma's output stays outside the checkout: tidy's `file-kind` rule, which the
+          # workspace's tests run over that checkout, rejects its `.log` files and `exit`.
+          OUT: ${{ runner.temp }}/gamma.out
           NAME: ${{ matrix.name }}
           CARGO_TERM_COLOR: never
         run: |
@@ -394,8 +396,9 @@ jobs:
           NIGHT: ${{ matrix.night }}
           LABEL: ${{ matrix.label }}
           DIR: ${{ matrix.dir }}
+          OUT: ${{ runner.temp }}/gamma.out
         run: |
-          status=$(cat gamma.out/exit 2> /dev/null || true)
+          status=$(cat "$OUT/exit" 2> /dev/null || true)
           # gamma writes its reports when it ends, and its progress log, a line for each
           # verdict, as it goes: what a shard that ran out of time tested is there. It is in the
           # workspace's target directory, as in the step that removes gamma's state.
@@ -405,12 +408,12 @@ jobs:
           progress=$(find "${target}/cargo-gamma" -name gamma-progress.log 2> /dev/null \
             | head -n 1) || true
           if [ -n "$progress" ]; then
-            cp "$progress" gamma.out/progress.log
+            cp "$progress" "$OUT/progress.log"
           fi
           # gamma's one summary line, and a line for each mutant that it did not detect.
-          summary=$(grep -E '^Summary: ' gamma.out/run.log 2> /dev/null | tail -n 1 || true)
+          summary=$(grep -E '^Summary: ' "$OUT/run.log" 2> /dev/null | tail -n 1 || true)
           undetected=$(grep -E '^ *(SURVIVED|TIMEOUT|OUTOFMEM|UNCOVERED|FLAKY) ' \
-            gamma.out/run.log 2> /dev/null || true)
+            "$OUT/run.log" 2> /dev/null || true)
           # cargo-gamma's exit codes: 0 every gate passed, 1 a usage error, 2 a gate failed,
           # 3 it could not proceed (a red baseline, a tree that does not build), 70 its bug.
           case "$status" in
@@ -445,10 +448,10 @@ jobs:
         with:
           name: mutants-full-${{ matrix.name }}-${{ matrix.k }}
           path: |
-            gamma.out/run.log
-            gamma.out/progress.log
-            gamma.out/gamma-report.json
-            gamma.out/baseline-failures/
+            ${{ runner.temp }}/gamma.out/run.log
+            ${{ runner.temp }}/gamma.out/progress.log
+            ${{ runner.temp }}/gamma.out/gamma-report.json
+            ${{ runner.temp }}/gamma.out/baseline-failures/
           retention-days: 14
           if-no-files-found: warn
       # After the mutants, whatever they concluded, and on `main` only: the packages the
