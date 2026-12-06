@@ -41,9 +41,6 @@ use rustc_lint::{LateContext, Lint, LintContext};
 use rustc_middle::ty::{self, Ty};
 use rustc_span::Span;
 
-/// The heading of the doc section with which a symmetric function opts out.
-const SYMMETRIC_HEADING: &str = "# Symmetric";
-
 /// Reports a free function's adjacent parameters of the same type.
 pub fn check_item(cx: &LateContext<'_>, lint: &'static Lint, item: &Item<'_>) {
     if let ItemKind::Fn { sig, .. } = item.kind {
@@ -148,7 +145,7 @@ fn is_documented_symmetric(cx: &LateContext<'_>, function: LocalDefId) -> bool {
 /// True if `doc` has a line `# Symmetric`, followed by a non-blank line before the next heading.
 fn has_symmetric_section(doc: &str) -> bool {
     let mut lines = doc.lines().map(str::trim);
-    if !lines.any(|line| line == SYMMETRIC_HEADING) {
+    if !lines.any(|line| line == "# Symmetric") {
         return false;
     }
     let mut section = lines.take_while(|line| !line.starts_with('#'));
