@@ -782,29 +782,29 @@ pub const RULES: &[Rule] = &[
         summary: "Under `crates/`, no platform condition (`target_*`, `unix`, `windows`) in a \
                   `cfg` attribute, a `cfg_attr`, `cfg!` or `cfg_select!`, outside \
                   `crates/kernels/src/math.rs`; `crates/solver/src/build_fields.rs` may write \
-                  `target_feature` in a `cfg!` after a comma, as its table's entries do.",
+                  `target_feature` in a `cfg!` entry of its table.",
         detail: "Results must not depend on the platform (ADR-0005), so \
                  `crates/kernels/src/math.rs` is the one place where platform differences may be \
                  handled. It covers `crates/` and leaves `apps/`, `xtask/` and `lints/` alone, \
                  since a tool's output is not a nami result. `crates/solver/src/build_fields.rs` \
-                 may write `target_feature` in a `cfg!(..)` that follows a comma, as the entries \
-                 of its table do, because it only records the build's target features and branches \
-                 on none; any other platform name there is reported, and so is a `cfg!` after \
-                 anything but a comma, such as `if cfg!(target_feature = \"fma\")`. Not seen \
-                 there: a `cfg!` after a comma that is not a table entry, such as a call's \
-                 argument or an element of a tuple in a condition, and a branch on a value the \
-                 table recorded. The `crates/` scope and this exemption depart from ADR-0033, \
-                 point 10, which names `kernels::math` alone; ADR-20261206-0045 amends it. A name \
-                 that starts with `target_`, or is `unix` or `windows`, is reported anywhere \
-                 inside the parentheses of a `cfg(..)` or `cfg_attr(..)` that starts a token \
-                 sequence or follows a comma, as in an attribute, of a `cfg!(..)`, and in the \
-                 condition of each arm of a `cfg_select!`, macro bodies included. A function named \
-                 `cfg` called with an argument named so is a false positive. Not seen: a \
-                 manifest's `[target.'cfg(..)']` tables, a build script's `CARGO_CFG_TARGET_*` \
-                 variables, branches at run time on `std::env::consts` or \
-                 `is_*_feature_detected!`, a function compiled with `#[target_feature(enable = \
-                 ..)]`, calls into `core::arch` or `std::arch`, and code in doc comments, which \
-                 the tokenizer reads as a string (#574).",
+                 may write `target_feature` in a `cfg!(..)` that is an entry of a table, a \
+                 `(\"name\", cfg!(..))` element of an array `[..]`, because its table records the \
+                 build's target features: the only use of the recorded values selects the names \
+                 that the header's `cpu_flags` lists, which writes metadata and changes no result. \
+                 Any other platform name there is reported, and so is a `cfg!` anywhere else, such \
+                 as `if cfg!(target_feature = \"fma\")` or a call's argument. Not seen there: a \
+                 branch on a value that the table recorded. The `crates/` scope and this exemption \
+                 depart from ADR-0033, point 10, which names `kernels::math` alone; \
+                 ADR-20261206-0045 amends it. A name that starts with `target_`, or is `unix` or \
+                 `windows`, is reported anywhere inside the parentheses of a `cfg(..)` or \
+                 `cfg_attr(..)` that starts a token sequence or follows a comma, as in an \
+                 attribute, of a `cfg!(..)`, and in the condition of each arm of a `cfg_select!`, \
+                 macro bodies included. A function named `cfg` called with an argument named so is \
+                 a false positive. Not seen: a manifest's `[target.'cfg(..)']` tables, a build \
+                 script's `CARGO_CFG_TARGET_*` variables, branches at run time on \
+                 `std::env::consts` or `is_*_feature_detected!`, a function compiled with \
+                 `#[target_feature(enable = ..)]`, calls into `core::arch` or `std::arch`, and \
+                 code in doc comments, which the tokenizer reads as a string (#574).",
         reference: "ADR-20261206-0045",
     },
     Rule {

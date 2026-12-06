@@ -424,10 +424,9 @@ impl<'ast> Visit<'ast> for AssertionFinder {
 /// comma, of a `cfg!(..)`, or in the condition of an arm of a `cfg_select!`. Results must not
 /// depend on the platform (ADR-0005), so only `crates/kernels/src/math.rs` may handle a platform
 /// difference. `crates/solver/src/build_fields.rs` may write `target_feature` in a `cfg!(..)`
-/// that follows a comma, as the entries of its table do, because it only records the build's
-/// target features; any other platform name there is reported, and so is a `cfg!` after anything
-/// but a comma, such as an `if`. A `cfg!` after a comma there is not told apart from a call's
-/// argument, and a branch on a recorded value is not seen. Text that does not tokenise yields
+/// that is an entry of a table ([`table_entries`]), because the table only records the build's
+/// target features; any other platform name there is reported, and so is a `cfg!` anywhere
+/// else, such as an `if` or a call's argument. Text that does not tokenise yields
 /// nothing: the `parse` rule reports it.
 #[must_use]
 pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
@@ -439,8 +438,10 @@ pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
     let Ok(stream) = text.parse::<TokenStream>() else {
         return violations;
     };
+    let all = sequences(stream);
+    let entries = if records_features { table_entries(&all) } else { Vec::new() };
     let mut found: Vec<(usize, usize, String)> = Vec::new();
-    for sequence in sequences(stream) {
+    for sequence in &all {
         let mut previous: Option<&TokenTree> = None;
         let mut rest = sequence.as_slice();
         for _ in 0..sequence.len() {
@@ -453,12 +454,8 @@ pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
                 continue;
             };
             if let Some(condition) = condition_group(before, name, after) {
-                // A value after a comma, as in the table entry
-                // `("sse2", cfg!(target_feature = "sse2"))`; tokens cannot tell it from a call's
-                // argument.
-                let is_macro = after.first().is_some_and(|bang| is_punct(bang, '!'));
-                let in_table = before.is_some_and(|token| is_punct(token, ','));
-                let recorded = records_features && is_macro && in_table;
+                let start = name.span().start();
+                let recorded = entries.contains(&(start.line, start.column));
                 let names = platform_names(condition).into_iter();
                 found.extend(names.filter(|(_, _, key)| !recorded || key != "target_feature"));
             }
@@ -482,6 +479,48 @@ pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
     }
     assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
     violations
+}
+
+/// The start, as line and column, of the `cfg` of each entry of a table in `all`: a
+/// parenthesised `("name", cfg!(..))` that is an element of an array `[..]`, first or after a
+/// comma. Such an entry records the value and branches on nothing where it stands.
+fn table_entries(all: &[Vec<TokenTree>]) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    let arrays = all.iter().flatten().filter_map(|tree| {
+        if let TokenTree::Group(array) = tree
+            && array.delimiter() == Delimiter::Bracket
+        {
+            Some(array)
+        } else {
+            None
+        }
+    });
+    for array in arrays {
+        let elements: Vec<TokenTree> = array.stream().into_iter().collect();
+        let mut previous: Option<&TokenTree> = None;
+        for element in &elements {
+            let before = previous.replace(element);
+            let starts_element = before.is_none_or(|token| is_punct(token, ','));
+            let TokenTree::Group(entry) = element else {
+                continue;
+            };
+            let inner: Vec<TokenTree> = entry.stream().into_iter().collect();
+            if let [TokenTree::Literal(label), comma, TokenTree::Ident(name), bang, condition] =
+                inner.as_slice()
+                && starts_element
+                && label.to_string().starts_with('"')
+                && matches!(condition, TokenTree::Group(_))
+                && entry.delimiter() == Delimiter::Parenthesis
+                && is_punct(comma, ',')
+                && name == "cfg"
+                && is_punct(bang, '!')
+            {
+                found.push((name.span().start().line, name.span().start().column));
+            }
+        }
+    }
+    assert!(found.iter().all(|(line, _)| *line > 0), "lines count from 1");
+    found
 }
 
 /// The parenthesised condition after the identifier `name`, if `name` and the tokens `after` it
@@ -713,9 +752,9 @@ mod tests {
     // Goal: a platform name in a `cfg` attribute, a `cfg_attr`'s condition, a `cfg!` or the
     // condition of a `cfg_select!` arm, but not its body, under `crates/` is reported on its own
     // line, once even when a `cfg` nests in a `cfg_attr`. `crates/kernels/src/math.rs` and paths
-    // outside `crates/` are exempt, and so is `target_feature` in a `cfg!` after a comma, as in a
-    // table entry, in `crates/solver/src/build_fields.rs`; other conditions and names are not
-    // reported.
+    // outside `crates/` are exempt, and so is `target_feature` in a `cfg!` that is an entry of a
+    // table in `crates/solver/src/build_fields.rs`, but not one in a call's argument or a lone
+    // tuple there; other conditions and names are not reported.
     #[test]
     fn target_configuration_rule_fires() {
         let none: [u32; 0] = [];
@@ -753,6 +792,14 @@ mod tests {
         let other = "const T: [(&str, bool); 1] =\n    \
                      [(\"x\", cfg!(any(target_feature = \"avx\", target_os = \"linux\")))];\n";
         assert_eq!(platform_lines(fields, other), [2], "another name in a table's `cfg!`");
+        let argument = "fn a() -> u32 {\n    pick(1, cfg!(target_feature = \"fma\"))\n}\n";
+        assert_eq!(platform_lines(fields, argument), [2], "a call's argument, after a comma");
+        let tuple = "const T: (&str, bool) = (\"fma\", cfg!(target_feature = \"fma\"));\n";
+        assert_eq!(platform_lines(fields, tuple), [1], "a tuple outside an array");
+        let in_array = "const T: [bool; 1] = [pick(1, cfg!(target_feature = \"fma\"))];\n";
+        assert_eq!(platform_lines(fields, in_array), [1], "a call's argument in an array");
+        let unnamed = "const T: [(u8, bool); 1] = [(1, cfg!(target_feature = \"fma\"))];\n";
+        assert_eq!(platform_lines(fields, unnamed), [1], "an entry without a name");
         assert_eq!(platform_lines("crates/kernels/src/update.rs", feature), [1]);
         assert_eq!(platform_lines("apps/taskui/src/headless.rs", feature), none);
         assert_eq!(platform_lines("xtask/src/hook.rs", feature), none);
