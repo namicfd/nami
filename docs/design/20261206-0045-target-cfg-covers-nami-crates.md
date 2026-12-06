@@ -6,9 +6,8 @@
 - Summary: Under `crates/`, a platform condition (a name that starts with `target_`, or `unix`
   or `windows`) in a `cfg`, `cfg_attr`, `cfg!` or `cfg_select!` appears only in
   `crates/kernels/src/math.rs`, except that `crates/solver/src/build_fields.rs` records the
-  build's target features as `cfg!(target_feature = ..)` entries of its table, each after a
-  comma. `apps/`, `xtask/`
-  and `lints/` are not covered.
+  build's target features as `("name", cfg!(target_feature = ..))` entries of an array.
+  `apps/`, `xtask/` and `lints/` are not covered.
 
 ## Context
 
@@ -28,7 +27,9 @@ and its reason part:
   A tool's output is not a nami result.
 - **The output records the build's CPU features.** `crates/solver/src/build_fields.rs` writes
   them into every output and checkpoint header (ADR-0041, point 6). It reads each one with
-  `cfg!(target_feature = ..)` in its `FEATURES` table, and branches on none of them.
+  `cfg!(target_feature = ..)` in its `FEATURES` table. The only use of the recorded values,
+  `BuildFields::current`, selects the names of the enabled features for the header's
+  `cpu_flags`: it writes metadata and changes no result.
 - **`target_*` is not every platform condition.** `cfg(unix)` and `cfg(windows)` mean
   `target_family = ..`, and `cfg_select!` branches on the same conditions without a `cfg`
   attribute.
@@ -42,10 +43,11 @@ and its reason part:
    each arm of a `cfg_select!`.
 3. **`crates/kernels/src/math.rs` is the one place where a platform difference may be handled,**
    as ADR-0033 says.
-4. **`crates/solver/src/build_fields.rs` may write `target_feature` in a `cfg!(..)` that
-   follows a comma,** as the entries of its table do: `("sse2", cfg!(target_feature = "sse2"))`.
-   The table records the build and branches on nothing. Any other platform condition in that
-   file is reported, and so is a `cfg!` after anything but a comma there, such as an `if`.
+4. **`crates/solver/src/build_fields.rs` may write `target_feature` in a `cfg!(..)` that is an
+   entry of a table:** a `("name", cfg!(..))` element of an array `[..]`, as in
+   `("sse2", cfg!(target_feature = "sse2"))`. The table records the build, and its values only
+   select what the header's `cpu_flags` lists. Any other platform condition in that file is
+   reported, and so is a `cfg!` anywhere else there, such as an `if` or a call's argument.
 
 ## Enforcement
 
@@ -63,9 +65,9 @@ and snapshot in `xtask/fixtures/tidy/`. Its registry row lists what it does not 
     variables;
   - branches at run time on `std::env::consts` or `is_*_feature_detected!`;
   - `#[target_feature(enable = ..)]`, and calls into `core::arch` or `std::arch`;
-  - in `build_fields.rs`, a `cfg!(target_feature = ..)` after a comma that is not a table
-    entry, such as a call's argument or an element of a tuple in a condition, and a branch on a
-    value that the table recorded: tokens do not tell these from the table.
+  - in `build_fields.rs`, a branch on a value that the table recorded. Today the only use of
+    those values selects the names for `cpu_flags`; a later branch on one is reviewed, not
+    checked.
 
 ## Alternatives considered
 
