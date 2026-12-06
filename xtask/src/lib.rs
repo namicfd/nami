@@ -31,8 +31,9 @@ pub const WAY_OUT: &str = "If the check, the test or the reference is wrong, do 
 ///
 /// Every cargo-gamma run that tests mutants sets it to the checkout's root: the `post-merge`
 /// workflow's shards, also those of the lint library, whose tests do not read it. A listing
-/// (`cargo gamma list`) runs no tests and does not need it. In gamma's copy of the checkout, tidy's
-/// tests over the workspace read that checkout, which holds no mutant (`tidy::unmutated`).
+/// (`cargo gamma list`) runs no tests and does not need it. In gamma's copy of the checkout, the
+/// tests over the workspace, tidy's and the crate graph's, read that checkout, which holds no
+/// mutant ([`unmutated_root`]).
 pub const UNMUTATED_ROOT: &str = "NAMI_UNMUTATED_ROOT";
 
 /// Returns the workspace root: the nami checkout around the current directory.
@@ -63,6 +64,29 @@ pub fn workspace_root() -> PathBuf {
         declares_workspace(&manifest),
         "{} must declare [workspace]: the root is the workspace, not a member crate",
         root.display()
+    );
+    root
+}
+
+/// Returns the checkout that the tests over the whole workspace read: the workspace root, or, in
+/// cargo-gamma's copy of the checkout, the checkout that [`UNMUTATED_ROOT`] names
+/// (`tidy::unmutated`).
+///
+/// gamma's copy does not show the workspace as it is. Every file with mutants holds all of them
+/// behind a runtime switch, and the manifest of every package that it mutates depends on gamma's
+/// runtime crate, `cargo-gamma-rt`. So a test that reads the workspace's text or its crate graph
+/// reads the checkout instead, and only a mutant of the code that the test runs can fail it.
+///
+/// # Panics
+///
+/// As [`workspace_root`], and if the copy and the variable do not fit together.
+#[must_use]
+pub fn unmutated_root() -> PathBuf {
+    let root = tidy::unmutated::tidied_root();
+    assert_eq!(
+        workspace_root_of(&root).as_deref(),
+        Some(root.as_path()),
+        "the tree that the tests read is a checkout's root"
     );
     root
 }

@@ -80,7 +80,7 @@ Go to Settings → Rules → Rulesets → New ruleset → New branch ruleset, an
 | | additional approval for unattributed Copilot PRs: on | GitHub's default. It has no effect while the count is 0. |
 | | conversation resolution: on | Blocking AI-review comments must be resolved. |
 | | merge methods: squash | |
-| Required status checks | `gate`, `lints (UI tests)`, `ratchet`, `test integrity`; "up to date" is off | The merge queue tests the combined result anyway. `ratchet` is what lets rule paths merge without the code owner; it is added in step 10 (ADR-0022). `test integrity` is added in step 13 (ADR-0033, point 7). |
+| Required status checks | `gate`, `lints (UI tests)`, `ratchet`, `test integrity`, `bare metal`; "up to date" is off | The merge queue tests the combined result anyway. `ratchet` is what lets rule paths merge without the code owner; it is added in step 10 (ADR-0022). `test integrity` is added in step 13 (ADR-0033, point 7), `bare metal` in step 14 (ADR-0003). |
 | Merge queue | squash; build 5; group of 1–5; wait 5 min; all green; timeout 30 min | ADR-0009. The ratchet's two jobs fit in it: in a merge group they have 15 and 10 minutes, against about 2 each measured, which leaves time for runners to pick them up. Neither they nor the ratchet's pull-request run do mutation testing (ADR-20261204-2002, amending ADR-0022, point 5, which amends ADR-0009 for them). |
 | Bypass | Repository admin, **pull requests only** | The maintainer can merge PRs past the rules: their own, since GitHub never allows approving your own PR, and, as an exception, a PR that reopens a task by setting its `passes` back to `false`, which `check-pr` refuses (ADR-20261129-1827). Nobody can push to `main` directly, not even with the maintainer's credentials. In an emergency, open a PR and merge it with the bypass. |
 
@@ -559,3 +559,15 @@ A pull request that changes tests on purpose fails `test integrity`, and its log
 ### Check it
 
 `gh label list --repo "$REPO"` lists `changes-tests`, and the ruleset printed as in step 3 lists `test integrity` among the required checks.
+
+## 14. The bare-metal build
+
+`bare metal`, a job of `.github/workflows/ci.yml`, builds `base` and `kernels` for `x86_64-unknown-none`, a target with no `std`, on every pull request, merge group and push to `main`: a dependency or a `cfg` that pulls in `std` fails it, whatever the crates' `no_std` attribute says (ADR-0003). `just bare-metal` runs the same build locally.
+
+### Set it up, once the pull request that adds the job has merged
+
+Settings → Rules → Rulesets → `main` → Require status checks to pass → Add checks → type `bare metal` → choose the GitHub Actions source → Save changes.
+
+### Check it
+
+The ruleset printed as in step 3 lists `bare metal` among the required checks.

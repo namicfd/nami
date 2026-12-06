@@ -112,6 +112,31 @@ jobs:
           path: ${{ env.NAMI_BAZEL_CACHE }}/disk
           key: ${{ env.NAMI_BAZEL_CACHE_KEY }}
 
+  # Miri runs the whole test suites of `base`, `kernels` and `alloc-guard`, which holds the
+  # repository's only `unsafe` (ADR-0014), on the dylint library's pinned nightly, once under each
+  # of several seeds, so that a bug that depends on addresses or on scheduling shows under one of
+  # them. Its command holds no test filter and no `--skip` (ADR-20261202-1021, point 1): a test
+  # that Miri cannot run is skipped with `#[cfg_attr(miri, ignore = "..")]` and the
+  # `changes-tests` label. libm's `arch` feature computes `sqrt` with inline assembly, which Miri
+  # cannot run, so the job builds libm with `force-soft-floats`; its `sqrt` is correctly rounded
+  # too, and the kernels' golden tests pass under it.
+  miri:
+    name: miri
+    runs-on: ubuntu-latest
+    # A seed takes under a minute on a warm local build; the first also builds the std library
+    # for Miri. The timeout leaves room for GitHub's slower runners.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: cargo miri test, once under each seed
+        run: |
+          nightly="$(sed -n 's/^channel = "\(.*\)"$/\1/p' lints/rust-toolchain.toml)"
+          rustup toolchain install "${nightly}" --profile minimal --component miri,rust-src
+          for seed in 1 2 3 4; do
+            MIRIFLAGS="-Zmiri-seed=${seed}" cargo "+${nightly}" miri test --locked \
+              -p base -p kernels -p alloc-guard --features libm/force-soft-floats
+          done
+
   # The ratchet's two canonical additive diffs end to end (ADR-0022): a new text rule and a new
   # lint, applied to the live files of this commit and judged by the whole ratchet with the real
   # cargo and dylint, as a pull request's run and then as the merge group's, without mutation
@@ -326,9 +351,9 @@ jobs:
         timeout-minutes: 185
         working-directory: ${{ matrix.dir }}
         env:
-          # The checkout that gamma copies: tidy's tests over the workspace read it, not the
-          # copy with the mutants in it (`xtask/src/tidy/unmutated.rs`). The lint library's
-          # tests do not read it.
+          # The checkout that gamma copies: the tests over the workspace, tidy's and the crate
+          # graph's, read it, not the copy with the mutants in it (`xtask/src/tidy/unmutated.rs`).
+          # The lint library's tests do not read it.
           NAMI_UNMUTATED_ROOT: ${{ github.workspace }}
           SHARDS: ${{ matrix.shards }}
           INDEX: ${{ matrix.k }}
@@ -390,7 +415,9 @@ jobs:
             "") result="ran out of time before it tested every mutant." ;;
             0) result="every mutant was killed, unviable or ignored." ;;
             2) result="some mutants were not detected, or could not be judged." ;;
-            3) result="gamma could not proceed: the baseline failed or the tree did not build." ;;
+            3) result="gamma could not proceed: the baseline failed or the tree did not build."
+              result+=" If the baseline failed, the artifact's baseline-failures/ holds each"
+              result+=" failed test's output." ;;
             *) result="cargo-gamma exited with ${status}; read the step's log." ;;
           esac
           {
@@ -409,6 +436,8 @@ jobs:
               "workspace below its cap of shards a night)."
             exit 1
           fi
+      # gamma writes a failed baseline test's output, as failure.json and diags.json, to
+      # `baseline-failures/<package>/<target>/tests/<test>/`, and stops before its report.
       - uses: actions/upload-artifact@v7
         if: always() && steps.mutants.outcome != 'skipped'
         with:
@@ -417,6 +446,7 @@ jobs:
             gamma.out/run.log
             gamma.out/progress.log
             gamma.out/gamma-report.json
+            gamma.out/baseline-failures/
           retention-days: 14
           if-no-files-found: warn
       # After the mutants, whatever they concluded, and on `main` only: the packages the

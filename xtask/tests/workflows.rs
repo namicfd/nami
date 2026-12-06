@@ -440,9 +440,8 @@ fn a_macos_gate_dispatch_runs_no_nightly_job() {
 // is the test merge's first parent, as `check-pr` takes it, never the event's possibly stale
 // base commit. The step checks the base out in a worktree of its own and runs the command from
 // there, with `--root` at the pull request's checkout and `--base` at the base; no step may fail
-// or be skipped while the job passes. The one way to the pull request's own `xtask` is a base
-// that does not have the command yet, found by a probe for the command's arm in `main.rs`,
-// which `main.rs` still holds.
+// or be skipped while the job passes. It never runs the pull request's own `xtask`: a base
+// without the command fails the job.
 #[test]
 fn ci_gate_runs_test_integrity() {
     let job = job_named(&read(".github/workflows/ci.yml"), "test integrity");
@@ -453,28 +452,68 @@ fn ci_gate_runs_test_integrity() {
     assert_unconditional(&job, &["continue-on-error:"]);
     let first_parent = job.position("base=\"$(git rev-parse HEAD^1)\"");
     let checkout = job.position("git worktree add --detach \"${RUNNER_TEMP}/base\" \"${base}\"");
-    let in_base = job.position("tool=\"${RUNNER_TEMP}/base\"");
-    let probe =
-        job.position("if ! grep --quiet '\"test-integrity\"' \"${tool}/xtask/src/main.rs\"; then");
-    let main = read("xtask/src/main.rs");
-    assert!(main.contains("[\"test-integrity\", "), "the probe finds the command's arm in main.rs");
-    let fallback = job.position("tool=\"${GITHUB_WORKSPACE}\"");
-    let enter = job.position("cd \"${tool}\"");
+    let enter = job.position("cd \"${RUNNER_TEMP}/base\"");
     let run = job.position(
         "cargo xtask test-integrity --root \"${GITHUB_WORKSPACE}\" --base \"${base}\" \\",
     );
     assert!(first_parent < checkout, "the base is found first: {:?}", job.lines);
-    assert!(checkout < in_base, "then checked out: {:?}", job.lines);
-    assert!(in_base < probe, "the base is probed: {:?}", job.lines);
-    assert!(probe < fallback, "only then the fallback: {:?}", job.lines);
-    assert!(fallback < enter, "the tool is chosen before it runs: {:?}", job.lines);
-    assert!(enter < run, "the command runs in the chosen tree: {:?}", job.lines);
+    assert!(checkout < enter, "then checked out and entered: {:?}", job.lines);
+    assert!(enter < run, "the command runs in the base's tree: {:?}", job.lines);
     let numbered = job.position("--pr \"${number}\"");
     assert_eq!(numbered, run + 1, "the command names the pull request: {:?}", job.lines);
-    let fallbacks = job.lines.iter().filter(|line| line.starts_with("tool=")).count();
-    assert_eq!(fallbacks, 2, "the base, and only the bootstrap fallback: {:?}", job.lines);
+    let entered = job.lines.iter().filter(|line| line.starts_with("cd ")).count();
+    assert_eq!(entered, 1, "the job enters only the base's tree: {:?}", job.lines);
     let stale = job.lines.iter().any(|line| line.contains("pull_request.base.sha"));
     assert!(!stale, "the job names no stale base: {:?}", job.lines);
+}
+
+// Goal: the post-merge workflow runs Miri on the whole test suites of `base`, `kernels` and
+// `alloc-guard`, on the dylint library's pinned nightly, once under each of several seeds,
+// with no test filter and no `--skip` (ADR-20261202-1021, point 1). No step may fail or be
+// skipped while the job passes.
+#[test]
+fn post_merge_runs_miri_with_several_seeds() {
+    let job = job_named(&read(".github/workflows/post-merge.yml"), "miri");
+    assert_unconditional(&job, &["continue-on-error:", "if:", "shell:"]);
+    let pinned =
+        "nightly=\"$(sed -n 's/^channel = \"\\(.*\\)\"$/\\1/p' lints/rust-toolchain.toml)\"";
+    let read_pin = job.position(pinned);
+    let install =
+        "rustup toolchain install \"${nightly}\" --profile minimal --component miri,rust-src";
+    let installed = job.position(install);
+    let seeds = job.position("for seed in 1 2 3 4; do");
+    let command = job
+        .position("MIRIFLAGS=\"-Zmiri-seed=${seed}\" cargo \"+${nightly}\" miri test --locked \\");
+    assert!(read_pin < installed, "the pinned nightly is installed: {:?}", job.lines);
+    assert!(installed < seeds, "before the seeds: {:?}", job.lines);
+    assert_eq!(seeds + 1, command, "the command runs once under each seed: {:?}", job.lines);
+    let rest = job.lines.get(command + 1..command + 3).expect("the command's last line, `done`");
+    let crates = "-p base -p kernels -p alloc-guard --features libm/force-soft-floats";
+    assert_eq!(rest, [crates, "done"], "the three crates' whole suites: {:?}", job.lines);
+    let filtered = job.lines.iter().any(|line| line.contains("--skip") || line.contains(" -- "));
+    assert!(!filtered, "no test filter and no `--skip`: {:?}", job.lines);
+}
+
+// Goal: `ci` builds `base` and `kernels` for `x86_64-unknown-none`, a target with no `std`, on
+// every event, with the commands that `just bare-metal` runs: add the target, then build
+// (ADR-0003). rust-toolchain.toml does not list the target, so that no other checkout downloads
+// it. No step may fail or be skipped while the job passes.
+#[test]
+fn ci_gate_builds_the_no_std_crates_for_bare_metal() {
+    let add = "rustup target add x86_64-unknown-none";
+    let build = "cargo build --locked -p base -p kernels --target x86_64-unknown-none";
+    let job = job_named(&read(".github/workflows/ci.yml"), "bare metal");
+    assert_unconditional(&job, &["continue-on-error:", "if:", "shell:"]);
+    let added = job.position(add);
+    let built = job.position(&format!("run: {build}"));
+    assert!(added < built, "the target is added before the build: {:?}", job.lines);
+    let justfile = read("justfile");
+    let body = justfile.split_once("\nbare-metal:\n").map_or("", |(_, after)| after);
+    let recipe: Vec<&str> = body.lines().take(2).map(str::trim).collect();
+    assert_eq!(recipe, [add, build], "`just bare-metal` runs the same commands");
+    let toolchain = read("rust-toolchain.toml");
+    let listed = toolchain.lines().any(|line| line.trim_start().starts_with("targets"));
+    assert!(!listed, "rust-toolchain.toml lists no target");
 }
 
 // Goal: every recipe of `just check` but tidy, which prints the sentence itself, ends each

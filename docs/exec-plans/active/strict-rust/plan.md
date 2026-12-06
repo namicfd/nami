@@ -68,6 +68,8 @@ assertion-comment-shape ─┬─ literal-and-cfg-forms* ──┐
 same-type-params* ── test-cheat-lints* (beside the bans and rustdoc-gate)
 m0-riemann, m0-reconstruct, m0-update, m0-integrator (m0-advection) ── miri
 m0-restart, m0-wire-references (m0-advection) ── rustdoc-gate
+miri ── hermetic-guard (hermetic-bazel)
+bans-and-file-rules, hermetic-guard ── taskui-task-model (hermetic-bazel) ── rustdoc-gate
 test-integrity ── thresholds-file (m0-advection)
 rustdoc-gate ── markdown-title* ── retag-style-guide (also after test-cheat-lints)
 retag-style-guide ── review-tag-ratchet* ── usize-alias (guardrails)
@@ -260,7 +262,7 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 | 10 | `same-type-params` | | dylint lint | ratchet |
 | 11 | `test-cheat-lints` | | dylint lints | ratchet |
 | 12 | `test-integrity` | `test-integrity`, `way-out-messages` | xtask command, hook, CI | owner |
-| 13 | `miri` | `mutants-required`; `miri`, `bare-metal-build` | CI | owner |
+| 13 | `miri` | `miri`, `bare-metal-build` (`mutants-required` withdrawn, ADR-20261204-2002) | CI | owner |
 | 14 | `bans-and-file-rules` | `escape-and-float-bans` (`escape-hatch-bans`, `float-minmax-ban`); `file-tree-rules` (`repo-hygiene`, `orphan-modules`); `ignore-reason` in `cfg_attr` | `clippy.toml`, tidy ban table, `kernels::math`, workspace rules, tidy rule | owner |
 | 15 | `rustdoc-gate` | `citations-exist` (`cross-ref`, `expect-cites-record`); `crate-header`, `rustdoc-gate` | tidy rules, CI, crate headers | owner (citations need the tree as context; the headers touch `crates/reference`) |
 | 16 | `markdown-title` | | tidy rule | ratchet |
@@ -268,11 +270,9 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 | 18 | `review-tag-ratchet` | | tidy rule | ratchet |
 | 19 | `determinism-matrix` | | CI (after `determinism-hash`) | owner |
 
-`miri` first measures whether `mutants (diff)` fits the time budget. If it does, making it
-required is a short change, and so are the Miri and bare-metal parts. If it does not, making it
-fit is a task of its own size: split the sharding out of `miri` into a task before it, in a plan
-change, and let `miri` keep the rest. Narrowing `--in-diff` is not a way to make it fit: ADR-0009
-runs it on the pull request's changes, and a narrower gate needs an amendment of ADR-0009 first.
+`miri` no longer makes `mutants (diff)` a required check. On 2026-12-05, after
+ADR-20261204-2002, which turned mutation testing on pull requests off and removed `mutants.yml`,
+that part was withdrawn; ADR-20261204-1926 (#443) keeps mutation testing off pull requests.
 
 ## Tasks
 
@@ -536,6 +536,17 @@ Two tidy rules:
   `crates/kernels/src/math.rs`, the one place where platform differences may be handled
   (ADR-0005). This is rust-lang's `pal` check.
 
+Decided in the task:
+
+- The suffix half of `float-literal-form` needs types in general (a function argument, a field
+  or an operand), so the rule reports only what the syntax decides: a suffixed float literal that,
+  negated or not, is the whole value of a `let`, `const`, `static`, associated `const` or a trait's default
+  constant whose written type is `f32` or `f64`. The rule's detail says what it does not see.
+  `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which the compiler
+  rejects.
+- The test of `target-cfg` is `target_configuration_rule_fires`: the `abbreviation` rule
+  rejects `cfg` in the name `target_cfg_rule_fires`.
+
 ### same-type-params
 
 Dylint lint `nami_same_type_params`: a function in a nami crate with two adjacent parameters of
@@ -766,33 +777,17 @@ decision for after the sentence has been measured.
 
 ### miri
 
-Two parts, in this order: `mutants (diff)` becomes a required check (the task `mutants-required`
-before 2026-12-02), then Miri and the bare-metal build. Both add CI checks, and both wait for the
-owner. The first also extends the queue tooling; the second adds the
-toolchain's target and may mark crate tests that Miri cannot run. It owns the manifest and
-every source file of `crates/kernels/src` except `math.rs`, which `bans-and-file-rules` edits
-beside it; the three tests there are plain arithmetic that Miri runs. Since 2026-12-05 it waits
-for M0's kernels tasks (`m0-riemann`, `m0-reconstruct`, `m0-update`, `m0-integrator`), and
-owns the kernels source files they write (`m0-scaffold` creates them empty; `m0-update` also
-extends `update.rs`), so that M0's edits
-to those files land first and Miri runs their tests; only `m0-style-guide`'s edit of
-`update.rs` comes after it. If the first needs shards, split it out
-first, as the note after the table says.
-
-#### Mutants required
-
-ADR-0009 makes `mutants (diff)` a required check once it reliably fits the time budget. Measure
-its duration over the PRs merged since it was added, and record the numbers in this plan. If
-the 95th percentile fits, drop `continue-on-error`, rename the job, give `mutants.yml` a
-`merge_group:` trigger, and update the runbook step that lists the required checks. The job is
-in its own workflow so that a cancelled run cannot cancel `ci` and stop the review (#108); keep
-it there, out of `ci.yml`. A required check that fails in the merge queue needs an issue, so
-`cargo xtask queue failed` and `queue.yml`'s trigger must cover `mutants.yml` too, and the
-vocabulary of job and step names that an issue may quote must include its names. ADR-0023
-defines that vocabulary as the names in `ci.yml` and `guardrails.yml`, so first write a policy
-ADR (`cargo xtask adr new --policy`) that amends ADR-0023 to add `mutants.yml`, then add it to
-`QUEUE_WORKFLOWS` in `xtask/src/queue/failure.rs`. If it does not fit, sharding it is a task of
-its own, before `miri`, as the note after the table says.
+Miri and the bare-metal build: two CI checks, which wait for the owner. It adds the toolchain's
+target and may mark crate tests that Miri cannot run. Its first part, making `mutants (diff)` a
+required check (the task `mutants-required` before 2026-12-02), was withdrawn on 2026-12-05:
+ADR-20261204-2002 turned mutation testing on pull requests off and removed `mutants.yml`, and
+ADR-20261204-1926 (#443) keeps it off. It owns the manifest and every source file of
+`crates/kernels/src` except `math.rs`, which `bans-and-file-rules` edits beside it; Miri runs
+`math.rs`'s three tests too. Since 2026-12-05 it waits for M0's
+kernels tasks (`m0-riemann`, `m0-reconstruct`, `m0-update`, `m0-integrator`), and owns the
+kernels source files they write (`m0-scaffold` creates them empty; `m0-update` also extends
+`update.rs`), so that M0's edits to those files land first and Miri runs their tests; only
+`m0-style-guide`'s edit of `update.rs` comes after it.
 
 #### Miri and the bare-metal build
 
@@ -813,15 +808,22 @@ point 1). `post_merge_runs_miri_with_several_seeds` asserts that the post-merge 
 `cargo miri test` for `base`, `kernels` and `alloc-guard` under several seeds, and that its
 command line holds no test-name filter and no `--skip`.
 
+libm's default `arch` feature computes `sqrt` with inline assembly, which Miri cannot run, so
+the job builds libm with `force-soft-floats` (`--features libm/force-soft-floats`): its `sqrt`
+is correctly rounded too, and with it every test of the three crates runs under Miri, with no
+skip.
+
 Out of scope: a canonical solver run under Miri. It belongs to `determinism-matrix`, once a
 solver exists.
 
 ##### Bare-metal build
 
 CI builds `base` and `kernels` for `x86_64-unknown-none`, a target with no `std`. A dependency or
-a `cfg` that pulls in `std` then fails the build, whatever the `no_std` attribute says. Add the
-target to `rust-toolchain.toml`, a step to the CI gate and a `just` recipe that runs the same
-build.
+a `cfg` that pulls in `std` then fails the build, whatever the `no_std` attribute says. Add a CI
+job `bare metal`, which the maintainer makes a required check, and a `just` recipe that runs the
+same build. Both install the target with `rustup target add` for the pinned toolchain, and
+`rust-toolchain.toml` does not list it: listed there, every checkout would download it, and the
+Bazel gate's tests that run rustup's cargo in parallel race to install it.
 
 ### bans-and-file-rules
 
