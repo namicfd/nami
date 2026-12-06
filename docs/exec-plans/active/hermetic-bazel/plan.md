@@ -13,7 +13,7 @@ Ubuntu 24.04 image, the crates built and their tests passed, but these did not:
 | What | Why | Task |
 |---|---|---|
 | Every xtask test, `//:tidy_*` and `//:fmt_check` | `bazel/xtask_test.sh` and `bazel/checkout_test.sh` copy the declared data with `cpio`, which the image lacks | `hermetic-test-tools` |
-| The xtask tests that run `git`, `bash` or `openssl` | they take them from the host's `/usr/bin` | `hermetic-rust-tools` |
+| The xtask tests that run `git` or `bash` | they take them from the host's `/usr/bin` | `hermetic-rust-tools` |
 | `unit_test_rustup`, `clippy_fixtures_rustup`, `crate_graph_rustup`, `style_guide_examples_rustup`, `task_passes_rustup` and `//:fmt_check` | they run rustup's cargo, clippy, rustfmt and nextest, and whatever `RUSTC_WRAPPER` the host's cargo configuration sets (one failed through the host's sccache) | `hermetic-rust-tools` |
 | taskui's unit tests | they need a Vulkan driver and fonts, and take Mesa's and the fonts from the host | `hermetic-taskui-lavapipe` |
 
@@ -220,13 +220,13 @@ after.
 ### hermetic-rust-tools
 
 The switch-over: every Bazel test gets the hermetic environment in this one PR. The xtask tests
-get `git`, `bash`, `openssl`, `jq` and `kill` from Bazel; the rustup tests and `//:fmt_check`
-get Rust tools that Bazel pins; every test gets an empty `PATH`, the crates' tests included and a
-doc test through its wrapper; and nothing inherits the host's environment. One gap stays until the next task:
-taskui's tests still load the host's Vulkan driver and fonts, which `hermetic-taskui-lavapipe`
-pins.
+get `git` from Bazel; the rustup tests and `//:fmt_check` get Rust tools that Bazel pins; every
+test program runs through a wrapper that gives it its `PATH`; and nothing inherits the host's
+environment. One gap stays until the next task: taskui's tests still load the host's Vulkan
+driver and fonts, which `hermetic-taskui-lavapipe` pins.
 
-**As built.** Where the PR differs from the text below, this list holds:
+**As built.** Where the PR differs from the plan as first written, this list holds; the text
+after it is updated to match:
 
 - **An empty `PATH` in a rule cannot hold.** Bazel's `test-setup.sh` and `generate-xml.sh`
   start with `#!/usr/bin/env bash` and run coreutils, so every test with `env = {"PATH": ""}`
@@ -253,14 +253,18 @@ pins.
 - **A declared file whose link points nowhere fails the copy,** naming it, instead of being left
   out silently (#573's review); `a_declared_link_that_points_nowhere_fails` tests it, and
   `crate_tests_get_an_empty_path_and_doc_tests_the_base` tests `crate_test.sh`.
+- **macOS.** #523 moved the macOS jobs to Bazel on aarch64 macOS while this task was open. The
+  code owner decided (ADR-20261206-1406, point 5, 2026-12-06): there, the Rust tools are pinned
+  as on Linux (rules_rust's aarch64-apple-darwin toolchains, rustup and nextest by sha256), and
+  git, `sh` and the rest of the base are the image's, git a known gap (#606). The glibc check is
+  Linux only. The wrappers keep to bash 3.2 and to what GNU and BSD tools share (#599 did so
+  for the copy first), and the base list is written per system.
 
-**The packages.** Pin `git`, `bash`, `openssl` and `jq`, which `xtask/agent-token.sh` runs and
-`xtask/tests/agent_token.rs` runs that script; `kill`, which `xtask/src/hook.rs` runs to stop a
-process group (`kill -KILL -- <group>`, the program, not bash's builtin); and any other program
-outside the base that a test runs, as Ubuntu 24.04 packages from `snapshot.ubuntu.com`. Pin
-each by URL and sha256 in `MODULE.bazel`, together with every library they load beyond glibc.
-One repository rule in `bazel/` unpacks them into one tree and exposes its `bin` directory;
-`hermetic-taskui-lavapipe` reuses it.
+**The packages.** Pin `git` and any other program outside the base that a test runs, as Ubuntu
+24.04 packages from `snapshot.ubuntu.com`. Pin each by URL and sha256 in `MODULE.bazel`,
+together with every library they load beyond glibc. One repository rule in `bazel/` unpacks them
+into one tree and exposes its `bin` directory; `hermetic-taskui-lavapipe` reuses it. That is
+git alone (As built, above).
 
 Whether these need an ADR is the code owner's question, when they review the `MODULE.bazel`
 edit. ADR-20261204-1031, point 2, allows pinned build-time tools by an edit of `MODULE.bazel`,
@@ -294,11 +298,10 @@ PR, not a fallback at run time.
 
 - `PATH` set to one directory the wrapper builds in `$TEST_TMPDIR`. It holds links to the
   pinned tools, the Rust tools above and the base programs, which one array lists; `bash` and
-  `sh` are the pinned bash. No host directory is on `PATH`.
+  `sh` are the base's. No host directory is on `PATH`.
 - Every path compiled into a pinned tool pointed into the tree or switched off: git's exec path
-  (`GIT_EXEC_PATH`), its system configuration (`GIT_CONFIG_NOSYSTEM=1`), openssl's
-  configuration (`OPENSSL_CONF`), and the libraries (`LD_LIBRARY_PATH`, the tree's libraries
-  only, never glibc).
+  (`GIT_EXEC_PATH`), its system configuration (`GIT_CONFIG_NOSYSTEM=1`), and the libraries
+  (`LD_LIBRARY_PATH`, the tree's libraries only, never glibc).
 - `HOME` in `$TEST_TMPDIR`, empty, whatever the host's is.
 - No cargo configuration from the host. Cargo reads `$CARGO_HOME/config.toml` and also the
   `.cargo/config.toml` of every directory above the one it runs in, whatever `CARGO_HOME` says.
@@ -316,30 +319,22 @@ PR, not a fallback at run time.
 programs and the code that builds the `PATH` directory live in one file in `bazel/`, which every
 test script uses.
 
-**Every test gets the empty string as its `PATH`,** from its rule's `env`, or, for a doc test,
-whose rule has no `env`, from its wrapper's (below). A script that needs programs builds its
-`PATH` itself, from that file. This task sets `PATH = ""` on `xtask_test` and
-`xtask_test_binary` (`bazel/xtask.bzl`), on `checkout_test` and `deny_test`
-(`bazel/checks.bzl`), and on every test that `cargo_package` makes, through the wrapper for its
-doc tests. Those are the two forms the guard in `hermetic-guard` checks.
+**Every test program runs through a wrapper that sets its `PATH`** (ADR-20261206-1406; the plan
+first asked for `PATH = ""` in each rule's `env`, which Bazel's own test runner cannot run with).
+A wrapper that needs programs builds its `PATH` from that file.
 
-- **cargo deny's tests.** `deny_test` (`//:deny_workspace` and `//:deny_apps`) is a plain
-  `sh_test`, so it runs with Bazel's strict `PATH`, `/bin:/usr/bin:/usr/local/bin`.
-  `bazel/deny/deny_test.sh` expects cargo-deny to log that it failed to run cargo, which a
-  `cargo` in `/usr/bin` would change. `deny_test.sh` builds the base-only `PATH`; it uses only
-  base programs.
-- **The crates' tests.** The tests that `cargo_package` makes run under Bazel's strict `PATH`
-  today. No crate test runs a program, and nor do taskui's, so with an empty `PATH` one that
-  starts to run a program fails hard instead of using the host's. A test that needs a program
-  belongs in xtask's tests, which get the pinned tools.
-- **The doc tests.** rules_rust 0.75.0's `rust_doc_test` has no `env` attribute. So
-  `cargo_package` wraps each doc test in a test rule that sets `PATH = ""` and runs the doc
-  test's executable from its runfiles; the `rust_doc_test` itself is tagged `manual`, so that
-  `bazel test //...` runs it once, through the wrapper. Doc tests compile when they run, so they
-  must reach the pinned toolchains' rustdoc and linker without `PATH`.
-
-If Bazel's own test setup, or the doc tests, cannot run with an empty `PATH`, the task stops and
-the code owner decides, through a policy ADR (Rules for every task).
+- **cargo deny's tests.** `deny_test` (`//:deny_workspace` and `//:deny_apps`) runs
+  `bazel/deny/deny_test.sh`, which expects cargo-deny to log that it failed to run cargo, which
+  a `cargo` on `PATH` would change. `deny_test.sh` builds the base-only `PATH`, and copies the
+  workspace below a fresh scratch directory, since cargo-deny's index lookup reads the cargo
+  configuration of every directory above the workspace.
+- **The crates' tests.** No crate test runs a program, and nor do taskui's, so
+  `bazel/crate_test.sh` runs them with an empty `PATH`: one that starts to run a program fails
+  hard instead of using the host's. A test that needs a program belongs in xtask's tests, which
+  get the pinned tools.
+- **The doc tests.** rules_rust's doc test runner runs `env` and `ln` before it clears the
+  environment for rustdoc, so `crate_test.sh` gives it the base's `PATH`. The `rust_doc_test`
+  itself is tagged `manual`, so that `bazel test //...` runs it once, through the wrapper.
 
 **The targets.** Remove `RUSTUP_ENV`, `env_inherit`, the `rustup` parameter and tag,
 `no-remote`, and `cached = False` with its `external` tag. A `*_rustup` target merges back
@@ -349,11 +344,11 @@ xtask's code does not change.
 **Acceptance** (in `xtask/tests/bazel_hermetic.rs`):
 
 - `a_test_sees_only_the_pinned_tools_and_the_base`: given a fake tool tree, and with decoy
-  `git`, `openssl` and `cpio` programs on the caller's `PATH`, the fake test records
+  `git`, `openssl`, `cpio` and `bash` programs on the caller's `PATH`, the fake test records
   `command -v git openssl bash cpio`, `PATH` and `HOME`. `PATH` is exactly the one directory
   that the wrapper builds below `$TEST_TMPDIR`, with nothing of the caller's `PATH` after it.
-  `git`, `openssl` and `bash` resolve into the tree; `cpio` resolves nowhere; `HOME` lies below
-  `$TEST_TMPDIR`.
+  `git` resolves into the tree and `bash` to the base's; `openssl` and `cpio` resolve nowhere;
+  `HOME` lies below `$TEST_TMPDIR`.
 - `rust_tools_come_from_the_pinned_toolchains`: given fake toolchain, rustup and nextest trees,
   the wrapper's fake test records `command -v cargo rustfmt rustup cargo-nextest`,
   `RUSTUP_HOME`, `CARGO_HOME` and `RUSTC_WRAPPER`. Each tool resolves into its declared tree, the
