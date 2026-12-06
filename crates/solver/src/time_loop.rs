@@ -8,13 +8,13 @@
 //!
 //! **A step** ([`Solver::step`]) first runs the per-block backstop on the state it reads (see
 //! below), then takes the CFL time step from it, and runs the integrator's table: per stage, over
-//! every block, in the phases of ADR-0038:
+//! every block, in the phases of ADR-0038, which numbers them:
 //!
-//! 1. the periodic ghost fill;
-//! 2. the fluxes along each active direction: primitive variables, reconstruction, and the Riemann
-//!    solver in the face frame at every face of the interior;
-//! 3. the combination of the 3S* registers (`kernels::integrator`);
-//! 4. the conservative update with the stage's β Δt.
+//! - phase 1, the periodic ghost fill;
+//! - phase 2, the fluxes along each active direction: primitive variables, reconstruction, and the
+//!   Riemann solver in the face frame at every face of the interior;
+//! - phase 4, the update: the combination of the 3S* registers (`kernels::integrator`), then the
+//!   conservative update with the stage's β Δt.
 //!
 //! M0 has no edge fields, sources, positivity correction or refinement levels, so phases 3, 5, 6
 //! and 7 of ADR-0038 are empty.
@@ -412,7 +412,10 @@ impl<P: Problem> Solver<P> {
                  time.courant, or lower time.end or the cells"
             )));
         }
-        assert!(steps_needed > 0.0, "a positive end time needs a step");
+        // A tiny end time over a huge time step underflows to zero steps; the run then takes one
+        // step of the end time's length, so that quotient is not checked from below.
+        assert!(!steps_needed.is_nan(), "a positive end time over a positive step is a number");
+        assert!(end > 0.0, "the settings hold a positive end time");
         Ok(())
     }
 
@@ -892,20 +895,18 @@ fn interior_of_mut(row: &mut [f64], extent: AxisExtent) -> &mut [f64] {
 /// The faces of a row's interior along x, from the face below its first interior cell to the
 /// face above its last: one more than its interior cells.
 fn faces_of(row: &[f64], extent: AxisExtent) -> &[f64] {
+    assert!(extent.ghosts.value() > 0, "the face above the last cell is stored in a ghost cell");
     let start = extent.ghosts.to_usize();
     let found = row.get(start..=start + extent.interior.to_usize());
-    let faces = found.expect("a row with ghost cells holds the faces of its interior");
-    assert_eq!(faces.len(), extent.interior.to_usize() + 1, "one face more than cells");
-    faces
+    found.expect("a row with ghost cells holds the faces of its interior")
 }
 
 /// The faces of a row's interior along x, for writing.
 fn faces_of_mut(row: &mut [f64], extent: AxisExtent) -> &mut [f64] {
+    assert!(extent.ghosts.value() > 0, "the face above the last cell is stored in a ghost cell");
     let start = extent.ghosts.to_usize();
     let found = row.get_mut(start..=start + extent.interior.to_usize());
-    let faces = found.expect("a row with ghost cells holds the faces of its interior");
-    assert_eq!(faces.len(), extent.interior.to_usize() + 1, "one face more than cells");
-    faces
+    found.expect("a row with ghost cells holds the faces of its interior")
 }
 
 /// The value of `variable` in `cell`: a typed gather.
@@ -964,9 +965,7 @@ impl<C: Combination> Frame<C> {
     /// The parameters `global` for the faces normal to `direction`.
     fn new(global: &ParametersOf<C>, direction: Direction) -> Self {
         let face = global.to_face_frame(direction);
-        let frame = Self { direction, global: *global, face };
-        assert!(Direction::ALL.contains(&frame.direction), "a frame has a direction");
-        frame
+        Self { direction, global: *global, face }
     }
 }
 
@@ -1492,6 +1491,27 @@ mod tests {
         assert_eq!(bits(&averages(&again)), bits(&averages(&solver)), "and gives the same bits");
     }
 
+    // Goal: an end time far below the CFL step is a run of one step, not a refusal or a panic.
+    // With N = 4, ν = 1 and a = 1e-30, Δt = 0.25 / 1e-30 = 2.5e29, and time.end / Δt =
+    // 1.0e-300 / 2.5e29 underflows to zero; the one step is time.end long.
+    #[test]
+    fn an_end_time_far_below_the_time_step_is_one_step() {
+        let run = Run {
+            direction: Direction::AlongX,
+            cells: 4,
+            speed: 1.0e-30,
+            courant: 1.0,
+            end: 1.0e-300,
+        };
+        let underflow: f64 = 1.0e-300 / (0.25 / 1.0e-30);
+        assert_eq!(underflow.to_bits(), 0.0_f64.to_bits(), "the steps needed underflow to zero");
+        let mut solver = init(run, &varied(4));
+        let step = solver.step(1.0e-300).expect("the step is taken");
+        assert_eq!(step.to_bits(), 1.0e-300_f64.to_bits(), "the one step is the end time");
+        assert_eq!(solver.time().to_bits(), 1.0e-300_f64.to_bits(), "the run ends at time.end");
+        assert_eq!(solver.steps(), StepCount::new(1), "in one step");
+    }
+
     // Goal: one step is the upwind step, to the bit, along each axis and for both signs of a.
     // Method: N = 4, ν = 1/2, |a| = 1, so Δt = 1/8 and Δt/Δx = 1/2; small integers, so every
     // operation is exact. For a > 0, ū_i ← ū_i − ½ (ū_i − ū_{i−1}), periodic; for a < 0,
@@ -1592,7 +1612,8 @@ mod tests {
     }
 
     // Goal: the same problem along x, y and z gives the same bits and the same steps, as the
-    // face frame and Cartesian's update per direction promise (ADR-0037, ADR-0042).
+    // face frame and Cartesian's update per direction promise (ADR-0037, ADR-0042). The run
+    // moves the state, so a solver that left it alone would not pass.
     #[test]
     fn the_same_problem_along_each_axis_gives_the_same_bits() {
         let results = Direction::ALL.map(|direction| {
@@ -1602,6 +1623,7 @@ mod tests {
             (bits(&averages(&solver)), solver.steps())
         });
         let [along_x, along_y, along_z] = results;
+        assert_ne!(along_x.0, bits(&varied(32)), "the run changes the state");
         assert_eq!(along_x, along_y, "x and y");
         assert_eq!(along_x, along_z, "x and z");
     }
