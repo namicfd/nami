@@ -5,8 +5,9 @@
 //! configuration. `restart <checkpoint>` (`crate::cli`) opens it ([`open`]), which compares its
 //! build with the running one, reads its configuration with the command line's `--set`s, sets
 //! the solver's state, time and steps from it (`Solver::restore` in `crate::time_loop`), and
-//! runs on to the end time. It writes the outputs after the checkpoint's, numbered on from the
-//! checkpoint's own number, which its recorded configuration and time give. It keeps the
+//! runs on to the end time. It stops at and writes each output time of the schedule more than one
+//! float after the checkpoint's time, under the number that a run from time 0 gives it, and
+//! refuses a restart whose first output would replace the checkpoint's file. It keeps the
 //! diagnostics up to the checkpoint's step and appends its own ([`diagnostics_kept`]).
 //!
 //! **Bit for bit.** A `--set` on restart may change only what cannot change bits: the end
@@ -14,11 +15,16 @@
 //! (`crate::cli::RESTART_KEYS`), not the output interval, whose output times shorten steps. With
 //! the same build, the restarted run's outputs then hold the same bits, times and step counts as
 //! the uninterrupted run's (ADR-0041, point 8), when the checkpoint is one of the uninterrupted
-//! run's outputs: an output of the middle of a run, or the last output of a run stopped by
-//! `time.end` at a time that is a whole number of output intervals in `f64`. A run stopped at
-//! another time, such as 0.3 with an interval of 0.1, whose `3 × 0.1` is
-//! 0.30000000000000004, ends at a time that the uninterrupted run never stops at, so the two
-//! agree in their times and step counts, and in their values only to rounding.
+//! run's outputs, a state that run passes through: an output of the middle of a run, or the
+//! last output of a run stopped by `time.end` at a time that is a whole number of output
+//! intervals in `f64`. A run stopped at another time took a last step shortened to it, which
+//! the uninterrupted run does not take, so it is another run, and the restart goes on from its
+//! state as a run from that state does. Its first output is the schedule's first more than one
+//! float after the checkpoint's time: 0.4 after a stop at 0.3, whose output 3 is at
+//! `3 × 0.1 = 0.30000000000000004`, one float later, and 0.3 after a stop at 0.25. Its outputs
+//! are at the uninterrupted run's times, and their step counts and values may differ from that
+//! run's: the values by rounding after a stop one float before an output time, and by the
+//! scheme's truncation error after a stop between output times.
 //!
 //! **What refuses a restart.** A difference in a field that affects bits ([`COMPARED`]): the
 //! results version, the `rustc` version, the `Cargo.lock` hash and the compiled combination.
@@ -84,6 +90,8 @@ pub struct Difference {
 /// A checkpoint that a restart may start from: read, and its build compared.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Checkpoint {
+    /// The file it was read from, as the command line names it.
+    pub path: Box<Path>,
     /// The output that holds it.
     pub output: Output,
     /// The steps that the run had taken, which fit in a [`StepCount`].
@@ -164,6 +172,7 @@ pub fn open(
     let blocks = (output.blocks.len(), output.header.blocks.len());
     assert_eq!(blocks.0, blocks.1, "the reader gives one block of values per layout");
     let checkpoint = Checkpoint {
+        path: Box::from(path),
         steps: StepCount::new(steps),
         different_build: record.into_boxed_str(),
         output,

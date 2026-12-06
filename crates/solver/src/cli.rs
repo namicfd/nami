@@ -19,10 +19,11 @@
 //!   the keys of [`RESTART_KEYS`]: `--set time.end=<time>` runs a run that was stopped at its end
 //!   time on to a later one, and `--set output.directory=<directory>` writes somewhere else. It
 //!   refuses a checkpoint whose build differs in a field that affects bits, unless given
-//!   `--allow-different-build`, which cannot override another format version. It writes the outputs
-//!   after the checkpoint, numbered on from the checkpoint's own number. In the diagnostics file it
-//!   keeps the lines up to the checkpoint's step, cuts the lines after it, which the restart writes
-//!   again, and appends its own.
+//!   `--allow-different-build`, which cannot override another format version. It writes each output
+//!   of the schedule more than one float after the checkpoint's time, under the number a run from
+//!   time 0 gives it, and refuses a restart whose first output would replace the checkpoint's file.
+//!   In the diagnostics file it keeps the lines up to the checkpoint's step, cuts the lines after
+//!   it, which the restart writes again, and appends its own.
 //!
 //! An output holds each block with its ghost cells (`crate::output`). The solver fills them only
 //! within a step, from the state before its update, so each output fills the ghost cells of its
@@ -211,12 +212,12 @@ enum Start {
     /// From the initial conditions: the first output is at time 0, and the diagnostics file is
     /// replaced.
     Fresh,
-    /// From the checkpoint numbered `number` among its run's outputs: the first output is the
-    /// first that is after its time and numbered after it, and the diagnostics file keeps the
-    /// lines up to its step (`crate::restart::diagnostics_kept`).
+    /// From a checkpoint: the first output is the one numbered `first`, the first of the
+    /// schedule after the checkpoint's time (`Intervals::output_after`), and the diagnostics
+    /// file keeps the lines up to its step (`crate::restart::diagnostics_kept`).
     Restart {
-        /// The checkpoint's number.
-        number: u32,
+        /// The number of the restart's first output.
+        first: u32,
     },
 }
 
@@ -476,10 +477,7 @@ where
     let header = &checkpoint.output.header;
     let recorded_input = Input { file, text: &header.configuration, overrides: &[] };
     let recorded = Config::parse(recorded_input, P::SCHEMA)?;
-    let number = checkpoint_number(&recorded, header.time).map_err(|what| {
-        let message = format!("{}: {what}; the file is damaged, write it again", echo(file));
-        CommandError::new(CommandReason::Read, message)
-    })?;
+    let number = checkpoint_number(&recorded, header.time, file)?;
     let input = Input { overrides: &parsed.overrides, ..recorded_input };
     let config = Config::parse(input, P::SCHEMA)?;
     if let Some(key) = key_changed(P::SCHEMA, &recorded, &config) {
@@ -536,23 +534,39 @@ fn checkpoint_open<P: Problem>(parsed: &Arguments<'_>) -> Result<Checkpoint, Com
     })
 }
 
-/// The number of a checkpoint at `time` among the outputs of the run that wrote it, whose
-/// configuration was `recorded`: the output whose time is `time`, bit for bit. That run
+/// The number of the checkpoint `file` at `time` among the outputs of the run that wrote it,
+/// whose configuration was `recorded`: the output whose time is `time`, bit for bit. That run
 /// computed its outputs' times from the same configuration, so the same computation finds it.
-fn checkpoint_number(recorded: &Config, time: f64) -> Result<u32, String> {
+///
+/// # Errors
+///
+/// [`CommandReason::Read`] when the recorded end time is not positive or its intervals are
+/// refused, or when the time is past the recorded end time or is not the time of one of the
+/// run's outputs: no run writes such a file.
+fn checkpoint_number(recorded: &Config, time: f64, file: &str) -> Result<u32, CommandError> {
     assert!(time >= 0.0, "the reader refuses a negative time: {time}");
+    assert!(!file.is_empty(), "the arguments name the checkpoint");
+    let damaged = |problem: &str| {
+        let message = format!("{}: {problem}; the file is damaged, write it again", echo(file));
+        CommandError::new(CommandReason::Read, message)
+    };
     let end = recorded.float(KEY_END.name);
-    if end <= 0.0 || time > end {
-        return Err(format!("the checkpoint's time {time:e} is past its time.end = {end:e}"));
+    if end <= 0.0 {
+        return Err(damaged(&format!("its time.end = {end:e} is not positive")));
     }
-    let intervals = intervals_read(recorded, end)?;
+    if time > end {
+        return Err(damaged(&format!(
+            "the checkpoint's time {time:e} is past its time.end = {end:e}"
+        )));
+    }
+    let intervals = intervals_read(recorded, end).map_err(|problem| damaged(&problem))?;
     let number = intervals.output_first_where(end, |output| output >= time);
     let found = intervals.output_time(number, end);
     if found.to_bits() != time.to_bits() {
-        return Err(format!(
+        return Err(damaged(&format!(
             "the checkpoint's time {time:e} is not the time of an output of its run, whose \
              next output is at {found:e}"
-        ));
+        )));
     }
     Ok(number)
 }
@@ -714,13 +728,25 @@ impl Intervals {
         if time.next_up() >= end { end } else { time }
     }
 
-    /// The number of the first output later than the time reached, in a run that ends later:
-    /// the first output that this schedule puts after that time.
+    /// The number of the first output that a run from the time reached stops at, in a run that
+    /// ends later: the first output of this schedule more than one float later than that time,
+    /// or the end time's.
+    ///
+    /// An output one float later is the one the time reached stands for, as
+    /// `output_time` folds an output one float below the end time into the end time's: a run
+    /// stopped by `time.end = 0.3` with an interval of 0.1 stops one float before
+    /// `3 × 0.1 = 0.30000000000000004`, and its restart goes on to 0.4, never joined to its
+    /// output 3 by a step of an ulp. A product `n × interval` lies within one float of the
+    /// end time `n` intervals that a person types in decimals: the interval's relative rounding
+    /// error, at most 2⁻⁵³, moves the exact product by less than one float, and two numbers less
+    /// than one float apart round to floats at most one apart. A run stopped between output
+    /// times, at 0.25, goes on to output 3 at `3 × 0.1`, as the run that never stopped does.
     fn output_after(self, times: Times) -> u32 {
         let Times { reached: time, end } = times;
         assert!(time < end, "a time before the end time has an output after it: {time}");
         assert!(time >= 0.0, "the time is not negative: {time}");
-        let number = self.output_first_where(end, |output| output > time);
+        let beyond = time.next_up();
+        let number = self.output_first_where(end, |output| output > beyond || output >= end);
         assert!(self.output_time(number, end) > time, "the output found is later than the time");
         number
     }
@@ -825,15 +851,23 @@ where
 
     /// Initialises the solver as [`Run::init`] does, then sets its state, time and steps from
     /// `checkpoint` (`crate::restart`), so that the run goes on where the checkpoint's run was.
-    /// Its outputs record the checkpoint's `different_build` and are numbered on from `number`,
-    /// the checkpoint's own number, and the diagnostics file keeps the lines up to its step.
+    /// `number` is the checkpoint's own among its run's outputs (`checkpoint_number`). The
+    /// outputs record the checkpoint's `different_build` and are those of the schedule after the
+    /// checkpoint (`restart_first`), and the diagnostics file keeps the lines up to its step.
     ///
     /// # Errors
     ///
     /// As [`Run::init`], and [`CommandReason::Configuration`] when the checkpoint's blocks are not
     /// those of the configuration, when its time is not before the end time, or when its state
-    /// is not finite. [`CommandReason::Read`] when the diagnostics file holds a line that
-    /// is not one of diagnostics.
+    /// is not finite, or when its first output would replace the checkpoint's file.
+    /// [`CommandReason::Read`] when the diagnostics file holds a line that is not one of
+    /// diagnostics, or when the checkpoint's path cannot be resolved; [`CommandReason::Write`]
+    /// when the first output's path cannot be resolved for another reason than its absence.
+    ///
+    /// # Panics
+    ///
+    /// When `number` cannot be the checkpoint's own: when it is not below `u32::MAX`, or the
+    /// restart's first output is neither `number` nor the one after it (`restart_first`).
     pub fn init_restart(
         config: &Config,
         problem: P,
@@ -855,7 +889,8 @@ where
         let blocks = &checkpoint.output.blocks;
         solver.restore(header.time, checkpoint.steps, blocks).map_err(configuration_refused)?;
         assert_eq!(solver.steps(), checkpoint.steps, "the solver goes on from the checkpoint");
-        Self::assemble(config, solver, &checkpoint.different_build, Start::Restart { number })
+        let first = restart_first(config, &solver, checkpoint, number)?;
+        Self::assemble(config, solver, &checkpoint.different_build, Start::Restart { first })
     }
 
     /// Checks the intervals, creates the output directory and opens the diagnostics file for
@@ -872,10 +907,7 @@ where
         let intervals = intervals_read(config, solver.end_time()).map_err(configuration)?;
         let output_first = match start {
             Start::Fresh => 0,
-            Start::Restart { number } => {
-                let times = Times { reached: solver.time(), end: solver.end_time() };
-                intervals.output_after(times).max(number + 1)
-            }
+            Start::Restart { first } => first,
         };
         let directory = solver.output_directory();
         fs::create_dir_all(directory).map_err(|error| {
@@ -1095,6 +1127,69 @@ fn diagnostics_reopen(path: &str, steps: StepCount, interval: u32) -> Result<Fil
     Ok(file)
 }
 
+/// The number of a restart's first output, for `solver` restored to `checkpoint`, which is
+/// numbered `number` among its run's outputs: the first that the schedule of `config` puts
+/// more than one float after the checkpoint's time (`Intervals::output_after`). That is the
+/// number after the checkpoint's, or the checkpoint's own when the checkpoint is the end
+/// time's output of a run stopped between output times, which takes the number of the next
+/// output time.
+///
+/// # Errors
+///
+/// [`CommandReason::Configuration`] for intervals that the command line refuses, and when the
+/// first output would replace the checkpoint's file, as a restart from a run stopped between
+/// output times into that run's own directory would. [`CommandReason::Read`] when the
+/// checkpoint's path cannot be resolved, and [`CommandReason::Write`] when the first output's
+/// path cannot be resolved for another reason than its absence.
+fn restart_first<P: Problem>(
+    config: &Config,
+    solver: &Solver<P>,
+    checkpoint: &Checkpoint,
+    number: u32,
+) -> Result<u32, CommandError> {
+    assert!(number < OUTPUTS_MAX, "a run numbers its outputs below {OUTPUTS_MAX}: {number}");
+    let (time, end) = (solver.time(), solver.end_time());
+    let restored = checkpoint.output.header.time.to_bits();
+    assert_eq!(time.to_bits(), restored, "the solver is restored to the checkpoint's time");
+    let configuration = |message: String| CommandError::new(CommandReason::Configuration, message);
+    let intervals = intervals_read(config, end).map_err(configuration)?;
+    let first = intervals.output_after(Times { reached: time, end });
+    assert!(first >= number, "the restart's first output is not before the checkpoint's");
+    assert!(first - number <= 1, "the restart's first output is at most the checkpoint's next");
+    let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
+    output_path_set(&mut path, solver.output_directory(), first);
+    if same_file(&checkpoint.path, Path::new(&path))? {
+        let next = intervals.output_time(first, end);
+        return Err(configuration(format!(
+            "the restart's first output {}, at the next output time {next:e} after the \
+             checkpoint's {time:e}, would replace the checkpoint; restart from a copy of it, \
+             or with --set output.directory=<another directory>",
+            echo(&path)
+        )));
+    }
+    Ok(first)
+}
+
+/// Whether `output`, a file that a restart writes, is the file `checkpoint`: an output that is
+/// not written yet is none.
+fn same_file(checkpoint: &Path, output: &Path) -> Result<bool, CommandError> {
+    assert!(!checkpoint.as_os_str().is_empty(), "the arguments name the checkpoint");
+    assert!(output.extension().is_some(), "an output's name has its suffix");
+    let read = fs::canonicalize(checkpoint).map_err(|error| {
+        let message = format!("{}: {error}: check that it can be read", checkpoint.display());
+        CommandError::new(CommandReason::Read, message)
+    })?;
+    match fs::canonicalize(output) {
+        Ok(written) => Ok(written == read),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => {
+            let message =
+                format!("{}: {error}: check that the directory can be read", output.display());
+            Err(CommandError::new(CommandReason::Write, message))
+        }
+    }
+}
+
 /// The error for a run that [`Solver::init`] or [`Solver::restore`] refused, whose message does
 /// not name the file yet.
 fn configuration_refused(error: InitError) -> CommandError {
@@ -1163,10 +1258,15 @@ fn echo(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        Command, CommandReason, DIAGNOSTICS_NAME, Intervals, OUTPUT_NAME_LONGEST, PATH_BYTES,
-        Times, arguments_parse, output_path_set,
+        Command, CommandReason, DIAGNOSTICS_NAME, Intervals, KEY_DIAGNOSTICS_INTERVAL,
+        KEY_OUTPUT_INTERVAL, OUTPUT_NAME_LONGEST, PATH_BYTES, Times, arguments_parse,
+        checkpoint_number, output_path_set,
     };
-    use crate::time_loop::{OUTPUT_DIRECTORY_BYTES_LIMIT, OUTPUT_NAME_BYTES_MAX};
+    use crate::config::{Config, Input, Key};
+    use crate::time_loop::{
+        KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
+        KEY_OUTPUT_DIRECTORY, OUTPUT_DIRECTORY_BYTES_LIMIT, OUTPUT_NAME_BYTES_MAX,
+    };
 
     // Goal: the longest file name a run writes, the output numbered `u32::MAX`, is at most
     // `OUTPUT_NAME_BYTES_MAX` bytes, and with the longest directory that init accepts its path
@@ -1275,9 +1375,11 @@ mod tests {
         }
     }
 
-    // Goal: a restart writes first the first output later than the checkpoint's time: the next
-    // output of the run that wrote it when the checkpoint is an output, and the next multiple
-    // of the interval, or the end time, when it is not.
+    // Goal: a restart writes first the first output more than one float later than the
+    // checkpoint's time: the next output of the run that wrote it when the checkpoint is an
+    // output, the one after it when the checkpoint is one float before an output time, as a
+    // stop at 0.3 is before `3 × 0.1`, and the next multiple of the interval, or the end time,
+    // when the checkpoint is between output times.
     #[test]
     fn a_restart_writes_first_the_output_after_the_checkpoint() {
         let intervals = Intervals { output_time_interval: 0.1, diagnostics_step_interval: 1 };
@@ -1286,8 +1388,56 @@ mod tests {
         assert_eq!(after(0.0), 1, "after the initial output");
         assert_eq!(after(0.2), 3, "after the output at 0.2");
         assert_eq!(after(0.25), 3, "between outputs, the next");
+        let third = intervals.output_time(3, end);
+        assert_eq!(third.to_bits(), 0.3_f64.next_up().to_bits(), "output 3 is one float later");
+        assert_eq!(after(0.3), 4, "one float before output 3, the output after it");
         assert_eq!(after(0.5), 6, "after the last multiple, the end");
         assert_eq!(intervals.output_time(6, end).to_bits(), end.to_bits(), "output 6 is the end");
         assert_eq!(after(end.next_down()), 6, "just below the end time, the end time's output");
+    }
+
+    /// The keys of the solver and of the command line.
+    const SCHEMA: [Key; 9] = [
+        KEY_CELLS_X,
+        KEY_CELLS_Y,
+        KEY_CELLS_Z,
+        KEY_COURANT,
+        KEY_END,
+        KEY_BUDGET,
+        KEY_OUTPUT_DIRECTORY,
+        KEY_OUTPUT_INTERVAL,
+        KEY_DIAGNOSTICS_INTERVAL,
+    ];
+
+    // Goal: a checkpoint's number is that of the output of its run at its time, the end time's
+    // output included, and a time past the recorded end time or between its run's output times
+    // is a damaged file, a `Read` error that names the file and says why.
+    #[test]
+    fn a_checkpoint_is_numbered_by_its_time_among_its_runs_outputs() {
+        let text = "[mesh]\ncells_x = 32\ncells_y = 1\ncells_z = 1\n\n\
+                    [time]\ncourant = 0.45\nend = 0.25\n\n\
+                    [memory]\nbudget_bytes = 1048576\n\n\
+                    [output]\ndirectory = \"out\"\ntime_interval = 0.1\n\n\
+                    [diagnostics]\nstep_interval = 3\n";
+        let input = Input { file: "c.nami", text, overrides: &[] };
+        let recorded = Config::parse(input, &SCHEMA).expect("the configuration is valid");
+        let number = |time: f64| checkpoint_number(&recorded, time, "c.nami");
+        assert_eq!(number(0.0), Ok(0), "the initial output");
+        assert_eq!(number(0.2), Ok(2), "an output in the middle");
+        assert_eq!(number(0.25), Ok(3), "the end time's output takes the next number");
+        let cases = [
+            (0.5, "the checkpoint's time 5e-1 is past its time.end = 2.5e-1"),
+            (
+                0.15,
+                "the checkpoint's time 1.5e-1 is not the time of an output of its run, whose \
+                    next output is at 2e-1",
+            ),
+        ];
+        for (time, problem) in cases {
+            let error = number(time).expect_err("the time is not one of an output");
+            assert_eq!(error.reason, CommandReason::Read, "{time}: a damaged file");
+            let expected = format!("c.nami: {problem}; the file is damaged, write it again");
+            assert_eq!(&*error.message, expected, "{time}: the message");
+        }
     }
 }

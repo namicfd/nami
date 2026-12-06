@@ -267,12 +267,12 @@ fn an_interrupted_run_matches_an_uninterrupted_one_bitwise() {
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
-// Goal: a run stopped by `time.end` at a time that is not a whole number of output intervals in
-// f64, 0.3 or 0.7 with an interval of 0.1, goes on from its own last output. The restart leaves
-// the checkpoint as it is, numbers its outputs on from it, and reaches each later output at the
-// uninterrupted run's time and with its step count, and two restarts from it agree bit for bit.
-// The values are not compared with the uninterrupted run's: `3 × 0.1` is 0.30000000000000004,
-// so that run never stops at 0.3, and the two differ by rounding.
+// Goal: a run stopped by `time.end` one float before an output time, at 0.3 or 0.7 with an
+// interval of 0.1, whose `3 × 0.1` is 0.30000000000000004 and `7 × 0.1` 0.7000000000000001,
+// goes on from its own last output. The restart leaves the checkpoint as it is, writes from the
+// output after it, and reaches each later output at the uninterrupted run's time and with its
+// step count, and two restarts from it agree bit for bit. The values are not compared with the
+// uninterrupted run's: that run never stops at 0.3, and the two differ by rounding.
 #[test]
 fn a_run_stopped_off_the_output_times_goes_on_from_its_own_output() {
     let directory = scratch("off-times");
@@ -302,6 +302,57 @@ fn a_run_stopped_off_the_output_times_goes_on_from_its_own_output() {
         assert!(!output_path(&again, number).exists(), "{stop}: the checkpoint is not written");
         outputs_match(&stopped, &again, number + 1..11);
     }
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a run stopped between output times, at 0.25 with an interval of 0.1, goes on to every
+// later output time of the schedule, as the uninterrupted run does: its first output is 3, at
+// `3 × 0.1`, and each output from 3 to 10 has the uninterrupted run's time and step count. Its
+// checkpoint is output 3 too, at 0.25, so a restart into the run's own directory, which would
+// replace it, is refused before anything is written, and a restart from a copy of it there
+// agrees bit for bit with one into another directory. From the stopped run's output 2, a state
+// that the uninterrupted run passes through, the restart is bitwise that run's.
+#[test]
+fn a_run_stopped_between_output_times_stops_at_each_later_one() {
+    let directory = scratch("between-times");
+    let whole = directory.join("whole");
+    let path = configuration(&directory, &whole);
+    succeeds(&["run", &path, "--set", "time.end=1.0"]);
+    let stopped = directory.join("stopped");
+    let stopped_set = format!("output.directory=\"{}\"", stopped.display());
+    succeeds(&["run", &path, "--set", &stopped_set, "--set", "time.end=0.25"]);
+    let checkpoint = output_path(&stopped, 3);
+    assert_eq!(output_read(&stopped, 3).header.time.to_bits(), 0.25_f64.to_bits(), "at 0.25");
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let (before, diagnostics_before) = (listing(&stopped), diagnostics(&stopped));
+    let (status, _, errors) = command(&["restart", checkpoint_path, "--set", "time.end=1.0"]);
+    assert_eq!(status, Status::Failure, "a restart that would replace its checkpoint");
+    assert!(errors.starts_with(&format!("ERROR {checkpoint_path}: ")), "{errors}");
+    let refusal = "at the next output time 3.0000000000000004e-1 after the checkpoint's 2.5e-1, \
+                   would replace the checkpoint; restart from a copy of it";
+    assert!(errors.contains(refusal), "{errors}");
+    assert_eq!(listing(&stopped), before, "nothing is written");
+    assert_eq!(diagnostics(&stopped), diagnostics_before, "the diagnostics stay as they were");
+    let again = directory.join("again");
+    let again_set = format!("output.directory=\"{}\"", again.display());
+    succeeds(&["restart", checkpoint_path, "--set", "time.end=1.0", "--set", &again_set]);
+    for number in 3..=10 {
+        let (ours, theirs) = (output_read(&again, number), output_read(&whole, number));
+        let (time, time_whole) = (ours.header.time.to_bits(), theirs.header.time.to_bits());
+        assert_eq!(time, time_whole, "output {number} is at the uninterrupted run's time");
+        assert_eq!(ours.header.steps, theirs.header.steps, "output {number}'s steps");
+    }
+    let copy = stopped.join("checkpoint.nami");
+    let copied = fs::copy(&checkpoint, &copy).expect("the checkpoint is copied");
+    assert_eq!(copied, fs::metadata(&checkpoint).expect("the checkpoint").len(), "all of it");
+    succeeds(&["restart", copy.to_str().expect("the path is UTF-8"), "--set", "time.end=1.0"]);
+    outputs_match(&again, &stopped, 3..11);
+    let middle = output_path(&stopped, 2);
+    let third = directory.join("third");
+    let third_set = format!("output.directory=\"{}\"", third.display());
+    let middle_path = middle.to_str().expect("the path is UTF-8");
+    succeeds(&["restart", middle_path, "--set", "time.end=1.0", "--set", &third_set]);
+    outputs_match(&whole, &third, 3..11);
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
