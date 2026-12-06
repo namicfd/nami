@@ -2,9 +2,9 @@
 //!
 //! A run is a compiled combination of extension points (ADR-0037, point 1). A problem names its
 //! combination as a type that implements [`Combination`], lists the keys of its configuration,
-//! turns the configuration into the equation system's parameters and sets the initial
-//! conditions. User boundary conditions and source terms come later: M0 has periodic boundaries
-//! only, and no sources.
+//! turns the configuration into the equation system's parameters and its own settings, and sets
+//! the initial conditions from them. User boundary conditions and source terms come later: M0 has
+//! periodic boundaries only, and no sources.
 //!
 //! Two small traits tie the extension points of `kernels` to the solver:
 //!
@@ -62,20 +62,32 @@ pub trait Problem {
     /// (`crate::time_loop::SOLVER_KEYS`) and the problem's own.
     const SCHEMA: &'static [Key];
 
-    /// The parameters of the equation system, from the configuration, in the global frame.
+    /// The problem's own settings, read from its keys of the configuration, that are not
+    /// parameters of the equation system: a choice of initial profile, say. `()` for a problem
+    /// without any.
+    type Settings;
+
+    /// The parameters of the equation system, in the global frame, and the problem's own
+    /// settings, both from the configuration. The solver calls it once, at init, and hands both
+    /// to [`Problem::initial_conditions`].
     ///
     /// # Errors
     ///
     /// An [`InitError`] whose reason is `InitReason::Configuration` and whose message names the
     /// key, for a value that the configuration's kinds allow but the problem cannot use
     /// (ADR-0037, point 1).
-    fn parameters(&self, config: &Config) -> Result<ParametersOf<Self::Combination>, InitError>;
+    fn parameters(
+        &self,
+        config: &Config,
+    ) -> Result<(ParametersOf<Self::Combination>, Self::Settings), InitError>;
 
-    /// Writes the conserved cell averages of the interior of `block`, every variable. The solver
-    /// fills the ghost cells, and refuses a block whose interior is not finite afterwards.
+    /// Writes the conserved cell averages of the interior of `block`, every variable, from the
+    /// `parameters` and `settings` that [`Problem::parameters`] returned. The solver fills the
+    /// ghost cells, and refuses a block whose interior is not finite afterwards.
     fn initial_conditions(
         &self,
         parameters: &ParametersOf<Self::Combination>,
+        settings: &Self::Settings,
         block: &mut BlockMut<'_>,
     );
 }

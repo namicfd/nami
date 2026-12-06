@@ -38,7 +38,6 @@
 //!
 //! `advection.speed` is a along the active axis, of either sign and not zero.
 
-use core::cell::Cell;
 use std::process::ExitCode;
 
 use base::index::CellIndex;
@@ -103,15 +102,9 @@ enum Profile {
     Pulse,
 }
 
-/// Linear advection along the active axis.
+/// Linear advection along the active axis, from the profile that the configuration chooses.
 #[derive(Debug)]
-struct Advection {
-    /// The profile that the configuration chose, once [`Problem::parameters`] has read it.
-    ///
-    /// The solver reads the configuration only through `parameters`, before it sets the
-    /// initial conditions, so the choice is kept here between the two calls.
-    profile: Cell<Option<Profile>>,
-}
+struct Advection;
 
 impl Profile {
     /// The average of the profile over `cell`, within [0, 1].
@@ -159,10 +152,11 @@ fn edges(axis: AxisGeometry, cell: u32) -> Edges {
 
 impl Problem for Advection {
     type Combination = AdvectionDonorCellLlf;
+    type Settings = Profile;
 
     const SCHEMA: &'static [Key] = &SCHEMA;
 
-    fn parameters(&self, config: &Config) -> Result<AdvectionParameters, InitError> {
+    fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, Profile), InitError> {
         let profile = match config.text(KEY_PROFILE.name) {
             "smooth" => Profile::Smooth,
             "pulse" => Profile::Pulse,
@@ -177,7 +171,6 @@ impl Problem for Advection {
                 });
             }
         };
-        self.profile.set(Some(profile));
         let speed = config.float(KEY_SPEED.name);
         assert!(speed.is_finite(), "the configuration checked that the speed is finite");
         let cells = [KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z].map(|key| config.cells(key.name));
@@ -187,13 +180,16 @@ impl Problem for Advection {
             1,
             "the solver checked one axis"
         );
-        Ok(AdvectionParameters {
-            velocity: active.map(|axis_active| if axis_active { speed } else { 0.0 }),
-        })
+        let velocity = active.map(|axis_active| if axis_active { speed } else { 0.0 });
+        Ok((AdvectionParameters { velocity }, profile))
     }
 
-    fn initial_conditions(&self, _parameters: &AdvectionParameters, block: &mut BlockMut<'_>) {
-        let profile = self.profile.get().expect("the solver reads the parameters first");
+    fn initial_conditions(
+        &self,
+        _parameters: &AdvectionParameters,
+        settings: &Profile,
+        block: &mut BlockMut<'_>,
+    ) {
         assert_eq!(block.layout().variables().value(), 1, "advection has one variable");
         let extents = block.layout().shape().extents();
         let axes = [extents.row, extents.along_y, extents.along_z];
@@ -220,7 +216,7 @@ impl Problem for Advection {
                     .find_map(|(number_along, axis_active)| axis_active.then_some(number_along));
                 let cell_edges = edges(axis, number.expect("one axis is active"));
                 let value = row.get_mut(cell.to_usize()).expect("the cell is in the row");
-                *value = profile.average(cell_edges);
+                *value = settings.average(cell_edges);
                 set += 1;
             }
         }
@@ -230,5 +226,5 @@ impl Problem for Advection {
 }
 
 fn main() -> ExitCode {
-    cli::main(Advection { profile: Cell::new(None) })
+    cli::main(Advection)
 }

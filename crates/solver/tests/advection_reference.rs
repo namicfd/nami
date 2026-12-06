@@ -121,19 +121,25 @@ struct Averages<C> {
 
 impl<C: Combination<System = Advection>> Problem for Averages<C> {
     type Combination = C;
+    type Settings = ();
 
     const SCHEMA: &'static [Key] = &SCHEMA;
 
-    fn parameters(&self, config: &Config) -> Result<AdvectionParameters, InitError> {
+    fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
         let keys = [KEY_VELOCITY_X, KEY_VELOCITY_Y, KEY_VELOCITY_Z];
         let velocity = keys.map(|key| config.float(key.name));
         assert!(velocity.iter().all(|component| component.is_finite()), "a finite velocity");
         let moving = velocity.iter().filter(|component| **component != 0.0).count();
         assert_eq!(moving, 1, "the velocity lies along one axis: {velocity:?}");
-        Ok(AdvectionParameters { velocity })
+        Ok((AdvectionParameters { velocity }, ()))
     }
 
-    fn initial_conditions(&self, _parameters: &AdvectionParameters, block: &mut BlockMut<'_>) {
+    fn initial_conditions(
+        &self,
+        _parameters: &AdvectionParameters,
+        _settings: &(),
+        block: &mut BlockMut<'_>,
+    ) {
         let layout = block.layout();
         assert_eq!(layout.variables().value(), 1, "advection has one variable");
         let extents = layout.shape().extents();

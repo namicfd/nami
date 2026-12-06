@@ -343,8 +343,8 @@ impl<P: Problem> Solver<P> {
     /// block too large to count in `u32`, an end time that is not positive or that needs more
     /// than [`STEPS_MAX`] steps, a budget below one block, an output directory that is empty or
     /// too long, or a time step that is not a positive finite number. The problem's own refusal
-    /// of a parameter, from [`Problem::parameters`], as it returned it. And one that names the
-    /// block, for initial conditions that are not finite.
+    /// of a parameter or setting, from [`Problem::parameters`], as it returned it. And one that
+    /// names the block, for initial conditions that are not finite.
     pub fn init(config: &Config, problem: P) -> Result<Self, InitError> {
         assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
         let settings = settings_read::<P::Combination>(config)?;
@@ -362,9 +362,9 @@ impl<P: Problem> Solver<P> {
             .map(|pool| pool.take(geometry).expect("a pool from `pools_allocate` holds a block"));
         assert!(taken.iter().all(|index| index.value() == 0), "every pool takes slot 0");
 
-        let parameters = problem.parameters(config)?;
+        let (parameters, problem_settings) = problem.parameters(config)?;
         for (_, mut block) in state.blocks_mut() {
-            problem.initial_conditions(&parameters, &mut block);
+            problem.initial_conditions(&parameters, &problem_settings, &mut block);
         }
         if let Err(found) = backstop(&state) {
             let message = format!("the initial conditions are not finite: {found}");
@@ -1250,17 +1250,23 @@ mod tests {
 
     impl<C: Combination<System = Advection>> Problem for Profile<C> {
         type Combination = C;
+        type Settings = ();
 
         const SCHEMA: &'static [Key] = &SCHEMA;
 
-        fn parameters(&self, config: &Config) -> Result<AdvectionParameters, InitError> {
+        fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
             let keys = [KEY_VELOCITY_X, KEY_VELOCITY_Y, KEY_VELOCITY_Z];
             let velocity = keys.map(|key| config.float(key.name));
             assert!(velocity.iter().all(|component| component.is_finite()), "a finite velocity");
-            Ok(AdvectionParameters { velocity })
+            Ok((AdvectionParameters { velocity }, ()))
         }
 
-        fn initial_conditions(&self, _parameters: &AdvectionParameters, block: &mut BlockMut<'_>) {
+        fn initial_conditions(
+            &self,
+            _parameters: &AdvectionParameters,
+            _settings: &(),
+            block: &mut BlockMut<'_>,
+        ) {
             let layout = block.layout();
             let extent = layout.shape().extents().row;
             let mut rows = self.averages.chunks_exact(extent.interior.to_usize());
