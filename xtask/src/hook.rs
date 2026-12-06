@@ -83,6 +83,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use std::{env, fs, path, process, thread};
 
+#[cfg(unix)]
+use rustix::process::{Pid, Signal, kill_process_group as kill_group};
+
 use crate::fmt::{EDITION, pinned_nightly, toolchain_argument};
 use crate::tidy::cli::EXIT_VIOLATIONS;
 use crate::{doctor, json, tidy};
@@ -496,14 +499,8 @@ pub(crate) fn in_own_process_group(command: &mut Command) -> &mut Command {
 /// The child itself is killed in any case. Returns what went wrong with the group, if anything.
 pub(crate) fn kill_process_group(child: &mut Child) -> Result<(), String> {
     #[cfg(unix)]
-    let group = {
-        let group = format!("-{}", child.id());
-        match Command::new("kill").args(["-KILL", "--", &group]).stderr(Stdio::null()).status() {
-            Ok(status) if status.success() => Ok(()),
-            Ok(status) => Err(format!("cannot kill the process group {group}: {status}")),
-            Err(error) => Err(format!("cannot kill the process group {group}: {error}")),
-        }
-    };
+    let group = kill_group(Pid::from_child(child), Signal::KILL)
+        .map_err(|error| format!("cannot kill the process group -{}: {error}", child.id()));
     #[cfg(not(unix))]
     let group = Ok(());
     // The child is not reaped yet, so it can always be signalled, even after the group kill.
@@ -1611,9 +1608,10 @@ mod tests {
         assert_eq!(hook_root(Event::PostEdit, r#"{"cwd":"/"}"#, None), None, "no file");
     }
 
-    /// `cat` reading a pipe that the test holds open: it cannot end until it is killed.
-    fn blocked_cat(command: &mut Command) -> Child {
-        command.stdin(Stdio::piped()).spawn().unwrap()
+    /// `sh`'s built-in `read` of a pipe that the test holds open: it cannot end until it is
+    /// killed.
+    fn blocked_read(shell: &mut Command) -> Child {
+        shell.args(["-c", "read line"]).stdin(Stdio::piped()).spawn().unwrap()
     }
 
     /// A budget whose deadline is `polls`, with one reap on top.
@@ -1622,16 +1620,16 @@ mod tests {
     }
 
     // Goal: a check that outlives its deadline is killed with its whole process group, and one
-    // that ends in time is waited for. Method: event-driven, no clock: two `cat`s in one group
+    // that ends in time is waited for. Method: event-driven, no clock: two shells in one group
     // block on pipes the test holds open, so only a kill can end them, and the test reaps both.
     #[test]
     fn checks_are_killed_with_their_group_at_the_deadline() {
         use super::{in_own_process_group, wait_until};
-        let mut leader = blocked_cat(in_own_process_group(&mut Command::new("cat")));
+        let mut leader = blocked_read(in_own_process_group(&mut Command::new("sh")));
         let group = i32::try_from(leader.id()).unwrap();
-        let mut cat = Command::new("cat");
-        let member_command = CommandExt::process_group(&mut cat, group);
-        let mut member = blocked_cat(member_command);
+        let mut shell = Command::new("sh");
+        let member_command = CommandExt::process_group(&mut shell, group);
+        let mut member = blocked_read(member_command);
         let mut budget = budget_with_deadline(50);
         let error = wait_until(&mut leader, &mut budget).expect_err("only a kill ends the leader");
         assert!(error.starts_with("did not finish within 1 seconds and was killed"), "{error}");
@@ -1650,7 +1648,7 @@ mod tests {
     // group kill is reported, not passed over.
     #[test]
     fn a_failed_group_kill_is_reported_and_the_child_still_dies() {
-        let mut child = blocked_cat(&mut Command::new("cat"));
+        let mut child = blocked_read(&mut Command::new("sh"));
         let error = super::kill_process_group(&mut child).expect_err("it leads no group");
         assert!(error.starts_with("cannot kill the process group -"), "{error}");
         let status = child.wait().unwrap();
@@ -1661,7 +1659,7 @@ mod tests {
     // stderr apart, and a check that cannot start, is ended by a signal or outlives its deadline
     // as one that could not run, never as an exit code. Method: no case depends on the clock.
     // A case that ends by itself gets the gate's whole budget; the one that must be killed
-    // blocks on a FIFO that the test made and never writes, so it cannot end by itself.
+    // stops itself with the shell's built-in `kill -STOP $$`, so it cannot end by itself.
     #[test]
     fn bounded_runs_tell_an_exit_from_a_check_that_could_not_run() {
         use super::{Budget, GATE_SECONDS_MAX, Outcome, Printed, run_bounded};
@@ -1680,12 +1678,16 @@ mod tests {
         assert!(!log.with_extension("err").exists(), "both of them");
         scratch.write("input.txt", "from the file\n");
         let input = scratch.root().join("input.txt");
-        let piped = shell("cat", Some(&input), &mut ample());
-        let Outcome::Exited(0, read) = piped else { panic!("`cat` of the input fails: {piped:?}") };
+        // Copies stdin to stdout with the shell's built-ins alone.
+        let copy = r#"while read -r line; do printf '%s\n' "$line"; done"#;
+        let piped = shell(copy, Some(&input), &mut ample());
+        let Outcome::Exited(0, read) = piped else {
+            panic!("the copy of the input fails: {piped:?}")
+        };
         assert_eq!(read.stdout, "from the file\n", "stdin comes from the input file");
-        let unpiped = shell("cat", None, &mut ample());
+        let unpiped = shell(copy, None, &mut ample());
         let Outcome::Exited(0, empty) = unpiped else {
-            panic!("`cat` of nothing fails: {unpiped:?}")
+            panic!("the copy of nothing fails: {unpiped:?}")
         };
         assert_eq!(empty.stdout, "", "and without one, stdin is empty");
         let mut nonexistent = Command::new("/nonexistent");
@@ -1696,10 +1698,7 @@ mod tests {
         let Outcome::CouldNotRun(ended) = signalled else { panic!("it exited: {signalled:?}") };
         assert!(ended.starts_with("ended by signal: 15"), "{ended}");
         assert!(ended.ends_with("before\n"), "with its output: {ended}");
-        let mut fifo = Command::new("mkfifo");
-        let made = fifo.arg(scratch.root().join("f")).status().unwrap();
-        assert!(made.success(), "the FIFO is made before the check starts");
-        let blocked = shell("read x < f", None, &mut budget_with_deadline(5));
+        let blocked = shell("kill -STOP $$", None, &mut budget_with_deadline(5));
         let Outcome::CouldNotRun(killed) = blocked else { panic!("it ended: {blocked:?}") };
         assert!(killed.starts_with("did not finish within 0 seconds and was killed"), "{killed}");
     }
@@ -1707,8 +1706,8 @@ mod tests {
     // Goal: after an edit, the worktree's formatting and its check share one budget: a rustfmt
     // that uses all of it up leaves none for the check, which is not started, and this process
     // still formats and checks the file. Method: event-driven, no clock. The worktree's rustfmt
-    // blocks on a FIFO that nothing writes, so only its deadline ends it; its cargo would leave
-    // a marker if it ran.
+    // stops itself with the shell's built-in `kill -STOP $$`, so only its deadline ends it; its
+    // cargo would leave a marker if it ran.
     #[test]
     fn the_worktree_edit_work_shares_one_budget() {
         use super::{WorktreeWork, check_edit};
@@ -1724,11 +1723,8 @@ mod tests {
         let debt = ["TO", "DO"].concat();
         scratch.write("src/lib.rs", &format!("fn a( ) {{}} // {debt} later\n"));
         let root = scratch.root();
-        let mut fifo = Command::new("mkfifo");
-        assert!(fifo.arg(root.join("f")).status().unwrap().success(), "the FIFO is made");
         let marker = root.join("cargo-ran");
-        scratch
-            .write("bin/rustfmt", &format!("#!/bin/sh\nread x < {}\n", root.join("f").display()));
+        scratch.write("bin/rustfmt", "#!/bin/sh\nkill -STOP $$\n");
         scratch.write("bin/cargo", &format!("#!/bin/sh\ntouch {}\n", marker.display()));
         for tool in ["bin/rustfmt", "bin/cargo"] {
             let executable = PermissionsExt::from_mode(0o755);
@@ -1760,9 +1756,6 @@ mod tests {
         use super::{Outcome, run_bounded};
         let scratch = Scratch::new("hook-budget");
         let log = scratch.root().join("run.log");
-        let mut fifo = Command::new("mkfifo");
-        let made = fifo.arg(scratch.root().join("f")).status().unwrap();
-        assert!(made.success(), "the FIFO is made before the checks start");
         let mut budget = budget_with_deadline(5);
         let total = budget.polls_left;
         let mut run = |script: &str| {
@@ -1770,11 +1763,11 @@ mod tests {
             let command = shell_command.args(["-c", script]).current_dir(scratch.root());
             run_bounded(command, None, &log, &mut budget)
         };
-        let first = run("read x < f");
+        let first = run("kill -STOP $$");
         let Outcome::CouldNotRun(killed) = first else { panic!("it ended: {first:?}") };
         assert!(killed.starts_with("did not finish within 0 seconds"), "{killed}");
         for _ in 0..2 {
-            let next = run("touch started; read x < f");
+            let next = run("touch started; kill -STOP $$");
             let Outcome::CouldNotRun(refused) = next else { panic!("it ran: {next:?}") };
             assert_eq!(refused, "was not started: its time budget is spent", "nothing is left");
         }
