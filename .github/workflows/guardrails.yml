@@ -178,12 +178,12 @@ jobs:
   # It runs no mutation testing, on a pull request and in a merge group alike (ADR-20261204-2002):
   # the nightly `mutants (full)` run tests the rule code of `xtask` and `lints/` after merge. It
   # has 15 minutes on a pull request, where it takes 4 to 5 at home, and 30 in a merge group,
-  # where GitHub's 4-vCPU runner takes 3 to 15 and once timed out at 15 while still building
-  # (#594). The merge queue's own 30 minutes still bound the whole chain there: 2 for the pull
-  # request head, this job and 10 for the judge. This job waits for the pull request head, in
-  # a merge group too: the placements' seed is drawn from it (`Tools::seed`), and the judge,
-  # given the same head, checks the observed seed and `pr_head` against it, so an observation
-  # without it gives no verdict.
+  # where GitHub's 4-vCPU runner takes 3 to 15 (ADR-20261206-1739). In a merge group the queue's
+  # own 30 minutes bound the chain, not the jobs' timeouts: the pull request head takes seconds
+  # and the judge about 2 minutes, which leaves this job about 27. This job waits for the pull
+  # request head, in a merge group too: the placements' seed is drawn from it (`Tools::seed`),
+  # and the judge, given the same head, checks the observed seed and `pr_head` against it, so an
+  # observation without it gives no verdict.
   ratchet-head:
     name: ratchet (head)
     needs: pull-head
@@ -199,7 +199,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           # The observation runs only `cargo dylint` of the pinned tools, so a cold tools cache,
-          # after any pin change, builds only it within this job's 15 minutes.
+          # after any pin change, builds only it within this job's timeout.
           tools: cargo-dylint
       - name: Check out the base next to the PR
         env:
