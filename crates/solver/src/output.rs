@@ -10,7 +10,7 @@
 //!    the block stores them, `[var][k][j][i]` with its ghost cells (`base::rows`).
 //!
 //! ```text
-//! format_version = 1
+//! format_version = 2
 //! results_version = 1
 //! commit = "<the build fields, quoted>"
 //! tree = clean
@@ -19,18 +19,25 @@
 //! target = "…"
 //! cpu_flags = "…"
 //! combination = "<the type names of the compiled combination>"
+//! different_build = "<the compared fields a restart let differ, such as rustc; empty if none>"
 //! time = <the simulation time, in Rust's shortest exponent form, such as 2.5e-1>
 //! steps = <the time steps taken>
 //! blocks = <the number of blocks>
-//! block = <offset> <variables> <x cells> <x ghosts> <y cells> <y ghosts> <z cells> <z ghosts>
+//! block = <offset> <variables> <x first> <x cells> <x ghosts> <y first> … <z ghosts>
 //! configuration = <the length of the configuration in bytes>
 //! <the resolved configuration: that many bytes of TOML>
 //! ```
 //!
-//! There is one `block` line per block. Its offset counts bytes from the start of the data, and
-//! its cells are the interior cells along each axis, with the ghost cells on each side. The
-//! integer fields are decimal, without a sign or a leading zero; `time` is Rust's shortest `{:e}`
-//! spelling of the value, such as `2.5e-1`. The reader refuses any other spelling.
+//! `different_build` names, separated by commas, the fields that differed between a checkpoint
+//! and the build that restarted from it under `--allow-different-build`, in the run that wrote
+//! the output or in any run it was restarted from (`crate::restart`). It is empty for a run
+//! whose every restart was by the same build.
+//!
+//! There is one `block` line per block. Its offset counts bytes from the start of the data. Along
+//! each axis, x, y and z in turn, it gives the global index of the block's first interior cell in
+//! the domain, the interior cells, and the ghost cells on each side. The integer fields are
+//! decimal, without a sign or a leading zero; `time` is Rust's shortest `{:e}` spelling of the
+//! value, such as `2.5e-1`. The reader refuses any other spelling.
 //!
 //! The offsets depend only on the blocks' layouts, so they are known before anything is written:
 //! each block is written with `write_at`, in any order, by any thread that holds the file
@@ -42,8 +49,8 @@
 //! The ghost values are stored so that a checkpoint reads back as it was written, but they are
 //! not part of the result. A determinism hash of the data (ADR-0041, point 8) should therefore
 //! cover the interior cells only, in global order, so that it does not depend on how the domain
-//! is cut into blocks. The header does not record where each block lies in the domain, so
-//! that order cannot be found from the file alone.
+//! is cut into blocks. Each block's first interior cell in the domain, on its `block` line, gives
+//! that order from the file alone.
 
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -54,13 +61,13 @@ use std::io;
 use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
-use base::index::CellCount;
+use base::index::{CellCount, CellIndex};
 use base::rows::{AxisExtent, BlockShape, Extents, VariableCount};
 
 use crate::build_fields::{BuildFields, TreeState, quotable};
 
 /// The layout of the file. A change to it increments this, and a reader refuses other values.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// The version of the results (ADR-0041, point 6).
 ///
@@ -87,9 +94,11 @@ const CHUNK_VALUES: usize = 512;
 /// 23 bytes, and the largest step count 20.
 const MOMENT_BYTES_MAX: usize = 64;
 
-/// The bytes that an output's path stays under: the standard library opens a shorter path
-/// from a buffer on the stack, and copies a longer one to the heap.
-const PATH_BYTES_LIMIT: usize = 384;
+/// The bytes that an output's path stays under.
+///
+/// The standard library opens a shorter path from a buffer on the stack, and copies a longer one
+/// to the heap. `crate::time_loop` derives the longest output directory from it.
+pub const PATH_BYTES_LIMIT: u32 = 384;
 
 /// The most blocks a header may list: a bound on the reader's loop, far above any run's blocks.
 const BLOCKS_MAX: u32 = 1 << 24;
@@ -106,9 +115,12 @@ const FIX_MALFORMED: &str = "the file is damaged or was cut short; write it agai
 /// The fix for a file of another format version.
 const FIX_FORMAT_VERSION: &str = "read it with the build that wrote it";
 
-/// The layout of one block in an output: its cells along each axis, and its variables.
+/// The layout of one block in an output: where it lies, its cells along each axis, and its
+/// variables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BlockLayout {
+    /// The global index, in the domain, of the block's first interior cell along x, y and z.
+    pub first: [CellIndex; 3],
     /// The interior and ghost cells along each axis.
     pub extents: Extents,
     /// The variables the block holds.
@@ -127,6 +139,9 @@ pub struct Header {
     pub build: BuildFields,
     /// The type names of the compiled combination (ADR-0037), on one quotable line.
     pub combination: Box<str>,
+    /// The fields that a restart under `--allow-different-build` let differ, in this run or a
+    /// run it was restarted from, separated by commas: empty if none (`crate::restart`).
+    pub different_build: Box<str>,
     /// The simulation time of the state, finite and not negative.
     pub time: f64,
     /// The time steps taken to reach the state.
@@ -135,6 +150,18 @@ pub struct Header {
     pub configuration: Box<str>,
     /// The layout of each block, in the order of the data.
     pub blocks: Box<[BlockLayout]>,
+}
+
+/// What every output of a run records about how the run was made (ADR-0041, point 6), besides
+/// the versions and the configuration.
+#[derive(Clone, Copy, Debug)]
+pub struct Provenance<'text> {
+    /// The build that runs.
+    pub build: &'text BuildFields,
+    /// The type names of the compiled combination (ADR-0037), on one quotable line.
+    pub combination: &'text str,
+    /// The fields that a restart let differ: see [`Header::different_build`].
+    pub different_build: &'text str,
 }
 
 /// The position of a block in an output's list of blocks, counted from zero.
@@ -282,14 +309,15 @@ fn offsets(blocks: &[BlockLayout]) -> (Box<[u64]>, u64) {
 /// The header's text around the time and the steps: the lines before `time`, and the lines
 /// after `steps`, with the blocks and the configuration.
 fn header_text(
-    build: &BuildFields,
-    combination: &str,
+    provenance: Provenance<'_>,
     configuration: &str,
     blocks: &[BlockLayout],
 ) -> (Box<[u8]>, Box<[u8]>) {
+    let Provenance { build, combination, different_build } = provenance;
     let (offsets, _) = offsets(blocks);
     assert_eq!(offsets.len(), blocks.len(), "one offset per block");
     assert!(quotable(combination), "the combination is one quotable line");
+    assert!(quotable(different_build), "the different build's fields are one quotable line");
     let line = |text: &mut String, key: &str, value: fmt::Arguments<'_>| {
         writeln!(text, "{key} = {value}").expect("writing to a String cannot fail");
     };
@@ -303,12 +331,17 @@ fn header_text(
         line(&mut head, key, format_args!("\"{value}\""));
     }
     line(&mut head, "combination", format_args!("\"{combination}\""));
+    line(&mut head, "different_build", format_args!("\"{different_build}\""));
     let mut tail = String::new();
     line(&mut tail, "blocks", format_args!("{}", blocks.len()));
     for (block, offset) in blocks.iter().zip(&offsets) {
-        let axes = [block.extents.row, block.extents.along_y, block.extents.along_z];
-        let [along_x, along_y, along_z] =
-            axes.map(|axis| format!("{} {}", axis.interior.value(), axis.ghosts.value()));
+        let axis = |first: CellIndex, extent: AxisExtent| {
+            format!("{} {} {}", first.value(), extent.interior.value(), extent.ghosts.value())
+        };
+        let ([x_first, y_first, z_first], extents) = (block.first, block.extents);
+        let along_x = axis(x_first, extents.row);
+        let along_y = axis(y_first, extents.along_y);
+        let along_z = axis(z_first, extents.along_z);
         let variables = block.variables.value();
         let layout = format_args!("{offset} {variables} {along_x} {along_y} {along_z}");
         line(&mut tail, "block", layout);
@@ -319,21 +352,16 @@ fn header_text(
 }
 
 impl Writer {
-    /// Makes the writer for every output of a run whose build, combination, configuration and
-    /// blocks are given. All the allocation of the outputs happens here, at init.
+    /// Makes the writer for every output of a run whose provenance, configuration and blocks are
+    /// given. All the allocation of the outputs happens here, at init.
     #[must_use]
-    pub fn new(
-        build: &BuildFields,
-        combination: &str,
-        configuration: &str,
-        blocks: &[BlockLayout],
-    ) -> Self {
+    pub fn new(provenance: Provenance<'_>, configuration: &str, blocks: &[BlockLayout]) -> Self {
         assert!(!configuration.is_empty(), "every output records its configuration");
-        assert!(!combination.is_empty(), "every output records its combination");
+        assert!(!provenance.combination.is_empty(), "every output records its combination");
         let count = u32::try_from(blocks.len()).ok().filter(|&count| count <= BLOCKS_MAX);
         assert!(count.is_some(), "an output holds at most {BLOCKS_MAX} blocks, as read reads");
         let (offsets, values_length) = offsets(blocks);
-        let (head, tail) = header_text(build, combination, configuration, blocks);
+        let (head, tail) = header_text(provenance, configuration, blocks);
         let lengths = blocks.iter().map(BlockLayout::values).collect();
         let written = blocks.iter().map(|_| AtomicBool::new(false)).collect();
         Self { head, tail, offsets, lengths, values_length, written }
@@ -353,7 +381,8 @@ impl Writer {
     ) -> Result<OutputFile<'output>, OutputError> {
         assert!(time.is_finite(), "the time must be finite: {time}");
         assert!(time >= 0.0, "the time must not be negative: {time}");
-        let short = path.as_os_str().len() < PATH_BYTES_LIMIT;
+        let limit = usize::try_from(PATH_BYTES_LIMIT).expect("a u32 fits in usize");
+        let short = path.as_os_str().len() < limit;
         let shown = path.display();
         assert!(short, "an output's path is shorter than {PATH_BYTES_LIMIT} bytes: {shown}");
         for flag in &self.written {
@@ -556,6 +585,7 @@ fn parse_header(text: &str) -> Result<Header, Problem> {
         cpu_flags: lines.quoted("cpu_flags")?,
     };
     let combination = lines.quoted("combination")?;
+    let different_build = lines.quoted("different_build")?;
     let time = lines.time()?;
     let steps = lines.number("steps")?;
     let count = lines.number("blocks")?;
@@ -576,6 +606,7 @@ fn parse_header(text: &str) -> Result<Header, Problem> {
         results_version,
         build,
         combination,
+        different_build,
         time,
         steps,
         configuration,
@@ -642,18 +673,29 @@ impl<'text> Lines<'text> {
     fn block(&mut self) -> Result<(u64, BlockLayout), String> {
         let value = self.value("block")?;
         let mut fields = value.split(' ');
-        let first = fields.next().and_then(decimal);
-        let mut numbers = [0_u32; 7];
-        let mut complete = first.is_some();
+        let leading = fields.next().and_then(decimal);
+        let mut numbers = [0_u32; 10];
+        let mut complete = leading.is_some();
         for number in &mut numbers {
             let parsed =
                 fields.next().and_then(decimal).and_then(|found| u32::try_from(found).ok());
             complete &= parsed.is_some();
             *number = parsed.unwrap_or(0);
         }
-        let shape = || format!("a block line holds an offset and seven numbers, not `{value}`");
-        let offset = first.filter(|_| complete && fields.next().is_none()).ok_or_else(shape)?;
-        let [variables, x_cells, x_ghosts, y_cells, y_ghosts, z_cells, z_ghosts] = numbers;
+        let shape = || format!("a block line holds an offset and ten numbers, not `{value}`");
+        let offset = leading.filter(|_| complete && fields.next().is_none()).ok_or_else(shape)?;
+        let [
+            variables,
+            x_first,
+            x_cells,
+            x_ghosts,
+            y_first,
+            y_cells,
+            y_ghosts,
+            z_first,
+            z_cells,
+            z_ghosts,
+        ] = numbers;
         let axes = [(x_cells, x_ghosts), (y_cells, y_ghosts), (z_cells, z_ghosts)];
         let factors = axes.map(|(cells, ghosts)| u64::from(cells) + 2 * u64::from(ghosts));
         let product = factors
@@ -668,6 +710,7 @@ impl<'text> Lines<'text> {
             ghosts: CellCount::new(ghosts),
         });
         let layout = BlockLayout {
+            first: [x_first, y_first, z_first].map(CellIndex::new),
             extents: Extents { row, along_y, along_z },
             variables: VariableCount::new(variables),
         };
@@ -709,7 +752,7 @@ mod tests {
 
     use super::{
         BlockLayout, BlockNumber, CHUNK_VALUES, FORMAT_VERSION, Header, MAGIC, Output, OutputError,
-        RESULTS_VERSION, Reason, Writer, read,
+        Provenance, RESULTS_VERSION, Reason, Writer, read,
     };
     use crate::build_fields::{BuildFields, TreeState};
 
@@ -744,21 +787,28 @@ mod tests {
         AxisExtent { interior: CellCount::new(interior), ghosts: CellCount::new(1) }
     }
 
-    /// Three blocks of different shapes:
+    /// Three blocks of different shapes, each at another place in the domain:
     ///
-    /// - a row of 4 cells with one ghost cell on each side, one variable: 6 values, 48 bytes;
-    /// - 2 × 3 × 1 cells without ghost cells, two variables: 12 values, 96 bytes;
+    /// - a row of 4 cells with one ghost cell on each side, one variable: 6 values, 48 bytes, first
+    ///   at (0, 0, 0);
+    /// - 2 × 3 × 1 cells without ghost cells, two variables: 12 values, 96 bytes, first at (4, 7,
+    ///   2);
     /// - a row of 661 cells with one ghost cell on each side, one variable: 663 values, more than
-    ///   the writer's buffer holds and not a multiple of it.
+    ///   the writer's buffer holds and not a multiple of it, first at (6, 0, 9).
     fn layouts() -> Box<[BlockLayout]> {
         let row = Extents { row: ghosted(4), along_y: axis(1), along_z: axis(1) };
         let plane = Extents { row: axis(2), along_y: axis(3), along_z: axis(1) };
         let long = Extents { row: ghosted(661), along_y: axis(1), along_z: axis(1) };
         let one = VariableCount::new(1);
+        let placed = |cells: [u32; 3]| cells.map(CellIndex::new);
         Box::new([
-            BlockLayout { extents: row, variables: one },
-            BlockLayout { extents: plane, variables: VariableCount::new(2) },
-            BlockLayout { extents: long, variables: one },
+            BlockLayout { first: placed([0, 0, 0]), extents: row, variables: one },
+            BlockLayout {
+                first: placed([4, 7, 2]),
+                extents: plane,
+                variables: VariableCount::new(2),
+            },
+            BlockLayout { first: placed([6, 0, 9]), extents: long, variables: one },
         ])
     }
 
@@ -790,6 +840,7 @@ mod tests {
             results_version: RESULTS_VERSION,
             build: made_up_build(),
             combination: "LinearAdvection, Llf, DonorCell, ForwardEuler, Cartesian".into(),
+            different_build: "rustc,cargo_lock".into(),
             time: 1.0 / 3.0,
             steps: 12_345,
             configuration: "[run]\nend_time = 0.25\nname = \"pulse\"\n\n[mesh]\ncells = 64\n"
@@ -832,12 +883,13 @@ mod tests {
         blocks
     }
 
-    /// The writer for outputs with the header's build, combination, configuration and blocks.
+    /// The writer for outputs with the header's build, combination, different build's fields,
+    /// configuration and blocks.
     fn writer(header: &Header) -> Writer {
         assert_eq!(header.format_version, FORMAT_VERSION, "this build writes its own format");
         assert_eq!(header.results_version, RESULTS_VERSION, "this build writes its own results");
-        let Header { build, combination, configuration, blocks, .. } = header;
-        Writer::new(build, combination, configuration, blocks)
+        let Header { build, combination, different_build, configuration, blocks, .. } = header;
+        Writer::new(Provenance { build, combination, different_build }, configuration, blocks)
     }
 
     /// Writes `header` with the given values for each block, the last block first.
@@ -942,6 +994,7 @@ mod tests {
         assert_eq!(output.header.results_version, RESULTS_VERSION);
         assert_eq!(output.header.build, header.build);
         assert_eq!(output.header.combination, header.combination);
+        assert_eq!(output.header.different_build, header.different_build);
         assert_eq!(output.header.time.to_bits(), header.time.to_bits());
         assert_eq!(output.header.steps, header.steps);
         assert_eq!(output.header.configuration, header.configuration);
@@ -978,9 +1031,9 @@ mod tests {
         assert!(written_start.is_multiple_of(8), "the data starts aligned");
         let start = usize::try_from(written_start).expect("a small file");
         // Block 0 holds 6 values, 48 bytes, and block 1 12 values, 96 bytes.
-        assert!(text.contains("\nblock = 0 1 4 1 1 0 1 0\n"), "{text}");
-        assert!(text.contains("\nblock = 48 2 2 0 3 0 1 0\n"), "{text}");
-        assert!(text.contains("\nblock = 144 1 661 1 1 0 1 0\n"), "{text}");
+        assert!(text.contains("\nblock = 0 1 0 4 1 0 1 0 0 1 0\n"), "{text}");
+        assert!(text.contains("\nblock = 48 2 4 2 0 7 3 0 2 1 0\n"), "{text}");
+        assert!(text.contains("\nblock = 144 1 6 661 1 0 1 0 9 1 0\n"), "{text}");
         for (offset, values) in [0, 48, 144].into_iter().zip(&blocks) {
             let expected: Vec<u8> = values.iter().flat_map(|value| value.to_le_bytes()).collect();
             let found = bytes.get(start + offset..start + offset + expected.len());
@@ -1052,10 +1105,18 @@ mod tests {
     #[test]
     fn another_format_version_is_refused() {
         let error = refused("version", |text| {
-            text.replacen("format_version = 1\n", "format_version = 7\n", 1)
+            text.replacen(
+                &format!("format_version = {FORMAT_VERSION}\n"),
+                "format_version = 7\n",
+                1,
+            )
         });
         assert_eq!(error.reason, Reason::FormatVersion);
-        assert!(error.message.contains("is 7, and this build reads 1"), "{}", error.message);
+        assert!(
+            error.message.contains(&format!("is 7, and this build reads {FORMAT_VERSION}")),
+            "{}",
+            error.message
+        );
     }
 
     // Goal: a number with a leading zero is refused as damage, not read as another number: the
@@ -1063,10 +1124,14 @@ mod tests {
     #[test]
     fn a_number_with_a_leading_zero_is_refused() {
         let error = refused("leading-zero", |text| {
-            text.replacen("format_version = 1\n", "format_version = 01\n", 1)
+            text.replacen(
+                &format!("format_version = {FORMAT_VERSION}\n"),
+                "format_version = 02\n",
+                1,
+            )
         });
         assert_eq!(error.reason, Reason::Malformed);
-        assert!(error.message.contains("must be a decimal number, not `01`"), "{}", error.message);
+        assert!(error.message.contains("must be a decimal number, not `02`"), "{}", error.message);
     }
 
     // Goal: a line with another key than the header's order calls for is refused.
@@ -1100,7 +1165,7 @@ mod tests {
         let error =
             refused("block-line", |text| text.replacen("\nblock = 48 ", "\nblock = +48 ", 1));
         assert_eq!(error.reason, Reason::Malformed);
-        assert!(error.message.contains("holds an offset and seven numbers"), "{}", error.message);
+        assert!(error.message.contains("holds an offset and ten numbers"), "{}", error.message);
     }
 
     // Goal: a block whose offset is not where the layouts before it end is refused, so that no

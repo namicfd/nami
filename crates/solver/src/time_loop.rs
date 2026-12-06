@@ -62,6 +62,7 @@ use mesh::ghost::PeriodicFill;
 use mesh::pool::{BlockIndex, MemoryBudget, Pool};
 
 use crate::config::{Config, Key, Kind};
+use crate::output::PATH_BYTES_LIMIT;
 use crate::problem::{
     BlockCoordinates as _, Combination, ParametersOf, Problem, SystemOf, Variables as _,
 };
@@ -108,17 +109,14 @@ pub const SOLVER_KEYS: [Key; 7] =
 /// The most steps a run takes: a step count is a `u32` (ADR-0002).
 pub const STEPS_MAX: u32 = u32::MAX;
 
-/// The bytes that an output's path stays under: the standard library opens a shorter path from
-/// a buffer on the stack, so `crate::output` asserts it when it creates a file.
-const PATH_BYTES_LIMIT: u32 = 384;
-
 /// The longest file name that an output in [`KEY_OUTPUT_DIRECTORY`] may have, in bytes.
 pub const OUTPUT_NAME_BYTES_MAX: u32 = 63;
 
 /// The bytes that the output directory stays under.
 ///
 /// With a separator and a file name of at most [`OUTPUT_NAME_BYTES_MAX`] bytes, every output's
-/// path then stays under the 384 bytes that `crate::output` opens without allocating.
+/// path then stays under [`PATH_BYTES_LIMIT`], the bytes that `crate::output` opens without
+/// allocating.
 pub const OUTPUT_DIRECTORY_BYTES_LIMIT: u32 = PATH_BYTES_LIMIT - 1 - OUTPUT_NAME_BYTES_MAX;
 
 /// The bytes of one value of a block.
@@ -416,6 +414,57 @@ impl<P: Problem> Solver<P> {
         // step of the end time's length, so that quotient is not checked from below.
         assert!(!steps_needed.is_nan(), "a positive end time over a positive step is a number");
         assert!(end > 0.0, "the settings hold a positive end time");
+        Ok(())
+    }
+
+    /// Sets the state, the time and the steps of a checkpoint in place of the initial conditions,
+    /// so that the next step is the one that the run which wrote the checkpoint took next
+    /// (`crate::restart`). The solver must have taken no step. `blocks` holds the values of
+    /// each of its blocks, in order, as an output stores them: in the block's layout, ghost
+    /// cells included (`crate::output`). The caller has checked that the layouts match.
+    ///
+    /// # Errors
+    ///
+    /// [`InitReason::Configuration`] when `time` is not before the end time, which leaves the
+    /// run no step to take; [`InitReason::NonFinite`], naming the block, when an interior value
+    /// is not finite. The time and the steps then stay those of the initial conditions.
+    pub fn restore(
+        &mut self,
+        time: f64,
+        steps: StepCount,
+        blocks: &[Box<[f64]>],
+    ) -> Result<(), InitError> {
+        assert_eq!(self.steps, StepCount::new(0), "a solver is restored before its first step");
+        assert!(time.is_finite(), "a checkpoint's time is finite: {time}");
+        assert!(time >= 0.0, "a checkpoint's time is not negative: {time}");
+        let end = self.settings.end;
+        if time >= end {
+            return Err(configuration_error(format!(
+                "the checkpoint is at time {time:e}, not before time.end = {end:e}, so the run has \
+                 no step left; set a later end time with --set time.end=<time>"
+            )));
+        }
+        let layout = self.state.layout();
+        let row_length = layout.shape().row_length().to_usize();
+        let mut sources = blocks.iter();
+        for (_, mut block) in self.state.blocks_mut() {
+            let values = sources.next().expect("one block of values per block of the solver");
+            let length = CellCount::from_usize(values.len());
+            assert_eq!(length, layout.values(), "a block's values fill the solver's layout");
+            let mut rows = values.chunks_exact(row_length);
+            for (variable, position) in all_rows(layout) {
+                let source = rows.next().expect("the values hold every row of the block");
+                block.state_mut().row_mut(variable, position).copy_from_slice(source);
+            }
+            assert!(rows.next().is_none(), "every row of the values is restored");
+        }
+        assert!(sources.next().is_none(), "every block of values is restored");
+        if let Err(found) = backstop(&self.state) {
+            let message = format!("the checkpoint's state is not finite: {found}");
+            return Err(InitError { reason: InitReason::NonFinite, message: message.into() });
+        }
+        self.time = time;
+        self.steps = steps;
         Ok(())
     }
 
@@ -792,6 +841,28 @@ fn interior_span(extent: AxisExtent) -> Range<u32> {
     let start = extent.ghosts.value();
     assert!(extent.interior.value() > 0, "an axis has an interior cell");
     start..start + extent.interior.value()
+}
+
+/// The positions of every cell of an axis, ghost cells included.
+fn cells_span(extent: AxisExtent) -> Range<u32> {
+    let end = extent.interior.value() + 2 * extent.ghosts.value();
+    assert!(extent.interior.value() > 0, "an axis has an interior cell");
+    assert!(
+        end >= 3 * extent.ghosts.value(),
+        "an axis's interior holds at least its ghost cells on a side"
+    );
+    0..end
+}
+
+/// Every variable and every row of a block of `layout`, ghost rows included, in the block's
+/// storage order `[var][k][j]` (`base::rows`): the order in which outputs store the rows.
+pub(crate) fn all_rows(layout: BlockLayout) -> impl Iterator<Item = (VariableIndex, RowPosition)> {
+    let extents = layout.shape().extents();
+    assert!(layout.values().value() > 0, "a block holds values");
+    variables(layout).flat_map(move |variable| {
+        rows_of(cells_span(extents.along_y), cells_span(extents.along_z))
+            .map(move |row| (variable, row))
+    })
 }
 
 /// The positions of an axis's faces, from the face below its first interior cell to the face
