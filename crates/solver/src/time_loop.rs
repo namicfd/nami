@@ -1064,11 +1064,8 @@ fn signal_speed_max<C: Combination>(state: &Pool, frame: &Frame<C>) -> f64 {
             speed_max = if speed > speed_max { speed } else { speed_max };
         }
     }
-    if speed_max.is_infinite() {
-        assert!(speed_max > 0.0, "an infinite signal speed is +inf, which the time step refuses");
-    } else {
-        assert!(speed_max.is_finite(), "the largest signal speed is a number");
-    }
+    // The loop's assertion keeps out NaN and negative speeds; an infinite one is returned, so
+    // that the time step's refusal names it.
     speed_max
 }
 
