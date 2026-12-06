@@ -349,8 +349,9 @@ fn a_needed_file_that_is_missing_fails_the_test() {
     fake.remove();
 }
 
-// Goal: on Linux, taskui's tests, and no other package's, get exactly the environment that
-// loads the pinned lavapipe driver and fonts, every path in it in the pinned tree or one that
+// Goal: on Linux, taskui's unit, binary unit and integration tests, and no other package's, get
+// exactly the environment that loads the pinned lavapipe driver and fonts (its doc test cannot:
+// rules_rust's runner clears the environment), every path in it in the pinned tree or one that
 // does not exist. It reads `bazel/cargo_package.bzl` as text: under cargo, the tree itself
 // does not exist.
 #[test]
