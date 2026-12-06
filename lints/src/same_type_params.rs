@@ -22,9 +22,9 @@
 //! # Not checked, and why
 //!
 //! - Every type outside the two kinds above, by the plan's scope, which names scalars and newtypes
-//!   only: slices (`&[f64]`, `&mut [f64]`, which the plan leaves out by name), references, arrays,
-//!   tuples, enums and structs with two or more fields. Neighbours of such a type can be swapped
-//!   just the same; that is a known gap, below.
+//!   only, such as slices (`&[f64]`, `&mut [f64]`, which the plan leaves out by name), references,
+//!   arrays, tuples, enums, structs with no field or with two or more, and `char`. Neighbours of
+//!   such a type can be swapped just the same; that is a known gap, below.
 //! - Generics (`T` beside `T`): the type is not known where the function is defined, and a caller
 //!   may choose one that is out of scope, such as a slice.
 //! - The methods of a trait's `impl`: their signature is the trait's, so the `impl` cannot change
