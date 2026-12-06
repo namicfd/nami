@@ -12,7 +12,9 @@
 //!   file, when a cargo configuration lies above it;
 //! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base;
 //! - `cargo_package.bzl` gives taskui's tests, on Linux, the environment that loads the pinned
-//!   lavapipe driver and fonts, and no other package's tests get it: read as text.
+//!   lavapipe driver and fonts, and no other package's tests get it: read as text; taskui's doc
+//!   test, which cannot get it, has nothing that rustdoc could run as a doc example: no fenced or
+//!   indented code block in a line doc comment, no block doc comment, no `doc` attribute.
 //!
 //! This test runs on Linux, with its pinned trees. On macOS the Bazel gate runs the wrappers
 //! themselves (ADR-20261206-1406, point 5).
@@ -30,6 +32,9 @@ const HERMETIC: &str = "bazel/hermetic.sh";
 
 /// The macro that defines each package's tests, and taskui's test environment.
 const CARGO_PACKAGE: &str = "bazel/cargo_package.bzl";
+
+/// The sources of taskui, whose doc comments hold no code block.
+const TASKUI_SOURCES: &str = "apps/taskui/src";
 
 /// The fake test, which serves as the test binary and the xtask binary alike. It lists one test,
 /// and the test records where it ran, its arguments, a copy of its working directory, its
@@ -394,6 +399,61 @@ fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
         .collect();
     assert_eq!(uses.len(), 2, "TASKUI_TEST_ENV is defined and used once: {uses:?}");
     assert_tests_get_the_pinned_tools(&source);
+    let doc_test = "        wrapped_test(name + \"_doc_test\", \"base\")\n";
+    assert_eq!(
+        source.matches(doc_test).count(),
+        1,
+        "the doc test gets none of the pinned tools, a known gap (#625); when that closes, this \
+         line changes: {doc_test}"
+    );
+}
+
+// Goal: taskui has no doc example. Under Bazel its doc test cannot get the pinned driver and
+// fonts, since rules_rust's runner clears the environment for rustdoc, so an example that
+// rendered would use the host's. Until the doc test gets them, `apps/taskui/src` fails here
+// when it holds what rustdoc could run as one: a fenced or indented code block in a line doc
+// comment, a block doc comment, or a `doc` attribute, which this test cannot read into.
+#[test]
+fn taskui_has_no_doc_example() {
+    let source = xtask::workspace_root().join(TASKUI_SOURCES);
+    let files = files_below(&source);
+    assert!(files.iter().any(|file| file == "lib.rs"), "{} holds lib.rs", source.display());
+    let mut examples = Vec::new();
+    let rust = |file: &&String| Path::new(file.as_str()).extension().is_some_and(|ext| ext == "rs");
+    for file in files.iter().filter(rust) {
+        for (index, line) in read(&source.join(file)).lines().enumerate() {
+            if may_hold_doc_example(line) {
+                examples.push(format!("{TASKUI_SOURCES}/{file}:{}", index + 1));
+            }
+        }
+    }
+    assert!(
+        examples.is_empty(),
+        "taskui's doc comments may hold doc examples, which rustdoc runs: {examples:?}. \
+         Under Bazel its doc test cannot get the pinned lavapipe driver and fonts, so an example \
+         would render with the host's; give the doc test the pinned ones first (#625), or write \
+         the example as a unit test"
+    );
+}
+
+/// True if `line` may start or hold a doc example: a line doc comment with a code fence, or
+/// indented by four spaces or a tab past the one space after its marker, which Markdown reads as
+/// code; a block doc comment, whose lines this test does not follow; or a `doc` attribute,
+/// whose text it does not read.
+fn may_hold_doc_example(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("/**") || trimmed.starts_with("/*!") {
+        return true;
+    }
+    if trimmed.starts_with("#[doc") || trimmed.starts_with("#![doc") {
+        return true;
+    }
+    let Some(text) = trimmed.strip_prefix("///").or_else(|| trimmed.strip_prefix("//!")) else {
+        return false;
+    };
+    let body = text.strip_prefix(' ').unwrap_or(text);
+    let indented = body.starts_with("    ") || body.starts_with('\t');
+    indented || body.contains("```") || body.contains("~~~")
 }
 
 /// Asserts that `cargo_package` hands `_pinned_test_tools`'s environment, `--needs`, data and
