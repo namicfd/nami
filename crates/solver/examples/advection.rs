@@ -1,8 +1,8 @@
 //! Linear advection along one axis of the unit cube, as a problem binary (ADR-0037, ADR-0041).
 //!
 //! The scalar u moves with the constant speed a along the one active axis, with periodic
-//! boundaries, from one of the two initial profiles of the M0 plan
-//! (`docs/exec-plans/active/m0-advection/plan.md`, "How the references plug in"):
+//! boundaries, from one of the two initial profiles that the M0 plan gives this example
+//! (`docs/exec-plans/active/m0-advection/plan.md`, task `m0-cli`):
 //!
 //! - `smooth`: u₀(x) = 16 x² (1 − x)², which is C² across the periodic wrap;
 //! - `pulse`: 1 on [0.3, 0.45), and 0 elsewhere, the pulse that the plan moves by 0.3.
