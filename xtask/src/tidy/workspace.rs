@@ -469,12 +469,12 @@ pub(crate) fn orphan_module_violations(
     for (file, package) in &sources {
         let message = if package.is_none() {
             "no package holds this file, so Cargo never compiles it and its tests never run; \
-             move it into a crate, or delete it (ADR-20261202-1021)"
+             move it into a crate, or delete it (ADR-0033, point 10)"
         } else if reached.contains(*file) {
             continue;
         } else {
             "no `mod` item reaches this file, so Rust never compiles it and its tests never run; \
-             declare it with `mod`, or delete it (ADR-20261202-1021)"
+             declare it with `mod`, or delete it (ADR-0033, point 10)"
         };
         violations.push(Violation::new(file, 0, "orphan-module", message));
     }

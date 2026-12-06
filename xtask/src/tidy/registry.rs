@@ -567,9 +567,9 @@ pub const RULES: &[Rule] = &[
         summary: "Only the scripts that are run directly, which `EXECUTABLES` in \
                   `xtask/src/tidy.rs` lists, have an executable bit.",
         detail: "Reads the mode of every file of the tree walk: every file below the root, \
-                 `docs/`, `.claude/` and tidy's fixtures included, but the root's `.git/`, \
-                 nested checkouts, the root's `.git` file of a worktree, and the paths that the \
-                 root's `.gitignore` names, unless git tracks the file: `target/`, \
+                 `docs/`, `.claude/` and tidy's fixtures included, but the root's `.git/` \
+                 or `.git` file and, unless git tracks the file, nested checkouts and the paths \
+                 that the root's `.gitignore` names: `target/`, \
                  `lints/target/`, `.bazel/`, `.claude/worktrees/`, `tools-local/` and \
                  `.bazelrc.local` at the root, and `.DS_Store` anywhere. Any of the three \
                  executable bits counts. Its code is core, in `xtask/src/tidy.rs`, since a \

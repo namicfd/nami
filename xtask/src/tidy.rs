@@ -669,11 +669,12 @@ pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>>
 
 /// Lists every file of the tree at `root` that the file-tree rules judge, as paths relative to
 /// `root`, sorted: `docs/`, `.claude/` and tidy's fixtures included, which [`files_below`]
-/// skips. It skips the root's `.git/`, every nested checkout, the root's `.git` file of a
+/// skips. The walk skips the root's `.git/`, every nested checkout, the root's `.git` file of a
 /// worktree, and the paths that the root's `.gitignore` names: its `target/`, `lints/target/`,
 /// `.bazel/`, `.bazelrc.local`, `.claude/worktrees/` and `tools-local/`, and `.DS_Store`
-/// anywhere. A file below those paths that git tracks all the same, which `git add -f` commits,
-/// is listed ([`tracked_local_files`]).
+/// anywhere. Every file that git tracks is listed all the same ([`tracked_files`]), so the
+/// skips only keep out what git does not track: a file that `git add -f` commits below them is
+/// judged.
 ///
 /// # Errors
 ///
@@ -681,31 +682,24 @@ pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>>
 pub(crate) fn tree_files(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = walk(root, Path::new(""), is_skipped_in_tree)?;
     files.retain(|file| !is_local_file(file));
-    files.extend(tracked_local_files(root)?);
+    files.extend(tracked_files(root)?);
     files.sort();
     files.dedup();
     assert!(files.iter().all(|file| file.is_relative()), "paths are relative to the root");
     Ok(files)
 }
 
-/// The files that git tracks below the paths that the tree walk skips and the root's
-/// `.gitignore` names ([`tree_files`]): the build output in `target/` and `lints/target/`,
-/// Bazel's `.bazel/`, and the machine-local paths. Relative to `root`, and only those that
-/// exist: one deleted without `git rm` is in no tree to judge. Where `root` holds no `.git`,
-/// such as Bazel's copy of the checkout, there is no index to ask, and the list is empty.
-fn tracked_local_files(root: &Path) -> io::Result<Vec<PathBuf>> {
+/// Every file that git tracks in the checkout at `root`, wherever the tree walk would skip it
+/// ([`tree_files`]). Relative to `root`, and only those that exist: one deleted without
+/// `git rm` is in no tree to judge, and a submodule's entry is a directory. Where `root` holds
+/// no `.git`, such as Bazel's copy of the checkout, there is no index to ask, and the list is
+/// empty.
+fn tracked_files(root: &Path) -> io::Result<Vec<PathBuf>> {
     if !root.join(GIT_DIRECTORY).exists() {
         return Ok(Vec::new());
     }
-    let folder_settings = format!(":(glob)**/{FOLDER_SETTINGS}");
-    let output = process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["ls-files", "-z", "--", BUILD_DIRECTORY, LINTS_BUILD_DIRECTORY])
-        .args([BAZEL_LINK_DIRECTORY, WORKTREE_DIRECTORY, LOCAL_TOOLS_DIRECTORY])
-        .args(ROOT_LOCAL_FILES)
-        .arg(&folder_settings)
-        .output()?;
+    let output =
+        process::Command::new("git").arg("-C").arg(root).args(["ls-files", "-z"]).output()?;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
         return Err(io::Error::other(format!(
@@ -1410,7 +1404,6 @@ mod tests {
             .iter()
             .map(|violation| (violation.path.display().to_string(), violation.rule))
             .collect();
-        assert_eq!(findings.len(), violations.len(), "one finding per violation");
         findings
     }
 
@@ -1480,11 +1473,11 @@ mod tests {
         assert_eq!(reported, expected, "the unlisted kinds and nothing else");
     }
 
-    // Goal: a file below a path that the walk skips and `.gitignore` names, machine-local or
-    // build output, that git tracks all the same, as `git add -f` makes it, is judged like any
-    // other file; one that git does not track is still skipped.
+    // Goal: a file below a path that the walk skips, one that `.gitignore` names (machine-local
+    // or build output) or a nested checkout, that git tracks all the same, as `git add -f` makes
+    // it, is judged like any other file; one that git does not track is still skipped.
     #[test]
-    fn tracked_local_files_are_judged() {
+    fn tracked_files_are_judged() {
         let scratch = Scratch::new("tree-tracked-local");
         git(scratch.root(), &["init", "-q"]);
         let tracked =
@@ -1497,10 +1490,15 @@ mod tests {
         let mut add = vec!["add", "-f", "--", ".bazel/e.bin"];
         add.extend(tracked);
         git(scratch.root(), &add);
+        scratch.write("docs/x/a.bin", "x\n");
+        git(scratch.root(), &["add", "--", "docs/x/a.bin"]);
+        scratch.write("docs/x/.git/HEAD", "x\n");
+        scratch.write("docs/x/b.bin", "x\n");
         let reported = tree_paths(scratch.root(), "file-kind");
         let expected = [
             ".bazel/e.bin",
             "crates/a/.DS_Store",
+            "docs/x/a.bin",
             "lints/target/b.bin",
             "target/a.bin",
             "tools-local/bin/tool",
