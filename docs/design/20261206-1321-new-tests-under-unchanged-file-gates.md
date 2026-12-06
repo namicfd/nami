@@ -21,7 +21,7 @@ The maintainer decided, as relayed by his proxy on 2026-12-06: "new tests are ex
 they're added to a file whose file-level gate (e.g. `#![cfg(unix)]`) already exists unchanged on
 main. A newly added or changed file gate still needs the label."
 
-The code owner confirmed on PR #584, on 2026-12-06: "I confirm the file-gate exemption: a new
+The code owner confirmed on PR #584, at 2026-12-06T13:50:24Z: "I confirm the file-gate exemption: a new
 test added to a file whose file-level gate already exists unchanged on main needs no
 `changes-tests` label. That includes both of this PR's details: (a) a crate source file with no
 test code on main still needs the label for its first test, and (b) removing a file's only gate
@@ -29,8 +29,11 @@ is not a finding (ADR-20261202-1021 point 4)."
 
 Point 1 below narrows (a) further: a crate source that held no test on main needs the label for
 its first test even where the check counts it as test code, such as a file that
-`#[cfg(test)] mod x;` reaches (Consequences). That narrowing awaits the code owner's
-reconfirmation on PR #584.
+`#[cfg(test)] mod x;` reaches (Consequences). The code owner confirmed that narrowing on
+PR #584, at 2026-12-06T16:14:47Z: "I confirm the narrower rule. Under an unchanged file gate, a
+new test is exempt only in Cargo's tests/ directory or in a file that already had a test on
+main. So the first test in a `#[cfg(test)] mod x;` file with no test on main needs
+`changes-tests` too. This is stricter than my earlier confirmation, and I accept that."
 
 1. **A new test may stand under an unchanged file gate.** A gate of a new test's own file, from
    the file's inner attributes, needs no label when the base has it at the same place (the same
