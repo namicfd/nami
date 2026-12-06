@@ -1,7 +1,7 @@
 # ADR-20261206-1406: Hermetic test path and linker
 
 - Date: 2026-12-06
-- Deciders: maintainer (the code owner, through his proxy, on 2026-12-06)
+- Deciders: maintainer (the code owner, through their proxy, on 2026-12-06)
 - Summary: Bazel's test runner keeps its own PATH. Every test program runs through a hermetic
   wrapper in `bazel/` that sets the program's PATH, and a test whose cargo links a binary gets
   the compiler of Bazel's C toolchain as `cc` until the task `hermetic-c-toolchain` pins gcc.
@@ -67,7 +67,7 @@ GNU coreutils, glibc and the Ubuntu git.
    is written per system: what both have, plus `sha256sum` on Linux and `shasum` and git on
    macOS.
 
-The code owner confirmed point 2's `run_by_wrapper` in place of the `manual` he first approved
+The code owner confirmed point 2's `run_by_wrapper` in place of the `manual` first approved
 for compiled tests (2026-12-06, on #588).
 
 ## Enforcement
