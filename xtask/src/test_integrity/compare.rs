@@ -106,9 +106,9 @@ fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
 
 /// The findings for the file gates of `after`, a new test, that `base` holds in a file outside
 /// `tests/` where the base had no test; `tested` holds the files of the base's tests. Such a file
-/// may count as test code only because a module declaration in test code may reach it, by one of
-/// the two forms that the check cannot tell apart, so its gate vouches for nothing. A file gate
-/// that `base` lacks is `compare`'s to report.
+/// counts as test code only because a module declaration in test code may reach it, by one of
+/// the two forms that the check cannot tell apart, or because its own predicate requires `test`;
+/// either way its gate covered no test. A file gate that `base` lacks is `compare`'s to report.
 fn untested_file_gates(base: &Model, tested: &BTreeSet<&str>, after: &Test) -> Vec<Finding> {
     let path = after.spot.path.as_str();
     if is_under_tests(path) || tested.contains(path) {
