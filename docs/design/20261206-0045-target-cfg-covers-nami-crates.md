@@ -72,6 +72,8 @@ and snapshot in `xtask/fixtures/tidy/`. Its registry row lists what it does not 
     checked.
   - a construct built to imitate the `FEATURES` table, which may pass because the rule matches
     tokens. Such a construct is evasion, which review covers (ADR-20261202-1638), not this rule.
+    Ordinary Rust is no such construct: a const generic parameter named `FEATURES`, with
+    attributes or without, is not taken for the table.
 
 ## Alternatives considered
 
