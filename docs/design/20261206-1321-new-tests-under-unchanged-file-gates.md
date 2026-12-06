@@ -5,8 +5,9 @@
 - Amends: ADR-20261202-1021 (point 4) and ADR-20261205-1811 (point 3)
 - Summary: For `cargo xtask test-integrity`, a new test needs no `changes-tests` label for its
   file's own gate, such as `#![cfg(unix)]`, when the base has that gate unchanged and the file
-  is in a Cargo `tests/` directory (not one inside `src/`) or held a test on the base. A file
-  gate that is added or changed, or that stands in a new file, still needs the label.
+  is in a Cargo `tests/` directory (the `tests/` beside a package's `Cargo.toml`) or held a test
+  on the base. A file gate that is added or changed, or that stands in a new file, still needs
+  the label.
 
 ## Context
 
@@ -38,8 +39,9 @@ main. So the first test in a `#[cfg(test)] mod x;` file with no test on main nee
 1. **A new test may stand under an unchanged file gate.** A gate of a new test's own file, from
    the file's inner attributes, needs no label when the base has it at the same place (the same
    file, with the same inner attributes' predicates) and the file is in a Cargo `tests/`
-   directory, below a `tests` directory with no `src` directory above it, or held a test on the
-   base.
+   directory or held a test on the base. A Cargo `tests/` directory is the `tests/` in the
+   directory that holds a package's `Cargo.toml` on the base, for the package nearest above the
+   file.
 2. **Every other gate still counts.** A file gate that is added, changed, or left alone when
    another one of the file's gates is removed, a new file with a gate, and the gates of the
    modules inside the file or of the module declarations above it still need the label on a
@@ -52,7 +54,8 @@ which `new_test` in `compare.rs` reports for a new test. `compare` reports every
 code that the base lacks at the same place, a file gate included; a file's place has a name no
 module can have, so an inline `mod file` cannot stand in for it. `untested_file_gates` in
 `compare.rs` reports the file gates that the base holds for a new test in a file outside a
-Cargo `tests/` directory (`in_cargo_tests`) that held no test on the base. The tests
+Cargo `tests/` directory (`in_cargo_tests`, over the base's manifests) that held no test on the
+base. The tests
 `xtask::test_integrity::tests::new_tests_under_an_unchanged_file_gate` and
 `new_tests_under_other_file_gates_need_the_label` pin the exempt cases and each case that still
 needs the label.
@@ -60,9 +63,10 @@ needs the label.
 ## Consequences
 
 - A test added to a gated file in a Cargo `tests/` directory, such as `crates/a/tests/x.rs`,
-  needs no label, its first one included. A file below a `tests` directory inside `src/`, such
-  as `crates/a/src/tests/x.rs`, is a crate source: the check counts it as test code, but its
-  first test still needs the label.
+  needs no label, its first one included. A file below another directory named `tests`, such
+  as `crates/a/src/tests/x.rs`, `crates/a/benches/tests/x.rs`, or `tests/src/lib.rs` of a
+  package named `tests`, is not in one: the check counts it as test code, but its first test
+  still needs the label.
 - A crate source that held no test on the base still needs the label for its first test,
   whether or not a module declaration in test code reaches it, such as `#[cfg(test)] mod x;`.
   The check counts every file that such a declaration may reach as test code, by both of
