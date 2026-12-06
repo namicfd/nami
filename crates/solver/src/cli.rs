@@ -518,7 +518,7 @@ fn interior_span(extent: AxisExtent) -> Range<u32> {
     assert!(!inactive || extent.ghosts.value() == 0, "an inactive axis has no ghost cells");
     assert!(
         extent.ghosts.value() <= extent.interior.value(),
-        "the periodic fill copies the ghost cells from the interior, which holds as many"
+        "the solver refuses an axis with fewer interior cells than ghost cells"
     );
     let start = extent.ghosts.value();
     start..start + extent.interior.value()
