@@ -480,14 +480,17 @@ fn output_path_set(path: &mut String, directory: &str, number: u32) {
     assert!(path.len() > directory.len() + OUTPUT_PREFIX.len(), "the name follows the directory");
 }
 
-/// The time of the output numbered `number`: `number` output intervals, or the end time when
-/// that is not earlier than the float just below the end time. The output before the end time
-/// is then always more than one float earlier, and never joined to it by a step of an ulp.
-fn output_time(number: u32, interval: f64, end: f64) -> f64 {
-    assert!(interval > 0.0, "the output interval is positive: {interval}");
-    assert!(end > 0.0, "the end time is positive: {end}");
-    let time = f64::from(number) * interval;
-    if time.next_up() >= end { end } else { time }
+impl Intervals {
+    /// The time of the output numbered `number`, in a run that ends at `end`: `number` output
+    /// intervals, or the end time when that is not earlier than the float just below the end
+    /// time. The output before the end time is then always more than one float earlier, and
+    /// never joined to it by a step of an ulp.
+    fn output_time(self, number: u32, end: f64) -> f64 {
+        assert!(self.output > 0.0, "the output interval is positive: {}", self.output);
+        assert!(end > 0.0, "the end time is positive: {end}");
+        let time = f64::from(number) * self.output;
+        if time.next_up() >= end { end } else { time }
+    }
 }
 
 /// The positions of an axis's interior cells.
@@ -629,7 +632,7 @@ where
         let end = self.solver.end_time();
         assert_eq!(self.solver.steps().value(), 0, "a run completes from its initial state");
         for number in 0..OUTPUTS_MAX {
-            let target = output_time(number, self.intervals.output, end);
+            let target = self.intervals.output_time(number, end);
             self.advance_to(target)?;
             self.output_write(number)?;
             if target >= end {
@@ -736,8 +739,8 @@ fn diagnostics_error(directory: &str, error: &io::Error) -> CommandError {
 #[cfg(test)]
 mod tests {
     use super::{
-        Command, CommandReason, DIAGNOSTICS_NAME, OUTPUT_NAME_LONGEST, PATH_BYTES, arguments_parse,
-        output_path_set, output_time,
+        Command, CommandReason, DIAGNOSTICS_NAME, Intervals, OUTPUT_NAME_LONGEST, PATH_BYTES,
+        arguments_parse, output_path_set,
     };
     use crate::time_loop::{OUTPUT_DIRECTORY_BYTES_LIMIT, OUTPUT_NAME_BYTES_MAX};
 
@@ -777,12 +780,14 @@ mod tests {
         let (end, interval) = (0.11_f64, 0.011_f64);
         let tenth = 10.0 * interval;
         assert_eq!(tenth.next_up().to_bits(), end.to_bits(), "the example rounds to just below");
-        let times = [0, 1, 9, 10].map(|number| output_time(number, interval, end).to_bits());
+        let intervals = Intervals { output: interval, diagnostics: 1 };
+        let times = [0, 1, 9, 10].map(|number| intervals.output_time(number, end).to_bits());
         let expected = [0.0, interval, 9.0 * interval, end].map(f64::to_bits);
         assert_eq!(times, expected, "the tenth output is the end time's");
-        let past = output_time(4, 0.25, 1.0);
+        let quarters = Intervals { output: 0.25, diagnostics: 1 };
+        let past = quarters.output_time(4, 1.0);
         assert_eq!(past.to_bits(), 1.0_f64.to_bits(), "a multiple at the end is the end");
-        assert_eq!(output_time(5, 0.25, 1.0).to_bits(), 1.0_f64.to_bits(), "no time past the end");
+        assert_eq!(quarters.output_time(5, 1.0).to_bits(), 1.0_f64.to_bits(), "none past the end");
     }
 
     // Goal: the command line is a command, one configuration and any `--set key=value`, before
