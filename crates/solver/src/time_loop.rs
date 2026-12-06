@@ -567,37 +567,8 @@ impl<P: Problem> Solver<P> {
     /// Why the CFL time step ν Δx / s is not a positive finite number, naming what to change.
     fn time_step_refusal(&self) -> String {
         assert!(self.time_step_cfl().is_none(), "the CFL time step is not positive and finite");
-        let speed = self.signal_speed_max_now();
         let Settings { courant, spacing, .. } = self.settings;
-        assert!(courant > 0.0, "the Courant number is positive");
-        if speed <= 0.0 {
-            return format!(
-                "the largest signal speed is zero, so the time step ν Δx / s at time.courant = \
-                 {courant:e} is unbounded; give the problem a signal speed that is not zero"
-            );
-        }
-        if speed.is_infinite() {
-            return format!(
-                "the largest signal speed is infinite, so the time step ν Δx / s is zero at \
-                 time.courant = {courant:e} and at any other; the state holds a value whose \
-                 signal speed overflows"
-            );
-        }
-        let time_step = courant * spacing / speed;
-        if time_step.is_infinite() {
-            assert!(time_step > 0.0, "a time step of positive factors overflows upwards");
-            format!(
-                "the time step ν Δx / s = {courant:e} × {spacing:e} / {speed:e} overflows; the \
-                 largest signal speed is too small to step with"
-            )
-        } else {
-            assert!(time_step.is_finite(), "a positive speed gives a time step that is a number");
-            assert!(time_step <= 0.0, "a finite positive time step is not refused");
-            format!(
-                "the time step ν Δx / s = {courant:e} × {spacing:e} / {speed:e} rounds to zero; \
-                 raise time.courant = {courant:e}"
-            )
-        }
+        time_step_refusal_of(CflFactors { speed: self.signal_speed_max_now(), courant, spacing })
     }
 
     /// The largest signal speed of the state along the active axis and the CFL time step
@@ -1275,6 +1246,53 @@ fn fluxes_apply<C: Combination>(
         }
     }
 }
+
+/// The factors of the CFL time step ν Δx / s.
+#[derive(Clone, Copy, Debug)]
+struct CflFactors {
+    /// The largest signal speed s.
+    speed: f64,
+    /// The Courant number ν, positive.
+    courant: f64,
+    /// The cell length Δx along the active axis, positive.
+    spacing: f64,
+}
+
+/// Why the CFL time step of `factors` is not a positive finite number, naming what to change.
+fn time_step_refusal_of(factors: CflFactors) -> String {
+    let CflFactors { speed, courant, spacing } = factors;
+    assert!(courant > 0.0, "the Courant number is positive");
+    assert!(spacing > 0.0, "the spacing is positive");
+    if speed <= 0.0 {
+        return format!(
+            "the largest signal speed is zero, so the time step ν Δx / s at time.courant = \
+             {courant:e} is unbounded; give the problem a signal speed that is not zero"
+        );
+    }
+    if speed.is_infinite() {
+        return format!(
+            "the largest signal speed is infinite, so the time step ν Δx / s is zero at \
+             time.courant = {courant:e} and at any other; a value of the state or of the \
+             parameters makes the signal speed overflow"
+        );
+    }
+    let time_step = courant * spacing / speed;
+    if time_step.is_infinite() {
+        assert!(time_step > 0.0, "a time step of positive factors overflows upwards");
+        format!(
+            "the time step ν Δx / s = {courant:e} × {spacing:e} / {speed:e} overflows; the \
+             largest signal speed is too small to step with"
+        )
+    } else {
+        assert!(time_step.is_finite(), "a positive speed gives a time step that is a number");
+        assert!(time_step <= 0.0, "a finite positive time step is not refused");
+        format!(
+            "the time step ν Δx / s = {courant:e} × {spacing:e} / {speed:e} rounds to zero; \
+             raise time.courant = {courant:e}"
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use core::marker::PhantomData;
@@ -1845,6 +1863,19 @@ mod tests {
         let initialised = init_with::<AdvectionDonorCellLlf>(run, &averages, &[&accepted]);
         let solver = initialised.expect("a directory below the limit is accepted");
         assert_eq!(solver.output_directory().len(), short, "the directory is kept");
+    }
+
+    // Goal: an infinite largest signal speed is refused as infinite, not with advice to raise
+    // time.courant, which no Courant number would help; no configuration of advection reaches it,
+    // since its speed is a velocity that the configuration keeps finite.
+    #[test]
+    fn an_infinite_signal_speed_is_refused_as_infinite() {
+        let factors = super::CflFactors { speed: f64::INFINITY, courant: 0.45, spacing: 0.25 };
+        let message = super::time_step_refusal_of(factors);
+        let start = "the largest signal speed is infinite, so the time step ν Δx / s is zero at \
+                     time.courant = 4.5e-1 and at any other";
+        assert!(message.starts_with(start), "{message}");
+        assert!(!message.contains("raise time.courant"), "{message}");
     }
 
     // Goal: the check on a problem's schema finds every solver key, and misses one that lacks.
