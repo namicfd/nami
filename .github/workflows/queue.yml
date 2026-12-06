@@ -105,8 +105,8 @@ jobs:
         run: rustup toolchain install
       - name: Fetch main
         run: git fetch --quiet --no-tags --depth=1 origin main:refs/remotes/origin/main
-      - name: Build xtask
-        run: cargo build --quiet --locked --package xtask
+      - name: Build xtask and agent-token
+        run: cargo build --quiet --locked --package xtask --package agent-token
       # The secret is in this step's environment only. Later steps' processes never have it in
       # theirs: they get the file, which is deleted as soon as the token is minted.
       - name: Write the CI app's key
@@ -132,7 +132,7 @@ jobs:
           key="${RUNNER_TEMP}/nami-ci.pem"
           trap 'rm -f "${key}"' EXIT
           NAMI_FILING_TOKEN=$(NAMI_CI_KEY="${key}" NAMI_AGENT_REPO="${GITHUB_REPOSITORY}" \
-            xtask/agent-token.sh)
+            target/debug/agent-token)
           # The key file is gone before xtask starts.
           rm -f "${key}"
           echo "::add-mask::${NAMI_FILING_TOKEN}"

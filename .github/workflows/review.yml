@@ -396,8 +396,8 @@ jobs:
           persist-credentials: false
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - name: Build xtask
-        run: cargo build --quiet --locked --package xtask
+      - name: Build xtask and agent-token
+        run: cargo build --quiet --locked --package xtask --package agent-token
       - uses: actions/download-artifact@v8
         if: env.KIND == 'ai'
         continue-on-error: true
@@ -442,7 +442,7 @@ jobs:
           key="${RUNNER_TEMP}/reviewer.pem"
           trap 'rm -f "${key}"' EXIT
           NAMI_REVIEW_TOKEN=$(NAMI_REVIEWER_KEY="${key}" NAMI_AGENT_REPO="${GITHUB_REPOSITORY}" \
-            NAMI_AGENT_PERMISSIONS="${permissions}" xtask/agent-token.sh)
+            NAMI_AGENT_PERMISSIONS="${permissions}" target/debug/agent-token)
           # The key file is gone before xtask starts.
           rm -f "${key}"
           echo "::add-mask::${NAMI_REVIEW_TOKEN}"
