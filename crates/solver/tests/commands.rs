@@ -1,0 +1,238 @@
+//! The commands `run` and `check`, driven in process through `solver::cli::execute` with a
+//! problem of this file: linear advection of a step along x.
+
+use std::path::{Path, PathBuf};
+use std::{env, fs, process};
+
+use base::index::CellIndex;
+use base::rows::{RowPosition, VariableIndex};
+use kernels::advection::AdvectionParameters;
+use mesh::block::BlockMut;
+use solver::cli::{KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Status, execute};
+use solver::config::{Config, Input, Key, Kind};
+use solver::output;
+use solver::problem::{AdvectionDonorCellLlf, Problem};
+use solver::time_loop::{
+    InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
+    KEY_OUTPUT_DIRECTORY,
+};
+
+/// The speed along x.
+const KEY_SPEED: Key =
+    Key { name: "advection.speed", kind: Kind::Speed, meaning: "the speed along x" };
+
+/// The keys of the solver, of the command line, and the speed.
+const SCHEMA: [Key; 10] = [
+    KEY_CELLS_X,
+    KEY_CELLS_Y,
+    KEY_CELLS_Z,
+    KEY_COURANT,
+    KEY_END,
+    KEY_BUDGET,
+    KEY_OUTPUT_DIRECTORY,
+    KEY_OUTPUT_INTERVAL,
+    KEY_DIAGNOSTICS_INTERVAL,
+    KEY_SPEED,
+];
+
+/// The cells along x of the test configurations.
+const CELLS: u32 = 16;
+
+/// Linear advection along x of a step: 1 in the lower half of the cells, 0 in the upper.
+#[derive(Debug)]
+struct Step;
+
+impl Problem for Step {
+    type Combination = AdvectionDonorCellLlf;
+
+    const SCHEMA: &'static [Key] = &SCHEMA;
+
+    fn parameters(&self, config: &Config) -> Result<AdvectionParameters, InitError> {
+        let speed = config.float(KEY_SPEED.name);
+        assert!(speed > 0.0, "the test configurations move the step along +x: {speed}");
+        Ok(AdvectionParameters { velocity: [speed, 0.0, 0.0] })
+    }
+
+    fn initial_conditions(&self, _parameters: &AdvectionParameters, block: &mut BlockMut<'_>) {
+        assert_eq!(block.layout().variables().value(), 1, "advection has one variable");
+        let extents = block.layout().shape().extents();
+        let ghosts = extents.row.ghosts.to_usize();
+        let interior = extents.row.interior.to_usize();
+        let position = RowPosition { along_y: CellIndex::new(0), along_z: CellIndex::new(0) };
+        let row = block.state_mut().row_mut(VariableIndex::new(0), position);
+        assert_eq!(extents.row.interior.value(), CELLS, "the configurations set {CELLS} cells");
+        let cells = row.get_mut(ghosts..ghosts + interior).expect("the interior is in the row");
+        for (number, cell) in cells.iter_mut().enumerate() {
+            *cell = if 2 * number < interior { 1.0 } else { 0.0 };
+        }
+    }
+}
+
+/// A fresh, empty directory for one test, named after it and the process.
+fn scratch(test: &str) -> PathBuf {
+    let directory = env::temp_dir().join(format!("nami-commands-{}-{test}", process::id()));
+    if directory.exists() {
+        fs::remove_dir_all(&directory).expect("an old scratch directory can be removed");
+    }
+    fs::create_dir_all(&directory).expect("the scratch directory can be created");
+    assert!(directory.is_dir(), "the scratch directory exists: {}", directory.display());
+    let entries = fs::read_dir(&directory).expect("the scratch directory can be listed");
+    assert_eq!(entries.count(), 0, "the scratch directory starts empty");
+    directory
+}
+
+/// The values that the test configurations vary, as their text.
+#[derive(Clone, Copy, Debug)]
+struct Values<'text> {
+    /// The Courant number.
+    courant: &'text str,
+    /// The output interval.
+    interval: &'text str,
+}
+
+/// A configuration of [`Step`] that writes its outputs to `outputs`, with the Courant number
+/// and the output interval of `values`.
+fn configuration(outputs: &Path, values: Values<'_>) -> String {
+    let Values { courant, interval } = values;
+    assert!(!courant.is_empty(), "the configuration has a Courant number");
+    assert!(outputs.is_absolute(), "the outputs go to a scratch directory: {}", outputs.display());
+    format!(
+        "[mesh]\ncells_x = {CELLS}\ncells_y = 1\ncells_z = 1\n\n\
+         [time]\ncourant = {courant}\nend = 1.0\n\n\
+         [memory]\nbudget_bytes = 1048576\n\n\
+         [output]\ndirectory = \"{}\"\ntime_interval = {interval}\n\n\
+         [diagnostics]\nstep_interval = 2\n\n\
+         [advection]\nspeed = 1.0\n",
+        outputs.display()
+    )
+}
+
+/// Runs `arguments` in process, and returns the status, stdout and stderr.
+fn command(arguments: &[&str]) -> (Status, String, String) {
+    let mut report = Vec::new();
+    let mut errors = Vec::new();
+    let status = execute(Step, arguments, &mut report, &mut errors);
+    assert_eq!(
+        status == Status::Failure,
+        !errors.is_empty(),
+        "a failure, and only one, writes an error"
+    );
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).expect("the streams are UTF-8");
+    assert!(errors.is_empty() || report.is_empty(), "a command that fails reports nothing");
+    (status, text(report), text(errors))
+}
+
+/// The value of `key` in a line of diagnostics, as its text.
+fn field<'line>(line: &'line str, key: &str) -> &'line str {
+    let start = line.find(&format!("\"{key}\":")).expect("the line holds the key") + key.len() + 3;
+    let rest = line.get(start..).expect("the value follows the key");
+    let value = rest.split([',', '}']).next().expect("the value ends at a comma or a brace");
+    assert!(!value.is_empty(), "the key {key} has a value in {line}");
+    value
+}
+
+// Goal: `run` reads the configuration and its `--set`, writes an output at time 0, at each
+// multiple of the output interval and at the end time, each with the time, the steps, the
+// combination and the resolved configuration in its header, and writes a line of diagnostics
+// every second step and after the last, whose conservation total stays the step's mass, 1/2.
+#[test]
+fn run_writes_outputs_and_diagnostics() {
+    let directory = scratch("run");
+    let outputs = directory.join("outputs");
+    let file = directory.join("step.toml");
+    fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval: "0.1" }))
+        .expect("the configuration is written");
+    let path = file.to_str().expect("the path is UTF-8");
+    let (status, report, errors) = command(&["run", path, "--set", "time.end=0.25"]);
+    assert_eq!(errors, "", "nothing goes to stderr");
+    assert_eq!(status, Status::Success, "the run succeeds");
+    assert!(report.starts_with(&format!("{path}: reached time 2.5e-1 in ")), "{report}");
+    assert_eq!(report.lines().count(), 1, "the report is one line: {report}");
+
+    let times = [0.0, 0.1, 0.2, 0.25_f64];
+    let mut steps_before = None;
+    for (number, time) in times.iter().enumerate() {
+        let read = output::read(&outputs.join(format!("output-{number:05}.nami")));
+        let header = read.expect("the output reads back").header;
+        assert_eq!(header.time.to_bits(), time.to_bits(), "output {number} is at {time}");
+        assert!(steps_before.is_none_or(|before| header.steps > before), "steps increase");
+        steps_before = Some(header.steps);
+        assert!(header.combination.contains("AdvectionDonorCellLlf"), "{}", header.combination);
+        assert!(header.configuration.contains("end = 0.25\n"), "{}", header.configuration);
+    }
+    let fifth = outputs.join(format!("output-{:05}.nami", times.len()));
+    assert!(!fifth.exists(), "no output follows the end time's");
+    let steps_end = steps_before.expect("an output was read");
+    assert!(report.ends_with(&format!(" {steps_end} steps; outputs in {}\n", outputs.display())));
+
+    let diagnostics = fs::read_to_string(outputs.join("diagnostics.jsonl"))
+        .expect("the diagnostics file is written");
+    let lines: Vec<&str> = diagnostics.lines().collect();
+    let expected = steps_end.div_ceil(2);
+    assert_eq!(u64::try_from(lines.len()).ok(), Some(expected), "{diagnostics}");
+    for (line, step) in lines.iter().zip((2..).step_by(2)) {
+        let written: u64 = field(line, "step").parse().expect("the step is an integer");
+        assert_eq!(written, step.min(steps_end), "{line}");
+        let total: f64 = field(line, "u").parse().expect("the total is a float");
+        assert!((total - 0.5).abs() < 1.0e-14, "the mass of the step stays 1/2: {line}");
+    }
+    let last = lines.last().expect("a line of diagnostics is written");
+    assert_eq!(field(last, "time"), "2.5e-1", "the last line is at the end time: {last}");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: `check` refuses a value that the solver refuses, a Courant number above 1, and one that
+// only the command line reads, an output interval of 0, each with one `ERROR` line that names
+// the file and the key, and it writes nothing: no report, and no output directory.
+#[test]
+fn check_reports_a_bad_config_without_running() {
+    let directory = scratch("check-bad");
+    let outputs = directory.join("outputs");
+    let cases = [("1.5", "0.25", "time.courant"), ("0.5", "0.0", "output.time_interval")];
+    for (courant, interval, key) in cases {
+        let file = directory.join("bad.toml");
+        fs::write(&file, configuration(&outputs, Values { courant, interval }))
+            .expect("the configuration is written");
+        let path = file.to_str().expect("the path is UTF-8");
+        let (status, report, errors) = command(&["check", path]);
+        assert_eq!(status, Status::Failure, "check refuses {key}");
+        assert_eq!(report, "", "check reports nothing on stdout for {key}");
+        assert!(errors.starts_with(&format!("ERROR {path}")), "it names the file: {errors}");
+        assert!(errors.contains(key), "it names the key: {errors}");
+        assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+        assert!(!outputs.exists(), "check creates no output directory");
+    }
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: `check` of a valid configuration reports it valid on stdout and creates nothing, and
+// a missing configuration file is one `ERROR` line that names it.
+#[test]
+fn check_accepts_a_valid_config_and_writes_nothing() {
+    let directory = scratch("check-good");
+    let outputs = directory.join("outputs");
+    let file = directory.join("good.toml");
+    fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval: "0.25" }))
+        .expect("the configuration is written");
+    let path = file.to_str().expect("the path is UTF-8");
+    let (status, report, errors) = command(&["check", path]);
+    assert_eq!((status, errors.as_str()), (Status::Success, ""), "the configuration is valid");
+    assert_eq!(report, format!("{path}: valid\n"), "check says so");
+    assert!(!outputs.exists(), "check creates no output directory");
+
+    let missing = directory.join("missing.toml");
+    let missing_path = missing.to_str().expect("the path is UTF-8");
+    let (status_missing, _, errors_missing) = command(&["run", missing_path]);
+    assert_eq!(status_missing, Status::Failure, "a missing file fails");
+    assert!(errors_missing.starts_with(&format!("ERROR {missing_path}: ")), "{errors_missing}");
+    let config = Config::parse(
+        Input {
+            file: path,
+            text: &configuration(&outputs, Values { courant: "0.5", interval: "0.25" }),
+            overrides: &[],
+        },
+        &SCHEMA,
+    );
+    assert!(config.is_ok(), "the test's configuration holds every key of its schema");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}

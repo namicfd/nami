@@ -365,7 +365,7 @@
         "solver::commands::run_writes_outputs_and_diagnostics",
         "solver::commands::check_reports_a_bad_config_without_running"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-restart",
