@@ -56,7 +56,7 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           key="${RUNNER_TEMP}/nami-ci.pem"
-          NAMI_FILING_TOKEN=$(NAMI_CI_KEY="${key}" xtask/agent-token.sh)
+          NAMI_FILING_TOKEN=$(NAMI_CI_KEY="${key}" target/debug/agent-token)
           rm -f "${key}"
           export NAMI_FILING_TOKEN
           cargo xtask queue failed --run "${RUN_ID}"

@@ -8,9 +8,9 @@ the rules; this file holds what follows from them in practice.
 Check each PR yourself, every time, right before you ping:
 
 ```sh
-GH_TOKEN=$(xtask/agent-token.sh) gh pr view <n> --json headRefOid,isDraft,mergeable,mergeStateStatus,reviewDecision
-GH_TOKEN=$(xtask/agent-token.sh) gh api --paginate 'repos/namicfd/nami/pulls/<n>/reviews?per_page=100' --jq '.[] | {user: .user.login, state, commit_id}'
-GH_TOKEN=$(xtask/agent-token.sh) gh pr checks <n>
+GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr view <n> --json headRefOid,isDraft,mergeable,mergeStateStatus,reviewDecision
+GH_TOKEN=$(cargo run -q --locked -p agent-token) gh api --paginate 'repos/namicfd/nami/pulls/<n>/reviews?per_page=100' --jq '.[] | {user: .user.login, state, commit_id}'
+GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr checks <n>
 ```
 
 These print each review's author, state and commit, and no body, so no untrusted text is
@@ -81,9 +81,9 @@ decision.
   These two cases, and parking, are the only toggles left (ADR-20261204-0724, point 1):
 
   ```sh
-  GH_TOKEN=$(xtask/agent-token.sh) gh pr ready --undo <n>
+  GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr ready --undo <n>
   # wait about 90 s
-  GH_TOKEN=$(xtask/agent-token.sh) gh pr ready <n>
+  GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr ready <n>
   ```
 - **It settles a thread** when the head fixes it, when a reply shows the finding is wrong, or
   when a code owner decides on the PR (ADR-20261129-1954):
@@ -115,7 +115,7 @@ decision.
   drops for this needs a merge of `main`, which dismisses its approvals.
 - **Two open PRs that share an ADR ID:** the older PR keeps it and the newer one moves
   (ADR-20261128-1856, point 4). Check which is older before you tell one to move.
-  `GH_TOKEN=$(xtask/agent-token.sh) cargo xtask queue clashes --pr <n>` names the next free
+  `GH_TOKEN=$(cargo run -q --locked -p agent-token) cargo xtask queue clashes --pr <n>` names the next free
   minute.
 - **A queue ejection from GitHub's artifact egress limit** (HTTP 503) is not the PR's fault:
   queue it again, with no push.

@@ -1,0 +1,17 @@
+[package]
+name = "agent-token"
+description = "Mints the GitHub App tokens that nami's bots act with (ADR-0023, ADR-20261206-1451)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# Tooling-only dependencies, allowed by ADR-20261206-1451. Never used by nami crates.
+# `rsa` re-exports the `sha2` it signs with; `base64ct` is already one of its dependencies.
+[dependencies]
+base64ct = { version = "=1.8.3", default-features = false, features = ["alloc"] }
+rsa = { version = "=0.10.0", default-features = false, features = ["encoding", "pkcs1v15"] }

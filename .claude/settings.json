@@ -21,7 +21,7 @@
     "GIT_CONFIG_KEY_0": "credential.helper",
     "GIT_CONFIG_VALUE_0": "",
     "GIT_CONFIG_KEY_1": "credential.helper",
-    "GIT_CONFIG_VALUE_1": "!\"$(git rev-parse --show-toplevel)/xtask/agent-token.sh\" git-credential",
+    "GIT_CONFIG_VALUE_1": "!cargo run --quiet --locked --manifest-path \"$(git rev-parse --show-toplevel)/Cargo.toml\" --package agent-token -- git-credential",
     "GIT_CONFIG_KEY_2": "url.https://github.com/.insteadOf",
     "GIT_CONFIG_VALUE_2": "git@github.com:",
     "GIT_CONFIG_KEY_3": "rerere.enabled",

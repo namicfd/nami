@@ -36,7 +36,7 @@ follow AGENTS.md and the ADRs, and tell the maintainer about the conflict.
   small check such as reading one web page. Don't use the in-process Agent tool for this work:
   the maintainer once stopped such a run and reminded the supervisor to delegate.
 - **You may read state yourself:**
-  - `gh` with the `GH_TOKEN=$(xtask/agent-token.sh)` prefix;
+  - `gh` with the `GH_TOKEN=$(cargo run -q --locked -p agent-token)` prefix;
   - `mcp__paseo__list_agents` and `get_agent_activity`;
   - `cargo xtask task ready`, and `cargo xtask issue show <n>` with the same prefix;
   - your memory.
@@ -68,12 +68,12 @@ follow AGENTS.md and the ADRs, and tell the maintainer about the conflict.
 2. **List the agents:** `mcp__paseo__list_agents` and `mcp__paseo__list_pending_permissions`. For
    each agent that finished or errored, read its last report with `get_agent_activity`.
 3. **List the open PRs:**
-   `GH_TOKEN=$(xtask/agent-token.sh) gh pr list --state open --json number,title,isDraft,headRefOid,reviewDecision,mergeStateStatus`.
+   `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr list --state open --json number,title,isDraft,headRefOid,reviewDecision,mergeStateStatus`.
    Check every PR that might wait on the maintainer, as in `github.md`, "Before you ask for an
    approval".
-4. **Check `main`'s CI:** `GH_TOKEN=$(xtask/agent-token.sh) gh run list --branch main --limit 5`.
+4. **Check `main`'s CI:** `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh run list --branch main --limit 5`.
    A red `main` comes before everything else: start an agent on it.
-5. **Find ready work:** `GH_TOKEN=$(xtask/agent-token.sh) cargo xtask task ready`.
+5. **Find ready work:** `GH_TOKEN=$(cargo run -q --locked -p agent-token) cargo xtask task ready`.
 6. **Check whether it is time to promote lessons** (see "Self-improvement").
 7. **Report:** the state in a few lines, then `## Waiting on you` and `## Not waiting on you`
    (`reporting.md`). Then start the work you decided on.

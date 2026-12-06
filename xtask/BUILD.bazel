@@ -67,7 +67,6 @@ xtask_test(
 
 # Integration tests: one binary per file in tests/, with the data it reads.
 INTEGRATION = {
-    "agent_token": ["agent-token.sh", "//:.claude/settings.json"],
     "bazel_hermetic": ["//bazel:checkout_test.sh", "//bazel:xtask_test.sh"],
     "checkout": [],
     "ci_gate_recipes": ["//:workflows", "//:justfile", "//bazel:check-full.sh"],
