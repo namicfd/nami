@@ -1,5 +1,5 @@
-//! The command line of a problem binary: `run <config>` and `check <config>`, each with
-//! `--set key=value` overrides (ADR-0041, point 2).
+//! The command line of a problem binary: `run <config>`, `check <config>` and
+//! `restart <checkpoint>`, each with `--set key=value` overrides (ADR-0041, point 2).
 //!
 //! A problem crate is a binary whose `main` calls [`main`] with its problem (ADR-0037):
 //!
@@ -14,6 +14,13 @@
 //!   `diagnostics.step_interval` steps, and after the last step. A file of an earlier run in the
 //!   directory is replaced when this run writes the same name, and left as it is when it does not:
 //!   a shorter run leaves the earlier run's later outputs, so give each run a directory of its own.
+//! - `restart <checkpoint>` goes on from an output of an earlier run (`crate::restart`). It reads
+//!   the configuration from the output's header, with the `--set`s over it: `--set time.end=<time>`
+//!   runs a run that was stopped at its end time on to a later one, and `--set
+//!   output.directory=<directory>` writes somewhere else. It refuses a checkpoint whose build
+//!   differs in a field that affects bits, unless given `--allow-different-build`, and one whose
+//!   blocks differ from the configuration's. It writes the outputs that the uninterrupted run
+//!   writes after the checkpoint's time, with the same numbers, and appends to the diagnostics.
 //!
 //! An output holds each block with its ghost cells (`crate::output`). The solver fills them only
 //! within a step, from the state before its update, so each output fills the ghost cells of its
@@ -27,19 +34,19 @@
 //! (`crate::diagnostics`) and exits with a failure. [`execute`] runs a command in process, with
 //! its own streams, for tests.
 //!
-//! **Allocation.** [`Run::init`] allocates everything the run needs: the solver, the output
-//! writer, a path buffer of [`PATH_BYTES`] for the files' paths, the diagnostics' buffers, and
-//! the scratch arrays that an output and a line of totals are gathered in. [`Run::complete`]
-//! then allocates nothing unless it fails (ADR-0003). Each file name is at most
-//! [`OUTPUT_NAME_BYTES_MAX`] bytes, so that every path fits the buffer and stays under the 384
-//! bytes that `crate::output` opens without allocating.
+//! **Allocation.** [`Run::init`] and [`Run::init_restart`] allocate everything the run needs: the
+//! solver, the output writer, a path buffer of [`PATH_BYTES`] for the files' paths, the
+//! diagnostics' buffers, and the scratch arrays that an output and a line of totals are gathered
+//! in. [`Run::complete`] then allocates nothing unless it fails (ADR-0003). Each file name is at
+//! most [`OUTPUT_NAME_BYTES_MAX`] bytes, so that every path fits the buffer and stays under the
+//! `crate::output::PATH_BYTES_LIMIT` bytes that `crate::output` opens without allocating.
 
 use core::any::type_name;
 use core::fmt::{self, Write as _};
 use core::ops::Range;
 use std::env;
 use std::error::Error;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -53,8 +60,9 @@ use mesh::ghost::PeriodicFill;
 use crate::build_fields::BuildFields;
 use crate::config::{Config, ConfigError, Input, Key, Kind};
 use crate::diagnostics::{ErrorWriter, StepRecord, StepWriter, conservation_total};
-use crate::output::{self, BlockNumber, OutputError, Writer};
+use crate::output::{self, BlockNumber, OutputError, Provenance, RESULTS_VERSION, Writer};
 use crate::problem::{Problem, SystemOf, Variables};
+use crate::restart::{self, Checkpoint, DifferentBuild, Running};
 use crate::time_loop::{
     InitError, OUTPUT_DIRECTORY_BYTES_LIMIT, OUTPUT_NAME_BYTES_MAX, SOLVER_KEYS, STEPS_MAX, Solver,
     StepError, schema_holds_solver_keys,
@@ -100,8 +108,12 @@ pub const PATH_BYTES: u32 = OUTPUT_DIRECTORY_BYTES_LIMIT + OUTPUT_NAME_BYTES_MAX
 const OUTPUTS_MAX: u32 = u32::MAX;
 
 /// What the usage error says, after what was wrong.
-const USAGE: &str =
-    "usage: run <config> [--set key=value]... or check <config> [--set key=value]...";
+const USAGE: &str = "usage: run <config> [--set key=value]... or check <config> [--set \
+                     key=value]... or restart <checkpoint> [--set key=value]... \
+                     [--allow-different-build]";
+
+/// The option of `restart` that accepts a checkpoint of a different build.
+const ALLOW_DIFFERENT_BUILD: &str = "--allow-different-build";
 
 /// The names that diagnostics give an equation system's variables, in variable order.
 pub trait VariableNames: Variables {
@@ -144,6 +156,9 @@ pub enum CommandReason {
     Step,
     /// An output, the diagnostics file or the output directory could not be written.
     Write,
+    /// A restart's checkpoint was written by a build that differs in a field that affects bits,
+    /// and `--allow-different-build` was not given (`crate::restart`).
+    Build,
 }
 
 /// The command that the command line asks for.
@@ -153,6 +168,8 @@ enum Command {
     Run,
     /// Validate without running.
     Check,
+    /// Go on from a checkpoint to the end time.
+    Restart,
 }
 
 /// The command line, read.
@@ -160,10 +177,32 @@ enum Command {
 struct Arguments<'text> {
     /// The command.
     command: Command,
-    /// The configuration file's path.
+    /// The configuration file's path, or the checkpoint's for a restart.
     file: &'text str,
     /// The `key=value` text of each `--set`, in order.
     overrides: Box<[&'text str]>,
+    /// Whether a restart accepts a checkpoint of a different build: only a restart may.
+    allow_different_build: bool,
+}
+
+/// The time a run has reached and the time it ends at.
+#[derive(Clone, Copy, Debug)]
+struct Times {
+    /// The simulation time reached: finite and not negative.
+    reached: f64,
+    /// The end time: positive and finite.
+    end: f64,
+}
+
+/// How a run starts: what its first output is, and whether its diagnostics replace a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Start {
+    /// From the initial conditions: the first output is at time 0, and the diagnostics file is
+    /// replaced.
+    Fresh,
+    /// From a checkpoint: the first output is the first after its time, and the diagnostics are
+    /// appended to the file.
+    Restart,
 }
 
 /// The intervals of a run's outputs and diagnostics, checked.
@@ -199,6 +238,9 @@ where
     cells: Box<[f64]>,
     /// The conservation total of each variable, for a line of diagnostics.
     totals: Box<[f64]>,
+    /// The number of the first output to write: 0, or after a restart the first output after
+    /// the checkpoint's time.
+    output_first: u32,
 }
 
 impl<P: Problem> fmt::Debug for Run<P>
@@ -327,7 +369,7 @@ pub fn schema_holds_cli_keys(schema: &[Key]) -> bool {
     CLI_KEYS.iter().all(|key| schema.contains(key))
 }
 
-/// Reads the arguments and the configuration, and runs the command.
+/// Reads the arguments, runs the command, and writes its report.
 fn command_run<P, Report>(
     problem: P,
     arguments: &[&str],
@@ -339,6 +381,46 @@ where
     Report: Write,
 {
     let parsed = arguments_parse(arguments)?;
+    let line = match parsed.command {
+        Command::Run | Command::Check => configured(problem, &parsed)?,
+        Command::Restart => restarted(problem, &parsed)?,
+    };
+    assert!(!line.is_empty(), "every command reports");
+    assert!(!line.contains('\n'), "the report is one line");
+    writeln!(report, "{line}").map_err(|error| {
+        CommandError::new(CommandReason::Write, format!("stdout: {error}: check the stream"))
+    })
+}
+
+/// The error of `file` that the solver or the command line refused with `message`: the
+/// message, after the file's path.
+fn refused_in(file: &str, message: &str) -> CommandError {
+    assert!(!file.is_empty(), "the arguments name the file");
+    CommandError::new(CommandReason::Configuration, format!("{}: {message}", echo(file)))
+}
+
+/// `error`, with the path of `file` before its message when it is a refused configuration,
+/// whose message the solver or the command line wrote without a path.
+fn named_in(file: &str, error: CommandError) -> CommandError {
+    assert!(!error.message.is_empty(), "a command error has a message");
+    match error.reason {
+        CommandReason::Configuration => refused_in(file, &error.message),
+        CommandReason::Usage
+        | CommandReason::Read
+        | CommandReason::Step
+        | CommandReason::Write
+        | CommandReason::Build => error,
+    }
+}
+
+/// Reads the configuration and runs `run` or `check`, and returns the report.
+fn configured<P>(problem: P, parsed: &Arguments<'_>) -> Result<String, CommandError>
+where
+    P: Problem,
+    SystemOf<P::Combination>: VariableNames,
+{
+    assert_ne!(parsed.command, Command::Restart, "a restart reads a checkpoint");
+    assert!(!parsed.allow_different_build, "only a restart allows a different build");
     let text = fs::read_to_string(parsed.file).map_err(|error| {
         let message = format!(
             "{}: {error}: check that the path names a configuration file that you may read",
@@ -348,38 +430,73 @@ where
     })?;
     let input = Input { file: parsed.file, text: &text, overrides: &parsed.overrides };
     let config = Config::parse(input, P::SCHEMA)?;
-    let refused = |message: &str| {
-        CommandError::new(CommandReason::Configuration, format!("{}: {message}", echo(parsed.file)))
+    if parsed.command == Command::Check {
+        let solver = Solver::init(&config, problem)
+            .map_err(|error| refused_in(parsed.file, &error.message))?;
+        assert_eq!(solver.steps().value(), 0, "a check takes no step");
+        let Intervals { .. } = intervals_read(&config, solver.end_time())
+            .map_err(|message| refused_in(parsed.file, &message))?;
+        return Ok(format!("{}: valid", echo(parsed.file)));
+    }
+    let run = Run::init(&config, problem).map_err(|error| named_in(parsed.file, error))?;
+    let directory = Box::<str>::from(run.solver.output_directory());
+    let (time, steps) = run.complete()?;
+    Ok(format!(
+        "{}: reached time {time:e} in {steps} steps; outputs in {}",
+        echo(parsed.file),
+        echo(&directory)
+    ))
+}
+
+/// Opens the checkpoint, reads its configuration with the `--set`s, and runs on from it to the
+/// end time (`crate::restart`), and returns the report.
+fn restarted<P>(problem: P, parsed: &Arguments<'_>) -> Result<String, CommandError>
+where
+    P: Problem,
+    SystemOf<P::Combination>: VariableNames,
+{
+    assert_eq!(parsed.command, Command::Restart, "a restart reads a checkpoint");
+    let build = BuildFields::current();
+    let running = Running {
+        results_version: RESULTS_VERSION,
+        build: &build,
+        combination: type_name::<P::Combination>(),
     };
-    let line = match parsed.command {
-        Command::Check => {
-            let solver = Solver::init(&config, problem).map_err(|error| refused(&error.message))?;
-            assert_eq!(solver.steps().value(), 0, "a check takes no step");
-            let Intervals { .. } =
-                intervals_read(&config, solver.end_time()).map_err(|message| refused(&message))?;
-            format!("{}: valid", echo(parsed.file))
-        }
-        Command::Run => {
-            let run = Run::init(&config, problem).map_err(|error| match error.reason {
-                CommandReason::Configuration => refused(&error.message),
-                CommandReason::Usage
-                | CommandReason::Read
-                | CommandReason::Step
-                | CommandReason::Write => error,
-            })?;
-            let directory = Box::<str>::from(run.solver.output_directory());
-            let (time, steps) = run.complete()?;
-            format!(
-                "{}: reached time {time:e} in {steps} steps; outputs in {}",
-                echo(parsed.file),
-                echo(&directory)
-            )
-        }
+    let different_build = if parsed.allow_different_build {
+        DifferentBuild::Allowed
+    } else {
+        DifferentBuild::Refused
     };
-    assert!(!line.contains('\n'), "the report is one line");
-    writeln!(report, "{line}").map_err(|error| {
-        CommandError::new(CommandReason::Write, format!("stdout: {error}: check the stream"))
-    })
+    let checkpoint =
+        restart::open(Path::new(parsed.file), running, different_build).map_err(|error| {
+            let reason = match error.reason {
+                restart::Reason::Read => CommandReason::Read,
+                restart::Reason::Build => CommandReason::Build,
+            };
+            CommandError::new(reason, error.message.into_string())
+        })?;
+    let header = &checkpoint.output.header;
+    let input =
+        Input { file: parsed.file, text: &header.configuration, overrides: &parsed.overrides };
+    let config = Config::parse(input, P::SCHEMA)?;
+    let start = (header.time, checkpoint.steps.value());
+    let run = Run::init_restart(&config, problem, &checkpoint)
+        .map_err(|error| named_in(parsed.file, error))?;
+    let directory = Box::<str>::from(run.solver.output_directory());
+    let (time, steps) = run.complete()?;
+    let allowed = if checkpoint.different_build.is_empty() {
+        String::new()
+    } else {
+        format!("; the outputs record a different build in {}", checkpoint.different_build)
+    };
+    Ok(format!(
+        "{}: restarted at time {:e} after {} steps, reached time {time:e} in {steps} steps; \
+         outputs in {}{allowed}",
+        echo(parsed.file),
+        start.0,
+        start.1,
+        echo(&directory)
+    ))
 }
 
 /// Reads the command, the configuration's path and the `--set`s.
@@ -389,13 +506,15 @@ fn arguments_parse<'text>(arguments: &[&'text str]) -> Result<Arguments<'text>, 
     let Some((&command_text, rest)) = arguments.split_first() else {
         return Err(usage("no command"));
     };
-    let command = match command_text {
-        "run" => Command::Run,
-        "check" => Command::Check,
+    let (command, noun) = match command_text {
+        "run" => (Command::Run, "configuration"),
+        "check" => (Command::Check, "configuration"),
+        "restart" => (Command::Restart, "checkpoint"),
         other => return Err(usage(&format!("unknown command `{}`", echo(other)))),
     };
     let mut path = None;
     let mut overrides = Vec::new();
+    let mut allow_different_build = false;
     let mut remaining = rest.iter();
     for _ in 0..rest.len() {
         let Some(&argument) = remaining.next() else {
@@ -408,16 +527,22 @@ fn arguments_parse<'text>(arguments: &[&'text str]) -> Result<Arguments<'text>, 
                 };
                 overrides.push(assignment);
             }
-            option if option.starts_with('-') => {
-                return Err(usage(&format!("unknown option `{}`", echo(option))));
+            ALLOW_DIFFERENT_BUILD if command == Command::Restart => {
+                if allow_different_build {
+                    return Err(usage(&format!("`{ALLOW_DIFFERENT_BUILD}` is given twice")));
+                }
+                allow_different_build = true;
             }
-            configuration => {
-                if let Some(first) = path.replace(configuration) {
-                    let problem = format!(
-                        "a second configuration `{}` after `{}`",
-                        echo(configuration),
-                        echo(first)
-                    );
+            option if option.starts_with('-') => {
+                return Err(usage(&format!(
+                    "unknown option `{}` for {command_text}",
+                    echo(option)
+                )));
+            }
+            file => {
+                if let Some(first) = path.replace(file) {
+                    let problem =
+                        format!("a second {noun} `{}` after `{}`", echo(file), echo(first));
                     return Err(usage(&problem));
                 }
             }
@@ -425,14 +550,15 @@ fn arguments_parse<'text>(arguments: &[&'text str]) -> Result<Arguments<'text>, 
     }
     assert!(remaining.next().is_none(), "every argument is read");
     let Some(file) = path.filter(|text| !text.is_empty()) else {
-        return Err(usage("no configuration file"));
+        let missing = if command == Command::Restart { "checkpoint" } else { "configuration file" };
+        return Err(usage(&format!("no {missing}")));
     };
     assert_eq!(
         arguments.len(),
-        2 + 2 * overrides.len(),
-        "every argument is the command, the configuration or a `--set` with its value"
+        2 + 2 * overrides.len() + usize::from(allow_different_build),
+        "every argument is the command, the file, a `--set` with its value or the option"
     );
-    Ok(Arguments { command, file, overrides: overrides.into_boxed_slice() })
+    Ok(Arguments { command, file, overrides: overrides.into_boxed_slice(), allow_different_build })
 }
 
 /// Reads and checks the intervals of the outputs and the diagnostics, for a run that ends at
@@ -508,6 +634,38 @@ impl Intervals {
         assert!(end > 0.0, "the end time is positive: {end}");
         let time = f64::from(number) * self.output_time_interval;
         if time.next_up() >= end { end } else { time }
+    }
+
+    /// The number of the first output later than the time reached, in a run that ends later:
+    /// the output that a run restarted at that time writes first. When the time is the time of
+    /// an output, as a checkpoint's is, that is the next output of the run that wrote it.
+    ///
+    /// The output times grow with the number, and the largest number's time is the end time, so
+    /// a binary search over the numbers finds it in 32 halvings.
+    fn output_after(self, times: Times) -> u32 {
+        let Times { reached: time, end } = times;
+        assert!(time < end, "a time before the end time has an output after it: {time}");
+        assert!(time >= 0.0, "the time is not negative: {time}");
+        let (mut low, mut high) = (0_u32, OUTPUTS_MAX - 1);
+        assert!(self.output_time(high, end) > time, "init leaves the end time's output below");
+        for _ in 0..u32::BITS {
+            if low == high {
+                break;
+            }
+            let middle = low + (high - low).div_euclid(2);
+            if self.output_time(middle, end) > time {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        assert_eq!(low, high, "the search ends within 32 halvings");
+        assert!(self.output_time(low, end) > time, "the output found is later than the time");
+        assert!(
+            low == 0 || self.output_time(low - 1, end) <= time,
+            "the output before it is not later than the time"
+        );
+        low
     }
 }
 
@@ -587,38 +745,83 @@ where
     /// [`CommandReason::Write`] when the output directory or the diagnostics file cannot be
     /// created.
     pub fn init(config: &Config, problem: P) -> Result<Self, CommandError> {
+        let solver = Solver::init(config, problem).map_err(configuration_refused)?;
+        assert_eq!(solver.steps().value(), 0, "a new solver has taken no step");
+        Self::assemble(config, solver, "", Start::Fresh)
+    }
+
+    /// Initialises the solver as [`Run::init`] does, then sets its state, time and steps from
+    /// `checkpoint` (`crate::restart`), so that the run goes on where the checkpoint's run was.
+    /// Its outputs record the checkpoint's `different_build`, and it appends to the diagnostics.
+    ///
+    /// # Errors
+    ///
+    /// As [`Run::init`], and [`CommandReason::Configuration`] when the checkpoint's blocks are not
+    /// those of the configuration, when its time is not before the end time, or when its state
+    /// is not finite.
+    pub fn init_restart(
+        config: &Config,
+        problem: P,
+        checkpoint: &Checkpoint,
+    ) -> Result<Self, CommandError> {
+        let mut solver = Solver::init(config, problem).map_err(configuration_refused)?;
+        let header = &checkpoint.output.header;
+        let layouts = layouts_of(&solver);
+        if *header.blocks != *layouts {
+            let message = format!(
+                "the checkpoint holds the blocks {}, and the configuration makes {}; restart \
+                 without a --set of the mesh",
+                blocks_text(&header.blocks),
+                blocks_text(&layouts)
+            );
+            return Err(CommandError::new(CommandReason::Configuration, message));
+        }
+        let blocks = &checkpoint.output.blocks;
+        solver.restore(header.time, checkpoint.steps, blocks).map_err(configuration_refused)?;
+        assert_eq!(solver.steps(), checkpoint.steps, "the solver goes on from the checkpoint");
+        Self::assemble(config, solver, &checkpoint.different_build, Start::Restart)
+    }
+
+    /// Checks the intervals, creates the output directory and opens the diagnostics file for
+    /// `solver`, and allocates everything that writing the outputs and diagnostics needs. The
+    /// outputs record `different_build` (`crate::output::Header::different_build`).
+    fn assemble(
+        config: &Config,
+        solver: Solver<P>,
+        different_build: &str,
+        start: Start,
+    ) -> Result<Self, CommandError> {
         let configuration =
             |message: String| CommandError::new(CommandReason::Configuration, message);
-        let solver = Solver::init(config, problem)
-            .map_err(|error: InitError| configuration(error.message.into_string()))?;
         let intervals = intervals_read(config, solver.end_time()).map_err(configuration)?;
+        let output_first = match start {
+            Start::Fresh => 0,
+            Start::Restart => {
+                intervals.output_after(Times { reached: solver.time(), end: solver.end_time() })
+            }
+        };
         let directory = solver.output_directory();
         fs::create_dir_all(directory).map_err(|error| {
             let message =
                 format!("{}: {error}: check that the directory can be created", echo(directory));
             CommandError::new(CommandReason::Write, message)
         })?;
-
-        let layouts: Vec<_> = solver
-            .blocks()
-            .map(|(_, block)| output::BlockLayout {
-                extents: block.layout().shape().extents(),
-                variables: block.layout().variables(),
-            })
-            .collect();
-        // Several blocks need ADR-0039's exact accumulator to add their conservation totals.
-        assert_eq!(layouts.len(), 1, "M0 runs one block");
+        let layouts = layouts_of(&solver);
         let (_, block) = solver.blocks().next().expect("a solver holds a block");
         let layout = block.layout();
-        let writer = Writer::new(
-            &BuildFields::current(),
-            type_name::<P::Combination>(),
-            &config.to_toml(),
-            &layouts,
-        );
+        let combination = type_name::<P::Combination>();
+        let toml = config.to_toml();
+        let build = BuildFields::current();
+        let provenance = Provenance { build: &build, combination, different_build };
+        let writer = Writer::new(provenance, &toml, &layouts);
         let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
         path_set(&mut path, directory, format_args!("{DIAGNOSTICS_NAME}"));
-        let file = File::create(&path).map_err(|error| {
+        let mut options = OpenOptions::new();
+        let opened = match start {
+            Start::Fresh => options.write(true).create(true).truncate(true).open(&path),
+            Start::Restart => options.append(true).create(true).open(&path),
+        };
+        let file = opened.map_err(|error| {
             let message = format!("{}: {error}: check that the directory is writable", echo(&path));
             CommandError::new(CommandReason::Write, message)
         })?;
@@ -643,6 +846,7 @@ where
             intervals,
             writer,
             path,
+            output_first,
         };
         assert!(run.values.len() >= run.cells.len(), "a block holds its interior");
         Ok(run)
@@ -657,8 +861,13 @@ where
     /// [`CommandReason::Write`] when an output or the diagnostics cannot be written.
     pub fn complete(mut self) -> Result<(f64, u32), CommandError> {
         let end = self.solver.end_time();
-        assert_eq!(self.solver.steps().value(), 0, "a run completes from its initial state");
-        for number in 0..OUTPUTS_MAX {
+        let first = self.intervals.output_time(self.output_first, end);
+        assert!(first >= self.solver.time(), "the first output is not before the time reached");
+        assert!(
+            self.output_first == 0 || first > self.solver.time(),
+            "a restart's first output is after the checkpoint's"
+        );
+        for number in self.output_first..OUTPUTS_MAX {
             let target = self.intervals.output_time(number, end);
             self.advance_to(target)?;
             self.output_write(number)?;
@@ -768,6 +977,54 @@ fn diagnostics_error(directory: &str, error: &io::Error) -> CommandError {
     CommandError::new(CommandReason::Write, message)
 }
 
+/// The error for a run that [`Solver::init`] or [`Solver::restore`] refused, whose message does
+/// not name the file yet.
+fn configuration_refused(error: InitError) -> CommandError {
+    assert!(!error.message.is_empty(), "an init error has a message");
+    CommandError::new(CommandReason::Configuration, error.message.into_string())
+}
+
+/// The layout of each block of `solver`, as its outputs record it.
+fn layouts_of<P: Problem>(solver: &Solver<P>) -> Box<[output::BlockLayout]> {
+    let layouts: Box<[output::BlockLayout]> = solver
+        .blocks()
+        .map(|(_, block)| output::BlockLayout {
+            // M0's one block covers the domain, so its first interior cell is the domain's.
+            first: [CellIndex::new(0); 3],
+            extents: block.layout().shape().extents(),
+            variables: block.layout().variables(),
+        })
+        .collect();
+    // Several blocks need ADR-0039's exact accumulator to add their conservation totals, and
+    // each its own place in the domain.
+    assert_eq!(layouts.len(), 1, "M0 runs one block");
+    assert!(layouts.iter().all(|layout| layout.values().value() > 0), "a block holds values");
+    layouts
+}
+
+/// `blocks` as a refusal names them: each block's interior cells along x, y and z, its
+/// variables, and its first cell in the domain.
+fn blocks_text(blocks: &[output::BlockLayout]) -> String {
+    assert!(!blocks.is_empty(), "a run has a block");
+    let texts: Vec<String> = blocks
+        .iter()
+        .map(|block| {
+            let extents = block.extents;
+            let [x_cells, y_cells, z_cells] =
+                [extents.row, extents.along_y, extents.along_z].map(|axis| axis.interior.value());
+            let [x_first, y_first, z_first] = block.first.map(CellIndex::value);
+            let variables = block.variables.value();
+            format!(
+                "{x_cells}×{y_cells}×{z_cells} cells of {variables} variables from \
+                 ({x_first}, {y_first}, {z_first})"
+            )
+        })
+        .collect();
+    let text = texts.join(", ");
+    assert!(!text.contains('\n'), "the blocks' text is one line");
+    text
+}
+
 /// The user's `text` as a message quotes it: control characters escaped, so that the message
 /// stays one line, and everything else as written. Arguments, paths and the output directory
 /// are the user's, and may hold a line break.
@@ -789,7 +1046,7 @@ fn echo(text: &str) -> String {
 mod tests {
     use super::{
         Command, CommandReason, DIAGNOSTICS_NAME, Intervals, OUTPUT_NAME_LONGEST, PATH_BYTES,
-        arguments_parse, output_path_set,
+        Times, arguments_parse, output_path_set,
     };
     use crate::time_loop::{OUTPUT_DIRECTORY_BYTES_LIMIT, OUTPUT_NAME_BYTES_MAX};
 
@@ -851,20 +1108,46 @@ mod tests {
         let checked = arguments_parse(&["check", "run.toml"]).expect("a check is well formed");
         assert_eq!(checked.command, Command::Check, "the command");
         assert!(checked.overrides.is_empty(), "no override");
+        assert!(!checked.allow_different_build, "only a restart allows a different build");
+    }
+
+    // Goal: a restart is a checkpoint, any `--set key=value`, and `--allow-different-build`
+    // at most once, in any order.
+    #[test]
+    fn a_restart_is_a_checkpoint_overrides_and_the_option() {
+        let arguments =
+            ["restart", "--allow-different-build", "out/output-00002.nami", "--set", "time.end=1"];
+        let parsed = arguments_parse(&arguments).expect("the arguments are well formed");
+        assert_eq!(parsed.command, Command::Restart, "the command");
+        assert_eq!(parsed.file, "out/output-00002.nami", "the checkpoint");
+        assert_eq!(&*parsed.overrides, ["time.end=1"], "the overrides");
+        assert!(parsed.allow_different_build, "the option is read");
+        let plain = arguments_parse(&["restart", "c.nami"]).expect("a restart is well formed");
+        assert!(!plain.allow_different_build, "without the option, a different build is refused");
     }
 
     // Goal: every malformed command line is a usage error that says what is wrong and shows
     // the usage.
     #[test]
     fn malformed_arguments_are_usage_errors() {
-        let cases: [(&[&str], &str); 7] = [
+        let cases: [(&[&str], &str); 11] = [
             (&[], "no command"),
-            (&["restart", "a.toml"], "unknown command `restart`"),
+            (&["resume", "a.toml"], "unknown command `resume`"),
             (&["run"], "no configuration file"),
             (&["run", ""], "no configuration file"),
             (&["run", "a.toml", "b.toml"], "a second configuration `b.toml`"),
             (&["check", "a.toml", "--set"], "`--set` needs a `key=value` after it"),
             (&["check", "--verbose", "a.toml"], "unknown option `--verbose`"),
+            (&["restart"], "no checkpoint"),
+            (&["restart", "a.nami", "b.nami"], "a second checkpoint `b.nami`"),
+            (
+                &["run", "a.toml", "--allow-different-build"],
+                "unknown option `--allow-different-build` for run",
+            ),
+            (
+                &["restart", "a.nami", "--allow-different-build", "--allow-different-build"],
+                "`--allow-different-build` is given twice",
+            ),
         ];
         for (arguments, problem) in cases {
             let error = arguments_parse(arguments).expect_err("the arguments are malformed");
@@ -872,5 +1155,21 @@ mod tests {
             assert!(error.message.starts_with(problem), "{arguments:?}: {}", error.message);
             assert!(error.message.contains("usage: run <config>"), "{}", error.message);
         }
+    }
+
+    // Goal: a restart writes first the first output later than the checkpoint's time: the next
+    // output of the run that wrote it when the checkpoint is an output, and the next multiple
+    // of the interval, or the end time, when it is not.
+    #[test]
+    fn a_restart_writes_first_the_output_after_the_checkpoint() {
+        let intervals = Intervals { output_time_interval: 0.1, diagnostics_step_interval: 1 };
+        let end = 0.55;
+        let after = |reached: f64| intervals.output_after(Times { reached, end });
+        assert_eq!(after(0.0), 1, "after the initial output");
+        assert_eq!(after(0.2), 3, "after the output at 0.2");
+        assert_eq!(after(0.25), 3, "between outputs, the next");
+        assert_eq!(after(0.5), 6, "after the last multiple, the end");
+        assert_eq!(intervals.output_time(6, end).to_bits(), end.to_bits(), "output 6 is the end");
+        assert_eq!(after(end.next_down()), 6, "just below the end time, the end time's output");
     }
 }

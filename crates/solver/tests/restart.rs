@@ -1,0 +1,345 @@
+//! The command `restart`, driven in process through `solver::cli::execute` with a problem of
+//! this file: linear advection of a step along x (ADR-0041, points 7 and 8).
+
+use core::ops::Range;
+use std::path::{Path, PathBuf};
+use std::{env, fs, process};
+
+use base::index::CellIndex;
+use base::rows::{RowPosition, VariableIndex};
+use kernels::advection::AdvectionParameters;
+use mesh::block::BlockMut;
+use solver::cli::{KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Status, execute};
+use solver::config::{Config, Key, Kind};
+use solver::output::{self, Output};
+use solver::problem::{AdvectionDonorCellLlf, Problem};
+use solver::time_loop::{
+    InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
+    KEY_OUTPUT_DIRECTORY,
+};
+
+/// The speed along x.
+const KEY_SPEED: Key =
+    Key { name: "advection.speed", kind: Kind::Speed, meaning: "the speed along x" };
+
+/// The keys of the solver, of the command line, and the speed.
+const SCHEMA: [Key; 10] = [
+    KEY_CELLS_X,
+    KEY_CELLS_Y,
+    KEY_CELLS_Z,
+    KEY_COURANT,
+    KEY_END,
+    KEY_BUDGET,
+    KEY_OUTPUT_DIRECTORY,
+    KEY_OUTPUT_INTERVAL,
+    KEY_DIAGNOSTICS_INTERVAL,
+    KEY_SPEED,
+];
+
+/// The cells along x of the test configuration.
+const CELLS: u32 = 32;
+
+/// The outputs of a run to the end time 0.5 every 0.1: at 0, 0.1, …, 0.5.
+const OUTPUTS: u32 = 6;
+
+/// Linear advection along x of a step: 1 in the lower half of the cells, 0 in the upper.
+#[derive(Debug)]
+struct Step;
+
+impl Problem for Step {
+    type Combination = AdvectionDonorCellLlf;
+
+    const SCHEMA: &'static [Key] = &SCHEMA;
+
+    fn parameters(&self, config: &Config) -> Result<AdvectionParameters, InitError> {
+        let speed = config.float(KEY_SPEED.name);
+        assert!(speed > 0.0, "the test configuration moves the step along +x: {speed}");
+        Ok(AdvectionParameters { velocity: [speed, 0.0, 0.0] })
+    }
+
+    fn initial_conditions(&self, _parameters: &AdvectionParameters, block: &mut BlockMut<'_>) {
+        assert_eq!(block.layout().variables().value(), 1, "advection has one variable");
+        let extents = block.layout().shape().extents();
+        let ghosts = extents.row.ghosts.to_usize();
+        let interior = extents.row.interior.to_usize();
+        let position = RowPosition { along_y: CellIndex::new(0), along_z: CellIndex::new(0) };
+        let row = block.state_mut().row_mut(VariableIndex::new(0), position);
+        assert!(extents.row.interior.value() > 1, "the step lies along x");
+        let cells = row.get_mut(ghosts..ghosts + interior).expect("the interior is in the row");
+        for (number, cell) in cells.iter_mut().enumerate() {
+            *cell = if 2 * number < interior { 1.0 } else { 0.0 };
+        }
+    }
+}
+
+/// A fresh, empty directory for one test, named after it and the process.
+fn scratch(test: &str) -> PathBuf {
+    let directory = env::temp_dir().join(format!("nami-restart-{}-{test}", process::id()));
+    if directory.exists() {
+        fs::remove_dir_all(&directory).expect("an old scratch directory can be removed");
+    }
+    fs::create_dir_all(&directory).expect("the scratch directory can be created");
+    assert!(directory.is_dir(), "the scratch directory exists: {}", directory.display());
+    directory
+}
+
+/// Writes, in `directory`, a configuration of [`Step`] that runs to 0.5 with outputs every 0.1
+/// into `outputs`, at ν = 0.45, which makes the step count between outputs not a whole number,
+/// and returns its path.
+fn configuration(directory: &Path, outputs: &Path) -> String {
+    assert!(outputs.is_absolute(), "the outputs go to a scratch directory: {}", outputs.display());
+    let text = format!(
+        "[mesh]\ncells_x = {CELLS}\ncells_y = 1\ncells_z = 1\n\n\
+         [time]\ncourant = 0.45\nend = 0.5\n\n\
+         [memory]\nbudget_bytes = 1048576\n\n\
+         [output]\ndirectory = \"{}\"\ntime_interval = 0.1\n\n\
+         [diagnostics]\nstep_interval = 3\n\n\
+         [advection]\nspeed = 1.0\n",
+        outputs.display()
+    );
+    let file = directory.join("step.toml");
+    fs::write(&file, text).expect("the configuration is written");
+    let path = file.to_str().expect("the path is UTF-8").to_owned();
+    assert!(path.ends_with("step.toml"), "the path names the file: {path}");
+    path
+}
+
+/// Runs `arguments` in process, and returns the status, stdout and stderr.
+fn command(arguments: &[&str]) -> (Status, String, String) {
+    let mut report = Vec::new();
+    let mut errors = Vec::new();
+    let status = execute(Step, arguments, &mut report, &mut errors);
+    assert_eq!(
+        status == Status::Failure,
+        !errors.is_empty(),
+        "a failure, and only one, writes an error"
+    );
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).expect("the streams are UTF-8");
+    assert!(errors.is_empty() || report.is_empty(), "a command that fails reports nothing");
+    (status, text(report), text(errors))
+}
+
+/// Runs `arguments` in process, asserts that the command succeeds without an error, and
+/// returns its report.
+fn reported(arguments: &[&str]) -> String {
+    let (status, report, errors) = command(arguments);
+    assert_eq!((status, errors.as_str()), (Status::Success, ""), "{arguments:?} succeeds");
+    assert_eq!(report.lines().count(), 1, "the report is one line: {report}");
+    report
+}
+
+/// Runs `arguments` in process, and asserts that the command succeeds without an error.
+fn succeeds(arguments: &[&str]) {
+    let report = reported(arguments);
+    assert!(report.ends_with('\n'), "the report is a line: {report}");
+}
+
+/// The path of the output numbered `number` in `outputs`.
+fn output_path(outputs: &Path, number: u32) -> PathBuf {
+    let path = outputs.join(format!("output-{number:05}.nami"));
+    assert!(path.starts_with(outputs), "the output lies in the directory");
+    path
+}
+
+/// The output numbered `number` in `outputs`, read back.
+fn output_read(outputs: &Path, number: u32) -> Output {
+    let path = output_path(outputs, number);
+    let read = output::read(&path);
+    read.unwrap_or_else(|error| panic!("{} reads back: {error}", path.display()))
+}
+
+/// The bits of every value of every block of `output`.
+fn bits(output: &Output) -> Vec<u64> {
+    let values = output.blocks.iter().flat_map(|block| block.iter());
+    let bits: Vec<u64> = values.map(|value| value.to_bits()).collect();
+    assert!(!bits.is_empty(), "an output holds values");
+    bits
+}
+
+/// Asserts that the outputs numbered `numbers` hold the same data bits, time and step count in
+/// `left` and in `right`.
+fn outputs_match(left: &Path, right: &Path, numbers: Range<u32>) {
+    assert!(!numbers.is_empty(), "outputs are compared");
+    for number in numbers {
+        let (ours, theirs) = (output_read(left, number), output_read(right, number));
+        let place = format!("output {number}");
+        assert_eq!(ours.header.time.to_bits(), theirs.header.time.to_bits(), "{place}: the time");
+        assert_eq!(ours.header.steps, theirs.header.steps, "{place}: the steps");
+        assert_eq!(bits(&ours), bits(&theirs), "{place}: the data bit for bit");
+    }
+}
+
+/// Changes the first character of the value of the header line `key = <value>` or
+/// `key = "<value>"` of the output at `path` to a digit, so that the value stays as long and the
+/// data stays where it was. The header is ASCII, and the bytes before it are binary, so the
+/// file is edited as bytes.
+fn header_edit(path: &Path, key: &str) {
+    let mut bytes = fs::read(path).expect("the checkpoint can be read");
+    let prefix = format!("\n{key} = ");
+    let found = bytes.windows(prefix.len()).position(|window| window == prefix.as_bytes());
+    let mut start = found.expect("the header holds the key") + prefix.len();
+    if bytes.get(start) == Some(&b'"') {
+        start += 1;
+    }
+    let slot = bytes.get_mut(start).expect("the value is in the file");
+    assert!(slot.is_ascii_graphic(), "the value starts with a character: {slot}");
+    let old = *slot;
+    *slot = if old == b'0' { b'1' } else { b'0' };
+    assert_ne!(*slot, old, "the value of {key} changes");
+    fs::write(path, bytes).expect("the checkpoint can be written");
+}
+
+/// The names of the files in `directory`, sorted.
+fn listing(directory: &Path) -> Vec<String> {
+    let entries = fs::read_dir(directory).expect("the directory can be listed");
+    let mut names: Vec<String> = entries
+        .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort_unstable();
+    assert!(!names.is_empty(), "the directory holds the run's files");
+    names
+}
+
+// Goal: a run stopped at a checkpoint and restarted gives the same bits, times and step counts
+// as one that does not stop (ADR-0041, point 8): stopped at its end time 0.2 and run on with
+// `--set time.end=0.5`, and restarted from an output in the middle of an uninterrupted run into
+// another directory. A restart that restarted from the initial conditions, from the wrong
+// state, or with the wrong time or step count, or numbered its outputs anew, fails.
+#[test]
+fn an_interrupted_run_matches_an_uninterrupted_one_bitwise() {
+    let directory = scratch("bitwise");
+    let (whole, stopped, resumed) =
+        (directory.join("whole"), directory.join("stopped"), directory.join("resumed"));
+    let whole_path = configuration(&directory, &whole);
+    succeeds(&["run", &whole_path]);
+    let stopped_set = format!("output.directory=\"{}\"", stopped.display());
+    succeeds(&["run", &whole_path, "--set", &stopped_set, "--set", "time.end=0.2"]);
+    assert!(!output_path(&stopped, 3).exists(), "the stopped run ends at output 2");
+    let checkpoint = output_path(&stopped, 2);
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let report = reported(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+    assert!(report.contains(": restarted at time 2e-1 after "), "{report}");
+    assert!(report.contains("reached time 5e-1 in "), "{report}");
+    outputs_match(&whole, &stopped, 0..OUTPUTS);
+    assert!(!output_path(&stopped, OUTPUTS).exists(), "no output follows the end time's");
+    let last = output_read(&stopped, OUTPUTS - 1);
+    assert!(last.header.configuration.contains("end = 0.5\n"), "the restart's configuration");
+    assert_eq!(&*last.header.different_build, "", "the same build differs in nothing");
+
+    let middle = output_path(&whole, 3);
+    let resumed_set = format!("output.directory=\"{}\"", resumed.display());
+    let middle_path = middle.to_str().expect("the path is UTF-8");
+    succeeds(&["restart", middle_path, "--set", &resumed_set]);
+    assert!(!output_path(&resumed, 3).exists(), "the restart writes only later outputs");
+    outputs_match(&whole, &resumed, 4..OUTPUTS);
+    let diagnostics = fs::read_to_string(resumed.join("diagnostics.jsonl")).expect("diagnostics");
+    let first = diagnostics.lines().next().expect("the restart writes diagnostics");
+    let steps = output_read(&whole, 3).header.steps;
+    let next = (steps.div_euclid(3) + 1) * 3;
+    assert!(first.contains(&format!("\"step\":{next},")), "the steps go on from {steps}: {first}");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a checkpoint whose build differs in a field that affects bits (the results version,
+// the rustc version, the Cargo.lock hash or the combination) is refused, as one `ERROR` line
+// that names the field and the option, before anything is written; one that differs only in
+// the commit or the target is restarted (ADR-0041, point 7).
+#[test]
+fn a_different_build_is_refused() {
+    let directory = scratch("refused");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path, "--set", "time.end=0.2"]);
+    let checkpoint = output_path(&outputs, 2);
+    let original = fs::read(&checkpoint).expect("the checkpoint can be read");
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let before = listing(&outputs);
+    let diagnostics_before = fs::read(outputs.join("diagnostics.jsonl")).expect("diagnostics");
+    for key in ["results_version", "rustc", "cargo_lock", "combination"] {
+        fs::write(&checkpoint, &original).expect("the checkpoint is restored");
+        header_edit(&checkpoint, key);
+        let (status, report, errors) =
+            command(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+        assert_eq!((status, report.as_str()), (Status::Failure, ""), "{key}: refused");
+        assert!(errors.starts_with(&format!("ERROR {checkpoint_path}: ")), "{key}: {errors}");
+        assert!(errors.contains(&format!(" {key} is \"")), "{key}: names the field: {errors}");
+        assert!(errors.contains("--allow-different-build"), "{key}: names the option: {errors}");
+        assert_eq!(errors.lines().count(), 1, "{key}: one line: {errors}");
+        assert_eq!(listing(&outputs), before, "{key}: no output is written");
+    }
+    let unchanged = fs::read(outputs.join("diagnostics.jsonl")).expect("diagnostics");
+    assert_eq!(unchanged, diagnostics_before, "a refused restart appends nothing");
+
+    fs::write(&checkpoint, &original).expect("the checkpoint is restored");
+    header_edit(&checkpoint, "commit");
+    header_edit(&checkpoint, "target");
+    succeeds(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+    assert!(output_path(&outputs, OUTPUTS - 1).exists(), "the restart ran to the end");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: `--allow-different-build` restarts from a checkpoint of a different build, and every
+// output of the restarted run names the field in its `different_build`, which a later restart
+// by the same build keeps; the outputs before the restart name none.
+#[test]
+fn allow_different_build_is_recorded() {
+    let directory = scratch("allowed");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path, "--set", "time.end=0.2"]);
+    let checkpoint = output_path(&outputs, 2);
+    header_edit(&checkpoint, "rustc");
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let arguments =
+        ["restart", checkpoint_path, "--allow-different-build", "--set", "time.end=0.3"];
+    let report = reported(&arguments);
+    assert!(report.ends_with("; the outputs record a different build in rustc\n"), "{report}");
+    assert_eq!(&*output_read(&outputs, 3).header.different_build, "rustc", "recorded");
+    for number in 0..3 {
+        let before = output_read(&outputs, number);
+        assert_eq!(&*before.header.different_build, "", "output {number} names none");
+    }
+
+    let later = output_path(&outputs, 3);
+    let later_path = later.to_str().expect("the path is UTF-8");
+    succeeds(&["restart", later_path, "--set", "time.end=0.5"]);
+    for number in 4..OUTPUTS {
+        let after = output_read(&outputs, number);
+        assert_eq!(&*after.header.different_build, "rustc", "output {number} keeps it");
+    }
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a restart that has nothing to run, from a checkpoint at the end time, and one whose
+// `--set` gives another mesh than the checkpoint's are each refused as one `ERROR` line that
+// names the checkpoint and the fix, and write no output; a file that is not an output is
+// refused by the reader.
+#[test]
+fn a_checkpoint_that_the_configuration_does_not_fit_is_refused() {
+    let directory = scratch("misfit");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path, "--set", "time.end=0.2"]);
+    let before = listing(&outputs);
+    let checkpoint = output_path(&outputs, 2);
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let cases: [(&[&str], &str); 3] = [
+        (&[], "not before time.end = 2e-1"),
+        (&["--set", "time.end=0.5", "--set", "mesh.cells_x=16"], "the checkpoint holds the blocks"),
+        (&["--set", "time.end=0.1"], "set a later end time with --set time.end=<time>"),
+    ];
+    for (overrides, problem) in cases {
+        let arguments: Vec<&str> =
+            ["restart", checkpoint_path].iter().chain(overrides).copied().collect();
+        let (status, _, errors) = command(&arguments);
+        assert_eq!(status, Status::Failure, "{overrides:?}: refused");
+        assert!(errors.starts_with(&format!("ERROR {checkpoint_path}: ")), "{errors}");
+        assert!(errors.contains(problem), "{overrides:?}: {errors}");
+        assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+        assert_eq!(listing(&outputs), before, "{overrides:?}: no output is written");
+    }
+    let (status, _, errors) = command(&["restart", &path]);
+    assert_eq!(status, Status::Failure, "a configuration is not a checkpoint");
+    assert!(errors.contains("is not a nami output"), "{errors}");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}

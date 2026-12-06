@@ -376,6 +376,8 @@
       "owner_paths": [
         "crates/solver/src/restart.rs",
         "crates/solver/src/cli.rs",
+        "crates/solver/src/time_loop.rs",
+        "crates/solver/src/output.rs",
         "crates/solver/tests/restart.rs"
       ],
       "acceptance": [
@@ -383,7 +385,7 @@
         "solver::restart::a_different_build_is_refused",
         "solver::restart::allow_different_build_is_recorded"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-wire-references",
