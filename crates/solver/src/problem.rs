@@ -10,7 +10,9 @@
 //!
 //! - [`Variables`] maps an equation system's named state structs onto the variables of a block's
 //!   rows, one accessor per system (ADR-0043). The solver reads a cell's state through it, one
-//!   variable at a time, with typed gathers.
+//!   variable at a time, with typed gathers. It runs once per face or per cell, so it checks no
+//!   value: per-face checks belong in `kernels`, as `debug_assert!` (ADR-0043), and the kernels'
+//!   assertions on every row they write and the solver's per-block backstop cover finiteness.
 //! - [`BlockCoordinates`] builds a coordinate system from a block's geometry.
 //!
 //! [`AdvectionDonorCellLlf`] is M0's one combination: linear advection, donor cell, LLF, forward
@@ -26,6 +28,7 @@ use kernels::system::{EquationSystem, WaveSpeedBounds};
 use mesh::block::{BlockMut, Geometry};
 
 use crate::config::{Config, Key};
+use crate::time_loop::InitError;
 
 /// The extension points that a run is compiled with (ADR-0037, point 2), named as types.
 ///
@@ -60,7 +63,13 @@ pub trait Problem {
     const SCHEMA: &'static [Key];
 
     /// The parameters of the equation system, from the configuration, in the global frame.
-    fn parameters(&self, config: &Config) -> ParametersOf<Self::Combination>;
+    ///
+    /// # Errors
+    ///
+    /// An [`InitError`] whose reason is `InitReason::Configuration` and whose message names the
+    /// key, for a value that the configuration's kinds allow but the problem cannot use
+    /// (ADR-0037, point 1).
+    fn parameters(&self, config: &Config) -> Result<ParametersOf<Self::Combination>, InitError>;
 
     /// Writes the conserved cell averages of the interior of `block`, every variable. The solver
     /// fills the ghost cells, and refuses a block whose interior is not finite afterwards.
@@ -101,24 +110,18 @@ impl Variables for Advection {
     const COUNT: VariableCount = VariableCount::new(1);
 
     fn conserved_load<Read: FnMut(VariableIndex) -> f64>(mut value: Read) -> Scalar {
-        let scalar = value(ADVECTED);
-        assert!(scalar.is_finite(), "the advected scalar is finite: {scalar}");
-        Scalar { value: scalar }
+        Scalar { value: value(ADVECTED) }
     }
 
     fn primitive_load<Read: FnMut(VariableIndex) -> f64>(mut value: Read) -> Scalar {
-        let scalar = value(ADVECTED);
-        assert!(scalar.is_finite(), "the advected scalar is finite: {scalar}");
-        Scalar { value: scalar }
+        Scalar { value: value(ADVECTED) }
     }
 
     fn conserved_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, mut store: Write) {
-        assert!(state.value.is_finite(), "the advected scalar is finite: {state:?}");
         store(ADVECTED, state.value);
     }
 
     fn primitive_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, mut store: Write) {
-        assert!(state.value.is_finite(), "the advected scalar is finite: {state:?}");
         store(ADVECTED, state.value);
     }
 }

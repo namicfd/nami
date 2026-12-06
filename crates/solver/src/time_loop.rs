@@ -6,7 +6,8 @@
 //! memory budget, takes one block that covers the unit cube, sets the problem's initial
 //! conditions and checks them.
 //!
-//! **A step** ([`Solver::step`]) first runs the per-block backstop on the state it reads, then
+//! **A step** ([`Solver::step`]) first runs the per-block backstop on the state it reads (see
+//! below), then
 //! takes the CFL time step from it, and runs the integrator's table: per stage, over every block,
 //! in the phases of ADR-0038:
 //!
@@ -17,10 +18,18 @@
 //! 4. the conservative update with the stage's β Δt.
 //!
 //! M0 has no edge fields, sources, positivity correction or refinement levels, so phases 3, 5, 6
-//! and 7 of ADR-0038 are empty. After the last stage the per-block backstop runs again: it is
-//! the only check on the state that stays on in release builds (ADR-0004), and it turns a
-//! value that is not finite into a [`StepError`] that names the block. The backstop before the
-//! stages catches a state that was set from outside the step, such as a restart's.
+//! and 7 of ADR-0038 are empty.
+//!
+//! **What catches a value that is not finite.** The kernels assert, in release builds too, that
+//! every row they write is finite: the reconstruction its face states, the register combination
+//! S1 and S2, and the update the new state. A value that a step makes non-finite from finite
+//! data, such as a flux that overflows, therefore stops the run with a panic in the first of
+//! those assertions that sees it; NaN is always a bug (ADR-0005). The per-block backstop checks
+//! the state that comes from outside a step: the initial conditions in init, and before every
+//! step's stages the state that a restart or a test may have set. It turns a value that is not
+//! finite into an [`InitError`] or a [`StepError`] that names the block, before a kernel reads
+//! it. A backstop after the stages would find nothing that the kernels' assertions let through,
+//! so there is none.
 //!
 //! **The time step** is Δt = ν Δx / s, where s is the largest signal speed of any interior cell
 //! along the active axis (`EquationSystem::signal_speed_max`), a maximum over blocks that does
@@ -123,6 +132,10 @@ const FLUX_POOLS: u64 = 1;
 /// The block-sized scratch arrays, shared by every block: the primitive variables and the left
 /// and right face states.
 const SCRATCH_ARRAYS: u64 = 3;
+
+/// The most rows that the stencil of a reconstruction across rows may hold, 2 × the ghost width:
+/// the length of the array on the stack that gathers them.
+const STENCIL_ROWS_MAX: u32 = 8;
 
 /// A number of time steps (ADR-0002).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -334,6 +347,10 @@ impl<P: Problem> Solver<P> {
         assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
         let settings = settings_read::<P::Combination>(config)?;
         let ghosts = <P::Combination as Combination>::Reconstruction::GHOST_WIDTH;
+        assert!(
+            ghosts.value() <= STENCIL_ROWS_MAX.div_euclid(2),
+            "the reconstruction's stencil across rows, 2 × {ghosts:?}, fits in STENCIL_ROWS_MAX",
+        );
         let variables = SystemOf::<P::Combination>::COUNT;
         let layout = BlockLayout::new(settings.interior, ghosts, variables);
         let [mut state, mut accumulated, mut initial, mut fluxes] =
@@ -343,7 +360,7 @@ impl<P: Problem> Solver<P> {
             .map(|pool| pool.take(geometry).expect("a pool from `pools_allocate` holds a block"));
         assert!(taken.iter().all(|index| index.value() == 0), "every pool takes slot 0");
 
-        let parameters = problem.parameters(config);
+        let parameters = problem.parameters(config)?;
         for (_, mut block) in state.blocks_mut() {
             problem.initial_conditions(&parameters, &mut block);
         }
@@ -382,12 +399,7 @@ impl<P: Problem> Solver<P> {
     fn steps_check(&self) -> Result<(), InitError> {
         let Settings { courant, end, .. } = self.settings;
         let Some((speed, time_step)) = self.time_step_cfl() else {
-            return Err(configuration_error(format!(
-                "the time step ν Δx / s of time.courant = {courant} is not a positive finite \
-                 number, with the largest signal speed s = {speed:e}; give the problem a signal \
-                 speed that is not zero",
-                speed = self.signal_speed_max_now(),
-            )));
+            return Err(configuration_error(self.time_step_refusal()));
         };
         assert!(speed > 0.0, "a positive time step comes from a positive signal speed");
         let steps_needed = end / time_step;
@@ -431,8 +443,10 @@ impl<P: Problem> Solver<P> {
     ///
     /// # Errors
     ///
-    /// [`StepReason::NonFinite`], naming the block, if the state before or after the step holds
-    /// a value that is not finite; [`StepReason::StepLimit`] if the run has taken
+    /// [`StepReason::NonFinite`], naming the block, if the state that the step reads holds a
+    /// value that is not finite: state set from outside a step, such as a restart's. A value
+    /// that the step itself makes non-finite is a bug and panics in the kernels' assertions
+    /// (see the module documentation). [`StepReason::StepLimit`] if the run has taken
     /// [`STEPS_MAX`] steps; [`StepReason::TimeStep`] if the time step is not a positive finite
     /// number.
     pub fn step(&mut self, end: f64) -> Result<f64, StepError> {
@@ -441,14 +455,9 @@ impl<P: Problem> Solver<P> {
         if self.steps.value() == STEPS_MAX {
             return Err(self.step_limit_error());
         }
-        self.backstop_step("before")?;
+        self.backstop_step()?;
         let Some((speed, time_step_cfl)) = self.time_step_cfl() else {
-            let message = format!(
-                "step {}: the time step is not a positive finite number, with the largest \
-                 signal speed {:e}",
-                self.steps.value(),
-                self.signal_speed_max_now(),
-            );
+            let message = format!("step {}: {}", self.steps.value(), self.time_step_refusal());
             return Err(StepError { reason: StepReason::TimeStep, message: message.into() });
         };
         let remaining = end - self.time;
@@ -468,7 +477,6 @@ impl<P: Problem> Solver<P> {
         self.time = time_next;
         self.steps = StepCount::new(self.steps.value() + 1);
         self.signal_speed = speed;
-        self.backstop_step("after")?;
         Ok(time_step)
     }
 
@@ -484,18 +492,44 @@ impl<P: Problem> Solver<P> {
         StepError { reason: StepReason::StepLimit, message: message.into() }
     }
 
-    /// Runs the per-block backstop on the state, `when` the step's stages run.
-    fn backstop_step(&self, when: &str) -> Result<(), StepError> {
-        assert!(!when.is_empty(), "the backstop says when it runs");
+    /// Runs the per-block backstop on the state that the step reads, before its stages.
+    fn backstop_step(&self) -> Result<(), StepError> {
+        assert!(self.time.is_finite(), "the time reached is finite");
         backstop(&self.state).map_err(|found| {
             let message = format!(
-                "step {} at time {:e}, {when} its stages: {found}; NaN is always a bug \
+                "step {} at time {:e}, before its stages: {found}; NaN is always a bug \
                  (ADR-0005)",
                 self.steps.value(),
                 self.time,
             );
             StepError { reason: StepReason::NonFinite, message: message.into() }
         })
+    }
+
+    /// Why the CFL time step ν Δx / s is not a positive finite number, naming what to change.
+    fn time_step_refusal(&self) -> String {
+        let speed = self.signal_speed_max_now();
+        let Settings { courant, spacing, .. } = self.settings;
+        assert!(courant > 0.0, "the Courant number is positive");
+        if speed <= 0.0 {
+            return format!(
+                "the largest signal speed is zero, so the time step ν Δx / s at time.courant = \
+                 {courant:e} is unbounded; give the problem a signal speed that is not zero"
+            );
+        }
+        let time_step = courant * spacing / speed;
+        assert!(!time_step.is_nan(), "a positive speed gives a time step that is a number");
+        if time_step > 0.0 {
+            format!(
+                "the time step ν Δx / s = {courant:e} × {spacing:e} / {speed:e} overflows; the \
+                 largest signal speed is too small to step with"
+            )
+        } else {
+            format!(
+                "the time step ν Δx / s = {courant:e} × {spacing:e} / {speed:e} rounds to zero; \
+                 raise time.courant = {courant:e}"
+            )
+        }
     }
 
     /// The largest signal speed of the state along the active axis and the CFL time step
@@ -872,17 +906,13 @@ fn faces_of_mut(row: &mut [f64], extent: AxisExtent) -> &mut [f64] {
 
 /// The value of `variable` in `cell`: a typed gather.
 fn gather(rows: Rows<'_, f64>, variable: VariableIndex, cell: CellPosition) -> f64 {
-    assert!(rows.shape().contains(cell.row), "the cell's row lies within the block: {cell:?}");
     let row = CellSlice::new(rows.row(variable, cell.row));
-    assert!(row.count().contains(cell.along_x), "the cell lies within its row: {cell:?}");
     row[cell.along_x]
 }
 
 /// Writes `value` to `variable` in `cell`.
 fn scatter(rows: &mut RowsMut<'_, f64>, variable: VariableIndex, cell: CellPosition, value: f64) {
-    assert!(rows.shape().contains(cell.row), "the cell's row lies within the block: {cell:?}");
     let mut row = CellSliceMut::new(rows.row_mut(variable, cell.row));
-    assert!(row.count().contains(cell.along_x), "the cell lies within its row: {cell:?}");
     row[cell.along_x] = value;
 }
 
@@ -1083,8 +1113,10 @@ fn fluxes_across_rows<C: Combination>(
     for row in face_rows(extents, direction) {
         let along = along_of(row, direction);
         for variable in (0..count).map(VariableIndex::new) {
+            // The length is `STENCIL_ROWS_MAX`, which an array length cannot name as a `u32`.
             let mut stencil = [cells.row(variable, row); 8];
             let slots = CellCount::from_usize(stencil.len());
+            assert_eq!(slots.value(), STENCIL_ROWS_MAX, "the stencil holds STENCIL_ROWS_MAX rows");
             assert!(width <= slots.value(), "the stencil holds the reconstruction's rows");
             for (slot, offset) in stencil.iter_mut().zip(0..width) {
                 *slot = cells.row(variable, row_at(row, direction, along - ghosts + offset));
@@ -1164,8 +1196,8 @@ mod tests {
     use base::rows::{RowPosition, VariableIndex};
     use kernels::advection::{Advection, AdvectionParameters};
     use kernels::coordinates::{Cartesian, CellPosition};
-    use kernels::integrator::{FORWARD_EULER, Table};
-    use kernels::reconstruct::Reconstruction;
+    use kernels::integrator::{FORWARD_EULER, Stage, Table};
+    use kernels::reconstruct::{DonorCell, Reconstruction};
     use kernels::riemann::LocalLaxFriedrichs;
     use kernels::system::Direction;
     use mesh::block::BlockMut;
@@ -1218,11 +1250,11 @@ mod tests {
 
         const SCHEMA: &'static [Key] = &SCHEMA;
 
-        fn parameters(&self, config: &Config) -> AdvectionParameters {
+        fn parameters(&self, config: &Config) -> Result<AdvectionParameters, InitError> {
             let keys = [KEY_VELOCITY_X, KEY_VELOCITY_Y, KEY_VELOCITY_Z];
             let velocity = keys.map(|key| config.float(key.name));
             assert!(velocity.iter().all(|component| component.is_finite()), "a finite velocity");
-            AdvectionParameters { velocity }
+            Ok(AdvectionParameters { velocity })
         }
 
         fn initial_conditions(&self, _parameters: &AdvectionParameters, block: &mut BlockMut<'_>) {
@@ -1266,6 +1298,42 @@ mod tests {
         type System = Advection;
 
         const INTEGRATOR: Table = FORWARD_EULER;
+    }
+
+    /// SSP-RK2 (Heun) in the 3S* form: S2 ← S1 and u1 = S2 + Δt L(u0) in the first stage, then
+    /// u ← ½ u1 + ½ S2 + ½ Δt L(u1). A table of the test's own, so that the driver's path through
+    /// several stages is tested while `kernels::integrator` holds only forward Euler.
+    const SSPRK2: Table = Table::new(
+        "SSP-RK2",
+        &[
+            Stage {
+                delta: 1.0,
+                gamma_current: 0.0,
+                gamma_accumulated: 1.0,
+                gamma_initial: 0.0,
+                beta: 1.0,
+            },
+            Stage {
+                delta: 0.0,
+                gamma_current: 0.5,
+                gamma_accumulated: 0.5,
+                gamma_initial: 0.0,
+                beta: 0.5,
+            },
+        ],
+    );
+
+    /// M0's combination with [`SSPRK2`] as its integrator.
+    #[derive(Debug)]
+    struct Heun;
+
+    impl Combination for Heun {
+        type Coordinates = Cartesian;
+        type Reconstruction = DonorCell;
+        type Riemann = LocalLaxFriedrichs;
+        type System = Advection;
+
+        const INTEGRATOR: Table = SSPRK2;
     }
 
     /// A 1D run: the active axis, its cells, the speed along it, the Courant number and the end
@@ -1471,6 +1539,43 @@ mod tests {
         assert!(error.message.contains("block 0: variable 0 of interior cell (0, 0, 2) is NaN"));
     }
 
+    // Goal: a step of a two-stage table matches SSP-RK2 worked by hand, to the bit, along each
+    // axis and for both signs of a: each stage fills the ghost cells again, takes its fluxes
+    // from S1 before combining the registers, and updates with β Δt. Method: N = 4, ν = ½,
+    // |a| = 1, so Δt/Δx = ½. For a > 0 the first stage gives the upwind step
+    // u1 = [4.5, 1.5, 3, 6]; the second combines ½ u1 + ½ u0 = [2.75, 1.75, 3.5, 7] and subtracts
+    // ¼ (u1_i − u1_{i−1}) = [−0.375, −0.75, 0.375, 0.75]. For a < 0, u1 = [1.5, 3, 6, 4.5],
+    // ½ u1 + ½ u0 = [1.25, 2.5, 5, 6.25], and it subtracts ¼ (u1_i − u1_{i+1}). Every operation
+    // is exact, and both results keep the total 15.
+    #[test]
+    fn a_two_stage_table_matches_a_hand_computed_heun_step() {
+        let cases = [(1.0, [3.125, 2.5, 3.125, 6.25]), (-1.0, [1.625, 3.25, 4.625, 5.5])];
+        for (direction, (speed, expected)) in
+            Direction::ALL.into_iter().flat_map(|direction| cases.map(|case| (direction, case)))
+        {
+            let run = Run { direction, cells: 4, speed, courant: 0.5, end: 1.0 };
+            let initialised = init_with::<Heun>(run, &[1.0, 2.0, 4.0, 8.0], &[]);
+            let mut solver = initialised.expect("the run initialises");
+            let step = solver.step(1.0).expect("the step is taken");
+            assert_eq!(step.to_bits(), 0.125_f64.to_bits(), "Δt = ν Δx / |a| = 1/8");
+            assert_eq!(bits(&averages(&solver)), bits(&expected), "{direction:?}, {speed}");
+        }
+    }
+
+    // Goal: a value that a step makes non-finite from finite data stops the run in the kernels'
+    // assertions on the rows they write, in `release-checked` too: the face between two cells
+    // of `f64::MAX` has the flux ½ (MAX + MAX) = ∞, and the update's assertion that the new
+    // state is finite fires before the step ends. No clamp hides it.
+    #[test]
+    #[should_panic(expected = "updated state must be finite")]
+    fn a_value_that_overflows_in_a_step_stops_the_run() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let mut solver = init(run, &[f64::MAX, f64::MAX, 1.0, 1.0]);
+        let result = solver.step(1.0);
+        unreachable!("the step must panic, not return {result:?}");
+    }
+
     // Goal: the steps after init allocate nothing (ADR-0003).
     #[test]
     fn steps_after_init_do_not_allocate() {
@@ -1597,7 +1702,11 @@ mod tests {
             ("memory.budget_bytes=-1", "memory.budget_bytes = -1 is not positive"),
             ("memory.budget_bytes=100", "memory.budget_bytes = 100 does not hold one block"),
             ("output.directory=\"\"", "output.directory is empty"),
-            ("advection.velocity_x=0.0", "the time step ν Δx / s of time.courant = 0.45"),
+            ("advection.velocity_x=0.0", "the largest signal speed is zero"),
+            (
+                "time.courant=5e-324",
+                "the time step ν Δx / s = 5e-324 × 2.5e-1 / 1e0 rounds to zero",
+            ),
         ];
         for (set, start) in starts {
             let message = refusal(run, &averages, &[set]);
