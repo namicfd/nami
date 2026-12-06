@@ -411,21 +411,23 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 ## Timings
 
-Taken with `bazel/measure.sh` on the agents' machine (32 cores, shared), 2026-12-04: cargo is
-`just check` (fmt-check, tidy, clippy, nextest, doctests, with sccache), Bazel is
-`bazel test //... --config=check` (the same plus cargo deny), both limited to 8 jobs. Median of
-three, warm, each run started at a 1-minute load under 32 (it was 25 to 32).
+Taken with `bazel/measure.sh` on the agents' machine (32 cores, shared), 2026-12-06, with every
+test in the hermetic environment: cargo is `just check` (fmt-check, tidy, clippy, nextest,
+doctests, with sccache), Bazel is `bazel test //... --config=check` (the same plus cargo deny),
+both limited to 8 jobs. Median of three, warm, each run started at a 1-minute load under 32 (it
+was 4 to 23; one run that started at 34 was taken again).
 
 | Change | `just check` | Bazel | Bazel tests rerun |
 |---|---|---|---|
-| none | 27.7 s | 4.1 s | 1 of 38: `task_passes_rustup`, never cached |
-| a comment in `xtask/src/tidy/text.rs` | 56.9 s | 26.6 s | 23 of 38: every xtask test, tidy's three parts |
-| a line in `docs/ARCHITECTURE.md` | 27.3 s | 6.3 s | 5 of 38: `tidy_references`, xtask's `unit_test`, `unit_test_tree`, `unit_test_rustup` (its data holds `docs/`) and the uncached `task_passes_rustup` |
-| a comment in `crates/kernels/src/update.rs` | 29.0 s | 4.9 s | 8 of 38: the kernels' tests, `tidy_sources`, `tidy_references`, `unit_test_tree`, the style guide's examples |
+| none | 19.6 s | 0.8 s | 0 of 48 |
+| a comment in `xtask/src/tidy/text.rs` | 41.9 s | 20.7 s | 23 of 48: every xtask test but agent-token's, tidy's three parts, `fmt_check`, and taskui's doc test (taskui depends on `xtask_lib`) |
+| a line in `docs/ARCHITECTURE.md` | 21.0 s | 5.6 s | 3 of 48: `tidy_references`, xtask's `unit_test` and `unit_test_tree` |
+| a comment in `crates/kernels/src/update.rs` | 26.5 s | 6.6 s | 13 of 48 (11 in one run, which found the kernels' unit and determinism tests cached): the kernels' and the solver's tests, `fmt_check`, `tidy_sources`, `tidy_references`, `unit_test_tree`, `crate_graph`, the style guide's examples |
 
 Cargo reruns every check every time; its floor is tidy and nextest themselves. A docs edit
 leaves `tidy_sources` and `tidy_documents` cached (the file is in neither), and a crate edit
-leaves `tidy_documents` cached. `bazel/check-full.sh`, warm: 11 s for check and deny, 2 s for
-dylint; release-checked from cold, 181 s. A fresh output base resolves the crates and fetches
-the toolchains first: about half a minute with warm shared caches, `@crate_sources` about two
-minutes more the first time.
+leaves `tidy_documents` cached. Before the hermetic environment, the first row reran
+`task_passes_rustup`, which was never cached. On 2026-12-04, `bazel/check-full.sh`, warm, took
+11 s for check and deny and 2 s for dylint; release-checked from cold, 181 s. A fresh output
+base resolves the crates and fetches the toolchains first: about half a minute with warm shared
+caches, `@crate_sources` about two minutes more the first time.
