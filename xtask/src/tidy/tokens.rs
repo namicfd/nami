@@ -423,10 +423,12 @@ impl<'ast> Visit<'ast> for AssertionFinder {
 /// the parentheses of a `cfg(..)` or `cfg_attr(..)` that starts a token sequence or follows a
 /// comma, of a `cfg!(..)`, or in the condition of an arm of a `cfg_select!`. Results must not
 /// depend on the platform (ADR-0005), so only `crates/kernels/src/math.rs` may handle a platform
-/// difference. `crates/solver/src/build_fields.rs` may write `target_feature` in a `cfg!(..)`,
-/// because it only records the build's target features and branches on none; any other platform
-/// name there is reported. Text that does not tokenise yields nothing: the `parse` rule reports
-/// it.
+/// difference. `crates/solver/src/build_fields.rs` may write `target_feature` in a `cfg!(..)`
+/// that follows a comma, as the entries of its table do, because it only records the build's
+/// target features; any other platform name there is reported, and so is a `cfg!` after anything
+/// but a comma, such as an `if`. A `cfg!` after a comma there is not told apart from a call's
+/// argument, and a branch on a recorded value is not seen. Text that does not tokenise yields
+/// nothing: the `parse` rule reports it.
 #[must_use]
 pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
@@ -451,8 +453,12 @@ pub(crate) fn platform_conditions(path: &Path, text: &str) -> Vec<Violation> {
                 continue;
             };
             if let Some(condition) = condition_group(before, name, after) {
+                // A value after a comma, as in the table entry
+                // `("sse2", cfg!(target_feature = "sse2"))`; tokens cannot tell it from a call's
+                // argument.
                 let is_macro = after.first().is_some_and(|bang| is_punct(bang, '!'));
-                let recorded = records_features && is_macro;
+                let in_table = before.is_some_and(|token| is_punct(token, ','));
+                let recorded = records_features && is_macro && in_table;
                 let names = platform_names(condition).into_iter();
                 found.extend(names.filter(|(_, _, key)| !recorded || key != "target_feature"));
             }
@@ -707,8 +713,9 @@ mod tests {
     // Goal: a platform name in a `cfg` attribute, a `cfg_attr`'s condition, a `cfg!` or the
     // condition of a `cfg_select!` arm, but not its body, under `crates/` is reported on its own
     // line, once even when a `cfg` nests in a `cfg_attr`. `crates/kernels/src/math.rs` and paths
-    // outside `crates/` are exempt, and so is `target_feature` in a `cfg!` in
-    // `crates/solver/src/build_fields.rs`; other conditions and names are not reported.
+    // outside `crates/` are exempt, and so is `target_feature` in a `cfg!` after a comma, as in a
+    // table entry, in `crates/solver/src/build_fields.rs`; other conditions and names are not
+    // reported.
     #[test]
     fn target_configuration_rule_fires() {
         let none: [u32; 0] = [];
@@ -735,12 +742,17 @@ mod tests {
         assert_eq!(platform_lines(solver, "fn a() { f(x, target_os) }\n"), none, "no `cfg`");
         let feature = "const F: bool = cfg!(target_feature = \"avx\");\n";
         assert_eq!(platform_lines("crates/kernels/src/math.rs", feature), none);
-        assert_eq!(platform_lines("crates/solver/src/build_fields.rs", feature), none);
         let fields = "crates/solver/src/build_fields.rs";
+        let table = "const T: [(&str, bool); 1] = [(\"avx\", cfg!(target_feature = \"avx\"))];\n";
+        assert_eq!(platform_lines(fields, table), none, "the table of features");
+        assert_eq!(platform_lines(fields, feature), [1], "a feature outside the table");
+        let tested = "fn a() -> u32 {\n    if cfg!(target_feature = \"fma\") { 1 } else { 2 }\n}\n";
+        assert_eq!(platform_lines(fields, tested), [2], "a branch on a `cfg!` there");
         let branch = "#[cfg(target_feature = \"avx\")]\nfn a() {}\n";
         assert_eq!(platform_lines(fields, branch), [1], "a branch on a feature, even there");
-        let other = "const L: bool = cfg!(target_os = \"linux\");\n";
-        assert_eq!(platform_lines(fields, other), [1], "another name in its `cfg!`");
+        let other = "const T: [(&str, bool); 1] =\n    \
+                     [(\"x\", cfg!(any(target_feature = \"avx\", target_os = \"linux\")))];\n";
+        assert_eq!(platform_lines(fields, other), [2], "another name in a table's `cfg!`");
         assert_eq!(platform_lines("crates/kernels/src/update.rs", feature), [1]);
         assert_eq!(platform_lines("apps/taskui/src/headless.rs", feature), none);
         assert_eq!(platform_lines("xtask/src/hook.rs", feature), none);

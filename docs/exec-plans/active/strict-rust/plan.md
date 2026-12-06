@@ -538,11 +538,11 @@ Two tidy rules:
 
 Decided in the task:
 
-- The suffix half of `float-literal-form` needs types in general (a function argument, a field
-  or an operand), so the rule reports only what the syntax decides: a suffixed float literal that,
-  negated or not, is the whole value of a `let`, `const`, `static`, associated `const` or a trait's default
-  constant whose written type is `f32` or `f64`. The rule's detail says what it does not see.
-  `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which the compiler
+- The suffix half of `float-literal-form` is dropped. It needs types in general (a function
+  argument, a field or an operand), and the part that the syntax decides alone is small.
+  ADR-0033, point 10, does not ask for it, and a new constraint would need a paragraph in
+  `TIGER_STYLE.md` (ADR-0020). The rule's detail says so.
+- `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which the compiler
   rejects.
 - The test of `target-cfg` is `target_configuration_rule_fires`: the `abbreviation` rule
   rejects `cfg` in the name `target_cfg_rule_fires`.

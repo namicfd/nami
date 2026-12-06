@@ -1,9 +1,8 @@
 // path: crates/solver/src/example.rs
-//! A float literal whose exponent follows a whole-number mantissa, and a suffix that repeats the
-//! type that the annotation already writes.
+//! Float literals whose exponent follows a whole-number mantissa.
 
 /// The speed of light in a vacuum, in metres per second.
 const LIGHT_SPEED: f64 = 3e8;
 
 /// The Avogadro constant, per mole.
-const AVOGADRO: f64 = 6.022_140_76e23_f64;
+const AVOGADRO: f64 = 6_022E20;

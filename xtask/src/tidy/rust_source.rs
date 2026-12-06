@@ -138,7 +138,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     visitor.violations.extend(kernel_shape(&visitor, &file));
     visitor.violations.extend(tokens::assertion_shapes(path, &file));
     visitor.violations.extend(tokens::platform_conditions(path, text));
-    visitor.violations.extend(float_literal_forms(&visitor, &file, text));
+    visitor.violations.extend(float_literal_forms(&visitor, text));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
     assert!(visitor.function.is_none(), "every function that was entered was left");
@@ -2923,27 +2923,16 @@ fn out_dir_reads_in(arguments: &proc_macro2::Group) -> Vec<(usize, usize)> {
 
 /// Reports the float literals that `float-literal-form` rejects, in the file that `visitor`
 /// checks: each one with an exponent whose mantissa has no fractional digits, such as `1e-12`,
-/// anywhere in the tokens of `text`, macro bodies included; and each one with a suffix, such as
-/// `1.0_f64`, that is the whole value, negated or not, of a `let`, `const` or `static`, or a
-/// trait's default constant, whose written type is `f32` or `f64`, in `file`. Text that does not
-/// tokenise yields nothing from the first half: the `parse` rule reports it.
+/// anywhere in the tokens of `text`, macro bodies included. Text that does not tokenise yields
+/// nothing: the `parse` rule reports it.
 #[must_use]
-fn float_literal_forms(visitor: &Visitor<'_>, file: &syn::File, text: &str) -> Vec<Violation> {
+fn float_literal_forms(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
     let path = visitor.path;
     let mut violations = Vec::new();
     for (line, written) in bare_exponents(text) {
         let message = format!(
             "`{written}` has no digit after a decimal point before its exponent; write the \
              mantissa with a fractional part, as in `1.0e-12` (ADR-0033, point 10)"
-        );
-        violations.push(Violation::new(path, line, "float-literal-form", message));
-    }
-    let mut annotated = AnnotatedFloats { found: Vec::new() };
-    annotated.visit_file(file);
-    for (line, written) in annotated.found {
-        let message = format!(
-            "`{written}` carries a suffix, but its type is already written in the annotation; \
-             drop the suffix (strict-rust plan, literal-and-cfg-forms)"
         );
         violations.push(Violation::new(path, line, "float-literal-form", message));
     }
@@ -2991,83 +2980,6 @@ fn lacks_fractional_mantissa(literal: &proc_macro2::Literal) -> bool {
     !fraction.chars().any(|character| character.is_ascii_digit())
 }
 
-/// Finds the suffixed float literals that are the whole value of a `let`, `const` or `static`,
-/// or a trait's default constant, whose written type is `f32` or `f64`, as their line and text.
-struct AnnotatedFloats {
-    /// The line and text of each literal found.
-    found: Vec<(u32, String)>,
-}
-
-impl AnnotatedFloats {
-    /// Records `value` if `written_type` is `f32` or `f64` and `value` is a float literal with
-    /// a suffix, negated or not.
-    fn check(&mut self, written_type: &Type, value: &Expr) {
-        let operand = if let Expr::Unary(unary) = value
-            && matches!(unary.op, syn::UnOp::Neg(_))
-        {
-            &*unary.expr
-        } else {
-            value
-        };
-        let is_float_annotation = matches!(written_type, Type::Path(annotation)
-            if annotation.qself.is_none()
-                && (annotation.path.is_ident("f64") || annotation.path.is_ident("f32")));
-        let Expr::Lit(literal) = operand else {
-            return;
-        };
-        // An integer with a float suffix, such as `1_f64`, is an integer literal to syn.
-        let mut suffixed = None;
-        if let syn::Lit::Float(float) = &literal.lit
-            && !float.suffix().is_empty()
-        {
-            suffixed = Some((float.span(), float.to_string()));
-        }
-        if let syn::Lit::Int(integer) = &literal.lit
-            && matches!(integer.suffix(), "f32" | "f64")
-        {
-            suffixed = Some((integer.span(), integer.to_string()));
-        }
-        if is_float_annotation && let Some((span, written)) = suffixed {
-            let line = line_of(span);
-            assert!(line > 0, "a literal lies on a line of the file");
-            self.found.push((line, written));
-        }
-    }
-}
-
-impl<'ast> Visit<'ast> for AnnotatedFloats {
-    fn visit_local(&mut self, node: &'ast syn::Local) {
-        if let syn::Pat::Type(typed) = &node.pat
-            && let Some(init) = &node.init
-        {
-            self.check(&typed.ty, &init.expr);
-        }
-        visit::visit_local(self, node);
-    }
-
-    fn visit_item_const(&mut self, node: &'ast syn::ItemConst) {
-        self.check(&node.ty, &node.expr);
-        visit::visit_item_const(self, node);
-    }
-
-    fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
-        self.check(&node.ty, &node.expr);
-        visit::visit_impl_item_const(self, node);
-    }
-
-    fn visit_item_static(&mut self, node: &'ast syn::ItemStatic) {
-        self.check(&node.ty, &node.expr);
-        visit::visit_item_static(self, node);
-    }
-
-    fn visit_trait_item_const(&mut self, node: &'ast syn::TraitItemConst) {
-        if let Some((_, value)) = &node.default {
-            self.check(&node.ty, value);
-        }
-        visit::visit_trait_item_const(self, node);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -3097,9 +3009,7 @@ mod tests {
 
     // Goal: a float literal whose exponent follows a mantissa without fractional digits is
     // reported anywhere in the file, macro bodies and other scopes included, but not an integer
-    // with an `e` in its suffix or digits; a suffixed float literal that is the whole value of a
-    // `let`, `const`, `static`, associated `const` or trait default constant written `f32` or
-    // `f64` is reported, but not one whose type the syntax does not fix.
+    // with an `e` in its suffix or digits, nor a literal without an exponent, suffixed or not.
     #[test]
     fn float_literal_form_rule_fires() {
         let rule = ["float-literal-form"];
@@ -3114,17 +3024,9 @@ mod tests {
         assert_eq!(tooling("fn a() -> f64 { 1.0e3_f64 }"), NONE);
         assert_eq!(tooling("fn a() -> usize { 0_usize + 0x1e3 }"), NONE, "integers");
         assert_eq!(tooling("fn a() -> &'static str { \"1e-12\" }"), NONE, "a string");
-        assert_eq!(tooling("fn a() { let x: f64 = 1.0_f64; }"), rule);
-        assert_eq!(tooling("fn a() { let x: f32 = -2.5f32; }"), rule, "negated, unseparated");
-        assert_eq!(tooling("const A: f64 = 1.0_f64;"), rule);
-        assert_eq!(tooling("static A: f64 = 1_f64;"), rule, "an integer with a float suffix");
-        assert_eq!(tooling("impl S { const A: f64 = 0.5_f64; }"), rule, "associated");
-        assert_eq!(tooling("trait T { const A: f64 = 0.5_f64; }"), rule, "a trait's default");
-        assert_eq!(tooling("trait T { const A: f64; }"), NONE, "a trait's constant without one");
-        assert_eq!(tooling("fn a() { let x = 1.0_f64; }"), NONE, "no annotation");
-        assert_eq!(tooling("fn a() { let x: f64 = 1.0; }"), NONE, "no suffix");
-        assert_eq!(tooling("fn a() { let x: f64 = 2.0 * 1.0_f64; }"), NONE, "a larger value");
-        assert_eq!(tooling("fn a() { let x: Real = 1.0_f64; }"), NONE, "another type");
+        let annotated = "fn a() { let x: f64 = 1.0_f64; }";
+        assert_eq!(tooling(annotated), NONE, "a suffix is no concern of the rule");
+        assert_eq!(rules_in_crate("const A: f64 = 1.5;"), NONE, "no exponent");
     }
 
     fn function_with_lines(name: &str, body_lines: u32, assertions: u32) -> String {
