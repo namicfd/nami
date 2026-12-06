@@ -273,15 +273,18 @@ where
 {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
     let read: Option<Vec<&str>> = arguments.iter().map(|argument| argument.to_str()).collect();
-    let Some(texts) = read else {
-        let mut errors = ErrorWriter::new(io::stderr().lock());
-        // Stderr is where a failure to write is reported, so a failure to write there has
-        // nowhere to go.
-        drop(errors.write_error(format_args!("an argument is not UTF-8; {USAGE}")));
-        return ExitCode::FAILURE;
-    };
-    assert!(texts.iter().all(|text| !text.contains('\0')), "an argument holds no NUL byte");
-    execute(problem, &texts, io::stdout().lock(), io::stderr().lock()).into()
+    read.map_or_else(not_utf8, |texts| {
+        execute(problem, &texts, io::stdout().lock(), io::stderr().lock()).into()
+    })
+}
+
+/// Reports, on stderr, a command line that is not UTF-8, and returns the failure.
+fn not_utf8() -> ExitCode {
+    let mut errors = ErrorWriter::new(io::stderr().lock());
+    // Stderr is where a failure to write is reported, so a failure to write there has nowhere
+    // to go.
+    drop(errors.write_error(format_args!("an argument is not UTF-8; {USAGE}")));
+    ExitCode::FAILURE
 }
 
 /// Runs the command that `arguments` ask for, without the program's name, and returns how it
@@ -351,7 +354,6 @@ where
             let solver = Solver::init(&config, problem).map_err(|error| refused(&error.message))?;
             let Intervals { .. } =
                 intervals_read(&config, solver.end_time()).map_err(|message| refused(&message))?;
-            assert_eq!(solver.steps().value(), 0, "check takes no step");
             format!("{}: valid", parsed.file)
         }
         Command::Run => {
@@ -514,6 +516,10 @@ fn cells_span(extent: AxisExtent) -> Range<u32> {
 /// block's order, x fastest.
 fn interior_gather(block: &Block<'_>, variable: VariableIndex, cells: &mut [f64]) {
     let extents = block.layout().shape().extents();
+    let interior_cells =
+        [extents.row, extents.along_y, extents.along_z].map(|axis| axis.interior.value());
+    let count = interior_cells.iter().product::<u32>();
+    assert_eq!(CellCount::from_usize(cells.len()).value(), count, "the cells fit the interior");
     let row_span = interior_span(extents.row);
     let mut chunks = cells.chunks_exact_mut(extents.row.interior.to_usize());
     for along_z in interior_span(extents.along_z).map(CellIndex::new) {
@@ -698,6 +704,7 @@ where
         assert!(blocks.next().is_none(), "M0 runs one block");
         let geometry = block.geometry();
         let volume = geometry.row.spacing * geometry.along_y.spacing * geometry.along_z.spacing;
+        assert!(volume > 0.0, "the cell volume is positive, not underflowed: {volume}");
         for (variable, total) in (0..u32::MAX).map(VariableIndex::new).zip(&mut self.totals) {
             interior_gather(&block, variable, &mut self.cells);
             *total = conservation_total(&self.cells, volume);
@@ -785,8 +792,8 @@ mod tests {
         let expected = [0.0, interval, 9.0 * interval, end].map(f64::to_bits);
         assert_eq!(times, expected, "the tenth output is the end time's");
         let quarters = Intervals { output: 0.25, diagnostics: 1 };
-        let past = quarters.output_time(4, 1.0);
-        assert_eq!(past.to_bits(), 1.0_f64.to_bits(), "a multiple at the end is the end");
+        let at_end = quarters.output_time(4, 1.0);
+        assert_eq!(at_end.to_bits(), 1.0_f64.to_bits(), "a multiple at the end is the end");
         assert_eq!(quarters.output_time(5, 1.0).to_bits(), 1.0_f64.to_bits(), "none past the end");
     }
 
