@@ -71,7 +71,7 @@ toolchain to the tools.
   exit 0, and a refusal to one line on stderr, after `agent-token: `, with exit 1 and nothing
   on stdout.
   `.github/CODEOWNERS` covers `xtask/`, the crate included.
-- Point 2: the test `env_sets_the_variables_that_the_settings_set`, in the same file, runs
+- Point 2: the test `env_sets_the_variables_that_the_settings_set`, in `tests/agent_token.rs`, runs
   `env` and holds its exports, besides `GH_TOKEN`, equal to the `env` block of
   `.claude/settings.json`, the helper included. Tidy's
   `workflow-key-job` requires the mint in a key job to be `target/debug/agent-token`.
