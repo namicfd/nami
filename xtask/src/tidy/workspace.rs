@@ -296,9 +296,13 @@ const FILE_KIND_EXCEPTIONS: [&str; 2] =
 const BRANDING_IMAGES: (&str, &str) = ("docs/branding", "png");
 
 /// `file-kind`: every file of `files` has an extension of [`FILE_EXTENSIONS`], a name of
-/// [`FILE_NAMES`], is one of [`FILE_KIND_EXCEPTIONS`], is a PNG of [`BRANDING_IMAGES`], or is a
-/// snapshot of [`FIXTURE_SNAPSHOTS`].
-pub(crate) fn file_kind_violations(files: &[PathBuf]) -> Vec<Violation> {
+/// [`FILE_NAMES`], is one of [`FILE_KIND_EXCEPTIONS`], is a PNG of [`BRANDING_IMAGES`] that
+/// starts with the [`PNG_SIGNATURE`], or is a snapshot of [`FIXTURE_SNAPSHOTS`].
+///
+/// # Errors
+///
+/// Returns an error if a file named like a branding image cannot be read.
+pub(crate) fn file_kind_violations(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Violation>> {
     let mut violations = Vec::new();
     for file in files {
         let has_extension = file
@@ -310,8 +314,8 @@ pub(crate) fn file_kind_violations(files: &[PathBuf]) -> Vec<Violation> {
         let (snapshots, snapshot_kind) = FIXTURE_SNAPSHOTS;
         let is_snapshot = file.starts_with(snapshots)
             && file.extension().is_some_and(|extension| extension == snapshot_kind);
-        if !has_extension && !has_name && !is_exception && !is_branding_image(file) && !is_snapshot
-        {
+        let is_image = is_branding_name(file) && is_png(&fs::read(root.join(file))?);
+        if !has_extension && !has_name && !is_exception && !is_image && !is_snapshot {
             let message = "a file of a kind the repository does not hold; keep it out, or, for a \
                            kind that belongs, add its extension or name to `FILE_EXTENSIONS` or \
                            `FILE_NAMES` in xtask/src/tidy/workspace.rs (TIGER_STYLE.md, Tooling)";
@@ -319,11 +323,12 @@ pub(crate) fn file_kind_violations(files: &[PathBuf]) -> Vec<Violation> {
         }
     }
     assert!(violations.len() <= files.len(), "one violation per file at most");
-    violations
+    Ok(violations)
 }
 
-/// True if `file` is a PNG of [`BRANDING_IMAGES`] by its name (`file-kind`).
-fn is_branding_image(file: &Path) -> bool {
+/// True if `file` is named like a PNG of [`BRANDING_IMAGES`]; only its bytes make it one
+/// ([`is_png`]).
+fn is_branding_name(file: &Path) -> bool {
     let (branding, image_kind) = BRANDING_IMAGES;
     file.starts_with(branding) && file.extension().is_some_and(|extension| extension == image_kind)
 }
@@ -331,8 +336,16 @@ fn is_branding_image(file: &Path) -> bool {
 /// The first bytes of every PNG file (ISO/IEC 15948, 5.2).
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
 
+/// True if `bytes` start with the [`PNG_SIGNATURE`], as every PNG file does.
+fn is_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(&PNG_SIGNATURE)
+}
+
 /// The planted cases of `text-bytes` in tidy's fixtures, which hold the bytes it reports.
-const TEXT_BYTES_CASES: &str = "xtask/fixtures/workspace/text-bytes";
+const TEXT_BYTES_CASES: [&str; 2] = [
+    "xtask/fixtures/workspace/text-bytes/tab.fires.fixture",
+    "xtask/fixtures/workspace/text-bytes/trailing.fires.fixture",
+];
 
 /// The directory of tidy's snapshots and their kind, which `file-kind` allows there alone.
 const FIXTURE_SNAPSHOTS: (&str, &str) = ("xtask/fixtures/tidy", "snapshot");
@@ -348,9 +361,11 @@ const FIXTURE_SNAPSHOTS: (&str, &str) = ("xtask/fixtures/tidy", "snapshot");
 /// Returns an error if a file cannot be read.
 pub(crate) fn text_bytes_violations(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Violation>> {
     let mut violations = Vec::new();
-    for file in files.iter().filter(|file| !file.starts_with(TEXT_BYTES_CASES)) {
+    for file in
+        files.iter().filter(|file| !TEXT_BYTES_CASES.map(Path::new).contains(&file.as_path()))
+    {
         let bytes = fs::read(root.join(file))?;
-        if is_branding_image(file) && bytes.starts_with(&PNG_SIGNATURE) {
+        if is_branding_name(file) && is_png(&bytes) {
             continue;
         }
         for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {

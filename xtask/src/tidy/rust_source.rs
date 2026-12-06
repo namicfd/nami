@@ -1066,8 +1066,8 @@ fn is_bare_ignore(meta: &syn::Meta) -> bool {
 }
 
 /// The attributes that `attribute` applies through `cfg_attr`, at any depth of nesting: `ignore`
-/// in `#[cfg_attr(miri, ignore)]` and in `#[cfg_attr(miri, cfg_attr(unix, ignore))]`. None for an
-/// attribute that is not a `cfg_attr`, or whose arguments do not parse.
+/// in `#[cfg_attr(miri, ignore)]` and in `#[cfg_attr(miri, cfg_attr(unix, ignore))]`. Empty for
+/// an attribute that is not a `cfg_attr`; a `cfg_attr` whose arguments do not parse adds nothing.
 fn conditionally_applied(attribute: &Attribute) -> Vec<syn::Meta> {
     let mut pending: Vec<proc_macro2::TokenStream> = Vec::new();
     if let syn::Meta::List(list) = &attribute.meta

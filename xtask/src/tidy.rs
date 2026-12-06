@@ -669,11 +669,11 @@ pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>>
 
 /// Lists every file of the tree at `root` that the file-tree rules judge, as paths relative to
 /// `root`, sorted: `docs/`, `.claude/` and tidy's fixtures included, which [`files_below`]
-/// skips. It skips the root's `.git/`, `target/`, `lints/target/` and `.bazel/` directories,
-/// every nested checkout, the root's `.git` file of a worktree, and the machine-local paths that
-/// the root's `.gitignore` names: its `.bazelrc.local`, `.claude/worktrees/` and
-/// `tools-local/`, and `.DS_Store` anywhere. A file of those local paths that git tracks all the
-/// same, which `git add -f` commits, is listed ([`tracked_local_files`]).
+/// skips. It skips the root's `.git/`, every nested checkout, the root's `.git` file of a
+/// worktree, and the paths that the root's `.gitignore` names: its `target/`, `lints/target/`,
+/// `.bazel/`, `.bazelrc.local`, `.claude/worktrees/` and `tools-local/`, and `.DS_Store`
+/// anywhere. A file below those paths that git tracks all the same, which `git add -f` commits,
+/// is listed ([`tracked_local_files`]).
 ///
 /// # Errors
 ///
@@ -688,10 +688,11 @@ pub(crate) fn tree_files(root: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// The files that git tracks below the machine-local paths that the tree walk skips
-/// ([`tree_files`]), relative to `root`, that exist: one deleted without `git rm` is in no
-/// tree to judge. Where `root` holds no `.git`, such as Bazel's copy of
-/// the checkout, there is no index to ask, and the list is empty.
+/// The files that git tracks below the paths that the tree walk skips and the root's
+/// `.gitignore` names ([`tree_files`]): the build output in `target/` and `lints/target/`,
+/// Bazel's `.bazel/`, and the machine-local paths. Relative to `root`, and only those that
+/// exist: one deleted without `git rm` is in no tree to judge. Where `root` holds no `.git`,
+/// such as Bazel's copy of the checkout, there is no index to ask, and the list is empty.
 fn tracked_local_files(root: &Path) -> io::Result<Vec<PathBuf>> {
     if !root.join(GIT_DIRECTORY).exists() {
         return Ok(Vec::new());
@@ -700,7 +701,8 @@ fn tracked_local_files(root: &Path) -> io::Result<Vec<PathBuf>> {
     let output = process::Command::new("git")
         .arg("-C")
         .arg(root)
-        .args(["ls-files", "-z", "--", WORKTREE_DIRECTORY, LOCAL_TOOLS_DIRECTORY])
+        .args(["ls-files", "-z", "--", BUILD_DIRECTORY, LINTS_BUILD_DIRECTORY])
+        .args([BAZEL_LINK_DIRECTORY, WORKTREE_DIRECTORY, LOCAL_TOOLS_DIRECTORY])
         .args(ROOT_LOCAL_FILES)
         .arg(&folder_settings)
         .output()?;
@@ -806,10 +808,12 @@ fn is_skipped(root: &Path, relative: &Path) -> bool {
 /// The file-tree rules on every file of [`tree_files`]: `file-kind`, `text-bytes` and
 /// `orphan-module` in [`workspace`], `executable` and `file-size` here, which read a file's mode
 /// and size, which a workspace case cannot set. Tidy's fixtures are judged too; each rule spares
-/// by name only the planted cases that hold what it reports.
+/// only the planted cases that hold what it reports: `file-kind` the `.snapshot` files below
+/// `xtask/fixtures/tidy`, `text-bytes` two cases by path, and `orphan-module` the files below
+/// `lints/ui` and `xtask/fixtures/clippy`, which their tests compile.
 fn check_tree_files(root: &Path) -> io::Result<Vec<Violation>> {
     let files = tree_files(root)?;
-    let mut violations = workspace::file_kind_violations(&files);
+    let mut violations = workspace::file_kind_violations(root, &files)?;
     violations.extend(workspace::text_bytes_violations(root, &files)?);
     violations.extend(workspace::orphan_module_violations(root, &files)?);
     violations.extend(executable_violations(root, &files)?);
@@ -1419,9 +1423,9 @@ mod tests {
     // Goal: a file of an unlisted kind is reported anywhere in the tree, `docs/` and `.claude/`
     // included, tidy's fixtures too, and `.git-blame-ignore-revs`, scratch files, a snapshot
     // outside tidy's fixtures and, in `docs/branding/`, a kind that neither the lists nor the
-    // PNG exception allow; the listed extensions and names, the exceptions, tidy's snapshots,
-    // and what the walk skips (the root's `.git` file of a worktree, machine-local files that
-    // git does not track, worktrees) are not.
+    // PNG exception allow, and text named `.png` there; the listed extensions and names, the
+    // exceptions, tidy's snapshots, and what the walk skips (the root's `.git` file of a
+    // worktree, machine-local files that git does not track, worktrees) are not.
     #[test]
     fn file_kind_rule_fires() {
         let scratch = Scratch::new("tree-file-kind");
@@ -1430,6 +1434,7 @@ mod tests {
             ".claude/agents/a.py",
             "crates/a/data.bin",
             "docs/branding/logo.zip",
+            "docs/branding/text.png",
             "pr.diff",
             "mutants.out/log.log",
             "xtask/fixtures/tidy/a.exe",
@@ -1445,7 +1450,6 @@ mod tests {
             "justfile",
             ".gitignore",
             "BUILD.bazel",
-            "docs/branding/logo.png",
             "bazel/build_info_stamped.env",
             ".bazelrc.local",
             "crates/a/.DS_Store",
@@ -1456,6 +1460,7 @@ mod tests {
         for path in passing {
             scratch.write(path, "x\n");
         }
+        fs::write(scratch.root().join("docs/branding/logo.png"), b"\x89PNG\r\n\x1a\n").unwrap();
         // A worktree's `.git` file, which names a repository that tracks nothing.
         git(scratch.root(), &["init", "-q", "repository"]);
         scratch.write(".git", "gitdir: repository/.git\n");
@@ -1466,6 +1471,7 @@ mod tests {
             "crates/a/b.snapshot",
             "crates/a/data.bin",
             "docs/branding/logo.zip",
+            "docs/branding/text.png",
             "docs/notes.docx",
             "mutants.out/log.log",
             "pr.diff",
@@ -1474,18 +1480,31 @@ mod tests {
         assert_eq!(reported, expected, "the unlisted kinds and nothing else");
     }
 
-    // Goal: a machine-local file that git tracks all the same, as `git add -f` makes it, is
-    // judged like any other file; one that git does not track is still skipped.
+    // Goal: a file below a path that the walk skips and `.gitignore` names, machine-local or
+    // build output, that git tracks all the same, as `git add -f` makes it, is judged like any
+    // other file; one that git does not track is still skipped.
     #[test]
     fn tracked_local_files_are_judged() {
         let scratch = Scratch::new("tree-tracked-local");
         git(scratch.root(), &["init", "-q"]);
-        for path in ["crates/a/.DS_Store", "tools-local/bin/tool", ".bazelrc.local", ".DS_Store"] {
+        let tracked =
+            ["crates/a/.DS_Store", "tools-local/bin/tool", "target/a.bin", "lints/target/b.bin"];
+        let untracked = [".bazelrc.local", ".DS_Store", "target/c.bin", ".bazel/d.bin"];
+        for path in tracked.iter().chain(&untracked) {
             scratch.write(path, "x\n");
         }
-        git(scratch.root(), &["add", "-f", "--", "crates/a/.DS_Store", "tools-local/bin/tool"]);
+        scratch.write(".bazel/e.bin", "x\n");
+        let mut add = vec!["add", "-f", "--", ".bazel/e.bin"];
+        add.extend(tracked);
+        git(scratch.root(), &add);
         let reported = tree_paths(scratch.root(), "file-kind");
-        let expected = ["crates/a/.DS_Store", "tools-local/bin/tool"];
+        let expected = [
+            ".bazel/e.bin",
+            "crates/a/.DS_Store",
+            "lints/target/b.bin",
+            "target/a.bin",
+            "tools-local/bin/tool",
+        ];
         assert_eq!(reported, expected, "the tracked local files, and not the untracked ones");
     }
 

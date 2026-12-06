@@ -7,7 +7,5 @@ check:
     cargo xtask tidy
 ==> BUILD.bazel <==
 exports_files(["justfile"])
-==> docs/branding/logo.png <==
-An image of the branding.
 ==> .gitignore <==
 /target/

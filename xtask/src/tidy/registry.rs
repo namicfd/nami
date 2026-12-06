@@ -568,9 +568,9 @@ pub const RULES: &[Rule] = &[
                   `xtask/src/tidy.rs` lists, have an executable bit.",
         detail: "Reads the mode of every file of the tree walk: every file below the root, \
                  `docs/`, `.claude/` and tidy's fixtures included, but the root's `.git/`, \
-                 `target/`, `lints/target/` and `.bazel/`, nested checkouts, the root's `.git` \
-                 file of a worktree, and the machine-local paths that the root's `.gitignore` \
-                 names, unless git tracks the file: `.claude/worktrees/`, `tools-local/` and \
+                 nested checkouts, the root's `.git` file of a worktree, and the paths that the \
+                 root's `.gitignore` names, unless git tracks the file: `target/`, \
+                 `lints/target/`, `.bazel/`, `.claude/worktrees/`, `tools-local/` and \
                  `.bazelrc.local` at the root, and `.DS_Store` anywhere. Any of the three \
                  executable bits counts. Its code is core, in `xtask/src/tidy.rs`, since a \
                  workspace case sets no mode.",
@@ -594,8 +594,9 @@ pub const RULES: &[Rule] = &[
                  `.lock`, `.md`, `.rs`, `.sh`, `.stderr`, `.toml`, `.txt` and `.yml`; the names \
                  `.bazelignore`, `.bazeliskrc`, `.bazelrc`, `.bazelversion`, `.gitignore`, \
                  `.gitkeep`, `CODEOWNERS`, `LICENSE` and `justfile`; and Bazel's two \
-                 `bazel/build_info_*.env` files, the PNG images in `docs/branding/` and the \
-                 `.snapshot` files in `xtask/fixtures/tidy/`. `.git-blame-ignore-revs` is not \
+                 `bazel/build_info_*.env` files, the `.png` files in `docs/branding/` that \
+                 start with the PNG signature, and the `.snapshot` files in \
+                 `xtask/fixtures/tidy/`. `.git-blame-ignore-revs` is not \
                  allowed (ADR-20261202-0710).",
         reference: "TIGER_STYLE.md, Tooling",
     },
@@ -912,7 +913,7 @@ pub const RULES: &[Rule] = &[
                   one that is not empty ends in a newline.",
         detail: "Reads the bytes of every file of the tree walk (`executable` says which), \
                  so that a byte that is not UTF-8 hides nothing, but a PNG in `docs/branding/` \
-                 that starts with the PNG signature and the planted cases in \
+                 that starts with the PNG signature and the two planted cases in \
                  `xtask/fixtures/workspace/text-bytes/`. Each line that holds a tab, a carriage \
                  return or trailing whitespace (an ASCII whitespace byte, or Unicode whitespace) \
                  is reported on its own line, and a missing final newline at line 0.",

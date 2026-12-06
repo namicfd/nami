@@ -24,7 +24,8 @@
 //! - every `#[test]` in every walked file counts, whether or not a `mod` reaches its file, so
 //!   removing `mod tests;` and keeping `tests.rs` turns its tests off unseen. Tidy's
 //!   `orphan-module` rule closes this: every `.rs` file of a package is reached from a crate root,
-//!   or is a root itself;
+//!   or is a root itself, but for the cases that a test compiles itself (`lints/ui/`,
+//!   `xtask/fixtures/clippy/`);
 //! - a float literal is compared by value, not by its place: a new factor beside a kept literal
 //!   passes, and literals in the helpers that a test calls are not compared;
 //! - Cargo's `test = false`, `harness = false`, `autotests = false` and a test target's
