@@ -18,7 +18,8 @@ The standard library can put a child in a group of its own but cannot signal the
 call that can, `kill(-pgid, SIGKILL)`, needs `unsafe`, which ADR-0014 keeps in `alloc-guard`
 until M7's `fabric`. `nix` is not in `Cargo.lock`. `rustix` 1.1.6 is, through `taskui`, but
 `deny.toml` excludes `taskui`, so `cargo deny` rejects `rustix` and the six crates under it in
-xtask: ADR-0001's tooling list names only `syn`, `quote` and `proc-macro2`.
+xtask: ADR-0001's tooling list names only `syn`, `quote` and `proc-macro2` for it (and, for the
+dylint library, whatever that library needs).
 
 ## Decision
 
@@ -44,20 +45,23 @@ CODEOWNERS sends every manifest, `Cargo.lock` and `deny.toml` to the code owner.
 
 ## Consequences
 
-- xtask's tests no longer need `kill`, `cat` or `mkfifo` on `PATH`, so the hermetic Bazel plan
-  need not pin them.
+- No xtask test runs the `kill` program or `mkfifo` any more, and the hook's tests no longer run
+  `cat`, so the hermetic Bazel plan need not pin `kill`. Other xtask tests still run `cat`.
 - The allow-list grows by seven crates for one system call. `rustix` keeps its `unsafe` inside
   itself, and nami's own crates still have none outside `alloc-guard`.
-- Every version is already in `Cargo.lock`, through `taskui`, so nothing new is downloaded. A
-  version bump of `rustix` in `taskui` now moves xtask's too.
+- Every version is already in `Cargo.lock`, through `taskui`, so nothing new is downloaded.
+- xtask pins `rustix` exactly, `=1.1.6`, as it pins its other tooling crates, and a lock holds one
+  version of `rustix` 1.x. So the pin holds the whole workspace's `rustix` at 1.1.6, `taskui`'s
+  graph included: a bump of `rustix` for `taskui` needs an edit to xtask's pin in the code-owned
+  `xtask/Cargo.toml`.
 
 ## Alternatives considered
 
 - **nami's own `unsafe` call to `killpg`.** Rejected: it would amend ADR-0014, whose point is
   that `unsafe` lives in one crate.
-- **The shell's built-in `kill`, run as `sh -c 'kill -KILL -<pgid>'`.** Rejected: it still runs
-  a process, and the built-ins differ: dash, Ubuntu's `/bin/sh`, refuses
-  `kill -KILL -- -<pgid>` ("Illegal number").
+- **The shell's built-in `kill`, run as `sh -c 'kill -KILL -- -<pgid>'`.** Rejected: it still
+  runs a process, and the built-ins differ: dash, Ubuntu's `/bin/sh`, refuses that `--` form
+  ("Illegal number"), so the hook would depend on which shell `sh` is.
 - **Killing only the child.** Rejected: its children, such as cargo's `rustc` or the gate's
   `just` recipes, would outlive the deadline.
 
