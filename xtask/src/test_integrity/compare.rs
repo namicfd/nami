@@ -17,7 +17,7 @@
 //!   modules around a test that is new (ADR-20261202-1021, point 4), except a gate of the new
 //!   test's own file, such as `#![cfg(unix)]`, that the base has at the same place (one whose file
 //!   holds the same inner attributes' predicates) over tests: the file is in a Cargo `tests/`
-//!   directory, the `tests/` of the directory that holds a package's manifest on the base, or it
+//!   directory, the `tests/` of the package nearest above it on the base (by its manifest), or it
 //!   held a test on the base (ADR-20261206-1321).
 //!
 //! Removing a predicate, an `ignore` or a `should_panic` otherwise, and changing only the
@@ -178,7 +178,7 @@ fn in_cargo_tests(path: &str, packages: &BTreeSet<String>) -> bool {
             return false;
         }
     }
-    panic!("a path of n separators has n directories above its file");
+    panic!("a path of n separators has n + 1 directories above its file, the root included");
 }
 
 /// The message for an `attribute` that the test `identity` gains under `predicate`.

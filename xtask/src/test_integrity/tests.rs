@@ -23,7 +23,7 @@ fn compared(base: &str, head: &str) -> Vec<Finding> {
 }
 
 /// The findings for the files `head`, each a path and a text, against the files `base`. The
-/// base's packages are `crates/a`, which every case's paths stand in, and the directory of each
+/// base's packages are `crates/a`, which most cases' paths stand in, and the directory of each
 /// manifest among `base`; only the Rust files go into the models.
 fn compared_trees(base: &[(&str, &str)], head: &[(&str, &str)]) -> Vec<Finding> {
     let owned = |files: &[(&str, &str)]| -> Vec<(String, String)> {
