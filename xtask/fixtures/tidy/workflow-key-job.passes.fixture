@@ -64,8 +64,8 @@ jobs:
         if: always()
         run: rm -f "${RUNNER_TEMP}/nami-ci.pem"
 
-  # The same job with the mint that replaced `xtask/agent-token.sh` (ADR-20261206-1451): the
-  # build of `agent-token` is no mint, and `target/debug/agent-token` is.
+  # The same job, minting with `target/debug/agent-token` (ADR-20261206-1451, point 5): a build
+  # of `agent-token` is no mint.
   queue-failure-binary:
     name: file queue failure with the binary
     if: >-

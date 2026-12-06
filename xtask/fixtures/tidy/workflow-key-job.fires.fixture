@@ -46,3 +46,20 @@ jobs:
         run: |
           # the head: ${{ github.event['workflow_run'].head_sha }}
           NAMI_AGENT_PERMISSIONS={} xtask/agent-token.sh
+
+  # The mint `target/debug/agent-token`, its token handed to a raw `gh` call.
+  binary:
+    runs-on: ubuntu-latest
+    environment: nami-ci
+    steps:
+      - name: Write the CI app's key
+        env:
+          NAMI_CI_PRIVATE_KEY: ${{ secrets.NAMI_CI_PRIVATE_KEY }}
+        run: printf '%s\n' "${NAMI_CI_PRIVATE_KEY}" > "${RUNNER_TEMP}/nami-ci.pem"
+      - name: File an issue
+        env:
+          NAMI_AGENT_APP: ci
+          NAMI_AGENT_PERMISSIONS: '{"issues":"write"}'
+        run: |
+          GH_TOKEN=$(NAMI_CI_KEY="${RUNNER_TEMP}/nami-ci.pem" target/debug/agent-token) \
+            gh issue create --title "queue failure"
