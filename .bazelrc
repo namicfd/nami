@@ -17,9 +17,10 @@ build --symlink_prefix=.bazel/
 # (bazel/cargo_package.bzl), so unstamped builds stay cached.
 build --workspace_status_command=bazel/workspace_status.sh
 test --test_output=errors
-# xtask's test binaries run only through xtask_test.sh, in a copy of their declared data
-# (bazel/xtask.bzl); `bazel test` builds them, so the aspects lint them, but does not run them.
-test --test_tag_filters=-xtask_test_binary
+# Compiled tests run only through their wrappers, which give them the hermetic environment of
+# bazel/hermetic.sh (bazel/cargo_package.bzl, bazel/xtask.bzl): `bazel test` builds them, so the
+# aspects lint them, but does not run them on their own.
+test --test_tag_filters=-run_by_wrapper
 test --test_summary=terse
 
 # The host's operating system adds its own config, build:linux or build:macos.

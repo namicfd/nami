@@ -80,7 +80,8 @@ tidy_test(name = "tidy_documents", data = [":ruled_documents"], part = "document
 tidy_test(name = "tidy_references", data = [":checkout"], part = "references")
 
 # `just fmt-check`: the whole tree with the pinned nightly's rustfmt, `lints/` included, which
-# --config=rustfmt does not reach. It runs rustup's toolchain (not hermetic, tag `rustup`).
+# --config=rustfmt does not reach. It runs that rustfmt through the pinned rustup, over the
+# toolchains of @rustup_toolchains (bazel/rust_tools.bzl), in bazel/hermetic.sh's environment.
 fmt_test(name = "fmt_check", data = [":walked"])
 
 # Narrow data sets for the xtask tests, from a trace of what each test reads (bazel/README.md).
