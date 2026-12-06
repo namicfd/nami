@@ -343,8 +343,8 @@ impl<P: Problem> Solver<P> {
     /// block too large to count in `u32`, an end time that is not positive or that needs more
     /// than [`STEPS_MAX`] steps, a budget below one block, an output directory that is empty or
     /// too long, or a time step that is not a positive finite number. The problem's own refusal
-    /// of a parameter, from [`Problem::parameters`], as it returned it. And one that names the
-    /// block, for initial conditions that are not finite.
+    /// of a parameter or setting, from [`Problem::parameters`], as it returned it. And one that
+    /// names the block, for initial conditions that are not finite.
     pub fn init(config: &Config, problem: P) -> Result<Self, InitError> {
         assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
         let settings = settings_read::<P::Combination>(config)?;
