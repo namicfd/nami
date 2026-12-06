@@ -795,13 +795,15 @@ pub const RULES: &[Rule] = &[
                  Any other platform name there is reported, and so is a `cfg!` anywhere else, such \
                  as in another array or a `vec!`, in `if cfg!(target_feature = \"fma\")` or in a \
                  call's argument. Not seen there: a branch on a value that the table recorded. The \
-                 `crates/` scope and this exemption depart from ADR-0033, point 10, which names \
-                 `kernels::math` alone; ADR-20261206-0045 amends it. A name that starts with \
-                 `target_`, or is `unix` or `windows`, is reported anywhere inside the parentheses \
-                 of a `cfg(..)` or `cfg_attr(..)` that starts a token sequence or follows a comma, \
-                 as in an attribute, of a `cfg!(..)`, and in the condition of each arm of a \
-                 `cfg_select!`, macro bodies included. A function named `cfg` called with an \
-                 argument named so is a false positive. Not seen: a manifest's \
+                 rule matches tokens, so a construct built to imitate the `FEATURES` table may \
+                 pass; such a construct is evasion, which review covers (ADR-20261202-1638), not \
+                 this rule. The `crates/` scope and this exemption depart from ADR-0033, point 10, \
+                 which names `kernels::math` alone; ADR-20261206-0045 amends it. A name that \
+                 starts with `target_`, or is `unix` or `windows`, is reported anywhere inside the \
+                 parentheses of a `cfg(..)` or `cfg_attr(..)` that starts a token sequence or \
+                 follows a comma, as in an attribute, of a `cfg!(..)`, and in the condition of \
+                 each arm of a `cfg_select!`, macro bodies included. A function named `cfg` called \
+                 with an argument named so is a false positive. Not seen: a manifest's \
                  `[target.'cfg(..)']` tables, a build script's `CARGO_CFG_TARGET_*` variables, \
                  branches at run time on `std::env::consts` or `is_*_feature_detected!`, a \
                  function compiled with `#[target_feature(enable = ..)]`, calls into `core::arch` \

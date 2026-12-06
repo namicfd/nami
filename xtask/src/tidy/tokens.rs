@@ -519,13 +519,18 @@ fn table_entries(all: &[Vec<TokenTree>]) -> Vec<(usize, usize)> {
 }
 
 /// The array that initialises `const FEATURES` in the token sequence `top`: the bracket group
-/// right after the first `=` that follows `const FEATURES`, if there is one.
+/// right after the first `=` that follows the first `const FEATURES` that is not after `<` or
+/// `,`, if there is one. A `const FEATURES` after `<` or `,` is a const generic parameter.
 fn features_table(top: &[TokenTree]) -> Option<&Group> {
-    let start = top.windows(2).position(|pair| {
-        matches!(pair, [TokenTree::Ident(keyword), TokenTree::Ident(name)]
-            if keyword == "const" && name == "FEATURES")
+    let start = (0..top.len()).find(|&index| {
+        let before = index.checked_sub(1).and_then(|previous| top.get(previous));
+        let parameter = before.is_some_and(|token| is_punct(token, '<') || is_punct(token, ','));
+        let named = matches!(top.get(index..),
+            Some([TokenTree::Ident(keyword), TokenTree::Ident(name), ..])
+                if keyword == "const" && name == "FEATURES");
+        named && !parameter
     })?;
-    let rest = top.get(start..).expect("`position` found the start within `top`");
+    let rest = top.get(start..).expect("`find` found the start within `top`");
     let equals = rest.iter().position(|token| is_punct(token, '='))?;
     if let Some([_, TokenTree::Group(array), ..]) = rest.get(equals..)
         && array.delimiter() == Delimiter::Bracket
@@ -803,7 +808,8 @@ mod tests {
     // Goal: in `crates/solver/src/build_fields.rs`, `target_feature` passes only in a `cfg!` that
     // is a `("name", cfg!(..))` entry of the array that initialises the top-level
     // `const FEATURES`; one in another array, a `vec!`, a call's argument, a condition, a lone
-    // tuple or a `FEATURES` inside a function is reported, and so is any other platform name.
+    // tuple, a `FEATURES` inside a function or an array after a const generic parameter named
+    // `FEATURES` is reported, and so is any other platform name.
     #[test]
     fn feature_table_entries_alone_pass() {
         let none: [u32; 0] = [];
@@ -829,6 +835,10 @@ mod tests {
         let nested = "fn a() {\n    const FEATURES: [(&str, bool); 1] =\n        \
                       [(\"fma\", cfg!(target_feature = \"fma\"))];\n}\n";
         assert_eq!(platform_lines(fields, nested), [3], "a `FEATURES` inside a function");
+        let generic = "fn scale<const FEATURES: bool>(x: f64) -> f64 { x }\n\
+                       const OTHER: [(&str, bool); 1] =\n    \
+                       [(\"fma\", cfg!(target_feature = \"fma\"))];\n";
+        assert_eq!(platform_lines(fields, generic), [3], "a const generic named `FEATURES`");
         assert_eq!(platform_lines(fields, feature), [1], "a feature outside the table");
         let tested = "fn a() -> u32 {\n    if cfg!(target_feature = \"fma\") { 1 } else { 2 }\n}\n";
         assert_eq!(platform_lines(fields, tested), [2], "a branch on a `cfg!` there");
