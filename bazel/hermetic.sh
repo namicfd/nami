@@ -84,13 +84,25 @@ hermetic_absolute() {
 }
 
 # hermetic_bin <directory>: makes <directory> and links each program of the base into it, from
-# where the wrapper's own PATH finds it. A missing one fails.
+# where the absolute directories of the wrapper's own PATH find it. A missing one fails. The
+# relative ones are left out: Bazel's test-setup.sh puts `.`, the runfiles, first, where a
+# declared file could carry a base program's name.
 hermetic_bin() {
-  local bin="$1" program found
+  local bin="$1" program found directory
+  local directories=()
+  IFS=: read -r -a directories <<< "$PATH"
   mkdir -p "$bin"
   for program in "${HERMETIC_BASE[@]}"; do
-    found="$(type -P "$program")" \
-      || hermetic_fail "the base program $program is not on the wrapper's PATH: $PATH"
+    found=""
+    for directory in "${directories[@]}"; do
+      if [[ "$directory" == /* && -f "$directory/$program" && -x "$directory/$program" ]]; then
+        found="$directory/$program"
+        break
+      fi
+    done
+    [[ -n "$found" ]] \
+      || hermetic_fail "the base program $program is in no absolute directory of the wrapper's \
+PATH: $PATH"
     ln -sfn "$found" "$bin/$program"
   done
 }
@@ -234,6 +246,8 @@ hermetic_tools_env() {
     "RUSTUP_AUTO_INSTALL=0"
     "RUSTUP_DIST_SERVER=$HERMETIC_NO_DOWNLOADS"
     "RUSTUP_UPDATE_ROOT=$HERMETIC_NO_DOWNLOADS/rustup"
+    # git's libraries. Every program of the test loads them first, the base's too: a base
+    # program that needs a newer libpcre2 or zlib than the pinned ones fails to load, loudly.
     "LD_LIBRARY_PATH=$libraries"
     "GIT_EXEC_PATH=$tree/usr/lib/git-core"
     "GIT_TEMPLATE_DIR=$tree/usr/share/git-core/templates"

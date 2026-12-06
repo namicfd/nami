@@ -56,8 +56,10 @@ def deny_test(name, metadata, manifest, config):
         name = name,
         size = "small",
         srcs = ["//bazel/deny:deny_test.sh"],
-        # The release binary for the platform: Linux's, or the macOS jobs'.
-        args = select({
+        # The scratch directory's parent, which deny_test.sh copies the workspace below so that
+        # no cargo configuration lies above it (as hermetic_options's --scratch-parent); then the
+        # release binary for the platform: Linux's, or the macOS jobs'.
+        args = ["/tmp"] + select({
             "@platforms//os:macos": ["$(rootpath @cargo_deny_macos//:cargo-deny)"],
             "//conditions:default": ["$(rootpath @cargo_deny//:cargo-deny)"],
         }) + [
