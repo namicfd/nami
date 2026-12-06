@@ -69,6 +69,76 @@ UNMODELLED = [
     "tests/*/main.rs",
 ]
 
+# The wrappers run on these two systems only; on any other, the build fails here.
+_HOSTS = "the hermetic test wrappers run on Linux and macOS only (ADR-20261206-1406)"
+
+def by_host(linux, macos):
+    """A select between the Linux and the macOS value, failing on any other system.
+
+    Args:
+        linux: the value on Linux.
+        macos: the value on macOS.
+
+    Returns:
+        the select.
+    """
+    return select(
+        {"@platforms//os:linux": linux, "@platforms//os:macos": macos},
+        no_match_error = _HOSTS,
+    )
+
+# taskui's tests render with wgpu, which on Linux needs a Vulkan driver and fonts: Mesa's
+# software driver, lavapipe, with the Vulkan loader, and the DejaVu fonts, all from the pinned
+# packages of @taskui_tools (MODULE.bazel), so that the test process loads nothing of the
+# host's but glibc. Each path is a runfiles path, relative to the directory the test runs in,
+# or one that does not exist. On macOS the tests render with Metal, the system's, and get none
+# of it. The values are literal, for xtask's test of them (bazel_hermetic.rs); Bazel fails the
+# analysis when a label of $(rootpath) is not among the tests' data.
+TASKUI_TREE = "@taskui_tools//:tree"
+TASKUI_LVP_ICD = "@taskui_tools//:root/usr/share/vulkan/icd.d/lvp_icd.json"
+TASKUI_FONTS_CONF = "@taskui_tools//:root/fonts.conf"
+TASKUI_LIBRARY = "@taskui_tools//:root/usr/lib/x86_64-linux-gnu/libvulkan.so.1"
+TASKUI_TEST_ENV = {
+    # The tree's libraries, found before the host's: the loader, lavapipe and what they load.
+    # TASKUI_LIBRARY_DIR is the directory of TASKUI_LIBRARY (_pinned_test_tools).
+    "LD_LIBRARY_PATH": "$(TASKUI_LIBRARY_DIR)",
+    # The one driver the loader loads, under its current name and its old one.
+    "VK_DRIVER_FILES": "$(rootpath @taskui_tools//:root/usr/share/vulkan/icd.d/lvp_icd.json)",
+    "VK_ICD_FILENAMES": "$(rootpath @taskui_tools//:root/usr/share/vulkan/icd.d/lvp_icd.json)",
+    # No implicit layer of the host's loads. The loader still reads their manifests in
+    # /etc/vulkan/implicit_layer.d, which its version, 1.3.275, has no variable to move.
+    "VK_LOADER_LAYERS_DISABLE": "~implicit~",
+    # Explicit layers, such as the validation layer that wgpu asks for in a debug build, come
+    # only from here: none.
+    "VK_LAYER_PATH": "/nonexistent",
+    # Neither the loader nor libglvnd reads the host's manifests in /usr/share or /etc/xdg.
+    "XDG_DATA_DIRS": "/nonexistent",
+    "XDG_CONFIG_DIRS": "/nonexistent",
+    "__EGL_VENDOR_LIBRARY_FILENAMES": "/nonexistent",
+    # Mesa writes no shader cache to HOME.
+    "MESA_SHADER_CACHE_DISABLE": "true",
+    # The fonts: a fonts.conf of the tree's, whose font directory is relative to it.
+    "FONTCONFIG_FILE": "$(rootpath @taskui_tools//:root/fonts.conf)",
+}
+
+def _runfiles_dir_impl(ctx):
+    if not ctx.file.file:
+        return [platform_common.TemplateVariableInfo({})]
+    path = ctx.file.file.short_path
+    if "/" not in path:
+        fail("{}: {} lies in no directory".format(ctx.label, path))
+    return [platform_common.TemplateVariableInfo({ctx.attr.variable: path.rpartition("/")[0]})]
+
+# The make variable `variable`: the runfiles path of the directory that holds `file`, for an
+# `env` value that names a directory of a tree, which `$(rootpath)` cannot.
+_runfiles_dir = rule(
+    implementation = _runfiles_dir_impl,
+    attrs = {
+        "file": attr.label(allow_single_file = True),
+        "variable": attr.string(mandatory = True),
+    },
+)
+
 # The commit and dirty flag of a build, for the library of a package with a build script:
 # Bazel's workspace status under --stamp, the literal `unstamped` otherwise.
 BUILD_INFO = select({
@@ -110,6 +180,10 @@ def cargo_package(
         fail("{}: neither src/lib.rs nor src/main.rs: cargo finds no target".format(name))
     crate_name = name.replace("-", "_")
     edition = crate_edition()
+    pinned = _pinned_test_tools(name)
+    if pinned.env and test_env:
+        fail("{}: its tests get the pinned tools' environment, and no test_env".format(name))
+    test_env = pinned.env or test_env
     deps = all_crate_deps(normal = True) + workspace_deps
     dev_deps = all_crate_deps(normal_dev = True) + workspace_dev_deps
     proc_macro_deps = all_crate_deps(proc_macro = True)
@@ -165,7 +239,14 @@ def cargo_package(
                 lint_config = LINTS,
                 tags = [RUN_BY_WRAPPER],
             )
-            wrapped_test(name + "_unit_test", "empty", env = test_env, tags = test_tags)
+            wrapped_test(
+                name + "_unit_test",
+                "empty",
+                env = test_env,
+                data = pinned.data,
+                toolchains = pinned.toolchains,
+                tags = test_tags,
+            )
         rust_doc_test(
             name = name + "_doc_test_bin",
             crate = ":" + lib,
@@ -194,7 +275,14 @@ def cargo_package(
             lint_config = LINTS,
             tags = [RUN_BY_WRAPPER],
         )
-        wrapped_test(name + "_bin_unit_test", "empty", env = test_env, tags = test_tags)
+        wrapped_test(
+            name + "_bin_unit_test",
+            "empty",
+            env = test_env,
+            data = pinned.data,
+            toolchains = pinned.toolchains,
+            tags = test_tags,
+        )
     if run_tests:
         for test in integration_test_names():
             rust_test(
@@ -208,7 +296,13 @@ def cargo_package(
                 lint_config = LINTS,
                 tags = [RUN_BY_WRAPPER],
             )
-            wrapped_test(test + "_test", "empty")
+            wrapped_test(
+                test + "_test",
+                "empty",
+                env = pinned.env or {},
+                data = pinned.data,
+                toolchains = pinned.toolchains,
+            )
     for example in example_names():
         rust_binary(
             name = example + "_example",
@@ -230,21 +324,50 @@ def cargo_package(
         visibility = ["//visibility:public"],
     )
 
-def wrapped_test(name, path, env = {}, tags = []):
+def _pinned_test_tools(name):
+    """What the unit and integration tests of package `name` load beyond their own files.
+
+    Only taskui's tests load something: on Linux, the pinned driver and fonts of its env.
+
+    Args:
+        name: the package's name.
+
+    Returns:
+        a struct: the tests' `env` (None for none), their `data`, and the `toolchains` that
+        define the make variables of `env`.
+    """
+    if name != "taskui":
+        return struct(env = None, data = [], toolchains = [])
+    _runfiles_dir(
+        name = name + "_library_dir",
+        file = by_host(TASKUI_LIBRARY, None),
+        variable = "TASKUI_LIBRARY_DIR",
+    )
+    return struct(
+        env = by_host(TASKUI_TEST_ENV, {}),
+        # The files that env names, as $(rootpath) needs them, beside the whole tree.
+        data = by_host([TASKUI_TREE, TASKUI_LVP_ICD, TASKUI_FONTS_CONF], []),
+        toolchains = [":" + name + "_library_dir"],
+    )
+
+def wrapped_test(name, path, env = {}, data = [], toolchains = [], tags = []):
     """The test `name`: bazel/crate_test.sh, running the compiled test `<name>_bin` with `path`.
 
     Args:
         name: the test's name.
         path: the test's PATH, as crate_test.sh names it: `empty`, or `base` for a doc test.
         env: the test's environment besides PATH.
+        data: the test's runtime data besides the compiled test and bazel/hermetic.sh.
+        toolchains: targets that define make variables of `env`.
         tags: the test's tags.
     """
     sh_test(
         name = name,
         srcs = ["//bazel:crate_test.sh"],
         args = ["--path", path, "--", "$(rootpath :{}_bin)".format(name)],
-        data = [":" + name + "_bin", HERMETIC],
+        data = [":" + name + "_bin", HERMETIC] + data,
         env = env,
+        toolchains = toolchains,
         tags = tags,
     )
 

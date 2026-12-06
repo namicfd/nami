@@ -315,6 +315,234 @@ deb_tree(
     snapshot = UBUNTU_SNAPSHOT,
 )
 
+# What taskui's tests load on Linux (bazel/cargo_package.bzl, TASKUI_TEST_ENV): Mesa's software
+# Vulkan driver, lavapipe, the Vulkan loader, the DejaVu fonts, and libglvnd's libEGL, which
+# wgpu opens for its GL backend beside Vulkan, as Ubuntu 24.04 packages with every package they
+# depend on but libc6. wgpu opens libEGL.so as well as libEGL.so.1, so libegl-dev is pinned for
+# its link libEGL.so alone, without the headers' packages it depends on: without the link, a
+# host with libegl-dev would give the test a second libEGL. Of the drivers and layers that
+# mesa-vulkan-drivers ships, the globs keep only lavapipe and its manifest. The fonts.conf is
+# the tree's own: its font directory is relative to it.
+deb_tree(
+    name = "taskui_tools",
+    include = [
+        "fonts.conf",
+        "usr/lib/x86_64-linux-gnu/*.so*",
+        "usr/share/fonts/truetype/dejavu/*.ttf",
+        "usr/share/vulkan/icd.d/lvp_icd.json",
+    ],
+    exclude = [
+        "usr/lib/x86_64-linux-gnu/libVkLayer_*",
+        "usr/lib/x86_64-linux-gnu/libvulkan_asahi.so",
+        "usr/lib/x86_64-linux-gnu/libvulkan_gfxstream.so",
+        "usr/lib/x86_64-linux-gnu/libvulkan_intel.so",
+        "usr/lib/x86_64-linux-gnu/libvulkan_intel_hasvk.so",
+        "usr/lib/x86_64-linux-gnu/libvulkan_nouveau.so",
+        "usr/lib/x86_64-linux-gnu/libvulkan_radeon.so",
+        "usr/lib/x86_64-linux-gnu/libvulkan_virtio.so",
+    ],
+    files = {
+        "fonts.conf": "\n".join([
+            "<?xml version=\"1.0\"?>",
+            "<fontconfig>",
+            "  <dir prefix=\"relative\">usr/share/fonts</dir>",
+            "</fontconfig>",
+            "",
+        ]),
+    },
+    packages = {
+        "fonts-dejavu-core": [
+            "pool/main/f/fonts-dejavu/fonts-dejavu-core_2.37-8_all.deb",
+            "40049660c194f3b8a2541fc7369efebb10e9f94bdac836a2f38fafedd10fa73a",
+        ],
+        "fonts-dejavu-mono": [
+            "pool/main/f/fonts-dejavu/fonts-dejavu-mono_2.37-8_all.deb",
+            "8a599d6553307db7ecb795d2f0e5a301e03234afc75c7358b0ba43466454c89a",
+        ],
+        "gcc-14-base": [
+            "pool/main/g/gcc-14/gcc-14-base_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "b95c172411a7fdae70307cf33a9f5320ba5e056b556454543dd5b679d5ce1c4f",
+        ],
+        "libbsd0": [
+            "pool/main/libb/libbsd/libbsd0_0.12.1-1build1.1_amd64.deb",
+            "f3857b0863ac5cfd4263e9bf6cfb1d4be88d5321e4070d5bc2b62b0949e6c86f",
+        ],
+        "libdrm-amdgpu1": [
+            "pool/main/libd/libdrm/libdrm-amdgpu1_2.4.125-1ubuntu0.1~24.04.2_amd64.deb",
+            "aa29b7898bae596bf07e55ba178cf8d5ea698fe83688e1b34520d86010251a7a",
+        ],
+        "libdrm-common": [
+            "pool/main/libd/libdrm/libdrm-common_2.4.125-1ubuntu0.1~24.04.2_all.deb",
+            "0b60996bc18fa1545e60a47bb0fe1a7f360ec06fe62ba35fb8d8ba2a54e62166",
+        ],
+        "libdrm-intel1": [
+            "pool/main/libd/libdrm/libdrm-intel1_2.4.125-1ubuntu0.1~24.04.2_amd64.deb",
+            "847195765b9ef7e7886677aeae9987aa54e496758b4e6e5a4ed2cb580b252244",
+        ],
+        "libdrm2": [
+            "pool/main/libd/libdrm/libdrm2_2.4.125-1ubuntu0.1~24.04.2_amd64.deb",
+            "4d3e858dd57be617c49d87c5ddcdb35df744a4f0a559981256ae2ba174718584",
+        ],
+        "libedit2": [
+            "pool/main/libe/libedit/libedit2_3.1-20230828-1build1_amd64.deb",
+            "3afbc8ddf835049dd4d88275b9d13680e4c4cdd59e191cbd63424152cc08e00e",
+        ],
+        "libegl-dev": [
+            "pool/main/libg/libglvnd/libegl-dev_1.7.0-1build1_amd64.deb",
+            "3a0315216bb0d6fc4bbe7f689cf0168c2ffa3e62ac69bff06bbbe49679259990",
+        ],
+        "libegl-mesa0": [
+            "pool/main/m/mesa/libegl-mesa0_25.2.8-0ubuntu0.24.04.5_amd64.deb",
+            "c04cdb8c4d29667ab9d2c3abac6bb38dc066f5cdb874d867f85f5e238d546f82",
+        ],
+        "libegl1": [
+            "pool/main/libg/libglvnd/libegl1_1.7.0-1build1_amd64.deb",
+            "e549f7776216f7bd3b1c216729fb40a97a562e2eb7c563cde632b4931f9a4e57",
+        ],
+        "libelf1t64": [
+            "pool/main/e/elfutils/libelf1t64_0.190-1.1ubuntu0.2_amd64.deb",
+            "5c801e4dcaa377b8d122f55551d9a1b846c75f126608ab053636c1472b44a008",
+        ],
+        "libexpat1": [
+            "pool/main/e/expat/libexpat1_2.6.1-2ubuntu0.7_amd64.deb",
+            "780696796d079bd43f559938eb85e57ce2c220f837f363973a250fdebaaac1e0",
+        ],
+        "libffi8": [
+            "pool/main/libf/libffi/libffi8_3.4.6-1build1_amd64.deb",
+            "637e6a7744de08cd331a41f4efd0d24e6ea9064843dea9d1c6ca87bdb5f038a2",
+        ],
+        "libgbm1": [
+            "pool/main/m/mesa/libgbm1_25.2.8-0ubuntu0.24.04.5_amd64.deb",
+            "e841e7d681bec57ffff70df1a9950e5ff42b0f6def7d1a98d7e8671b180bbbe8",
+        ],
+        "libgcc-s1": [
+            "pool/main/g/gcc-14/libgcc-s1_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "aa7fadbe33b78bcf99885318040601c550c208929565b179891d9a3cc2aa68cd",
+        ],
+        "libglvnd0": [
+            "pool/main/libg/libglvnd/libglvnd0_1.7.0-1build1_amd64.deb",
+            "33f5e07c74f73c2bfb44086ae0f9e6da52acd6c104d30ffe8fd768d8253d5e82",
+        ],
+        "libicu74": [
+            "pool/main/i/icu/libicu74_74.2-1ubuntu3.1_amd64.deb",
+            "c9a70989678660eed9a1e904c74fa043da8bec8e2036856fc16e31ced79b04f8",
+        ],
+        "libllvm20": [
+            "pool/main/l/llvm-toolchain-20/libllvm20_20.1.2-0ubuntu1~24.04.3_amd64.deb",
+            "f018e71c72c7a4742fb1aff9dc98b45586f42e6ea464d4918af7e3772b7f0658",
+        ],
+        "liblzma5": [
+            "pool/main/x/xz-utils/liblzma5_5.6.1+really5.4.5-1ubuntu0.4_amd64.deb",
+            "5bcf5da2339331e21d3f42a831e82c61c54c6b2f29804010e8d59abd0ae52167",
+        ],
+        "libmd0": [
+            "pool/main/libm/libmd/libmd0_1.1.0-2build1.1_amd64.deb",
+            "e5ba01d3c41f256aaf57ec59aa0554857162e3e7f97cdfbff1ed2c0e8d720ee7",
+        ],
+        "libpciaccess0": [
+            "pool/main/libp/libpciaccess/libpciaccess0_0.17-3ubuntu0.24.04.3_amd64.deb",
+            "87a3b1c2a09f54d229e5e1f5424adc806e8f99bbb8aa8c8dea114b727f7a5a96",
+        ],
+        "libsensors-config": [
+            "pool/main/l/lm-sensors/libsensors-config_3.6.0-9build1_all.deb",
+            "148103a436fd273dabfe0fe41dc54873df46227b59b2c7ac7339d7e2ddfd033b",
+        ],
+        "libsensors5": [
+            "pool/main/l/lm-sensors/libsensors5_3.6.0-9build1_amd64.deb",
+            "515ed1fbe2bc99926c44fe10b1beb9c3510068c344adda334303098d669ba1e5",
+        ],
+        "libstdc++6": [
+            "pool/main/g/gcc-14/libstdc++6_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "a51f8de7829211db961a31f02158058ad1a95f92ac6d0a5dff6350e2821c54c0",
+        ],
+        "libtinfo6": [
+            "pool/main/n/ncurses/libtinfo6_6.4+20240113-1ubuntu2.2_amd64.deb",
+            "b67a6df2bdab61d273eabebd208bb6a3fb12618a390a067e1ee305a409ff03d9",
+        ],
+        "libvulkan1": [
+            "pool/main/v/vulkan-loader/libvulkan1_1.3.275.0-1build1_amd64.deb",
+            "ccf4fe8f4461442f27ea2494c7ae650b60bd396fec2688b0c44a27d66a222f74",
+        ],
+        "libwayland-client0": [
+            "pool/main/w/wayland/libwayland-client0_1.22.0-2.1build1_amd64.deb",
+            "6af0aed41d75149bea22fa468f01eb058ffe3e35ef07ff2f13fb88a90387881d",
+        ],
+        "libx11-6": [
+            "pool/main/libx/libx11/libx11-6_1.8.7-1ubuntu0.1_amd64.deb",
+            "9102f73477081a9a57994c80587ca9760341f644ed51bdfa46f2248083d418b3",
+        ],
+        "libx11-data": [
+            "pool/main/libx/libx11/libx11-data_1.8.7-1ubuntu0.1_all.deb",
+            "5cb70f7a8e7178e0bae4fd49eee49feaed623d2d821caf6ea5862b66f9e9630b",
+        ],
+        "libx11-xcb1": [
+            "pool/main/libx/libx11/libx11-xcb1_1.8.7-1ubuntu0.1_amd64.deb",
+            "5ce7093e58aaaf753ed0904351a4e07f209e0c282ee8ef4f5f7988d0b40dccc1",
+        ],
+        "libxau6": [
+            "pool/main/libx/libxau/libxau6_1.0.9-1build6_amd64.deb",
+            "e40d29f1d1a62393bacaedebe0da3d9006084152a9f7e5e029293f08ce1c5c80",
+        ],
+        "libxcb-dri3-0": [
+            "pool/main/libx/libxcb/libxcb-dri3-0_1.15-1ubuntu2_amd64.deb",
+            "3d3d0e95e56ae16010a84883196b8153cba62d6831f9aaee2a68c46f20c7c004",
+        ],
+        "libxcb-present0": [
+            "pool/main/libx/libxcb/libxcb-present0_1.15-1ubuntu2_amd64.deb",
+            "2e36e6557e87dbfd64df3143cbf81a4f75c3447501a545b4730511d228b0dd17",
+        ],
+        "libxcb-randr0": [
+            "pool/main/libx/libxcb/libxcb-randr0_1.15-1ubuntu2_amd64.deb",
+            "b5cb519823a05a617b543dc9b6a9289b7648b20048244abe021caa706309835a",
+        ],
+        "libxcb-shm0": [
+            "pool/main/libx/libxcb/libxcb-shm0_1.15-1ubuntu2_amd64.deb",
+            "229d1280d459f1ba44c22939d3f9b61d9d20932d9a646b3fe4ce50be4cdf2325",
+        ],
+        "libxcb-sync1": [
+            "pool/main/libx/libxcb/libxcb-sync1_1.15-1ubuntu2_amd64.deb",
+            "14286795a258593259923619073e50c15345673befae2733f7b0577b07359aa8",
+        ],
+        "libxcb-xfixes0": [
+            "pool/main/libx/libxcb/libxcb-xfixes0_1.15-1ubuntu2_amd64.deb",
+            "0b2ab64af92a71e3d1a35e3c819880ee28d04bfac81360df68ae8d8e9663ebd2",
+        ],
+        "libxcb1": [
+            "pool/main/libx/libxcb/libxcb1_1.15-1ubuntu2_amd64.deb",
+            "e1c6611d11ad7398326f1bf028afc34c3b14c51d917a3426b966ed4b9687fa58",
+        ],
+        "libxdmcp6": [
+            "pool/main/libx/libxdmcp/libxdmcp6_1.1.3-0ubuntu6_amd64.deb",
+            "bcd336fce11ce2a45f34d0f95e6980af22529f22147e8f98c156e5cee8ee42bb",
+        ],
+        "libxml2": [
+            "pool/main/libx/libxml2/libxml2_2.9.14+dfsg-1.3ubuntu3.10_amd64.deb",
+            "c5a065f85c1e6f605741e365e40cad71c3ceb0e85e2791400bd35b8896e12ad1",
+        ],
+        "libxshmfence1": [
+            "pool/main/libx/libxshmfence/libxshmfence1_1.3-1build5_amd64.deb",
+            "bc6de4bfaf9050a8ba83d4bcfb114131b081084a7972c03417f8523d52b5c742",
+        ],
+        "libzstd1": [
+            "pool/main/libz/libzstd/libzstd1_1.5.5+dfsg2-2build1.1_amd64.deb",
+            "dfcf25061e07aad7efd3f4f880ba5ad4d4d09ebe7fc8cc77ab6b8a161d6d4727",
+        ],
+        "mesa-libgallium": [
+            "pool/main/m/mesa/mesa-libgallium_25.2.8-0ubuntu0.24.04.5_amd64.deb",
+            "36a2813f4dc26c713a716a776fab407e49e831706960b19fd7007ef907da38eb",
+        ],
+        "mesa-vulkan-drivers": [
+            "pool/main/m/mesa/mesa-vulkan-drivers_25.2.8-0ubuntu0.24.04.5_amd64.deb",
+            "899f3708357e1cec871de41f34ab62303ea003f1fff2a41999b792af5e09e065",
+        ],
+        "zlib1g": [
+            "pool/main/z/zlib/zlib1g_1.3.dfsg-3.1ubuntu2.3_amd64.deb",
+            "376249c8de139568221dbb242318cc8cb8f02299e3a62b7432948e1754fbddf9",
+        ],
+    },
+    snapshot = UBUNTU_SNAPSHOT,
+)
+
 # Every crates.io package of Cargo.lock, and the metadata of the two graphs cargo deny checks:
 # the workspace with all features (deny.toml), and taskui with its defaults (apps/deny.toml).
 crate_sources = use_repo_rule("//bazel/deny:crate_sources.bzl", "crate_sources")
