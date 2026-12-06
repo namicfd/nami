@@ -10,9 +10,10 @@
 //! moved by φ. So moving a profile by a whole number of cells moves its exact averages by an
 //! index rotation alone, bitwise, which the periodic check's translation invariance relies on.
 //!
-//! The checks against the exact solution run with both signs of a, |a| = 1, at N = 32, 64 and
+//! The advection checks set up their own runs, with both signs of a, |a| = 1, at N = 32, 64 and
 //! 128, at the Courant number `crate::thresholds::COURANT_NUMBER`, and each fails with one
-//! `ERROR` line:
+//! `ERROR` line. The first four compare with the exact solution; translation invariance compares
+//! two runs of the scheme:
 //!
 //! - **moved correctly:** the pulse on [0.3, 0.45), moved by 0.3, is near its exact shift, by the
 //!   ratio and the ceiling of `crate::thresholds::MOVED_CORRECTLY_RATIO` and
@@ -21,8 +22,9 @@
 //!   the finest pair is at least 2^(p − δ), and each error is under 1.5 t D ‖u₀″‖₁;
 //! - **periodic:** the pulse on [−0.075, 0.075), across x = 0, moved by 0.3, is near its exact
 //!   periodic shift, by the same ratio and ceiling;
-//! - **translation invariance:** the same pulse moved by N/2 cells gives the same result moved by
-//!   N/2 cells, bitwise, which a wrong wrap too small for the periodic check breaks.
+//! - **translation invariance:** the run from the same pulse moved by N/2 cells gives the first
+//!   run's result moved by N/2 cells, bitwise, which a wrong wrap too small for the periodic check
+//!   breaks.
 //!
 //! [`check_advection`] runs these and every generic check that a combination's properties
 //! imply (`crate::checks`).
@@ -34,7 +36,7 @@ use crate::checks::{
     CELLS_COARSEST, Case, Check, Failure, Report, Run, SPEEDS, boundary_checks, describe, run,
     run_checks, select,
 };
-use crate::contract::{Axis, Initial, Problem, Properties, Scheme};
+use crate::contract::{Axis, Boundary, Initial, Problem, Properties, Scheme};
 use crate::thresholds::{
     COURANT_NUMBER, ERROR_CEILING_FACTOR, ERROR_RATIO_FIRST_ORDER,
     MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO, SMOOTH_CURVATURE_L1_NORM,
@@ -434,11 +436,9 @@ pub fn cases() -> Box<[Case]> {
             Case::new(setup.label, setup.time, initials.into())
         })
         .collect();
-    for (case, setup) in cases.iter().zip(&SETUPS) {
+    for case in &cases {
         let named = cases.iter().filter(|other| other.label() == case.label()).count();
         assert_eq!(named, 1, "the label {} names one case, as its ERROR lines do", case.label());
-        let time = case.end_time();
-        assert_eq!(time.to_bits(), setup.time.to_bits(), "{} runs to its setup's t", setup.label);
     }
     cases
 }
@@ -469,14 +469,17 @@ pub fn checks(properties: &Properties) -> Box<[Check]> {
 /// each failure as one `ERROR` line.
 #[must_use]
 pub fn check_advection<S: Scheme>(properties: &Properties) -> Report {
+    assert!(
+        properties.boundaries.contains(&Boundary::Periodic),
+        "the advection runs and their exact solution are periodic, so the boundaries must be",
+    );
     let checks = checks(properties);
-    assert!(checks.contains(&Check::MovedCorrectly), "every scheme must move correctly");
     run_checks::<S>(&checks, &cases())
 }
 
-/// Runs one of the checks against the exact solution on the scheme `S`, with both signs of
-/// the speed and at every resolution of [`RESOLUTIONS`].
-pub(crate) fn run_exact_check<S: Scheme>(check: Check) -> Result<(), Failure> {
+/// Runs one of the advection checks, which set up their own runs, on the scheme `S`, with both
+/// signs of the speed and at every resolution of [`RESOLUTIONS`].
+pub(crate) fn run_advection_check<S: Scheme>(check: Check) -> Result<(), Failure> {
     let outcome = match check {
         Check::MovedCorrectly => moved::<S>(PULSE, check),
         Check::Order { formal_order } => order::<S>(formal_order),
@@ -491,7 +494,7 @@ pub(crate) fn run_exact_check<S: Scheme>(check: Check) -> Result<(), Failure> {
         | Check::Rotation
         | Check::MaximumPrinciple
         | Check::WaveSpeedBound => {
-            unreachable!("{check} compares a scheme with its own runs, not the exact solution")
+            unreachable!("{check} runs on the cases it is given, not on the advection setups")
         }
     };
     if let Err(failure) = &outcome {
@@ -626,6 +629,7 @@ mod tests {
         Profile, Shape, cases, ceiling_verdict, check_advection, checks, exact_cell_averages,
         moved_correctly_verdict, order_verdict, translation_verdict, whole_and_fraction,
     };
+    use crate::checks::invariants::sum_compensated;
     use crate::checks::schemes::{
         CountingNoOp, DoubleDiffusion, Exact, HalfSpeed, HalvingError, NoOp, OffByOneWrap,
         Reversed, SlowError, Sound, Unperturbed, Upwind, ZeroGradientWrap,
@@ -786,18 +790,28 @@ mod tests {
         assert_failed(&check_advection::<Upwind<ZeroGradientWrap>>(&m0_properties()), &expected);
     }
 
-    // Goal: a wrong wrap that keeps the mass and errs by a cell fails a check of its own,
-    // translation invariance: one shared flux at x = 0 that reads the upwind cell one too far.
-    // Method: the periodic check alone passes it, so translation invariance is what catches
-    // it. Its only other failure, the smooth profile's error ceiling, by a factor of 1.55
-    // to 1.57, is not a boundary check.
+    // Goal: a wrong wrap that keeps the mass and errs by a cell fails a boundary check of its
+    // own, translation invariance: one shared flux at x = 0 that reads the upwind cell one too
+    // far. Method: translation invariance fails it, and so does the smooth profile's
+    // error ceiling, by a factor of 1.55 to 1.57, which is not a boundary check. Today the
+    // periodic check passes it (ratios 0.48, 0.31 and 0.21 of the initial distance); the test
+    // allows a tighter periodic check to fail it too, and every other check must pass.
     #[test]
     fn an_off_by_one_shared_flux_wrap_fails_translation_invariance() {
-        let periodic = run_check::<Upwind<OffByOneWrap>>(Check::Periodic, &cases());
-        assert_eq!(periodic, Ok(()), "the periodic check alone misses the off-by-one wrap");
         assert_fails::<Upwind<OffByOneWrap>>(Check::TranslationInvariance);
-        let expected = [Check::ErrorCeiling { formal_order: 1 }, Check::TranslationInvariance];
-        assert_failed(&check_advection::<Upwind<OffByOneWrap>>(&m0_properties()), &expected);
+        let report = check_advection::<Upwind<OffByOneWrap>>(&m0_properties());
+        for failure in report.failures() {
+            eprintln!("{failure}");
+        }
+        let failed = report.failed_checks();
+        let ceiling = Check::ErrorCeiling { formal_order: 1 };
+        for check in [ceiling, Check::TranslationInvariance] {
+            assert!(failed.contains(&check), "the off-by-one wrap fails {check}");
+        }
+        let allowed = [ceiling, Check::Periodic, Check::TranslationInvariance];
+        for check in &failed {
+            assert!(allowed.contains(check), "the off-by-one wrap passes {check}");
+        }
     }
 
     // Goal: declared periodic boundaries select the periodic checks, and properties without
@@ -922,7 +936,7 @@ mod tests {
             let tolerance = EXACT_AVERAGE_ROUNDING * f64::from(count) * f64::EPSILON;
             let profile = Profile { shape, rotation: 0 };
             let averages = exact_cell_averages(profile, CellCount::new(count), shift);
-            let mean = averages.iter().sum::<f64>() / f64::from(count);
+            let mean = sum_compensated(averages.iter().copied()) / f64::from(count);
             assert!(
                 (mean - mass).abs() <= tolerance,
                 "{shape:?} shifted {shift} on {count} cells has mass {mean}, not {mass}",
@@ -1025,6 +1039,34 @@ mod tests {
         let with_nan = [0.0, 0.0, f64::NAN, 0.0];
         assert!(moved_correctly_verdict(&initial, &with_nan, &exact, 0.5).is_err(), "NaN fails");
         assert!(moved_correctly_verdict(&initial, &initial, &exact, 0.5).is_err(), "no-op fails");
+    }
+
+    // Goal: moved correctly's absolute ceiling fails a result that its ratio passes, so the
+    // ceiling is a check of its own (the plan: "below an absolute L1 ceiling"). Method: the
+    // pulse on [0.3, 0.45), whose exact shift is 0.3, against the pulse moved by 0.24 only. Its
+    // L1 distance 0.12 is within ½ of the initial distance 0.3, and 0.12² = 0.0144 is above
+    // K |s| Δx = 3.3 · 0.3/128 ≈ 0.0077 at N = 128, but below 3.3 · 0.3/32 ≈ 0.031 at N = 32.
+    #[test]
+    fn the_moved_correctly_ceiling_fails_what_the_ratio_passes() {
+        let shape = Shape::Pulse { start: 0.3, end: 0.45 };
+        let averages = |cells: u32, shift: f64| {
+            exact_cell_averages(Profile { shape, rotation: 0 }, CellCount::new(cells), shift)
+        };
+        let fine = moved_correctly_verdict(
+            &averages(128, 0.0),
+            &averages(128, 0.24),
+            &averages(128, 0.3),
+            0.3,
+        );
+        let message = fine.expect_err("a pulse moved 0.24 instead of 0.3 fails at N = 128");
+        assert!(message.contains("whose square is above"), "it fails the ceiling: {message}");
+        let coarse = moved_correctly_verdict(
+            &averages(32, 0.0),
+            &averages(32, 0.24),
+            &averages(32, 0.3),
+            0.3,
+        );
+        assert_eq!(coarse, Ok(()), "at N = 32 the same distance is within both bounds");
     }
 
     // Goal: a value in (−½, 0), whose fraction 1 + value need not be an `f64`, is refused

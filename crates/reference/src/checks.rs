@@ -202,8 +202,8 @@ impl Case {
 /// A correct scheme of a conservation law in flux-difference form takes its steps, conserves,
 /// is deterministic, mirror- and rotation-symmetric, and bounds its wave speed, so those checks
 /// always run: they show whether a given scheme does. A correct monotone scheme also obeys the
-/// maximum principle. The observed order and the boundary checks compare with an exact
-/// solution and come with the system's references.
+/// maximum principle. The observed order and the boundary checks set up their own runs and
+/// come with the system's references.
 ///
 /// A monotone scheme is at most first order (Harten, Hyman and Lax, Comm. Pure Appl. Math. 29,
 /// 1976), so properties that claim both are refused.
@@ -228,8 +228,8 @@ pub fn select(properties: &Properties) -> Box<[Check]> {
 ///
 /// The `match` is exhaustive, so a new [`Boundary`] does not compile without its checks. A
 /// periodic boundary gets two: the pulse moved across x = 0 against its exact shift, and
-/// translation invariance, which catches a wrong wrap whose error is too small for the first,
-/// such as one shared flux at x = 0 that reads a cell one off.
+/// translation invariance, which compares two runs of the scheme and catches a wrong wrap whose
+/// error is too small for the first, such as one shared flux at x = 0 that reads a cell one off.
 #[must_use]
 pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
     let selected: Box<[Check]> = properties
@@ -239,19 +239,18 @@ pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
             Boundary::Periodic => [Check::Periodic, Check::TranslationInvariance],
         })
         .collect();
-    assert!(
-        selected.len() >= properties.boundaries.len(),
-        "every declared boundary type selects at least one check",
-    );
+    for check in &selected {
+        assert!(!Check::GENERIC.contains(check), "{check} is a boundary check, not a generic one");
+    }
     selected
 }
 
 /// Runs `check` on the scheme type `S` for every case, speed and resolution, stopping at its
 /// first failure.
 ///
-/// The checks against an exact solution, [`Check::MovedCorrectly`] to
-/// [`Check::TranslationInvariance`], set up their own runs (`crate::advection`) and do not read
-/// `cases`.
+/// The advection checks, [`Check::MovedCorrectly`] to [`Check::TranslationInvariance`], set up
+/// their own runs (`crate::advection`) and do not read `cases`: four compare with the exact
+/// solution, and translation invariance compares two runs of the scheme.
 ///
 /// # Errors
 ///
@@ -264,7 +263,7 @@ pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure>
         | Check::Order { .. }
         | Check::ErrorCeiling { .. }
         | Check::Periodic
-        | Check::TranslationInvariance => advection::run_exact_check::<S>(check),
+        | Check::TranslationInvariance => advection::run_advection_check::<S>(check),
         Check::Finite => invariants::finite::<S>(cases),
         Check::Conservation => invariants::conservation::<S>(cases),
         Check::StepCount => invariants::step_count::<S>(cases),

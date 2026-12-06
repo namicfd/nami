@@ -324,7 +324,8 @@ impl<F: Flaw> Upwind<F> {
             };
             self.flux_end = self.fluxes[0];
         } else {
-            assert_eq!(self.flux_end.to_bits(), self.fluxes[0].to_bits(), "one flux at x = 0");
+            let wrapped = flux(last, first).to_bits();
+            assert_eq!(self.fluxes[0].to_bits(), wrapped, "face 0 reads the last and first cells");
         }
     }
 }

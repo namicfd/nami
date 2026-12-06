@@ -198,8 +198,9 @@ pub const STEP_COUNT_ROUNDING: f64 = 4.0 * f64::EPSILON;
 ///   and adds its four roundings: 22u, which is at most 3N ε = 6u N for N ≥ 4.
 ///
 /// 4 covers the 3 counted and the comparison's own roundings, 8u N in all: the conversion of a
-/// rational average or of the mass 8/15 to `f64`, u, and the plain sum of N averages of at most
-/// 1 in the mass test, which errs by at most (N − 1) u N, (N − 1) u on their mean. The checks
+/// rational average or of the mass 8/15 to `f64`, u, and the compensated sum of N averages of at
+/// most 1 in the mass test (`sum_compensated`), which errs by at most (2u + O(N u²)) N, below
+/// 3u on their mean for N up to 2¹². The checks
 /// compare L1 distances of order 10⁻³ and more, so this bound matters only to the tests of the
 /// averages themselves.
 pub const EXACT_AVERAGE_ROUNDING: f64 = 4.0;
@@ -447,8 +448,8 @@ mod tests {
             let counted = 6.0 * units;
             assert!(pulse <= counted, "the pulse's roundings must fit 3N ε at N = {units}");
             assert!(smooth <= counted, "the smooth profile's must fit 3N ε at N = {units}");
-            // The comparison adds the plain mean's (N − 1) u and a conversion's u.
-            let compared = counted + (units - 1.0) + 1.0;
+            // The comparison adds the compensated mean's 3u and a conversion's u.
+            let compared = counted + 3.0 + 1.0;
             assert!(
                 compared <= 2.0 * EXACT_AVERAGE_ROUNDING * units,
                 "the bound must cover the comparison's roundings at N = {units}",
