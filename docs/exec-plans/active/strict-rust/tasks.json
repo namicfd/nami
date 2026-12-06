@@ -299,7 +299,7 @@
         "xtask::tidy::tests::file_size_rule_fires",
         "xtask::tidy::tests::orphan_module_rule_fires"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "test-integrity",
