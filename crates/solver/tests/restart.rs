@@ -310,9 +310,9 @@ fn a_run_stopped_off_the_output_times_goes_on_from_its_own_output() {
 // `3 × 0.1`, and each output from 3 to 10 has the uninterrupted run's time and step count. Its
 // checkpoint is output 3 too, at 0.25, so a restart into the run's own directory, which would
 // replace it, is refused before anything is written and leaves the checkpoint's bytes as they
-// were, and a restart from a copy of it there
-// agrees bit for bit with one into another directory. From the stopped run's output 2, a state
-// that the uninterrupted run passes through, the restart is bitwise that run's.
+// were, and a restart from a copy of it there agrees bit for bit with one into another
+// directory. From the stopped run's output 2, a state that the uninterrupted run passes
+// through, the restart is bitwise that run's.
 #[test]
 fn a_run_stopped_between_output_times_stops_at_each_later_one() {
     let directory = scratch("between-times");

@@ -736,12 +736,14 @@ impl Intervals {
     /// `output_time` folds an output one float below the end time into the end time's: a run
     /// stopped by `time.end = 0.3` with an interval of 0.1 stops one float before
     /// `3 × 0.1 = 0.30000000000000004`, and its restart goes on to 0.4, never joined to its
-    /// output 3 by a step of an ulp. The interval `I` is the decimal interval rounded, with a
-    /// relative error of at most 2⁻⁵³, so the exact product `n·I` lies within `E·2⁻⁵³` of the
-    /// end time `E` of `n` decimal intervals that a person types, `|n·I − E| ≤ E·2⁻⁵³`, about
-    /// one float at `E`: 0.3 and 0.7 lie one float before `3 × 0.1` and `7 × 0.1`. A run stopped
-    /// between output times, at 0.25, goes on to output 3 at `3 × 0.1`, as the run that never
-    /// stopped does.
+    /// output 3 by a step of an ulp. A normal interval `I` is the decimal interval rounded, with
+    /// a relative error of at most 2⁻⁵³, so the exact product `n·I` lies within `E·2⁻⁵³` of the
+    /// end time `E` of `n` decimal intervals that a person types, `|n·I − E| ≤ E·2⁻⁵³`. That is
+    /// less than one float at `E`, so `n × I` rounded and the end time as typed are at most one
+    /// float apart, as `output_time`'s fold assumes: 0.3 and 0.7 lie one float before `3 × 0.1`
+    /// and `7 × 0.1`. A subnormal interval has a larger relative error, and no such bound. A run
+    /// stopped between output times, at 0.25, goes on to output 3 at `3 × 0.1`, as the run that
+    /// never stopped does.
     fn output_after(self, times: Times) -> u32 {
         let Times { reached: time, end } = times;
         assert!(time < end, "a time before the end time has an output after it: {time}");
@@ -1113,9 +1115,10 @@ fn diagnostics_reopen(path: &str, steps: StepCount, interval: u32) -> Result<Fil
     };
     let kept = restart::diagnostics_kept(&text, steps, interval).map_err(|problem| {
         let message = format!(
-            "{}: {problem}; move the file away, or restart with --set output.directory=<another \
+            "{}: {}; move the file away, or restart with --set output.directory=<another \
              directory>",
-            echo(path)
+            echo(path),
+            echo(&problem)
         );
         CommandError::new(CommandReason::Read, message)
     })?;
@@ -1186,7 +1189,7 @@ fn same_file(checkpoint: &Path, output: &str) -> Result<bool, CommandError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => {
             let message = format!(
-                "{}: {error}: check that the output directory is a directory",
+                "{}: {error}: check that the output directory is a directory that you may search",
                 echo(output)
             );
             Err(CommandError::new(CommandReason::Write, message))
