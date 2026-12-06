@@ -637,8 +637,9 @@ hide.
 - **Text is plain.** No tab, no carriage return, no trailing whitespace, and a newline at the
   end, so that a diff shows only real changes. `[tidy:text-bytes]`
 - **Every Rust file is compiled.** A `.rs` file lies in a package and is a crate root that Cargo
-  finds or is declared with `mod`. Rust ignores any other file without a word, so its tests never run
-  (ADR-20261202-1021). `[tidy:orphan-module]`
+  finds or is declared with `mod`, but for the cases that a test compiles itself and the sources
+  that Bazel compiles. Rust ignores any other file without a word, so its tests never
+  run (ADR-20261202-1021). `[tidy:orphan-module]`
 
 > "The right tool for the job is often the tool you are already using — adding new tools has a
 > higher cost than many people appreciate." — John Carmack

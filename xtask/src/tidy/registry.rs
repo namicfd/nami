@@ -589,14 +589,14 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Workspace,
         summary: "Every file of the tree has an extension or a name that \
                   `xtask/src/tidy/workspace.rs` lists.",
-        detail: "Reads the path of every file of the tree walk (`executable` says which) but \
-                 tidy's fixtures, whose planted cases hold other kinds. \
+        detail: "Reads the path of every file of the tree walk (`executable` says which). \
                  Allowed: the extensions `.bazel`, `.bzl`, `.fixture`, `.frozen`, `.json`, \
                  `.lock`, `.md`, `.rs`, `.sh`, `.stderr`, `.toml`, `.txt` and `.yml`; the names \
                  `.bazelignore`, `.bazeliskrc`, `.bazelrc`, `.bazelversion`, `.gitignore`, \
                  `.gitkeep`, `CODEOWNERS`, `LICENSE` and `justfile`; and Bazel's two \
-                 `bazel/build_info_*.env` files and the PNG images in `docs/branding/`. \
-                 `.git-blame-ignore-revs` is not allowed (ADR-20261202-0710).",
+                 `bazel/build_info_*.env` files, the PNG images in `docs/branding/` and the \
+                 `.snapshot` files in `xtask/fixtures/tidy/`. `.git-blame-ignore-revs` is not \
+                 allowed (ADR-20261202-0710).",
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
@@ -741,19 +741,22 @@ pub const RULES: &[Rule] = &[
         id: "orphan-module",
         kind: RuleKind::Workspace,
         summary: "Every `.rs` file lies in a Cargo package and is a crate root that Cargo \
-                  finds, or is reached from one through `mod` items, or is a lint UI case.",
+                  finds, or is reached from one through `mod` items, or is a compiled case or \
+                  one of Bazel's two sources.",
         detail: "A package is a directory of the tree walk whose `Cargo.toml` has a `[package]` \
-                 table, whatever its spaces and a trailing comment; the walk is `executable`'s, \
-                 but tidy's fixtures. The roots are `build.rs`, `src/lib.rs`, \
+                 table, read as the manifest rules read a header (spaces, quotes, a trailing \
+                 comment); the walk is `executable`'s. The roots are `build.rs`, `src/lib.rs`, \
                  `src/main.rs`, and the `.rs` files and `*/main.rs` of `src/bin/`, `tests/`, \
                  `benches/` and `examples/`. Every `mod name;` is followed, gated by `cfg` or \
                  not, to `name.rs` or `name/mod.rs` in the directory its file owns, through \
                  inline modules too. A crate root and a `mod.rs` own their directory, any other \
                  `a.rs` owns `a/`. Not followed: `#[path]`, which ADR-20261202-1021 forbids, so \
                  the file it names is reported; a `mod` inside a function or written by a \
-                 macro; a root that a manifest names with `path`. The UI cases in `lints/ui/` \
-                 are spared, and so are Bazel's two sources in `bazel/dylint/`; any other \
-                 `.rs` file outside a package is reported.",
+                 macro; a root that a manifest names with `path`. Spared: the UI cases in \
+                 `lints/ui/`, which their test compiles one by one; the clippy fixtures in \
+                 `xtask/fixtures/clippy/`, which their test compiles as the modules of a crate \
+                 of its own; and Bazel's two sources in `bazel/dylint/`. Any other `.rs` file \
+                 outside a package is reported.",
         reference: "ADR-20261202-1021",
     },
     Rule {
@@ -907,11 +910,12 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Workspace,
         summary: "No text file holds a tab, a carriage return or trailing whitespace, and each \
                   one that is not empty ends in a newline.",
-        detail: "Reads the bytes of every file of the tree walk (`executable` says which) \
-                 but tidy's fixtures and the PNG images in `docs/branding/`, so that a byte \
-                 that is not UTF-8 hides nothing. Each line that holds a tab, a \
-                 carriage return or trailing whitespace is reported on its own line, and a \
-                 missing final newline at line 0.",
+        detail: "Reads the bytes of every file of the tree walk (`executable` says which), \
+                 so that a byte that is not UTF-8 hides nothing, but a PNG in `docs/branding/` \
+                 that starts with the PNG signature and the planted cases in \
+                 `xtask/fixtures/workspace/text-bytes/`. Each line that holds a tab, a carriage \
+                 return or trailing whitespace (an ASCII whitespace byte, or Unicode whitespace) \
+                 is reported on its own line, and a missing final newline at line 0.",
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {

@@ -296,7 +296,8 @@ const FILE_KIND_EXCEPTIONS: [&str; 2] =
 const BRANDING_IMAGES: (&str, &str) = ("docs/branding", "png");
 
 /// `file-kind`: every file of `files` has an extension of [`FILE_EXTENSIONS`], a name of
-/// [`FILE_NAMES`], is one of [`FILE_KIND_EXCEPTIONS`], or is a PNG of [`BRANDING_IMAGES`].
+/// [`FILE_NAMES`], is one of [`FILE_KIND_EXCEPTIONS`], is a PNG of [`BRANDING_IMAGES`], or is a
+/// snapshot of [`FIXTURE_SNAPSHOTS`].
 pub(crate) fn file_kind_violations(files: &[PathBuf]) -> Vec<Violation> {
     let mut violations = Vec::new();
     for file in files {
@@ -306,7 +307,11 @@ pub(crate) fn file_kind_violations(files: &[PathBuf]) -> Vec<Violation> {
         let has_name =
             file.file_name().is_some_and(|name| FILE_NAMES.iter().any(|known| name == *known));
         let is_exception = FILE_KIND_EXCEPTIONS.map(Path::new).contains(&file.as_path());
-        if !has_extension && !has_name && !is_exception && !is_branding_image(file) {
+        let (snapshots, snapshot_kind) = FIXTURE_SNAPSHOTS;
+        let is_snapshot = file.starts_with(snapshots)
+            && file.extension().is_some_and(|extension| extension == snapshot_kind);
+        if !has_extension && !has_name && !is_exception && !is_branding_image(file) && !is_snapshot
+        {
             let message = "a file of a kind the repository does not hold; keep it out, or, for a \
                            kind that belongs, add its extension or name to `FILE_EXTENSIONS` or \
                            `FILE_NAMES` in xtask/src/tidy/workspace.rs (TIGER_STYLE.md, Tooling)";
@@ -317,29 +322,45 @@ pub(crate) fn file_kind_violations(files: &[PathBuf]) -> Vec<Violation> {
     violations
 }
 
-/// True if `file` is a PNG of [`BRANDING_IMAGES`], the one kind of file that is not text.
+/// True if `file` is a PNG of [`BRANDING_IMAGES`] by its name (`file-kind`).
 fn is_branding_image(file: &Path) -> bool {
     let (branding, image_kind) = BRANDING_IMAGES;
     file.starts_with(branding) && file.extension().is_some_and(|extension| extension == image_kind)
 }
 
+/// The first bytes of every PNG file (ISO/IEC 15948, 5.2).
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
+
+/// The planted cases of `text-bytes` in tidy's fixtures, which hold the bytes it reports.
+const TEXT_BYTES_CASES: &str = "xtask/fixtures/workspace/text-bytes";
+
+/// The directory of tidy's snapshots and their kind, which `file-kind` allows there alone.
+const FIXTURE_SNAPSHOTS: (&str, &str) = ("xtask/fixtures/tidy", "snapshot");
+
 /// `text-bytes`: no line of a file holds a tab or a carriage return or ends in whitespace, and a
 /// file that is not empty ends in a newline. Every file is text, read as bytes, so that a byte
-/// that is not UTF-8 hides nothing, but the PNGs of [`BRANDING_IMAGES`].
+/// that is not UTF-8 hides nothing; whitespace is an ASCII whitespace byte, or a character that
+/// Unicode calls whitespace where the line is UTF-8. Spared: a PNG of [`BRANDING_IMAGES`] that
+/// starts with the [`PNG_SIGNATURE`], and the planted cases of [`TEXT_BYTES_CASES`].
 ///
 /// # Errors
 ///
 /// Returns an error if a file cannot be read.
 pub(crate) fn text_bytes_violations(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Violation>> {
     let mut violations = Vec::new();
-    for file in files.iter().filter(|file| !is_branding_image(file)) {
+    for file in files.iter().filter(|file| !file.starts_with(TEXT_BYTES_CASES)) {
         let bytes = fs::read(root.join(file))?;
+        if is_branding_image(file) && bytes.starts_with(&PNG_SIGNATURE) {
+            continue;
+        }
         for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
+            let ends_in_space = line.last().is_some_and(u8::is_ascii_whitespace)
+                || String::from_utf8_lossy(line).ends_with(char::is_whitespace);
             let problem = if line.contains(&b'\t') {
                 "a tab; indent with spaces"
             } else if line.contains(&b'\r') {
                 "a carriage return; end lines with `\\n` alone"
-            } else if String::from_utf8_lossy(line).ends_with(char::is_whitespace) {
+            } else if ends_in_space {
                 "trailing whitespace; remove it"
             } else {
                 continue;
@@ -358,8 +379,9 @@ pub(crate) fn text_bytes_violations(root: &Path, files: &[PathBuf]) -> io::Resul
 }
 
 /// The directories of Rust files that no crate compiles as a module, which `orphan-module`
-/// spares: the lint library's UI cases, which its test compiles one by one.
-const ORPHAN_FIXTURES: [&str; 1] = ["lints/ui"];
+/// spares: the lint library's UI cases, which their test compiles one by one, and the clippy
+/// fixtures, which their test compiles as the modules of a crate of its own.
+const ORPHAN_FIXTURES: [&str; 2] = ["lints/ui", "xtask/fixtures/clippy"];
 
 /// The Rust files outside every package that Bazel compiles, not Cargo, which `orphan-module`
 /// spares: the dylint driver and the symbols file of its build script's output.
@@ -445,12 +467,13 @@ pub(crate) fn orphan_module_violations(
     Ok(violations)
 }
 
-/// True if the manifest line `line` opens the `[package]` table, whatever its spaces and a
-/// trailing comment: `[ package ] # the crate`.
+/// True if the manifest line `line` opens the `[package]` table, read as `manifest`'s rules read
+/// a header: whatever its spaces, quotes and a trailing comment, `[ "package" ] # the crate`.
 fn is_package_header(line: &str) -> bool {
-    let header = line.split('#').next().expect("split yields at least one part");
-    let compact: String = header.chars().filter(|character| !character.is_whitespace()).collect();
-    compact == "[package]"
+    let header = line.trim_start();
+    header.starts_with('[')
+        && !header.starts_with("[[")
+        && super::manifest::header_segments(header) == ["package"]
 }
 
 /// True if `file` is a crate root that Cargo finds in `package` ([`CRATE_ROOTS`]).

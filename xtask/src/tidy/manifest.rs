@@ -504,7 +504,7 @@ fn section_of(header: &str, tables: &[&str]) -> Section {
 }
 
 /// The dotted key inside a `[header]` or `[[header]]`, split into its segments.
-fn header_segments(header: &str) -> Vec<String> {
+pub(crate) fn header_segments(header: &str) -> Vec<String> {
     let inner = header.trim_start_matches('[');
     let mut quote: Option<char> = None;
     let mut end = inner.len();
