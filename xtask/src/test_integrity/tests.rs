@@ -402,11 +402,11 @@ fn gates_beyond_test_functions_need_the_label() {
     needs_label("inside a trait's default method", &default(""), &default(slow));
 }
 
-// Goal: a new test in a file whose own gate, such as `#![cfg(unix)]`, gates tests unchanged in
-// the base passes, under `tests/` and in a crate's sources; a gate added to a file, changed, or
-// one of two removed, a new file with a gate, an existing test moved under a gate, a file gate
-// that gated no test in the base, and a file gate added beside an inline `mod file` with the same
-// gate still need the label (ADR-20261206-1321).
+// Goal: a new test in a file whose own gate, such as `#![cfg(unix)]`, gates test code unchanged
+// in the base passes, under `tests/` and in a crate's sources; a gate added to a file, changed,
+// or one of two removed, a new file with a gate, an existing test moved under a gate, the gate
+// of a crate source without test code in the base, and a file gate added beside an inline
+// `mod file` with the same gate still need the label (ADR-20261206-1321).
 #[test]
 fn new_tests_under_an_unchanged_file_gate() {
     let unix = "crates/a/tests/unix.rs";
@@ -435,7 +435,7 @@ fn new_tests_under_an_unchanged_file_gate() {
     let untested = "#![cfg(unix)]\npub fn f() {}\n";
     let tested = format!("{untested}{}", tests(&plain));
     let first = compared_trees(&[(PATH, untested)], &[(PATH, &tested)]);
-    assert!(!passes(&first, &absent()), "a file gate that gated no test: {first:#?}");
+    assert!(!passes(&first, &absent()), "a crate source without test code: {first:#?}");
     let inline = format!("#[cfg(unix)]\nmod file {{\n{}}}\n", gated("", &["a"]));
     let lifted = format!("#![cfg(unix)]\n{inline}{}", gated("", &["b"]));
     needs_label_in(
