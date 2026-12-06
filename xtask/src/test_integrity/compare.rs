@@ -44,7 +44,7 @@ pub(crate) fn compare(base: &Model, head: &Model) -> Vec<Finding> {
     }
     for (identity, after) in &head.tests {
         if !base.tests.contains_key(identity) {
-            found.extend(new_test(base, identity, after));
+            found.extend(new_test(identity, after));
         }
     }
     for (identity, before) in &base.constants {
@@ -83,27 +83,20 @@ fn finding(spot: &Spot, message: String) -> Finding {
     Finding::new(&spot.path, spot.line, message, Lift::Label)
 }
 
-/// The findings for the test `identity`, new in the head as `after`: its Miri skip, its file's
-/// own gates that `base` does not have, and the gates of the other modules around it. Its bare
-/// `ignore` and `should_panic` need no label (ADR-20261205-1811), nor does a gate of its file
-/// that gates test code in the base at the same place, that is with the same inner attributes'
-/// predicates (ADR-20261206-1321); `compare` reports the `cfg` predicates of its other ones as
-/// gates.
-fn new_test(base: &Model, identity: &str, after: &Test) -> Vec<Finding> {
+/// The findings for the test `identity`, new in the head as `after`: its Miri skip and the gates
+/// of the modules around it other than its file's own. Its bare `ignore` and `should_panic` need
+/// no label (ADR-20261205-1811); `compare` reports the `cfg` predicates of its other ones as
+/// gates, and its file's own gates only where the base lacks them at the same place
+/// (ADR-20261206-1321).
+fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
     let mut found = Vec::new();
     for predicate in after.ignores.iter().filter(|predicate| names(predicate, "miri")) {
         found.push(finding(&after.spot, added("ignore", identity, predicate)));
     }
-    let new_file_gates: Vec<&(String, String)> =
-        after.file_gates.iter().filter(|gate| !base.gates.contains_key(*gate)).collect();
-    for (_, predicate) in &new_file_gates {
-        found.push(finding(&after.spot, gained(predicate)));
-    }
     for predicate in &after.enclosing_gates {
         found.push(finding(&after.spot, gained(predicate)));
     }
-    let gates = new_file_gates.len() + after.enclosing_gates.len();
-    assert!(found.len() >= gates, "a finding per new gate around the test");
+    assert!(found.len() >= after.enclosing_gates.len(), "a finding per gate around the test");
     found
 }
 

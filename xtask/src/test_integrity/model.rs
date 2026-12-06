@@ -4,8 +4,8 @@
 //! depth, identified by its file, module path and name, so that a renamed or moved test counts
 //! as removed. For each the model keeps the assertion macros its body invokes, the float
 //! literals in it, its `ignore` and `should_panic` attributes by predicate, whether its body
-//! names a way to catch a panic, the gates of its file's own inner attributes, and the
-//! predicates of the other modules that enclose it. It also keeps
+//! names a way to catch a panic, and the predicates of the modules that enclose it, except its
+//! file's own inner attributes (ADR-20261206-1321). It also keeps
 //! every constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between underscores,
 //! anywhere: `MASS_TOLERANCE`, and `PRESSURE_TOLERANCE_RELATIVE` in the qualifier-last form
 //! that the naming rules ask for (ADR-0033); and the `cfg` gates of test code.
@@ -39,6 +39,10 @@ use syn::visit::{self, Visit};
 use syn::{Attribute, Lit};
 
 use super::{GROUPS_MAX, sequences};
+
+/// The name of the module that a file itself is: no module identifier can spell it, so the
+/// place of a file's own gates differs from that of any module's, an inline `mod file` included.
+const FILE: &str = "<file>";
 
 /// Where something stands: a file, relative to the root, and a line, from 1.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,11 +88,9 @@ pub(crate) struct Test {
     pub should_panics: Vec<ShouldPanic>,
     /// True if its body names `catch_unwind` or an identifier that begins with `spawn`.
     pub catches_panics: bool,
-    /// The gates of its file's own inner attributes, such as `#![cfg(unix)]`, as (place,
-    /// predicate), the keys of [`Model::gates`].
-    pub file_gates: Vec<(String, String)>,
-    /// The gates of the other modules that enclose it: those inside its file, and those of the
-    /// files and module declarations above it.
+    /// The gates of the modules that enclose it, except its file's own inner attributes, such as
+    /// `#![cfg(unix)]`, which [`Model::gates`] holds (ADR-20261206-1321): those of the modules
+    /// inside its file, and those of the files and module declarations above it.
     pub enclosing_gates: Vec<String>,
 }
 
@@ -287,7 +289,7 @@ enum Members {
 
 /// A module that the reader is inside.
 struct Module {
-    /// Its name; `file` for the file itself.
+    /// Its name; [`FILE`] for the file itself.
     name: String,
     /// Its gates.
     gates: Vec<Gate>,
@@ -356,7 +358,7 @@ impl Reader<'_> {
     /// module without a body is recorded as declared, with the files it may stand in and the
     /// gates around it, which [`inherited_gates`] passes down to them.
     fn enter_module(&mut self, module: Option<&syn::ItemMod>, predicates: &[String]) {
-        let name = module.map_or_else(|| "file".to_owned(), |node| node.ident.to_string());
+        let name = module.map_or_else(|| FILE.to_owned(), |node| node.ident.to_string());
         let line = module.map_or(1, |node| line_of(node.ident.span()));
         let names_test = predicates.iter().any(|predicate| requires_test(predicate));
         let is_test_code = self.in_test_code() || names_test;
@@ -470,12 +472,12 @@ impl Reader<'_> {
         let (ignores, should_panics) = skips(&self.attribute_tokens(&node.attrs));
         let body = self.source.tokens(node.block.span());
         let (file, inner) = self.modules.split_first().expect("the file is the first module");
-        let file_gates = file.gates.iter().map(|(gate, _)| gate.clone()).collect();
+        assert_eq!(file.name, FILE, "the first module is the file itself");
+        assert!(inner.iter().all(|module| module.name != FILE), "only the first is the file");
         let enclosing_gates = inner
             .iter()
             .flat_map(|module| module.gates.iter().map(|((_, predicate), _)| predicate.clone()))
             .collect();
-        assert_eq!(file.name, "file", "the first module is the file itself");
         let test = Test {
             spot: Spot { path: self.path.to_owned(), line: line_of(node.sig.ident.span()) },
             assertions: assertions(body.clone()),
@@ -483,7 +485,6 @@ impl Reader<'_> {
             ignores,
             should_panics,
             catches_panics: catches_panics(body),
-            file_gates,
             enclosing_gates,
         };
         let key =
