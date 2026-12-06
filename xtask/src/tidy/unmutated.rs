@@ -1,4 +1,5 @@
-//! Test support: the tree that tidy's tests over the whole workspace read.
+//! Test support: the tree that the tests over the whole workspace read, tidy's and the crate
+//! graph's (`xtask/tests/crate_graph.rs`, through [`crate::unmutated_root`]).
 //!
 //! cargo-gamma (0.8.0) tests mutants in one copy of the checkout, its scratch workspace at
 //! `<cache>/cargo-gamma/<16 hex digits>/workspace`, where every file with mutants is rewritten
@@ -8,7 +9,9 @@
 //! copied, which [`UNMUTATED_ROOT`] names: the mutant is still in the tidy code that the test
 //! runs, and only the tree it reads is the unmutated one (ADR-20261204-1926, point 9). So a
 //! mutant counts as caught only when a test notices its behaviour, never because of the text a
-//! tool wrote into the tree.
+//! tool wrote into the tree. The same holds for the copy's crate graph: gamma makes every package
+//! that it mutates depend on its runtime crate, `cargo-gamma-rt`, which the crate graph's test
+//! refuses in `kernels` and `reference`.
 //!
 //! The switch holds only in a gamma copy. Anywhere else the tests read the workspace on disk,
 //! and a set [`UNMUTATED_ROOT`] fails them, so that the variable can never point a normal test
