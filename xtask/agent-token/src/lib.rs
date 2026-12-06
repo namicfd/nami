@@ -222,7 +222,7 @@ fn identity(variable: Variable<'_>) -> Result<Identity, String> {
         must_narrow: in_ci || app != App::Agent,
     };
     assert!(!identity.client_id.is_empty(), "every app has a client ID");
-    assert!(app == App::Agent || identity.key.is_some(), "a CI app's key has no default");
+    assert!(app == App::Agent || identity.key.is_some(), "a CI app has a key file");
     Ok(identity)
 }
 

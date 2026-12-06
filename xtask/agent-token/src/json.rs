@@ -289,7 +289,7 @@ fn is_scalar(text: &str) -> bool {
     integer_valid && fraction.is_none_or(digits) && exponent.is_none_or(digits)
 }
 
-/// The text of the string literal `literal`, which [`string_length`] accepted, escapes decoded.
+/// The text of the string literal `literal`, which `string_length` accepted, escapes decoded.
 /// An unpaired surrogate becomes U+FFFD.
 #[must_use]
 pub fn decode(literal: &str) -> String {

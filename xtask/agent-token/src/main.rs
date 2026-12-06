@@ -13,13 +13,17 @@ fn main() -> ExitCode {
     let stdin = io::stdin();
     let outcome =
         agent_token::run(&arguments, &|name| env::var_os(name), &mut stdin.lock(), &mut Curl);
+    // The tests cover `report`, not this call: under Bazel a package's tests cannot run its own
+    // binary, so keep stdout and stderr in this order by reading it.
     ExitCode::from(report(outcome, &mut io::stdout().lock(), &mut io::stderr().lock()))
 }
 
 /// Writes `outcome` as the callers expect, and returns the exit code: the output alone on
 /// `stdout` and 0, or the refusal on `stderr`, after `agent-token: `, with nothing on `stdout`,
 /// and 1; 2 if stderr cannot be written either. Callers capture stdout as the token
-/// (`GH_TOKEN=$(...)`), so a refusal never reaches it.
+/// (`GH_TOKEN=$(...)`), so a refusal never reaches it. A failed write to stdout may leave part of
+/// the output there, with exit 1: a caller that ignores the exit status, as `GH_TOKEN=$(...) gh`
+/// does, then passes a cut token on, which GitHub refuses.
 fn report(outcome: Result<String, String>, stdout: &mut dyn Write, stderr: &mut dyn Write) -> u8 {
     let refusal = match outcome {
         Ok(output) => {
@@ -68,16 +72,7 @@ mod tests {
         let message = String::from_utf8(stderr).unwrap();
         assert!(message.starts_with("agent-token: cannot write the output"), "{message}");
         let (mut out, mut err): (&mut [u8], &mut [u8]) = (&mut [0_u8; 3], &mut []);
-        assert_eq!(
-            report(
-                Ok("ghs_fake
-"
-                .to_owned()),
-                &mut out,
-                &mut err
-            ),
-            2,
-            "both fail"
-        );
+        let both_fail = report(Ok("ghs_fake\n".to_owned()), &mut out, &mut err);
+        assert_eq!(both_fail, 2, "stdout and stderr both fail");
     }
 }
