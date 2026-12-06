@@ -453,10 +453,11 @@ fn new_tests_under_an_unchanged_file_gate() {
     );
 }
 
-// Goal: a new test still needs the label under a file gate that the base cannot vouch for: in a
-// crate source that `#[cfg(test)] mod bar;` reaches only by one of two forms present, with no test
-// on the base; in a new file whose gate and a test stand in another file on the base; and under
-// the file gate of the file that declares its module (ADR-20261206-1321).
+// Goal: a new test still needs the label under a file gate other than an unchanged one of its own
+// file over test code: in a crate source that `#[cfg(test)] mod bar;` may reach by one of two forms
+// present, on the base or only in the head, with no test on the base; in a new file whose gate
+// and a test stand in another file on the base; and under the file gate of the file that declares
+// its module, which reaches it as an enclosing gate (ADR-20261206-1321).
 #[test]
 fn new_tests_under_other_file_gates_need_the_label() {
     let gated = "#![cfg(unix)]\npub fn f() {}\n";
@@ -467,6 +468,11 @@ fn new_tests_under_other_file_gates_need_the_label() {
     needs_label_in(
         "a crate source that a declaration in test code may reach",
         &[declaring, real, (ordinary, gated)],
+        &[declaring, real, (ordinary, &with_test)],
+    );
+    needs_label_in(
+        "a crate source whose second form the head adds",
+        &[declaring, (ordinary, gated)],
         &[declaring, real, (ordinary, &with_test)],
     );
     let unix = "crates/a/tests/unix.rs";

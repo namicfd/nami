@@ -17,8 +17,8 @@
 //!   modules around a test that is new (ADR-20261202-1021, point 4), except a gate of the new
 //!   test's own file, such as `#![cfg(unix)]`, that the base has at the same place: one whose file
 //!   holds the same inner attributes' predicates, and which gates test code there
-//!   (ADR-20261206-1321). Where the check cannot tell that the file was test code on the base
-//!   (`Model::ambiguous`) and the base had no test in it, its gate counts for a new test.
+//!   (ADR-20261206-1321). Where the check cannot tell that the file is test code, on the base or in
+//!   the head (`Model::ambiguous`), and the base had no test in it, its gate counts for a new test.
 //!
 //! Removing a predicate, an `ignore` or a `should_panic` otherwise, and changing only the
 //! reason of `ignore = ".."`, is never a finding.
@@ -44,10 +44,16 @@ pub(crate) fn compare(base: &Model, head: &Model) -> Vec<Finding> {
         }
     }
     let tested: BTreeSet<&str> = base.tests.values().map(|test| test.spot.path.as_str()).collect();
+    let unsure: BTreeSet<&str> = base
+        .ambiguous
+        .union(&head.ambiguous)
+        .map(String::as_str)
+        .filter(|path| !tested.contains(path))
+        .collect();
     for (identity, after) in &head.tests {
         if !base.tests.contains_key(identity) {
             found.extend(new_test(identity, after));
-            found.extend(unsure_file_gates(base, &tested, after));
+            found.extend(unsure_file_gates(base, &unsure, after));
         }
     }
     for (identity, before) in &base.constants {
@@ -104,12 +110,11 @@ fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
 }
 
 /// The findings for the file gates of `after`, a new test, that `base` holds although the check
-/// cannot tell that they gated test code there: its file is `ambiguous` in the base, which
-/// `tested` (the files of the base's tests) shows had no test. A file gate that `base` lacks is
+/// cannot tell that they gated test code there: its file is among the `unsure` ones, ambiguous
+/// in the base or the head and without a test on the base. A file gate that `base` lacks is
 /// `compare`'s to report.
-fn unsure_file_gates(base: &Model, tested: &BTreeSet<&str>, after: &Test) -> Vec<Finding> {
-    let path = after.spot.path.as_str();
-    if !base.ambiguous.contains(path) || tested.contains(path) {
+fn unsure_file_gates(base: &Model, unsure: &BTreeSet<&str>, after: &Test) -> Vec<Finding> {
+    if !unsure.contains(after.spot.path.as_str()) {
         return Vec::new();
     }
     let held = after.file_gates.iter().filter(|gate| base.gates.contains_key(*gate));
@@ -117,9 +122,9 @@ fn unsure_file_gates(base: &Model, tested: &BTreeSet<&str>, after: &Test) -> Vec
         .map(|(_, predicate)| {
             let message = format!(
                 "a new test under the file gate `{predicate}`, in a file that the check cannot \
-                 tell was test code on the base (several forms of a module that test code \
-                 declares exist) and that had no test there: it needs the `changes-tests` label \
-                 (ADR-20261206-1321)"
+                 tell is test code (several forms of a module that test code declares exist, on \
+                 the base or in the head) and that had no test on the base: it needs the \
+                 `changes-tests` label (ADR-20261206-1321)"
             );
             finding(&after.spot, message)
         })
