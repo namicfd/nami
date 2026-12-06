@@ -5,7 +5,7 @@
 //! depends on the run, the direction or the axis by even one rounding fails.
 
 use super::{Case, Check, Failure, Run, describe, each_run, run};
-use crate::contract::{Axis, Problem, Scheme};
+use crate::contract::{Axis, Courant, Problem, Scheme};
 
 /// Two runs of the same problem, on two new schemes, give the same averages, steps and
 /// wave-speed bound, bitwise.
@@ -43,8 +43,12 @@ pub(super) fn mirror_symmetry<S: Scheme>(cases: &[Case]) -> Result<(), Failure> 
         let forward = run::<S>(&problem, case.end_time(), Check::MirrorSymmetry, case.label())?;
         let initial_mirrored = problem.initial().mirrored();
         assert_eq!(initial_mirrored.cells(), problem.cells(), "the mirror keeps the cells");
-        let mirror =
-            Problem::new(problem.axis(), -problem.speed(), problem.courant(), &initial_mirrored);
+        let mirror = Problem::new(
+            problem.axis(),
+            -problem.speed(),
+            Courant(problem.courant()),
+            &initial_mirrored,
+        );
         let mirrored = run::<S>(&mirror, case.end_time(), Check::MirrorSymmetry, case.label())?;
         let context = describe(&problem, case.label());
         compare(&forward, &mirrored.averages, Comparison::Reflected).map_err(|difference| {
@@ -63,7 +67,8 @@ pub(super) fn rotation<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
     each_run(cases, |case, problem| {
         let along_x = run::<S>(&problem, case.end_time(), Check::Rotation, case.label())?;
         for axis in [Axis::AlongY, Axis::AlongZ] {
-            let rotated = Problem::new(axis, problem.speed(), problem.courant(), problem.initial());
+            let rotated =
+                Problem::new(axis, problem.speed(), Courant(problem.courant()), problem.initial());
             let along = run::<S>(&rotated, case.end_time(), Check::Rotation, case.label())?;
             let context = describe(&rotated, case.label());
             compare(&along_x, &along.averages, Comparison::Same).map_err(|difference| Failure {

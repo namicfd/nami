@@ -37,7 +37,7 @@ use crate::checks::{
     CELLS_COARSEST, Case, Check, Failure, Report, Run, SPEEDS, boundary_checks, describe, run,
     run_checks, select,
 };
-use crate::contract::{Axis, Boundary, Initial, Problem, Properties, Scheme};
+use crate::contract::{Axis, Boundary, Courant, Initial, Problem, Properties, Scheme};
 use crate::thresholds::{
     COURANT_NUMBER, ERROR_CEILING_FACTOR, ERROR_RATIO_FIRST_ORDER,
     MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO, SMOOTH_CURVATURE_L1_NORM,
@@ -150,6 +150,15 @@ fn whole_and_fraction(value: f64, bound: u32) -> (i64, f64) {
     (i64::from(whole), fraction)
 }
 
+/// An interval of the line, its ends named at the call site.
+#[derive(Clone, Copy, Debug)]
+struct Interval {
+    /// The lower end.
+    start: f64,
+    /// The upper end.
+    end: f64,
+}
+
 /// The average over the cell [k − φ, k + 1 − φ) of `shape`, in cell units of 1/N, with
 /// k = `source` and φ = `fraction`.
 ///
@@ -165,18 +174,19 @@ fn cell_average(shape: Shape, source: u32, fraction: f64, count: u32) -> f64 {
     let average = match shape {
         Shape::Smooth if source == 0 && fraction > 0.0 => {
             // The cell straddles the wrap: a part of length φ below 1, the rest above 0.
-            let below = smooth_mean((cells - fraction) / cells, 1.0);
-            let above = smooth_mean(0.0, (1.0 - fraction) / cells);
+            let below = smooth_mean(Interval { start: (cells - fraction) / cells, end: 1.0 });
+            let above = smooth_mean(Interval { start: 0.0, end: (1.0 - fraction) / cells });
             fraction * below + (1.0 - fraction) * above
         }
-        Shape::Smooth => smooth_mean(left / cells, right / cells),
+        Shape::Smooth => smooth_mean(Interval { start: left / cells, end: right / cells }),
         Shape::Pulse { start, end } => {
             // The copies of the pulse one period before, in and after [0, 1). They are a period
             // apart and the cell is narrower, so at most two meet it and the sum rounds once.
             let (low, high) = (start * cells, end * cells);
-            let before = overlap(left, right, low - cells, high - cells);
-            let inside = overlap(left, right, low, high);
-            let after = overlap(left, right, low + cells, high + cells);
+            let cell = Interval { start: left, end: right };
+            let before = overlap(cell, Interval { start: low - cells, end: high - cells });
+            let inside = overlap(cell, Interval { start: low, end: high });
+            let after = overlap(cell, Interval { start: low + cells, end: high + cells });
             before + inside + after
         }
     };
@@ -184,12 +194,13 @@ fn cell_average(shape: Shape, source: u32, fraction: f64, count: u32) -> f64 {
     average
 }
 
-/// The mean of u₀(y) = 16 y² (1 − y)² over [`start`, `end`] ⊂ [0, 1].
+/// The mean of u₀(y) = 16 y² (1 − y)² over `interval` = [`start`, `end`] ⊂ [0, 1].
 ///
 /// With midpoint m and half-width h, the mean of a quartic is the Taylor sum
 /// u₀(m) + u₀″(m) h²/6 + u₀⁗ h⁴/120, with u₀″ = 32 (6m² − 6m + 1) and u₀⁗ = 384. Unlike the
 /// difference of antiderivatives divided by the width, it does not cancel.
-fn smooth_mean(start: f64, end: f64) -> f64 {
+fn smooth_mean(interval: Interval) -> f64 {
+    let Interval { start, end } = interval;
     assert!(start >= 0.0, "the interval [{start}, {end}] must start in [0, 1]");
     assert!(end <= 1.0, "the interval [{start}, {end}] must end in [0, 1]");
     assert!(start <= end, "the interval [{start}, {end}] must not be reversed");
@@ -206,12 +217,14 @@ fn smooth_mean(start: f64, end: f64) -> f64 {
     mean
 }
 
-/// The length of the overlap of the cell [`left`, `right`), one unit wide up to the rounding
-/// of its edges, with the pulse [`start`, `end`), in cell units.
+/// The length of the overlap of `cell` = [`left`, `right`), one unit wide up to the rounding
+/// of its edges, with `pulse` = [`start`, `end`), in cell units.
 ///
 /// Written as 1 minus the parts of the cell outside the pulse, so a cell inside the pulse gets
 /// exactly 1.
-fn overlap(left: f64, right: f64, start: f64, end: f64) -> f64 {
+fn overlap(cell: Interval, pulse: Interval) -> f64 {
+    let Interval { start: left, end: right } = cell;
+    let Interval { start, end } = pulse;
     assert!(start < end, "the pulse [{start}, {end}) must not be empty");
     assert!(left < right, "the cell [{left}, {right}) must not be empty");
     if right <= start || left >= end {
@@ -291,9 +304,20 @@ fn moved_correctly_verdict(
     Ok(())
 }
 
-/// The error ceiling of formal order 1 on `cells` cells: [`ERROR_CEILING_FACTOR`] · t D ‖u₀″‖₁,
-/// with the numerical diffusion D = |a| Δx (1 − ν)/2 of upwind at ν = [`COURANT_NUMBER`].
-fn error_ceiling_order_one(cells: u32, speed: f64, time: f64) -> f64 {
+/// How a run moves the profile, named at the call site.
+#[derive(Clone, Copy, Debug)]
+struct Motion {
+    /// The advection speed a, either sign, not zero.
+    speed: f64,
+    /// The time t at which the run ends.
+    time: f64,
+}
+
+/// The error ceiling of formal order 1 on `cells` cells, for a run with speed a = `motion.speed`
+/// that ends at t = `motion.time`: [`ERROR_CEILING_FACTOR`] · t D ‖u₀″‖₁, with the numerical
+/// diffusion D = |a| Δx (1 − ν)/2 of upwind at ν = [`COURANT_NUMBER`].
+fn error_ceiling_order_one(cells: u32, motion: Motion) -> f64 {
+    let Motion { speed, time } = motion;
     assert!(cells > 0, "the ceiling needs at least one cell");
     assert!(time > 0.0, "the ceiling needs a positive time, got {time}");
     let diffusion = speed.abs() / f64::from(cells) * (1.0 - COURANT_NUMBER) / 2.0;
@@ -338,20 +362,16 @@ fn order_verdict(errors: &[(u32, f64)], formal_order: u8) -> Result<(), String> 
     }
 }
 
-/// The verdict of the error ceiling on the smooth profile's L1 errors at time `time` with speed
-/// `speed`: every error is under the ceiling of formal order p.
-fn ceiling_verdict(
-    errors: &[(u32, f64)],
-    speed: f64,
-    time: f64,
-    formal_order: u8,
-) -> Result<(), String> {
+/// The verdict of the error ceiling on the smooth profile's L1 errors of runs that move it by
+/// `motion`: every error is under the ceiling of formal order p.
+fn ceiling_verdict(errors: &[(u32, f64)], motion: Motion, formal_order: u8) -> Result<(), String> {
+    let Motion { time, .. } = motion;
     assert_doubling(errors);
     assert!(time > 0.0, "the runs must end after time 0, at {time}");
     for &(cells, error) in errors {
         // An exhaustive match: a formal order with no leading error term here has no ceiling.
         let ceiling = match formal_order {
-            1 => error_ceiling_order_one(cells, speed, time),
+            1 => error_ceiling_order_one(cells, motion),
             other => return Err(format!("no error ceiling for formal order {other}")),
         };
         let within_ceiling = error <= ceiling;
@@ -420,11 +440,13 @@ pub(crate) const RESOLUTIONS: [u32; 3] = [32, 64, 128];
 
 const _: () = assert!(RESOLUTIONS[0] >= CELLS_COARSEST, "no run is coarser than N = 32");
 
-/// The initial averages of `shape` moved by `rotation` cells, on `cells` cells.
-pub(crate) fn initial(shape: Shape, rotation: u32, cells: u32) -> Initial {
+/// The initial averages of `profile`, its shape moved by its rotation in cells, on `cells`
+/// cells.
+pub(crate) fn initial(profile: Profile, cells: u32) -> Initial {
+    let Profile { rotation, .. } = profile;
     assert!(cells >= CELLS_COARSEST, "a run has at least {CELLS_COARSEST} cells, not {cells}");
     assert!(rotation < cells, "the rotation {rotation} must be below {cells} cells");
-    Initial::new(exact_cell_averages(Profile { shape, rotation }, CellCount::new(cells), 0.0))
+    Initial::new(exact_cell_averages(profile, CellCount::new(cells), 0.0))
 }
 
 /// The cases of the generic checks: each setup at every resolution of [`RESOLUTIONS`].
@@ -433,7 +455,8 @@ pub fn cases() -> Box<[Case]> {
     let cases: Box<[Case]> = SETUPS
         .iter()
         .map(|setup| {
-            let initials = RESOLUTIONS.map(|cells| initial(setup.shape, 0, cells));
+            let initials = RESOLUTIONS
+                .map(|cells| initial(Profile { shape: setup.shape, rotation: 0 }, cells));
             Case::new(setup.label, setup.time, initials.into())
         })
         .collect();
@@ -531,7 +554,7 @@ fn run_setup<S: Scheme>(
     speed: f64,
     check: Check,
 ) -> Result<Finished, Failure> {
-    let problem = Problem::new(Axis::AlongX, speed, COURANT_NUMBER, initial);
+    let problem = Problem::new(Axis::AlongX, speed, Courant(COURANT_NUMBER), initial);
     let finished = run::<S>(&problem, setup.time, check, setup.label)?;
     let context = describe(&problem, setup.label);
     assert_eq!(finished.averages.len(), initial.averages().len(), "a run keeps its cells");
@@ -543,7 +566,12 @@ fn moved<S: Scheme>(setup: Setup, check: Check) -> Result<(), Failure> {
     assert!(matches!(setup.shape, Shape::Pulse { .. }), "moved correctly runs a pulse");
     for cells in RESOLUTIONS {
         for speed in SPEEDS {
-            let finished = run_setup::<S>(setup, &initial(setup.shape, 0, cells), speed, check)?;
+            let finished = run_setup::<S>(
+                setup,
+                &initial(Profile { shape: setup.shape, rotation: 0 }, cells),
+                speed,
+                check,
+            )?;
             let shift = speed * setup.time;
             let profile = Profile { shape: setup.shape, rotation: 0 };
             let exact = exact_cell_averages(profile, CellCount::new(cells), shift);
@@ -563,7 +591,12 @@ fn smooth_errors<S: Scheme>(speed: f64, check: Check) -> Result<Box<[(u32, f64)]
     assert!(speed.abs() > 0.0, "the smooth runs must move the profile");
     let mut errors = Vec::with_capacity(RESOLUTIONS.len());
     for cells in RESOLUTIONS {
-        let finished = run_setup::<S>(SMOOTH, &initial(SMOOTH.shape, 0, cells), speed, check)?;
+        let finished = run_setup::<S>(
+            SMOOTH,
+            &initial(Profile { shape: SMOOTH.shape, rotation: 0 }, cells),
+            speed,
+            check,
+        )?;
         let profile = Profile { shape: SMOOTH.shape, rotation: 0 };
         let exact = exact_cell_averages(profile, CellCount::new(cells), speed * SMOOTH.time);
         errors.push((cells, l1_distance(&finished.run.averages, &exact)));
@@ -591,10 +624,12 @@ fn error_ceiling<S: Scheme>(formal_order: u8) -> Result<(), Failure> {
     let check = Check::ErrorCeiling { formal_order };
     for speed in SPEEDS {
         let errors = smooth_errors::<S>(speed, check)?;
-        ceiling_verdict(&errors, speed, SMOOTH.time, formal_order).map_err(|message| Failure {
-            check,
-            message: format!("{}, a = {speed}, along x: {message}", SMOOTH.label),
-        })?;
+        ceiling_verdict(&errors, Motion { speed, time: SMOOTH.time }, formal_order).map_err(
+            |message| Failure {
+                check,
+                message: format!("{}, a = {speed}, along x: {message}", SMOOTH.label),
+            },
+        )?;
     }
     Ok(())
 }
@@ -612,11 +647,15 @@ fn translation_invariance<S: Scheme>() -> Result<(), Failure> {
         let rotation = cells.div_euclid(2);
         assert!(rotation > 0, "half the cells moves the pulse");
         for speed in SPEEDS {
-            let across =
-                run_setup::<S>(PULSE_ACROSS, &initial(PULSE_ACROSS.shape, 0, cells), speed, check)?;
+            let across = run_setup::<S>(
+                PULSE_ACROSS,
+                &initial(Profile { shape: PULSE_ACROSS.shape, rotation: 0 }, cells),
+                speed,
+                check,
+            )?;
             let moved = run_setup::<S>(
                 PULSE_ACROSS,
-                &initial(PULSE_ACROSS.shape, rotation, cells),
+                &initial(Profile { shape: PULSE_ACROSS.shape, rotation }, cells),
                 speed,
                 check,
             )?;
@@ -633,8 +672,9 @@ mod tests {
     use base::index::CellCount;
 
     use super::{
-        Profile, Shape, cases, ceiling_verdict, check_advection, checks, exact_cell_averages,
-        moved_correctly_verdict, order_verdict, translation_verdict, whole_and_fraction,
+        Motion, Profile, Shape, cases, ceiling_verdict, check_advection, checks,
+        exact_cell_averages, moved_correctly_verdict, order_verdict, translation_verdict,
+        whole_and_fraction,
     };
     use crate::checks::invariants::sum_compensated;
     use crate::checks::schemes::{
@@ -981,12 +1021,12 @@ mod tests {
     /// `numerator` / [`SHIFT_DENOMINATOR`], with the rational ones, and returns how many.
     fn compare_case_with_rationals(shape: Shape, rotation: u32, numerator: i128) -> u32 {
         let tolerance = EXACT_AVERAGE_ROUNDING * f64::from(EXACT_CELLS) * f64::EPSILON;
-        let shift = rational_to_f64(numerator, SHIFT_DENOMINATOR);
+        let shift = rational_to_f64(Ratio { numerator, denominator: SHIFT_DENOMINATOR });
         let averages =
             exact_cell_averages(Profile { shape, rotation }, CellCount::new(EXACT_CELLS), shift);
         let mut compared = 0_u32;
         for (cell, average) in (0_u32..).zip(averages.iter()) {
-            let rational = rational_average(shape, cell, rotation, numerator);
+            let rational = rational_average(Profile { shape, rotation }, cell, numerator);
             let difference = (average - rational).abs();
             assert!(
                 difference <= tolerance,
@@ -1028,11 +1068,21 @@ mod tests {
         let errors = [(32, 4.0e-3), (64, 2.0e-3), (128, 1.0e-3)];
         assert_eq!(order_verdict(&errors, 1), Ok(()), "halving errors pass order 1");
         assert!(order_verdict(&errors, 2).is_err(), "order 2 has no observed-order reference");
-        assert_eq!(ceiling_verdict(&errors, 1.0, 0.25, 1), Ok(()), "small errors pass");
-        assert!(ceiling_verdict(&errors, 1.0, 0.25, 2).is_err(), "order 2 has no ceiling");
+        assert_eq!(
+            ceiling_verdict(&errors, Motion { speed: 1.0, time: 0.25 }, 1),
+            Ok(()),
+            "small errors pass"
+        );
+        assert!(
+            ceiling_verdict(&errors, Motion { speed: 1.0, time: 0.25 }, 2).is_err(),
+            "order 2 has no ceiling"
+        );
         let nan_errors = [(32, 4.0e-3), (64, 2.0e-3), (128, f64::NAN)];
         assert!(order_verdict(&nan_errors, 1).is_err(), "a NaN error fails the order");
-        assert!(ceiling_verdict(&nan_errors, 1.0, 0.25, 1).is_err(), "and the ceiling");
+        assert!(
+            ceiling_verdict(&nan_errors, Motion { speed: 1.0, time: 0.25 }, 1).is_err(),
+            "and the ceiling"
+        );
 
         let result = [0.0, 0.25, 1.0, 0.5];
         let moved = [1.0, 0.5, 0.0, 0.25];
@@ -1085,9 +1135,10 @@ mod tests {
         assert_eq!(whole, -1, "unreachable: the split must be refused, got {fraction}");
     }
 
-    /// The exact average of cell `cell` of `shape` rotated by `rotation` cells and shifted by
-    /// `numerator` / [`SHIFT_DENOMINATOR`], as the nearest `f64`.
-    fn rational_average(shape: Shape, cell: u32, rotation: u32, numerator: i128) -> f64 {
+    /// The exact average of cell `cell` of `profile`, rotated by its rotation in cells and
+    /// shifted by `numerator` / [`SHIFT_DENOMINATOR`], as the nearest `f64`.
+    fn rational_average(profile: Profile, cell: u32, numerator: i128) -> f64 {
+        let Profile { shape, rotation } = profile;
         // Lengths in units of 1/D, with D = N · SHIFT_DENOMINATOR; the cell's pre-image is
         // [i − m − s N, i + 1 − m − s N) in cells, here times SHIFT_DENOMINATOR.
         let cells = i128::from(EXACT_CELLS);
@@ -1099,9 +1150,10 @@ mod tests {
             Shape::Smooth => {
                 // N (P(b) − P(a)), with 15 D⁵ P(y)/8 = Q(y D) as in `scaled_antiderivative`.
                 let difference =
-                    scaled_antiderivative(right, unit) - scaled_antiderivative(left, unit);
+                    scaled_antiderivative(Ratio { numerator: right, denominator: unit })
+                        - scaled_antiderivative(Ratio { numerator: left, denominator: unit });
                 let scale = 15 * unit * unit * unit * unit * unit;
-                rational_to_f64(8 * cells * difference, scale)
+                rational_to_f64(Ratio { numerator: 8 * cells * difference, denominator: scale })
             }
             Shape::Pulse { start, end } => {
                 let start_units = dyadic_units(start, unit);
@@ -1112,14 +1164,25 @@ mod tests {
                     let high = right.min(end_units + period * unit);
                     covered += (high - low).max(0);
                 }
-                rational_to_f64(covered, SHIFT_DENOMINATOR)
+                rational_to_f64(Ratio { numerator: covered, denominator: SHIFT_DENOMINATOR })
             }
         }
     }
 
-    /// Q(A) = 15 D⁵ P(A/D) / 8, where P is the periodic antiderivative of u₀, P(y) = 8/15 for a
-    /// whole period and U(y) = (8/15)(10 y³ − 15 y⁴ + 6 y⁵) within one.
-    fn scaled_antiderivative(position: i128, unit: i128) -> i128 {
+    /// A ratio of two integers, its terms named at the call site.
+    #[derive(Clone, Copy, Debug)]
+    struct Ratio {
+        /// The numerator.
+        numerator: i128,
+        /// The denominator, positive.
+        denominator: i128,
+    }
+
+    /// Q(A) = 15 D⁵ P(A/D) / 8, with A = `argument.numerator` and D = `argument.denominator`,
+    /// where P is the periodic antiderivative of u₀, P(y) = 8/15 for a whole period and
+    /// U(y) = (8/15)(10 y³ − 15 y⁴ + 6 y⁵) within one.
+    fn scaled_antiderivative(argument: Ratio) -> i128 {
+        let Ratio { numerator: position, denominator: unit } = argument;
         assert!(unit > 0, "the unit must be positive");
         let periods = position.div_euclid(unit);
         let rest = position.rem_euclid(unit);
@@ -1133,15 +1196,16 @@ mod tests {
 
     /// `value` · `unit`, which must be a whole number: the dyadic ends of the test pulses.
     fn dyadic_units(value: f64, unit: i128) -> i128 {
-        let scaled = value * rational_to_f64(unit, 1);
+        let scaled = value * rational_to_f64(Ratio { numerator: unit, denominator: 1 });
         let (whole, fraction) = whole_and_fraction(scaled, 1 << 20);
         assert_eq!(fraction.to_bits(), 0.0_f64.to_bits(), "{value} · {unit} must be whole");
         i128::from(whole)
     }
 
-    /// `numerator` / `denominator` as an `f64`: exact conversions of both, which must be below
-    /// 2⁵³ in magnitude, and one rounding of the quotient.
-    fn rational_to_f64(numerator: i128, denominator: i128) -> f64 {
+    /// `ratio` = `numerator` / `denominator` as an `f64`: exact conversions of both, which must be
+    /// below 2⁵³ in magnitude, and one rounding of the quotient.
+    fn rational_to_f64(ratio: Ratio) -> f64 {
+        let Ratio { numerator, denominator } = ratio;
         assert!(denominator > 0, "the denominator must be positive");
         let limit = 1_i128 << 53;
         assert!(numerator.abs() < limit, "the numerator {numerator} must be below 2⁵³");

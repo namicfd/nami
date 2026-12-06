@@ -266,7 +266,12 @@ mod tests {
     use crate::tidy;
     use crate::tidy::scratch::Scratch;
 
-    fn stamp(hour: u32, minute: u32) -> Stamp {
+    /// The ID stamp of 2026-11-28 at `clock`, its hour and minute written as in an ID: `1856` is
+    /// 18:56.
+    fn stamp(clock: u32) -> Stamp {
+        let (hour, minute) = (clock.div_euclid(100), clock.rem_euclid(100));
+        assert!(hour < 24, "{clock} has an hour of the day before its minute");
+        assert!(minute < 60, "{clock} ends in a minute of the hour");
         Stamp::new(Date { year: 2026, month: 11, day: 28 }, TimeOfDay { hour, minute })
             .expect("a valid minute")
     }
@@ -278,12 +283,12 @@ mod tests {
     fn new_adrs_take_a_free_minute() {
         let scratch = Scratch::new("adr-new");
         scratch.write("docs/design/README.md", "");
-        let first = new_adr(scratch.root(), Kind::Policy, "first-rule", stamp(18, 56)).unwrap();
+        let first = new_adr(scratch.root(), Kind::Policy, "first-rule", stamp(1856)).unwrap();
         assert_eq!(first.to_string_lossy(), "docs/design/20261128-1856-first-rule.md");
         let text = fs::read_to_string(scratch.root().join(&first)).unwrap();
         assert!(text.starts_with("# ADR-20261128-1856: First rule\n\n- Date: 2026-11-28\n"));
         assert!(!text.contains("Status:"), "an ADR on main is in force: {text}");
-        let second = new_adr(scratch.root(), Kind::Technical, "second", stamp(18, 56)).unwrap();
+        let second = new_adr(scratch.root(), Kind::Technical, "second", stamp(1856)).unwrap();
         assert_eq!(second.to_string_lossy(), "docs/decisions/20261128-1857-second.md");
         let readme = fs::read_to_string(scratch.root().join(Kind::Policy.readme())).unwrap();
         assert_eq!(readme, "", "the README.md is left as it was");
@@ -301,7 +306,7 @@ mod tests {
         let edited = text.replace(index::PLACEHOLDER_SUMMARY, "A rule.");
         scratch.write(&first.to_string_lossy(), &edited);
         assert_eq!(check(scratch.root()).unwrap().len(), 1, "only the second is unedited");
-        let error = new_adr(scratch.root(), Kind::Policy, "Bad_Slug", stamp(19, 3)).unwrap_err();
+        let error = new_adr(scratch.root(), Kind::Policy, "Bad_Slug", stamp(1903)).unwrap_err();
         assert!(error.contains("is no slug"), "{error}");
     }
 
@@ -327,8 +332,8 @@ mod tests {
     fn the_template_passes_the_per_file_adr_rules() {
         let scratch = Scratch::new("adr-template");
         scratch.write("docs/design/README.md", "");
-        for (kind, minute) in Kind::ALL.into_iter().zip([58, 59]) {
-            let path = new_adr(scratch.root(), kind, "x", stamp(23, minute)).unwrap();
+        for (kind, clock) in Kind::ALL.into_iter().zip([2358, 2359]) {
+            let path = new_adr(scratch.root(), kind, "x", stamp(clock)).unwrap();
             assert!(path.starts_with(kind.directory()), "{}", path.display());
             let text = fs::read_to_string(scratch.root().join(&path)).unwrap();
             let violations = tidy::check_single_file(scratch.root(), &path, &text).unwrap();

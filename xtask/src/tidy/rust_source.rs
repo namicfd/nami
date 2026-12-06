@@ -3029,7 +3029,19 @@ mod tests {
         assert_eq!(rules_in_crate("const A: f64 = 1.5;"), NONE, "no exponent");
     }
 
-    fn function_with_lines(name: &str, body_lines: u32, assertions: u32) -> String {
+    /// How many lines a test function's body has, and how many of them are assertions.
+    #[derive(Clone, Copy)]
+    struct Body {
+        /// The lines of the body.
+        lines: u32,
+        /// The assertions among them, which come first.
+        assertions: u32,
+    }
+
+    /// A function `name` whose body has `body.lines` lines, the first `body.assertions` of them
+    /// assertions.
+    fn function_with_lines(name: &str, body: Body) -> String {
+        let Body { lines: body_lines, assertions } = body;
         let mut text = format!("fn {name}() {{\n");
         for _ in 0..assertions {
             text.push_str("    assert!(true, \"x\");\n");
@@ -3044,18 +3056,27 @@ mod tests {
     // Goal: functions over 70 physical lines are flagged, functions of exactly 70 are not.
     #[test]
     fn function_length_rule_fires() {
-        let at_limit = function_with_lines("a", 68, 2);
+        let at_limit = function_with_lines("a", Body { lines: 68, assertions: 2 });
         assert_eq!(rules(&at_limit, Scope::Tooling), NONE);
-        let over_limit = function_with_lines("a", 69, 2);
+        let over_limit = function_with_lines("a", Body { lines: 69, assertions: 2 });
         assert_eq!(rules(&over_limit, Scope::Tooling), ["function-length"]);
     }
 
     // Goal: long unasserted functions in nami crates are flagged; tooling is exempt.
     #[test]
     fn assertion_rules_fire() {
-        assert_eq!(rules(&function_with_lines("a", 9, 1), Scope::Crate), NONE);
-        assert_eq!(rules(&function_with_lines("a", 9, 0), Scope::Crate), ["unasserted-function"]);
-        assert_eq!(rules(&function_with_lines("a", 9, 0), Scope::Tooling), NONE);
+        assert_eq!(
+            rules(&function_with_lines("a", Body { lines: 9, assertions: 1 }), Scope::Crate),
+            NONE
+        );
+        assert_eq!(
+            rules(&function_with_lines("a", Body { lines: 9, assertions: 0 }), Scope::Crate),
+            ["unasserted-function"]
+        );
+        assert_eq!(
+            rules(&function_with_lines("a", Body { lines: 9, assertions: 0 }), Scope::Tooling),
+            NONE
+        );
     }
 
     // Goal: `loop`, `while` and `async` are rejected everywhere.

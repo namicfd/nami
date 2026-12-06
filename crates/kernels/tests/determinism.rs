@@ -71,8 +71,18 @@ fn checksum(values: &[f64]) -> u64 {
     hash
 }
 
-/// Prints `name`'s bits as hex and asserts them against the golden.
-fn check(name: &str, bits: u64, golden: u64) {
+/// A result's bits and the golden bits it must equal, named at the call site.
+#[derive(Clone, Copy)]
+struct Bits {
+    /// The bits this build computed.
+    computed: u64,
+    /// The bits recorded in the golden constant.
+    golden: u64,
+}
+
+/// Prints `name`'s computed bits as hex and asserts them against the golden.
+fn check(name: &str, result: Bits) {
+    let Bits { computed: bits, golden } = result;
     assert!(!name.is_empty(), "every result has a name");
     println!("{name} = {bits:#018x}");
     assert_eq!(bits, golden, "{name}: {bits:#018x}, golden {golden:#018x}: the build changed it");
@@ -99,8 +109,11 @@ fn advect(mut state: Pencil) -> Pencil {
 #[test]
 fn reductions_match_goldens() {
     let values = inputs();
-    check("sum_fixed", sum_fixed(&values).to_bits(), SUM_FIXED);
-    check("sum_compensated", sum_compensated(&values).to_bits(), SUM_COMPENSATED);
+    check("sum_fixed", Bits { computed: sum_fixed(&values).to_bits(), golden: SUM_FIXED });
+    check(
+        "sum_compensated",
+        Bits { computed: sum_compensated(&values).to_bits(), golden: SUM_COMPENSATED },
+    );
 }
 
 // Goal: libm's square root, behind kernels::math, gives the same bits in every build.
@@ -110,7 +123,7 @@ fn sqrt_matches_golden() {
     for root in &mut roots {
         *root = sqrt(root.abs());
     }
-    check("sqrt", checksum(&roots), SQRT);
+    check("sqrt", Bits { computed: checksum(&roots), golden: SQRT });
 }
 
 // Goal: an explicit mul_add is fused in every build, and a separate multiply and add never
@@ -128,8 +141,8 @@ fn mul_add_is_fused_only_where_written() {
         *value = ((scaled * 0.1 - 0.7) * scaled + 1.3) * scaled - 0.9;
     }
     assert_ne!(checksum(&fused), checksum(&unfused), "rounding must tell fused from unfused");
-    check("fused", checksum(&fused), FUSED);
-    check("unfused", checksum(&unfused), UNFUSED);
+    check("fused", Bits { computed: checksum(&fused), golden: FUSED });
+    check("unfused", Bits { computed: checksum(&unfused), golden: UNFUSED });
 }
 
 // Goal: a hundred conservative updates keep the inputs' compensated total bit for bit, and
@@ -148,6 +161,6 @@ fn advection_matches_golden() {
         "advected_total: {advected_total_bits:#018x}, the inputs' total \
          {inputs_total_bits:#018x}: the updates changed the compensated total"
     );
-    check("advected", checksum(&state), ADVECTED);
-    check("advected_total", advected_total_bits, ADVECTED_TOTAL);
+    check("advected", Bits { computed: checksum(&state), golden: ADVECTED });
+    check("advected_total", Bits { computed: advected_total_bits, golden: ADVECTED_TOTAL });
 }

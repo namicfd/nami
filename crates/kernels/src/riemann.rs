@@ -129,12 +129,21 @@ mod tests {
         AdvectionParameters { velocity: [speed, 0.0, 0.0] }
     }
 
-    /// The LLF flux of advection along x between `left` and `right`.
-    fn llf(left: f64, right: f64, speed: f64) -> f64 {
+    /// The states on either side of a face, named at the call site.
+    #[derive(Clone, Copy)]
+    struct Face {
+        /// The state on the left of the face.
+        left: f64,
+        /// The state on the right of the face.
+        right: f64,
+    }
+
+    /// The LLF flux of advection along x between the states on either side of `face`.
+    fn llf(face: Face, speed: f64) -> f64 {
         let parameters = along_x(speed);
         let flux = <LocalLaxFriedrichs as RiemannSolver<Advection>>::flux(
-            Scalar { value: left },
-            Scalar { value: right },
+            Scalar { value: face.left },
+            Scalar { value: face.right },
             &parameters,
         );
         flux.value
@@ -173,8 +182,8 @@ mod tests {
         let pairs = [(0.375, 1.25), (-3.0, 5.5), (2.0, 2.0), (0.0, -0.625)];
         for (left, right) in pairs {
             for speed in [0.75, 2.0] {
-                let rightward = llf(left, right, speed);
-                let leftward = llf(left, right, -speed);
+                let rightward = llf(Face { left, right }, speed);
+                let leftward = llf(Face { left, right }, -speed);
                 assert_eq!(rightward.to_bits(), (speed * left).to_bits(), "a > 0 takes the left");
                 assert_eq!(leftward.to_bits(), (-speed * right).to_bits(), "a < 0 takes the right");
             }
@@ -190,20 +199,20 @@ mod tests {
         let pairs = [(0.1, 0.7), (-1.3, 2.9), (1.0e-3, 1.0e3), (0.3, 0.3)];
         for (left, right) in pairs {
             for speed in [0.45, -1.1, 3.7] {
-                let flux = llf(left, right, speed);
-                let mirrored = llf(right, left, -speed);
+                let flux = llf(Face { left, right }, speed);
+                let mirrored = llf(Face { left: right, right: left }, -speed);
                 assert_eq!(flux.to_bits(), (-mirrored).to_bits(), "{left}, {right}, {speed}");
             }
         }
     }
 
-    /// The LLF flux of [`Misreported`] between `left` and `right`, with velocity `speed` along
-    /// the normal and the fan's bounds reported as `speeds`.
-    fn misreported_flux(left: f64, right: f64, speed: f64, speeds: SignalSpeeds) -> f64 {
+    /// The LLF flux of [`Misreported`] between the states on either side of `face`, with velocity
+    /// `speed` along the normal and the fan's bounds reported as `speeds`.
+    fn misreported_flux(face: Face, speed: f64, speeds: SignalSpeeds) -> f64 {
         let parameters = MisreportedParameters { advection: along_x(speed), speeds };
         let flux = <LocalLaxFriedrichs as RiemannSolver<Misreported>>::flux(
-            Scalar { value: left },
-            Scalar { value: right },
+            Scalar { value: face.left },
+            Scalar { value: face.right },
             &parameters,
         );
         flux.value
@@ -222,7 +231,7 @@ mod tests {
             (SignalSpeeds { slowest: -5.0, fastest: 2.0 }, -2.0, -5.5),
         ];
         for (speeds, speed, expected) in fans {
-            let flux = misreported_flux(1.0, 2.0, speed, speeds);
+            let flux = misreported_flux(Face { left: 1.0, right: 2.0 }, speed, speeds);
             assert_eq!(flux.to_bits(), f64::to_bits(expected), "{speeds:?}");
         }
     }
@@ -233,7 +242,11 @@ mod tests {
     #[test]
     #[should_panic(expected = "the LLF speed must bound the left state's signal speed")]
     fn a_speed_below_the_bound_is_rejected() {
-        let flux = misreported_flux(3.0, 1.0, 2.0, SignalSpeeds { slowest: -4.0, fastest: 4.0 });
+        let flux = misreported_flux(
+            Face { left: 3.0, right: 1.0 },
+            2.0,
+            SignalSpeeds { slowest: -4.0, fastest: 4.0 },
+        );
         unreachable!("LLF must panic, not return {flux}");
     }
 
@@ -242,7 +255,11 @@ mod tests {
     #[test]
     #[should_panic(expected = "the LLF speed must bound the right state's signal speed")]
     fn a_speed_below_the_right_bound_is_rejected() {
-        let flux = misreported_flux(1.0, 3.0, 2.0, SignalSpeeds { slowest: -4.0, fastest: 4.0 });
+        let flux = misreported_flux(
+            Face { left: 1.0, right: 3.0 },
+            2.0,
+            SignalSpeeds { slowest: -4.0, fastest: 4.0 },
+        );
         unreachable!("LLF must panic, not return {flux}");
     }
 
@@ -250,8 +267,16 @@ mod tests {
     // or exceed it, pass, and LLF gives the physical flux of the equal states.
     #[test]
     fn a_speed_at_or_above_the_bound_is_accepted() {
-        let exact = misreported_flux(1.0, 1.0, 2.0, SignalSpeeds { slowest: 2.0, fastest: 2.0 });
-        let wider = misreported_flux(1.0, 1.0, 2.0, SignalSpeeds { slowest: -3.0, fastest: 2.0 });
+        let exact = misreported_flux(
+            Face { left: 1.0, right: 1.0 },
+            2.0,
+            SignalSpeeds { slowest: 2.0, fastest: 2.0 },
+        );
+        let wider = misreported_flux(
+            Face { left: 1.0, right: 1.0 },
+            2.0,
+            SignalSpeeds { slowest: -3.0, fastest: 2.0 },
+        );
         assert_eq!(exact.to_bits(), 2.0_f64.to_bits(), "bounds equal to the speed");
         assert_eq!(wider.to_bits(), 2.0_f64.to_bits(), "bounds wider than the speed");
     }
@@ -261,7 +286,11 @@ mod tests {
     #[test]
     #[should_panic(expected = "the fan's bounds must be ordered")]
     fn inverted_bounds_are_rejected() {
-        let flux = misreported_flux(1.0, 1.0, 2.0, SignalSpeeds { slowest: 3.0, fastest: 2.0 });
+        let flux = misreported_flux(
+            Face { left: 1.0, right: 1.0 },
+            2.0,
+            SignalSpeeds { slowest: 3.0, fastest: 2.0 },
+        );
         unreachable!("LLF must panic, not return {flux}");
     }
 
@@ -271,7 +300,7 @@ mod tests {
     #[should_panic(expected = "the fan's fastest bound must be finite")]
     fn an_infinite_bound_is_rejected() {
         let speeds = SignalSpeeds { slowest: -2.0, fastest: f64::INFINITY };
-        let flux = misreported_flux(1.0, 1.0, 2.0, speeds);
+        let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
         unreachable!("LLF must panic, not return {flux}");
     }
 
@@ -283,7 +312,7 @@ mod tests {
     #[should_panic(expected = "the fan's slowest bound must be finite")]
     fn a_nan_bound_is_rejected() {
         let speeds = SignalSpeeds { slowest: f64::NAN, fastest: 3.0 };
-        let flux = misreported_flux(1.0, 1.0, 2.0, speeds);
+        let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
         unreachable!("LLF must panic, not return {flux}");
     }
 
@@ -295,7 +324,7 @@ mod tests {
     #[should_panic(expected = "the fan's slowest bound must be finite")]
     fn an_infinite_slowest_bound_is_rejected() {
         let speeds = SignalSpeeds { slowest: f64::NEG_INFINITY, fastest: 3.0 };
-        let flux = misreported_flux(1.0, 1.0, 2.0, speeds);
+        let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
         unreachable!("LLF must panic, not return {flux}");
     }
 
@@ -306,7 +335,7 @@ mod tests {
     #[should_panic(expected = "the fan's fastest bound must be finite")]
     fn a_nan_fastest_bound_is_rejected() {
         let speeds = SignalSpeeds { slowest: -2.0, fastest: f64::NAN };
-        let flux = misreported_flux(1.0, 1.0, 2.0, speeds);
+        let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
         unreachable!("LLF must panic, not return {flux}");
     }
 }
