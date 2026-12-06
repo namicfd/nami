@@ -49,16 +49,22 @@ struct Step;
 
 impl Problem for Step {
     type Combination = AdvectionDonorCellLlf;
+    type Settings = ();
 
     const SCHEMA: &'static [Key] = &SCHEMA;
 
-    fn parameters(&self, config: &Config) -> Result<AdvectionParameters, InitError> {
+    fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
         let speed = config.float(KEY_SPEED.name);
         assert!(speed > 0.0, "the test configurations move the step along +x: {speed}");
-        Ok(AdvectionParameters { velocity: [speed, 0.0, 0.0] })
+        Ok((AdvectionParameters { velocity: [speed, 0.0, 0.0] }, ()))
     }
 
-    fn initial_conditions(&self, _parameters: &AdvectionParameters, block: &mut BlockMut<'_>) {
+    fn initial_conditions(
+        &self,
+        _parameters: &AdvectionParameters,
+        _settings: &(),
+        block: &mut BlockMut<'_>,
+    ) {
         assert_eq!(block.layout().variables().value(), 1, "advection has one variable");
         let extents = block.layout().shape().extents();
         let ghosts = extents.row.ghosts.to_usize();
