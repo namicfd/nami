@@ -31,7 +31,7 @@ lists the commands and rules you cannot infer from the code. The reasons behind 
   never amends or supersedes a policy ADR.
 - `cargo xtask issue file` and `cargo xtask issue show <n>`: file a finding outside your task as
   a GitHub issue, and read an issue (ADR-0021). They run gh, so prefix them with
-  `GH_TOKEN=$(xtask/agent-token.sh)`, like `cargo xtask task ready` and `claim`.
+  `GH_TOKEN=$(cargo run -q --locked -p agent-token)`, like `cargo xtask task ready` and `claim`.
 
 The toolchain is pinned in `rust-toolchain.toml`. Always pass `--locked`.
 
@@ -61,7 +61,7 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
 | `crates/solver` | Control plane: `Solver::init` (all allocation), the time loop, boundaries, I/O. |
 | `crates/alloc-guard` | Test-only counting allocator: `assert_no_allocations` around everything after init. The only crate with `unsafe` (ADR-0014) until M7's `fabric` (ADR-0040). |
 | `crates/reference` | Numerical references: exact solutions, manufactured solutions, convergence harness. **Protected.** |
-| `xtask/` | Project tooling: `cargo xtask tidy`, the Claude Code hooks, and `agent-token.sh`, which makes git and gh act as the `nami-agent[bot]` GitHub App. |
+| `xtask/` | Project tooling: `cargo xtask tidy`, the Claude Code hooks, and the `agent-token` crate (`xtask/agent-token/`), which makes git and gh act as the `nami-agent[bot]` GitHub App. |
 | `lints/` | dylint library on a pinned nightly: compiler-level lints such as `nami_recursion`. |
 | `.claude/` | Claude Code configuration: hooks, the reviewer agents, the `review-pr` skill (ADR-0008), and the `chief-of-staff` skill, which the maintainer starts for a supervisor session. |
 | `docs/design/` | Policy ADRs: every rule, its reason and how it is enforced. |
@@ -107,9 +107,9 @@ non-negotiables or the rules in "When a check fails": those hold in full.
   adds blocks as possible guardrail evasion, on every PR, until your head no longer takes or
   adds it or a code owner decides on the PR. If you need such a construct, say why in the PR
   and ask for the code owner's review
-  (`GH_TOKEN=$(xtask/agent-token.sh) gh pr edit <n> --add-reviewer cxkoda`). Also still
-  blocking: an honest-mistake gap, a PR that weakens, narrows, silences or removes a check,
-  and any route that lets text from outsiders (issues, comments, fork PRs) reach or steer an
+  (`GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer cxkoda`).
+  Also still blocking: an honest-mistake gap, a PR that weakens, narrows, silences or removes
+  a check, and any route that lets text from outsiders (issues, comments, fork PRs) reach or steer an
   agent, a review or CI.
 - **Keep the maintainer's work small.** Their approval is for the PRs these rules send to a
   human: the protected paths, where a safeguard could loosen, and `changes-results`. A few extra
@@ -243,8 +243,8 @@ The protected paths are:
     GitHub does not ask the owner, because the rule paths have no owner: when the `ratchet`
     summary says `(edit)` and the reviewer app gives no verdict on the head, or the edit is a
     manifest, request the code owner's review yourself, with
-    `GH_TOKEN=$(xtask/agent-token.sh) gh pr edit <n> --add-reviewer cxkoda` (the login in
-    `.github/CODEOWNERS`), and say in the description why the edit is needed.
+    `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer cxkoda`
+    (the login in `.github/CODEOWNERS`), and say in the description why the edit is needed.
 
   A PR that also touches a path outside the rule paths waits for the owner as before. Until
   #77 (rule tags out of the style guide) lands, a new rule whose tag goes in
@@ -268,8 +268,8 @@ The authoritative list is `.github/CODEOWNERS`.
   push to `main`.
 - **You act as `nami-agent[bot]`.** In Claude Code, `.claude/settings.json` already makes git
   commit and push as the bot, so use plain commands: `git push origin <branch>`. Prefix gh with
-  `GH_TOKEN=$(xtask/agent-token.sh)`. If a push or token is refused, stop and ask. Never use a
-  human's credentials (`docs/operations/github-setup.md`, step 6).
+  `GH_TOKEN=$(cargo run -q --locked -p agent-token)`. If a push or token is refused, stop and
+  ask. Never use a human's credentials (`docs/operations/github-setup.md`, step 6).
 - **Write files with the Write tool, never with a shell heredoc.** A heredoc that ends early
   makes bash run the rest of the text as commands. Once it ran a `gh` command from a runbook.
   Commit messages and PR bodies count too: write them to a file, then pass the file (`-F`).

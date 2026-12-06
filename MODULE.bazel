@@ -70,6 +70,7 @@ WORKSPACE_MANIFESTS = [
     "//crates/reference:Cargo.toml",
     "//crates/solver:Cargo.toml",
     "//xtask:Cargo.toml",
+    "//xtask/agent-token:Cargo.toml",
     "//apps/taskui:Cargo.toml",
 ]
 

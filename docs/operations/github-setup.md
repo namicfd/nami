@@ -17,7 +17,7 @@ The commands of steps 1 to 10 were run against `namicfd/nami` on 2026-11-25, or 
 |---|---|
 | `.github/workflows/`, `.github/actions/setup/` | Repository and Actions settings (step 1) |
 | `.github/CODEOWNERS` | The ruleset (step 3) |
-| `xtask/agent-token.sh` | The GitHub App and its installation (step 5) |
+| The `agent-token` crate, `xtask/agent-token/` | The GitHub App and its installation (step 5) |
 | `.claude/settings.json` (`env`): the bot's git identity (step 6) | The app's private key on each machine, at `$NAMI_AGENT_KEY` or `~/.config/nami/nami-agent.pem` |
 | `.github/workflows/queue.yml`: the job that acts as `nami-ci[bot]` in CI | The `nami-ci` app, its environment `nami-ci` with the secret `NAMI_CI_PRIVATE_KEY`, and the repository variable `NAMI_CI_CLIENT_ID` (step 8) |
 | `.github/workflows/review.yml`: the CI-hosted AI review, which posts and approves as `nami-reviewer[bot]` | The `nami-reviewer` app, its environment `nami-reviewer` with the secrets `NAMI_REVIEWER_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, the repository variable `ANTHROPIC_FEDERATION_RULE_ID`, Anthropic's federation rule and its service account in the Claude Console, and the repository variables `NAMI_REVIEWER_CLIENT_ID` and `NAMI_REVIEWER_LOGIN` (step 11) |
@@ -125,7 +125,7 @@ Agents act as `nami-agent[bot]`, never as the maintainer. GitHub does not let an
    | Metadata | read | Set automatically. |
 
 4. **Where can this app be installed:** only on this account. Then **Create GitHub App**.
-5. **Generate a private key** and store it on every machine that runs agents. Never put it in a repository. The script reads it from `$NAMI_AGENT_KEY`, or from `~/.config/nami/nami-agent.pem` when that is unset:
+5. **Generate a private key** and store it on every machine that runs agents. Never put it in a repository. `agent-token` reads it from `$NAMI_AGENT_KEY`, or from `~/.config/nami/nami-agent.pem` when that is unset:
 
    ```sh
    mkdir -p ~/.config/nami
@@ -140,23 +140,23 @@ Agents act as `nami-agent[bot]`, never as the maintainer. GitHub does not let an
 8. **Check it.** The installation's permissions must match the table above, and nothing more. On a machine with the key:
 
    ```sh
-   # The JWT goes through stdin, as in agent-token.sh, so it never shows in the process list.
-   printf 'Authorization: Bearer %s\n' "$(xtask/agent-token.sh jwt)" |
+   # The JWT goes through stdin, as agent-token sends it, so it never shows in the process list.
+   printf 'Authorization: Bearer %s\n' "$(cargo run -q --locked -p agent-token -- jwt)" |
      curl -sf -H @- -H "Accept: application/vnd.github+json" \
        https://api.github.com/app/installations | jq -c '.[] | {account: .account.login, permissions}'
    # Installed on this repository only: must print ["namicfd/nami"].
-   GH_TOKEN=$(xtask/agent-token.sh) gh api installation/repositories --jq '[.repositories[].full_name]'
+   GH_TOKEN=$(cargo run -q --locked -p agent-token) gh api installation/repositories --jq '[.repositories[].full_name]'
    ```
 
    On 2026-11-28 it printed `actions: write`, `checks: read`, `contents: write`, `issues: write`, `metadata: read`, `pull_requests: write` and `workflows: write`, for `namicfd`. A permission raised later takes effect only once the installation accepts it (organisation settings → GitHub Apps → the app → review the request).
 
-### Point the script at the app
+### Point agent-token at the app
 
-`xtask/agent-token.sh` has defaults for `nami-agent` on `namicfd/nami`. For another app or repository, change the defaults at its top, or set the environment variables. The values are public:
+`agent-token` has defaults for `nami-agent` on `namicfd/nami`. For another app or repository, change the constants at the top of `xtask/agent-token/src/lib.rs`, or set the environment variables. The values are public:
 
 ```sh
 gh api apps/<app-slug> --jq .client_id              # NAMI_AGENT_CLIENT_ID
-gh api 'users/<app-slug>%5Bbot%5D' --jq .id         # the number in bot_email
+gh api 'users/<app-slug>%5Bbot%5D' --jq .id         # the number in BOT_EMAIL
 # NAMI_AGENT_REPO=<owner>/<name>; NAMI_AGENT_KEY=<path to the .pem>
 ```
 
@@ -176,12 +176,12 @@ Agents act as the bot, never with a human's credentials. A maintainer's key reac
 The `env` block in `.claude/settings.json` makes every Claude Code session in this repository act as the bot for git, on any machine and in any worktree. Nothing is configured per clone, and nothing names a path on a particular machine. It sets:
 
 - the bot as author and committer of every commit;
-- an empty `credential.helper` first, which switches off the user's own helpers such as the macOS keychain, then `xtask/agent-token.sh git-credential`, found at run time through `git rev-parse --show-toplevel`, which hands git a fresh token for each operation;
+- an empty `credential.helper` first, which switches off the user's own helpers such as the macOS keychain, then the `agent-token` crate's `git-credential`, run with `cargo run` in the checkout that `git rev-parse --show-toplevel` finds at run time, which hands git a fresh token for each operation. The first use in a new worktree builds the crate, which takes a while; later uses cost cargo's up-to-date check, a fraction of a second;
 - a rewrite of `git@github.com:` remotes to HTTPS, so a clone made over SSH pushes as the bot too;
 - `rerere.enabled=false`, because every worktree shares the common `.git/rr-cache`, and while it exists git turns rerere on: a resolution recorded in one session would replay silently in another's merge (#332);
 - `GIT_TERMINAL_PROMPT=0`, so a missing key fails at once instead of waiting for a password.
 
-Agents therefore run plain commands: `git push origin <branch>`. Claude Code refuses git commands that inject configuration, such as `git -c credential.helper=...`, in worktree-isolated sessions, and plain commands are what it accepts. For gh, which reads no git configuration, agents prefix each command: `GH_TOKEN=$(xtask/agent-token.sh) gh ...`.
+Agents therefore run plain commands: `git push origin <branch>`. Claude Code refuses git commands that inject configuration, such as `git -c credential.helper=...`, in worktree-isolated sessions, and plain commands are what it accepts. For gh, which reads no git configuration, agents prefix each command: `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh ...`.
 
 The only thing a machine provides is the private key (step 5). The settings apply from the next session that starts; a running session keeps its environment. They need git 2.31 or newer for `GIT_CONFIG_COUNT`.
 
@@ -192,13 +192,13 @@ The only thing a machine provides is the private key (step 5). The settings appl
 Agent tools other than Claude Code, or orchestrators that set their own environment, do not read `.claude/settings.json`. Give them the same variables. In a shell:
 
 ```sh
-eval "$(xtask/agent-token.sh env)"   # this shell and its children now act as nami-agent[bot]
+eval "$(cargo run -q --locked -p agent-token -- env)"   # this shell and its children now act as nami-agent[bot]
 claude -p "..."
 ```
 
-`env` exports the variables above, with the script's absolute path as the helper, plus a `GH_TOKEN` that expires after an hour. Run it again for longer sessions. An orchestrator that cannot run a command at launch can copy the `env` block from `.claude/settings.json` as it stands, and set `NAMI_AGENT_KEY` if the key is not at the default path.
+`env` exports exactly the variables above, the helper as the settings write it, so git must run inside a nami checkout, plus a `GH_TOKEN` that expires after an hour. Run it again for longer sessions. An orchestrator that cannot run a command at launch can copy the `env` block from `.claude/settings.json` as it stands, and set `NAMI_AGENT_KEY` if the key is not at the default path.
 
-`xtask/agent-token.sh` alone prints one token, and `jwt` prints the app's own JWT for debugging. In CI the script refuses to act as `nami-agent` at all, and it refuses `jwt` for the CI app (step 8).
+`cargo run -q --locked -p agent-token` alone prints one token, and `-- jwt` prints the app's own JWT for debugging. In CI it refuses to act as `nami-agent` at all, and it refuses `jwt` for the CI app (step 8).
 
 ## 7. Issue labels
 
@@ -228,7 +228,7 @@ ADR-0023 sets the rules for every CI job that holds an app's key. Read it before
 - the key is in the environment of one step only, which writes it to a file. The next step mints the token from the file and deletes it before xtask starts, and a last step that always runs deletes it if anything failed in between;
 - it files only for runs of `.github/workflows/ci.yml` and `.github/workflows/guardrails.yml`, which holds the `ratchet` check, so a workflow that a PR adds under the name `ci` or `guardrails` triggers nothing. Each failed merge group gets one issue: when both workflows fail for one merge group, the run handled second finds the first one's open issue, whose run tested the same queue branch and commit, and files nothing;
 - every read, of the open issues and their runs too, uses the workflow's own token, with `actions`, `contents`, `issues` and `pull-requests` read. The `nami-ci` token is narrowed to `issues: write`, only creates the issue, and expires within an hour;
-- it restores no cache, and builds xtask from a clean checkout.
+- it restores no cache, and builds xtask and `agent-token` from a clean checkout.
 
 The other job in that workflow, `adr clashes`, comments with the workflow's own token and needs no setup. It fails a PR that must move its ADR to a free minute (ADR-20261128-1856), but it is not a required check: it does not run in the merge queue, where tidy's `adr-number` rule fails the clash instead.
 
@@ -314,8 +314,8 @@ In the app's settings, **Install App** shows one installation, on this repositor
 ## 9. Check that it works
 
 ```sh
-GH_TOKEN=$(xtask/agent-token.sh) gh api installation/repositories --jq '[.repositories[].full_name]'
-(eval "$(xtask/agent-token.sh env)"; gh auth status; git var GIT_AUTHOR_IDENT)
+GH_TOKEN=$(cargo run -q --locked -p agent-token) gh api installation/repositories --jq '[.repositories[].full_name]'
+(eval "$(cargo run -q --locked -p agent-token -- env)"; gh auth status; git var GIT_AUTHOR_IDENT)
 gh api "repos/$REPO/rulesets" --jq '.[] | {name, enforcement}'
 ```
 

@@ -190,8 +190,8 @@ bot. What else the PR needs depends on its class, which the summary names (`pass
   approval counts, and for a manifest or build file it always is the only one. Findings fail the
   PR even with an approval: fix them. The rule paths have no owner, so GitHub does not ask for
   that review: once the summary says `(edit)`, request it with
-  `GH_TOKEN=$(xtask/agent-token.sh) gh pr edit <n> --add-reviewer cxkoda` (the login in
-  `.github/CODEOWNERS`). Say in the PR description why the edit does not
+  `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer cxkoda`
+  (the login in `.github/CODEOWNERS`). Say in the PR description why the edit does not
   loosen the rule.
 
 Run the check yourself first, inside a checkout of `main`:
