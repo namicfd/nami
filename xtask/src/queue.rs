@@ -567,9 +567,19 @@ mod tests {
     /// The `guardrails` workflow, which holds the `ratchet` check.
     const GUARDRAILS: &str = ".github/workflows/guardrails.yml";
 
-    /// Failed merge-queue run `run_id` of PR 51 like [`RUN`], of workflow `workflow_id` at `path`,
-    /// which tested `head_sha` on [`RUN`]'s queue branch.
-    fn run_json(run_id: u64, workflow_id: u64, path: &str, head_sha: &str) -> String {
+    /// The IDs of a run and of its workflow, named at the call site.
+    #[derive(Clone, Copy)]
+    struct Ids {
+        /// The run's ID.
+        run: u64,
+        /// The ID of the run's workflow.
+        workflow: u64,
+    }
+
+    /// Failed merge-queue run `ids.run` of PR 51 like [`RUN`], of workflow `ids.workflow` at
+    /// `path`, which tested `head_sha` on [`RUN`]'s queue branch.
+    fn run_json(ids: Ids, path: &str, head_sha: &str) -> String {
+        let Ids { run: run_id, workflow: workflow_id } = ids;
         RUN.replace("\"id\": 900", &format!("\"id\": {run_id}"))
             .replace("\"workflow_id\": 42", &format!("\"workflow_id\": {workflow_id}"))
             .replace(".github/workflows/ci.yml", path)
@@ -656,8 +666,10 @@ mod tests {
         )
     }
 
-    /// A merge-queue run of PR `pull`, as one line of the runs listing.
-    fn queue_run(run_id: u64, workflow: u64, created_at: &str, pull: u32) -> String {
+    /// A merge-queue run `ids.run` of workflow `ids.workflow` for PR `pull`, as one line of the
+    /// runs listing.
+    fn queue_run(ids: Ids, created_at: &str, pull: u32) -> String {
+        let Ids { run: run_id, workflow } = ids;
         format!(
             "{{\"id\": {run_id}, \"workflow_id\": {workflow}, \"event\": \"merge_group\", \
              \"conclusion\": null, \"head_branch\": \"gh-readonly-queue/main/pr-{pull}-{SHA}\", \
@@ -1035,7 +1047,7 @@ mod tests {
             run: RUN.to_owned(),
             messages: r#"["Ratchet (#51)", "Architecture ADRs (#45)\n\nbody"]"#,
             state: pull_state("open", "nami-agent[bot]", "null"),
-            queue_runs: queue_run(900, 42, "2026-11-26T08:24:28Z", 51),
+            queue_runs: queue_run(Ids { run: 900, workflow: 42 }, "2026-11-26T08:24:28Z", 51),
             issues: issues(),
             ..Fake::default()
         }
@@ -1106,18 +1118,21 @@ mod tests {
             (open(), "2026-11-26T08:24:28Z", "run 901 tested #51 again after run 900"),
         ];
         for (state, newer, expected) in cases {
-            let queue_runs =
-                if newer.is_empty() { String::new() } else { queue_run(901, 42, newer, 51) };
+            let queue_runs = if newer.is_empty() {
+                String::new()
+            } else {
+                queue_run(Ids { run: 901, workflow: 42 }, newer, 51)
+            };
             let fake = Fake { state, queue_runs, ..dropped() };
             let output = run(&fake, &["failed", "--run", "900"]).unwrap();
             assert_eq!(output, format!("{expected}; nothing to file\n"));
             assert!(fake.filed.borrow().is_empty(), "{expected}");
         }
-        let unrelated = queue_run(902, 43, "2026-11-26T08:30:00Z", 51)
-            + &queue_run(903, 42, "2026-11-26T08:30:00Z", 52)
-            + &queue_run(900, 42, "2026-11-26T08:24:28Z", 51)
-            + &queue_run(899, 42, "2026-11-26T08:24:28Z", 51)
-            + &queue_run(904, 42, "2026-11-26T08:20:00Z", 51);
+        let unrelated = queue_run(Ids { run: 902, workflow: 43 }, "2026-11-26T08:30:00Z", 51)
+            + &queue_run(Ids { run: 903, workflow: 42 }, "2026-11-26T08:30:00Z", 52)
+            + &queue_run(Ids { run: 900, workflow: 42 }, "2026-11-26T08:24:28Z", 51)
+            + &queue_run(Ids { run: 899, workflow: 42 }, "2026-11-26T08:24:28Z", 51)
+            + &queue_run(Ids { run: 904, workflow: 42 }, "2026-11-26T08:20:00Z", 51);
         let fake = Fake { queue_runs: unrelated, ..dropped() };
         assert!(run(&fake, &["failed", "--run", "900"]).unwrap().starts_with("filed #70"));
     }
@@ -1153,7 +1168,7 @@ mod tests {
     // workflow's token, and the filing token is never asked.
     #[test]
     fn the_other_workflow_of_a_recorded_merge_group_files_nothing() {
-        let guardrails = run_json(901, 43, GUARDRAILS, SHA);
+        let guardrails = run_json(Ids { run: 901, workflow: 43 }, GUARDRAILS, SHA);
         let workflow = Fake {
             serves: Serves::WorkflowToken,
             run: guardrails,
@@ -1186,7 +1201,7 @@ mod tests {
     #[test]
     fn an_unreadable_recorded_run_says_what_unblocks_filing() {
         let gone = Fake {
-            run: run_json(901, 43, GUARDRAILS, SHA),
+            run: run_json(Ids { run: 901, workflow: 43 }, GUARDRAILS, SHA),
             runs: BTreeMap::from([(900, "{}".to_owned())]),
             issues: issues() + &ci_issue_line(9, 900),
             ..dropped()
@@ -1209,8 +1224,12 @@ mod tests {
     fn a_re_run_of_the_same_workflow_finds_its_issue() {
         let both = issues() + &ci_issue_line(9, 900) + &ci_issue_line(70, 901);
         let runs = BTreeMap::from([(900, RUN.to_owned())]);
-        let again =
-            Fake { run: run_json(901, 43, GUARDRAILS, SHA), runs, issues: both, ..dropped() };
+        let again = Fake {
+            run: run_json(Ids { run: 901, workflow: 43 }, GUARDRAILS, SHA),
+            runs,
+            issues: both,
+            ..dropped()
+        };
         let rerun = run(&again, &["failed", "--run", "901"]).unwrap();
         assert_eq!(rerun, "#70 already records that run 901 of #51 failed; not filed again\n");
         assert_eq!(*again.run_reads.borrow(), [901], "the title is enough");
@@ -1265,8 +1284,8 @@ mod tests {
     #[test]
     fn another_merge_group_of_the_same_pull_request_files_a_new_issue() {
         let runs = BTreeMap::from([
-            (800, run_json(800, 43, GUARDRAILS, OTHER_SHA)),
-            (850, run_json(850, 42, super::failure::CI_WORKFLOW, OTHER_SHA)),
+            (800, run_json(Ids { run: 800, workflow: 43 }, GUARDRAILS, OTHER_SHA)),
+            (850, run_json(Ids { run: 850, workflow: 42 }, super::failure::CI_WORKFLOW, OTHER_SHA)),
         ]);
         let recorded = ci_issue_line(6, 800) + &ci_issue_line(7, 850);
         let workflow =
@@ -1299,7 +1318,10 @@ mod tests {
     // is filed and the error names the issue.
     #[test]
     fn a_wrong_answer_about_a_recorded_run_is_an_error() {
-        let runs = BTreeMap::from([(800, run_json(801, 42, GUARDRAILS, OTHER_SHA))]);
+        let runs = BTreeMap::from([(
+            800,
+            run_json(Ids { run: 801, workflow: 42 }, GUARDRAILS, OTHER_SHA),
+        )]);
         let fake = Fake { runs, issues: issues() + &ci_issue_line(6, 800), ..dropped() };
         let error = run(&fake, &["failed", "--run", "900"]).expect_err("another run");
         assert_eq!(error, "GitHub answered with run 801 when asked for run 800, which #6 records");
@@ -1358,10 +1380,11 @@ mod tests {
     fn a_second_failure_of_the_same_pull_request_gets_its_own_issue() {
         let first_title = "PR #51 failed in the merge queue (run 900)";
         let first = issues() + &issue_line(60, first_title, "nami-agent[bot]", "open");
-        let runs = queue_run(900, 42, "2026-11-26T08:24:28Z", 51)
-            + &queue_run(950, 42, "2026-11-26T08:24:28Z", 51);
+        let runs = queue_run(Ids { run: 900, workflow: 42 }, "2026-11-26T08:24:28Z", 51)
+            + &queue_run(Ids { run: 950, workflow: 42 }, "2026-11-26T08:24:28Z", 51);
         // The first run tested another merge group: PR 51 was queued again after a push.
-        let first_run = run_json(900, 42, super::failure::CI_WORKFLOW, OTHER_SHA);
+        let first_run =
+            run_json(Ids { run: 900, workflow: 42 }, super::failure::CI_WORKFLOW, OTHER_SHA);
         let second = Fake {
             run: RUN.replace("\"id\": 900", "\"id\": 950"),
             runs: BTreeMap::from([(900, first_run)]),
@@ -1397,8 +1420,10 @@ mod tests {
     #[test]
     fn reads_and_writes_go_to_their_own_clients() {
         let earlier = ci_issue_line(6, 800);
-        let runs =
-            BTreeMap::from([(800, run_json(800, 42, super::failure::CI_WORKFLOW, OTHER_SHA))]);
+        let runs = BTreeMap::from([(
+            800,
+            run_json(Ids { run: 800, workflow: 42 }, super::failure::CI_WORKFLOW, OTHER_SHA),
+        )]);
         let workflow =
             Fake { serves: Serves::WorkflowToken, runs, issues: issues() + &earlier, ..dropped() };
         let recorded =
