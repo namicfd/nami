@@ -403,7 +403,8 @@ fn gates_beyond_test_functions_need_the_label() {
 }
 
 // Goal: a new test in a file whose own gate, such as `#![cfg(unix)]`, gates test code unchanged
-// in the base passes, under `tests/` and in a crate's sources; a gate added to a file, changed,
+// in the base passes, under `tests/` and in a crate's sources, and so does the first test in such
+// a file under `tests/` or reached by `#[cfg(test)] mod x;`; a gate added to a file, changed,
 // or one of two removed, a new file with a gate, an existing test moved under a gate, the gate
 // of a crate source without test code in the base, and a file gate added beside an inline
 // `mod file` with the same gate still need the label (ADR-20261206-1321).
@@ -420,6 +421,13 @@ fn new_tests_under_an_unchanged_file_gate() {
     assert!(under_tests.is_empty(), "a new test under `tests/`: {under_tests:#?}");
     let source = |names: &[&str]| format!("#![cfg(unix)]\n{}", tests(&gated("", names)));
     passes_alone("a new test in a crate's sources", &source(&["a"]), &source(&["a", "b"]));
+    let empty = gated("#![cfg(unix)]", &[]);
+    let first_under_tests = compared_trees(&[(unix, &empty)], &[(unix, &one)]);
+    assert!(first_under_tests.is_empty(), "a first test under `tests/`: {first_under_tests:#?}");
+    let (declared, reached) = ((PATH, "#[cfg(test)]\nmod x;\n"), "crates/a/src/x.rs");
+    let first_reached =
+        compared_trees(&[declared, (reached, &empty)], &[declared, (reached, &one)]);
+    assert!(first_reached.is_empty(), "a first test in `mod x;`'s file: {first_reached:#?}");
     let plain = gated("", &["a"]);
     needs_label_in("an added gate", &[(unix, &plain)], &[(unix, &two)]);
     let linux = gated("#![cfg(target_os = \"linux\")]", &["a", "b"]);
