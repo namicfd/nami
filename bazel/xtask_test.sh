@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
-# Runs one xtask test binary in a real copy of its declared data, one process per test.
+# Runs one xtask test binary in a real copy of its declared data, one process per test, in the
+# hermetic environment of bazel/hermetic.sh: only the base and the pinned tools on PATH, an empty
+# HOME, and rustup's and cargo's homes below a fresh scratch directory.
 #
 # xtask's tests find the workspace root from the current directory and walk the tree; some of
-# its checks reject symlinks. Bazel's runfiles are symlinks, so this copies them into
-# $TEST_TMPDIR/checkout, dereferenced, and runs the tests there. Only declared data is copied:
-# the test sees exactly its inputs, which is what makes its cached result trustworthy.
+# its checks reject symlinks. Bazel's runfiles are symlinks, so this copies the declared data,
+# dereferenced, into the scratch directory, and runs the tests there (hermetic_copy). The
+# scratch directory goes below the parent that the rule passes (/tmp): cargo reads the
+# configuration of every directory above the one it runs in, and Bazel's output base may lie
+# below a home or a checkout that holds one. It is also short enough for unix socket paths.
 #
 # The tests are written for nextest, which runs each test in a process of its own: some name
 # scratch directories by process id, some change process-wide state. So this lists the tests
 # (the arguments filter them, as libtest's do) and runs each one alone, like nextest.
 #
-# Usage: xtask_test.sh <test binary> <xtask binary> [libtest filters and --skip...]
+# Usage: xtask_test.sh <options of hermetic_options> -- <test binary> <xtask binary>
+#   [libtest filters and --skip...]
 set -euo pipefail
+source "$PWD/bazel/hermetic.sh"
+hermetic_options "$@"
+set -- "${HERMETIC_ARGUMENTS[@]}"
 
 runfiles="$PWD"
 test_relative="$1"
@@ -20,37 +28,20 @@ test_binary="$runfiles/$test_relative"
 xtask_binary="$runfiles/$xtask_relative"
 shift 2
 
-checkout="$TEST_TMPDIR/checkout"
-mkdir -p "$checkout"
-# Copy the data, not the two binaries, with the files' modes and times. Portable to bash 3.2 and
-# BSD tools, as on macOS: each file's directory is made first, writable, then `cp -p`, which on
-# GNU and BSD cp alike follows a link given as its source and keeps the mode and times. Every
-# step that can fail is a simple command, outside any subshell or `||`: macOS's bash 3.2
-# applies `set -e` to simple commands only (4.0 adds pipelines, 4.1 any command). The current
-# directory is the runfiles.
-files="$TEST_TMPDIR/files"
-find -L . -type f ! -path "./$test_relative" ! -path "./$xtask_relative" -print0 > "$files"
-while IFS= read -r -d '' file; do
-  if [[ ! -d "$checkout/${file%/*}" ]]; then
-    mkdir -p "$checkout/${file%/*}"
-  fi
-  cp -p "$file" "$checkout/$file"
-done < "$files"
-
-# git must not find a repository above the copy: the output base may sit inside a checkout.
-export GIT_CEILING_DIRECTORIES="$TEST_TMPDIR"
-# A private scratch directory, short enough for unix socket paths (sccache's): not the shared
-# /tmp, where pid-named scratch directories of earlier runs linger.
-scratch="$(mktemp -d /tmp/nami-bazel.XXXXXX)"
+scratch="$(hermetic_scratch "$HERMETIC_SCRATCH_PARENT")"
 trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
-export TMPDIR="$scratch"
-export CARGO_BIN_EXE_xtask="$xtask_binary"
-export HOME="${HOME:-$TEST_TMPDIR/home}"
-mkdir -p "$HOME"
+checkout="$scratch/checkout"
+# The data, not the two binaries.
+hermetic_copy "$checkout" "$test_relative" "$xtask_relative"
+hermetic_tools_env "$scratch"
+HERMETIC_ENV+=("CARGO_BIN_EXE_xtask=$xtask_binary")
+# The environment for the test processes below, which xargs starts in shells of their own.
+environment="$TEST_TMPDIR/environment"
+printf '%s\0' "${HERMETIC_ENV[@]}" > "$environment"
 cd "$checkout"
 
 # Two simple commands, not a pipeline, so that a failed listing stops the script on bash 3.2.
-"$test_binary" --list --format terse "$@" > "$TEST_TMPDIR/list.txt"
+env -i "${HERMETIC_ENV[@]}" "$test_binary" --list --format terse "$@" > "$TEST_TMPDIR/list.txt"
 sed -n 's/: test$//p' "$TEST_TMPDIR/list.txt" > "$TEST_TMPDIR/tests.txt"
 # BSD wc pads the count with spaces.
 count="$(wc -l < "$TEST_TMPDIR/tests.txt" | tr -d ' ')"
@@ -88,8 +79,11 @@ mkdir -p "$outputs"
 # run, never counted as passed. Any other outcome fails, with its log.
 run_one() {
   local name="$1"
-  local out="$outputs/${name//::/__}"
-  if "$test_binary" --exact "$name" > "$out.log" 2>&1; then
+  local out="$outputs/${name//::/__}" variables=() variable
+  while IFS= read -r -d '' variable; do
+    variables+=("$variable")
+  done < "$environment"
+  if env -i "${variables[@]}" "$test_binary" --exact "$name" > "$out.log" 2>&1; then
     if grep -q '^test result: ok\. 1 passed;' "$out.log"; then
       : > "$out.ok"
     elif grep -q '^test result: ok\. 0 passed; 0 failed; 1 ignored;' "$out.log"; then
@@ -98,7 +92,9 @@ run_one() {
   fi
 }
 export -f run_one
-export test_binary outputs
+export test_binary outputs environment
+# BSD xargs replaces at most 255 bytes per argument (its -S): a longer test name would not be
+# run, and fails below as one that left no log.
 xargs -P "${NAMI_TEST_PROCESSES:-4}" -I{} bash -c 'run_one "$1"' _ {} < "$TEST_TMPDIR/tests.txt"
 
 failed=0
@@ -112,7 +108,11 @@ while read -r name; do
     ignored=$((ignored + 1))
   else
     echo "---- $name ----"
-    cat "$out.log"
+    if [[ -e "$out.log" ]]; then
+      cat "$out.log"
+    else
+      echo "xtask_test.sh: $name left no log: it never ran"
+    fi
     failed=$((failed + 1))
   fi
 done < "$TEST_TMPDIR/tests.txt"

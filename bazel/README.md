@@ -62,7 +62,11 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `BUILD.bazel` | The checkout's file groups, tidy, deny and the ratchet |
 | `<package>/BUILD.bazel` | One `cargo_package` per workspace package |
 | `bazel/cargo_package.bzl` | The macro that makes a package's targets as cargo finds them |
-| `bazel/xtask.bzl`, `bazel/xtask_test.sh` | xtask's tests, each run over its declared files |
+| `bazel/hermetic.sh` | The hermetic environment every test wrapper sources: the base, the pinned tools, the scratch directory and the copy (ADR-20261206-1406) |
+| `bazel/crate_test.sh` | The wrapper of a crate's unit, integration and doc tests |
+| `bazel/debs.bzl` | `deb_tree`: pinned Ubuntu packages, fetched and extracted into one tree |
+| `bazel/rust_tools.bzl` | `rustup_toolchains`: rules_rust's toolchains laid out for a rustup home |
+| `bazel/xtask.bzl`, `bazel/xtask_test.sh` | xtask's tests, each run over its declared files with the pinned tools |
 | `bazel/checks.bzl`, `bazel/checkout_test.sh` | Tidy's three parts, `xtask fmt --check` and cargo deny as tests |
 | `bazel/deny/` | The inputs of cargo deny (`crate_sources.bzl`) and its test script |
 | `bazel/dylint/` | The dylint aspect, driver and the driver's checked-in build output |
@@ -86,11 +90,18 @@ crate_universe:
 |---|---|
 | `src/lib.rs` | `:<name>`, or `:<name>_lib` when there is also a binary |
 | `src/main.rs` | `:<name>` |
-| the library's unit tests | `:<name>_unit_test` |
-| the binary's unit tests | `:<name>_bin_unit_test` |
-| doctests | `:<name>_doc_test` |
-| `tests/<test>.rs` | `:<test>_test` |
+| the library's unit tests | `:<name>_unit_test` (compiled as `:<name>_unit_test_bin`) |
+| the binary's unit tests | `:<name>_bin_unit_test` (`:<name>_bin_unit_test_bin`) |
+| doctests | `:<name>_doc_test` (`:<name>_doc_test_bin`) |
+| `tests/<test>.rs` | `:<test>_test` (`:<test>_test_bin`) |
 | `build.rs` | `:<name>_build_script` (rules_rust's `cargo_build_script`), and `:<name>_build_script_binary`, which puts the script's binary in `//...` so that clippy, rustfmt and dylint check it |
+
+Each test is an `sh_test` that runs its compiled test through `bazel/crate_test.sh`, which gives
+it an empty `PATH`, or the base's for a doc test, whose runner needs `env` and `ln`
+(ADR-20261206-1406). The compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
+`--test_tag_filters` leaves out, so `bazel test` never runs one on its own; doc tests' are
+`manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
+rustfmt and dylint aspects check the test code.
 
 A build script's output reaches the library, the binary and the integration tests, as cargo's
 does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
@@ -288,22 +299,56 @@ cached (an undone edit, or a tree another worktree passed) 4.4 to 6.7 s, against
 xtask's tests find the root from the current directory, walk the tree and reject symlinks, and
 they assume nextest's process per test. `xtask_test.sh` copies the test's declared data into a
 real tree and runs each test in a process of its own. It and `checkout_test.sh` copy with
-`find`, `mkdir -p` and `cp -p` alone, file by file, the same way for every target, so they need
-no `cpio`. Both run on bash 3.2 and BSD tools as well as GNU ones, so that the macOS jobs' image
-runs them: no `sed -z`, `cp --parents`, `xargs -r`, `mapfile` or `${x^^}`.
-`xtask/tests/bazel_hermetic.rs` runs both with links to only base programs (coreutils, findutils,
-grep, sed and bash) on `PATH`, on Linux.
+`find`, `mkdir -p` and `cp -p` alone, file by file (`hermetic_copy`), the same way for every
+target, so they need no `cpio`. A declared file whose link points nowhere fails the copy, naming
+the file, rather than going missing from it.
 
-Hermetic, cached and rerun only when a declared input changes: `unit_test` (all but 11 unit
-tests; the tooling files, never crate code), `unit_test_tree` (the 6 that read the whole
-checkout), and the integration tests, which run `git`, `bash` and `openssl` from `/usr/bin` on
-scratch repositories.
+The wrappers and `bazel/hermetic.sh` run on Linux and on the macOS jobs' aarch64 macOS, whose
+bash is 3.2 and whose tools are BSD's. So they keep to what both have: no `mapfile`, `${x^^}`,
+`sed -z`, `xargs -r` or `cp --parents`, every step that can fail a simple command (bash 3.2
+applies `set -e` to nothing else), and an array that may be empty expanded as
+`${a[@]+"${a[@]}"}`. BSD `xargs -I` replaces at most 255 bytes, so a test name longer than that
+would not run on macOS, and `xtask_test.sh` fails it as one that left no log.
 
-Not hermetic (`*_rustup`, tag `rustup`): they run rustup's cargo, clippy, rustfmt or nextest,
-which no Bazel input pins except through `rust-toolchain.toml`: `unit_test_rustup`,
-`clippy_fixtures_rustup`, `style_guide_examples_rustup` and `task_passes_rustup`, which runs
-cargo-nextest and is never cached (tag `external`). `//:fmt_check` (rustup's rustfmt, through
-`xtask fmt --check`) has the tag too.
+Every xtask test and checkout test (tidy, `fmt_check`) runs in the hermetic environment of
+`bazel/hermetic.sh` (ADR-20261206-1406), and so is cached and rerun only when a declared input
+or a pin changes:
+
+- **A fresh scratch directory** below `/tmp`, never below the output base, which may lie below a
+  home or a checkout: it holds the copy of the checkout, `CARGO_HOME`, `RUSTUP_HOME` and
+  `TMPDIR`. The wrapper fails if a parent directory of it holds a `.cargo/config` or
+  `.cargo/config.toml`, which cargo would read, and names the file.
+- **No variable of the host's environment:** the test starts from `env -i` with `PATH`, an
+  empty `HOME` below `TEST_TMPDIR`, the homes above, Bazel's `TEST_*` variables, and the
+  variables each pinned tool needs to find its own files.
+- **A `PATH` of one directory** below `TEST_TMPDIR`, with links to the base and the pinned tools
+  and nothing else:
+  - the base, from the machine (`HERMETIC_BASE`): the coreutils programs that GNU and BSD both
+    ship, find, xargs, grep, sed, bash and `sh` (the fake programs of xtask's tests start with
+    `#!/bin/sh`, and the hook runs `sh`), and a sha256 tool for the hook: `sha256sum` on Linux,
+    `shasum` on macOS.
+    On Linux the machine must have glibc 2.39 or later (Ubuntu 24.04's), which the wrapper
+    checks; on macOS the base is the image's BSD programs and bash 3.2, and also git;
+  - on Linux, git, from the Ubuntu packages of `@test_tools` (`bazel/debs.bzl`), with the
+    libraries it needs beyond glibc. Its http, ftp and imap helpers, which load libcurl, are
+    left out, so git over those fails. On macOS git is the image's, a known gap (#606);
+  - rustup 1.29.3 (`@rustup`, `@rustup_macos`) and its proxies (`cargo`, `rustc`, `rustfmt`,
+    `cargo-clippy` and the rest), over a rustup home whose only toolchains are the two that
+    rules_rust pins for the host, 1.100.0 (the default) and nightly-2026-08-20
+    (`@rustup_toolchains`, `@rustup_toolchains_macos`, `bazel/rust_tools.bzl`). rustup cannot
+    install another: `RUSTUP_AUTO_INSTALL=0`, and its download addresses do not resolve;
+  - cargo-nextest (`@cargo_nextest`, `@cargo_nextest_macos`);
+  - for `task_passes` alone, whose nextest links a fixture crate, `cc`. On Linux it is the
+    compiler of Bazel's C toolchain, the host's gcc, which the build links every crate with: a
+    known gap, which the task `hermetic-c-toolchain` closes by pinning gcc, binutils and
+    libc6-dev for the build and the tests together. On macOS it is the image's
+    `/usr/bin/clang`, since rules_cc's compiler there is a relative path to a wrapper script
+    that the test's files do not hold: a known gap (#617). The wrapper fails when the compiler
+    is no executable file.
+
+`unit_test` runs all but 6 unit tests over the tooling files, never crate code;
+`unit_test_tree` runs those 6, which read the whole checkout. `xtask/tests/bazel_hermetic.rs`
+tests the wrappers themselves, with fake trees and links to only base programs on `PATH`.
 
 ## dylint
 
@@ -328,6 +373,10 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | Crates | `Cargo.lock`, then `MODULE.bazel.lock` | `cargo update`; the next build updates the lock |
 | dylint driver | `MODULE.bazel` (`crate.spec`), `bazel/dylint/out_dir/extra_symbols.rs` | the versions, then regenerate the file: build once with the annotation's `gen_build_script = "off"` removed and copy `OUT_DIR/extra_symbols.rs` |
 | cargo-deny | `MODULE.bazel` (`cargo_deny`, `cargo_deny_macos`) | each release URL and its `.sha256`, the version `.github/actions/setup` installs |
+| rustup | `MODULE.bazel` (`rustup`, `rustup_macos`) | the version in each URL, and the `rustup-init.sha256` beside it |
+| The tests' rustup toolchains | `MODULE.bazel` (`rustup_toolchains`, `rustup_toolchains_macos`) | follow the Rust toolchains above; a component archive that replaces rules_rust's programs (today 1.100.0's rustfmt) needs its version and its sha256 in `RUST_SHA256S` |
+| cargo-nextest | `MODULE.bazel` (`cargo_nextest`, `cargo_nextest_macos`) | each release URL (macOS's is `universal-apple-darwin`), the version `.github/actions/setup` installs; the release publishes no sha256, so download the archive twice, check that both sha256s agree, and pin that one |
+| git and its libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `test_tools`) | a newer snapshot, then each package's `Filename` and `SHA256` from that snapshot's `dists/noble-updates/main/binary-amd64/Packages.xz` (or `noble`'s, `noble-security`'s); a library git newly loads (`readelf -d`, `NEEDED`) gets a package of its own |
 | git dependencies | `Cargo.lock` (commit) | through cargo, as above |
 
 ## What stays on cargo
@@ -343,9 +392,16 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 ## Known limits
 
-- **Not hermetic:** the `*_rustup` tests (rustup's tools), taskui's tests (the host's Vulkan
-  driver and fonts), the git fetches of `@crate_sources` (the host's `git`; integrity from the
-  commit hash), and the xtask integration tests' `/usr/bin` tools.
+- **Not hermetic:** taskui's tests (the host's Vulkan driver and fonts, until the task
+  `hermetic-taskui-lavapipe`), the git fetches of `@crate_sources` (the host's `git`; integrity
+  from the commit hash), `task_passes`'s `cc` and every Rust link action of the build (the
+  host's gcc, binutils and C library files, until the task `hermetic-c-toolchain`), the base,
+  which comes from the machine (`bazel/hermetic.sh`), and on macOS the image's git (#606) and
+  the image's clang as `task_passes`'s `cc` (#617).
+- **Bazel's test runner keeps Bazel's `PATH`.** Its own scripts (`test-setup.sh`,
+  `generate-xml.sh`) need `bash` and coreutils; the wrappers give the test program its own
+  `PATH` (ADR-20261206-1406). A test rule written without a wrapper is caught in review until
+  the task `hermetic-guard` adds a check.
 - **crate_universe re-resolves** all three crate sets when `MODULE.bazel`'s `crate` tags change
   (about three minutes, with network). Its cargo fetches git dependencies with libgit2, which
   failed once here with an SSL error on wgpu and left a broken git database in its cargo home
@@ -357,21 +413,23 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 ## Timings
 
-Taken with `bazel/measure.sh` on the agents' machine (32 cores, shared), 2026-12-04: cargo is
-`just check` (fmt-check, tidy, clippy, nextest, doctests, with sccache), Bazel is
-`bazel test //... --config=check` (the same plus cargo deny), both limited to 8 jobs. Median of
-three, warm, each run started at a 1-minute load under 32 (it was 25 to 32).
+Taken with `bazel/measure.sh` on the agents' machine (32 cores, shared), 2026-12-06, with every
+test in the hermetic environment: cargo is `just check` (fmt-check, tidy, clippy, nextest,
+doctests, with sccache), Bazel is `bazel test //... --config=check` (the same plus cargo deny),
+both limited to 8 jobs. Median of three, warm, each run started at a 1-minute load under 32 (it
+was 4 to 23; one run that started at 34 was taken again).
 
 | Change | `just check` | Bazel | Bazel tests rerun |
 |---|---|---|---|
-| none | 27.7 s | 4.1 s | 1 of 38: `task_passes_rustup`, never cached |
-| a comment in `xtask/src/tidy/text.rs` | 56.9 s | 26.6 s | 23 of 38: every xtask test, tidy's three parts |
-| a line in `docs/ARCHITECTURE.md` | 27.3 s | 6.3 s | 5 of 38: `tidy_references`, xtask's `unit_test`, `unit_test_tree`, `unit_test_rustup` (its data holds `docs/`) and the uncached `task_passes_rustup` |
-| a comment in `crates/kernels/src/update.rs` | 29.0 s | 4.9 s | 8 of 38: the kernels' tests, `tidy_sources`, `tidy_references`, `unit_test_tree`, the style guide's examples |
+| none | 19.6 s | 0.8 s | 0 of 48 |
+| a comment in `xtask/src/tidy/text.rs` | 41.9 s | 20.7 s | 23 of 48: every xtask test but agent-token's, tidy's three parts, `fmt_check`, and taskui's doc test (taskui depends on `xtask_lib`) |
+| a line in `docs/ARCHITECTURE.md` | 21.0 s | 5.6 s | 3 of 48: `tidy_references`, xtask's `unit_test` and `unit_test_tree` |
+| a comment in `crates/kernels/src/update.rs` | 26.5 s | 6.6 s | 13 of 48 (11 in one run, which found the kernels' unit and determinism tests cached): the kernels' and the solver's tests, `fmt_check`, `tidy_sources`, `tidy_references`, `unit_test_tree`, `crate_graph`, the style guide's examples |
 
 Cargo reruns every check every time; its floor is tidy and nextest themselves. A docs edit
 leaves `tidy_sources` and `tidy_documents` cached (the file is in neither), and a crate edit
-leaves `tidy_documents` cached. `bazel/check-full.sh`, warm: 11 s for check and deny, 2 s for
-dylint; release-checked from cold, 181 s. A fresh output base resolves the crates and fetches
-the toolchains first: about half a minute with warm shared caches, `@crate_sources` about two
-minutes more the first time.
+leaves `tidy_documents` cached. Before the hermetic environment, the first row reran
+`task_passes_rustup`, which was never cached. On 2026-12-04, `bazel/check-full.sh`, warm, took
+11 s for check and deny and 2 s for dylint; release-checked from cold, 181 s. A fresh output
+base resolves the crates and fetches the toolchains first: about half a minute with warm shared
+caches, `@crate_sources` about two minutes more the first time.
