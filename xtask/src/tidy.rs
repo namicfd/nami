@@ -91,11 +91,12 @@ const ROOT_LOCAL_FILES: [&str; 2] = [".git", ".bazelrc.local"];
 const FOLDER_SETTINGS: &str = ".DS_Store";
 
 /// The files that may have the executable bit (`executable`): the scripts that are run directly.
-const EXECUTABLES: [&str; 10] = [
+const EXECUTABLES: [&str; 11] = [
     "bazel/bazel.sh",
     "bazel/check-full.sh",
     "bazel/check.sh",
     "bazel/checkout_test.sh",
+    "bazel/crate_test.sh",
     "bazel/deny/deny_test.sh",
     "bazel/measure.sh",
     "bazel/ratchet.sh",
