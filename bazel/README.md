@@ -283,7 +283,10 @@ cached (an undone edit, or a tree another worktree passed) 4.4 to 6.7 s, against
 
 xtask's tests find the root from the current directory, walk the tree and reject symlinks, and
 they assume nextest's process per test. `xtask_test.sh` copies the test's declared data into a
-real tree and runs each test in a process of its own.
+real tree and runs each test in a process of its own. It and `checkout_test.sh` copy with
+coreutils, findutils and sed alone (`cp -L --parents`, after `mkdir -p` of the directories), the
+same way for every target, so they need no `cpio`; `xtask/tests/bazel_hermetic.rs` runs both
+with links to only base programs (coreutils, findutils, grep, sed and bash) on `PATH`.
 
 Hermetic, cached and rerun only when a declared input changes: `unit_test` (all but 11 unit
 tests; the tooling files, never crate code), `unit_test_tree` (the 6 that read the whole
