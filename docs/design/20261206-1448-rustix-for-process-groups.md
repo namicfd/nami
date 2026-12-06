@@ -16,20 +16,24 @@ tool that a build or test needs, so each of these would be one more pinned tool.
 
 The standard library can put a child in a group of its own but cannot signal the group. The C
 call that can, `kill(-pgid, SIGKILL)`, needs `unsafe`, which ADR-0014 keeps in `alloc-guard`
-until M7's `fabric`. `nix` is not in `Cargo.lock`. `rustix` 1.1.6 is, through `taskui`, but
-`deny.toml` excludes `taskui`, so `cargo deny` rejects `rustix` and the six crates under it in
-xtask: ADR-0001's tooling list names only `syn`, `quote` and `proc-macro2` for it (and, for the
-dylint library, whatever that library needs).
+(ADR-0040, point 3, adds M7's `fabric`). `rustix` has its `unsafe` inside itself, a dependency,
+so it does not amend ADR-0014. `nix` is not in `Cargo.lock`. `rustix` 1.1.6 is, through
+`taskui`, but `deny.toml` excludes `taskui`, so `cargo deny` rejects `rustix` and the six crates
+under it in xtask: ADR-0001's tooling list names only `syn`, `quote` and `proc-macro2` for it
+(and, for the dylint library, whatever that library needs).
 
 ## Decision
 
 The maintainer decided, as relayed by his proxy on 2026-12-06: option 1, "Add `rustix` to xtask
 with only the `process` feature (default features off, plus `std` if it's needed). Add the 7
-crates to deny.toml's allow-list."
+crates to deny.toml's allow-list." This pull request records that decision: the code owner's
+approval of it is the decision, and the ADR is in force once it merges (ADR-20261129-1613,
+point 1).
 
 1. **xtask may depend on `rustix`.** Its default features stay off; it has `process`, for
    `kill_process_group`, and `std`, for `Pid::from_child`. This adds `rustix` to ADR-0001's
-   tooling crates, which are still never in nami's crates.
+   tooling crates, which are only in xtask and the dylint library, never in nami's crates;
+   `rustix` is for xtask only.
 2. **Its graph joins the allow-list.** `rustix`, `bitflags`, `linux-raw-sys`, `libc`, `errno`,
    `windows-sys` and `windows-link` are added to `bans.allow` in `deny.toml`. `cargo deny`
    checks every target, so the crates that only some targets build are listed too.
@@ -39,7 +43,13 @@ crates to deny.toml's allow-list."
 ## Enforcement
 
 1. and 2. `cargo deny` (`just check-full`, CI) fails on any crate not in `bans.allow`, and
-CODEOWNERS sends every manifest, `Cargo.lock` and `deny.toml` to the code owner.
+CODEOWNERS sends every manifest, `Cargo.lock` and `deny.toml` to the code owner. Tidy's
+`runtime-dependency` refuses the seven crates as `[dependencies]` or `[build-dependencies]` of
+nami's crates, as it refuses every third-party crate but `libm`. Nothing refuses them as
+`[dev-dependencies]` of nami's crates: `bans.allow` is one list for the whole graph, and
+cargo-deny cannot limit an allowed crate to xtask's graph (a `deny` row with `wrappers` for a
+crate that is also in `allow` is a configuration error). `syn`, `quote` and `proc-macro2` have
+the same gap; #600 closes it for all of them with a tidy rule.
 
 3. Review: no check bans running a `kill` program.
 
@@ -50,8 +60,10 @@ CODEOWNERS sends every manifest, `Cargo.lock` and `deny.toml` to the code owner.
 - The allow-list grows by seven crates for one system call. `rustix` keeps its `unsafe` inside
   itself, and nami's own crates still have none outside `alloc-guard`.
 - Every version is already in `Cargo.lock`, through `taskui`, so nothing new is downloaded.
-- xtask pins `rustix` exactly, `=1.1.6`, as it pins its other tooling crates, and a lock holds one
-  version of `rustix` 1.x. So the pin holds the whole workspace's `rustix` at 1.1.6, `taskui`'s
+- xtask pins `rustix` exactly, `=1.1.6`, as it pins its other tooling crates. Cargo resolves
+  one semver-compatible version of a crate per source, so `taskui`'s requirement must unify with
+  `=1.1.6`, and `deny.toml`'s `multiple-versions = "deny"` refuses a second version in the graph
+  it checks. So the pin holds the whole workspace's `rustix` at 1.1.6, `taskui`'s
   graph included: a bump of `rustix` for `taskui` needs an edit to xtask's pin in the code-owned
   `xtask/Cargo.toml`.
 
