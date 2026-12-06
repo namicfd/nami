@@ -43,8 +43,8 @@ const CACHE_NAME: &str = "cargo-gamma";
 /// The number of lowercase hexadecimal digits that name the campaign between them.
 const CAMPAIGN_DIGITS: usize = 16;
 
-/// The tree that tidy's tests over the workspace read: the workspace on disk, or, in a
-/// cargo-gamma copy, the checkout that [`UNMUTATED_ROOT`] names.
+/// The tree that the tests over the workspace read, tidy's and the crate graph's: the workspace on
+/// disk, or, in a cargo-gamma copy, the checkout that [`UNMUTATED_ROOT`] names.
 ///
 /// # Panics
 ///
@@ -53,7 +53,7 @@ pub(crate) fn tidied_root() -> PathBuf {
     let workspace = crate::workspace_root();
     let unmutated = env::var_os(UNMUTATED_ROOT);
     let root = tree_to_read(&workspace, unmutated.as_deref()).unwrap_or_else(|error| {
-        panic!("tidy's tests cannot choose the tree to read: {error}");
+        panic!("the tests over the workspace cannot choose the tree to read: {error}");
     });
     assert!(root.is_absolute(), "the tree to read is an absolute path: {}", root.display());
     root
