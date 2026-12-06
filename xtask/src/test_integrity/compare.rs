@@ -16,8 +16,8 @@
 //! - a gate of test code that the base does not have at the same place, and each gate of the
 //!   modules around a test that is new (ADR-20261202-1021, point 4), except a gate of the new
 //!   test's own file, such as `#![cfg(unix)]`, that the base has at the same place (one whose file
-//!   holds the same inner attributes' predicates) over tests: the file is under `tests/`, or held a
-//!   test on the base (ADR-20261206-1321).
+//!   holds the same inner attributes' predicates) over tests: the file is in a Cargo `tests/`
+//!   directory, not one inside `src/`, or held a test on the base (ADR-20261206-1321).
 //!
 //! Removing a predicate, an `ignore` or a `should_panic` otherwise, and changing only the
 //! reason of `ignore = ".."`, is never a finding.
@@ -25,7 +25,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::model::{Expected, Model, ShouldPanic, Spot, Test, names};
-use super::walk::is_under_tests;
 use super::{Finding, Lift};
 
 /// The findings in `head` against `base`, all of which the label lifts.
@@ -90,8 +89,8 @@ fn finding(spot: &Spot, message: String) -> Finding {
 /// of the modules around it other than its file's own. Its bare `ignore` and `should_panic` need
 /// no label (ADR-20261205-1811); `compare` reports the `cfg` predicates of its other ones as
 /// gates, and its file's own gates where the base lacks them at the same place, and
-/// [`untested_file_gates`] where the base holds them but had no test in a file outside `tests/`
-/// (ADR-20261206-1321).
+/// [`untested_file_gates`] where the base holds them but had no test in a file outside a Cargo
+/// `tests/` directory (ADR-20261206-1321).
 fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
     let mut found = Vec::new();
     for predicate in after.ignores.iter().filter(|predicate| names(predicate, "miri")) {
@@ -105,13 +104,15 @@ fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
 }
 
 /// The findings for the file gates of `after`, a new test, that `base` holds in a file outside
-/// `tests/` where the base had no test; `tested` holds the files of the base's tests. Such a file
-/// counts as test code only because a module declaration in test code may reach it, by one of
-/// the two forms that the check cannot tell apart, or because its own predicate requires `test`;
-/// either way its gate covered no test. A file gate that `base` lacks is `compare`'s to report.
+/// a Cargo `tests/` directory ([`in_cargo_tests`]) where the base had no test; `tested` holds
+/// the files of the base's tests. Such a file counts as test code only because a module
+/// declaration in test code may reach it, by one of the two forms that the check cannot tell
+/// apart, because its own predicate requires `test`, or because it lies below a `tests`
+/// directory inside `src/`; either way its gate covered no test. A file gate that `base` lacks
+/// is `compare`'s to report.
 fn untested_file_gates(base: &Model, tested: &BTreeSet<&str>, after: &Test) -> Vec<Finding> {
     let path = after.spot.path.as_str();
-    if is_under_tests(path) || tested.contains(path) {
+    if in_cargo_tests(path) || tested.contains(path) {
         return Vec::new();
     }
     let held: Vec<&(String, String)> =
@@ -123,13 +124,26 @@ fn untested_file_gates(base: &Model, tested: &BTreeSet<&str>, after: &Test) -> V
     held.iter()
         .map(|(_, predicate)| {
             let message = format!(
-                "a new test under the file gate `{predicate}`, in a file outside `tests/` that \
-                 held no test on the base: only a file gate that gated tests there exempts a new \
-                 test, so this needs the `changes-tests` label (ADR-20261206-1321)"
+                "a new test under the file gate `{predicate}`, in a file outside a Cargo \
+                 `tests/` directory that held no test on the base: only a file gate that gated \
+                 tests there exempts a new test, so this needs the `changes-tests` label \
+                 (ADR-20261206-1321)"
             );
             finding(&after.spot, message)
         })
         .collect()
+}
+
+/// True for a file in a Cargo `tests/` directory: below a directory named `tests` with no `src`
+/// directory above that one, such as `crates/a/tests/x.rs` or `crates/a/tests/common/mod.rs`,
+/// but not `crates/a/src/tests/x.rs`, which is a crate source. Narrower than
+/// `walk::is_under_tests`, which matches a `tests` directory at any depth.
+fn in_cargo_tests(path: &str) -> bool {
+    assert!(!path.is_empty(), "a file has a path");
+    let mut directories = path.split('/').collect::<Vec<&str>>();
+    let _: Option<&str> = directories.pop();
+    let first = directories.iter().position(|directory| *directory == "tests");
+    first.is_some_and(|depth| directories.iter().take(depth).all(|directory| *directory != "src"))
 }
 
 /// The message for an `attribute` that the test `identity` gains under `predicate`.

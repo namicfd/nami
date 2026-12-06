@@ -451,9 +451,10 @@ fn new_tests_under_an_unchanged_file_gate() {
 
 // Goal: a new test still needs the label under a file gate other than an unchanged one of its own
 // file that gated tests on the base: the first test in a crate source that `#[cfg(test)] mod x;`
-// reaches, or may reach by one of Cargo's two forms, with or without the other form present; in
-// a new file whose gate and a test stand in another file on the base; and under the file gate of
-// the file that declares its module, which reaches it as an enclosing gate (ADR-20261206-1321).
+// reaches, in `src/bar.rs` named by `#[cfg(test)] mod bar;` in `src/foo.rs` (with or without
+// `src/foo/bar.rs` present), and in a `tests` directory inside `src/`; in a new file whose gate
+// and a test stand in another file on the base; and under the file gate of the file that
+// declares its module, which reaches it as an enclosing gate (ADR-20261206-1321).
 #[test]
 fn new_tests_under_other_file_gates_need_the_label() {
     let gated = "#![cfg(unix)]\npub fn f() {}\n";
@@ -476,6 +477,12 @@ fn new_tests_under_other_file_gates_need_the_label() {
         "the same, beside the other form",
         &[declaring, real, (ordinary, gated)],
         &[declaring, real, (ordinary, &with_test)],
+    );
+    let inside_sources = "crates/a/src/tests/x.rs";
+    needs_label_in(
+        "the first test in a `tests` directory inside `src/`",
+        &[(inside_sources, gated)],
+        &[(inside_sources, &with_test)],
     );
     let unix = "crates/a/tests/unix.rs";
     let new_file = "crates/a/tests/linux.rs";
