@@ -283,8 +283,8 @@ fn scratch_text(directory: &Path) -> Result<&str, String> {
     let text = plain.filter(|_| directory.is_absolute()).ok_or_else(|| {
         format!(
             "the scratch directory {} is not an absolute UTF-8 path without quotes, \
-             backslashes or line breaks, which the solver's TOML string needs; set TMPDIR to an \
-             absolute, plain path",
+             backslashes or line breaks: the solver runs in the workspace root, and its TOML \
+             string cannot hold those characters; set TMPDIR to an absolute, plain path",
             directory.display()
         )
     })?;
@@ -873,9 +873,10 @@ mod tests {
         assert!(empty.contains("is empty"), "says the file is empty: {empty}");
     }
 
-    // Goal: a scratch directory that the solver's TOML string cannot hold is an error, never a
-    // panic, before any process starts: a relative path, one with a quote, a backslash or a
-    // line break. `TMPDIR` sets it, so a bad one is an operating error.
+    // Goal: a bad scratch directory is an error, never a panic, before any process starts: a
+    // relative path, which the solver, running in the workspace root, would read elsewhere, and
+    // one with a quote, a backslash or a line break, which its TOML string cannot hold. `TMPDIR`
+    // sets it, so a bad one is an operating error.
     #[test]
     fn a_bad_scratch_directory_is_an_error() {
         for bad in ["relative-tmp/run", "/tmp/a\"b/run", "/tmp/a\\b/run", "/tmp/a\nb/run"] {
