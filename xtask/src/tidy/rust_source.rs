@@ -2762,8 +2762,9 @@ fn kernel_shape_messages(
             line_of(receiver.span()),
             format!(
                 "`{name}` loops and takes `self`; a public function of `crates/kernels` with a \
-                 loop is a free function over slices and primitives, as `update_pencil` in \
-                 `crates/kernels/src/update.rs` is (TIGER_STYLE.md, Numerical code)"
+                 loop is a free function over rows, primitives and small `Copy` structs, as \
+                 `update_row` in `crates/kernels/src/update.rs` is (TIGER_STYLE.md, Numerical \
+                 code)"
             ),
         ));
     }
@@ -2787,7 +2788,7 @@ fn kernel_shape_messages(
                 format!(
                     "`{name}` asserts nothing on its argument `{argument}` before its first loop; \
                      assert what the loop relies on, such as its length or range, as \
-                     `update_pencil` in `crates/kernels/src/update.rs` does (TIGER_STYLE.md, \
+                     `update_row` in `crates/kernels/src/update.rs` does (TIGER_STYLE.md, \
                      Numerical code). A helper that asserts for the caller is not credited"
                 ),
             ));

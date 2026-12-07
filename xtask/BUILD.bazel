@@ -69,6 +69,7 @@ INTEGRATION = {
     "pre_bash": [],
     "ratchet": [":fixtures"],
     "style_guide_examples": STYLE_GUIDE_DATA,
+    "style_guide_kernel": STYLE_GUIDE_DATA,
     "task_claims": [],
     "task_commands": ["//:workflows"],
     "task_passes": ["//:rust-toolchain.toml"],
