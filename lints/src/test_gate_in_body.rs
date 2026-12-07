@@ -49,7 +49,7 @@ use rustc_lint::{EarlyContext, Lint};
 use rustc_span::{Span, sym};
 
 /// The most parts that one walk reads: the parts of one predicate, the token groups of one
-/// macro call, or the attributes that one `cfg_attr` applies.
+/// attribute's arguments or of one macro call, or the attributes that one `cfg_attr` applies.
 pub const PARTS_MAX: usize = 100_000;
 
 /// A predicate or a macro call with more than [`PARTS_MAX`] parts, which the lint does not read.
