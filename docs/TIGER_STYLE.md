@@ -121,10 +121,11 @@ TigerStyle starts from NASA's [Power of Ten](https://spinroot.com/gerard/pdf/P10
   `std::thread::scope`. Threads need an ADR of their own (ADR-0033).
   `[clippy:disallowed_methods]`
 - **No shared ownership, no shared mutable state and no declarative macros in nami's crates.**
-  `Rc`, `Arc`, `Cell`, `RefCell`, `Mutex` and `macro_rules!` hide data flow and control flow
-  from the reader and from the checks. Give each value one owner and pass `&` or `&mut`; write a
-  function, a generic or a trait instead of a macro. The counting allocator's thread-local
-  counter in `alloc-guard` is the one `Cell` (ADR-0033). `[tidy:shared-state-type]`
+  `Rc`, `Arc`, `Cell`, `RefCell`, `Mutex`, `RwLock`, `OnceLock`, `LazyLock` and `macro_rules!`
+  hide data flow and control flow from the reader and from the checks. Give each value one owner
+  and pass `&` or `&mut`; write a function, a generic or a trait instead of a macro. The counting
+  allocator's thread-local counter in `alloc-guard` is the one `Cell` (ADR-0033).
+  `[tidy:shared-state-type]`
   `[tidy:shared-state-cell]` `[tidy:declarative-macro]`
 
 ### Put a limit on everything
