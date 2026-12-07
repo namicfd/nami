@@ -59,8 +59,10 @@ only in review (ADR-20261206-1406, Enforcement).
    test rule is used, `rust_test_suite` included, and the build defines none of its own
    (`test = True`). No macro takes the name `sh_test`, `rust_test` or `rust_doc_test`, nor the
    name of a test rule it forwards to as `native.<name>`, so that every call of `sh_test`,
-   `rust_test` or `rust_doc_test` is that rule's, a plain call of another macro's name is
-   judged in the macro's body, and a `native.<name>` call is judged as the rule itself.
+   `rust_test` or `rust_doc_test` is that rule's. A plain call of another test rule's name is
+   judged in the macro's body only where its file defines that macro or loads it from the
+   build's own `.bzl` files; anywhere else, and as `native.<name>` always, it is judged as the
+   rule itself.
 4. **This amends ADR-20261204-1907's points 6 and 7.** Point 6's sentence on the variables a
    test inherits now reads: no test inherits a variable; no bazelrc of the checkout passes one
    through, nor does any script, workflow or composite action. Point 7's list of results that
@@ -76,13 +78,15 @@ only in review (ADR-20261206-1406, Enforcement).
 - Rules 1 and 3: `no_test_reads_the_host_environment` in `xtask/tests/bazel_hermetic.rs` reads
   every `*.bzl`, `BUILD.bazel` and `BUILD` file of the checkout, every bazelrc (`.bazelrc` and
   `*.bazelrc`), the scripts in `bazel/` and below `.github/`, the `justfile`, the workflows
-  and the composite actions, outside `docs/` and `.claude/`, which `//:walked` leaves out.
+  and the composite actions, `docs/` and `.claude/` included, but not the agents'
+  worktrees in `.claude/worktrees`.
   It fails on each form of rule 1, on a missing or narrowed `--test_tag_filters`, and on a
   test that runs no hermetic wrapper. `the_guard_fires_on_every_banned_form` runs its checker
   on one planted text per form, each of which must be reported, and on clean texts, which
   must not be. `no_test_is_tagged_no_remote` fails on a `no-remote` in any Starlark file.
   They run under cargo and under Bazel, on Linux and macOS; under Bazel their data is the
-  walked tree, so a new file is read without an edit of `xtask/BUILD.bazel`.
+  whole checkout (`//:checkout`), so a new file is read without an edit of
+  `xtask/BUILD.bazel`.
 - The guard reads text, so a form assembled from pieces gets past it: a tag or flag built by
   concatenation, a rule loaded under another name, a wrapper's label in a variable, a package
   reached through a link to a directory. That is a deliberate act, not an honest mistake
@@ -101,7 +105,7 @@ only in review (ADR-20261206-1406, Enforcement).
   a wrapper, which closes the gap that ADR-20261206-1406's Enforcement left to review.
 - Every test result can go to any cache, a remote one included once one exists, with no tag to
   keep one out.
-- `bazel_hermetic` reruns under Bazel on any change of the walked tree, which takes about a
+- `bazel_hermetic` reruns under Bazel on any change of the checkout, which takes about a
   second.
 - Known gaps, each with its fix or its record:
   - the build's C toolchain, which `task_passes` gets as `cc`, is the host's until the task
@@ -112,8 +116,6 @@ only in review (ADR-20261206-1406, Enforcement).
     layers and reads its settings (`bazel/README.md`, Known limits);
   - taskui's doc test gets none of the pinned driver's environment (#625), and taskui has no doc
     example for it to run;
-  - `bazel test //...` would load a `BUILD` file below `docs/` or `.claude/`, which the
-    guard does not read; none exists, and `.bazelignore` leaves out only `.claude/worktrees`;
   - the container proof of taskui's tests was not run: a known gap, accepted by the code owner
     on 2026-12-07 on the strace evidence of #623.
 
