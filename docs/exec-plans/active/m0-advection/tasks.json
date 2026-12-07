@@ -420,7 +420,7 @@
         "xtask::style_guide_examples::every_code_block_passes_the_gate",
         "xtask::style_guide_kernel::update_pencil_is_gone_and_the_template_calls_the_row_kernel"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }
