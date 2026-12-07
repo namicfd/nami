@@ -26,8 +26,60 @@ const OVERRIDE_RULE: &str = "dependency-override";
 const OVERRIDE_KEYS: [&str; 2] = ["patch", "replace"];
 
 /// Tables whose entries are linked into the crate or its build script. Dev-dependencies are
-/// governed by the cargo-deny allow-list instead.
+/// governed by the cargo-deny allow-list, and by [`TOOLING_CRATES`].
 const RUNTIME_TABLES: [&str; 2] = ["dependencies", "build-dependencies"];
+
+/// Tables whose entries only the crate's tests, examples and benchmarks link.
+const DEV_TABLES: [&str; 1] = ["dev-dependencies"];
+
+/// Crates that an ADR allows for tooling only, never for a nami crate, not even as a
+/// dev-dependency: xtask's (ADR-0001, ADR-20261206-1448) and its `agent-token` crate's
+/// (ADR-20261206-1451). With `libm`, they are cargo-deny's whole allow-list, which is one list
+/// for the whole graph, so `cargo deny` cannot tell them apart from a nami crate's
+/// dependencies; a test keeps this table in step with `deny.toml`. xtask's own packages are
+/// here too, since a dependency on one brings in its dependencies.
+const TOOLING_CRATES: [&str; 40] = [
+    "agent-token",
+    "autocfg",
+    "base64ct",
+    "bitflags",
+    "block-buffer",
+    "cfg-if",
+    "cmov",
+    "const-oid",
+    "cpubits",
+    "cpufeatures",
+    "crypto-bigint",
+    "crypto-common",
+    "crypto-primes",
+    "ctutils",
+    "der",
+    "digest",
+    "errno",
+    "hmac",
+    "hybrid-array",
+    "libc",
+    "linux-raw-sys",
+    "num-traits",
+    "pem-rfc7468",
+    "pkcs1",
+    "pkcs8",
+    "proc-macro2",
+    "quote",
+    "rand_core",
+    "rsa",
+    "rustix",
+    "sha2",
+    "signature",
+    "spki",
+    "syn",
+    "typenum",
+    "unicode-ident",
+    "windows-link",
+    "windows-sys",
+    "xtask",
+    "zeroize",
+];
 
 /// The key that makes a dependency resolve to a crate other than the one its name says.
 const RENAME_KEY: &str = "package";
@@ -153,9 +205,10 @@ pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
-/// Checks the normal and build dependencies of one crate manifest: each is `libm` or a
-/// workspace crate, and none is renamed. A line that starts with a byte order mark is reported,
-/// and does not change the section, so it cannot hide a dependency.
+/// Checks the dependencies of one crate manifest. The normal and build dependencies are each
+/// `libm` or a workspace crate, and none is renamed; no dev-dependency is a tooling crate
+/// ([`check_dev_dependencies`]). A line that starts with a byte order mark is reported, and
+/// does not change the section, so it cannot hide a dependency.
 pub(crate) fn check_manifest(
     relative: &Path,
     text: &str,
@@ -194,7 +247,85 @@ pub(crate) fn check_manifest(
             // rename.
         }
     }
+    violations.extend(check_dev_dependencies(relative, text));
+    violations.sort_by_key(|violation| violation.line);
     violations
+}
+
+/// Checks the dev-dependencies of one crate manifest: none is a tooling crate
+/// ([`TOOLING_CRATES`]), under its own name or renamed to one with `package = "..."`. Any other
+/// crate is left to cargo-deny's allow-list. A `package` key is read on every line of a
+/// dev-dependency, continuation lines included, so a rename inside a value that spans lines is
+/// seen too.
+fn check_dev_dependencies(relative: &Path, text: &str) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    let mut section = Section::Other;
+    let lines = text.lines().zip(continuation_lines(text));
+    for (line_index, (untrimmed, continues)) in lines.enumerate() {
+        let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
+        let line = untrimmed.trim();
+        let mut named: Vec<&str> = Vec::new();
+        if !continues && line.starts_with('[') {
+            section = section_of(line, &DEV_TABLES);
+            if let Section::Entry(name) = &section {
+                named.push(name);
+            }
+        } else if line.is_empty() || line.starts_with('#') {
+            // Blank lines and comments say nothing about dependencies.
+        } else if section == Section::Table && !continues {
+            named.extend(dev_table_names(line));
+        } else if section != Section::Other {
+            named.extend(renamed_to(line));
+        } else {
+            // A line of a section that holds no dev-dependency.
+        }
+        for name in named.into_iter().filter(|name| TOOLING_CRATES.contains(name)) {
+            violations.push(Violation::new(relative, line_number, RULE, tooling(name)));
+        }
+    }
+    assert!(violations.iter().all(|violation| violation.rule == RULE), "one rule");
+    violations
+}
+
+/// The crates that one `name = ...` line of a `[dev-dependencies]` table names: its key, and
+/// every crate it renames a dependency to.
+fn dev_table_names(line: &str) -> Vec<&str> {
+    let mut names = renamed_to(line);
+    let Some((key, value)) = line.split_once('=') else {
+        return names;
+    };
+    let segments = key_segments(key);
+    let is_dotted_rename = segments.get(1).is_some_and(|sub_key| sub_key == RENAME_KEY);
+    if is_dotted_rename && let Some(target) = quoted(value) {
+        names.push(target);
+    }
+    if let Some(name) = key.split('.').next().map(str::trim).filter(|name| !name.is_empty()) {
+        names.push(name.trim_matches(['"', '\'']));
+    }
+    assert!(names.len() <= line.len(), "each name is at least one byte of the line");
+    names
+}
+
+/// The crates that `package = "..."` keys on `line` name, whether the key is the line's own,
+/// as in a `[dev-dependencies.NAME]` table, or one of an inline table's.
+fn renamed_to(line: &str) -> Vec<&str> {
+    let pieces = line.split(['{', ',']);
+    let renames = pieces.filter_map(|piece| piece.split_once('='));
+    let targets: Vec<&str> = renames
+        .filter(|(key, _value)| key.trim().trim_matches(['"', '\'']) == RENAME_KEY)
+        .filter_map(|(_key, value)| quoted(value))
+        .collect();
+    assert!(targets.len() <= line.len(), "each target is at least one byte of the line");
+    targets
+}
+
+/// The message for the dev-dependency `name`, which is a tooling crate.
+fn tooling(name: &str) -> String {
+    format!(
+        "dev-dependency `{name}` is a tooling crate, which an ADR allows only for xtask or the \
+         dylint library, not for nami's crates, not even in their tests. Write the test without \
+         it, or allow the crate in an ADR approved by a human (ADR-0001)"
+    )
 }
 
 /// Checks the workspace manifest. Crates inherit `[workspace.dependencies]` with
@@ -1050,6 +1181,57 @@ mod tests {
         assert!(messages[1].starts_with("dependency `libm` is renamed with `package = \"...\"`;"));
         assert!(messages[2].starts_with("cannot read `\"arch\",` as `name = ...`; write each"));
         assert!(messages.iter().all(|message| message.ends_with("(ADR-0001)")), "the reason");
+    }
+
+    // Goal: a tooling crate is reported as a dev-dependency in every form: a table line, a
+    // dotted or inherited key, its own table, a target table, and a rename to it, also inside a
+    // value that spans lines. Other dev-dependencies, comments and other tables are not.
+    #[test]
+    fn tooling_dev_dependencies_are_reported() {
+        assert_eq!(lines("[dev-dependencies]\nproptest = \"1\"\nsyn = \"2\"\n"), [3]);
+        assert_eq!(lines("[dev-dependencies]\nrustix.workspace = true\n"), [2]);
+        assert_eq!(lines("[dev-dependencies]\n'quote' = { version = \"1\" }\n"), [2]);
+        assert_eq!(lines("[dev-dependencies.proc-macro2]\nversion = \"1\"\n"), [1]);
+        assert_eq!(lines("[target.'cfg(unix)'.dev-dependencies]\nlibc = \"0.2\"\n"), [2]);
+        assert_eq!(lines("[dev-dependencies]\nxtask = { path = \"../../xtask\" }\n"), [2]);
+        assert_eq!(lines("[dev-dependencies]\nbase = { package = \"rsa\" }\n"), [2]);
+        assert_eq!(lines("[dev-dependencies]\nbase.package = \"sha2\"\n"), [2]);
+        assert_eq!(lines("[dev-dependencies.a]\npackage = \"agent-token\"\n"), [2]);
+        let spanning = "[dev-dependencies]\na = { features = [\n  \"x\",\n], package = \"syn\" }\n";
+        assert_eq!(lines(spanning), [4]);
+        assert_eq!(lines("[dev-dependencies]\n# syn = \"2\"\nkernels.workspace = true\n"), NONE);
+        assert_eq!(lines("[package]\nname = \"syn\"\n[features]\nsyn = []\n"), NONE);
+        let manifest = "[dev-dependencies]\nsyn = \"2\"\n";
+        let violations = check_manifest(Path::new("crates/a/Cargo.toml"), manifest, &[]);
+        assert!(violations[0].message.starts_with("dev-dependency `syn` is a tooling crate"));
+        assert!(violations[0].message.ends_with("(ADR-0001)"), "the message cites the ADR");
+    }
+
+    // Goal: the tooling table holds every crate of cargo-deny's allow-list but `libm`, so a
+    // crate that a later ADR allows for tooling cannot be a nami crate's dev-dependency unseen;
+    // besides those it holds only xtask's own packages.
+    #[test]
+    fn tooling_crates_match_the_deny_allow_list() {
+        let deny = super::fs::read_to_string(crate::workspace_root().join("deny.toml"))
+            .expect("deny.toml is readable");
+        let bans = deny.split("\n[bans]\n").nth(1).expect("deny.toml has a [bans] table");
+        let after = bans.split("\nallow = [\n").nth(1).expect("[bans] has an allow list");
+        let list = after.split("\n]").next().expect("the allow list ends");
+        let allowed: Vec<&str> = list
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with('"'))
+            .map(|line| line.trim_end_matches(',').trim_matches('"'))
+            .collect();
+        assert!(allowed.contains(&"libm"), "the allow list was read, and holds libm");
+        assert!(allowed.len() > 1, "the allow list holds tooling crates besides libm");
+        for crate_name in allowed.iter().filter(|name| **name != "libm") {
+            assert!(super::TOOLING_CRATES.contains(crate_name), "{crate_name} is tooling");
+        }
+        for crate_name in super::TOOLING_CRATES {
+            let own = ["xtask", "agent-token"].contains(&crate_name);
+            assert!(own || allowed.contains(&crate_name), "{crate_name} is in deny.toml");
+        }
     }
 
     // Goal: in the workspace manifest, a rename in `[workspace.dependencies]` is reported, in

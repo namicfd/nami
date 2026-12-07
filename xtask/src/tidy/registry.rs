@@ -829,8 +829,11 @@ pub const RULES: &[Rule] = &[
         id: "runtime-dependency",
         kind: RuleKind::Source,
         summary: "Runtime and build dependencies of nami crates are `libm` and workspace crates \
-                  only, and none is renamed with `package = \"...\"`.",
-        detail: "",
+                  only, and none is renamed with `package = \"...\"`; no dev-dependency is a \
+                  tooling crate.",
+        detail: "A tooling crate is one of cargo-deny's allow-list other than `libm`, or one of \
+                 xtask's own packages; a test keeps the table in step with `deny.toml`. Other \
+                 dev-dependencies are left to that allow-list.",
         reference: "ADR-0001",
     },
     Rule {
