@@ -406,12 +406,14 @@
       "id": "m0-style-guide",
       "title": "Point the style guide's kernel template at the row kernel and remove update_pencil (ADR-0043)",
       "depends_on": [
-        "determinism-hash",
         "m0-update"
       ],
       "owner_paths": [
         "docs/TIGER_STYLE.md",
         "crates/kernels/src/update.rs",
+        "crates/kernels/tests/determinism.rs",
+        "xtask/tests/style_guide_examples.rs",
+        "xtask/src/tidy/rust_source.rs",
         "xtask/tests/style_guide_kernel.rs"
       ],
       "acceptance": [

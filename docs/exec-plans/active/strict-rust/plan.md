@@ -68,12 +68,13 @@ assertion-comment-shape ─┬─ literal-and-cfg-forms* ──┐
 same-type-params* ── test-cheat-lints* (beside the bans and rustdoc-gate)
 m0-riemann, m0-reconstruct, m0-update, m0-integrator (m0-advection) ── miri
 m0-restart, m0-wire-references (m0-advection) ── rustdoc-gate
+m0-style-guide (m0-advection) ── determinism-hash ── alloc-after-init (guardrails) ── rustdoc-gate
 miri ── hermetic-guard (hermetic-bazel)
 bans-and-file-rules, hermetic-guard ── taskui-task-model (hermetic-bazel) ── rustdoc-gate
 test-integrity ── thresholds-file (m0-advection)
 rustdoc-gate ── markdown-title* ── retag-style-guide (also after test-cheat-lints)
 retag-style-guide ── review-tag-ratchet* ── usize-alias (guardrails)
-determinism-hash (guardrails, after M0's commands) ── determinism-matrix
+determinism-hash (guardrails), rustdoc-gate ── determinism-matrix
 ```
 
 - **Why most of it is one line.** Almost every task shares a path with each of the others: most
@@ -116,25 +117,35 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   manifest and every source file of `crates/kernels` but `math.rs`, waits for every M0 task
   that owns one of them but `m0-style-guide`: `m0-riemann`, `m0-reconstruct`, `m0-update` and
   `m0-integrator`, and through them `m0-scaffold`, `m0-rows` and `m0-system`; and `rustdoc-gate`, which owns all of
-  `crates`, waits for `m0-restart` and `m0-wire-references`, the last of M0's code tasks but
-  `m0-style-guide`. `m0-style-guide`, which edits `update.rs`, comes after both. So
+  `crates`, waits for every M0 code task: `m0-restart` and `m0-wire-references` directly, and
+  `m0-style-guide`, which edits `update.rs`, through guardrails' `determinism-hash` and
+  `alloc-after-init` (since 2026-12-07, below). `m0-style-guide` comes after `miri`. So
   `rustdoc-gate` and everything after it, guardrails' `usize-alias` and
-  tracking-view's `taskui-model` included, wait for that code. `m0-style-guide` still comes
-  after `determinism-hash`, and so after `rustdoc-gate` through the guardrails chain: it is
-  written under the gate. The cost: a rule of this plan that lands after M0 code fires on it,
-  and its PR fixes that code in the same PR, never narrowing the rule.
+  tracking-view's `taskui-model` included, wait for that code. The cost: a rule of this plan
+  that lands after M0 code fires on it, and its PR fixes that code in the same PR, never
+  narrowing the rule.
   - **Which rules, and where their fixes land.** The rules of `literal-and-cfg-forms`,
     `same-type-params`, `test-cheat-lints` and `bans-and-file-rules` here, and of guardrails'
     `usize-alias` and `recursion-cross-crate`, check `crates/` and can land after M0 code. None
-    of these tasks owns M0's files in `crates/` (the bans own only `math.rs`); the bans and
-    the two guardrails tasks share only `docs/TIGER_STYLE.md` with M0's `m0-style-guide`,
-    which comes after all three. The first four wait for no M0 task; the two guardrails tasks
-    come after M0's code tasks but `m0-style-guide`, through `rustdoc-gate`. So each fixes its
+    of these tasks owns M0's files in `crates/` (the bans own only `math.rs`); the bans share
+    only `docs/TIGER_STYLE.md` and `xtask/src/tidy/rust_source.rs` with M0's `m0-style-guide`,
+    and the two guardrails tasks only `docs/TIGER_STYLE.md`. It comes after the bans and, since 2026-12-07, before the two guardrails tasks. The
+    first four wait for no M0 task; the two guardrails tasks come after all of M0's code
+    tasks, through `rustdoc-gate`. So each fixes its
     firings in M0's files in its own PR, outside its `owner_paths`. `check-pr` lists such files only as advice (`docs/exec-plans/README.md`), and
     a file that an M0 task in flight also edits conflicts at merge, which whichever PR lands
     second resolves by merging `main`. This is a known gap in the owner-path order. It closes
-    as these tasks land, the last of them `recursion-cross-crate`. `rustdoc-gate` and `miri` are
-    ordered after the M0 code they own but `m0-style-guide`'s, as above.
+    as these tasks land, the last of them `recursion-cross-crate`. `miri` is ordered after the
+    M0 code it owns but `m0-style-guide`'s, and `rustdoc-gate` after all of it, as above.
+  - **Reordered on 2026-12-07.** `rustdoc-gate` waits for guardrails' `alloc-after-init`, and
+    through it for `determinism-hash` and M0's `m0-style-guide`, which used to come after the
+    gate at the end of the guardrails chain. They stood there for shared files only
+    (`TIGER_STYLE.md`, `registry.rs`, `ci.yml`, `xtask/tests/workflows.rs`, `crates`), and
+    `m0-style-guide`'s place predated the rule above that M0 goes first. The gate was waiting
+    anyway: `m0-restart` and `m0-wire-references` have merged, and it still waits for
+    hermetic-bazel's `taskui-task-model`. The three now run in that wait, beside the hermetic
+    tasks. `determinism-matrix` now waits for `rustdoc-gate` as well as `determinism-hash`,
+    since both own `xtask/tests/workflows.rs` and the gate no longer comes before the hash.
   - **The guard against weakened tests.** M0 no longer waits for `test-integrity` through
     `rustdoc-gate`. M0's `thresholds-file`, and so the reference tasks after it, wait for it
     directly, so that the tolerances are guarded from the start. The other M0 tasks that land
@@ -142,8 +153,8 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
     that gap, and it runs beside `m0-scaffold`, one task after `assertion-comment-shape`.
 - **Beside M0 (before 2026-12-05).** Only `markdown-title`, `retag-style-guide` and
   `review-tag-ratchet`, which check documents, and none of which owns a path of M0's code.
-  `retag-style-guide` and M0's `m0-style-guide` both own `docs/TIGER_STYLE.md`; the guardrails
-  chain keeps them apart.
+  `retag-style-guide` and M0's `m0-style-guide` both own `docs/TIGER_STYLE.md`; since
+  2026-12-07 `m0-style-guide` comes before `rustdoc-gate`, and so before `retag-style-guide`.
 - **Beside the line.** `test-integrity` and `miri` share no path with `literal-and-cfg-forms`,
   `same-type-params` or `test-cheat-lints`, so they run at the same time as those, and `miri`
   shares none with `bans-and-file-rules` either. The bans wait for `test-integrity`, so that the
@@ -268,7 +279,7 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 | 16 | `markdown-title` | | tidy rule | ratchet |
 | 17 | `retag-style-guide` | | style guide | owner |
 | 18 | `review-tag-ratchet` | | tidy rule | ratchet |
-| 19 | `determinism-matrix` | | CI (after `determinism-hash`) | owner |
+| 19 | `determinism-matrix` | | CI (after `determinism-hash` and `rustdoc-gate`) | owner |
 
 `miri` no longer makes `mutants (diff)` a required check. On 2026-12-05, after
 ADR-20261204-2002, which turned mutation testing on pull requests off and removed `mutants.yml`,
@@ -950,8 +961,9 @@ then the crate headers and rustdoc with warnings denied. Both are checks of the 
 the crate roots across the whole tree: the first that what a file cites exists, the second that
 each crate root has its fixed header and that rustdoc, broken intra-doc links included, warns
 about nothing. Both wait for the owner. Since 2026-12-05 it waits for M0's `m0-restart` and
-`m0-wire-references`, so it checks, and fixes, all of M0's code but `m0-style-guide`, which
-comes after it through the guardrails chain.
+`m0-wire-references`, and since 2026-12-07 for guardrails' `alloc-after-init`, and through it
+`determinism-hash` and M0's `m0-style-guide` (see Order), so it checks, and fixes, all of M0's
+code.
 
 #### Citations exist
 
