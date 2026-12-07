@@ -15,8 +15,8 @@ LL |     #[cfg(test)]
 error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
   --> $DIR/test_gate_in_body.rs:15:31
    |
-LL |     let shown = format!("{}", cfg!(any(test, miri)));
-   |                               ^^^^^^^^^^^^^^^^^^^^^
+LL |     let shown = format!("{}", cfg!(any(test, debug_assertions)));
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: the attribute gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
   --> $DIR/test_gate_in_body.rs:17:9

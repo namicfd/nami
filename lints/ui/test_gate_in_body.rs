@@ -12,7 +12,7 @@ fn step(value: u32) -> u32 {
     }
     #[cfg(test)]
     let value = value + 1;
-    let shown = format!("{}", cfg!(any(test, miri)));
+    let shown = format!("{}", cfg!(any(test, debug_assertions)));
     let next = match value {
         #[cfg(not(test))]
         7 => 8,
