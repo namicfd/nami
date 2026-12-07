@@ -1,0 +1,7 @@
+# The determinism hashes of the canonical problem set (ADR-0005), one line per problem, as
+# `cargo xtask determinism --write` writes them (xtask/src/determinism.rs). A changed line is a
+# change of output bits: CI labels the pull request `changes-results`, and RESULTS_VERSION in
+# crates/solver/src/output.rs goes up by one (ADR-0041, point 6).
+advection-smooth-x fnv1a64:42b8eeb626f1dd37
+advection-pulse-y fnv1a64:d7f180024528df4a
+advection-smooth-z fnv1a64:8d81235582589c2a
