@@ -1232,9 +1232,9 @@ mod tests {
         assert!(messages.iter().all(|message| message.ends_with("(ADR-0001)")), "the reason");
     }
 
-    // Goal: a tooling crate is reported as a dev-dependency in every form: a table line, a
-    // dotted or inherited key, its own table, a target table, and a rename to it, also inside a
-    // value that spans lines. Other dev-dependencies, comments and other tables are not.
+    // Goal: a tooling crate is reported as a dev-dependency in each of these forms: a table
+    // line, a dotted or inherited key, its own table, a target table, and a rename to it, also
+    // inside a value that spans lines. Other dev-dependencies, comments and other tables are not.
     #[test]
     fn tooling_dev_dependencies_are_reported() {
         assert_eq!(lines("[dev-dependencies]\nproptest = \"1\"\nsyn = \"2\"\n"), [3]);
