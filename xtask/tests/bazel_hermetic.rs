@@ -23,10 +23,11 @@
 //!   host variable through or names `PATH` or `HOME`, no `--test_tag_filters` without
 //!   `-run_by_wrapper`, no strategy flag set to `local` or `standalone`, no
 //!   `--modify_execution_info` that adds a banned tag, no `--incompatible_strict_action_env` turned
-//!   off, no macro named after a test rule, and no test that runs no hermetic wrapper. `.bazelrc`
-//!   keeps `test --test_tag_filters=-run_by_wrapper`, and a bazelrc's `import` or a `--bazelrc`
-//!   flag names only a bazelrc the guard reads, or `.bazelrc.local`. The guard's checker is shown
-//!   to fire on each of those forms, planted. Like `//:walked`, it leaves out `docs/`.
+//!   off, no macro named `sh_test`, `rust_test` or `rust_doc_test`, no test-rule-named macro that
+//!   forwards to `native.<its name>`, and no test that runs no hermetic wrapper. `.bazelrc` keeps
+//!   `test --test_tag_filters=-run_by_wrapper`, and a bazelrc's `import` or a `--bazelrc` flag
+//!   names only a bazelrc the guard reads, or `.bazelrc.local`. The guard's checker is shown to
+//!   fire on each of those forms, planted. Like `//:walked`, it leaves out `docs/`.
 //!
 //! The guard reads text, so a form assembled from pieces gets past it: a tag or a flag built by
 //! concatenation or `format`, a rule loaded under another name, a wrapper's label held in a
@@ -704,7 +705,8 @@ try-import %workspace%/.bazelrc.local
 ";
 
 /// Tests wrapped as `xtask_test` and `cargo_package` wrap them: compiled tests tagged
-/// `run_by_wrapper`, a doc test `manual`, and the `sh_test`s that run them, one with a variable.
+/// `run_by_wrapper`, a doc test `manual`, and the `sh_test`s that run them, one with a variable,
+/// and a macro that forwards to a native rule that is not a test rule.
 const CLEAN_STARLARK: &str = r#"
 def wrapped_test(name, env = {}):
     sh_test(
@@ -856,8 +858,9 @@ fn is_guarded(path: &str) -> bool {
 /// depth (git's directory, the agent configuration and its worktrees, Bazel's convenience links,
 /// cargo's outputs, also those of `lints/`), and at the root `docs/` and a directory whose name
 /// starts with `bazel-` (Bazel's links under its default prefix) or `mutants.out`. `.claude/` and
-/// `docs/` hold checked-in files, but `//:walked` leaves them out too. `//:walked` leaves out
-/// the other names at the root only, so under Bazel a checked-in one below the root is read,
+/// `docs/` hold checked-in files, but `//:walked` leaves them out too. Bazel leaves out the
+/// other names at the root only (and `target` also in `lints/` and `apps/taskui/`, through
+/// `.bazelignore` and `all_files`), so under Bazel a checked-in one below the root may be read,
 /// and the guard reads more there than under cargo, never fewer. Below the root, a directory
 /// named `bazel-*`, such as `.github/actions/bazel-macos`, is read. It follows no link to a
 /// directory, so that it stays in the checkout.
@@ -1057,9 +1060,11 @@ fn bazelrc_findings(path: &str, code: &str, files: &[(String, String)]) -> Vec<S
 }
 
 /// The forms of a Starlark file's `code` that let a test read the host: `env_inherit`, a banned
-/// tag, `local = True`, a `PATH` set in an `env`, a custom test rule, a macro named after a test
-/// rule, and a test that runs no hermetic wrapper. `macros` are the functions the build defines,
-/// whose calls are checked where they are defined.
+/// tag, `local = True`, a `PATH` set in an `env`, a custom test rule, a macro named `sh_test`,
+/// `rust_test` or `rust_doc_test`, a test-rule-named macro that forwards to `native.<its name>`,
+/// and a test that runs no hermetic wrapper. `macros` are the functions the build defines: a
+/// plain call of one is judged in its body, where it is defined, while a `native.<name>` call is
+/// always judged where it is made.
 fn starlark_findings(code: &str, macros: &[&str]) -> Vec<String> {
     assert!(code.lines().all(|line| !line.trim_start().starts_with('#')), "comments are removed");
     let mut findings = Vec::new();
