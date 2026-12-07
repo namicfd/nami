@@ -44,7 +44,10 @@ only in review (ADR-20261206-1406, Enforcement).
    `--bazelrc` startup flag, name only a bazelrc of the checkout that the guard reads, or the
    machine-local `.bazelrc.local` that `bazel/bazel.sh` writes.
 2. **Pinned distro packages, the loaded lavapipe driver included, count as pinned tools under
-   ADR-20261204-1031 point 2.**
+   ADR-20261204-1031 point 2.** Point 2 names tools that the build downloads and that are
+   never linked into a nami crate; this extends it to a library that a test process loads at
+   run time, such as the driver that the Vulkan loader opens, which is never linked into a nami
+   crate either and is pinned by sha256 like any tool.
 3. **Every test runs through a hermetic wrapper,** as ADR-20261206-1406 point 3 decided, not
    through a rule whose `PATH` is empty. A test that `bazel test //...` runs is an `sh_test`
    whose only source is one of the wrappers (`//bazel:crate_test.sh`,
@@ -54,7 +57,9 @@ only in review (ADR-20261206-1406, Enforcement).
    keeps `bazel test` from running a compiled test on its own: every `--test_tag_filters` keeps
    `-run_by_wrapper`. No rule sets a test's `PATH`: the wrappers build it at run time. No other
    test rule is used, `rust_test_suite` included, and the build defines none of its own
-   (`test = True`).
+   (`test = True`). No macro takes the name of a test rule (`sh_test`, `rust_test`,
+   `rust_doc_test`, or a rule it forwards to as `native.<name>`), so that every call of a test
+   rule's name is that rule's.
 4. **This amends ADR-20261204-1907's points 6 and 7.** Point 6's sentence on the variables a
    test inherits now reads: no test inherits a variable; no bazelrc of the checkout passes one
    through, nor does any script, workflow or composite action. Point 7's list of results that
@@ -69,13 +74,14 @@ only in review (ADR-20261206-1406, Enforcement).
 
 - Rules 1 and 3: `no_test_reads_the_host_environment` in `xtask/tests/bazel_hermetic.rs` reads
   every `*.bzl`, `BUILD.bazel` and `BUILD` file of the checkout, every bazelrc (`.bazelrc` and
-  `*.bazelrc`), the scripts in `bazel/` and below `.github/`, the `justfile`, the workflows and
-  the composite actions, and fails on each form of rule 1, on a missing or narrowed
-  `--test_tag_filters`, and on a test that runs no hermetic wrapper. `the_guard_fires_on_every_banned_form` runs its checker on one planted
-  text per form, each of which must be reported, and on clean texts, which must not be.
-  `no_test_is_tagged_no_remote` fails on a `no-remote` in any Starlark file. They run under cargo
-  and under Bazel, on Linux and macOS; under Bazel their data is the walked tree, so a new file
-  is read without an edit of `xtask/BUILD.bazel`.
+  `*.bazelrc`), the scripts in `bazel/` and below `.github/`, the `justfile`, the workflows
+  and the composite actions, outside `docs/` and `.claude/`, which `//:walked` leaves out.
+  It fails on each form of rule 1, on a missing or narrowed `--test_tag_filters`, and on a
+  test that runs no hermetic wrapper. `the_guard_fires_on_every_banned_form` runs its checker
+  on one planted text per form, each of which must be reported, and on clean texts, which
+  must not be. `no_test_is_tagged_no_remote` fails on a `no-remote` in any Starlark file.
+  They run under cargo and under Bazel, on Linux and macOS; under Bazel their data is the
+  walked tree, so a new file is read without an edit of `xtask/BUILD.bazel`.
 - The guard reads text, so a form assembled from pieces gets past it: a tag or flag built by
   concatenation, a rule loaded under another name, a wrapper's label in a variable, a package
   reached through a link to a directory. That is a deliberate act, not an honest mistake
@@ -127,5 +133,7 @@ only in review (ADR-20261206-1406, Enforcement).
   is created by `cargo_package`, `xtask_test`, `checkout_test` or `deny_test` with its wrapper:
   `no_test_reads_the_host_environment` passes, and each planted form fails it.
 - taskui's tests under strace open nothing of the host but glibc, `/etc/ld.so.cache` and the
-  listing of `/etc/vulkan/implicit_layer.d` (#623).
+  listing of `/etc/vulkan/implicit_layer.d` (#623). The loader also reads
+  `/etc/vulkan/loader_settings.d/vk_loader_settings.json` if it exists (`bazel/README.md`,
+  Known limits).
 - The code owner's decision on pinned distro packages, on #623 (2026-12-06).
