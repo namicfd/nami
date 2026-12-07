@@ -1334,26 +1334,30 @@ pub const BUILT: &[Built] = &[
         mechanism: "ci",
         description: "`cargo xtask determinism` (`xtask/src/determinism.rs`) runs the canonical \
                       problem set, configurations of the example `advection`, twice, hashes the \
-                      interior cells of every output in global order with FNV-1a 64, and fails \
-                      when the rerun's hashes differ or when they differ from \
-                      `crates/solver/determinism.txt`. `ci`'s gate runs it on Linux (`x86_64`) \
-                      on both of its paths, and the macOS gate (`aarch64`) after merging; \
-                      `ci`'s job `results label` labels a pull request that changes the file \
-                      `changes-results`.",
+                      interior cells of every output in global order and the diagnostics file \
+                      with FNV-1a 64, and fails when the rerun's hashes differ or when they \
+                      differ from `crates/solver/determinism.txt`. `ci`'s gate runs it on Linux \
+                      (`x86_64`) on both of its paths, and the macOS gate (`aarch64`) after \
+                      merging; `ci`'s job `results label` labels a pull request that changes \
+                      the file `changes-results`.",
         detail: "It sees every bit of every interior value of every output of the set, the \
                  outputs' number and the domain's shape, whatever the cut into blocks and the \
-                 ghost values. It misses: code that the set does not run, such as another \
-                 problem, scheme or equation system, until a problem that runs it joins the set; \
-                 the diagnostics and the header, the time and step count included; a change of \
-                 more than one value with a chance of 2^-64; every run builds the `dev` profile \
+                 ghost values, and every byte of the diagnostics: each step's time and time step \
+                 and the conservation totals. It misses: code that the set does not run, such as \
+                 another problem, scheme or equation system, until a problem that runs it joins \
+                 the set; the outputs' headers, their time and step count included; a change of \
+                 more than one byte with a chance of 2^-64; every run builds the `dev` profile \
                  for the target CPU that `.cargo/config.toml` sets, so a difference between \
                  profiles or target CPUs is not tested (strict-rust's task \
                  `determinism-matrix` adds them); a difference between the platforms fails the \
-                 macOS gate after the merge, not the pull request; a pull request whose label \
-                 is removed by hand after `results label` ran is approved by the reviewer app \
-                 as any other, until its next push labels it again; a fork's pull request is \
-                 not labelled; nothing checks that a pull request that changes the hashes \
-                 increments `RESULTS_VERSION` (ADR-0041, Enforcement).",
+                 macOS gate after the merge, not the pull request. The label: any change to the \
+                 file adds it, also one that changes no bits, such as a new problem or an edited \
+                 comment; a pull request whose label is removed by hand after `results label` \
+                 ran is approved by the reviewer app as any other, until its next push labels it \
+                 again (#636); a fork's pull request is not labelled. Nothing checks that a pull \
+                 request that changes the hashes increments `RESULTS_VERSION` (ADR-0041, \
+                 point 6 and Enforcement), nor posts the before and after convergence numbers \
+                 that ADR-0008 asks of it.",
         reference: "ADR-0005",
     },
     Built {

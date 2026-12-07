@@ -14,9 +14,12 @@
 //! which are not part of the result (`crates/solver/src/output.rs`). Each output adds, in
 //! order, its variables and its global cells along x, y and z as little-endian `u32`, then each
 //! value's bits as a little-endian `u64`, variable by variable, and within one z, then y, then x
-//! from low to high. A problem's hash is the FNV-1a 64 hash of what its outputs add, in the
-//! order of their numbers; it detects every change of one value, and any other change but with
-//! a chance of 2^-64. Diagnostics are not hashed: they follow from the outputs' states.
+//! from low to high. After the outputs, in the order of their numbers, the diagnostics file
+//! adds its length as a little-endian `u64` and its bytes: it holds what no output does, each
+//! step's time step and the conservation totals, a reduction (ADR-0005, point 4; ADR-0039),
+//! and its text has no field that differs between runs, such as a clock. A problem's hash is
+//! the FNV-1a 64 hash of all that; it detects every change of one byte, and any other change
+//! but with a chance of 2^-64.
 //!
 //! **A change of the hashes** is a change of output bits. The pull request that makes it runs
 //! `cargo xtask determinism --write` and commits the file; CI then labels it `changes-results`,
@@ -37,6 +40,9 @@ pub const HASHES_FILE: &str = "crates/solver/determinism.txt";
 
 /// The output format version that this command reads (`crates/solver/src/output.rs`).
 pub const FORMAT_VERSION: u32 = 2;
+
+/// The diagnostics file that a run writes beside its outputs (`solver::cli`).
+pub const DIAGNOSTICS_NAME: &str = "diagnostics.jsonl";
 
 /// The comment at the top of [`HASHES_FILE`], which `--write` writes.
 const HASHES_HEAD: &str = "\
@@ -162,7 +168,7 @@ impl Axis {
     fn stored(self) -> u64 {
         assert!(self.cells > 0, "a block has an interior cell along each axis");
         let stored = self.cells + 2 * self.ghosts;
-        assert!(stored >= self.cells, "the ghost cells add to the interior");
+        assert!(u32::try_from(self.ghosts).is_ok(), "a read layout counts ghost cells in u32");
         stored
     }
 
@@ -170,7 +176,7 @@ impl Axis {
     fn end(self) -> u64 {
         assert!(self.cells > 0, "a block has an interior cell along each axis");
         let end = self.start + self.cells;
-        assert!(end > self.start, "the interior ends past its start");
+        assert!(u32::try_from(self.start).is_ok(), "a read layout places blocks in u32");
         end
     }
 }
@@ -244,12 +250,16 @@ pub fn run(options: &[&str]) -> ExitCode {
 /// Runs `problem` with the example `advection`, built from the workspace at `root`, writing its
 /// outputs to `directory`.
 fn run_problem(root: &Path, problem: &Problem, directory: &Path) -> Result<(), String> {
-    let shown = directory.display().to_string();
-    assert!(
-        !shown.contains(['"', '\\', '\n']),
-        "the scratch directory is a plain TOML string: {shown}"
-    );
     assert!(!problem.configuration.contains("directory"), "the command sets the directory");
+    let plain = directory.to_str().filter(|text| !text.contains(['"', '\\', '\n', '\r']));
+    let shown = plain.ok_or_else(|| {
+        format!(
+            "the scratch directory {} is not UTF-8 without quotes, backslashes or line breaks, \
+             which the solver's TOML string needs; set TMPDIR to a plain path",
+            directory.display()
+        )
+    })?;
+    assert!(directory.is_absolute(), "the scratch directory is absolute: {shown}");
     fs::create_dir_all(directory).map_err(|error| format!("{shown}: {error}"))?;
     let configuration = directory.with_extension("toml");
     fs::write(&configuration, problem.configuration)
@@ -324,11 +334,11 @@ fn hash_set(
 }
 
 /// The hash of the outputs in `directory`, the files `output-<number>.nami`, in the order of
-/// their numbers.
+/// their numbers, then of its diagnostics file, [`DIAGNOSTICS_NAME`].
 ///
 /// # Errors
 ///
-/// A directory without outputs, or an output that cannot be read.
+/// A directory without outputs or without diagnostics, or a file that cannot be read.
 pub fn hash_outputs(directory: &Path) -> Result<u64, String> {
     let shown = directory.display();
     let entries = fs::read_dir(directory).map_err(|error| format!("{shown}: {error}"))?;
@@ -350,7 +360,19 @@ pub fn hash_outputs(directory: &Path) -> Result<u64, String> {
         let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
         hash_output(&bytes, &mut hash).map_err(|error| format!("{}: {error}", path.display()))?;
     }
-    assert_ne!(hash.0, FNV_OFFSET, "the outputs added to the hash");
+    let after_outputs = hash.0;
+    let path = directory.join(DIAGNOSTICS_NAME);
+    let diagnostics = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if diagnostics.is_empty() {
+        return Err(format!(
+            "{} is empty: a run writes a line after its last step",
+            path.display()
+        ));
+    }
+    let length = u64::try_from(diagnostics.len()).expect("a file's length fits in u64");
+    hash.add(&length.to_le_bytes());
+    hash.add(&diagnostics);
+    assert_ne!(hash.0, after_outputs, "the diagnostics added to the hash");
     Ok(hash.0)
 }
 
@@ -360,7 +382,8 @@ fn hash_output(bytes: &[u8], hash: &mut Fnv) -> Result<(), String> {
     let (layouts, stored) = read_output(bytes)?;
     let (variables, global) = global_shape(&layouts)?;
     let values = gather(&layouts, stored, variables, global)?;
-    let shape = [variables, global[0], global[1], global[2]];
+    let [along_x, along_y, along_z] = global;
+    let shape = [variables, along_x, along_y, along_z];
     for count in shape {
         let narrow = u32::try_from(count).map_err(|_| format!("{count} cells overflow u32"))?;
         hash.add(&narrow.to_le_bytes());
@@ -368,7 +391,9 @@ fn hash_output(bytes: &[u8], hash: &mut Fnv) -> Result<(), String> {
     for bits in &values {
         hash.add(&bits.to_le_bytes());
     }
-    assert!(!values.is_empty(), "an output holds an interior value");
+    let cells: u64 = global.iter().product();
+    let gathered = u64::try_from(values.len()).ok();
+    assert_eq!(gathered, Some(variables * cells), "one value per variable and global cell");
     Ok(())
 }
 
@@ -532,7 +557,7 @@ fn read_value(stored: &[u8], byte: u64) -> Result<u64, String> {
     if !value.is_finite() {
         return Err("holds a value that is not finite: NaN and infinity are bugs (ADR-0005)".into());
     }
-    assert_eq!(word.len(), VALUE_BYTES, "a value is eight bytes");
+    assert!(byte.is_multiple_of(8), "values are aligned to eight bytes: {byte}");
     Ok(value.to_bits())
 }
 
@@ -577,7 +602,8 @@ pub fn hashes_text(hashes: &[Hashed]) -> String {
     for Hashed { name, hash } in hashes {
         writeln!(text, "{name} fnv1a64:{hash:016x}").expect("writing to a String cannot fail");
     }
-    assert!(text.ends_with('\n'), "the file ends with a line break");
+    let lines = HASHES_HEAD.lines().count() + hashes.len();
+    assert_eq!(text.lines().count(), lines, "the comment and one line per problem");
     text
 }
 
@@ -614,7 +640,8 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        FNV_OFFSET, Fnv, PROBLEMS, Problem, compare, hash_outputs, hash_twice, hashes_text,
+        DIAGNOSTICS_NAME, FNV_OFFSET, Fnv, PROBLEMS, Problem, compare, hash_outputs, hash_twice,
+        hashes_text,
     };
     use crate::tidy::scratch::Scratch;
 
@@ -694,10 +721,22 @@ mod tests {
         assert!(path.is_file(), "the output is written");
     }
 
-    /// The hash of `bytes` as the only output of a directory under `scratch`, or the error.
+    /// The diagnostics of a test run.
+    const DIAGNOSTICS: &str = r#"{"step":1,"time":1e0,"totals":{"u":1.5e-1}}"#;
+
+    /// Writes `text` as the diagnostics file in `directory`.
+    fn write_diagnostics(directory: &Path, text: &str) {
+        let path = directory.join(DIAGNOSTICS_NAME);
+        fs::write(&path, text).expect("the scratch tree is writable");
+        assert!(path.is_file(), "the diagnostics are written");
+    }
+
+    /// The hash of `bytes` as the only output of a directory under `scratch`, with the test
+    /// diagnostics, or the error.
     fn hash_of(scratch: &Scratch, name: &str, bytes: &[u8]) -> Result<u64, String> {
         let directory = scratch.root().join(name);
         write_output(&directory, 0, bytes);
+        write_diagnostics(&directory, DIAGNOSTICS);
         hash_outputs(&directory)
     }
 
@@ -736,6 +775,7 @@ mod tests {
                 runs.push(problem.name);
                 write_output(directory, 0, &whole(0.0));
                 write_output(directory, 1, &split());
+                write_diagnostics(directory, DIAGNOSTICS);
                 Ok(())
             });
         let hashes = result.expect("the rerun gives the same bits");
@@ -746,6 +786,7 @@ mod tests {
         let expected = scratch.root().join("expected");
         write_output(&expected, 0, &whole(0.0));
         write_output(&expected, 1, &split());
+        write_diagnostics(&expected, DIAGNOSTICS);
         let hash = hash_outputs(&expected).expect("the outputs hash");
         assert!(hashes.iter().all(|hashed| hashed.hash == hash), "the outputs' hash: {hashes:?}");
     }
@@ -765,11 +806,40 @@ mod tests {
                     bytes = flipped();
                 }
                 write_output(directory, 0, &bytes);
+                write_diagnostics(directory, DIAGNOSTICS);
                 Ok(())
             });
         let error = result.expect_err("the rerun gave other bits");
         assert!(error.contains("`advection-pulse-y`"), "names the problem: {error}");
         assert!(error.contains("ADR-0005"), "names the rule: {error}");
+    }
+
+    // Goal: a rerun whose outputs are the same but whose diagnostics differ in the last bit of
+    // a conservation total fails, and names the problem: the diagnostics hold the time steps
+    // and the totals, a reduction, which no output holds.
+    #[test]
+    fn a_rerun_with_other_diagnostics_fails() {
+        let scratch = Scratch::new("determinism-other-diagnostics");
+        let mut calls = 0_u32;
+        let result =
+            hash_twice(&scratch.root().join("runs"), &PROBLEMS, &mut |problem, directory| {
+                calls += 1;
+                let second_run = usize::try_from(calls).expect("small") > PROBLEMS.len();
+                write_output(directory, 0, &whole(0.0));
+                let diagnostics = if second_run && problem.name == "advection-smooth-z" {
+                    DIAGNOSTICS.replace("1.5e-1", "1.5000000000000002e-1")
+                } else {
+                    DIAGNOSTICS.to_owned()
+                };
+                write_diagnostics(directory, &diagnostics);
+                Ok(())
+            });
+        let error = result.expect_err("the rerun gave other diagnostics");
+        assert!(error.contains("`advection-smooth-z`"), "names the problem: {error}");
+        let directory = scratch.root().join("no-diagnostics");
+        write_output(&directory, 0, &whole(0.0));
+        let missing = hash_outputs(&directory).expect_err("a run without diagnostics fails");
+        assert!(missing.contains(DIAGNOSTICS_NAME), "names the file: {missing}");
     }
 
     // Goal: the hash reads the interior cells in global order. The same field cut into blocks
@@ -846,6 +916,7 @@ mod tests {
         let computed = hash_twice(&scratch.root().join("runs"), &PROBLEMS, &mut |_, directory| {
             runs += 1;
             write_output(directory, 0, &whole(0.0));
+            write_diagnostics(directory, DIAGNOSTICS);
             Ok(())
         });
         let text = hashes_text(&computed.expect("the rerun gives the same bits"));

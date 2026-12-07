@@ -494,10 +494,12 @@ fn assert_runs_the_determinism_hash(job: &Job) -> usize {
 // tests and `gate (bazel)`, in a step that nothing can skip: the canonical problem set runs
 // twice with the same configuration, its seed, and a rerun with other bits, or bits that differ
 // from the committed hashes, fails the gate (ADR-0005). The job `results label` labels a pull
-// request that changes the committed hashes `changes-results` (ADR-20261203-1937): on every
-// pull request from this repository, with a token that may write to pull requests, from a
-// diff of the test merge against its first parent, after checking that the checkout is that
-// merge, and it builds and runs no code of the pull request.
+// request that changes the committed hashes `changes-results` (ADR-20261203-1937): its one
+// condition is the job's own, every pull request from this repository, and it holds a token
+// that may write to pull requests. So it has exactly two steps: `actions/checkout` of the test
+// merge, two commits deep and with no `ref:` or `repository:`, and the label step, which has
+// no condition in any spelling, uses no action, and runs no cargo or `just`. That step checks
+// that the checkout is the test merge, then labels from a diff against its first parent.
 #[test]
 fn ci_gate_reruns_the_determinism_hash() {
     let workflow = read(".github/workflows/ci.yml");
@@ -511,9 +513,20 @@ fn ci_gate_reruns_the_determinism_hash() {
     let from_here =
         "github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true";
     assert_eq!(label.value("if"), Some(from_here), "every pull request from this repository");
-    let conditions = label.lines.iter().filter(|line| line.starts_with("if:")).count();
-    assert_eq!(conditions, 1, "only the job's own `if:`: {:?}", label.lines);
+    let keyed = label.lines.iter().zip(&label.indents).filter(|(line, _)| if_key(line).is_some());
+    let depths: Vec<usize> = keyed.map(|(_, &depth)| depth).collect();
+    assert_eq!(depths, [4], "only the job's own `if:`, in any spelling: {:?}", label.lines);
     assert_unconditional(&label, &["continue-on-error:"]);
+    let steps = steps_of(&label);
+    let [checkout, step] = &steps[..] else { panic!("two steps: {:?}", label.lines) };
+    let checkout_lines = label.lines.get(checkout.clone()).expect("the step is in the job");
+    let plain = ["- uses: actions/checkout@v7", "with:", "fetch-depth: 2"];
+    assert_eq!(checkout_lines, plain, "the checkout of the test merge, two commits deep");
+    let step_lines = label.lines.get(step.clone()).expect("the step is in the job");
+    let named = "- name: Label a pull request that changes the determinism hashes";
+    assert_eq!(step_lines.first().map(String::as_str), Some(named), "the label step");
+    let acts = step_lines.iter().any(|line| line.contains("uses:"));
+    assert!(!acts, "the label step uses no action: {step_lines:?}");
     let write = label.position("pull-requests: write");
     assert_eq!(label.position("permissions:") + 2, write, "it may label: {:?}", label.lines);
     let merge = label.position(
@@ -529,6 +542,8 @@ fn ci_gate_reruns_the_determinism_hash() {
     );
     assert!(merge < compared, "the checkout is the test merge first: {:?}", label.lines);
     assert!(compared < labelled, "then the diff decides: {:?}", label.lines);
+    assert!(step.contains(&merge), "the label step checks the merge");
+    assert!(step.contains(&labelled), "the label step labels");
     let builds = label.lines.iter().any(|line| line.contains("cargo") || line.contains("just "));
     assert!(!builds, "the job runs no code of the pull request: {:?}", label.lines);
 }
