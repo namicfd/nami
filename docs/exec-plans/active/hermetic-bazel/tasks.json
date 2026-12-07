@@ -113,7 +113,7 @@
         "xtask::crate_graph::task_model_has_no_dependencies",
         "xtask::crate_graph::bazel_workspace_deps_match_the_path_dependencies"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "hermetic-c-toolchain",
