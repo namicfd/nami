@@ -23,10 +23,10 @@
 //!   host variable through or names `PATH` or `HOME`, no `--test_tag_filters` without
 //!   `-run_by_wrapper`, no strategy flag set to `local` or `standalone`, no
 //!   `--modify_execution_info` that adds a banned tag, no `--incompatible_strict_action_env` turned
-//!   off, and no test that runs no hermetic wrapper. `.bazelrc` keeps `test
-//!   --test_tag_filters=-run_by_wrapper`, and a bazelrc's `import` or a `--bazelrc` flag names only
-//!   a bazelrc the guard reads, or `.bazelrc.local`. The guard's checker is shown to fire on each
-//!   of those forms, planted. Like `//:walked`, it leaves out `docs/`.
+//!   off, no macro named after a test rule, and no test that runs no hermetic wrapper. `.bazelrc`
+//!   keeps `test --test_tag_filters=-run_by_wrapper`, and a bazelrc's `import` or a `--bazelrc`
+//!   flag names only a bazelrc the guard reads, or `.bazelrc.local`. The guard's checker is shown
+//!   to fire on each of those forms, planted. Like `//:walked`, it leaves out `docs/`.
 //!
 //! The guard reads text, so a form assembled from pieces gets past it: a tag or a flag built by
 //! concatenation or `format`, a rule loaded under another name, a wrapper's label held in a
@@ -627,6 +627,10 @@ const PLANTED: &[(&str, &str, &str)] = &[
     ("BUILD.bazel", "sh_test(name = \"t\", env_inherit = [\"HOME\"])", "env_inherit"),
     ("BUILD.bazel", "sh_test(name = \"t\", local = True)", "local = True"),
     ("BUILD.bazel", "rust_test_suite(name = \"t\", srcs = glob([\"tests/*.rs\"]))", "suite"),
+    ("a.bzl", "def sh_test(**kwargs):\n    native.sh_test(**kwargs)", "shadows"),
+    ("a.bzl", "def cc_test(name):\n    native.cc_test(name = name)", "shadows"),
+    ("a.bzl", "def rust_test(name):\n    _rust_test(name = name)", "shadows"),
+    ("BUILD.bazel", "sh_test (name = \"t\", srcs = [\"t.sh\"])", "runs no hermetic wrapper"),
     ("a/BUILD", "sh_test(name = \"t\", srcs = [\"t.sh\"])", "runs no hermetic wrapper"),
     ("bazel/a/BUILD", "sh_test(name = \"t\", env_inherit = [\"HOME\"])", "env_inherit"),
     ("bazel/ci.bazelrc", "test --test_env=PATH=/usr/bin", "sets `PATH`"),
@@ -783,6 +787,9 @@ const BANNED_TAGS: &[&str] = &[
 /// The flags that give a test or an action a variable: none may pass a host one through.
 const ENV_FLAGS: &[&str] = &["--test_env", "--action_env", "--host_action_env"];
 
+/// The test rules whose calls the guard judges by their arguments; no macro may take their names.
+const JUDGED_RULES: &[&str] = &["sh_test", "rust_test", "rust_doc_test"];
+
 /// The variables that name the checkout's root, in a `--bazelrc` path: `bazel run`'s, as
 /// `bazel/ratchet.sh` uses it, and GitHub Actions'.
 const ROOT_VARIABLES: &[&str] = &[
@@ -833,12 +840,14 @@ fn is_guarded(path: &str) -> bool {
 }
 
 /// The files of the checkout below `root` that the guard reads, as sorted (path, text) pairs. It
-/// leaves out what is not checked in: git's directory, the agents' worktrees, Bazel's
-/// convenience links at the root (`.bazel/`, or `bazel-*` without `.bazelrc`'s prefix) and
-/// cargo's and mutants' outputs (the root `BUILD.bazel`'s `NOT_CHECKED_IN`). Below the root, a
-/// directory named `bazel-*`, such as `.github/actions/bazel-macos`, is read. It also leaves out
-/// `docs/`, as `//:walked` does, so that it reads the same files under cargo as under Bazel. It
-/// follows no link to a directory, so that it stays in the checkout.
+/// leaves out a directory named `.git`, `.claude`, `.bazel`, `target` or `tools-local`, at any
+/// depth (git's directory, the agent configuration and its worktrees, Bazel's convenience links,
+/// cargo's outputs, also those of `lints/`), and at the root `docs/` and a directory whose name
+/// starts with `bazel-` (Bazel's links under its default prefix) or `mutants.out`. `.claude/` and
+/// `docs/` hold checked-in files, but `//:walked` leaves them out too, so that the guard reads
+/// the same files under cargo as under Bazel. Below the root, a directory named `bazel-*`, such
+/// as `.github/actions/bazel-macos`, is read. It follows no link to a directory, so that it
+/// stays in the checkout.
 fn guarded_files(root: &Path) -> Vec<(String, String)> {
     let skipped = |name: &str, relative: &str| {
         let at_root = !relative.contains('/');
@@ -1035,12 +1044,21 @@ fn bazelrc_findings(path: &str, code: &str, files: &[(String, String)]) -> Vec<S
 }
 
 /// The forms of a Starlark file's `code` that let a test read the host: `env_inherit`, a banned
-/// tag, `local = True`, a `PATH` set in an `env`, a custom test rule, and a test that runs no
-/// hermetic wrapper. `macros` are the functions the build defines, whose calls are checked where
-/// they are defined.
+/// tag, `local = True`, a `PATH` set in an `env`, a custom test rule, a macro named after a test
+/// rule, and a test that runs no hermetic wrapper. `macros` are the functions the build defines,
+/// whose calls are checked where they are defined.
 fn starlark_findings(code: &str, macros: &[&str]) -> Vec<String> {
     assert!(code.lines().all(|line| !line.trim_start().starts_with('#')), "comments are removed");
     let mut findings = Vec::new();
+    for name in defined(code) {
+        let shadows = JUDGED_RULES.contains(&name) || code.contains(&format!("native.{name}("));
+        if shadows {
+            findings.push(format!(
+                "the macro `{name}` shadows the rule of that name, so the guard cannot tell \
+                 their calls apart; give it a name of its own"
+            ));
+        }
+    }
     if code.contains("env_inherit") {
         findings.push("`env_inherit` passes host variables to a test".to_owned());
     }
@@ -1132,7 +1150,8 @@ fn calls(code: &str) -> Vec<(&str, &str)> {
     let ident = |c: char| c.is_alphanumeric() || c == '_';
     let mut found = Vec::new();
     for (open, _) in code.match_indices('(') {
-        let before = &code[..open];
+        // Starlark allows spaces between a name and its `(`.
+        let before = code[..open].trim_end_matches([' ', '\t']);
         let start = before
             .char_indices()
             .rev()
