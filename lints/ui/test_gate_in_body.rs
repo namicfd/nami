@@ -1,8 +1,9 @@
-// UI test for `nami_test_gate_in_body`: a `test` predicate inside a function that is not test
-// code fires, as an attribute, a `cfg_attr` that applies a `cfg`, or a `cfg!`, also inside
-// another macro's call, in methods, closures, nested functions and items, and under a `cfg`
-// that also builds outside tests; one in test code, one outside a function body, other
-// predicates, and a `cfg_attr` that applies no `cfg` do not.
+// UI test for `nami_test_gate_in_body`: a `test` predicate inside a body that is not test code,
+// a function body or a `const`'s or `static`'s initialiser, fires, as an attribute, a `cfg_attr`
+// that applies a `cfg`, or a `cfg!`, also inside another macro's call, in methods, closures,
+// nested functions, items and associated `const`s, and under a `cfg` that also builds outside
+// tests; one in test code, one outside any body, other predicates, and a `cfg_attr` that applies
+// no `cfg` do not.
 
 // Fires five times: a condition, a statement built only for tests, a `cfg!` inside another
 // macro's call, a match arm, and an attribute inside another macro's call.
@@ -57,6 +58,9 @@ fn shapes(value: u32) -> Point {
 struct Counter;
 
 impl Counter {
+    // Fires: in an associated `const`.
+    const LIMIT: u32 = if cfg!(test) { 1 } else { 2 };
+
     // Fires: in a method.
     fn next(&self) -> bool {
         cfg!(all(test, unix))
@@ -104,8 +108,13 @@ fn platform() -> bool {
     cfg!(unix) && cfg!(debug_assertions)
 }
 
-// Does not fire: outside a function body (a known gap).
+// Fires twice: a `const` and a `static` ship like a function's body.
 const TESTING: bool = cfg!(test);
+static SHOWN: &str = if cfg!(test) { "test" } else { "shipped" };
+
+// Does not fire: a `const` under `#[cfg(test)]` is test code.
+#[cfg(test)]
+const TEST_ONLY: bool = cfg!(test);
 
 // Does not fire: a function under `#[cfg(test)]` is test code, and its attribute is outside any
 // function body.
@@ -140,13 +149,15 @@ fn main() {
     let counter = Counter;
     let point = shapes(2);
     println!(
-        "{} {} {} {} {} {} {} {} {}",
+        "{} {} {} {} {} {} {} {} {} {} {}",
         step(1),
         counter.next(),
         counter.open(),
         shipped_on_unix(),
         platform(),
         TESTING,
+        SHOWN,
+        Counter::LIMIT,
         hinted(),
         point.across,
         point.along

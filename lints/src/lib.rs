@@ -6,8 +6,8 @@
 //! - `nami_recursion`: no function may reach itself through calls (ADR-0006).
 //! - `nami_same_type_params`: no two adjacent parameters of the same scalar type or newtype
 //!   (TIGER_STYLE.md, Naming).
-//! - `nami_test_gate_in_body`: no `test` predicate inside a function that is not test code
-//!   (ADR-0033).
+//! - `nami_test_gate_in_body`: no `test` predicate inside a function body or a `const` or `static`
+//!   that is not test code (ADR-0033).
 //! - `nami_unbounded_for`: no `for` over an iterator that never ends (TIGER_STYLE.md, Put a limit
 //!   on everything).
 //! - `nami_underscore_must_use`: no `#[must_use]` value bound to an `_name` and dropped
@@ -188,7 +188,8 @@ impl<'tcx> LateLintPass<'tcx> for NamiSameTypeParams {
 dylint_linting::declare_lint! {
     /// ### What it does
     ///
-    /// Reports, inside the body of a function that is not test code, an attribute `cfg` whose
+    /// Reports, inside a function body or a `const`'s or `static`'s initialiser that is not
+    /// test code, an attribute `cfg` whose
     /// predicate names `test` (`#[cfg(test)]`, `#[cfg(not(test))]`) on a statement, an
     /// expression, an item, a match arm or a field; a `cfg_attr` that names `test` and applies
     /// a `cfg` (`#[cfg_attr(test, cfg(any()))]`); and a call `cfg!(..)` whose predicate names
@@ -197,8 +198,11 @@ dylint_linting::declare_lint! {
     /// and anything under a `cfg` whose predicate implies `test` (`test`, `all(test, unix)`),
     /// but not under one that also builds outside tests (`any(test, unix)`). It reads the code
     /// before macro expansion, where `cfg` has removed nothing yet. Not seen, and for review: a
-    /// `test` predicate outside a function body or on a parameter, a `cfg_attr` that applies
-    /// no `cfg`, a `cfg!` that a `macro_rules!` body writes, and code that a macro expands to.
+    /// `test` predicate outside such a body or on a parameter, a `cfg_attr` that applies no
+    /// `cfg`, or that applies one inside another macro's tokens, a `cfg!` that a `macro_rules!`
+    /// body writes, and code that a macro expands to. A `cfg` predicate too large to read is
+    /// reported as such wherever it is, and a macro call or a `cfg_attr` too large to read
+    /// where the lint reads it.
     /// A module in a file of its own below an inline test module is linted as code that ships.
     ///
     /// ### Why is this bad?
@@ -207,13 +211,15 @@ dylint_linting::declare_lint! {
     /// (ADR-0033). Move what differs into a parameter that the test passes, or into test code.
     pub NAMI_TEST_GATE_IN_BODY,
     Deny,
-    "`test` predicate inside a function that is not test code (ADR-0033)"
+    "`test` predicate inside a function or a `const` or `static` that is not test code \
+     (ADR-0033)"
 }
 
 /// The pass of `nami_test_gate_in_body`, with the scopes that the walk is inside.
 #[derive(Default)]
 struct NamiTestGateInBody {
-    /// The function bodies and test code that the walk is inside.
+    /// The bodies (function bodies, `const` and `static` initialisers) and test code that the
+    /// walk is inside.
     scopes: test_gate_in_body::Scopes,
 }
 

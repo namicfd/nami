@@ -26,6 +26,7 @@
 //!   true }` or `if self.0 == other.0 { true } else { true }`, is not seen.
 //! - For operands of two types, `impl PartialEq<u32> for Meters`, a body that reads one operand
 //!   only is not seen: its result may depend on that operand alone.
+//! - An exit that is a block with statements, `{ let _ = self; true }`, is not read as a constant.
 //! - `Hash`, and comparisons written as inherent methods or free functions, are not read.
 
 use std::ops::ControlFlow;
@@ -168,7 +169,7 @@ fn returns_one_constant(
 /// expression of more than [`PARTS_MAX`] parts is too large to read.
 fn is_constant(typeck: &TypeckResults<'_>, expression: &Expr<'_>) -> Result<bool, TooLarge> {
     let mut pending = vec![expression];
-    for _ in 0..PARTS_MAX {
+    for _ in 0..=PARTS_MAX {
         let Some(next) = pending.pop() else {
             return Ok(true);
         };

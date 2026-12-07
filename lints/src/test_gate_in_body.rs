@@ -1,10 +1,12 @@
-//! `nami_test_gate_in_body`: no `test` predicate inside the body of a function that is not test
-//! code, so that the code a test runs is the code that ships.
+//! `nami_test_gate_in_body`: no `test` predicate inside a function body, or the initialiser of a
+//! `const` or `static`, that is not test code, so that the code a test runs is the code that
+//! ships.
 //!
 //! The lint runs before macro expansion, where `cfg` has not yet removed anything: a
 //! `#[cfg(test)]` statement is still in the tree, and `cfg!(test)` is still a macro call. It
-//! keeps two stacks as the compiler's walk enters and leaves nodes: the bodies of the functions
-//! it is inside, and the attribute lists that make a node test code. Test code is a `#[test]`
+//! keeps two stacks as the compiler's walk enters and leaves nodes: the bodies it is inside
+//! (function bodies, and the initialisers of `const` and `static` items, which ship as well), and
+//! the attribute lists that make a node test code. Test code is a `#[test]`
 //! function, and anything under a `cfg` whose predicate implies `test`: `test` itself, an
 //! `all(..)` with a part that implies it, or an `any(..)` whose every part does. Code under
 //! `any(test, unix)` also builds outside tests, so it is not test code. A module in a file of its
@@ -20,17 +22,20 @@
 //!   predicate names `test` inside the tokens of another macro's call, such as
 //!   `assert!(!cfg!(test))` or `vec![1, #[cfg(test)] 2]`.
 //!
-//! Each walk of a predicate or of a macro call's tokens reads at most [`PARTS_MAX`] parts. One
-//! that holds more is reported as too large to read, and counts as no test code; the lint never
-//! panics on it.
+//! Each walk reads at most [`PARTS_MAX`] parts: the parts of a predicate, or the token groups of
+//! an attribute's arguments or of a macro call, each of which it reads whole. One that holds
+//! more is reported as too large to read, and counts as no test code; the lint never panics on
+//! it. A `cfg` predicate is read, and so reported, wherever it is, since it decides what is test
+//! code; a macro call and a `cfg_attr` are read only inside a body, outside test code.
 //!
 //! # Known gaps
 //!
-//! - A `test` predicate outside a function body, such as a `#[cfg(test)]` function beside one
-//!   without it, `const TESTING: bool = cfg!(test);`, or a parameter's attribute, `fn
-//!   f(#[cfg(test)] x: u32)`, is not seen.
+//! - A `test` predicate outside a body, such as a `#[cfg(test)]` function beside one without it, or
+//!   a parameter's attribute, `fn f(#[cfg(test)] x: u32)`, is not seen.
 //! - A `cfg_attr` that applies no `cfg` is not seen: it changes attributes, not which code is
 //!   built.
+//! - A `cfg_attr` that applies a `cfg`, inside another macro's tokens, `vec![#[cfg_attr(test,
+//!   cfg(any()))] 1]`, is not seen.
 //! - A `cfg!` that a `macro_rules!` body writes, or that a macro builds from parts, is not seen,
 //!   nor is code that a macro expands to.
 //! - A module in a file of its own below an inline test module, `#[cfg(test)] mod a { mod b; }`,
@@ -59,7 +64,8 @@ struct TooLarge;
 /// Where the walk is: the bodies it is inside, and the attribute lists that make it test code.
 #[derive(Default)]
 pub struct Scopes {
-    /// The span of each function body that the walk is inside, outermost first.
+    /// The span of each body that the walk is inside, outermost first: a function body, or the
+    /// initialiser of a `const` or `static`.
     bodies: Vec<Span>,
     /// The attribute ids of each node that the walk is inside and that is test code.
     tests: Vec<Vec<AttrId>>,
@@ -100,47 +106,41 @@ impl Scopes {
         }
     }
 
-    /// Enters an item: a function's body is pushed.
+    /// Enters an item: a function's body, or a `const`'s or `static`'s initialiser, is pushed.
     pub fn enter_item(&mut self, item: &Item) {
-        if let ItemKind::Fn(function) = &item.kind
-            && let Some(body) = &function.body
-        {
-            self.bodies.push(body.span);
+        if let Some(body) = item_body(item) {
+            self.bodies.push(body);
         }
     }
 
     /// Leaves an item, which [`Scopes::enter_item`] entered.
     pub fn leave_item(&mut self, item: &Item) {
-        if let ItemKind::Fn(function) = &item.kind
-            && let Some(body) = &function.body
-        {
+        if let Some(body) = item_body(item) {
             let left = self.bodies.pop();
-            assert_eq!(left, Some(body.span), "the body left is the one entered");
+            assert_eq!(left, Some(body), "the body left is the one entered");
         }
     }
 
-    /// Enters an associated item of an `impl` or a trait: a method's body is pushed.
+    /// Enters an associated item of an `impl` or a trait: a method's body, or an associated
+    /// `const`'s initialiser, is pushed.
     pub fn enter_associated(&mut self, item: &Item<AssocItemKind>) {
-        if let AssocItemKind::Fn(function) = &item.kind
-            && let Some(body) = &function.body
-        {
-            self.bodies.push(body.span);
+        if let Some(body) = associated_body(item) {
+            self.bodies.push(body);
         }
     }
 
     /// Leaves an associated item, which [`Scopes::enter_associated`] entered.
     pub fn leave_associated(&mut self, item: &Item<AssocItemKind>) {
-        if let AssocItemKind::Fn(function) = &item.kind
-            && let Some(body) = &function.body
-        {
+        if let Some(body) = associated_body(item) {
             let left = self.bodies.pop();
-            assert_eq!(left, Some(body.span), "the body left is the one entered");
+            assert_eq!(left, Some(body), "the body left is the one entered");
         }
     }
 
-    /// Reports `attribute` if it gates code on `test`, inside a function body and outside test
-    /// code. The node that holds `attribute` does not count as test code here. An attribute whose
-    /// predicate is too large to read was reported on entry, and is left alone.
+    /// Reports `attribute` if it gates code on `test`, inside a body (a function body, or a
+    /// `const`'s or `static`'s initialiser) and outside test code. The node that holds `attribute`
+    /// does not count as test code here. An attribute whose predicate is too large to read was
+    /// reported on entry, and is left alone.
     pub fn check_attribute(
         &self,
         cx: &EarlyContext<'_>,
@@ -161,8 +161,8 @@ impl Scopes {
     }
 
     /// Reports `call` if it is a `cfg!` whose predicate names `test`, or holds one, or an
-    /// attribute `cfg` that names `test`, in its tokens, inside a function body and outside test
-    /// code.
+    /// attribute `cfg` that names `test`, in its tokens, inside a body (a function body, or a
+    /// `const`'s or `static`'s initialiser) and outside test code.
     pub fn check_macro_call(&self, cx: &EarlyContext<'_>, lint: &'static Lint, call: &MacCall) {
         let span = call.span();
         let in_body = self.bodies.iter().any(|body| body.contains(span));
@@ -188,6 +188,25 @@ impl Scopes {
     }
 }
 
+/// The span of `item`'s body: a function's body, or a `const`'s or `static`'s initialiser.
+fn item_body(item: &Item) -> Option<Span> {
+    match &item.kind {
+        ItemKind::Fn(function) => function.body.as_ref().map(|body| body.span),
+        ItemKind::Const(constant) => constant.body.as_ref().map(|body| body.span),
+        ItemKind::Static(stored) => stored.expr.as_ref().map(|body| body.span),
+        _ => None,
+    }
+}
+
+/// The span of an associated item's body: a method's body, or a `const`'s initialiser.
+fn associated_body(item: &Item<AssocItemKind>) -> Option<Span> {
+    match &item.kind {
+        AssocItemKind::Fn(function) => function.body.as_ref().map(|body| body.span),
+        AssocItemKind::Const(constant) => constant.body.as_ref().map(|body| body.span),
+        _ => None,
+    }
+}
+
 /// Reports the `test` predicate of `what` at `span`.
 fn report(cx: &EarlyContext<'_>, lint: &'static Lint, span: Span, what: &str) {
     span_lint(
@@ -195,9 +214,9 @@ fn report(cx: &EarlyContext<'_>, lint: &'static Lint, span: Span, what: &str) {
         lint,
         span,
         format!(
-            "{what} gates code on `test` inside a function that is not test code, so the code \
-             that a test runs is not the code that ships; move what differs into a parameter \
-             that the test passes, or into test code"
+            "{what} gates code on `test` inside a function body or a `const` or `static` that \
+             is not test code, so the code that a test runs is not the code that ships; move what \
+             differs into a parameter that the test passes, or into test code"
         ),
     );
 }
@@ -252,7 +271,7 @@ fn is_test_removal(attribute: &Attribute) -> Result<bool, TooLarge> {
     }
     let list = attribute.meta_item_list().unwrap_or_default();
     let mut pending: Vec<MetaItemInner> = list.iter().skip(1).cloned().collect();
-    for _ in 0..PARTS_MAX {
+    for _ in 0..=PARTS_MAX {
         let Some(applied) = pending.pop() else {
             return Ok(false);
         };
@@ -302,7 +321,7 @@ impl Predicate {
     fn of_meta(meta: &MetaItem) -> Result<Self, TooLarge> {
         let mut predicate = Self { parts: Vec::new(), children: Vec::new() };
         let mut pending: Vec<(&MetaItem, Option<usize>)> = vec![(meta, None)];
-        for _ in 0..PARTS_MAX {
+        for _ in 0..=PARTS_MAX {
             let Some((next, parent)) = pending.pop() else {
                 return Ok(predicate);
             };
@@ -332,7 +351,7 @@ impl Predicate {
     fn of_entry(entry: &CfgEntry) -> Result<Self, TooLarge> {
         let mut predicate = Self { parts: Vec::new(), children: Vec::new() };
         let mut pending: Vec<(&CfgEntry, Option<usize>)> = vec![(entry, None)];
-        for _ in 0..PARTS_MAX {
+        for _ in 0..=PARTS_MAX {
             let Some((next, parent)) = pending.pop() else {
                 return Ok(predicate);
             };
@@ -384,7 +403,7 @@ impl Predicate {
 /// True if `tokens` hold the identifier `test`, at any depth of groups.
 fn names_test(tokens: &TokenStream) -> Result<bool, TooLarge> {
     let mut pending = vec![tokens.clone()];
-    for _ in 0..PARTS_MAX {
+    for _ in 0..=PARTS_MAX {
         let Some(stream) = pending.pop() else {
             return Ok(false);
         };
@@ -404,7 +423,7 @@ fn names_test(tokens: &TokenStream) -> Result<bool, TooLarge> {
 fn nested_gates(tokens: &TokenStream) -> Result<Vec<(Span, &'static str)>, TooLarge> {
     let mut found = Vec::new();
     let mut pending = vec![tokens.clone()];
-    for _ in 0..PARTS_MAX {
+    for _ in 0..=PARTS_MAX {
         let Some(stream) = pending.pop() else {
             return Ok(found);
         };
