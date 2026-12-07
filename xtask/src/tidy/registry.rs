@@ -833,7 +833,9 @@ pub const RULES: &[Rule] = &[
                   tooling crate.",
         detail: "A tooling crate is one of cargo-deny's allow-list other than `libm`, or one of \
                  xtask's own packages; a test keeps the table in step with `deny.toml`. Other \
-                 dev-dependencies are left to that allow-list.",
+                 dev-dependencies are left to that allow-list. A dependency table written as a \
+                 dotted key, `dependencies.serde = \"1\"`, is read like one under its own \
+                 header.",
         reference: "ADR-0001",
     },
     Rule {
