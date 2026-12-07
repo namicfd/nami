@@ -1733,4 +1733,81 @@ mod tests {
         let before_config = dotted(&format!("a.b.c = 3\n{before}")).expect("the line is valid");
         assert_eq!(before_config.integer("a.b.c"), 3);
     }
+
+    /// Reads `VALID` against a schema that breaks one of `schema_assert`'s checks, which must
+    /// panic before the file is read.
+    fn schema_refused(schema: &'static [Key]) -> ! {
+        let input = Input { file: "run.toml", text: VALID, overrides: &[] };
+        let result = Config::parse(input, schema);
+        unreachable!("a malformed schema must panic, not return {result:?}");
+    }
+
+    // Goal: a schema without keys is a programmer error. Method: the empty schema, with
+    // `expected` naming the check's message, so that another panic does not pass.
+    #[test]
+    #[should_panic(expected = "a schema lists at least one key")]
+    fn an_empty_schema_panics() {
+        schema_refused(&[]);
+    }
+
+    // Goal: a schema key is bare words joined by dots. Method: a key with a space, beside a
+    // well-formed one.
+    #[test]
+    #[should_panic(expected = "schema key `mesh cells` must be bare words joined by dots")]
+    fn a_schema_key_with_a_space_panics() {
+        const SPACED: &[Key] = &[
+            Key { name: "name", kind: Kind::Text, meaning: "the run's name" },
+            Key { name: "mesh cells", kind: Kind::Cells, meaning: "cells along the axis" },
+        ];
+        schema_refused(SPACED);
+    }
+
+    // Goal: every schema key says what it means, for the error that reports it missing.
+    // Method: a well-formed key with an empty meaning.
+    #[test]
+    #[should_panic(expected = "schema key `mesh.cells` must say what it means")]
+    fn a_schema_key_without_a_meaning_panics() {
+        const SILENT: &[Key] = &[
+            Key { name: "name", kind: Kind::Text, meaning: "the run's name" },
+            Key { name: "mesh.cells", kind: Kind::Cells, meaning: "" },
+        ];
+        schema_refused(SILENT);
+    }
+
+    // Goal: a schema lists each key once. Method: the same key twice, apart, with another key
+    // between them.
+    #[test]
+    #[should_panic(expected = "a schema lists each key once")]
+    fn a_schema_key_listed_twice_panics() {
+        const TWICE: &[Key] = &[
+            Key { name: "mesh.cells", kind: Kind::Cells, meaning: "cells along the axis" },
+            Key { name: "name", kind: Kind::Text, meaning: "the run's name" },
+            Key { name: "mesh.cells", kind: Kind::Cells, meaning: "cells along the axis" },
+        ];
+        schema_refused(TWICE);
+    }
+
+    // Goal: no schema key is also the table of another key. Method: the key `mesh` listed
+    // before `mesh.cells`; the next test lists it after, since each order has an assertion of
+    // its own.
+    #[test]
+    #[should_panic(expected = "`mesh` cannot be a table")]
+    fn a_schema_key_before_a_key_of_its_table_panics() {
+        const TABLE_FIRST: &[Key] = &[
+            Key { name: "mesh", kind: Kind::Text, meaning: "the mesh's name" },
+            Key { name: "mesh.cells", kind: Kind::Cells, meaning: "cells along the axis" },
+        ];
+        schema_refused(TABLE_FIRST);
+    }
+
+    // Goal: as above, with the key `mesh` listed after `mesh.cells`.
+    #[test]
+    #[should_panic(expected = "`mesh` cannot be a table")]
+    fn a_schema_key_after_a_key_of_its_table_panics() {
+        const TABLE_LAST: &[Key] = &[
+            Key { name: "mesh.cells", kind: Kind::Cells, meaning: "cells along the axis" },
+            Key { name: "mesh", kind: Kind::Text, meaning: "the mesh's name" },
+        ];
+        schema_refused(TABLE_LAST);
+    }
 }
