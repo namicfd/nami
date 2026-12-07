@@ -131,6 +131,13 @@ jobs:
           fi
       - name: just test
         run: just test
+      # The determinism hash (ADR-0005): the canonical problem set runs twice, and the hashes of
+      # both runs must equal each other and `crates/solver/determinism.txt`
+      # (`xtask/src/determinism.rs`). A change of output bits fails here until the pull request
+      # writes the new hashes with `cargo xtask determinism --write`; `results label` then
+      # labels it `changes-results`. After the tests, whose build holds most of what it builds.
+      - name: cargo xtask determinism
+        run: cargo xtask determinism
       # Here, after the tests, because check-pr runs the task's acceptance tests with nextest,
       # which the tests' build makes fast.
       # A PR may set only its own task's `passes`, the task of its branch `task/<id>`, from
@@ -495,6 +502,50 @@ jobs:
           else
             echo "error: a ${GITHUB_EVENT_NAME} event has no base for check-pr" >&2
             exit 1
+          fi
+      # The determinism hash, as in `gate (tests)`: Bazel does not run it.
+      - name: cargo xtask determinism
+        run: cargo xtask determinism
+
+  # A pull request that changes `crates/solver/determinism.txt` changes output bits (the
+  # determinism hash in `gate (tests)` fails until it does): this job labels it
+  # `changes-results`, so that the reviewer app never approves it and it waits for a human
+  # (ADR-0005, point 8; ADR-0008; ADR-20261203-1937). It runs inside `ci`, so the label is on
+  # the pull request before `ci` completes and the CI review starts. It builds and runs none of
+  # the pull request's code, only a diff of its test merge against the merge's first parent,
+  # `main`'s tip, so that its token's write access to pull requests reaches no code of the
+  # change. It only adds the label, and never removes one. A fork's pull request gets no
+  # token that may write, and is skipped: the reviewer app does not review it either.
+  results-label:
+    name: results label
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # Two commits deep: the test merge and its first parent.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Label a pull request that changes the determinism hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if [[ "$(git rev-parse --quiet --verify 'HEAD^2')" != "${PR_HEAD_SHA}" ]]; then
+            echo "error: the checkout is not GitHub's test merge of ${PR_HEAD_SHA}" >&2
+            exit 1
+          fi
+          if git diff --quiet HEAD^1 HEAD -- crates/solver/determinism.txt; then
+            echo "The determinism hashes are unchanged."
+          else
+            echo "The determinism hashes changed: the pull request changes output bits."
+            gh api --method POST "repos/${REPOSITORY}/issues/${PR_NUMBER}/labels" \
+              -f "labels[]=changes-results"
           fi
 
   # No mutation testing runs on a pull request (ADR-20261204-2002): the nightly

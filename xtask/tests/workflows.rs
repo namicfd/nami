@@ -10,6 +10,8 @@ use std::ops::Range;
 use std::path::Path;
 use std::{fs, mem};
 
+use xtask::determinism::HASHES_FILE;
+
 /// The text of the file at `relative` from the repository root.
 fn read(relative: &str) -> String {
     let path = xtask::workspace_root().join(relative);
@@ -468,6 +470,83 @@ fn ci_gate_runs_test_integrity() {
     assert_eq!(entered, 1, "the job enters only the base's tree: {:?}", job.lines);
     let stale = job.lines.iter().any(|line| line.contains("pull_request.base.sha"));
     assert!(!stale, "the job names no stale base: {:?}", job.lines);
+}
+
+/// The step that runs the determinism hash (ADR-0005), in `ci`'s gate and the macOS gate.
+const DETERMINISM: &str = "run: cargo xtask determinism";
+
+/// Fails unless `job` runs the determinism hash in a step of its own whose only keys are its
+/// `name:` and `run:`, so that no condition, shell or environment skips or changes it, and
+/// returns the index of its `run:` line.
+fn assert_runs_the_determinism_hash(job: &Job) -> usize {
+    assert_unconditional(job, &["continue-on-error:"]);
+    let found: Vec<usize> = (0..job.lines.len())
+        .filter(|&index| job.lines.get(index).is_some_and(|line| line == DETERMINISM))
+        .collect();
+    let [run] = found[..] else { panic!("job `{}` runs the hash once: {found:?}", job.key) };
+    let step = step_at(job, run);
+    let named = "- name: cargo xtask determinism";
+    assert_eq!(step, [named, DETERMINISM], "job `{}`: only a name and the command", job.key);
+    run
+}
+
+// Goal: `ci`'s gate runs the determinism hash on both of its paths, `gate (tests)` after the
+// tests and `gate (bazel)`, in a step that nothing can skip: the canonical problem set runs
+// twice with the same configuration, its seed, and a rerun with other bits, or bits that differ
+// from the committed hashes, fails the gate (ADR-0005). The job `results label` labels a pull
+// request that changes the committed hashes `changes-results` (ADR-20261203-1937): on every
+// pull request from this repository, with a token that may write to pull requests, from a
+// diff of the test merge against its first parent, after checking that the checkout is that
+// merge, and it builds and runs no code of the pull request.
+#[test]
+fn ci_gate_reruns_the_determinism_hash() {
+    let workflow = read(".github/workflows/ci.yml");
+    let tests = job_named(&workflow, "gate (tests)");
+    let hashed = assert_runs_the_determinism_hash(&tests);
+    assert!(tests.position("run: just test") < hashed, "after the tests: {:?}", tests.lines);
+    let bazel = job_named(&workflow, "gate (bazel)");
+    let bazel_hashed = assert_runs_the_determinism_hash(&bazel);
+    assert!(bazel.position("bazel/check-full.sh --config=ci") < bazel_hashed, "after Bazel");
+    let label = job_named(&workflow, "results label");
+    let from_here =
+        "github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true";
+    assert_eq!(label.value("if"), Some(from_here), "every pull request from this repository");
+    let conditions = label.lines.iter().filter(|line| line.starts_with("if:")).count();
+    assert_eq!(conditions, 1, "only the job's own `if:`: {:?}", label.lines);
+    assert_unconditional(&label, &["continue-on-error:"]);
+    let write = label.position("pull-requests: write");
+    assert_eq!(label.position("permissions:") + 2, write, "it may label: {:?}", label.lines);
+    let merge = label.position(
+        "if [[ \"$(git rev-parse --quiet --verify 'HEAD^2')\" != \"${PR_HEAD_SHA}\" ]]; then",
+    );
+    let diff = format!("if git diff --quiet HEAD^1 HEAD -- {HASHES_FILE}; then");
+    let compared = label.position(&diff);
+    let labelled = label
+        .position("gh api --method POST \"repos/${REPOSITORY}/issues/${PR_NUMBER}/labels\" \\");
+    assert_eq!(
+        label.lines.get(labelled + 1).map(String::as_str),
+        Some("-f \"labels[]=changes-results\"")
+    );
+    assert!(merge < compared, "the checkout is the test merge first: {:?}", label.lines);
+    assert!(compared < labelled, "then the diff decides: {:?}", label.lines);
+    let builds = label.lines.iter().any(|line| line.contains("cargo") || line.contains("just "));
+    assert!(!builds, "the job runs no code of the pull request: {:?}", label.lines);
+}
+
+// Goal: the macOS gate runs the determinism hash, after the gate on either path, in a step
+// that nothing can skip: on macOS (`aarch64`) it compares the output bits with the hashes that
+// the gate on Linux (`x86_64`) checked, so a difference between the platforms fails the job
+// (ADR-0005).
+#[test]
+fn post_merge_compares_the_macos_hash() {
+    let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
+    assert_eq!(job.value("runs-on"), Some("macos-latest"), "the job runs on macOS");
+    let hashed = assert_runs_the_determinism_hash(&job);
+    assert_eq!(condition_at(&job, hashed), None, "the hash runs on both paths");
+    let cargo = job.position("run: just --timestamp check-full");
+    let bazel = job.position("run: bazel/check-full.sh --config=ci");
+    assert!(cargo < hashed, "after cargo's gate: {:?}", job.lines);
+    assert!(bazel < hashed, "after Bazel's gate: {:?}", job.lines);
 }
 
 // Goal: the post-merge workflow runs Miri on the whole test suites of `base`, `kernels` and

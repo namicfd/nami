@@ -36,8 +36,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Cross-platform: the same gate on Apple Silicon. Once the solver exists, this job also
-  # compares output hashes with the Linux job (ADR-0005).
+  # Cross-platform: the same gate on Apple Silicon, and the determinism hash, which compares
+  # this platform's output bits with Linux's (ADR-0005).
   # `just check-full` builds gpui twice, for the tests and for `release-checked`, and GitHub's
   # macOS runners differ about 2.5 times in speed: it took from 12 to over 19 minutes. The job
   # blocks nothing, so it has room to spare.
@@ -113,6 +113,15 @@ jobs:
         with:
           path: ${{ env.NAMI_BAZEL_CACHE }}/disk
           key: ${{ env.NAMI_BAZEL_CACHE_KEY }}
+      # The determinism hash on macOS (`aarch64`): the command of `ci`'s gate, which runs the
+      # canonical problem set twice and compares its hashes with
+      # `crates/solver/determinism.txt`, the hashes that the gate on Linux (`x86_64`) checked
+      # when this commit merged. A difference is a difference between the platforms, which
+      # ADR-0005 rules out. It runs on both paths of the switch; on Bazel's, cargo builds the
+      # command and the example problem without a build cache, with the toolchain that
+      # `bazel-macos` installs. After the gate, so that a failure here leaves the cache saved.
+      - name: cargo xtask determinism
+        run: cargo xtask determinism
 
   # Miri runs the whole test suites of `base`, `kernels` and `alloc-guard`, which holds the
   # repository's only `unsafe` (ADR-0014), on the dylint library's pinned nightly, once under each
