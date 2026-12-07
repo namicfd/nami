@@ -16,9 +16,10 @@ ADR-20261205-1214, point 5 (option A), decided that a merge group's `ratchet (he
 moves them home in the same step as the ratchet's Bazel form. Meanwhile they run on GitHub's
 4-vCPU runners, where `ratchet (head)` takes 3 to 15 minutes in a merge group, and two pull
 requests dropped from the queue on its 15 minutes before ADR-20261206-1739 raised them to 30.
-On the home runner, on a pull request, the same job takes 4 to 5 minutes. The home pool now has
-8 slots, which the Consequences of ADR-20261205-1214 name as the lever if pull requests wait
-for the merge groups' ratchet jobs.
+On the home runner, on a pull request, the same job takes 4 to 5 minutes. The runner side
+reported on 2026-12-06 that the home pool now has 8 slots (the runbook,
+`docs/operations/self-hosted-runners.md`, still says 6), which the Consequences of
+ADR-20261205-1214 name as the lever if pull requests wait for the merge groups' ratchet jobs.
 
 The maintainer asked on 2026-12-06, relayed by the supervisor session, for the move now, as
 `gate (bazel)` made it for the gate (ADR-20261205-0356), with the runner side's three
