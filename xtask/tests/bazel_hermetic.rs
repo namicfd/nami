@@ -766,16 +766,12 @@ fn the_guard_fires_on_every_banned_form() {
         let findings = host_environment_findings(&[((*path).to_owned(), (*text).to_owned())]);
         assert!(findings.is_empty(), "{path}: {text:?} is clean, but: {findings:?}");
     }
-}
-
-// Goal: a plain call of a test rule's name is a call of the build's macro, judged in the macro's
-// body, only in a file that defines that macro or loads it from the very `.bzl` file that
-// defines it. A call with no `load`, with another repository's, or with a `load` from a `.bzl`
-// file that only passes the rule on is the rule, and so is every `native.<name>(` call, also in
-// a file that loads the macro. A `def cc_test` that does not forward to `native.cc_test`
-// changes nothing.
-#[test]
-fn a_macro_exempts_only_the_calls_that_reach_it() {
+    // A plain call of a test rule's name is a call of the build's macro, judged in the macro's
+    // body, only in a file that defines that macro or loads it from the very `.bzl` file that
+    // defines it. A call with no `load`, with another repository's, or with a `load` from a `.bzl`
+    // file that only passes the rule on is the rule, and so is every `native.<name>(` call, also in
+    // a file that loads the macro. A `def cc_test` that does not forward to `native.cc_test`
+    // changes nothing.
     let load = |label: &str| format!("load(\"{label}\", \"cc_test\")\n");
     let cases = [
         ("BUILD.bazel", String::new(), true),
