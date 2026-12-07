@@ -1,73 +1,42 @@
-//! Plans and their `tasks.json` files (ADR-0011): loading and validation.
+//! Plans and their `tasks.json` files (ADR-0011): the tidy rules on them.
 //!
 //! Layout: `docs/exec-plans/{active,completed}/<plan>/plan.md` and `tasks.json`. Each task has
 //! a `### <task-id>` section in its `plan.md` with the details a worker needs; the JSON holds
 //! only the fields that tools read, so that agents have little reason to edit it.
+//!
+//! Loading is `task_model`'s, which taskui shares ([`task_model::plan`]): this module turns the
+//! loader's problems into tidy violations, and adds the rules that need more than one file or
+//! name xtask's other parts: a task's ID does not name an issue (ADR-0021), every task has its
+//! section, a completed plan has no open task, and the dependency graph.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::{fs, io};
 
+// The loader, `task_model`'s module of this name.
+use task_model::plan;
+pub use task_model::plan::{PLANS_DIRECTORY, Stage, Task, is_valid_id};
+
 use crate::issue::ID_PREFIX;
-use crate::json::{self, Value};
 use crate::tidy::Violation;
-
-/// Where plans live, relative to the workspace root.
-pub const PLANS_DIRECTORY: &str = "docs/exec-plans";
-
-/// The fields of a task, in the order the schema lists them (ADR-0011).
-const TASK_FIELDS: [&str; 6] = ["id", "title", "depends_on", "owner_paths", "acceptance", "passes"];
 
 /// Upper bound on tasks across all plans, so the graph checks stay bounded.
 const TASKS_MAX: usize = 10_000;
 
-/// One entry of a plan's `tasks.json`: work that one session claims and whose own PR sets
-/// `passes`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Task {
-    /// Unique identifier: lowercase letters, digits and dashes.
-    pub identifier: String,
-    /// A one-line summary, never blank, which `task ready` and `task status` print beside the
-    /// ID.
-    pub title: String,
-    /// Tasks that must pass first.
-    pub depends_on: Vec<String>,
-    /// Files and directories the task may touch.
-    pub owner_paths: Vec<String>,
-    /// Test names that must pass before the task's own PR may set `passes`.
-    pub acceptance: Vec<String>,
-    /// Set to true only by the task's own PR, with its tests passing (ADR-20261129-1827).
-    pub passes: bool,
-    /// The `tasks.json` holding the task, relative to the workspace root.
-    pub file: PathBuf,
-    /// True for plans under `active/`.
-    pub active: bool,
-}
-
-/// Loads every plan under `root`. Returns the tasks that parsed, and every violation found
-/// while loading and validating them.
+/// Loads every plan under `root`. Returns the tasks that parsed and pass the rules on a single
+/// task, and every violation found while loading and validating them.
 ///
 /// # Errors
 ///
 /// Returns an error if a plan directory or file cannot be read.
 pub fn load(root: &Path) -> io::Result<(Vec<Task>, Vec<Violation>)> {
-    let mut tasks = Vec::new();
-    let mut violations = Vec::new();
-    for (directory, stage) in [("active", Stage::Active), ("completed", Stage::Completed)] {
-        let stage_directory = root.join(PLANS_DIRECTORY).join(directory);
-        if !stage_directory.is_dir() {
-            continue;
-        }
-        let mut plans: Vec<PathBuf> = fs::read_dir(&stage_directory)?
-            .map(|entry| entry.map(|found| found.path()))
-            .collect::<io::Result<_>>()?;
-        plans.sort();
-        for plan in plans.iter().filter(|path| path.is_dir()) {
-            let relative = plan.strip_prefix(root).expect("plans lie below the root");
-            let (plan_tasks, plan_violations) = load_plan(root, relative, stage)?;
-            tasks.extend(plan_tasks);
-            violations.extend(plan_violations);
-        }
+    let (loaded, problems) = plan::load(root)?;
+    let mut violations: Vec<Violation> = problems.iter().map(violation).collect();
+    let (tasks, issue_ids) = without_issue_ids(loaded);
+    violations.extend(issue_ids);
+    // The loader returns each plan's tasks together, in plan order.
+    for plan_tasks in tasks.chunk_by(|first, second| first.file == second.file) {
+        violations.extend(check_plan(root, plan_tasks)?);
     }
     violations.extend(check_graph(&tasks));
     Ok((tasks, violations))
@@ -82,157 +51,60 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
     load(root).map(|(_, violations)| violations)
 }
 
-/// Loads the plan directory `relative` under `root`: its tasks, and the violations found.
-///
-/// `stage` says which directory it lies under; a completed plan must have no open task.
-fn load_plan(
-    root: &Path,
-    relative: &Path,
-    stage: Stage,
-) -> io::Result<(Vec<Task>, Vec<Violation>)> {
-    let tasks_file = relative.join("tasks.json");
-    let plan_file = relative.join("plan.md");
-    if !root.join(&tasks_file).is_file() || !root.join(&plan_file).is_file() {
-        let message = "a plan directory needs both plan.md and tasks.json (ADR-0011)";
-        return Ok((Vec::new(), vec![Violation::new(relative, 0, "plan-files", message)]));
-    }
-    let (tasks, mut violations) =
-        parse_tasks(&tasks_file, &fs::read_to_string(root.join(&tasks_file))?, stage);
+/// Parses one `tasks.json` of a plan at `stage`, as [`load`] does. Tasks with schema errors,
+/// and tasks whose ID names an issue, are reported and left out.
+#[must_use]
+pub fn parse_tasks(relative: &Path, text: &str, stage: Stage) -> (Vec<Task>, Vec<Violation>) {
+    let (parsed, problems) = plan::parse_tasks(relative, text, stage);
+    let mut violations: Vec<Violation> = problems.iter().map(violation).collect();
+    let (tasks, issue_ids) = without_issue_ids(parsed);
+    violations.extend(issue_ids);
+    (tasks, violations)
+}
+
+/// The tidy violation of the loader's `problem`, under the rule the loader names.
+fn violation(problem: &plan::Problem) -> Violation {
+    assert!(!problem.message.is_empty(), "a problem says what is wrong");
+    Violation::new(&problem.file, problem.line, problem.rule, problem.message.as_str())
+}
+
+/// `tasks` without those whose ID starts with `issue-`, which names GitHub issues (ADR-0021),
+/// and a `tasks-json` violation for each of those.
+fn without_issue_ids(tasks: Vec<Task>) -> (Vec<Task>, Vec<Violation>) {
+    let count = tasks.len();
+    let (named_issues, kept): (Vec<Task>, Vec<Task>) =
+        tasks.into_iter().partition(|task| task.identifier.starts_with(ID_PREFIX));
+    let violations: Vec<Violation> = named_issues
+        .iter()
+        .map(|task| {
+            let message = format!(
+                "task `{0}`: id `{0}` starts with `{ID_PREFIX}`, which names GitHub issues \
+                 (ADR-0021); rename the task (ADR-0011)",
+                task.identifier
+            );
+            Violation::new(&task.file, 0, "tasks-json", message)
+        })
+        .collect();
+    assert_eq!(kept.len() + violations.len(), count, "each task is kept or reported");
+    (kept, violations)
+}
+
+/// The rules on one plan, whose tasks `tasks` all come from one `tasks.json`: every task has
+/// its section in the plan's `plan.md`, and a completed plan has no open task.
+fn check_plan(root: &Path, tasks: &[Task]) -> io::Result<Vec<Violation>> {
+    let tasks_file = &tasks.first().expect("a plan's tasks are never an empty chunk").file;
+    assert!(tasks.iter().all(|task| task.file == *tasks_file), "the tasks of one plan");
+    let plan_file = tasks_file.with_file_name("plan.md");
     let plan = fs::read_to_string(root.join(&plan_file))?;
-    violations.extend(check_sections(&plan_file, &plan, &tasks));
-    if let Some(open) = tasks.iter().find(|task| stage == Stage::Completed && !task.passes) {
+    let mut violations = check_sections(&plan_file, &plan, tasks);
+    if let Some(open) = tasks.iter().find(|task| !task.active && !task.passes) {
         let message = format!(
             "completed plan has the unfinished task `{}`; move the plan back to active/",
             open.identifier
         );
-        violations.push(Violation::new(&tasks_file, 0, "plan-stage", message));
+        violations.push(Violation::new(tasks_file, 0, "plan-stage", message));
     }
-    Ok((tasks, violations))
-}
-
-/// Where a plan lies: under `active/` or under `completed/`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stage {
-    /// Under `active/`: its tasks are being worked on.
-    Active,
-    /// Under `completed/`: every task passes.
-    Completed,
-}
-
-/// Parses one `tasks.json` of a plan at `stage`. Tasks with schema errors are reported and
-/// left out.
-#[must_use]
-pub fn parse_tasks(relative: &Path, text: &str, stage: Stage) -> (Vec<Task>, Vec<Violation>) {
-    let active = stage == Stage::Active;
-    let document = match json::parse(text) {
-        Ok(document) => document,
-        Err(error) => {
-            let message = format!("invalid JSON: {}", error.message);
-            return (Vec::new(), vec![Violation::new(relative, error.line, "tasks-json", message)]);
-        }
-    };
-    let entries = match document.as_object() {
-        Some([(key, Value::Array(entries))]) if key == "tasks" => entries,
-        _ => {
-            let message = "tasks.json must be an object with exactly one key, `tasks`, holding \
-                           an array (ADR-0011)";
-            return (Vec::new(), vec![Violation::new(relative, 1, "tasks-json", message)]);
-        }
-    };
-    let mut tasks = Vec::new();
-    let mut violations = Vec::new();
-    for (position, entry) in entries.iter().enumerate() {
-        match task_from_json(entry) {
-            Ok(fields) => tasks.push(Task { file: relative.to_path_buf(), active, ..fields }),
-            Err(problem) => {
-                let message = format!("task #{}: {problem} (ADR-0011)", position + 1);
-                violations.push(Violation::new(relative, 0, "tasks-json", message));
-            }
-        }
-    }
-    (tasks, violations)
-}
-
-/// Parses one entry of the `tasks` array, or says what is wrong with it.
-///
-/// The entry needs exactly the fields of a task, a valid ID that does not name an issue, a
-/// title that is not blank, at least one owner path and one acceptance test, and only clean
-/// relative owner paths.
-fn task_from_json(entry: &Value) -> Result<Task, String> {
-    let members = entry.as_object().ok_or_else(|| format!("is {}, not an object", entry.kind()))?;
-    let names: Vec<&str> = members.iter().map(|(name, _)| name.as_str()).collect();
-    if names != TASK_FIELDS {
-        return Err(format!("has the fields {names:?}; expected exactly {TASK_FIELDS:?}"));
-    }
-    let task_id = string_field(entry, "id")?;
-    if !is_valid_id(&task_id) {
-        return Err(format!("id `{task_id}` must be lowercase letters, digits and dashes"));
-    }
-    if task_id.starts_with(ID_PREFIX) {
-        return Err(format!(
-            "id `{task_id}` starts with `{ID_PREFIX}`, which names GitHub issues (ADR-0021); \
-             rename the task"
-        ));
-    }
-    let task = Task {
-        title: string_field(entry, "title")?,
-        depends_on: string_list(entry, "depends_on")?,
-        owner_paths: string_list(entry, "owner_paths")?,
-        acceptance: string_list(entry, "acceptance")?,
-        passes: entry.get("passes").and_then(Value::as_bool).ok_or("`passes` must be a boolean")?,
-        file: PathBuf::new(),
-        active: true,
-        identifier: task_id,
-    };
-    if task.title.trim().is_empty() {
-        return Err(format!("`{}` has an empty title", task.identifier));
-    }
-    if task.owner_paths.is_empty() || task.acceptance.is_empty() {
-        return Err(format!(
-            "`{}` needs at least one owner path and one acceptance test",
-            task.identifier
-        ));
-    }
-    if let Some(path) = task.owner_paths.iter().find(|path| !is_clean_relative(path)) {
-        return Err(format!(
-            "`{}` has owner path `{path}`, which is not a clean relative path",
-            task.identifier
-        ));
-    }
-    Ok(task)
-}
-
-/// A task ID: lowercase letters, digits and dashes, not starting with a dash.
-#[must_use]
-pub fn is_valid_id(task_id: &str) -> bool {
-    let allowed = task_id
-        .bytes()
-        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
-    !task_id.is_empty() && allowed && !task_id.starts_with('-')
-}
-
-/// The field `name` of a task entry, which must be a string; the field list is checked first.
-fn string_field(entry: &Value, name: &str) -> Result<String, String> {
-    let value = entry.get(name).expect("the field list was checked");
-    value.as_str().map(str::to_owned).ok_or_else(|| format!("`{name}` must be a string"))
-}
-
-/// The field `name` of a task entry, which must be an array of non-empty strings.
-fn string_list(entry: &Value, name: &str) -> Result<Vec<String>, String> {
-    let array = entry.get(name).and_then(Value::as_array);
-    let items = array.ok_or_else(|| format!("`{name}` must be an array of strings"))?;
-    let strings: Option<Vec<String>> = items
-        .iter()
-        .map(|item| item.as_str().filter(|text| !text.is_empty()).map(str::to_owned))
-        .collect();
-    strings.ok_or_else(|| format!("`{name}` must hold only non-empty strings"))
-}
-
-/// A relative path without `.`, `..`, empty components or a trailing slash.
-fn is_clean_relative(path: &str) -> bool {
-    !path.is_empty()
-        && !path.starts_with('/')
-        && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+    Ok(violations)
 }
 
 /// Every task needs a `### <id>` section in its `plan.md`.

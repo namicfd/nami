@@ -17,8 +17,10 @@
 # The apps' supply-chain policy, which `/deny.toml` does not cover (ADR-20261201-2115).
 /apps/deny.toml            @cxkoda
 
-# Tooling and automation.
+# Tooling and automation. `task-model/` holds the plan loader and the JSON parser that xtask's
+# checks use, so it is guarded like xtask (ADR-20261207-0532).
 /xtask/                    @cxkoda
+/task-model/               @cxkoda
 /lints/                    @cxkoda
 /justfile                  @cxkoda
 /.github/                  @cxkoda

@@ -1,0 +1,91 @@
+# ADR-20261207-0532: Apps read plans through task-model
+
+- Date: 2026-12-07
+- Deciders: maintainer (the split agreed on 2026-12-06, "schedule it as the plan has it")
+- Amends: ADR-20261201-2115 (point 2, the words "and `xtask`, by path, to read the plans and
+  claims with the code that `cargo xtask task` uses")
+- Summary: An app reads the plans and claims through the package `task-model`, which has no
+  dependencies and is guarded like xtask, and never depends on `xtask`.
+
+## Context
+
+ADR-20261201-2115, point 2, let an app depend on `xtask` by path, so that taskui reads the plans
+and claims with the code that `cargo xtask task` uses and the two never drift apart. taskui uses
+two types of it, `xtask::task::State` and `xtask::task::claims::Claim`, and tracking-view's
+`taskui-model` plans to call the plan loader, the claims listing, `states` and the JSON parser
+too. Through them, taskui links the whole xtask library, with `syn` and the rest of the
+tooling.
+
+So every xtask edit relinks the GUI app and its tests, under cargo and under Bazel. The remote
+cache spike of 2026-12-05 (#545, plan `hermetic-bazel`) measured what that costs: a fresh
+runner downloaded 1.57 GB from the cache after an xtask edit and 131 MB without one, and the
+GUI stack that taskui rebuilt on top of the new xtask was about half of it. xtask changes in
+most pull requests.
+
+## Decision
+
+1. **The task model is a package of its own, `task-model/`.** It holds what
+   `cargo xtask task status` computes: the plan loader and its `Task`, the claims listing and
+   `Claim`, `State` and `states`, and the JSON parser. It has no dependencies. xtask uses them
+   from there and adds the rest: claiming and releasing, and every rule on the plans that tidy
+   reports. The loader reports only what keeps it from loading a task, each with the tidy rule
+   that names it, and xtask turns those into tidy violations.
+2. **An app depends on `task-model`, never on `xtask`.** In ADR-20261201-2115, point 2, the
+   words "and `xtask`, by path, to read the plans and claims with the code that `cargo xtask
+   task` uses" become "and `task-model`, by path, to read the plans and claims with the code
+   that `cargo xtask task` uses". The reason stays the same: an app and `task status` never
+   drift apart.
+3. **`task-model/` is guarded like xtask.** `task check-pr` and tidy read the plans with it,
+   and the ratchet, the AI review and the queue parse JSON with it. So it is a protected path
+   with the code owner as its owner, and the ratchet runs its checks on a change below it, as
+   it does on a change to xtask's core.
+
+## Enforcement
+
+- Point 1: `task_model_has_no_dependencies` in `xtask/tests/crate_graph.rs` fails if
+  `task-model` gains a dependency of any kind.
+- Point 2: `taskui_does_not_depend_on_xtask` in the same file fails if taskui reaches `xtask`,
+  directly or through another package, its dev-dependencies included. A new app has no such
+  test of its own: its first `Cargo.toml` is a manifest, which the code owner reviews
+  (CODEOWNERS: `**/Cargo.toml`), as for every other direct dependency of an app. Under Bazel,
+  `bazel_workspace_deps_match_the_path_dependencies` fails if a package's `BUILD.bazel` names
+  a workspace package that its `Cargo.toml` does not, such as `//xtask:xtask_lib` left in
+  taskui's, which builds fine and keeps the relink.
+- Point 3: `/task-model/ @cxkoda` in `.github/CODEOWNERS`, which
+  `real_codeowners_protects_the_documented_paths` (`xtask/src/pull_request.rs`) pins;
+  `task-model/` in the ratchet's `TOOLING_DIRECTORIES` (`xtask/src/ratchet/scope.rs`); and
+  the path in AGENTS.md's protected paths.
+
+## Consequences
+
+- An xtask-only edit no longer rebuilds taskui's binary or its tests, under cargo or Bazel.
+  An edit to `task-model/` still does, and also rebuilds xtask.
+- `xtask::json`, `xtask::task::State`, `xtask::task::plan::Task` and the claims listing are
+  re-exports of `task-model`'s, so xtask's code and tests use them as before.
+- `task-model`'s own tests run no program: under Bazel they get an empty `PATH`
+  (ADR-20261206-1406). The claims listing runs git, so it is tested through xtask's tests
+  (`xtask/tests/task_claims.rs`), which get the pinned git.
+- The loader no longer checks that a task's ID does not start with `issue-` (ADR-0021): xtask
+  does, so that `issue::ID_PREFIX` has one source. taskui reads `main`'s plans, on which tidy
+  has run that check before they merged.
+- Known gap: nothing but review keeps xtask code out of `task-model` that taskui does not need.
+  It has no dependencies, so such code cannot pull in a crate.
+
+## Alternatives considered
+
+- **Keep the dependency on xtask, and split xtask's crate in two inside `xtask/`.** The library
+  taskui links would still be owned, protected and reviewed as xtask, but a package in
+  `xtask/` would share its directory with xtask's tests and fixtures, and the ratchet's rule
+  paths below `xtask/`. A package of its own is simpler to name in CODEOWNERS and in the crate
+  graph's tests.
+- **Copy the few types taskui needs into taskui.** The board could then drift from
+  `task status`, which point 2 of ADR-20261201-2115 exists to prevent.
+- **Let taskui read `cargo xtask task status` output.** It would run cargo and the xtask binary
+  from a GUI and from its tests, which get an empty `PATH` under Bazel.
+
+## Evidence
+
+- The BuildBuddy spike of 2026-12-05 (#545): 1.57 GB downloaded by a fresh runner after an
+  xtask edit, against 131 MB without one; the GUI stack rebuilt on top of xtask was about half.
+- The pull request of `taskui-task-model` lists what an xtask-only edit rebuilds before and
+  after this change, from `bazel build //... --explain`.

@@ -10,7 +10,6 @@ pub mod dylint;
 pub mod fmt;
 pub mod hook;
 pub mod issue;
-pub mod json;
 pub mod pull_request;
 pub mod queue;
 pub mod ratchet;
@@ -18,6 +17,9 @@ pub mod review;
 pub mod task;
 pub mod test_integrity;
 pub mod tidy;
+
+/// The JSON parser, which `task_model` holds so that taskui shares it without linking xtask.
+pub use task_model::json;
 
 /// The sentence that ends every gate failure (ADR-0033, point 8).
 ///

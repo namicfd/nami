@@ -1,0 +1,11 @@
+[package]
+name = "task-model"
+description = "The task model of nami's plans and claims, which `cargo xtask task` and taskui share (ADR-20261207-0532)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

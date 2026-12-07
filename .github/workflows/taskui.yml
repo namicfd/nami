@@ -17,7 +17,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'apps/**'
-      - 'xtask/**'
+      - 'task-model/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -37,7 +37,7 @@ on:
     branches: [main]
     paths:
       - 'apps/**'
-      - 'xtask/**'
+      - 'task-model/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
