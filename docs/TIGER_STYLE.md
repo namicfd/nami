@@ -207,7 +207,7 @@ multiply the bug-finding power of fuzzing and seeded simulation.
   program runs:
 
   ```rust
-  /// Ghost cells on each side of a pencil.
+  /// Ghost cells on each side of a row.
   pub const GHOST_LAYERS: u32 = 2;
   /// Cells that the reconstruction of one cell reads, the cell itself included.
   pub const STENCIL_WIDTH: u32 = 5;
@@ -222,7 +222,7 @@ multiply the bug-finding power of fuzzing and seeded simulation.
   - `assert!` at function boundaries, before loops and once per step. Length and range asserts
     before a loop are free or faster, because they let the compiler drop bounds checks.
   - `debug_assert!` only for per-cell checks inside hot loops in `kernels`.
-  - A per-pencil `assert!` backstop, such as "all finite, density > 0", written as a vectorisable
+  - A per-row `assert!` backstop, such as "all finite, density > 0", written as a vectorisable
     reduction.
 
   `[tidy:debug-assert-placement]` `[review]`
@@ -262,7 +262,7 @@ multiply the bug-finding power of fuzzing and seeded simulation.
   afterwards** (ADR-0003).
   - `kernels` is `#![no_std]` without `alloc`, so allocation there is a compile error.
     `[compiler]`
-  - Elsewhere, `Solver::init()` sizes every field, ghost layer, scratch pencil and output buffer
+  - Elsewhere, `Solver::init()` sizes every field, ghost layer, scratch row and output buffer
     once. `[review]`
   - The time loop allocates nothing. `[planned:alloc-after-init]`
 - **Storage that must not grow is `Box<[T]>`, not `Vec<T>`.** A boxed slice has no `push`, so the
@@ -324,39 +324,68 @@ finite-volume codes, and especially in agent-written ones.
 
 ### Conservation and form
 
-- **Updates are written in conservative flux-difference form**:
-  `u_next = u - (dt/dx) · (F_right − F_left)`, with exactly one flux per face, shared by its two
-  neighbouring cells. Discrete conservation then holds to round-off, and the references assert it.
-  `[planned:reference-suite]`
+- **Updates are written in conservative flux-difference form**, in area/volume form
+  `ū_i ← ū_i − (Δt/V_i) (A_{i+½} F_{i+½} − A_{i−½} F_{i−½})` (ADR-0035), which on a Cartesian
+  grid is `ū_i ← ū_i − (Δt/Δx) (F_{i+½} − F_{i−½})`, with exactly one flux per face, shared by
+  its two neighbouring cells. Discrete conservation then holds to round-off, and the references
+  assert it. `[planned:reference-suite]`
 
   ```rust excerpt=crates/kernels/src/update.rs
-  /// Applies the conservative update `u_next = u - (dt/dx) (F_right - F_left)` to one pencil.
+  /// Applies the conservative update `ū_i ← ū_i − (Δt/V_i) (A_{i+½} F_{i+½} − A_{i−½} F_{i−½})`
+  /// to one row, in place, for the sweep direction of `fluxes`.
   ///
-  /// `flux` holds one value per face, so it is one longer than `state`. Each face flux is used by
-  /// both of its neighbouring cells, so the total of `state_next` differs from the total of `state`
-  /// only by the two boundary fluxes: discrete conservation holds to round-off
-  /// (`TIGER_STYLE.md`, Conservation and form).
-  pub fn update_pencil(state: &[f64], flux: &[f64], dt_over_dx: f64, state_next: &mut [f64]) {
-      assert_eq!(flux.len(), state.len() + 1, "one flux per face");
-      assert_eq!(state_next.len(), state.len(), "state buffers must match");
-      assert!(dt_over_dx > 0.0, "time step must be positive");
-      assert!(dt_over_dx.is_finite(), "time step must be finite");
+  /// `state` holds the cells of the row that the sweep updates, from `sweep.cell_first` on along x,
+  /// and `fluxes` one face flux on each side of each of them. Each cell's change comes from
+  /// [`Coordinates::flux_change`]: in the area/volume form above, with `A` and `V` per unit of a
+  /// cross-section across the sweep, or in a form of the coordinates' own, as Cartesian's
+  /// `(Δt/Δxₐ) (F_{i+½} − F_{i−½})` (`crate::coordinates`).
+  ///
+  /// Conservation (`TIGER_STYLE.md`, Conservation and form): in a sweep along the row, each
+  /// interior flux is shared by the two cells beside its face, so `Σ V_i ū_i` over the row changes
+  /// only by `Δt A F` at the row's two ends, to round-off; with Cartesian coordinates `V_i` is a
+  /// constant and this is the row total. In a sweep across rows no flux is shared within the row:
+  /// each cell changes by its own flux difference, and the block's total is conserved when
+  /// neighbouring rows share the flux row between them (`FaceFluxes::across_rows`).
+  pub fn update_row<C: Coordinates>(
+      coordinates: &C,
+      sweep: Sweep,
+      fluxes: FaceFluxes<'_>,
+      state: &mut [f64],
+  ) {
+      let (direction, first) = (fluxes.direction, sweep.cell_first);
+      // `FaceFluxes` holds as many high faces as low ones.
+      assert_eq!(fluxes.low.len(), state.len(), "one flux per face: a low face for each cell");
+      assert!(sweep.time_step > 0.0, "time step must be positive");
+      assert!(sweep.time_step.is_finite(), "time step must be finite");
+      let count = CellCount::from_usize(state.len());
+      let end = first.along_x.value().checked_add(count.value());
+      assert!(end.is_some(), "the row's positions fit in u32 (ADR-0002): {first:?}, {count:?}");
+      let positions = [first.along_x, first.row.along_y, first.row.along_z];
+      let [position_normal, _, _] = direction.to_face_frame(positions);
+      assert!(position_normal.value() < u32::MAX, "the row's high faces fit in u32: {first:?}");
+      assert!(coordinates.face_area(direction, first) > 0.0, "a face area must be positive");
+      assert!(coordinates.cell_volume(direction, first) > 0.0, "a cell volume must be positive");
 
-      let cells = state_next.iter_mut().zip(state).zip(flux.array_windows::<2>());
-      for ((next, &current), &[flux_left, flux_right]) in cells {
-          *next = current - dt_over_dx * (flux_right - flux_left);
+      let cells = state.iter_mut().zip(fluxes.low).zip(fluxes.high).zip(count.indices());
+      for (((value, &flux_low), &flux_high), offset) in cells {
+          let along_x = CellIndex::new(first.along_x.value() + offset.value());
+          let cell = CellPosition { along_x, ..first };
+          let cell_fluxes = CellFluxes { flux_low, flux_high, time_step: sweep.time_step };
+          *value -= coordinates.flux_change(direction, cell, cell_fluxes);
       }
 
-      assert!(all_finite(state_next), "updated state must be finite; NaN is always a bug (ADR-0005)");
+      assert!(all_finite(state), "updated state must be finite; NaN is always a bug (ADR-0005)");
   }
   ```
 
-  This is `crates/kernels/src/update.rs`, the template to copy for a new kernel. It also shows
-  the kernel conventions:
-  - lengths asserted before the loop;
-  - no raw indexing (`array_windows` with array patterns, ADR-0003);
-  - primitive arguments instead of `&self`;
-  - a per-pencil backstop after the loop (ADR-0004);
+  This is `crates/kernels/src/update.rs`, the template to copy for a new kernel: a row kernel
+  (ADR-0043), which sweeps one row of a block along x, y or z in place. It also shows the kernel
+  conventions:
+  - lengths and arguments asserted before the loop;
+  - no raw indexing (zipped rows and typed indices, ADR-0043);
+  - a free function over rows, primitives and small `Copy` structs that name its arguments,
+    instead of `&self`, and generic over the coordinates;
+  - a per-row backstop after the loop (ADR-0004);
   - names with qualifiers last.
 
   Its tests show the test conventions: exact expected bits, a check that the solution moved
@@ -364,15 +393,19 @@ finite-volume codes, and especially in agent-written ones.
 
 ### Data access in kernels
 
-- **Kernels access data only through pencils, fixed-size states and typed gathers** (ADR-0003):
-  - `windows`, `array_windows` or `chunks_exact` over contiguous slices;
-  - `[f64; NVAR]` states with named accessors;
+- **Kernels access data only through row stencils, named state structs and typed gathers**
+  (ADR-0003, as amended by ADR-0043):
+  - rows of a block, each contiguous in i, zipped or read with `windows`, `array_windows` or
+    `chunks_exact`; a sweep across rows reads the neighbouring rows in place, never a copy;
+  - states with named fields, such as `Scalar { value }` in `kernels::advection`, for the
+    physics of one face;
   - `field[CellIndex]` gathers for indirect access.
 
   Raw slice indexing is denied. `[clippy:indexing_slicing]`
-- **Hot loops are free functions over slices and primitives, without `self`.** The compiler then
-  does not need to prove it can keep struct fields in registers, and a human reader can spot
-  redundant work more easily. This is TigerStyle's rule, and it matches the pencil design. `[review]`
+- **Hot loops are free functions over rows, primitives and small `Copy` structs, without `self`.**
+  The compiler then does not need to prove it can keep struct fields in registers, and a human
+  reader can spot redundant work more easily. This is TigerStyle's rule, and it matches the row
+  design. `[review]`
 
 ### Floating point
 
@@ -392,7 +425,7 @@ finite-volume codes, and especially in agent-written ones.
   - No iteration over `HashMap` or `HashSet`. `[clippy:iter_over_hash_type]`
     `[clippy:disallowed_types]`
 - **NaN is always a bug.** Every state, flux and time step is finite, and that is asserted
-  (per-step and per-pencil backstops, ADR-0004). Never test for NaN in order to skip or repair a
+  (per-step and per-row backstops, ADR-0004). Never test for NaN in order to skip or repair a
   value.
 - **No magic tolerances.** Every epsilon is a named constant whose doc comment says where it comes
   from (for example "relative change below round-off for 64-bit pressure"). Test tolerances live in
@@ -446,7 +479,7 @@ finite-volume codes, and especially in agent-written ones.
 - **Separate the control plane from the data plane.**
   - The control plane is the time loop, time-step control, boundary setup, I/O and diagnostics. It
     is assertion-dense.
-  - The data plane is the pencil kernels. Its assertions are batched per pencil and per step.
+  - The data plane is the row kernels. Its assertions are batched per row and per step.
 
   This separation is what makes heavy assertion safety cheap.
 - **Batch.** Give the CPU large, predictable chunks of work. The CPU should be a sprinter in the
@@ -575,7 +608,7 @@ finite-volume codes, and especially in agent-written ones.
   count times a unit is a size. Encode the difference in the type, or at least in the name.
   `[review]`
 - **Interior and ghost ranges come from helpers, never from arithmetic in the caller.** Per
-  dimension, a pencil has `GHOST_LAYERS + interior + GHOST_LAYERS` cells and `interior + 1`
+  dimension, a block has `GHOST_LAYERS + interior + GHOST_LAYERS` cells and `interior + 1`
   interior faces. Write these relations once and assert them at compile time where possible.
   `[review]`
 - **Show your intent in integer division.** No `/` or `%` on integers: call the function that
