@@ -1,9 +1,11 @@
 // UI test for `nami_test_gate_in_body`: a `test` predicate inside a function that is not test
-// code fires, as an attribute or as a `cfg!`, also inside another macro's call and in methods;
-// one in test code, one outside a function body, and other predicates do not.
+// code fires, as an attribute, a `cfg_attr` that applies a `cfg`, or a `cfg!`, also inside
+// another macro's call, in methods, closures, nested functions and items, and under a `cfg`
+// that also builds outside tests; one in test code, one outside a function body, other
+// predicates, and a `cfg_attr` that applies no `cfg` do not.
 
-// Fires four times: a condition, a statement built only for tests, a `cfg!` inside another
-// macro's call, and a match arm.
+// Fires five times: a condition, a statement built only for tests, a `cfg!` inside another
+// macro's call, a match arm, and an attribute inside another macro's call.
 fn step(value: u32) -> u32 {
     if cfg!(test) {
         return 0;
@@ -16,7 +18,40 @@ fn step(value: u32) -> u32 {
         7 => 8,
         _ => value,
     };
+    println!("{}", {
+        #[cfg(test)]
+        let next = 0;
+        next
+    });
     next + u32::try_from(shown.len()).unwrap_or(0)
+}
+
+struct Point {
+    across: u32,
+    along: u32,
+}
+
+// Fires seven times: an expression statement, two fields, a closure, a nested function, an item,
+// and a `cfg_attr` that applies a `cfg`.
+fn shapes(value: u32) -> Point {
+    #[cfg(test)]
+    println!("testing");
+    let point = Point {
+        #[cfg(not(test))]
+        across: value,
+        #[cfg(test)]
+        across: 0,
+        along: value,
+    };
+    let doubled = |number: u32| if cfg!(test) { number } else { number * 2 };
+    fn nested() -> bool {
+        cfg!(test)
+    }
+    #[cfg(test)]
+    struct Probe;
+    #[cfg_attr(test, cfg(any()))]
+    let along = doubled(point.along);
+    Point { across: point.across, along: along + u32::from(nested()) }
 }
 
 struct Counter;
@@ -36,6 +71,33 @@ trait Gate {
 }
 
 impl Gate for Counter {}
+
+// Fires: `any(test, unix)` also builds outside tests, so the function is not test code.
+#[cfg(any(test, unix))]
+fn shipped_on_unix() -> bool {
+    cfg!(test)
+}
+
+// Fires: so does `any(test, feature = "x")`.
+#[cfg(any(test, feature = "x"))]
+fn shipped_with_feature() -> bool {
+    cfg!(test)
+}
+
+// Does not fire: `all(test, unix)` implies `test`, so the function is test code.
+#[cfg(all(test, unix))]
+fn testing_on_unix() -> bool {
+    cfg!(test)
+}
+
+// Does not fire: a `cfg_attr` that applies no `cfg` changes attributes only.
+fn hinted() -> u32 {
+    #[cfg_attr(test, inline)]
+    fn inner() -> u32 {
+        1
+    }
+    inner()
+}
 
 // Does not fire: other predicates.
 fn platform() -> bool {
@@ -76,5 +138,17 @@ mod tests {
 
 fn main() {
     let counter = Counter;
-    println!("{} {} {} {} {}", step(1), counter.next(), counter.open(), platform(), TESTING);
+    let point = shapes(2);
+    println!(
+        "{} {} {} {} {} {} {} {} {}",
+        step(1),
+        counter.next(),
+        counter.open(),
+        shipped_on_unix(),
+        platform(),
+        TESTING,
+        hinted(),
+        point.across,
+        point.along
+    );
 }

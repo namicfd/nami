@@ -1,6 +1,8 @@
 // UI test for `nami_constant_eq`: a method of a hand-written `PartialEq`, `PartialOrd` or `Ord`
-// that reads none of its parameters fires; one that reads its operands, one that reads only one
-// (a known gap), a derived one, and another trait's method do not.
+// fires when it reads none of its parameters, when it leaves one of two operands of one type
+// unread, or when every way out is the same constant, also in an `impl` that a `macro_rules!`
+// writes; one that reads its operands, one with two different exits, a derived one, and another
+// trait's method do not.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -50,7 +52,7 @@ impl Ord for Flat {
     }
 }
 
-// Fires: a comparison with another type.
+// Fires: a comparison with another type that reads neither operand.
 struct Real(u32);
 
 impl PartialEq<u32> for Real {
@@ -66,12 +68,67 @@ impl PartialEq for Real {
     }
 }
 
-// Does not fire: reads one operand only (a known gap).
+// Fires: reads one of two operands of one type.
 struct Half(u32);
 
 impl PartialEq for Half {
     fn eq(&self, _other: &Self) -> bool {
         self.0 == 0
+    }
+}
+
+// Fires: the typo that compares `self` with itself.
+struct Typo(u32);
+
+impl PartialEq for Typo {
+    fn eq(&self, _other: &Self) -> bool {
+        self.0 == self.0
+    }
+}
+
+// Fires: reads the operand only to throw it away, and returns a constant.
+struct Discard(u32);
+
+impl PartialEq for Discard {
+    fn eq(&self, other: &Self) -> bool {
+        let _ = (self, other);
+        true
+    }
+}
+
+// Fires: an `impl` that a `macro_rules!` writes.
+macro_rules! constant_eq {
+    ($name:ident) => {
+        impl PartialEq for $name {
+            fn eq(&self, _other: &Self) -> bool {
+                true
+            }
+        }
+    };
+}
+
+struct Written(u32);
+
+constant_eq!(Written);
+
+// Does not fire: two different exits, one of which reads the operands.
+struct Early(u32, u32);
+
+impl PartialEq for Early {
+    fn eq(&self, other: &Self) -> bool {
+        if self.0 != other.0 {
+            return false;
+        }
+        self.1 == other.1
+    }
+}
+
+// Does not fire: a body without statements whose tail differs from its `return`.
+struct Tail(u32);
+
+impl PartialEq for Tail {
+    fn eq(&self, other: &Self) -> bool {
+        if self.0 == other.0 { return true } else { false }
     }
 }
 
@@ -97,6 +154,11 @@ fn main() {
         Real(1) == 1,
         Real(1) == Real(2),
         Half(1) == Half(2),
+        Typo(1) == Typo(2),
+        Discard(1) == Discard(2),
+        Written(1) == Written(2),
+        Early(1, 2) == Early(1, 3),
+        Tail(1) == Tail(2),
         Derived == Derived,
     ];
     println!("{compared:?} {}", Shown);

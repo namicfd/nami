@@ -1,5 +1,5 @@
 error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
-  --> $DIR/test_gate_in_body.rs:8:8
+  --> $DIR/test_gate_in_body.rs:10:8
    |
 LL |     if cfg!(test) {
    |        ^^^^^^^^^^
@@ -7,34 +7,94 @@ LL |     if cfg!(test) {
    = note: `#[deny(nami_test_gate_in_body)]` on by default
 
 error: the attribute gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
-  --> $DIR/test_gate_in_body.rs:11:5
+  --> $DIR/test_gate_in_body.rs:13:5
    |
 LL |     #[cfg(test)]
    |     ^^^^^^^^^^^^
 
 error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
-  --> $DIR/test_gate_in_body.rs:13:31
+  --> $DIR/test_gate_in_body.rs:15:31
    |
 LL |     let shown = format!("{}", cfg!(any(test, miri)));
    |                               ^^^^^^^^^^^^^^^^^^^^^
 
 error: the attribute gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
-  --> $DIR/test_gate_in_body.rs:15:9
+  --> $DIR/test_gate_in_body.rs:17:9
    |
 LL |         #[cfg(not(test))]
    |         ^^^^^^^^^^^^^^^^^
 
+error: the attribute gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:22:9
+   |
+LL |         #[cfg(test)]
+   |         ^^^^^^^^^^^^
+
+error: the attribute gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:37:5
+   |
+LL |     #[cfg(test)]
+   |     ^^^^^^^^^^^^
+
+error: the attribute gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:40:9
+   |
+LL |         #[cfg(not(test))]
+   |         ^^^^^^^^^^^^^^^^^
+
+error: the attribute gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:42:9
+   |
+LL |         #[cfg(test)]
+   |         ^^^^^^^^^^^^
+
 error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
-  --> $DIR/test_gate_in_body.rs:27:9
+  --> $DIR/test_gate_in_body.rs:46:36
+   |
+LL |     let doubled = |number: u32| if cfg!(test) { number } else { number * 2 };
+   |                                    ^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:48:9
+   |
+LL |         cfg!(test)
+   |         ^^^^^^^^^^
+
+error: the attribute gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:50:5
+   |
+LL |     #[cfg(test)]
+   |     ^^^^^^^^^^^^
+
+error: the attribute gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:52:5
+   |
+LL |     #[cfg_attr(test, cfg(any()))]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:62:9
    |
 LL |         cfg!(all(test, unix))
    |         ^^^^^^^^^^^^^^^^^^^^^
 
 error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
-  --> $DIR/test_gate_in_body.rs:34:9
+  --> $DIR/test_gate_in_body.rs:69:9
    |
 LL |         cfg!(test)
    |         ^^^^^^^^^^
 
-error: aborting due to 6 previous errors
+error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:78:5
+   |
+LL |     cfg!(test)
+   |     ^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:84:5
+   |
+LL |     cfg!(test)
+   |     ^^^^^^^^^^
+
+error: aborting due to 16 previous errors
 

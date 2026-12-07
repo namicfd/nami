@@ -1,6 +1,7 @@
 //! The dylint library of nami: rules that need the compiler's types and name resolution (ADR-0006).
 //!
-//! - `nami_constant_eq`: no hand-written comparison that reads none of its parameters (ADR-0033).
+//! - `nami_constant_eq`: no hand-written comparison whose result cannot depend on what it compares
+//!   (ADR-0033).
 //! - `nami_float_reduction`: no naive float sums outside test code (ADR-0005).
 //! - `nami_recursion`: no function may reach itself through calls (ADR-0006).
 //! - `nami_same_type_params`: no two adjacent parameters of the same scalar type or newtype
@@ -44,19 +45,23 @@ dylint_linting::declare_lint! {
     ///
     /// Reports a method of a hand-written `impl` of `PartialEq`, `PartialOrd` or `Ord` whose
     /// body reads none of its parameters, `self` included, such as
-    /// `fn eq(&self, other: &Self) -> bool { true }`. An `impl` that a derive or another macro
-    /// writes is not read. Not seen, and for review: a body that reads a parameter and still
-    /// returns a constant (`{ let _ = other; true }`), one that reads only one operand, and
-    /// comparisons outside these traits.
+    /// `fn eq(&self, other: &Self) -> bool { true }`; whose operands have one type and whose
+    /// body leaves one of them unread, as in the typo `self.0 == self.0`; or whose every way
+    /// out, the tail and each `return`, is the same constant, as in `{ let _ = other; true }`.
+    /// An `impl` that a derive writes is not read; one that a `macro_rules!` writes is. Not
+    /// seen, and for review: a body that reads both operands and still returns a constant in
+    /// another form (`{ self.ready || true }`), one that reads one operand of two of different
+    /// types, and comparisons outside these traits.
     ///
     /// ### Why is this bad?
     ///
-    /// The comparison gives the same answer for every pair of values, so a test that compares
-    /// them, such as `assert_eq!`, passes, or fails, whatever the values are: it proves nothing
-    /// (ADR-0033). Compare the fields, or derive the trait.
+    /// The comparison gives the same answer for every pair of values, or, when it leaves one
+    /// operand unread, breaks the trait's symmetry or antisymmetry. Either way a test that
+    /// compares the values, such as `assert_eq!`, proves nothing (ADR-0033). Compare the
+    /// fields, or derive the trait.
     pub NAMI_CONSTANT_EQ,
     Deny,
-    "comparison `impl` that reads none of its parameters (ADR-0033)"
+    "comparison `impl` whose result cannot depend on what it compares (ADR-0033)"
 }
 
 dylint_linting::declare_lint_pass!(NamiConstantEq => [NAMI_CONSTANT_EQ]);
@@ -185,12 +190,16 @@ dylint_linting::declare_lint! {
     ///
     /// Reports, inside the body of a function that is not test code, an attribute `cfg` whose
     /// predicate names `test` (`#[cfg(test)]`, `#[cfg(not(test))]`) on a statement, an
-    /// expression, an item, a match arm or a field, and a call `cfg!(..)` whose predicate names
-    /// `test`, also inside the tokens of another macro's call (`assert!(!cfg!(test))`). Test
-    /// code is a `#[test]` function, and anything under an attribute `cfg` whose predicate names
-    /// `test`. It reads the code before macro expansion, where `cfg` has removed nothing yet.
-    /// Not seen, and for review: a `test` predicate outside a function body, `cfg_attr(test,
-    /// ..)`, a `cfg!` that a `macro_rules!` body writes, and code that a macro expands to.
+    /// expression, an item, a match arm or a field; a `cfg_attr` that names `test` and applies
+    /// a `cfg` (`#[cfg_attr(test, cfg(any()))]`); and a call `cfg!(..)` whose predicate names
+    /// `test`. A `cfg!` or a `#[cfg(..)]` that names `test` inside the tokens of another
+    /// macro's call (`assert!(!cfg!(test))`) is reported too. Test code is a `#[test]` function,
+    /// and anything under a `cfg` whose predicate implies `test` (`test`, `all(test, unix)`),
+    /// but not under one that also builds outside tests (`any(test, unix)`). It reads the code
+    /// before macro expansion, where `cfg` has removed nothing yet. Not seen, and for review: a
+    /// `test` predicate outside a function body or on a parameter, a `cfg_attr` that applies
+    /// no `cfg`, a `cfg!` that a `macro_rules!` body writes, and code that a macro expands to.
+    /// A module in a file of its own below an inline test module is linted as code that ships.
     ///
     /// ### Why is this bad?
     ///
