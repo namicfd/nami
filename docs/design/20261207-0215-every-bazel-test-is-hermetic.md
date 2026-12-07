@@ -39,9 +39,10 @@ only in review (ADR-20261206-1406, Enforcement).
    `no-remote-cache`, `no-cache`, `external`, `local`, `no-sandbox` or `requires-network`, and
    no rule sets `local = True`, taskui's tests included. No flag in those files undoes the same:
    none sets `--spawn_strategy`, `--strategy`, `--strategy_regexp` or `--test_strategy` to
-   `local` or `standalone`, and none turns `--incompatible_strict_action_env` off. A bazelrc
-   imports only files of the checkout that the guard reads, or the machine-local
-   `.bazelrc.local` that `bazel/bazel.sh` writes.
+   `local` or `standalone`, none adds a banned tag through `--modify_execution_info`, and none
+   turns `--incompatible_strict_action_env` off. A bazelrc's `import` or `try-import`, and a
+   `--bazelrc` startup flag, name only a bazelrc of the checkout that the guard reads, or the
+   machine-local `.bazelrc.local` that `bazel/bazel.sh` writes.
 2. **Pinned distro packages, the loaded lavapipe driver included, count as pinned tools under
    ADR-20261204-1031 point 2.**
 3. **Every test runs through a hermetic wrapper,** as ADR-20261206-1406 point 3 decided, not
