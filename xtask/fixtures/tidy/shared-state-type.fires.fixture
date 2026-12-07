@@ -9,3 +9,14 @@ struct Run {
     mesh: Rc<std::cell::RefCell<[f64; 4]>>,
     cells: Arc<Mutex<u32>>,
 }
+
+/// A step count that readers share behind a lock.
+struct Steps {
+    taken: std::sync::RwLock<u32>,
+}
+
+/// A table filled once, on first use, and shared by every caller.
+static COEFFICIENTS: std::sync::OnceLock<[f64; 4]> = std::sync::OnceLock::new();
+
+/// A grid spacing computed on first use, and shared by every caller.
+static SPACING: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| 0.5);

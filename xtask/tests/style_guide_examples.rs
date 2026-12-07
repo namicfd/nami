@@ -181,10 +181,10 @@ fn every_code_block_passes_the_gate() {
     }
     let shows_update = |block: &&Block| {
         let is_update = matches!(kind(block), Ok(Kind::Excerpt("crates/kernels/src/update.rs")));
-        is_update && block.text.contains("pub fn update_pencil")
+        is_update && block.text.contains("pub fn update_row")
     };
     let update = blocks.iter().filter(shows_update).count();
-    assert_eq!(update, 1, "{STYLE_GUIDE} shows `update_pencil` as an excerpt of its source");
+    assert_eq!(update, 1, "{STYLE_GUIDE} shows `update_row` as an excerpt of its source");
     assert!(!examples.is_empty(), "{STYLE_GUIDE} has complete examples to compile");
     problems.extend(tidy_problems(&examples));
     problems.extend(compiler_problems(&root, &examples, "guide"));
@@ -265,14 +265,14 @@ fn excerpts_must_equal_their_source() {
     let root = xtask::workspace_root();
     let source = read(&root.join("crates/kernels/src/update.rs"));
     let lines: Vec<&str> = source.lines().collect();
-    let found = lines.iter().position(|line| line.starts_with("pub fn update_pencil"));
-    let function = found.expect("update.rs defines update_pencil");
+    let found = lines.iter().position(|line| line.starts_with("pub fn update_row"));
+    let function = found.expect("update.rs defines update_row");
     let copied =
         lines.iter().skip(function).take(3).fold(String::new(), |text, line| text + line + "\n");
     let mut block = block_with_label("rust excerpt=crates/kernels/src/update.rs");
     block.text = copied;
     assert_eq!(excerpt_problem(&root, &block, "crates/kernels/src/update.rs"), None);
-    block.text = block.text.replacen("assert_eq!", "assert!", 1);
+    block.text = block.text.replacen("coordinates", "coordinate", 1);
     let drifted = excerpt_problem(&root, &block, "crates/kernels/src/update.rs");
     assert!(drifted.is_some_and(|problem| problem.contains("is not a copy")), "a changed line");
     let comments = Block { text: "/// a\n// b\n/// c\n".to_owned(), ..block_with_label("rust") };

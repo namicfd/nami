@@ -11,14 +11,15 @@
 //!
 //! Run the tests with `--nocapture` to print every result as hex bits.
 
-use std::mem::swap;
-
+use base::index::CellIndex;
+use base::rows::RowPosition;
+use kernels::coordinates::{Cartesian, CellPosition};
 use kernels::math::sqrt;
 use kernels::reduce::{sum_compensated, sum_fixed};
-use kernels::update::update_pencil;
+use kernels::update::{FaceFluxes, Sweep, update_row};
 
-/// One pencil of the probe: 125 chunks of `sum_fixed`'s 8 lanes and a remainder of 3.
-type Pencil = [f64; 1003];
+/// The cells of the probe, one row: 125 chunks of `sum_fixed`'s 8 lanes and a remainder of 3.
+type Cells = [f64; 1003];
 
 /// Golden bits of `sum_fixed` over [`inputs`].
 const SUM_FIXED: u64 = 0x40E7_8207_A453_DED6;
@@ -41,7 +42,7 @@ const STEPS: u32 = 100;
 const COURANT: f64 = 0.3;
 
 /// The fixed inputs: alternating signs and magnitudes from 0.17 to about 480, none exact.
-fn inputs() -> Pencil {
+fn inputs() -> Cells {
     let mut values = [0.0_f64; 1003];
     let mut index = 0.0_f64;
     let mut sign = 1.0_f64;
@@ -88,18 +89,21 @@ fn check(name: &str, result: Bits) {
     assert_eq!(bits, golden, "{name}: {bits:#018x}, golden {golden:#018x}: the build changed it");
 }
 
-/// Advects `state` with periodic upwind fluxes at unit velocity for [`STEPS`] steps.
-fn advect(mut state: Pencil) -> Pencil {
+/// Advects `state` with periodic upwind fluxes at unit velocity for [`STEPS`] steps, as one row
+/// along x of unit spacing, so that each step's `Δt/Δx` is [`COURANT`] exactly.
+fn advect(mut state: Cells) -> Cells {
+    let coordinates = Cartesian::new([1.0; 3]);
+    let row = RowPosition { along_y: CellIndex::new(0), along_z: CellIndex::new(0) };
+    let sweep =
+        Sweep { time_step: COURANT, cell_first: CellPosition { row, along_x: CellIndex::new(0) } };
     let mut flux = [0.0_f64; 1004];
-    let mut state_next = [f64::NAN; 1003];
     for _ in 0..STEPS {
         let (inflow, faces) = flux.split_first_mut().expect("the flux has faces");
-        *inflow = *state.last().expect("the pencil has cells");
+        *inflow = *state.last().expect("the row has cells");
         for (face, &cell) in faces.iter_mut().zip(&state) {
             *face = cell;
         }
-        update_pencil(&state, &flux, COURANT, &mut state_next);
-        swap(&mut state, &mut state_next);
+        update_row(&coordinates, sweep, FaceFluxes::along_row(&flux), &mut state);
     }
     assert!(state.iter().all(|value| value.is_finite()), "the advected state must be finite");
     state
@@ -148,7 +152,7 @@ fn mul_add_is_fused_only_where_written() {
 // Goal: a hundred conservative updates keep the inputs' compensated total bit for bit, and
 // give the same state and the same total in every build. The flux differences telescope, so
 // the total is conserved exactly in exact arithmetic and up to rounding in floating point;
-// its bits equal the inputs' for these inputs, `COURANT` and `STEPS`, `update_pencil`'s
+// its bits equal the inputs' for these inputs, `COURANT` and `STEPS`, `update_row`'s
 // operation order and `advect`'s flux construction. A mismatch is never fixed with a tolerance
 // or by editing this assertion alone: find what changed the total.
 #[test]
