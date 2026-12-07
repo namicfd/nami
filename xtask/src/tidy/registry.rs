@@ -205,28 +205,29 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "assertion-shape",
         kind: RuleKind::Source,
-        summary: "No `assert!` has a condition `a == b`, `a != b` or `a && b`: write \
-                  `assert_eq!`, `assert_ne!` or one assertion per condition.",
-        detail: "Parses the condition of every `assert!`, whatever its path, and reads the \
-                 operator at its top, so `assert!(!(a && b))` and a disjunction of comparisons \
-                 are not reported. A comparison with a float literal on either side, such as \
-                 `assert!(x == 0.0)` or `assert!(x != -1.0)`, is not reported: it is \
-                 left to `clippy::float_cmp`, which allows 0.0 and infinities as sentinels. The \
-                 rule sees no types, so it does report \
-                 `==` or `!=` between two float values that are not literals, and its message \
+        summary: "No `assert!` or `debug_assert!` has a condition `a == b`, `a != b` or \
+                  `a && b`: write `assert_eq!`, `assert_ne!` or one assertion per condition, \
+                  or their `debug_` forms.",
+        detail: "Parses the condition of every `assert!` and `debug_assert!`, whatever its \
+                 path, and reads the operator at its top, so `assert!(!(a && b))` and a \
+                 disjunction of comparisons are not reported. A comparison with a float literal \
+                 on either side, such as `assert!(x == 0.0)` or `assert!(x != -1.0)`, is not \
+                 reported: it is left to `clippy::float_cmp`, which allows 0.0 and infinities \
+                 as sentinels. The rule sees no types, so it does report `==` or `!=` between \
+                 two float values that are not literals, and its message \
                  says to compare floats within a named tolerance, because `float_cmp` does not \
                  look inside `assert_eq!`. Exempt: const contexts (constants, statics, \
                  `const fn` bodies and `const` blocks), where `assert_eq!` cannot run, and \
-                 `lints/ui/`, whose files are compiler test input. It also reads an `assert!` \
+                 `lints/ui/`, whose files are compiler test input. It also reads an assertion \
                  inside another macro's tokens, such as a `macro_rules!` body or a closure in \
                  another `assert!`'s condition, where a metavariable `$a` reads as `a` and a \
                  repetition with a separator, at any depth, reads as written out twice: \
                  `assert!($($c)&&+)` is a conjunction, but not when a logical or joins it to \
                  the rest of the condition, and `assert!($x == [$($e),*])` an equality. Not \
-                 read: `debug_assert!`, a condition that does not parse as an expression, such \
-                 as a repetition whose operator an `=` joins, `$($c)*==1`, a condition \
-                 bound to a name first, as in `let both = a && b; assert!(both)`, and an \
-                 `assert!` inside a macro's tokens spelt as a raw identifier, `r#assert!`.",
+                 read: a condition that does not parse as an expression, such as a repetition \
+                 whose operator an `=` joins, `$($c)*==1`, a condition bound to a name first, \
+                 as in `let both = a && b; assert!(both)`, and an assertion inside a macro's \
+                 tokens spelt as a raw identifier, `r#assert!`.",
         reference: "TIGER_STYLE.md, Assertions",
     },
     Rule {

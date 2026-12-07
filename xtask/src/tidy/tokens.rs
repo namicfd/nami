@@ -112,7 +112,17 @@ const ASSERTION_SHAPE: &str = "assertion-shape";
 /// Files that `assertion-shape` skips: compiler test input, whose code is part of the case.
 const ASSERTION_SHAPE_EXEMPT: &str = "lints/ui";
 
-/// What is wrong with the condition of an `assert!`.
+/// The assertion macros whose conditions `assertion-shape` reads: the style guide's assertion
+/// rules hold for `debug_assert!`, the form of `crates/kernels`' per-cell checks, as for
+/// `assert!`.
+const ASSERTION_MACROS: [&str; 2] = ["assert", "debug_assert"];
+
+/// The name in [`ASSERTION_MACROS`] that `name` is, if it is one.
+fn assertion_macro(name: &Ident) -> Option<&'static str> {
+    ASSERTION_MACROS.into_iter().find(|&assertion| name == assertion)
+}
+
+/// What is wrong with the condition of an `assert!` or a `debug_assert!`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AssertionShape {
     /// `a == b`, which `assert_eq!` says better.
@@ -124,21 +134,22 @@ pub(crate) enum AssertionShape {
 }
 
 impl AssertionShape {
-    /// The fix that the report names.
-    const fn fix(self) -> &'static str {
+    /// The fix that the report names, for an assertion written with the macro `name`, one of
+    /// [`ASSERTION_MACROS`].
+    fn fix(self, name: &str) -> String {
+        assert!(ASSERTION_MACROS.contains(&name), "the fix names an assertion macro: {name}");
+        let compared = |suffix: &str| {
+            format!(
+                "write `{name}_{suffix}!(a, b, ..)`, which prints both sides. If the sides are \
+                 floats, compare within a named tolerance instead: `{name}_{suffix}!` is only \
+                 for an exact sentinel or a bitwise determinism test"
+            )
+        };
         match self {
-            Self::Equality => {
-                "write `assert_eq!(a, b, ..)`, which prints both sides. If the sides are \
-                 floats, compare within a named tolerance instead: `assert_eq!` is only for \
-                 an exact sentinel or a bitwise determinism test"
-            }
-            Self::Inequality => {
-                "write `assert_ne!(a, b, ..)`, which prints both sides. If the sides are \
-                 floats, compare within a named tolerance instead: `assert_ne!` is only for \
-                 an exact sentinel or a bitwise determinism test"
-            }
+            Self::Equality => compared("eq"),
+            Self::Inequality => compared("ne"),
             Self::Conjunction => {
-                "write one assertion per condition, which says which of them failed"
+                format!("write one `{name}!` per condition, which says which of them failed")
             }
         }
     }
@@ -169,28 +180,35 @@ pub(crate) fn assertion_shape(arguments: TokenStream) -> Option<AssertionShape> 
     }
 }
 
-/// Every `assert!` inside the tokens of a macro, at any depth, as the line of its `!` and its
-/// shape problem: syn keeps a macro's arguments and a `macro_rules!` body as tokens, so the
-/// syntax walk does not see them. Their conditions are read as [`macro_assertion_shape`] says.
+/// Every `assert!` and `debug_assert!` inside the tokens of a macro, at any depth, as the line
+/// of its `!`, its name and its shape problem: syn keeps a macro's arguments and a `macro_rules!`
+/// body as tokens, so the syntax walk does not see them. Their conditions are read as
+/// [`macro_assertion_shape`] says.
 #[must_use]
-pub(crate) fn nested_assertion_shapes(tokens: TokenStream) -> Vec<(u32, AssertionShape)> {
+pub(crate) fn nested_assertion_shapes(
+    tokens: TokenStream,
+) -> Vec<(u32, &'static str, AssertionShape)> {
     let mut found = Vec::new();
     for sequence in sequences(tokens) {
         for window in sequence.array_windows::<3>() {
             let [TokenTree::Ident(name), bang, TokenTree::Group(arguments)] = window else {
                 continue;
             };
-            if name != "assert" || !is_punct(bang, '!') {
+            let Some(assertion) = assertion_macro(name) else {
+                continue;
+            };
+            if !is_punct(bang, '!') {
                 continue;
             }
             let Some(shape) = macro_assertion_shape(&arguments.stream()) else {
                 continue;
             };
-            let line = u32::try_from(bang.span().start().line);
-            found.push((line.expect("source files have fewer than 2^32 lines"), shape));
+            let start = bang.span().start().line;
+            let line = u32::try_from(start).expect("source files have fewer than 2^32 lines");
+            found.push((line, assertion, shape));
         }
     }
-    assert!(found.iter().all(|&(line, _)| line > 0), "lines count from 1");
+    assert!(found.iter().all(|&(line, _, _)| line > 0), "lines count from 1");
     found
 }
 
@@ -322,9 +340,9 @@ fn is_float_literal(expression: &Expr) -> bool {
     matches!(operand, Expr::Lit(literal) if matches!(literal.lit, Lit::Float(_)))
 }
 
-/// Reports every `assert!` in `file` whose condition has an [`AssertionShape`] problem, except
-/// in const contexts, where `assert_eq!` cannot run, and in `lints/ui/`. An `assert!` inside a
-/// macro's tokens counts too ([`nested_assertion_shapes`]).
+/// Reports every `assert!` and `debug_assert!` in `file` whose condition has an
+/// [`AssertionShape`] problem, except in const contexts, where `assert_eq!` cannot run, and in
+/// `lints/ui/`. An assertion inside a macro's tokens counts too ([`nested_assertion_shapes`]).
 #[must_use]
 pub(crate) fn assertion_shapes(path: &Path, file: &syn::File) -> Vec<Violation> {
     if path.starts_with(ASSERTION_SHAPE_EXEMPT) {
@@ -336,8 +354,8 @@ pub(crate) fn assertion_shapes(path: &Path, file: &syn::File) -> Vec<Violation> 
     let violations: Vec<Violation> = finder
         .found
         .iter()
-        .map(|&(line, shape)| {
-            let message = format!("{} (TIGER_STYLE.md, Assertions)", shape.fix());
+        .map(|&(line, assertion, shape)| {
+            let message = format!("{} (TIGER_STYLE.md, Assertions)", shape.fix(assertion));
             Violation::new(path, line, ASSERTION_SHAPE, message)
         })
         .collect();
@@ -345,13 +363,14 @@ pub(crate) fn assertion_shapes(path: &Path, file: &syn::File) -> Vec<Violation> 
     violations
 }
 
-/// Finds the `assert!` invocations whose condition has a shape problem, outside const contexts.
+/// Finds the `assert!` and `debug_assert!` invocations whose condition has a shape problem,
+/// outside const contexts.
 struct AssertionFinder {
     /// Depth of const contexts around the current node: constants, statics, `const fn` bodies
     /// and `const` blocks.
     const_depth: u32,
-    /// The line of each problem, and the problem.
-    found: Vec<(u32, AssertionShape)>,
+    /// The line of each problem, the assertion macro's name, and the problem.
+    found: Vec<(u32, &'static str, AssertionShape)>,
 }
 
 impl AssertionFinder {
@@ -368,13 +387,14 @@ impl AssertionFinder {
 
 impl<'ast> Visit<'ast> for AssertionFinder {
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
-        let is_assert = node.path.segments.last().is_some_and(|last| last.ident == "assert");
-        if is_assert
+        let assertion = node.path.segments.last().and_then(|last| assertion_macro(&last.ident));
+        if let Some(name) = assertion
             && self.const_depth == 0
             && let Some(shape) = assertion_shape(node.tokens.clone())
         {
-            let line = u32::try_from(node.bang_token.span.start().line);
-            self.found.push((line.expect("source files have fewer than 2^32 lines"), shape));
+            let start = node.bang_token.span.start().line;
+            let line = u32::try_from(start).expect("source files have fewer than 2^32 lines");
+            self.found.push((line, name, shape));
         }
         if self.const_depth == 0 {
             self.found.extend(nested_assertion_shapes(node.tokens.clone()));
@@ -709,11 +729,11 @@ mod tests {
         shape_lines_at("xtask/src/a.rs", &format!("fn a() {{\n{body}\n}}\n"))
     }
 
-    // Goal: an `assert!` whose condition is `==`, `!=` or `&&` at the top is reported, on the
-    // line of its `!`, with the fix that suits its operator, also inside a macro's tokens, where
-    // `$a` reads as `a`, a literal `'$'` stays, and a repetition with a separator, at any depth,
-    // reads as written out twice, so one joined by `&&` is a conjunction unless `||` is the top
-    // operator, and `[$($e),*]` is an array.
+    // Goal: an `assert!` or a `debug_assert!` whose condition is `==`, `!=` or `&&` at the top
+    // is reported, on the line of its `!`, with the fix that suits its operator, also inside a
+    // macro's tokens, where `$a` reads as `a`, a literal `'$'` stays, and a repetition with a
+    // separator, at any depth, reads as written out twice, so one joined by `&&` is a
+    // conjunction unless `||` is the top operator, and `[$($e),*]` is an array.
     #[test]
     fn assertion_shape_rule_fires() {
         let shape = |text: &str| assertion_shape(text.parse().unwrap());
@@ -732,7 +752,11 @@ mod tests {
         assert_eq!(shape("$a == $b"), None, "a condition that does not parse");
         assert_eq!(shape_lines("    assert!(a && b);"), [2]);
         assert_eq!(shape_lines("    core::assert!(\n        a == b,\n    );"), [2]);
-        assert_eq!(shape_lines("    debug_assert!(a && b);\n    assert_eq!(a, b);"), []);
+        assert_eq!(shape_lines("    debug_assert!(a && b);\n    assert_eq!(a, b);"), [2]);
+        assert_eq!(shape_lines("    core::debug_assert!(a != b, \"m\");"), [2]);
+        assert_eq!(shape_lines("    debug_assert_eq!(a, b);\n    assert_ne!(a, b);"), []);
+        let debug_rules = "macro_rules! m {\n    ($a:expr) => { debug_assert!($a == 1); };\n}\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", debug_rules), [2], "a debug_assert! in one");
         assert_eq!(shape_lines("    let f = |x| { assert!(x != 1); };"), [2], "in a closure");
         assert_eq!(shape_lines("    m!(1, assert!(a && b));"), [2], "in a macro's arguments");
         let inner = "    assert!(f(|x| {\n        assert!(x != 1);\n        x\n    }));";
@@ -764,6 +788,26 @@ mod tests {
         assert_eq!(in_groups, [3, 4], "repetitions inside groups are written out too");
         let sign = "macro_rules! m {\n    ($a:expr) => { assert!($a != '$', \"m\"); };\n}\n";
         assert_eq!(shape_lines_at("xtask/src/a.rs", sign), [2], "a literal `'$'` stays");
+    }
+
+    // Goal: the fix names the macro that the assertion uses: `assert_eq!` for an `assert!`,
+    // `debug_assert_ne!` for a `debug_assert!`, and one `debug_assert!` per condition.
+    #[test]
+    fn assertion_shape_fix_names_the_macro() {
+        let messages = |body: &str| -> Vec<String> {
+            let text = format!("fn a() {{\n{body}\n}}\n");
+            let file = syn::parse_file(&text).unwrap();
+            let violations = assertion_shapes(Path::new("xtask/src/a.rs"), &file);
+            violations.into_iter().map(|violation| violation.message).collect()
+        };
+        let plain = messages("    assert!(a == b);");
+        assert!(plain[0].starts_with("write `assert_eq!(a, b, ..)`"), "{plain:?}");
+        let debug = messages("    debug_assert!(a != b);\n    debug_assert!(a && b);");
+        assert!(debug[0].starts_with("write `debug_assert_ne!(a, b, ..)`"), "{debug:?}");
+        assert!(debug[0].contains("`debug_assert_ne!` is only"), "{debug:?}");
+        assert!(debug[1].starts_with("write one `debug_assert!` per condition"), "{debug:?}");
+        let nested = messages("    m!(debug_assert!(a == b));");
+        assert!(nested[0].starts_with("write `debug_assert_eq!"), "{nested:?}");
     }
 
     // Goal: const contexts, where `assert_eq!` cannot run, and `lints/ui/` are exempt, and the
