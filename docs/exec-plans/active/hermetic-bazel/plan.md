@@ -545,8 +545,8 @@ that is also run on short planted texts, one per banned form, each of which must
   (`rust_test_suite` included), a custom test rule (`test = True`), a `--test_tag_filters`
   without `-run_by_wrapper` or a `.bazelrc` without it, a strategy flag set to `local` or
   `standalone`, a `--modify_execution_info` that adds a banned tag,
-  `--incompatible_strict_action_env` turned off, and a bazelrc `import` or `--bazelrc` flag
-  that names a file the guard does not read. Like `//:walked`, the cargo run leaves out
+  `--incompatible_strict_action_env` turned off, a bazelrc `import` or `--bazelrc` flag that
+  names a file the guard does not read, and a macro named after a test rule. Like `//:walked`, the cargo run leaves out
   `docs/`. A compiled test counts as "the `data` of such a wrapper" when its
   file also defines an `sh_test` that runs a wrapper; the guard does not check that this
   wrapper runs that test, a known limit the test's module doc names.
