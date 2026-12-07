@@ -1191,12 +1191,12 @@ pub const NAME_BANS: &[NameBan] = &[
     },
     NameBan {
         identifier: "shared-state-type",
-        names: &["Arc", "Mutex", "Rc", "RefCell"],
+        names: &["Arc", "LazyLock", "Mutex", "OnceLock", "Rc", "RefCell", "RwLock"],
         allowed: &[],
         scope: BanScope::NamiCrates,
-        message: "`Rc`, `Arc`, `RefCell` or `Mutex` in a nami crate; give the value one owner \
-                  and pass `&` or `&mut`: shared ownership and shared mutable state hide data \
-                  flow from the reader (ADR-0033)",
+        message: "`Rc`, `Arc`, `RefCell`, `Mutex`, `RwLock`, `OnceLock` or `LazyLock` in a nami \
+                  crate; give the value one owner and pass `&` or `&mut`: shared ownership and \
+                  shared mutable state hide data flow from the reader (ADR-0033)",
     },
 ];
 
