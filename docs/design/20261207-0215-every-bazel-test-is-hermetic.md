@@ -57,9 +57,10 @@ only in review (ADR-20261206-1406, Enforcement).
    keeps `bazel test` from running a compiled test on its own: every `--test_tag_filters` keeps
    `-run_by_wrapper`. No rule sets a test's `PATH`: the wrappers build it at run time. No other
    test rule is used, `rust_test_suite` included, and the build defines none of its own
-   (`test = True`). No macro takes the name of a test rule (`sh_test`, `rust_test`,
-   `rust_doc_test`, or a rule it forwards to as `native.<name>`), so that every call of a test
-   rule's name is that rule's.
+   (`test = True`). No macro takes the name `sh_test`, `rust_test` or `rust_doc_test`, nor the
+   name of a test rule it forwards to as `native.<name>`, so that every call of `sh_test`,
+   `rust_test` or `rust_doc_test` is that rule's, a plain call of another macro's name is
+   judged in the macro's body, and a `native.<name>` call is judged as the rule itself.
 4. **This amends ADR-20261204-1907's points 6 and 7.** Point 6's sentence on the variables a
    test inherits now reads: no test inherits a variable; no bazelrc of the checkout passes one
    through, nor does any script, workflow or composite action. Point 7's list of results that
@@ -111,6 +112,8 @@ only in review (ADR-20261206-1406, Enforcement).
     layers and reads its settings (`bazel/README.md`, Known limits);
   - taskui's doc test gets none of the pinned driver's environment (#625), and taskui has no doc
     example for it to run;
+  - `bazel test //...` would load a `BUILD` file below `docs/` or `.claude/`, which the
+    guard does not read; none exists, and `.bazelignore` leaves out only `.claude/worktrees`;
   - the container proof of taskui's tests was not run: a known gap, accepted by the code owner
     on 2026-12-07 on the strace evidence of #623.
 
@@ -134,6 +137,6 @@ only in review (ADR-20261206-1406, Enforcement).
   `no_test_reads_the_host_environment` passes, and each planted form fails it.
 - taskui's tests under strace open nothing of the host but glibc, `/etc/ld.so.cache` and the
   listing of `/etc/vulkan/implicit_layer.d` (#623). The loader also reads
-  `/etc/vulkan/loader_settings.d/vk_loader_settings.json` if it exists (`bazel/README.md`,
-  Known limits).
+  `/etc/vulkan/loader_settings.d/vk_loader_settings.json` when it exists (`bazel/README.md`,
+  Known limits), so on a host that has one, the list grows by that file.
 - The code owner's decision on pinned distro packages, on #623 (2026-12-06).

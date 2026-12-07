@@ -729,6 +729,9 @@ def crate_tests(name):
     wrapped_test(name + "_unit_test", env = {"VK_DRIVER_FILES": "$(rootpath :icd.json)"})
     rust_doc_test(name = name + "_doc_test_bin", crate = ":" + name, tags = ["manual"])
     wrapped_test(name + "_doc_test")
+
+def filegroup(**kwargs):
+    native.filegroup(**kwargs)
 "#;
 
 // Goal: the guard's checker reports each form it refuses, planted alone in a text where nothing
@@ -760,6 +763,15 @@ fn the_guard_fires_on_every_banned_form() {
         let findings = host_environment_findings(&[((*path).to_owned(), (*text).to_owned())]);
         assert!(findings.is_empty(), "{path}: {text:?} is clean, but: {findings:?}");
     }
+    // A macro's name exempts the calls of that name, which its body stands for, but never a
+    // `native.<name>(` call, in its file or another.
+    let shadowed = [
+        ("a.bzl".to_owned(), "def cc_test(name):\n    my_rule(name = name)".to_owned()),
+        ("b.bzl".to_owned(), "def b(name):\n    native.cc_test (name = name)".to_owned()),
+    ];
+    let findings = host_environment_findings(&shadowed);
+    let native = "b.bzl: the test rule `cc_test`";
+    assert!(findings.iter().any(|finding| finding.starts_with(native)), "{findings:?}");
 }
 
 /// The hermetic wrappers in `bazel/`, one of which is the `srcs` of every `sh_test`
@@ -844,10 +856,11 @@ fn is_guarded(path: &str) -> bool {
 /// depth (git's directory, the agent configuration and its worktrees, Bazel's convenience links,
 /// cargo's outputs, also those of `lints/`), and at the root `docs/` and a directory whose name
 /// starts with `bazel-` (Bazel's links under its default prefix) or `mutants.out`. `.claude/` and
-/// `docs/` hold checked-in files, but `//:walked` leaves them out too, so that the guard reads
-/// the same files under cargo as under Bazel. Below the root, a directory named `bazel-*`, such
-/// as `.github/actions/bazel-macos`, is read. It follows no link to a directory, so that it
-/// stays in the checkout.
+/// `docs/` hold checked-in files, but `//:walked` leaves them out too. `//:walked` leaves out
+/// the other names at the root only, so under Bazel a checked-in one below the root is read,
+/// and the guard reads more there than under cargo, never fewer. Below the root, a directory
+/// named `bazel-*`, such as `.github/actions/bazel-macos`, is read. It follows no link to a
+/// directory, so that it stays in the checkout.
 fn guarded_files(root: &Path) -> Vec<(String, String)> {
     let skipped = |name: &str, relative: &str| {
         let at_root = !relative.contains('/');
@@ -1050,9 +1063,11 @@ fn bazelrc_findings(path: &str, code: &str, files: &[(String, String)]) -> Vec<S
 fn starlark_findings(code: &str, macros: &[&str]) -> Vec<String> {
     assert!(code.lines().all(|line| !line.trim_start().starts_with('#')), "comments are removed");
     let mut findings = Vec::new();
+    let calls = calls(code);
+    let is_test_rule = |name: &str| name.ends_with("_test") || name.ends_with("_test_suite");
     for name in defined(code) {
-        let shadows = JUDGED_RULES.contains(&name) || code.contains(&format!("native.{name}("));
-        if shadows {
+        let forwards = calls.iter().any(|(called, _, native)| *native && *called == name);
+        if JUDGED_RULES.contains(&name) || (is_test_rule(name) && forwards) {
             findings.push(format!(
                 "the macro `{name}` shadows the rule of that name, so the guard cannot tell \
                  their calls apart; give it a name of its own"
@@ -1076,14 +1091,13 @@ fn starlark_findings(code: &str, macros: &[&str]) -> Vec<String> {
     if assigns(code, "test", Some("True")) {
         findings.push("a custom test rule (`test = True`) runs no hermetic wrapper".to_owned());
     }
-    let calls = calls(code);
-    let wrapped = calls.iter().any(|(name, args)| *name == "sh_test" && runs_a_wrapper(args));
-    for (name, args) in calls {
+    let wrapped = calls.iter().any(|(name, args, _)| *name == "sh_test" && runs_a_wrapper(args));
+    for (name, args, native) in calls {
         // A test rule's name ends in `_test`, or in `_test_suite`, as rules_rust's
         // `rust_test_suite`, which creates a `rust_test` per file; the native `test_suite` only
-        // groups tests.
-        let test_rule = name.ends_with("_test") || name.ends_with("_test_suite");
-        if !test_rule || macros.contains(&name) {
+        // groups tests. A call of a macro's name is judged in the macro's body, but a
+        // `native.<name>(` call is the rule itself, whatever macro takes its name.
+        if !is_test_rule(name) || (!native && macros.contains(&name)) {
             continue;
         }
         let (needed, tagged) = match name {
@@ -1141,10 +1155,10 @@ fn defined(code: &str) -> Vec<&str> {
     names
 }
 
-/// The calls in Starlark `code`, as (name, arguments) pairs: each name before a `(`, the last
-/// part of a dotted one (`native.sh_test`), with the text up to its matching `)`, or to the end.
-/// A `def` is not a call.
-fn calls(code: &str) -> Vec<(&str, &str)> {
+/// The calls in Starlark `code`, as (name, arguments, native) triples: each name before a `(`,
+/// the last part of a dotted one (`native.sh_test`), with the text up to its matching `)`, or to
+/// the end, and whether it is called as `native.<name>`. A `def` is not a call.
+fn calls(code: &str) -> Vec<(&str, &str, bool)> {
     // A `(` in a comment would read as a call.
     assert!(code.lines().all(|line| !line.trim_start().starts_with('#')), "comments are removed");
     let ident = |c: char| c.is_alphanumeric() || c == '_';
@@ -1175,7 +1189,8 @@ fn calls(code: &str) -> Vec<(&str, &str)> {
                 (depth == 0).then_some(open + index)
             })
             .unwrap_or(code.len());
-        found.push((name, &code[open + 1..close]));
+        let native = before[..start].trim_end().ends_with("native.");
+        found.push((name, &code[open + 1..close], native));
     }
     found
 }
