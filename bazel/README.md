@@ -377,9 +377,9 @@ tests the wrappers themselves, on Linux, with fake trees and links to only base 
 `PATH`. On Linux and macOS it also holds the guard of ADR-20261207-0215,
 `no_test_reads_the_host_environment`: no rule, flag or tag lets a test read the host's
 environment or leave the sandbox, `.bazelrc`'s `--test_tag_filters=-run_by_wrapper` stays, and
-every test runs through one of the wrappers. Its data is the walked tree
-(`//:walked`), so that it reads a new Starlark file, script or workflow without an edit of
-`xtask/BUILD.bazel`.
+every test runs through one of the wrappers. Its data is the whole checkout (`//:checkout`),
+`docs/` and `.claude/` included, where Bazel would load a package too, so that it reads a new
+Starlark file, script or workflow without an edit of `xtask/BUILD.bazel`.
 
 ## dylint
 
@@ -482,8 +482,8 @@ was 4 to 23; one run that started at 34 was taken again).
 Cargo reruns every check every time; its floor is tidy and nextest themselves. A docs edit
 leaves `tidy_sources` and `tidy_documents` cached (the file is in neither), and a crate edit
 leaves `tidy_documents` cached. The table predates the guard of ADR-20261207-0215: since then
-`bazel_hermetic` reads the walked tree, so a crate edit reruns it too, which takes about a
-second. Before the hermetic environment, the first row reran
+`bazel_hermetic` reads the whole checkout, so a crate or docs edit reruns it too, which takes
+about a second. Before the hermetic environment, the first row reran
 `task_passes_rustup`, which was never cached. On 2026-12-04, `bazel/check-full.sh`, warm, took
 11 s for check and deny and 2 s for dylint; release-checked from cold, 181 s. A fresh output
 base resolves the crates and fetches the toolchains first: about half a minute with warm shared
