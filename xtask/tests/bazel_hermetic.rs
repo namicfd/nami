@@ -14,7 +14,7 @@
 //! - `cargo_package.bzl` gives taskui's tests, on Linux, the environment that loads the pinned
 //!   lavapipe driver and fonts, and no other package's tests get it: read as text; taskui's doc
 //!   test, which cannot get it, has nothing that rustdoc could run as a doc example: no fenced or
-//!   indented code block in a line doc comment, no block doc comment, no `doc` attribute.
+//!   indented code block in a line doc comment, no block doc comment, no attribute that sets `doc`.
 //!
 //! This test runs on Linux, with its pinned trees. On macOS the Bazel gate runs the wrappers
 //! themselves (ADR-20261206-1406, point 5).
@@ -412,7 +412,8 @@ fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
 // fonts, since rules_rust's runner clears the environment for rustdoc, so an example that
 // rendered would use the host's. Until the doc test gets them, `apps/taskui/src` fails here
 // when it holds what rustdoc could run as one: a fenced or indented code block in a line doc
-// comment, a block doc comment, or a `doc` attribute, which this test cannot read into.
+// comment, a block doc comment, or an attribute that sets `doc`, also inside `cfg_attr` and
+// split over lines, which this test cannot read into.
 #[test]
 fn taskui_has_no_doc_example() {
     let source = xtask::workspace_root().join(TASKUI_SOURCES);
@@ -438,14 +439,20 @@ fn taskui_has_no_doc_example() {
 
 /// True if `line` may start or hold a doc example: a line doc comment with a code fence, or
 /// indented by four spaces or a tab past the one space after its marker, which Markdown reads as
-/// code; a block doc comment, whose lines this test does not follow; or a `doc` attribute,
-/// whose text it does not read.
+/// code; a block doc comment, whose lines this test does not follow; or an attribute that sets
+/// `doc`, whose text it does not read: a line that starts an attribute and sets `doc`, as in
+/// `cfg_attr`, or one that starts with `doc`, as the line of an attribute split over several.
 fn may_hold_doc_example(line: &str) -> bool {
     let trimmed = line.trim_start();
     if trimmed.starts_with("/**") || trimmed.starts_with("/*!") {
         return true;
     }
-    if trimmed.starts_with("#[doc") || trimmed.starts_with("#![doc") {
+    let doc_forms = ["doc =", "doc=", "doc("];
+    let attribute = trimmed.starts_with("#[") || trimmed.starts_with("#![");
+    if attribute && doc_forms.iter().any(|form| trimmed.contains(form)) {
+        return true;
+    }
+    if doc_forms.iter().any(|form| trimmed.starts_with(form)) {
         return true;
     }
     let Some(text) = trimmed.strip_prefix("///").or_else(|| trimmed.strip_prefix("//!")) else {
@@ -454,6 +461,43 @@ fn may_hold_doc_example(line: &str) -> bool {
     let body = text.strip_prefix(' ').unwrap_or(text);
     let indented = body.starts_with("    ") || body.starts_with('\t');
     indented || body.contains("```") || body.contains("~~~")
+}
+
+// Goal: `taskui_has_no_doc_example` fires on each form that rustdoc could run as a doc example,
+// so that a helper that flagged nothing could not pass it on today's tree. It flags more than it
+// needs to, any attribute that sets `doc` such as `#[doc(hidden)]`, but not prose, plain
+// comments or other attributes.
+#[test]
+fn the_doc_example_scan_finds_each_form() {
+    let flagged = [
+        "/// ```",
+        "//! ```rust",
+        "    /// ~~~",
+        "///     let x = 1;",
+        "//!\tlet x = 1;",
+        "/** A block doc comment. */",
+        "/*! A block doc comment. */",
+        "#[doc = \"text\"]",
+        "#![doc = include_str!(\"README.md\")]",
+        "#[cfg_attr(not(docsrs), doc = \"text\")]",
+        "#[doc(hidden)]",
+        "    doc = \"text\"",
+    ];
+    for line in flagged {
+        assert!(may_hold_doc_example(line), "should be flagged: {line:?}");
+    }
+    let passed = [
+        "// ``` in a plain comment",
+        "/// Prose with a `code span`.",
+        "///   - a list item, indented by two",
+        "///",
+        "#[derive(Debug, Clone)]",
+        "#[must_use]",
+        "let doc = 1;",
+    ];
+    for line in passed {
+        assert!(!may_hold_doc_example(line), "should not be flagged: {line:?}");
+    }
 }
 
 /// Asserts that `cargo_package` hands `_pinned_test_tools`'s environment, `--needs`, data and
