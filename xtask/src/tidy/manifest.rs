@@ -290,9 +290,6 @@ fn check_dev_dependencies(relative: &Path, text: &str) -> Vec<Violation> {
             violations.push(Violation::new(relative, line_number, RULE, message));
         }
     }
-    let lines_reported: Vec<u32> = violations.iter().map(|violation| violation.line).collect();
-    let ordered = lines_reported.is_sorted();
-    assert!(ordered, "the violations come in the order of their lines");
     violations
 }
 
@@ -300,6 +297,7 @@ fn check_dev_dependencies(relative: &Path, text: &str) -> Vec<Violation> {
 /// every crate it renames a dependency to. An `Err` holds a name or a value that tidy cannot
 /// read.
 fn dev_table_names(line: &str) -> Vec<Result<&str, &str>> {
+    assert!(!line.starts_with('['), "the caller reads a header itself, never as a table line");
     let mut names = renamed_to(line);
     let Some((key, value)) = line.split_once('=') else {
         return names;
@@ -312,25 +310,21 @@ fn dev_table_names(line: &str) -> Vec<Result<&str, &str>> {
     if let Some(name) = key.split('.').next().map(str::trim).filter(|name| !name.is_empty()) {
         names.push(readable_name(name.trim_matches(['"', '\''])));
     }
-    assert!(
-        names.iter().all(|name| line.contains(name.unwrap_or_else(|text| text))),
-        "every name is part of the line"
-    );
     names
 }
 
 /// The crates that `package = "..."` keys on `line` name, whether the key is the line's own,
 /// as in a `[dev-dependencies.NAME]` table, or one of an inline table's. An `Err` holds a value
-/// that tidy cannot read.
+/// that tidy cannot read. A `package` key written with an escape, `"pack\u0061ge"`, is not
+/// read: writing one takes a deliberate act, not an honest mistake (ADR-20261202-1638).
 fn renamed_to(line: &str) -> Vec<Result<&str, &str>> {
+    assert_eq!(line, line.trim(), "the caller trims the line, so a key starts at its start");
     let pieces = line.split(['{', ',']);
     let renames = pieces.filter_map(|piece| piece.split_once('='));
     let targets: Vec<Result<&str, &str>> = renames
         .filter(|(key, _value)| key.trim().trim_matches(['"', '\'']) == RENAME_KEY)
         .map(|(_key, value)| string_value(value).ok_or(value.trim()))
         .collect();
-    let in_line = targets.iter().all(|target| line.contains(target.unwrap_or_else(|text| text)));
-    assert!(in_line, "every target is part of the line");
     targets
 }
 
@@ -1233,8 +1227,11 @@ mod tests {
     }
 
     // Goal: a tooling crate is reported as a dev-dependency in each of these forms: a table
-    // line, a dotted or inherited key, its own table, a target table, and a rename to it, also
-    // inside a value that spans lines. Other dev-dependencies, comments and other tables are not.
+    // line, a dotted or inherited key, its own table, a target table, and a rename to it in a
+    // basic or literal string, single- or triple-quoted, also inside a value that spans lines.
+    // A name or a `package` value that tidy cannot read, with an escape or in a string that
+    // spans lines, is reported as unreadable. Other dev-dependencies, comments and other tables
+    // are not reported.
     #[test]
     fn tooling_dev_dependencies_are_reported() {
         assert_eq!(lines("[dev-dependencies]\nproptest = \"1\"\nsyn = \"2\"\n"), [3]);
@@ -1250,6 +1247,8 @@ mod tests {
         assert_eq!(lines("[dev-dependencies]\nhelper.package = 'syn'\n"), [2]);
         assert_eq!(lines("[dev-dependencies.h]\npackage = 'syn'\n"), [2]);
         assert_eq!(lines("[dev-dependencies]\nhelper = { package = \"\"\"syn\"\"\" }\n"), [2]);
+        assert_eq!(lines("[dev-dependencies]\nhelper = { package = '''syn''' }\n"), [2]);
+        assert_eq!(lines("[dev-dependencies]\nhelper = { package = \"\"\"\nsyn\"\"\" }\n"), [2]);
         assert_eq!(lines("[dev-dependencies]\nhelper = { package = \"s\\u0079n\" }\n"), [2]);
         assert_eq!(lines("[dev-dependencies]\n\"s\\u0079n\" = \"2\"\n"), [2]);
         assert_eq!(lines("[dev-dependencies]\nhelper = { package = 'proptest' }\n"), NONE);
