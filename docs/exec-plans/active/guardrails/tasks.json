@@ -139,8 +139,8 @@
       "id": "alloc-after-init",
       "title": "Counting-allocator test around the time loop: nothing allocates after init (ADR-0003)",
       "depends_on": [
-        "tier-tag",
-        "m0-time-loop"
+        "m0-time-loop",
+        "determinism-hash"
       ],
       "owner_paths": [
         "crates/solver/tests/no_alloc_after_init.rs",
@@ -158,8 +158,8 @@
       "id": "determinism-hash",
       "title": "CI hashes the output of a canonical problem set and compares Linux, macOS and a same-seed rerun (ADR-0005)",
       "depends_on": [
-        "alloc-after-init",
-        "m0-cli"
+        "m0-cli",
+        "m0-style-guide"
       ],
       "owner_paths": [
         "xtask/src/determinism.rs",
@@ -182,7 +182,7 @@
       "id": "floor-activation-count",
       "title": "A floor or limiter that is part of a scheme counts its activations, and a reference test fails on an unexpected count (TIGER_STYLE.md, Physical admissibility)",
       "depends_on": [
-        "m0-style-guide"
+        "tier-tag"
       ],
       "owner_paths": [
         "crates/reference/src/invariants/floor_activations.rs",

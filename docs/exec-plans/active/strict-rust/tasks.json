@@ -384,7 +384,8 @@
         "miri",
         "m0-restart",
         "m0-wire-references",
-        "taskui-task-model"
+        "taskui-task-model",
+        "alloc-after-init"
       ],
       "owner_paths": [
         "justfile",
@@ -475,7 +476,8 @@
       "id": "determinism-matrix",
       "title": "The canonical output hash agrees across target CPUs, profiles, x86-64 and aarch64, and Miri (ADR-0005)",
       "depends_on": [
-        "determinism-hash"
+        "determinism-hash",
+        "rustdoc-gate"
       ],
       "owner_paths": [
         "xtask/src/determinism.rs",
