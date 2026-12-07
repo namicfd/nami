@@ -53,15 +53,21 @@ most pull requests.
   taskui's, which builds fine and keeps the relink.
 - Point 3: `/task-model/ @cxkoda` in `.github/CODEOWNERS`, which
   `real_codeowners_protects_the_documented_paths` (`xtask/src/pull_request.rs`) pins;
-  `task-model/` in the ratchet's `TOOLING_DIRECTORIES` (`xtask/src/ratchet/scope.rs`); and
-  the path in AGENTS.md's protected paths.
+  `task-model/` in the ratchet's `TOOLING_DIRECTORIES` (`xtask/src/ratchet/scope.rs`), so that
+  the ratchet runs on a change there; `task-model` among the ratchet's scope classes
+  (`TOOLING_CLASSES` in `xtask/src/ratchet/plant.rs`, `CLASS_DIRECTORIES` in
+  `xtask/src/ratchet/snapshot.rs`), so that a rule narrowed to spare it meets a planted case;
+  the path in AGENTS.md's protected paths; and in the tigerstyle reviewer's list of guarded
+  paths (`.claude/agents/tigerstyle-reviewer.md`).
 
 ## Consequences
 
 - An xtask-only edit no longer rebuilds taskui's binary or its tests, under cargo or Bazel.
   An edit to `task-model/` still does, and also rebuilds xtask.
 - `xtask::json`, `xtask::task::State`, `xtask::task::plan::Task` and the claims listing are
-  re-exports of `task-model`'s, so xtask's code and tests use them as before.
+  re-exports of `task-model`'s, so xtask's code and tests use them as before. The git helpers
+  stay private to each package: `task-model`'s runs only the listing's commands, and xtask
+  keeps its own for claiming and its other commands, so an app gets no git plumbing.
 - `task-model`'s own tests run no program: under Bazel they get an empty `PATH`
   (ADR-20261206-1406). The claims listing runs git, so it is tested through xtask's tests
   (`xtask/tests/task_claims.rs`), which get the pinned git.

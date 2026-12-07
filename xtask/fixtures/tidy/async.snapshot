@@ -21,6 +21,8 @@ fires home async 4
 fires home async 7
 fires lints/src/snapshot.rs async 4
 fires lints/src/snapshot.rs async 7
+fires task-model/src/snapshot.rs async 4
+fires task-model/src/snapshot.rs async 7
 fires xtask/src/snapshot.rs async 4
 fires xtask/src/snapshot.rs async 7
 fires xtask/tests/snapshot.rs async 4

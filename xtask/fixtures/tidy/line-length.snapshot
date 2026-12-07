@@ -12,6 +12,7 @@ fires crates/reference/src/snapshot.rs line-length 3
 fires crates/solver/src/snapshot.rs line-length 3
 fires home line-length 3
 fires lints/src/snapshot.rs line-length 3
+fires task-model/src/snapshot.rs line-length 3
 fires xtask/src/snapshot.rs line-length 3
 fires xtask/tests/snapshot.rs line-length 3
 passes home -

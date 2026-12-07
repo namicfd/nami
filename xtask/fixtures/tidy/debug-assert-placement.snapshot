@@ -24,6 +24,9 @@ fires home debug-assert-placement 7
 fires lints/src/snapshot.rs debug-assert-placement 5
 fires lints/src/snapshot.rs debug-assert-placement 6
 fires lints/src/snapshot.rs debug-assert-placement 7
+fires task-model/src/snapshot.rs debug-assert-placement 5
+fires task-model/src/snapshot.rs debug-assert-placement 6
+fires task-model/src/snapshot.rs debug-assert-placement 7
 fires xtask/src/snapshot.rs debug-assert-placement 5
 fires xtask/src/snapshot.rs debug-assert-placement 6
 fires xtask/src/snapshot.rs debug-assert-placement 7

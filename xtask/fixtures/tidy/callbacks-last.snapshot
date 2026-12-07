@@ -64,6 +64,13 @@ fires lints/src/snapshot.rs callbacks-last 19
 fires lints/src/snapshot.rs callbacks-last 27
 fires lints/src/snapshot.rs kernel-indirection 9
 fires lints/src/snapshot.rs kernel-indirection 15
+fires task-model/src/snapshot.rs callbacks-last 5
+fires task-model/src/snapshot.rs callbacks-last 9
+fires task-model/src/snapshot.rs callbacks-last 15
+fires task-model/src/snapshot.rs callbacks-last 19
+fires task-model/src/snapshot.rs callbacks-last 27
+fires task-model/src/snapshot.rs kernel-indirection 9
+fires task-model/src/snapshot.rs kernel-indirection 15
 fires xtask/src/snapshot.rs callbacks-last 5
 fires xtask/src/snapshot.rs callbacks-last 9
 fires xtask/src/snapshot.rs callbacks-last 15

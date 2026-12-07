@@ -10,9 +10,9 @@
 //! It runs git, so its tests are xtask's (`xtask/tests/task_claims.rs`), which get the pinned
 //! git under Bazel; this package's own tests run with an empty `PATH`.
 
+use std::fmt;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
-use std::{fmt, io};
+use std::process::{Command, Stdio};
 
 /// The prefix of a claim branch: `task/<id>`.
 pub const PREFIX: &str = "task/";
@@ -87,7 +87,7 @@ type Heads = (Vec<(String, String)>, Option<String>);
 /// out: no claim makes them.
 fn remote_heads(root: &Path, remote: &str) -> Result<Heads, ClaimError> {
     let pattern = format!("refs/heads/{PREFIX}*");
-    let heads = git(root, &["ls-remote", remote, &pattern, "refs/heads/main"], &[], None)?;
+    let heads = git(root, &["ls-remote", remote, &pattern, "refs/heads/main"])?;
     let mut tips = Vec::new();
     let mut main = None;
     for line in heads.lines() {
@@ -120,7 +120,7 @@ pub fn fetch(root: &Path, remote: &str, refs: Refs) -> Result<(), ClaimError> {
     if refs == Refs::ClaimsAndMain {
         arguments.push(&main);
     }
-    let _: String = git(root, &arguments, &[], None)?;
+    let _: String = git(root, &arguments)?;
     assert!(arguments.len() >= 6, "the claim branches are always fetched");
     Ok(())
 }
@@ -163,7 +163,7 @@ pub fn read_claim(
     owned.push(tip.to_owned());
     owned.extend(main.map(|main_tip| format!("^{main_tip}")));
     let arguments: Vec<&str> = owned.iter().map(String::as_str).collect();
-    let log = git(root, &arguments, &[], None)?;
+    let log = git(root, &arguments)?;
     let wanted = subject(task);
     let found = log.split('\x1e').filter(|record| !record.is_empty()).rev().find_map(|record| {
         let mut fields = record.splitn(3, '\x1f');
@@ -177,7 +177,7 @@ pub fn read_claim(
     let (claimed_at, age, holder) = if let Some(record) = found {
         record
     } else {
-        let line = git(root, &["log", "-1", "--format=%cI%x1f%cr", tip], &[], None)?;
+        let line = git(root, &["log", "-1", "--format=%cI%x1f%cr", tip])?;
         let (time, age) = line.trim().split_once('\x1f').unwrap_or((line.trim(), ""));
         let note = "unknown: the branch has no claim commit".to_owned();
         (time.to_owned(), age.to_owned(), note)
@@ -195,56 +195,22 @@ pub enum Refs {
     ClaimsAndMain,
 }
 
-/// The git command `git <arguments>` in `root`, with `environment` added.
-#[must_use]
-pub fn git_command(root: &Path, arguments: &[&str], environment: &[(&str, &str)]) -> Command {
+/// Runs `git <arguments>` in `root`, with no input, and returns its stdout, or its stderr as
+/// the error.
+fn git(root: &Path, arguments: &[&str]) -> Result<String, ClaimError> {
     assert!(!arguments.is_empty(), "git runs a subcommand");
-    let mut command = Command::new("git");
-    let _: &mut Command = command.args(arguments).current_dir(root);
-    let _: &mut Command = command.envs(environment.iter().copied());
-    assert_eq!(command.get_envs().count(), environment.len(), "only the given variables");
-    command
-}
-
-/// Runs git in `root` and returns its stdout, or its stderr as the error.
-///
-/// # Errors
-///
-/// Returns [`ClaimError::Git`] if git cannot run, fails, or prints invalid UTF-8.
-pub fn git(
-    root: &Path,
-    arguments: &[&str],
-    environment: &[(&str, &str)],
-    stdin: Option<&str>,
-) -> Result<String, ClaimError> {
-    let mut command = git_command(root, arguments, environment);
-    let _: &mut Command =
-        command.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
-    let output = run(command, stdin).map_err(|error| ClaimError::Git(error.to_string()))?;
+    let output = Command::new("git")
+        .args(arguments)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| ClaimError::Git(error.to_string()))?;
     if output.status.success() {
         return String::from_utf8(output.stdout)
             .map_err(|_| ClaimError::Git("git printed invalid UTF-8".to_owned()));
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     Err(ClaimError::Git(format!("git {}: {}", arguments.join(" "), stderr.trim())))
-}
-
-/// Runs `command` with its output captured, writing `stdin` to it first if given.
-///
-/// # Errors
-///
-/// Returns the error if the command cannot start, or `stdin` cannot be written to it.
-///
-/// # Panics
-///
-/// Panics if `stdin` is given but the command's stdin is not piped.
-pub fn run(mut command: Command, stdin: Option<&str>) -> io::Result<Output> {
-    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    if let Some(text) = stdin {
-        let mut pipe = child.stdin.take().expect("stdin is piped");
-        io::Write::write_all(&mut pipe, text.as_bytes())?;
-    }
-    child.wait_with_output()
 }
 
 #[cfg(test)]

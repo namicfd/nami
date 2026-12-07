@@ -33,10 +33,10 @@ const CLASS_STEM: &str = "snapshot";
 
 /// One directory per class of paths that tidy's rules tell apart, each one that tidy's walk
 /// reads: the code of each crate under `crates/`, the integration tests of those that have them,
-/// and `lints` and `xtask`. `apps/` is left out, as the ratchet's scope classes leave it out. The
-/// list is fixed, so that a snapshot does not depend on the tree; the ratchet's placements cover
-/// the tree's own classes (ADR-0022, point 3).
-const CLASS_DIRECTORIES: [&str; 10] = [
+/// and `lints`, `task-model` and `xtask`. `apps/` is left out, as the ratchet's scope classes
+/// leave it out. The list is fixed, so that a snapshot does not depend on the tree; the ratchet's
+/// placements cover the tree's own classes (ADR-0022, point 3).
+const CLASS_DIRECTORIES: [&str; 11] = [
     "crates/alloc-guard/src",
     "crates/alloc-guard/tests",
     "crates/base/src",
@@ -45,6 +45,7 @@ const CLASS_DIRECTORIES: [&str; 10] = [
     "crates/reference/src",
     "crates/solver/src",
     "lints/src",
+    "task-model/src",
     "xtask/src",
     "xtask/tests",
 ];

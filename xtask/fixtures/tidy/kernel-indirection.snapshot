@@ -21,4 +21,6 @@ fires home kernel-indirection 4
 fires home kernel-indirection 8
 fires lints/src/snapshot.rs kernel-indirection 4
 fires lints/src/snapshot.rs kernel-indirection 8
+fires task-model/src/snapshot.rs kernel-indirection 4
+fires task-model/src/snapshot.rs kernel-indirection 8
 passes home -

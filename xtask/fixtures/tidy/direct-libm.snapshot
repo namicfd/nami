@@ -30,6 +30,9 @@ fires home direct-libm 12
 fires lints/src/snapshot.rs direct-libm 5
 fires lints/src/snapshot.rs direct-libm 8
 fires lints/src/snapshot.rs direct-libm 12
+fires task-model/src/snapshot.rs direct-libm 5
+fires task-model/src/snapshot.rs direct-libm 8
+fires task-model/src/snapshot.rs direct-libm 12
 fires xtask/src/snapshot.rs direct-libm 5
 fires xtask/src/snapshot.rs direct-libm 8
 fires xtask/src/snapshot.rs direct-libm 12

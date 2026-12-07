@@ -15,16 +15,17 @@
 //! landed".
 //!
 //! Listing the claims, with the types it returns, is `task_model`'s, which taskui shares
-//! ([`task_model::claims`]); this module re-exports it and adds claiming and releasing.
+//! ([`task_model::claims`]); this module re-exports it and adds claiming and releasing, and the
+//! git helpers that the rest of xtask uses.
 
 use std::hash::{BuildHasher, RandomState};
+use std::io;
 use std::path::Path;
-use std::process::{self, Command, Stdio};
+use std::process::{self, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub use task_model::claims::{Claim, ClaimError, Claims, MAIN_REF, PREFIX, list};
-use task_model::claims::{Refs, fetch, read_claim, run, subject};
-pub(crate) use task_model::claims::{git, git_command};
+use task_model::claims::{Refs, fetch, read_claim, subject};
 
 /// Unique tokens this process has made, for commit nonces: part of each.
 static TOKENS_MADE: AtomicU32 = AtomicU32::new(0);
@@ -217,6 +218,49 @@ fn unique_token() -> String {
         token.chars().all(|character| character.is_ascii_alphanumeric() || character == '-');
     assert!(is_plain, "a token is safe in a commit message: {token}");
     token
+}
+
+/// The git command `git <arguments>` in `root`, with `environment` added.
+pub(crate) fn git_command(
+    root: &Path,
+    arguments: &[&str],
+    environment: &[(&str, &str)],
+) -> Command {
+    assert!(!arguments.is_empty(), "git runs a subcommand");
+    let mut command = Command::new("git");
+    let _: &mut Command = command.args(arguments).current_dir(root);
+    let _: &mut Command = command.envs(environment.iter().copied());
+    assert_eq!(command.get_envs().count(), environment.len(), "only the given variables");
+    command
+}
+
+/// Runs git in `root` and returns its stdout, or its stderr as the error.
+pub(crate) fn git(
+    root: &Path,
+    arguments: &[&str],
+    environment: &[(&str, &str)],
+    stdin: Option<&str>,
+) -> Result<String, ClaimError> {
+    let mut command = git_command(root, arguments, environment);
+    let _: &mut Command =
+        command.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
+    let output = run(command, stdin).map_err(|error| ClaimError::Git(error.to_string()))?;
+    if output.status.success() {
+        return String::from_utf8(output.stdout)
+            .map_err(|_| ClaimError::Git("git printed invalid UTF-8".to_owned()));
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Err(ClaimError::Git(format!("git {}: {}", arguments.join(" "), stderr.trim())))
+}
+
+/// Runs `command` with its output captured, writing `stdin` to it first if given.
+fn run(mut command: Command, stdin: Option<&str>) -> io::Result<Output> {
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    if let Some(text) = stdin {
+        let mut pipe = child.stdin.take().expect("stdin is piped");
+        io::Write::write_all(&mut pipe, text.as_bytes())?;
+    }
+    child.wait_with_output()
 }
 
 #[cfg(test)]
