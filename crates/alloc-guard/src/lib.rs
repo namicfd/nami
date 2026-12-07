@@ -46,7 +46,10 @@ fn record_allocation() {
 #[expect(unsafe_code, reason = "a global allocator must implement the unsafe GlobalAlloc trait")]
 // SAFETY: every method forwards to `System` with the caller's layout and pointer unchanged, so
 // the `GlobalAlloc` contract holds exactly when it holds for `System`. Counting touches only a
-// thread-local `Cell` and never allocates.
+// thread-local `Cell` and never allocates. `realloc` is the trait's default, which allocates the
+// new block through `alloc`, so a reallocation is counted once, then copies and frees the old
+// block through `dealloc`. A forwarding `realloc` could pass `System` a wrong size, which no
+// safe test sees; the default has no size of ours to get wrong.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record_allocation();
@@ -58,12 +61,6 @@ unsafe impl GlobalAlloc for CountingAllocator {
         record_allocation();
         // SAFETY: forwarded unchanged; the caller upholds `GlobalAlloc::alloc_zeroed`'s contract.
         unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        record_allocation();
-        // SAFETY: forwarded unchanged; the caller upholds `GlobalAlloc::realloc`'s contract.
-        unsafe { System.realloc(ptr, layout, new_size) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
