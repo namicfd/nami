@@ -545,7 +545,7 @@ fn ci_gate_reruns_the_determinism_hash() {
     assert!(step.contains(&merge), "the label step checks the merge");
     assert!(step.contains(&labelled), "the label step labels");
     let builds = label.lines.iter().any(|line| line.contains("cargo") || line.contains("just "));
-    assert!(!builds, "the job runs no code of the pull request: {:?}", label.lines);
+    assert!(!builds, "the job runs no cargo and no `just`: {:?}", label.lines);
 }
 
 // Goal: the macOS gate runs the determinism hash, after the gate on either path, in a step

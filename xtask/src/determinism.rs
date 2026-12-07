@@ -28,12 +28,11 @@
 //! This command reads output format version [`FORMAT_VERSION`]. A file of another version
 //! fails it: a change of the format changes this reader in the same pull request.
 
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs, process};
-
-use crate::deny;
 
 /// The file that holds the hashes, from the workspace root.
 pub const HASHES_FILE: &str = "crates/solver/determinism.txt";
@@ -212,6 +211,10 @@ pub fn run(options: &[&str]) -> ExitCode {
     };
     let root = crate::workspace_root();
     let scratch = env::temp_dir().join(format!("nami-determinism-{}", process::id()));
+    if let Err(error) = scratch_text(&scratch) {
+        eprintln!("determinism: {error}");
+        return ExitCode::FAILURE;
+    }
     let result = hash_twice(&scratch, &PROBLEMS, &mut |problem, directory| {
         run_problem(&root, problem, directory)
     });
@@ -251,20 +254,12 @@ pub fn run(options: &[&str]) -> ExitCode {
 /// outputs to `directory`.
 fn run_problem(root: &Path, problem: &Problem, directory: &Path) -> Result<(), String> {
     assert!(!problem.configuration.contains("directory"), "the command sets the directory");
-    let plain = directory.to_str().filter(|text| !text.contains(['"', '\\', '\n', '\r']));
-    let shown = plain.ok_or_else(|| {
-        format!(
-            "the scratch directory {} is not UTF-8 without quotes, backslashes or line breaks, \
-             which the solver's TOML string needs; set TMPDIR to a plain path",
-            directory.display()
-        )
-    })?;
-    assert!(directory.is_absolute(), "the scratch directory is absolute: {shown}");
+    let shown = scratch_text(directory)?;
     fs::create_dir_all(directory).map_err(|error| format!("{shown}: {error}"))?;
     let configuration = directory.with_extension("toml");
     fs::write(&configuration, problem.configuration)
         .map_err(|error| format!("{}: {error}", configuration.display()))?;
-    let output = Command::new(deny::cargo_program())
+    let output = Command::new(cargo_program())
         .args(["run", "--locked", "--quiet", "-p", "solver", "--example", "advection", "--"])
         .arg("run")
         .arg(&configuration)
@@ -278,6 +273,33 @@ fn run_problem(root: &Path, problem: &Problem, directory: &Path) -> Result<(), S
         return Err(format!("problem `{}` failed: {}", problem.name, stderr.trim_end()));
     }
     Ok(())
+}
+
+/// The text of `directory`, which the solver's configuration gets as a TOML string, or why it
+/// cannot: it must be absolute, UTF-8, and hold no quote, backslash or line break. The directory
+/// comes from `TMPDIR`, so a bad one is an operating error.
+fn scratch_text(directory: &Path) -> Result<&str, String> {
+    let plain = directory.to_str().filter(|text| !text.contains(['"', '\\', '\n', '\r']));
+    let text = plain.filter(|_| directory.is_absolute()).ok_or_else(|| {
+        format!(
+            "the scratch directory {} is not an absolute UTF-8 path without quotes, \
+             backslashes or line breaks, which the solver's TOML string needs; set TMPDIR to an \
+             absolute, plain path",
+            directory.display()
+        )
+    })?;
+    assert!(!text.is_empty(), "an absolute path is not empty");
+    Ok(text)
+}
+
+/// The cargo that runs this command (`$CARGO`, when it is set and not empty), or `cargo` on
+/// the `PATH`. An empty `CARGO` is the environment's, so it falls back rather than failing an
+/// assertion, as `deny::cargo_program` would.
+fn cargo_program() -> OsString {
+    let set = env::var_os("CARGO").filter(|program| !program.is_empty());
+    let program = set.unwrap_or_else(|| OsString::from("cargo"));
+    assert!(!program.is_empty(), "a cargo to run");
+    program
 }
 
 /// Runs `problems` twice with `run`, each run in a directory of its own under `scratch`, and
@@ -360,7 +382,6 @@ pub fn hash_outputs(directory: &Path) -> Result<u64, String> {
         let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
         hash_output(&bytes, &mut hash).map_err(|error| format!("{}: {error}", path.display()))?;
     }
-    let after_outputs = hash.0;
     let path = directory.join(DIAGNOSTICS_NAME);
     let diagnostics = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     if diagnostics.is_empty() {
@@ -372,7 +393,7 @@ pub fn hash_outputs(directory: &Path) -> Result<u64, String> {
     let length = u64::try_from(diagnostics.len()).expect("a file's length fits in u64");
     hash.add(&length.to_le_bytes());
     hash.add(&diagnostics);
-    assert_ne!(hash.0, after_outputs, "the diagnostics added to the hash");
+    assert_eq!(usize::try_from(length).ok(), Some(diagnostics.len()), "the length added");
     Ok(hash.0)
 }
 
@@ -641,7 +662,7 @@ mod tests {
 
     use super::{
         DIAGNOSTICS_NAME, FNV_OFFSET, Fnv, PROBLEMS, Problem, compare, hash_outputs, hash_twice,
-        hashes_text,
+        hashes_text, scratch_text,
     };
     use crate::tidy::scratch::Scratch;
 
@@ -814,32 +835,57 @@ mod tests {
         assert!(error.contains("ADR-0005"), "names the rule: {error}");
     }
 
-    // Goal: a rerun whose outputs are the same but whose diagnostics differ by one ulp in a
-    // conservation total fails, and names the problem: the diagnostics hold the time steps
-    // and the totals, a reduction, which no output holds.
+    // Goal: a rerun whose outputs are the same but whose diagnostics differ in one digit of a
+    // conservation total, a file of the same length, fails and names the problem: the bytes of
+    // the diagnostics are hashed, not only their length. They hold the time steps and the
+    // totals, a reduction, which no output holds.
     #[test]
     fn a_rerun_with_other_diagnostics_fails() {
         let scratch = Scratch::new("determinism-other-diagnostics");
+        let changed = DIAGNOSTICS.replace("1.5e-1", "1.6e-1");
+        assert_eq!(changed.len(), DIAGNOSTICS.len(), "the change keeps the file's length");
+        assert_ne!(changed, DIAGNOSTICS, "the change changes the file");
         let mut calls = 0_u32;
         let result =
             hash_twice(&scratch.root().join("runs"), &PROBLEMS, &mut |problem, directory| {
                 calls += 1;
                 let second_run = usize::try_from(calls).expect("small") > PROBLEMS.len();
                 write_output(directory, 0, &whole(0.0));
-                let diagnostics = if second_run && problem.name == "advection-smooth-z" {
-                    DIAGNOSTICS.replace("1.5e-1", "1.5000000000000002e-1")
-                } else {
-                    DIAGNOSTICS.to_owned()
-                };
-                write_diagnostics(directory, &diagnostics);
+                let other = second_run && problem.name == "advection-smooth-z";
+                write_diagnostics(directory, if other { &changed } else { DIAGNOSTICS });
                 Ok(())
             });
         let error = result.expect_err("the rerun gave other diagnostics");
         assert!(error.contains("`advection-smooth-z`"), "names the problem: {error}");
-        let directory = scratch.root().join("no-diagnostics");
+    }
+
+    // Goal: a run that leaves no diagnostics file cannot be hashed, and the error names the
+    // file, and an empty one cannot either: every run writes a line after its last step.
+    #[test]
+    fn a_run_without_diagnostics_fails() {
+        let scratch = Scratch::new("determinism-no-diagnostics");
+        let directory = scratch.root().join("run");
         write_output(&directory, 0, &whole(0.0));
         let missing = hash_outputs(&directory).expect_err("a run without diagnostics fails");
         assert!(missing.contains(DIAGNOSTICS_NAME), "names the file: {missing}");
+        write_diagnostics(&directory, "");
+        let empty = hash_outputs(&directory).expect_err("empty diagnostics fail");
+        assert!(empty.contains("is empty"), "says the file is empty: {empty}");
+    }
+
+    // Goal: a scratch directory that the solver's TOML string cannot hold is an error, never a
+    // panic, before any process starts: a relative path, one with a quote, a backslash or a
+    // line break. `TMPDIR` sets it, so a bad one is an operating error.
+    #[test]
+    fn a_bad_scratch_directory_is_an_error() {
+        for bad in ["relative-tmp/run", "/tmp/a\"b/run", "/tmp/a\\b/run", "/tmp/a\nb/run"] {
+            let error = scratch_text(Path::new(bad)).expect_err("a bad directory is refused");
+            assert!(error.contains("set TMPDIR"), "says the fix for {bad:?}: {error}");
+        }
+        assert_eq!(
+            scratch_text(Path::new("/tmp/nami-determinism-1/run")),
+            Ok("/tmp/nami-determinism-1/run")
+        );
     }
 
     // Goal: the hash reads the interior cells in global order. The same field cut into blocks
