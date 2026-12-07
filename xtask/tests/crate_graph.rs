@@ -190,23 +190,49 @@ fn a_dependency_through_another_package_is_found() {
     assert!(message.contains(r#"["mesh", "solver"]"#), "the message names both: {message}");
 }
 
-// Goal: taskui links no xtask, so an xtask edit does not rebuild the GUI app and its tests
-// (ADR-20261201-2115, point 2, as the ADR of `taskui-task-model` amends it): it reads the plans
-// and claims through `task-model`. Method: walk the workspace graph from `taskui`, its
+// Goal: taskui, and every other app, links no xtask, so an xtask edit does not rebuild a GUI
+// app and its tests (ADR-20261207-0532, point 2): an app reads the plans and claims through
+// `task-model`. Method: walk the workspace graph from each package under `apps/`, its
 // dev-dependencies included.
 #[test]
 fn taskui_does_not_depend_on_xtask() {
+    let root = xtask::unmutated_root();
     let graph = workspace_graph();
     let direct = &graph["taskui"];
     assert!(direct.built.contains("task-model"), "`taskui` depends on `task-model` directly");
     assert!(!direct.development.contains("xtask"), "no dev-dependency of `taskui` is `xtask`");
-    let reached = reachable(&graph, "taskui");
-    assert!(
-        !reached.contains("xtask"),
-        "`taskui` depends on `xtask`, of some kind or through another package: depend on \
-         `task-model` instead (docs/exec-plans/active/hermetic-bazel/plan.md, \
-         taskui-task-model): {reached:?}"
-    );
+    let apps = app_names(&workspace_metadata(&root));
+    assert!(apps.iter().any(|app| app == "taskui"), "taskui is an app: {apps:?}");
+    for app in &apps {
+        let reached = reachable(&graph, app);
+        assert!(
+            !reached.contains("xtask"),
+            "`{app}` depends on `xtask`, of some kind or through another package: depend on \
+             `task-model` instead (ADR-20261207-0532): {reached:?}"
+        );
+    }
+}
+
+/// The names of the workspace's packages under `apps/`, from the `cargo metadata` output
+/// `text`.
+fn app_names(text: &str) -> Vec<String> {
+    let metadata = json::parse(text).expect("`cargo metadata` writes JSON");
+    let root = metadata.get("workspace_root").and_then(Value::as_str).expect("a workspace root");
+    let apps = Path::new(root).join("apps");
+    let packages = metadata.get("packages").and_then(Value::as_array).expect("a package list");
+    let names: Vec<String> = packages
+        .iter()
+        .filter(|package| {
+            let manifest = package.get("manifest_path").and_then(Value::as_str);
+            Path::new(manifest.expect("a manifest")).starts_with(&apps)
+        })
+        .map(|package| {
+            let name = package.get("name").and_then(Value::as_str);
+            name.expect("a package has a name").to_owned()
+        })
+        .collect();
+    assert!(names.len() <= packages.len(), "apps are packages of the workspace");
+    names
 }
 
 // Goal: `task-model` depends on nothing, so that what links it, taskui, links nothing else of
@@ -269,29 +295,40 @@ fn path_dependencies(text: &str) -> BTreeMap<String, PathDependencies> {
 
 /// The packages that the `cargo_package` call in `build`, a BUILD.bazel, lists in `attribute`
 /// (`workspace_deps` or `workspace_dev_deps`), as directories: `//crates/base` and
-/// `//xtask:xtask_lib` name `crates/base` and `xtask`. Comments are not read.
+/// `//xtask:xtask_lib` name `crates/base` and `xtask`. Comments are not read. The attribute may
+/// have any spacing around its `=`, and its labels either quote, as Starlark allows; a list item
+/// that is no string literal, and a value that is more than one list literal, such as a
+/// concatenation, fail rather than being skipped.
 fn bazel_dependencies(build: &str, attribute: &str) -> BTreeSet<String> {
     let lines: Vec<&str> =
         build.lines().map(|line| line.split('#').next().unwrap_or_default()).collect();
     let code = lines.join("\n");
-    let assignment = format!("{attribute} =");
-    let starts: Vec<usize> = code
-        .match_indices(&assignment)
-        .map(|(start, _)| start)
-        .filter(|&start| {
+    let is_word = |character: char| character.is_alphanumeric() || character == '_';
+    let lists: Vec<&str> = code
+        .match_indices(attribute)
+        .filter(|&(start, _)| {
             let before = code.get(..start).and_then(|text| text.chars().next_back());
-            before.is_none_or(|character| !character.is_alphanumeric() && character != '_')
+            before.is_none_or(|character| !is_word(character))
+        })
+        .filter_map(|(start, _)| {
+            let rest = code.get(start + attribute.len()..)?.trim_start();
+            let value = rest.strip_prefix('=')?;
+            (!value.starts_with('=')).then(|| value.trim_start())
         })
         .collect();
-    assert!(starts.len() <= 1, "`{attribute}` is given at most once: {build}");
-    let Some(&start) = starts.first() else {
+    assert!(lists.len() <= 1, "`{attribute}` is given at most once: {build}");
+    let Some(&value) = lists.first() else {
         return BTreeSet::new();
     };
-    let rest = code.get(start + assignment.len()..).unwrap_or_default().trim_start();
-    let list = rest.strip_prefix('[').expect("the attribute is a list literal");
-    let (items, _) = list.split_once(']').expect("the list is closed");
-    let labels = items.split('"').skip(1).step_by(2);
-    labels
+    let list = value.strip_prefix('[').expect("the attribute is a list literal");
+    let (items, after_list) = list.split_once(']').expect("the list is closed");
+    let after = after_list.trim_start();
+    assert!(
+        after.is_empty() || after.starts_with(',') || after.starts_with(')'),
+        "the list is the attribute's whole value, with no concatenation after it: {build}"
+    );
+    string_items(items)
+        .into_iter()
         .map(|label| {
             let in_repository = label.strip_prefix("//");
             let package =
@@ -301,9 +338,33 @@ fn bazel_dependencies(build: &str, attribute: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// One line per package whose BUILD.bazel, as `build_of` reads it from the package's directory,
-/// does not list exactly its path dependencies in `packages`, normal ones in `workspace_deps`
-/// and dev-dependencies in `workspace_dev_deps`.
+/// The string literals of `items`, the inside of a Starlark list, in either quote. Fails on an
+/// item that is no plain string literal, such as a variable or a concatenation.
+fn string_items(items: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut rest = items.trim_start_matches(|character: char| character.is_whitespace());
+    for _ in 0..=items.len() {
+        rest = rest
+            .trim_start_matches(|character: char| character.is_whitespace() || character == ',');
+        let Some(quote) = rest.chars().next() else {
+            break;
+        };
+        assert!(quote == '"' || quote == '\'', "a list item is a string literal: {items}");
+        let (item, after) = rest
+            .get(1..)
+            .and_then(|inner| inner.split_once(quote))
+            .unwrap_or_else(|| panic!("a string literal is closed: {items}"));
+        found.push(item);
+        rest = after;
+    }
+    assert!(rest.trim().is_empty(), "the list's items are read to its end: {items}");
+    found
+}
+
+/// One line per package and attribute where the package's BUILD.bazel, as `build_of` reads it
+/// from the package's directory, does not list exactly the package's path dependencies of that
+/// kind in `packages`: normal ones in `workspace_deps`, dev-dependencies in
+/// `workspace_dev_deps`.
 fn bazel_mismatches(
     packages: &BTreeMap<String, PathDependencies>,
     build_of: &dyn Fn(&str) -> String,
@@ -358,10 +419,11 @@ const TASKUI_GOOD: &str = r#"cargo_package(
     workspace_deps = ["//task-model:task-model"],
 )"#;
 
-/// A planted BUILD.bazel of taskui with an extra dependency on xtask's library.
+/// A planted BUILD.bazel of taskui with an extra dependency on xtask's library, in single
+/// quotes, with no space before the `=`.
 const TASKUI_EXTRA: &str = r#"cargo_package(
     name = "taskui",
-    workspace_deps = ["//task-model", "//xtask:xtask_lib"],
+    workspace_deps= ["//task-model", '//xtask:xtask_lib'],
 )"#;
 
 /// A planted BUILD.bazel of solver: a normal and a dev path dependency, on one line.
@@ -374,9 +436,12 @@ const SOLVER_DEV_AS_NORMAL: &str = r#"cargo_package(
     workspace_deps = ["//crates/base", "//crates/reference"],
 )"#;
 
-// Goal: the BUILD check is not vacuous: an extra label, a missing one and a dev-dependency
-// listed as a normal one are each found, comments are not read, and a target name after `:`
-// names its package. Method: plant BUILD files for two packages and compare them.
+// Goal: the BUILD check is not vacuous: an extra label, also in single quotes after an `=` with
+// no space before it, a missing one and a dev-dependency listed as a normal one are each found,
+// comments are not read, a target name after `:` names its package, and a value that the check
+// cannot read (a variable, a non-string item, a concatenation inside or after the list) fails
+// it rather than reading as empty or partial. Method: plant BUILD files for two packages and
+// compare them.
 #[test]
 fn an_extra_bazel_dependency_is_found() {
     let packages = BTreeMap::from([
@@ -409,4 +474,13 @@ fn an_extra_bazel_dependency_is_found() {
     assert!(found[1].contains("`workspace_deps`"), "solver's normal list: {}", found[1]);
     assert!(found[1].contains("crates/reference"), "the extra one is named: {}", found[1]);
     assert!(found[2].contains("`workspace_dev_deps`"), "the dev-dependency is missing");
+    for unread in [
+        "workspace_deps = DEPS",
+        "workspace_deps = [DEPS]",
+        "workspace_deps = ['//a' + X]",
+        r#"workspace_deps = ["//task-model"] + ["//xtask:xtask_lib"]"#,
+    ] {
+        let read = panic::catch_unwind(|| bazel_dependencies(unread, "workspace_deps"));
+        assert!(read.is_err(), "a list the check cannot read fails it: {unread}");
+    }
 }
