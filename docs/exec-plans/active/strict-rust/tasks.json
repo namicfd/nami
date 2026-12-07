@@ -255,7 +255,7 @@
         "nami_lints::ui",
         "xtask::tidy::lints::tests::test_cheat_lints_are_declared_at_deny"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "bans-and-file-rules",
