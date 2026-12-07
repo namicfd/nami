@@ -5,6 +5,7 @@ load("//bazel:cargo_package.bzl", "all_files")
 exports_files([
     "build_info_stamped.env",
     "build_info_unstamped.env",
+    "cargo_package.bzl",
     "check-full.sh",
     "checkout_test.sh",
     "crate_test.sh",

@@ -7,21 +7,44 @@
 # it, which holds nothing of the host's but USER: Bazel's TEST_* variables, HOME set to
 # TEST_TMPDIR, and the rule's `env`.
 #
-# Usage: crate_test.sh --path empty|base -- <test executable> [test arguments...]
+# Each `--needs <variable>` names a variable of that environment that must name a readable file,
+# such as taskui's FONTCONFIG_FILE: when it is unset, empty, or names no readable file, the
+# wrapper fails, naming it, instead of starting a test that would fall back to the host's.
+#
+# Usage: crate_test.sh --path empty|base [--needs <variable>]... -- <test executable> [args...]
 set -euo pipefail
 source "$PWD/bazel/hermetic.sh"
 
-if [[ $# -lt 4 || "$1" != --path || "$3" != -- ]]; then
-  hermetic_fail "usage: crate_test.sh --path empty|base -- <test executable> [arguments...]"
+usage="usage: crate_test.sh --path empty|base [--needs <variable>]... -- <test> [arguments...]"
+if [[ $# -lt 2 || "$1" != --path ]]; then
+  hermetic_fail "$usage"
 fi
-case "$2" in
+mode="$2"
+shift 2
+while [[ $# -ge 2 && "$1" == --needs ]]; do
+  if [[ ! "$2" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    hermetic_fail "--needs takes a variable's name, not $2"
+  fi
+  needed="${!2:-}"
+  if [[ -z "$needed" ]]; then
+    hermetic_fail "the test needs $2, which is not set"
+  fi
+  if [[ ! -f "$needed" || ! -r "$needed" ]]; then
+    hermetic_fail "the test needs $2, whose file $needed is missing or unreadable"
+  fi
+  shift 2
+done
+if [[ $# -lt 2 || "$1" != -- ]]; then
+  hermetic_fail "$usage"
+fi
+case "$mode" in
   empty) path="" ;;
   base)
     path="$TEST_TMPDIR/bin"
     hermetic_bin "$path"
     ;;
-  *) hermetic_fail "--path is empty or base, not $2" ;;
+  *) hermetic_fail "--path is empty or base, not $mode" ;;
 esac
-test="$(hermetic_absolute "$4")"
-shift 4
+test="$(hermetic_absolute "$2")"
+shift 2
 PATH="$path" exec "$test" "$@"
