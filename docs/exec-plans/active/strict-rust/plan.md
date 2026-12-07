@@ -127,9 +127,9 @@ determinism-hash (guardrails), rustdoc-gate ── determinism-matrix
   - **Which rules, and where their fixes land.** The rules of `literal-and-cfg-forms`,
     `same-type-params`, `test-cheat-lints` and `bans-and-file-rules` here, and of guardrails'
     `usize-alias` and `recursion-cross-crate`, check `crates/` and can land after M0 code. None
-    of these tasks owns M0's files in `crates/` (the bans own only `math.rs`); the bans and
-    the two guardrails tasks share only `docs/TIGER_STYLE.md` with M0's `m0-style-guide`,
-    which comes after the bans and, since 2026-12-07, before the two guardrails tasks. The
+    of these tasks owns M0's files in `crates/` (the bans own only `math.rs`); the bans share
+    only `docs/TIGER_STYLE.md` and `xtask/src/tidy/rust_source.rs` with M0's `m0-style-guide`,
+    and the two guardrails tasks only `docs/TIGER_STYLE.md`. It comes after the bans and, since 2026-12-07, before the two guardrails tasks. The
     first four wait for no M0 task; the two guardrails tasks come after all of M0's code
     tasks, through `rustdoc-gate`. So each fixes its
     firings in M0's files in its own PR, outside its `owner_paths`. `check-pr` lists such files only as advice (`docs/exec-plans/README.md`), and

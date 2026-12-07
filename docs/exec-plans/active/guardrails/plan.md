@@ -37,9 +37,9 @@ A mechanism is built when its acceptance tests pass on `main`. The same PR then:
 
 The tasks form one chain: each depends on the one before it, and the `strict-rust` plan's
 shared line sits between `doc-example-sync` and `usize-alias`. Since 2026-12-07 two tasks of
-the chain sit before that line instead: M0's `m0-style-guide` ── `determinism-hash` ──
-`alloc-after-init` ── `rustdoc-gate` (strict-rust), and the chain ends `glossary` ── `tier-tag`
-── `floor-activation-count`.
+the chain sit inside that line instead, before `rustdoc-gate`: M0's `m0-style-guide` ──
+`determinism-hash` ── `alloc-after-init` ── `rustdoc-gate` (strict-rust), and the chain ends
+`glossary` ── `tier-tag` ── `floor-activation-count`.
 
 - **Why a chain.** Steps 1 to 3 above edit `xtask/src/tidy/registry.rs`, `docs/TIGER_STYLE.md`
   and `docs/RULES.md` in every task. Two unfinished tasks may not own the same path (ADR-0011),
@@ -47,7 +47,7 @@ the chain sit before that line instead: M0's `m0-style-guide` ── `determinis
 - **Why this order.** The tidy rules and lints need no code that did not exist yet.
   `determinism-hash` needs M0's commands and `alloc-after-init` M0's time loop; both have
   merged, so they go as early as the shared files allow. `usize-alias` waits for `review-tag-ratchet`, the end of
-  `strict-rust`'s shared line, only because both edit those three files. `tier-tag` needs the
+  `strict-rust`'s shared line, only because both edit `registry.rs` and `RULES.md`. `tier-tag` needs the
   reference crate, which has merged too.
 - **The `strict-rust` plan runs inside this chain,** between `doc-example-sync` and
   `usize-alias`, for the same reason: its tasks edit the same files. Its lints are cheap only
@@ -66,7 +66,7 @@ the chain sit before that line instead: M0's `m0-style-guide` ── `determinis
   waited for this chain; since then the rule is that M0 goes first where plans share a path.
   The reason the hermetic-bazel plan gave for putting `taskui-task-model` before `rustdoc-gate`
   (the gate waits for M0's code anyway) went stale when `m0-restart` and `m0-wire-references`
-  merged, so these three now fill that wait instead of trailing ten tasks behind it.
+  merged, so these three now fill that wait instead of trailing eight tasks behind it.
   `floor-activation-count`, which waits for M2 anyway, moved from after `m0-style-guide` to
   after `tier-tag`, so it stays at the end of the chain.
 - **One tracking-view task runs inside that line,** `taskui-scaffold`, right after
