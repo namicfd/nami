@@ -49,7 +49,7 @@ fn record_allocation() {
 // thread-local `Cell` and never allocates. `realloc` is the trait's default, which allocates the
 // new block through `alloc`, so a reallocation is counted once, then copies and frees the old
 // block through `dealloc`. A forwarding `realloc` could pass `System` a wrong size, which no
-// safe test sees; the default has no size of ours to get wrong.
+// native test sees; the default has no size of ours to get wrong.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record_allocation();
