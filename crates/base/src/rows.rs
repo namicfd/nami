@@ -118,7 +118,9 @@ impl BlockShape {
         let row_length = total(extents.row);
         let cells_y = total(extents.along_y);
         let cells_z = total(extents.along_z);
-        let cells = CellCount::new(product(&[row_length, cells_y, cells_z].map(CellCount::value)));
+        let plane = row_length.value().checked_mul(cells_y.value());
+        let block = plane.and_then(|cells| cells.checked_mul(cells_z.value()));
+        let cells = CellCount::new(block.expect("the block's cells must fit in u32 (ADR-0002)"));
         let shape = Self { extents, row_length, cells_y, cells_z, cells };
         assert!(shape.cells >= shape.row_length, "a block holds at least a row");
         let origin = RowPosition { along_y: CellIndex::new(0), along_z: CellIndex::new(0) };
@@ -149,8 +151,10 @@ impl BlockShape {
     #[must_use]
     pub fn values(&self, variables: VariableCount) -> CellCount {
         assert!(variables.value() > 0, "a block holds at least one variable");
-        let values = product(&[self.cells.value(), variables.value()]);
+        let product = self.cells.value().checked_mul(variables.value());
+        let values = product.expect("the block's values must fit in u32 (ADR-0002)");
         assert!(values >= self.cells.value(), "each variable holds every cell");
+        assert!(values.is_multiple_of(variables.value()), "the variables hold as many values each");
         CellCount::new(values)
     }
 
@@ -207,19 +211,6 @@ fn total(extent: AxisExtent) -> CellCount {
     let cells = summed.expect("the cells along an axis must fit in u32 (ADR-0002)");
     assert!(cells >= extent.interior.value(), "ghost cells add to the interior");
     CellCount::new(cells)
-}
-
-/// The product of `factors`, asserting that it fits in `u32` (ADR-0002).
-fn product(factors: &[u32]) -> u32 {
-    assert!(!factors.is_empty(), "a product has factors");
-    assert!(factors.iter().all(|factor| *factor > 0), "every factor is positive: {factors:?}");
-    let mut running = 1_u32;
-    for factor in factors {
-        let next = running.checked_mul(*factor);
-        running = next.expect("the block's values must fit in u32 (ADR-0002)");
-    }
-    assert!(running > 0, "a product of positive factors is positive");
-    running
 }
 
 /// A block's values, read through rows: `[var][k][j][i]`, i fastest.
