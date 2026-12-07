@@ -250,7 +250,8 @@ m0-config ── m0-output;   m0-scaffold ── m0-diagnostics
 m0-riemann, m0-reconstruct, m0-update, m0-integrator ── miri (strict-rust)
 m0-restart, m0-wire-references ── rustdoc-gate (strict-rust)
 test-integrity (strict-rust) ── thresholds-file
-glossary (guardrails) ── tier-tag ── alloc-after-init ── determinism-hash ── m0-style-guide
+m0-update ── m0-style-guide ── determinism-hash (guardrails, also after m0-cli)
+determinism-hash ── alloc-after-init (guardrails) ── rustdoc-gate (strict-rust)
 ```
 
 Since 2026-12-05 `m0-scaffold` no longer waits for `rustdoc-gate`, `miri` and `test-cheat-lints`
@@ -261,14 +262,22 @@ that its code would be written under that plan's rules (the maintainer put that 
 Where the plans share a path, M0 goes first: `m0-scaffold` waits for `assertion-comment-shape`,
 whose `xtask/tests` holds `crate_graph.rs`; `miri` waits for M0's kernels tasks; `thresholds-file`
 waits for `test-integrity`, the guard against weakened tests; and `rustdoc-gate`,
-which owns all of `crates`, waits for `m0-restart` and `m0-wire-references`, the last of M0's
-code tasks but `m0-style-guide`, which still comes after `rustdoc-gate` through the guardrails
-chain. The cost: a strict-rust rule that lands after M0 code fires on it, and its PR fixes that
-code in the same PR, never narrowing the rule.
+which owns all of `crates`, waits for every M0 code task, `m0-style-guide` included (through
+guardrails' `determinism-hash` and `alloc-after-init`). The cost: a strict-rust rule that lands
+after M0 code fires on it, and its PR fixes that code in the same PR, never narrowing the rule.
 Two dylint rules of `guardrails` over `crates/`, `usize-alias` and `recursion-cross-crate`,
-come after `rustdoc-gate` in the guardrails chain, so after M0's code tasks but
-`m0-style-guide`; M0 code they fire on is fixed in their own PRs, outside their `owner_paths`
-(the strict-rust plan names the rules and this gap).
+come after `rustdoc-gate` in the guardrails chain, so after all of M0's code tasks; M0 code
+they fire on is fixed in their own PRs, outside their `owner_paths` (the strict-rust plan
+names the rules and this gap).
+
+**`m0-style-guide` moved forward on 2026-12-07.** It waited for `determinism-hash`, at the end
+of the guardrails chain, only because both edit `docs/TIGER_STYLE.md`; it needs nothing from
+the hash. That place dated from before 2026-12-05, when M0 waited for that chain, and broke the
+rule above that M0 goes first where the plans share a path. It now waits only for `m0-update`,
+and the tasks it shares paths with come after it: `determinism-hash` and the rest of the
+guardrails chain (`TIGER_STYLE.md`), and `rustdoc-gate` (`crates`,
+`xtask/src/tidy/rust_source.rs`). The gate then checks its edit of `update.rs` with the rest
+of M0's code.
 `claim-session-id` edits only `xtask/`, so it does not wait for `m0-scaffold`; it runs beside
 `clippy-fixtures`, and `rustfmt-nightly` waits for it. `m0-time-loop` waits for
 `m0-reference-advection`, so that the references land before the solver they test (ADR-0007).
@@ -543,6 +552,10 @@ boundaries for M0); this file declares none. A combination with no row fails the
 
 Point `TIGER_STYLE.md`'s kernel template and its section "Data access in kernels" at the row
 kernel of `m0-update` (ADR-0043), and remove `update_pencil`. This task sits on the chain that
-owns the style guide, after `determinism-hash`. Its own test, in
+owns the style guide, at its head since 2026-12-07: `determinism-hash` comes after it (see
+Order). Removing `update_pencil` also updates its other users: the determinism test in
+`crates/kernels/tests/determinism.rs`, the excerpt check in
+`xtask/tests/style_guide_examples.rs`, and the messages in `xtask/src/tidy/rust_source.rs`
+that name it as the example of a kernel loop. Its own test, in
 `xtask/tests/style_guide_kernel.rs`, fails while `crates/kernels` defines `update_pencil` or
 while the guide's kernel template does not call the row kernel, so a no-op does not pass.

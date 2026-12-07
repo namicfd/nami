@@ -36,24 +36,39 @@ A mechanism is built when its acceptance tests pass on `main`. The same PR then:
 ## Order
 
 The tasks form one chain: each depends on the one before it, and the `strict-rust` plan's
-shared line sits between `doc-example-sync` and `usize-alias`.
+shared line sits between `doc-example-sync` and `usize-alias`. Since 2026-12-07 two tasks of
+the chain sit before that line instead: M0's `m0-style-guide` ── `determinism-hash` ──
+`alloc-after-init` ── `rustdoc-gate` (strict-rust), and the chain ends `glossary` ── `tier-tag`
+── `floor-activation-count`.
 
 - **Why a chain.** Steps 1 to 3 above edit `xtask/src/tidy/registry.rs`, `docs/TIGER_STYLE.md`
   and `docs/RULES.md` in every task. Two unfinished tasks may not own the same path (ADR-0011),
   so the tasks cannot run side by side.
-- **Why this order.** The first six need no code that does not exist yet. `usize-alias` waits
-  for `review-tag-ratchet`, the end of `strict-rust`'s shared line, only because both edit
-  those three files. The rest need the reference crate or the solver's time loop, which belong
-  to the first equation-system plan.
+- **Why this order.** The tidy rules and lints need no code that did not exist yet.
+  `determinism-hash` needs M0's commands and `alloc-after-init` M0's time loop; both have
+  merged, so they go as early as the shared files allow. `usize-alias` waits for `review-tag-ratchet`, the end of
+  `strict-rust`'s shared line, only because both edit those three files. `tier-tag` needs the
+  reference crate, which has merged too.
 - **The `strict-rust` plan runs inside this chain,** between `doc-example-sync` and
   `usize-alias`, for the same reason: its tasks edit the same files. Its lints are cheap only
   while `crates/` is small, so they go first; its plan says why. A few of its tasks run beside
-  the chain. Its CI task `rustdoc-gate` comes before
-  `determinism-hash` through this chain (`rustdoc-gate` ... `usize-alias` ...
-  `alloc-after-init` ── `determinism-hash`), so the two never run at once although both edit `.github/workflows/ci.yml` and
-  `xtask/tests/workflows.rs`. Since 2026-12-05 M0 no longer waits for `rustdoc-gate`;
-  instead `rustdoc-gate` waits for M0's code tasks but `m0-style-guide` (the strict-rust and
-  m0-advection plans say why). Its `determinism-matrix` waits for `determinism-hash`.
+  the chain. Its CI task `rustdoc-gate` waits for `alloc-after-init`, and so for
+  `determinism-hash`: the hash and the gate both edit `.github/workflows/ci.yml` and
+  `xtask/tests/workflows.rs`, and `alloc-after-init` owns `crates/solver/Cargo.toml`, inside the
+  gate's `crates`. Since 2026-12-05 M0 no longer waits for `rustdoc-gate`; instead
+  `rustdoc-gate` waits for M0's code tasks (the strict-rust and m0-advection plans say why).
+  Its `determinism-matrix` waits for `determinism-hash` and, for `workflows.rs`, for
+  `rustdoc-gate`.
+- **Reordered on 2026-12-07.** `m0-style-guide`, `determinism-hash` and `alloc-after-init`
+  stood at the end of the chain, after `tier-tag`, for shared files only: no task there needs
+  another's mechanism. Hashing the output needs only `m0-cli`, not the allocation test, and
+  `m0-style-guide` needs only `m0-update`. Their old place came from before 2026-12-05, when M0
+  waited for this chain; since then the rule is that M0 goes first where plans share a path.
+  The reason the hermetic-bazel plan gave for putting `taskui-task-model` before `rustdoc-gate`
+  (the gate waits for M0's code anyway) went stale when `m0-restart` and `m0-wire-references`
+  merged, so these three now fill that wait instead of trailing ten tasks behind it.
+  `floor-activation-count`, which waits for M2 anyway, moved from after `m0-style-guide` to
+  after `tier-tag`, so it stays at the end of the chain.
 - **One tracking-view task runs inside that line,** `taskui-scaffold`, right after
   `lints-signatures-division`. On 2026-12-02 the maintainer put `lints-nightly-port` and then
   the scaffold there (#288), with a fallback: if either stalls, it is taken out again. The port
@@ -70,18 +85,18 @@ shared line sits between `doc-example-sync` and `usize-alias`.
 | 1 | `float-eq-in-eq-fn` | tidy rule | nothing |
 | 2 | `clippy-fixtures` | test | nothing |
 | 3 | `doc-example-sync` | test | nothing |
-| 4 | `usize-alias` | dylint lint | `review-tag-ratchet` of `strict-rust` (order only) |
-| 5 | `recursion-cross-crate` | dylint lint | nothing |
-| 6 | `glossary` | document and tidy rule | nothing |
-| 7 | `tier-tag` | tidy rule | M0's reference tasks |
-| 8 | `alloc-after-init` | test | M0's time loop |
-| 9 | `determinism-hash` | CI job | M0's commands |
+| 4 | `determinism-hash` | CI job | M0's commands; `m0-style-guide` (order only) |
+| 5 | `alloc-after-init` | test | M0's time loop; `determinism-hash` (order only) |
+| 6 | `usize-alias` | dylint lint | `review-tag-ratchet` of `strict-rust` (order only) |
+| 7 | `recursion-cross-crate` | dylint lint | nothing |
+| 8 | `glossary` | document and tidy rule | nothing |
+| 9 | `tier-tag` | tidy rule | M0's reference tasks |
 | 10 | `floor-activation-count` | test | a scheme with a floor or positivity limiter (M2) |
 
 `thresholds-file` and `reference-suite` moved to the plan `m0-advection`, narrowed to code in
 `crates/reference/`, so that M0's references do not wait for this chain. The tags they promise are
-retagged by `tier-tag`. `m0-style-guide` (in `m0-advection`) joins the chain after
-`determinism-hash`, because it edits the style guide.
+retagged by `tier-tag`. `m0-style-guide` (in `m0-advection`) edits the style guide, so it joins
+the chain; since 2026-12-07 it comes first, before `determinism-hash`.
 
 Every task under `crates/reference/`, `xtask/`, `lints/`, `.github/` or `docs/TIGER_STYLE.md`
 touches protected paths, so its PR waits for the code owner (ADR-0008, ADR-0015). A reference is
