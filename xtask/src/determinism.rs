@@ -123,7 +123,7 @@ const OUTPUTS_MAX: usize = 10_000;
 pub struct Hashed {
     /// The problem's name.
     pub name: &'static str,
-    /// The FNV-1a 64 hash of its outputs.
+    /// The FNV-1a 64 hash of its outputs and its diagnostics file.
     pub hash: u64,
 }
 
@@ -283,7 +283,7 @@ fn run_problem(root: &Path, problem: &Problem, directory: &Path) -> Result<(), S
 /// Runs `problems` twice with `run`, each run in a directory of its own under `scratch`, and
 /// returns the hash of each problem, or says which problem the rerun gave other bits for.
 ///
-/// `run` writes a problem's outputs to the directory it is given.
+/// `run` writes a problem's outputs and its diagnostics file to the directory it is given.
 ///
 /// # Errors
 ///
@@ -315,7 +315,7 @@ pub fn hash_twice(
 }
 
 /// Runs each of `problems` with `run`, into a directory of its own under `directory`, and hashes
-/// its outputs.
+/// its outputs and its diagnostics file.
 fn hash_set(
     directory: &Path,
     problems: &[Problem],
@@ -814,8 +814,8 @@ mod tests {
         assert!(error.contains("ADR-0005"), "names the rule: {error}");
     }
 
-    // Goal: a rerun whose outputs are the same but whose diagnostics differ in the last bit of
-    // a conservation total fails, and names the problem: the diagnostics hold the time steps
+    // Goal: a rerun whose outputs are the same but whose diagnostics differ by one ulp in a
+    // conservation total fails, and names the problem: the diagnostics hold the time steps
     // and the totals, a reduction, which no output holds.
     #[test]
     fn a_rerun_with_other_diagnostics_fails() {
