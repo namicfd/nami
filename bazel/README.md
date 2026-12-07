@@ -376,7 +376,8 @@ or a pin changes:
 tests the wrappers themselves, on Linux, with fake trees and links to only base programs on
 `PATH`. On Linux and macOS it also holds the guard of ADR-20261207-0215,
 `no_test_reads_the_host_environment`: no rule, flag or tag lets a test read the host's
-environment, and every test runs through one of the wrappers. Its data is the walked tree
+environment or leave the sandbox, `.bazelrc`'s `--test_tag_filters=-run_by_wrapper` stays, and
+every test runs through one of the wrappers. Its data is the walked tree
 (`//:walked`), so that it reads a new Starlark file, script or workflow without an edit of
 `xtask/BUILD.bazel`.
 
@@ -432,12 +433,15 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
   (`bazel/hermetic.sh`), and on macOS the image's git (#606; ADR-20261206-1406, point 5) and
   the image's clang as `task_passes`'s `cc` (#617; ADR-20261206-1406, point 4).
 - **The guard reads text.** `no_test_reads_the_host_environment` (ADR-20261207-0215) scans the
-  Starlark files, `.bazelrc`, the scripts here, the workflows and the composite actions, so a
-  form assembled from pieces gets past it: a tag or flag built by concatenation, a rule loaded
-  under another name, a wrapper's label in a variable, a package reached through a link to a
-  directory. Each takes a deliberate act (ADR-20261202-1638). A `rust_test` or `rust_doc_test`
-  counts as wrapped when its file also defines an `sh_test` that runs a wrapper; the guard
-  does not check that this wrapper runs it.
+  Starlark files (`*.bzl`, `BUILD.bazel`, `BUILD`), the bazelrcs (`.bazelrc`, `*.bazelrc`), the
+  scripts here and below `.github/`, the `justfile`, the workflows and the composite actions,
+  so a form assembled from pieces gets past it: a tag or flag built by concatenation, a rule
+  loaded under another name, a wrapper's label in a variable, a package reached through a link
+  to a directory. Each takes a deliberate act (ADR-20261202-1638). A `rust_test` or
+  `rust_doc_test` counts as wrapped when its file also defines an `sh_test` that runs a
+  wrapper; the guard does not check that this wrapper runs it. Flags that no checked-in file
+  holds, on a command line, in `.bazelrc.local` or in `~/.bazelrc`, are the machine's, and the
+  guard does not see them.
 - **taskui's tests still read two host directories of the Vulkan loader:** it lists the
   manifests in `/etc/vulkan/implicit_layer.d`, which its version, 1.3.275, has no variable to
   move, and reads `/etc/vulkan/loader_settings.d/vk_loader_settings.json` if it exists.

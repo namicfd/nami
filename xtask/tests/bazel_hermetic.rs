@@ -15,12 +15,17 @@
 //!   lavapipe driver and fonts, and no other package's tests get it: read as text; taskui's doc
 //!   test, which cannot get it, has nothing that rustdoc could run as a doc example: no fenced or
 //!   indented code block in a line doc comment, no block doc comment, no attribute that sets `doc`;
-//! - no Bazel test reads the host's environment (ADR-20261207-0215): `.bazelrc`, every `*.bzl` and
-//!   `BUILD.bazel` file, the scripts in `bazel/`, the workflows and the composite actions, read as
-//!   text, hold no `env_inherit`, no tag that lets a test leave the sandbox or a cache, no `local =
-//!   True`, no `PATH` set in Starlark, no `--test_env`, `--action_env` or `--host_action_env` that
-//!   passes a host variable through or names `PATH` or `HOME`, and no test that runs no hermetic
-//!   wrapper. The guard's checker is shown to fire on each of those forms, planted.
+//! - no Bazel test reads the host's environment (ADR-20261207-0215): every `*.bzl`, `BUILD.bazel`
+//!   and `BUILD` file, every bazelrc (`.bazelrc` and `*.bazelrc`), the scripts in `bazel/` and
+//!   below `.github/`, the `justfile`, the workflows and the composite actions, read as text, hold
+//!   no `env_inherit`, no tag that lets a test leave the sandbox or a cache, no `local = True`, no
+//!   `PATH` set in Starlark, no `--test_env`, `--action_env` or `--host_action_env` that passes a
+//!   host variable through or names `PATH` or `HOME`, no `--test_tag_filters` without
+//!   `-run_by_wrapper`, no strategy flag set to `local` or `standalone`, no
+//!   `--incompatible_strict_action_env` turned off, and no test that runs no hermetic wrapper.
+//!   `.bazelrc` keeps `test --test_tag_filters=-run_by_wrapper`, and a bazelrc imports only files
+//!   the guard reads, or `.bazelrc.local`. The guard's checker is shown to fire on each of those
+//!   forms, planted.
 //!
 //! The guard reads text, so a form assembled from pieces gets past it: a tag or a flag built by
 //! concatenation or `format`, a rule loaded under another name, a wrapper's label held in a
@@ -28,7 +33,9 @@
 //! Building one is a deliberate act, not an honest mistake (ADR-20261202-1638), so
 //! these are known limits. A `rust_test` or `rust_doc_test` counts as wrapped when its file
 //! also defines an `sh_test` that runs a wrapper; the guard does not check that this wrapper runs
-//! that test.
+//! that test. Flags that no checked-in file holds, typed on a command line or in a bazelrc of a
+//! home directory or of the machine (`.bazelrc.local`, `~/.bazelrc`), are the machine's, not the
+//! checkout's: the guard does not see them.
 //!
 //! The wrappers' tests run on Linux, with its pinned trees; on macOS the Bazel gate runs the
 //! wrappers themselves (ADR-20261206-1406, point 5). The tests that read text run on both.
@@ -617,26 +624,67 @@ const PLANTED: &[(&str, &str, &str)] = &[
     ("a.bzl", "sh_test(srcs = [\"//bazel:crate_test.sh\"], env = {\"PATH\": \"/bin\"})", "PATH"),
     ("BUILD.bazel", "sh_test(name = \"t\", env_inherit = [\"HOME\"])", "env_inherit"),
     ("BUILD.bazel", "sh_test(name = \"t\", local = True)", "local = True"),
-    (".bazelrc", "test --test_env=PATH=/usr/bin", "sets `PATH`"),
-    (".bazelrc", "build --action_env=HOME", "passes the host's `HOME`"),
-    (".bazelrc", "build --host_action_env=CC", "passes the host's `CC`"),
-    (".bazelrc", "test --test_env USER", "passes the host's `USER`"),
-    (".bazelrc", "test:ci --test_env=HOME=/tmp", "sets `HOME`"),
+    ("BUILD.bazel", "rust_test_suite(name = \"t\", srcs = glob([\"tests/*.rs\"]))", "suite"),
+    ("a/BUILD", "sh_test(name = \"t\", srcs = [\"t.sh\"])", "runs no hermetic wrapper"),
+    ("bazel/a/BUILD", "sh_test(name = \"t\", env_inherit = [\"HOME\"])", "env_inherit"),
+    ("bazel/ci.bazelrc", "test --test_env=PATH=/usr/bin", "sets `PATH`"),
+    ("bazel/ci.bazelrc", "build --action_env=HOME", "passes the host's `HOME`"),
+    ("bazel/ci.bazelrc", "build --host_action_env=CC", "passes the host's `CC`"),
+    ("bazel/ci.bazelrc", "test --test_env USER", "passes the host's `USER`"),
+    ("bazel/ci.bazelrc", "test:ci --test_env=HOME=/tmp", "sets `HOME`"),
     ("bazel/bazel.sh", "echo \"build --action_env=LANG\" >> \"$rc\"", "passes the host's `LANG`"),
     (".github/workflows/ci.yml", "      - run: bazel test --test_env=TERM //...", "`TERM`"),
     (".github/actions/setup/action.yml", "      run: bazel test \"--action_env=PATH\"", "`PATH`"),
+    (".github/scripts/a.sh", "bazel test --test_env=USER //...", "`USER`"),
+    ("justfile", "    bazel test --action_env=HOME //...", "`HOME`"),
+    (".bazelrc", "build --disk_cache=/tmp/cache", "no `test --test_tag_filters"),
+    ("bazel/ci.bazelrc", "test:ci --test_tag_filters=-slow", "lacks `-run_by_wrapper`"),
+    (
+        ".github/workflows/ci.yml",
+        "      - run: bazel test --test_tag_filters=-flaky //...",
+        "lacks",
+    ),
+    ("bazel/ci.bazelrc", "build --spawn_strategy=local", "outside the sandbox"),
+    ("bazel/ci.bazelrc", "build --spawn_strategy=worker,sandboxed,local", "outside the sandbox"),
+    ("bazel/ci.bazelrc", "build --strategy=TestRunner=local", "outside the sandbox"),
+    ("bazel/ci.bazelrc", "build --strategy_regexp=.*=standalone", "outside the sandbox"),
+    ("bazel/ci.bazelrc", "test --test_strategy=standalone", "outside the sandbox"),
+    ("bazel/ci.bazelrc", "build --noincompatible_strict_action_env", "strict_action_env"),
+    ("bazel/ci.bazelrc", "build --incompatible_strict_action_env=false", "strict_action_env"),
+    ("bazel/ci.bazelrc", "import %workspace%/bazel/ci.rc", "which the guard does not read"),
+    ("bazel/ci.bazelrc", "try-import /etc/bazel.bazelrc", "outside the checkout"),
 ];
 
-/// A clean text for each kind of file the guard reads: tests wrapped as `xtask_test` and
-/// `cargo_package` wrap them, with a variable of their own, and flags that set a value.
+/// A clean text for each kind of file the guard reads (`*.bzl`, `BUILD`, `BUILD.bazel`, the root
+/// `.bazelrc`, another `*.bazelrc`, a script in `bazel/` and below `.github/`, the `justfile`, a
+/// workflow and a composite action): tests wrapped as `xtask_test` and `cargo_package` wrap
+/// them, with a variable of their own, and flags that set a value or a sandboxed strategy.
 const CLEAN: &[(&str, &str)] = &[
     ("bazel/a.bzl", CLEAN_STARLARK),
-    (".bazelrc", "# --test_env=PATH, in a comment\ntest --test_env=LANG=C.UTF-8\n"),
+    ("a/BUILD", CLEAN_STARLARK),
+    ("a/BUILD.bazel", "rust_library(name = \"a\", srcs = glob([\"src/**/*.rs\"]))"),
+    (".bazelrc", CLEAN_BAZELRC),
+    ("bazel/ci.bazelrc", "build:ci --disk_cache=/tmp/cache\ntest:ci --test_env=TZ=UTC\n"),
+    ("bazel/a.sh", "bazel test --test_env=LANG=C.UTF-8 --spawn_strategy=sandboxed //..."),
+    (".github/scripts/a.sh", "bazel test --strategy=TestRunner=sandboxed //..."),
+    ("justfile", "check:\n    bazel/check.sh\n"),
+    (".github/actions/setup/action.yml", "      run: bazel test --test_env=CI=true //..."),
     (
         ".github/workflows/ci.yml",
         "      - run: bazel test --test_tag_filters=-run_by_wrapper //...",
     ),
 ];
+
+/// A root `.bazelrc` as the checkout's: the filter that keeps compiled tests to their wrappers, a
+/// variable with a value, the strict action environment, the sandbox, and the machine-local file.
+const CLEAN_BAZELRC: &str = "# --test_env=PATH, in a comment
+build --incompatible_strict_action_env
+build --spawn_strategy=sandboxed
+test --test_tag_filters=-run_by_wrapper
+test:ci --test_tag_filters=-run_by_wrapper,-slow
+test --test_env=LANG=C.UTF-8
+try-import %workspace%/.bazelrc.local
+";
 
 /// Tests wrapped as `xtask_test` and `cargo_package` wrap them: compiled tests tagged
 /// `run_by_wrapper`, a doc test `manual`, and the `sh_test`s that run them, one with a variable.
@@ -683,6 +731,7 @@ fn the_guard_fires_on_every_banned_form() {
         .map(|(path, text, expected)| (*path, (*text).to_owned(), (*expected).to_owned()))
         .chain(tags.into_iter().map(|(text, expected)| ("BUILD.bazel", text, expected)));
     for (path, text, expected) in planted {
+        assert!(is_guarded(path), "the guard reads a file at {path}");
         let findings = host_environment_findings(&[(path.to_owned(), text.clone())]);
         assert!(
             findings.iter().any(|finding| finding.contains(&expected)),
@@ -690,6 +739,7 @@ fn the_guard_fires_on_every_banned_form() {
         );
     }
     for (path, text) in CLEAN {
+        assert!(is_guarded(path), "the guard reads a file at {path}");
         let findings = host_environment_findings(&[((*path).to_owned(), (*text).to_owned())]);
         assert!(findings.is_empty(), "{path}: {text:?} is clean, but: {findings:?}");
     }
@@ -720,26 +770,42 @@ const BANNED_TAGS: &[&str] = &[
 /// The flags that give a test or an action a variable: none may pass a host one through.
 const ENV_FLAGS: &[&str] = &["--test_env", "--action_env", "--host_action_env"];
 
+/// The flags that choose where a spawn runs: none may choose `local` or `standalone`.
+const STRATEGY_FLAGS: &[&str] =
+    &["--spawn_strategy", "--strategy", "--strategy_regexp", "--test_strategy"];
+
 /// The most directories `guarded_files` walks.
 const GUARD_DIRECTORIES_MAX: u32 = 1024;
 
-/// Whether `path` is a Starlark file of the build: a `*.bzl` or `BUILD.bazel` file.
+/// Whether `path` is a Starlark file of the build: a `*.bzl`, `BUILD.bazel` or `BUILD` file, in
+/// any directory.
 fn is_starlark(path: &str) -> bool {
     let file = Path::new(path);
     file.extension().is_some_and(|extension| extension == "bzl")
-        || file.file_name().is_some_and(|name| name == "BUILD.bazel")
+        || file.file_name().is_some_and(|name| name == "BUILD.bazel" || name == "BUILD")
 }
 
-/// Whether the guard reads `path`: a Starlark file, `.bazelrc`, a script in `bazel/` (those that
-/// pass Bazel flags, `bazel.sh` with what it writes into `.bazelrc.local`), a workflow, or a
-/// composite action, whose `run:` steps can pass flags too.
+/// Whether `path` is a bazelrc of the checkout: `.bazelrc`, or any `*.bazelrc` it may import.
+/// `.bazelrc.local` is not: it is machine-local, written by `bazel/bazel.sh`.
+fn is_bazelrc(path: &str) -> bool {
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(".bazelrc"))
+}
+
+/// Whether the guard reads `path`: a Starlark file, a bazelrc, every script (`*.sh`) in `bazel/`
+/// and below `.github/` (`bazel.sh` with what it writes into `.bazelrc.local`), the `justfile`,
+/// a workflow, or a composite action, whose `run:` steps can pass flags too.
 fn is_guarded(path: &str) -> bool {
     let name = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or_default();
     let extension = Path::new(path).extension().and_then(|extension| extension.to_str());
     let yaml = matches!(extension, Some("yml" | "yaml"));
+    let script = extension == Some("sh");
     is_starlark(path)
-        || path == ".bazelrc"
-        || (path.starts_with("bazel/") && extension == Some("sh"))
+        || is_bazelrc(path)
+        || path == "justfile"
+        || ((path.starts_with("bazel/") || path.starts_with(".github/")) && script)
         || (path.starts_with(".github/workflows/") && yaml)
         || (path.starts_with(".github/actions/") && (name == "action.yml" || name == "action.yaml"))
 }
@@ -794,32 +860,31 @@ fn host_environment_findings(files: &[(String, String)]) -> Vec<String> {
     let mut findings = Vec::new();
     for (path, text) in files {
         let code = uncommented(text);
-        let mut found = env_flag_findings(&code);
+        let mut found = flag_findings(&code);
         if is_starlark(path) {
             found.extend(starlark_findings(&code, &macros));
         }
+        if is_bazelrc(path) {
+            found.extend(bazelrc_findings(path, &code, files));
+        }
         findings.extend(found.into_iter().map(|finding| format!("{path}: {finding}")));
     }
-    assert!(findings.iter().all(|finding| finding.contains(": ")), "each finding names its file");
+    let named = |finding: &String| files.iter().any(|(path, _)| finding.starts_with(path.as_str()));
+    assert!(findings.iter().all(named), "each finding names a file of `files`");
     findings
 }
 
-/// The flags of `code` that pass a host variable through to a test or an action (a name without
-/// a value), or that name `PATH` or `HOME`, with or without a value.
-fn env_flag_findings(code: &str) -> Vec<String> {
+/// The flags of `code` that undo the hermetic environment: an env flag that passes a host
+/// variable through to a test or an action (a name without a value), or that names `PATH` or
+/// `HOME`, with or without a value; a `--test_tag_filters` without `-run_by_wrapper`, which lets
+/// `bazel test` run a compiled test without its wrapper; a strategy flag that runs spawns
+/// `local` or `standalone`, outside the sandbox; and turning `--incompatible_strict_action_env`
+/// off, which hands every action the client's `PATH`.
+fn flag_findings(code: &str) -> Vec<String> {
+    assert!(code.lines().all(|line| !line.trim_start().starts_with('#')), "comments are removed");
     let mut findings = Vec::new();
     for flag in ENV_FLAGS {
-        for (start, _) in code.match_indices(flag) {
-            let rest = &code[start + flag.len()..];
-            let separated = rest.starts_with('=') || rest.starts_with([' ', '\t']);
-            if !separated {
-                continue;
-            }
-            let value: String = rest[1..]
-                .trim_start_matches([' ', '\t', '"', '\''])
-                .chars()
-                .take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '\\' | ';'))
-                .collect();
+        for value in flag_values(code, flag) {
             match value.split_once('=') {
                 None => findings.push(format!("`{flag}` passes the host's `{value}` through")),
                 Some((name, _)) if name == "PATH" || name == "HOME" => {
@@ -829,7 +894,89 @@ fn env_flag_findings(code: &str) -> Vec<String> {
             }
         }
     }
-    assert!(findings.len() <= code.matches("--").count(), "at most one finding per flag");
+    for value in flag_values(code, "--test_tag_filters") {
+        if !value.split(',').any(|tag| tag == "-run_by_wrapper") {
+            findings.push(format!(
+                "`--test_tag_filters={value}` lacks `-run_by_wrapper`, so `bazel test` would run \
+                 a compiled test without its wrapper"
+            ));
+        }
+    }
+    for flag in STRATEGY_FLAGS {
+        for value in flag_values(code, flag) {
+            let strategies = value.rsplit_once('=').map_or(value.as_str(), |(_, after)| after);
+            if strategies.split(',').any(|strategy| ["local", "standalone"].contains(&strategy)) {
+                findings.push(format!("`{flag}={value}` runs outside the sandbox"));
+            }
+        }
+    }
+    let strict = flag_values(code, "--incompatible_strict_action_env");
+    let off = strict.iter().any(|value| ["false", "0", "no"].contains(&value.as_str()));
+    if off || !flag_values(code, "--noincompatible_strict_action_env").is_empty() {
+        findings.push("turning off `--incompatible_strict_action_env` passes `PATH`".to_owned());
+    }
+    findings
+}
+
+/// The values that `code` gives `flag`: after a `=`, after spaces, or empty when the flag stands
+/// alone. A longer flag that starts with `flag` (`--strategy_regexp` for `--strategy`) is not it.
+fn flag_values(code: &str, flag: &str) -> Vec<String> {
+    let token = |text: &str| -> String {
+        let start = text.trim_start_matches([' ', '\t', '"', '\'']);
+        let end = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | ';');
+        start.chars().take_while(|c| !end(*c)).collect()
+    };
+    let mut values = Vec::new();
+    for (start, _) in code.match_indices(flag) {
+        let rest = &code[start + flag.len()..];
+        if let Some(value) = rest.strip_prefix('=') {
+            values.push(token(value));
+        } else if rest.starts_with([' ', '\t']) {
+            values.push(token(rest));
+        } else if rest.is_empty() || rest.starts_with(['\n', '"', '\'', '\\', ';']) {
+            values.push(String::new());
+        } else {
+            // A longer flag, such as `--strategy_regexp` for `--strategy`.
+        }
+    }
+    assert!(flag.starts_with("--"), "{flag} starts with --");
+    assert!(!flag.contains('='), "{flag} is a flag's name, without a value");
+    values
+}
+
+/// The findings of a bazelrc, `path`, beyond its flags: the root `.bazelrc` must keep a
+/// `test --test_tag_filters` with `-run_by_wrapper`, and each `import` or `try-import` must name a
+/// file below `%workspace%` that `files` holds, or `.bazelrc.local`, which `bazel/bazel.sh` writes
+/// and the guard reads there.
+fn bazelrc_findings(path: &str, code: &str, files: &[(String, String)]) -> Vec<String> {
+    assert!(is_bazelrc(path), "{path} is a bazelrc");
+    let mut findings = Vec::new();
+    let filters = code.lines().any(|line| {
+        line.split_whitespace().next() == Some("test")
+            && flag_values(line, "--test_tag_filters")
+                .iter()
+                .any(|value| value.split(',').any(|tag| tag == "-run_by_wrapper"))
+    });
+    if path == ".bazelrc" && !filters {
+        findings.push(
+            "no `test --test_tag_filters=-run_by_wrapper`, so `bazel test` would run every \
+             compiled test without its wrapper"
+                .to_owned(),
+        );
+    }
+    for line in code.lines() {
+        let mut words = line.split_whitespace();
+        let Some(command @ ("import" | "try-import")) = words.next() else { continue };
+        let target = words.next().unwrap_or_default();
+        match target.strip_prefix("%workspace%/") {
+            Some(".bazelrc.local") => {}
+            Some(relative) if files.iter().any(|(file, _)| file == relative) => {}
+            Some(relative) => findings.push(format!(
+                "`{command}` reads {relative}, which the guard does not read; name it `*.bazelrc`"
+            )),
+            None => findings.push(format!("`{command}` reads {target}, outside the checkout")),
+        }
+    }
     findings
 }
 
@@ -838,6 +985,7 @@ fn env_flag_findings(code: &str) -> Vec<String> {
 /// hermetic wrapper. `macros` are the functions the build defines, whose calls are checked where
 /// they are defined.
 fn starlark_findings(code: &str, macros: &[&str]) -> Vec<String> {
+    assert!(code.lines().all(|line| !line.trim_start().starts_with('#')), "comments are removed");
     let mut findings = Vec::new();
     if code.contains("env_inherit") {
         findings.push("`env_inherit` passes host variables to a test".to_owned());
@@ -859,7 +1007,11 @@ fn starlark_findings(code: &str, macros: &[&str]) -> Vec<String> {
     let calls = calls(code);
     let wrapped = calls.iter().any(|(name, args)| *name == "sh_test" && runs_a_wrapper(args));
     for (name, args) in calls {
-        if !name.ends_with("_test") || macros.contains(&name) {
+        // A test rule's name ends in `_test`, or in `_test_suite`, as rules_rust's
+        // `rust_test_suite`, which creates a `rust_test` per file; the native `test_suite` only
+        // groups tests.
+        let test_rule = name.ends_with("_test") || name.ends_with("_test_suite");
+        if !test_rule || macros.contains(&name) {
             continue;
         }
         let (needed, tagged) = match name {
@@ -921,6 +1073,8 @@ fn defined(code: &str) -> Vec<&str> {
 /// part of a dotted one (`native.sh_test`), with the text up to its matching `)`, or to the end.
 /// A `def` is not a call.
 fn calls(code: &str) -> Vec<(&str, &str)> {
+    // A `(` in a comment would read as a call.
+    assert!(code.lines().all(|line| !line.trim_start().starts_with('#')), "comments are removed");
     let ident = |c: char| c.is_alphanumeric() || c == '_';
     let mut found = Vec::new();
     for (open, _) in code.match_indices('(') {
@@ -950,7 +1104,6 @@ fn calls(code: &str) -> Vec<(&str, &str)> {
             .unwrap_or(code.len());
         found.push((name, &code[open + 1..close]));
     }
-    assert!(found.iter().all(|(name, _)| !name.is_empty()), "every call has a name");
     found
 }
 
