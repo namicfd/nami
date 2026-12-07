@@ -95,12 +95,13 @@ const ENFORCED_LEVELS: [&str; 3] = ["warn", "deny", "forbid"];
 /// What a `[header]` says about the lines that follow it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Section {
-    /// `[dependencies]`, `[build-dependencies]` and their `[target.<x>.…]` forms: every key
-    /// names a dependency.
+    /// One of the dependency tables that the caller reads, such as `[dependencies]`, or its
+    /// `[target.<x>.…]` form: every key names a dependency.
     Table,
-    /// `[dependencies.NAME]` and its build and target forms: the keys describe `NAME`.
+    /// `[dependencies.NAME]`, or the same form of another table that the caller reads, and its
+    /// target form: the keys describe `NAME`.
     Entry(String),
-    /// Anything else, dev-dependencies included.
+    /// Anything else, the dependency tables that the caller does not read included.
     Other,
 }
 
@@ -256,19 +257,20 @@ pub(crate) fn check_manifest(
 /// ([`TOOLING_CRATES`]), under its own name or renamed to one with `package = "..."`. Any other
 /// crate is left to cargo-deny's allow-list. A `package` key is read on every line of a
 /// dev-dependency, continuation lines included, so a rename inside a value that spans lines is
-/// seen too.
+/// seen too. A name or a `package` value that tidy cannot read, such as one with an escape, is
+/// reported, so that an unusual spelling cannot hide a tooling crate.
 fn check_dev_dependencies(relative: &Path, text: &str) -> Vec<Violation> {
-    let mut violations = Vec::new();
+    let mut violations: Vec<Violation> = Vec::new();
     let mut section = Section::Other;
     let lines = text.lines().zip(continuation_lines(text));
     for (line_index, (untrimmed, continues)) in lines.enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
         let line = untrimmed.trim();
-        let mut named: Vec<&str> = Vec::new();
+        let mut named: Vec<Result<&str, &str>> = Vec::new();
         if !continues && line.starts_with('[') {
             section = section_of(line, &DEV_TABLES);
             if let Section::Entry(name) = &section {
-                named.push(name);
+                named.push(readable_name(name));
             }
         } else if line.is_empty() || line.starts_with('#') {
             // Blank lines and comments say nothing about dependencies.
@@ -279,44 +281,88 @@ fn check_dev_dependencies(relative: &Path, text: &str) -> Vec<Violation> {
         } else {
             // A line of a section that holds no dev-dependency.
         }
-        for name in named.into_iter().filter(|name| TOOLING_CRATES.contains(name)) {
-            violations.push(Violation::new(relative, line_number, RULE, tooling(name)));
+        for found in named {
+            let message = match found {
+                Ok(crate_name) if TOOLING_CRATES.contains(&crate_name) => tooling(crate_name),
+                Ok(_) => continue,
+                Err(unread) => unreadable_dev_name(unread),
+            };
+            violations.push(Violation::new(relative, line_number, RULE, message));
         }
     }
-    assert!(violations.iter().all(|violation| violation.rule == RULE), "one rule");
+    let lines_reported: Vec<u32> = violations.iter().map(|violation| violation.line).collect();
+    let ordered = lines_reported.is_sorted();
+    assert!(ordered, "the violations come in the order of their lines");
     violations
 }
 
 /// The crates that one `name = ...` line of a `[dev-dependencies]` table names: its key, and
-/// every crate it renames a dependency to.
-fn dev_table_names(line: &str) -> Vec<&str> {
+/// every crate it renames a dependency to. An `Err` holds a name or a value that tidy cannot
+/// read.
+fn dev_table_names(line: &str) -> Vec<Result<&str, &str>> {
     let mut names = renamed_to(line);
     let Some((key, value)) = line.split_once('=') else {
         return names;
     };
     let segments = key_segments(key);
     let is_dotted_rename = segments.get(1).is_some_and(|sub_key| sub_key == RENAME_KEY);
-    if is_dotted_rename && let Some(target) = quoted(value) {
-        names.push(target);
+    if is_dotted_rename {
+        names.push(string_value(value).ok_or(value.trim()));
     }
     if let Some(name) = key.split('.').next().map(str::trim).filter(|name| !name.is_empty()) {
-        names.push(name.trim_matches(['"', '\'']));
+        names.push(readable_name(name.trim_matches(['"', '\''])));
     }
-    assert!(names.len() <= line.len(), "each name is at least one byte of the line");
+    assert!(
+        names.iter().all(|name| line.contains(name.unwrap_or_else(|text| text))),
+        "every name is part of the line"
+    );
     names
 }
 
 /// The crates that `package = "..."` keys on `line` name, whether the key is the line's own,
-/// as in a `[dev-dependencies.NAME]` table, or one of an inline table's.
-fn renamed_to(line: &str) -> Vec<&str> {
+/// as in a `[dev-dependencies.NAME]` table, or one of an inline table's. An `Err` holds a value
+/// that tidy cannot read.
+fn renamed_to(line: &str) -> Vec<Result<&str, &str>> {
     let pieces = line.split(['{', ',']);
     let renames = pieces.filter_map(|piece| piece.split_once('='));
-    let targets: Vec<&str> = renames
+    let targets: Vec<Result<&str, &str>> = renames
         .filter(|(key, _value)| key.trim().trim_matches(['"', '\'']) == RENAME_KEY)
-        .filter_map(|(_key, value)| quoted(value))
+        .map(|(_key, value)| string_value(value).ok_or(value.trim()))
         .collect();
-    assert!(targets.len() <= line.len(), "each target is at least one byte of the line");
+    let in_line = targets.iter().all(|target| line.contains(target.unwrap_or_else(|text| text)));
+    assert!(in_line, "every target is part of the line");
     targets
+}
+
+/// A crate's name as a key, or an `Err` if tidy cannot read it: tidy does not decode TOML
+/// escapes, so a name with a backslash could spell any crate.
+fn readable_name(name: &str) -> Result<&str, &str> {
+    if name.contains('\\') { Err(name) } else { Ok(name) }
+}
+
+/// The content of the TOML string that `value` starts with: a basic `"..."` or literal `'...'`
+/// string, or their multi-line forms on one line. `None` for any other value, and for a basic
+/// string with an escape, which tidy does not decode.
+fn string_value(value: &str) -> Option<&str> {
+    let start = value.trim_start();
+    for quote in ["\"\"\"", "'''", "\"", "'"] {
+        let Some(rest) = start.strip_prefix(quote) else {
+            continue;
+        };
+        let content = rest.split(quote).next().filter(|_| rest.contains(quote))?;
+        let escaped = quote.starts_with('"') && content.contains('\\');
+        return (!escaped).then_some(content);
+    }
+    None
+}
+
+/// The message for a dev-dependency's name or `package` value, `text`, that tidy cannot read.
+fn unreadable_dev_name(text: &str) -> String {
+    format!(
+        "cannot read the dev-dependency name or `package` value `{text}`; write it as a plain \
+         name or a string without escapes, so that tidy can check that it is no tooling crate \
+         (ADR-0001)"
+    )
 }
 
 /// The message for the dev-dependency `name`, which is a tooling crate.
@@ -1100,8 +1146,9 @@ mod tests {
         violations.iter().map(|violation| violation.line).collect()
     }
 
-    // Goal: only libm and workspace crates may be runtime dependencies; dev-dependencies are
-    // exempt. A crate that merely looks like a workspace crate (`base-extra`) is rejected.
+    // Goal: only libm and workspace crates may be runtime dependencies; a dev-dependency that is
+    // no tooling crate is not reported. A crate that merely looks like a workspace crate
+    // (`base-extra`) is rejected.
     #[test]
     fn runtime_dependency_rule_fires() {
         let manifest = "[package]\nname = \"x\"\n\n[dependencies]\nlibm.workspace = true\n\
@@ -1126,7 +1173,8 @@ mod tests {
     }
 
     // Goal: a dependency written as its own table is recognised in every form: plain, build
-    // and target-specific, with or without quotes. Dev-dependencies stay exempt.
+    // and target-specific, with or without quotes. A dev-dependency that is no tooling crate
+    // is not reported.
     #[test]
     fn dependency_tables_are_recognised() {
         assert_eq!(lines("[dependencies.serde]\nversion = \"1\"\n"), [1]);
@@ -1141,7 +1189,8 @@ mod tests {
     }
 
     // Goal: a rename is reported in every spelling, because the key then says nothing about
-    // the crate that is linked. Dev-dependencies and other keys are not affected.
+    // the crate that is linked. A dev-dependency renamed to a crate that is no tooling crate,
+    // and other keys, are not affected.
     #[test]
     fn renamed_dependencies_are_reported() {
         assert_eq!(lines("[dependencies]\nlibm = { package = \"serde\", version = \"1\" }\n"), [2]);
@@ -1197,6 +1246,13 @@ mod tests {
         assert_eq!(lines("[dev-dependencies]\nbase = { package = \"rsa\" }\n"), [2]);
         assert_eq!(lines("[dev-dependencies]\nbase.package = \"sha2\"\n"), [2]);
         assert_eq!(lines("[dev-dependencies.a]\npackage = \"agent-token\"\n"), [2]);
+        assert_eq!(lines("[dev-dependencies]\nhelper = { package = 'syn' }\n"), [2]);
+        assert_eq!(lines("[dev-dependencies]\nhelper.package = 'syn'\n"), [2]);
+        assert_eq!(lines("[dev-dependencies.h]\npackage = 'syn'\n"), [2]);
+        assert_eq!(lines("[dev-dependencies]\nhelper = { package = \"\"\"syn\"\"\" }\n"), [2]);
+        assert_eq!(lines("[dev-dependencies]\nhelper = { package = \"s\\u0079n\" }\n"), [2]);
+        assert_eq!(lines("[dev-dependencies]\n\"s\\u0079n\" = \"2\"\n"), [2]);
+        assert_eq!(lines("[dev-dependencies]\nhelper = { package = 'proptest' }\n"), NONE);
         let spanning = "[dev-dependencies]\na = { features = [\n  \"x\",\n], package = \"syn\" }\n";
         assert_eq!(lines(spanning), [4]);
         assert_eq!(lines("[dev-dependencies]\n# syn = \"2\"\nkernels.workspace = true\n"), NONE);
@@ -1209,7 +1265,10 @@ mod tests {
 
     // Goal: the tooling table holds every crate of cargo-deny's allow-list but `libm`, so a
     // crate that a later ADR allows for tooling cannot be a nami crate's dev-dependency unseen;
-    // besides those it holds only xtask's own packages.
+    // besides those it holds only xtask's own packages. An allow entry in another form fails
+    // the test rather than being skipped. It assumes that every allowed crate but `libm` is
+    // tooling: when crates that ADR-0001 allows as dev-dependencies (such as `proptest`)
+    // reach `deny.toml`, this test and the table must learn to tell them apart.
     #[test]
     fn tooling_crates_match_the_deny_allow_list() {
         let deny = super::fs::read_to_string(crate::workspace_root().join("deny.toml"))
@@ -1217,11 +1276,18 @@ mod tests {
         let bans = deny.split("\n[bans]\n").nth(1).expect("deny.toml has a [bans] table");
         let after = bans.split("\nallow = [\n").nth(1).expect("[bans] has an allow list");
         let list = after.split("\n]").next().expect("the allow list ends");
-        let allowed: Vec<&str> = list
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.starts_with('"'))
-            .map(|line| line.trim_end_matches(',').trim_matches('"'))
+        let trimmed = list.lines().map(str::trim);
+        let entries = trimmed.filter(|line| !line.is_empty() && !line.starts_with('#'));
+        let allowed: Vec<&str> = entries
+            .map(|line| {
+                let name = line.strip_prefix('"').and_then(|rest| rest.strip_suffix("\","));
+                name.unwrap_or_else(|| {
+                    panic!(
+                        "cannot read the allow entry `{line}`; write it as a plain `\"name\",`, \
+                         or teach this test its form"
+                    )
+                })
+            })
             .collect();
         assert!(allowed.contains(&"libm"), "the allow list was read, and holds libm");
         assert!(allowed.len() > 1, "the allow list holds tooling crates besides libm");
