@@ -17,6 +17,21 @@ fn allocations_are_counted() {
     drop(buffer);
 }
 
+// Goal: growing a buffer past its capacity, a reallocation, counts as one allocation and keeps
+// the bytes. Under Miri, which the nightly runs, the reallocation goes through the counting
+// allocator, and Miri checks the memory accesses of the copy that the default `realloc` makes.
+#[test]
+fn reallocations_are_counted() {
+    let mut buffer: Vec<u8> = black_box(Vec::with_capacity(1));
+    buffer.push(1);
+    assert!(buffer.capacity() < 8, "eight bytes must not fit before the reallocation");
+    let before = allocations_on_this_thread();
+    buffer.extend_from_slice(black_box(&[2, 3, 4, 5, 6, 7, 8]));
+    let after = allocations_on_this_thread();
+    assert_eq!(after - before, 1, "one reallocation, counted once");
+    assert_eq!(black_box(buffer), [1, 2, 3, 4, 5, 6, 7, 8], "the reallocation kept the bytes");
+}
+
 // Goal: allocation-free work passes the guard and returns its result.
 #[test]
 fn allocation_free_work_passes() {
