@@ -74,7 +74,7 @@
         "xtask::bazel_hermetic::the_guard_fires_on_every_banned_form",
         "xtask::bazel_hermetic::no_test_is_tagged_no_remote"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "taskui-task-model",
