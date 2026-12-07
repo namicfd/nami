@@ -119,7 +119,7 @@ impl BlockShape {
         let cells_y = total(extents.along_y);
         let cells_z = total(extents.along_z);
         let plane = row_length.value().checked_mul(cells_y.value());
-        let block = plane.and_then(|cells| cells.checked_mul(cells_z.value()));
+        let block = plane.and_then(|plane_cells| plane_cells.checked_mul(cells_z.value()));
         let cells = CellCount::new(block.expect("the block's cells must fit in u32 (ADR-0002)"));
         let shape = Self { extents, row_length, cells_y, cells_z, cells };
         assert!(shape.cells >= shape.row_length, "a block holds at least a row");
@@ -151,10 +151,10 @@ impl BlockShape {
     #[must_use]
     pub fn values(&self, variables: VariableCount) -> CellCount {
         assert!(variables.value() > 0, "a block holds at least one variable");
+        assert!(self.cells >= self.row_length, "a block holds at least a row");
         let product = self.cells.value().checked_mul(variables.value());
-        let values = product.expect("the block's values must fit in u32 (ADR-0002)");
+        let values: u32 = product.expect("the block's values must fit in u32 (ADR-0002)");
         assert!(values >= self.cells.value(), "each variable holds every cell");
-        assert!(values.is_multiple_of(variables.value()), "the variables hold as many values each");
         CellCount::new(values)
     }
 
@@ -372,6 +372,15 @@ mod tests {
     /// The numbers of the row of 6 cells that starts at value `start`.
     fn run(start: u32) -> Vec<u32> {
         (start..start + 6).collect()
+    }
+
+    // Goal: a block's variables hold its cells once each, ghost cells included, and no value
+    // more.
+    #[test]
+    fn the_values_are_the_cells_once_per_variable() {
+        let block = shape();
+        assert_eq!(block.values(VariableCount::new(1)), CellCount::new(6 * 4 * 5));
+        assert_eq!(block.values(VariableCount::new(3)), CellCount::new(3 * 6 * 4 * 5));
     }
 
     // Goal: a row is the run of cells along x at one (j, k) of one variable, in place in the
