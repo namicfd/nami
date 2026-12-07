@@ -36,7 +36,7 @@ If the PR does pass those checks, the checks are not where the risk is.
 
 1. **Weakened guardrails.** This is the most important category. A PR may change protected paths (ADR-0015). Check any change to these:
    - `clippy.toml`, `Cargo.toml` lint tables, `deny.toml`;
-   - `xtask/`, `lints/`, `justfile`, `.github/`, `.claude/`;
+   - `xtask/`, `task-model/`, `lints/`, `justfile`, `.github/`, `.claude/`;
    - thresholds or reference data;
    - the expect budget, or a test's expected values.
 
