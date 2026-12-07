@@ -5,6 +5,7 @@ use std::{env, fs};
 
 pub mod adr;
 pub mod deny;
+pub mod determinism;
 pub mod doctor;
 pub mod dylint;
 pub mod fmt;

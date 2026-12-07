@@ -1237,13 +1237,6 @@ pub const PLANNED: &[Planned] = &[
         "ADR-0003",
     ),
     planned(
-        "determinism-hash",
-        "ci",
-        "CI hashes the output of a canonical problem set and compares Linux, macOS and a \
-         same-seed rerun.",
-        "ADR-0005",
-    ),
-    planned(
         "floor-activation-count",
         "test",
         "A floor or limiter that is part of a scheme counts its activations, and a reference \
@@ -1335,6 +1328,33 @@ pub const BUILT: &[Built] = &[
                  held only as far as its fixture lies past it, and a loosened switch or list goes \
                  unseen.",
         reference: "ADR-0006",
+    },
+    Built {
+        identifier: "determinism-hash",
+        mechanism: "ci",
+        description: "`cargo xtask determinism` (`xtask/src/determinism.rs`) runs the canonical \
+                      problem set, configurations of the example `advection`, twice, hashes the \
+                      interior cells of every output in global order with FNV-1a 64, and fails \
+                      when the rerun's hashes differ or when they differ from \
+                      `crates/solver/determinism.txt`. `ci`'s gate runs it on Linux (`x86_64`) \
+                      on both of its paths, and the macOS gate (`aarch64`) after merging; \
+                      `ci`'s job `results label` labels a pull request that changes the file \
+                      `changes-results`.",
+        detail: "It sees every bit of every interior value of every output of the set, the \
+                 outputs' number and the domain's shape, whatever the cut into blocks and the \
+                 ghost values. It misses: code that the set does not run, such as another \
+                 problem, scheme or equation system, until a problem that runs it joins the set; \
+                 the diagnostics and the header, the time and step count included; a change of \
+                 more than one value with a chance of 2^-64; every run builds the `dev` profile \
+                 for the target CPU that `.cargo/config.toml` sets, so a difference between \
+                 profiles or target CPUs is not tested (strict-rust's task \
+                 `determinism-matrix` adds them); a difference between the platforms fails the \
+                 macOS gate after the merge, not the pull request; a pull request whose label \
+                 is removed by hand after `results label` ran is approved by the reviewer app \
+                 as any other, until its next push labels it again; a fork's pull request is \
+                 not labelled; nothing checks that a pull request that changes the hashes \
+                 increments `RESULTS_VERSION` (ADR-0041, Enforcement).",
+        reference: "ADR-0005",
     },
     Built {
         identifier: "doc-example-sync",
