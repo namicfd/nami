@@ -22,10 +22,11 @@
 //!   `PATH` set in Starlark, no `--test_env`, `--action_env` or `--host_action_env` that passes a
 //!   host variable through or names `PATH` or `HOME`, no `--test_tag_filters` without
 //!   `-run_by_wrapper`, no strategy flag set to `local` or `standalone`, no
-//!   `--incompatible_strict_action_env` turned off, and no test that runs no hermetic wrapper.
-//!   `.bazelrc` keeps `test --test_tag_filters=-run_by_wrapper`, and a bazelrc imports only files
-//!   the guard reads, or `.bazelrc.local`. The guard's checker is shown to fire on each of those
-//!   forms, planted.
+//!   `--modify_execution_info` that adds a banned tag, no `--incompatible_strict_action_env` turned
+//!   off, and no test that runs no hermetic wrapper. `.bazelrc` keeps `test
+//!   --test_tag_filters=-run_by_wrapper`, and a bazelrc's `import` or a `--bazelrc` flag names only
+//!   a bazelrc the guard reads, or `.bazelrc.local`. The guard's checker is shown to fire on each
+//!   of those forms, planted. Like `//:walked`, it leaves out `docs/`.
 //!
 //! The guard reads text, so a form assembled from pieces gets past it: a tag or a flag built by
 //! concatenation or `format`, a rule loaded under another name, a wrapper's label held in a
@@ -576,6 +577,7 @@ fn no_test_reads_the_host_environment() {
         "xtask/BUILD.bazel",
         ".github/workflows/ci.yml",
         ".github/actions/setup/action.yml",
+        ".github/actions/bazel-macos/action.yml",
     ];
     for path in required {
         assert!(files.iter().any(|(file, _)| file == path), "the guard reads {path}");
@@ -653,6 +655,15 @@ const PLANTED: &[(&str, &str, &str)] = &[
     ("bazel/ci.bazelrc", "build --incompatible_strict_action_env=false", "strict_action_env"),
     ("bazel/ci.bazelrc", "import %workspace%/bazel/ci.rc", "which the guard does not read"),
     ("bazel/ci.bazelrc", "try-import /etc/bazel.bazelrc", "outside the checkout"),
+    (
+        ".github/workflows/ci.yml",
+        "      - run: bazel --bazelrc=.bazelrc.ci test //...",
+        "`--bazelrc=.bazelrc.ci`",
+    ),
+    ("justfile", "    bazel --bazelrc /etc/ci.rc test //...", "`--bazelrc=/etc/ci.rc`"),
+    ("bazel/a.sh", "bazel --bazelrc=\"$HOME/.bazelrc.local\" test //...", "`--bazelrc=$HOME"),
+    ("bazel/ci.bazelrc", "build --modify_execution_info=TestRunner=+no-remote", "no-remote"),
+    ("bazel/ci.bazelrc", "build --modify_execution_info=.*=+requires-network", "network"),
 ];
 
 /// A clean text for each kind of file the guard reads (`*.bzl`, `BUILD`, `BUILD.bazel`, the root
@@ -666,6 +677,8 @@ const CLEAN: &[(&str, &str)] = &[
     (".bazelrc", CLEAN_BAZELRC),
     ("bazel/ci.bazelrc", "build:ci --disk_cache=/tmp/cache\ntest:ci --test_env=TZ=UTC\n"),
     ("bazel/a.sh", "bazel test --test_env=LANG=C.UTF-8 --spawn_strategy=sandboxed //..."),
+    ("bazel/ratchet.sh", "startup=(--bazelrc=\"$BUILD_WORKSPACE_DIRECTORY/.bazelrc.local\")"),
+    ("bazel/b.bazelrc", "build --modify_execution_info=GoLink=-requires-network"),
     (".github/scripts/a.sh", "bazel test --strategy=TestRunner=sandboxed //..."),
     ("justfile", "check:\n    bazel/check.sh\n"),
     (".github/actions/setup/action.yml", "      run: bazel test --test_env=CI=true //..."),
@@ -770,6 +783,15 @@ const BANNED_TAGS: &[&str] = &[
 /// The flags that give a test or an action a variable: none may pass a host one through.
 const ENV_FLAGS: &[&str] = &["--test_env", "--action_env", "--host_action_env"];
 
+/// The variables that name the checkout's root, in a `--bazelrc` path: `bazel run`'s, as
+/// `bazel/ratchet.sh` uses it, and GitHub Actions'.
+const ROOT_VARIABLES: &[&str] = &[
+    "$BUILD_WORKSPACE_DIRECTORY",
+    "${BUILD_WORKSPACE_DIRECTORY}",
+    "$GITHUB_WORKSPACE",
+    "${GITHUB_WORKSPACE}",
+];
+
 /// The flags that choose where a spawn runs: none may choose `local` or `standalone`.
 const STRATEGY_FLAGS: &[&str] =
     &["--spawn_strategy", "--strategy", "--strategy_regexp", "--test_strategy"];
@@ -812,14 +834,17 @@ fn is_guarded(path: &str) -> bool {
 
 /// The files of the checkout below `root` that the guard reads, as sorted (path, text) pairs. It
 /// leaves out what is not checked in: git's directory, the agents' worktrees, Bazel's
-/// convenience links (`.bazel/`, or `bazel-*` without `.bazelrc`'s prefix) and cargo's and
-/// mutants' outputs (the root `BUILD.bazel`'s `NOT_CHECKED_IN`). It follows no link to a
-/// directory, so that it stays in the checkout.
+/// convenience links at the root (`.bazel/`, or `bazel-*` without `.bazelrc`'s prefix) and
+/// cargo's and mutants' outputs (the root `BUILD.bazel`'s `NOT_CHECKED_IN`). Below the root, a
+/// directory named `bazel-*`, such as `.github/actions/bazel-macos`, is read. It also leaves out
+/// `docs/`, as `//:walked` does, so that it reads the same files under cargo as under Bazel. It
+/// follows no link to a directory, so that it stays in the checkout.
 fn guarded_files(root: &Path) -> Vec<(String, String)> {
-    let skipped = |name: &str| {
+    let skipped = |name: &str, relative: &str| {
+        let at_root = !relative.contains('/');
         [".git", ".claude", ".bazel", "target", "tools-local"].contains(&name)
-            || name.starts_with("bazel-")
-            || name.starts_with("mutants.out")
+            || (at_root && ["bazel-", "mutants.out"].iter().any(|start| name.starts_with(start)))
+            || relative == "docs"
     };
     let mut files = Vec::new();
     let mut directories = vec![root.to_path_buf()];
@@ -831,7 +856,7 @@ fn guarded_files(root: &Path) -> Vec<(String, String)> {
             let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
             let relative = path.strip_prefix(root).expect("below the root").to_string_lossy();
             let is_directory = entry.file_type().expect("the entry has a type").is_dir();
-            if is_directory && !skipped(name) {
+            if is_directory && !skipped(name, &relative) {
                 directories.push(path.clone());
             }
             if !is_directory && is_guarded(&relative) {
@@ -867,19 +892,40 @@ fn host_environment_findings(files: &[(String, String)]) -> Vec<String> {
         if is_bazelrc(path) {
             found.extend(bazelrc_findings(path, &code, files));
         }
+        for value in flag_values(&code, "--bazelrc") {
+            if !is_read_rc(&value, files) {
+                found.push(format!(
+                    "`--bazelrc={value}` reads a file the guard does not read; name it `*.bazelrc`"
+                ));
+            }
+        }
         findings.extend(found.into_iter().map(|finding| format!("{path}: {finding}")));
     }
-    let named = |finding: &String| files.iter().any(|(path, _)| finding.starts_with(path.as_str()));
-    assert!(findings.iter().all(named), "each finding names a file of `files`");
     findings
+}
+
+/// Whether a bazelrc that a `--bazelrc` flag or an `import` names, `named`, is one the guard
+/// reads: a file of `files`, below the checkout's root, or the machine-local `.bazelrc.local`
+/// there, which `bazel/bazel.sh` writes and the guard reads. A name is relative to the root, or
+/// starts with `%workspace%/` or a variable that names the root (`ROOT_VARIABLES`); any other
+/// variable, such as `$HOME`, names a file outside the checkout.
+fn is_read_rc(named: &str, files: &[(String, String)]) -> bool {
+    assert!(files.iter().all(|(path, _)| !path.starts_with('/')), "paths are relative");
+    let relative = match named.split_once('/') {
+        Some((first, rest)) if first == "%workspace%" || ROOT_VARIABLES.contains(&first) => rest,
+        _ if named.starts_with('$') || named.starts_with('/') => return false,
+        _ => named.strip_prefix("./").unwrap_or(named),
+    };
+    relative == ".bazelrc.local" || files.iter().any(|(path, _)| path == relative)
 }
 
 /// The flags of `code` that undo the hermetic environment: an env flag that passes a host
 /// variable through to a test or an action (a name without a value), or that names `PATH` or
 /// `HOME`, with or without a value; a `--test_tag_filters` without `-run_by_wrapper`, which lets
 /// `bazel test` run a compiled test without its wrapper; a strategy flag that runs spawns
-/// `local` or `standalone`, outside the sandbox; and turning `--incompatible_strict_action_env`
-/// off, which hands every action the client's `PATH`.
+/// `local` or `standalone`, outside the sandbox; a `--modify_execution_info` that adds a banned
+/// tag; and turning `--incompatible_strict_action_env` off, which hands every action the
+/// client's `PATH`.
 fn flag_findings(code: &str) -> Vec<String> {
     assert!(code.lines().all(|line| !line.trim_start().starts_with('#')), "comments are removed");
     let mut findings = Vec::new();
@@ -908,6 +954,13 @@ fn flag_findings(code: &str) -> Vec<String> {
             if strategies.split(',').any(|strategy| ["local", "standalone"].contains(&strategy)) {
                 findings.push(format!("`{flag}={value}` runs outside the sandbox"));
             }
+        }
+    }
+    // `<mnemonic regex>=+<key>`, comma-separated: a `+` adds the key, as a tag would.
+    for value in flag_values(code, "--modify_execution_info") {
+        let added = value.split(',').filter_map(|entry| entry.rsplit_once("=+"));
+        for (_, key) in added.filter(|(_, key)| BANNED_TAGS.contains(key)) {
+            findings.push(format!("`--modify_execution_info` gives spawns the tag `{key}`"));
         }
     }
     let strict = flag_values(code, "--incompatible_strict_action_env");
@@ -968,13 +1021,14 @@ fn bazelrc_findings(path: &str, code: &str, files: &[(String, String)]) -> Vec<S
         let mut words = line.split_whitespace();
         let Some(command @ ("import" | "try-import")) = words.next() else { continue };
         let target = words.next().unwrap_or_default();
-        match target.strip_prefix("%workspace%/") {
-            Some(".bazelrc.local") => {}
-            Some(relative) if files.iter().any(|(file, _)| file == relative) => {}
-            Some(relative) => findings.push(format!(
-                "`{command}` reads {relative}, which the guard does not read; name it `*.bazelrc`"
-            )),
-            None => findings.push(format!("`{command}` reads {target}, outside the checkout")),
+        if !target.starts_with("%workspace%/") {
+            findings.push(format!("`{command}` reads {target}, outside the checkout"));
+        } else if !is_read_rc(target, files) {
+            findings.push(format!(
+                "`{command}` reads {target}, which the guard does not read; name it `*.bazelrc`"
+            ));
+        } else {
+            // A bazelrc the guard reads, or `.bazelrc.local`.
         }
     }
     findings

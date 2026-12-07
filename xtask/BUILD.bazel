@@ -54,9 +54,9 @@ STYLE_GUIDE_DATA = ["//:style_guide", "//:toolchains", "//crates/kernels:sources
 
 # Integration tests: one binary per file in tests/, with the data it reads.
 INTEGRATION = {
-    # The wrappers and taskui's sources, and for `no_test_reads_the_host_environment` every
-    # Starlark file, `.bazelrc`, the scripts in bazel/, the workflows and the composite actions:
-    # the walked tree, so that a new file is read without an edit here.
+    # The wrappers, taskui's sources, and the files that `no_test_reads_the_host_environment`
+    # reads (its module doc lists them): the walked tree, so that a new file is read without an
+    # edit here.
     "bazel_hermetic": ["//:walked"],
     "checkout": [],
     "ci_gate_recipes": ["//:workflows", "//:justfile", "//bazel:check-full.sh"],
