@@ -783,6 +783,7 @@ fn a_macro_exempts_only_the_calls_that_reach_it() {
         ("BUILD.bazel", load("//bazel:rules.bzl"), true),
         ("BUILD.bazel", load(":a.bzl"), true),
         ("BUILD.bazel", load("//bazel:a.bzl"), false),
+        ("BUILD.bazel", load("@//bazel:a.bzl"), false),
         ("BUILD.bazel", load("@@//bazel:a.bzl"), false),
         ("bazel/BUILD.bazel", load(":a.bzl"), false),
         ("bazel/b.bzl", format!("{}def b(name):\n    native.", load("//bazel:a.bzl")), true),
@@ -790,7 +791,7 @@ fn a_macro_exempts_only_the_calls_that_reach_it() {
     for (path, head, is_rule) in cases {
         let files = [
             ("bazel/a.bzl".to_owned(), "def cc_test(name):\n    _gen(name = name)".to_owned()),
-            ("bazel/rules.bzl".to_owned(), load("@rules_cc//cc:defs.bzl")),
+            ("bazel/rules.bzl".to_owned(), REEXPORT.to_owned()),
             (path.to_owned(), format!("{head}cc_test(name = \"t\", srcs = [\"t.cc\"])")),
         ];
         let found = host_environment_findings(&files);
@@ -809,13 +810,30 @@ fn a_macro_exempts_only_the_calls_that_reach_it() {
     assert!(found.iter().any(|finding| finding.starts_with(native)), "{found:?}");
 }
 
+/// A `.bzl` file that passes the real `cc_test` on, as Bazel lets one: loaded under another
+/// name and assigned, since a file cannot load what another file only loaded.
+const REEXPORT: &str = r#"load("@rules_cc//cc:defs.bzl", _cc_test = "cc_test")
+cc_test = _cc_test
+"#;
+
 // Goal: the guard walks into `docs/` and `.claude/`, where Bazel would load a package too, and
-// skips the agents' worktrees, git's directory, Bazel's links and cargo's outputs.
+// skips the agents' worktrees, git's directory, Bazel's links, cargo's outputs, the local tools
+// and mutants' outputs.
 #[test]
 fn the_guard_walks_docs_and_claude_but_not_worktrees() {
     let walked =
         ["docs", "docs/design", ".claude", ".claude/skills", ".github/actions/bazel-macos"];
-    let skipped = [".claude/worktrees", ".git", ".bazel", "target", "lints/target", "bazel-out"];
+    let skipped = [
+        ".claude/worktrees",
+        ".git",
+        ".bazel",
+        "target",
+        "lints/target",
+        "bazel-out",
+        "tools-local",
+        "mutants.out",
+        "mutants.out.old",
+    ];
     for relative in walked {
         assert!(is_walked(relative), "the guard walks into {relative}");
     }
@@ -1159,9 +1177,10 @@ fn starlark_findings(path: &str, code: &str, definitions: &[(&str, Vec<&str>)]) 
     for (name, args, native) in calls {
         // A test rule's name ends in `_test`, or in `_test_suite`, as rules_rust's
         // `rust_test_suite`, which creates a `rust_test` per file; the native `test_suite` only
-        // groups tests. A plain call of a macro this file defines or loads from the build's own
-        // `.bzl` files is judged in the macro's body; any other call of a test rule's name, and
-        // every `native.<name>(` call, is the rule itself, whatever macro takes its name.
+        // groups tests. A plain call of a macro this file defines, or loads from the very `.bzl`
+        // file that defines it, is judged in the macro's body; any other call of a test rule's
+        // name, and every `native.<name>(` call, is the rule itself, whatever macro takes its
+        // name.
         if !is_test_rule(name) || (!native && own.contains(&name)) {
             continue;
         }
@@ -1245,6 +1264,9 @@ fn own_macros<'code>(
 /// The path from the root of the `.bzl` file that a `load` `label` in the file at `from` names,
 /// if the label is this repository's: `//pkg:name.bzl` (also `@//` or `@@//`) is `pkg/name.bzl`,
 /// and `:name.bzl` is `name.bzl` in `from`'s directory. Another repository's label is `None`.
+/// Bazel resolves `:` against the file's package, the nearest directory above it with a `BUILD`
+/// file, which differs from its directory only for a `.bzl` file in a directory with no `BUILD`
+/// file; none exists, so this is a known limit.
 fn loaded_path(label: &str, from: &str) -> Option<String> {
     let absolute = ["@@//", "@//", "//"].iter().find_map(|prefix| label.strip_prefix(prefix));
     let (package, name) = match absolute {
