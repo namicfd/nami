@@ -1,0 +1,52 @@
+error: `PartialEq::eq` reads none of its parameters, so it gives the same answer for every pair of values, and a test that compares them proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:12:5
+   |
+LL | /     fn eq(&self, _other: &Self) -> bool {
+LL | |         true
+LL | |     }
+   | |_____^
+   |
+   = note: `#[deny(nami_constant_eq)]` on by default
+
+error: `PartialEq::eq` reads none of its parameters, so it gives the same answer for every pair of values, and a test that compares them proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:21:5
+   |
+LL | /     fn eq(&self, _: &Self) -> bool {
+LL | |         false
+LL | |     }
+   | |_____^
+
+error: `PartialEq::ne` reads none of its parameters, so it gives the same answer for every pair of values, and a test that compares them proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:25:5
+   |
+LL | /     fn ne(&self, _: &Self) -> bool {
+LL | |         true
+LL | |     }
+   | |_____^
+
+error: `PartialOrd::partial_cmp` reads none of its parameters, so it gives the same answer for every pair of values, and a test that compares them proves nothing; compare the fields, or derive `PartialOrd`
+  --> $DIR/constant_eq.rs:42:5
+   |
+LL | /     fn partial_cmp(&self, _other: &Self) -> Option<Ordering> {
+LL | |         Some(Ordering::Equal)
+LL | |     }
+   | |_____^
+
+error: `Ord::cmp` reads none of its parameters, so it gives the same answer for every pair of values, and a test that compares them proves nothing; compare the fields, or derive `Ord`
+  --> $DIR/constant_eq.rs:48:5
+   |
+LL | /     fn cmp(&self, _other: &Self) -> Ordering {
+LL | |         Ordering::Less
+LL | |     }
+   | |_____^
+
+error: `PartialEq::eq` reads none of its parameters, so it gives the same answer for every pair of values, and a test that compares them proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:57:5
+   |
+LL | /     fn eq(&self, _other: &u32) -> bool {
+LL | |         true
+LL | |     }
+   | |_____^
+
+error: aborting due to 6 previous errors
+

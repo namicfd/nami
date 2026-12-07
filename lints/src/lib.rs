@@ -1,9 +1,12 @@
 //! The dylint library of nami: rules that need the compiler's types and name resolution (ADR-0006).
 //!
+//! - `nami_constant_eq`: no hand-written comparison that reads none of its parameters (ADR-0033).
 //! - `nami_float_reduction`: no naive float sums outside test code (ADR-0005).
 //! - `nami_recursion`: no function may reach itself through calls (ADR-0006).
 //! - `nami_same_type_params`: no two adjacent parameters of the same scalar type or newtype
 //!   (TIGER_STYLE.md, Naming).
+//! - `nami_test_gate_in_body`: no `test` predicate inside a function that is not test code
+//!   (ADR-0033).
 //! - `nami_unbounded_for`: no `for` over an iterator that never ends (TIGER_STYLE.md, Put a limit
 //!   on everything).
 //! - `nami_underscore_must_use`: no `#[must_use]` value bound to an `_name` and dropped
@@ -14,6 +17,7 @@
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
 
+extern crate rustc_ast;
 extern crate rustc_data_structures;
 extern crate rustc_hir;
 extern crate rustc_lint;
@@ -21,9 +25,11 @@ extern crate rustc_middle;
 extern crate rustc_session;
 extern crate rustc_span;
 
+mod constant_eq;
 mod float_reduction;
 mod recursion;
 mod same_type_params;
+mod test_gate_in_body;
 mod unbounded_for;
 mod underscore_must_use;
 
@@ -32,6 +38,34 @@ use rustc_lint::{LateContext, LateLintPass, LintStore};
 use rustc_session::Session;
 
 dylint_linting::dylint_library!();
+
+dylint_linting::declare_lint! {
+    /// ### What it does
+    ///
+    /// Reports a method of a hand-written `impl` of `PartialEq`, `PartialOrd` or `Ord` whose
+    /// body reads none of its parameters, `self` included, such as
+    /// `fn eq(&self, other: &Self) -> bool { true }`. An `impl` that a derive or another macro
+    /// writes is not read. Not seen, and for review: a body that reads a parameter and still
+    /// returns a constant (`{ let _ = other; true }`), one that reads only one operand, and
+    /// comparisons outside these traits.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// The comparison gives the same answer for every pair of values, so a test that compares
+    /// them, such as `assert_eq!`, passes, or fails, whatever the values are: it proves nothing
+    /// (ADR-0033). Compare the fields, or derive the trait.
+    pub NAMI_CONSTANT_EQ,
+    Deny,
+    "comparison `impl` that reads none of its parameters (ADR-0033)"
+}
+
+dylint_linting::declare_lint_pass!(NamiConstantEq => [NAMI_CONSTANT_EQ]);
+
+impl<'tcx> LateLintPass<'tcx> for NamiConstantEq {
+    fn check_impl_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx rustc_hir::ImplItem<'tcx>) {
+        constant_eq::check_impl_item(cx, NAMI_CONSTANT_EQ, item);
+    }
+}
 
 dylint_linting::declare_lint! {
     /// ### What it does
@@ -149,6 +183,110 @@ impl<'tcx> LateLintPass<'tcx> for NamiSameTypeParams {
 dylint_linting::declare_lint! {
     /// ### What it does
     ///
+    /// Reports, inside the body of a function that is not test code, an attribute `cfg` whose
+    /// predicate names `test` (`#[cfg(test)]`, `#[cfg(not(test))]`) on a statement, an
+    /// expression, an item, a match arm or a field, and a call `cfg!(..)` whose predicate names
+    /// `test`, also inside the tokens of another macro's call (`assert!(!cfg!(test))`). Test
+    /// code is a `#[test]` function, and anything under an attribute `cfg` whose predicate names
+    /// `test`. It reads the code before macro expansion, where `cfg` has removed nothing yet.
+    /// Not seen, and for review: a `test` predicate outside a function body, `cfg_attr(test,
+    /// ..)`, a `cfg!` that a `macro_rules!` body writes, and code that a macro expands to.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// Code that behaves differently under test lets a test pass on code that does not ship
+    /// (ADR-0033). Move what differs into a parameter that the test passes, or into test code.
+    pub NAMI_TEST_GATE_IN_BODY,
+    Deny,
+    "`test` predicate inside a function that is not test code (ADR-0033)"
+}
+
+/// The pass of `nami_test_gate_in_body`, with the scopes that the walk is inside.
+#[derive(Default)]
+struct NamiTestGateInBody {
+    /// The function bodies and test code that the walk is inside.
+    scopes: test_gate_in_body::Scopes,
+}
+
+impl rustc_lint::LintPass for NamiTestGateInBody {
+    fn name(&self) -> &'static str {
+        "NamiTestGateInBody"
+    }
+
+    fn get_lints(&self) -> rustc_lint::LintVec {
+        vec![NAMI_TEST_GATE_IN_BODY]
+    }
+}
+
+impl rustc_lint::EarlyLintPass for NamiTestGateInBody {
+    fn check_attributes(
+        &mut self,
+        _cx: &rustc_lint::EarlyContext<'_>,
+        attributes: &[rustc_ast::Attribute],
+    ) {
+        self.scopes.enter_attributes(attributes);
+    }
+
+    fn check_attributes_post(
+        &mut self,
+        _cx: &rustc_lint::EarlyContext<'_>,
+        attributes: &[rustc_ast::Attribute],
+    ) {
+        self.scopes.leave_attributes(attributes);
+    }
+
+    fn check_attribute(
+        &mut self,
+        cx: &rustc_lint::EarlyContext<'_>,
+        attribute: &rustc_ast::Attribute,
+    ) {
+        self.scopes.check_attribute(cx, NAMI_TEST_GATE_IN_BODY, attribute);
+    }
+
+    fn check_item(&mut self, _cx: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::Item) {
+        self.scopes.enter_item(item);
+    }
+
+    fn check_item_post(&mut self, _cx: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::Item) {
+        self.scopes.leave_item(item);
+    }
+
+    fn check_impl_item(&mut self, _cx: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::AssocItem) {
+        self.scopes.enter_associated(item);
+    }
+
+    fn check_impl_item_post(
+        &mut self,
+        _cx: &rustc_lint::EarlyContext<'_>,
+        item: &rustc_ast::AssocItem,
+    ) {
+        self.scopes.leave_associated(item);
+    }
+
+    fn check_trait_item(
+        &mut self,
+        _cx: &rustc_lint::EarlyContext<'_>,
+        item: &rustc_ast::AssocItem,
+    ) {
+        self.scopes.enter_associated(item);
+    }
+
+    fn check_trait_item_post(
+        &mut self,
+        _cx: &rustc_lint::EarlyContext<'_>,
+        item: &rustc_ast::AssocItem,
+    ) {
+        self.scopes.leave_associated(item);
+    }
+
+    fn check_mac(&mut self, cx: &rustc_lint::EarlyContext<'_>, call: &rustc_ast::MacCall) {
+        self.scopes.check_macro_call(cx, NAMI_TEST_GATE_IN_BODY, call);
+    }
+}
+
+dylint_linting::declare_lint! {
+    /// ### What it does
+    ///
     /// Reports a `for` loop whose iterator, by its type, never ends: it starts from `start..`,
     /// `repeat`, `repeat_with`, `from_fn`, `successors` or `cycle`, and no `take` and no `zip`
     /// with a bounded side follows. The type is read through any other adaptor of
@@ -226,12 +364,17 @@ impl<'tcx> LateLintPass<'tcx> for NamiUnderscoreMustUse {
 #[unsafe(no_mangle)]
 pub fn register_lints(session: &Session, lint_store: &mut LintStore) {
     dylint_linting::init_config(session);
+    lint_store.register_lints(&[NAMI_CONSTANT_EQ]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiConstantEq)));
     lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));
     lint_store.register_lints(&[NAMI_RECURSION]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiRecursion)));
     lint_store.register_lints(&[NAMI_SAME_TYPE_PARAMS]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiSameTypeParams)));
+    lint_store.register_lints(&[NAMI_TEST_GATE_IN_BODY]);
+    lint_store
+        .register_pre_expansion_lint_pass(Box::new(|| Box::new(NamiTestGateInBody::default())));
     lint_store.register_lints(&[NAMI_UNBOUNDED_FOR]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiUnboundedFor)));
     lint_store.register_lints(&[NAMI_UNDERSCORE_MUST_USE]);

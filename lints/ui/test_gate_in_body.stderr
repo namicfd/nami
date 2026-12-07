@@ -1,0 +1,40 @@
+error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:8:8
+   |
+LL |     if cfg!(test) {
+   |        ^^^^^^^^^^
+   |
+   = note: `#[deny(nami_test_gate_in_body)]` on by default
+
+error: the attribute gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:11:5
+   |
+LL |     #[cfg(test)]
+   |     ^^^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:13:31
+   |
+LL |     let shown = format!("{}", cfg!(any(test, miri)));
+   |                               ^^^^^^^^^^^^^^^^^^^^^
+
+error: the attribute gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:15:9
+   |
+LL |         #[cfg(not(test))]
+   |         ^^^^^^^^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:27:9
+   |
+LL |         cfg!(all(test, unix))
+   |         ^^^^^^^^^^^^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:34:9
+   |
+LL |         cfg!(test)
+   |         ^^^^^^^^^^
+
+error: aborting due to 6 previous errors
+
