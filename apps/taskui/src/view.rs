@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, Div, IntoElement, ParentElement as _, Render, Styled as _, Window, div,
     px, rgb,
 };
-use xtask::task::State;
+use task_model::State;
 
 use crate::board::{Board, Rect, state_name};
 
