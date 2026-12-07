@@ -1,8 +1,8 @@
 // UI test for `nami_constant_eq`: a method of a hand-written `PartialEq`, `PartialOrd` or `Ord`
 // fires when it reads none of its parameters, when it leaves one of two operands of one type
-// unread, or when every way out is the same constant, also when its tail is a `return` and in an
-// `impl` that a `macro_rules!` writes; one that reads its operands, one with two different
-// exits, a derived one, and another trait's method do not.
+// unread, or when every way out is the same constant, also when its tail is or ends in a `return`,
+// and in an `impl` that a `macro_rules!` writes; one that reads its operands, one with two
+// different exits, a derived one, and another trait's method do not.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -123,6 +123,18 @@ impl PartialEq for Given {
     }
 }
 
+// Fires: a body whose tail is a block that ends in a `return` of a constant.
+struct Nested(u32);
+
+impl PartialEq for Nested {
+    fn eq(&self, other: &Self) -> bool {
+        let _ = (self, other);
+        {
+            return true;
+        }
+    }
+}
+
 // Fires: an `impl` that a `macro_rules!` writes.
 macro_rules! constant_eq {
     ($name:ident) => {
@@ -185,6 +197,7 @@ fn main() {
         Discard(1) == Discard(2),
         Returned(1) == Returned(2),
         Given(1) == Given(2),
+        Nested(1) == Nested(2),
         Written(1) == Written(2),
         Early(1, 2) == Early(1, 3),
         Tail(1) == Tail(2),

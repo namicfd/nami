@@ -9,7 +9,8 @@
 //!   such a body is either constant or breaks the trait's contract;
 //! - or every way out of its body, the tail and each `return`, is the same constant (a literal, a
 //!   constant, a unit variant, or a tuple variant or struct of those), as in `{ let _ = other; true
-//!   }`.
+//!   }`. A tail of type `!`, such as a `return` or a block that ends in one, is no way out; the
+//!   `return`s in it are.
 //!
 //! Under the first and the third, its result is the same for every pair of values, so every
 //! `assert_eq!` on the type passes, or every one fails, whatever the values are; under the
@@ -132,8 +133,9 @@ fn constant_reason<'tcx>(
 }
 
 /// True if the tail of `body` and each of its `return`s, outside closures, are the same
-/// constant, and there is at least one of them. A tail that is itself a `return` counts once,
-/// as that `return`.
+/// constant, and there is at least one of them. A tail that never finishes, of type `!` (a
+/// `return`, a block that ends in one, a `loop` without `break` or a `panic!`), is no exit; its
+/// `return`s are.
 fn returns_one_constant(
     cx: &LateContext<'_>,
     typeck: &TypeckResults<'_>,
@@ -141,13 +143,11 @@ fn returns_one_constant(
 ) -> Result<bool, TooLarge> {
     let mut exits: Vec<&Expr<'_>> = Vec::new();
     let peeled = peel_blocks(body.value);
-    match peeled.kind {
-        ExprKind::Block(block, _) => {
-            exits.extend(block.expr.filter(|tail| !matches!(tail.kind, ExprKind::Ret(_))))
-        }
-        ExprKind::Ret(_) => {}
-        _ => exits.push(peeled),
-    }
+    let tail = match peeled.kind {
+        ExprKind::Block(block, _) => block.expr,
+        _ => Some(peeled),
+    };
+    exits.extend(tail.filter(|tail| !typeck.expr_ty(tail).is_never()));
     let stopped: Option<()> = for_each_expr_without_closures(body.value, |expression| {
         if let ExprKind::Ret(Some(value)) = expression.kind {
             exits.push(value);

@@ -69,7 +69,8 @@ pub struct Scopes {
 
 impl Scopes {
     /// Enters the attributes of a node: a node with `#[test]`, or a `cfg` whose predicate implies
-    /// `test`, is test code. A predicate too large to read is reported, and implies nothing.
+    /// `test`, is test code. A predicate too large to read is reported here, and implies nothing;
+    /// [`Scopes::check_attribute`] then leaves it alone, so it is reported once.
     pub fn enter_attributes(
         &mut self,
         cx: &EarlyContext<'_>,
@@ -138,7 +139,8 @@ impl Scopes {
     }
 
     /// Reports `attribute` if it gates code on `test`, inside a function body and outside test
-    /// code. The node that holds `attribute` does not count as test code here.
+    /// code. The node that holds `attribute` does not count as test code here. An attribute whose
+    /// predicate is too large to read was reported on entry, and is left alone.
     pub fn check_attribute(
         &self,
         cx: &EarlyContext<'_>,
@@ -147,7 +149,7 @@ impl Scopes {
     ) {
         let in_body = self.bodies.iter().any(|body| body.contains(attribute.span));
         let in_test = self.tests.iter().any(|scope| !scope.contains(&attribute.id));
-        if !in_body || in_test {
+        if !in_body || in_test || is_test_scope(attribute).is_err() {
             return;
         }
         match is_test_predicate(attribute).and_then(|gate| Ok(gate || is_test_removal(attribute)?))

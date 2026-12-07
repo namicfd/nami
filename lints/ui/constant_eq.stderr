@@ -91,8 +91,19 @@ LL | |         give!(true)
 LL | |     }
    | |_____^
 
+error: `PartialEq::eq` returns the same constant on every path, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:130:5
+   |
+LL | /     fn eq(&self, other: &Self) -> bool {
+LL | |         let _ = (self, other);
+LL | |         {
+LL | |             return true;
+LL | |         }
+LL | |     }
+   | |_____^
+
 error: `PartialEq::eq` reads none of its parameters, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
-  --> $DIR/constant_eq.rs:130:13
+  --> $DIR/constant_eq.rs:142:13
    |
 LL | /             fn eq(&self, _other: &Self) -> bool {
 LL | |                 true
@@ -104,5 +115,5 @@ LL |   constant_eq!(Written);
    |
    = note: this error originates in the macro `constant_eq` (in Nightly b$DIRlds, run with -Z macro-backtrace for more info)
 
-error: aborting due to 12 previous errors
+error: aborting due to 13 previous errors
 
