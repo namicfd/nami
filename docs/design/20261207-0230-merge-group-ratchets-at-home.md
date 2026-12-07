@@ -4,7 +4,13 @@
 - Deciders: maintainer
 - Amends: ADR-20261205-1214 (point 11.2: a merge group's ratchet jobs move home before the
   ratchet's Bazel form, still on cargo); ADR-20261206-1739 (point 1: the head job's 30 minutes
-  in a merge group hold only on GitHub's runners)
+  in a merge group hold only on GitHub's runners); and, for `ratchet (head)` and `ratchet`
+  only while `NAMI_BAZEL_RUNNER` is set, as ADR-20261205-1214 already decided for this move:
+  ADR-20261204-0829 (point 1: in a merge group they ask for `ubuntu-latest` whatever the
+  variable holds; point 3: no merge group's code runs at home through these jobs) and
+  ADR-20261205-0356 (point 2: in a merge group the seven jobs behind `NAMI_CHECKS_RUNNER` still
+  ask for `ubuntu-latest`; point 5: a merge group's code runs at home only through
+  `gate (bazel)`)
 - Summary: While `NAMI_BAZEL_RUNNER` is set, a merge group's `ratchet (head)` and `ratchet` run
   on the runner it names, with 15 and 10 minutes; while it is unset, they run on
   `ubuntu-latest`, with 30 and 10. They keep their cargo steps until the ratchet's Bazel form.

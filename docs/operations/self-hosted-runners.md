@@ -23,7 +23,7 @@ These hold by the maintainer's setup of the host, which nothing in this reposito
 
 ## Which jobs use it
 
-Three repository variables, each read as a job's `runs-on`, send three sets of jobs home. Set to `["self-hosted","nami-home"]`, a variable sends its jobs there; deleted, they run on `ubuntu-latest`, as before the runner existed. `NAMI_BAZEL_RUNNER` is the exception: deleted, its job does not run at all, and the cargo jobs it replaces run instead ("The Bazel path" below). Only the maintainer can change repository variables.
+Three repository variables, each read as a job's `runs-on`, send three sets of jobs home. Set to `["self-hosted","nami-home"]`, a variable sends its jobs there; deleted, they run on `ubuntu-latest`, as before the runner existed. `NAMI_BAZEL_RUNNER` is the exception: deleted, its job `gate (bazel)` does not run at all, and the cargo jobs it replaces run instead ("The Bazel path" below); a merge group's `ratchet (head)` and `ratchet`, which it also sends home, then run on `ubuntu-latest` (ADR-20261207-0230). Only the maintainer can change repository variables.
 
 | Variable | Jobs | Workflow |
 |---|---|---|
@@ -53,7 +53,7 @@ The setup action, `.github/actions/setup`, restores and saves its two caches onl
 
 **The Bazel cache.** The job `gate (bazel)` runs `bazel/check-full.sh --config=ci` and names no cache. The image sets `NAMI_BAZEL_CACHE=/home/runner/bazel-cache` and `NAMI_BAZEL_JOBS` and puts the pinned bazelisk on `PATH`; `bazel/bazel.sh` keeps Bazel's caches below `$NAMI_BAZEL_CACHE` (`out/`, `disk/`, `repo/` and `bazelisk/`). That directory is a copy-on-write layer over a read-only snapshot, writable in the job and thrown away with the virtual machine. Only the host's cache builder, which builds commits of `main` at `_work/nami/nami` with the same command, writes the snapshot; it never builds a pull request, a merge group or a fork, and an image change starts an empty cache. The job's check runs under `env -i` with exactly the builder's environment (ADR-20261204-1907, point 6). The cache only saves time: nothing checks it, and a missing or stale cache makes the job build what it cannot find. A failure, from the code or from the host, fails the job and `gate`.
 
-**The fallback** is to delete `NAMI_BAZEL_RUNNER`: every run that starts after it takes the three cargo jobs again, which unblocks the pull requests and merge groups that the Bazel job or the host holds up from their next run on (a run already waiting at home is not moved; see "When something goes wrong"). Only the maintainer can do it, as with every repository variable; setting the variable again switches pull requests and merge groups back to the Bazel path.
+**The fallback** is to delete `NAMI_BAZEL_RUNNER`: every run that starts after it takes the three cargo jobs again, and a merge group's `ratchet (head)` and `ratchet` run on `ubuntu-latest`, which unblocks the pull requests and merge groups that the Bazel job or the host holds up, and the merge groups that the ratchet jobs hold up, from their next run on (a run already waiting at home is not moved; see "When something goes wrong"). Only the maintainer can do it, as with every repository variable; setting the variable again switches pull requests and merge groups back to the Bazel path, and sends a merge group's ratchet jobs home again.
 
 ## What may run there
 
