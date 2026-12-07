@@ -4,7 +4,7 @@ the hermetic environment of bazel/hermetic.sh."""
 load("@crates//:crates.bzl", "all_crate_deps", "crate_edition")
 load("@rules_rust//rust:defs.bzl", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load(":cargo_package.bzl", "HERMETIC", "LINTS", "RUN_BY_WRAPPER")
+load(":cargo_package.bzl", "HERMETIC", "LINTS", "RUN_BY_WRAPPER", "by_host")
 
 # Every xtask test finds the root by these two manifests.
 ROOT_MARKERS = ["//:Cargo.toml", "//xtask:Cargo.toml"]
@@ -46,24 +46,6 @@ def _options(host):
     if host.git:
         options += ["--tools", "$(rootpath {}//:ROOT)".format(host.git)]
     return options
-
-# The wrappers run on these two systems only; on any other, the build fails here.
-_HOSTS = "the hermetic test wrappers run on Linux and macOS only (ADR-20261206-1406)"
-
-def by_host(linux, macos):
-    """A select between the Linux and the macOS value, failing on any other system.
-
-    Args:
-        linux: the value on Linux.
-        macos: the value on macOS.
-
-    Returns:
-        the select.
-    """
-    return select(
-        {"@platforms//os:linux": linux, "@platforms//os:macos": macos},
-        no_match_error = _HOSTS,
-    )
 
 PINNED_TOOLS = by_host(_pinned(_LINUX), _pinned(_MACOS))
 

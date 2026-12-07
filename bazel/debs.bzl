@@ -1,14 +1,19 @@
-"""`deb_tree`: pinned Ubuntu packages, unpacked into one tree, for tests that run their programs.
+"""`deb_tree`: pinned Ubuntu packages, unpacked into one tree, for tests that run or load them.
 
 Each package is a `.deb` from a snapshot of the Ubuntu archive, checked by its sha256. Bazel
 unpacks the `.deb` (an `ar` archive) and then its `data.tar.*` into `root/`, as dpkg would install
 it below `/`, without running any of its scripts. Every library a program loads beyond glibc is a
 package of its own in the list: nothing is resolved from the host.
 
-The repository exposes `:tree`, the files of `root/` that `include` and `exclude` select, and
-`:ROOT`, a marker file beside `root/`, whose runfiles path the test wrappers take to find the tree
+The repository exposes `:tree`, the files of `root/` that `include` and `exclude` select, each
+of which is also a target of its own, such as `:root/usr/share/fonts/...`, and `:ROOT`, a marker
+file beside `root/`, whose runfiles path the test wrappers take to find the tree
 (bazel/hermetic.sh). The globs leave out what a test never reads, such as documentation, and the
 absolute links a package ships into `/etc`, which would point into the host.
+
+`files` writes configuration files of the rule's own below `root/`, beside the packages' files,
+such as a `fonts.conf` whose font directory is relative to it: a path into the tree that no
+file outside the repository has to name.
 """
 
 def _deb_tree_impl(rctx):
@@ -46,13 +51,21 @@ def _deb_tree_impl(rctx):
         rctx.extract(archive = data[0], output = "root")
         rctx.delete(unpacked)
     rctx.delete("debs")
+    for path, content in rctx.attr.files.items():
+        if path.startswith("/") or ".." in path.split("/"):
+            fail("deb_tree {}: files writes below root/, not to {}".format(rctx.attr.name, path))
+        if rctx.path("root/" + path).exists:
+            fail("deb_tree {}: a package already ships {}".format(rctx.attr.name, path))
+        rctx.file("root/" + path, content, executable = False)
     rctx.file("ROOT", "The pinned packages' files are in root/, beside this file.\n")
     rctx.file("BUILD.bazel", """\
-exports_files(["ROOT"])
+TREE = glob({include}, exclude = {exclude})
+
+exports_files(["ROOT"] + TREE)
 
 filegroup(
     name = "tree",
-    srcs = ["ROOT"] + glob({include}, exclude = {exclude}),
+    srcs = ["ROOT"] + TREE,
     visibility = ["//visibility:public"],
 )
 """.format(
@@ -64,6 +77,9 @@ deb_tree = repository_rule(
     implementation = _deb_tree_impl,
     attrs = {
         "exclude": attr.string_list(doc = "Glob patterns below root/ to leave out."),
+        "files": attr.string_dict(
+            doc = "Files of the rule's own to write below root/: each path and its content.",
+        ),
         "include": attr.string_list(
             doc = "Glob patterns below root/ that the tree holds.",
             mandatory = True,

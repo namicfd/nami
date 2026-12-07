@@ -1,8 +1,8 @@
 """Checks of the checkout as tests: tidy's parts and cargo deny."""
 
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load(":cargo_package.bzl", "HERMETIC")
-load(":xtask.bzl", "PINNED_TOOLS", "by_host", "hermetic_options")
+load(":cargo_package.bzl", "HERMETIC", "by_host")
+load(":xtask.bzl", "PINNED_TOOLS", "hermetic_options")
 
 def checkout_test(name, data, args, size = "small"):
     """Runs `xtask <args>` in a copied tree that holds only `data`, with the pinned tools of

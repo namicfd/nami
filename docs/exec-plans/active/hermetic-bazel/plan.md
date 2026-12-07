@@ -399,7 +399,7 @@ added, into a tree of their own. Its glob keeps only the lavapipe driver, its li
 **The environment.** `bazel/cargo_package.bzl` sets it for the tests of the package `taskui`,
 on Linux only, beside the empty `PATH` that every test has: tidy's `build-file-form` refuses
 `test_env` in a package's `BUILD.bazel`, so it cannot go in `apps/taskui/BUILD.bazel`. macOS
-does not change: its taskui job runs cargo.
+does not change: its taskui job runs Bazel since #523, and renders with the system's Metal.
 
 - `LD_LIBRARY_PATH`: the tree's library directories, derived through the runfiles, never from
   the repository's canonical name;
@@ -428,6 +428,37 @@ or fonts installed, with an `strace -f -e trace=openat` (or equivalent) of the r
 that the only libraries and data files opened from the host are glibc's (the kernel's files
 under `/proc`, `/sys` and `/dev` aside), and so that the `lvp_icd` manifest it loads names the
 tree's driver.
+
+**As built.** Where the PR differs from the above:
+
+- **47 packages, not the spike's 39.** The pins are the whole Depends closure of the five
+  packages but `libc6`, each at its highest version in the snapshot (46), and the globs keep
+  only what a test may load. The 47th is `libegl-dev`, alone, for its
+  link `libEGL.so`: khronos-egl opens `libEGL.so` as well as `libEGL.so.1`, so without it a
+  host with `libegl-dev` would give the test a second libEGL.
+- **Two more variables:** `VK_LAYER_PATH=/nonexistent`, so that no explicit layer of the
+  host's loads, such as the validation layer that wgpu asks for in a debug build, and
+  `XDG_CONFIG_DIRS=/nonexistent`, so that the loader does not read `/etc/xdg`.
+- **Known limits** (`bazel/README.md`): the loader, version 1.3.275, has no variable to move
+  `/etc/vulkan/implicit_layer.d` and `/etc/vulkan/loader_settings.d`, so it reads the host's
+  manifests there, though `~implicit~` loads none of their libraries; and the environment also
+  reaches the programs that start the test, Bazel's `test-setup.sh` and `crate_test.sh`.
+- **Failing hard instead of falling back:** the `lvp_icd` manifest is the tree's own, written
+  by `deb_tree`, and names lavapipe by a path relative to itself, which the loader resolves in
+  the manifest's directory, so a missing driver cannot load the host's. `crate_test.sh`
+  refuses to start a taskui test whose `FONTCONFIG_FILE` or `VK_DRIVER_FILES` is unset or
+  names no readable file (`--needs`); `a_needed_file_that_is_missing_fails_the_test` tests
+  it, and the acceptance test also checks that `cargo_package` hands the environment and
+  `--needs` to taskui's test wrappers.
+- **The container run:** the agents' sandbox cannot start a container, so the strace of the
+  tests on a host with its own Mesa, NVIDIA EGL and fonts stands in for it, until the code owner
+  runs it or decides to skip it.
+- **Mechanics:** `deb_tree` gains `files`, which writes the `fonts.conf` and the manifest into
+  the tree, and exports each file of the tree as a target, for `$(rootpath)`. `LD_LIBRARY_PATH` is a make
+  variable of a small rule in `bazel/cargo_package.bzl` that takes a file's runfiles directory,
+  which `$(rootpath)` cannot give. `by_host` moves there from `bazel/xtask.bzl`, which loads
+  `cargo_package.bzl`. The integration tests of taskui, if it gets any, get the environment
+  too.
 
 **The ADR question.** These packages put a pinned driver into the test process, not only a
 program the test runs. This plan treats such a driver as a pinned tool, and `hermetic-guard`'s

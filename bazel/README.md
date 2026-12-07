@@ -103,6 +103,30 @@ it an empty `PATH`, or the base's for a doc test, whose runner needs `env` and `
 `manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
 rustfmt and dylint aspects check the test code.
 
+taskui's unit tests render with wgpu, which on Linux needs a Vulkan driver and fonts. They get
+Mesa's software driver, lavapipe, the Vulkan loader, libglvnd's libEGL and the DejaVu fonts from
+the Ubuntu packages of `@taskui_tools`, and an environment that points at them and away from
+the host's (`TASKUI_TEST_ENV` in `bazel/cargo_package.bzl`): `LD_LIBRARY_PATH` is the
+tree's library directory, `VK_DRIVER_FILES` an `lvp_icd.json` and `FONTCONFIG_FILE` a
+`fonts.conf` that `deb_tree` writes into the tree, each naming its files by a path relative to
+itself, so that lavapipe and the fonts come from the tree or not at all, and the loader's and
+libglvnd's search paths are `/nonexistent`. `crate_test.sh` refuses to start a taskui test
+whose `FONTCONFIG_FILE` or `VK_DRIVER_FILES` is unset or names no readable file (`--needs`):
+without its `fonts.conf`, fontdb would read the host's fonts. With `VK_DRIVER_FILES` unset,
+the loader would read `VK_ICD_FILENAMES`, which names the same manifest, and with both unset,
+any host driver whose manifest lies in `/etc/vulkan/icd.d`; with the manifest missing, it
+finds no driver at all. Under strace, the test process opens nothing from the host but glibc
+(`libc.so.6`, `libm.so.6`, `/etc/ld.so.cache`) and the kernel's files, besides the limits
+below. On macOS they render with Metal and get none of it. taskui's doc test gets none of it
+either. Its runner, which rules_rust 0.75.0's `rust/private/rustdoc/rustdoc_test_writer.rs`
+writes, starts rustdoc's process wrapper with `env -`, passing through only Bazel's `TEST_*` and
+`RUNFILES_*` variables beside fixed values of its own, so none of the pinned environment would
+reach a doc example. taskui has no doc example, and `taskui_has_no_doc_example`
+(`xtask/tests/bazel_hermetic.rs`) keeps it so: it fails on what rustdoc could run as one (a
+fenced or indented code block in a line doc comment, a block doc comment, or an attribute that
+sets `doc`, also inside `cfg_attr` and split over lines), which would render with the host's
+driver and fonts, until #625 gives the doc test the pinned ones.
+
 A build script's output reaches the library, the binary and the integration tests, as cargo's
 does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
 checkout's git state, and gets the lockfile's absolute path in `NAMI_CARGO_LOCK` and
@@ -377,6 +401,7 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | The tests' rustup toolchains | `MODULE.bazel` (`rustup_toolchains`, `rustup_toolchains_macos`) | follow the Rust toolchains above; a component archive that replaces rules_rust's programs (today 1.100.0's rustfmt) needs its version and its sha256 in `RUST_SHA256S` |
 | cargo-nextest | `MODULE.bazel` (`cargo_nextest`, `cargo_nextest_macos`) | each release URL (macOS's is `universal-apple-darwin`), the version `.github/actions/setup` installs; the release publishes no sha256, so download the archive twice, check that both sha256s agree, and pin that one |
 | git and its libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `test_tools`) | a newer snapshot, then each package's `Filename` and `SHA256` from that snapshot's `dists/noble-updates/main/binary-amd64/Packages.xz` (or `noble`'s, `noble-security`'s); a library git newly loads (`readelf -d`, `NEEDED`) gets a package of its own |
+| taskui's driver, fonts and their libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `taskui_tools`) | as for git; the packages are the Depends closure of `mesa-vulkan-drivers`, `libvulkan1`, `libegl1`, `libglvnd0` and `fonts-dejavu-core` but `libc6`, each at its highest version in the snapshot, and `libegl-dev` alone for its link `libEGL.so`; the tree's own `lvp_icd.json` (`files`) copies `api_version` from the new package's `usr/share/vulkan/icd.d/lvp_icd.json`; a driver or layer that a new `mesa-vulkan-drivers` adds is excluded by name |
 | git dependencies | `Cargo.lock` (commit) | through cargo, as above |
 
 ## What stays on cargo
@@ -392,12 +417,22 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 ## Known limits
 
-- **Not hermetic:** taskui's tests (the host's Vulkan driver and fonts, until the task
-  `hermetic-taskui-lavapipe`), the git fetches of `@crate_sources` (the host's `git`; integrity
+- **Not hermetic:** taskui's doc test, which gets none of the pinned driver and fonts (#625):
+  `taskui_has_no_doc_example` keeps taskui free of anything rustdoc could run as a doc example
+  instead. Also the git fetches of `@crate_sources` (the host's `git`; integrity
   from the commit hash), `task_passes`'s `cc` and every Rust link action of the build (the
   host's gcc, binutils and C library files, until the task `hermetic-c-toolchain`), the base,
   which comes from the machine (`bazel/hermetic.sh`), and on macOS the image's git (#606) and
   the image's clang as `task_passes`'s `cc` (#617).
+- **taskui's tests still read two host directories of the Vulkan loader:** it lists the
+  manifests in `/etc/vulkan/implicit_layer.d`, which its version, 1.3.275, has no variable to
+  move, and reads `/etc/vulkan/loader_settings.d/vk_loader_settings.json` if it exists.
+  `VK_LOADER_LAYERS_DISABLE=~implicit~` keeps every implicit layer's library from loading.
+  wgpu also looks for an already loaded RenderDoc (`RTLD_NOLOAD`), which loads nothing. The
+  tests' environment also reaches the programs that run before the test: Bazel's
+  `test-setup.sh` and `crate_test.sh`, with the host's bash, `uname` and `sed`, which
+  then find the tree's libraries first; one that needs a newer version of such a library than
+  Ubuntu 24.04's fails to start.
 - **Bazel's test runner keeps Bazel's `PATH`.** Its own scripts (`test-setup.sh`,
   `generate-xml.sh`) need `bash` and coreutils; the wrappers give the test program its own
   `PATH` (ADR-20261206-1406). A test rule written without a wrapper is caught in review until

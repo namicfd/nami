@@ -10,7 +10,11 @@
 //!   of the caller's `PATH` or environment reaches it;
 //! - rustup's and cargo's homes lie below the scratch directory, and the wrapper fails, naming the
 //!   file, when a cargo configuration lies above it;
-//! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base.
+//! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base;
+//! - `cargo_package.bzl` gives taskui's tests, on Linux, the environment that loads the pinned
+//!   lavapipe driver and fonts, and no other package's tests get it: read as text; taskui's doc
+//!   test, which cannot get it, has nothing that rustdoc could run as a doc example: no fenced or
+//!   indented code block in a line doc comment, no block doc comment, no attribute that sets `doc`.
 //!
 //! This test runs on Linux, with its pinned trees. On macOS the Bazel gate runs the wrappers
 //! themselves (ADR-20261206-1406, point 5).
@@ -25,6 +29,12 @@ use std::{env, fs, process};
 
 /// The file that lists the base programs and builds the environment.
 const HERMETIC: &str = "bazel/hermetic.sh";
+
+/// The macro that defines each package's tests, and taskui's test environment.
+const CARGO_PACKAGE: &str = "bazel/cargo_package.bzl";
+
+/// The sources of taskui, whose doc comments hold no code block.
+const TASKUI_SOURCES: &str = "apps/taskui/src";
 
 /// The fake test, which serves as the test binary and the xtask binary alike. It lists one test,
 /// and the test records where it ran, its arguments, a copy of its working directory, its
@@ -294,6 +304,233 @@ fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
         assert_eq!(!found.is_empty(), sed, "sed is found only on the base's PATH: {found:?}");
     }
     fake.remove();
+}
+
+// Goal: `crate_test.sh --needs <variable>` starts the test only when each variable it names
+// names a readable file; unset, empty, naming a missing file or a directory, it fails, naming
+// the variable, also when it is the second of two, so that a taskui test fails early instead of
+// reading the host's fonts or driver, or finding no driver.
+#[test]
+fn a_needed_file_that_is_missing_fails_the_test() {
+    let fake = Fake::new("needs");
+    let fonts = fake.scratch.join("fonts.conf");
+    write(&fonts, "<fontconfig/>\n", 0o644);
+    let driver = fake.scratch.join("lvp_icd.json");
+    write(&driver, "{}\n", 0o644);
+    let present = |path: &Path| Some(path.as_os_str().to_owned());
+    let missing = present(&fake.scratch.join("missing.conf"));
+    let cases = [
+        ("unset", None, present(&driver), Some("FONTCONFIG_FILE")),
+        ("empty", Some(OsString::new()), present(&driver), Some("FONTCONFIG_FILE")),
+        ("missing", missing.clone(), present(&driver), Some("FONTCONFIG_FILE")),
+        ("directory", present(&fake.scratch), present(&driver), Some("FONTCONFIG_FILE")),
+        ("second", present(&fonts), missing, Some("VK_DRIVER_FILES")),
+        ("present", present(&fonts), present(&driver), None),
+    ];
+    let needs = ["--needs", "FONTCONFIG_FILE", "--needs", "VK_DRIVER_FILES"];
+    let arguments: Vec<OsString> = ["--path", "empty"]
+        .iter()
+        .chain(&needs)
+        .chain(&["--", CRATE_TEST])
+        .map(OsString::from)
+        .collect();
+    for (name, fonts_file, driver_file, failing) in cases {
+        let mut call = fake.call("crate_test.sh", name, arguments.clone());
+        for (variable, value) in [("FONTCONFIG_FILE", fonts_file), ("VK_DRIVER_FILES", driver_file)]
+        {
+            if let Some(file) = value {
+                call.environment.push((variable, file));
+            }
+        }
+        let output = fake.run(&call);
+        let said = text(&output);
+        let ran = call.test_tmpdir.join("record").exists();
+        assert_eq!(output.status.success(), failing.is_none(), "{name}: {said}");
+        assert_eq!(ran, failing.is_none(), "the test starts only with its files: {name}");
+        if let Some(variable) = failing {
+            assert!(said.contains(variable), "{name}: it names {variable}: {said}");
+        }
+    }
+    fake.remove();
+}
+
+// Goal: on Linux, taskui's unit, binary unit and integration tests, and no other package's, get
+// exactly the environment that loads the pinned lavapipe driver and fonts (its doc test cannot:
+// rules_rust's runner clears the environment), every path in it in the pinned tree or one that
+// does not exist. It reads `bazel/cargo_package.bzl` as text: under cargo, the tree itself
+// does not exist.
+#[test]
+fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
+    let source = read(&xtask::workspace_root().join(CARGO_PACKAGE));
+    let lvp_icd = "$(rootpath @taskui_tools//:root/lvp_icd.json)";
+    let pairs = [
+        ("LD_LIBRARY_PATH", "$(TASKUI_LIBRARY_DIR)"),
+        ("VK_DRIVER_FILES", lvp_icd),
+        ("VK_ICD_FILENAMES", lvp_icd),
+        ("VK_LOADER_LAYERS_DISABLE", "~implicit~"),
+        ("VK_LAYER_PATH", "/nonexistent"),
+        ("XDG_DATA_DIRS", "/nonexistent"),
+        ("XDG_CONFIG_DIRS", "/nonexistent"),
+        ("__EGL_VENDOR_LIBRARY_FILENAMES", "/nonexistent"),
+        ("MESA_SHADER_CACHE_DISABLE", "true"),
+        ("FONTCONFIG_FILE", "$(rootpath @taskui_tools//:root/fonts.conf)"),
+    ];
+    let expected: Vec<(String, String)> =
+        pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+    assert_eq!(string_dict(&source, "TASKUI_TEST_ENV = {"), expected, "taskui's test env");
+    let library = "TASKUI_LIBRARY = \"@taskui_tools//:root/usr/lib/x86_64-linux-gnu/";
+    assert!(source.contains(library), "the library directory is the tree's: {library}");
+    let gated = [
+        concat!(
+            "    if name != \"taskui\":\n",
+            "        return struct(env = None, needs = [], data = [], toolchains = [])",
+        ),
+        "        file = by_host(TASKUI_LIBRARY, None),\n        variable = \"TASKUI_LIBRARY_DIR\",",
+        "        env = by_host(TASKUI_TEST_ENV, {}),",
+        "        needs = by_host(TASKUI_NEEDS, []),",
+        "TASKUI_NEEDS = [\"--needs\", \"FONTCONFIG_FILE\", \"--needs\", \"VK_DRIVER_FILES\"]",
+    ];
+    for line in gated {
+        assert_eq!(source.matches(line).count(), 1, "taskui only, Linux only: {line}");
+    }
+    let uses: Vec<&str> = source
+        .lines()
+        .filter(|line| line.contains("TASKUI_TEST_ENV") && !line.trim_start().starts_with('#'))
+        .collect();
+    assert_eq!(uses.len(), 2, "TASKUI_TEST_ENV is defined and used once: {uses:?}");
+    assert_tests_get_the_pinned_tools(&source);
+    let doc_test = "        wrapped_test(name + \"_doc_test\", \"base\")\n";
+    assert_eq!(
+        source.matches(doc_test).count(),
+        1,
+        "the doc test gets none of the pinned tools, a known gap (#625); when that closes, this \
+         line changes: {doc_test}"
+    );
+}
+
+// Goal: taskui has no doc example. Under Bazel its doc test cannot get the pinned driver and
+// fonts, since rules_rust's runner clears the environment for rustdoc, so an example that
+// rendered would use the host's. Until the doc test gets them, `apps/taskui/src` fails here
+// when it holds what rustdoc could run as one: a fenced or indented code block in a line doc
+// comment, a block doc comment, or an attribute that sets `doc`, also inside `cfg_attr` and
+// split over lines, which this test cannot read into.
+#[test]
+fn taskui_has_no_doc_example() {
+    let source = xtask::workspace_root().join(TASKUI_SOURCES);
+    let files = files_below(&source);
+    assert!(files.iter().any(|file| file == "lib.rs"), "{} holds lib.rs", source.display());
+    let mut examples = Vec::new();
+    let rust = |file: &&String| Path::new(file.as_str()).extension().is_some_and(|ext| ext == "rs");
+    for file in files.iter().filter(rust) {
+        for (index, line) in read(&source.join(file)).lines().enumerate() {
+            if may_hold_doc_example(line) {
+                examples.push(format!("{TASKUI_SOURCES}/{file}:{}", index + 1));
+            }
+        }
+    }
+    assert!(
+        examples.is_empty(),
+        "taskui's doc comments may hold doc examples, which rustdoc runs: {examples:?}. \
+         Under Bazel its doc test cannot get the pinned lavapipe driver and fonts, so an example \
+         would render with the host's; give the doc test the pinned ones first (#625), or write \
+         the example as a unit test"
+    );
+}
+
+/// True if `line` may start or hold a doc example: a line doc comment with a code fence, or
+/// indented by four spaces or a tab past the one space after its marker, which Markdown reads as
+/// code; a block doc comment, whose lines this test does not follow; or an attribute that sets
+/// `doc`, whose text it does not read: a line that starts with `#[doc` or `#![doc`, or any line
+/// that does not start with `//` and holds the word `doc` followed by `=`, `(` or the end of the
+/// line, with or without whitespace between, as in `cfg_attr`, after code, or on any line of an
+/// attribute split over several.
+fn may_hold_doc_example(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("/**") || trimmed.starts_with("/*!") {
+        return true;
+    }
+    if trimmed.starts_with("#[doc") || trimmed.starts_with("#![doc") {
+        return true;
+    }
+    let Some(text) = trimmed.strip_prefix("///").or_else(|| trimmed.strip_prefix("//!")) else {
+        let code = !trimmed.starts_with("//");
+        return code
+            && trimmed.match_indices("doc").any(|(start, word)| {
+                let before = trimmed[..start].chars().next_back();
+                let after = trimmed[start + word.len()..].trim_start();
+                let whole = !before.is_some_and(|c| c.is_alphanumeric() || c == '_');
+                whole && (after.is_empty() || after.starts_with('=') || after.starts_with('('))
+            });
+    };
+    let body = text.strip_prefix(' ').unwrap_or(text);
+    let indented = body.starts_with("    ") || body.starts_with('\t');
+    indented || body.contains("```") || body.contains("~~~")
+}
+
+// Goal: `taskui_has_no_doc_example` fires on each form that rustdoc could run as a doc example,
+// so that a helper that flagged nothing could not pass it on today's tree. It flags more than it
+// needs to: any attribute whose name starts with `doc`, such as `#[doc(hidden)]`, and any line
+// that does not start with `//` and holds the word `doc` before `=`, `(` or the end of the line,
+// block and trailing comments included. It does not flag prose in `///`, `//` comments, the
+// other attributes listed or words that only hold `doc`.
+#[test]
+fn the_doc_example_scan_finds_each_form() {
+    let flagged = [
+        "/// ```",
+        "//! ```rust",
+        "    /// ~~~",
+        "///     let x = 1;",
+        "//!\tlet x = 1;",
+        "/** A block doc comment. */",
+        "/*! A block doc comment. */",
+        "#[doc = \"text\"]",
+        "#![doc = include_str!(\"README.md\")]",
+        "#[cfg_attr(not(docsrs), doc = \"text\")]",
+        "#[doc(hidden)]",
+        "    doc = \"text\"",
+        "#[doc  = \"text\"]",
+        "#[doc\t= \"text\"]",
+        "#[doc (hidden)]",
+        "#[doc",
+        "    feature = \"x\", doc = \"text\",",
+        "    cfg_attr(docsrs, doc(cfg(feature = \"x\"))),",
+        "thread_local! { #[doc = \"text\"] static X: u8 = 0; }",
+    ];
+    for line in flagged {
+        assert!(may_hold_doc_example(line), "should be flagged: {line:?}");
+    }
+    let passed = [
+        "// ``` in a plain comment",
+        "/// Prose with a `code span`.",
+        "///   - a list item, indented by two",
+        "///",
+        "#[derive(Debug, Clone)]",
+        "#[must_use]",
+        "// doc = \"text\" in a plain comment",
+        "let docs = undoc(1);",
+    ];
+    for line in passed {
+        assert!(!may_hold_doc_example(line), "should not be flagged: {line:?}");
+    }
+}
+
+/// Asserts that `cargo_package` hands `_pinned_test_tools`'s environment, `--needs`, data and
+/// toolchains to the wrappers of the unit tests, the binary's unit tests and the integration
+/// tests, and that `wrapped_test` passes `--needs` to `crate_test.sh`.
+fn assert_tests_get_the_pinned_tools(source: &str) {
+    let wiring = [
+        ("    pinned = _pinned_test_tools(name)\n", 1),
+        ("    test_env = pinned.env or test_env\n", 1),
+        ("env = test_env,\n", 2),
+        ("env = pinned.env or {},\n", 1),
+        ("needs = pinned.needs,\n", 3),
+        ("data = pinned.data,\n", 3),
+        ("toolchains = pinned.toolchains,\n", 3),
+        ("args = [\"--path\", path] + needs + [\"--\", ", 1),
+    ];
+    for (line, count) in wiring {
+        assert_eq!(source.matches(line).count(), count, "the tests get the pinned tools: {line}");
+    }
 }
 
 /// The fake runfiles tree, base programs and pinned trees, below a scratch directory.
@@ -572,6 +809,26 @@ fn base_list() -> Vec<String> {
     assert!(programs.iter().any(|program| program == "bash"), "bash is in the base");
     assert!(!programs.iter().any(|program| program == "cpio"), "cpio is not in the base");
     programs
+}
+
+/// The entries of the Starlark dict that starts with the line `opening` in `source`, in their
+/// order: each a line `"NAME": "value",`, between comment lines, up to the line `}`.
+fn string_dict(source: &str, opening: &str) -> Vec<(String, String)> {
+    let start = source.find(&format!("\n{opening}\n")).unwrap_or_else(|| panic!("{opening}"));
+    let body = &source[start + opening.len() + 2..];
+    let end = body.find("\n}\n").unwrap_or_else(|| panic!("{opening} ends with a line `}}`"));
+    let mut entries = Vec::new();
+    for line in body[..end].lines().map(str::trim).filter(|line| !line.starts_with('#')) {
+        let entry = line.strip_suffix(',').unwrap_or_else(|| panic!("{line} ends with a comma"));
+        let (name, value) = entry.split_once(": ").unwrap_or_else(|| panic!("{line} is a pair"));
+        let unquote = |text: &str| -> String {
+            let inner = text.strip_prefix('"').and_then(|rest| rest.strip_suffix('"'));
+            inner.unwrap_or_else(|| panic!("{text} is a plain string, in {line}")).to_owned()
+        };
+        entries.push((unquote(name), unquote(value)));
+    }
+    assert!(!entries.is_empty(), "{opening} has entries");
+    entries
 }
 
 /// A directory of links to the base programs, each found on this test's own `PATH`, for the
