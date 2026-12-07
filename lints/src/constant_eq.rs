@@ -16,6 +16,9 @@
 //! second, it is that or it breaks the trait's symmetry or antisymmetry. An `impl` that a derive
 //! writes is not read; one that a `macro_rules!` writes is.
 //!
+//! The lint reads at most [`PARTS_MAX`] parts of an exit. One that holds more is reported as too
+//! large to read; the lint never panics on it.
+//!
 //! # Known gaps
 //!
 //! - A body that reads both operands and still returns a constant in another form, `{ self.ready ||
@@ -35,6 +38,13 @@ use rustc_hir::{Body, Expr, ExprKind, HirId, ImplItem, ImplItemKind};
 use rustc_lint::{LateContext, Lint};
 use rustc_middle::ty::TypeckResults;
 use rustc_span::sym;
+
+/// The most parts of an exit that [`is_constant`] reads.
+const PARTS_MAX: usize = 100_000;
+
+/// An exit of more than [`PARTS_MAX`] parts, which the lint does not read.
+#[derive(Debug)]
+struct TooLarge;
 
 /// Reports `item` if it is a method of a hand-written comparison `impl` whose result cannot
 /// depend on what it compares.
@@ -107,23 +117,35 @@ fn constant_reason<'tcx>(
              or breaks the trait's symmetry"
         ));
     }
-    if returns_one_constant(cx, typeck, body) {
-        return Some(
-            "returns the same constant on every path, so it gives the same answer for \
-                     every pair of values"
+    match returns_one_constant(cx, typeck, body) {
+        Ok(true) => Some(
+            "returns the same constant on every path, so it gives the same answer for every \
+             pair of values"
                 .to_owned(),
-        );
+        ),
+        Ok(false) => None,
+        Err(TooLarge) => Some(format!(
+            "returns an expression of more than {PARTS_MAX} parts, more than the lint reads, so \
+             it cannot tell whether the result depends on the operands; split the expression"
+        )),
     }
-    None
 }
 
 /// True if the tail of `body` and each of its `return`s, outside closures, are the same
-/// constant, and there is at least one of them.
-fn returns_one_constant(cx: &LateContext<'_>, typeck: &TypeckResults<'_>, body: &Body<'_>) -> bool {
+/// constant, and there is at least one of them. A tail that is itself a `return` counts once,
+/// as that `return`.
+fn returns_one_constant(
+    cx: &LateContext<'_>,
+    typeck: &TypeckResults<'_>,
+    body: &Body<'_>,
+) -> Result<bool, TooLarge> {
     let mut exits: Vec<&Expr<'_>> = Vec::new();
     let peeled = peel_blocks(body.value);
     match peeled.kind {
-        ExprKind::Block(block, _) => exits.extend(block.expr),
+        ExprKind::Block(block, _) => {
+            exits.extend(block.expr.filter(|tail| !matches!(tail.kind, ExprKind::Ret(_))))
+        }
+        ExprKind::Ret(_) => {}
         _ => exits.push(peeled),
     }
     let stopped: Option<()> = for_each_expr_without_closures(body.value, |expression| {
@@ -134,22 +156,21 @@ fn returns_one_constant(cx: &LateContext<'_>, typeck: &TypeckResults<'_>, body: 
     });
     assert!(stopped.is_none(), "the walk of the body never stops early");
     let Some(first) = exits.first() else {
-        return false;
+        return Ok(false);
     };
     let mut same = SpanlessEq::new(cx);
-    is_constant(typeck, first)
-        && exits.iter().all(|exit| same.eq_expr(first.span.ctxt(), first, exit))
+    Ok(is_constant(typeck, first)?
+        && exits.iter().all(|exit| same.eq_expr(first.span.ctxt(), first, exit)))
 }
 
 /// True if `expression` is a constant: a literal, a constant, a unit variant or unit struct, or
-/// a tuple variant or tuple struct, a reference, a negation or a block of constants.
-fn is_constant(typeck: &TypeckResults<'_>, expression: &Expr<'_>) -> bool {
+/// a tuple variant or tuple struct, a reference, a negation or a block of constants. An
+/// expression of more than [`PARTS_MAX`] parts is too large to read.
+fn is_constant(typeck: &TypeckResults<'_>, expression: &Expr<'_>) -> Result<bool, TooLarge> {
     let mut pending = vec![expression];
-    let bytes = expression.span.hi().0.saturating_sub(expression.span.lo().0);
-    let bound = usize::try_from(bytes).map_or(usize::MAX, |length| length.saturating_add(1));
-    for _ in 0..bound {
+    for _ in 0..PARTS_MAX {
         let Some(next) = pending.pop() else {
-            return true;
+            return Ok(true);
         };
         match peel_blocks(next).kind {
             ExprKind::Lit(_) => {}
@@ -164,25 +185,25 @@ fn is_constant(typeck: &TypeckResults<'_>, expression: &Expr<'_>) -> bool {
                     )
                 );
                 if !constant {
-                    return false;
+                    return Ok(false);
                 }
             }
             ExprKind::Call(callee, arguments) => {
                 let ExprKind::Path(ref path) = callee.kind else {
-                    return false;
+                    return Ok(false);
                 };
                 let constructor = matches!(
                     typeck.qpath_res(path, callee.hir_id),
                     Res::Def(DefKind::Ctor(_, CtorKind::Fn), _)
                 );
                 if !constructor {
-                    return false;
+                    return Ok(false);
                 }
                 pending.extend(arguments.iter());
             }
             ExprKind::Unary(_, inner) | ExprKind::AddrOf(_, _, inner) => pending.push(inner),
-            _ => return false,
+            _ => return Ok(false),
         }
     }
-    panic!("an expression holds more parts than bytes");
+    Err(TooLarge)
 }

@@ -230,18 +230,18 @@ impl rustc_lint::LintPass for NamiTestGateInBody {
 impl rustc_lint::EarlyLintPass for NamiTestGateInBody {
     fn check_attributes(
         &mut self,
-        _cx: &rustc_lint::EarlyContext<'_>,
+        cx: &rustc_lint::EarlyContext<'_>,
         attributes: &[rustc_ast::Attribute],
     ) {
-        self.scopes.enter_attributes(attributes);
+        self.scopes.enter_attributes(cx, NAMI_TEST_GATE_IN_BODY, attributes);
     }
 
     fn check_attributes_post(
         &mut self,
         _cx: &rustc_lint::EarlyContext<'_>,
-        attributes: &[rustc_ast::Attribute],
+        _attributes: &[rustc_ast::Attribute],
     ) {
-        self.scopes.leave_attributes(attributes);
+        self.scopes.leave_attributes();
     }
 
     fn check_attribute(

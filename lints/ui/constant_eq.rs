@@ -1,8 +1,8 @@
 // UI test for `nami_constant_eq`: a method of a hand-written `PartialEq`, `PartialOrd` or `Ord`
 // fires when it reads none of its parameters, when it leaves one of two operands of one type
-// unread, or when every way out is the same constant, also in an `impl` that a `macro_rules!`
-// writes; one that reads its operands, one with two different exits, a derived one, and another
-// trait's method do not.
+// unread, or when every way out is the same constant, also when its tail is a `return` and in an
+// `impl` that a `macro_rules!` writes; one that reads its operands, one with two different
+// exits, a derived one, and another trait's method do not.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -96,6 +96,33 @@ impl PartialEq for Discard {
     }
 }
 
+// Fires twice: a body whose last statement is a `return` of a constant, and one whose tail is
+// such a `return`. rustfmt writes a `return` at the tail as a statement, so a macro writes the
+// tail form.
+struct Returned(u32);
+
+impl PartialEq for Returned {
+    fn eq(&self, other: &Self) -> bool {
+        let _ = (self, other);
+        return true;
+    }
+}
+
+macro_rules! give {
+    ($value:expr) => {
+        (return $value)
+    };
+}
+
+struct Given(u32);
+
+impl PartialEq for Given {
+    fn eq(&self, other: &Self) -> bool {
+        let _ = (self, other);
+        give!(true)
+    }
+}
+
 // Fires: an `impl` that a `macro_rules!` writes.
 macro_rules! constant_eq {
     ($name:ident) => {
@@ -156,6 +183,8 @@ fn main() {
         Half(1) == Half(2),
         Typo(1) == Typo(2),
         Discard(1) == Discard(2),
+        Returned(1) == Returned(2),
+        Given(1) == Given(2),
         Written(1) == Written(2),
         Early(1, 2) == Early(1, 3),
         Tail(1) == Tail(2),

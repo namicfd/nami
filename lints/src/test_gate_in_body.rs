@@ -20,6 +20,10 @@
 //!   predicate names `test` inside the tokens of another macro's call, such as
 //!   `assert!(!cfg!(test))` or `vec![1, #[cfg(test)] 2]`.
 //!
+//! Each walk of a predicate or of a macro call's tokens reads at most [`PARTS_MAX`] parts. One
+//! that holds more is reported as too large to read, and counts as no test code; the lint never
+//! panics on it.
+//!
 //! # Known gaps
 //!
 //! - A `test` predicate outside a function body, such as a `#[cfg(test)]` function beside one
@@ -44,6 +48,14 @@ use rustc_ast::{
 use rustc_lint::{EarlyContext, Lint};
 use rustc_span::{Span, sym};
 
+/// The most parts that one walk reads: the parts of one predicate, the token groups of one
+/// macro call, or the attributes that one `cfg_attr` applies.
+pub const PARTS_MAX: usize = 100_000;
+
+/// A predicate or a macro call with more than [`PARTS_MAX`] parts, which the lint does not read.
+#[derive(Debug)]
+struct TooLarge;
+
 /// Where the walk is: the bodies it is inside, and the attribute lists that make it test code.
 #[derive(Default)]
 pub struct Scopes {
@@ -51,20 +63,37 @@ pub struct Scopes {
     bodies: Vec<Span>,
     /// The attribute ids of each node that the walk is inside and that is test code.
     tests: Vec<Vec<AttrId>>,
+    /// For each attribute list that the walk is inside, whether it pushed onto `tests`.
+    entered: Vec<bool>,
 }
 
 impl Scopes {
     /// Enters the attributes of a node: a node with `#[test]`, or a `cfg` whose predicate implies
-    /// `test`, is test code.
-    pub fn enter_attributes(&mut self, attributes: &[Attribute]) {
-        if attributes.iter().any(is_test_scope) {
+    /// `test`, is test code. A predicate too large to read is reported, and implies nothing.
+    pub fn enter_attributes(
+        &mut self,
+        cx: &EarlyContext<'_>,
+        lint: &'static Lint,
+        attributes: &[Attribute],
+    ) {
+        let mut is_test = false;
+        for attribute in attributes {
+            match is_test_scope(attribute) {
+                Ok(scope) => is_test = is_test || scope,
+                Err(TooLarge) => report_too_large(cx, lint, attribute.span),
+            }
+        }
+        if is_test {
             self.tests.push(attributes.iter().map(|attribute| attribute.id).collect());
         }
+        self.entered.push(is_test);
     }
 
     /// Leaves the attributes of a node, which [`Scopes::enter_attributes`] entered.
-    pub fn leave_attributes(&mut self, attributes: &[Attribute]) {
-        if attributes.iter().any(is_test_scope) {
+    pub fn leave_attributes(&mut self) {
+        let entered = self.entered.pop();
+        assert!(entered.is_some(), "every attribute list left was entered");
+        if entered == Some(true) {
             let left = self.tests.pop();
             assert!(left.is_some(), "every test scope left was entered");
         }
@@ -116,13 +145,16 @@ impl Scopes {
         lint: &'static Lint,
         attribute: &Attribute,
     ) {
-        if !is_test_predicate(attribute) && !is_test_removal(attribute) {
-            return;
-        }
         let in_body = self.bodies.iter().any(|body| body.contains(attribute.span));
         let in_test = self.tests.iter().any(|scope| !scope.contains(&attribute.id));
-        if in_body && !in_test {
-            report(cx, lint, attribute.span, "the attribute");
+        if !in_body || in_test {
+            return;
+        }
+        match is_test_predicate(attribute).and_then(|gate| Ok(gate || is_test_removal(attribute)?))
+        {
+            Ok(true) => report(cx, lint, attribute.span, "the attribute"),
+            Ok(false) => {}
+            Err(TooLarge) => report_too_large(cx, lint, attribute.span),
         }
     }
 
@@ -135,17 +167,21 @@ impl Scopes {
         if !in_body || !self.tests.is_empty() {
             return;
         }
-        let bound = source_length(span);
         let is_configuration_macro =
             call.path.segments.last().is_some_and(|segment| segment.ident.name == sym::cfg);
-        if is_configuration_macro {
-            if names_test(&call.args.tokens, bound) {
-                report(cx, lint, span, "`cfg!`");
+        let gates = if is_configuration_macro {
+            names_test(&call.args.tokens)
+                .map(|named| if named { vec![(span, "`cfg!`")] } else { Vec::new() })
+        } else {
+            nested_gates(&call.args.tokens)
+        };
+        match gates {
+            Ok(gates) => {
+                for (inner, what) in gates {
+                    report(cx, lint, inner, what);
+                }
             }
-            return;
-        }
-        for (inner, what) in nested_gates(&call.args.tokens, bound) {
-            report(cx, lint, inner, what);
+            Err(TooLarge) => report_too_large(cx, lint, span),
         }
     }
 }
@@ -164,68 +200,76 @@ fn report(cx: &EarlyContext<'_>, lint: &'static Lint, span: Span, what: &str) {
     );
 }
 
-/// The number of bytes of source that `span` covers, plus one: a bound on the token groups, or
-/// the parts of a predicate, that the source holds, since each takes at least one byte.
-fn source_length(span: Span) -> usize {
-    let bytes = span.hi().0.saturating_sub(span.lo().0);
-    usize::try_from(bytes).map_or(usize::MAX, |length| length.saturating_add(1))
+/// Reports a predicate or a macro call at `span` that holds more than [`PARTS_MAX`] parts.
+fn report_too_large(cx: &EarlyContext<'_>, lint: &'static Lint, span: Span) {
+    span_lint(
+        cx,
+        lint,
+        span,
+        format!(
+            "this holds more than {PARTS_MAX} parts, more than the lint reads, so it cannot tell \
+             whether it gates code on `test`; split it"
+        ),
+    );
 }
 
 /// True for `#[test]`, for a `cfg` whose predicate implies `test`, and for the trace of such a
 /// `cfg` once the compiler has found it true: the attributes of a module in a file of its own,
 /// `#[cfg(test)] mod tests;`, reach the lint in that form.
-fn is_test_scope(attribute: &Attribute) -> bool {
-    let bound = source_length(attribute.span);
+fn is_test_scope(attribute: &Attribute) -> Result<bool, TooLarge> {
     match &attribute.kind {
         AttrKind::Synthetic(synthetic) => match &**synthetic {
-            SyntheticAttr::CfgTrace(entry) => Predicate::of_entry(entry, bound).implies_test(),
-            SyntheticAttr::CfgAttrTrace(_) => false,
+            SyntheticAttr::CfgTrace(entry) => Ok(Predicate::of_entry(entry)?.implies_test()),
+            SyntheticAttr::CfgAttrTrace(_) => Ok(false),
         },
-        AttrKind::Normal(_) if attribute.has_name(sym::test) => true,
+        AttrKind::Normal(_) if attribute.has_name(sym::test) => Ok(true),
         AttrKind::Normal(_) if attribute.has_name(sym::cfg) => {
             let list = attribute.meta_item_list().unwrap_or_default();
             let [MetaItemInner::MetaItem(meta)] = list.as_slice() else {
-                return false;
+                return Ok(false);
             };
-            Predicate::of_meta(meta, bound).implies_test()
+            Ok(Predicate::of_meta(meta)?.implies_test())
         }
-        AttrKind::Normal(_) | AttrKind::DocComment(..) => false,
+        AttrKind::Normal(_) | AttrKind::DocComment(..) => Ok(false),
     }
 }
 
 /// True for an attribute `cfg(..)` whose predicate names `test`, at any depth.
-fn is_test_predicate(attribute: &Attribute) -> bool {
-    attribute.has_name(sym::cfg) && attribute_names_test(attribute)
+fn is_test_predicate(attribute: &Attribute) -> Result<bool, TooLarge> {
+    if !attribute.has_name(sym::cfg) {
+        return Ok(false);
+    }
+    attribute_names_test(attribute)
 }
 
 /// True for an attribute `cfg_attr(..)` that names `test` and applies a `cfg`, at any depth of
 /// `cfg_attr`: it removes code under test, or outside it.
-fn is_test_removal(attribute: &Attribute) -> bool {
-    if !attribute.has_name(sym::cfg_attr) || !attribute_names_test(attribute) {
-        return false;
+fn is_test_removal(attribute: &Attribute) -> Result<bool, TooLarge> {
+    if !attribute.has_name(sym::cfg_attr) || !attribute_names_test(attribute)? {
+        return Ok(false);
     }
     let list = attribute.meta_item_list().unwrap_or_default();
     let mut pending: Vec<MetaItemInner> = list.iter().skip(1).cloned().collect();
-    for _ in 0..source_length(attribute.span) {
+    for _ in 0..PARTS_MAX {
         let Some(applied) = pending.pop() else {
-            return false;
+            return Ok(false);
         };
         if applied.has_name(sym::cfg) {
-            return true;
+            return Ok(true);
         }
         if applied.has_name(sym::cfg_attr) {
             pending.extend(applied.meta_item_list().unwrap_or_default().iter().skip(1).cloned());
         }
     }
-    panic!("an attribute holds more parts than bytes");
+    Err(TooLarge)
 }
 
 /// True if the tokens of `attribute`'s arguments name `test`, at any depth.
-fn attribute_names_test(attribute: &Attribute) -> bool {
+fn attribute_names_test(attribute: &Attribute) -> Result<bool, TooLarge> {
     let AttrKind::Normal(normal) = &attribute.kind else {
-        return false;
+        return Ok(false);
     };
-    names_test(&normal.item.args.inner_tokens(), source_length(attribute.span))
+    names_test(&normal.item.args.inner_tokens())
 }
 
 /// The kind of one part of a `cfg` predicate, for [`Predicate::implies_test`].
@@ -252,14 +296,13 @@ struct Predicate {
 }
 
 impl Predicate {
-    /// The predicate of an attribute `cfg(..)`, read from its meta item, of at most `bound`
-    /// parts.
-    fn of_meta(meta: &MetaItem, bound: usize) -> Self {
+    /// The predicate of an attribute `cfg(..)`, read from its meta item.
+    fn of_meta(meta: &MetaItem) -> Result<Self, TooLarge> {
         let mut predicate = Self { parts: Vec::new(), children: Vec::new() };
         let mut pending: Vec<(&MetaItem, Option<usize>)> = vec![(meta, None)];
-        for _ in 0..bound {
+        for _ in 0..PARTS_MAX {
             let Some((next, parent)) = pending.pop() else {
-                return predicate;
+                return Ok(predicate);
             };
             let name = next.ident().map(|identifier| identifier.name);
             let part = match name {
@@ -280,16 +323,16 @@ impl Predicate {
                 );
             }
         }
-        panic!("a predicate holds more parts than bytes");
+        Err(TooLarge)
     }
 
-    /// The predicate that the compiler parsed and traced, of at most `bound` parts.
-    fn of_entry(entry: &CfgEntry, bound: usize) -> Self {
+    /// The predicate that the compiler parsed and traced.
+    fn of_entry(entry: &CfgEntry) -> Result<Self, TooLarge> {
         let mut predicate = Self { parts: Vec::new(), children: Vec::new() };
         let mut pending: Vec<(&CfgEntry, Option<usize>)> = vec![(entry, None)];
-        for _ in 0..bound {
+        for _ in 0..PARTS_MAX {
             let Some((next, parent)) = pending.pop() else {
-                return predicate;
+                return Ok(predicate);
             };
             let (part, inner): (Part, Vec<&CfgEntry>) = match next {
                 CfgEntry::NameValue { name, value: None, .. } if *name == sym::test => {
@@ -303,7 +346,7 @@ impl Predicate {
             let place = predicate.push(part, parent);
             pending.extend(inner.into_iter().map(|child| (child, Some(place))));
         }
-        panic!("a predicate holds more parts than bytes");
+        Err(TooLarge)
     }
 
     /// Adds `part` below `parent`, and returns its place.
@@ -336,32 +379,32 @@ impl Predicate {
     }
 }
 
-/// True if `tokens` hold the identifier `test`, at any depth of at most `bound` groups.
-fn names_test(tokens: &TokenStream, bound: usize) -> bool {
+/// True if `tokens` hold the identifier `test`, at any depth of groups.
+fn names_test(tokens: &TokenStream) -> Result<bool, TooLarge> {
     let mut pending = vec![tokens.clone()];
-    for _ in 0..bound {
+    for _ in 0..PARTS_MAX {
         let Some(stream) = pending.pop() else {
-            return false;
+            return Ok(false);
         };
         for tree in stream.iter() {
             match tree {
-                TokenTree::Token(token, _) if is_identifier(token, sym::test) => return true,
+                TokenTree::Token(token, _) if is_identifier(token, sym::test) => return Ok(true),
                 TokenTree::Token(..) => {}
                 TokenTree::Delimited(.., inner) => pending.push(inner.clone()),
             }
         }
     }
-    panic!("the tokens hold more groups than bytes");
+    Err(TooLarge)
 }
 
-/// The gates on `test` in `tokens`, at any depth of at most `bound` groups, with their spans:
-/// each call `cfg!(..)` and each attribute `#[cfg(..)]` whose predicate names `test`.
-fn nested_gates(tokens: &TokenStream, bound: usize) -> Vec<(Span, &'static str)> {
+/// The gates on `test` in `tokens`, at any depth of groups, with their spans: each call
+/// `cfg!(..)` and each attribute `#[cfg(..)]` whose predicate names `test`.
+fn nested_gates(tokens: &TokenStream) -> Result<Vec<(Span, &'static str)>, TooLarge> {
     let mut found = Vec::new();
     let mut pending = vec![tokens.clone()];
-    for _ in 0..bound {
+    for _ in 0..PARTS_MAX {
         let Some(stream) = pending.pop() else {
-            return found;
+            return Ok(found);
         };
         let trees: Vec<&TokenTree> = stream.iter().collect();
         for (place, tree) in trees.iter().enumerate() {
@@ -374,31 +417,31 @@ fn nested_gates(tokens: &TokenStream, bound: usize) -> Vec<(Span, &'static str)>
             if let Some((TokenTree::Token(name, _), TokenTree::Token(bang, _))) = call
                 && is_identifier(name, sym::cfg)
                 && bang.kind == TokenKind::Bang
-                && names_test(inner, bound)
+                && names_test(inner)?
             {
                 found.push((name.span.to(span.entire()), "`cfg!`"));
             } else if let Some(TokenTree::Token(pound, _)) = before
                 && pound.kind == TokenKind::Pound
                 && *delimiter == Delimiter::Bracket
-                && is_test_attribute_tokens(inner, bound)
+                && is_test_attribute_tokens(inner)?
             {
                 found.push((pound.span.to(span.entire()), "the attribute"));
             }
         }
     }
-    panic!("the tokens hold more groups than bytes");
+    Err(TooLarge)
 }
 
 /// True if `tokens`, the inside of `#[..]`, are `cfg(..)` with a predicate that names `test`.
-fn is_test_attribute_tokens(tokens: &TokenStream, bound: usize) -> bool {
+fn is_test_attribute_tokens(tokens: &TokenStream) -> Result<bool, TooLarge> {
     let mut trees = tokens.iter();
     let Some(TokenTree::Token(name, _)) = trees.next() else {
-        return false;
+        return Ok(false);
     };
     let Some(TokenTree::Delimited(.., predicate)) = trees.next() else {
-        return false;
+        return Ok(false);
     };
-    is_identifier(name, sym::cfg) && names_test(predicate, bound)
+    Ok(is_identifier(name, sym::cfg) && names_test(predicate)?)
 }
 
 /// True if `token` is the identifier `name`, raw or not.

@@ -1,5 +1,5 @@
 error: `cfg!` gates code on `test` inside a function that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
-  --> $DIR/test_gate_in_module.rs:13:5
+  --> $DIR/test_gate_in_module.rs:27:5
    |
 LL |     cfg!(test)
    |     ^^^^^^^^^^

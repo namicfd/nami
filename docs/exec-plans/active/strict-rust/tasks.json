@@ -249,6 +249,10 @@
         "lints/ui/test_gate_in_body.stderr",
         "lints/ui/constant_eq.rs",
         "lints/ui/constant_eq.stderr",
+        "lints/ui/test_gate_in_module.rs",
+        "lints/ui/test_gate_in_module.stderr",
+        "lints/ui/test_gate_in_module_tests.rs",
+        "lints/ui/test_gate_in_module_tests.stderr",
         "xtask/src/tidy/lints.rs"
       ],
       "acceptance": [
