@@ -448,7 +448,7 @@ fn is_selection<'tcx>(cx: &LateContext<'tcx>, body: &'tcx Body<'tcx>) -> bool {
     let mut pending = exits.exits;
     pending.push(body.value);
     // The bound only caps the work, far above any closure written by hand: a bound one higher
-    // or lower differs only for a closure with exactly 9,999 or 10,000 return positions.
+    // or lower differs only for a closure whose walk visits exactly 9,999 or 10,000 nodes.
     // #[gamma::skip(literal.int_increment, range.exclusive_to_inclusive, reason = "a cap")]
     // #[gamma::skip(expr.increment, expr.decrement, reason = "a cap, not a threshold")]
     for _ in 0..SELECTION_EXPRESSIONS_MAX {
@@ -723,6 +723,9 @@ mod tests {
         assert!(is_integration_test_root(Some(package), Some(root_file)), "both are known");
         assert!(!is_integration_test_root(None, Some(root_file)), "no package root");
         assert!(!is_integration_test_root(Some(package), None), "no root file");
-        assert!(!is_integration_test_path(Path::new(package), Path::new("")), "an empty root file");
+        assert!(
+            !is_integration_test_root(Some(package), Some(Path::new(""))),
+            "an empty root file"
+        );
     }
 }

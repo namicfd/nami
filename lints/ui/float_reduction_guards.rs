@@ -116,7 +116,7 @@ fn fold_argmin_counting_steps(values: &[f64]) -> (f64, u32) {
     (best, steps)
 }
 
-// Reported: an argmin that holds a nested closure, which it never calls.
+// Reported: an argmin that holds a nested closure, whatever the closure does.
 fn fold_argmin_with_a_nested_closure(values: &[f64]) -> f64 {
     values.iter().fold(f64::INFINITY, |best, &value| {
         if Some(value).map(|inner| inner).unwrap_or(value) - best < 0.0 { value } else { best }
@@ -186,8 +186,8 @@ fn fold_argmin_comparing_a_distance(values: &[f64]) -> f64 {
     )
 }
 
-// Reported: a selection that also compares a sum with the accumulator. Only differences are
-// exempt, written as `+` or as the method `add`.
+// Reported: a selection that also compares a sum with the accumulator. A sum, written as `+` or
+// as the method `add`, is never exempt.
 fn fold_argmin_also_comparing_a_sum(values: &[f64]) -> f64 {
     values.iter().fold(f64::INFINITY, |best, &value| {
         if value - best < 0.0 || value + best > 1.0 { value } else { best }
