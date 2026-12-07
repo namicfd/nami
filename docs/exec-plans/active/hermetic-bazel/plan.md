@@ -539,11 +539,15 @@ that is also run on short planted texts, one per banned form, each of which must
   ADR-20261204-1031 point 2.
 - **The guard's data** is the walked tree (`//:walked`), not a list of files, so that a new
   Starlark file, script or workflow is read without an edit of `xtask/BUILD.bazel`. It reads
-  every script in `bazel/`, not only those that pass Bazel flags.
-- **Two more forms fail:** a test rule other than `sh_test`, `rust_test` and `rust_doc_test`,
-  and a custom test rule (`test = True`). A compiled test counts as "the `data` of such a
-  wrapper" when its file also defines an `sh_test` that runs a wrapper; the guard does not
-  check that this wrapper runs that test, a known limit the test's module doc names.
+  more than the plan lists: plain `BUILD` files, every `*.bazelrc`, every script in `bazel/`
+  and below `.github/`, and the `justfile`.
+- **More forms fail:** a test rule other than `sh_test`, `rust_test` and `rust_doc_test`
+  (`rust_test_suite` included), a custom test rule (`test = True`), a `--test_tag_filters`
+  without `-run_by_wrapper` or a `.bazelrc` without it, a strategy flag set to `local` or
+  `standalone`, `--incompatible_strict_action_env` turned off, and a bazelrc import of a file
+  the guard does not read. A compiled test counts as "the `data` of such a wrapper" when its
+  file also defines an `sh_test` that runs a wrapper; the guard does not check that this
+  wrapper runs that test, a known limit the test's module doc names.
 - **`no_test_is_tagged_no_remote` passes from the start:** `hermetic-rust-tools` removed the
   `*_rustup` targets before this task began.
 - **The tests that read text run on macOS too:** `bazel_hermetic`'s Linux-only gate now covers
