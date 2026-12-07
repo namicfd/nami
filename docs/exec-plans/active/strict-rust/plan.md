@@ -574,12 +574,17 @@ waits for the code owner.
 
 Two dylint lints against known ways of passing a test without doing the work:
 
-- `nami_cfg_test_in_body`: `cfg!(test)` or a `#[cfg(test)]` statement inside the body of a
+- `nami_test_gate_in_body`: `cfg!(test)` or a `#[cfg(test)]` statement inside the body of a
   function that is not a test, so that code behaves differently under test;
 - `nami_constant_eq`: a hand-written `PartialEq::eq` (or `PartialOrd`) whose body returns a
   constant.
 
 Both are declared at `Deny`, and as for `same-type-params`, an xtask test checks that.
+
+The first lint is `nami_test_gate_in_body`, in `test_gate_in_body.rs`, not `nami_cfg_test_in_body`:
+tidy's `abbreviation` rule rejects `cfg` as a segment of a name that the code declares, and
+`lints/src/lib.rs` declares the lint's module. The name says what the lint reports: a `test`
+predicate that gates code inside a function body.
 
 ### test-integrity
 
@@ -1025,7 +1030,7 @@ One PR to the core: tag in `docs/TIGER_STYLE.md` every rule of this plan that a 
 dylint lint now checks and that its task did not tag (`crate-header`, `qualifier-last`,
 `abbreviation`, `callbacks-last`, `kernel-shape`, `assertion-shape`, `float-literal-form`,
 `target-cfg`, `comment-sentence`, `comment-history`, `markdown-title`, `nami_same_type_params`,
-`nami_cfg_test_in_body`, `nami_constant_eq`), replacing `[review]` where the check covers the
+`nami_test_gate_in_body`, `nami_constant_eq`), replacing `[review]` where the check covers the
 whole rule. Add a style-guide test that names each of these rules and requires its tag. If #77
 has moved the tags into the registry by then, tag the rows there instead, and the PR may merge
 on the ratchet.

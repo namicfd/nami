@@ -242,11 +242,11 @@
         "same-type-params"
       ],
       "owner_paths": [
-        "lints/src/cfg_test_in_body.rs",
+        "lints/src/test_gate_in_body.rs",
         "lints/src/constant_eq.rs",
         "lints/src/lib.rs",
-        "lints/ui/cfg_test_in_body.rs",
-        "lints/ui/cfg_test_in_body.stderr",
+        "lints/ui/test_gate_in_body.rs",
+        "lints/ui/test_gate_in_body.stderr",
         "lints/ui/constant_eq.rs",
         "lints/ui/constant_eq.stderr",
         "xtask/src/tidy/lints.rs"
