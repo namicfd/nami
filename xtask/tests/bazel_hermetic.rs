@@ -766,35 +766,61 @@ fn the_guard_fires_on_every_banned_form() {
         let findings = host_environment_findings(&[((*path).to_owned(), (*text).to_owned())]);
         assert!(findings.is_empty(), "{path}: {text:?} is clean, but: {findings:?}");
     }
-    // A macro's name exempts a plain call of that name, which its body stands for, only in a
-    // file that defines it or loads it from the build's own `.bzl` files, and never a
-    // `native.<name>(` call, in its file or another.
+}
+
+// Goal: a plain call of a test rule's name is a call of the build's macro, judged in the macro's
+// body, only in a file that defines that macro or loads it from the very `.bzl` file that
+// defines it. A call with no `load`, with another repository's, or with a `load` from a `.bzl`
+// file that only passes the rule on is the rule, and so is every `native.<name>(` call, also in
+// a file that loads the macro. A `def cc_test` that does not forward to `native.cc_test`
+// changes nothing.
+#[test]
+fn a_macro_exempts_only_the_calls_that_reach_it() {
+    let load = |label: &str| format!("load(\"{label}\", \"cc_test\")\n");
+    let cases = [
+        ("BUILD.bazel", String::new(), true),
+        ("BUILD.bazel", load("@rules_cc//cc:defs.bzl"), true),
+        ("BUILD.bazel", load("//bazel:rules.bzl"), true),
+        ("BUILD.bazel", load(":a.bzl"), true),
+        ("BUILD.bazel", load("//bazel:a.bzl"), false),
+        ("BUILD.bazel", load("@@//bazel:a.bzl"), false),
+        ("bazel/BUILD.bazel", load(":a.bzl"), false),
+        ("bazel/b.bzl", format!("{}def b(name):\n    native.", load("//bazel:a.bzl")), true),
+    ];
+    for (path, head, is_rule) in cases {
+        let files = [
+            ("bazel/a.bzl".to_owned(), "def cc_test(name):\n    _gen(name = name)".to_owned()),
+            ("bazel/rules.bzl".to_owned(), load("@rules_cc//cc:defs.bzl")),
+            (path.to_owned(), format!("{head}cc_test(name = \"t\", srcs = [\"t.cc\"])")),
+        ];
+        let found = host_environment_findings(&files);
+        let rule = format!("{path}: the test rule `cc_test`");
+        let reported = found.iter().any(|finding| finding.starts_with(&rule));
+        assert_eq!(reported, is_rule, "{path} after {head:?}: the findings are {found:?}");
+        assert!(is_rule || found.is_empty(), "a macro's call is judged in its body: {found:?}");
+    }
+    // A `native.<name>(` call is the rule in a file that does not take the name either.
     let shadowed = [
         ("a.bzl".to_owned(), "def cc_test(name):\n    my_rule(name = name)".to_owned()),
         ("b.bzl".to_owned(), "def b(name):\n    native.cc_test (name = name)".to_owned()),
     ];
-    let findings = host_environment_findings(&shadowed);
+    let found = host_environment_findings(&shadowed);
     let native = "b.bzl: the test rule `cc_test`";
-    assert!(findings.iter().any(|finding| finding.starts_with(native)), "{findings:?}");
-    // A plain call of a macro's name is the macro's only where its file defines it or loads it
-    // from the build's own `.bzl` files; elsewhere it is the rule, which a `load` from another
-    // repository, or none, names. A `def cc_test` that does not forward to `native.cc_test`
-    // changes nothing.
-    let loads = [
-        ("", true),
-        ("load(\"@rules_cc//cc:defs.bzl\", \"cc_test\")\n", true),
-        ("load(\"//bazel:a.bzl\", \"cc_test\")\n", false),
-    ];
-    for (load, is_rule) in loads {
-        let files = [
-            ("a.bzl".to_owned(), "def cc_test(name):\n    _gen(name = name)".to_owned()),
-            ("BUILD.bazel".to_owned(), format!("{load}cc_test(name = \"t\", srcs = [\"t.cc\"])")),
-        ];
-        let found = host_environment_findings(&files);
-        let rule = "BUILD.bazel: the test rule `cc_test`";
-        let reported = found.iter().any(|finding| finding.starts_with(rule));
-        assert_eq!(reported, is_rule, "after {load:?}, the findings are {found:?}");
-        assert!(is_rule || found.is_empty(), "a macro's call is judged in its body: {found:?}");
+    assert!(found.iter().any(|finding| finding.starts_with(native)), "{found:?}");
+}
+
+// Goal: the guard walks into `docs/` and `.claude/`, where Bazel would load a package too, and
+// skips the agents' worktrees, git's directory, Bazel's links and cargo's outputs.
+#[test]
+fn the_guard_walks_docs_and_claude_but_not_worktrees() {
+    let walked =
+        ["docs", "docs/design", ".claude", ".claude/skills", ".github/actions/bazel-macos"];
+    let skipped = [".claude/worktrees", ".git", ".bazel", "target", "lints/target", "bazel-out"];
+    for relative in walked {
+        assert!(is_walked(relative), "the guard walks into {relative}");
+    }
+    for relative in skipped {
+        assert!(!is_walked(relative), "the guard skips {relative}");
     }
 }
 
@@ -875,6 +901,20 @@ fn is_guarded(path: &str) -> bool {
         || (path.starts_with(".github/actions/") && (name == "action.yml" || name == "action.yaml"))
 }
 
+/// Whether the guard walks into the directory at `relative`, a path from the root: not into a
+/// directory named `.git`, `.bazel`, `target` or `tools-local`, nor into the agents' worktrees
+/// (`.claude/worktrees`), nor at the root into one whose name starts with `bazel-` or
+/// `mutants.out`.
+fn is_walked(relative: &str) -> bool {
+    assert!(!relative.is_empty(), "the root itself is always walked");
+    assert!(!relative.starts_with('/'), "{relative} is relative to the root");
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    let at_root = !relative.contains('/');
+    !([".git", ".bazel", "target", "tools-local"].contains(&name)
+        || (at_root && ["bazel-", "mutants.out"].iter().any(|start| name.starts_with(start)))
+        || relative == ".claude/worktrees")
+}
+
 /// The files of the checkout below `root` that the guard reads, as sorted (path, text) pairs. It
 /// leaves out a directory named `.git`, `.bazel`, `target` or `tools-local`, at any depth (git's
 /// directory, Bazel's convenience links, cargo's outputs, also those of `lints/`), the agents'
@@ -887,12 +927,6 @@ fn is_guarded(path: &str) -> bool {
 /// Below the root, a directory named `bazel-*`, such as `.github/actions/bazel-macos`, is read.
 /// It follows no link to a directory, so that it stays in the checkout.
 fn guarded_files(root: &Path) -> Vec<(String, String)> {
-    let skipped = |name: &str, relative: &str| {
-        let at_root = !relative.contains('/');
-        [".git", ".bazel", "target", "tools-local"].contains(&name)
-            || (at_root && ["bazel-", "mutants.out"].iter().any(|start| name.starts_with(start)))
-            || relative == ".claude/worktrees"
-    };
     let mut files = Vec::new();
     let mut directories = vec![root.to_path_buf()];
     for _ in 0..GUARD_DIRECTORIES_MAX {
@@ -900,10 +934,9 @@ fn guarded_files(root: &Path) -> Vec<(String, String)> {
         for listed in fs::read_dir(&directory).expect("the directory is readable") {
             let entry = listed.expect("the entry is readable");
             let path = entry.path();
-            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
             let relative = path.strip_prefix(root).expect("below the root").to_string_lossy();
             let is_directory = entry.file_type().expect("the entry has a type").is_dir();
-            if is_directory && !skipped(name, &relative) {
+            if is_directory && is_walked(&relative) {
                 directories.push(path.clone());
             }
             if !is_directory && is_guarded(&relative) {
@@ -923,18 +956,19 @@ fn host_environment_findings(files: &[(String, String)]) -> Vec<String> {
         let lines = text.lines().filter(|line| !line.trim_start().starts_with('#'));
         lines.collect::<Vec<_>>().join("\n")
     };
-    let starlark: Vec<String> = files
+    let starlark: Vec<(&str, String)> = files
         .iter()
         .filter(|(path, _)| is_starlark(path))
-        .map(|(_, text)| uncommented(text))
+        .map(|(path, text)| (path.as_str(), uncommented(text)))
         .collect();
-    let macros: Vec<&str> = starlark.iter().flat_map(|code| defined(code)).collect();
+    let definitions: Vec<(&str, Vec<&str>)> =
+        starlark.iter().map(|(path, code)| (*path, defined(code))).collect();
     let mut findings = Vec::new();
     for (path, text) in files {
         let code = uncommented(text);
         let mut found = flag_findings(&code);
         if is_starlark(path) {
-            found.extend(starlark_findings(&code, &macros));
+            found.extend(starlark_findings(path, &code, &definitions));
         }
         if is_bazelrc(path) {
             found.extend(bazelrc_findings(path, &code, files));
@@ -1084,15 +1118,16 @@ fn bazelrc_findings(path: &str, code: &str, files: &[(String, String)]) -> Vec<S
 /// The forms of a Starlark file's `code` that let a test read the host: `env_inherit`, a banned
 /// tag, `local = True`, a `PATH` set in an `env`, a custom test rule, a macro named `sh_test`,
 /// `rust_test` or `rust_doc_test`, a test-rule-named macro that forwards to `native.<its name>`,
-/// and a test that runs no hermetic wrapper. `macros` are the functions the build defines: a
-/// plain call of one that `code` defines or loads from the build's own `.bzl` files is judged in
-/// the macro's body; any other call of a test rule's name, and every `native.<name>` call, is
-/// judged where it is made, as the rule.
-fn starlark_findings(code: &str, macros: &[&str]) -> Vec<String> {
+/// and a test that runs no hermetic wrapper. `definitions` are the functions each of the
+/// build's Starlark files defines: a plain call of one that `code`, the file at `path`, defines,
+/// or loads from the very `.bzl` file that defines it, is judged in the macro's body; any other
+/// call of a test rule's name, and every `native.<name>` call, is judged where it is made, as the
+/// rule.
+fn starlark_findings(path: &str, code: &str, definitions: &[(&str, Vec<&str>)]) -> Vec<String> {
     assert!(code.lines().all(|line| !line.trim_start().starts_with('#')), "comments are removed");
     let mut findings = Vec::new();
     let calls = calls(code);
-    let own = own_macros(code, macros);
+    let own = own_macros(path, code, definitions);
     let is_test_rule = |name: &str| name.ends_with("_test") || name.ends_with("_test_suite");
     for name in defined(code) {
         let forwards = calls.iter().any(|(called, _, native)| *native && *called == name);
@@ -1174,30 +1209,54 @@ fn assigns(code: &str, word: &str, value: Option<&str>) -> bool {
     })
 }
 
-/// The names under which a plain call in `code` is a call of one of the build's own macros: the
-/// functions `code` defines, and those it loads from a `.bzl` file of this repository (a label
-/// that starts `//`, `:`, `@//` or `@@//`) that one of the build's files defines (`macros`),
-/// under the name the `load` gives them.
-fn own_macros<'code>(code: &'code str, macros: &[&str]) -> Vec<&'code str> {
+/// The names under which a plain call in `code`, the file at `path`, is a call of one of the
+/// build's own macros: the functions `code` defines, and those it loads from a `.bzl` file of
+/// this repository that itself defines them (`definitions`), under the name the `load` gives
+/// them. A name that a `.bzl` file only loads and passes on is not its macro.
+fn own_macros<'code>(
+    path: &str,
+    code: &'code str,
+    definitions: &[(&str, Vec<&str>)],
+) -> Vec<&'code str> {
+    assert!(is_starlark(path), "only a Starlark file has macros: {path}");
     let unquoted = |text: &'code str| text.trim().trim_matches(['"', '\'']);
     let mut own = defined(code);
     for (name, args, native) in calls(code) {
-        let mut items = args.split(',').map(str::trim).filter(|item| !item.is_empty());
-        let label = unquoted(items.next().unwrap_or_default());
-        let local = ["//", ":", "@//", "@@//"].iter().any(|prefix| label.starts_with(prefix));
-        if name != "load" || native || !local {
+        if name != "load" || native {
             continue;
         }
+        let mut items = args.split(',').map(str::trim).filter(|item| !item.is_empty());
+        let loaded = loaded_path(unquoted(items.next().unwrap_or_default()), path);
+        let Some(names) = definitions.iter().find(|(file, _)| Some(*file) == loaded.as_deref())
+        else {
+            continue;
+        };
         for item in items {
             let (alias, symbol) = item.split_once('=').unwrap_or((item, item));
-            if macros.contains(&unquoted(symbol)) {
+            if names.1.contains(&unquoted(symbol)) {
                 own.push(unquoted(alias));
             }
         }
     }
     assert!(own.iter().all(|name| !name.is_empty()), "every own macro has a name: {own:?}");
-    assert!(own.len() >= defined(code).len(), "the file's own functions are its macros");
     own
+}
+
+/// The path from the root of the `.bzl` file that a `load` `label` in the file at `from` names,
+/// if the label is this repository's: `//pkg:name.bzl` (also `@//` or `@@//`) is `pkg/name.bzl`,
+/// and `:name.bzl` is `name.bzl` in `from`'s directory. Another repository's label is `None`.
+fn loaded_path(label: &str, from: &str) -> Option<String> {
+    let absolute = ["@@//", "@//", "//"].iter().find_map(|prefix| label.strip_prefix(prefix));
+    let (package, name) = match absolute {
+        Some(rest) => rest.split_once(':')?,
+        None => {
+            (from.rsplit_once('/').map_or("", |(directory, _)| directory), label.strip_prefix(':')?)
+        }
+    };
+    let path = if package.is_empty() { name.to_owned() } else { format!("{package}/{name}") };
+    assert!(!path.starts_with('/'), "a loaded path is relative to the root: {path}");
+    assert!(is_starlark(from), "only a Starlark file loads: {from}");
+    Some(path)
 }
 
 /// The functions that Starlark `code` defines with `def`.
