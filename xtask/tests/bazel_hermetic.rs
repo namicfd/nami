@@ -440,23 +440,27 @@ fn taskui_has_no_doc_example() {
 /// True if `line` may start or hold a doc example: a line doc comment with a code fence, or
 /// indented by four spaces or a tab past the one space after its marker, which Markdown reads as
 /// code; a block doc comment, whose lines this test does not follow; or an attribute that sets
-/// `doc`, whose text it does not read: a line that starts an attribute and sets `doc`, as in
-/// `cfg_attr`, or one that starts with `doc`, as the line of an attribute split over several.
+/// `doc`, whose text it does not read: a line that starts with `#[doc` or `#![doc`, or any line
+/// that does not start with `//` and holds the word `doc` followed by `=`, `(` or the end of the
+/// line, with or without whitespace between, as in `cfg_attr`, after code, or on any line of an
+/// attribute split over several.
 fn may_hold_doc_example(line: &str) -> bool {
     let trimmed = line.trim_start();
     if trimmed.starts_with("/**") || trimmed.starts_with("/*!") {
         return true;
     }
-    let doc_forms = ["doc =", "doc=", "doc("];
-    let attribute = trimmed.starts_with("#[") || trimmed.starts_with("#![");
-    if attribute && doc_forms.iter().any(|form| trimmed.contains(form)) {
-        return true;
-    }
-    if doc_forms.iter().any(|form| trimmed.starts_with(form)) {
+    if trimmed.starts_with("#[doc") || trimmed.starts_with("#![doc") {
         return true;
     }
     let Some(text) = trimmed.strip_prefix("///").or_else(|| trimmed.strip_prefix("//!")) else {
-        return false;
+        let code = !trimmed.starts_with("//");
+        return code
+            && trimmed.match_indices("doc").any(|(start, word)| {
+                let before = trimmed[..start].chars().next_back();
+                let after = trimmed[start + word.len()..].trim_start();
+                let whole = !before.is_some_and(|c| c.is_alphanumeric() || c == '_');
+                whole && (after.is_empty() || after.starts_with('=') || after.starts_with('('))
+            });
     };
     let body = text.strip_prefix(' ').unwrap_or(text);
     let indented = body.starts_with("    ") || body.starts_with('\t');
@@ -465,8 +469,10 @@ fn may_hold_doc_example(line: &str) -> bool {
 
 // Goal: `taskui_has_no_doc_example` fires on each form that rustdoc could run as a doc example,
 // so that a helper that flagged nothing could not pass it on today's tree. It flags more than it
-// needs to, any attribute that sets `doc` such as `#[doc(hidden)]`, but not prose, plain
-// comments or other attributes.
+// needs to: any attribute whose name starts with `doc`, such as `#[doc(hidden)]`, and any line
+// that does not start with `//` and holds the word `doc` before `=`, `(` or the end of the line,
+// block and trailing comments included. It does not flag prose in `///`, `//` comments, the
+// other attributes listed or words that only hold `doc`.
 #[test]
 fn the_doc_example_scan_finds_each_form() {
     let flagged = [
@@ -482,6 +488,13 @@ fn the_doc_example_scan_finds_each_form() {
         "#[cfg_attr(not(docsrs), doc = \"text\")]",
         "#[doc(hidden)]",
         "    doc = \"text\"",
+        "#[doc  = \"text\"]",
+        "#[doc\t= \"text\"]",
+        "#[doc (hidden)]",
+        "#[doc",
+        "    feature = \"x\", doc = \"text\",",
+        "    cfg_attr(docsrs, doc(cfg(feature = \"x\"))),",
+        "thread_local! { #[doc = \"text\"] static X: u8 = 0; }",
     ];
     for line in flagged {
         assert!(may_hold_doc_example(line), "should be flagged: {line:?}");
@@ -493,7 +506,8 @@ fn the_doc_example_scan_finds_each_form() {
         "///",
         "#[derive(Debug, Clone)]",
         "#[must_use]",
-        "let doc = 1;",
+        "// doc = \"text\" in a plain comment",
+        "let docs = undoc(1);",
     ];
     for line in passed {
         assert!(!may_hold_doc_example(line), "should not be flagged: {line:?}");
