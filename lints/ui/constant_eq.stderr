@@ -1,0 +1,119 @@
+error: `PartialEq::eq` reads none of its parameters, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:14:5
+   |
+LL | /     fn eq(&self, _other: &Self) -> bool {
+LL | |         true
+LL | |     }
+   | |_____^
+   |
+   = note: `#[deny(nami_constant_eq)]` on by default
+
+error: `PartialEq::eq` reads none of its parameters, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:23:5
+   |
+LL | /     fn eq(&self, _: &Self) -> bool {
+LL | |         false
+LL | |     }
+   | |_____^
+
+error: `PartialEq::ne` reads none of its parameters, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:27:5
+   |
+LL | /     fn ne(&self, _: &Self) -> bool {
+LL | |         true
+LL | |     }
+   | |_____^
+
+error: `PartialOrd::partial_cmp` reads none of its parameters, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialOrd`
+  --> $DIR/constant_eq.rs:44:5
+   |
+LL | /     fn partial_cmp(&self, _other: &Self) -> Option<Ordering> {
+LL | |         Some(Ordering::Equal)
+LL | |     }
+   | |_____^
+
+error: `Ord::cmp` reads none of its parameters, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `Ord`
+  --> $DIR/constant_eq.rs:50:5
+   |
+LL | /     fn cmp(&self, _other: &Self) -> Ordering {
+LL | |         Ordering::Less
+LL | |     }
+   | |_____^
+
+error: `PartialEq::eq` reads none of its parameters, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:59:5
+   |
+LL | /     fn eq(&self, _other: &u32) -> bool {
+LL | |         true
+LL | |     }
+   | |_____^
+
+error: `PartialEq::eq` compares two values of one type but never reads `_other`, so it is constant or breaks the trait's symmetry, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:75:5
+   |
+LL | /     fn eq(&self, _other: &Self) -> bool {
+LL | |         self.0 == 0
+LL | |     }
+   | |_____^
+
+error: `PartialEq::eq` compares two values of one type but never reads `_other`, so it is constant or breaks the trait's symmetry, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:84:5
+   |
+LL | /     fn eq(&self, _other: &Self) -> bool {
+LL | |         self.0 == self.0
+LL | |     }
+   | |_____^
+
+error: `PartialEq::eq` returns the same constant on every path, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:93:5
+   |
+LL | /     fn eq(&self, other: &Self) -> bool {
+LL | |         let _ = (self, other);
+LL | |         true
+LL | |     }
+   | |_____^
+
+error: `PartialEq::eq` returns the same constant on every path, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:105:5
+   |
+LL | /     fn eq(&self, other: &Self) -> bool {
+LL | |         let _ = (self, other);
+LL | |         return true;
+LL | |     }
+   | |_____^
+
+error: `PartialEq::eq` returns the same constant on every path, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:120:5
+   |
+LL | /     fn eq(&self, other: &Self) -> bool {
+LL | |         let _ = (self, other);
+LL | |         give!(true)
+LL | |     }
+   | |_____^
+
+error: `PartialEq::eq` returns the same constant on every path, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:130:5
+   |
+LL | /     fn eq(&self, other: &Self) -> bool {
+LL | |         let _ = (self, other);
+LL | |         {
+LL | |             return true;
+LL | |         }
+LL | |     }
+   | |_____^
+
+error: `PartialEq::eq` reads none of its parameters, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq.rs:142:13
+   |
+LL | /             fn eq(&self, _other: &Self) -> bool {
+LL | |                 true
+LL | |             }
+   | |_____________^
+...
+LL |   constant_eq!(Written);
+   |   --------------------- in this macro invocation
+   |
+   = note: this error originates in the macro `constant_eq` (in Nightly b$DIRlds, run with -Z macro-backtrace for more info)
+
+error: aborting due to 13 previous errors
+

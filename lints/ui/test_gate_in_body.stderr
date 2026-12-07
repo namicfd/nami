@@ -1,0 +1,118 @@
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:11:8
+   |
+LL |     if cfg!(test) {
+   |        ^^^^^^^^^^
+   |
+   = note: `#[deny(nami_test_gate_in_body)]` on by default
+
+error: the attribute gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:14:5
+   |
+LL |     #[cfg(test)]
+   |     ^^^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:16:31
+   |
+LL |     let shown = format!("{}", cfg!(any(test, debug_assertions)));
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: the attribute gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:18:9
+   |
+LL |         #[cfg(not(test))]
+   |         ^^^^^^^^^^^^^^^^^
+
+error: the attribute gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:23:9
+   |
+LL |         #[cfg(test)]
+   |         ^^^^^^^^^^^^
+
+error: the attribute gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:38:5
+   |
+LL |     #[cfg(test)]
+   |     ^^^^^^^^^^^^
+
+error: the attribute gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:41:9
+   |
+LL |         #[cfg(not(test))]
+   |         ^^^^^^^^^^^^^^^^^
+
+error: the attribute gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:43:9
+   |
+LL |         #[cfg(test)]
+   |         ^^^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:47:36
+   |
+LL |     let doubled = |number: u32| if cfg!(test) { number } else { number * 2 };
+   |                                    ^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:49:9
+   |
+LL |         cfg!(test)
+   |         ^^^^^^^^^^
+
+error: the attribute gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:51:5
+   |
+LL |     #[cfg(test)]
+   |     ^^^^^^^^^^^^
+
+error: the attribute gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:53:5
+   |
+LL |     #[cfg_attr(test, cfg(any()))]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:62:27
+   |
+LL |     const LIMIT: u32 = if cfg!(test) { 1 } else { 2 };
+   |                           ^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:66:9
+   |
+LL |         cfg!(all(test, unix))
+   |         ^^^^^^^^^^^^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:73:9
+   |
+LL |         cfg!(test)
+   |         ^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:82:5
+   |
+LL |     cfg!(test)
+   |     ^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:88:5
+   |
+LL |     cfg!(test)
+   |     ^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:112:23
+   |
+LL | const TESTING: bool = cfg!(test);
+   |                       ^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_body.rs:113:25
+   |
+LL | static SHOWN: &str = if cfg!(test) { "test" } else { "shipped" };
+   |                         ^^^^^^^^^^
+
+error: aborting due to 19 previous errors
+
