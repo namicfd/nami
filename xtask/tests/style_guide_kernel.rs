@@ -1,10 +1,10 @@
-//! The style guide's kernel template is the row kernel, and the pencil kernel is gone (ADR-0043).
+//! The style guide's kernel template is the row kernel (ADR-0043).
 //!
-//! `update_pencil`, the 1D kernel over a pencil, gave way to `update_row`, the row kernel of the
-//! 3D data model, in `crates/kernels/src/update.rs`. The guide's template, which agents copy for
-//! a new kernel, must show the row kernel, and neither the guide nor the kernels may name the
-//! pencil kernel. `style_guide_examples` checks that the excerpt equals its source; this test
-//! checks which function the template shows.
+//! The guide's template, which agents copy for a new kernel, shows `update_row`, the row kernel
+//! of `crates/kernels/src/update.rs`. Neither the guide nor the kernels' sources name
+//! `update_pencil`, a kernel over pencils, which the row design does not have.
+//! `style_guide_examples` checks that the excerpt equals its source; this test checks which
+//! function the template shows.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ const STYLE_GUIDE: &str = "docs/TIGER_STYLE.md";
 const KERNELS_SOURCE: &str = "crates/kernels/src";
 /// The opening fence of the guide's kernel template.
 const TEMPLATE_FENCE: &str = "```rust excerpt=crates/kernels/src/update.rs";
-/// The kernel that the row kernel replaced.
+/// The name of a kernel over pencils, which neither the guide nor the kernels may hold.
 const PENCIL_KERNEL: &str = "update_pencil";
 /// The start of the row kernel's signature.
 const ROW_KERNEL: &str = "pub fn update_row<";
@@ -71,10 +71,10 @@ fn template(guide: &str) -> Vec<&str> {
     body
 }
 
-// Goal: the guide's kernel template shows the row kernel, and the pencil kernel is gone from the
-// kernels and the guide, so a no-op fails: with `update_pencil` still defined, or a template that
-// still shows it, the test fails. Method: the template's lines are searched for the row kernel's
-// signature, and every Rust file under the kernels' sources and the guide for the old name.
+// Goal: the guide's kernel template shows the row kernel, and neither the guide nor the
+// kernels' sources name `update_pencil`; a template that shows another function, or a file
+// that names it, fails. Method: the template's lines are searched for the row kernel's
+// signature, and the guide and every Rust file under the kernels' sources for the name.
 #[test]
 fn update_pencil_is_gone_and_the_template_calls_the_row_kernel() {
     let root = xtask::workspace_root();

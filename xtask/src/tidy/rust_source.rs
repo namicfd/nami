@@ -2800,7 +2800,7 @@ fn kernel_shape_messages(
                     "`{name}` takes `{argument}` as a mutable slice or array of `f64` but does not \
                      assert `all_finite` on it after its last loop, or anywhere if the body has \
                      no loop; add `assert!(all_finite({argument}), \"..\")` there, the \
-                     per-pencil backstop (ADR-0004, TIGER_STYLE.md, Numerical code)"
+                     per-row backstop (ADR-0004, TIGER_STYLE.md, Numerical code)"
                 ),
             ));
         }
@@ -2816,8 +2816,8 @@ fn macro_identifiers(invocation: &syn::Macro) -> Vec<String> {
     found
 }
 
-/// The identifiers in the arguments of every call of `all_finite`, the per-pencil backstop
-/// (ADR-0004), in the tokens of `invocation`: `state_next` in `all_finite(state_next)`.
+/// The identifiers in the arguments of every call of `all_finite`, the per-row backstop
+/// (ADR-0004), in the tokens of `invocation`: `state` in `all_finite(state)`.
 fn finite_checked(invocation: &syn::Macro) -> Vec<String> {
     let sequences = tokens::sequences(invocation.tokens.clone());
     let mut found = Vec::new();
