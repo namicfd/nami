@@ -73,6 +73,7 @@
 //! - An integration test is recognised by its path, `tests/` below the package root. A test target
 //!   that the manifest places elsewhere is linted like library code.
 
+use std::ffi::OsStr;
 use std::path::Path;
 
 use clippy_utils::diagnostics::span_lint;
@@ -186,6 +187,8 @@ fn is_float_or_fallible_float<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
 /// accumulator: a path to `Add::add` or `Sub::sub`, or a closure that the operand rule reports
 /// and that the selection exemption does not cover.
 fn combines<'tcx>(cx: &LateContext<'tcx>, arguments: &'tcx [Expr<'tcx>]) -> bool {
+    // A fold's call always passes its function, so the `else` never runs:
+    // #[gamma::skip(literal.bool_flip, reason = "a fold's call passes its function")]
     let Some(function) = arguments.last() else {
         return false;
     };
@@ -220,6 +223,8 @@ fn arithmetic_method(tcx: TyCtxt<'_>, method: DefId) -> Option<Arithmetic> {
         .trait_of_assoc(method)
         .or_else(|| tcx.trait_impl_of_assoc(method).map(|block| tcx.impl_trait_id(block)))?;
     let lang_items = tcx.lang_items();
+    // The four traits are distinct, so `find` matches the same one in any order:
+    // #[gamma::skip(collection.reverse_array, reason = "the traits are distinct")]
     let traits = [
         (lang_items.add_trait(), Arithmetic::Add),
         (lang_items.sub_trait(), Arithmetic::Sub),
@@ -277,6 +282,10 @@ struct Found<'tcx> {
 const ANCESTORS_MAX: usize = 100_000;
 
 /// True if the node `id` is `ancestor` or lies below it in the HIR.
+// Only assertions call it, and they hold on every crate that compiles, so a weaker check fails
+// none of them, and no HIR is `ANCESTORS_MAX` levels deep:
+// #[gamma::skip(fn_value.bool_true, relational.eq_to_ne, reason = "only assertions call it")]
+// #[gamma::skip(expr.increment, expr.decrement, reason = "only assertions call it")]
 fn lies_within(tcx: TyCtxt<'_>, id: HirId, ancestor: HirId) -> bool {
     id == ancestor
         || tcx.hir_parent_iter(id).take(ANCESTORS_MAX).any(|(parent, _)| parent == ancestor)
@@ -344,6 +353,8 @@ impl<'tcx> AdditionFinder<'_, 'tcx> {
             ExprKind::MethodCall(_, receiver, arguments, _) => {
                 let method = self.cx.typeck_results().type_dependent_def_id(expression.hir_id);
                 let operands = std::iter::once(receiver).chain(arguments).collect();
+                // Typeck resolves every method call in a crate that compiles:
+                // #[gamma::skip(try.propagate_to_unwrap, reason = "typeck resolves every method")]
                 return self.call_combination(method?, operands);
             }
             _ => return None,
@@ -359,14 +370,16 @@ impl<'tcx> AdditionFinder<'_, 'tcx> {
         operands: Vec<&'tcx Expr<'tcx>>,
     ) -> Option<Combination> {
         let tcx = self.cx.tcx;
-        let has_accumulator =
-            |count: usize| operands.iter().take(count).any(|operand| self.is_accumulator(operand));
+        let has_accumulator = || {
+            assert_eq!(operands.len(), 2, "the method of an arithmetic trait takes two operands");
+            operands.iter().any(|operand| self.is_accumulator(operand))
+        };
         match arithmetic_method(tcx, method) {
             Some(Arithmetic::Add | Arithmetic::AddAssign) => {
-                has_accumulator(2).then_some(Combination::Addition)
+                has_accumulator().then_some(Combination::Addition)
             }
             Some(Arithmetic::Sub | Arithmetic::SubAssign) => {
-                has_accumulator(2).then_some(Combination::Difference)
+                has_accumulator().then_some(Combination::Difference)
             }
             None if is_float_mul_add(tcx, method) => operands
                 .get(2)
@@ -434,6 +447,10 @@ fn is_selection<'tcx>(cx: &LateContext<'tcx>, body: &'tcx Body<'tcx>) -> bool {
     }
     let mut pending = exits.exits;
     pending.push(body.value);
+    // The bound only caps the work, far above any closure written by hand: a bound one higher
+    // or lower differs only for a closure with exactly 9,999 or 10,000 return positions.
+    // #[gamma::skip(literal.int_increment, range.exclusive_to_inclusive, reason = "a cap")]
+    // #[gamma::skip(expr.increment, expr.decrement, reason = "a cap, not a threshold")]
     for _ in 0..SELECTION_EXPRESSIONS_MAX {
         let Some(value) = pending.pop() else {
             return true;
@@ -549,10 +566,9 @@ impl<'tcx> Visitor<'tcx> for ExitFinder<'_, 'tcx> {
         if self.mutates(expression) {
             self.clean = false;
         }
-        // A nested closure is not entered: it already rules the selection out.
-        if !matches!(expression.kind, ExprKind::Closure(..)) {
-            intravisit::walk_expr(self, expression);
-        }
+        // The walk does not enter the body of a nested closure, which already rules the
+        // selection out.
+        intravisit::walk_expr(self, expression);
     }
 }
 
@@ -647,12 +663,18 @@ fn is_test_code(tcx: TyCtxt<'_>, id: HirId) -> bool {
 /// `tests/` directory.
 fn is_integration_test_crate(tcx: TyCtxt<'_>) -> bool {
     let session = tcx.sess;
-    let (Some(package_root), Some(crate_root)) =
-        (std::env::var_os(PACKAGE_ROOT_VARIABLE), session.io.input.opt_path())
-    else {
+    let package_root = std::env::var_os(PACKAGE_ROOT_VARIABLE);
+    session.opts.test
+        && is_integration_test_root(package_root.as_deref(), session.io.input.opt_path())
+}
+
+/// True if the package root and the crate's root file are both known, and the root file lies
+/// in the package's `tests/` directory. Without either, the crate is no integration test.
+fn is_integration_test_root(package_root: Option<&OsStr>, crate_root: Option<&Path>) -> bool {
+    let (Some(package_root), Some(crate_root)) = (package_root, crate_root) else {
         return false;
     };
-    session.opts.test && is_integration_test_path(Path::new(&package_root), crate_root)
+    is_integration_test_path(Path::new(package_root), crate_root)
 }
 
 /// True if `crate_root` lies in the `tests/` directory directly below `package_root`. A
@@ -669,9 +691,10 @@ fn is_integration_test_path(package_root: &Path, crate_root: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
     use std::path::Path;
 
-    use super::is_integration_test_path;
+    use super::{is_integration_test_path, is_integration_test_root};
 
     // Goal: only a crate root in `tests/` directly below the package root is an integration
     // test; sources, benches and a `tests` directory further down or further up are not.
@@ -688,5 +711,18 @@ mod tests {
         assert!(!is_test("/work/nami/crates/base/tests/index.rs"), "another package");
         let nested = Path::new("/work/tests/demo");
         assert!(!is_integration_test_path(nested, Path::new("/work/tests/demo/src/lib.rs")));
+    }
+
+    // Goal: a crate is an integration test only when both its package root and its root file are
+    // known and the root file is a path: without `CARGO_MANIFEST_DIR`, or compiled from standard
+    // input, or with an empty root file, it is linted like library code.
+    #[test]
+    fn integration_tests_need_both_roots() {
+        let package = OsStr::new("/work/nami/crates/solver");
+        let root_file = Path::new("/work/nami/crates/solver/tests/advection.rs");
+        assert!(is_integration_test_root(Some(package), Some(root_file)), "both are known");
+        assert!(!is_integration_test_root(None, Some(root_file)), "no package root");
+        assert!(!is_integration_test_root(Some(package), None), "no root file");
+        assert!(!is_integration_test_path(Path::new(package), Path::new("")), "an empty root file");
     }
 }

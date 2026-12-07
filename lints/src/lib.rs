@@ -407,3 +407,35 @@ fn ui() {
         .rustc_flags(["--edition=2024"])
         .run();
 }
+
+/// The cases of `ui/` that `ui_in_a_tests_directory` compiles again in a package's `tests/`
+/// directory, with the expected output of the one that is still reported there.
+#[cfg(test)]
+const PACKAGE_CASES: [&str; 3] = [
+    "float_reduction_package_harness.rs",
+    "float_reduction_package_library.rs",
+    "float_reduction_package_library.stderr",
+];
+
+// Goal: `nami_float_reduction` exempts an integration test, a test harness whose root file lies in
+// the `tests/` directory of its package, and nothing else there. The cases in `PACKAGE_CASES` are
+// compiled again as the files of a scratch package's `tests/` directory, with that package's root
+// as `CARGO_MANIFEST_DIR` (their `rustc-env` line): the harness reports nothing, since its expected
+// output is not copied, and the crate that is no harness reports what it reports in `ui/`. Like
+// `ui/`, the package is named relative to the working directory, the package root, so that the
+// cases can name it as `{{cwd}}/{{src-base}}`.
+#[test]
+fn ui_in_a_tests_directory() {
+    let package = std::path::PathBuf::from(format!("target/ui-package-{}", std::process::id()));
+    let tests = package.join("tests");
+    std::fs::create_dir_all(&tests).expect("the scratch package's tests directory");
+    for file in PACKAGE_CASES {
+        let case = std::path::Path::new("ui").join(file);
+        let copied = std::fs::copy(case, tests.join(file)).expect("a case in the package");
+        assert!(copied > 0, "{file} is not empty");
+    }
+    dylint_testing::ui::Test::src_base(env!("CARGO_PKG_NAME"), &package)
+        .rustc_flags(["--edition=2024"])
+        .run();
+    std::fs::remove_dir_all(&package).expect("the scratch package removed");
+}
