@@ -1,0 +1,11 @@
+// path: xtask/src/example.rs
+//! Tooling may declare a macro: the ban covers nami's crates only.
+
+macro_rules! paths {
+    ($($name:literal),*) => {
+        [$($name),*]
+    };
+}
+
+/// The documents that tooling reads.
+const DOCUMENTS: [&str; 2] = paths!("AGENTS.md", "docs/TIGER_STYLE.md");

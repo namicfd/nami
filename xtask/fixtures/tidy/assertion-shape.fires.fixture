@@ -1,4 +1,4 @@
-// path: crates/solver/src/example.rs
+// path: xtask/src/example.rs
 //! Assertions that hide which side or which part failed.
 
 fn split(cells: u32, parts: u32) -> u32 {

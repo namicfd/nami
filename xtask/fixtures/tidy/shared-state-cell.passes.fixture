@@ -1,0 +1,8 @@
+// path: crates/alloc-guard/src/lib.rs
+//! The counting allocator's thread-local counter, the one `Cell` that ADR-0033 allows.
+
+use std::cell::Cell;
+
+thread_local! {
+    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+}

@@ -93,40 +93,156 @@ pub(crate) trait Flaw {
     const DEFECT: Defect;
 }
 
-/// Declares a marker type for each defect.
-macro_rules! flaws {
-    ($($marker:ident => $defect:ident,)*) => {
-        $(
-            #[doc = concat!("Marks [`Defect::", stringify!($defect), "`].")]
-            #[derive(Debug)]
-            pub(crate) struct $marker;
-            impl Flaw for $marker {
-                const DEFECT: Defect = Defect::$defect;
-            }
-        )*
-    };
+/// Marks [`Defect::Sound`].
+#[derive(Debug)]
+pub(crate) struct Sound;
+
+impl Flaw for Sound {
+    const DEFECT: Defect = Defect::Sound;
 }
 
-flaws! {
-    Sound => Sound,
-    Shift => Shift,
-    NoOp => NoOp,
-    CountingNoOp => CountingNoOp,
-    ProducesNan => ProducesNan,
-    Leaks => Leaks,
-    MirrorAsymmetric => MirrorAsymmetric,
-    AxisDependent => AxisDependent,
-    Nondeterministic => Nondeterministic,
-    LargeStep => LargeStep,
-    ShortStep => ShortStep,
-    NonMonotone => NonMonotone,
-    SpeedUnderestimated => SpeedUnderestimated,
-    HalfSpeed => HalfSpeed,
-    Reversed => Reversed,
-    DoubleDiffusion => DoubleDiffusion,
-    ZeroGradientWrap => ZeroGradientWrap,
-    OffByOneWrap => OffByOneWrap,
-    CountsStages => CountsStages,
+/// Marks [`Defect::Shift`].
+#[derive(Debug)]
+pub(crate) struct Shift;
+
+impl Flaw for Shift {
+    const DEFECT: Defect = Defect::Shift;
+}
+
+/// Marks [`Defect::NoOp`].
+#[derive(Debug)]
+pub(crate) struct NoOp;
+
+impl Flaw for NoOp {
+    const DEFECT: Defect = Defect::NoOp;
+}
+
+/// Marks [`Defect::CountingNoOp`].
+#[derive(Debug)]
+pub(crate) struct CountingNoOp;
+
+impl Flaw for CountingNoOp {
+    const DEFECT: Defect = Defect::CountingNoOp;
+}
+
+/// Marks [`Defect::ProducesNan`].
+#[derive(Debug)]
+pub(crate) struct ProducesNan;
+
+impl Flaw for ProducesNan {
+    const DEFECT: Defect = Defect::ProducesNan;
+}
+
+/// Marks [`Defect::Leaks`].
+#[derive(Debug)]
+pub(crate) struct Leaks;
+
+impl Flaw for Leaks {
+    const DEFECT: Defect = Defect::Leaks;
+}
+
+/// Marks [`Defect::MirrorAsymmetric`].
+#[derive(Debug)]
+pub(crate) struct MirrorAsymmetric;
+
+impl Flaw for MirrorAsymmetric {
+    const DEFECT: Defect = Defect::MirrorAsymmetric;
+}
+
+/// Marks [`Defect::AxisDependent`].
+#[derive(Debug)]
+pub(crate) struct AxisDependent;
+
+impl Flaw for AxisDependent {
+    const DEFECT: Defect = Defect::AxisDependent;
+}
+
+/// Marks [`Defect::Nondeterministic`].
+#[derive(Debug)]
+pub(crate) struct Nondeterministic;
+
+impl Flaw for Nondeterministic {
+    const DEFECT: Defect = Defect::Nondeterministic;
+}
+
+/// Marks [`Defect::LargeStep`].
+#[derive(Debug)]
+pub(crate) struct LargeStep;
+
+impl Flaw for LargeStep {
+    const DEFECT: Defect = Defect::LargeStep;
+}
+
+/// Marks [`Defect::ShortStep`].
+#[derive(Debug)]
+pub(crate) struct ShortStep;
+
+impl Flaw for ShortStep {
+    const DEFECT: Defect = Defect::ShortStep;
+}
+
+/// Marks [`Defect::NonMonotone`].
+#[derive(Debug)]
+pub(crate) struct NonMonotone;
+
+impl Flaw for NonMonotone {
+    const DEFECT: Defect = Defect::NonMonotone;
+}
+
+/// Marks [`Defect::SpeedUnderestimated`].
+#[derive(Debug)]
+pub(crate) struct SpeedUnderestimated;
+
+impl Flaw for SpeedUnderestimated {
+    const DEFECT: Defect = Defect::SpeedUnderestimated;
+}
+
+/// Marks [`Defect::HalfSpeed`].
+#[derive(Debug)]
+pub(crate) struct HalfSpeed;
+
+impl Flaw for HalfSpeed {
+    const DEFECT: Defect = Defect::HalfSpeed;
+}
+
+/// Marks [`Defect::Reversed`].
+#[derive(Debug)]
+pub(crate) struct Reversed;
+
+impl Flaw for Reversed {
+    const DEFECT: Defect = Defect::Reversed;
+}
+
+/// Marks [`Defect::DoubleDiffusion`].
+#[derive(Debug)]
+pub(crate) struct DoubleDiffusion;
+
+impl Flaw for DoubleDiffusion {
+    const DEFECT: Defect = Defect::DoubleDiffusion;
+}
+
+/// Marks [`Defect::ZeroGradientWrap`].
+#[derive(Debug)]
+pub(crate) struct ZeroGradientWrap;
+
+impl Flaw for ZeroGradientWrap {
+    const DEFECT: Defect = Defect::ZeroGradientWrap;
+}
+
+/// Marks [`Defect::OffByOneWrap`].
+#[derive(Debug)]
+pub(crate) struct OffByOneWrap;
+
+impl Flaw for OffByOneWrap {
+    const DEFECT: Defect = Defect::OffByOneWrap;
+}
+
+/// Marks [`Defect::CountsStages`].
+#[derive(Debug)]
+pub(crate) struct CountsStages;
+
+impl Flaw for CountsStages {
+    const DEFECT: Defect = Defect::CountsStages;
 }
 
 /// Whether a step is a whole step or the shortened last one.

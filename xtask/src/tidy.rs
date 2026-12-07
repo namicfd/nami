@@ -8,8 +8,8 @@
 //! - workspace rules need the whole tree ([`check`]): the `#[expect]` budget, the assertion density
 //!   of each crate, and the documents generated from the registry.
 //!
-//! Most new guardrails are a ban: one row in [`registry::PATH_BANS`] or
-//! [`registry::MACRO_BANS`] plus two fixtures.
+//! Most new guardrails are a ban: one row in [`registry::PATH_BANS`], [`registry::MACRO_BANS`]
+//! or [`registry::NAME_BANS`] plus two fixtures.
 //!
 //! Every violation reads `path:line: error[rule]: what; fix (reference)`, so the message tells
 //! the reader how to fix it.
@@ -37,7 +37,7 @@ pub(crate) mod unmutated;
 mod workspace;
 
 use std::path::{Path, PathBuf};
-use std::{fmt, fs, io};
+use std::{fmt, fs, io, process};
 
 pub use assertions::AssertionStats;
 
@@ -61,7 +61,8 @@ const LINTS_BUILD_DIRECTORY: &str = "lints/target";
 /// `crates/<crate>/src/docs/`, it is an ordinary module directory and is read.
 const DOCUMENTS_DIRECTORY: &str = "docs";
 
-/// Tidy's own fixtures hold deliberate violations, so the walk skips them.
+/// Tidy's own fixtures hold deliberate violations, so the walk of the source rules skips them
+/// ([`files_below`]). The tree rules read them ([`tree_files`]).
 const FIXTURE_DIRECTORY: &str = "xtask/fixtures";
 
 /// Skipped only at the workspace root: agent configuration and Claude Code's worktrees, which
@@ -72,6 +73,44 @@ const ROOT_AGENT_DIRECTORY: &str = ".claude";
 /// Skipped only at the workspace root: Bazel's convenience links (`--symlink_prefix` in
 /// `.bazelrc`), which point into its output base, outside the tree.
 const BAZEL_LINK_DIRECTORY: &str = ".bazel";
+
+/// Skipped by the tree walk at the root: Claude Code's worktrees, which are other checkouts. The
+/// rest of `.claude/` is read there.
+const WORKTREE_DIRECTORY: &str = ".claude/worktrees";
+
+/// Skipped by the tree walk at the root: tools installed for this machine alone, which the root's
+/// `.gitignore` names beside Bazel's machine-local settings.
+const LOCAL_TOOLS_DIRECTORY: &str = "tools-local";
+
+/// Files that the tree walk skips at the root: the `.git` file of a worktree, and Bazel's
+/// machine-local settings, which the root's `.gitignore` names.
+const ROOT_LOCAL_FILES: [&str; 2] = [".git", ".bazelrc.local"];
+
+/// A file that the tree walk skips wherever it is: macOS's folder settings, which the root's
+/// `.gitignore` names.
+const FOLDER_SETTINGS: &str = ".DS_Store";
+
+/// The files that may have the executable bit (`executable`): the scripts that are run directly.
+const EXECUTABLES: [&str; 11] = [
+    "bazel/bazel.sh",
+    "bazel/check-full.sh",
+    "bazel/check.sh",
+    "bazel/checkout_test.sh",
+    "bazel/crate_test.sh",
+    "bazel/deny/deny_test.sh",
+    "bazel/measure.sh",
+    "bazel/ratchet.sh",
+    "bazel/sweep.sh",
+    "bazel/workspace_status.sh",
+    "bazel/xtask_test.sh",
+];
+
+/// The largest file that the tree may hold, in bytes, but for [`LARGE_FILES`] (`file-size`).
+const FILE_BYTES_MAX: u64 = 256 * 1024;
+
+/// The files that may be larger than [`FILE_BYTES_MAX`]: Bazel's generated module lockfile, and
+/// the wordmark, an image of the branding.
+const LARGE_FILES: [&str; 2] = ["MODULE.bazel.lock", "docs/branding/wordmark-dark.png"];
 
 /// The directories of the ADRs, each with its own index.
 ///
@@ -371,8 +410,9 @@ pub enum Part {
     /// The documents with rules (the ADRs and the style guide), the plans, the ADR indexes, and
     /// the documents generated from the registry.
     Documents,
-    /// `adr-reference`: the ADRs that every walked file, document and agent file cites exist.
-    /// It reads every file, so any edit reruns it; it only scans text, so it is cheap.
+    /// `adr-reference`: the ADRs that every walked file, document and agent file cites exist;
+    /// and the file-tree rules on every file of the tree ([`tree_files`]). It reads every file,
+    /// so any edit reruns it; it only scans text, modes and sizes, so it is cheap.
     References,
 }
 
@@ -425,7 +465,10 @@ fn check_parts(
         match part {
             Part::Sources => violations.extend(check_sources(root, policy_root)?),
             Part::Documents => violations.extend(check_documents(root, policy_root)?),
-            Part::References => violations.extend(adr::check_references(root)?),
+            Part::References => {
+                violations.extend(adr::check_references(root)?);
+                violations.extend(check_tree_files(root)?);
+            }
         }
     }
     assert!(
@@ -621,6 +664,86 @@ pub(crate) fn entries_of(root: &Path, directory: &str) -> io::Result<Vec<PathBuf
 /// links), `lints/target/`, tidy's fixtures (`xtask/fixtures/`), and every nested checkout: a
 /// directory that holds a `.git` file or directory.
 pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>> {
+    walk(root, start, is_skipped)
+}
+
+/// Lists every file of the tree at `root` that the file-tree rules judge, as paths relative to
+/// `root`, sorted: `docs/`, `.claude/` and tidy's fixtures included, which [`files_below`]
+/// skips. The walk skips the root's `.git/`, every nested checkout, the root's `.git` file of a
+/// worktree, and the paths that the root's `.gitignore` names: its `target/`, `lints/target/`,
+/// `.bazel/`, `.bazelrc.local`, `.claude/worktrees/` and `tools-local/`, and `.DS_Store`
+/// anywhere. Every file that git tracks is listed all the same ([`tracked_files`]), so the
+/// skips only keep out what git does not track: a file that `git add -f` commits below them is
+/// judged.
+///
+/// # Errors
+///
+/// Returns an error if a directory cannot be read, or git cannot list the tracked files.
+pub(crate) fn tree_files(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut files = walk(root, Path::new(""), is_skipped_in_tree)?;
+    files.retain(|file| !is_local_file(file));
+    files.extend(tracked_files(root)?);
+    files.sort();
+    files.dedup();
+    assert!(files.iter().all(|file| file.is_relative()), "paths are relative to the root");
+    Ok(files)
+}
+
+/// Every file that git tracks in the checkout at `root`, wherever the tree walk would skip it
+/// ([`tree_files`]). Relative to `root`, and only those that exist: one deleted without
+/// `git rm` is in no tree to judge, and a submodule's entry is a directory. Where `root` holds
+/// no `.git`, such as Bazel's copy of the checkout, there is no index to ask, and the list is
+/// empty.
+fn tracked_files(root: &Path) -> io::Result<Vec<PathBuf>> {
+    if !root.join(GIT_DIRECTORY).exists() {
+        return Ok(Vec::new());
+    }
+    let output =
+        process::Command::new("git").arg("-C").arg(root).args(["ls-files", "-z"]).output()?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        return Err(io::Error::other(format!(
+            "git ls-files failed in {}: {error}",
+            root.display()
+        )));
+    }
+    let files: Vec<PathBuf> = output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(String::from_utf8_lossy(path).into_owned()))
+        .filter(|file| root.join(file).is_file())
+        .collect();
+    assert!(files.iter().all(|file| file.is_relative()), "git lists paths below the root");
+    Ok(files)
+}
+
+/// True if the tree walk skips the directory at `relative` below `root` ([`tree_files`]).
+fn is_skipped_in_tree(root: &Path, relative: &Path) -> bool {
+    assert!(relative.is_relative(), "the walk names directories relative to the root");
+    let is_checkout = root.join(relative).join(GIT_DIRECTORY).exists();
+    let excluded = [
+        GIT_DIRECTORY,
+        BUILD_DIRECTORY,
+        LINTS_BUILD_DIRECTORY,
+        WORKTREE_DIRECTORY,
+        BAZEL_LINK_DIRECTORY,
+        LOCAL_TOOLS_DIRECTORY,
+    ];
+    let is_excluded = excluded.map(Path::new).contains(&relative);
+    is_checkout || is_excluded
+}
+
+/// True for a file that the tree walk skips ([`tree_files`]).
+fn is_local_file(relative: &Path) -> bool {
+    let is_root_local = ROOT_LOCAL_FILES.map(Path::new).contains(&relative);
+    let is_folder_settings = relative.file_name().is_some_and(|name| name == FOLDER_SETTINGS);
+    is_root_local || is_folder_settings
+}
+
+/// Lists every file below the directory `start` of `root`, as paths relative to `root`, sorted,
+/// without entering a directory for which `skips` holds.
+fn walk(root: &Path, start: &Path, skips: fn(&Path, &Path) -> bool) -> io::Result<Vec<PathBuf>> {
     let mut pending = vec![root.join(start)];
     let mut found = Vec::new();
     for _ in 0..DIRECTORIES_MAX {
@@ -633,7 +756,7 @@ pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>>
             let relative = path.strip_prefix(root).expect("walk stays below the root");
             if !path.is_dir() {
                 found.push(relative.to_path_buf());
-            } else if !is_skipped(root, relative) {
+            } else if !skips(root, relative) {
                 pending.push(path);
             } else {
                 // A skipped directory: nothing below it is listed.
@@ -676,10 +799,69 @@ fn is_skipped(root: &Path, relative: &Path) -> bool {
     is_checkout || is_excluded
 }
 
+/// The file-tree rules on every file of [`tree_files`]: `file-kind`, `text-bytes` and
+/// `orphan-module` in [`workspace`], `executable` and `file-size` here, which read a file's mode
+/// and size, which a workspace case cannot set. Tidy's fixtures are judged too; each rule spares
+/// only the planted cases that hold what it reports: `file-kind` the `.snapshot` files below
+/// `xtask/fixtures/tidy`, `text-bytes` two cases by path, and `orphan-module` the files below
+/// `lints/ui` and `xtask/fixtures/clippy`, which their tests compile.
+fn check_tree_files(root: &Path) -> io::Result<Vec<Violation>> {
+    let files = tree_files(root)?;
+    let mut violations = workspace::file_kind_violations(root, &files)?;
+    violations.extend(workspace::text_bytes_violations(root, &files)?);
+    violations.extend(workspace::orphan_module_violations(root, &files)?);
+    violations.extend(executable_violations(root, &files)?);
+    violations.extend(file_size_violations(root, &files)?);
+    assert!(violations.iter().all(|violation| violation.path.is_relative()), "relative paths");
+    Ok(violations)
+}
+
+/// `executable`: only the files of [`EXECUTABLES`] have an executable bit.
+fn executable_violations(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Violation>> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut violations = Vec::new();
+    for file in files {
+        let mode = fs::metadata(root.join(file))?.permissions().mode();
+        let is_listed = EXECUTABLES.map(Path::new).contains(&file.as_path());
+        if mode & 0o111 != 0 && !is_listed {
+            let message = format!(
+                "the file has an executable bit (mode {:o}); remove it with `chmod -x`, or, for \
+                 a script that is run directly, list it in `EXECUTABLES` in xtask/src/tidy.rs \
+                 (TIGER_STYLE.md, Tooling)",
+                mode & 0o777
+            );
+            violations.push(Violation::new(file, 0, "executable", message));
+        }
+    }
+    assert!(violations.len() <= files.len(), "one violation per file at most");
+    Ok(violations)
+}
+
+/// `file-size`: no file is larger than [`FILE_BYTES_MAX`], but those of [`LARGE_FILES`].
+fn file_size_violations(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Violation>> {
+    let mut violations = Vec::new();
+    for file in files {
+        let bytes = fs::metadata(root.join(file))?.len();
+        let is_listed = LARGE_FILES.map(Path::new).contains(&file.as_path());
+        if bytes > FILE_BYTES_MAX && !is_listed {
+            let message = format!(
+                "{bytes} bytes, over the limit of {FILE_BYTES_MAX}; keep large data out of the \
+                 repository, or list a file that must be there in `LARGE_FILES` in \
+                 xtask/src/tidy.rs (TIGER_STYLE.md, Tooling)"
+            );
+            violations.push(Violation::new(file, 0, "file-size", message));
+        }
+    }
+    assert!(violations.len() <= files.len(), "one violation per file at most");
+    Ok(violations)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::os::unix::fs::PermissionsExt as _;
     use std::path::Path;
+    use std::{fs, process};
 
     use super::scratch::Scratch;
     use super::{
@@ -697,7 +879,8 @@ mod tests {
         assert_eq!(report.join("\n"), "", "tidy found violations");
     }
 
-    /// A workspace in which every workspace rule fires, with files that the walk must skip.
+    /// A workspace in which every workspace rule fires, with files that the walk must skip or
+    /// that the rules must spare.
     fn broken_workspace(name: &str) -> Scratch {
         let scratch = Scratch::new(name);
         scratch.write("xtask/expect-budget.txt", "1\n");
@@ -727,14 +910,24 @@ mod tests {
         scratch.write("MODULE.bazel.lock", &stale);
         scratch.write(style_guide::STYLE_GUIDE, "## Rules\n\n- A rule. `[tidy:no-such-rule]`\n");
         scratch.write("target/ignored/skipped.rs", "fn a() { loop {} }");
-        scratch.write("xtask/fixtures/tidy/skipped.rs", "fn a() { loop {} }");
+        scratch.write("xtask/fixtures/clippy/skipped.rs", "fn a() { loop {} }\n");
         // Only the root `.claude/` is skipped; one inside a crate is checked like any source.
-        scratch.write("crates/demo/src/.claude/b.rs", "fn b() { loop {} }");
-        scratch.write(".claude/agents/c.rs", "fn c() { loop {} }");
+        scratch.write("crates/demo/src/.claude/b.rs", "fn b() { loop {} }\n");
+        scratch.write(".claude/agents/c.rs", "fn c() { loop {} }\n");
         // A nested checkout outside `.claude/`, so that the nested-`.git` rule itself is tested.
         scratch.write("other-checkout/.git", "gitdir: elsewhere\n");
         scratch.write("other-checkout/crates/old/src/lib.rs", "fn a() { loop {} }");
         write_broken_plans(&scratch);
+        // The file-tree rules: a file over the size limit, a tab, an executable that is not
+        // listed, and a module file of a package that no `mod` reaches.
+        scratch.write("xtask/large.txt", &"x\n".repeat(200_000));
+        scratch.write("xtask/notes.md", "\tindented\n");
+        scratch.write("xtask/run.sh", "x\n");
+        let executable = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(scratch.root().join("xtask/run.sh"), executable).unwrap();
+        scratch.write("xtask/Cargo.toml", "[package]\nname = \"xtask\"\n");
+        scratch.write("xtask/src/main.rs", "fn main() {}\n");
+        scratch.write("xtask/src/stray.rs", "fn a() {}\n");
         scratch
     }
 
@@ -779,32 +972,39 @@ mod tests {
     }
 
     // Goal: a workspace with violations reports them, through every layer of the walk, sorted
-    // by path, and skips build output, fixtures and nested checkouts.
+    // by path; it skips build output and nested checkouts, the source rules skip tidy's
+    // fixtures, and `orphan-module` spares the clippy fixture.
     #[test]
     fn check_reports_violations_in_a_fixture_workspace() {
         let scratch = broken_workspace("walk");
         let violations = check(scratch.root()).unwrap();
         let rules: Vec<&str> = violations.iter().map(|violation| violation.rule).collect();
         let planned_tasks = vec!["planned-task"; registry::PLANNED.len()];
+        // `crates/demo` has no `[package]` table, so its `.rs` files and `.claude/agents/c.rs`
+        // lie in no package: `orphan-module` reports each.
         assert_eq!(
             rules,
-            ["runtime-dependency", "bazel-lockfile-fresh", "assertion-density"]
+            ["orphan-module", "runtime-dependency", "bazel-lockfile-fresh", "assertion-density"]
                 .into_iter()
-                .chain(["runtime-dependency", "unbounded-loop"])
-                .chain(["snapshot-draft", "unasserted-function", "rules-doc", "doc-tag"])
+                .chain(["runtime-dependency", "orphan-module", "unbounded-loop"])
+                .chain(["file-kind", "snapshot-draft", "orphan-module", "unasserted-function"])
+                .chain(["rules-doc"])
+                .chain(["doc-tag"])
                 .chain(["adr-kind", "adr-status", "adr-in-force", "adr-index-doc"])
                 .chain(["adr-number"])
                 .chain(["adr-section"; 6])
                 .chain(["adr-status", "adr-summary", "adr-in-force", "adr-id"])
                 .chain(planned_tasks)
                 .chain(["plan-files", "tasks-json", "plan-section", "task-graph", "plan-stage"])
-                .chain(["adr-reference", "expect-budget"])
+                .chain(["adr-reference", "expect-budget", "file-size", "text-bytes"])
+                .chain(["executable", "orphan-module"])
                 .collect::<Vec<_>>()
         );
-        assert_eq!(violations[0].path, Path::new("Cargo.toml"));
-        assert_eq!(violations[1].path, Path::new("MODULE.bazel.lock"));
-        assert_eq!(violations[2].path, Path::new("crates/demo"));
-        assert_eq!(violations[2].to_string().split(':').next(), Some("crates/demo"));
+        assert_eq!(violations[0].path, Path::new(".claude/agents/c.rs"));
+        assert_eq!(violations[1].path, Path::new("Cargo.toml"));
+        assert_eq!(violations[2].path, Path::new("MODULE.bazel.lock"));
+        assert_eq!(violations[3].path, Path::new("crates/demo"));
+        assert_eq!(violations[3].to_string().split(':').next(), Some("crates/demo"));
     }
 
     // Goal: every workspace rule in the registry fires on the broken workspace, and no workspace
@@ -832,6 +1032,7 @@ mod tests {
     fn clean_workspace(name: &str) -> Scratch {
         let scratch = Scratch::new(name);
         scratch.write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+        scratch.write("crates/demo/Cargo.toml", "[package]\nname = \"demo\"\n");
         scratch.write("crates/demo/src/lib.rs", "//! A crate without violations.\n");
         scratch.write("xtask/expect-budget.txt", "0\n");
         let adr_sections = "## Context\n## Decision\n## Enforcement\n## Consequences\n\
@@ -893,8 +1094,11 @@ mod tests {
     fn the_parts_together_are_the_whole_check() {
         use super::{Part, check_part};
         let tree = clean_workspace("parts-tree");
-        tree.write("crates/demo/src/lib.rs", "fn a() { loop {} }\n");
-        tree.write("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n");
+        tree.write("crates/demo/src/lib.rs", "mod cites;\nfn a() { loop {} }\n");
+        tree.write(
+            "crates/demo/Cargo.toml",
+            "[package]\nname = \"demo\"\n[dependencies]\nserde = \"1\"\n",
+        );
         tree.write("docs/design/0001-x.md", "- Status: Accepted\n");
         tree.write(style_guide::STYLE_GUIDE, "## Rules\n\n- Tidy sees it. `[tidy:no-such]`\n");
         // Built at run time, so that this file cites no missing ADR itself.
@@ -935,7 +1139,10 @@ mod tests {
         assert_eq!(fired(&over), BTreeSet::from(["expect-budget"]), "the policy's budget counts");
         policy.write("xtask/expect-budget.txt", "0\n");
         tree.write("crates/demo/src/lib.rs", "fn a() { loop {} }\n");
-        tree.write("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n");
+        tree.write(
+            "crates/demo/Cargo.toml",
+            "[package]\nname = \"demo\"\n[dependencies]\nserde = \"1\"\n",
+        );
         tree.write("docs/design/0001-x.md", "- Status: Accepted\n");
         tree.write(style_guide::STYLE_GUIDE, "## Rules\n\n- Tidy sees it. `[tidy:no-such]`\n");
         tree.write(rules_doc::RULES_DOC, "# Rules of another revision\n");
@@ -1188,5 +1395,228 @@ mod tests {
         assert!(FileKind::RustSource.reads_text(), "source rules read the text");
         assert!(FileKind::CargoConfig.reads_text(), "the override rule reads the tables");
         assert!(!FileKind::SnapshotDraft.reads_text(), "a draft is reported by its name");
+    }
+
+    /// The `(path, rule)` pairs that the file-tree rules report on the tree at `root`.
+    fn tree_findings(root: &Path) -> Vec<(String, &'static str)> {
+        let violations = super::check_tree_files(root).unwrap();
+        let findings: Vec<(String, &'static str)> = violations
+            .iter()
+            .map(|violation| (violation.path.display().to_string(), violation.rule))
+            .collect();
+        findings
+    }
+
+    /// The paths at which the file-tree rules report `rule` on the tree at `root`.
+    fn tree_paths(root: &Path, rule: &str) -> Vec<String> {
+        let findings = tree_findings(root);
+        findings.into_iter().filter(|(_, found)| *found == rule).map(|(path, _)| path).collect()
+    }
+
+    // Goal: a file of an unlisted kind is reported anywhere in the tree, `docs/` and `.claude/`
+    // included, tidy's fixtures too, and `.git-blame-ignore-revs`, scratch files, a snapshot
+    // outside tidy's fixtures and, in `docs/branding/`, a kind that neither the lists nor the
+    // PNG exception allow, and text named `.png` there; the listed extensions and names, the
+    // exceptions, tidy's snapshots, and what the walk skips (the root's `.git` file of a
+    // worktree, machine-local files that git does not track, worktrees) are not.
+    #[test]
+    fn file_kind_rule_fires() {
+        let scratch = Scratch::new("tree-file-kind");
+        let firing = [
+            "docs/notes.docx",
+            ".claude/agents/a.py",
+            "crates/a/data.bin",
+            "docs/branding/logo.zip",
+            "docs/branding/text.png",
+            "pr.diff",
+            "mutants.out/log.log",
+            "xtask/fixtures/tidy/a.exe",
+            "crates/a/b.snapshot",
+        ];
+        for path in firing {
+            scratch.write(path, "x\n");
+        }
+        scratch.write(".git-blame-ignore-revs", "0123\n");
+        let passing = [
+            "Cargo.toml",
+            "crates/a/src/lib.rs",
+            "justfile",
+            ".gitignore",
+            "BUILD.bazel",
+            "bazel/build_info_stamped.env",
+            ".bazelrc.local",
+            "crates/a/.DS_Store",
+            "xtask/fixtures/tidy/a.snapshot",
+            ".claude/worktrees/a/b.exe",
+            "tools-local/bin/tool",
+        ];
+        for path in passing {
+            scratch.write(path, "x\n");
+        }
+        fs::write(scratch.root().join("docs/branding/logo.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        // A worktree's `.git` file, which names a repository that tracks nothing.
+        git(scratch.root(), &["init", "-q", "repository"]);
+        scratch.write(".git", "gitdir: repository/.git\n");
+        let reported = tree_paths(scratch.root(), "file-kind");
+        let expected = [
+            ".claude/agents/a.py",
+            ".git-blame-ignore-revs",
+            "crates/a/b.snapshot",
+            "crates/a/data.bin",
+            "docs/branding/logo.zip",
+            "docs/branding/text.png",
+            "docs/notes.docx",
+            "mutants.out/log.log",
+            "pr.diff",
+            "xtask/fixtures/tidy/a.exe",
+        ];
+        assert_eq!(reported, expected, "the unlisted kinds and nothing else");
+    }
+
+    // Goal: a file below a path that the walk skips, one that `.gitignore` names (machine-local
+    // or build output) or a nested checkout, that git tracks all the same, as `git add -f` makes
+    // it, is judged like any other file; one that git does not track is still skipped.
+    #[test]
+    fn tracked_files_are_judged() {
+        let scratch = Scratch::new("tree-tracked-local");
+        git(scratch.root(), &["init", "-q"]);
+        let tracked =
+            ["crates/a/.DS_Store", "tools-local/bin/tool", "target/a.bin", "lints/target/b.bin"];
+        let untracked = [".bazelrc.local", ".DS_Store", "target/c.bin", ".bazel/d.bin"];
+        for path in tracked.iter().chain(&untracked) {
+            scratch.write(path, "x\n");
+        }
+        scratch.write(".bazel/e.bin", "x\n");
+        let mut add = vec!["add", "-f", "--", ".bazel/e.bin"];
+        add.extend(tracked);
+        git(scratch.root(), &add);
+        scratch.write("docs/x/a.bin", "x\n");
+        git(scratch.root(), &["add", "--", "docs/x/a.bin"]);
+        scratch.write("docs/x/.git/HEAD", "x\n");
+        scratch.write("docs/x/b.bin", "x\n");
+        let reported = tree_paths(scratch.root(), "file-kind");
+        let expected = [
+            ".bazel/e.bin",
+            "crates/a/.DS_Store",
+            "docs/x/a.bin",
+            "lints/target/b.bin",
+            "target/a.bin",
+            "tools-local/bin/tool",
+        ];
+        assert_eq!(reported, expected, "the tracked local files, and not the untracked ones");
+    }
+
+    /// Runs git with `arguments` in `root`, and asserts that it succeeds.
+    fn git(root: &Path, arguments: &[&str]) {
+        let status = process::Command::new("git").arg("-C").arg(root).args(arguments).status();
+        assert!(status.unwrap().success(), "git {arguments:?} succeeds in {}", root.display());
+    }
+
+    // Goal: a file with any executable bit is reported, unless `EXECUTABLES` lists it.
+    #[test]
+    fn executable_rule_fires() {
+        let scratch = Scratch::new("tree-executable");
+        let modes = [("xtask/run.sh", 0o755), ("docs/a.md", 0o744), ("crates/a/b.rs", 0o641)];
+        for (path, mode) in modes {
+            scratch.write(path, "x\n");
+            let permissions = fs::Permissions::from_mode(mode);
+            fs::set_permissions(scratch.root().join(path), permissions).unwrap();
+        }
+        scratch.write("bazel/check.sh", "x\n");
+        let listed = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(scratch.root().join("bazel/check.sh"), listed).unwrap();
+        scratch.write("xtask/plain.sh", "x\n");
+        let reported = tree_paths(scratch.root(), "executable");
+        assert_eq!(reported, ["crates/a/b.rs", "docs/a.md", "xtask/run.sh"], "any bit counts");
+    }
+
+    // Goal: a tab, a carriage return and trailing whitespace are reported on their lines, and a
+    // missing final newline at line 0, in any file, one with a byte that is not UTF-8 too, and
+    // text named like a branding image; an empty file, a branding PNG that starts with the PNG
+    // signature, and the planted cases of `text-bytes` are not.
+    #[test]
+    fn text_bytes_rule_fires() {
+        let scratch = Scratch::new("tree-text-bytes");
+        scratch.write("docs/a.md", "fine\n\tindented\nwindows\r\ntrailing \nlast\n");
+        scratch.write("crates/a/b.rs", "fn b() {}");
+        scratch.write(".gitkeep", "");
+        scratch.write("docs/branding/c.png", "");
+        let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+        image.extend([b'\t', 0xFF, b' ']);
+        fs::write(scratch.root().join("docs/branding/c.png"), image).unwrap();
+        // Text named like an image is judged: only the PNG signature makes a file an image.
+        scratch.write("docs/branding/d.png", "tab\there\n");
+        scratch.write("xtask/fixtures/workspace/text-bytes/tab.fires.fixture", "\tcase\n");
+        // `café ` in Windows-1252: not UTF-8, and its line ends in a space.
+        fs::write(scratch.root().join("docs/latin.md"), [b'c', b'a', b'f', 0xE9, b' ', b'\n'])
+            .unwrap();
+        let violations = super::check_tree_files(scratch.root()).unwrap();
+        let lines: Vec<(String, u32)> = violations
+            .iter()
+            .filter(|violation| violation.rule == "text-bytes")
+            .map(|violation| (violation.path.display().to_string(), violation.line))
+            .collect();
+        let expected = [
+            ("crates/a/b.rs".to_owned(), 0),
+            ("docs/a.md".to_owned(), 2),
+            ("docs/a.md".to_owned(), 3),
+            ("docs/a.md".to_owned(), 4),
+            ("docs/branding/d.png".to_owned(), 1),
+            ("docs/latin.md".to_owned(), 1),
+        ];
+        assert_eq!(lines, expected, "each line, and the final newline");
+    }
+
+    // Goal: a file over 256 KiB is reported unless `LARGE_FILES` lists it; one of exactly
+    // 256 KiB is not.
+    #[test]
+    fn file_size_rule_fires() {
+        let scratch = Scratch::new("tree-file-size");
+        let limit = "x".repeat(256 * 1024);
+        scratch.write("docs/limit.md", &limit);
+        scratch.write("docs/over.md", &format!("{limit}x"));
+        scratch.write("MODULE.bazel.lock", &format!("{limit}x"));
+        let reported = tree_paths(scratch.root(), "file-size");
+        assert_eq!(reported, ["docs/over.md"], "only the unlisted file over the limit");
+    }
+
+    // Goal: a `.rs` file of a package that no `mod` reaches is reported, and so is one outside
+    // every package (a workspace manifest without `[package]` is none); the crate roots that
+    // Cargo finds, the files that `mod` reaches (gated, `mod.rs`, inside an inline module, from
+    // a test root), the lint UI cases and Bazel's sources are not. A `[package]` header with
+    // spaces and a comment, or with a quoted key, opens a package. A file that only `#[path]` names
+    // is reported.
+    #[test]
+    fn orphan_module_rule_fires() {
+        let scratch = Scratch::new("tree-orphan-module");
+        scratch.write("Cargo.toml", "[workspace]\nmembers = [\"crates/a\"]\n");
+        scratch.write("loose.rs", "fn a() {}\n");
+        scratch.write("crates/a/Cargo.toml", "[\"package\"]\nname = \"a\"\n");
+        let lib = "mod plain;\n#[cfg(test)]\nmod tests;\nmod nested { mod inner; }\n\
+                   #[path = \"hidden.rs\"]\nmod renamed;\n";
+        scratch.write("crates/a/src/lib.rs", lib);
+        scratch.write("crates/a/src/plain.rs", "mod deeper;\n");
+        scratch.write("crates/a/src/plain/deeper/mod.rs", "\n");
+        scratch.write("crates/a/src/tests.rs", "\n");
+        scratch.write("crates/a/src/nested/inner.rs", "\n");
+        scratch.write("crates/a/src/hidden.rs", "\n");
+        scratch.write("crates/a/src/forgotten.rs", "\n");
+        scratch.write("crates/a/src/bin/tool.rs", "fn main() {}\n");
+        scratch.write("crates/a/build.rs", "fn main() {}\n");
+        scratch.write("crates/a/tests/check.rs", "mod common;\n");
+        scratch.write("crates/a/tests/common/mod.rs", "\n");
+        scratch.write("crates/a/tests/stray/helper.rs", "\n");
+        scratch.write("lints/Cargo.toml", "[ package ] # the lints\nname = \"lints\"\n");
+        scratch.write("lints/src/lib.rs", "\n");
+        scratch.write("lints/ui/case.rs", "fn main() {}\n");
+        scratch.write("bazel/dylint/driver.rs", "fn main() {}\n");
+        let reported = tree_paths(scratch.root(), "orphan-module");
+        let expected = [
+            "crates/a/src/forgotten.rs",
+            "crates/a/src/hidden.rs",
+            "crates/a/tests/stray/helper.rs",
+            "loose.rs",
+        ];
+        assert_eq!(reported, expected, "the files no `mod` reaches, and the one in no package");
     }
 }

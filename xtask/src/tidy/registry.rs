@@ -5,11 +5,11 @@
 //! example (`xtask/fixtures/tidy/`). So a rule cannot be added without a description, and it
 //! cannot go silent without a test failing.
 //!
-//! There are three tables of rules:
+//! There are four tables of rules:
 //!
 //! - [`RULES`]: rules written as code somewhere in `tidy`;
-//! - [`PATH_BANS`] and [`MACRO_BANS`]: declarative bans. A new ban is one row plus two fixtures,
-//!   with no other code.
+//! - [`PATH_BANS`], [`MACRO_BANS`] and [`NAME_BANS`]: declarative bans. A new ban is one row plus
+//!   two fixtures, with no other code.
 //!
 //! [`PLANNED`] lists the mechanisms that the documents promise and nobody has built. The style
 //! guide tags a rule `[planned:<id>]` instead of claiming a check that does not exist, and each
@@ -562,12 +562,54 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, How rules are enforced",
     },
     Rule {
+        id: "executable",
+        kind: RuleKind::Workspace,
+        summary: "Only the scripts that are run directly, which `EXECUTABLES` in \
+                  `xtask/src/tidy.rs` lists, have an executable bit.",
+        detail: "Reads the mode of every file of the tree walk: every file below the root, \
+                 `docs/`, `.claude/` and tidy's fixtures included, but the root's `.git/` \
+                 or `.git` file and, unless git tracks the file, nested checkouts and the paths \
+                 that the root's `.gitignore` names: `target/`, \
+                 `lints/target/`, `.bazel/`, `.claude/worktrees/`, `tools-local/` and \
+                 `.bazelrc.local` at the root, and `.DS_Store` anywhere. Any of the three \
+                 executable bits counts. Its code is core, in `xtask/src/tidy.rs`, since a \
+                 workspace case sets no mode.",
+        reference: "TIGER_STYLE.md, Tooling",
+    },
+    Rule {
         id: "expect-budget",
         kind: RuleKind::Workspace,
         summary: "The number of `expect(...)` lint suppressions equals \
                   `xtask/expect-budget.txt`.",
         detail: "Counted on tokens, so that `cfg_attr` and macro bodies are included.",
         reference: "ADR-0006",
+    },
+    Rule {
+        id: "file-kind",
+        kind: RuleKind::Workspace,
+        summary: "Every file of the tree has an extension or a name that \
+                  `xtask/src/tidy/workspace.rs` lists.",
+        detail: "Reads the path of every file of the tree walk (`executable` says which). \
+                 Allowed: the extensions `.bazel`, `.bzl`, `.fixture`, `.frozen`, `.json`, \
+                 `.lock`, `.md`, `.rs`, `.sh`, `.stderr`, `.toml`, `.txt` and `.yml`; the names \
+                 `.bazelignore`, `.bazeliskrc`, `.bazelrc`, `.bazelversion`, `.gitignore`, \
+                 `.gitkeep`, `CODEOWNERS`, `LICENSE` and `justfile`; and Bazel's two \
+                 `bazel/build_info_*.env` files, the `.png` files in `docs/branding/` that \
+                 start with the PNG signature, and the `.snapshot` files in \
+                 `xtask/fixtures/tidy/`. `.git-blame-ignore-revs` is not \
+                 allowed (ADR-20261202-0710).",
+        reference: "TIGER_STYLE.md, Tooling",
+    },
+    Rule {
+        id: "file-size",
+        kind: RuleKind::Workspace,
+        summary: "No file of the tree is larger than 256 KiB, but those that `LARGE_FILES` in \
+                  `xtask/src/tidy.rs` lists.",
+        detail: "Reads the size of every file of the tree walk (`executable` says which). \
+                 Listed: `MODULE.bazel.lock` and `docs/branding/wordmark-dark.png`. Its code is \
+                 core, in `xtask/src/tidy.rs`, since a workspace case over 256 KiB would put a \
+                 large file in the repository.",
+        reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
         id: "float-eq-in-eq-fn",
@@ -695,6 +737,28 @@ pub const RULES: &[Rule] = &[
                   initialiser of a `const` item that has a doc comment.",
         detail: "",
         reference: "TIGER_STYLE.md, Floating point",
+    },
+    Rule {
+        id: "orphan-module",
+        kind: RuleKind::Workspace,
+        summary: "Every `.rs` file lies in a Cargo package and is a crate root that Cargo \
+                  finds, or is reached from one through `mod` items, or is a compiled case or \
+                  one of Bazel's two sources.",
+        detail: "A package is a directory of the tree walk whose `Cargo.toml` has a `[package]` \
+                 table, read as the manifest rules read a header (spaces, quotes, a trailing \
+                 comment); the walk is `executable`'s. The roots are `build.rs`, `src/lib.rs`, \
+                 `src/main.rs`, and the `.rs` files and `*/main.rs` of `src/bin/`, `tests/`, \
+                 `benches/` and `examples/`. Every `mod name;` is followed, gated by `cfg` or \
+                 not, to `name.rs` or `name/mod.rs` in the directory its file owns, through \
+                 inline modules too. A crate root and a `mod.rs` own their directory, any other \
+                 `a.rs` owns `a/`. Not followed: `#[path]`, which ADR-20261202-1021 forbids, so \
+                 the file it names is reported; a `mod` inside a function or written by a \
+                 macro; a root that a manifest names with `path`. Spared: the UI cases in \
+                 `lints/ui/`, which their test compiles one by one; the clippy fixtures in \
+                 `xtask/fixtures/clippy/`, which their test compiles as the modules of a crate \
+                 of its own; and Bazel's two sources in `bazel/dylint/`. Any other `.rs` file \
+                 outside a package is reported.",
+        reference: "ADR-20261202-1021",
     },
     Rule {
         id: "parse",
@@ -841,6 +905,19 @@ pub const RULES: &[Rule] = &[
         summary: "Every test starts with a comment that states its goal.",
         detail: "",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
+    },
+    Rule {
+        id: "text-bytes",
+        kind: RuleKind::Workspace,
+        summary: "No text file holds a tab, a carriage return or trailing whitespace, and each \
+                  one that is not empty ends in a newline.",
+        detail: "Reads the bytes of every file of the tree walk (`executable` says which), \
+                 so that a byte that is not UTF-8 hides nothing, but a PNG in `docs/branding/` \
+                 that starts with the PNG signature and the two planted cases in \
+                 `xtask/fixtures/workspace/text-bytes/`. Each line that holds a tab, a carriage \
+                 return or trailing whitespace (an ASCII whitespace byte, or Unicode whitespace) \
+                 is reported on its own line, and a missing final newline at line 0.",
+        reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
         id: "unasserted-function",
@@ -1065,14 +1142,63 @@ pub const PATH_BANS: &[PathBan] = &[PathBan {
 }];
 
 /// Banned macros. Keep the rows sorted by id.
-pub const MACRO_BANS: &[MacroBan] = &[MacroBan {
-    id: "debug-assert-placement",
-    names: &["debug_assert", "debug_assert_eq", "debug_assert_ne"],
-    allowed: &["crates/kernels"],
-    scope: BanScope::Everywhere,
-    message: "`debug_assert!` outside `kernels`; use `assert!`. `debug_assert!` is only for \
-              per-cell checks inside hot loops in `kernels` (ADR-0004)",
-}];
+pub const MACRO_BANS: &[MacroBan] = &[
+    MacroBan {
+        id: "debug-assert-placement",
+        names: &["debug_assert", "debug_assert_eq", "debug_assert_ne"],
+        allowed: &["crates/kernels"],
+        scope: BanScope::Everywhere,
+        message: "`debug_assert!` outside `kernels`; use `assert!`. `debug_assert!` is only for \
+                  per-cell checks inside hot loops in `kernels` (ADR-0004)",
+    },
+    MacroBan {
+        id: "declarative-macro",
+        names: &["macro_rules"],
+        allowed: &[],
+        scope: BanScope::NamiCrates,
+        message: "`macro_rules!` in a nami crate; write a function, a generic or a trait \
+                  instead: a declarative macro hides control flow and data flow from the reader \
+                  and from tidy (ADR-0033)",
+    },
+];
+
+/// A ban on an identifier anywhere in a path or a type: `Rc` in `Rc::new`, `std::rc::Rc<T>`
+/// and `use std::rc::Rc;`. It also applies inside macro invocations, to every identifier there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NameBan {
+    /// Rule identifier, as for [`Rule::id`].
+    pub identifier: &'static str,
+    /// The banned identifiers.
+    pub names: &'static [&'static str],
+    /// Files or directories, relative to the root, where the identifiers are allowed.
+    pub allowed: &'static [&'static str],
+    /// Which files the ban applies to.
+    pub scope: BanScope,
+    /// The violation message: what is wrong, how to fix it, and where the reason is.
+    pub message: &'static str,
+}
+
+/// Banned identifiers. Keep the rows sorted by id.
+pub const NAME_BANS: &[NameBan] = &[
+    NameBan {
+        identifier: "shared-state-cell",
+        names: &["Cell"],
+        allowed: &["crates/alloc-guard"],
+        scope: BanScope::NamiCrates,
+        message: "`Cell` in a nami crate; give the value one owner and pass `&mut` to the code \
+                  that changes it: shared mutable state hides data flow from the reader \
+                  (ADR-0033)",
+    },
+    NameBan {
+        identifier: "shared-state-type",
+        names: &["Arc", "Mutex", "Rc", "RefCell"],
+        allowed: &[],
+        scope: BanScope::NamiCrates,
+        message: "`Rc`, `Arc`, `RefCell` or `Mutex` in a nami crate; give the value one owner \
+                  and pass `&` or `&mut`: shared ownership and shared mutable state hide data \
+                  flow from the reader (ADR-0033)",
+    },
+];
 
 /// A mechanism that the documents promise and nobody has built yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1275,9 +1401,11 @@ pub fn rule_ids_of(kind: RuleKind) -> impl Iterator<Item = &'static str> {
     coded.chain(ban_ids().filter(move |_| kind == RuleKind::Source))
 }
 
-/// The id of every ban, path bans first.
+/// The id of every ban: path bans, then macro bans, then name bans.
 fn ban_ids() -> impl Iterator<Item = &'static str> {
-    PATH_BANS.iter().map(|ban| ban.id).chain(MACRO_BANS.iter().map(|ban| ban.id))
+    let paths = PATH_BANS.iter().map(|ban| ban.id);
+    let macros = MACRO_BANS.iter().map(|ban| ban.id);
+    paths.chain(macros).chain(NAME_BANS.iter().map(|ban| ban.identifier))
 }
 
 #[cfg(test)]
@@ -1285,8 +1413,8 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        BUILT, BanScope, MACRO_BANS, PATH_BANS, PLANNED, REGISTRY_BOUND_RULES, RULES, RuleKind,
-        is_allowed, is_planned, is_registered, rule_ids, rule_ids_of,
+        BUILT, BanScope, MACRO_BANS, NAME_BANS, PATH_BANS, PLANNED, REGISTRY_BOUND_RULES, RULES,
+        RuleKind, is_allowed, is_planned, is_registered, rule_ids, rule_ids_of,
     };
     use crate::tidy::Scope;
 
@@ -1309,8 +1437,10 @@ mod tests {
         assert!(is_sorted_and_unique(&paths), "PATH_BANS must be sorted by id");
         let macros: Vec<&str> = MACRO_BANS.iter().map(|ban| ban.id).collect();
         assert!(is_sorted_and_unique(&macros), "MACRO_BANS must be sorted by id");
+        let names: Vec<&str> = NAME_BANS.iter().map(|ban| ban.identifier).collect();
+        assert!(is_sorted_and_unique(&names), "NAME_BANS must be sorted by id");
         let mut all: Vec<&str> = rule_ids().collect();
-        assert_eq!(all.len(), coded.len() + paths.len() + macros.len());
+        assert_eq!(all.len(), coded.len() + paths.len() + macros.len() + names.len());
         all.sort_unstable();
         assert!(is_sorted_and_unique(&all), "a rule id appears in two tables");
         assert!(!is_sorted_and_unique(&["b", "a"]), "unsorted ids are detected");
@@ -1351,6 +1481,13 @@ mod tests {
             assert!(!ban.names.is_empty(), "`{}` must ban a macro", ban.id);
             assert!(ban.message.contains("; "), "message of `{}` must name the fix", ban.id);
             assert!(ban.message.ends_with(')'), "message of `{}` must cite its reason", ban.id);
+        }
+        for ban in NAME_BANS {
+            let rule_id = ban.identifier;
+            assert!(is_dashed(rule_id), "id `{rule_id}` must be lowercase-dashed");
+            assert!(!ban.names.is_empty(), "`{rule_id}` must ban a name");
+            assert!(ban.message.contains("; "), "message of `{rule_id}` must name the fix");
+            assert!(ban.message.ends_with(')'), "message of `{rule_id}` must cite its reason");
         }
     }
 

@@ -33,7 +33,9 @@ fn pulse(cells: u32) -> Initial {
         .map(|cell| {
             let left = f64::from(cell) / count;
             let right = f64::from(cell + 1) / count;
-            let overlap = end.min(right) - start.max(left);
+            let low = if start > left { start } else { left };
+            let high = if end < right { end } else { right };
+            let overlap = high - low;
             if overlap > 0.0 { overlap * count } else { 0.0 }
         })
         .collect();

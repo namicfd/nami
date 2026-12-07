@@ -28,7 +28,7 @@ use syn::token::{Comma, If};
 use syn::visit::{self, Visit};
 use syn::{Attribute, Block, Expr, Signature, Type, UseTree, Visibility};
 
-use super::registry::{self, MACRO_BANS, PATH_BANS};
+use super::registry::{self, MACRO_BANS, NAME_BANS, PATH_BANS};
 use super::{Scope, Violation, assertions, tokens};
 
 /// Hard limit on physical lines per function, closures included (`TIGER_STYLE.md`).
@@ -94,6 +94,9 @@ const ITERABLE_STEPS_MAX: u32 = 256;
 
 /// Upper bound on the subtrees of one `use` item, so the walk is bounded.
 const USE_TREES_MAX: u32 = 100_000;
+
+/// Upper bound on the `cfg_attr` attributes nested inside one attribute, so the walk is bounded.
+const CONDITIONAL_ATTRIBUTES_MAX: u32 = 1_000;
 
 /// The directory of a crate's integration tests, which are test code as a whole.
 const TESTS_DIRECTORY: &str = "tests";
@@ -328,6 +331,17 @@ impl Visitor<'_> {
         }
     }
 
+    /// Applies [`NAME_BANS`] to one identifier of a path, a type, an import or a macro body.
+    fn check_name(&mut self, name: &Ident) {
+        for ban in NAME_BANS {
+            let is_banned = ban.names.iter().any(|banned| name == banned);
+            let applies = ban.scope.includes(self.scope);
+            if is_banned && applies && !registry::is_allowed(ban.allowed, self.path) {
+                self.report(name.span(), ban.identifier, ban.message);
+            }
+        }
+    }
+
     /// Applies [`MACRO_BANS`] to the name of an invoked macro.
     fn check_macro_name(&mut self, name: &Ident) {
         for ban in MACRO_BANS {
@@ -393,6 +407,11 @@ impl Visitor<'_> {
         }
         for name in found.macro_calls {
             self.check_macro_name(name);
+        }
+        for tree in sequence {
+            if let TokenTree::Ident(name) = tree {
+                self.check_name(name);
+            }
         }
         let literals = found.literals.into_iter().cloned().map(syn::Lit::new);
         for literal in literals {
@@ -710,7 +729,8 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
     }
 
     fn visit_attribute(&mut self, node: &'ast Attribute) {
-        if node.path().is_ident("ignore") && matches!(node.meta, syn::Meta::Path(_)) {
+        let applied = conditionally_applied(node);
+        if is_bare_ignore(&node.meta) || applied.iter().any(is_bare_ignore) {
             let message = "`#[ignore]` without a reason; write `#[ignore = \"why\"]`, or fix the \
                            test (ADR-0006)";
             self.report(node.span(), "ignore-reason", message);
@@ -730,12 +750,18 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         {
             self.check_path_start(&first.ident);
         }
+        for segment in &node.segments {
+            self.check_name(&segment.ident);
+        }
         visit::visit_path(self, node);
     }
 
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         for root in use_roots(&node.tree) {
             self.check_path_start(root);
+        }
+        for name in use_names(&node.tree) {
+            self.check_name(name);
         }
         visit::visit_item_use(self, node);
     }
@@ -1027,6 +1053,67 @@ fn use_roots(tree: &UseTree) -> Vec<&Ident> {
             UseTree::Path(path) => roots.push(&path.ident),
             UseTree::Name(name) => roots.push(&name.ident),
             UseTree::Rename(rename) => roots.push(&rename.ident),
+            UseTree::Glob(_) => {}
+            UseTree::Group(group) => pending.extend(&group.items),
+        }
+    }
+    panic!("a `use` item has more than {USE_TREES_MAX} subtrees");
+}
+
+/// True for `ignore` written without a reason.
+fn is_bare_ignore(meta: &syn::Meta) -> bool {
+    matches!(meta, syn::Meta::Path(path) if path.is_ident("ignore"))
+}
+
+/// The attributes that `attribute` applies through `cfg_attr`, at any depth of nesting: `ignore`
+/// in `#[cfg_attr(miri, ignore)]` and in `#[cfg_attr(miri, cfg_attr(unix, ignore))]`. Empty for
+/// an attribute that is not a `cfg_attr`; a `cfg_attr` whose arguments do not parse adds nothing.
+fn conditionally_applied(attribute: &Attribute) -> Vec<syn::Meta> {
+    let mut pending: Vec<proc_macro2::TokenStream> = Vec::new();
+    if let syn::Meta::List(list) = &attribute.meta
+        && list.path.is_ident("cfg_attr")
+    {
+        pending.push(list.tokens.clone());
+    }
+    let mut applied = Vec::new();
+    for _ in 0..CONDITIONAL_ATTRIBUTES_MAX {
+        let Some(tokens) = pending.pop() else {
+            return applied;
+        };
+        let parser = Punctuated::<syn::Meta, Comma>::parse_terminated;
+        let Ok(arguments) = parser.parse2(tokens) else {
+            continue;
+        };
+        // The first argument is the condition; the rest are the attributes it applies.
+        for meta in arguments.into_iter().skip(1) {
+            if let syn::Meta::List(inner) = &meta
+                && inner.path.is_ident("cfg_attr")
+            {
+                pending.push(inner.tokens.clone());
+            } else {
+                applied.push(meta);
+            }
+        }
+    }
+    panic!("an attribute holds more than {CONDITIONAL_ATTRIBUTES_MAX} nested `cfg_attr`s");
+}
+
+/// Every identifier of a `use` tree: each path segment and each imported name, but not the
+/// new name of a renamed import, which is local.
+fn use_names(tree: &UseTree) -> Vec<&Ident> {
+    let mut pending = vec![tree];
+    let mut names = Vec::new();
+    for _ in 0..USE_TREES_MAX {
+        let Some(subtree) = pending.pop() else {
+            return names;
+        };
+        match subtree {
+            UseTree::Path(path) => {
+                names.push(&path.ident);
+                pending.push(&path.tree);
+            }
+            UseTree::Name(name) => names.push(&name.ident),
+            UseTree::Rename(rename) => names.push(&rename.ident),
             UseTree::Glob(_) => {}
             UseTree::Group(group) => pending.extend(&group.items),
         }
@@ -3295,11 +3382,12 @@ mod tests {
 
     // Goal: `dyn` and function pointer types inside macro tokens and attribute arguments, which
     // `syn` does not parse, are reported as well; a function item's `fn` and a string are not.
+    // The `macro_rules!` cases also fire `declarative-macro`, which is not this test's subject.
     #[test]
     fn kernel_indirection_reads_macro_tokens() {
         let reported = [
             "fn a() { let v = vec![Box::new(f) as Box<dyn Fn(f64) -> f64>]; }",
-            "thread_local! { static H: Cell<Option<fn()>> = Cell::new(None); }",
+            "thread_local! { static H: Slot<Option<fn()>> = Slot::new(None); }",
             "macro_rules! m { () => { fn(f64) -> f64 } }",
             "fn a() { assert!(call(f as unsafe extern \"C\" fn(u32)), \"message\"); }",
             "#[attr(f: fn(u8))]\nstruct S;",
@@ -3307,8 +3395,12 @@ mod tests {
             "#![attr(handler = fn())]",
             "fn a() {\n#[attr(f: fn(u8))]\nlet x = 1;\n}",
         ];
+        let other_than_macros = |text: &str| -> Vec<&'static str> {
+            let fired = rules(text, Scope::Crate);
+            fired.into_iter().filter(|rule| *rule != "declarative-macro").collect()
+        };
         for text in reported {
-            assert_eq!(rules(text, Scope::Crate), ["kernel-indirection"], "{text}");
+            assert_eq!(other_than_macros(text), ["kernel-indirection"], "{text}");
         }
         let silent = [
             "macro_rules! m { ($name:ident) => { fn $name(x: f64) -> f64 { x } } }",
@@ -3321,7 +3413,7 @@ mod tests {
             "#[cfg(test)]\nmod t { #[attr(f: fn(u8))]\nfn a() {} }",
         ];
         for text in silent {
-            assert_eq!(rules(text, Scope::Crate), NONE, "{text}");
+            assert_eq!(other_than_macros(text), NONE, "{text}");
         }
         assert_eq!(rules_at("xtask/src/a.rs", "fn a() { vec![x as Box<dyn T>]; }"), NONE);
     }
@@ -3432,6 +3524,56 @@ mod tests {
         assert_eq!(rules(after_tests, Scope::Kernels), ["kernel-indirection"]);
         let other_condition = "#[cfg(unix)]\nmod m { fn a(f: &dyn Fn()) {} }";
         assert_eq!(rules(other_condition, Scope::Kernels), ["kernel-indirection"]);
+    }
+
+    // Goal: an `ignore` that a `cfg_attr` applies needs a reason too, at any depth of nesting
+    // and in any position after the condition (ADR-0006).
+    #[test]
+    fn ignore_reason_rule_fires_in_conditional_attributes() {
+        let fires = [
+            "#[cfg_attr(miri, ignore)]\nfn a() {}",
+            "#[cfg_attr(miri, inline, ignore)]\nfn a() {}",
+            "#[cfg_attr(all(unix, miri), cfg_attr(test, ignore))]\nfn a() {}",
+            "#[cfg_attr(miri, cfg_attr(unix, cfg_attr(test, ignore)))]\nfn a() {}",
+        ];
+        for text in fires {
+            assert_eq!(rules(text, Scope::Tooling), ["ignore-reason"], "{text}");
+        }
+        let passes = [
+            "#[cfg_attr(miri, ignore = \"slow under Miri\")]\nfn a() {}",
+            "#[cfg_attr(miri, cfg_attr(unix, ignore = \"slow\"))]\nfn a() {}",
+            "#[cfg_attr(ignore, inline)]\nfn a() {}",
+        ];
+        for text in passes {
+            assert_eq!(rules(text, Scope::Tooling), NONE, "{text}");
+        }
+    }
+
+    // Goal: `Rc`, `Arc`, `RefCell`, `Mutex` and `Cell` are banned in nami crates, anywhere in a
+    // path, a type, an import or a macro body; `Cell` is allowed in `crates/alloc-guard` only,
+    // and tooling may use them all (ADR-0033, point 5).
+    #[test]
+    fn shared_state_type_rule_fires() {
+        let fires = [
+            ("use std::rc::Rc;", "shared-state-type"),
+            ("use std::sync::{Arc, Mutex};", "shared-state-type"),
+            ("fn a(x: std::rc::Rc<u8>) {}", "shared-state-type"),
+            ("fn a() { let _ = RefCell::new(1); }", "shared-state-type"),
+            ("fn a() { let _ = vec![Rc::new(1)]; }", "shared-state-type"),
+            ("struct S { count: Cell<u64> }", "shared-state-cell"),
+        ];
+        for (text, rule) in fires {
+            let fired = rules_at("crates/solver/src/fixture.rs", text);
+            assert!(fired.contains(&rule), "`{text}` must fire {rule}, fired {fired:?}");
+        }
+        let cell = "use std::cell::Cell;";
+        assert_eq!(rules_at("crates/alloc-guard/src/lib.rs", cell), NONE, "alloc-guard's Cell");
+        let arc = "use std::sync::Arc;";
+        let fired = rules_at("crates/alloc-guard/src/lib.rs", arc);
+        assert!(fired.contains(&"shared-state-type"), "alloc-guard is exempt from Cell only");
+        assert_eq!(rules_at("xtask/src/fixture.rs", "use std::rc::Rc;"), NONE, "tooling");
+        let lookalikes = "use crate::{CellIndex, CellPosition};\nfn rc() {}";
+        assert_eq!(rules_at("crates/solver/src/fixture.rs", lookalikes), NONE, "other names");
     }
 
     // Goal: `#[ignore]` needs a reason.

@@ -1,0 +1,9 @@
+// path: xtask/src/example.rs
+//! Tooling may share state between threads: the ban covers nami's crates only.
+
+use std::sync::{Arc, Mutex};
+
+/// The findings that the worker threads collect.
+struct Findings {
+    found: Arc<Mutex<Vec<String>>>,
+}

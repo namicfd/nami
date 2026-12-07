@@ -17,9 +17,80 @@ pub fn sqrt(value: f64) -> f64 {
     root
 }
 
+/// The smaller of two finite values, `first` when they compare equal.
+///
+/// `f64::min` is banned (ADR-0033, point 5): it returns the other argument for a NaN, which hides
+/// the NaN, and may return either zero for `+0.0` and `-0.0`. This one asserts that both
+/// arguments are finite, and returns `first` for equal arguments, so `min(-0.0, 0.0)` is `-0.0`
+/// and `min(0.0, -0.0)` is `+0.0` on every platform.
+///
+/// # Symmetric
+///
+/// The smaller of two values is the same value whichever comes first. The order only picks which
+/// of two equal arguments is returned, `+0.0` or `-0.0`, and that choice is the caller's.
+#[must_use]
+pub fn min(first: f64, second: f64) -> f64 {
+    assert!(first.is_finite(), "min's first argument must be finite, got {first}");
+    assert!(second.is_finite(), "min's second argument must be finite, got {second}");
+    if second < first { second } else { first }
+}
+
+/// The larger of two finite values, `first` when they compare equal.
+///
+/// `f64::max` is banned (ADR-0033, point 5), for the reasons [`min`] gives. This one asserts that
+/// both arguments are finite, and returns `first` for equal arguments, so `max(-0.0, 0.0)` is
+/// `-0.0` and `max(0.0, -0.0)` is `+0.0` on every platform.
+///
+/// # Symmetric
+///
+/// The larger of two values is the same value whichever comes first. The order only picks which
+/// of two equal arguments is returned, `+0.0` or `-0.0`, and that choice is the caller's.
+#[must_use]
+pub fn max(first: f64, second: f64) -> f64 {
+    assert!(first.is_finite(), "max's first argument must be finite, got {first}");
+    assert!(second.is_finite(), "max's second argument must be finite, got {second}");
+    if second > first { second } else { first }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::sqrt;
+    use super::{max, min, sqrt};
+
+    // Goal: for two equal zeros, the result is the first argument, bit for bit, so that the sign
+    // of a zero result does not depend on the platform (ADR-0033, point 5).
+    #[test]
+    fn max_of_equal_zeros_is_the_first_argument() {
+        let (positive, negative) = (0.0_f64.to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(max(0.0, -0.0).to_bits(), positive, "max(+0, -0) is +0");
+        assert_eq!(max(-0.0, 0.0).to_bits(), negative, "max(-0, +0) is -0");
+        assert_eq!(min(0.0, -0.0).to_bits(), positive, "min(+0, -0) is +0");
+        assert_eq!(min(-0.0, 0.0).to_bits(), negative, "min(-0, +0) is -0");
+    }
+
+    // Goal: unequal arguments give the smaller and the larger, whichever comes first.
+    #[test]
+    fn min_and_max_select_by_value() {
+        assert_eq!(min(1.5, -2.0).to_bits(), (-2.0_f64).to_bits(), "the second is smaller");
+        assert_eq!(min(-2.0, 1.5).to_bits(), (-2.0_f64).to_bits(), "the first is smaller");
+        assert_eq!(max(1.5, -2.0).to_bits(), 1.5_f64.to_bits(), "the first is larger");
+        assert_eq!(max(-2.0, 1.5).to_bits(), 1.5_f64.to_bits(), "the second is larger");
+    }
+
+    // Goal: a NaN argument fails at the call, instead of vanishing as `f64::max` lets it.
+    #[test]
+    #[should_panic(expected = "max's second argument must be finite")]
+    fn max_rejects_nan() {
+        let larger = max(1.0, f64::NAN);
+        unreachable!("max must panic, not return {larger}");
+    }
+
+    // Goal: an infinite argument fails too: a kernel's values are finite.
+    #[test]
+    #[should_panic(expected = "min's first argument must be finite")]
+    fn min_rejects_infinity() {
+        let smaller = min(f64::NEG_INFINITY, 1.0);
+        unreachable!("min must panic, not return {smaller}");
+    }
 
     // Goal: exact squares give exact roots (IEEE sqrt is correctly rounded).
     #[test]

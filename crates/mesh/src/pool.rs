@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(pool.take(geometry()), Ok(BlockIndex::new(1)));
         let position = RowPosition { along_y: CellIndex::new(0), along_z: CellIndex::new(0) };
         let (build, new_storage): (&str, fn(&f64) -> bool) = if cfg!(debug_assertions) {
-            ("checked", |value| value.is_nan())
+            ("checked", |value| value.to_bits() == f64::NAN.to_bits())
         } else {
             ("release", |value| value.to_bits() == 0)
         };

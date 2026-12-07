@@ -1,0 +1,8 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> docs/notes.md <==
+A list:
+
+	- indented with a tab

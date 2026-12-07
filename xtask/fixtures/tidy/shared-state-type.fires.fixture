@@ -1,0 +1,11 @@
+// path: crates/solver/src/example.rs
+//! A mesh with shared owners, and a lock around its cell count.
+
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+/// A run that shares its mesh.
+struct Run {
+    mesh: Rc<std::cell::RefCell<[f64; 4]>>,
+    cells: Arc<Mutex<u32>>,
+}

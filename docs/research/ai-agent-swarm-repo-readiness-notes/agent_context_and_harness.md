@@ -228,7 +228,7 @@ Cursor mirrors the rules model with `.mdc` frontmatter, and Codex relies mainly 
   - assertion density, via a custom script counting `assert!`/`debug_assert!` per fn;
   - no allocation after init, via a counting global allocator in tests;
   - bounded loops, which are harder to check.
-  
+
   Put these in CI and linters with remediation messages, per OpenAI's approach, rather than in prose.
 
 ### Gaps

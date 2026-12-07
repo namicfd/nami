@@ -9,6 +9,7 @@
 //! The local Lax-Friedrichs (LLF, or Rusanov) flux is implemented once, for every system with
 //! wave-speed bounds (ADR-0037, point 2).
 
+use crate::math;
 use crate::system::{EquationSystem, WaveSpeedBounds};
 
 /// The numerical flux at a face for the equation system `E`.
@@ -37,7 +38,7 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
         debug_assert!(speeds.slowest.is_finite(), "the fan's slowest bound must be finite");
         debug_assert!(speeds.fastest.is_finite(), "the fan's fastest bound must be finite");
         debug_assert!(speeds.slowest <= speeds.fastest, "the fan's bounds must be ordered");
-        let speed = speeds.slowest.abs().max(speeds.fastest.abs());
+        let speed = math::max(speeds.slowest.abs(), speeds.fastest.abs());
         debug_assert!(
             speed >= E::signal_speed_max(left, parameters),
             "the LLF speed must bound the left state's signal speed",
@@ -306,8 +307,8 @@ mod tests {
 
     // Goal: a NaN bound is rejected at the face with a message that names it (checked builds).
     // Without the check the ordering check would still fire, but with a message about the
-    // order. `f64::max` drops a NaN and takes the other bound, so a build without checks
-    // computes the flux from that bound alone.
+    // order. A build without debug checks still panics, in `math::max`, whose assertion that its
+    // arguments are finite always runs.
     #[test]
     #[should_panic(expected = "the fan's slowest bound must be finite")]
     fn a_nan_bound_is_rejected() {
