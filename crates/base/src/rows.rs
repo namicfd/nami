@@ -375,7 +375,8 @@ mod tests {
     }
 
     // Goal: a block's variables hold its cells once each, ghost cells included, and no value
-    // more.
+    // more. Method: compare `values` for one and three variables with the 6 × 4 × 5 cells of
+    // `shape()` times the variables.
     #[test]
     fn the_values_are_the_cells_once_per_variable() {
         let block = shape();
