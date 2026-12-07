@@ -125,7 +125,8 @@ reach a doc example. taskui has no doc example, and `taskui_has_no_doc_example`
 (`xtask/tests/bazel_hermetic.rs`) keeps it so: it fails on what rustdoc could run as one (a
 fenced or indented code block in a line doc comment, a block doc comment, or an attribute that
 sets `doc`, also inside `cfg_attr` and split over lines), which would render with the host's
-driver and fonts, until #625 gives the doc test the pinned ones.
+driver and fonts, until #625 gives the doc test the pinned ones (ADR-20261207-0215,
+Consequences).
 
 A build script's output reaches the library, the binary and the integration tests, as cargo's
 does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
@@ -355,7 +356,7 @@ or a pin changes:
     checks; on macOS the base is the image's BSD programs and bash 3.2, and also git;
   - on Linux, git, from the Ubuntu packages of `@test_tools` (`bazel/debs.bzl`), with the
     libraries it needs beyond glibc. Its http, ftp and imap helpers, which load libcurl, are
-    left out, so git over those fails. On macOS git is the image's, a known gap (#606);
+    left out, so git over those fails. On macOS git is the image's, a known gap (#606; ADR-20261206-1406, point 5);
   - rustup 1.29.3 (`@rustup`, `@rustup_macos`) and its proxies (`cargo`, `rustc`, `rustfmt`,
     `cargo-clippy` and the rest), over a rustup home whose only toolchains are the two that
     rules_rust pins for the host, 1.100.0 (the default) and nightly-2026-08-20
@@ -367,12 +368,17 @@ or a pin changes:
     known gap, which the task `hermetic-c-toolchain` closes by pinning gcc, binutils and
     libc6-dev for the build and the tests together. On macOS it is the image's
     `/usr/bin/clang`, since rules_cc's compiler there is a relative path to a wrapper script
-    that the test's files do not hold: a known gap (#617). The wrapper fails when the compiler
+    that the test's files do not hold: a known gap (#617; ADR-20261206-1406, point 4). The wrapper fails when the compiler
     is no executable file.
 
 `unit_test` runs all but 6 unit tests over the tooling files, never crate code;
 `unit_test_tree` runs those 6, which read the whole checkout. `xtask/tests/bazel_hermetic.rs`
-tests the wrappers themselves, with fake trees and links to only base programs on `PATH`.
+tests the wrappers themselves, on Linux, with fake trees and links to only base programs on
+`PATH`. On Linux and macOS it also holds the guard of ADR-20261207-0215,
+`no_test_reads_the_host_environment`: no rule, flag or tag lets a test read the host's
+environment, and every test runs through one of the wrappers. Its data is the walked tree
+(`//:walked`), so that it reads a new Starlark file, script or workflow without an edit of
+`xtask/BUILD.bazel`.
 
 ## dylint
 
@@ -417,13 +423,21 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 ## Known limits
 
-- **Not hermetic:** taskui's doc test, which gets none of the pinned driver and fonts (#625):
-  `taskui_has_no_doc_example` keeps taskui free of anything rustdoc could run as a doc example
-  instead. Also the git fetches of `@crate_sources` (the host's `git`; integrity
-  from the commit hash), `task_passes`'s `cc` and every Rust link action of the build (the
-  host's gcc, binutils and C library files, until the task `hermetic-c-toolchain`), the base,
-  which comes from the machine (`bazel/hermetic.sh`), and on macOS the image's git (#606) and
-  the image's clang as `task_passes`'s `cc` (#617).
+- **Not hermetic** (ADR-20261207-0215, Consequences): taskui's doc test, which gets none of the
+  pinned driver and fonts (#625): `taskui_has_no_doc_example` keeps taskui free of anything
+  rustdoc could run as a doc example instead. Also the git fetches of `@crate_sources` (the
+  host's `git`; integrity from the commit hash), `task_passes`'s `cc` and every Rust link
+  action of the build (the host's gcc, binutils and C library files, until the task
+  `hermetic-c-toolchain`; ADR-20261206-1406, point 4), the base, which comes from the machine
+  (`bazel/hermetic.sh`), and on macOS the image's git (#606; ADR-20261206-1406, point 5) and
+  the image's clang as `task_passes`'s `cc` (#617; ADR-20261206-1406, point 4).
+- **The guard reads text.** `no_test_reads_the_host_environment` (ADR-20261207-0215) scans the
+  Starlark files, `.bazelrc`, the scripts here, the workflows and the composite actions, so a
+  form assembled from pieces gets past it: a tag or flag built by concatenation, a rule loaded
+  under another name, a wrapper's label in a variable, a package reached through a link to a
+  directory. Each takes a deliberate act (ADR-20261202-1638). A `rust_test` or `rust_doc_test`
+  counts as wrapped when its file also defines an `sh_test` that runs a wrapper; the guard
+  does not check that this wrapper runs it.
 - **taskui's tests still read two host directories of the Vulkan loader:** it lists the
   manifests in `/etc/vulkan/implicit_layer.d`, which its version, 1.3.275, has no variable to
   move, and reads `/etc/vulkan/loader_settings.d/vk_loader_settings.json` if it exists.
@@ -435,8 +449,8 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
   Ubuntu 24.04's fails to start.
 - **Bazel's test runner keeps Bazel's `PATH`.** Its own scripts (`test-setup.sh`,
   `generate-xml.sh`) need `bash` and coreutils; the wrappers give the test program its own
-  `PATH` (ADR-20261206-1406). A test rule written without a wrapper is caught in review until
-  the task `hermetic-guard` adds a check.
+  `PATH` (ADR-20261206-1406). A test rule written without a wrapper fails
+  `no_test_reads_the_host_environment` (ADR-20261207-0215, point 3).
 - **crate_universe re-resolves** all three crate sets when `MODULE.bazel`'s `crate` tags change
   (about three minutes, with network). Its cargo fetches git dependencies with libgit2, which
   failed once here with an SSL error on wgpu and left a broken git database in its cargo home
@@ -463,7 +477,9 @@ was 4 to 23; one run that started at 34 was taken again).
 
 Cargo reruns every check every time; its floor is tidy and nextest themselves. A docs edit
 leaves `tidy_sources` and `tidy_documents` cached (the file is in neither), and a crate edit
-leaves `tidy_documents` cached. Before the hermetic environment, the first row reran
+leaves `tidy_documents` cached. The table predates the guard of ADR-20261207-0215: since then
+`bazel_hermetic` reads the walked tree, so a crate edit reruns it too, which takes about a
+second. Before the hermetic environment, the first row reran
 `task_passes_rustup`, which was never cached. On 2026-12-04, `bazel/check-full.sh`, warm, took
 11 s for check and deny and 2 s for dylint; release-checked from cold, 181 s. A fresh output
 base resolves the crates and fetches the toolchains first: about half a minute with warm shared
