@@ -544,8 +544,10 @@ that is also run on short planted texts, one per banned form, each of which must
 - **More forms fail:** a test rule other than `sh_test`, `rust_test` and `rust_doc_test`
   (`rust_test_suite` included), a custom test rule (`test = True`), a `--test_tag_filters`
   without `-run_by_wrapper` or a `.bazelrc` without it, a strategy flag set to `local` or
-  `standalone`, `--incompatible_strict_action_env` turned off, and a bazelrc import of a file
-  the guard does not read. A compiled test counts as "the `data` of such a wrapper" when its
+  `standalone`, a `--modify_execution_info` that adds a banned tag,
+  `--incompatible_strict_action_env` turned off, and a bazelrc `import` or `--bazelrc` flag
+  that names a file the guard does not read. Like `//:walked`, the cargo run leaves out
+  `docs/`. A compiled test counts as "the `data` of such a wrapper" when its
   file also defines an `sh_test` that runs a wrapper; the guard does not check that this
   wrapper runs that test, a known limit the test's module doc names.
 - **`no_test_is_tagged_no_remote` passes from the start:** `hermetic-rust-tools` removed the
