@@ -66,8 +66,9 @@ most pull requests.
   An edit to `task-model/` still does, and also rebuilds xtask.
 - `xtask::json`, `xtask::task::State`, `xtask::task::plan::Task` and the claims listing are
   re-exports of `task-model`'s, so xtask's code and tests use them as before. The git helpers
-  stay private to each package: `task-model`'s runs only the listing's commands, and xtask
-  keeps its own for claiming and its other commands, so an app gets no git plumbing.
+  stay private to each package: `task-model`'s runs the commands of the listing and of the
+  `fetch` and `read_claim` that claiming reuses, and xtask keeps its own for its other git
+  commands, so an app gets no general git plumbing.
 - `task-model`'s own tests run no program: under Bazel they get an empty `PATH`
   (ADR-20261206-1406). The claims listing runs git, so it is tested through xtask's tests
   (`xtask/tests/task_claims.rs`), which get the pinned git.
