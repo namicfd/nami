@@ -6,6 +6,6 @@ name = "demo"
 libm.workspace = true
 kernels = { path = "../kernels" }
 
-# Dev-dependencies are governed by the cargo-deny allow-list, not by tidy.
+# A dev-dependency that is not a tooling crate is left to the cargo-deny allow-list.
 [dev-dependencies]
 proptest = "1"

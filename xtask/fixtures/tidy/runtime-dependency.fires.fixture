@@ -13,3 +13,9 @@ version = "0.9"
 
 [target.'cfg(unix)'.build-dependencies.cc]
 version = "1"
+
+# A tooling crate as a dev-dependency, and a dev-dependency renamed to one.
+[dev-dependencies]
+proptest = "1"
+syn = "2"
+helper = { package = "rustix", version = "1" }
