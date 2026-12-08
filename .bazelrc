@@ -1,5 +1,5 @@
 # Bazel settings shared by every checkout. bazel/README.md maps each config to its `just` recipe.
-# Machine-local settings (caches, job limits, linker) go in the gitignored .bazelrc.local, which
+# Machine-local settings (caches, job limits) go in the gitignored .bazelrc.local, which
 # bazel/bazel.sh writes, or in ~/.bazelrc.
 
 common --enable_bzlmod
@@ -25,6 +25,11 @@ test --test_summary=terse
 
 # The host's operating system adds its own config, build:linux or build:macos.
 common --enable_platform_specific_config
+
+# On Linux, the C toolchain is MODULE.bazel's pinned @c_toolchain (ADR-20261206-1406, point 4):
+# rules_cc detects none from the host, so no host compiler is registered beside it, and a target
+# that the pinned one cannot build fails. macOS keeps the detected one.
+common:linux --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
 
 # .cargo/config.toml: hardware FMA for explicit mul_add (ADR-0005), on every target crate, for
 # x86_64 Linux only, as there. build:linux applies on any Linux host, and x86_64 is the only

@@ -23,7 +23,8 @@ build step and test result by its declared inputs, so it reruns only what an edi
   checkouts, moves them; in the agents' sandbox, `NAMI_AGENT_SANDBOX=1`, a cache in RAM
   is refused); at most
   `NAMI_BAZEL_JOBS` cores (8), a server that exits after 15 minutes idle
-  (`--max_idle_secs=900`), and mold as the linker where installed. Plain `bazel` works too, with your own `~/.bazelrc`.
+  (`--max_idle_secs=900`). It sets no linker: the build links with the pinned C toolchain
+  (`@c_toolchain`), whatever the machine's cargo uses. Plain `bazel` works too, with your own `~/.bazelrc`.
 - **`bazel/sweep.sh [--delete] <cache>...`** lists, and with `--delete` removes, the output
   bases under `<cache>/out` whose checkout no longer exists; `--delete` runs outside the sandbox.
 - Nothing else: Bazel downloads the Rust toolchains, every crate and the tools, each pinned by
@@ -64,7 +65,8 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/cargo_package.bzl` | The macro that makes a package's targets as cargo finds them |
 | `bazel/hermetic.sh` | The hermetic environment every test wrapper sources: the base, the pinned tools, the scratch directory and the copy (ADR-20261206-1406) |
 | `bazel/crate_test.sh` | The wrapper of a crate's unit, integration and doc tests |
-| `bazel/debs.bzl` | `deb_tree`: pinned Ubuntu packages, fetched and extracted into one tree |
+| `bazel/debs.bzl` | `deb_tree`: pinned Ubuntu packages, fetched and extracted into one tree; `deb_c_toolchain`: the C toolchain of such packages, whose `toolchain` target `bazel/BUILD.bazel` defines and `MODULE.bazel` registers |
+| `bazel/c_tool.sh` | Each tool of that C toolchain, as `bin/<tool>`: the pinned gcc and binutils over the packages' own libraries and sysroot |
 | `bazel/rust_tools.bzl` | `rustup_toolchains`: rules_rust's toolchains laid out for a rustup home |
 | `bazel/xtask.bzl`, `bazel/xtask_test.sh` | xtask's tests, each run over its declared files with the pinned tools |
 | `bazel/checks.bzl`, `bazel/checkout_test.sh` | Tidy's three parts, `xtask fmt --check` and cargo deny as tests |
@@ -364,9 +366,8 @@ or a pin changes:
     install another: `RUSTUP_AUTO_INSTALL=0`, and its download addresses do not resolve;
   - cargo-nextest (`@cargo_nextest`, `@cargo_nextest_macos`);
   - for `task_passes` alone, whose nextest links a fixture crate, `cc`. On Linux it is the
-    compiler of Bazel's C toolchain, the host's gcc, which the build links every crate with: a
-    known gap, which the task `hermetic-c-toolchain` closes by pinning gcc, binutils and
-    libc6-dev for the build and the tests together. On macOS it is the image's
+    gcc of the pinned C toolchain, `@c_toolchain`'s `bin/gcc`, which the build links every
+    crate with (see Pins). On macOS it is the image's
     `/usr/bin/clang`, since rules_cc's compiler there is a relative path to a wrapper script
     that the test's files do not hold: a known gap (#617; ADR-20261206-1406, point 4). The wrapper fails when the compiler
     is no executable file.
@@ -409,6 +410,7 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | cargo-nextest | `MODULE.bazel` (`cargo_nextest`, `cargo_nextest_macos`) | each release URL (macOS's is `universal-apple-darwin`), the version `.github/actions/setup` installs; the release publishes no sha256, so download the archive twice, check that both sha256s agree, and pin that one |
 | git and its libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `test_tools`) | a newer snapshot, then each package's `Filename` and `SHA256` from that snapshot's `dists/noble-updates/main/binary-amd64/Packages.xz` (or `noble`'s, `noble-security`'s); a library git newly loads (`readelf -d`, `NEEDED`) gets a package of its own |
 | taskui's driver, fonts and their libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `taskui_tools`) | as for git; the packages are the Depends closure of `mesa-vulkan-drivers`, `libvulkan1`, `libegl1`, `libglvnd0` and `fonts-dejavu-core` but `libc6`, each at its highest version in the snapshot, and `libegl-dev` alone for its link `libEGL.so`; the tree's own `lvp_icd.json` (`files`) copies `api_version` from the new package's `usr/share/vulkan/icd.d/lvp_icd.json`; a driver or layer that a new `mesa-vulkan-drivers` adds is excluded by name |
+| The C toolchain: gcc, binutils and the C library | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `c_toolchain`) | as for git; `packages` are the Depends closure of `gcc-13` and `binutils` but `libc6`, `sysroot_packages` that of `libc6-dev` less those, each at its highest version in the snapshot; a new gcc major version changes the `-13` in `bazel/c_tool.sh` |
 | git dependencies | `Cargo.lock` (commit) | through cargo, as above |
 
 ## What stays on cargo
@@ -427,11 +429,16 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 - **Not hermetic** (ADR-20261207-0215, Consequences): taskui's doc test, which gets none of the
   pinned driver and fonts (#625): `taskui_has_no_doc_example` keeps taskui free of anything
   rustdoc could run as a doc example instead. Also the git fetches of `@crate_sources` (the
-  host's `git`; integrity from the commit hash), `task_passes`'s `cc` and every Rust link
-  action of the build (the host's gcc, binutils and C library files, until the task
-  `hermetic-c-toolchain`; ADR-20261206-1406, point 4), the base, which comes from the machine
+  host's `git`; integrity from the commit hash), the base, which comes from the machine
   (`bazel/hermetic.sh`), and on macOS the image's git (#606; ADR-20261206-1406, point 5) and
-  the image's clang as `task_passes`'s `cc` (#617; ADR-20261206-1406, point 4).
+  the image's C toolchain, which rules_cc detects there, clang as `task_passes`'s `cc`
+  included (#617; ADR-20261206-1406, point 4).
+- **The C toolchain on Linux runs the base and loads glibc.** `bazel/c_tool.sh`, the pinned
+  gcc's and binutils' wrapper, runs the base's `env`, `bash` and `realpath`, which load
+  libraries of the host's; gcc, collect2, `as` and `ld` load the packages' own libraries
+  and, of the host's, only glibc. What a link reads, start files and C library included, is
+  the tree's. A build script that probes the machine (`pkg-config`) still finds what the
+  machine has, as before.
 - **The guard reads text.** `no_test_reads_the_host_environment` (ADR-20261207-0215) scans the
   Starlark files (`*.bzl`, `BUILD.bazel`, `BUILD`), the bazelrcs (`.bazelrc`, `*.bazelrc`), the
   scripts here and below `.github/`, the `justfile`, the workflows and the composite actions,
