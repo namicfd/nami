@@ -21,15 +21,15 @@ fn allocations_are_counted() {
     drop(buffer);
 }
 
-// Goal: a zeroed allocation, as `vec![0; n]` makes, increases the count by exactly one.
-// Method: count around a `vec![0_u8; 16]`.
+// Goal: a zeroed allocation, as `vec![0; n]` makes, increases the count by exactly one and
+// hands out zeroed memory. Method: count around a `vec![0_u8; 16]` and read its bytes.
 #[test]
 fn zeroed_allocations_are_counted() {
     let before = allocations_on_this_thread();
     let buffer = black_box(vec![0_u8; 16]);
     let after = allocations_on_this_thread();
     assert_eq!(after - before, 1, "one zeroed allocation, counted once");
-    drop(buffer);
+    assert!(buffer.iter().all(|byte| *byte == 0), "the memory is zeroed");
 }
 
 // Goal: freeing a block counts exactly one deallocation, and taking the count resets it.
