@@ -272,21 +272,27 @@ fn check_dev_dependencies(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations: Vec<Violation> = Vec::new();
     let mut section = Section::Other;
     let mut header: Vec<String> = Vec::new();
+    // #[gamma::skip(literal.bool_flip, reason = "a value's first line sets it before any read")]
     let mut in_dotted = false;
     let lines = text.lines().zip(continuation_lines(text));
     for (line_index, (untrimmed, continues)) in lines.enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
         let line = untrimmed.trim();
         let mut messages: Vec<String> = Vec::new();
+        // Blank lines and comments say nothing about dependencies.
+        // #[gamma::skip(logical.or_remove_left, reason = "every branch reads nothing on a blank")]
+        let says_nothing = line.is_empty() || line.starts_with('#');
         if !continues && line.starts_with('[') {
             section = section_of(line, &DEV_TABLES);
             header = header_segments(line);
+            // #[gamma::skip(stmt.delete_assign, literal.bool_flip, reason = "set before any read")]
+            // #[gamma::skip(assign_value.default, reason = "the default of a bool is false")]
             in_dotted = false;
             if let Section::Entry(name) = &section {
                 messages = dev_messages(vec![readable_name(name)]);
             }
-        } else if line.is_empty() || line.starts_with('#') {
-            // Blank lines and comments say nothing about dependencies.
+        } else if says_nothing {
+            // Nothing to read.
         } else if section == Section::Table && !continues {
             messages = dev_messages(dev_table_names(line));
         } else if section != Section::Other || (continues && in_dotted) {
@@ -1604,6 +1610,29 @@ mod tests {
         let violations = check_manifest(Path::new("crates/a/Cargo.toml"), manifest, &[]);
         assert!(violations[0].message.starts_with("dev-dependency `syn` is a tooling crate"));
         assert!(violations[0].message.ends_with("(ADR-0001)"), "the message cites the ADR");
+    }
+
+    // Goal: a line is read for a dev-dependency only where it can name one. A comment is not,
+    // even one with a rename; a line that continues a value outside the dependency tables is
+    // not, though it holds a rename or spells a dotted dev-dependency key; a key line after a
+    // dotted one is read as a key of its own. In the table, a line that continues a value is
+    // read for renames only, not as a key, and is no header though it starts with `[`. A whole
+    // table written inline under a header is named with the header's key.
+    #[test]
+    fn dev_dependencies_are_read_only_where_a_line_can_name_one() {
+        assert_eq!(lines("[dev-dependencies]\n# a = { package = \"syn\" }\n"), NONE);
+        let inline = "[target.unix]\ndev-dependencies = { syn = \"2\" }\n";
+        let violations = check_manifest(Path::new("crates/a/Cargo.toml"), inline, &[]);
+        assert_eq!(violations.len(), 1, "the inline table is reported once: {violations:?}");
+        let named = "the dependency table `target.unix.dev-dependencies` is written as one inline";
+        assert!(violations[0].message.starts_with(named), "{}", violations[0].message);
+        assert_eq!(lines("[features]\nx = [\n  \"a\", { package = \"syn\" },\n]\n"), NONE);
+        assert_eq!(lines("a = \"\"\"\ndev-dependencies.syn = \"2\"\n\"\"\"\n"), NONE);
+        assert_eq!(lines("dev-dependencies.a = \"1\"\ndev-dependencies.syn = \"2\"\n"), [2]);
+        let nested = "[dev-dependencies]\na = { features = [\n  [\"x\"],\n], package = \"syn\" }\n";
+        assert_eq!(lines(nested), [4]);
+        let item = "[dev-dependencies]\na = { version = \"1\", features = [\n  \"syn = 1\",\n] }\n";
+        assert_eq!(lines(item), NONE);
     }
 
     // Goal: the tooling table holds every crate of cargo-deny's allow-list but `libm`, so a
