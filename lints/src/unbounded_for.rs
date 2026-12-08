@@ -90,6 +90,12 @@ pub fn check_expr<'tcx>(cx: &LateContext<'tcx>, lint: &'static Lint, expression:
     let typeck_type = cx.typeck_results().expr_ty(into_iter);
     let normalized =
         cx.tcx.try_normalize_erasing_regions(typing_env, ty::Unnormalized::new_wip(typeck_type));
+    // Type checking normalized this type, and the environment after it differs only in revealing
+    // `impl Trait`, whose hidden type type checking proved to meet its bounds. So the type
+    // normalizes in every crate that compiles, and a crate with errors fails whatever the lint
+    // says:
+    // #[gamma::skip(literal.str_to_empty, literal.str_to_xyzzy, reason = "type checking passed")]
+    // #[gamma::skip(stmt.delete_call, reason = "type checking normalized the type")]
     let Ok(iterator) = normalized else {
         // Not shown to end: an unnormalized projection would pass as bounded.
         let message = "`for` over an iterator whose type cannot be normalized, so it was not \
@@ -132,6 +138,9 @@ fn walk<'tcx>(cx: &LateContext<'tcx>, root: Ty<'tcx>) -> Verdict {
     let mut types: Vec<Ty<'tcx>> = vec![root];
     let mut kinds: Vec<(Kind, core::ops::Range<usize>)> = Vec::new();
     for index in 0..types_max {
+        // Only a found type pushes more, so once `types.get(index)` is `None` every later index
+        // is `None` too, and `continue` runs the rest of the loop without effect:
+        // #[gamma::skip(loop.break_to_continue, reason = "no later index finds a type")]
         let Some(&current) = types.get(index) else {
             break;
         };
@@ -172,14 +181,15 @@ fn classify<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> (Kind, Vec<Ty<'tcx>>)
                 return (Kind::Source(did), Vec::new());
             }
             let path = cx.get_def_path(did);
-            let [krate, iter, module, ..] = path.as_slice() else {
+            // A type of `core::iter` is defined in a module below it, so its path has a fourth
+            // segment at least, the last one its name.
+            let [krate, iter, module, .., name] = path.as_slice() else {
                 return (Kind::Bounded, Vec::new());
             };
-            let name = path.last().map_or("", |name| name.as_str());
-            if *krate != sym::core || *iter != sym::iter {
+            let ("core", "iter") = (krate.as_str(), iter.as_str()) else {
                 return (Kind::Bounded, Vec::new());
-            }
-            let kind = match (module.as_str(), name) {
+            };
+            let kind = match (module.as_str(), name.as_str()) {
                 ("sources", "Repeat" | "RepeatWith" | "FromFn" | "Successors")
                 | ("adapters", "Cycle") => return (Kind::Source(did), Vec::new()),
                 ("adapters", "Take") => return (Kind::Bounded, Vec::new()),
