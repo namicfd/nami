@@ -155,12 +155,12 @@ jobs:
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.only != 'macos-gate')
     runs-on: ubuntu-latest
-    # Run side by side, they took 14.6 minutes on a warm local build at f70b540 (the text rule's
-    # 10.6 of them), and over 43 on GitHub's runners, about three times as long. The time grows
-    # with each lint UI case, which the lint diff checks with dylint in a scratch copy of its
-    # own, and with each tidy rule. On the runners it was 14 minutes in early December 2026, and
-    # 20, 30 and over 43 on the nights after. The limit leaves room for that growth. Planting the
-    # cases in a few shared tree copies (#410) is what would bring the time down.
+    # Their time grows with the rules. For each lint UI case, and the probe, the lint diff's
+    # ratchet plants the case in its copy of the tree and runs the head's `cargo xtask dylint`,
+    # which lints the whole workspace. The text rule's ratchet copies the tree for each case of
+    # the tidy corpus, and runs tidy over the whole copy for each firing one, until the cases
+    # share copies (ADR-20261204-1253, point 5). GitHub's runners take about three times as long
+    # as a warm local build, and the limit leaves room above that for new rules.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
