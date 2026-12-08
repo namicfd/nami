@@ -167,12 +167,13 @@ jobs:
   # covers every mutant once in `NIGHTS` nights while no shard runs out of time
   # (ADR-20261202-1025). Two workspaces are mutated: the root workspace, and the lint library
   # `lints/`, its own workspace on a pinned nightly. Each is split into `NIGHTS * per_night`
-  # shards, and each night tests `per_night` of them side by side: night `d` (days since the
-  # cron time of 1970-01-01, modulo `NIGHTS`) tests shards `d * per_night` to
+  # shards, and each night tests `per_night` of them: night `d` (days since the cron time of
+  # 1970-01-01, modulo `NIGHTS`) tests shards `d * per_night` to
   # `d * per_night + per_night - 1`. `per_night` is the fewest that keep every shard at
   # `PER_SHARD` mutants or fewer, and at most `PER_NIGHT_MAX - 1` for the root workspace and 1
-  # for `lints/`, so that the nightly never holds more than `PER_NIGHT_MAX` runners and leaves
-  # the rest to pull requests.
+  # for `lints/`. The shards' matrix runs at most four at once (`max-parallel`), in waves, so
+  # that the nightly never holds more than four runners and leaves the rest to pull requests
+  # and merge groups (ADR-20261208-0623).
   # gamma puts a mutant in a shard by a hash of its identity (`--shard-count`, `--shard-index`),
   # which a merge elsewhere in the code does not change. When the count crosses a multiple of
   # `NIGHTS * PER_SHARD`, the number of shards changes, and the week of the change may test
@@ -191,15 +192,18 @@ jobs:
       matrix: ${{ steps.count.outputs.matrix }}
     env:
       NIGHTS: 7
-      # A first guess, about 3,400 xtask mutants a night: the first nights measure it. In the
-      # trial a mutant took 0.57 to 1.4 seconds under libtest, and a shard's cold build takes
-      # some minutes more. A shard that runs out of its 185 minutes says so. Lowering this helps
-      # only a workspace below its cap of shards a night; at the cap, raise `PER_NIGHT_MAX` or
-      # `NIGHTS`.
-      PER_SHARD: 1200
-      # At most this many shards a night, one of them for `lints/`. A larger workspace gets
-      # fuller shards, which may run out of time and say so; then raise this or `NIGHTS`.
-      PER_NIGHT_MAX: 4
+      # A shard takes about 60% of its step's 185 minutes on a 5-vCPU home runner, with room
+      # for the suite to grow (ADR-20261208-0623): on 2026-12-07 the cold build and baseline
+      # took about 20 minutes and gamma judged about 6.7 mutants a minute, and gamma's hash
+      # puts up to 4% more than the mean in a shard, so 20 + 590 * 1.04 / 6.7 is about 112
+      # minutes. Lowering this helps only a workspace below its cap of shards a night; at the
+      # cap, raise `PER_NIGHT_MAX` or `NIGHTS`.
+      PER_SHARD: 590
+      # At most this many shards a night, one of them for `lints/`: up to about 49,500 root
+      # mutants, against 30,816 on 2026-12-07. With four at once, 12 workspace shards take about
+      # 6 hours. A larger workspace gets fuller shards, which may run out of time and say so;
+      # then raise this or `NIGHTS`.
+      PER_NIGHT_MAX: 13
       NIGHT_INPUT: ${{ inputs.night }}
     steps:
       - uses: actions/checkout@v7
@@ -273,6 +277,8 @@ jobs:
     timeout-minutes: 200
     strategy:
       fail-fast: false
+      # At most four runners at once; the rest of the night's shards wait for one of them.
+      max-parallel: 4
       matrix: ${{ fromJSON(needs.mutants-full-shards.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
@@ -382,12 +388,31 @@ jobs:
           # point 12).
           cargo fetch --locked
           mkdir -p "$OUT"
+          # gamma prints nothing until it ends (`--progress never`), so every 5 minutes the log
+          # gets a line with the verdicts in gamma's progress log so far, by kind, so that a
+          # shard cut off by the step's limit shows how far it got (ADR-20261208-0623). No
+          # verdict yet means gamma is still building or running the baseline. The line goes
+          # to the step's log, not to `run.log`.
+          target=$(cargo metadata --locked --format-version 1 --no-deps | jq -r .target_directory)
+          (
+            for minutes in $(seq 5 5 185); do
+              sleep 300 > /dev/null 2>&1
+              log=$(find "${target}/cargo-gamma" -name gamma-progress.log 2> /dev/null \
+                | head -n 1) || true
+              verdicts=$( { [ -n "$log" ] && awk '{ print $1 }' "$log" | sort | uniq -c \
+                | awk '{ n += $1; s = s sep $1 " " $2; sep = ", " }
+                  END { if (n) print n " verdicts: " s }'; } || true)
+              echo "gamma after ${minutes} min: ${verdicts:-no verdict yet}"
+            done
+          ) &
+          watcher=$!
           status=0
           cargo gamma run --no-config "${selection[@]}" --whole-test-binaries \
             --shard-count "$SHARDS" --shard-index "$INDEX" --jobs 2 \
             --cargo-arg=--locked --minimum-test-timeout 120 --incremental no \
             --memory off --no-relaunch --progress never --min-score 100 --max-flaky 0 \
             --artifact-dir "$OUT" 2>&1 | tee "$OUT/run.log" || status=$?
+          kill "$watcher" 2> /dev/null || true
           echo "$status" > "$OUT/exit"
           exit "$status"
       - name: Report the shard
@@ -434,11 +459,12 @@ jobs:
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
           if [ -z "$status" ]; then
-            echo "::error::Shard ${LABEL} ran out of its 185 minutes. Its artifact's" \
-              "progress.log lists the verdicts so far: look first for mutants that survived or" \
-              "timed out. If there are none, the shards hold more mutants than fit: raise" \
-              "NIGHTS or PER_NIGHT_MAX, in post-merge.yml (a lower PER_SHARD helps only a" \
-              "workspace below its cap of shards a night)."
+            echo "::error::Shard ${LABEL} ran out of its 185 minutes. The 'gamma after N min'" \
+              "lines in the gamma step's log show how far it got (none: the build or the" \
+              "baseline took the time), and its artifact's progress.log lists the verdicts so" \
+              "far: look first for mutants that survived or timed out. If there are none, the" \
+              "shards hold more mutants than fit: lower PER_SHARD, in post-merge.yml, or, for a" \
+              "workspace at its cap of shards a night, raise PER_NIGHT_MAX or NIGHTS."
             exit 1
           fi
       # gamma writes a failed baseline test's output, as failure.json and diags.json, to
