@@ -193,12 +193,16 @@ jobs:
       matrix: ${{ steps.count.outputs.matrix }}
     env:
       NIGHTS: 7
-      # A shard takes at most about 60% of its step's 185 minutes on a 5-vCPU home runner, with
-      # room for the suite to grow (ADR-20261208-0623): on 2026-12-07 the cold build and
-      # baseline took at most about 20 minutes and gamma judged about 6.7 mutants a minute, and
-      # gamma's hash puts up to 10.2% more than the mean in a shard (56 and 63 shards), so
-      # 20 + 550 * 1.102 / 6.7 is about 110 minutes. Lowering this helps only a workspace below
-      # its cap of shards a night; at the cap, raise `PER_NIGHT_MAX` or `NIGHTS`.
+      # The fullest shard takes about 60% of its step's 185 minutes on a 5-vCPU home runner,
+      # with room for the suite to grow (ADR-20261208-0623). An estimated 20 minutes for the
+      # cold build and baseline (above the 12 to 13 measured on 2026-12-05 and locally); with
+      # it, 2026-12-07 gives about 6.7 mutants a minute; and gamma's hash puts up to 10.2% more
+      # than the mean in a shard (56 and 63 shards), so 20 + 550 * 1.102 / 6.7 is about 110
+      # minutes. On 2026-12-07 one shard stayed in its build or baseline for all 185 minutes,
+      # for a reason not yet known; the gamma step's progress lines show whether the next such
+      # stall is before the first verdict, and which process it is in if that process uses
+      # CPU. Lowering this helps only a workspace below its cap of shards a night; at the cap,
+      # raise `PER_NIGHT_MAX` or `NIGHTS`.
       PER_SHARD: 550
       # At most this many shards a night, one of them for `lints/`: up to about 46,000 root
       # mutants, against 30,816 on 2026-12-07. With four at once, 12 workspace shards take about
@@ -395,7 +399,9 @@ jobs:
           # tested, by verdict, and apart from them the ones withdrawn untested: `skipped` (a
           # directive suppressed it), `unviable` and `notbuilt`. gamma writes the first two once
           # the baseline has passed. No verdict yet means gamma is still building or running the
-          # baseline. The line goes to the step's log, not to `run.log`.
+          # baseline; the line's three busiest processes, with their CPU share and age, tell
+          # which: `rustc` builds, a test binary runs the baseline, and one test binary busy for
+          # a long time spins. The line goes to the step's log, not to `run.log`.
           target=$(cargo metadata --locked --format-version 1 --no-deps | jq -r .target_directory)
           (
             for minutes in $(seq 5 5 185); do
@@ -407,7 +413,9 @@ jobs:
                   $2 !~ /^(skipped|unviable|notbuilt)$/ { n += $1; s = s sep $1 " " $2; sep = ", " }
                   END { if (n || o) printf "%d tested%s%s\n", n, (s ? " (" s ")" : ""),
                     (o ? "; not tested: " o : "") }'; } || true)
-              echo "gamma after ${minutes} min: ${verdicts:-no verdict yet}"
+              busiest=$(ps -eo pcpu=,etimes=,comm= --sort=-pcpu 2> /dev/null | head -n 3 \
+                | awk '{ printf "%s%s %s%% for %ss", sep, $3, $1, $2; sep = ", " }') || true
+              echo "gamma after ${minutes} min: ${verdicts:-no verdict yet}; busiest: ${busiest}"
             done
           ) &
           watcher=$!
