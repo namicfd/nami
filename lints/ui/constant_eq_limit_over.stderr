@@ -1,0 +1,15 @@
+error: `Ord::max` returns an expression of more than 100000 parts, more than the lint reads, so it cannot tell whether the result depends on the operands; split the expression, so a test that compares such values proves nothing; compare the fields, or derive `Ord`
+  --> $DIR/constant_eq_limit_over.rs:141:5
+   |
+LL | /     fn max(self, other: Self) -> Self {
+LL | |         let _ = (self, other);
+LL | |         Outer(
+LL | |         inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),
+...  |
+LL | |     }
+   | |_____^
+   |
+   = note: `#[deny(nami_constant_eq)]` on by default
+
+error: aborting due to 1 previous error
+
