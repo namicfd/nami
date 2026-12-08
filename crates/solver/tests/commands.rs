@@ -234,21 +234,45 @@ fn run_outputs_hold_one_upwind_step_and_periodic_ghosts() {
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
+// Goal: an output that cannot be written ends the run with one `ERROR` line that names it,
+// and a failing status, not a panic. A directory in the place of the second output's file
+// lets the run write the first one and step, then fail to create the second.
+#[test]
+fn run_reports_an_output_it_cannot_write() {
+    let directory = scratch("write-fails");
+    let outputs = directory.join("outputs");
+    let blocked = outputs.join("output-00001.nami");
+    fs::create_dir_all(&blocked).expect("a directory takes the second output's place");
+    let file = directory.join("step.toml");
+    fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval: "0.1" }))
+        .expect("the configuration is written");
+    let path = file.to_str().expect("the path is UTF-8");
+    let (status, report, errors) = command(&["run", path, "--set", "time.end=0.25"]);
+    assert_eq!((status, report.as_str()), (Status::Failure, ""), "the run fails: {errors}");
+    assert!(errors.starts_with("ERROR "), "an error line: {errors}");
+    assert!(errors.contains(&blocked.display().to_string()), "it names the output: {errors}");
+    assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+    assert!(outputs.join("output-00000.nami").is_file(), "the first output is written");
+    assert!(!outputs.join("output-00002.nami").exists(), "the run stops at the failure");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
 // Goal: `check` refuses a value that only `Solver::init` refuses, a mesh with two active axes
 // (the parser takes any cell counts from 1), and one that only the command line reads, an
-// output interval of 0, each with one `ERROR` line that names the file and the key, and it
-// writes nothing: no report, and no output directory.
+// output interval of 0 or below, each with one `ERROR` line that names the file, the key and
+// why, and it writes nothing: no report, and no output directory.
 #[test]
 fn check_reports_a_bad_config_without_running() {
     let directory = scratch("check-bad");
     let outputs = directory.join("outputs");
     let file = directory.join("bad.toml");
     let path = file.to_str().expect("the path is UTF-8");
-    let cases: [(&str, &[&str], &str); 2] = [
-        ("0.25", &["--set", "mesh.cells_y=4"], "mesh.cells_y"),
-        ("0.0", &[], "output.time_interval"),
+    let cases: [(&str, &[&str], &str, &str); 3] = [
+        ("0.25", &["--set", "mesh.cells_y=4"], "mesh.cells_y", "make two axes active"),
+        ("0.0", &[], "output.time_interval", "is not positive"),
+        ("-0.25", &[], "output.time_interval", "is not positive"),
     ];
-    for (interval, overrides, key) in cases {
+    for (interval, overrides, key, reason) in cases {
         fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval }))
             .expect("the configuration is written");
         let arguments: Vec<&str> = ["check", path].iter().chain(overrides).copied().collect();
@@ -257,6 +281,7 @@ fn check_reports_a_bad_config_without_running() {
         assert_eq!(report, "", "check reports nothing on stdout for {key}");
         assert!(errors.starts_with(&format!("ERROR {path}: ")), "it names the file: {errors}");
         assert!(errors.contains(key), "it names the key: {errors}");
+        assert!(errors.contains(reason), "it says why: {errors}");
         assert_eq!(errors.lines().count(), 1, "one line: {errors}");
         assert!(!outputs.exists(), "check creates no output directory");
     }
