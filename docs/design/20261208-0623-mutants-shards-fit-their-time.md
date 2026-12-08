@@ -3,7 +3,8 @@
 - Date: 2026-12-08
 - Deciders: maintainer
 - Amends: ADR-20261202-1025 (point 2, the runners of a night), ADR-20261204-1926 (point 6,
-  the shards a night and `PER_SHARD`)
+  the shards a night and `PER_SHARD`), ADR-20261202-2031 (point 7, the sizing now rests on
+  the home runner's speed)
 - Summary: A nightly `mutants (full)` shard of the root workspace holds 550 mutants or fewer
   on average, so that the fullest takes about 60% of its 185-minute step on a 5-vCPU home
   runner. A night may test up to 12 such shards and the lint library's one, at most four at
@@ -51,6 +52,12 @@ filling a shard close to its limit fails again within days.
 5. **A shard that runs out of time is still fixed by the limits,** as ADR-20261204-1926 point 6
    says: lower `PER_SHARD` while the workspace is below its cap of shards a night, else raise
    `PER_NIGHT_MAX` or `NIGHTS`, in `post-merge.yml`.
+6. **The sizing rests on the home runner's speed.** ADR-20261202-2031 point 7 asks a change
+   that relies on that speed to change it first: this one does, since point 1's numbers come
+   from the home runner. The fallback to GitHub's runners stays: by estimate, a 4-vCPU GitHub
+   runner takes the fullest shard at the cap in about 140 of its 185 minutes, scaling the
+   5-vCPU estimate by 5/4, which no run has measured. A fallback night whose shards run out of
+   time says so, and point 5's limits apply.
 
 ## Enforcement
 
@@ -68,8 +75,9 @@ says so, as before.
   and run out of time, and say so.
 - A night takes longer: up to about 5.5 hours at the cap, holding four runners all that time.
   GitHub starts the scheduled run hours late anyway (ADR-20261202-1025, Evidence).
-- The shards still fit GitHub's runners (ADR-20261202-2031, point 7): at 4 vCPU, the fullest
-  shard at the cap takes about 140 of its 185 minutes.
+- The shards are estimated to still fit GitHub's runners (point 6): at 4 vCPU, scaled from the
+  5-vCPU estimate and not measured, the fullest shard at the cap takes about 140 of its 185
+  minutes.
 - The change of shard count moves mutants between shards, so the first week may test some
   mutants twice and miss others (ADR-20261204-1926, point 6).
 
