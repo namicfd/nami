@@ -419,7 +419,8 @@ fn is_exempt_selection<'tcx>(
 }
 
 /// Upper bound on the nodes that `is_selection` walks, far above the handful in a selection
-/// written by hand. A closure past it is not a selection, so it is reported.
+/// written by hand. A closure whose walk reaches it, 64 nodes or more, is not a selection, so
+/// it is reported.
 const SELECTION_EXPRESSIONS_MAX: u32 = 64;
 
 /// True if the closure with body `body` only selects one of its inputs, as a maximum,
