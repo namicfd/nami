@@ -252,7 +252,9 @@ pub fn is_report_list(written: &syn::Type) -> bool {
     else {
         return false;
     };
-    let plain = path.qself.is_none() && item.qself.is_none() && path.path.leading_colon.is_none();
+    // A qualified type is refused too: syn gives `<T>::Vec` a leading `::`, `<T as Trait>::Vec`
+    // two segments, and a qualified item a path that is no plain ident.
+    let plain = path.path.leading_colon.is_none();
     plain && segment.ident == "Vec" && item.path.is_ident(REPORT)
 }
 
@@ -477,7 +479,7 @@ fn place_name_within(expression: &syn::Expr, max: u32) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::place_name_within;
+    use super::{is_report_list, place_name_within};
 
     // Goal: a chain of as many names as the bound is read, and a longer one is no place.
     #[test]
@@ -485,5 +487,35 @@ mod tests {
         let expression = |text: &str| syn::parse_str::<syn::Expr>(text).expect("an expression");
         assert_eq!(place_name_within(&expression("a.b"), 2).as_deref(), Some("a.b"));
         assert_eq!(place_name_within(&expression("a.b.c"), 2), None);
+    }
+
+    // Goal: exactly `Vec<Violation>` is a report list. A `Vec` of references, tuples or arrays
+    // of reports, or of another type, another or a longer path, a qualified or rooted one, a
+    // second argument, no argument, and a reference to the list are not.
+    #[test]
+    fn only_a_vec_of_violations_is_a_report_list() {
+        let written = |text: &str| syn::parse_str::<syn::Type>(text).expect(text);
+        assert!(is_report_list(&written("Vec<Violation>")), "the report list");
+        let others = [
+            "Vec<&Violation>",
+            "Vec<(Violation,)>",
+            "Vec<[Violation; 2]>",
+            "Vec<'a>",
+            "Vec<Report>",
+            "Vec<report::Violation>",
+            "Vec<<T as Trait>::Violation>",
+            "Vec<<T>::Violation>",
+            "Option<Violation>",
+            "std::vec::Vec<Violation>",
+            "::Vec<Violation>",
+            "<T as Trait>::Vec<Violation>",
+            "<T>::Vec<Violation>",
+            "Vec<Violation, Global>",
+            "Vec",
+            "&Vec<Violation>",
+        ];
+        for other in others {
+            assert!(!is_report_list(&written(other)), "{other} is no report list");
+        }
     }
 }
