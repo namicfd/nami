@@ -322,16 +322,18 @@ fn dev_messages(named: Vec<Result<&str, &str>>) -> Vec<String> {
         .collect()
 }
 
-/// How a `key = value` line outside a dependency table's header reads, when its dotted key
-/// reaches into one of `tables`: the same line as it would read under that table's own header.
+/// How a `key = value` line outside a dependency table's header reads, when its dotted key, or
+/// a top-level key of its inline-table value, reaches into one of `tables`: the same line as it
+/// would read under that table's own header.
 #[derive(Debug, PartialEq, Eq)]
 enum Dotted {
-    /// The key reaches into none of `tables`.
+    /// Neither the key nor a top-level key of its inline-table value reaches into `tables`.
     Outside,
     /// The key names a dependency inside a table, as `dependencies.serde = "1"` does: the line
     /// as it would read under the table's header, `serde = "1"`.
     Line(String),
-    /// The key names a whole table, as `dependencies = { serde = "1" }` does: the table.
+    /// The line writes a whole table as an inline table, as `dependencies = { serde = "1" }`
+    /// and `target.<x> = { dependencies = { ... } }` do: the table.
     Whole(String),
 }
 
@@ -362,8 +364,8 @@ fn dotted_line(header: &[String], line: &str, tables: &[&str]) -> Dotted {
 }
 
 /// Reports a line outside a dependency table's header, read by [`dotted_line`], as
-/// [`report_table_line`] would under the table's header, and returns whether its dotted key
-/// reaches into a dependency table, so that the lines that continue its value are read too.
+/// [`report_table_line`] would under the table's header, and returns whether the line reaches
+/// into a dependency table, so that the lines that continue its value are read too.
 fn report_dotted_line(
     dotted: &Dotted,
     is_allowed: &impl Fn(&str) -> bool,
@@ -1347,6 +1349,8 @@ mod tests {
         assert_eq!(lines(&format!("{linux}.dependencies.serde = \"1\"\n")), [1], "= in a key");
         let under_target = "[target]\n'cfg(target_os = \"linux\")'.dependencies.serde = \"1\"\n";
         assert_eq!(lines(under_target), [2], "= in a key under [target]");
+        let dev_under_target = under_target.replace("dependencies.serde", "dev-dependencies.syn");
+        assert_eq!(lines(&dev_under_target), [2], "= in a dev key under [target]");
         assert_eq!(lines(&format!("{linux}.dev-dependencies.syn = \"2\"\n")), [1]);
         assert_eq!(lines(&format!("{linux}.dependencies = {{ serde = \"1\" }}\n")), [1]);
         let nested = "target.'cfg(unix)' = { dependencies = { serde = \"1\" } }\n";
