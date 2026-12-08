@@ -249,8 +249,9 @@ fn next_token(first: char, text: &str) -> Result<(Token<'_>, &str), String> {
     if length == 0 {
         return Err(format!("`{first}` starts no JSON token"));
     }
-    // Every length above ends before a character: a one-byte punctuation mark, a closing quote,
-    // or the first character that no bare token holds.
+    // Every length above ends on a character boundary: after a one-byte punctuation mark or a
+    // closing quote, before the first character that no bare token holds, or at the end of the
+    // text, where a bare token that runs to it ends.
     let split = text.split_at_checked(length);
     assert!(split.is_some(), "a token ends before a character, or at the end of the text");
     let (literal, rest) = split.unwrap_or_default();
@@ -597,9 +598,9 @@ mod tests {
     #[test]
     fn strings_decode_and_quote() {
         assert_eq!(decode(r#""a\"b\\c\/d\n\tA""#), "a\"b\\c/d\n\tA");
-        assert_eq!(decode(r#""\ud83d\ude00""#), "\u{1F600}");
-        assert_eq!(decode(r#""\ud83dx""#), "\u{FFFD}x");
-        assert_eq!(decode(r#""\ude00""#), "\u{FFFD}");
+        assert_eq!(decode(&format!("\"{}{}\"", escape("d83d"), escape("de00"))), "\u{1F600}");
+        assert_eq!(decode(&format!("\"{}x\"", escape("d83d"))), "\u{FFFD}x");
+        assert_eq!(decode(&format!("\"{}\"", escape("de00"))), "\u{FFFD}");
         for text in ["plain", "quote \" and \\ backslash", "line\nbreak\u{1}", "ü€"] {
             let literal = quote(text);
             assert!(parse(&literal).is_ok(), "{literal} is JSON");
@@ -613,14 +614,48 @@ mod tests {
     #[test]
     fn escapes_and_surrogates_decode_at_their_bounds() {
         assert_eq!(decode(r#""\b\f\r""#), "\u{8}\u{c}\r");
-        assert_eq!(decode(r#""\ud7ff\ue000""#), "\u{d7ff}\u{e000}", "next to the surrogates");
-        assert_eq!(decode(r#""\ud800\udc00\udbff\udfff""#), "\u{10000}\u{10ffff}", "the pairs");
-        assert_eq!(decode(r#""\ud800A""#), "\u{fffd}A", "a plain character");
-        assert_eq!(decode(r#""\ud800\ue000""#), "\u{fffd}\u{e000}", "a unit above the low range");
-        assert_eq!(decode(r#""\ud800\udbff""#), "\u{fffd}\u{fffd}", "two high surrogates");
-        assert_eq!(decode(r#""\udc00\udc00""#), "\u{fffd}\u{fffd}", "two low surrogates");
-        assert_eq!(decode(r#""\ud800\n""#), "\u{fffd}\n", "a high surrogate, then an escape");
-        assert_eq!(decode(r#""a\ud800""#), "a\u{fffd}", "a high surrogate at the end");
+        assert_eq!(
+            decode(&format!("\"{}{}\"", escape("d7ff"), escape("e000"))),
+            "\u{d7ff}\u{e000}",
+            "next to the surrogates"
+        );
+        assert_eq!(
+            decode(&format!(
+                "\"{}{}{}{}\"",
+                escape("d800"),
+                escape("dc00"),
+                escape("dbff"),
+                escape("dfff")
+            )),
+            "\u{10000}\u{10ffff}",
+            "the pairs"
+        );
+        assert_eq!(decode(&format!("\"{}A\"", escape("d800"))), "\u{fffd}A", "a plain character");
+        assert_eq!(
+            decode(&format!("\"{}{}\"", escape("d800"), escape("e000"))),
+            "\u{fffd}\u{e000}",
+            "a unit above the low range"
+        );
+        assert_eq!(
+            decode(&format!("\"{}{}\"", escape("d800"), escape("dbff"))),
+            "\u{fffd}\u{fffd}",
+            "two high surrogates"
+        );
+        assert_eq!(
+            decode(&format!("\"{}{}\"", escape("dc00"), escape("dc00"))),
+            "\u{fffd}\u{fffd}",
+            "two low surrogates"
+        );
+        assert_eq!(
+            decode(&format!("\"{}\\n\"", escape("d800"))),
+            "\u{fffd}\n",
+            "a high surrogate, then an escape"
+        );
+        assert_eq!(
+            decode(&format!("\"a{}\"", escape("d800"))),
+            "a\u{fffd}",
+            "a high surrogate at the end"
+        );
     }
 
     // Goal: a document of one-character tokens and no whitespace needs every pass of the
