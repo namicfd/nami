@@ -7,7 +7,14 @@
 //! is a single binding whose name starts with `_`, and its initialiser is a value of a
 //! `#[must_use]` type (a `Result`, a tuple or array holding one, or any type marked
 //! `#[must_use]`) or the result of a call of a `#[must_use]` function or method. A `let` that a
-//! macro writes is seen too, and so is test code.
+//! macro writes is seen too, and so is test code. So are the `let`s that rustc writes to move the
+//! parameters of an `async` or `gen` function or closure into its body: a parameter `_result:
+//! Result<(), Error>` of one is reported. Some of those reports are false, because rustc names the
+//! binding: a pattern parameter, `(first, second): (Result<(), Error>, u32)`, is reported as
+//! `__arg0`, and a wildcard `_: Result<(), Error>` as `_`, names the code cannot change. All of
+//! them need `async`, which tidy bans outside macro tokens, or `gen`, which tidy cannot parse in a
+//! `gen fn` and which needs a nightly feature that nami's crates, built on the stable toolchain,
+//! do not have.
 //!
 //! # Known gaps
 //!
@@ -16,23 +23,24 @@
 //! - A borrow of a temporary, `let _borrowed = &fallible();`, is not seen: the `Result` lives to
 //!   the end of the scope and is never read, but its type is a reference.
 //! - A binding outside a `let`, such as a match arm `Err(_error) => {}` or a parameter `_result:
-//!   Result<(), Error>`, is not seen.
+//!   Result<(), Error>` of a function or closure that is neither `async` nor `gen`, is not seen.
 //! - A value dropped explicitly is not seen: `let result = fallible(); drop(result);` and
 //!   `drop(fallible())` hand the value to `drop`, so no check reports the error left unread.
 //! - A read that discards the value is not seen: `if fallible().is_ok() {}` reads the `Result` and
 //!   throws the answer away, and no check reports it.
+//! - A known limit, the other way: an `async` function or closure written inside a macro's tokens,
+//!   a `macro_rules!` body or a call such as `vec![..]`, gets past tidy's `async` ban, which does
+//!   not read macro tokens. A pattern or wildcard parameter of one is falsely reported, as `__arg0`
+//!   or `_`.
 
 use clippy_utils::diagnostics::span_lint;
 use clippy_utils::is_must_use_func_call;
 use clippy_utils::ty::opt_must_use_path;
-use rustc_hir::{LetStmt, LocalSource, PatKind};
+use rustc_hir::{LetStmt, PatKind};
 use rustc_lint::{LateContext, Lint};
 
 /// Reports `local` if it binds a `#[must_use]` value to a single name that starts with `_`.
 pub fn check_local(cx: &LateContext<'_>, lint: &'static Lint, local: &LetStmt<'_>) {
-    if !matches!(local.source, LocalSource::Normal) {
-        return;
-    }
     let PatKind::Binding(_, _, ident, None) = local.pat.kind else {
         return;
     };
