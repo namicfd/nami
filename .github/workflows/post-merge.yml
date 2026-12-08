@@ -155,8 +155,13 @@ jobs:
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.only != 'macos-gate')
     runs-on: ubuntu-latest
-    # Both take about 3 minutes on a warm local build; setup and the build add the rest.
-    timeout-minutes: 45
+    # Run side by side, they took 14.6 minutes on a warm local build at f70b540 (the text rule's
+    # 10.6 of them), and over 43 on GitHub's runners, about three times as long. The time grows
+    # with each lint UI case, which the lint diff checks with dylint in a scratch copy of its
+    # own, and with each tidy rule. On the runners it was 14 minutes in early December 2026, and
+    # 20, 30 and over 43 on the nights after. The limit leaves room for that growth. Planting the
+    # cases in a few shared tree copies (#410) is what would bring the time down.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
