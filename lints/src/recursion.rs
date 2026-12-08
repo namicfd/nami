@@ -74,7 +74,8 @@
 //! happens when a callee calls itself with generic arguments that grow with every call. The
 //! types that one dropped value holds are bounded too, and a function whose search meets a
 //! value past that bound is reported in the same way, as is one whose search meets a dropped
-//! value, or a type it holds, that does not normalize: the walk fails closed.
+//! value, or a type it holds, that does not normalize, or whose `Drop` impl does not resolve
+//! because a `where` bound that names `Drop` hides it: the walk fails closed.
 //!
 //! The drops are read from optimized MIR. With the MIR inliner on (opt-level 2 or more, without
 //! incremental builds), a drop inside an inlined function of another crate, such as
