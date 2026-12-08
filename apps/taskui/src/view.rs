@@ -87,3 +87,120 @@ fn state_colour(state: &State) -> u32 {
         State::Blocked(_) => 0x004A_5568,
     }
 }
+
+/// The tests that render; on macOS only the main thread renders, so they are not compiled there.
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    use gpui::{Bounds, point, px, size};
+    use image::Rgba;
+
+    use crate::board::{self, Board, Rect};
+    use crate::headless::{Shot, WINDOW, render};
+
+    /// The colour, as `0x00RRGGBB`, of the device pixel at the logical point `(left, top)`.
+    fn colour_at(shot: &Shot, left: u16, top: u16) -> u32 {
+        let origin = point(px(f32::from(left)), px(f32::from(top)));
+        let device = Bounds::new(origin, size(px(1.0), px(1.0))).to_device_pixels(shot.scale);
+        let column = u32::try_from(device.origin.x.0).expect("a point right of the window's edge");
+        let row = u32::try_from(device.origin.y.0).expect("a point below the window's edge");
+        assert!(column < shot.image.width(), "({left}, {top}) is inside the window");
+        assert!(row < shot.image.height(), "({left}, {top}) is inside the window");
+        let Rgba([red, green, blue, alpha]) = *shot.image.get_pixel(column, row);
+        assert_eq!(alpha, u8::MAX, "the window is opaque at ({left}, {top})");
+        u32::from_be_bytes([0, red, green, blue])
+    }
+
+    // Goal: the board is drawn in its colours: the window's background outside the cards, each
+    // card's background inside it, and its left edge in its state's colour, four states in four
+    // colours. Method: render the fixed board, which has a card in every state, and read pixels
+    // away from the text and the rounded corners: one in the 4-pixel edge, one near the right.
+    #[test]
+    fn cards_are_drawn_in_their_colours() {
+        let fixed = board::fixed();
+        let shot = render(&fixed, WINDOW).expect("the board renders (see headless.rs's tests)");
+        assert_eq!(colour_at(&shot, 2, 2), 0x000D_1017, "the window's background");
+        let mut edges = Vec::new();
+        for (lane, index) in fixed.lanes.iter().zip(0_u16..) {
+            for (card, row) in lane.cards.iter().zip(0_u16..) {
+                let state = board::state_name(&card.state);
+                let edge = match state {
+                    "done" => 0x002F_7D4F,
+                    "claimed" => 0x00B7_791F,
+                    "ready" => 0x002B_6CB0,
+                    "blocked" => 0x004A_5568,
+                    other => unreachable!("a card's state is one of four, not {other}"),
+                };
+                let rect = Board::card(index, row);
+                assert_eq!(rect.height, 48, "a card is 48 pixels high");
+                let middle = rect.top + 24;
+                assert_eq!(colour_at(&shot, rect.left + 1, middle), edge, "a {state} card's edge");
+                let inside = colour_at(&shot, rect.left + rect.width - 16, middle);
+                assert_eq!(inside, 0x001F_2430, "a {state} card's background");
+                edges.push(edge);
+            }
+        }
+        edges.sort_unstable();
+        edges.dedup();
+        assert_eq!(edges.len(), 4, "four states, four edge colours");
+    }
+
+    // Goal: each card covers exactly its place: its first and last column and row are the
+    // card's, and the pixels just outside them the window's background. Method: read the left
+    // and right sides halfway down, and the top and bottom 16 pixels left of the right side,
+    // away from the rounded corners and the text.
+    #[test]
+    fn cards_sit_exactly_in_their_places() {
+        let fixed = board::fixed();
+        let shot = render(&fixed, WINDOW).expect("the board renders (see headless.rs's tests)");
+        let (card, background) = (0x001F_2430, 0x000D_1017);
+        for (lane, index) in fixed.lanes.iter().zip(0_u16..) {
+            for (_, row) in lane.cards.iter().zip(0_u16..) {
+                let rect = Board::card(index, row);
+                let (right, bottom) = (rect.left + rect.width, rect.top + rect.height);
+                let (column, middle) = (right - 16, rect.top + 24);
+                assert_ne!(colour_at(&shot, rect.left, middle), background, "{rect:?}: left");
+                assert_eq!(colour_at(&shot, rect.left - 1, middle), background, "{rect:?}");
+                assert_eq!(colour_at(&shot, right - 1, middle), card, "{rect:?}: right");
+                assert_eq!(colour_at(&shot, right, middle), background, "{rect:?}: right");
+                assert_eq!(colour_at(&shot, column, rect.top), card, "{rect:?}: top");
+                assert_eq!(colour_at(&shot, column, rect.top - 1), background, "{rect:?}: top");
+                assert_eq!(colour_at(&shot, column, bottom - 1), card, "{rect:?}: bottom");
+                assert_eq!(colour_at(&shot, column, bottom), background, "{rect:?}: bottom");
+            }
+        }
+    }
+
+    /// How many pixels inside `rect` have the colour `colour`.
+    fn pixels_of(shot: &Shot, rect: Rect, colour: u32) -> usize {
+        assert!(rect.width > 0, "an area is not empty: {rect:?}");
+        assert!(rect.height > 0, "an area is not empty: {rect:?}");
+        let rows = rect.top..rect.top + rect.height;
+        rows.flat_map(|top| (rect.left..rect.left + rect.width).map(move |left| (left, top)))
+            .filter(|&(left, top)| colour_at(shot, left, top) == colour)
+            .count()
+    }
+
+    // Goal: the text is drawn in its colours: each heading and task ID in the label colour, and
+    // each state word in the note colour. Method: a glyph's solid pixels have the text's colour
+    // exactly, so each heading's area holds pixels of the label colour, and each card's top half
+    // pixels of the label colour, for its task ID, and its bottom half of the note colour, for
+    // its state word below, so that swapped colours fail too.
+    #[test]
+    fn labels_are_drawn_in_their_colours() {
+        let fixed = board::fixed();
+        let shot = render(&fixed, WINDOW).expect("the board renders (see headless.rs's tests)");
+        let (label, note) = (0x00F7_FAFC, 0x00A0_AEC0);
+        for (lane, index) in fixed.lanes.iter().zip(0_u16..) {
+            let heading = Board::heading(index);
+            assert!(pixels_of(&shot, heading, label) > 0, "{}'s heading", lane.plan);
+            for (card, row) in lane.cards.iter().zip(0_u16..) {
+                let area = Board::card(index, row);
+                assert_eq!(area.height, 48, "a card is 48 pixels high");
+                let top = Rect { height: 24, ..area };
+                let bottom = Rect { top: area.top + 24, height: 24, ..area };
+                assert!(pixels_of(&shot, top, label) > 0, "{}'s task ID", card.task);
+                assert!(pixels_of(&shot, bottom, note) > 0, "{}'s state word", card.task);
+            }
+        }
+    }
+}
