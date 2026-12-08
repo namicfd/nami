@@ -259,21 +259,20 @@ fn run_reports_an_output_it_cannot_write() {
 
 // Goal: `check` refuses a value that only `Solver::init` refuses, a mesh with two active axes
 // (the parser takes any cell counts from 1), and one that only the command line reads, an
-// output interval of 0 or below, each with one `ERROR` line that names the file and the key,
-// and it writes nothing: no report, and no output directory. An output interval that is not
-// positive is refused as such.
+// output interval of 0 or below, each with one `ERROR` line that names the file, the key and
+// why, and it writes nothing: no report, and no output directory.
 #[test]
 fn check_reports_a_bad_config_without_running() {
     let directory = scratch("check-bad");
     let outputs = directory.join("outputs");
     let file = directory.join("bad.toml");
     let path = file.to_str().expect("the path is UTF-8");
-    let cases: [(&str, &[&str], &str); 3] = [
-        ("0.25", &["--set", "mesh.cells_y=4"], "mesh.cells_y"),
-        ("0.0", &[], "output.time_interval"),
-        ("-0.25", &[], "output.time_interval"),
+    let cases: [(&str, &[&str], &str, &str); 3] = [
+        ("0.25", &["--set", "mesh.cells_y=4"], "mesh.cells_y", "make two axes active"),
+        ("0.0", &[], "output.time_interval", "is not positive"),
+        ("-0.25", &[], "output.time_interval", "is not positive"),
     ];
-    for (interval, overrides, key) in cases {
+    for (interval, overrides, key, reason) in cases {
         fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval }))
             .expect("the configuration is written");
         let arguments: Vec<&str> = ["check", path].iter().chain(overrides).copied().collect();
@@ -282,9 +281,7 @@ fn check_reports_a_bad_config_without_running() {
         assert_eq!(report, "", "check reports nothing on stdout for {key}");
         assert!(errors.starts_with(&format!("ERROR {path}: ")), "it names the file: {errors}");
         assert!(errors.contains(key), "it names the key: {errors}");
-        if key == "output.time_interval" {
-            assert!(errors.contains("is not positive"), "it says why: {errors}");
-        }
+        assert!(errors.contains(reason), "it says why: {errors}");
         assert_eq!(errors.lines().count(), 1, "one line: {errors}");
         assert!(!outputs.exists(), "check creates no output directory");
     }
