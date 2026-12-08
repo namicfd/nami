@@ -230,4 +230,11 @@ mod tests {
         let initial = Initial::new(Box::new([0.0, 1.0]));
         let _: Problem<'_> = Problem::new(Axis::AlongX, 0.0, Courant(0.5), &initial);
     }
+
+    // Goal: each axis prints as its letter, which a reference's messages name it by.
+    #[test]
+    fn axes_print_as_their_letters() {
+        let names = [Axis::AlongX, Axis::AlongY, Axis::AlongZ].map(|axis| axis.to_string());
+        assert_eq!(names, ["x", "y", "z"], "the axes' names");
+    }
 }
