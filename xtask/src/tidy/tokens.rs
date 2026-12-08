@@ -6,10 +6,10 @@
 //!
 //! Token trees nest. Every walk over tokens here uses an explicit work list with a bound and no
 //! recursion, because the no-recursion lint also checks `xtask` (ADR-0006). The one walk over a
-//! syntax tree, the `assertion-shape` rule's search for `assert!` invocations, goes through
-//! `syn::visit` under the tooling exception that `rust_source` states: the depth is bounded by
-//! the nesting of one file, and the recursion happens inside `syn`. That rule then reads each
-//! condition's tokens.
+//! syntax tree, the `assertion-shape` rule's search for `assert!` and `debug_assert!`
+//! invocations, goes through `syn::visit` under the tooling exception that `rust_source`
+//! states: the depth is bounded by the nesting of one file, and the recursion happens inside
+//! `syn`. That rule then reads each condition's tokens.
 
 use std::path::Path;
 
@@ -155,9 +155,9 @@ impl AssertionShape {
     }
 }
 
-/// The shape problem of an `assert!` whose arguments are `arguments`, if it has one: its
-/// condition is `a == b`, `a != b` or `a && b` at the top. A comparison with a float literal
-/// on either side is no problem here, because `clippy::float_cmp` covers it.
+/// The shape problem of an `assert!` or a `debug_assert!` whose arguments are `arguments`, if
+/// it has one: its condition is `a == b`, `a != b` or `a && b` at the top. A comparison with a
+/// float literal on either side is no problem here, because `clippy::float_cmp` covers it.
 #[must_use]
 pub(crate) fn assertion_shape(arguments: TokenStream) -> Option<AssertionShape> {
     let condition = |input: ParseStream<'_>| {
@@ -212,13 +212,14 @@ pub(crate) fn nested_assertion_shapes(
     found
 }
 
-/// The shape problem of an `assert!` whose arguments `arguments` lie in a macro's tokens, where
-/// metavariables may stand in the condition. Each repetition, at any depth, is written out
-/// twice with its separator, so `$($c)&&+` reads as `($c) && ($c)` and `[$($e),*]` as
-/// `[($e), ($e)]`, and the parser decides the top operator: `assert!($($c)&&+)` is a
-/// conjunction, and `assert!($x || $($c)&&+)` is not. Then a metavariable such as `$a` is read
-/// as the name `a`, so that `assert!($a == $b)` parses: the `$` sign is dropped where the token
-/// printer sets it apart, `$ a`, which leaves literals such as `'$'` alone.
+/// The shape problem of an `assert!` or a `debug_assert!` whose arguments `arguments` lie in
+/// a macro's tokens, where metavariables may stand in the condition. Each repetition, at any
+/// depth, is written out twice with its separator, so `$($c)&&+` reads as `($c) && ($c)`
+/// and `[$($e),*]` as `[($e), ($e)]`, and the parser decides the top operator:
+/// `assert!($($c)&&+)` is a conjunction, and `assert!($x || $($c)&&+)` is not. Then a
+/// metavariable such as `$a` is read as the name `a`, so that `assert!($a == $b)` parses: the
+/// `$` sign is dropped where the token printer sets it apart, `$ a`, which leaves literals such
+/// as `'$'` alone.
 fn macro_assertion_shape(arguments: &TokenStream) -> Option<AssertionShape> {
     let unrolled = unrolled_repetitions(arguments);
     let named = unrolled.replace("$ ", "");
@@ -296,7 +297,8 @@ fn unrolled_repetitions(arguments: &TokenStream) -> String {
         }
     }
     panic!(
-        "more than {TOKEN_GROUPS_MAX} steps, a token or the end of a group each, in an `assert!`"
+        "more than {TOKEN_GROUPS_MAX} steps, a token or the end of a group each, in the \
+         arguments of an `assert!` or a `debug_assert!`"
     );
 }
 
