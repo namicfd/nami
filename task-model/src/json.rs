@@ -4,6 +4,7 @@
 //! (ADR-0006) covers the tooling too. Objects keep their keys in order and reject duplicate keys.
 //! Numbers are kept as their source text; nothing here needs arithmetic on them.
 
+use std::fmt::Write as _;
 use std::str;
 
 /// Deepest nesting of arrays and objects accepted.
@@ -99,8 +100,7 @@ pub fn parse(text: &str) -> Result<Value, Error> {
 /// and any JSON the tooling writes.
 #[must_use]
 pub fn quote(text: &str) -> String {
-    let mut quoted = String::with_capacity(text.len() + 2);
-    quoted.push('"');
+    let mut quoted = String::from('"');
     for character in text.chars() {
         match character {
             '"' => quoted.push_str("\\\""),
@@ -110,10 +110,7 @@ pub fn quote(text: &str) -> String {
             '\t' => quoted.push_str("\\t"),
             control if control < ' ' => {
                 let code = u32::from(control);
-                quoted.push_str("\\u00");
-                for digit in [code.div_euclid(16), code.rem_euclid(16)] {
-                    quoted.push(char::from_digit(digit, 16).expect("a nibble is a hex digit"));
-                }
+                write!(quoted, "\\u{code:04x}").expect("a String takes any text");
             }
             other => quoted.push(other),
         }
@@ -165,35 +162,37 @@ impl Parser<'_> {
     fn document(&mut self) -> Result<Value, String> {
         let mut stack: Vec<Frame> = Vec::new();
         let mut state = State::Value;
-        // Every step either consumes input or completes a container, so this bound is never hit
-        // by valid input; it keeps the loop bounded for any input.
-        let steps_max = 4 * self.bytes.len() + 8;
-        for _ in 0..steps_max {
+        // Each step reads a byte; or is the one step that follows a byte's read, as the first
+        // step inside a container follows its bracket and a value's completion its last byte;
+        // or fails, which ends the parse. So a document of n bytes ends within 2n steps and its
+        // failing one: `[` takes three, its bracket's two and the one that finds no value. A
+        // larger bound is never reached:
+        // #[gamma::skip(literal.int_increment, expr.increment, reason = "a larger bound")]
+        let steps_max = 2 * self.bytes.len() + 1;
+        // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "a larger bound")]
+        let steps = 0..steps_max;
+        for _ in steps {
             state = match state {
                 State::Value => self.value_start(&mut stack)?,
-                State::ArrayStart => self.close_or(&mut stack, b']', State::Value)?,
-                State::ObjectStart => self.close_or(&mut stack, b'}', State::Key)?,
+                State::ArrayStart => self.close_or(&mut stack, b']', State::Value),
+                State::ObjectStart => self.close_or(&mut stack, b'}', State::Key),
                 State::Key => self.key(&mut stack)?,
                 State::AfterValue => self.after_value(&mut stack)?,
                 State::Complete(value) if stack.is_empty() => return self.end(value),
                 State::Complete(value) => {
-                    store(&mut stack, value)?;
+                    // #[gamma::skip(call_result.default, reason = "the call stays; it returns ()")]
+                    store(&mut stack, value);
                     State::AfterValue
                 }
             };
         }
-        Err("JSON document is too complex".to_owned())
+        unreachable!("a document of n bytes ends within 2n + 1 steps")
     }
 
     /// Just after an opening bracket: the matching close, or else `otherwise`.
-    fn close_or(
-        &mut self,
-        stack: &mut Vec<Frame>,
-        closing: u8,
-        otherwise: State,
-    ) -> Result<State, String> {
+    fn close_or(&mut self, stack: &mut Vec<Frame>, closing: u8, otherwise: State) -> State {
         self.skip_whitespace();
-        if self.eat(closing) { close(stack) } else { Ok(otherwise) }
+        if self.eat(closing) { close(stack) } else { otherwise }
     }
 
     /// The top-level value is complete; only whitespace may follow.
@@ -263,7 +262,7 @@ impl Parser<'_> {
             return Ok(if in_array { State::Value } else { State::Key });
         }
         if self.eat(closing) {
-            return close(stack);
+            return Ok(close(stack));
         }
         Err(format!("expected `,` or `{}`", char::from(closing)))
     }
@@ -272,22 +271,25 @@ impl Parser<'_> {
     fn string(&mut self) -> Result<String, String> {
         assert!(self.eat(b'"'), "strings start with a quote");
         let mut decoded = Vec::new();
-        for _ in 0..=self.bytes.len() {
+        // Each read takes one byte or more, or meets the end of the input, after the opening
+        // quote: at most as many reads as the input has bytes. A larger bound is never reached:
+        // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "a larger bound")]
+        let reads = 0..self.bytes.len();
+        for _ in reads {
             let byte = self.next().ok_or("unterminated string")?;
             match byte {
                 b'"' => {
-                    return String::from_utf8(decoded).map_err(|_| "invalid UTF-8".to_owned());
+                    // The input is a `str`, and the closing quote is ASCII, so the bytes hold
+                    // whole characters, of the input and of the escapes.
+                    let text = String::from_utf8(decoded);
+                    return Ok(text.expect("a string holds whole characters"));
                 }
-                b'\\' => {
-                    let character = self.escape()?;
-                    let mut buffer = [0; 4];
-                    decoded.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
-                }
+                b'\\' => decoded.extend_from_slice(self.escape()?.to_string().as_bytes()),
                 0x00..=0x1F => return Err("control character in a string".to_owned()),
                 _ => decoded.push(byte),
             }
         }
-        Err("unterminated string".to_owned())
+        unreachable!("a string ends, or meets the end of the input, within the input's length")
     }
 
     /// Decodes the escape sequence after a backslash in a string.
@@ -323,14 +325,18 @@ impl Parser<'_> {
             return Err("unpaired surrogate in \\u escape".to_owned());
         }
         let code = 0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00);
-        char::from_u32(code).ok_or_else(|| "invalid \\u escape".to_owned())
+        Ok(char::from_u32(code).expect("a surrogate pair codes a character above U+FFFF"))
     }
 
     /// Reads the four hex digits of a `\u` escape as a number.
     fn hex4(&mut self) -> Result<u32, String> {
         let digits = self.bytes.get(self.position..self.position + 4).ok_or("short \\u escape")?;
-        let text = str::from_utf8(digits).map_err(|_| "invalid \\u escape".to_owned())?;
-        let value = u32::from_str_radix(text, 16).map_err(|_| "invalid \\u escape".to_owned())?;
+        // `from_str_radix` takes a leading `+`, which JSON does not.
+        if !digits.iter().all(u8::is_ascii_hexdigit) {
+            return Err("invalid \\u escape".to_owned());
+        }
+        let text = str::from_utf8(digits).expect("hex digits are ASCII");
+        let value = u32::from_str_radix(text, 16).expect("four hex digits are a number");
         self.position += 4;
         Ok(value)
     }
@@ -341,17 +347,17 @@ impl Parser<'_> {
         let _negative = self.eat(b'-');
         if self.eat(b'0') {
             // A leading zero stands alone.
-        } else if self.digits() == 0 {
+        } else if !self.digits() {
             return Err("invalid number".to_owned());
         } else {
             // The integer part was one or more digits, not starting with zero.
         }
-        if self.eat(b'.') && self.digits() == 0 {
+        if self.eat(b'.') && !self.digits() {
             return Err("invalid number: no digits after `.`".to_owned());
         }
         if self.eat(b'e') || self.eat(b'E') {
             let _sign = self.eat(b'+') || self.eat(b'-');
-            if self.digits() == 0 {
+            if !self.digits() {
                 return Err("invalid number: no digits in the exponent".to_owned());
             }
         }
@@ -360,17 +366,16 @@ impl Parser<'_> {
         Ok(String::from_utf8_lossy(text).into_owned())
     }
 
-    /// Consumes a run of ASCII digits and returns how many there were.
-    fn digits(&mut self) -> u32 {
-        let mut count = 0;
-        for _ in 0..=self.bytes.len() {
-            if !self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-                break;
-            }
-            self.position += 1;
-            count += 1;
-        }
-        count
+    /// Consumes a run of ASCII digits, and says whether there was one.
+    fn digits(&mut self) -> bool {
+        let count = self.rest().iter().take_while(|byte| byte.is_ascii_digit()).count();
+        self.position += count;
+        count > 0
+    }
+
+    /// The bytes from the position on.
+    fn rest(&self) -> &[u8] {
+        self.bytes.get(self.position..).expect("the position lies within the input")
     }
 
     /// Consumes the literal `word` (`true`, `false` or `null`) and returns `value` for it.
@@ -385,12 +390,8 @@ impl Parser<'_> {
 
     /// Consumes the JSON whitespace (space, tab, newline, carriage return) at the position.
     fn skip_whitespace(&mut self) {
-        for _ in 0..=self.bytes.len() {
-            if !self.peek().is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r')) {
-                return;
-            }
-            self.position += 1;
-        }
+        let blank = |byte: &&u8| matches!(byte, b' ' | b'\t' | b'\n' | b'\r');
+        self.position += self.rest().iter().take_while(blank).count();
     }
 
     /// Consumes the next byte if it is `expected`, and says whether it did.
@@ -417,40 +418,45 @@ impl Parser<'_> {
     /// The 1-based line of the current position, for error messages.
     fn line(&self) -> u32 {
         let consumed = self.bytes.get(..self.position).unwrap_or(self.bytes);
-        let lines = consumed.split(|&byte| byte == b'\n').count();
-        u32::try_from(lines).unwrap_or(u32::MAX)
+        line_number(consumed.split(|&byte| byte == b'\n').count())
     }
 }
 
+/// The line number of the `lines`th line, capped at `u32::MAX` for a document with more.
+fn line_number(lines: usize) -> u32 {
+    u32::try_from(lines).unwrap_or(u32::MAX)
+}
+
 /// Pops the innermost container, which has just been closed.
-fn close(stack: &mut Vec<Frame>) -> Result<State, String> {
+fn close(stack: &mut Vec<Frame>) -> State {
     let value = match stack.pop() {
         Some(Frame::Array(items)) => Value::Array(items),
-        Some(Frame::Object { members, key: None }) => Value::Object(members),
-        Some(Frame::Object { key: Some(key), .. }) => {
-            return Err(format!("the key \"{key}\" has no value"));
+        Some(Frame::Object { members, key }) => {
+            // A key is followed by a value, which is stored before the next `,` or `}`.
+            assert!(key.is_none(), "an object closes only after its last key's value");
+            Value::Object(members)
         }
         None => unreachable!("close is only called inside a container"),
     };
-    Ok(State::Complete(value))
+    State::Complete(value)
 }
 
 /// Stores a completed value in the innermost container.
-fn store(stack: &mut [Frame], value: Value) -> Result<(), String> {
+fn store(stack: &mut [Frame], value: Value) {
     match stack.last_mut() {
         Some(Frame::Array(items)) => items.push(value),
         Some(Frame::Object { members, key }) => {
-            let name = key.take().ok_or("an object member is missing its key")?;
+            // Inside an object, a value is read only after its key.
+            let name = key.take().expect("an object member's key comes before its value");
             members.push((name, value));
         }
         None => unreachable!("store is only called inside a container"),
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Value, parse, quote};
+    use super::{Value, line_number, parse, quote};
 
     fn string(text: &str) -> Value {
         Value::String(text.to_owned())
@@ -466,6 +472,70 @@ mod tests {
         for text in ["", "# Title\n\n- Found in: #5\n", "\u{7f} \u{1F600} \u{1b}[0m", "\\\"\\"] {
             assert_eq!(parse(&quote(text)), Ok(string(text)), "{text:?}");
         }
+    }
+
+    // Goal: a control character from 0x10 up escapes with its high digit, `1`, and an empty
+    // container may hold whitespace before its close.
+    #[test]
+    fn high_controls_escape_and_empty_containers_hold_whitespace() {
+        assert_eq!(quote("\u{10}\u{1f}"), r#""\u0010\u001f""#);
+        assert_eq!(parse("[ ]"), Ok(Value::Array(Vec::new())), "an array with a space");
+        assert_eq!(parse("{ }"), Ok(Value::Object(Vec::new())), "an object with a space");
+        assert_eq!(parse("[\n]"), Ok(Value::Array(Vec::new())), "an array with a newline");
+        let spaced = Value::Object(vec![("a".to_owned(), Value::Array(vec![Value::Null]))]);
+        assert_eq!(parse("{\"a\" : [null ] }"), Ok(spaced), "space before `:` and `]`");
+    }
+
+    // Goal: the step bound fits the most steps a document takes: two a byte, as `0` and
+    // `[[0]]` take, and one more for a document that fails, as `[` and the empty one do.
+    #[test]
+    fn the_step_bound_is_tight() {
+        assert_eq!(parse("0"), Ok(Value::Number("0".to_owned())), "two steps for one byte");
+        let nested = Value::Array(vec![Value::Array(vec![Value::Number("0".to_owned())])]);
+        assert_eq!(parse("[[0]]"), Ok(nested), "ten steps for five bytes");
+        let empty = parse("").expect_err("the empty document fails");
+        assert!(empty.message.contains("unexpected end"), "in its first step: {empty:?}");
+        let open = parse("[").expect_err("an open array fails");
+        assert!(open.message.contains("unexpected end"), "in its third step: {open:?}");
+    }
+
+    // Goal: an error's line number is capped at `u32::MAX`, so a document with more lines than
+    // a `u32` counts is reported, not a panic.
+    #[test]
+    fn line_numbers_cap_at_the_largest_u32() {
+        assert_eq!(line_number(3), 3, "a line a `u32` counts");
+        assert_eq!(line_number(usize::MAX), u32::MAX, "more lines than a `u32` counts");
+    }
+
+    // Goal: the errors that `invalid_documents_fail` leaves out are reported with their
+    // message, and an error just before a newline is on its own line.
+    #[test]
+    fn more_invalid_documents_fail() {
+        let cases = [
+            ("fals", "expected `false`"),
+            ("nul", "expected `null`"),
+            ("{\"a", "unterminated string"),
+            ("\"\\", "unterminated escape"),
+            ("\"\\udc00\"", "invalid \\u escape"),
+            ("\"\\ud800\\udbff\"", "unpaired surrogate"),
+            ("\"\\ud800\\ue000\"", "unpaired surrogate"),
+            ("\"\\ud83d\\u12\"", "short \\u escape"),
+            ("\"\\u123é\"", "invalid \\u escape"),
+            ("\"\\u+041\"", "invalid \\u escape"),
+        ];
+        for (text, expected) in cases {
+            let error = parse(text).expect_err("invalid JSON fails");
+            assert!(error.message.contains(expected), "{text:?}: {}", error.message);
+        }
+        assert_eq!(parse("-\n").expect_err("no digits").line, 1, "the line of the `-`");
+    }
+
+    // Goal: the surrogate ranges hold at their bounds: the characters just below and above
+    // them, and the lowest and highest pairs.
+    #[test]
+    fn surrogate_bounds_decode() {
+        let text = r#""\ud7ff\ud800\udc00\udbff\udfff\ue000""#;
+        assert_eq!(parse(text), Ok(string("\u{d7ff}\u{10000}\u{10ffff}\u{e000}")));
     }
 
     // Goal: every JSON construct parses to the expected value, nested containers included.
