@@ -277,18 +277,17 @@ struct Found<'tcx> {
     combination: Combination,
 }
 
-/// Upper bound on the ancestors that `lies_within` walks: deeper than any nesting the
-/// compiler accepts.
-const ANCESTORS_MAX: usize = 100_000;
-
 /// True if the node `id` is `ancestor` or lies below it in the HIR.
-// Only assertions call it, and they hold on every crate that compiles, so a weaker check fails
-// none of them, and no HIR is `ANCESTORS_MAX` levels deep:
-// #[gamma::skip(fn_value.bool_true, relational.eq_to_ne, reason = "only assertions call it")]
-// #[gamma::skip(expr.increment, expr.decrement, reason = "only assertions call it")]
+///
+/// The walk is finite: `hir_parent_iter` climbs one parent at a time and ends at the crate
+/// root, so it takes at most as many steps as the HIR is deep.
+// Every call is inside an assertion that holds on every crate that compiles, so returning true
+// changes no result. Testing `!=` also returns true: every `id` passed is a binding or an
+// expression, so it has a parent, and of two distinct nodes at least one is not `ancestor`:
+// #[gamma::skip(fn_value.bool_true, relational.eq_to_ne, reason = "assertions that hold")]
 fn lies_within(tcx: TyCtxt<'_>, id: HirId, ancestor: HirId) -> bool {
-    id == ancestor
-        || tcx.hir_parent_iter(id).take(ANCESTORS_MAX).any(|(parent, _)| parent == ancestor)
+    let parents = tcx.hir_parent_iter(id).map(|(parent, _)| parent);
+    std::iter::once(id).chain(parents).any(|node| node == ancestor)
 }
 
 /// The operand rule: every sum or difference in `body`, closures nested in it included, that
@@ -419,9 +418,9 @@ fn is_exempt_selection<'tcx>(
     }) && is_selection(cx, body)
 }
 
-/// Upper bound on the return positions that `is_selection` checks. A closure past it is not a
-/// selection, so it is reported.
-const SELECTION_EXPRESSIONS_MAX: u32 = 10_000;
+/// Upper bound on the nodes that `is_selection` walks, far above the handful in a selection
+/// written by hand. A closure past it is not a selection, so it is reported.
+const SELECTION_EXPRESSIONS_MAX: u32 = 64;
 
 /// True if the closure with body `body` only selects one of its inputs, as a maximum,
 /// minimum, argmin or argmax does.
@@ -447,10 +446,6 @@ fn is_selection<'tcx>(cx: &LateContext<'tcx>, body: &'tcx Body<'tcx>) -> bool {
     }
     let mut pending = exits.exits;
     pending.push(body.value);
-    // The bound only caps the work, far above any closure written by hand: a bound one higher
-    // or lower differs only for a closure whose walk visits exactly 9,999 or 10,000 nodes.
-    // #[gamma::skip(literal.int_increment, range.exclusive_to_inclusive, reason = "a cap")]
-    // #[gamma::skip(expr.increment, expr.decrement, reason = "a cap, not a threshold")]
     for _ in 0..SELECTION_EXPRESSIONS_MAX {
         let Some(value) = pending.pop() else {
             return true;

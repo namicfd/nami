@@ -1,0 +1,16 @@
+error: naive float sum; use `kernels::reduce::sum_fixed`, or `sum_compensated` for conservation totals (ADR-0005)
+  --> $DIR/float_reduction_selection_bound.rs:76:19
+   |
+LL |       values.iter().fold(f64::INFINITY, |best, &value| {
+   |  ___________________^
+LL | |         if value - best < 0.0 {
+LL | |             match step {
+LL | |                 0 => value,
+...  |
+LL | |     })
+   | |______^
+   |
+   = note: `#[deny(nami_float_reduction)]` on by default
+
+error: aborting due to 1 previous error
+
