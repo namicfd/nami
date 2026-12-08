@@ -1,6 +1,7 @@
 //! The counting allocator sees allocations, and the guard rejects them.
 
 use std::hint::black_box;
+use std::thread;
 
 use alloc_guard::{CountingAllocator, allocations_on_this_thread, assert_no_allocations};
 
@@ -32,7 +33,7 @@ fn zeroed_allocations_are_counted() {
 // not allocated yet reads zero. Method: read the count first thing on a new thread.
 #[test]
 fn a_new_thread_has_made_no_allocations() {
-    let first = std::thread::spawn(allocations_on_this_thread).join();
+    let first = thread::scope(|scope| scope.spawn(allocations_on_this_thread).join());
     assert_eq!(first.ok(), Some(0), "a new thread starts its count at zero");
 }
 
