@@ -57,9 +57,12 @@ This ADR changes no rule. It replaces stale descriptions with what holds since #
      packages of `@c_toolchain`, the build's only C toolchain there. The rest of point 4, on
      macOS's clang (#617) and on the wrapper's check of the compiler, stands.
    - Enforcement, Rule 4's "the gap closes with the task `hermetic-c-toolchain`" now reads: on
-     Linux, `cc_comes_from_the_pinned_c_toolchain` (`xtask/tests/bazel_hermetic.rs`) checks
-     that the build and `xtask_test(cc = True)` use `@c_toolchain` and that no other C
-     toolchain is registered.
+     Linux, `cc_comes_from_the_pinned_c_toolchain` (`xtask/tests/bazel_hermetic.rs`) reads
+     the build's files as text. It checks that `MODULE.bazel` registers `@c_toolchain`'s
+     toolchain and no other C toolchain, that `.bazelrc` adds none and turns rules_cc's detection
+     off, that the Linux `--cc` option in `bazel/xtask.bzl` names the pinned gcc,
+     `@c_toolchain//:bin/gcc`, and that no code line there reads `$(CC)`. Review holds how
+     `xtask_test` forwards `cc` to that option.
    - Consequences, "Until `hermetic-c-toolchain` merges, `task_passes` reads the host's gcc,
      binutils and C library files, as every Rust link action of the build already does." now
      reads: on Linux, `task_passes` and every Rust link action of the build use the pinned
@@ -74,10 +77,11 @@ This ADR changes no rule. It replaces stale descriptions with what holds since #
 ## Enforcement
 
 None new: this ADR changes no rule. `cc_comes_from_the_pinned_c_toolchain` in
-`xtask/tests/bazel_hermetic.rs` holds some of the facts it states: the registration,
-`.bazelrc`'s detection switch, and the `--cc` that `xtask_test(cc = True)` passes. Review
-holds the rest, among them `xtask/BUILD.bazel`'s `LINKING = ["task_passes"]`, which gives
-`task_passes` `cc = True`.
+`xtask/tests/bazel_hermetic.rs` holds some of the facts it states, from the files' text: the
+registration, `.bazelrc`'s detection switch, and the text of `bazel/xtask.bzl`'s Linux `--cc`
+option, the pinned gcc, with no `$(CC)` read there. Review holds the rest, among them how
+`xtask_test` forwards `cc` to that option, and `xtask/BUILD.bazel`'s
+`LINKING = ["task_passes"]`, which gives `task_passes` `cc = True`.
 
 ## Consequences
 
