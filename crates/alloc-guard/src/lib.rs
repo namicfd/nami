@@ -54,21 +54,21 @@ fn record(counter: &'static LocalKey<Cell<u64>>) {
 // block through `dealloc`. A forwarding `realloc` could pass `System` a wrong size, which no
 // native test sees; the default has no size of ours to get wrong.
 unsafe impl GlobalAlloc for CountingAllocator {
-    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
+    // #[gamma::skip(call_result.default, reason = "for record(..): it still runs and returns ()")]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record(&ALLOCATIONS);
         // SAFETY: forwarded unchanged; the caller upholds `GlobalAlloc::alloc`'s contract.
         unsafe { System.alloc(layout) }
     }
 
-    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
+    // #[gamma::skip(call_result.default, reason = "for record(..): it still runs and returns ()")]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record(&ALLOCATIONS);
         // SAFETY: forwarded unchanged; the caller upholds `GlobalAlloc::alloc_zeroed`'s contract.
         unsafe { System.alloc_zeroed(layout) }
     }
 
-    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
+    // #[gamma::skip(call_result.default, reason = "for record(..): it still runs and returns ()")]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         record(&DEALLOCATIONS);
         // SAFETY: forwarded unchanged; the caller upholds `GlobalAlloc::dealloc`'s contract.
@@ -87,11 +87,11 @@ pub fn allocations_on_this_thread() -> u64 {
 /// Number of deallocations made on the current thread since the last call on it, or since it
 /// started; the call resets the count to zero.
 ///
-/// It takes the count rather than reading it, so that a test can check its exact value: a new
-/// thread has already freed blocks in std's start-up code before its own code runs, so a count
-/// since the thread started has no known value. A call made only to reset the count is a use,
-/// so the result is not `#[must_use]`. Meaningful only in a binary whose global allocator is
-/// [`CountingAllocator`].
+/// It takes the count rather than reading it, so that a test can check its exact value: std's
+/// start-up code frees memory on a new thread before the thread's own code runs, as often as
+/// std's version does, so a count since the thread started has no known value. A call made only
+/// to reset the count is a use, so the result is not `#[must_use]`. Meaningful only in a binary
+/// whose global allocator is [`CountingAllocator`].
 pub fn take_deallocations_on_this_thread() -> u64 {
     DEALLOCATIONS.with(Cell::take)
 }
