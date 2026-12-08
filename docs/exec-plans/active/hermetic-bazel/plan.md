@@ -58,9 +58,10 @@ Nothing else. In particular, the test process gets no `PATH`, `HOME`, `RUSTUP_HO
 `CARGO_HOME` from the host, and no directory of the host such as `/usr/bin` on its `PATH`.
 Bazel's own test runner keeps Bazel's `PATH`, which it cannot run without; the wrapper that runs
 the test program gives the program its own (ADR-20261206-1406). A test that links, today only
-`task_passes`, gets the gcc of the pinned C toolchain as `cc` (`hermetic-c-toolchain`). A
-program outside the base and the pinned tools is not found, so the test fails hard and names the
-program. It never falls back to whatever the host has.
+`task_passes`, gets the gcc of the pinned C toolchain as `cc` on Linux (`hermetic-c-toolchain`),
+and the image's `/usr/bin/clang` on macOS, a known gap (#617). A program outside the base and
+the pinned tools is not found, so the test fails hard and names the program. It never falls back
+to whatever the host has.
 
 **No exception, taskui's tests included.** They need a Vulkan driver and fonts, and those
 become pinned inputs too: Mesa's software Vulkan driver (lavapipe), the Vulkan loader, a font
