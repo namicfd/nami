@@ -21,19 +21,31 @@
 # with the start files and libraries above.
 set -euo pipefail
 
-self="$(realpath -- "${BASH_SOURCE[0]}")"
+# Its own path: in Bazel's execution root, as given, relative to the action's directory, so
+# that the headers a compile reports lie below the execution root, where Bazel checks them
+# against the declared files; through bazel/hermetic.sh's `cc` link, which lies outside the
+# repository, resolved.
+self="${BASH_SOURCE[0]}"
+if [[ ! -d "${self%/bin/*}/root" ]]; then
+  self="$(realpath -- "$self")"
+fi
 repository="${self%/bin/*}"
 tool="${self##*/}"
 root="$repository/root"
-[[ -d "$root/usr/bin" && -d "$repository/sysroot/usr/lib" ]] \
+sysroot="$repository/sysroot"
+[[ -d "$root/usr/bin" && -d "$sysroot/usr/lib" ]] \
   || { echo "c_tool.sh: $repository holds no root/ and sysroot/ of the C toolchain" >&2; exit 1; }
+absolute="$root"
+[[ "$absolute" == /* ]] || absolute="$PWD/$absolute"
 
-export LD_LIBRARY_PATH="$root/usr/lib/x86_64-linux-gnu"
-export PATH="$root/usr/bin"
+export LD_LIBRARY_PATH="$absolute/usr/lib/x86_64-linux-gnu"
+export PATH="$absolute/usr/bin"
 case "$tool" in
   gcc | cpp)
-    exec "$root/usr/bin/x86_64-linux-gnu-$tool-13" \
-      "--sysroot=$repository/sysroot" "-B$root/usr/bin/" "$@"
+    # gcc's own headers by the path given here, not by the resolved one gcc finds itself.
+    exec "$root/usr/bin/x86_64-linux-gnu-$tool-13" "--sysroot=$sysroot" "-B$root/usr/bin/" \
+      -nostdinc "-isystem" "$root/usr/lib/gcc/x86_64-linux-gnu/13/include" \
+      "-isystem" "$sysroot/usr/include/x86_64-linux-gnu" "-isystem" "$sysroot/usr/include" "$@"
     ;;
   *)
     exec "$root/usr/bin/x86_64-linux-gnu-$tool" "$@"

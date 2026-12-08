@@ -1,5 +1,5 @@
 # Bazel settings shared by every checkout. bazel/README.md maps each config to its `just` recipe.
-# Machine-local settings (caches, job limits, linker) go in the gitignored .bazelrc.local, which
+# Machine-local settings (caches, job limits) go in the gitignored .bazelrc.local, which
 # bazel/bazel.sh writes, or in ~/.bazelrc.
 
 common --enable_bzlmod

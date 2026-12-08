@@ -334,10 +334,11 @@ fn a_compiler_that_is_missing_fails() {
 
 // Goal: every Rust link on Linux, the build's and a linking test's, uses the pinned C toolchain
 // and no other (ADR-20261206-1406, point 4): `.bazelrc` turns rules_cc's detection of the host's
-// toolchain off on Linux, so that none is registered beside it, and `MODULE.bazel` registers a C
-// toolchain whose tools lie in the repository of pinned Ubuntu packages that `bazel/debs.bzl`'s
-// `deb_c_toolchain` makes, from which `xtask_test(cc = True)` takes its `cc` too. Method: read
-// the files as text.
+// toolchain off on Linux and registers no toolchain of its own, `MODULE.bazel` registers
+// rules_rust's toolchains and one C toolchain, whose tools lie in the repository of pinned
+// Ubuntu packages that `bazel/debs.bzl`'s `deb_c_toolchain` makes, and `xtask_test(cc = True)`
+// passes that repository's gcc as `--cc`, not rules_cc's `$(CC)`. Method: read the files as
+// text.
 #[test]
 fn cc_comes_from_the_pinned_c_toolchain() {
     let root = xtask::workspace_root();
@@ -360,14 +361,21 @@ fn cc_comes_from_the_pinned_c_toolchain() {
         ".bazelrc turns rules_cc's detection of the host's C toolchain off on Linux: \
          `common:linux --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1`"
     );
+    let extra = flag_values(&bazelrc, "--extra_toolchains");
+    assert!(extra.is_empty(), ".bazelrc registers no toolchain beside MODULE.bazel's: {extra:?}");
     let module = read("MODULE.bazel");
     for wanted in [
         r#"deb_c_toolchain = use_repo_rule("//bazel:debs.bzl", "deb_c_toolchain")"#,
         "deb_c_toolchain(\n    name = \"c_toolchain\",",
-        r#"register_toolchains("//bazel:c_toolchain")"#,
     ] {
         assert!(module.contains(wanted), "MODULE.bazel holds `{wanted}`");
     }
+    assert_eq!(
+        registered_toolchains(&module),
+        ["@rust_toolchains//:all", "//bazel:c_toolchain"],
+        "MODULE.bazel registers rules_rust's toolchains and the pinned C toolchain, and no other \
+         C toolchain; a new toolchain of another kind joins this list"
+    );
     let build = read("bazel/BUILD.bazel");
     let toolchain = build
         .split("\ntoolchain(\n")
@@ -383,10 +391,29 @@ fn cc_comes_from_the_pinned_c_toolchain() {
     }
     let xtask = read("bazel/xtask.bzl");
     let compiler = r#"_LINUX_CC = "@c_toolchain//:bin/gcc""#;
-    assert!(
-        xtask.contains(compiler),
-        "a test that links gets the pinned gcc as `cc`: `{compiler}`"
-    );
+    assert!(xtask.contains(compiler), "the Linux `cc` is the pinned gcc: `{compiler}`");
+    let option = r#"["--cc", "$(rootpath {})".format(_LINUX_CC)]"#;
+    assert!(xtask.contains(option), "a test that links gets it as `--cc`: `{option}`");
+    let code = xtask.lines().filter(|line| !line.trim_start().starts_with('#'));
+    let reads_cc = code.filter(|line| line.contains("$(CC)")).collect::<Vec<_>>();
+    assert!(reads_cc.is_empty(), "no test gets rules_cc's `$(CC)` as `--cc`: {reads_cc:?}");
+}
+
+/// The labels that `module`, a `MODULE.bazel`, registers with `register_toolchains`, in order.
+/// Comment lines are not read.
+fn registered_toolchains(module: &str) -> Vec<String> {
+    let lines: Vec<&str> =
+        module.lines().filter(|line| !line.trim_start().starts_with('#')).collect();
+    let code = lines.join("\n");
+    let mut labels = Vec::new();
+    for (start, _) in code.match_indices("register_toolchains(") {
+        let call = &code[start..];
+        let arguments = call.split_once(')').map_or(call, |(inside, _)| inside);
+        labels.extend(arguments.split('"').skip(1).step_by(2).map(str::to_owned));
+    }
+    assert!(!code.is_empty(), "MODULE.bazel holds code");
+    assert!(labels.iter().all(|label| label.contains("//")), "each is a label: {labels:?}");
+    labels
 }
 
 // Goal: a crate's test runs with the empty `PATH`, a doc test with the base's.

@@ -147,6 +147,10 @@ cc_toolchain_config(
     target_libc = "glibc_2.39",
     target_system_name = "x86_64-linux-gnu",
     toolchain_identifier = "nami-gcc-13",
+    cxx_builtin_include_directories = [
+        "%package(//root/usr/lib/gcc/x86_64-linux-gnu/13/include)%",
+        "%package(//sysroot/usr/include)%",
+    ],
     tool_paths = {tool_paths},
     compile_flags = ["-fstack-protector", "-Wall", "-fno-omit-frame-pointer"],
     opt_compile_flags = ["-g0", "-O2", "-DNDEBUG", "-ffunction-sections", "-fdata-sections"],
@@ -180,6 +184,15 @@ cc_toolchain(
 
 def _deb_c_toolchain_impl(rctx):
     _unpack(rctx, rctx.attr.packages, "root")
+
+    # The tools load root/'s libraries first (bazel/c_tool.sh): a glibc there would not match
+    # the host's loader, which runs them.
+    for glibc in ["root/usr/lib/x86_64-linux-gnu/libc.so.6", "root/usr/lib64/ld-linux-x86-64.so.2"]:
+        if rctx.path(glibc).exists:
+            fail("{}: a package of root/ ships glibc's {}; it belongs in sysroot_packages".format(
+                rctx.attr.name,
+                glibc,
+            ))
     _unpack(rctx, rctx.attr.sysroot_packages, "sysroot")
 
     # Ubuntu 24.04's /lib and /lib64 are links into /usr, which libc6-dev's linker scripts
