@@ -43,10 +43,11 @@ This ADR changes no rule. It replaces stale descriptions with what holds since #
      flag to every Rust action": the script adds no linker flag.
 2. **ADR-20261204-1907, point 7,** as ADR-20261207-0215 point 4 worded it: the list of results
    that depend on the image now reads: what build-script probes (`pkg-config`) find, the host's
-   glibc, which the pinned C toolchain's programs load like every program of the build, and on
-   macOS the image's C toolchain and libraries, which rules_cc detects, and its git, base and
-   clang. `mold` leaves the list. The rest of point 7 stands: those results are cached per
-   runner image.
+   glibc, which the pinned C toolchain's programs load like every program of the build, the
+   base's `env`, `bash` and `realpath`, which its wrapper `bazel/c_tool.sh` runs
+   (`bazel/README.md`, Known limits), and on macOS the image's C toolchain and libraries, which
+   rules_cc detects, and its git, base and clang. `mold` leaves the list. The rest of point 7
+   stands: those results are cached per runner image.
 3. **ADR-20261206-1406:**
    - Its Summary's "gets the compiler of Bazel's C toolchain as `cc` until the task
      `hermetic-c-toolchain` pins gcc" now reads: gets the compiler of Bazel's C toolchain as
@@ -62,7 +63,9 @@ This ADR changes no rule. It replaces stale descriptions with what holds since #
    - Consequences, "Until `hermetic-c-toolchain` merges, `task_passes` reads the host's gcc,
      binutils and C library files, as every Rust link action of the build already does." now
      reads: on Linux, `task_passes` and every Rust link action of the build use the pinned
-     gcc, binutils and C library files; their programs load the host's glibc.
+     gcc, binutils and C library files; their programs load the host's glibc, and their
+     wrapper, `bazel/c_tool.sh`, runs the base's `env`, `bash` and `realpath`
+     (`bazel/README.md`, Known limits).
 4. **ADR-20261207-0215, Consequences:** the known gap "the build's C toolchain, which
    `task_passes` gets as `cc`, is the host's until the task `hermetic-c-toolchain` pins gcc" is
    closed on Linux and leaves the list. The gaps on macOS's clang (#617) and on the host's
