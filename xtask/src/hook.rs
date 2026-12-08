@@ -1547,9 +1547,9 @@ mod tests {
         }
     }
 
-    // Goal: the file path is extracted from a PostToolUse payload, with every escape that JSON
-    // has decoded; a `\u` escape that is not four hex digits or names a surrogate, and an escape
-    // cut off by the end of the payload, give no field.
+    // Goal: the file path is extracted from a PostToolUse payload, and a string field decodes
+    // every escape that JSON has; a `\u` escape that is not four hex digits or names a
+    // surrogate, and an escape cut off by the end of the payload, give no field.
     #[test]
     fn string_fields_are_extracted() {
         let payload = concat!(
