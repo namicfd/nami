@@ -279,8 +279,10 @@ fn check_dev_dependencies(relative: &Path, text: &str) -> Vec<Violation> {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
         let line = untrimmed.trim();
         let mut messages: Vec<String> = Vec::new();
-        // Blank lines and comments say nothing about dependencies.
-        // #[gamma::skip(logical.or_remove_left, reason = "every branch reads nothing on a blank")]
+        // Blank lines and comments say nothing about dependencies. Read on, a blank line reports
+        // nothing, and the `in_dotted` that it clears is set again before any read, by the line
+        // that opens the next value.
+        // #[gamma::skip(logical.or_remove_left, reason = "a blank line changes nothing read")]
         let says_nothing = line.is_empty() || line.starts_with('#');
         if !continues && line.starts_with('[') {
             section = section_of(line, &DEV_TABLES);
@@ -1631,8 +1633,11 @@ mod tests {
         assert_eq!(lines("dev-dependencies.a = \"1\"\ndev-dependencies.syn = \"2\"\n"), [2]);
         let nested = "[dev-dependencies]\na = { features = [\n  [\"x\"],\n], package = \"syn\" }\n";
         assert_eq!(lines(nested), [4]);
-        let item = "[dev-dependencies]\na = { version = \"1\", features = [\n  \"syn = 1\",\n] }\n";
-        assert_eq!(lines(item), NONE);
+        let key_like = concat!(
+            "[dev-dependencies]\n",
+            "a = { version = \"1\", features = [\"\"\"\nsyn = \"2\"\n\"\"\"] }\n"
+        );
+        assert_eq!(lines(key_like), NONE, "a line inside a string is no key");
     }
 
     // Goal: the tooling table holds every crate of cargo-deny's allow-list but `libm`, so a
