@@ -1,0 +1,15 @@
+error: `Ord::max` returns the same constant on every path, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `Ord`
+  --> $DIR/constant_eq_limit_at.rs:140:5
+   |
+LL | /     fn max(self, other: Self) -> Self {
+LL | |         let _ = (self, other);
+LL | |         Outer(
+LL | |         inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),
+...  |
+LL | |     }
+   | |_____^
+   |
+   = note: `#[deny(nami_constant_eq)]` on by default
+
+error: aborting due to 1 previous error
+

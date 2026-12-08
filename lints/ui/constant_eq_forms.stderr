@@ -1,0 +1,31 @@
+error: `PartialOrd::partial_cmp` returns the same constant on every path, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialOrd`
+  --> $DIR/constant_eq_forms.rs:22:5
+   |
+LL | /     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+LL | |         let _ = (self, other);
+LL | |         Some(Ordering::Equal)
+LL | |     }
+   | |_____^
+   |
+   = note: `#[deny(nami_constant_eq)]` on by default
+
+error: `Ord::cmp` returns the same constant on every path, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `Ord`
+  --> $DIR/constant_eq_forms.rs:29:5
+   |
+LL | /     fn cmp(&self, other: &Self) -> Ordering {
+LL | |         let _ = (self, other);
+LL | |         Ordering::Less
+LL | |     }
+   | |_____^
+
+error: `PartialEq::eq` returns the same constant on every path, so it gives the same answer for every pair of values, so a test that compares such values proves nothing; compare the fields, or derive `PartialEq`
+  --> $DIR/constant_eq_forms.rs:54:5
+   |
+LL | /     fn eq(&self, other: &Self) -> bool {
+LL | |         let _ = (self, other);
+LL | |         !false
+LL | |     }
+   | |_____^
+
+error: aborting due to 3 previous errors
+
