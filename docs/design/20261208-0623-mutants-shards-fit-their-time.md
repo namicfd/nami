@@ -4,8 +4,9 @@
 - Deciders: maintainer
 - Amends: ADR-20261202-1025 (point 2, the runners of a night), ADR-20261204-1926 (point 6,
   the shards a night and `PER_SHARD`)
-- Summary: A nightly `mutants (full)` shard of the root workspace holds at most 590 mutants,
-  about 60% of its 185-minute step on a 5-vCPU home runner. A night may test up to 12 such
+- Summary: A nightly `mutants (full)` shard of the root workspace holds 550 mutants or fewer
+  on average, so that the fullest takes at most about 60% of its 185-minute step on a 5-vCPU
+  home runner. A night may test up to 12 such
   shards and the lint library's one, at most four at once, so the nightly still holds at most
   four runners. Every 5 minutes the gamma step logs how many verdicts it has so far.
 
@@ -30,7 +31,8 @@ filling a shard close to its limit fails again within days.
 
 1. **A workspace shard fits in about 60% of its step's time.** `PER_SHARD` is set from the last
    measured night so that the fullest shard takes about 60% of the gamma step's 185 minutes on
-   a 5-vCPU home runner: today 590. The step's 185 minutes and the job's 200 stay.
+   a 5-vCPU home runner, counting gamma's hash spread (the fullest shard holds up to 10.2%
+   more than the mean): today 550. The step's 185 minutes and the job's 200 stay.
 2. **More shards a night, at most four at once.** `PER_NIGHT_MAX` allows up to 12 shards of the
    root workspace a night, and 1 for `lints/`. The shards' matrix runs at most four jobs at
    once (`max-parallel: 4`); the others wait for one of the four to end. So the nightly never
@@ -40,9 +42,10 @@ filling a shard close to its limit fails again within days.
    of runners at once.
 3. **The rotation stays seven nights,** as ADR-20261202-1025 decided.
 4. **A shard's progress shows while it runs.** Every 5 minutes, the gamma step logs a line with
-   the minutes so far and the verdicts in gamma's progress log by kind (killed, survived,
-   skipped and so on). No verdict means gamma is still building or running the baseline. The
-   shard's summary on running out of time points to these lines.
+   the minutes so far, the mutants tested by verdict (killed, survived, timed out and so on),
+   and apart from them the ones withdrawn untested (suppressed, `skipped`, and `unviable`),
+   from gamma's progress log. No verdict means gamma is still building or running the
+   baseline. The shard's summary on running out of time points to these lines.
 5. **A shard that runs out of time is still fixed by the limits,** as ADR-20261204-1926 point 6
    says: lower `PER_SHARD` while the workspace is below its cap of shards a night, else raise
    `PER_NIGHT_MAX` or `NIGHTS`, in `post-merge.yml`.
@@ -55,15 +58,16 @@ says so, as before.
 
 ## Consequences
 
-- A night of today's size runs 8 workspace shards and the lints shard in about 4 hours of wall
-  time on four runners, instead of 3 shards that each ran out after 185 minutes. A night now
-  pays 8 cold builds and baselines instead of 3, about 20 minutes each.
-- Up to about 49,500 root mutants fit (12 shards × 7 nights × 590). Past that, shards fill up
+- A night of today's size runs 9 workspace shards (63 in all, 452 to 539 mutants each, at
+  most about 100 minutes) and the lints shard in about 4 hours of wall time on four runners,
+  instead of 3 shards that each ran out after 185 minutes. A night now pays 9 cold builds and
+  baselines instead of 3, 13 to 20 minutes each.
+- Up to about 46,000 root mutants fit (12 shards × 7 nights × 550). Past that, shards fill up
   and run out of time, and say so.
 - A night takes longer: up to about 6 hours at the cap, holding four runners all that time.
   GitHub starts the scheduled run hours late anyway (ADR-20261202-1025, Evidence).
 - The shards still fit GitHub's runners (ADR-20261202-2031, point 7): at 4 vCPU, the fullest
-  shard takes about 130 of its 185 minutes.
+  shard at the cap takes about 140 of its 185 minutes.
 - The change of shard count moves mutants between shards, so the first week may test some
   mutants twice and miss others (ADR-20261204-1926, point 6).
 
@@ -88,10 +92,18 @@ says so, as before.
   to 1,517 unsuppressed mutants a shard (mean 1,467; the fullest is 3.4% over the mean).
   Shard 13/21 judged 1,156 of 1,423, shard 14/21 1,108 of 1,460, and shard 15/21 none of
   1,476, in 185 minutes: 6.0 to 6.25 mutants a minute over the whole step.
+- Smaller shards spread more: at the same commit, 56 shards hold 506 to 606 (mean 550, the
+  fullest 10.1% over it) and 63 shards 452 to 539 (mean 489, 10.2% over).
 - The dispatched run of 2026-12-05 (47523792442), shard 9/21 on a 6-vCPU slot: 1,185 mutants
   judged in 2.2 hours, 120 minutes of them mutant time (the report's durations over
   `--jobs 2`), so about 12 minutes of cold build and baseline.
-- Scaled to 5 vCPU and the larger suite, the build and baseline take about 20 minutes, and the
-  mutants about 6.7 a minute (1,108 in the remaining 165 minutes). A shard of 590 × 1.034 = 610
-  mutants then takes 20 + 610 / 6.7, about 111 minutes: 60% of 185. At today's count the
-  shards hold about 550 each (30,816 over 56), about 105 minutes.
+- Shard 15/21's selection at `f70b540`, run locally as the nightly runs it (`--jobs 2`, held
+  to 5 cores with `taskset`, no compiler cache, on a shared host) up to its first verdict: the
+  cold build took 11.7 minutes, the baseline 49 seconds (1,186 tests in 32 test binaries), and
+  the first verdict came at 12.6 minutes. Its processes held at most 3.9 GB together (the
+  largest, a rustc, 1.8 GB), and its `target/` grew to 6.2 GB. No baseline test spun.
+- So 20 minutes for the build and baseline is an upper bound, and with it the mutants run at
+  about 6.7 a minute (1,108 in the remaining 165 minutes). A full shard at the cap,
+  550 × 1.102 = 606 mutants, then takes 20 + 606 / 6.7, about 110 minutes: 60% of 185. With
+  12.6 minutes instead, the same night gives 6.4 a minute and about 107 minutes. Today's
+  fullest shard, 539, takes about 100.
