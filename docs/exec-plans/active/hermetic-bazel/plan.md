@@ -34,8 +34,8 @@ that choice. Nothing in this plan assumes R2, BuildBuddy or neither. The tasks m
 hermetic, which any of them needs. The cache and executor settings are not part of this plan
 (see Out of scope).
 
-**#545.** This plan is part of #545. The last of its tasks to merge, `hermetic-c-toolchain`, says
-`Fixes #545`.
+**#545.** This plan is part of #545, which is closed. The last of its tasks to merge,
+`hermetic-c-toolchain`, says `Part of #545`.
 
 ## What hermetic means here
 
@@ -630,7 +630,7 @@ tracking-view plan says so.
 
 The PR also reports what an xtask-only edit rebuilds before and after, for example with
 `bazel build //... --explain`. taskui's binary and test binaries must no longer be among them.
-Its description says `Part of #545`; `hermetic-c-toolchain`, which follows, fixes it.
+Its description says `Part of #545`, as does that of `hermetic-c-toolchain`, which follows.
 
 ### hermetic-c-toolchain
 
@@ -672,7 +672,7 @@ too) or the dylint driver cannot use the registered toolchain, the task stops an
 The PR also reports `bazel test //...` passing, `bazel build --config=dylint` passing, the
 targets and test counts before and after, and which programs of the host a link still opens,
 from `strace -f -e trace=execve,openat` on one link action: none outside the base's glibc.
-Its description says `Fixes #545`.
+Its description says `Part of #545`.
 
 **As built.** Where the PR differs from the above:
 
