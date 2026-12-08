@@ -3,7 +3,10 @@
 use std::hint::black_box;
 use std::thread;
 
-use alloc_guard::{CountingAllocator, allocations_on_this_thread, assert_no_allocations};
+use alloc_guard::{
+    CountingAllocator, allocations_on_this_thread, assert_no_allocations,
+    take_deallocations_on_this_thread,
+};
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -27,6 +30,17 @@ fn zeroed_allocations_are_counted() {
     let after = allocations_on_this_thread();
     assert_eq!(after - before, 1, "one zeroed allocation, counted once");
     assert!(buffer.iter().all(|byte| *byte == 0), "the memory is zeroed");
+}
+
+// Goal: freeing a block counts exactly one deallocation, and taking the count resets it.
+// Method: take the count, drop a buffer, then take it twice.
+#[test]
+fn deallocations_are_counted() {
+    let buffer: Vec<f64> = black_box(Vec::with_capacity(16));
+    let _: u64 = take_deallocations_on_this_thread();
+    drop(buffer);
+    assert_eq!(take_deallocations_on_this_thread(), 1, "one deallocation, counted once");
+    assert_eq!(take_deallocations_on_this_thread(), 0, "taking the count resets it");
 }
 
 // Goal: the count is the number of allocations since the thread started, so a thread that has

@@ -21,24 +21,27 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::hint::black_box;
+use std::thread::LocalKey;
 
 thread_local! {
-    // Const-initialised and without a destructor, so reading it never allocates.
+    // Const-initialised and without a destructor, so reading them never allocates.
     static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+    static DEALLOCATIONS: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Global allocator that forwards to the system allocator and counts allocations per thread.
+/// Global allocator that forwards to the system allocator and counts allocations and
+/// deallocations per thread.
 #[derive(Clone, Copy, Debug)]
 pub struct CountingAllocator;
 
-/// Counts one allocation on this thread.
+/// Counts one allocation or deallocation, as `counter` says, on this thread.
 ///
-/// With native thread-locals, `try_with` cannot fail for this const-initialised key without a
+/// With native thread-locals, `try_with` cannot fail for a const-initialised key without a
 /// destructor. The `else` is defensive, for a target where the key lives in OS storage: there
 /// it fails only while the thread shuts down, after its last `assert_no_allocations` call has
-/// returned, and the allocation goes uncounted, because an allocator must not panic.
-fn record_allocation() {
-    let Ok(()) = ALLOCATIONS.try_with(|count| count.set(count.get() + 1)) else {
+/// returned, and the event goes uncounted, because an allocator must not panic.
+fn record(counter: &'static LocalKey<Cell<u64>>) {
+    let Ok(()) = counter.try_with(|count| count.set(count.get() + 1)) else {
         return;
     };
 }
@@ -53,19 +56,21 @@ fn record_allocation() {
 unsafe impl GlobalAlloc for CountingAllocator {
     // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        record_allocation();
+        record(&ALLOCATIONS);
         // SAFETY: forwarded unchanged; the caller upholds `GlobalAlloc::alloc`'s contract.
         unsafe { System.alloc(layout) }
     }
 
     // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        record_allocation();
+        record(&ALLOCATIONS);
         // SAFETY: forwarded unchanged; the caller upholds `GlobalAlloc::alloc_zeroed`'s contract.
         unsafe { System.alloc_zeroed(layout) }
     }
 
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        record(&DEALLOCATIONS);
         // SAFETY: forwarded unchanged; the caller upholds `GlobalAlloc::dealloc`'s contract.
         unsafe { System.dealloc(ptr, layout) }
     }
@@ -77,6 +82,18 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[must_use]
 pub fn allocations_on_this_thread() -> u64 {
     ALLOCATIONS.with(Cell::get)
+}
+
+/// Number of deallocations made on the current thread since the last call on it, or since it
+/// started; the call resets the count to zero.
+///
+/// It takes the count rather than reading it, so that a test can check its exact value: a new
+/// thread has already freed blocks in std's start-up code before its own code runs, so a count
+/// since the thread started has no known value. A call made only to reset the count is a use,
+/// so the result is not `#[must_use]`. Meaningful only in a binary whose global allocator is
+/// [`CountingAllocator`].
+pub fn take_deallocations_on_this_thread() -> u64 {
+    DEALLOCATIONS.with(Cell::take)
 }
 
 /// Runs `operation` and asserts that it did not allocate on this thread.
