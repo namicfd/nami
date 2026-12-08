@@ -184,9 +184,9 @@ use rustc_span::def_id::{DefId, LocalDefId};
 use rustc_span::sym;
 
 /// Upper bound on the instances expanded in the search from one function. A function whose calls
-/// reach more is reported. Above the instances of a chain `CALL_DEPTH_MAX` deep, and about three
-/// times the most that a function of the workspace reaches (about 700 on 2026-12-08), yet small
-/// enough that a search cut off here ends in seconds.
+/// reach more is reported. Above the instances of a chain `CALL_DEPTH_MAX` deep, and well above
+/// the most that a function of the workspace reaches (ADR-20261208-1045), yet small enough that
+/// a search cut off here ends in seconds.
 const INSTANCES_PER_ROOT_MAX: usize = 2_048;
 
 /// Upper bound on the calls between the start of a search and any instance it expands. Generic
@@ -255,7 +255,8 @@ enum Outcome<'tcx> {
     Unbounded(LocalDefId),
     /// A value that the function drops holds more than `DROPPED_TYPES_MAX` types.
     UnboundedDrop(LocalDefId),
-    /// A value that the function drops, or a type it holds, does not normalize.
+    /// A value that the function drops, or a type it holds, does not normalize or has a `Drop`
+    /// impl that does not resolve.
     UnnormalizedDrop(LocalDefId),
 }
 
@@ -263,8 +264,8 @@ enum Outcome<'tcx> {
 enum DropUnknown {
     /// The value holds more than `DROPPED_TYPES_MAX` types.
     TooLarge,
-    /// The value's type, or a type it holds, does not normalize, or (believed unreachable) the
-    /// `Drop` impl of a type of this crate that it holds does not resolve.
+    /// The value's type, or a type it holds, does not normalize, or the `Drop` impl of a type
+    /// that it holds does not resolve, as under a `where` bound that names `Drop`.
     Unnormalized,
 }
 
@@ -301,8 +302,10 @@ pub fn check_crate(cx: &LateContext<'_>, lint: &'static Lint) {
             ),
             Outcome::UnnormalizedDrop(stopped_in) => format!(
                 "`{name}` cannot be shown to be free of recursion: the search reached `{}`, \
-                 which drops a value whose type, or a type that it holds, does not normalize, \
-                 so the `Drop` impls that the drop runs are not known. Most likely the type \
+                 which drops a value whose type, or a type that it holds, does not normalize \
+                 or has a `Drop` impl that does not resolve, so the `Drop` impls that the drop \
+                 runs are not known. A `where` bound that names `Drop` hides the impl: remove \
+                 it (the compiler warns of it as `drop_bounds`). Otherwise, most likely the type \
                  grows with generic arguments that grow with every call until the compiler \
                  gives up on it, then rewrite the call as a bounded loop. If not, this is a gap \
                  in the lint: file it with `cargo xtask issue file --kind bug <file.md>` \
@@ -728,8 +731,8 @@ fn callee_instance<'tcx>(
 }
 
 /// Adds to `callees` the `Drop::drop` of every type of this crate that dropping a value of
-/// `dropped` runs. Fails if the value holds more than `DROPPED_TYPES_MAX` types, or a type that
-/// does not normalize.
+/// `dropped` runs. Fails if the value holds more than `DROPPED_TYPES_MAX` types, a type that
+/// does not normalize, or a type whose `Drop` impl does not resolve.
 fn drop_callees<'tcx>(
     tcx: TyCtxt<'tcx>,
     graph: &Graph<'tcx>,
@@ -751,10 +754,9 @@ fn drop_callees<'tcx>(
             Ok(Some(Instance { def: InstanceKind::Item(callee), args })) => {
                 callees.extend(local_instance(tcx, callee, args));
             }
-            // Unreachable in a crate that compiles: a `Drop` impl may not add bounds (E0367),
-            // so `Drop::drop` resolves to it for every instance of its type. If not, fail
-            // closed:
-            // #[gamma::skip(result.err_to_ok, reason = "a `Drop` impl adds no bounds (E0367)")]
+            // A `Drop` impl may not add bounds (E0367), but a caller may write `where
+            // Wrapper<U>: Drop`; resolution then picks that bound, not the impl, and the drop
+            // is not known, so the search fails closed (`ui/recursion_drop_bound.rs`).
             _ => return Err(DropUnknown::Unnormalized),
         }
     }
