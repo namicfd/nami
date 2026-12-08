@@ -323,17 +323,19 @@ fn dev_messages(named: Vec<Result<&str, &str>>) -> Vec<String> {
 }
 
 /// How a `key = value` line outside a dependency table's header reads, when its dotted key, or
-/// a top-level key of its inline-table value, reaches into one of `tables`: the same line as it
-/// would read under that table's own header.
+/// a key of its inline-table value at any depth joined to it, reaches into one of `tables`: the
+/// same line as it would read under that table's own header.
 #[derive(Debug, PartialEq, Eq)]
 enum Dotted {
-    /// Neither the key nor a top-level key of its inline-table value reaches into `tables`.
+    /// Neither the key nor a key of its inline-table value, joined to it, reaches into
+    /// `tables`.
     Outside,
     /// The key names a dependency inside a table, as `dependencies.serde = "1"` does: the line
     /// as it would read under the table's header, `serde = "1"`.
     Line(String),
     /// The line writes a whole table as an inline table, as `dependencies = { serde = "1" }`
-    /// and `target.<x> = { dependencies = { ... } }` do: the table.
+    /// and `target.<x> = { dependencies = { ... } }` do: the table's dotted key, made of the
+    /// header's, the line's key and the inline table's keys, down to the table.
     Whole(String),
 }
 
@@ -341,8 +343,9 @@ enum Dotted {
 /// when `header` is empty, reads against `tables`. Cargo reads a dotted key as the tables it
 /// names, so `dependencies.serde = "1"` in the root table, `dependencies.libc = "0.2"` under
 /// `[target.<x>]`, and `target.<x>.dependencies.libc = "0.2"` each add a dependency, though no
-/// header names the table. A dependency table inside a larger inline table, as in
-/// `target.<x> = { dependencies = { ... } }`, is read as a whole table.
+/// header names the table. A dependency table inside a larger inline table, at any depth, as
+/// in `target.<x> = { dependencies = { ... } }` or `target = { <x> = { dependencies = ... } }`,
+/// is read as a whole table ([`inline_key_paths`]).
 fn dotted_line(header: &[String], line: &str, tables: &[&str]) -> Dotted {
     let Some((key, value)) = key_and_value(line) else {
         return Dotted::Outside;
@@ -350,11 +353,13 @@ fn dotted_line(header: &[String], line: &str, tables: &[&str]) -> Dotted {
     let path: Vec<String> = header.iter().cloned().chain(key_segments(key)).collect();
     let Some(table) = path.iter().position(|segment| tables.contains(&segment.as_str())) else {
         let is_inline_table = value.trim_start().starts_with('{');
-        let nested = if is_inline_table { inline_table_keys(value) } else { Vec::new() };
-        let inner = nested.into_iter().find(|inner_key| tables.contains(&inner_key.as_str()));
-        return inner.map_or(Dotted::Outside, |inner_key| {
-            Dotted::Whole(path.iter().chain([&inner_key]).cloned().collect::<Vec<_>>().join("."))
+        let nested = if is_inline_table { inline_key_paths(value) } else { Vec::new() };
+        let whole = nested.into_iter().find_map(|inner_path| {
+            let full: Vec<String> = path.iter().cloned().chain(inner_path).collect();
+            let inner = full.iter().position(|segment| tables.contains(&segment.as_str()))?;
+            Some(full.get(..=inner)?.join("."))
         });
+        return whole.map_or(Dotted::Outside, Dotted::Whole);
     };
     let (outer, inside) = path.split_at(table + 1);
     if inside.is_empty() {
@@ -809,8 +814,9 @@ fn key_of(line: &str) -> Option<Vec<String>> {
 }
 
 /// A `key = value` line split at its first `=` outside quotes, so that a quoted key segment
-/// such as `'cfg(target_os = "linux")'` stays whole. An escaped quote inside a basic string
-/// key, `"a\"b"`, is not read as one, as in [`key_segments`].
+/// such as `'cfg(target_os = "linux")'` stays whole. A known limit: an escaped quote inside a
+/// basic string key, `"a\"b"`, is read as the end of the string, as in [`key_segments`], so
+/// such a key is misread. No manifest needs one, and Cargo's own keys hold no quote.
 fn key_and_value(line: &str) -> Option<(&str, &str)> {
     let mut quote: Option<char> = None;
     for (index, character) in line.char_indices() {
@@ -856,6 +862,56 @@ fn inline_table_keys(value: &str) -> Vec<String> {
     let pieces = value.split(['{', ',']);
     let keys = pieces.filter_map(key_of);
     keys.filter_map(|segments| segments.first().cloned()).collect()
+}
+
+/// The dotted key of every key in the inline table `value`, at any depth, relative to the
+/// table: `{ a = 1, b = { c.d = 2 } }` gives `a`, `b` and `b.c.d`. Text in quotes is part of a
+/// key or a string, never a key of its own, so `{ a = "b = c" }` gives `a` only; in a basic
+/// string, `".."`, a backslash escapes the next character, so `\"` does not end it. A table in an
+/// array, `x = [{ y = 1 }]`, counts as the array's key: `x` and `x.y`.
+fn inline_key_paths(value: &str) -> Vec<Vec<String>> {
+    let mut paths: Vec<Vec<String>> = Vec::new();
+    let mut open: Vec<Vec<String>> = Vec::new();
+    let mut last_key: Vec<String> = Vec::new();
+    let mut key_start: Option<usize> = None;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (index, character) in value.char_indices() {
+        if let Some(closing) = quote {
+            if escaped {
+                escaped = false;
+            } else if closing == '"' && character == '\\' {
+                escaped = true;
+            } else if character == closing {
+                quote = None;
+            } else {
+                // Any other character of the string.
+            }
+            continue;
+        }
+        match character {
+            '"' | '\'' => quote = Some(character),
+            '{' => {
+                let table = if open.is_empty() { Vec::new() } else { last_key.clone() };
+                open.push(table);
+                key_start = Some(index + 1);
+            }
+            ',' => key_start = Some(index + 1),
+            '}' => {
+                open.truncate(open.len().saturating_sub(1));
+                key_start = None;
+            }
+            '=' => {
+                let key_text = key_start.take().and_then(|start| value.get(start..index));
+                if let (Some(table), Some(key)) = (open.last(), key_text) {
+                    last_key = table.iter().cloned().chain(key_segments(key)).collect();
+                    paths.push(last_key.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    paths
 }
 
 /// The rule that keeps Cargo's target tables out of the packages that `cargo_package` builds.
@@ -1254,8 +1310,8 @@ mod tests {
 
     use super::{
         Section, check_build_file, check_manifest, check_target_tables, check_workspace_manifest,
-        enforced_lints, header_segments, inline_table_keys, is_package_build_file,
-        is_package_manifest, key_segments, section_of, workspace_crates,
+        enforced_lints, header_segments, inline_key_paths, inline_table_keys,
+        is_package_build_file, is_package_manifest, key_segments, section_of, workspace_crates,
     };
 
     /// What [`lines`] returns for a manifest that the rule passes.
@@ -1358,6 +1414,15 @@ mod tests {
         let dev_nested = "target.'cfg(unix)' = { dev-dependencies = { syn = \"2\" } }\n";
         assert_eq!(lines(dev_nested), [1]);
         assert_eq!(lines("package.metadata = { a = \"x = y\" }\n"), NONE);
+        let escaped = "target.\"cfg(target_os = \\\"linux\\\")\".dependencies.serde = \"1\"\n";
+        assert_eq!(lines(escaped), [1], "an escaped quote in a basic string key");
+        let deep = "target = { 'cfg(unix)' = { dependencies = { serde = \"1\" } } }\n";
+        let found = check_manifest(Path::new("crates/a/Cargo.toml"), deep, &[]);
+        assert_eq!(found.len(), 1, "a dependency table two inline tables deep");
+        let named = found.first().map_or("", |violation| violation.message.as_str());
+        assert!(named.contains("`target.cfg(unix).dependencies`"), "{named}");
+        let quiet = "package.metadata = { a = { b = 1 }, c = [{ d = \"dependencies\" }] }\n";
+        assert_eq!(lines(quiet), NONE, "no key of the inline table is a dependency table");
         let message = check_manifest(Path::new("crates/a/Cargo.toml"), "dependencies = {}\n", &[]);
         assert!(message[0].message.starts_with("the dependency table `dependencies` is written"));
     }
@@ -1619,6 +1684,12 @@ mod tests {
         assert_eq!(section_of("[dev-dependencies]", &tables), Section::Other);
         assert_eq!(section_of("[package]", &tables), Section::Other);
         assert_eq!(inline_table_keys(" { a = 1, b.c = 2, \"d\" = 3 }"), ["a", "b", "d"]);
+        let paths =
+            inline_key_paths(" { a = 1, b = { c.d = 2, e = '{ f = 3 }' }, g = [{ h = 4 }] }");
+        let joined: Vec<String> = paths.iter().map(|path| path.join(".")).collect();
+        assert_eq!(joined, ["a", "b", "b.c.d", "b.e", "g", "g.h"]);
+        let in_string = inline_key_paths(" { a = \"x\\\", dependencies = {\" }");
+        assert_eq!(in_string, [["a"]], "an escaped quote does not end a basic string");
         assert_eq!(inline_table_keys(" \"1\""), Vec::<String>::new());
     }
 
