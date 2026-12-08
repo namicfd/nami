@@ -450,6 +450,37 @@ mod tests {
         assert_eq!(single, rows.row(variable, RowPosition { along_y: cell(0), along_z: cell(0) }));
     }
 
+    // Goal: a stencil wider than three reaches as far on each side of its centre: width 5 holds
+    // the rows at k − 2 to k + 2. Method: number the values by memory position and compare each
+    // row of a stencil along z, centred on the middle of the block's five rows along z, with its
+    // place in memory.
+    #[test]
+    fn a_wide_stencil_reaches_two_rows_each_way() {
+        let block = shape();
+        let variables = VariableCount::new(1);
+        let values = numbered(block.values(variables));
+        let rows = Rows::new(block, variables, &values);
+        let centred = RowPosition { along_y: cell(1), along_z: cell(2) };
+        let stencil = rows.stencil::<5>(VariableIndex::new(0), centred, StencilAxis::AlongZ);
+        for (along_z, row) in (0_u32..).zip(stencil) {
+            assert_eq!(row, run((along_z * 4 + 1) * 6), "the row at k = {along_z}");
+        }
+    }
+
+    // Goal: a one-dimensional block, one cell along y and along z and no ghost cells there, is
+    // built, and its one row is all of it. Method: build it, then read the row at j = 0, k = 0.
+    #[test]
+    fn a_one_dimensional_block_is_one_row() {
+        let single = AxisExtent { interior: CellCount::new(1), ghosts: CellCount::new(0) };
+        let block = BlockShape::new(Extents { row: axis(4), along_y: single, along_z: single });
+        assert_eq!(block.cells(), block.row_length());
+        let variables = VariableCount::new(1);
+        let values = numbered(block.values(variables));
+        let rows = Rows::new(block, variables, &values);
+        let origin = RowPosition { along_y: cell(0), along_z: cell(0) };
+        assert_eq!(rows.row(VariableIndex::new(0), origin), run(0));
+    }
+
     // Goal: values that are not exactly the block's shape times its variables are refused when
     // the view is made, before any row is read.
     #[test]
@@ -459,6 +490,17 @@ mod tests {
         let values = numbered(block.values(VariableCount::new(2)));
         let rows = Rows::new(block, VariableCount::new(3), &values);
         unreachable!("Rows::new must panic, not return {rows:?}");
+    }
+
+    // Goal: as `a_shape_mismatch_is_rejected`, for the writable view. Method: wrap the values
+    // of two variables as three.
+    #[test]
+    #[should_panic(expected = "the values must match the block's shape and variables")]
+    fn a_shape_mismatch_is_rejected_for_writing() {
+        let block = shape();
+        let mut values = numbered(block.values(VariableCount::new(2)));
+        let rows = RowsMut::new(block, VariableCount::new(3), &mut values);
+        unreachable!("RowsMut::new must panic, not return {rows:?}");
     }
 
     // Goal: a stencil that would reach before the first row of the block is refused, not
