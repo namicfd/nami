@@ -199,6 +199,7 @@ impl Config {
     /// A [`ConfigError`] for the first problem found: text outside the subset, a key written
     /// twice, an unknown or a missing key, or a value of the wrong type or outside its range.
     pub fn parse(input: Input<'_>, schema: &'static [Key]) -> Result<Self, ConfigError> {
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         schema_assert(schema);
         assert!(!input.file.is_empty(), "the file needs a name for the errors to print");
         let (mut entries, headers) = parse_file(input)?;
