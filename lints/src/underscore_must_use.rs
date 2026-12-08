@@ -12,7 +12,8 @@
 //! Result<(), Error>` of one is reported. Some of those reports are false, because rustc names the
 //! binding: a pattern parameter, `(first, second): (Result<(), Error>, u32)`, is reported as
 //! `__arg0`, and a wildcard `_: Result<(), Error>` as `_`, names the code cannot change. All of
-//! them need `async`, which tidy bans, or `gen`, which needs a nightly feature.
+//! them need `async`, which tidy bans, or `gen`, which tidy cannot parse in a `gen fn` and which
+//! needs a nightly feature that nami's crates, built on the stable toolchain, do not have.
 //!
 //! # Known gaps
 //!
