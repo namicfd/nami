@@ -16,8 +16,9 @@
 # - At most NAMI_BAZEL_JOBS cores (8 unless set): the machine is shared.
 # - A Bazel server that exits after 15 minutes without a command, not Bazel's three hours: the
 #   machine runs many checkouts, and each idle server holds gigabytes of memory.
-# - No linker of the machine's: the build links with the pinned C toolchain's gcc and binutils
-#   `ld` (MODULE.bazel, @c_toolchain), not with the mold that the machine's cargo may use.
+# - On Linux, no linker of the machine's: the build links with the pinned C toolchain's gcc and
+#   binutils `ld` (MODULE.bazel, @c_toolchain), not with the mold that the machine's cargo may
+#   use.
 #
 # It runs the first of PATH's bazelisk and tools-local/bazelisk (gitignored) that has the pinned
 # sha256 of bazelisk v1.31.0 for the machine, linux-amd64 or darwin-arm64 (the macOS jobs), and

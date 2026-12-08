@@ -42,10 +42,16 @@ export LD_LIBRARY_PATH="$absolute/usr/lib/x86_64-linux-gnu"
 export PATH="$absolute/usr/bin"
 case "$tool" in
   gcc | cpp)
-    # gcc's own headers by the path given here, not by the resolved one gcc finds itself.
+    # gcc's own headers and the sysroot's by the path given here, not by the resolved one gcc
+    # finds itself, in stock gcc's order and after every directory the caller names: the
+    # -idirafter options come after the caller's, and mark the directories system headers.
+    # -nostdinc drops the stdc-predef.h that stock gcc includes in a hosted compile, so it is
+    # included here, from the sysroot: in every compile, -ffreestanding too, by its path, so
+    # not as a system header.
     exec "$root/usr/bin/x86_64-linux-gnu-$tool-13" "--sysroot=$sysroot" "-B$root/usr/bin/" \
-      -nostdinc "-isystem" "$root/usr/lib/gcc/x86_64-linux-gnu/13/include" \
-      "-isystem" "$sysroot/usr/include/x86_64-linux-gnu" "-isystem" "$sysroot/usr/include" "$@"
+      -nostdinc -include "$sysroot/usr/include/stdc-predef.h" "$@" \
+      -idirafter "$root/usr/lib/gcc/x86_64-linux-gnu/13/include" \
+      -idirafter "$sysroot/usr/include/x86_64-linux-gnu" -idirafter "$sysroot/usr/include"
     ;;
   *)
     exec "$root/usr/bin/x86_64-linux-gnu-$tool" "$@"

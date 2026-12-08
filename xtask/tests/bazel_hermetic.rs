@@ -361,7 +361,9 @@ fn cc_comes_from_the_pinned_c_toolchain() {
         ".bazelrc turns rules_cc's detection of the host's C toolchain off on Linux: \
          `common:linux --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1`"
     );
-    let extra = flag_values(&bazelrc, "--extra_toolchains");
+    let lines = bazelrc.lines().filter(|line| !line.trim_start().starts_with('#'));
+    let options = lines.collect::<Vec<_>>().join("\n");
+    let extra = flag_values(&options, "--extra_toolchains");
     assert!(extra.is_empty(), ".bazelrc registers no toolchain beside MODULE.bazel's: {extra:?}");
     let module = read("MODULE.bazel");
     for wanted in [
@@ -400,7 +402,7 @@ fn cc_comes_from_the_pinned_c_toolchain() {
 }
 
 /// The labels that `module`, a `MODULE.bazel`, registers with `register_toolchains`, in order.
-/// Comment lines are not read.
+/// Comment lines are not read; a label may be in double or single quotes.
 fn registered_toolchains(module: &str) -> Vec<String> {
     let lines: Vec<&str> =
         module.lines().filter(|line| !line.trim_start().starts_with('#')).collect();
@@ -409,7 +411,8 @@ fn registered_toolchains(module: &str) -> Vec<String> {
     for (start, _) in code.match_indices("register_toolchains(") {
         let call = &code[start..];
         let arguments = call.split_once(')').map_or(call, |(inside, _)| inside);
-        labels.extend(arguments.split('"').skip(1).step_by(2).map(str::to_owned));
+        let quoted = arguments.split(['"', '\'']).skip(1).step_by(2);
+        labels.extend(quoted.map(str::to_owned));
     }
     assert!(!code.is_empty(), "MODULE.bazel holds code");
     assert!(labels.iter().all(|label| label.contains("//")), "each is a label: {labels:?}");
