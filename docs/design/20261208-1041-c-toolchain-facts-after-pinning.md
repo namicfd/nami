@@ -73,9 +73,11 @@ This ADR changes no rule. It replaces stale descriptions with what holds since #
 
 ## Enforcement
 
-None new: this ADR changes no rule. The facts it states are held by
-`cc_comes_from_the_pinned_c_toolchain` in `xtask/tests/bazel_hermetic.rs` (the registration,
-`.bazelrc`'s detection switch and `task_passes`'s `cc`), and by review for the rest.
+None new: this ADR changes no rule. `cc_comes_from_the_pinned_c_toolchain` in
+`xtask/tests/bazel_hermetic.rs` holds some of the facts it states: the registration,
+`.bazelrc`'s detection switch, and the `--cc` that `xtask_test(cc = True)` passes. Review
+holds the rest, among them `xtask/BUILD.bazel`'s `LINKING = ["task_passes"]`, which gives
+`task_passes` `cc = True`.
 
 ## Consequences
 
