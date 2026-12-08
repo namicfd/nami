@@ -700,8 +700,10 @@ Its description says `Fixes #545`.
 - **Known limit:** the wrapper runs the base's `env`, `bash` and `realpath`, which load
   libraries of the host's, as every wrapper in `bazel/` does.
 - **C compiles pass Bazel's header check:** the wrapper gives gcc its own and the sysroot's
-  header directories by paths below the execution root (`-nostdinc`, `-isystem`), and the
-  toolchain declares them (`cxx_builtin_include_directories`), so that a `cc_library` builds.
+  header directories by paths below the execution root (`-nostdinc`, `-idirafter`), after
+  the caller's, and the toolchain declares them (`cxx_builtin_include_directories`), so that a
+  `cc_library` builds. It includes the sysroot's `stdc-predef.h`, which stock gcc includes in
+  a hosted compile, in every compile.
 - **A glibc in `root/` fails the fetch,** naming the file: it belongs in `sysroot_packages`.
 
 **Also:** update `bazel/README.md`'s Known limits and Pins.
