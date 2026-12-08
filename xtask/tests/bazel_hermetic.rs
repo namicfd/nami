@@ -11,6 +11,8 @@
 //! - rustup's and cargo's homes lie below the scratch directory, and the wrapper fails, naming the
 //!   file, when a cargo configuration lies above it;
 //! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base;
+//! - on Linux, the build and a test that links get the pinned C toolchain, and no C toolchain of
+//!   the host's is detected: `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
 //! - `cargo_package.bzl` gives taskui's tests, on Linux, the environment that loads the pinned
 //!   lavapipe driver and fonts, and no other package's tests get it: read as text; taskui's doc
 //!   test, which cannot get it, has nothing that rustdoc could run as a doc example: no fenced or
@@ -328,6 +330,63 @@ fn a_compiler_that_is_missing_fails() {
         assert!(said.contains(&*compiler.to_string_lossy()), "it names the compiler: {said}");
     }
     fake.remove();
+}
+
+// Goal: every Rust link on Linux, the build's and a linking test's, uses the pinned C toolchain
+// and no other (ADR-20261206-1406, point 4): `.bazelrc` turns rules_cc's detection of the host's
+// toolchain off on Linux, so that none is registered beside it, and `MODULE.bazel` registers a C
+// toolchain whose tools lie in the repository of pinned Ubuntu packages that `bazel/debs.bzl`'s
+// `deb_c_toolchain` makes, from which `xtask_test(cc = True)` takes its `cc` too. Method: read
+// the files as text.
+#[test]
+fn cc_comes_from_the_pinned_c_toolchain() {
+    let root = xtask::workspace_root();
+    let read = |path: &str| {
+        fs::read_to_string(root.join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
+    };
+    let bazelrc = read(".bazelrc");
+    let detection_off = bazelrc
+        .lines()
+        .filter(|line| {
+            let command = line.split_whitespace().next().unwrap_or_default();
+            ["common", "build", "common:linux", "build:linux"].contains(&command)
+        })
+        .any(|line| {
+            let values = flag_values(line, "--repo_env");
+            values.iter().any(|value| value == "BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1")
+        });
+    assert!(
+        detection_off,
+        ".bazelrc turns rules_cc's detection of the host's C toolchain off on Linux: \
+         `common:linux --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1`"
+    );
+    let module = read("MODULE.bazel");
+    for wanted in [
+        r#"deb_c_toolchain = use_repo_rule("//bazel:debs.bzl", "deb_c_toolchain")"#,
+        "deb_c_toolchain(\n    name = \"c_toolchain\",",
+        r#"register_toolchains("//bazel:c_toolchain")"#,
+    ] {
+        assert!(module.contains(wanted), "MODULE.bazel holds `{wanted}`");
+    }
+    let build = read("bazel/BUILD.bazel");
+    let toolchain = build
+        .split("\ntoolchain(\n")
+        .skip(1)
+        .find(|call| call.contains("    name = \"c_toolchain\",\n"))
+        .expect("bazel/BUILD.bazel defines the toolchain `c_toolchain`");
+    let call = toolchain.split("\n)").next().unwrap_or_default();
+    for wanted in [
+        r#"toolchain = "@c_toolchain//:cc_toolchain","#,
+        r#"toolchain_type = "@bazel_tools//tools/cpp:toolchain_type","#,
+    ] {
+        assert!(call.contains(wanted), "the C toolchain is @c_toolchain's: {wanted}: {call}");
+    }
+    let xtask = read("bazel/xtask.bzl");
+    let compiler = r#"_LINUX_CC = "@c_toolchain//:bin/gcc""#;
+    assert!(
+        xtask.contains(compiler),
+        "a test that links gets the pinned gcc as `cc`: `{compiler}`"
+    );
 }
 
 // Goal: a crate's test runs with the empty `PATH`, a doc test with the base's.

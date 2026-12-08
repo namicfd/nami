@@ -50,11 +50,14 @@ def _options(host):
 PINNED_TOOLS = by_host(_pinned(_LINUX), _pinned(_MACOS))
 
 # For a test whose cargo links a binary, the C compiler that goes on its PATH as `cc`
-# (bazel/hermetic.sh). On Linux it is the compiler of the C toolchain that the build links with,
-# a known gap until gcc is pinned. On macOS rules_cc's `$(CC)` is a relative path to a wrapper
-# script that the test's files do not hold, so it is the image's clang, a known gap
-# (ADR-20261206-1406, point 4).
-CC_TOOLCHAIN = "@rules_cc//cc:current_cc_toolchain"
+# (bazel/hermetic.sh). On Linux it is the gcc of the pinned C toolchain that MODULE.bazel
+# registers and the build links with, @c_toolchain's bin/gcc, with the files a link reads:
+# named by its label, because rules_cc's `$(CC)` is its path in the execution root, which a
+# test's runfiles do not hold. On macOS `$(CC)` is a relative path to a wrapper script that the
+# test's files do not hold either, so it is the image's clang, a known gap (ADR-20261206-1406,
+# point 4).
+_LINUX_CC = "@c_toolchain//:bin/gcc"
+_LINUX_CC_FILES = "@c_toolchain//:linker_files"
 _MACOS_CC = "/usr/bin/clang"
 
 def hermetic_options(cc = False):
@@ -62,7 +65,7 @@ def hermetic_options(cc = False):
 
     Args:
         cc: whether the test links a binary, and so needs a C compiler as `cc`: on Linux the
-            C toolchain's, on macOS the image's /usr/bin/clang.
+            pinned C toolchain's gcc, on macOS the image's /usr/bin/clang.
 
     Returns:
         the options, ending with `--`.
@@ -72,7 +75,7 @@ def hermetic_options(cc = False):
     # configuration cargo would read.
     options = ["--scratch-parent", "/tmp"] + by_host(_options(_LINUX), _options(_MACOS))
     if cc:
-        options += by_host(["--cc", "$(CC)"], ["--cc", _MACOS_CC])
+        options += by_host(["--cc", "$(rootpath {})".format(_LINUX_CC)], ["--cc", _MACOS_CC])
     return options + ["--"]
 
 def xtask_test_binary(name, srcs = None, crate = None):
@@ -109,7 +112,7 @@ def xtask_test(name, binary, data = [], args = [], cc = False, size = "medium"):
         data: the files of the checkout the test reads.
         args: arguments of the test binary, such as filters or `--skip`.
         cc: whether the test links a binary, and so needs a C compiler as `cc`: on Linux the
-            C toolchain's, on macOS the image's /usr/bin/clang.
+            pinned C toolchain's gcc, on macOS the image's /usr/bin/clang.
         size: Bazel's test size.
     """
     sh_test(
@@ -120,10 +123,10 @@ def xtask_test(name, binary, data = [], args = [], cc = False, size = "medium"):
             "$(rootpath :{})".format(binary),
             "$(rootpath //xtask:xtask)",
         ] + args,
-        data = [":" + binary, "//xtask:xtask", HERMETIC] + PINNED_TOOLS + ROOT_MARKERS + data,
+        data = [":" + binary, "//xtask:xtask", HERMETIC] + PINNED_TOOLS + ROOT_MARKERS + data +
+               (by_host([_LINUX_CC, _LINUX_CC_FILES], []) if cc else []),
         # xtask_test.sh runs four test processes at a time.
         tags = ["cpu:4"],
-        toolchains = by_host([CC_TOOLCHAIN], []) if cc else [],
     )
 
 def skip(names):

@@ -9,9 +9,9 @@
 #   later, which hermetic_check_glibc checks;
 # - the pinned tools that Bazel downloads by sha256: on Linux, git from the Ubuntu packages of
 #   @test_tools; rustup over the toolchains of @rustup_toolchains; cargo-nextest; and, for a
-#   test that links, a C compiler as `cc`: on Linux Bazel's C toolchain's, which the build
-#   itself links with, on macOS the image's /usr/bin/clang (ADR-20261206-1406, point 4: known
-#   gaps, on Linux until the task hermetic-c-toolchain pins gcc).
+#   test that links, a C compiler as `cc`: on Linux the gcc of the pinned C toolchain,
+#   @c_toolchain, which the build itself links with, on macOS the image's /usr/bin/clang
+#   (ADR-20261206-1406, point 4: a known gap, #617).
 #
 # Nothing else: a program outside them is not found, and the test fails, naming it. The
 # variables a pinned tool needs to find its own files point into its tree, and no variable of
@@ -205,8 +205,8 @@ directory $scratch; move it, or give the wrapper another scratch parent"
 #   --toolchains <file>     the ROOT marker of @rustup_toolchains (required)
 #   --rustup <file>         rustup-init (required)
 #   --nextest <file>        cargo-nextest (required)
-#   --cc <file>             the C compiler for `cc` (optional): Bazel's C toolchain's on Linux,
-#                           the image's clang on macOS; it must be an executable file
+#   --cc <file>             the C compiler for `cc` (optional): the pinned C toolchain's gcc
+#                           on Linux, the image's clang on macOS; it must be an executable file
 #
 # Relative paths are runfiles paths. The arguments after `--` are left in HERMETIC_ARGUMENTS.
 hermetic_options() {

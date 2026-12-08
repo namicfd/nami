@@ -21,4 +21,16 @@ config_setting(
     values = {"stamp": "true"},
 )
 
+# The pinned C toolchain of x86_64 Linux, which MODULE.bazel registers: the toolchain and its
+# tools are @c_toolchain's (bazel/debs.bzl, deb_c_toolchain). This target lies here, not in
+# that repository, so that toolchain resolution on macOS reads its constraints without fetching
+# the Linux packages.
+toolchain(
+    name = "c_toolchain",
+    exec_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    toolchain = "@c_toolchain//:cc_toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
 all_files()
