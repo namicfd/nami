@@ -108,20 +108,29 @@ pub fn parse(text: &str) -> Result<Document, String> {
     let mut parser = Parser::default();
     let mut expect = Expect::Value;
     let mut rest = text;
-    for _ in 0..=text.len() {
+    // Each pass reads a token of one character or more, or finds the end of the text: at most
+    // one pass per character, and one more. A larger bound is never reached:
+    // #[gamma::skip(expr.increment, reason = "a larger bound is never reached")]
+    let passes = 0..=text.len();
+    for _ in passes {
         rest = rest.trim_start_matches([' ', '\t', '\n', '\r']);
         if rest.is_empty() {
-            break;
+            return finish(parser, expect);
         }
         let (token, after) = next_token(rest)?;
         assert!(after.len() < rest.len(), "each token takes at least one character");
         expect = parser.take(token, expect)?;
         rest = after;
     }
-    assert!(rest.trim_start().is_empty() || expect == Expect::End, "the whole text was read");
+    unreachable!("each pass reads a character or more, so the text ends within its length")
+}
+
+/// The document that `parser` read, once the text has ended where `expect` says what came next.
+fn finish(parser: Parser, expect: Expect) -> Result<Document, String> {
     if expect != Expect::End {
         return Err("the text ends before the value does".to_owned());
     }
+    assert!(!parser.compact.is_empty(), "a whole value has text");
     let members = parser.is_object.then_some(parser.members);
     Ok(Document { compact: parser.compact, members })
 }
@@ -456,5 +465,29 @@ mod tests {
             assert!(parse(&literal).is_ok(), "{literal} is JSON");
             assert_eq!(decode(&literal), text);
         }
+    }
+
+    // Goal: every short escape decodes, and the surrogate ranges hold at their bounds: a unit
+    // just outside them stands alone, the lowest and highest pairs join, and a high surrogate
+    // that a `\u` escape outside the low range follows, or an escape, or the end, is U+FFFD.
+    #[test]
+    fn escapes_and_surrogates_decode_at_their_bounds() {
+        assert_eq!(decode(r#""\b\f\r""#), "\u{8}\u{c}\r");
+        assert_eq!(decode(r#""\ud7ff\ue000""#), "\u{d7ff}\u{e000}", "next to the surrogates");
+        assert_eq!(decode(r#""\ud800\udc00\udbff\udfff""#), "\u{10000}\u{10ffff}", "the pairs");
+        assert_eq!(decode(r#""\ud800A""#), "\u{fffd}A", "a plain character");
+        assert_eq!(decode(r#""\ud800\ue000""#), "\u{fffd}\u{e000}", "a unit above the low range");
+        assert_eq!(decode(r#""\ud800\udbff""#), "\u{fffd}\u{fffd}", "two high surrogates");
+        assert_eq!(decode(r#""\udc00\udc00""#), "\u{fffd}\u{fffd}", "two low surrogates");
+        assert_eq!(decode(r#""\ud800\n""#), "\u{fffd}\n", "a high surrogate, then an escape");
+        assert_eq!(decode(r#""a\ud800""#), "a\u{fffd}", "a high surrogate at the end");
+    }
+
+    // Goal: a document of one-character tokens and no whitespace needs every pass of the
+    // parser's bound: one per character, and one to find the end.
+    #[test]
+    fn one_character_tokens_need_every_pass() {
+        assert_eq!(parse("[]").map(|document| document.compact), Ok("[]".to_owned()));
+        assert_eq!(parse("{}").map(|document| document.members), Ok(Some(Vec::new())));
     }
 }

@@ -151,6 +151,8 @@ pub fn run(
         "" | "token" => token(&identity, github)? + "\n",
         "env" => env_exports(&identity, github)?,
         "git-credential" => {
+            // Without an action, as with any action but `get`, the helper answers nothing:
+            // #[gamma::skip(literal.str_to_xyzzy, reason = "any text but `get` answers nothing")]
             let action = arguments.get(1).map_or("", String::as_str);
             git_credential(&identity, action, input, github)?
         }
@@ -189,6 +191,8 @@ fn text(variable: Variable<'_>, name: &str) -> String {
 
 /// Who acts, from the environment.
 fn identity(variable: Variable<'_>) -> Result<Identity, String> {
+    // Reading a variable changes nothing, so the order of the two reads does not matter:
+    // #[gamma::skip(collection.reverse_array, reason = "the reads commute")]
     let in_ci = ["CI", "GITHUB_ACTIONS"].iter().any(|name| text(variable, name) == "true");
     let app = match text(variable, "NAMI_AGENT_APP").as_str() {
         "" | "agent" => App::Agent,
@@ -219,6 +223,9 @@ fn identity(variable: Variable<'_>) -> Result<Identity, String> {
         client_id,
         repository: repository.unwrap_or_else(|| REPOSITORY.to_owned()),
         permissions: text(variable, "NAMI_AGENT_PERMISSIONS"),
+        // Defence in depth: the agents' app is refused in CI above, so only a CI app, which
+        // narrows anyway, gets here in CI; `in_ci` still narrows if that refusal ever goes.
+        // #[gamma::skip(logical.or_remove_left, reason = "the agents' app is refused in CI")]
         must_narrow: in_ci || app != App::Agent,
     };
     assert!(!identity.client_id.is_empty(), "every app has a client ID");
@@ -452,4 +459,18 @@ fn env_exports(identity: &Identity, github: &mut dyn Github) -> Result<String, S
     }
     assert_eq!(lines.len(), EXPORTS.len() + 2, "one line per pair, and the token's");
     Ok(lines.join("\n") + "\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Api;
+    use crate::github::Curl;
+
+    // Goal: the API's debug output names what answers it, and leaves the JWT out.
+    #[test]
+    fn the_api_debug_output_leaves_the_jwt_out() {
+        let mut curl = Curl;
+        let api = Api { github: &mut curl, bearer: "the.jwt" };
+        assert_eq!(format!("{api:?}"), "Api { github: Curl, .. }");
+    }
 }
