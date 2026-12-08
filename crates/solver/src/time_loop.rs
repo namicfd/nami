@@ -1599,6 +1599,23 @@ mod tests {
         assert_eq!(bits(&averages(&again)), bits(&averages(&solver)), "and gives the same bits");
     }
 
+    // Goal: a step that falls short of the end time is a whole CFL step that lands at the time
+    // reached plus Δt. With N = 4, ν = 1 and a = 1/8, Δt = 0.25 / (1/8) = 2 exactly, so a run to
+    // 8 takes four steps, to 2, 4, 6 and 8, each 2 long. At t = 4 the product t Δt is already 8,
+    // so a step that took it for the sum would jump to the end time.
+    #[test]
+    fn a_whole_step_lands_at_the_time_reached_plus_the_time_step() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 0.125, courant: 1.0, end: 8.0 };
+        let mut solver = init(run, &varied(4));
+        for expected in [2.0_f64, 4.0, 6.0, 8.0] {
+            let step = solver.step(8.0).expect("the step is taken");
+            assert_eq!(step.to_bits(), 2.0_f64.to_bits(), "each step is the CFL step, 2");
+            assert_eq!(solver.time().to_bits(), expected.to_bits(), "the step lands at {expected}");
+        }
+        assert_eq!(solver.steps(), StepCount::new(4), "the run to 8 takes four steps");
+    }
+
     // Goal: an end time far below the CFL step is a run of one step, not a refusal or a panic.
     // With N = 4, ν = 1 and a = 1e-30, Δt = 0.25 / 1e-30 = 2.5e29, and time.end / Δt =
     // 1.0e-300 / 2.5e29 underflows to zero; the one step is time.end long.

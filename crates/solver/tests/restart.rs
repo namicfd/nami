@@ -6,13 +6,18 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, process};
 
 use base::index::CellIndex;
-use base::rows::{RowPosition, VariableIndex};
-use kernels::advection::AdvectionParameters;
+use base::rows::{RowPosition, VariableCount, VariableIndex};
+use kernels::advection::{Advection, AdvectionParameters, Scalar};
+use kernels::coordinates::Cartesian;
+use kernels::integrator::{FORWARD_EULER, Table};
+use kernels::reconstruct::DonorCell;
+use kernels::riemann::LocalLaxFriedrichs;
+use kernels::system::{EquationSystem, SignalSpeeds, WaveSpeedBounds};
 use mesh::block::BlockMut;
-use solver::cli::{KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Status, execute};
+use solver::cli::{KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Status, VariableNames, execute};
 use solver::config::{Config, Key, Kind};
 use solver::output::{self, Output};
-use solver::problem::{AdvectionDonorCellLlf, Problem};
+use solver::problem::{AdvectionDonorCellLlf, Combination, Problem, SystemOf, Variables};
 use solver::time_loop::{
     InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
     KEY_OUTPUT_DIRECTORY,
@@ -78,6 +83,106 @@ impl Problem for Step {
     }
 }
 
+/// Linear advection whose signal speed is |a·n| |u|, so that a state of zeros has none: the
+/// CFL time step of such a state is not a number to step with. Everything else is
+/// [`Advection`]'s, whose bounds on the fan, |a·n|, hold for the states |u| ≤ 1 of [`Step`].
+#[derive(Clone, Copy, Debug)]
+struct Scaled;
+
+impl EquationSystem for Scaled {
+    type Conserved = Scalar;
+    type Parameters = AdvectionParameters;
+    type Primitive = Scalar;
+
+    fn primitive_from_conserved(conserved: Scalar, parameters: &AdvectionParameters) -> Scalar {
+        Advection::primitive_from_conserved(conserved, parameters)
+    }
+
+    fn conserved_from_primitive(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
+        Advection::conserved_from_primitive(primitive, parameters)
+    }
+
+    fn flux_physical(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
+        Advection::flux_physical(primitive, parameters)
+    }
+
+    fn signal_speed_max(primitive: Scalar, parameters: &AdvectionParameters) -> f64 {
+        assert!(primitive.value.abs() <= 1.0, "the states stay within Advection's bounds");
+        Advection::signal_speed_max(primitive, parameters) * primitive.value.abs()
+    }
+}
+
+impl WaveSpeedBounds for Scaled {
+    fn signal_speeds(
+        left: Scalar,
+        right: Scalar,
+        parameters: &AdvectionParameters,
+    ) -> SignalSpeeds {
+        Advection::signal_speeds(left, right, parameters)
+    }
+}
+
+impl Variables for Scaled {
+    const COUNT: VariableCount = <Advection as Variables>::COUNT;
+
+    fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Scalar {
+        Advection::conserved_load(value)
+    }
+
+    fn primitive_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Scalar {
+        Advection::primitive_load(value)
+    }
+
+    fn conserved_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, store: Write) {
+        Advection::conserved_store(state, store);
+    }
+
+    fn primitive_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, store: Write) {
+        Advection::primitive_store(state, store);
+    }
+}
+
+impl VariableNames for Scaled {
+    const NAMES: &'static [&'static str] = <Advection as VariableNames>::NAMES;
+}
+
+/// [`AdvectionDonorCellLlf`] with [`Scaled`] for its system.
+#[derive(Clone, Copy, Debug)]
+struct ScaledDonorCellLlf;
+
+impl Combination for ScaledDonorCellLlf {
+    type Coordinates = Cartesian;
+    type Reconstruction = DonorCell;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Scaled;
+
+    const INTEGRATOR: Table = FORWARD_EULER;
+}
+
+/// [`Step`], with the system [`Scaled`].
+#[derive(Debug)]
+struct ScaledStep;
+
+impl Problem for ScaledStep {
+    type Combination = ScaledDonorCellLlf;
+    type Settings = ();
+
+    const SCHEMA: &'static [Key] = &SCHEMA;
+
+    fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
+        Step.parameters(config)
+    }
+
+    fn initial_conditions(
+        &self,
+        parameters: &AdvectionParameters,
+        settings: &(),
+        block: &mut BlockMut<'_>,
+    ) {
+        Step.initial_conditions(parameters, settings, block);
+    }
+}
+
 /// A fresh, empty directory for one test, named after it and the process.
 fn scratch(test: &str) -> PathBuf {
     let directory = env::temp_dir().join(format!("nami-restart-{}-{test}", process::id()));
@@ -110,11 +215,20 @@ fn configuration(directory: &Path, outputs: &Path) -> String {
     path
 }
 
-/// Runs `arguments` in process, and returns the status, stdout and stderr.
+/// Runs `arguments` in process with [`Step`], and returns the status, stdout and stderr.
 fn command(arguments: &[&str]) -> (Status, String, String) {
+    command_of(Step, arguments)
+}
+
+/// Runs `arguments` in process with `problem`, and returns the status, stdout and stderr.
+fn command_of<P>(problem: P, arguments: &[&str]) -> (Status, String, String)
+where
+    P: Problem,
+    SystemOf<P::Combination>: VariableNames,
+{
     let mut report = Vec::new();
     let mut errors = Vec::new();
-    let status = execute(Step, arguments, &mut report, &mut errors);
+    let status = execute(problem, arguments, &mut report, &mut errors);
     assert_eq!(
         status == Status::Failure,
         !errors.is_empty(),
@@ -501,5 +615,35 @@ fn a_checkpoint_that_the_configuration_does_not_fit_is_refused() {
         command(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
     assert_eq!(status_damaged, Status::Failure, "a damaged diagnostics file is refused");
     assert!(damaged.contains("line 1 is not a line of diagnostics"), "{damaged}");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a step that fails ends the run with its error as one `ERROR` line and a failing
+// status, not a panic. Under [`Scaled`], a checkpoint whose data are all zeros is finite, so
+// the restart takes it, but it has no signal speed, so its first step has no time step.
+#[test]
+fn a_step_that_fails_ends_the_restart_with_its_error() {
+    let directory = scratch("step-fails");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    let (ran, _, ran_errors) = command_of(ScaledStep, &["run", &path, "--set", "time.end=0.2"]);
+    assert_eq!((ran, ran_errors.as_str()), (Status::Success, ""), "the run succeeds");
+    let checkpoint = output_path(&outputs, 1);
+    let mut bytes = fs::read(&checkpoint).expect("the checkpoint can be read");
+    let field = bytes.get(8..16).and_then(|field| <[u8; 8]>::try_from(field).ok());
+    let offset = u64::from_le_bytes(field.expect("the data offset follows the magic"));
+    let start = usize::try_from(offset).expect("the offset fits");
+    let values = bytes.get_mut(start..).expect("the values follow the header");
+    assert!(!values.is_empty(), "the checkpoint holds values");
+    values.fill(0);
+    fs::write(&checkpoint, bytes).expect("the checkpoint can be written");
+
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let arguments = ["restart", checkpoint_path, "--set", "time.end=0.3"];
+    let (status, report, errors) = command_of(ScaledStep, &arguments);
+    assert_eq!((status, report.as_str()), (Status::Failure, ""), "the restart fails: {errors}");
+    let first = "ERROR step 8: the largest signal speed is zero";
+    assert!(errors.starts_with(first), "the first step's error, at step 8: {errors}");
+    assert_eq!(errors.lines().count(), 1, "one line: {errors}");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
