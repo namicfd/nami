@@ -816,7 +816,8 @@ fn key_of(line: &str) -> Option<Vec<String>> {
 /// A `key = value` line split at its first `=` outside quotes, so that a quoted key segment
 /// such as `'cfg(target_os = "linux")'` stays whole. A known limit: an escaped quote inside a
 /// basic string key, `"a\"b"`, is read as the end of the string, as in [`key_segments`], so
-/// such a key is misread. No manifest needs one, and Cargo's own keys hold no quote.
+/// such a key is misread. A `cfg(..)` key needs no escape when it is written in single quotes,
+/// `'cfg(target_os = "linux")'`.
 fn key_and_value(line: &str) -> Option<(&str, &str)> {
     let mut quote: Option<char> = None;
     for (index, character) in line.char_indices() {
@@ -867,11 +868,14 @@ fn inline_table_keys(value: &str) -> Vec<String> {
 /// The dotted key of every key in the inline table `value`, at any depth, relative to the
 /// table: `{ a = 1, b = { c.d = 2 } }` gives `a`, `b` and `b.c.d`. Text in quotes is part of a
 /// key or a string, never a key of its own, so `{ a = "b = c" }` gives `a` only; in a basic
-/// string, `".."`, a backslash escapes the next character, so `\"` does not end it. A table in an
-/// array, `x = [{ y = 1 }]`, counts as the array's key: `x` and `x.y`.
+/// string, `".."`, a backslash escapes the next character, so `\"` does not end it. Each table
+/// in an array counts under the array's key: `{ x = [{ y = 1 }, { z = 2 }] }` gives `x`, `x.y`
+/// and `x.z`. A known limit: a multi-line string, `"""..."""`, is read as three basic strings, so
+/// one written on one line that holds a lone quote is misread.
 fn inline_key_paths(value: &str) -> Vec<Vec<String>> {
     let mut paths: Vec<Vec<String>> = Vec::new();
-    let mut open: Vec<Vec<String>> = Vec::new();
+    // The key path and the opening bracket, `{` or `[`, of each open table and array.
+    let mut open: Vec<(Vec<String>, char)> = Vec::new();
     let mut last_key: Vec<String> = Vec::new();
     let mut key_start: Option<usize> = None;
     let mut quote: Option<char> = None;
@@ -892,18 +896,26 @@ fn inline_key_paths(value: &str) -> Vec<Vec<String>> {
         match character {
             '"' | '\'' => quote = Some(character),
             '{' => {
-                let table = if open.is_empty() { Vec::new() } else { last_key.clone() };
-                open.push(table);
+                let table = match open.last() {
+                    None => Vec::new(),
+                    Some((array, '[')) => array.clone(),
+                    Some(_) => last_key.clone(),
+                };
+                open.push((table, '{'));
                 key_start = Some(index + 1);
             }
+            '[' => {
+                open.push((last_key.clone(), '['));
+                key_start = None;
+            }
             ',' => key_start = Some(index + 1),
-            '}' => {
+            '}' | ']' => {
                 open.truncate(open.len().saturating_sub(1));
                 key_start = None;
             }
             '=' => {
                 let key_text = key_start.take().and_then(|start| value.get(start..index));
-                if let (Some(table), Some(key)) = (open.last(), key_text) {
+                if let (Some((table, '{')), Some(key)) = (open.last(), key_text) {
                     last_key = table.iter().cloned().chain(key_segments(key)).collect();
                     paths.push(last_key.clone());
                 }
@@ -1688,6 +1700,9 @@ mod tests {
             inline_key_paths(" { a = 1, b = { c.d = 2, e = '{ f = 3 }' }, g = [{ h = 4 }] }");
         let joined: Vec<String> = paths.iter().map(|path| path.join(".")).collect();
         assert_eq!(joined, ["a", "b", "b.c.d", "b.e", "g", "g.h"]);
+        let array = inline_key_paths(" { g = [{ h = 4 }, { i = 5 }], j = [1, 2], k = 3 }");
+        let in_array: Vec<String> = array.iter().map(|path| path.join(".")).collect();
+        assert_eq!(in_array, ["g", "g.h", "g.i", "j", "k"], "each table in an array");
         let in_string = inline_key_paths(" { a = \"x\\\", dependencies = {\" }");
         assert_eq!(in_string, [["a"]], "an escaped quote does not end a basic string");
         assert_eq!(inline_table_keys(" \"1\""), Vec::<String>::new());
