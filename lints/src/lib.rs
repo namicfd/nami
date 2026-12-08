@@ -224,6 +224,7 @@ struct NamiTestGateInBody {
 }
 
 impl rustc_lint::LintPass for NamiTestGateInBody {
+    // #[gamma::skip(reason = "neither rustc nor dylint reads a lint pass's name")]
     fn name(&self) -> &'static str {
         "NamiTestGateInBody"
     }
@@ -368,8 +369,10 @@ impl<'tcx> LateLintPass<'tcx> for NamiUnderscoreMustUse {
 /// Registers the lints. dylint calls this once per compiler session.
 ///
 /// dylint finds this function by its symbol name, so the name must not be mangled, and no other
-/// symbol in the library has it. `declare_late_lint!` generated the same attribute while the
-/// library held a single lint; a library with several lints has to write it out.
+/// symbol in the library has it. dylint's `declare_late_lint!` writes this function, attribute
+/// included, for a library of a single lint; this library, with several, writes it itself. No lint
+/// reads a configuration, so the session is not read and `dylint_linting::init_config` is not
+/// called: a lint that reads one through `dylint_linting::config` gets an error until it is.
 ///
 /// Each lint has its own `register_lints` call, followed by its pass, sorted by name like the
 /// lints' blocks above (tidy's `lint-library-order`). So a new lint adds its lines at its own
@@ -377,8 +380,7 @@ impl<'tcx> LateLintPass<'tcx> for NamiUnderscoreMustUse {
 /// places edit different lines. Two names that sort between the same neighbours still insert at
 /// the same place, and the second pull request resolves that conflict by hand.
 #[unsafe(no_mangle)]
-pub fn register_lints(session: &Session, lint_store: &mut LintStore) {
-    dylint_linting::init_config(session);
+pub fn register_lints(_session: &Session, lint_store: &mut LintStore) {
     lint_store.register_lints(&[NAMI_CONSTANT_EQ]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiConstantEq)));
     lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);
