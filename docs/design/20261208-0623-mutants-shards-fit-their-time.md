@@ -43,7 +43,8 @@ filling a shard close to its limit fails again within days.
 3. **The rotation stays seven nights,** as ADR-20261202-1025 decided.
 4. **A shard's progress shows while it runs.** Every 5 minutes, the gamma step logs a line with
    the minutes so far, the mutants tested by verdict (killed, survived, timed out and so on),
-   and apart from them the ones withdrawn untested (suppressed, `skipped`, and `unviable`),
+   and apart from them the ones withdrawn untested (`skipped`, a mutant that a directive
+   suppresses, `unviable` and `notbuilt`),
    from gamma's progress log. No verdict means gamma is still building or running the
    baseline. The shard's summary on running out of time points to these lines.
 5. **A shard that runs out of time is still fixed by the limits,** as ADR-20261204-1926 point 6
@@ -59,12 +60,12 @@ says so, as before.
 ## Consequences
 
 - A night of today's size runs 9 workspace shards (63 in all, 452 to 539 mutants each, at
-  most about 100 minutes) and the lints shard in about 4 hours of wall time on four runners,
+  most about 100 minutes) and the lints shard in about 5 hours of wall time on four runners,
   instead of 3 shards that each ran out after 185 minutes. A night now pays 9 cold builds and
   baselines instead of 3, 13 to 20 minutes each.
 - Up to about 46,000 root mutants fit (12 shards × 7 nights × 550). Past that, shards fill up
   and run out of time, and say so.
-- A night takes longer: up to about 6 hours at the cap, holding four runners all that time.
+- A night takes longer: up to about 5.5 hours at the cap, holding four runners all that time.
   GitHub starts the scheduled run hours late anyway (ADR-20261202-1025, Evidence).
 - The shards still fit GitHub's runners (ADR-20261202-2031, point 7): at 4 vCPU, the fullest
   shard at the cap takes about 140 of its 185 minutes.

@@ -169,11 +169,12 @@ jobs:
   # `lints/`, its own workspace on a pinned nightly. Each is split into `NIGHTS * per_night`
   # shards, and each night tests `per_night` of them: night `d` (days since the cron time of
   # 1970-01-01, modulo `NIGHTS`) tests shards `d * per_night` to
-  # `d * per_night + per_night - 1`. `per_night` is the fewest that keep every shard at
-  # `PER_SHARD` mutants or fewer, and at most `PER_NIGHT_MAX - 1` for the root workspace and 1
-  # for `lints/`. The shards' matrix runs at most four at once (`max-parallel`): the others
-  # wait, and each starts when a running one ends, so that the nightly never holds more than
-  # four runners and leaves the rest to pull requests and merge groups (ADR-20261208-0623).
+  # `d * per_night + per_night - 1`. `per_night` is the fewest that keep the mean shard at
+  # `PER_SHARD` mutants or fewer (the fullest holds up to about 10% more), and at most
+  # `PER_NIGHT_MAX - 1` for the root workspace and 1 for `lints/`. The shards' matrix runs at
+  # most four at once (`max-parallel`): the others wait, and each starts when a running one
+  # ends, so that the nightly never holds more than four runners and leaves the rest to pull
+  # requests and merge groups (ADR-20261208-0623).
   # gamma puts a mutant in a shard by a hash of its identity (`--shard-count`, `--shard-index`),
   # which a merge elsewhere in the code does not change. When the count crosses a multiple of
   # `NIGHTS * PER_SHARD`, the number of shards changes, and the week of the change may test
@@ -201,7 +202,7 @@ jobs:
       PER_SHARD: 550
       # At most this many shards a night, one of them for `lints/`: up to about 46,000 root
       # mutants, against 30,816 on 2026-12-07. With four at once, 12 workspace shards take about
-      # 6 hours. A larger workspace gets fuller shards, which may run out of time and say so;
+      # 5.5 hours. A larger workspace gets fuller shards, which may run out of time and say so;
       # then raise this or `NIGHTS`.
       PER_NIGHT_MAX: 13
       NIGHT_INPUT: ${{ inputs.night }}
@@ -391,10 +392,10 @@ jobs:
           # gamma prints nothing until it ends (`--progress never`), so every 5 minutes the log
           # gets a line with the verdicts in gamma's progress log so far, so that a shard cut
           # off by the step's limit shows how far it got (ADR-20261208-0623): the mutants
-          # tested, by verdict, and apart from them the ones withdrawn untested (`skipped`,
-          # suppressed by a directive, and `unviable`), which gamma writes as its mutant phase
-          # starts. No verdict yet means gamma is still building or running the baseline. The
-          # line goes to the step's log, not to `run.log`.
+          # tested, by verdict, and apart from them the ones withdrawn untested: `skipped` (a
+          # directive suppressed it), `unviable` and `notbuilt`. gamma writes the first two once
+          # the baseline has passed. No verdict yet means gamma is still building or running the
+          # baseline. The line goes to the step's log, not to `run.log`.
           target=$(cargo metadata --locked --format-version 1 --no-deps | jq -r .target_directory)
           (
             for minutes in $(seq 5 5 185); do
@@ -402,8 +403,8 @@ jobs:
               log=$(find "${target}/cargo-gamma" -name gamma-progress.log 2> /dev/null \
                 | head -n 1) || true
               verdicts=$( { [ -n "$log" ] && awk '{ print $1 }' "$log" | sort | uniq -c \
-                | awk '$2 == "skipped" || $2 == "unviable" { o = o osep $1 " " $2; osep = ", " }
-                  $2 != "skipped" && $2 != "unviable" { n += $1; s = s sep $1 " " $2; sep = ", " }
+                | awk '$2 ~ /^(skipped|unviable|notbuilt)$/ { o = o osep $1 " " $2; osep = ", " }
+                  $2 !~ /^(skipped|unviable|notbuilt)$/ { n += $1; s = s sep $1 " " $2; sep = ", " }
                   END { if (n || o) printf "%d tested%s%s\n", n, (s ? " (" s ")" : ""),
                     (o ? "; not tested: " o : "") }'; } || true)
               echo "gamma after ${minutes} min: ${verdicts:-no verdict yet}"
