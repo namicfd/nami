@@ -44,10 +44,9 @@ most pull requests.
 
 - Point 1: `task_model_has_no_dependencies` in `xtask/tests/crate_graph.rs` fails if
   `task-model` gains a dependency of any kind.
-- Point 2: `taskui_does_not_depend_on_xtask` in the same file fails if taskui reaches `xtask`,
-  directly or through another package, its dev-dependencies included. A new app has no such
-  test of its own: its first `Cargo.toml` is a manifest, which the code owner reviews
-  (CODEOWNERS: `**/Cargo.toml`), as for every other direct dependency of an app. Under Bazel,
+- Point 2: `taskui_does_not_depend_on_xtask` in the same file fails if any workspace package
+  under `apps/`, taskui and every later app, reaches `xtask`, directly or through another
+  package, its dev-dependencies included. Under Bazel,
   `bazel_workspace_deps_match_the_path_dependencies` fails if a package's `BUILD.bazel` names
   a workspace package that its `Cargo.toml` does not, such as `//xtask:xtask_lib` left in
   taskui's, which builds fine and keeps the relink.
