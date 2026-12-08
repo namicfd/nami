@@ -1,7 +1,7 @@
-//! A small JSON parser for the files that xtask reads, such as `tasks.json` (ADR-0011).
+//! A small JSON parser for the files that the tooling reads, such as `tasks.json` (ADR-0011).
 //!
 //! It is iterative, with an explicit stack bounded by `DEPTH_MAX`, because the no-recursion rule
-//! (ADR-0006) covers xtask too. Objects keep their keys in order and reject duplicate keys.
+//! (ADR-0006) covers the tooling too. Objects keep their keys in order and reject duplicate keys.
 //! Numbers are kept as their source text; nothing here needs arithmetic on them.
 
 use std::str;
@@ -95,7 +95,8 @@ pub fn parse(text: &str) -> Result<Value, Error> {
     parser.document().map_err(|message| Error { line: parser.line(), message })
 }
 
-/// `text` as a JSON string literal, quotes included: for the request bodies that xtask sends.
+/// `text` as a JSON string literal, quotes included: for the request bodies that xtask sends,
+/// and any JSON the tooling writes.
 #[must_use]
 pub fn quote(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len() + 2);

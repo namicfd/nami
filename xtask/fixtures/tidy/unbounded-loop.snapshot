@@ -84,6 +84,15 @@ fires lints/src/snapshot.rs unbounded-loop 26
 fires lints/src/snapshot.rs unbounded-loop 30
 fires lints/src/snapshot.rs unbounded-loop 34
 fires lints/src/snapshot.rs unbounded-loop 38
+fires task-model/src/snapshot.rs unbounded-loop 6
+fires task-model/src/snapshot.rs unbounded-loop 10
+fires task-model/src/snapshot.rs unbounded-loop 14
+fires task-model/src/snapshot.rs unbounded-loop 18
+fires task-model/src/snapshot.rs unbounded-loop 22
+fires task-model/src/snapshot.rs unbounded-loop 26
+fires task-model/src/snapshot.rs unbounded-loop 30
+fires task-model/src/snapshot.rs unbounded-loop 34
+fires task-model/src/snapshot.rs unbounded-loop 38
 fires xtask/src/snapshot.rs unbounded-loop 6
 fires xtask/src/snapshot.rs unbounded-loop 10
 fires xtask/src/snapshot.rs unbounded-loop 14

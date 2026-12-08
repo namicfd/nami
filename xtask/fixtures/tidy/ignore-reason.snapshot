@@ -12,6 +12,7 @@ fires crates/reference/src/snapshot.rs ignore-reason 6
 fires crates/solver/src/snapshot.rs ignore-reason 6
 fires home ignore-reason 6
 fires lints/src/snapshot.rs ignore-reason 6
+fires task-model/src/snapshot.rs ignore-reason 6
 fires xtask/src/snapshot.rs ignore-reason 6
 fires xtask/tests/snapshot.rs ignore-reason 6
 passes home -

@@ -12,6 +12,7 @@ fires crates/reference/src/snapshot.rs test-goal 4
 fires crates/solver/src/snapshot.rs test-goal 4
 fires home test-goal 4
 fires lints/src/snapshot.rs test-goal 4
+fires task-model/src/snapshot.rs test-goal 4
 fires xtask/src/snapshot.rs test-goal 4
 fires xtask/tests/snapshot.rs test-goal 4
 passes home -

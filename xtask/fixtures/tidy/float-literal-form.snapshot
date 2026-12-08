@@ -21,6 +21,8 @@ fires home float-literal-form 5
 fires home float-literal-form 8
 fires lints/src/snapshot.rs float-literal-form 5
 fires lints/src/snapshot.rs float-literal-form 8
+fires task-model/src/snapshot.rs float-literal-form 5
+fires task-model/src/snapshot.rs float-literal-form 8
 fires xtask/src/snapshot.rs float-literal-form 5
 fires xtask/src/snapshot.rs float-literal-form 8
 fires xtask/tests/snapshot.rs float-literal-form 5

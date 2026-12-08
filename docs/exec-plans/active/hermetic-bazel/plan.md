@@ -138,7 +138,7 @@ without one.
   - `hermetic-guard`: `bazel/`, `xtask/`, `docs/design/`;
   - `taskui-task-model`: `Cargo.toml`, `Cargo.lock`, `MODULE.bazel`, `MODULE.bazel.lock`,
     `xtask/`, `.github/CODEOWNERS`, `.github/workflows/taskui.yml`, `docs/design/`, `AGENTS.md`,
-    and the manifests of taskui and the new package.
+    `.claude/agents/tigerstyle-reviewer.md`, and the manifests of taskui and the new package.
 
   None of them is a rule path, so none can merge on the ratchet's proof alone.
 
@@ -579,12 +579,21 @@ twice.
   the tidy rules do not change. taskui, which will call the loader once tracking-view's
   `taskui-model` lands, needs no such check of its own: tidy runs that check on every plan
   before it reaches `main`, which taskui reads.
+  As built, the loader reports what keeps it from loading a task, a plan directory without both
+  files and a schema error, as a `Problem` that names its rule (`plan-files`, `tasks-json`),
+  and xtask's wrapper reports it as a tidy violation; the other rules' checks are xtask's.
 - **It stays guarded like xtask.** The moved code includes what `task check-pr` and tidy use to
   read plans, and what the ratchet, the review and the queue use to parse JSON. So
   `/task-model/ @cxkoda` goes in `.github/CODEOWNERS`, `task-model/` in AGENTS.md's protected
   paths, and `task-model/` in the ratchet's `TOOLING_DIRECTORIES`
   (`xtask/src/ratchet/scope.rs`), so that an edit there gets the ratchet's checks as an edit of
   xtask's core does. The tests that pin the CODEOWNERS list (`xtask/src/pull_request.rs`) follow.
+  As built, `task-model` is also one of the ratchet's scope classes
+  (`TOOLING_CLASSES` in `xtask/src/ratchet/plant.rs`, `CLASS_DIRECTORIES` in
+  `xtask/src/ratchet/snapshot.rs`, with the snapshots under `xtask/fixtures/tidy` refreshed),
+  so that a rule narrowed to spare it meets a planted case, as one narrowed to spare xtask does;
+  the ratchet's skip note and the tigerstyle reviewer's list of guarded paths name it too. The
+  task's `owner_paths` grew by those files.
 - **No program in its own tests.** Under Bazel the package's tests have an empty `PATH`
   (`hermetic-rust-tools`). Its code that runs git, the claims listing, is tested through
   xtask's tests, which get the pinned git.

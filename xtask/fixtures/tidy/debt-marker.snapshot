@@ -12,6 +12,7 @@ fires crates/reference/src/snapshot.rs debt-marker 4
 fires crates/solver/src/snapshot.rs debt-marker 4
 fires home debt-marker 4
 fires lints/src/snapshot.rs debt-marker 4
+fires task-model/src/snapshot.rs debt-marker 4
 fires xtask/src/snapshot.rs debt-marker 4
 fires xtask/tests/snapshot.rs debt-marker 4
 passes home -

@@ -13,69 +13,22 @@
 //! claim commits built on one parent in the same second would be the same commit. So every
 //! claim commit carries a nonce, which makes "the remote holds our commit" mean "our push
 //! landed".
+//!
+//! Listing the claims, with the types it returns, is `task_model`'s, which taskui shares
+//! ([`task_model::claims`]); this module re-exports it and adds claiming and releasing, and the
+//! git helpers that the rest of xtask uses.
 
 use std::hash::{BuildHasher, RandomState};
+use std::io;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{self, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::{fmt, io, process};
 
-/// The prefix of a claim branch: `task/<id>`.
-pub const PREFIX: &str = "task/";
-
-/// Where the remote's claim branches are fetched, as `refs/nami/tasks/<id>`.
-const LOCAL_PREFIX: &str = "refs/nami/tasks/";
-
-/// Where the remote's `main` is fetched.
-pub const MAIN_REF: &str = "refs/nami/main";
-
-/// How many commits below a branch's tip the claim commit is looked for.
-const SEARCH_DEPTH: u32 = 1000;
-
-/// The subject of the claim commit of `task`.
-fn subject(task: &str) -> String {
-    format!("Claim {task}")
-}
+pub use task_model::claims::{Claim, ClaimError, Claims, MAIN_REF, PREFIX, list};
+use task_model::claims::{Refs, fetch, read_claim, subject};
 
 /// Unique tokens this process has made, for commit nonces: part of each.
 static TOKENS_MADE: AtomicU32 = AtomicU32::new(0);
-
-/// One claimed task: a branch `task/<id>` on the remote.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Claim {
-    /// The claimed task, or issue as `issue-<n>`.
-    pub task: String,
-    /// Who holds it, from the claim commit's message; a note when the branch has none.
-    pub holder: String,
-    /// When it was claimed: the claim commit's committer time, in strict ISO 8601. Without a
-    /// claim commit, the tip's.
-    pub claimed_at: String,
-    /// The same time as git describes it relative to now ("2 hours ago"), for people.
-    pub age: String,
-    /// The branch's tip on the remote.
-    pub tip: String,
-}
-
-/// Why a claim or release did not happen.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClaimError {
-    /// Someone else holds the task.
-    AlreadyClaimed(String),
-    /// Releasing a task that nobody holds.
-    NotClaimed,
-    /// A git command failed.
-    Git(String),
-}
-
-impl fmt::Display for ClaimError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::AlreadyClaimed(holder) => write!(f, "already claimed: {holder}"),
-            Self::NotClaimed => write!(f, "not claimed"),
-            Self::Git(message) => write!(f, "git failed: {message}"),
-        }
-    }
-}
 
 /// The branch of task `task` on the remote.
 #[must_use]
@@ -83,122 +36,6 @@ pub fn branch(task: &str) -> String {
     assert!(!task.is_empty(), "task ids are single path components");
     assert!(!task.contains('/'), "task ids are single path components");
     format!("refs/heads/{PREFIX}{task}")
-}
-
-/// The remote's claims and its `main`, as one `git ls-remote` saw them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Claims {
-    /// One claim per branch `task/<id>`, sorted by task.
-    pub claims: Vec<Claim>,
-    /// The tip of the remote's `main`, fetched into [`MAIN_REF`]; `None` if it has none.
-    pub main: Option<String>,
-}
-
-/// The `(task, tip)` of each claim branch, and the tip of `main`, as `git ls-remote` lists them.
-type Heads = (Vec<(String, String)>, Option<String>);
-
-/// The task IDs and tips of the remote's claim branches, and the tip of its `main`, from one
-/// `git ls-remote`. Branches below `task/` whose name is no single path component are left
-/// out: no claim makes them.
-fn remote_heads(root: &Path, remote: &str) -> Result<Heads, ClaimError> {
-    let pattern = format!("refs/heads/{PREFIX}*");
-    let heads = git(root, &["ls-remote", remote, &pattern, "refs/heads/main"], &[], None)?;
-    let mut tips = Vec::new();
-    let mut main = None;
-    for line in heads.lines() {
-        let Some((tip, reference)) = line.split_once('\t') else {
-            continue;
-        };
-        if reference == "refs/heads/main" {
-            main = Some(tip.to_owned());
-        }
-        let named =
-            reference.strip_prefix("refs/heads/").and_then(|rest| rest.strip_prefix(PREFIX));
-        if let Some(task) = named.filter(|name| !name.is_empty() && !name.contains('/')) {
-            tips.push((task.to_owned(), tip.to_owned()));
-        }
-    }
-    assert!(tips.len() <= heads.lines().count(), "at most one tip per listed branch");
-    Ok((tips, main))
-}
-
-/// Fetches the remote's claim branches, and its `main` into [`MAIN_REF`] when `refs` is
-/// [`Refs::ClaimsAndMain`], so that their commits can be read here.
-///
-/// # Errors
-///
-/// Returns the git error if the remote cannot be reached.
-fn fetch(root: &Path, remote: &str, refs: Refs) -> Result<(), ClaimError> {
-    let tasks = format!("+refs/heads/{PREFIX}*:{LOCAL_PREFIX}*");
-    let main = format!("+refs/heads/main:{MAIN_REF}");
-    let mut arguments = vec!["fetch", "--quiet", "--no-tags", "--prune", remote, &tasks];
-    if refs == Refs::ClaimsAndMain {
-        arguments.push(&main);
-    }
-    let _: String = git(root, &arguments, &[], None)?;
-    assert!(arguments.len() >= 6, "the claim branches are always fetched");
-    Ok(())
-}
-
-/// Every claim on the remote: one per claim branch, with its holder and time from the claim
-/// commit, and the remote's `main`. Fetches them first.
-///
-/// # Errors
-///
-/// Returns the git error if the remote cannot be reached or a commit cannot be read.
-pub fn list(root: &Path, remote: &str) -> Result<Claims, ClaimError> {
-    let (tips, main) = remote_heads(root, remote)?;
-    fetch(root, remote, if main.is_some() { Refs::ClaimsAndMain } else { Refs::Claims })?;
-    let mut claims = Vec::with_capacity(tips.len());
-    for (task, tip) in tips {
-        claims.push(read_claim(root, &task, &tip, main.as_deref())?);
-    }
-    claims.sort_by(|left, right| left.task.cmp(&right.task));
-    let sorted =
-        claims.windows(2).all(|pair| matches!(pair, [left, right] if left.task < right.task));
-    assert!(sorted, "one claim per task");
-    Ok(Claims { claims, main })
-}
-
-/// The claim that the branch of `task` at `tip` records: the oldest commit below `tip`, and not
-/// on `main` when it is known, whose subject is `Claim <task>`; or the tip itself when there is
-/// none.
-fn read_claim(root: &Path, task: &str, tip: &str, main: Option<&str>) -> Result<Claim, ClaimError> {
-    let depth = format!("--max-count={SEARCH_DEPTH}");
-    let mut owned = vec!["log".to_owned(), depth, "--format=%x1e%cI%x1f%cr%x1f%B".to_owned()];
-    owned.push(tip.to_owned());
-    owned.extend(main.map(|main_tip| format!("^{main_tip}")));
-    let arguments: Vec<&str> = owned.iter().map(String::as_str).collect();
-    let log = git(root, &arguments, &[], None)?;
-    let wanted = subject(task);
-    let found = log.split('\x1e').filter(|record| !record.is_empty()).rev().find_map(|record| {
-        let mut fields = record.splitn(3, '\x1f');
-        let (time, age, message) = (fields.next()?, fields.next()?, fields.next()?);
-        let mut paragraphs = message.split("\n\n");
-        (paragraphs.next()?.trim() == wanted).then(|| {
-            let holder = paragraphs.next().unwrap_or_default().trim().to_owned();
-            (time.to_owned(), age.to_owned(), holder)
-        })
-    });
-    let (claimed_at, age, holder) = if let Some(record) = found {
-        record
-    } else {
-        let line = git(root, &["log", "-1", "--format=%cI%x1f%cr", tip], &[], None)?;
-        let (time, age) = line.trim().split_once('\x1f').unwrap_or((line.trim(), ""));
-        let note = "unknown: the branch has no claim commit".to_owned();
-        (time.to_owned(), age.to_owned(), note)
-    };
-    assert!(!claimed_at.is_empty(), "every commit has a committer time");
-    Ok(Claim { task: task.to_owned(), holder, claimed_at, age, tip: tip.to_owned() })
-}
-
-/// The claim branches that [`fetch`] fetches, with or without the remote's `main`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Refs {
-    /// Only the claim branches.
-    Claims,
-    /// The claim branches and the remote's `main`.
-    ClaimsAndMain,
 }
 
 /// The claim commit that [`claim`] builds: `holder`'s claim on `task`, on `parent`.

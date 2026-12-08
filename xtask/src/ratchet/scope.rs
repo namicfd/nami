@@ -35,8 +35,9 @@ pub const RULE_PATHS: [&str; 15] = [
 
 /// Directories whose changes make the ratchet run its checks, even when no rule path changed:
 /// a change to the core of the tooling can loosen a rule as well, and the owner who reviews it
-/// gets the ratchet's findings.
-const TOOLING_DIRECTORIES: [&str; 2] = ["xtask/", "lints/"];
+/// gets the ratchet's findings. `task-model/` holds the plan loader and the JSON parser that
+/// xtask's checks use (ADR-20261207-0532).
+const TOOLING_DIRECTORIES: [&str; 3] = ["xtask/", "task-model/", "lints/"];
 
 /// Changes below this directory, or to the dylint wrapper, make the ratchet run the lint checks.
 const LINT_DIRECTORY: &str = "lints/";
@@ -154,7 +155,9 @@ mod tests {
         assert!(is_tooling("docs/RULES.md"));
         assert!(is_tooling("xtask/src/hook.rs"));
         assert!(is_tooling("lints/Cargo.lock"));
+        assert!(is_tooling("task-model/src/json.rs"));
         assert!(!is_tooling("crates/kernels/src/lib.rs"));
+        assert!(!is_tooling("apps/taskui/src/board.rs"));
         assert!(!is_tooling("docs/design/README.md"));
         assert!(is_lint_tooling("lints/ui/main.rs"));
         assert!(is_lint_tooling("xtask/src/dylint.rs"));

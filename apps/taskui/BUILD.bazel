@@ -4,5 +4,5 @@ load("//bazel:cargo_package.bzl", "cargo_package")
 
 cargo_package(
     name = "taskui",
-    workspace_deps = ["//xtask:xtask_lib"],
+    workspace_deps = ["//task-model"],
 )

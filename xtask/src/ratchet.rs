@@ -931,7 +931,8 @@ pub fn judge_with(
         if let Err(reason) = observed {
             verdict.fail(Step::Observations, reason);
         }
-        let nothing = "No change to `xtask/`, `lints/` or a rule path: nothing to prove.";
+        let nothing =
+            "No change to `xtask/`, `task-model/`, `lints/` or a rule path: nothing to prove.";
         for step in STEPS.into_iter().skip(1) {
             verdict.enter(step);
             verdict.skip(step, nothing);

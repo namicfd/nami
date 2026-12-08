@@ -66,6 +66,13 @@ fires lints/src/snapshot.rs compile-time-path 19
 fires lints/src/snapshot.rs compile-time-path 23
 fires lints/src/snapshot.rs compile-time-path 27
 fires lints/src/snapshot.rs compile-time-path 30
+fires task-model/src/snapshot.rs compile-time-path 7
+fires task-model/src/snapshot.rs compile-time-path 11
+fires task-model/src/snapshot.rs compile-time-path 15
+fires task-model/src/snapshot.rs compile-time-path 19
+fires task-model/src/snapshot.rs compile-time-path 23
+fires task-model/src/snapshot.rs compile-time-path 27
+fires task-model/src/snapshot.rs compile-time-path 30
 fires xtask/src/snapshot.rs compile-time-path 7
 fires xtask/src/snapshot.rs compile-time-path 11
 fires xtask/src/snapshot.rs compile-time-path 15

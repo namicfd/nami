@@ -15,6 +15,7 @@ package(default_visibility = ["//visibility:public"])
 cargo_package(
     name = "xtask",
     run_tests = False,
+    workspace_deps = ["//task-model"],
 )
 
 filegroup(name = "fixtures", srcs = glob(["fixtures/**"]))
