@@ -579,13 +579,16 @@ twice.
   the tidy rules do not change. taskui, which will call the loader once tracking-view's
   `taskui-model` lands, needs no such check of its own: tidy runs that check on every plan
   before it reaches `main`, which taskui reads.
+  As built, the loader reports what keeps it from loading a task, a plan directory without both
+  files and a schema error, as a `Problem` that names its rule (`plan-files`, `tasks-json`),
+  and xtask's wrapper reports it as a tidy violation; the other rules' checks are xtask's.
 - **It stays guarded like xtask.** The moved code includes what `task check-pr` and tidy use to
   read plans, and what the ratchet, the review and the queue use to parse JSON. So
   `/task-model/ @cxkoda` goes in `.github/CODEOWNERS`, `task-model/` in AGENTS.md's protected
   paths, and `task-model/` in the ratchet's `TOOLING_DIRECTORIES`
   (`xtask/src/ratchet/scope.rs`), so that an edit there gets the ratchet's checks as an edit of
   xtask's core does. The tests that pin the CODEOWNERS list (`xtask/src/pull_request.rs`) follow.
-  As built (review of #649), `task-model` is also one of the ratchet's scope classes
+  As built, `task-model` is also one of the ratchet's scope classes
   (`TOOLING_CLASSES` in `xtask/src/ratchet/plant.rs`, `CLASS_DIRECTORIES` in
   `xtask/src/ratchet/snapshot.rs`, with the snapshots under `xtask/fixtures/tidy` refreshed),
   so that a rule narrowed to spare it meets a planted case, as one narrowed to spare xtask does;

@@ -92,7 +92,6 @@
         "xtask/Cargo.toml",
         "xtask/BUILD.bazel",
         "xtask/src/lib.rs",
-        "xtask/src/json.rs",
         "xtask/src/task.rs",
         "xtask/src/task",
         "xtask/src/tidy.rs",
