@@ -118,7 +118,9 @@ impl BlockShape {
         let row_length = total(extents.row);
         let cells_y = total(extents.along_y);
         let cells_z = total(extents.along_z);
-        let cells = CellCount::new(product(&[row_length, cells_y, cells_z].map(CellCount::value)));
+        let plane = row_length.value().checked_mul(cells_y.value());
+        let block = plane.and_then(|plane_cells| plane_cells.checked_mul(cells_z.value()));
+        let cells = CellCount::new(block.expect("the block's cells must fit in u32 (ADR-0002)"));
         let shape = Self { extents, row_length, cells_y, cells_z, cells };
         assert!(shape.cells >= shape.row_length, "a block holds at least a row");
         let origin = RowPosition { along_y: CellIndex::new(0), along_z: CellIndex::new(0) };
@@ -149,7 +151,9 @@ impl BlockShape {
     #[must_use]
     pub fn values(&self, variables: VariableCount) -> CellCount {
         assert!(variables.value() > 0, "a block holds at least one variable");
-        let values = product(&[self.cells.value(), variables.value()]);
+        assert!(self.cells >= self.row_length, "a block holds at least a row");
+        let product = self.cells.value().checked_mul(variables.value());
+        let values: u32 = product.expect("the block's values must fit in u32 (ADR-0002)");
         assert!(values >= self.cells.value(), "each variable holds every cell");
         CellCount::new(values)
     }
@@ -207,19 +211,6 @@ fn total(extent: AxisExtent) -> CellCount {
     let cells = summed.expect("the cells along an axis must fit in u32 (ADR-0002)");
     assert!(cells >= extent.interior.value(), "ghost cells add to the interior");
     CellCount::new(cells)
-}
-
-/// The product of `factors`, asserting that it fits in `u32` (ADR-0002).
-fn product(factors: &[u32]) -> u32 {
-    assert!(!factors.is_empty(), "a product has factors");
-    assert!(factors.iter().all(|factor| *factor > 0), "every factor is positive: {factors:?}");
-    let mut running = 1_u32;
-    for factor in factors {
-        let next = running.checked_mul(*factor);
-        running = next.expect("the block's values must fit in u32 (ADR-0002)");
-    }
-    assert!(running > 0, "a product of positive factors is positive");
-    running
 }
 
 /// A block's values, read through rows: `[var][k][j][i]`, i fastest.
@@ -381,6 +372,16 @@ mod tests {
     /// The numbers of the row of 6 cells that starts at value `start`.
     fn run(start: u32) -> Vec<u32> {
         (start..start + 6).collect()
+    }
+
+    // Goal: a block's variables hold its cells once each, ghost cells included, and no value
+    // more. Method: compare `values` for one and three variables with the 6 × 4 × 5 cells of
+    // `shape()` times the variables.
+    #[test]
+    fn the_values_are_the_cells_once_per_variable() {
+        let block = shape();
+        assert_eq!(block.values(VariableCount::new(1)), CellCount::new(6 * 4 * 5));
+        assert_eq!(block.values(VariableCount::new(3)), CellCount::new(3 * 6 * 4 * 5));
     }
 
     // Goal: a row is the run of cells along x at one (j, k) of one variable, in place in the
