@@ -57,9 +57,8 @@ A test may use:
 Nothing else. In particular, the test process gets no `PATH`, `HOME`, `RUSTUP_HOME` or
 `CARGO_HOME` from the host, and no directory of the host such as `/usr/bin` on its `PATH`.
 Bazel's own test runner keeps Bazel's `PATH`, which it cannot run without; the wrapper that runs
-the test program gives the program its own (ADR-20261206-1406). One gap stays, named and with
-its task: a test that links, today only `task_passes`, gets the host's gcc through Bazel's C
-toolchain until `hermetic-c-toolchain` pins it. A
+the test program gives the program its own (ADR-20261206-1406). A test that links, today only
+`task_passes`, gets the gcc of the pinned C toolchain as `cc` (`hermetic-c-toolchain`). A
 program outside the base and the pinned tools is not found, so the test fails hard and names the
 program. It never falls back to whatever the host has.
 
@@ -694,9 +693,14 @@ Its description says `Fixes #545`.
 - **The toolchain target lies in `bazel/BUILD.bazel`,** so that toolchain resolution on macOS
   does not fetch the Linux packages to read its constraints. On macOS, rules_cc still detects
   the image's toolchain (#617).
-- **No mold.** `bazel/bazel.sh` no longer adds `-fuse-ld=mold` where the machine has it: the
-  pinned gcc would look for it on the host. Bazel's link actions run the pinned binutils'
-  `ld`.
+- **No mold.** `bazel/bazel.sh` no longer adds `-fuse-ld=mold` where the machine has it:
+  with `-B` and `PATH` into the tree, which holds no mold, the flag would fail every link.
+  Bazel's link actions run the pinned binutils' `ld`.
 - **Known limit:** the wrapper runs the base's `env`, `bash` and `realpath`, which load
   libraries of the host's, as every wrapper in `bazel/` does.
+- **C compiles pass Bazel's header check:** the wrapper gives gcc its own and the sysroot's
+  header directories by paths below the execution root (`-nostdinc`, `-isystem`), and the
+  toolchain declares them (`cxx_builtin_include_directories`), so that a `cc_library` builds.
+- **A glibc in `root/` fails the fetch,** naming the file: it belongs in `sysroot_packages`.
+
 **Also:** update `bazel/README.md`'s Known limits and Pins.
