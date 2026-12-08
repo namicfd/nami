@@ -549,7 +549,7 @@ fn reached_modules(
 /// modules, each with the directory its file lies in. A `mod` with `#[path]` is left out, and so
 /// is every item of a file that does not parse, which the `parse` rule reports.
 fn declared_modules(text: &str, directory: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(file) = syn::parse_file(text) else {
+    let Ok(file) = super::nesting::parse_file(text) else {
         return Vec::new();
     };
     let mut declared = Vec::new();
