@@ -2,8 +2,9 @@
 //!
 //! The visitor walks the syntax tree recursively through `syn::visit`. That is the tooling
 //! exception to the no-recursion rule: the depth is bounded by the nesting of one source file,
-//! and the recursion happens inside `syn`, not in a function of this crate. Everything written
-//! here is a loop over a bounded range.
+//! which [`super::nesting`] bounds before `syn` parses it, and the recursion happens inside
+//! `syn`, not in a function of this crate. Everything written here is a loop over a bounded
+//! range.
 //!
 //! `syn` does not parse the arguments of a macro invocation, so the rules that can be decided on
 //! tokens (the bans and `magic-tolerance`) also read macro bodies through [`super::tokens`].
@@ -109,7 +110,7 @@ pub(crate) struct Report {
 
 /// Parses `text` and runs every syntax rule that applies to `scope`.
 pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
-    let file = match syn::parse_file(text) {
+    let file = match super::nesting::parse_file(text) {
         Ok(file) => file,
         Err(error) => {
             let line = line_of(error.span());
@@ -4091,11 +4092,11 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(tooling(nested).len(), 1, "a `$v:vis` declared inside a repetition");
         let other_kind = "macro_rules! m { ($v:ident) => { struct $v { tmp: usize } }; }";
         assert_eq!(tooling(other_kind).len(), 1, "only a `vis` fragment is left out");
-        let large = format!("macro_rules! m {{ () => {{ {} }}; }}", "a ".repeat(100_001));
+        let large = format!("macro_rules! m {{ () => {{ {} }}; }}", "a; ".repeat(50_001));
         assert_eq!(tooling(&large), [("abbreviation", 1)], "an arm too large to read");
         let messages = naming_messages(&large);
         assert!(messages[0].contains("too large for the naming rules"), "{messages:?}");
-        let wide = format!("macro_rules! m {{ ({}) => {{}}; }}", "a ".repeat(100_001));
+        let wide = format!("macro_rules! m {{ ({}) => {{}}; }}", "a, ".repeat(50_001));
         assert_eq!(tooling(&wide).len(), 1, "a matcher too large to read");
         let per_arm = "macro_rules! m { ($vis:vis) => {}; \
                        ($vis:ident) => { struct $vis { max_len: usize } }; }";

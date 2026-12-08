@@ -66,7 +66,7 @@ pub(crate) fn stats(text: &str, scope: Scope) -> AssertionStats {
     if !scope.is_nami() {
         return AssertionStats::zero();
     }
-    let Ok(file) = syn::parse_file(text) else {
+    let Ok(file) = super::nesting::parse_file(text) else {
         return AssertionStats::zero();
     };
     let mut walk = Density { test_depth: 0, stats: AssertionStats::zero() };
