@@ -345,7 +345,9 @@ enum Dotted {
 /// `[target.<x>]`, and `target.<x>.dependencies.libc = "0.2"` each add a dependency, though no
 /// header names the table. A dependency table inside a larger inline table, at any depth, as
 /// in `target.<x> = { dependencies = { ... } }` or `target = { <x> = { dependencies = ... } }`,
-/// is read as a whole table ([`inline_key_paths`]).
+/// is read as a whole table ([`inline_key_paths`]) when it holds a key, and a line whose own key
+/// names the table is read as one when its value is an inline table. So `dependencies =
+/// ["serde"]`, a feature's list under `[features]` or in `features = { .. }`, is no table.
 fn dotted_line(header: &[String], line: &str, tables: &[&str]) -> Dotted {
     let Some((key, value)) = key_and_value(line) else {
         return Dotted::Outside;
@@ -357,15 +359,58 @@ fn dotted_line(header: &[String], line: &str, tables: &[&str]) -> Dotted {
         let whole = nested.into_iter().find_map(|inner_path| {
             let full: Vec<String> = path.iter().cloned().chain(inner_path).collect();
             let inner = full.iter().position(|segment| tables.contains(&segment.as_str()))?;
-            Some(full.get(..=inner)?.join("."))
+            // A dependency table holds a key; a key that holds none, such as a feature's list
+            // `dependencies = ["serde"]` or an empty table, adds no dependency.
+            if full.len() <= inner + 1 {
+                return None;
+            }
+            Some(dotted_key(full.get(..=inner)?))
         });
         return whole.map_or(Dotted::Outside, Dotted::Whole);
     };
     let (outer, inside) = path.split_at(table + 1);
     if inside.is_empty() {
-        return Dotted::Whole(outer.join("."));
+        // Only an inline table is a whole dependency table; `dependencies = ["serde"]` under
+        // `[features]` is a feature's list.
+        let is_inline_table = value.trim_start().starts_with('{');
+        return if is_inline_table { Dotted::Whole(dotted_key(outer)) } else { Dotted::Outside };
     }
-    Dotted::Line(format!("{} ={value}", inside.join(".")))
+    Dotted::Line(format!("{} ={value}", dotted_key(inside)))
+}
+
+/// The dotted key of `segments`, each as [`key_segments`] gives it, without quotes: a bare key
+/// stays bare, and any other segment is quoted, so that [`key_segments`] reads the key back as
+/// the same segments. `["target", "cfg(unix)", "dependencies"]` gives
+/// `target."cfg(unix)".dependencies`, and an empty segment gives `""`. A known limit: it is
+/// not always a TOML key. `key_segments` decodes no escapes, so a segment with a backslash, from
+/// `'a\'`, is written `"a\"`, which TOML reads as an escape.
+fn dotted_key(segments: &[String]) -> String {
+    assert!(!segments.is_empty(), "a key has a segment");
+    let quoted: Vec<String> = segments.iter().map(|segment| quoted_segment(segment)).collect();
+    let key = quoted.join(".");
+    assert_eq!(key_segments(&key), segments, "the key reads back as its segments");
+    key
+}
+
+/// One segment of [`dotted_key`]: bare if it is a bare key, else in the quotes it does not
+/// hold. A segment that holds both kinds, which only a crafted key gives, is written one
+/// character at a time, as quoted pieces that [`key_segments`] joins.
+fn quoted_segment(segment: &str) -> String {
+    let is_bare = !segment.is_empty()
+        && segment.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    let quoted = if is_bare {
+        segment.to_owned()
+    } else if !segment.contains('"') {
+        format!("\"{segment}\"")
+    } else if !segment.contains('\'') {
+        format!("'{segment}'")
+    } else {
+        let pieces =
+            segment.chars().map(|c| if c == '"' { "'\"'".to_owned() } else { format!("\"{c}\"") });
+        pieces.collect()
+    };
+    assert!(!quoted.is_empty(), "a segment is written as at least one character");
+    quoted
 }
 
 /// Reports a line outside a dependency table's header, read by [`dotted_line`], as
@@ -1432,11 +1477,39 @@ mod tests {
         let found = check_manifest(Path::new("crates/a/Cargo.toml"), deep, &[]);
         assert_eq!(found.len(), 1, "a dependency table two inline tables deep");
         let named = found.first().map_or("", |violation| violation.message.as_str());
-        assert!(named.contains("`target.cfg(unix).dependencies`"), "{named}");
+        assert!(named.contains("`[target.\"cfg(unix)\".dependencies]`"), "{named}");
         let quiet = "package.metadata = { a = { b = 1 }, c = [{ d = \"dependencies\" }] }\n";
         assert_eq!(lines(quiet), NONE, "no key of the inline table is a dependency table");
         let message = check_manifest(Path::new("crates/a/Cargo.toml"), "dependencies = {}\n", &[]);
         assert!(message[0].message.starts_with("the dependency table `dependencies` is written"));
+        // A key segment that is empty or not a bare key keeps its quotes in the line that is
+        // read as under the table's header.
+        assert_eq!(lines("dev-dependencies. = \"1\"\n"), NONE, "an empty name is no tooling");
+        assert_eq!(lines("dev-dependencies.\"[x]\" = \"1\"\n"), NONE);
+        assert_eq!(lines("dev-dependencies.\"syn\" = \"2\"\n"), [1], "a quoted tooling crate");
+        assert_eq!(lines("dependencies. = \"1\"\n"), [1], "an empty name is not `libm`");
+        assert_eq!(lines("[features]\ndependencies = [\"serde\"]\n"), NONE, "a feature's list");
+        let in_features = "features = { dependencies = [\"serde\"] }\n";
+        assert_eq!(lines(in_features), NONE, "a feature's list inside an inline table");
+        assert_eq!(lines("[package.metadata]\nx = { dependencies = 1 }\n"), NONE);
+    }
+
+    // Goal: a dotted key built from segments reads back as the same segments, whatever they
+    // hold, so the line rebuilt from it says what the manifest says.
+    #[test]
+    fn dotted_keys_read_back() {
+        let key = |segments: &[&str]| -> String {
+            let owned: Vec<String> = segments.iter().map(|segment| (*segment).to_owned()).collect();
+            super::dotted_key(&owned)
+        };
+        assert_eq!(
+            key(&["target", "cfg(unix)", "dependencies"]),
+            "target.\"cfg(unix)\".dependencies"
+        );
+        assert_eq!(key(&[""]), "\"\"");
+        assert_eq!(key(&["a.b", "[x]"]), "\"a.b\".\"[x]\"");
+        assert_eq!(key(&["cfg(target_os = \"linux\")"]), "'cfg(target_os = \"linux\")'");
+        assert_eq!(key(&["a\"b'"]), "\"a\"'\"'\"b\"\"'\"");
     }
 
     // Goal: in the workspace manifest, a rename in `[workspace.dependencies]` written as a

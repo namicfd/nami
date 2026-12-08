@@ -835,7 +835,13 @@ pub const RULES: &[Rule] = &[
                  xtask's own packages; a test keeps the table in step with `deny.toml`. Other \
                  dev-dependencies are left to that allow-list. A dependency table written as a \
                  dotted key, `dependencies.serde = \"1\"`, is read like one under its own \
-                 header.",
+                 header. A whole dependency table written as an inline table, \
+                 `dependencies = { .. }`, alone or inside a larger inline table at any depth, \
+                 is reported: tidy does not read it. Known limits: an escaped quote in a basic \
+                 string key, `\"a\\\"b\"`, ends the string early, so the line is misread or not \
+                 read at all, and a multi-line string written on \
+                 one line inside an inline table, `\"\"\"..\"\"\"`, that holds a lone quote is \
+                 misread, with the keys after it.",
         reference: "ADR-0001",
     },
     Rule {
