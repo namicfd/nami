@@ -136,7 +136,7 @@
       "acceptance": [
         "xtask::bazel_hermetic::cc_comes_from_the_pinned_c_toolchain"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }

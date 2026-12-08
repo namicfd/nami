@@ -674,4 +674,29 @@ targets and test counts before and after, and which programs of the host a link 
 from `strace -f -e trace=execve,openat` on one link action: none outside the base's glibc.
 Its description says `Fixes #545`.
 
+**As built.** Where the PR differs from the above:
+
+- **A rule of its own beside `deb_tree`.** `deb_c_toolchain` (`bazel/debs.bzl`) unpacks with
+  `deb_tree`'s code, but into two directories: gcc 13 and binutils with every library they load
+  beyond glibc (34 packages) into `root/`, and the C library that a link reads into `sysroot/`
+  (7 packages, `libc6` included). libc6-dev's linker scripts name `libc.so.6`, so a link with
+  the pinned libc6-dev needs a libc6 too; it lies apart from `root/` so that the tools'
+  `LD_LIBRARY_PATH` never holds a glibc that differs from the host's loader. So the acceptance
+  test reads "a `deb_c_toolchain` repository" for "a `deb_tree` repository".
+- **One wrapper, `bazel/c_tool.sh`.** Each tool is a copy of it, `bin/<tool>`: it gives gcc
+  `--sysroot` and `-B` into the tree, the packages' libraries and a `PATH` of the tree's
+  programs alone, and it finds the tree from its own path, through the link that
+  `bazel/hermetic.sh` makes as `cc`.
+- **`cc` by label.** rules_cc's `$(CC)` is the tool's path in the execution root, which a
+  test's runfiles do not hold, so `xtask_test(cc = True)` names the same file,
+  `@c_toolchain//:bin/gcc`, with the files a link reads. It is still the one way to give a
+  test a compiler.
+- **The toolchain target lies in `bazel/BUILD.bazel`,** so that toolchain resolution on macOS
+  does not fetch the Linux packages to read its constraints. On macOS, rules_cc still detects
+  the image's toolchain (#617).
+- **No mold.** `bazel/bazel.sh` no longer adds `-fuse-ld=mold` where the machine has it: the
+  pinned gcc would look for it on the host. Bazel's link actions run the pinned binutils'
+  `ld`.
+- **Known limit:** the wrapper runs the base's `env`, `bash` and `realpath`, which load
+  libraries of the host's, as every wrapper in `bazel/` does.
 **Also:** update `bazel/README.md`'s Known limits and Pins.
