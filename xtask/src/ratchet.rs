@@ -925,6 +925,7 @@ pub fn judge_with(
     assert!(head.is_absolute(), "the trees have absolute paths");
     let range = tools.commits.clone().unwrap_or_else(|| "the two trees given".to_owned());
     let mut verdict = Verdict { range, ..Verdict::default() };
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     scope_step(base, head, tools, &mut verdict);
     let scoped = verdict.progress.scoped;
     if scoped && !verdict.changed.iter().any(|path| scope::is_tooling(path)) {
