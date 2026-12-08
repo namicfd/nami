@@ -1,0 +1,64 @@
+error: this holds more than 10000 parts, more than the lint reads, so it cannot tell whether it gates code on `test`; split it
+  --> $DIR/test_gate_limit_body.rs:243:5
+   |
+LL | /     #[cfg_attr(test,
+LL | |         a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,
+LL | |         a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,
+LL | |         a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,
+...  |
+LL | |         a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,
+LL | |     )] let applied_over = 1;
+   | |______^
+   |
+   = note: `#[deny(nami_test_gate_in_body)]` on by default
+
+error: this holds more than 10000 parts, more than the lint reads, so it cannot tell whether it gates code on `test`; split it
+  --> $DIR/test_gate_limit_body.rs:809:5
+   |
+LL | /     #[cfg_attr(any(), foo(
+LL | |         (),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),
+LL | |         (),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),
+LL | |         (),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),
+...  |
+LL | |         (),(),(),(),(),(),(),(),
+LL | |     ))] let tokens_over = 1;
+   | |_______^
+
+error: this holds more than 10000 parts, more than the lint reads, so it cannot tell whether it gates code on `test`; split it
+  --> $DIR/test_gate_limit_body.rs:1491:5
+   |
+LL | /     ignore! {
+LL | |         (),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),
+LL | |         (),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),
+LL | |         (),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),
+...  |
+LL | |         (),(),(),(),(),(),(),(),(),(),
+LL | |     }
+   | |_____^
+
+error: this holds more than 10000 parts, more than the lint reads, so it cannot tell whether it gates code on `test`; split it
+  --> $DIR/test_gate_limit_body.rs:1832:5
+   |
+LL | /     ignore! { cfg!(
+LL | |         (),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),
+LL | |         (),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),
+LL | |         (),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),
+...  |
+LL | |         (),(),(),(),(),(),(),(),(),(),
+LL | |     ) }
+   | |_______^
+
+error: this holds more than 10000 parts, more than the lint reads, so it cannot tell whether it gates code on `test`; split it
+  --> $DIR/test_gate_limit_body.rs:2173:5
+   |
+LL | /     ignore! { #[cfg(
+LL | |         (),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),
+LL | |         (),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),
+LL | |         (),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),(),
+...  |
+LL | |         (),(),(),(),(),(),(),(),(),(),
+LL | |     )] }
+   | |________^
+
+error: aborting due to 5 previous errors
+

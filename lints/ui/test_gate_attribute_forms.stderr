@@ -1,0 +1,66 @@
+error: the attribute gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_attribute_forms.rs:18:5
+   |
+LL |     #[cfg_attr(test, cfg_attr(unix, cfg(any())))]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_test_gate_in_body)]` on by default
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_attribute_forms.rs:26:5
+   |
+LL |     cfg!(test)
+   |     ^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_attribute_forms.rs:31:5
+   |
+LL |     cfg!(test)
+   |     ^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_attribute_forms.rs:37:5
+   |
+LL |     cfg!(test)
+   |     ^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_attribute_forms.rs:43:5
+   |
+LL |     cfg!(test)
+   |     ^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_attribute_forms.rs:49:5
+   |
+LL |     cfg!(test)
+   |     ^^^^^^^^^^
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_attribute_forms.rs:54:24
+   |
+LL |     fn inner() -> [u8; cfg!(test) as usize] {
+   |                        ^^^^^^^^^^
+
+warning: unknown lint: `test`
+  --> $DIR/test_gate_attribute_forms.rs:24:9
+   |
+LL | #[allow(test)]
+   |         ^^^^
+   |
+   = note: `#[warn(unknown_lints)]` on by default
+
+warning: unknown lint: `test`
+  --> $DIR/test_gate_attribute_forms.rs:100:13
+   |
+LL |     #[allow(test, cfg)]
+   |             ^^^^
+
+warning: unknown lint: `cfg`
+  --> $DIR/test_gate_attribute_forms.rs:100:19
+   |
+LL |     #[allow(test, cfg)]
+   |                   ^^^
+
+error: aborting due to 7 previous errors; 3 warnings emitted
+
