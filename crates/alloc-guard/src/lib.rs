@@ -51,12 +51,14 @@ fn record_allocation() {
 // block through `dealloc`. A forwarding `realloc` could pass `System` a wrong size, which no
 // native test sees; the default has no size of ours to get wrong.
 unsafe impl GlobalAlloc for CountingAllocator {
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record_allocation();
         // SAFETY: forwarded unchanged; the caller upholds `GlobalAlloc::alloc`'s contract.
         unsafe { System.alloc(layout) }
     }
 
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record_allocation();
         // SAFETY: forwarded unchanged; the caller upholds `GlobalAlloc::alloc_zeroed`'s contract.
@@ -83,6 +85,7 @@ pub fn allocations_on_this_thread() -> u64 {
 /// diagnostic reduction. It first checks that the binary counts allocations at all, so that a
 /// test binary without [`CountingAllocator`] fails instead of passing without checking.
 pub fn assert_no_allocations<R, Operation: FnOnce() -> R>(operation: Operation) -> R {
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     assert_counting_allocator_installed();
     let before = allocations_on_this_thread();
     let result = operation();
@@ -101,6 +104,7 @@ pub fn assert_no_allocations<R, Operation: FnOnce() -> R>(operation: Operation) 
 /// fail loudly rather than pass.
 fn assert_counting_allocator_installed() {
     let before = allocations_on_this_thread();
+    // #[gamma::skip(literal.int_increment, reason = "the probe's value is never read")]
     let probe = black_box(Box::new(0_u8));
     let after = allocations_on_this_thread();
     drop(probe);
