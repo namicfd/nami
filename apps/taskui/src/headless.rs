@@ -9,7 +9,10 @@
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use gpui::{AppContext as _, HeadlessAppContext, PlatformTextSystem, px, size};
+use gpui::{
+    AnyWindowHandle, AppContext as _, HeadlessAppContext, Pixels, PlatformTextSystem, Size, px,
+    size,
+};
 use image::RgbaImage;
 
 use crate::board::Board;
@@ -49,22 +52,51 @@ pub struct Shot {
 /// When gpui cannot open the window, has no headless renderer for this platform, or cannot
 /// capture the frame.
 pub fn render(board: &Board, window: WindowSize) -> anyhow::Result<Shot> {
-    assert!(window.width > 0, "a window is not empty: {window:?}");
-    assert!(window.height > 0, "a window is not empty: {window:?}");
-    let mut headless = HeadlessAppContext::with_platform(
+    draw(&mut app(), board, window)
+}
+
+/// A headless app with this platform's text system and headless renderer.
+fn app() -> HeadlessAppContext {
+    HeadlessAppContext::with_platform(
         text_system(),
         Arc::new(()),
         gpui_platform::current_headless_renderer,
-    );
+    )
+}
+
+/// Draws `board` with `headless` in a window of `window`'s size.
+///
+/// # Errors
+///
+/// When gpui cannot open the window, or cannot capture the frame.
+fn draw(
+    headless: &mut HeadlessAppContext,
+    board: &Board,
+    window: WindowSize,
+) -> anyhow::Result<Shot> {
+    assert!(window.width > 0, "a window is not empty: {window:?}");
+    assert!(window.height > 0, "a window is not empty: {window:?}");
     let view = BoardView::new(board.clone());
     let bounds = size(px(f32::from(window.width)), px(f32::from(window.height)));
     let handle =
         headless.open_window(bounds, |_, app| app.new(|_| view)).context("open a window")?;
-    headless.run_until_parked();
+    capture(headless, handle.into(), bounds)
+}
+
+/// The frame of `window`, which `headless` opened with the logical size `bounds`.
+///
+/// # Errors
+///
+/// When the window is gone, or gpui cannot capture the frame.
+fn capture(
+    headless: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    bounds: Size<Pixels>,
+) -> anyhow::Result<Shot> {
+    let image = headless.capture_screenshot(window).context("capture the window")?;
     let scale = headless
-        .update_window(handle.into(), |_, drawn, _| drawn.scale_factor())
-        .context("read the window's scale factor")?;
-    let image = headless.capture_screenshot(handle.into()).context("capture the window")?;
+        .update_window(window, |_, drawn, _| drawn.scale_factor())
+        .expect("the window just captured is open");
     assert!(scale > 0.0, "a window has a positive scale factor, not {scale}");
     let device = bounds.to_device_pixels(scale);
     let expected = (u32::try_from(device.width.0), u32::try_from(device.height.0));
@@ -103,15 +135,20 @@ fn text_system() -> Arc<dyn PlatformTextSystem> {
 #[cfg(test)]
 mod tests {
     #[cfg(not(target_os = "macos"))]
-    use gpui::{Bounds, point, px, size};
+    use std::sync::Arc;
+
+    #[cfg(not(target_os = "macos"))]
+    use gpui::{AppContext as _, Bounds, HeadlessAppContext, point, px, size};
     use image::{Rgba, RgbaImage};
 
     #[cfg(not(target_os = "macos"))]
-    use super::{Shot, render};
+    use super::{Shot, app, capture, draw, render, text_system};
     use super::{WINDOW, is_one_colour};
     use crate::board;
     #[cfg(not(target_os = "macos"))]
     use crate::board::{Board, Rect};
+    #[cfg(not(target_os = "macos"))]
+    use crate::view::BoardView;
 
     /// What a render needs on Linux, for the message when it fails.
     #[cfg(not(target_os = "macos"))]
@@ -192,6 +229,35 @@ mod tests {
             (u32::try_from(device.width.0).unwrap(), u32::try_from(device.height.0).unwrap());
         assert_eq!(shot.image.dimensions(), expected, "scale factor {}", shot.scale);
         assert!(expected.0 >= u32::from(WINDOW.width), "a scale factor of at least one");
+    }
+
+    // Goal: a capture fails when its window is gone, and its error names the step. Method: open
+    // a window, close it, then capture it.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_capture_of_a_closed_window_names_the_step() {
+        let mut headless = app();
+        let bounds = size(px(8.0), px(8.0));
+        let view = BoardView::new(Board { lanes: Vec::new() });
+        let handle = headless.open_window(bounds, |_, app| app.new(|_| view)).expect(RENDERS);
+        let closed = headless.update_window(handle.into(), |_, window, _| window.remove_window());
+        assert!(closed.is_ok(), "the window was open: {closed:?}");
+        let error = capture(&mut headless, handle.into(), bounds).expect_err("the window is gone");
+        assert_eq!(error.to_string(), "capture the window", "{error:#}");
+    }
+
+    // Goal: a window that gpui cannot open, as when it has no renderer, fails the draw, and its
+    // error names the step. Method: an app whose renderer cannot be made. It draws nothing, but
+    // its app makes the platform's text system, which on macOS no run of this test has tried
+    // off the main thread, so it stays off macOS like the tests that render.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_window_without_a_renderer_names_the_step() {
+        let mut headless = HeadlessAppContext::with_platform(text_system(), Arc::new(()), || {
+            Err(anyhow::anyhow!("no renderer"))
+        });
+        let error = draw(&mut headless, &board::fixed(), WINDOW).expect_err("no renderer");
+        assert_eq!(error.to_string(), "open a window", "{error:#}");
     }
 
     /// How many pixels inside `area` differ between two shots of the same window.
