@@ -156,7 +156,7 @@ dylint_linting::declare_lint! {
     /// `# Symmetric` section in its doc comment that says, in at least one line, why swapping
     /// the arguments gives the same result; with two or more pairs, every pair is reported.
     /// Not seen, and for review: references, slices (`&[f64]`), arrays, tuples, generics,
-    /// parameters that are not neighbours, closures, and functions that a macro from another
+    /// parameters that are not neighbours, closures, and pairs whose types a macro from another
     /// crate writes.
     ///
     /// ### Why is this bad?
