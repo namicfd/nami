@@ -22,11 +22,12 @@
 //!   predicate names `test` inside the tokens of another macro's call, such as
 //!   `assert!(!cfg!(test))` or `vec![1, #[cfg(test)] 2]`.
 //!
-//! Each walk reads at most [`PARTS_MAX`] parts: the parts of a predicate, or the token groups of
-//! an attribute's arguments or of a macro call, each of which it reads whole. One that holds
-//! more is reported as too large to read, and counts as no test code; the lint never panics on
-//! it. A `cfg` predicate is read, and so reported, wherever it is, since it decides what is test
-//! code; a macro call and a `cfg_attr` are read only inside a body, outside test code.
+//! Each walk reads at most [`PARTS_MAX`] parts: the parts of a predicate, the attributes that a
+//! `cfg_attr` applies, or the token groups of an attribute's arguments or of a macro call, each
+//! of which it reads whole. One that holds more is reported as too large to read, and counts as
+//! no test code; the lint never panics on it. A `cfg` predicate is read, and so reported,
+//! wherever it is, since it decides what is test code; a macro call and a `cfg_attr` are read
+//! only inside a body, outside test code.
 //!
 //! # Known gaps
 //!
@@ -288,6 +289,10 @@ fn is_test_removal(attribute: &Attribute) -> Result<bool, TooLarge> {
 /// True if the tokens of `attribute`'s arguments name `test`, at any depth. The caller has
 /// checked the attribute's name, which only a normal attribute, `#[..]`, has.
 fn attribute_names_test(attribute: &Attribute) -> Result<bool, TooLarge> {
+    assert!(
+        matches!(attribute.kind, AttrKind::Normal(_)),
+        "only a normal attribute has the name that the caller checked"
+    );
     names_test(&attribute.get_normal_item().args.inner_tokens())
 }
 
@@ -300,8 +305,9 @@ enum Part {
     All,
     /// `any(..)`.
     Any,
-    /// Any other part, which implies nothing whatever its parts: `not(..)`, any other name,
-    /// `name = "value"`, `true`, `false` or `version(..)`. Its parts are not read.
+    /// `not(..)`.
+    Not,
+    /// Any other name, `name = "value"`, `true`, `false` or `version(..)`.
     Other,
 }
 
@@ -327,6 +333,7 @@ impl Predicate {
                 Some(name) if name == sym::test && next.is_word() => Part::Test,
                 Some(name) if name == sym::all => Part::All,
                 Some(name) if name == sym::any => Part::Any,
+                Some(name) if name == sym::not => Part::Not,
                 Some(_) | None => Part::Other,
             };
             let place = predicate.push(part, parent);
@@ -357,6 +364,7 @@ impl Predicate {
                 }
                 CfgEntry::All(entries, _) => (Part::All, entries.iter().collect()),
                 CfgEntry::Any(entries, _) => (Part::Any, entries.iter().collect()),
+                CfgEntry::Not(inner, _) => (Part::Not, vec![&**inner]),
                 _ => (Part::Other, Vec::new()),
             };
             let place = predicate.push(part, parent);
@@ -388,7 +396,7 @@ impl Predicate {
                 Part::Test => true,
                 Part::All => children.iter().any(|child| implies[*child]),
                 Part::Any => !children.is_empty() && children.iter().all(|child| implies[*child]),
-                Part::Other => false,
+                Part::Not | Part::Other => false,
             };
         }
         implies.first() == Some(&true)
@@ -502,17 +510,18 @@ mod tests {
     /// predicates are over.
     const STATEMENTS: [Statement; 10] = [
         Statement {
-            comment: "Does not fire: a predicate of the limit's parts; `not(..)` counts as one.",
-            head: "#[cfg(any(not(unix),",
+            comment: "Does not fire: the limit's parts, but none inside `target(..)`, \
+                      which are not read.",
+            head: "#[cfg(any(not(unix), target(os = \"linux\"),",
             item: "unix,",
-            count: PARTS_MAX - 2,
+            count: PARTS_MAX - 4,
             tail: "))] let predicate_at = 1;",
         },
         Statement {
-            comment: "Fires: a predicate of one part more is too large.",
-            head: "#[cfg(any(test,",
+            comment: "Fires: one part more, counting the one inside `not(..)`, is too large.",
+            head: "#[cfg(any(not(test),",
             item: "unix,",
-            count: PARTS_MAX - 1,
+            count: PARTS_MAX - 2,
             tail: "))] let predicate_over = 1;",
         },
         Statement {
@@ -584,6 +593,8 @@ mod tests {
                     predicates,
                     "// UI test for `nami_test_gate_in_body` at the limit of its walk over a \
                      predicate's parts,",
+                    "// `target(..)` in a predicate is unstable.\n\
+                     #![feature(cfg_target_compact)]\n\n",
                 ),
             ),
             (
@@ -593,6 +604,7 @@ mod tests {
                     "// UI test for `nami_test_gate_in_body` at the limit of its walks over the \
                      attributes that\n// a `cfg_attr` applies and the token groups of an \
                      attribute or a macro call,",
+                    "",
                 ),
             ),
             ("test_gate_limit_trace_at.rs", trace_case(PARTS_MAX)),
@@ -638,9 +650,9 @@ mod tests {
     }
 
     /// The case of `statements`, whose walks `walks` names, in comment lines that end with a
-    /// comma. Two files hold [`STATEMENTS`], since one would be over the size limit of tidy's
-    /// `file-size`.
-    fn body_case(statements: &[Statement], walks: &str) -> String {
+    /// comma, with the crate's attributes `prelude`. Two files hold [`STATEMENTS`], since one
+    /// would be over the size limit of tidy's `file-size`.
+    fn body_case(statements: &[Statement], walks: &str, prelude: &str) -> String {
         assert!(!statements.is_empty(), "a body case holds a statement");
         assert!(walks.starts_with("// "), "`walks` is comment lines");
         assert!(walks.ends_with(','), "`walks` ends with a comma");
@@ -648,19 +660,20 @@ mod tests {
         format!(
             "{GENERATED}\n{walks}\n// {PARTS_MAX} parts, and one part over it. Each case is a \
              `const`'s initialiser, a body to\n// the lint. At the limit the lint reads the input; \
-             over it, it reports the input as too\n// large, once.\n\n/// Takes any tokens and \
-             expands to nothing.\nmacro_rules! ignore {{\n    ($($tokens:tt)*) => {{}};\n}}\n\n\
-             {statements}fn main() {{}}\n"
+             over it, it reports the input as too\n// large, once.\n\n{prelude}/// Takes any \
+             tokens and expands to nothing.\nmacro_rules! ignore {{\n    ($($tokens:tt)*) => \
+             {{}};\n}}\n\n{statements}fn main() {{}}\n"
         )
     }
 
     /// The case for the walk over the predicate that the compiler traced, on a module in a file of
-    /// its own: `any(test, unix, ..)` of `parts` parts, which the lint reads at the limit and
-    /// reports as too large over it. The module's file, `test_gate_limit_module.rs`, reports
-    /// nothing, so every report of the case is in the case's own file, where the ratchet looks.
+    /// its own: `any(not(test), unix, ..)` of `parts` parts, two of them `not(test)`, which the
+    /// lint reads at the limit and reports as too large over it. The module's file,
+    /// `test_gate_limit_module.rs`, reports nothing, so every report of the case is in the case's
+    /// own file, where the ratchet looks.
     fn trace_case(parts: usize) -> String {
-        assert!(parts > 2, "the predicate holds `any` and `test`");
-        let predicate = listed("    any(test,", "unix,", parts - 2, "        ");
+        assert!(parts > 3, "the predicate holds `any`, `not` and `test`");
+        let predicate = listed("    any(not(test),", "unix,", parts - 3, "        ");
         let verdict = if parts > PARTS_MAX { "reports it as too large" } else { "reads it" };
         format!(
             "// compile-flags: --test\n\n{GENERATED}\n// UI test for `nami_test_gate_in_body` \

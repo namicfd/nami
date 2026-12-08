@@ -5,7 +5,7 @@ LL |           #[cfg($p)]
    |           ^^^^^^^^^^
 ...
 LL | / gated! {
-LL | |     any(test,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,
+LL | |     any(not(test),unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,
 LL | |         unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,
 LL | |         unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,
 ...  |

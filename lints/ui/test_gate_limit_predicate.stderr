@@ -1,12 +1,12 @@
 error: this holds more than 10000 parts, more than the lint reads, so it cannot tell whether it gates code on `test`; split it
-  --> $DIR/test_gate_limit_predicate.rs:580:5
+  --> $DIR/test_gate_limit_predicate.rs:583:5
    |
-LL | /     #[cfg(any(test,
+LL | /     #[cfg(any(not(test),
 LL | |         unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,
 LL | |         unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,
 LL | |         unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,
 ...  |
-LL | |         unix,unix,unix,unix,unix,unix,unix,unix,unix,
+LL | |         unix,unix,unix,unix,unix,unix,unix,unix,
 LL | |     ))] let predicate_over = 1;
    | |_______^
    |

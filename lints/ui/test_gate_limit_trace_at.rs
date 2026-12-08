@@ -15,7 +15,7 @@ macro_rules! gated {
 }
 
 gated! {
-    any(test,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,
+    any(not(test),unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,
         unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,
         unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,
         unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,unix,
