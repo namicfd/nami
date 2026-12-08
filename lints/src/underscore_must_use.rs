@@ -12,8 +12,9 @@
 //! Result<(), Error>` of one is reported. Some of those reports are false, because rustc names the
 //! binding: a pattern parameter, `(first, second): (Result<(), Error>, u32)`, is reported as
 //! `__arg0`, and a wildcard `_: Result<(), Error>` as `_`, names the code cannot change. All of
-//! them need `async`, which tidy bans, or `gen`, which tidy cannot parse in a `gen fn` and which
-//! needs a nightly feature that nami's crates, built on the stable toolchain, do not have.
+//! them need `async`, which tidy bans outside macro tokens, or `gen`, which tidy cannot parse in a
+//! `gen fn` and which needs a nightly feature that nami's crates, built on the stable toolchain,
+//! do not have.
 //!
 //! # Known gaps
 //!
@@ -27,6 +28,10 @@
 //!   `drop(fallible())` hand the value to `drop`, so no check reports the error left unread.
 //! - A read that discards the value is not seen: `if fallible().is_ok() {}` reads the `Result` and
 //!   throws the answer away, and no check reports it.
+//! - A known limit, the other way: an `async` function or closure written inside a macro's tokens,
+//!   a `macro_rules!` body or a call such as `vec![..]`, gets past tidy's `async` ban, which does
+//!   not read macro tokens. A pattern or wildcard parameter of one is falsely reported, as `__arg0`
+//!   or `_`.
 
 use clippy_utils::diagnostics::span_lint;
 use clippy_utils::is_must_use_func_call;
