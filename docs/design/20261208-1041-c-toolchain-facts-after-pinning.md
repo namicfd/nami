@@ -60,9 +60,11 @@ This ADR changes no rule. It replaces stale descriptions with what holds since #
      Linux, `cc_comes_from_the_pinned_c_toolchain` (`xtask/tests/bazel_hermetic.rs`) reads
      the build's files as text. It checks that `MODULE.bazel` registers `@c_toolchain`'s
      toolchain and no other C toolchain, that `.bazelrc` adds none and turns rules_cc's detection
-     off, that the Linux `--cc` option in `bazel/xtask.bzl` names the pinned gcc,
-     `@c_toolchain//:bin/gcc`, and that no code line there reads `$(CC)`. Review holds how
-     `xtask_test` forwards `cc` to that option.
+     off, that the text of `bazel/xtask.bzl`, comment lines included, holds
+     `_LINUX_CC = "@c_toolchain//:bin/gcc"` and `["--cc", "$(rootpath {})".format(_LINUX_CC)]`,
+     and that no line there but a comment line holds `$(CC)`. Review holds that the option's
+     `_LINUX_CC` is that binding, the `by_host` arm the option sits in, and how `xtask_test`
+     forwards `cc` to it.
    - Consequences, "Until `hermetic-c-toolchain` merges, `task_passes` reads the host's gcc,
      binutils and C library files, as every Rust link action of the build already does." now
      reads: on Linux, `task_passes` and every Rust link action of the build use the pinned
@@ -78,10 +80,12 @@ This ADR changes no rule. It replaces stale descriptions with what holds since #
 
 None new: this ADR changes no rule. `cc_comes_from_the_pinned_c_toolchain` in
 `xtask/tests/bazel_hermetic.rs` holds some of the facts it states, from the files' text: the
-registration, `.bazelrc`'s detection switch, and the text of `bazel/xtask.bzl`'s Linux `--cc`
-option, the pinned gcc, with no `$(CC)` read there. Review holds the rest, among them how
-`xtask_test` forwards `cc` to that option, and `xtask/BUILD.bazel`'s
-`LINKING = ["task_passes"]`, which gives `task_passes` `cc = True`.
+registration, `.bazelrc`'s detection switch, and two literals in the text of
+`bazel/xtask.bzl`, `_LINUX_CC = "@c_toolchain//:bin/gcc"` and the `--cc` option over
+`_LINUX_CC`, with no `$(CC)` outside its comment lines. Review holds the rest, among them
+that the option's `_LINUX_CC` is that binding, the `by_host` arm the option sits in, how
+`xtask_test` forwards `cc` to it, and `xtask/BUILD.bazel`'s `LINKING = ["task_passes"]`,
+which gives `task_passes` `cc = True`.
 
 ## Consequences
 
