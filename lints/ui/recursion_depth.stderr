@@ -1,0 +1,16 @@
+error: `past_the_bound` cannot be shown to be free of recursion: its calls reach more than 2048 function instances, or nest more than 500 deep. The search stopped in `<() as Step>::step`, which probably calls itself with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_depth.rs:36:1
+   |
+LL | fn past_the_bound() {
+   | ^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `main` cannot be shown to be free of recursion: its calls reach more than 2048 function instances, or nest more than 500 deep. The search stopped in `<() as Step>::step`, which probably calls itself with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_depth.rs:40:1
+   |
+LL | fn main() {
+   | ^^^^^^^^^
+
+error: aborting due to 2 previous errors
+

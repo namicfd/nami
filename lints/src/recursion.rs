@@ -183,8 +183,11 @@ use rustc_middle::ty::{
 use rustc_span::def_id::{DefId, LocalDefId};
 use rustc_span::sym;
 
-/// Upper bound on the instances expanded in the search from one function.
-const INSTANCES_PER_ROOT_MAX: usize = 100_000;
+/// Upper bound on the instances expanded in the search from one function. A function whose calls
+/// reach more is reported. Above the instances of a chain `CALL_DEPTH_MAX` deep, and about three
+/// times the most that a function of the workspace reaches (about 700 on 2026-12-08), yet small
+/// enough that a search cut off here ends in seconds.
+const INSTANCES_PER_ROOT_MAX: usize = 2_048;
 
 /// Upper bound on the calls between the start of a search and any instance it expands. Generic
 /// arguments can grow with every call, and the compiler recurses over them when it resolves a
@@ -427,6 +430,9 @@ fn holds_itself(tcx: TyCtxt<'_>, item: LocalDefId) -> Result<bool, DropUnknown> 
     let own = GenericArgs::identity_for_item(tcx, item);
     let mut fields = Vec::new();
     for field in adt.all_fields() {
+        // Type checking normalized every field with its own parameters, and a field that does
+        // not normalize fails to compile (E0275), so this fails only in a crate with errors:
+        // #[gamma::skip(try.propagate_to_unwrap, reason = "a field that fails does not compile")]
         let field_type = tcx
             .try_normalize_erasing_regions(typing_env, field.ty(tcx, own))
             .map_err(|_| DropUnknown::Unnormalized)?;
@@ -538,9 +544,6 @@ impl<'tcx> CallCollector<'tcx> {
     /// access, and deref coercion. Each step derefs the type that the step before produced.
     fn add_overloaded_derefs(&mut self, expression: &Expr<'tcx>) {
         let adjustments = self.typeck.expr_adjustments(expression);
-        if adjustments.is_empty() {
-            return;
-        }
         let mut source = self.typeck.expr_ty(expression);
         for adjustment in adjustments {
             if let Adjust::Deref(DerefAdjustKind::Overloaded(deref)) = adjustment.kind {
@@ -615,16 +618,20 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
     let own = tcx.erase_and_anonymize_regions(GenericArgs::identity_for_item(tcx, root));
     // Every instance reached so far, in the order reached, which is also the order of depth.
     let mut reached: FxIndexMap<FunctionInstance<'tcx>, Reach> = FxIndexMap::default();
+    // The start is its own caller, at index 0.
     reached.insert((root, own), Reach { caller: 0, depth: 0 });
-    let mut callees = Vec::new();
-    for index in 0..=INSTANCES_PER_ROOT_MAX {
+    // The body returns when `index` is `INSTANCES_PER_ROOT_MAX`, the range's last value, so a
+    // longer range runs no more iterations:
+    // #[gamma::skip(expr.increment, reason = "the body returns at the range's last value")]
+    let indices = 0..=INSTANCES_PER_ROOT_MAX;
+    for index in indices {
         let Some((&(function, args), &Reach { depth, .. })) = reached.get_index(index) else {
             return Outcome::Acyclic;
         };
         if index == INSTANCES_PER_ROOT_MAX || depth == CALL_DEPTH_MAX {
             return Outcome::Unbounded(function);
         }
-        callees.clear();
+        let mut callees = Vec::new();
         match instance_callees(tcx, graph, typing_env, (function, args), &mut callees) {
             Ok(()) => {}
             Err(DropUnknown::TooLarge) => return Outcome::UnboundedDrop(function),
@@ -744,8 +751,10 @@ fn drop_callees<'tcx>(
             Ok(Some(Instance { def: InstanceKind::Item(callee), args })) => {
                 callees.extend(local_instance(tcx, callee, args));
             }
-            // Believed unreachable: a `Drop` impl may not add bounds (E0367), so it resolves
-            // for every instance of its type. If not, fail closed.
+            // Unreachable in a crate that compiles: a `Drop` impl may not add bounds (E0367),
+            // so `Drop::drop` resolves to it for every instance of its type. If not, fail
+            // closed:
+            // #[gamma::skip(result.err_to_ok, reason = "a `Drop` impl adds no bounds (E0367)")]
             _ => return Err(DropUnknown::Unnormalized),
         }
     }
@@ -794,7 +803,11 @@ fn held_types<'tcx>(
     // its limit.
     let mut held: FxIndexSet<(Ty<'tcx>, bool)> =
         roots.into_iter().map(|root| (root, false)).collect();
-    for index in 0..=DROPPED_TYPES_MAX {
+    // The body returns when `index` is `DROPPED_TYPES_MAX`, the range's last value, so a longer
+    // range runs no more iterations:
+    // #[gamma::skip(expr.increment, reason = "the body returns at the range's last value")]
+    let indices = 0..=DROPPED_TYPES_MAX;
+    for index in indices {
         let Some(&(value, below_drop_impl)) = held.get_index(index) else {
             return Ok(held);
         };
@@ -879,11 +892,16 @@ fn cycle_path<'tcx>(
 ) -> Vec<FunctionInstance<'tcx>> {
     let mut reversed = vec![closing];
     let mut index = last;
-    for _ in 0..reached.len() {
+    // Each step moves to a caller with a smaller index, as asserted, so the walk breaks at index
+    // 0 within `last + 1` steps, at most `reached.len()`, and a longer range runs no more:
+    // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "the walk breaks")]
+    let steps = 0..reached.len();
+    for _ in steps {
         let (&instance, reach) =
             reached.get_index(index).expect("every caller is a reached instance");
         reversed.push(instance);
         if index == 0 {
+            assert_eq!(reach.caller, 0, "the start of the search is its own caller");
             break;
         }
         assert!(reach.caller < index, "an instance is reached after its caller");

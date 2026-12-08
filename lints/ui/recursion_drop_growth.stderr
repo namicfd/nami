@@ -18,7 +18,7 @@ error: `deeper` is recursive: deeper -> deeper::<std::option::Option<T>>. Rewrit
 LL | fn deeper<T>(value: T, n: u32) {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `start_deeper` cannot be shown to be free of recursion: its calls reach more than 100000 function instances, or nest more than 500 deep. The search stopped in `deeper`, which probably calls itself with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)
+error: `start_deeper` cannot be shown to be free of recursion: its calls reach more than 2048 function instances, or nest more than 500 deep. The search stopped in `deeper`, which probably calls itself with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)
   --> $DIR/recursion_drop_growth.rs:44:1
    |
 LL | fn start_deeper() {
