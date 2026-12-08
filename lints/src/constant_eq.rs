@@ -113,9 +113,9 @@ fn constant_reason<'tcx>(
         );
     }
     if one_type && let Some((parameter, _)) = unread {
-        // A parameter has no source only in another crate's macro, whose report the compiler
-        // drops, so the fallback is never shown:
-        // #[gamma::skip(literal.str_to_empty, literal.str_to_xyzzy, reason = "never shown")]
+        // The fallback is only for a parameter whose source rustc cannot load, one that another
+        // crate's macro writes, whose report the compiler drops; so it is never shown:
+        // #[gamma::skip(literal.str_to_empty, literal.str_to_xyzzy, reason = "unloadable source")]
         let parameter = snippet(cx, parameter.pat.span, "_");
         return Some(format!(
             "compares two values of one type but never reads `{parameter}`, so it is constant \
@@ -159,8 +159,6 @@ fn returns_one_constant(
         ControlFlow::Continue(())
     });
     assert!(stopped.is_none(), "the walk of the body never stops early");
-    // Every exit must be the same as the one picked, so the last one serves as well as the first:
-    // #[gamma::skip(iter.first_to_last, reason = "the exits must all be the same")]
     let Some(first) = exits.first() else {
         return Ok(false);
     };
@@ -277,16 +275,22 @@ mod tests {
         let inner_parts = INNER_FIELDS + 1;
         let inners = (parts - 1) / inner_parts;
         let rest = parts - 1 - inners * inner_parts;
-        assert_eq!(1 + inners * inner_parts + rest, parts, "the parts add up");
-        let verdict = if parts > PARTS_MAX {
-            "reports it as too large to read"
+        assert!(rest < inner_parts, "the parts left over, {rest}, would make another `Inner`");
+        // Over the limit, `max` has a second exit, which differs from the tail: the lint reads
+        // the first exit, the tail, before it compares the exits, so it still reports.
+        let (verdict, second_exit) = if parts > PARTS_MAX {
+            (
+                "reports it as too large to read.\n// Another exit, `return other`, differs, but \
+                 the lint reads the first exit, the tail,\n// before it compares the exits.",
+                "        if self.0.0 == other.0.0 {\n            return other;\n        }\n",
+            )
         } else {
-            "reads it, and reports it as one constant"
+            ("reads it, and reports it as one constant.", "")
         };
         let header = format!(
             "{GENERATED}\n// UI test for `nami_constant_eq` at the limit of its walk over an \
              exit: `max` returns a\n// tuple struct of {parts} parts, where the limit is\n// \
-             {PARTS_MAX}, and the lint {verdict}.\n\nuse std::cmp::Ordering;\n\n"
+             {PARTS_MAX}, and the lint {verdict}\n\nuse std::cmp::Ordering;\n\n"
         );
         let types = format!(
             "#[rustfmt::skip]\nstruct Inner(\n{});\n\n#[rustfmt::skip]\nstruct Outer(\n{}{});\n\n\
@@ -306,7 +310,8 @@ mod tests {
         let order = format!(
             "#[rustfmt::skip]\nimpl Ord for Outer {{\n    fn cmp(&self, other: &Self) -> \
              Ordering {{\n        self.0.0.cmp(&other.0.0)\n    }}\n\n    \
-             fn max(self, other: Self) -> Self {{\n        let _ = (self, other);\n        \
+             fn max(self, other: Self) -> Self {{\n{second_exit}        \
+             let _ = (self, other);\n        \
              Outer(\n{}{}        )\n    }}\n}}\n\nfn main() {{}}\n",
             listed("inner!()", inners),
             listed("0", rest),

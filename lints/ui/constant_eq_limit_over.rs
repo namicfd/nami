@@ -4,6 +4,8 @@
 // UI test for `nami_constant_eq` at the limit of its walk over an exit: `max` returns a
 // tuple struct of 100001 parts, where the limit is
 // 100000, and the lint reports it as too large to read.
+// Another exit, `return other`, differs, but the lint reads the first exit, the tail,
+// before it compares the exits.
 
 use std::cmp::Ordering;
 
@@ -139,6 +141,9 @@ impl Ord for Outer {
     }
 
     fn max(self, other: Self) -> Self {
+        if self.0.0 == other.0.0 {
+            return other;
+        }
         let _ = (self, other);
         Outer(
         inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),

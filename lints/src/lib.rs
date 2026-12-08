@@ -48,10 +48,10 @@ dylint_linting::declare_lint! {
     /// `fn eq(&self, other: &Self) -> bool { true }`; whose operands have one type and whose
     /// body leaves one of them unread, as in the typo `self.0 == self.0`; or whose every way
     /// out, the tail and each `return`, is the same constant, as in `{ let _ = other; true }`.
-    /// An `impl` that a derive writes is not read; one that a `macro_rules!` writes is. Not
-    /// seen, and for review: a body that reads both operands and still returns a constant in
-    /// another form (`{ self.ready || true }`), one that reads one operand of two of different
-    /// types, and comparisons outside these traits.
+    /// An `impl` that a derive writes is not reported; one that a `macro_rules!` of the crate
+    /// writes is. Not seen, and for review: a body that reads both operands and still returns a
+    /// constant in another form (`{ self.ready || true }`), one that reads one operand of two of
+    /// different types, and comparisons outside these traits.
     ///
     /// ### Why is this bad?
     ///

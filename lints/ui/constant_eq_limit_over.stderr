@@ -1,10 +1,9 @@
 error: `Ord::max` returns an expression of more than 100000 parts, more than the lint reads, so it cannot tell whether the result depends on the operands; split the expression, so a test that compares such values proves nothing; compare the fields, or derive `Ord`
-  --> $DIR/constant_eq_limit_over.rs:141:5
+  --> $DIR/constant_eq_limit_over.rs:143:5
    |
 LL | /     fn max(self, other: Self) -> Self {
-LL | |         let _ = (self, other);
-LL | |         Outer(
-LL | |         inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),inner!(),
+LL | |         if self.0.0 == other.0.0 {
+LL | |             return other;
 ...  |
 LL | |     }
    | |_____^
