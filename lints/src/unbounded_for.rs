@@ -181,15 +181,21 @@ fn classify<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> (Kind, Vec<Ty<'tcx>>)
                 return (Kind::Source(did), Vec::new());
             }
             let path = cx.get_def_path(did);
-            // A type of `core::iter` is defined in a module below it, so its path has a fourth
-            // segment at least, the last one its name.
-            let [krate, iter, module, .., name] = path.as_slice() else {
+            let [krate, iter, module, ..] = path.as_slice() else {
                 return (Kind::Bounded, Vec::new());
             };
-            let ("core", "iter") = (krate.as_str(), iter.as_str()) else {
+            // The pattern above matched three segments, so `last` always finds one and the
+            // default is never returned:
+            // #[gamma::skip(literal.str_to_xyzzy, reason = "the path has three segments")]
+            let name = path.last().map_or("", |name| name.as_str());
+            // In `core`, modules named `sources` and `adapters` exist only in `core::iter` (on
+            // nightly-2026-08-20, the lints' toolchain), so a path of `core` that matches an arm
+            // below is a path of `core::iter` whether `iter` is compared or not:
+            // #[gamma::skip(logical.or_remove_right, reason = "core has them only in iter")]
+            if *krate != sym::core || *iter != sym::iter {
                 return (Kind::Bounded, Vec::new());
-            };
-            let kind = match (module.as_str(), name.as_str()) {
+            }
+            let kind = match (module.as_str(), name) {
                 ("sources", "Repeat" | "RepeatWith" | "FromFn" | "Successors")
                 | ("adapters", "Cycle") => return (Kind::Source(did), Vec::new()),
                 ("adapters", "Take") => return (Kind::Bounded, Vec::new()),
