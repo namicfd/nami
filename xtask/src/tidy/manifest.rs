@@ -208,8 +208,9 @@ pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
 
 /// Checks the dependencies of one crate manifest. The normal and build dependencies are each
 /// `libm` or a workspace crate, and none is renamed; no dev-dependency is a tooling crate
-/// ([`check_dev_dependencies`]). A line that starts with a byte order mark is reported, and
-/// does not change the section, so it cannot hide a dependency.
+/// ([`check_dev_dependencies`]). A dependency table written as a dotted key, such as
+/// `dependencies.serde = "1"`, is read too ([`dotted_line`]). A line that starts with a byte
+/// order mark is reported, and does not change the section, so it cannot hide a dependency.
 pub(crate) fn check_manifest(
     relative: &Path,
     text: &str,
@@ -219,6 +220,8 @@ pub(crate) fn check_manifest(
         |name: &str| name == "libm" || workspace_crates.iter().any(|member| member == name);
     let mut violations = Vec::new();
     let mut section = Section::Other;
+    let mut header: Vec<String> = Vec::new();
+    let mut in_dotted = false;
     let lines = text.lines().zip(continuation_lines(text));
     for (line_index, (untrimmed, continues)) in lines.enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
@@ -230,6 +233,8 @@ pub(crate) fn check_manifest(
             report(byte_order_mark(relative));
         } else if !continues && line.starts_with('[') {
             section = section_of(line, &RUNTIME_TABLES);
+            header = header_segments(line);
+            in_dotted = false;
             if let Section::Entry(name) = &section
                 && !is_allowed(name)
             {
@@ -237,8 +242,11 @@ pub(crate) fn check_manifest(
             }
         } else if line.is_empty() || line.starts_with('#') {
             // Blank lines and comments say nothing about dependencies.
-        } else if section == Section::Table {
+        } else if section == Section::Table || (continues && in_dotted) {
             report_table_line(line, &is_allowed, &mut report);
+        } else if section == Section::Other && !continues {
+            let dotted = dotted_line(&header, line, &RUNTIME_TABLES);
+            in_dotted = report_dotted_line(&dotted, &is_allowed, &mut report);
         } else if let Section::Entry(name) = &section
             && key_of(line).is_some_and(|key| key.first().is_some_and(|first| first == RENAME_KEY))
         {
@@ -258,39 +266,176 @@ pub(crate) fn check_manifest(
 /// crate is left to cargo-deny's allow-list. A `package` key is read on every line of a
 /// dev-dependency, continuation lines included, so a rename inside a value that spans lines is
 /// seen too. A name or a `package` value that tidy cannot read, such as one with an escape, is
-/// reported, so that an unusual spelling cannot hide a tooling crate.
+/// reported, so that an unusual spelling cannot hide a tooling crate. A dev-dependency table
+/// written as a dotted key is read too ([`dotted_line`]).
 fn check_dev_dependencies(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations: Vec<Violation> = Vec::new();
     let mut section = Section::Other;
+    let mut header: Vec<String> = Vec::new();
+    let mut in_dotted = false;
     let lines = text.lines().zip(continuation_lines(text));
     for (line_index, (untrimmed, continues)) in lines.enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
         let line = untrimmed.trim();
-        let mut named: Vec<Result<&str, &str>> = Vec::new();
+        let mut messages: Vec<String> = Vec::new();
         if !continues && line.starts_with('[') {
             section = section_of(line, &DEV_TABLES);
+            header = header_segments(line);
+            in_dotted = false;
             if let Section::Entry(name) = &section {
-                named.push(readable_name(name));
+                messages = dev_messages(vec![readable_name(name)]);
             }
         } else if line.is_empty() || line.starts_with('#') {
             // Blank lines and comments say nothing about dependencies.
         } else if section == Section::Table && !continues {
-            named.extend(dev_table_names(line));
-        } else if section != Section::Other {
-            named.extend(renamed_to(line));
-        } else {
-            // A line of a section that holds no dev-dependency.
-        }
-        for found in named {
-            let message = match found {
-                Ok(crate_name) if TOOLING_CRATES.contains(&crate_name) => tooling(crate_name),
-                Ok(_) => continue,
-                Err(unread) => unreadable_dev_name(unread),
+            messages = dev_messages(dev_table_names(line));
+        } else if section != Section::Other || (continues && in_dotted) {
+            messages = dev_messages(renamed_to(line));
+        } else if !continues {
+            let dotted = dotted_line(&header, line, &DEV_TABLES);
+            in_dotted = dotted != Dotted::Outside;
+            messages = match dotted {
+                Dotted::Line(table_line) => dev_messages(dev_table_names(&table_line)),
+                Dotted::Whole(table) => vec![whole_table(&table)],
+                Dotted::Outside => Vec::new(),
             };
+        } else {
+            // A line that continues a value outside any dev-dependency.
+        }
+        for message in messages {
             violations.push(Violation::new(relative, line_number, RULE, message));
         }
     }
     violations
+}
+
+/// The messages for the crates that a line of a dev-dependency names: one for each tooling
+/// crate, and one for each name or value that tidy cannot read.
+fn dev_messages(named: Vec<Result<&str, &str>>) -> Vec<String> {
+    named
+        .into_iter()
+        .filter_map(|found| match found {
+            Ok(crate_name) if TOOLING_CRATES.contains(&crate_name) => Some(tooling(crate_name)),
+            Ok(_) => None,
+            Err(unread) => Some(unreadable_dev_name(unread)),
+        })
+        .collect()
+}
+
+/// How a `key = value` line outside a dependency table's header reads, when its dotted key, or
+/// a key of its inline-table value at any depth joined to it, reaches into one of `tables`: the
+/// same line as it would read under that table's own header.
+#[derive(Debug, PartialEq, Eq)]
+enum Dotted {
+    /// Neither the key nor a key of its inline-table value, joined to it, reaches into
+    /// `tables`.
+    Outside,
+    /// The key names a dependency inside a table, as `dependencies.serde = "1"` does: the line
+    /// as it would read under the table's header, `serde = "1"`.
+    Line(String),
+    /// The line writes a whole table as an inline table, as `dependencies = { serde = "1" }`
+    /// and `target.<x> = { dependencies = { ... } }` do: the table's dotted key, made of the
+    /// header's, the line's key and the inline table's keys, down to the table.
+    Whole(String),
+}
+
+/// How a `key = value` line under the header whose dotted key is `header`, or before any header
+/// when `header` is empty, reads against `tables`. Cargo reads a dotted key as the tables it
+/// names, so `dependencies.serde = "1"` in the root table, `dependencies.libc = "0.2"` under
+/// `[target.<x>]`, and `target.<x>.dependencies.libc = "0.2"` each add a dependency, though no
+/// header names the table. A dependency table inside a larger inline table, at any depth, as
+/// in `target.<x> = { dependencies = { ... } }` or `target = { <x> = { dependencies = ... } }`,
+/// is read as a whole table ([`inline_key_paths`]) when it holds a key, and a line whose own key
+/// names the table is read as one when its value is an inline table. So `dependencies =
+/// ["serde"]`, a feature's list under `[features]` or in `features = { .. }`, is no table.
+fn dotted_line(header: &[String], line: &str, tables: &[&str]) -> Dotted {
+    let Some((key, value)) = key_and_value(line) else {
+        return Dotted::Outside;
+    };
+    let path: Vec<String> = header.iter().cloned().chain(key_segments(key)).collect();
+    let Some(table) = path.iter().position(|segment| tables.contains(&segment.as_str())) else {
+        let is_inline_table = value.trim_start().starts_with('{');
+        let nested = if is_inline_table { inline_key_paths(value) } else { Vec::new() };
+        let whole = nested.into_iter().find_map(|inner_path| {
+            let full: Vec<String> = path.iter().cloned().chain(inner_path).collect();
+            let inner = full.iter().position(|segment| tables.contains(&segment.as_str()))?;
+            // A dependency table holds a key; a key that holds none, such as a feature's list
+            // `dependencies = ["serde"]` or an empty table, adds no dependency.
+            if full.len() <= inner + 1 {
+                return None;
+            }
+            Some(dotted_key(full.get(..=inner)?))
+        });
+        return whole.map_or(Dotted::Outside, Dotted::Whole);
+    };
+    let (outer, inside) = path.split_at(table + 1);
+    if inside.is_empty() {
+        // Only an inline table is a whole dependency table; `dependencies = ["serde"]` under
+        // `[features]` is a feature's list.
+        let is_inline_table = value.trim_start().starts_with('{');
+        return if is_inline_table { Dotted::Whole(dotted_key(outer)) } else { Dotted::Outside };
+    }
+    Dotted::Line(format!("{} ={value}", dotted_key(inside)))
+}
+
+/// The dotted key of `segments`, each as [`key_segments`] gives it, without quotes: a bare key
+/// stays bare, and any other segment is quoted, so that [`key_segments`] reads the key back as
+/// the same segments. `["target", "cfg(unix)", "dependencies"]` gives
+/// `target."cfg(unix)".dependencies`, and an empty segment gives `""`. A known limit: it is
+/// not always a TOML key. `key_segments` decodes no escapes, so a segment with a backslash, from
+/// `'a\'`, is written `"a\"`, which TOML reads as an escape.
+fn dotted_key(segments: &[String]) -> String {
+    assert!(!segments.is_empty(), "a key has a segment");
+    let quoted: Vec<String> = segments.iter().map(|segment| quoted_segment(segment)).collect();
+    let key = quoted.join(".");
+    assert_eq!(key_segments(&key), segments, "the key reads back as its segments");
+    key
+}
+
+/// One segment of [`dotted_key`]: bare if it is a bare key, else in the quotes it does not
+/// hold. A segment that holds both kinds, which only a crafted key gives, is written one
+/// character at a time, as quoted pieces that [`key_segments`] joins.
+fn quoted_segment(segment: &str) -> String {
+    let is_bare = !segment.is_empty()
+        && segment.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    let quoted = if is_bare {
+        segment.to_owned()
+    } else if !segment.contains('"') {
+        format!("\"{segment}\"")
+    } else if !segment.contains('\'') {
+        format!("'{segment}'")
+    } else {
+        let pieces =
+            segment.chars().map(|c| if c == '"' { "'\"'".to_owned() } else { format!("\"{c}\"") });
+        pieces.collect()
+    };
+    assert!(!quoted.is_empty(), "a segment is written as at least one character");
+    quoted
+}
+
+/// Reports a line outside a dependency table's header, read by [`dotted_line`], as
+/// [`report_table_line`] would under the table's header, and returns whether the line reaches
+/// into a dependency table, so that the lines that continue its value are read too.
+fn report_dotted_line(
+    dotted: &Dotted,
+    is_allowed: &impl Fn(&str) -> bool,
+    report: &mut impl FnMut(String),
+) -> bool {
+    match dotted {
+        Dotted::Line(table_line) => report_table_line(table_line, is_allowed, report),
+        Dotted::Whole(table) => report(whole_table(table)),
+        Dotted::Outside => {}
+    }
+    *dotted != Dotted::Outside
+}
+
+/// The message for a dependency table written as one inline table, `dependencies = { ... }`.
+fn whole_table(table: &str) -> String {
+    format!(
+        "the dependency table `{table}` is written as one inline table, which tidy does not \
+         read; write it as a `[{table}]` table, one dependency on each line, so that tidy can \
+         check it (ADR-0001)"
+    )
 }
 
 /// The crates that one `name = ...` line of a `[dev-dependencies]` table names: its key, and
@@ -299,7 +444,7 @@ fn check_dev_dependencies(relative: &Path, text: &str) -> Vec<Violation> {
 fn dev_table_names(line: &str) -> Vec<Result<&str, &str>> {
     assert!(!line.starts_with('['), "the caller reads a header itself, never as a table line");
     let mut names = renamed_to(line);
-    let Some((key, value)) = line.split_once('=') else {
+    let Some((key, value)) = key_and_value(line) else {
         return names;
     };
     let segments = key_segments(key);
@@ -370,10 +515,13 @@ fn tooling(name: &str) -> String {
 
 /// Checks the workspace manifest. Crates inherit `[workspace.dependencies]` with
 /// `name.workspace = true`, so a rename there would hide a crate from [`check_manifest`]. A
-/// `[patch]` or `[replace]` there would swap the source of `libm` under its own name.
+/// `[patch]` or `[replace]` there would swap the source of `libm` under its own name. The
+/// table written as a dotted key, `workspace.dependencies.libm = { ... }`, is read too.
 pub(crate) fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations = check_overrides(relative, text);
     let mut section = Section::Other;
+    let mut header: Vec<String> = Vec::new();
+    let mut in_dotted = false;
     let lines = text.lines().zip(continuation_lines(text));
     for (line_index, (untrimmed, continues)) in lines.enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
@@ -382,14 +530,25 @@ pub(crate) fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Viola
             violations.push(Violation::new(relative, line_number, RULE, message));
         };
         if !continues && line.starts_with('[') {
-            let segments = header_segments(line);
-            let is_workspace = segments.first().is_some_and(|first| first == "workspace");
+            header = header_segments(line);
+            in_dotted = false;
+            let is_workspace = header.first().is_some_and(|first| first == "workspace");
             section =
                 if is_workspace { section_of(line, &["dependencies"]) } else { Section::Other };
         } else if line.is_empty() || line.starts_with('#') {
             // Blank lines and comments say nothing about dependencies.
-        } else if section == Section::Table {
+        } else if section == Section::Table || (continues && in_dotted) {
             report_table_line(line, &|_name: &str| true, &mut report);
+        } else if section == Section::Other && !continues {
+            let key = key_of(line).unwrap_or_default();
+            let path_start = header.first().or(key.first());
+            let in_workspace = path_start.is_some_and(|first| first == "workspace");
+            let dotted = if in_workspace {
+                dotted_line(&header, line, &["dependencies"])
+            } else {
+                Dotted::Outside
+            };
+            in_dotted = report_dotted_line(&dotted, &|_name: &str| true, &mut report);
         } else if let Section::Entry(name) = &section
             && key_of(line).is_some_and(|key| key.first().is_some_and(|first| first == RENAME_KEY))
         {
@@ -627,7 +786,7 @@ fn report_table_line(
     is_allowed: &impl Fn(&str) -> bool,
     report: &mut impl FnMut(String),
 ) {
-    let Some((key, value)) = line.split_once('=') else {
+    let Some((key, value)) = key_and_value(line) else {
         report(format!(
             "cannot read `{line}` as `name = ...`; write each dependency on one line, so that \
              tidy can check it (ADR-0001)"
@@ -696,7 +855,30 @@ pub(crate) fn header_segments(header: &str) -> Vec<String> {
 
 /// The dotted key of a `key = value` line, split into its segments.
 fn key_of(line: &str) -> Option<Vec<String>> {
-    line.split_once('=').map(|(key, _value)| key_segments(key))
+    key_and_value(line).map(|(key, _value)| key_segments(key))
+}
+
+/// A `key = value` line split at its first `=` outside quotes, so that a quoted key segment
+/// such as `'cfg(target_os = "linux")'` stays whole. A known limit: an escaped quote inside a
+/// basic string key, `"a\"b"`, is read as the end of the string, as in [`key_segments`], so
+/// such a key is misread. A `cfg(..)` key needs no escape when it is written in single quotes,
+/// `'cfg(target_os = "linux")'`.
+fn key_and_value(line: &str) -> Option<(&str, &str)> {
+    let mut quote: Option<char> = None;
+    for (index, character) in line.char_indices() {
+        if quote == Some(character) {
+            quote = None;
+        } else if quote.is_none() && (character == '"' || character == '\'') {
+            quote = Some(character);
+        } else if quote.is_none() && character == '=' {
+            let (key, rest) = line.split_at(index);
+            let value = rest.strip_prefix('=').expect("the split is at the `=`");
+            return Some((key, value));
+        } else {
+            // Any other character, or any character inside quotes, belongs to the key.
+        }
+    }
+    None
 }
 
 /// Splits a dotted TOML key at the dots outside quotes, and strips whitespace and quotes from
@@ -726,6 +908,67 @@ fn inline_table_keys(value: &str) -> Vec<String> {
     let pieces = value.split(['{', ',']);
     let keys = pieces.filter_map(key_of);
     keys.filter_map(|segments| segments.first().cloned()).collect()
+}
+
+/// The dotted key of every key in the inline table `value`, at any depth, relative to the
+/// table: `{ a = 1, b = { c.d = 2 } }` gives `a`, `b` and `b.c.d`. Text in quotes is part of a
+/// key or a string, never a key of its own, so `{ a = "b = c" }` gives `a` only; in a basic
+/// string, `".."`, a backslash escapes the next character, so `\"` does not end it. Each table
+/// in an array counts under the array's key: `{ x = [{ y = 1 }, { z = 2 }] }` gives `x`, `x.y`
+/// and `x.z`. A known limit: a multi-line string, `"""..."""`, is read as three basic strings, so
+/// one written on one line that holds a lone quote is misread.
+fn inline_key_paths(value: &str) -> Vec<Vec<String>> {
+    let mut paths: Vec<Vec<String>> = Vec::new();
+    // The key path and the opening bracket, `{` or `[`, of each open table and array.
+    let mut open: Vec<(Vec<String>, char)> = Vec::new();
+    let mut last_key: Vec<String> = Vec::new();
+    let mut key_start: Option<usize> = None;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (index, character) in value.char_indices() {
+        if let Some(closing) = quote {
+            if escaped {
+                escaped = false;
+            } else if closing == '"' && character == '\\' {
+                escaped = true;
+            } else if character == closing {
+                quote = None;
+            } else {
+                // Any other character of the string.
+            }
+            continue;
+        }
+        match character {
+            '"' | '\'' => quote = Some(character),
+            '{' => {
+                let table = match open.last() {
+                    None => Vec::new(),
+                    Some((array, '[')) => array.clone(),
+                    Some(_) => last_key.clone(),
+                };
+                open.push((table, '{'));
+                key_start = Some(index + 1);
+            }
+            '[' => {
+                open.push((last_key.clone(), '['));
+                key_start = None;
+            }
+            ',' => key_start = Some(index + 1),
+            '}' | ']' => {
+                open.truncate(open.len().saturating_sub(1));
+                key_start = None;
+            }
+            '=' => {
+                let key_text = key_start.take().and_then(|start| value.get(start..index));
+                if let (Some((table, '{')), Some(key)) = (open.last(), key_text) {
+                    last_key = table.iter().cloned().chain(key_segments(key)).collect();
+                    paths.push(last_key.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    paths
 }
 
 /// The rule that keeps Cargo's target tables out of the packages that `cargo_package` builds.
@@ -797,7 +1040,7 @@ pub(crate) fn check_target_tables(relative: &Path, text: &str) -> Vec<Violation>
             }
             let mut path = table.clone();
             path.extend(key);
-            let value = line.split_once('=').map_or("", |(_key, value)| value);
+            let value = key_and_value(line).map_or("", |(_key, value)| value);
             for package_key in package_keys(&path, value) {
                 report(package_key_message(&package_key));
             }
@@ -1124,8 +1367,8 @@ mod tests {
 
     use super::{
         Section, check_build_file, check_manifest, check_target_tables, check_workspace_manifest,
-        enforced_lints, header_segments, inline_table_keys, is_package_build_file,
-        is_package_manifest, key_segments, section_of, workspace_crates,
+        enforced_lints, header_segments, inline_key_paths, inline_table_keys,
+        is_package_build_file, is_package_manifest, key_segments, section_of, workspace_crates,
     };
 
     /// What [`lines`] returns for a manifest that the rule passes.
@@ -1182,6 +1425,107 @@ mod tests {
         assert_eq!(lines("[target.'cfg(unix)'.dev-dependencies.a]\nversion = \"1\"\n"), NONE);
     }
 
+    // Goal: a dependency table written as a dotted key is read like one under its own header,
+    // in the root table, under `[target]` or `[target.<x>]`, for runtime, build and dev
+    // dependencies: a disallowed or tooling crate, a rename, and a whole table written as one
+    // inline table, alone or inside a larger one, are reported, as are the lines that continue
+    // such a value. An `=` inside a quoted key segment does not end the key. Allowed
+    // dependencies and other dotted keys are not.
+    #[test]
+    fn dotted_dependency_tables_are_read() {
+        assert_eq!(lines("dependencies.serde = \"1\"\n"), [1]);
+        assert_eq!(lines("build-dependencies.cc = \"1\"\n"), [1]);
+        assert_eq!(lines("[target.'cfg(unix)']\ndependencies.libc = \"0.2\"\n"), [2]);
+        assert_eq!(lines("target.'cfg(unix)'.dependencies.libc = \"0.2\"\n"), [1]);
+        assert_eq!(lines("[target]\n'cfg(unix)'.dependencies.libc = \"0.2\"\n"), [2]);
+        assert_eq!(lines("dependencies.libm.package = \"serde\"\n"), [1]);
+        assert_eq!(lines("dependencies.libm = { package = \"serde\" }\n"), [1]);
+        assert_eq!(lines("dependencies = { serde = \"1\" }\n"), [1]);
+        let spanning = "dependencies.serde = { version = \"1\", features = [\n  \"a\",\n] }\n";
+        assert_eq!(lines(spanning), [1, 2, 3]);
+        assert_eq!(lines("dev-dependencies.syn = \"2\"\n"), [1]);
+        assert_eq!(lines("[target.'cfg(unix)']\ndev-dependencies.syn = \"2\"\n"), [2]);
+        assert_eq!(lines("dev-dependencies.helper.package = 'syn'\n"), [1]);
+        assert_eq!(lines("dev-dependencies = { syn = \"2\" }\n"), [1]);
+        let dev_spanning =
+            "dev-dependencies.a = { features = [\n  \"x\",\n], package = \"syn\" }\n";
+        assert_eq!(lines(dev_spanning), [3]);
+        let allowed =
+            "dependencies.libm.workspace = true\ndependencies.kernels = { path = \"x\" }\n";
+        assert_eq!(lines(allowed), NONE);
+        assert_eq!(lines("dev-dependencies.proptest = \"1\"\n"), NONE);
+        assert_eq!(
+            lines("package.name = \"x\"\n[package]\ndescription = \"\"\"\nx\n\"\"\"\n"),
+            NONE
+        );
+        let linux = "target.'cfg(target_os = \"linux\")'";
+        assert_eq!(lines(&format!("{linux}.dependencies.serde = \"1\"\n")), [1], "= in a key");
+        let under_target = "[target]\n'cfg(target_os = \"linux\")'.dependencies.serde = \"1\"\n";
+        assert_eq!(lines(under_target), [2], "= in a key under [target]");
+        let dev_under_target = under_target.replace("dependencies.serde", "dev-dependencies.syn");
+        assert_eq!(lines(&dev_under_target), [2], "= in a dev key under [target]");
+        assert_eq!(lines(&format!("{linux}.dev-dependencies.syn = \"2\"\n")), [1]);
+        assert_eq!(lines(&format!("{linux}.dependencies = {{ serde = \"1\" }}\n")), [1]);
+        let nested = "target.'cfg(unix)' = { dependencies = { serde = \"1\" } }\n";
+        assert_eq!(lines(nested), [1], "a dependency table inside a larger inline table");
+        let dev_nested = "target.'cfg(unix)' = { dev-dependencies = { syn = \"2\" } }\n";
+        assert_eq!(lines(dev_nested), [1]);
+        assert_eq!(lines("package.metadata = { a = \"x = y\" }\n"), NONE);
+        let escaped = "target.\"cfg(target_os = \\\"linux\\\")\".dependencies.serde = \"1\"\n";
+        assert_eq!(lines(escaped), [1], "an escaped quote in a basic string key");
+        let deep = "target = { 'cfg(unix)' = { dependencies = { serde = \"1\" } } }\n";
+        let found = check_manifest(Path::new("crates/a/Cargo.toml"), deep, &[]);
+        assert_eq!(found.len(), 1, "a dependency table two inline tables deep");
+        let named = found.first().map_or("", |violation| violation.message.as_str());
+        assert!(named.contains("`[target.\"cfg(unix)\".dependencies]`"), "{named}");
+        let quiet = "package.metadata = { a = { b = 1 }, c = [{ d = \"dependencies\" }] }\n";
+        assert_eq!(lines(quiet), NONE, "no key of the inline table is a dependency table");
+        let message = check_manifest(Path::new("crates/a/Cargo.toml"), "dependencies = {}\n", &[]);
+        assert!(message[0].message.starts_with("the dependency table `dependencies` is written"));
+        // A key segment that is empty or not a bare key keeps its quotes in the line that is
+        // read as under the table's header.
+        assert_eq!(lines("dev-dependencies. = \"1\"\n"), NONE, "an empty name is no tooling");
+        assert_eq!(lines("dev-dependencies.\"[x]\" = \"1\"\n"), NONE);
+        assert_eq!(lines("dev-dependencies.\"syn\" = \"2\"\n"), [1], "a quoted tooling crate");
+        assert_eq!(lines("dependencies. = \"1\"\n"), [1], "an empty name is not `libm`");
+        assert_eq!(lines("[features]\ndependencies = [\"serde\"]\n"), NONE, "a feature's list");
+        let in_features = "features = { dependencies = [\"serde\"] }\n";
+        assert_eq!(lines(in_features), NONE, "a feature's list inside an inline table");
+        assert_eq!(lines("[package.metadata]\nx = { dependencies = 1 }\n"), NONE);
+    }
+
+    // Goal: a dotted key built from segments reads back as the same segments, whatever they
+    // hold, so the line rebuilt from it says what the manifest says.
+    #[test]
+    fn dotted_keys_read_back() {
+        let key = |segments: &[&str]| -> String {
+            let owned: Vec<String> = segments.iter().map(|segment| (*segment).to_owned()).collect();
+            super::dotted_key(&owned)
+        };
+        assert_eq!(
+            key(&["target", "cfg(unix)", "dependencies"]),
+            "target.\"cfg(unix)\".dependencies"
+        );
+        assert_eq!(key(&[""]), "\"\"");
+        assert_eq!(key(&["a.b", "[x]"]), "\"a.b\".\"[x]\"");
+        assert_eq!(key(&["cfg(target_os = \"linux\")"]), "'cfg(target_os = \"linux\")'");
+        assert_eq!(key(&["a\"b'"]), "\"a\"'\"'\"b\"\"'\"");
+    }
+
+    // Goal: in the workspace manifest, a rename in `[workspace.dependencies]` written as a
+    // dotted key is reported, in the root table and under `[workspace]`; names are still not
+    // restricted, and a dotted key outside `workspace` is not read.
+    #[test]
+    fn dotted_workspace_renames_are_reported() {
+        let lines = |manifest: &str| -> Vec<u32> {
+            let violations = check_workspace_manifest(Path::new("Cargo.toml"), manifest);
+            violations.iter().map(|violation| violation.line).collect()
+        };
+        assert_eq!(lines("workspace.dependencies.libm = { package = \"serde\" }\n"), [1]);
+        assert_eq!(lines("[workspace]\ndependencies.libm.package = \"serde\"\n"), [2]);
+        assert_eq!(lines("[workspace]\ndependencies.serde = \"1\"\n"), NONE);
+        assert_eq!(lines("dependencies.libm = { package = \"serde\" }\n"), NONE);
+    }
     // Goal: a rename is reported in every spelling, because the key then says nothing about
     // the crate that is linked. A dev-dependency renamed to a crate that is no tooling crate,
     // and other keys, are not affected.
@@ -1425,6 +1769,15 @@ mod tests {
         assert_eq!(section_of("[dev-dependencies]", &tables), Section::Other);
         assert_eq!(section_of("[package]", &tables), Section::Other);
         assert_eq!(inline_table_keys(" { a = 1, b.c = 2, \"d\" = 3 }"), ["a", "b", "d"]);
+        let paths =
+            inline_key_paths(" { a = 1, b = { c.d = 2, e = '{ f = 3 }' }, g = [{ h = 4 }] }");
+        let joined: Vec<String> = paths.iter().map(|path| path.join(".")).collect();
+        assert_eq!(joined, ["a", "b", "b.c.d", "b.e", "g", "g.h"]);
+        let array = inline_key_paths(" { g = [{ h = 4 }, { i = 5 }], j = [1, 2], k = 3 }");
+        let in_array: Vec<String> = array.iter().map(|path| path.join(".")).collect();
+        assert_eq!(in_array, ["g", "g.h", "g.i", "j", "k"], "each table in an array");
+        let in_string = inline_key_paths(" { a = \"x\\\", dependencies = {\" }");
+        assert_eq!(in_string, [["a"]], "an escaped quote does not end a basic string");
         assert_eq!(inline_table_keys(" \"1\""), Vec::<String>::new());
     }
 
