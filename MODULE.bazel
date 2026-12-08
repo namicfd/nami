@@ -563,7 +563,7 @@ deb_tree(
 # included, in sysroot/ (bazel/debs.bzl, bazel/c_tool.sh). The packages are the Depends closure
 # of `gcc-13` and `binutils` but `libc6`, and that of `libc6-dev` less those, each at its highest
 # version in the snapshot. .bazelrc keeps rules_cc from detecting the host's toolchain on Linux;
-# macOS keeps the detected one (#617).
+# macOS keeps the detected one.
 deb_c_toolchain = use_repo_rule("//bazel:debs.bzl", "deb_c_toolchain")
 
 deb_c_toolchain(
