@@ -1,0 +1,40 @@
+error: `consume` cannot be shown to be free of recursion: the search reached `consume`, which drops a value whose type, or a type that it holds, does not normalize or has a `Drop` impl that does not resolve, so the `Drop` impls that the drop runs are not known. A `where` bound that names `Drop` hides the impl: remove it (the compiler warns of it as `drop_bounds`). Otherwise, most likely the type grows with generic arguments that grow with every call until the compiler gives up on it, then rewrite the call as a bounded loop. If not, this is a gap in the lint: file it with `cargo xtask issue file --kind bug <file.md>` (ADR-0006)
+  --> $DIR/recursion_drop_bound.rs:17:1
+   |
+LL | / fn consume<U>(wrapper: Wrapper<U>)
+LL | | where
+LL | |     Wrapper<U>: Drop,
+   | |_____________________^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `<Looping<T> as std::ops::Drop>::drop` is recursive: <Looping<T> as std::ops::Drop>::drop -> again -> <Looping<T> as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_bound.rs:31:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `again` cannot be shown to be free of recursion: the search reached `again`, which drops a value whose type, or a type that it holds, does not normalize or has a `Drop` impl that does not resolve, so the `Drop` impls that the drop runs are not known. A `where` bound that names `Drop` hides the impl: remove it (the compiler warns of it as `drop_bounds`). Otherwise, most likely the type grows with generic arguments that grow with every call until the compiler gives up on it, then rewrite the call as a bounded loop. If not, this is a gap in the lint: file it with `cargo xtask issue file --kind bug <file.md>` (ADR-0006)
+  --> $DIR/recursion_drop_bound.rs:37:1
+   |
+LL | / fn again<T>(value: Looping<T>)
+LL | | where
+LL | |     Looping<T>: Drop,
+   | |_____________________^
+
+warning: bounds on `Wrapper<U>: std::ops::Drop` are most likely incorrect, consider instead using `std::mem::needs_drop` to detect whether a type can be trivially dropped
+  --> $DIR/recursion_drop_bound.rs:19:17
+   |
+LL |     Wrapper<U>: Drop,
+   |                 ^^^^
+   |
+   = note: `#[warn(drop_bounds)]` on by default
+
+warning: bounds on `Looping<T>: std::ops::Drop` are most likely incorrect, consider instead using `std::mem::needs_drop` to detect whether a type can be trivially dropped
+  --> $DIR/recursion_drop_bound.rs:39:17
+   |
+LL |     Looping<T>: Drop,
+   |                 ^^^^
+
+error: aborting due to 3 previous errors; 2 warnings emitted
+

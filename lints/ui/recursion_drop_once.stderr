@@ -1,0 +1,40 @@
+error: `<Guard as std::ops::Drop>::drop` is recursive: <Guard as std::ops::Drop>::drop -> forget_once -> <Guard as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_once.rs:9:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `forget_once` is recursive: forget_once -> <Guard as std::ops::Drop>::drop -> forget_once. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_once.rs:14:1
+   |
+LL | fn forget_once() {
+   | ^^^^^^^^^^^^^^^^
+
+error: `<Latch as std::ops::Drop>::drop` is recursive: <Latch as std::ops::Drop>::drop -> again -> <Latch as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_once.rs:24:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `again` is recursive: again -> <Latch as std::ops::Drop>::drop -> again. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_once.rs:29:1
+   |
+LL | fn again() {
+   | ^^^^^^^^^^
+
+error: `<Shoot as std::ops::Drop>::drop` is recursive: <Shoot as std::ops::Drop>::drop -> grow -> give_in_65::<Shoot, {closure@$DIR/recursion_drop_once.rs:88:34: 88:41}> -> <Shoot as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_once.rs:79:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `grow` is recursive: grow -> give_in_65::<Shoot, {closure@$DIR/recursion_drop_once.rs:88:34: 88:41}> -> <Shoot as std::ops::Drop>::drop -> grow. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_once.rs:86:1
+   |
+LL | fn grow() -> Shoot {
+   | ^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 6 previous errors
+

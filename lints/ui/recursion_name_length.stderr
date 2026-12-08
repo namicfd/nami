@@ -1,0 +1,16 @@
+error: `nest34` is recursive: nest34 -> nest34::<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<Option<T>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_name_length.rs:8:1
+   |
+LL | fn nest34<T>(k: u32) -> u32 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `nest35` is recursive: nest35 -> nest35::<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<std::option::Option<_>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_name_length.rs:17:1
+   |
+LL | fn nest35<T>(k: u32) -> u32 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 2 previous errors
+
