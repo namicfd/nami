@@ -1,0 +1,9 @@
+// path: crates/solver/tests/example.rs
+//! A test that checks the behaviour, whichever mutant is live.
+
+// Goal: the step conserves mass.
+#[test]
+fn step_conserves_mass() {
+    let total: u32 = [1, 2, 3].iter().sum();
+    assert_eq!(total, 6, "the step conserves mass");
+}

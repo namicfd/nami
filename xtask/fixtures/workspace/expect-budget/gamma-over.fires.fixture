@@ -1,0 +1,39 @@
+==> xtask/expect-budget.txt <==
+4
+==> docs/design/README.md <==
+# Policy decisions
+==> crates/demo/src/lib.rs <==
+//! One `expect(..)` and four cargo-gamma directives count in the budget together: two in
+//! comments, one after code, one inside `cfg_attr`. The budget counts only the `expect` and
+//! three of the directives, one short.
+
+#[expect(dead_code, reason = "an `expect` counts")]
+fn outer() {}
+
+/// Adds two numbers.
+pub fn sum(left: u32, right: u32) -> u32 {
+    // #[gamma::skip(arith, reason = "a comment directive counts")]
+    left + right
+}
+
+/// Doubles a number.
+pub fn double(value: u32) -> u32 {
+    value * 2 // #[gamma::skip(arith, reason = "so does one after code")]
+}
+
+/// Halves a number.
+#[cfg_attr(test, gamma::skip(arith, reason = "and one inside `cfg_attr`"))]
+pub fn half(value: u32) -> u32 {
+    value / 2
+}
+
+/// Not counted: a doc comment, prose, a string and a block comment that mention gamma.
+/// #[gamma::skip(reason = "a doc comment")]
+pub fn decoys() -> &'static str {
+    // See #[gamma::skip] above.
+    /* #[gamma::skip(reason = "a block comment")] */
+    "// #[gamma::skip(reason = \"a string\")]"
+}
+==> xtask/src/tool.rs <==
+// #[gamma::skip(reason = "tooling counts toward the budget as well")]
+fn tool() {}

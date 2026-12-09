@@ -107,6 +107,34 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
 /// The start of cargo-gamma's markers, which it reads from `//` comments (ADR-20261204-1926).
 const GAMMA_MARKER: &str = "#[gamma::";
 
+/// What follows `#[` and any spaces in a comment that cargo-gamma reads as a directive.
+const GAMMA_DIRECTIVE_STARTS: [&str; 3] = ["gamma::", "gamma(", "gamma]"];
+
+/// The `//` comments of the Rust source `text` that cargo-gamma reads as directives
+/// (ADR-20261204-1926), each with its line and its text without the marker and the spaces
+/// around it. A comment is one when its text starts with `#[`, then, after any spaces, with
+/// `gamma::`, `gamma(` or `gamma]`, as cargo-gamma 0.8.0 reads them (`directive_source` in
+/// cargo-gamma-lib's `src/suppress/scan.rs`), whether code comes before it on its line or not.
+/// A doc comment is never one.
+pub(crate) fn gamma_comments(text: &str) -> Vec<(u32, &str)> {
+    let mut found = Vec::new();
+    for comment in line_comments(text) {
+        let body = comment.content.trim();
+        let inner = body.strip_prefix("#[").map(str::trim_start);
+        let is_directive = comment.marker == "//"
+            && inner.is_some_and(|after_bracket| {
+                GAMMA_DIRECTIVE_STARTS.iter().any(|start| after_bracket.starts_with(start))
+            });
+        if is_directive {
+            found.push((comment.line, body));
+        }
+    }
+    assert!(found.iter().all(|&(line, _)| line >= 1), "lines are counted from 1");
+    let in_order = found.is_sorted_by_key(|&(line, _)| line);
+    assert!(in_order, "the comments come in the order of the text");
+    found
+}
+
 /// The prefix of the random name that the ratchet puts in place of a fixture's `// path:` line,
 /// before its eight hexadecimal digits (`xtask/src/ratchet/plant.rs`, `Rng::stem`).
 const DISGUISED_PATH_PREFIX: &str = "r";

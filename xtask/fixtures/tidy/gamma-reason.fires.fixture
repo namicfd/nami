@@ -1,0 +1,14 @@
+// path: crates/solver/src/example.rs
+//! Directives of cargo-gamma that do not say why their mutants need no test.
+
+/// Adds the fluxes.
+pub fn sum(left: f64, right: f64) -> f64 {
+    // #[gamma::skip(arith)]
+    left + right
+}
+
+/// Scales a flux.
+#[cfg_attr(test, gamma::skip)]
+pub fn scale(flux: f64) -> f64 {
+    flux * 2.0
+}

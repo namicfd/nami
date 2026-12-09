@@ -360,7 +360,8 @@ struct FileReport {
     violations: Vec<Violation>,
     /// The file's assertion statistics, for the density rule.
     stats: AssertionStats,
-    /// The number of `#[expect]` attributes in the file, for the budget.
+    /// The number of suppressions in the file, `#[expect]` and cargo-gamma directives, for the
+    /// budget.
     expect_count: u32,
 }
 
@@ -585,6 +586,8 @@ fn check_file(
     match FileKind::of_path(relative) {
         FileKind::RustSource => {
             (report.violations, report.stats) = check_rust_source(relative, text);
+            report.violations.extend(workspace::gamma_reason_violations(relative, text));
+            report.violations.extend(workspace::gamma_variable_violations(relative, text));
             report.expect_count = workspace::expect_count(text);
         }
         FileKind::CrateManifest => {

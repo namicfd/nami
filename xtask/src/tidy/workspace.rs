@@ -18,7 +18,8 @@ use super::{AssertionStats, Violation};
 use crate::ratchet::digest::sha256_hex;
 use crate::ratchet::tree::is_plain_relative;
 
-/// File holding the maximum number of `#[expect]` attributes. Only humans raise it (ADR-0006).
+/// File holding the maximum number of suppressions, `#[expect]` attributes and cargo-gamma
+/// directives (ADR-20261204-1926). Only humans raise it (ADR-0006).
 pub(crate) const EXPECT_BUDGET_FILE: &str = "xtask/expect-budget.txt";
 
 /// The attribute argument that suppresses a lint: `expect(lint, reason = "...")`.
@@ -27,21 +28,147 @@ const EXPECT: &str = "expect";
 /// Upper bound on the token groups in one file, so the walk is bounded.
 const TOKEN_GROUPS_MAX: u32 = 4_000_000;
 
-/// Counts the lint suppressions in one file: every `expect(...)` inside an attribute, inner or
-/// outer, at any depth. That includes `#[cfg_attr(.., expect(..))]` and attributes inside macro
-/// bodies. A file that does not lex counts as zero; the `parse` rule reports it.
+/// Counts the suppressions in one file. One is every `expect(...)` inside an attribute, inner
+/// or outer, at any depth. That includes `#[cfg_attr(.., expect(..))]` and attributes inside
+/// macro bodies. Another is every cargo-gamma directive ([`gamma_directives`]), which
+/// ADR-20261204-1926 counts in the same budget. A file that does not lex counts no `expect`;
+/// the `parse` rule reports it.
 #[must_use]
 pub(crate) fn expect_count(text: &str) -> u32 {
+    let directives = gamma_directives(text);
+    let mut count = u32::try_from(directives.len()).expect("a file has fewer than 2^32 directives");
     let Ok(stream) = text.parse::<TokenStream>() else {
-        return 0;
+        return count;
     };
-    let mut count: u32 = 0;
     for sequence in sequences(stream) {
         for attribute in attributes(&sequence) {
             count += expect_calls(attribute.stream());
         }
     }
     count
+}
+
+/// The first segment of the path of cargo-gamma's directives.
+const GAMMA: &str = "gamma";
+
+/// The name of the argument that gives a directive's reason: `reason = "..."`.
+const REASON: &str = "reason";
+
+/// The rule that asks every cargo-gamma directive for a reason.
+const GAMMA_REASON: &str = "gamma-reason";
+
+/// One cargo-gamma directive (ADR-20261204-1926): the line it is on, and whether it gives a
+/// reason, `reason = "..."`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GammaDirective {
+    /// The 1-based line of the directive's `gamma`, or of the comment that holds it.
+    pub line: u32,
+    /// True if its arguments hold `reason = ` and a string.
+    pub has_reason: bool,
+}
+
+/// Every cargo-gamma directive of one file, in the order of the text. One is each path that
+/// starts with `gamma` in an attribute, at any depth, such as `#[gamma::skip(..)]` or
+/// `#[cfg_attr(test, gamma::skip(..))]`. Another is each such attribute in a `//` comment that
+/// cargo-gamma reads ([`super::text::gamma_comments`]): a directive comment that holds none, or
+/// does not lex, counts once, with no reason.
+#[must_use]
+pub(crate) fn gamma_directives(text: &str) -> Vec<GammaDirective> {
+    let mut found = Vec::new();
+    if let Ok(stream) = text.parse::<TokenStream>() {
+        for sequence in sequences(stream) {
+            for attribute in attributes(&sequence) {
+                found.extend(gamma_paths(attribute.stream(), None));
+            }
+        }
+    }
+    for (line, comment) in super::text::gamma_comments(text) {
+        let mut in_comment = Vec::new();
+        if let Ok(stream) = comment.parse::<TokenStream>() {
+            let sequence: Vec<TokenTree> = stream.into_iter().collect();
+            for attribute in attributes(&sequence) {
+                in_comment.extend(gamma_paths(attribute.stream(), Some(line)));
+            }
+        }
+        if in_comment.is_empty() {
+            in_comment.push(GammaDirective { line, has_reason: false });
+        }
+        found.extend(in_comment);
+    }
+    found.sort_by_key(|directive| directive.line);
+    assert!(found.iter().all(|directive| directive.line >= 1), "lines are counted from 1");
+    found
+}
+
+/// The cargo-gamma directives in the tokens of one attribute, at any depth: each `gamma` that
+/// starts a path, first in its sequence or after a `,`, and that `::`, its arguments, a `,` or
+/// nothing follows. Each is on `line` if one is given, else on the line of its `gamma`.
+fn gamma_paths(attribute: TokenStream, line: Option<u32>) -> Vec<GammaDirective> {
+    let mut found = Vec::new();
+    for sequence in sequences(attribute) {
+        for (index, tree) in sequence.iter().enumerate() {
+            let TokenTree::Ident(ident) = tree else {
+                continue;
+            };
+            let before = index.checked_sub(1).and_then(|previous| sequence.get(previous));
+            let after = sequence.get(index + 1);
+            let starts_path = before.is_none_or(|previous| is_punct(previous, ','));
+            let is_path = after.is_none_or(|next| {
+                is_punct(next, ':') || is_punct(next, ',') || is_parenthesised(next)
+            });
+            if ident != GAMMA || !starts_path || !is_path {
+                continue;
+            }
+            let located = u32::try_from(ident.span().start().line).expect("fewer than 2^32 lines");
+            let arguments = sequence
+                .get(index + 1..)
+                .unwrap_or_default()
+                .iter()
+                .find(|later| is_parenthesised(later) || is_punct(later, ','));
+            let has_reason = arguments.is_some_and(gives_reason);
+            found.push(GammaDirective { line: line.unwrap_or(located), has_reason });
+        }
+    }
+    assert!(found.iter().all(|directive| directive.line >= 1), "lines are counted from 1");
+    found
+}
+
+/// True if `tree` is a group in parentheses.
+fn is_parenthesised(tree: &TokenTree) -> bool {
+    matches!(tree, TokenTree::Group(group) if group.delimiter() == Delimiter::Parenthesis)
+}
+
+/// True if `arguments`, a directive's group in parentheses, holds `reason = ` and a string at
+/// its top level. Any other tree, such as the `,` after a directive without arguments, holds
+/// none.
+fn gives_reason(arguments: &TokenTree) -> bool {
+    let TokenTree::Group(group) = arguments else {
+        return false;
+    };
+    let trees: Vec<TokenTree> = group.stream().into_iter().collect();
+    trees.windows(3).any(|window| {
+        let [TokenTree::Ident(name), equals, TokenTree::Literal(literal)] = window else {
+            return false;
+        };
+        let value = literal.to_string();
+        let is_string = value.starts_with('"') || value.starts_with('r');
+        name == REASON && is_punct(equals, '=') && is_string
+    })
+}
+
+/// `gamma-reason`: each cargo-gamma directive of the Rust source `text` at `path` gives a
+/// reason, `reason = "..."` (ADR-20261204-1926), as each `#[expect]` does.
+pub(crate) fn gamma_reason_violations(path: &Path, text: &str) -> Vec<Violation> {
+    let message = "a cargo-gamma directive without `reason = \"...\"`; say why the mutants it \
+                   skips need no test, as an `#[expect]` says why its lint does not apply \
+                   (ADR-20261204-1926)";
+    let directives = gamma_directives(text);
+    let unreasoned = directives.iter().filter(|directive| !directive.has_reason);
+    let violations: Vec<Violation> = unreasoned
+        .map(|directive| Violation::new(path, directive.line, GAMMA_REASON, message))
+        .collect();
+    assert!(violations.len() <= directives.len(), "at most one report per directive");
+    violations
 }
 
 /// The bracket groups of the attributes in one sequence: `#[...]` and `#![...]`.
@@ -105,7 +232,7 @@ fn is_punct(tree: &TokenTree, character: char) -> bool {
 
 /// Counts that only mean something once every file has been seen.
 pub(crate) struct Tally {
-    /// `#[expect]` attributes in the whole tree.
+    /// Suppressions in the whole tree: `#[expect]` attributes and cargo-gamma directives.
     pub expect_count: u32,
     /// Assertion statistics per nami crate, keyed by `crates/<name>`.
     pub stats_by_crate: BTreeMap<PathBuf, AssertionStats>,
@@ -147,7 +274,52 @@ pub(crate) fn snapshot_draft_violation(relative: &Path) -> Violation {
     Violation::new(relative, 0, "snapshot-draft", message)
 }
 
-/// The `#[expect]` count must equal the budget: higher needs a human, lower ratchets down.
+/// The environment variables through which cargo-gamma tells a test process which mutant is
+/// live and which it reaches (`ACTIVE_VAR` and `REACH_VAR` of cargo-gamma-rt 0.8.0).
+const GAMMA_VARIABLES: [&str; 2] = ["GAMMA_ACTIVE", "GAMMA_REACH"];
+
+/// The files that may name [`GAMMA_VARIABLES`]: this one, which holds them and tests the rule
+/// that refuses them elsewhere, and the registry, whose row for the rule says what it refuses.
+const GAMMA_VARIABLES_HOMES: [&str; 2] =
+    ["xtask/src/tidy/workspace.rs", "xtask/src/tidy/registry.rs"];
+
+/// `gamma-variable`: no Rust source but [`GAMMA_VARIABLES_HOMES`] names cargo-gamma's
+/// environment variables, in a string literal or an identifier, at any depth, macro bodies
+/// included (ADR-20261204-1926). A test that read them could tell each mutant from the
+/// baseline and fail on every mutant, so that each looks killed with nothing tested. Comments
+/// are not read, so a document may still name them. A file that does not lex yields nothing;
+/// the `parse` rule reports it.
+pub(crate) fn gamma_variable_violations(path: &Path, text: &str) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    if GAMMA_VARIABLES_HOMES.iter().any(|home| path == Path::new(home)) {
+        return violations;
+    }
+    let Ok(stream) = text.parse::<TokenStream>() else {
+        return violations;
+    };
+    let message = "a Rust source names `GAMMA_ACTIVE` or `GAMMA_REACH`, cargo-gamma's \
+                   variables for the live mutant; a test that reads them can fail every mutant \
+                   without testing anything, so test the behaviour instead (ADR-20261204-1926)";
+    for sequence in sequences(stream) {
+        for tree in &sequence {
+            let (spelled, span) = match tree {
+                TokenTree::Ident(ident) => (ident.to_string(), ident.span()),
+                TokenTree::Literal(literal) => (literal.to_string(), literal.span()),
+                TokenTree::Group(_) | TokenTree::Punct(_) => continue,
+            };
+            if GAMMA_VARIABLES.iter().any(|variable| spelled.contains(variable)) {
+                let line = u32::try_from(span.start().line).expect("fewer than 2^32 lines");
+                violations.push(Violation::new(path, line, "gamma-variable", message));
+            }
+        }
+    }
+    violations.sort_by_key(|violation| violation.line);
+    assert!(violations.iter().all(|violation| violation.line >= 1), "lines count from 1");
+    violations
+}
+
+/// The count of suppressions, `#[expect]` and cargo-gamma directives, must equal the budget:
+/// higher needs a human, lower ratchets down.
 /// The budget is read from `policy_root`, which is the tree itself unless tidy checks a tree
 /// against another revision's policy.
 pub(crate) fn check_expect_budget(
@@ -162,12 +334,14 @@ pub(crate) fn check_expect_budget(
     };
     let message = match expect_count.cmp(&budget) {
         Ordering::Greater => format!(
-            "{expect_count} `#[expect]` attributes, but the budget is {budget}; fix the code \
-             instead of suppressing the lint. Only a human may raise the budget (ADR-0006)"
+            "{expect_count} suppressions, `#[expect]` and cargo-gamma directives, but the \
+             budget is {budget}; fix the code instead of suppressing the lint or the mutants. \
+             Only a human may raise the budget (ADR-0006, ADR-20261204-1926)"
         ),
-        Ordering::Less => {
-            format!("only {expect_count} `#[expect]` attributes remain; lower the budget to match")
-        }
+        Ordering::Less => format!(
+            "only {expect_count} suppressions, `#[expect]` and cargo-gamma directives, remain; \
+             lower the budget to match"
+        ),
         Ordering::Equal => return Ok(Vec::new()),
     };
     Ok(vec![Violation::new(path, 1, "expect-budget", message)])
@@ -618,6 +792,82 @@ mod tests {
         let after_attribute = "#[derive(Debug)] static A: [u8; expect(3)] = [0; 3];";
         assert_eq!(expect_count(after_attribute), 0, "brackets later in the same sequence");
         assert_eq!(expect_count("fn a( {"), 0, "a file that does not lex");
+    }
+
+    // Goal: every cargo-gamma directive is found, with its line and whether it gives a reason:
+    // an attribute, one inside `cfg_attr`, the comment forms `gamma::`, `gamma(` and `gamma]`,
+    // with spaces after `#[`, after code, two in one comment, and a comment that does not lex.
+    #[test]
+    fn gamma_directives_are_found_in_attributes_and_comments() {
+        let found = |text: &str| -> Vec<(u32, bool)> {
+            let directives = super::gamma_directives(text);
+            directives.iter().map(|directive| (directive.line, directive.has_reason)).collect()
+        };
+        assert_eq!(found("#[gamma::skip(reason = \"x\")]\nfn a() {}"), [(1, true)], "attribute");
+        let hidden = "\n#[cfg_attr(test, inline, gamma::skip(arith))]\nfn a() {}";
+        assert_eq!(found(hidden), [(2, false)], "cfg_attr does not hide a directive");
+        let raw = "#[gamma::skip(all, reason = r\"x\")]\nfn a() {}";
+        assert_eq!(found(raw), [(1, true)], "a raw string is a reason");
+        let comments = "// #[gamma::skip(reason = \"x\")]\nfn a() {\n    // #[gamma(x = 2)]\n}\n\
+                        // #[  gamma::expect(killed)]\n// #[gamma]\nfn b() {}";
+        assert_eq!(found(comments), [(1, true), (3, false), (5, false), (6, false)], "comments");
+        let trailing = "fn a() -> u32 { 1 } // #[gamma::skip(reason = \"x\")]";
+        assert_eq!(found(trailing), [(1, true)], "a comment after code");
+        let two = "// #[gamma::skip(a, reason = \"x\")] #[gamma::skip(b)]\nfn a() {}";
+        assert_eq!(found(two), [(1, true), (1, false)], "each attribute of a comment");
+        assert_eq!(found("// #[gamma::skip(\"]\nfn a() {}"), [(1, false)], "a comment that fails");
+        assert_eq!(expect_count(two), 2, "each directive counts in the budget");
+    }
+
+    // Goal: what is not a directive is not found: a doc or block comment, prose that mentions
+    // one, a string, another attribute's `gamma` argument, a path that only ends in `gamma`, and
+    // `reason` that is no string or sits below the directive's top level.
+    #[test]
+    fn gamma_directives_ignore_everything_else() {
+        let none = [
+            "/// #[gamma::skip(reason = \"x\")]\nfn a() {}",
+            "/* #[gamma::skip(reason = \"x\")] */\nfn a() {}",
+            "// See #[gamma::skip] above.\nfn a() {}",
+            "// #[gammas::skip]\nfn a() {}",
+            "const A: &str = \"// #[gamma::skip(reason = \\\"x\\\")]\";",
+            "#[doc(alias = \"gamma\")]\nfn a() {}",
+            "#[crate::gamma::skip]\nfn a() {}",
+            "#[cfg(feature = \"x\")]\nfn gamma() {}",
+        ];
+        for text in none {
+            assert_eq!(super::gamma_directives(text), [], "no directive in {text}");
+        }
+        let no_string = super::gamma_directives("#[gamma::skip(reason = 1)]\nfn a() {}");
+        assert_eq!(no_string.len(), 1, "a directive whose reason is no string");
+        assert!(!no_string[0].has_reason, "a reason is a string");
+        let nested = super::gamma_directives("#[gamma::skip(all(reason = \"x\"))]\nfn a() {}");
+        assert!(!nested[0].has_reason, "the reason sits at the top level of the arguments");
+    }
+
+    // Goal: `gamma-reason` reports each directive without a reason on its line, and nothing
+    // else.
+    #[test]
+    fn gamma_reason_reports_each_directive_without_one() {
+        let text = "// #[gamma::skip(reason = \"x\")]\nfn a() {}\n// #[gamma::skip(arith)]\n\
+                    fn b() {}\n#[cfg_attr(test, gamma::skip)]\nfn c() {}";
+        let violations = super::gamma_reason_violations(Path::new("crates/demo/src/lib.rs"), text);
+        let lines: Vec<u32> = violations.iter().map(|violation| violation.line).collect();
+        assert_eq!(lines, [3, 5], "the two directives without a reason");
+        assert!(violations.iter().all(|violation| violation.rule == "gamma-reason"), "the rule");
+    }
+
+    // Goal: `gamma-variable` reports cargo-gamma's variables in a string, an identifier and a
+    // macro body, each on its line, but not in a comment, nor in the file that holds them.
+    #[test]
+    fn gamma_variables_are_reported_outside_comments() {
+        let text = "// GAMMA_ACTIVE in a comment.\nfn a() { let _x = env::var(\"GAMMA_ACTIVE\"); }\
+                    \nconst GAMMA_REACH_NAME: u8 = 0;\nfn b() { m!(\"x GAMMA_REACH\"); }";
+        let path = Path::new("xtask/tests/example.rs");
+        let violations = super::gamma_variable_violations(path, text);
+        let lines: Vec<u32> = violations.iter().map(|violation| violation.line).collect();
+        assert_eq!(lines, [2, 3, 4], "a string, an identifier and a macro body");
+        let home = Path::new("xtask/src/tidy/workspace.rs");
+        assert_eq!(super::gamma_variable_violations(home, text), [], "the file that holds them");
     }
 
     // Goal: unreviewed insta snapshots are recognised by their extension.
