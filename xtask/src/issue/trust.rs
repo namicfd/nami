@@ -8,8 +8,9 @@
 //! but its author or a code owner is not believed ([`edited`], [`trusted_comments`]). The edits
 //! are read after the text, in one answer with the texts they vouch for, and an edited text
 //! that is no longer what was read is not believed, so a trusted edit after the read cannot
-//! vouch for another's text. A known limit: the answer is taken to hold each text with its own
-//! last editor.
+//! vouch for a different text. A known limit: the answer is taken to hold each text with its
+//! own last editor, though GitHub resolves a text and its editor separately, so an edit that
+//! lands between the two within one request could pair a text with the wrong editor.
 //! The one exception is a code owner's decision, made in a session, on an issue that the bot
 //! opened and labelled: the bot records it in a fixed form before it removes `needs-decision`
 //! (point 7).
