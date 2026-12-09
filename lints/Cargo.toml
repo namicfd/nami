@@ -18,6 +18,13 @@ dylint_linting = "=6.4.0"
 [dev-dependencies]
 dylint_testing = "=6.4.0"
 
+# Names and signatures (ADR-0033, points 2 and 3), as in the root workspace's lint table:
+# `clippy.toml` at the root sets the threshold and the allowed names. Warnings are denied in
+# `just clippy` and CI through `-D warnings`.
+[lints.clippy]
+min_ident_chars = "warn"
+renamed_function_params = "warn"
+
 [package.metadata.rust-analyzer]
 rustc_private = true
 

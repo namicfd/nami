@@ -492,7 +492,7 @@
           "FILE:@@//xtask/agent-token/Cargo.toml 5d656a162552fdf56d9f90e78e7a82b28d347ae35c269d6e60264b96a308f9dc",
           "FILE:@@//apps/taskui/Cargo.toml 3b132883e51aaf6c19bd316372558a76410790b29b0fef5df505fc5c24972c25",
           "FILE:@@//lints/Cargo.lock 2f403250a73925efcc67dc45a287017d685861574ed2cb047c69c0c9d5cd8e83",
-          "FILE:@@//lints/Cargo.toml 6b97f91615007ad16e9fedb03c587d991b1e4c0f83260a778e9de43c43357335"
+          "FILE:@@//lints/Cargo.toml 93b74fbc46e9fae809882810549cc2757878d50c3dbca080dacae3e536cb817c"
         ],
         "generatedRepoSpecs": {
           "crates": {

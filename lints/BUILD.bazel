@@ -1,6 +1,7 @@
 """The dylint library, on the nightly of rust-toolchain.toml here; built only by --config=dylint."""
 
-load("@rules_rust//rust:defs.bzl", "rust_shared_library")
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_shared_library")
 load("//bazel:cargo_package.bzl", "all_files")
 
 package(default_visibility = ["//visibility:public"])
@@ -16,17 +17,32 @@ all_files(exclude = ["target/**"])
 # The lints' sources: tidy's rule registry checks that each mechanism it names exists.
 filegroup(name = "sources", srcs = glob(["src/**"]))
 
+# The `[lints]` table of Cargo.toml here, as clippy flags.
+extract_cargo_lints(
+    name = "cargo_lints",
+    manifest = "Cargo.toml",
+)
+
 rust_shared_library(
     name = "nami_lints",
     srcs = glob(["src/**/*.rs"]),
     crate_root = "src/lib.rs",
     edition = "2024",
+    lint_config = ":cargo_lints",
     # Needs the nightly and its rustc-dev: never part of a plain `bazel build //...`.
     tags = ["manual"],
     deps = [
         "@lint_crates//:clippy_utils",
         "@lint_crates//:dylint_linting",
     ],
+)
+
+# Clippy on the library, warnings denied, as `just clippy` runs it in lints/: on the nightly,
+# so only --config=dylint builds it (bazel/check.sh, bazel/check-full.sh).
+rust_clippy(
+    name = "clippy",
+    tags = ["manual"],
+    deps = [":nami_lints"],
 )
 
 # The name the dylint driver parses: lib<name>@<toolchain> and the platform's suffix for a
