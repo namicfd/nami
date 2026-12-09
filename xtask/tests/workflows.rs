@@ -953,9 +953,10 @@ fn expressions_and_direct_nextest_are_read() {
 
 // Goal: in a step's command, its `run:` line or block, and in an action's command input, any
 // word whose file name is partly written as an expression and, without it, starts with `cargo`
-// or `just` fails the reader, wherever it stands: after a launcher, its options and their values,
-// by a path, with a leading `-` or `@`, or as an argument; the same word in a key that runs
-// nothing, such as a cache's `key:` or an `env:` value, passes.
+// or `just` fails the reader, wherever it stands: after `&&`, `;` or `|` without spaces, after a
+// launcher, its options and their values, by a path, with a leading `-` or `@`, or as an
+// argument; the same word in a key that runs nothing, such as a cache's `key:` or an `env:`
+// value, passes.
 #[test]
 fn partial_programs_fail_in_commands() {
     let partial = [
@@ -970,6 +971,9 @@ fn partial_programs_fail_in_commands() {
         "run: timeout -s KILL 30m cargo-${{ matrix.tool }} run",
         "run: nohup cargo-${{ matrix.tool }} run",
         "run: echo cargo-${{ matrix.tool }}",
+        "run: cargo fmt&&cargo-${{ matrix.tool }} run",
+        "run: cargo fmt;cargo-${{ matrix.tool }} run",
+        "run: cargo fmt|cargo-${{ matrix.tool }} run",
     ];
     for line in partial {
         let Err(error) = panic::catch_unwind(|| assert_no_partial_program(line)) else {
@@ -1750,12 +1754,7 @@ enum Runner {
 /// then asks such a job for the install too, a failure that shows and is fixed in the workflow.
 fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
     let command = without_expressions(command(line)?);
-    let split = |part: &str| -> Vec<String> {
-        let words =
-            part.split(|letter: char| letter.is_whitespace() || SEPARATORS.contains(&letter));
-        words.filter(|word| !word.is_empty()).map(str::to_owned).collect()
-    };
-    let commands: Vec<Vec<String>> = command.split(['&', '|', ';']).map(split).collect();
+    let commands = command_words(&command);
     assert_readable(line, &commands);
     let after = called_after;
     let subcommand = |called: &Vec<String>| cargo_subcommand(called);
@@ -1849,14 +1848,15 @@ fn assert_readable(line: &str, commands: &[Vec<String>]) {
 /// starts with `cargo` or `just`, as `cargo-${{ matrix.tool }}`: the reader cannot see which
 /// program it names. The file name is the word's last path component without its leading
 /// characters other than letters and digits, such as `-` or `@`, so
-/// `/usr/local/bin/cargo-${{ matrix.tool }}` fails too. Every word of the line is read, not
-/// only the program's, so that no launcher or option has to be told apart from it: an argument
-/// such as `echo cargo-${{ matrix.tool }}` fails as well, which errs on the strict side.
+/// `/usr/local/bin/cargo-${{ matrix.tool }}` fails too. The line is cut into words as
+/// [`runs_the_tests`] cuts it ([`command_words`]), so `cargo fmt&&cargo-${{ matrix.tool }}`
+/// fails as well. Every word of the line is read, not only the program's, so that no launcher
+/// or option has to be told apart from it: an argument such as `echo cargo-${{ matrix.tool }}`
+/// fails as well, which errs on the strict side.
 fn assert_no_partial_program(line: &str) {
     let written = without_expressions(command(line).unwrap_or_default());
-    let mut words =
-        written.split(|letter: char| letter.is_whitespace() || SEPARATORS.contains(&letter));
-    let partial = words.find(|word| {
+    let commands = command_words(&written);
+    let partial = commands.iter().flatten().find(|word| {
         let file = word.rsplit('/').next().unwrap_or(word);
         let bare = file.replace(EXPRESSION, "");
         let name = bare.trim_start_matches(|letter: char| !letter.is_alphanumeric());
@@ -1867,6 +1867,21 @@ fn assert_no_partial_program(line: &str) {
         "`{line}` names cargo or just partly through an expression, `${{{{ .. }}}}`, whose \
          value the reader cannot see: write the program's name out"
     );
+}
+
+/// The words of each command of `command`, a line's command after [`without_expressions`]: it
+/// is cut into commands at `&`, `|` and `;`, and each command into words at white space and
+/// [`SEPARATORS`]. [`runs_the_tests`] and [`assert_no_partial_program`] both read words so.
+fn command_words(command: &str) -> Vec<Vec<String>> {
+    let split = |part: &str| -> Vec<String> {
+        let words =
+            part.split(|letter: char| letter.is_whitespace() || SEPARATORS.contains(&letter));
+        words.filter(|word| !word.is_empty()).map(str::to_owned).collect()
+    };
+    let commands: Vec<Vec<String>> = command.split(['&', '|', ';']).map(split).collect();
+    assert!(!commands.is_empty(), "a command's text holds one command at least");
+    assert!(commands.iter().flatten().all(|word| !word.is_empty()), "no word is empty");
+    commands
 }
 
 /// The characters other than white space that split a command into words.
