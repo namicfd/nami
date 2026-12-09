@@ -1,5 +1,5 @@
 //! The commands `run` and `check`, driven in process through `solver::cli::execute` with the
-//! problems of this file: linear advection of a step along x, and of a uniform state.
+//! problems of this file: linear advection of a step along x, and of one along y or z.
 
 use std::path::{Path, PathBuf};
 use std::{env, fs, process};
@@ -17,9 +17,9 @@ use solver::time_loop::{
     KEY_OUTPUT_DIRECTORY,
 };
 
-/// The speed along x.
+/// The advection speed: along x for [`Step`], along every axis for [`Transverse`].
 const KEY_SPEED: Key =
-    Key { name: "advection.speed", kind: Kind::Speed, meaning: "the speed along x" };
+    Key { name: "advection.speed", kind: Kind::Speed, meaning: "the advection speed" };
 
 /// The keys of the solver, of the command line, and the speed.
 const SCHEMA: [Key; 10] = [
@@ -35,10 +35,11 @@ const SCHEMA: [Key; 10] = [
     KEY_SPEED,
 ];
 
-/// The cells along x of the test configurations.
+/// The cells along x of the test configurations, and along y or z for [`Transverse`].
 const CELLS: u32 = 16;
 
-/// How far a conservation total of the step may be from its mass, 1/2: about 90 ulps of 1/2.
+/// How far a conservation total of a step, of [`Step`] or [`Transverse`], may be from its mass,
+/// 1/2: about 90 ulps of 1/2.
 /// The update conserves the mass in exact arithmetic; rounding in each step and in the
 /// compensated sum of the 16 averages moves it by a few ulps.
 const MASS_TOLERANCE: f64 = 1.0e-14;
@@ -101,8 +102,8 @@ struct Values<'text> {
     interval: &'text str,
 }
 
-/// A configuration of [`Step`] that writes its outputs to `outputs`, with the Courant number
-/// and the output interval of `values`.
+/// A configuration of the problems of this file, with [`CELLS`] cells along x, that writes its
+/// outputs to `outputs`, with the Courant number and the output interval of `values`.
 fn configuration(outputs: &Path, values: Values<'_>) -> String {
     let Values { courant, interval } = values;
     assert!(!courant.is_empty(), "the configuration has a Courant number");
@@ -405,12 +406,14 @@ fn check_accepts_a_valid_config_and_writes_nothing() {
     assert_eq!(errors_missing.lines().count(), 1, "one line: {errors_missing}");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
-/// Linear advection of a uniform state of 1, along every axis, so that it runs along whichever
-/// axis the configuration makes active.
-#[derive(Debug)]
-struct Uniform;
 
-impl Problem for Uniform {
+/// Linear advection along every axis of a step along the active axis, y or z: 1 in the lower
+/// half of its cells, 0 in the upper, so that it runs along whichever of them the configuration
+/// makes active.
+#[derive(Debug)]
+struct Transverse;
+
+impl Problem for Transverse {
     type Combination = AdvectionDonorCellLlf;
     type Settings = ();
 
@@ -418,7 +421,7 @@ impl Problem for Uniform {
 
     fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
         let speed = config.float(KEY_SPEED.name);
-        assert!(speed > 0.0, "the test configurations move the state forward: {speed}");
+        assert!(speed > 0.0, "the test configurations move the step forward: {speed}");
         assert!(speed.is_finite(), "the configuration's speed is finite: {speed}");
         Ok((AdvectionParameters { velocity: [speed; 3] }, ()))
     }
@@ -431,46 +434,62 @@ impl Problem for Uniform {
     ) {
         assert_eq!(block.layout().variables().value(), 1, "advection has one variable");
         let extents = block.layout().shape().extents();
+        assert_eq!(extents.row.interior.value(), 1, "the configurations run along y or z");
+        let along_y_active = extents.along_y.interior.value() > 1;
+        let active = if along_y_active { extents.along_y } else { extents.along_z };
+        let (ghosts, interior) = (active.ghosts.value(), active.interior.value());
+        let lower = |cell: u32| cell >= ghosts && 2 * (cell - ghosts) < interior;
+        let value_at = |cell_y: u32, cell_z: u32| {
+            let cell = if along_y_active { cell_y } else { cell_z };
+            if lower(cell) { 1.0 } else { 0.0 }
+        };
         let span = |axis: AxisExtent| 0..axis.interior.value() + 2 * axis.ghosts.value();
         let state = block.state_mut();
         for cell_z in span(extents.along_z) {
             for cell_y in span(extents.along_y) {
                 let (along_y, along_z) = (CellIndex::new(cell_y), CellIndex::new(cell_z));
                 let position = RowPosition { along_y, along_z };
-                state.row_mut(VariableIndex::new(0), position).fill(1.0);
+                state.row_mut(VariableIndex::new(0), position).fill(value_at(cell_y, cell_z));
             }
         }
-        assert!(extents.row.interior.value() > 0, "a row has an interior cell");
     }
 }
 
-// Goal: a run along y and one along z, the other axes of one cell each, keep the conservation
-// total of the uniform state of 1 on the unit cube, 1, in every line of diagnostics.
+// Goal: a run along y and one along z, the other axes of one cell each, move the step: the end
+// time's output differs from the initial one, and every line of diagnostics has the step's
+// mass, 1/2, for its total, which only the interior cells along y or z sum to.
 #[test]
-fn a_run_along_y_or_z_keeps_its_total() {
+fn a_run_along_y_or_z_moves_the_step_and_keeps_its_mass() {
     let directory = scratch("axes");
     let outputs = directory.join("outputs");
-    let file = directory.join("uniform.toml");
+    let file = directory.join("transverse.toml");
     fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval: "0.1" }))
         .expect("the configuration is written");
     let path = file.to_str().expect("the path is UTF-8");
-    for active in ["mesh.cells_y=16", "mesh.cells_z=16"] {
+    let values = |number: u32| -> Vec<u64> {
+        let read = output::read(&outputs.join(format!("output-{number:05}.nami")));
+        let blocks = read.expect("the output reads back").blocks;
+        blocks.iter().flat_map(|block| block.iter()).map(|value| value.to_bits()).collect()
+    };
+    for active in [format!("mesh.cells_y={CELLS}"), format!("mesh.cells_z={CELLS}")] {
         let arguments =
-            ["run", path, "--set", "mesh.cells_x=1", "--set", active, "--set", "time.end=0.25"];
+            ["run", path, "--set", "mesh.cells_x=1", "--set", &active, "--set", "time.end=0.25"];
         let (mut report, mut errors) = (Vec::new(), Vec::new());
-        let status = execute(Uniform, &arguments, &mut report, &mut errors);
+        let status = execute(Transverse, &arguments, &mut report, &mut errors);
         let shown = String::from_utf8_lossy(&errors);
         assert_eq!((status, shown.as_ref()), (Status::Success, ""), "{active}: the run succeeds");
+        assert_ne!(values(0), values(3), "{active}: the step moved by the end time");
         let diagnostics = fs::read_to_string(outputs.join("diagnostics.jsonl"))
             .expect("the diagnostics file is written");
         assert!(diagnostics.lines().count() > 1, "{active}: lines are written: {diagnostics}");
         for line in diagnostics.lines() {
             let total: f64 = field(line, "u").parse().expect("the total is a float");
-            assert!((total - 1.0).abs() < MASS_TOLERANCE, "{active}: the total stays 1: {line}");
+            assert!((total - 0.5).abs() < MASS_TOLERANCE, "{active}: the mass stays 1/2: {line}");
         }
     }
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
+
 // Goal: a `Run` formats as its type, the solver, the intervals and the path buffer by name,
 // and leaves the rest out; formatting checks that the path buffer holds the longest path.
 #[test]
@@ -488,6 +507,7 @@ fn a_run_formats_its_solver_intervals_and_path() {
     assert!(shown.ends_with(", .. }"), "the other fields are left out: {shown}");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
+
 // Goal: a run stops at its end time: after its last step it writes a line of diagnostics, off
 // the diagnostics interval too, and it writes no output after the end time's, so a directory in
 // the place of the next output's file is left alone.

@@ -733,9 +733,11 @@ fn a_diagnostics_file_that_is_not_text_is_refused() {
     assert!(errors.starts_with(&named), "{errors}");
     let fix = "valid UTF-8: check that the directory is readable and writable";
     assert!(errors.contains(fix), "{errors}");
+    assert_eq!(errors.lines().count(), 1, "one line: {errors}");
     assert_eq!(fs::read(&file).expect("the file can be read"), not_text, "the file stays");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
+
 /// Sets the step count in the header of the checkpoint at `path` to `steps`, and moves the data
 /// offset that follows the magic by the bytes that the header grows or shrinks.
 fn steps_set(path: &Path, steps: u32) {

@@ -342,11 +342,8 @@ where
 }
 
 /// The arguments of the command line `raw`, without the program's name that comes first.
-fn arguments_after_program(raw: impl ExactSizeIterator<Item = OsString>) -> Vec<OsString> {
-    let count = raw.len();
-    let arguments: Vec<OsString> = raw.skip(1).collect();
-    assert_eq!(arguments.len(), count.saturating_sub(1), "only the program's name is left out");
-    arguments
+fn arguments_after_program(raw: impl Iterator<Item = OsString>) -> Vec<OsString> {
+    raw.skip(1).collect()
 }
 
 /// Reports, on stderr, a command line that is not UTF-8, and returns the failure.
@@ -1073,8 +1070,8 @@ where
         let file = self.writer.create(Path::new(&self.path), self.solver.time(), steps)?;
         let mut written = 0_u32;
         // #[gamma::skip(expr.decrement, reason = "M0 runs one block, far below u32::MAX - 1")]
-        let numbers = 0..u32::MAX;
-        for (block_number, (_, block)) in numbers.zip(self.solver.blocks()) {
+        let block_numbers = 0..u32::MAX;
+        for (block_number, (_, block)) in block_numbers.zip(self.solver.blocks()) {
             // #[gamma::skip(call_result.default, reason = "block_gather returns nothing")]
             block_gather(&block, &mut self.values);
             // M0's boundaries are periodic, the only kind `Solver::init` sets up.
@@ -1098,8 +1095,8 @@ where
         let volume = geometry.row.spacing * geometry.along_y.spacing * geometry.along_z.spacing;
         assert!(volume > 0.0, "the cell volume is positive, not underflowed: {volume}");
         // #[gamma::skip(expr.decrement, reason = "far fewer variables than u32::MAX")]
-        let numbers = 0..u32::MAX;
-        for (variable, total) in numbers.map(VariableIndex::new).zip(&mut self.totals) {
+        let variable_numbers = 0..u32::MAX;
+        for (variable, total) in variable_numbers.map(VariableIndex::new).zip(&mut self.totals) {
             // #[gamma::skip(call_result.default, reason = "interior_gather returns nothing")]
             interior_gather(&block, variable, &mut self.cells);
             *total = conservation_total(&self.cells, volume);
