@@ -32,11 +32,11 @@ tidy:
 clippy:
     cargo clippy --workspace --all-targets --locked --quiet -- -D warnings || cargo xtask way-out
 
-# Unit and property tests, then doctests (nextest skips doctests).
+# Unit and property tests, then doctests (nextest skips doctests), with TMPDIR set to a link to a
+# fresh directory, so that a path below it resolves elsewhere, as on macOS
+# (`xtask/src/test_run.rs`).
 test:
-    cargo nextest run --workspace --locked --no-tests=pass || cargo xtask way-out
-    @out=$(cargo test --workspace --doc --locked --quiet 2>&1) || \
-      { echo "$out"; cargo xtask way-out; }
+    cargo xtask test || cargo xtask way-out
 
 # Tests with optimisations and debug assertions on (ADR-0004).
 test-checked:
