@@ -1000,7 +1000,12 @@ where
             if self.solver.time() >= target {
                 return Ok(());
             }
+            let time_before = self.solver.time();
             let time_step = self.solver.step(target)?;
+            assert!(
+                self.solver.time() > time_before,
+                "each step moves the time forward from {time_before}"
+            );
             assert!(self.solver.time() <= target, "a step never passes the time it goes toward");
             let steps = self.solver.steps().value();
             if steps.is_multiple_of(self.intervals.diagnostics_step_interval)
