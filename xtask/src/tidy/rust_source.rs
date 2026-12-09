@@ -1296,10 +1296,7 @@ fn fill_fragments(sequence: &[TokenTree]) -> Vec<TokenTree> {
 /// tokens at one of them.
 fn leading<T: Parse>(input: ParseStream<'_>) -> syn::Result<T> {
     let parsed = input.parse()?;
-    // The rest of a stream always parses as tokens:
-    // #[gamma::skip(try.propagate_to_unwrap, reason = "tokens always parse as tokens")]
-    let _: proc_macro2::TokenStream = input.parse()?;
-    Ok(parsed)
+    input.parse::<proc_macro2::TokenStream>().map(|_rest| parsed)
 }
 
 /// The spans of the parses in `sequence`, a macro's tokens with their fragments filled, that
@@ -1449,10 +1446,9 @@ impl<'ast> Visit<'ast> for UntypedParseFinder {
         if of_trait && inferred {
             self.found.push(node.span());
         }
-        // A path holds an expression only in a const context, a const generic argument or an
-        // array length, which runs at compile time, where no parse of a file can:
-        // #[gamma::skip(stmt.delete_call, reason = "a path holds no runtime expression")]
-        visit::visit_expr_path(self, node);
+        // No walk into the path: it holds an expression only in a const context, a const
+        // generic argument or an array length, which runs at compile time, where no parse of a
+        // file can.
     }
 
     // A closure or an item inside has its own return type, which its own check reads, and

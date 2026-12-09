@@ -142,8 +142,9 @@ pub fn parse_registry(text: &str) -> Result<Registry, String> {
 pub fn parse_spanned(text: &str) -> Result<(String, syn::File), syn::Error> {
     let shebang = nesting::parse_file(text)?.shebang;
     let spanned = blank_shebang(text, shebang.as_deref());
-    // `parse_file` accepted the text, and blanking its shebang line changes no token of it:
-    // #[gamma::skip(try.propagate_to_unwrap, reason = "the blanked text parses as the text did")]
+    // `parse_file` leaves out a `#!` before a line comment that `syn` reads as an inner
+    // attribute's start, which is not blanked, so this parse measures a level more and may
+    // refuse a text that `parse_file` accepted.
     let file = nesting::parse_spanned(&spanned)?;
     assert_eq!(spanned.len(), text.len(), "the spanned text keeps every byte offset");
     Ok((spanned, file))
@@ -572,6 +573,7 @@ mod tests {
     use crate::ratchet::canonical::TEXT_RULE;
     use crate::ratchet::{Verdict, class};
     use crate::tidy::lints::DylintLint;
+    use crate::tidy::nesting;
     use crate::tidy::scratch::Scratch;
 
     // Goal: the judge reads a regular file, `None` for a missing one, and no verdict for a path
@@ -903,6 +905,20 @@ mod tests {
         assert!(registry.contains("levels deep, more than the 512"), "{registry}");
         let Err(spanned) = super::parse_spanned(&deep) else {
             panic!("a file too deep for syn is refused");
+        };
+        assert!(spanned.to_string().contains("levels deep, more than the 512"), "{spanned}");
+    }
+
+    // Goal: a `#!` before a line comment, which `parse_file` leaves out of its measure but
+    // `syn` reads as an attribute's start, so that it is not blanked, makes a text at the
+    // limit one level too deep for the spanned parse: an error, not a panic.
+    #[test]
+    fn a_commented_shebang_at_the_limit_is_refused_by_the_spanned_parse() {
+        let nested = format!("{}0{}", "(".repeat(251), ")".repeat(251));
+        let text = format!("#! // c\n[allow(dead_code)]\nfn f() -> u8 {{ {nested} }}\n");
+        assert!(nesting::parse_file(&text).is_ok(), "the measure leaves out `#!`");
+        let Err(spanned) = super::parse_spanned(&text) else {
+            panic!("the spanned parse measures the `#!` and refuses the text");
         };
         assert!(spanned.to_string().contains("levels deep, more than the 512"), "{spanned}");
     }
