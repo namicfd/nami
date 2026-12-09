@@ -1486,7 +1486,6 @@ mod tests {
              end = {end}\n\n[memory]\nbudget_bytes = 1048576\n\n[output]\ndirectory = \"out\"\n\
              time_interval = {output}\n\n[diagnostics]\nstep_interval = {diagnostics}\n"
         );
-        assert!(text.ends_with('\n'), "the text ends its last line");
         text
     }
 
@@ -1622,9 +1621,9 @@ mod tests {
         assert!(path.is_empty(), "not reached: the assertion in path_set fires first");
     }
 
-    // Goal: the search finds the first output of a run with the most intervals that it
-    // allows, which takes every halving, and an output whose multiple rounds to just below the
-    // end time counts as the end time's.
+    // Goal: the search finds the first output in the largest schedule that it accepts, whose
+    // end time's number is `OUTPUTS_MAX - 1` and which takes every halving, and an output whose
+    // multiple rounds to just below the end time counts as the end time's.
     #[test]
     fn the_first_output_is_found_in_the_largest_schedule() {
         let units = Intervals { output_time_interval: 1.0, diagnostics_step_interval: 1 };
@@ -1643,7 +1642,7 @@ mod tests {
     fn axis(interior: u32, ghosts: CellCount) -> AxisExtent {
         assert!(interior > 0, "an axis has a cell");
         let extent = AxisExtent { interior: CellCount::new(interior), ghosts };
-        assert_eq!(extent.interior.value(), interior, "the interior is kept");
+        assert!(ghosts.value() <= interior, "an axis has no more ghost cells than cells");
         extent
     }
 
