@@ -601,6 +601,10 @@ fn each_step_of_a_command_names_the_way_out() {
     assert_eq!(unnamed_steps(word), ["echo a\\ #b", "false"], "a `#` after an escaped space");
     let echoed = "cargo test || echo see cargo xtask way-out";
     assert_eq!(unnamed_steps(echoed), ["cargo test"], "a handler that only mentions it");
+    let skipped = "cargo test || { cat log && cargo xtask way-out; }";
+    assert_eq!(unnamed_steps(skipped), ["cat log"], "a handler step whose failure skips it");
+    let early = "cargo test || { cargo xtask way-out; cat log; }";
+    assert_eq!(unnamed_steps(early), ["cargo test"], "a handler that runs it before a step");
     let unread = ["echo \"$(echo \")\")\" || cargo xtask way-out", "echo ) || cargo xtask way-out"];
     for command in unread {
         assert_eq!(unnamed_steps(command), [command], "a list that does not read: {command}");
@@ -612,17 +616,23 @@ fn each_step_of_a_command_names_the_way_out() {
 /// quotes, `$( )`, `${ }` and `{ }` groups ([`shell_steps`]). A step is named only when `||`
 /// and a handler that runs the way-out follow it directly, which is stricter than bash: in
 /// `a && b || <way-out>`, `a` is reported though the `||` catches its failure. A handler runs
-/// the way-out when it is `cargo xtask way-out` or a `{ ..; }` group with that as one of its
-/// steps. The step after a `||` is a handler and is not judged; a `{ ..; }` group that is not
-/// named is judged step by step, through a work list (no recursion, ADR-0006); a step that is
-/// the way-out itself is named. An empty command or group, and a list that does not read, is
-/// one unnamed step, as it names nothing. A leading `@` or `-`, just's prefixes, is dropped.
+/// the way-out when it is `cargo xtask way-out` or a `{ ..; }` group whose last step is that
+/// ([`runs_way_out`]). The step after a `||` is a handler. A handler group that runs the
+/// way-out is judged step by step, but a step of it followed by `;` needs no way-out of its
+/// own, since the group runs on to its last step: in `{ cat log && <way-out>; }`, `cat log` is
+/// reported, as its failure skips the way-out. Any other handler is not judged: the step before
+/// it is judged instead. A `{ ..; }` group that is not named is judged step by step. Groups are
+/// judged through a work list (no recursion, ADR-0006). A step that is the way-out itself is
+/// named. An empty command or group, and a list that does not read, is one unnamed step, as
+/// it names nothing. A leading `@` or `-`, just's prefixes, is dropped.
 fn unnamed_steps(command: &str) -> Vec<&str> {
     const WAY_OUT: &str = "cargo xtask way-out";
-    let mut pending = vec![command.trim().trim_start_matches(['@', '-'])];
+    // Each list still to judge, and whether it is the body of a handler group that runs the
+    // way-out.
+    let mut pending = vec![(command.trim().trim_start_matches(['@', '-']), false)];
     let mut unnamed = Vec::new();
     for _ in 0..=command.len() {
-        let Some(list) = pending.pop() else {
+        let Some((list, is_handler_body)) = pending.pop() else {
             return unnamed;
         };
         let Some(steps) = shell_steps(list) else {
@@ -633,18 +643,20 @@ fn unnamed_steps(command: &str) -> Vec<&str> {
             unnamed.push(list);
         }
         for (index, &(step, operator)) in steps.iter().enumerate() {
-            let previous = index.checked_sub(1).and_then(|before| steps.get(before));
-            if previous.is_some_and(|&(_, before)| before == "||") || step == WAY_OUT {
+            if step == WAY_OUT || (is_handler_body && operator == ";") {
                 continue;
             }
             let next = steps.get(index + 1).map_or("", |&(handler, _)| handler);
             if operator == "||" && runs_way_out(next) {
                 continue;
             }
-            let inner = step.strip_prefix("{ ").and_then(|rest| rest.strip_suffix('}'));
-            match inner {
-                Some(body) => pending.push(body.trim().trim_end_matches(';').trim()),
-                None => unnamed.push(step),
+            let previous = index.checked_sub(1).and_then(|before| steps.get(before));
+            let is_handler = previous.is_some_and(|&(_, before)| before == "||");
+            match (group_body(step), is_handler) {
+                (Some(body), true) if runs_way_out(step) => pending.push((body, true)),
+                (_, true) => {}
+                (Some(body), false) => pending.push((body, false)),
+                (None, false) => unnamed.push(step),
             }
         }
     }
@@ -661,15 +673,22 @@ fn operator_at(byte: u8, after: Option<&u8>) -> Option<&'static str> {
     }
 }
 
-/// True if the handler `handler` holds `cargo xtask way-out` as a step of its own: it is that
-/// command, or a `{ ..; }` group with that command as one of its top-level steps. A handler
-/// that only mentions it, such as `echo cargo xtask way-out`, does not.
+/// True if the handler `handler` ends by running `cargo xtask way-out` as a step of its own: it
+/// is that command, or a `{ ..; }` group whose last top-level step is that command, so that the
+/// group's status is the way-out's. A handler that only mentions it, such as
+/// `echo cargo xtask way-out`, or runs it before another step, does not.
 fn runs_way_out(handler: &str) -> bool {
     const WAY_OUT: &str = "cargo xtask way-out";
-    let body = handler.strip_prefix("{ ").and_then(|rest| rest.strip_suffix('}'));
-    let steps = body.and_then(|inner| shell_steps(inner.trim())).unwrap_or_default();
-    let in_group = steps.iter().any(|&(step, _)| step == WAY_OUT);
-    handler == WAY_OUT || in_group
+    let steps = group_body(handler).and_then(shell_steps).unwrap_or_default();
+    let last_in_group = steps.last().is_some_and(|&(step, _)| step == WAY_OUT);
+    handler == WAY_OUT || last_in_group
+}
+
+/// The list inside the `{ ..; }` group `step`, trimmed, without its last `;`; `None` if the
+/// step is not a group.
+fn group_body(step: &str) -> Option<&str> {
+    let body = step.strip_prefix("{ ").and_then(|rest| rest.strip_suffix('}'))?;
+    Some(body.trim().trim_end_matches(';').trim())
 }
 
 /// The commands of the justfile recipe `name`: its indented lines, each continued line joined.
