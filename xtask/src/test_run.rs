@@ -34,9 +34,13 @@ impl Scratch {
     ///
     /// # Errors
     ///
-    /// Any error of making the directory, `real/` or the link, or every name being taken.
+    /// A `parent` that is not absolute, any error of making the directory, `real/` or the link,
+    /// or every name being taken.
     pub fn new(parent: &Path) -> io::Result<Self> {
-        assert!(parent.is_absolute(), "{} is absolute", parent.display());
+        if !parent.is_absolute() {
+            let message = format!("{} is not an absolute path", parent.display());
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+        }
         let process = process::id();
         for attempt in 0..NAME_ATTEMPTS_MAX {
             let root = parent.join(format!("nami-test-{process}-{attempt}"));
@@ -70,19 +74,21 @@ impl Scratch {
 }
 
 impl Drop for Scratch {
-    /// Makes every directory in the scratch directory writable, so that a test's read-only
-    /// directory cannot stop the removal, then removes it. A failure is reported, not raised:
-    /// a directory left below the platform's temporary directory harms no result.
+    /// Gives the owner every permission on each directory in the scratch directory, so that a
+    /// test's read-only or unreadable directory cannot stop the removal, then removes it, also
+    /// when that walk failed. Each failure is reported, not raised: a directory left below the
+    /// platform's temporary directory harms no result.
     fn drop(&mut self) {
-        let removed = make_writable(&self.root).and_then(|()| fs::remove_dir_all(&self.root));
-        if let Err(error) = removed {
+        let opened = make_writable(&self.root);
+        let removed = fs::remove_dir_all(&self.root);
+        for error in [opened.err(), removed.err()].into_iter().flatten() {
             eprintln!("warning: cannot remove {}: {error}", self.root.display());
         }
     }
 }
 
-/// Gives the owner write permission on `root` and every directory below it, through a work
-/// list (no recursion, ADR-0006). Links are not followed.
+/// Gives the owner read, write and search permission on `root` and every directory below it,
+/// through a work list (no recursion, ADR-0006). Links are not followed.
 fn make_writable(root: &Path) -> io::Result<()> {
     assert!(fs::symlink_metadata(root)?.is_dir(), "{} is a directory", root.display());
     let mut pending = vec![root.to_path_buf()];
@@ -91,7 +97,7 @@ fn make_writable(root: &Path) -> io::Result<()> {
             return Ok(());
         };
         let mut permissions = fs::symlink_metadata(&directory)?.permissions();
-        permissions.set_mode(permissions.mode() | 0o200);
+        permissions.set_mode(permissions.mode() | 0o700);
         fs::set_permissions(&directory, permissions)?;
         for listed in fs::read_dir(&directory)? {
             let entry = listed?;
@@ -121,19 +127,13 @@ pub fn run(arguments: &[&str]) -> ExitCode {
         }
     };
     let cargo = cargo_program();
-    let nextest = ["nextest", "run", "--workspace", "--locked", "--no-tests=pass"];
-    let doctests = ["test", "--workspace", "--doc", "--locked", "--quiet"];
-    let command = |words: &[&str]| {
-        let mut command = Command::new(&cargo);
-        let _: &mut Command = command.args(words).current_dir(&root).env("TMPDIR", scratch.link());
-        command
-    };
-    match command(&nextest).status() {
+    let [mut nextest, mut doctests] = test_commands(&cargo, &root, &scratch);
+    match nextest.status() {
         Ok(status) if status.success() => {}
         Ok(_) => return ExitCode::FAILURE,
         Err(error) => return cannot_run(&cargo, &error),
     }
-    match command(&doctests).output() {
+    match doctests.output() {
         Ok(output) if output.status.success() => ExitCode::SUCCESS,
         Ok(output) => {
             eprint!("{}", String::from_utf8_lossy(&output.stdout));
@@ -144,6 +144,22 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     }
 }
 
+/// The two commands that [`run`] runs, in order: nextest, then the doctests, each with `cargo`,
+/// in the workspace `root`, with `TMPDIR` set to the link of `scratch`.
+#[must_use]
+pub fn test_commands(cargo: &OsStr, root: &Path, scratch: &Scratch) -> [Command; 2] {
+    let link = scratch.link();
+    assert!(root.is_absolute(), "{} is absolute", root.display());
+    assert!(link.is_absolute(), "{} is absolute", link.display());
+    let nextest = ["nextest", "run", "--workspace", "--locked", "--no-tests=pass"];
+    let doctests = ["test", "--workspace", "--doc", "--locked", "--quiet"];
+    [&nextest[..], &doctests[..]].map(|words| {
+        let mut command = Command::new(cargo);
+        let _: &mut Command = command.args(words).current_dir(root).env("TMPDIR", &link);
+        command
+    })
+}
+
 /// Reports that `cargo` could not start, and fails.
 fn cannot_run(cargo: &OsStr, error: &io::Error) -> ExitCode {
     eprintln!("error[test]: cannot run {}: {error}", cargo.display());
@@ -152,11 +168,13 @@ fn cannot_run(cargo: &OsStr, error: &io::Error) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
-    use std::{env, fs, process};
+    use std::process::Command;
+    use std::{env, fs, io, process};
 
-    use super::Scratch;
+    use super::{Scratch, test_commands};
 
     /// A parent directory of the test's own, below the platform's temporary directory, so that
     /// tests in parallel never share one.
@@ -177,11 +195,11 @@ mod tests {
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink(), "TMPDIR is a symbolic link");
         let resolved = fs::canonicalize(&link).unwrap();
         assert_eq!(resolved, fs::canonicalize(root.join("real")).unwrap(), "it leads to real/");
-        assert_ne!(resolved, link, "it resolves to another path");
+        assert_eq!(fs::read_link(&link).unwrap(), root.join("real"), "the link's own target");
         let kept = link.join("kept");
         fs::create_dir(&kept).unwrap();
         fs::write(kept.join("file"), "x").unwrap();
-        fs::set_permissions(&kept, fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o000)).unwrap();
         drop(scratch);
         assert!(!root.exists(), "{} is gone once dropped", root.display());
         fs::remove_dir(&parent).expect("and nothing else is left in the parent");
@@ -199,5 +217,36 @@ mod tests {
         fs::remove_dir(&parent).expect("both are gone");
         let missing = Scratch::new(Path::new("/nonexistent-nami-parent"));
         assert!(missing.is_err(), "a missing parent is an error");
+        let relative = Scratch::new(Path::new("relative")).map(|scratch| scratch.root().to_owned());
+        let kind = relative.map_err(|error| error.kind());
+        assert_eq!(kind, Err(io::ErrorKind::InvalidInput), "a relative parent is an error");
+    }
+
+    // Goal: the commands that `run` runs are nextest, then the doctests, with cargo, in the
+    // workspace, and with TMPDIR set to the link of the scratch directory they are given, not its
+    // root. `run` gives them its scratch directory, so it cannot pass another path.
+    #[test]
+    fn the_tests_run_with_tmpdir_set_to_the_link() {
+        let parent = parent("scratch-commands");
+        let scratch = Scratch::new(&parent).expect("the scratch directory is made");
+        let (root, link) = (Path::new("/the/workspace"), scratch.link());
+        let commands = test_commands(OsStr::new("the-cargo"), root, &scratch);
+        let words = |command: &Command| -> Vec<String> {
+            command.get_args().map(|word| word.to_string_lossy().into_owned()).collect()
+        };
+        let [nextest, doctests] = &commands;
+        assert_eq!(
+            words(nextest),
+            ["nextest", "run", "--workspace", "--locked", "--no-tests=pass"]
+        );
+        assert_eq!(words(doctests), ["test", "--workspace", "--doc", "--locked", "--quiet"]);
+        for command in &commands {
+            assert_eq!(command.get_program(), "the-cargo", "cargo runs it");
+            assert_eq!(command.get_current_dir(), Some(root), "in the workspace");
+            let tmpdir = command.get_envs().find(|&(name, _)| name == "TMPDIR");
+            assert_eq!(tmpdir, Some((OsStr::new("TMPDIR"), Some(link.as_os_str()))), "the link");
+        }
+        drop(scratch);
+        fs::remove_dir(&parent).expect("the scratch directory is gone");
     }
 }
