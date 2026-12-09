@@ -21,3 +21,20 @@ pub fn parses(text: &str) -> bool {
 pub fn statements(text: &str) -> bool {
     syn::parse::Parser::parse_str(syn::File::parse, text).is_ok()
 }
+
+use syn::File as Parsed;
+
+pub fn read(input: syn::parse::ParseStream<'_>) -> syn::Result<syn::File> {
+    input.parse::<syn::File>()
+}
+
+pub fn checked(text: &str) -> bool {
+    assert!(syn::parse::Parser::parse_str(File::parse, text).is_ok(), "the text parses");
+    true
+}
+
+macro_rules! parse_as {
+    ($kind:ty, $text:expr) => {
+        syn::parse_str::<$kind>($text)
+    };
+}

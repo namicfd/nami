@@ -3,26 +3,41 @@
 rule Source
 home fires xtask/src/example.rs
 home passes xtask/src/example.rs
+fires crates/alloc-guard/src/snapshot.rs declarative-macro 36
 fires crates/alloc-guard/src/snapshot.rs usize 7
 fires crates/alloc-guard/src/snapshot.rs usize 12
+fires crates/alloc-guard/tests/snapshot.rs declarative-macro 36
 fires crates/alloc-guard/tests/snapshot.rs usize 7
 fires crates/alloc-guard/tests/snapshot.rs usize 12
+fires crates/base/src/snapshot.rs declarative-macro 36
 fires crates/base/src/snapshot.rs usize 7
 fires crates/base/src/snapshot.rs usize 12
+fires crates/kernels/src/snapshot.rs declarative-macro 36
 fires crates/kernels/src/snapshot.rs usize 7
 fires crates/kernels/src/snapshot.rs usize 12
+fires crates/kernels/tests/snapshot.rs declarative-macro 36
 fires crates/kernels/tests/snapshot.rs usize 7
 fires crates/kernels/tests/snapshot.rs usize 12
+fires crates/reference/src/snapshot.rs declarative-macro 36
 fires crates/reference/src/snapshot.rs usize 7
 fires crates/reference/src/snapshot.rs usize 12
+fires crates/solver/src/snapshot.rs declarative-macro 36
 fires crates/solver/src/snapshot.rs usize 7
 fires crates/solver/src/snapshot.rs usize 12
 fires home unbounded-parse 5
 fires home unbounded-parse 8
 fires home unbounded-parse 18
 fires home unbounded-parse 22
+fires home unbounded-parse 25
+fires home unbounded-parse 28
+fires home unbounded-parse 32
+fires home unbounded-parse 38
 fires xtask/src/snapshot.rs unbounded-parse 5
 fires xtask/src/snapshot.rs unbounded-parse 8
 fires xtask/src/snapshot.rs unbounded-parse 18
 fires xtask/src/snapshot.rs unbounded-parse 22
+fires xtask/src/snapshot.rs unbounded-parse 25
+fires xtask/src/snapshot.rs unbounded-parse 28
+fires xtask/src/snapshot.rs unbounded-parse 32
+fires xtask/src/snapshot.rs unbounded-parse 38
 passes home -
