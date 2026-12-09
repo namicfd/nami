@@ -2,15 +2,19 @@
 //!
 //! `syn` keeps the arguments of a macro invocation and the inside of an attribute as raw tokens,
 //! so a syntax rule sees neither `assert!(libm::sqrt(x) > 0.0)` nor
-//! `#[cfg_attr(all(), expect(..))]`. The rules here read those tokens directly.
+//! `#[cfg_attr(all(), expect(..))]`. The rules here read those tokens directly. `kernel-shape`,
+//! which `rust_source` checks, keeps its readers here: of a macro's tokens, and of an output's
+//! type through the file's type aliases.
 //!
 //! Token trees nest. Every walk over tokens here uses an explicit work list with a bound and no
 //! recursion, because the no-recursion lint also checks `xtask` (ADR-0006). The one walk over a
-//! syntax tree, the `assertion-shape` rule's search for `assert!` and `debug_assert!`
+//! whole syntax tree, the `assertion-shape` rule's search for `assert!` and `debug_assert!`
 //! invocations, goes through `syn::visit` under the tooling exception that `rust_source`
 //! states: the depth is bounded by the nesting of one file, and the recursion happens inside
-//! `syn`. That rule then reads each condition's tokens.
+//! `syn`. That rule then reads each condition's tokens. `kernel-shape`'s reading of an output's
+//! type steps through a type's parts and aliases in a bounded loop.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use proc_macro2::{Delimiter, Group, Ident, Literal, Spacing, TokenStream, TokenTree};
@@ -102,15 +106,22 @@ fn starts_with_path_separator(trees: &[TokenTree]) -> bool {
 }
 
 /// The slice methods that iterate over the items mutably: a statement of a kernel that calls one
-/// writes every item it reaches, so `kernel-shape` counts it as a loop.
-pub(crate) const MUTABLE_ITERATIONS: [&str; 5] =
-    ["iter_mut", "chunks_mut", "chunks_exact_mut", "rchunks_mut", "rchunks_exact_mut"];
+/// writes every item it reaches, so `kernel-shape` counts it as a loop. `into_iter` is among
+/// them because on `&mut [f64]` it yields each item mutably; on a value that it only reads, it
+/// counts a loop too, which is stricter than needed: the arguments are then asserted before
+/// it, a float output's backstop comes after it, and a public function with it takes no `self`.
+pub(crate) const MUTABLE_ITERATIONS: [&str; 6] =
+    ["iter_mut", "chunks_mut", "chunks_exact_mut", "rchunks_mut", "rchunks_exact_mut", "into_iter"];
 
 /// The identifiers that the condition of an assertion with `arguments` names as values, at any
 /// depth, for `kernel-shape`: the tokens before the first top-level comma, or before the second
 /// for `assert_eq!` and `assert_ne!`, whose `operands` are two. A name that follows a single
-/// `.`, a field or a method, is left out, but not one after a range's `..`; so are the message
-/// and its format arguments.
+/// `.`, a field or a method, is left out, but not one after a range's `..`; so is a path's
+/// segment after `::`, as in `Self::dt`, and so are the message and its format arguments. A
+/// name that the condition binds, as a closure's parameter (`|dt|`) or in a `let` pattern, is
+/// left out of the whole condition on purpose, even where it also names the argument outside
+/// the binding, so that a bound name is never credited: `dt > 0.0 && y.iter().all(|dt| ..)`
+/// credits no `dt`; such an argument needs an assertion of its own.
 pub(crate) fn condition_identifiers(arguments: TokenStream, operands: u32) -> Vec<String> {
     assert!((1..=2).contains(&operands), "an assertion compares one or two operands");
     let mut commas = 0_u32;
@@ -122,37 +133,75 @@ pub(crate) fn condition_identifiers(arguments: TokenStream, operands: u32) -> Ve
         })
         .collect();
     let mut found = Vec::new();
+    let mut bound = Vec::new();
     for sequence in sequences(condition) {
-        // The dots just before the token: one is a field access, two a range.
-        let mut dots = 0_u32;
+        // The dots or colons just before the token: one dot is a field access, two a range, and
+        // two colons go on with a path.
+        let (mut dots, mut colons) = (0_u32, 0_u32);
+        // The punctuation that ends the binding the token stands in: the `|` that closes a
+        // closure's parameters, or the `=` after a `let` pattern.
+        let mut binding: Option<char> = None;
+        let mut previous: Option<&TokenTree> = None;
         for token in &sequence {
-            if let TokenTree::Ident(name) = token
-                && dots != 1
-            {
-                found.push(name.to_string());
+            match (binding, token) {
+                (Some(end), TokenTree::Punct(punct)) if punct.as_char() == end => binding = None,
+                (None, TokenTree::Punct(_)) if is_punct(token, '|') && opens_closure(previous) => {
+                    binding = Some('|');
+                }
+                (None, TokenTree::Ident(name)) if name == "let" => binding = Some('='),
+                (Some(_), TokenTree::Ident(name)) => bound.push(name.to_string()),
+                (Some(_), TokenTree::Group(group)) => {
+                    let inner = sequences(group.stream()).into_iter().flatten();
+                    bound.extend(inner.filter_map(|tree| match tree {
+                        TokenTree::Ident(name) => Some(name.to_string()),
+                        TokenTree::Group(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => None,
+                    }));
+                }
+                (None, TokenTree::Ident(name)) if dots != 1 && colons != 2 => {
+                    found.push(name.to_string());
+                }
+                _ => {}
             }
             dots = if is_punct(token, '.') { dots + 1 } else { 0 };
+            colons = if is_punct(token, ':') { colons + 1 } else { 0 };
+            previous = Some(token);
         }
     }
+    found.retain(|name| !bound.contains(name));
     found
+}
+
+/// True if a `|` after `previous`, the token before it in its sequence, opens a closure's
+/// parameters: it starts the sequence or follows `move` or punctuation other than `|`. A `|`
+/// after a value is a bitwise or, and the second `|` of `||` a logical one.
+fn opens_closure(previous: Option<&TokenTree>) -> bool {
+    match previous {
+        None => true,
+        Some(TokenTree::Ident(name)) => name == "move",
+        Some(TokenTree::Punct(punct)) => punct.as_char() != '|',
+        Some(TokenTree::Group(_) | TokenTree::Literal(_)) => false,
+    }
 }
 
 /// True if a macro's `arguments` hold a loop at any depth, for `kernel-shape`: `for`, `while`
 /// or `loop`, the name `for_each` or `try_for_each` wherever it stands, which covers a
-/// method and a path call, or a method of [`MUTABLE_ITERATIONS`] after a single `.`. `syn`
-/// keeps a macro's arguments as tokens, so the syntax walk does not see a loop inside them.
+/// method and a path call, or one of [`MUTABLE_ITERATIONS`] after a single `.` or after `::`,
+/// a method or a path call such as `IntoIterator::into_iter(output)`. `syn` keeps a macro's
+/// arguments as tokens, so the syntax walk does not see a loop inside them.
 pub(crate) fn has_loop(arguments: TokenStream) -> bool {
     let loops = ["for", "while", "loop", "for_each", "try_for_each"];
-    let mut dots = 0_u32;
+    let (mut dots, mut colons) = (0_u32, 0_u32);
     for token in sequences(arguments).iter().flatten() {
         if let TokenTree::Ident(name) = token {
             let word = name.to_string();
-            let is_iteration = dots == 1 && MUTABLE_ITERATIONS.contains(&word.as_str());
+            let is_called = dots == 1 || colons == 2;
+            let is_iteration = is_called && MUTABLE_ITERATIONS.contains(&word.as_str());
             if loops.contains(&word.as_str()) || is_iteration {
                 return true;
             }
         }
         dots = if is_punct(token, '.') { dots + 1 } else { 0 };
+        colons = if is_punct(token, ':') { colons + 1 } else { 0 };
     }
     false
 }
@@ -174,6 +223,129 @@ pub(crate) fn finite_checked(arguments: TokenStream) -> Vec<String> {
         }
     }
     found
+}
+
+/// Upper bound on the slices, arrays and type aliases that [`is_mutable_float_slice`] reads
+/// through, around a float output's element type.
+const OUTPUT_TYPE_STEPS_MAX: u32 = 8;
+
+/// A type alias that a file declares, as `kernel-shape` reads it. `rust_source` collects them;
+/// the reading of an output's type through them lives here, beside the rule's token readers.
+pub(crate) struct Alias<'ast> {
+    /// The names of its type parameters, in order.
+    pub(crate) parameters: Vec<String>,
+    /// The type it stands for.
+    pub(crate) aliased: &'ast syn::Type,
+    /// The modules around it, inside the file, outermost first.
+    pub(crate) module: Vec<String>,
+}
+
+/// A type that `kernel-shape` reads: the module inside the file whose names it uses, and the
+/// types that the type parameters in it stand for, each read from where it was written.
+#[derive(Clone)]
+struct Reading<'ast> {
+    /// The type.
+    written: &'ast syn::Type,
+    /// The modules around the place it is written, inside the file, outermost first.
+    module: Vec<String>,
+    /// Each type parameter of the alias it was written in, with the type it stands for.
+    bindings: Vec<(String, Reading<'ast>)>,
+}
+
+/// True if `written`, a parameter's type in `module`, is a kernel's output: a mutable reference
+/// to a slice or an array of `f64`, nested, such as `&mut [f64]`, `&mut [f64; N]` or the states
+/// of `&mut [[f64; N]]`. The type and its parts are read through the file's type `aliases`
+/// ([`aliased`]), so `&mut States` with `type States = [[f64; 5]];` is one too, and so is
+/// `&mut Pencil<f64>` with `type Pencil<T> = [T];`. At most [`OUTPUT_TYPE_STEPS_MAX`] slices,
+/// arrays and aliases are read through, around the reference and inside it.
+pub(crate) fn is_mutable_float_slice<'ast>(
+    written: &'ast syn::Type,
+    module: &[String],
+    aliases: &BTreeMap<String, Alias<'ast>>,
+) -> bool {
+    let mut outer = Reading { written, module: module.to_vec(), bindings: Vec::new() };
+    let mut steps = 0_u32;
+    for _ in 0..OUTPUT_TYPE_STEPS_MAX {
+        let Some(named) = aliased(&outer, aliases) else {
+            break;
+        };
+        outer = named;
+        steps += 1;
+    }
+    let syn::Type::Reference(reference) = outer.written else {
+        return false;
+    };
+    let mut element = Reading { written: &reference.elem, ..outer };
+    let mut is_sequence = false;
+    let mut stopped = false;
+    for _ in steps..OUTPUT_TYPE_STEPS_MAX {
+        if let syn::Type::Slice(syn::TypeSlice { elem, .. })
+        | syn::Type::Array(syn::TypeArray { elem, .. }) = element.written
+        {
+            is_sequence = true;
+            element.written = elem;
+        } else if let Some(named) = aliased(&element, aliases) {
+            element = named;
+        } else {
+            stopped = true;
+            break;
+        }
+    }
+    let is_alias = aliased(&element, aliases).is_some();
+    assert!(!(stopped && is_alias), "the walk stops early only at a type that is no alias");
+    let syn::Type::Path(element_path) = element.written else {
+        return false;
+    };
+    let is_float = element_path.qself.is_none() && element_path.path.is_ident("f64");
+    reference.mutability.is_some() && is_sequence && is_float
+}
+
+/// What the type `reading` stands for, one step on: the type that a type parameter of its alias
+/// is bound to, or the type of the file's alias that its path names, with that alias's type
+/// parameters bound to the path's type arguments in order. A path is read from the module of
+/// `reading`: `Out` names that module's own `Out`, `types::Out` its child's, and `self::` and
+/// `super::` move from there. `None` for any other type, for a name the file declares no alias
+/// for in that module, such as one that `use` brings in, and for a path through `crate::` or a
+/// leading `::`, which needs the file's place in the crate.
+fn aliased<'ast>(
+    reading: &Reading<'ast>,
+    aliases: &BTreeMap<String, Alias<'ast>>,
+) -> Option<Reading<'ast>> {
+    let syn::Type::Path(path) = reading.written else {
+        return None;
+    };
+    if path.qself.is_some() || path.path.leading_colon.is_some() {
+        return None;
+    }
+    let segments: Vec<&syn::PathSegment> = path.path.segments.iter().collect();
+    let (last, leading) = segments.split_last()?;
+    let name = last.ident.to_string();
+    if leading.is_empty() && last.arguments.is_none() {
+        let binding = reading.bindings.iter().find(|(parameter, _)| *parameter == name);
+        if let Some((_, bound)) = binding {
+            return Some(bound.clone());
+        }
+    }
+    let mut module = reading.module.clone();
+    for segment in leading {
+        match segment.ident.to_string().as_str() {
+            "crate" => return None,
+            "self" => {}
+            "super" => _ = module.pop()?,
+            child => module.push(child.to_owned()),
+        }
+    }
+    let alias = aliases.get(&[module.as_slice(), &[name]].concat().join("::"))?;
+    let arguments = match &last.arguments {
+        syn::PathArguments::AngleBracketed(angle) => angle.args.iter().collect(),
+        syn::PathArguments::None | syn::PathArguments::Parenthesized(_) => Vec::new(),
+    };
+    let types = arguments.into_iter().filter_map(|argument| {
+        if let syn::GenericArgument::Type(bound) = argument { Some(bound) } else { None }
+    });
+    let bound = |written| Reading { written, ..reading.clone() };
+    let bindings = alias.parameters.iter().cloned().zip(types.map(bound)).collect();
+    Some(Reading { written: alias.aliased, module: alias.module.clone(), bindings })
 }
 
 /// True if `tree` is the punctuation `character`.
@@ -772,11 +944,22 @@ mod tests {
         assert_eq!(credited("(0..n).contains(&i), \"m\"", 1), ["i", "n"], "a range's bound");
         assert_eq!(credited("(0..=n).contains(&i)", 1), ["i", "n"], "an inclusive one");
         assert_eq!(credited("a, b.c(), \"{}\", d", 2), ["a", "b"], "two operands");
+        let closure = "c.iter().all(|dt| dt.is_finite()) && x > 0.0";
+        assert_eq!(credited(closure, 1), ["c", "x"], "a closure's parameter, where it is used");
+        let moved = "c.iter().all(move |(dt, y)| dt < y)";
+        assert_eq!(credited(moved, 1), ["c", "move"], "a `move` closure's pattern");
+        assert_eq!(credited("Self::dt < f64::MAX", 1), ["Self", "f64"], "a path's later segment");
+        let bound = "if let Some(dt) = c.first() { dt > &0.0 } else { true }";
+        assert_eq!(credited(bound, 1), ["c", "else", "if", "true"], "a `let` pattern");
+        assert_eq!(credited("a || b | c", 1), ["a", "b", "c"], "an or is no closure");
         let looped = |text: &str| has_loop(text.parse().unwrap());
         assert!(looped("{ for v in y {} }"), "a loop keyword in a group");
         assert!(looped("y.iter().for_each(|v| f(v))"), "`for_each` as a method");
         assert!(looped("Iterator::try_for_each(y, g)"), "`try_for_each` by path");
         assert!(looped("y.chunks_exact_mut(2).count()"), "a mutable iteration");
+        assert!(looped("y.into_iter().map(f).count()"), "`into_iter`");
+        assert!(looped("IntoIterator::into_iter(y).count()"), "`into_iter` by path");
+        assert!(looped("<[f64]>::iter_mut(y).count()"), "`iter_mut` by path");
         assert!(!looped("y.iter().map(f).count()"), "an iteration that only reads");
         assert!(!looped("iter_mut(y)"), "a function of that name is no method");
         assert!(!looped("(0..iter_mut).count()"), "nor a range's bound");

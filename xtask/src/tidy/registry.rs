@@ -729,34 +729,42 @@ pub const RULES: &[Rule] = &[
         detail: "Public means any visibility written out, so a method of a trait or of an \
                  `impl Trait for` block, which has none, gets only the backstop check. A loop \
                  is a `for`, `while` or `loop`, a method or path call of `for_each` or \
-                 `try_for_each`, or a call of a slice's mutable iteration (`iter_mut`, \
-                 `chunks_mut`, `chunks_exact_mut`, `rchunks_mut`, `rchunks_exact_mut`), which \
-                 writes every item whatever adaptor consumes it, anywhere in a top-level \
-                 statement of the body, closures and other macros' tokens included; an \
-                 iteration that only reads, such as `fold` or `sum` over `iter`, and a \
+                 `try_for_each`, or a method or path call of a slice's mutable iteration \
+                 (`iter_mut`, `chunks_mut`, `chunks_exact_mut`, `rchunks_mut`, \
+                 `rchunks_exact_mut`, and `into_iter`, which on `&mut [f64]` yields each item \
+                 mutably), which writes every item whatever adaptor consumes it, anywhere in a \
+                 top-level statement of the body, closures and other macros' tokens included; \
+                 an iteration that only reads, such as `fold` or `sum` over `iter`, and a \
                  loop-free write such as `fill` or `copy_from_slice`, is not one, so a public \
                  function without a loop may take `self` and needs no argument assertions. An \
                  argument is asserted when an `assert!`, `assert_eq!` or `assert_ne!` in a \
                  statement before the first loop names it in its condition, the tokens before \
                  its first top-level comma (its second for the two-operand forms), and not \
-                 after a single `.`: a field, a method or a format argument of the same name \
-                 does not count, a range's bound after `..` does; the `debug_` forms are not \
-                 credited. A float output is a mutable \
-                 reference to a slice or an array of `f64`, nested, read through the type \
-                 aliases that the file declares outside function bodies and test modules, \
-                 eight slices, arrays and aliases deep at most; an alias name declared twice \
-                 there is reported, so that no output depends on the order of the modules. \
-                 Its backstop is one of those assertions that calls `all_finite` with the \
-                 output's name in its arguments, in a statement after the last loop, or \
-                 anywhere in a body without a loop. Known limits: a helper \
-                 that asserts on the caller's behalf is not credited; an assertion inside \
-                 another macro's arguments, and a function that a `macro_rules!` body defines, \
-                 are not seen; an iteration that writes the output another way, such as a \
-                 closure that writes `field[CellIndex]` over a range of indices, is no loop; a \
-                 type alias declared in another file, or imported, is not resolved, because \
-                 the rule reads one file; a parameter bound by a pattern other than a plain \
-                 name, such as `(dt, dx): (f64, f64)`, is not checked. Only `crates/kernels` \
-                 is read, because the template is that of its kernels (ADR-0033 names \
+                 after a single `.` or after `::`: a field, a method, a path's later segment \
+                 such as `Self::dt` or a format argument of the same name does not count, a \
+                 range's bound after `..` does, and a name that the condition binds itself, \
+                 as a closure's parameter or in a `let` pattern, counts nowhere in it; the \
+                 `debug_` forms are not credited. A float output is a mutable reference to a \
+                 slice or an array of `f64`, nested, read through the type aliases that the \
+                 file declares outside function bodies and test modules, eight slices, arrays \
+                 and aliases deep at most. An alias is found by its path from the module that \
+                 names it, as Rust does, through child modules, `self::` and `super::`, and a \
+                 generic alias's type parameters stand for the types that the path gives; a \
+                 path declared twice, as under two `cfg`s, is reported, so that no output \
+                 depends on the order of the declarations. Its backstop is one of those \
+                 assertions that calls `all_finite` with the output's name in its arguments, in \
+                 a statement after the last loop, or anywhere in a body without a loop. Known \
+                 limits: a helper that asserts on the caller's behalf is not credited; an \
+                 assertion inside another macro's arguments, and a function that a \
+                 `macro_rules!` body defines, are not seen; an iteration that writes the output \
+                 another way, such as a closure that writes `field[CellIndex]` over a range of \
+                 indices, is no loop; a name bound in a `match` arm or a `matches!` pattern \
+                 inside a condition is credited; a type alias declared in another file, \
+                 brought in by `use` or named through `crate::`, is not resolved, because the \
+                 rule reads one file and not its place in the crate, and neither is a type \
+                 parameter's default; a parameter bound by a pattern other than a plain name, \
+                 such as `(dt, dx): (f64, f64)`, is not checked. Only `crates/kernels` is read, \
+                 because the template is that of its kernels (ADR-0033 names \
                  `crates/kernels/src/update.rs`).",
         reference: "TIGER_STYLE.md, Numerical code",
     },

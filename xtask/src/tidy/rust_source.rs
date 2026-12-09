@@ -3102,10 +3102,12 @@ fn arrow_arms(tokens: &proc_macro2::TokenStream) -> Vec<ArrowArm> {
 struct KernelFinder<'file> {
     /// The lines and messages found, in the order the walk finds them.
     messages: Vec<(u32, String)>,
-    /// The type aliases that the file declares, by name: an output's type is read through them.
-    aliases: BTreeMap<String, &'file Type>,
+    /// The type aliases that the file declares, by path: an output's type is read through them.
+    aliases: BTreeMap<String, tokens::Alias<'file>>,
     /// Depth of test-only items around the current item.
     test_depth: u32,
+    /// The modules around the current item, inside the file, outermost first.
+    module: Vec<String>,
 }
 
 impl KernelFinder<'_> {
@@ -3115,7 +3117,7 @@ impl KernelFinder<'_> {
         if self.test_depth > 0 {
             return;
         }
-        let kernel = Kernel { signature, block, visibility };
+        let kernel = Kernel { signature, block, visibility, module: &self.module };
         self.messages.extend(kernel_shape_messages(&kernel, &self.aliases));
     }
 }
@@ -3124,7 +3126,10 @@ impl<'ast> Visit<'ast> for KernelFinder<'_> {
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
         let is_test = is_test_only(&node.attrs);
         self.test_depth += u32::from(is_test);
+        self.module.push(node.ident.to_string());
         visit::visit_item_mod(self, node);
+        let left = self.module.pop();
+        assert_eq!(left, Some(node.ident.to_string()), "the module entered is the one left");
         self.test_depth -= u32::from(is_test);
     }
 
@@ -3234,11 +3239,12 @@ impl<'ast> Visit<'ast> for StatementScan {
     }
 
     fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
-        // The same loops called by path, such as `Iterator::for_each(cells, ..)`.
+        // The same loops called by path, such as `Iterator::for_each(cells, ..)` or
+        // `IntoIterator::into_iter(output)`.
         if let Expr::Path(callee) = &*node.func {
             let path = &callee.path;
-            self.has_loop |=
-                last_segment_is(path, "for_each") || last_segment_is(path, "try_for_each");
+            let mut loops = tokens::MUTABLE_ITERATIONS.iter().chain(&["for_each", "try_for_each"]);
+            self.has_loop |= loops.any(|name| last_segment_is(path, name));
         }
         visit::visit_expr_call(self, node);
     }
@@ -3254,15 +3260,17 @@ fn kernel_shape(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     }
     let mut alias_finder = AliasFinder::default();
     alias_finder.visit_file(file);
-    let AliasFinder { aliases, repeated } = alias_finder;
-    let mut finder = KernelFinder { messages: Vec::new(), aliases, test_depth: 0 };
+    let AliasFinder { aliases, repeated, .. } = alias_finder;
+    let mut finder =
+        KernelFinder { messages: Vec::new(), aliases, test_depth: 0, module: Vec::new() };
     finder.visit_file(file);
     assert_eq!(finder.test_depth, 0, "every test item that was entered was left");
+    assert!(finder.module.is_empty(), "every module that was entered was left");
     let mut violations = Vec::new();
     for (line, name) in repeated {
         let message = format!(
             "the type alias `{name}` is declared twice in this file; `kernel-shape` reads an \
-             output's type through the file's aliases by name, so give each its own name"
+             output's type through the file's aliases by path, so give each its own name"
         );
         violations.push(Violation::new(visitor.path, line, "kernel-shape", message));
     }
@@ -3273,10 +3281,6 @@ fn kernel_shape(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     violations
 }
 
-/// Upper bound on the slices, arrays and type aliases that [`is_mutable_float_slice`] reads
-/// through, around a float output's element type.
-const OUTPUT_TYPE_STEPS_MAX: u32 = 8;
-
 /// One function that `kernel-shape` checks.
 struct Kernel<'a> {
     /// Its signature.
@@ -3285,15 +3289,17 @@ struct Kernel<'a> {
     block: &'a Block,
     /// Its visibility, which a trait's method does not have.
     visibility: Option<&'a Visibility>,
+    /// The modules around it, inside the file, outermost first.
+    module: &'a [String],
 }
 
 /// The lines and messages of `kernel-shape` for `kernel`, whose output types are read through
-/// the file's type `aliases`.
+/// the file's type `aliases`, from the kernel's module.
 fn kernel_shape_messages(
     kernel: &Kernel<'_>,
-    aliases: &BTreeMap<String, &Type>,
+    aliases: &BTreeMap<String, tokens::Alias<'_>>,
 ) -> Vec<(u32, String)> {
-    let Kernel { signature, block, visibility } = *kernel;
+    let Kernel { signature, block, visibility, module } = *kernel;
     let name = &signature.ident;
     let is_public = visibility.is_some_and(is_public);
     let scans: Vec<StatementScan> = block.stmts.iter().map(StatementScan::scan).collect();
@@ -3339,7 +3345,7 @@ fn kernel_shape_messages(
                 ),
             ));
         }
-        let is_output = is_mutable_float_slice(&parameter.ty, aliases);
+        let is_output = tokens::is_mutable_float_slice(&parameter.ty, module, aliases);
         if is_output && !checked_finite.contains(&&argument) {
             messages.push((
                 line,
@@ -3355,81 +3361,27 @@ fn kernel_shape_messages(
     messages
 }
 
-/// True if `written` is a kernel's output: a mutable reference to a slice or an array of `f64`,
-/// nested, such as `&mut [f64]`, `&mut [f64; N]` or the states of `&mut [[f64; N]]`. The type
-/// and its parts are read through the file's type `aliases`, so `&mut States` with
-/// `type States = [[f64; 5]];` is one too. At most [`OUTPUT_TYPE_STEPS_MAX`] slices, arrays and
-/// aliases are read through, around the reference and inside it.
-fn is_mutable_float_slice(written: &Type, aliases: &BTreeMap<String, &Type>) -> bool {
-    let mut outer = written;
-    let mut steps = 0_u32;
-    for _ in 0..OUTPUT_TYPE_STEPS_MAX {
-        let Some(named) = aliased(outer, aliases) else {
-            break;
-        };
-        outer = named;
-        steps += 1;
-    }
-    let Type::Reference(reference) = outer else {
-        return false;
-    };
-    let mut element = &*reference.elem;
-    let mut is_sequence = false;
-    let mut stopped = false;
-    for _ in steps..OUTPUT_TYPE_STEPS_MAX {
-        element = if let Type::Slice(slice) = element {
-            is_sequence = true;
-            &*slice.elem
-        } else if let Type::Array(array) = element {
-            is_sequence = true;
-            &*array.elem
-        } else if let Some(named) = aliased(element, aliases) {
-            named
-        } else {
-            stopped = true;
-            break;
-        };
-    }
-    let is_alias = aliased(element, aliases).is_some();
-    assert!(!(stopped && is_alias), "the walk stops early only at a type that is no alias");
-    let Type::Path(element_path) = element else {
-        return false;
-    };
-    let is_float = element_path.qself.is_none() && element_path.path.is_ident("f64");
-    reference.mutability.is_some() && is_sequence && is_float
-}
-
-/// The type that `named` stands for if it is one of the file's type `aliases`, named by one
-/// path segment, generic arguments or not: `States` or `Row<5>`.
-fn aliased<'a>(named: &Type, aliases: &BTreeMap<String, &'a Type>) -> Option<&'a Type> {
-    let Type::Path(path) = named else {
-        return None;
-    };
-    let [segment] = path.path.segments.iter().collect::<Vec<_>>()[..] else {
-        return None;
-    };
-    let is_plain = path.qself.is_none() && path.path.leading_colon.is_none();
-    if !is_plain {
-        return None;
-    }
-    aliases.get(&segment.ident.to_string()).copied()
-}
-
 /// Collects the type aliases of a file, at any depth outside function bodies and test
-/// modules, by name. A name declared twice keeps its first type and is reported.
+/// modules, by their path inside the file, such as `types::Out`. A path declared twice, as
+/// under two `cfg`s, keeps its first type and is reported.
 #[derive(Default)]
 struct AliasFinder<'ast> {
-    /// The aliases found, by name, each with the type it stands for.
-    aliases: BTreeMap<String, &'ast Type>,
-    /// The line and name of each declaration of a name already declared.
+    /// The aliases found, by path.
+    aliases: BTreeMap<String, tokens::Alias<'ast>>,
+    /// The line and path of each declaration of a path already declared.
     repeated: Vec<(u32, String)>,
+    /// The modules around the current item, outermost first.
+    module: Vec<String>,
 }
 
 impl<'ast> Visit<'ast> for AliasFinder<'ast> {
     fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
-        let name = node.ident.to_string();
-        match self.aliases.entry(name) {
-            btree_map::Entry::Vacant(first) => _ = first.insert(&node.ty),
+        let parameters = node.generics.type_params().map(|bound| bound.ident.to_string());
+        let module = self.module.clone();
+        let path = [module.as_slice(), &[node.ident.to_string()]].concat().join("::");
+        let alias = tokens::Alias { parameters: parameters.collect(), aliased: &node.ty, module };
+        match self.aliases.entry(path) {
+            btree_map::Entry::Vacant(first) => _ = first.insert(alias),
             btree_map::Entry::Occupied(earlier) => {
                 self.repeated.push((line_of(node.ident.span()), earlier.key().clone()));
             }
@@ -3439,7 +3391,10 @@ impl<'ast> Visit<'ast> for AliasFinder<'ast> {
 
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
         if !is_test_only(&node.attrs) {
+            self.module.push(node.ident.to_string());
             visit::visit_item_mod(self, node);
+            let left = self.module.pop();
+            assert_eq!(left, Some(node.ident.to_string()), "the module entered is the one left");
         }
     }
 
@@ -5006,7 +4961,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
 
     // Goal: `kernel-shape` counts a mutable iteration that another adaptor consumes, and a loop
     // inside a macro's tokens, as loops; credits an argument only where an assertion's condition
-    // names it as a value; and reads an output's type through the file's type aliases.
+    // names it as a value; and reads an output's type through the file's type aliases, by
+    // their path from the kernel's module, binding their type parameters.
     #[test]
     fn kernel_shape_rule_reads_adaptors_macros_conditions_and_aliases() {
         let counted = "pub fn a(x: &[f64], f: f64, y: &mut [f64]) {\n\
@@ -5030,6 +4986,9 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         let mutable_in_macro = "fn a(y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\n\
                                 wrap!(y.iter_mut().count());\n}";
         assert_eq!(kernel(mutable_in_macro), ["kernel-shape"], "and a mutable iteration in one");
+        let by_path = "fn a(y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\n\
+                       IntoIterator::into_iter(y).count();\n}";
+        assert_eq!(kernel(by_path), ["kernel-shape"], "and a mutable iteration by path");
         let method = "pub fn a(len: f64, y: &mut [f64]) {\n\
                       assert!(!y.is_empty(), \"{}\", y.len());\n\
                       for v in y.iter_mut() { *v = len; }\n\
@@ -5055,9 +5014,14 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(kernel(integers), NONE, "an alias of integers is no float output");
         let local = "fn a() {\ntype Pencil = [f64];\n}\nfn b(y: &mut Pencil) {}";
         assert_eq!(kernel(local), NONE, "an alias inside a body is local to it");
-        let twice =
-            "type P = [f64];\nmod m {\ntype P = [u32];\n}\n#[cfg(test)]\nmod t {\ntype P = u8;\n}";
-        assert_eq!(kernel(twice), ["kernel-shape"], "a name declared twice outside tests");
+        let generic = "type R<T> = [T];\ntype W<U> = R<U>;\nfn a(y: &mut W<f64>) {}";
+        assert_eq!(kernel(generic), ["kernel-shape"], "a generic alias, its parameter bound");
+        let paths = "mod t {\npub type O = [f64];\n}\nfn a(y: &mut t::O) {}\nmod u {\n\
+                     fn b(y: &mut super::t::O) {}\nfn c(y: &mut O) {}\n}";
+        assert_eq!(kernel(paths), ["kernel-shape"; 2], "a path from the module, not a bare name");
+        let twice = "type P = [f64];\nmod m {\ntype P = [u32];\n}\n#[cfg(any())]\ntype P = u8;\n\
+                     #[cfg(test)]\nmod t {\ntype P = u8;\n}";
+        assert_eq!(kernel(twice), ["kernel-shape"], "a path declared twice outside tests");
     }
 
     // Goal: `kernel-shape` leaves test code alone: `#[cfg(test)]` modules, impls, functions and

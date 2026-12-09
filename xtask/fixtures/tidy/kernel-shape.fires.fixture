@@ -66,3 +66,45 @@ pub fn negate(output: &mut Cells) {
         *cell = -*cell;
     }
 }
+
+/// A pencil of any element, by a generic alias.
+type Pencil<T> = [T];
+
+/// Zeroes `output`, behind a generic alias bound to `f64`, without the backstop.
+pub fn zero(output: &mut Pencil<f64>) {
+    assert!(!output.is_empty(), "the output has cells");
+    for cell in output.iter_mut() {
+        *cell = 0.0;
+    }
+}
+
+/// The types of the outputs, in a module of their own.
+mod types {
+    /// The cells of a pencil.
+    pub type Out = [f64];
+}
+
+/// Squares `output`, behind an alias that a module path names, without the backstop.
+pub fn square(output: &mut types::Out) {
+    assert!(!output.is_empty(), "the output has cells");
+    for cell in output.iter_mut() {
+        *cell *= *cell;
+    }
+}
+
+/// Shifts `output` by `offset` through `into_iter`, without asserting on `offset` first.
+pub fn shift(offset: f64, output: &mut [f64]) {
+    assert!(!output.is_empty(), "the output has cells");
+    let shifted = output.into_iter().map(|cell| *cell += offset).count();
+    assert!(shifted > 0, "the output was shifted");
+    assert!(all_finite(output), "shifted cells must be finite");
+}
+
+/// Relaxes `cells` by `dt`, whose name only a closure's parameter takes before the loop.
+pub fn relax(dt: f64, cells: &mut [f64]) {
+    assert!(cells.iter().all(|dt| dt.is_finite()), "the cells are finite");
+    for cell in cells.iter_mut() {
+        *cell *= dt;
+    }
+    assert!(all_finite(cells), "relaxed cells must be finite");
+}
