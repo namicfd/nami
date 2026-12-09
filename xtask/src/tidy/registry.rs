@@ -739,13 +739,16 @@ pub const RULES: &[Rule] = &[
                  argument is asserted when an `assert!`, `assert_eq!` or `assert_ne!` in a \
                  statement before the first loop names it in its condition, the tokens before \
                  its first top-level comma (its second for the two-operand forms), and not \
-                 after a `.`: a field, a method or a format argument of the same name does not \
-                 count; the `debug_` forms are not credited. A float output is a mutable \
+                 after a single `.`: a field, a method or a format argument of the same name \
+                 does not count, a range's bound after `..` does; the `debug_` forms are not \
+                 credited. A float output is a mutable \
                  reference to a slice or an array of `f64`, nested, read through the type \
-                 aliases that the file declares outside function bodies, eight slices, arrays \
-                 and aliases deep at most. Its backstop is one of those assertions that calls \
-                 `all_finite` with the output's name in its arguments, in a statement after \
-                 the last loop, or anywhere in a body without a loop. Known limits: a helper \
+                 aliases that the file declares outside function bodies and test modules, \
+                 eight slices, arrays and aliases deep at most; an alias name declared twice \
+                 there is reported, so that no output depends on the order of the modules. \
+                 Its backstop is one of those assertions that calls `all_finite` with the \
+                 output's name in its arguments, in a statement after the last loop, or \
+                 anywhere in a body without a loop. Known limits: a helper \
                  that asserts on the caller's behalf is not credited; an assertion inside \
                  another macro's arguments, and a function that a `macro_rules!` body defines, \
                  are not seen; an iteration that writes the output another way, such as a \

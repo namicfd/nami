@@ -108,8 +108,9 @@ pub(crate) const MUTABLE_ITERATIONS: [&str; 5] =
 
 /// The identifiers that the condition of an assertion with `arguments` names as values, at any
 /// depth, for `kernel-shape`: the tokens before the first top-level comma, or before the second
-/// for `assert_eq!` and `assert_ne!`, whose `operands` are two. A name that follows a `.`, a
-/// field or a method, is left out, and so are the message and its format arguments.
+/// for `assert_eq!` and `assert_ne!`, whose `operands` are two. A name that follows a single
+/// `.`, a field or a method, is left out, but not one after a range's `..`; so are the message
+/// and its format arguments.
 pub(crate) fn condition_identifiers(arguments: TokenStream, operands: u32) -> Vec<String> {
     assert!((1..=2).contains(&operands), "an assertion compares one or two operands");
     let mut commas = 0_u32;
@@ -122,34 +123,36 @@ pub(crate) fn condition_identifiers(arguments: TokenStream, operands: u32) -> Ve
         .collect();
     let mut found = Vec::new();
     for sequence in sequences(condition) {
-        let mut after_dot = false;
+        // The dots just before the token: one is a field access, two a range.
+        let mut dots = 0_u32;
         for token in &sequence {
             if let TokenTree::Ident(name) = token
-                && !after_dot
+                && dots != 1
             {
                 found.push(name.to_string());
             }
-            after_dot = is_punct(token, '.');
+            dots = if is_punct(token, '.') { dots + 1 } else { 0 };
         }
     }
     found
 }
 
 /// True if a macro's `arguments` hold a loop at any depth, for `kernel-shape`: `for`, `while`
-/// or `loop`, or a method of [`MUTABLE_ITERATIONS`] after a `.`. `syn` keeps a macro's
-/// arguments as tokens, so the syntax walk does not see a loop inside them.
+/// or `loop`, the name `for_each` or `try_for_each` wherever it stands, which covers a
+/// method and a path call, or a method of [`MUTABLE_ITERATIONS`] after a single `.`. `syn`
+/// keeps a macro's arguments as tokens, so the syntax walk does not see a loop inside them.
 pub(crate) fn has_loop(arguments: TokenStream) -> bool {
-    let keywords = ["for", "while", "loop"];
-    let mut after_dot = false;
+    let loops = ["for", "while", "loop", "for_each", "try_for_each"];
+    let mut dots = 0_u32;
     for token in sequences(arguments).iter().flatten() {
         if let TokenTree::Ident(name) = token {
             let word = name.to_string();
-            let is_iteration = after_dot && MUTABLE_ITERATIONS.contains(&word.as_str());
-            if keywords.contains(&word.as_str()) || is_iteration {
+            let is_iteration = dots == 1 && MUTABLE_ITERATIONS.contains(&word.as_str());
+            if loops.contains(&word.as_str()) || is_iteration {
                 return true;
             }
         }
-        after_dot = is_punct(token, '.');
+        dots = if is_punct(token, '.') { dots + 1 } else { 0 };
     }
     false
 }
@@ -732,8 +735,8 @@ mod tests {
     use proc_macro2::TokenStream;
 
     use super::{
-        AssertionShape, assertion_shape, assertion_shapes, findings, sequences,
-        unrolled_repetitions,
+        AssertionShape, assertion_shape, assertion_shapes, condition_identifiers, findings,
+        has_loop, sequences, unrolled_repetitions,
     };
 
     fn names(idents: &[&proc_macro2::Ident]) -> Vec<String> {
@@ -753,6 +756,30 @@ mod tests {
         path_starts.sort();
         macro_calls.sort();
         (path_starts, macro_calls)
+    }
+
+    // Goal: `kernel-shape`'s readers of macro tokens: a condition credits the names it uses as
+    // values, a range's bound included, but not a field, a method or the message; a loop is a
+    // loop keyword, `for_each` or `try_for_each`, or a mutable iteration, at any depth.
+    #[test]
+    fn kernel_shape_readers_tell_values_and_loops() {
+        let credited = |text: &str, operands| {
+            let mut names = condition_identifiers(text.parse().unwrap(), operands);
+            names.sort();
+            names
+        };
+        assert_eq!(credited("a.len > b, \"{}\", c", 1), ["a", "b"], "no field, no message");
+        assert_eq!(credited("(0..n).contains(&i), \"m\"", 1), ["i", "n"], "a range's bound");
+        assert_eq!(credited("(0..=n).contains(&i)", 1), ["i", "n"], "an inclusive one");
+        assert_eq!(credited("a, b.c(), \"{}\", d", 2), ["a", "b"], "two operands");
+        let looped = |text: &str| has_loop(text.parse().unwrap());
+        assert!(looped("{ for v in y {} }"), "a loop keyword in a group");
+        assert!(looped("y.iter().for_each(|v| f(v))"), "`for_each` as a method");
+        assert!(looped("Iterator::try_for_each(y, g)"), "`try_for_each` by path");
+        assert!(looped("y.chunks_exact_mut(2).count()"), "a mutable iteration");
+        assert!(!looped("y.iter().map(f).count()"), "an iteration that only reads");
+        assert!(!looped("iter_mut(y)"), "a function of that name is no method");
+        assert!(!looped("(0..iter_mut).count()"), "nor a range's bound");
     }
 
     // Goal: every group at any depth is one sequence, and an empty stream is one empty sequence.

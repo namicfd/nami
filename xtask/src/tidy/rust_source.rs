@@ -17,7 +17,7 @@
 //! declare (`make_fn!(tmp)` with `fn $name() {}`) is read as a use, not as a declaration, by
 //! `abbreviation` and `qualifier-last` (ADR-20261204-1501, point 4).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map};
 use std::path::Path;
 use std::{cmp, mem};
 
@@ -3254,11 +3254,18 @@ fn kernel_shape(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     }
     let mut alias_finder = AliasFinder::default();
     alias_finder.visit_file(file);
-    let aliases = alias_finder.aliases;
+    let AliasFinder { aliases, repeated } = alias_finder;
     let mut finder = KernelFinder { messages: Vec::new(), aliases, test_depth: 0 };
     finder.visit_file(file);
     assert_eq!(finder.test_depth, 0, "every test item that was entered was left");
     let mut violations = Vec::new();
+    for (line, name) in repeated {
+        let message = format!(
+            "the type alias `{name}` is declared twice in this file; `kernel-shape` reads an \
+             output's type through the file's aliases by name, so give each its own name"
+        );
+        violations.push(Violation::new(visitor.path, line, "kernel-shape", message));
+    }
     for (line, message) in finder.messages {
         assert!(line > 0, "a report lies on a line of the file");
         violations.push(Violation::new(visitor.path, line, "kernel-shape", message));
@@ -3368,6 +3375,7 @@ fn is_mutable_float_slice(written: &Type, aliases: &BTreeMap<String, &Type>) -> 
     };
     let mut element = &*reference.elem;
     let mut is_sequence = false;
+    let mut stopped = false;
     for _ in steps..OUTPUT_TYPE_STEPS_MAX {
         element = if let Type::Slice(slice) = element {
             is_sequence = true;
@@ -3378,10 +3386,12 @@ fn is_mutable_float_slice(written: &Type, aliases: &BTreeMap<String, &Type>) -> 
         } else if let Some(named) = aliased(element, aliases) {
             named
         } else {
+            stopped = true;
             break;
         };
     }
-    assert!(steps <= OUTPUT_TYPE_STEPS_MAX, "the aliases around the reference stay in the bound");
+    let is_alias = aliased(element, aliases).is_some();
+    assert!(!(stopped && is_alias), "the walk stops early only at a type that is no alias");
     let Type::Path(element_path) = element else {
         return false;
     };
@@ -3405,18 +3415,32 @@ fn aliased<'a>(named: &Type, aliases: &BTreeMap<String, &'a Type>) -> Option<&'a
     aliases.get(&segment.ident.to_string()).copied()
 }
 
-/// Collects the type aliases of a file, at any depth outside function bodies, by name.
+/// Collects the type aliases of a file, at any depth outside function bodies and test
+/// modules, by name. A name declared twice keeps its first type and is reported.
 #[derive(Default)]
 struct AliasFinder<'ast> {
     /// The aliases found, by name, each with the type it stands for.
     aliases: BTreeMap<String, &'ast Type>,
+    /// The line and name of each declaration of a name already declared.
+    repeated: Vec<(u32, String)>,
 }
 
 impl<'ast> Visit<'ast> for AliasFinder<'ast> {
     fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
         let name = node.ident.to_string();
-        let _: Option<&Type> = self.aliases.insert(name, &node.ty);
+        match self.aliases.entry(name) {
+            btree_map::Entry::Vacant(first) => _ = first.insert(&node.ty),
+            btree_map::Entry::Occupied(earlier) => {
+                self.repeated.push((line_of(node.ident.span()), earlier.key().clone()));
+            }
+        }
         visit::visit_item_type(self, node);
+    }
+
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if !is_test_only(&node.attrs) {
+            visit::visit_item_mod(self, node);
+        }
     }
 
     fn visit_block(&mut self, _block: &'ast Block) {
@@ -5011,11 +5035,6 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
                       for v in y.iter_mut() { *v = len; }\n\
                       assert!(all_finite(y), \"m\");\n}";
         assert_eq!(kernel(method), ["kernel-shape"], "a method of the same name credits nothing");
-        let message = "pub fn a(n: u32, m: u32) {\nassert!(m > 0, \"{}\", n);\nfor _ in 0..m {}\n}";
-        assert_eq!(kernel(message), ["kernel-shape"], "nor a format argument");
-        let compared =
-            "pub fn a(n: u32, m: u32) {\nassert_eq!(n, m, \"{}\", m);\nfor _ in 0..m {}\n}";
-        assert_eq!(kernel(compared), NONE, "both operands of `assert_eq!` are credited");
         let field = "pub fn a(s: S, x: f64) {\nassert!(s.x > 0.0, \"m\");\nfor _ in 0..1 {}\n}";
         assert_eq!(kernel(field), ["kernel-shape"], "a field of the same name credits nothing");
         let states =
@@ -5036,6 +5055,9 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(kernel(integers), NONE, "an alias of integers is no float output");
         let local = "fn a() {\ntype Pencil = [f64];\n}\nfn b(y: &mut Pencil) {}";
         assert_eq!(kernel(local), NONE, "an alias inside a body is local to it");
+        let twice =
+            "type P = [f64];\nmod m {\ntype P = [u32];\n}\n#[cfg(test)]\nmod t {\ntype P = u8;\n}";
+        assert_eq!(kernel(twice), ["kernel-shape"], "a name declared twice outside tests");
     }
 
     // Goal: `kernel-shape` leaves test code alone: `#[cfg(test)]` modules, impls, functions and
