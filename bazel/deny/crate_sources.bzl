@@ -85,6 +85,8 @@ def _fetch_git(rctx, sources):
         _git(rctx, ["init", "--quiet", "--bare", repository])
         _git(rctx, ["-C", repository, "fetch", "--quiet", "--depth", "1", url, commit])
         _git(rctx, ["-C", repository, "update-ref", "refs/heads/pinned", commit])
+        # Cargo fetches HEAD as well as the commit, so HEAD names the pinned branch.
+        _git(rctx, ["-C", repository, "symbolic-ref", "HEAD", "refs/heads/pinned"])
         config += [
             "[source.\"{}\"]".format(location),
             "git = \"{}\"".format(url),
@@ -136,14 +138,22 @@ def _crate_sources_impl(rctx):
     files = {}
     for name, arguments in rctx.attr.metadata.items():
         # Not --offline, which forbids fetching from the local git repositories as well. The
-        # sources are all local, so cargo uses no network.
+        # sources are all local, so cargo uses no network. Cargo reads its configuration from
+        # the directory it runs in and that directory's parents, not from the manifest's, so
+        # it runs in ws/ to read ws/.cargo/config.toml, which replaces the sources.
         result = rctx.execute(
             [rctx.path(rctx.attr.cargo), "metadata", "--format-version", "1", "--locked",
-             "--manifest-path", "ws/" + arguments[0]] + arguments[1:],
+             "--manifest-path", arguments[0]] + arguments[1:],
             environment = {"CARGO_HOME": root + "/cargo_home", "RUSTC": str(rctx.path(rctx.attr.rustc))},
+            working_directory = "ws",
         )
         if result.return_code != 0:
             fail("cargo metadata for {} failed:\n{}".format(name, result.stderr))
+        # The sources are this repository's, so cargo reads no index and fetches no remote.
+        remote = "Updating git repository `http" in result.stderr
+        if remote or rctx.path("cargo_home/registry/index").exists:
+            message = "cargo metadata for {} used the network, not ws/'s sources:\n{}"
+            fail(message.format(name, result.stderr))
         rctx.file(name + ".json", result.stdout.replace(root, PLACEHOLDER))
         names.append(name + ".json")
         files.update({file: True for file in _top_level_files(rctx, result.stdout, root)})
