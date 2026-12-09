@@ -519,9 +519,10 @@ fn ci_gate_builds_the_no_std_crates_for_bare_metal() {
     assert!(!listed, "rust-toolchain.toml lists no target");
 }
 
-// Goal: every recipe of `just check` but tidy, which prints the sentence itself, ends each
-// command's failure with `cargo xtask way-out`, so that `just check` names the way out
-// (ADR-0033, point 8).
+// Goal: every recipe of `just check` but tidy, which prints the sentence itself, ends the
+// failure of each step of each command with `cargo xtask way-out`, so that `just check` names
+// the way out (ADR-0033, point 8). Each step is judged on its own ([`unnamed_steps`]), so a
+// later step's way-out does not hide an earlier step without one.
 #[test]
 fn check_recipes_name_the_way_out() {
     let justfile = read("justfile");
@@ -532,12 +533,82 @@ fn check_recipes_name_the_way_out() {
         let commands = recipe_commands(&justfile, recipe);
         assert!(!commands.is_empty(), "`{recipe}` runs a command");
         for command in &commands {
-            assert!(
-                command.contains("cargo xtask way-out"),
-                "`{recipe}` names the way out: {command}"
-            );
+            let unnamed = unnamed_steps(command);
+            assert!(unnamed.is_empty(), "`{recipe}` names the way out for {unnamed:?}: {command}");
         }
     }
+}
+
+// Goal: a step is judged on its own. A step that fails without a way-out is found even when a
+// later step has one, such as a setup before the test runs, which a check that read the whole
+// command passed. A step followed by `|| <way-out>`, a group whose steps each are, and
+// the way-out's own handler pass; operators inside quotes, `$( )`, `${ }` and a group do not
+// split a step.
+#[test]
+fn each_step_of_a_command_names_the_way_out() {
+    let way_out = "cargo xtask way-out";
+    let hidden = "@scratch=\"$(mktemp -d)\" && trap 'rm -rf \"$scratch\"' EXIT && \
+                  export TMPDIR=\"$scratch\" && \
+                  { cargo nextest run || cargo xtask way-out; }";
+    assert!(hidden.contains(way_out), "the old check, which read the whole command, passed it");
+    let steps = ["scratch=\"$(mktemp -d)\"", "trap 'rm -rf \"$scratch\"' EXIT"];
+    let mut expected: Vec<&str> = steps.to_vec();
+    expected.push("export TMPDIR=\"$scratch\"");
+    assert_eq!(unnamed_steps(hidden), expected, "each step before the way-out is found");
+    let named = [
+        "cargo xtask fmt --check || cargo xtask way-out",
+        "@out=$(cargo test --doc 2>&1) || { echo \"$out\"; cargo xtask way-out; }",
+        "@{ scratch=\"$(mktemp -d)\" && trap 'chmod -R u+w \"$scratch\" || true' EXIT && \
+         export TMPDIR=\"${scratch}/tmp\"; } || cargo xtask way-out && \
+         { cargo nextest run || cargo xtask way-out; } && \
+         { out=$(cargo test 2>&1) || { echo \"$out\"; cargo xtask way-out; }; }",
+        "echo 'a && b; c' \"d || e\" || cargo xtask way-out",
+    ];
+    for command in named {
+        assert_eq!(unnamed_steps(command), Vec::<&str>::new(), "every step is named: {command}");
+    }
+    assert_eq!(unnamed_steps("cargo test; cargo xtask way-out"), ["cargo test"], "a `;` list");
+    let group = "{ cargo a || cargo xtask way-out; cargo b; } && cargo c || cargo xtask way-out";
+    assert_eq!(unnamed_steps(group), ["cargo b"], "a step inside a group that nothing covers");
+    assert_eq!(unnamed_steps("@"), [""], "an empty command names nothing");
+}
+
+/// The steps of the shell command `command` whose failure does not end with
+/// `cargo xtask way-out`, in order. The command is a list of steps joined by `&&`, `||` and
+/// `;`, read outside quotes, `$( )`, `${ }` and `{ }` groups. A step is named when `||` and a
+/// step that runs the way-out follow it; the step after a `||` is a handler and is not judged;
+/// a `{ ..; }` group that is not named is judged step by step, through a work list (no
+/// recursion, ADR-0006); a step that is the way-out itself is named. An empty command or group
+/// is one unnamed step, as it names nothing. A leading `@` or `-`, just's prefixes, is dropped.
+fn unnamed_steps(command: &str) -> Vec<&str> {
+    const WAY_OUT: &str = "cargo xtask way-out";
+    let mut pending = vec![command.trim().trim_start_matches(['@', '-'])];
+    let mut unnamed = Vec::new();
+    for _ in 0..=command.len() {
+        let Some(list) = pending.pop() else {
+            return unnamed;
+        };
+        let steps = shell_steps(list);
+        if steps.is_empty() {
+            unnamed.push(list);
+        }
+        for (index, &(step, operator)) in steps.iter().enumerate() {
+            let is_handler = index.checked_sub(1).and_then(|before| steps.get(before));
+            if is_handler.is_some_and(|&(_, before)| before == "||") || step == WAY_OUT {
+                continue;
+            }
+            let next = steps.get(index + 1).map_or("", |&(handler, _)| handler);
+            if operator == "||" && next.contains(WAY_OUT) {
+                continue;
+            }
+            let inner = step.strip_prefix("{ ").and_then(|rest| rest.strip_suffix('}'));
+            match inner {
+                Some(body) => pending.push(body.trim().trim_end_matches(';').trim()),
+                None => unnamed.push(step),
+            }
+        }
+    }
+    panic!("a command of {} bytes has at most as many groups", command.len());
 }
 
 /// The commands of the justfile recipe `name`: its indented lines, each continued line joined.
@@ -561,6 +632,60 @@ fn recipe_commands(justfile: &str, name: &str) -> Vec<String> {
     }
     assert!(current.is_empty(), "`{name}` ends with a whole command");
     commands
+}
+
+/// The top-level steps of the shell list `list`, each trimmed, with the operator after it:
+/// `&&`, `||`, `;`, or nothing for the last. Operators inside single or double quotes, `$( )`,
+/// `( )`, `${ }` and a `{ ..; }` group do not split; a `{` opens a group only as a word of its
+/// own, and a `}` closes one only after a space or `;`. A pipe `|` stays inside its step.
+fn shell_steps(list: &str) -> Vec<(&str, &'static str)> {
+    let bytes = list.as_bytes();
+    let (mut steps, mut open, mut start, mut skip_to) = (Vec::new(), Vec::new(), 0, 0);
+    let mut quote: Option<u8> = None;
+    for (index, &byte) in bytes.iter().enumerate() {
+        let (before, after) = (
+            index.checked_sub(1).and_then(|previous| bytes.get(previous)).copied(),
+            bytes.get(index + 1),
+        );
+        if index < skip_to {
+            continue;
+        }
+        match (quote, byte) {
+            (Some(b'"'), b'\\') => skip_to = index + 2,
+            (Some(closing), _) if byte == closing => quote = None,
+            (None, b'\'' | b'"') => quote = Some(byte),
+            (None, b'(') => open.push(b'('),
+            (None, b'{') if before == Some(b'$') => open.push(b'$'),
+            (None, b'{') if before.is_none_or(|c| c == b' ') && after == Some(&b' ') => {
+                open.push(b'{');
+            }
+            (None, b')') => assert_eq!(open.pop(), Some(b'('), "a `)` closes a `(`: {list}"),
+            (None, b'}') if open.last() == Some(&b'$') => {
+                assert_eq!(open.pop(), Some(b'$'), "a `}}` closes a `${{`: {list}");
+            }
+            (None, b'}') if open.last() == Some(&b'{') && matches!(before, Some(b' ' | b';')) => {
+                assert_eq!(open.pop(), Some(b'{'), "a `}}` closes a group: {list}");
+            }
+            (None, b'&' | b'|' | b';') if open.is_empty() => {
+                let operator = match (byte, after) {
+                    (b'&', Some(b'&')) => "&&",
+                    (b'|', Some(b'|')) => "||",
+                    (b';', _) => ";",
+                    _ => continue,
+                };
+                steps.push((list[start..index].trim(), operator));
+                (start, skip_to) = (index + operator.len(), index + operator.len());
+            }
+            _ => {}
+        }
+    }
+    assert!(quote.is_none(), "quotes close: {list}");
+    assert!(open.is_empty(), "groups close: {list}");
+    let last = list[start..].trim();
+    if !last.is_empty() {
+        steps.push((last, ""));
+    }
+    steps
 }
 
 // Goal: every job of `ci` that runs the workspace's tests, taskui's renders among them, first
