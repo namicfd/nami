@@ -1677,7 +1677,9 @@ fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<
 /// its `env:`, or `None`. The step sets `NAMI_AGENT_APP: ci`, runs one allowed `cargo xtask`
 /// command with the permissions allowed for it, and runs no program but the mint, `rm`,
 /// `export`, `trap` and `echo`. The `cargo xtask` command is read only from a command whose
-/// program is `cargo` ([`command_segments`]), so the words of an `echo` name none.
+/// program is `cargo` and whose second word is `xtask` ([`command_segments`]), so the words
+/// of an `echo`, of a comment or of another cargo program's arguments name none; any other
+/// `cargo` command is found whole, and reported.
 fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<String> {
     let allowed = [("queue failed", r#"{"issues":"write"}"#)];
     let value = |key: &str| vars.iter().find(|entry| entry.key == key).map(|entry| entry.value);
@@ -1687,7 +1689,13 @@ fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<Str
         .iter()
         .map(|segment| segment.split_whitespace().collect::<Vec<&str>>())
         .filter(|command| command.first() == Some(&"cargo"))
-        .flat_map(|command| xtask_commands(&command))
+        .flat_map(|command| {
+            if command.get(1) == Some(&"xtask") {
+                xtask_commands(&command)
+            } else {
+                vec![command.join(" ")]
+            }
+        })
         .collect();
     let permissions = value("NAMI_AGENT_PERMISSIONS");
     let is_allowed = allowed
@@ -1756,7 +1764,8 @@ fn token_line_problems(script: &[&str]) -> Vec<String> {
 
 /// The commands of one shell `line`, each without its leading assignments: the line is cut at
 /// `;`, `|`, `&`, `(`, `)`, `$(` and backticks outside quotes, so that a `trap` or `export`
-/// after any of them is a command of its own.
+/// after any of them is a command of its own. A `#` outside quotes that starts a word starts a
+/// comment, which runs nothing: the rest of the line is dropped.
 fn command_segments(line: &str) -> Vec<String> {
     let mut segments = vec![String::new()];
     let mut quote: Option<char> = None;
@@ -1764,6 +1773,7 @@ fn command_segments(line: &str) -> Vec<String> {
         match quote {
             Some(open) if character == open => quote = None,
             None if matches!(character, '\'' | '"') => quote = Some(character),
+            None if character == '#' && starts_word(&segments) => break,
             None if ";|&()`".contains(character) => {
                 // `$(` leaves a `$` at the end of the command before it, which is no word.
                 segments.push(String::new());
@@ -1788,6 +1798,14 @@ fn command_segments(line: &str) -> Vec<String> {
     assert!(commands.len() <= segments.len(), "a command per segment at most");
     assert!(commands.iter().all(|command| !command.starts_with(' ')), "commands are trimmed");
     commands
+}
+
+/// True if a character after `segments`, the segments of a line read so far, starts a word: the
+/// current segment is empty or ends with white space.
+fn starts_word(segments: &[String]) -> bool {
+    let current = segments.last().map_or("", String::as_str);
+    assert!(!segments.is_empty(), "a line is read into one segment at least");
+    current.chars().next_back().is_none_or(char::is_whitespace)
 }
 
 /// What is wrong with one shell `command` of the step that mints the CI app's token, if it is
@@ -3028,5 +3046,25 @@ mod tests {
         assert_eq!(problems("trap 'rm -f `b`' EXIT").len(), 1);
         let segments = super::command_segments("A=1 a 'x;y' | b \"c&d\"; $(e) `f`");
         assert_eq!(segments, ["a 'x;y'", "b \"c&d\"", "e", "f"]);
+        assert_eq!(super::command_segments("a # b; c"), ["a"], "a comment runs nothing");
+        assert_eq!(super::command_segments("a;# b"), ["a"], "a comment after a separator");
+        assert_eq!(super::command_segments("a#b '#'; c"), ["a#b '#'", "c"], "no comment");
+    }
+
+    // Goal: in the step that mints the CI app's token, the allowed command is read only from a
+    // `cargo` command whose second word is `xtask`: the words of an `echo`, of a comment or of
+    // another cargo program's arguments name none, and another `cargo` program is reported; an
+    // `echo` of the allowed command beside running it passes, since an `echo` runs nothing.
+    #[test]
+    fn token_step_reads_the_command_only_from_cargo_xtask() {
+        let call = "cargo xtask queue failed --run 1";
+        let with = |lines: &str| key_job_lines(&ci_key_workflow().replace(call, lines));
+        let evil = "cargo run --locked --quiet --package evil";
+        assert_eq!(with(&format!("echo {call}\n          {evil}")), [10], "the issue's case");
+        assert_eq!(with(&format!("{evil} # then {call}")), [10], "a comment's words");
+        assert_eq!(with(&format!("{evil} -- {call}")), [10], "another program's arguments");
+        let none = Vec::<u32>::new();
+        assert_eq!(with(&format!("echo {call}\n          {call}")), none, "an echo beside it");
+        assert_eq!(with(&format!("{call} # {evil}")), none, "a comment after it");
     }
 }

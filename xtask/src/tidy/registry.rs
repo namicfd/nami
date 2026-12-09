@@ -1139,8 +1139,10 @@ pub const RULES: &[Rule] = &[
                  `NAMI_AGENT_PERMISSIONS` in \
                  its block `env:`; runs exactly one cargo command, a `cargo xtask` command that \
                  with those permissions is on the allow-list (`queue failed` with issues write, \
-                 ADR-20261205-1116), read only from a command whose program is `cargo`, so \
-                 that a `cargo xtask` in an `echo`'s words counts for nothing; runs no program \
+                 ADR-20261205-1116), read only from a command whose program is `cargo` and \
+                 whose second word is `xtask`, so that a `cargo xtask` in an `echo`'s words, a \
+                 comment or another cargo program's arguments counts for nothing, and any \
+                 other cargo command is reported; runs no program \
                  but the mint (`target/debug/agent-token`, \
                  or `xtask/agent-token.sh`, a path that no file has, ADR-20261206-1451 point 5), \
                  `rm`, `export`, `trap` and `echo`, and no word `gh`, \
