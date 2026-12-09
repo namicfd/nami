@@ -8,6 +8,7 @@
 
 use std::ops::Range;
 use std::path::Path;
+use std::process::Command;
 use std::{fs, mem};
 
 /// The text of the file at `relative` from the repository root.
@@ -538,6 +539,45 @@ fn check_recipes_name_the_way_out() {
             );
         }
     }
+}
+
+// Goal: `just test` runs the tests with TMPDIR a symbolic link to a directory, as on macOS, and
+// removes that directory as it ends, a file in a read-only directory in it included. Method: the
+// setup of the `test` recipe, as the justfile writes it, runs in bash with the flags the justfile
+// sets; it reports on TMPDIR, and its directory is gone once bash ends.
+#[test]
+fn just_test_runs_with_tmpdir_behind_a_link() {
+    let justfile = read("justfile");
+    let shell = r#"set shell := ["bash", "-euo", "pipefail", "-c"]"#;
+    assert!(justfile.lines().any(|line| line == shell), "the justfile sets: {shell}");
+    let commands = recipe_commands(&justfile, "test");
+    let first = commands.first().expect("`test` runs a command");
+    let group =
+        first.strip_prefix("@{ ").and_then(|rest| rest.split_once("; } || cargo xtask way-out"));
+    let Some((setup, _)) = group else {
+        panic!("`test` starts with a setup group and its way-out: {first}");
+    };
+    let probe = format!(
+        r#"{setup}; mkdir "$TMPDIR/kept" && touch "$TMPDIR/kept/file" && chmod a-w "$TMPDIR/kept" &&
+        printf '%s\n' "$scratch" "$(cd "$scratch" && pwd -P)" \
+          "$TMPDIR" "$(cd "$TMPDIR" && pwd -P)" &&
+        if [[ -L "$TMPDIR" ]]; then echo link; else echo directory; fi"#
+    );
+    let output =
+        Command::new("bash").args(["-euo", "pipefail", "-c", &probe]).output().expect("bash runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "the setup runs: {stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    let [scratch, scratch_resolved, tmpdir, resolved, kind] = lines[..] else {
+        panic!("the probe prints five lines: {stdout}");
+    };
+    assert_eq!(kind, "link", "TMPDIR {tmpdir} is a symbolic link");
+    assert!(tmpdir.starts_with(scratch), "TMPDIR {tmpdir} is below {scratch}");
+    assert_ne!(resolved, tmpdir, "TMPDIR {tmpdir} resolves to another path");
+    let below = resolved.starts_with(scratch_resolved);
+    assert!(below, "TMPDIR resolves below {scratch_resolved}: {resolved}");
+    assert!(!Path::new(scratch).exists(), "{scratch} is gone as the recipe ends: {stderr}");
 }
 
 /// The commands of the justfile recipe `name`: its indented lines, each continued line joined.

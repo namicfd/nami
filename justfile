@@ -1,4 +1,4 @@
-# Entry points for humans and agents. Each recipe is a one-liner; logic lives in `cargo xtask`.
+# Entry points for humans and agents. Most recipes are one command; logic lives in `cargo xtask`.
 # `just check` mirrors the cheap part of the blocking CI gate (ADR-0009).
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
@@ -36,7 +36,8 @@ clippy:
 # fresh directory below the platform's own, as on macOS, where it lies below /var, a link to
 # /private/var: a test that compares a path below TMPDIR with the same path resolved, such as a
 # shell's $PWD, fails on every platform, not only on macOS. The directory goes as the recipe
-# ends, also when it fails.
+# ends, also when it fails. The trap's `|| true` is there because a failing `chmod`, such as
+# on a file of another user, would end the trap under bash's `-e` before `rm` runs.
 test:
     @{ scratch="$(mktemp -d)" && \
       trap 'chmod -R u+w "$scratch" || true; rm -rf "$scratch"' EXIT && \
