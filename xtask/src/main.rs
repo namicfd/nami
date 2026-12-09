@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use xtask::{
     adr, deny, doctor, dylint, fmt, hook, issue, pull_request, queue, ratchet, review, task,
-    test_integrity, tidy,
+    test_integrity, test_run, tidy,
 };
 
 fn main() -> ExitCode {
@@ -36,6 +36,7 @@ fn main() -> ExitCode {
         ["queue", rest @ ..] => queue::run(rest),
         ["review", rest @ ..] => review::run(rest),
         ["test-integrity", options @ ..] => test_integrity::run(options),
+        ["test", options @ ..] => test_run::run(options),
         ["way-out"] => way_out(),
         _ => {
             eprintln!(
@@ -48,9 +49,8 @@ fn main() -> ExitCode {
             eprintln!("       | pr-body [--base <ref>]");
             eprintln!("       | hook <post-edit|stop|session-start|pre-bash> | task <command>");
             eprintln!("       | issue <command> | queue <command> | review <command>");
-            eprintln!(
-                "       | test-integrity --base <ref> [--root <dir>] [--pr <number>] | way-out"
-            );
+            eprintln!("       | test-integrity --base <ref> [--root <dir>] [--pr <number>] | test");
+            eprintln!("       | way-out");
             ExitCode::FAILURE
         }
     }
