@@ -16,6 +16,7 @@ pub mod ratchet;
 pub mod review;
 pub mod task;
 pub mod test_integrity;
+pub mod test_run;
 pub mod tidy;
 
 /// The JSON parser, which `task_model` holds so that taskui shares it without linking xtask.

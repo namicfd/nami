@@ -1,4 +1,4 @@
-# Entry points for humans and agents. Most recipes are one command; logic lives in `cargo xtask`.
+# Entry points for humans and agents. Each recipe is a one-liner; logic lives in `cargo xtask`.
 # `just check` mirrors the cheap part of the blocking CI gate (ADR-0009).
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
@@ -32,20 +32,10 @@ tidy:
 clippy:
     cargo clippy --workspace --all-targets --locked --quiet -- -D warnings || cargo xtask way-out
 
-# Unit and property tests, then doctests (nextest skips doctests). TMPDIR is a symbolic link to a
-# fresh directory below the platform's own, as on macOS, where it lies below /var, a link to
-# /private/var: a test that compares a path below TMPDIR with the same path resolved, such as a
-# shell's $PWD, fails on every platform, not only on macOS. The directory goes as the recipe
-# ends, also when it fails. The trap's `|| true` is there because a failing `chmod`, such as
-# on a file of another user, would end the trap under bash's `-e` before `rm` runs.
+# Unit and property tests, then doctests (nextest skips doctests), with TMPDIR a symbolic link to
+# a fresh directory, as on macOS (`xtask/src/test_run.rs`).
 test:
-    @{ scratch="$(mktemp -d)" && \
-      trap 'chmod -R u+w "$scratch" || true; rm -rf "$scratch"' EXIT && \
-      mkdir "$scratch/real" && ln -s "$scratch/real" "$scratch/tmp" && \
-      export TMPDIR="$scratch/tmp"; } || cargo xtask way-out && \
-      { cargo nextest run --workspace --locked --no-tests=pass || cargo xtask way-out; } && \
-      { out=$(cargo test --workspace --doc --locked --quiet 2>&1) || \
-        { echo "$out"; cargo xtask way-out; }; }
+    cargo xtask test || cargo xtask way-out
 
 # Tests with optimisations and debug assertions on (ADR-0004).
 test-checked:

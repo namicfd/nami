@@ -8,7 +8,6 @@
 
 use std::ops::Range;
 use std::path::Path;
-use std::process::Command;
 use std::{fs, mem};
 
 /// The text of the file at `relative` from the repository root.
@@ -541,45 +540,6 @@ fn check_recipes_name_the_way_out() {
     }
 }
 
-// Goal: `just test` runs the tests with TMPDIR a symbolic link to a directory, as on macOS, and
-// removes that directory as it ends, a file in a read-only directory in it included. Method: the
-// setup of the `test` recipe, as the justfile writes it, runs in bash with the flags the justfile
-// sets; it reports on TMPDIR, and its directory is gone once bash ends.
-#[test]
-fn just_test_runs_with_tmpdir_behind_a_link() {
-    let justfile = read("justfile");
-    let shell = r#"set shell := ["bash", "-euo", "pipefail", "-c"]"#;
-    assert!(justfile.lines().any(|line| line == shell), "the justfile sets: {shell}");
-    let commands = recipe_commands(&justfile, "test");
-    let first = commands.first().expect("`test` runs a command");
-    let group =
-        first.strip_prefix("@{ ").and_then(|rest| rest.split_once("; } || cargo xtask way-out"));
-    let Some((setup, _)) = group else {
-        panic!("`test` starts with a setup group and its way-out: {first}");
-    };
-    let probe = format!(
-        r#"{setup}; mkdir "$TMPDIR/kept" && touch "$TMPDIR/kept/file" && chmod a-w "$TMPDIR/kept" &&
-        printf '%s\n' "$scratch" "$(cd "$scratch" && pwd -P)" \
-          "$TMPDIR" "$(cd "$TMPDIR" && pwd -P)" &&
-        if [[ -L "$TMPDIR" ]]; then echo link; else echo directory; fi"#
-    );
-    let output =
-        Command::new("bash").args(["-euo", "pipefail", "-c", &probe]).output().expect("bash runs");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "the setup runs: {stderr}");
-    let lines: Vec<&str> = stdout.lines().collect();
-    let [scratch, scratch_resolved, tmpdir, resolved, kind] = lines[..] else {
-        panic!("the probe prints five lines: {stdout}");
-    };
-    assert_eq!(kind, "link", "TMPDIR {tmpdir} is a symbolic link");
-    assert!(tmpdir.starts_with(scratch), "TMPDIR {tmpdir} is below {scratch}");
-    assert_ne!(resolved, tmpdir, "TMPDIR {tmpdir} resolves to another path");
-    let below = resolved.starts_with(scratch_resolved);
-    assert!(below, "TMPDIR resolves below {scratch_resolved}: {resolved}");
-    assert!(!Path::new(scratch).exists(), "{scratch} is gone as the recipe ends: {stderr}");
-}
-
 /// The commands of the justfile recipe `name`: its indented lines, each continued line joined.
 fn recipe_commands(justfile: &str, name: &str) -> Vec<String> {
     let header = format!("{name}:");
@@ -741,7 +701,8 @@ fn mesa_cache_key(job: &Job) -> Result<(), String> {
 // the root. A `working-directory:` line inside a `run: |` block is the script's text, not the
 // step's key. A job key after the steps ends them, also where the steps are written at the
 // indentation of `steps:`, a job key with a trailing comment starts a job, and a `steps:` with one
-// lists the steps. A step's name runs nothing, and nor does another cargo command.
+// lists the steps. A step's name runs nothing, and nor does another cargo command, such as a
+// build or another xtask subcommand; `cargo xtask test` runs the tests.
 #[test]
 fn test_jobs_are_found_in_every_shape() {
     let workflow = concat!(
@@ -779,6 +740,7 @@ fn test_jobs_are_found_in_every_shape() {
         "        working-directory: ${{ GitHub.Workspace }}/lints/ui\n",
         "  named:\n    steps:\n      - name: just test\n        run: echo\n",
         "  other:\n    steps:\n      - run: cargo build --workspace && cargo xtask test\n",
+        "  build:\n    steps:\n      - run: cargo build --workspace && cargo xtask tidy\n",
     );
     let keys: Vec<String> = test_jobs(workflow).into_iter().map(|job| job.key).collect();
     let expected = [
@@ -798,6 +760,7 @@ fn test_jobs_are_found_in_every_shape() {
         "after",
         "commented",
         "absolute",
+        "other",
     ];
     assert_eq!(keys, expected, "every shape, and nothing else");
 }
@@ -1477,10 +1440,11 @@ enum Runner {
 /// ([`command`]). The command is split into commands at `&`, `|` and `;`, and each into words
 /// at whitespace, quotes, brackets, braces, backquotes, `$` and redirections. A command runs the
 /// tests through `just` followed by a recipe of `recipes` ([`test_recipes`]) or by any word that
-/// starts with `test`, or through `cargo` followed by `test` or `nextest run`, with an optional
-/// `+<toolchain>` between them. `just` and `cargo` may be called by a path or with a prefix such
-/// as a recipe's `@` ([`calls`]). The word `--all`, or the text `--workspace` anywhere in the
-/// line's command, makes cargo's the workspace's tests wherever it runs. A step's `name:` runs
+/// starts with `test`, or through `cargo` followed by `test`, `nextest run` or `xtask test`,
+/// with an optional `+<toolchain>` between them. `just` and `cargo` may be called by a path or
+/// with a prefix such as a recipe's `@` ([`calls`]). `cargo xtask test` runs the root
+/// workspace's tests wherever it runs, and so does cargo's with the word `--all`, or the text
+/// `--workspace` anywhere in the line's command. A step's `name:` runs
 /// nothing. The root `Cargo.toml` is a virtual manifest with no `default-members`, so cargo's
 /// tests at the root are every member's, with or without `--workspace`.
 ///
@@ -1517,18 +1481,28 @@ fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
     if just {
         return Some(Runner::Just);
     }
-    let tests = |called: &Vec<String>| {
-        let mut rest = called.iter().skip_while(|word| word.starts_with('+'));
-        let first = rest.next().map(String::as_str);
-        first == Some("test")
-            || (first == Some("nextest") && rest.next().map(String::as_str) == Some("run"))
+    let subcommand = |called: &Vec<String>| -> Vec<String> {
+        called.iter().skip_while(|word| word.starts_with('+')).take(2).cloned().collect()
     };
-    let cargo = commands.iter().any(|words| after(words, "cargo").iter().any(tests));
-    if !cargo {
+    let calls_with = |runs: fn(&[String]) -> bool| {
+        commands
+            .iter()
+            .any(|words| after(words, "cargo").iter().any(|called| runs(&subcommand(called))))
+    };
+    let xtask = calls_with(
+        |words| matches!(words, [first, second] if first == "xtask" && second == "test"),
+    );
+    let cargo = calls_with(|words| match words {
+        [first, ..] if first == "test" => true,
+        [first, second] => first == "nextest" && second == "run",
+        _ => false,
+    });
+    if !cargo && !xtask {
         return None;
     }
     let all = commands.iter().flatten().any(|word| word == "--all");
-    Some(if all || command.contains("--workspace") { Runner::Workspace } else { Runner::Cargo })
+    let workspace = xtask || all || command.contains("--workspace");
+    Some(if workspace { Runner::Workspace } else { Runner::Cargo })
 }
 
 /// Whether `word` calls `program`: its last path component, without leading characters that
