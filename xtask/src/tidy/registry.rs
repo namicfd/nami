@@ -1151,8 +1151,11 @@ pub const RULES: &[Rule] = &[
                  the action; and exports only the variable that the mint is assigned to. A \
                  `trap` or `export` is checked at every command start: the line is cut at \
                  `;`, a pipe, `&`, `(`, `)`, `$(` and backticks outside quotes, and leading \
-                 assignments are skipped; a `#` outside quotes that begins the line or follows \
-                 white space, `;`, a pipe, `&`, `(`, `<`, `>` or a subshell's closing `)` \
+                 assignments are skipped; a `\\` outside single quotes, or inside bash's \
+                 `$'..'` (opened after an odd run of `$`), escapes the quote, separator or `#` \
+                 after it; a `#` outside quotes \
+                 and outside every `(`, `$(`, backtick and `${` that begins the line or \
+                 follows white space, `;`, a pipe, `&`, `<`, `>` or a subshell's closing `)` \
                  opens a comment, whose words are no command. A program is the first word of \
                  a shell command: at the start of a line that no `\\` joins to the one above, \
                  after a separator (glued to a word or not) or after assignments, and inside \
@@ -1172,12 +1175,10 @@ pub const RULES: &[Rule] = &[
                  white space after an unclosed `[` is dropped to the end of the line, which \
                  hides `gh pr checkout` there; a `trap` or `export` in the token's step can \
                  still hand the token on through such forms, a quoted first word \
-                 (`\"trap\"`), a `\\\"` or `\\'` outside quotes, or a quote that a line opens \
-                 and the next line closes, since each line is cut with no quote open; a \
-                 backslash outside quotes is not read as an escape, so in `echo \\ # ; cmd`, \
-                 where the shell runs `cmd`, the `#` after the escaped space reads as a \
-                 comment that hides it, a form written only on purpose; and `github .event`, \
-                 with white space before the dot, is not read as `github.event`.",
+                 (`\"trap\"`) or a quote that a line opens and the next line closes, since \
+                 each line is cut with no quote open; and \
+                 `github .event`, with white space before the dot, is not read as \
+                 `github.event`.",
         reference: "ADR-0023",
     },
 ];
