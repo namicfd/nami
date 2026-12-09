@@ -16,8 +16,8 @@
 //!   more run plants a probe, a recursive function, in a crate's `tests/`, and the head's `xtask
 //!   dylint` must report what the base's library reports on it there, so that a head that stops
 //!   linting integration tests fails too. Only the case's file is planted, so a case is expected to
-//!   report there only what its own compilation reported in that file; a case that declares a
-//!   module in a file of its own does not compile alone, and must report nothing in its own file.
+//!   report there only what its own compilation reported in that file, not what it reported in a
+//!   module file it declares, nor what another case's compilation reported in its file.
 //! - **head cases:** the head's library, run through this harness on the head's own cases, must
 //!   reproduce the head's `.stderr` files as the base's must reproduce the base's: each located
 //!   error there is a diagnostic of the run, and each diagnostic of a declared lint is located
@@ -694,16 +694,8 @@ fn cases_step(
     assert_eq!(setup.cases.len(), placements.cases.len(), "one placement per case");
     verdict.ran(Check::EndToEnd);
     let of_cases = setup.cases.iter().zip(&placements.cases).map(|(case, placement)| {
-        let file = format!("{}.rs", case.stem);
-        // Only the case's file is planted, so only its own diagnostics there are expected.
-        let ours = |diagnostic: &&Diagnostic| diagnostic.target == case.stem;
-        let of_case: Vec<&Diagnostic> = setup
-            .expected
-            .iter()
-            .filter(ours)
-            .filter(|diagnostic| diagnostic.file == file)
-            .collect();
-        (format!("{UI_DIRECTORY}/{file}"), directory_of(case), placement, of_case)
+        let of_case = planted_expectation(&setup.expected, case);
+        (format!("{UI_DIRECTORY}/{}.rs", case.stem), directory_of(case), placement, of_case)
     });
     let of_probe =
         (PROBE_SUBJECT.to_owned(), TESTS, &placements.probe, setup.probe.iter().collect());
@@ -722,6 +714,18 @@ fn cases_step(
             Err(problem) => verdict.fail(Step::LintCases, problem),
         }
     }
+}
+
+/// The diagnostics of the base's run, `expected`, that `case` must report when it is planted
+/// alone: its own compilation's, in its own file. Only the case's file is planted, so what it
+/// reported in a module file it declares, and what another case reported in its file, are not.
+fn planted_expectation<'run>(expected: &'run [Diagnostic], case: &UiCase) -> Vec<&'run Diagnostic> {
+    assert!(!case.stem.is_empty(), "a case has a name");
+    let file = format!("{}.rs", case.stem);
+    expected
+        .iter()
+        .filter(|diagnostic| diagnostic.target == case.stem && diagnostic.file == file)
+        .collect()
 }
 
 /// The step [`Step::LintHeadCases`]: the head's library, run through this harness on the head's
@@ -785,7 +789,9 @@ fn head_cases_step(
     let as_in_base = unchanged_cases(base, &cases);
     verdict.ran(Check::LintCorpus);
     for mismatch in mismatches(&cases, &all, &lints, "head") {
-        let is_unchanged = as_in_base.contains(&mismatch.case);
+        // A module file that the PR changed changes the case's output, as the case would.
+        let is_unchanged =
+            as_in_base.contains(&mismatch.case) && same_in_base(base, head, &mismatch.file);
         let case = if is_unchanged { HeadCase::AsInBase } else { HeadCase::Changed };
         let message = head_case_message(&mismatch, case);
         verdict.record(Finding::new(&mismatch.place, Check::LintCorpus, message));
@@ -803,6 +809,15 @@ fn unchanged_cases(base: &Path, cases: &[UiCase]) -> Vec<String> {
     // A base whose cases cannot be read has none in common; the lint-corpus step says why.
     let base_cases = self::cases(base, "base").unwrap_or_default();
     cases.iter().filter(|case| base_cases.contains(case)).map(|case| case.stem.clone()).collect()
+}
+
+/// Whether `file`, below `lints/ui/`, holds the same bytes in the base and the head; false if
+/// either cannot be read.
+fn same_in_base(base: &Path, head: &Path, file: &str) -> bool {
+    assert!(!file.is_empty(), "a mismatch names the file of its place");
+    let read = |tree: &Path| fs::read(tree.join(UI_DIRECTORY).join(file)).ok();
+    let in_base = read(base);
+    in_base.is_some() && in_base == read(head)
 }
 
 /// Whether one of the head's own UI cases, with its `.stderr`, is as in the base.
@@ -1073,6 +1088,8 @@ fn reproduces_expectations(
 struct Mismatch {
     /// The case whose compilation or `.stderr` disagrees.
     case: String,
+    /// The file the place is in, below `lints/ui/`: the case's own, or a module file it declares.
+    file: String,
     /// `lints/ui/<file>.rs:line:column`: in the case's file, or in a module file it declares.
     place: String,
     /// What is wrong there.
@@ -1122,7 +1139,8 @@ fn mismatches(
                  expects",
                 case.stem
             );
-            found.push(Mismatch { case: case.stem.clone(), place, problem, missing: true });
+            let (stem, in_file) = (case.stem.clone(), file.clone());
+            found.push(Mismatch { case: stem, file: in_file, place, problem, missing: true });
         }
         let unwritten = lints.iter().filter(ours).filter(|lint| !written.contains(&key(lint)));
         for diagnostic in unwritten {
@@ -1133,7 +1151,8 @@ fn mismatches(
                  .stderr does not expect",
                 diagnostic.lint, case.stem
             );
-            found.push(Mismatch { case: case.stem.clone(), place, problem, missing: false });
+            let (stem, in_file) = (case.stem.clone(), file.clone());
+            found.push(Mismatch { case: stem, file: in_file, place, problem, missing: false });
         }
     }
     assert!(
@@ -1565,6 +1584,47 @@ mod tests {
             .collect();
         let place = "lints/ui/gate_module.rs:8:5";
         assert_eq!(seen, [("gate", place, true), ("gate_module", place, false)], "{found:?}");
+    }
+
+    // Goal: a case planted alone is expected to report only its own compilation's diagnostics in
+    // its own file: not those it reported in a module file it declares, nor those another case's
+    // compilation reported in its file.
+    #[test]
+    fn a_planted_case_expects_only_its_own_diagnostics_in_its_file() {
+        let case = |stem: &str| UiCase {
+            stem: stem.to_owned(),
+            is_test: false,
+            text: String::new(),
+            stderr: String::new(),
+        };
+        let lint = "nami_test_gate_in_body";
+        let in_case = diagnostic("gate.rs:13:5", lint, "error");
+        let in_module = diagnostic("gate_module.rs:8:5", lint, "error");
+        let in_module_of_case = Diagnostic { target: "gate".to_owned(), ..in_module.clone() };
+        let in_case_of_other = Diagnostic { target: "other".to_owned(), ..in_case.clone() };
+        let expected = [in_case.clone(), in_module_of_case, in_case_of_other, in_module.clone()];
+        let of_gate = super::planted_expectation(&expected, &case("gate"));
+        assert_eq!(of_gate, [&in_case], "the case's own, in its own file");
+        let of_module = super::planted_expectation(&expected, &case("gate_module"));
+        assert_eq!(of_module, [&in_module], "the module's case, compiled as a case of its own");
+    }
+
+    // Goal: a file is the same in the base only when both trees hold it with the same bytes, so
+    // a case whose module file the PR changed is not labelled as in the base.
+    #[test]
+    fn a_module_file_the_pr_changed_is_not_as_in_the_base() {
+        let base = Scratch::new("ratchet-ui-same-base");
+        let head = Scratch::new("ratchet-ui-same-head");
+        base.write("lints/ui/gate_module.rs", "mod a;\n");
+        head.write("lints/ui/gate_module.rs", "mod a;\n");
+        base.write("lints/ui/changed.rs", "fn a() {}\n");
+        head.write("lints/ui/changed.rs", "fn b() {}\n");
+        head.write("lints/ui/added.rs", "fn a() {}\n");
+        let same = |file: &str| super::same_in_base(base.root(), head.root(), file);
+        assert!(same("gate_module.rs"), "the same bytes in both");
+        assert!(!same("changed.rs"), "changed by the PR");
+        assert!(!same("added.rs"), "added by the PR");
+        assert!(!same("missing.rs"), "in neither tree");
     }
 
     // Goal: a missing diagnostic is a finding at its place; a head that reports nothing at all

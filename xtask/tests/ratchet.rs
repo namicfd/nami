@@ -131,8 +131,11 @@ if [ "$2" = --path ]; then
     message='"reason":"compiler-message","message":{"code":{"code":"nami_fake"},"level":"error"'
     for file in *.rs tests/*.rs; do
         [ -e "$file" ] || continue
+        # A case's target is named after its file; the probe, the only file in tests/, is not.
         name=${file##*/}
-        target="\"target\":{\"name\":\"${name%.rs}\"}"
+        name=${name%.rs}
+        case "$file" in tests/*) name=ratchet-probe ;; esac
+        target="\"target\":{\"name\":\"$name\"}"
         while IFS=: read -r line column; do
             span="\"is_primary\":true,\"file_name\":\"$file\""
             span="$span,\"line_start\":$line,\"column_start\":$column"
