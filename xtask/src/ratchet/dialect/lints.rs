@@ -204,7 +204,7 @@ fn declaration(relative: &str, item: &syn::ItemMacro) -> Result<DylintLint, Stri
     if !item.attrs.is_empty() {
         return Err(outside(relative, "an attribute on a lint declaration"));
     }
-    let parsed: Declaration = syn::parse2(item.mac.tokens.clone()).map_err(|_| {
+    let parsed = syn::parse2::<Declaration>(item.mac.tokens.clone()).map_err(|_| {
         outside(relative, "a lint declaration not in the form `pub NAME, Level, \"description\"`")
     })?;
     Ok(parsed.0)

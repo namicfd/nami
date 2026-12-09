@@ -1,0 +1,24 @@
+# What tidy reports on the cases of `unbounded-parse`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires xtask/src/example.rs
+home passes xtask/src/example.rs
+fires crates/alloc-guard/src/snapshot.rs usize 7
+fires crates/alloc-guard/src/snapshot.rs usize 12
+fires crates/alloc-guard/tests/snapshot.rs usize 7
+fires crates/alloc-guard/tests/snapshot.rs usize 12
+fires crates/base/src/snapshot.rs usize 7
+fires crates/base/src/snapshot.rs usize 12
+fires crates/kernels/src/snapshot.rs usize 7
+fires crates/kernels/src/snapshot.rs usize 12
+fires crates/kernels/tests/snapshot.rs usize 7
+fires crates/kernels/tests/snapshot.rs usize 12
+fires crates/reference/src/snapshot.rs usize 7
+fires crates/reference/src/snapshot.rs usize 12
+fires crates/solver/src/snapshot.rs usize 7
+fires crates/solver/src/snapshot.rs usize 12
+fires home unbounded-parse 5
+fires home unbounded-parse 8
+fires xtask/src/snapshot.rs unbounded-parse 5
+fires xtask/src/snapshot.rs unbounded-parse 8
+passes home -

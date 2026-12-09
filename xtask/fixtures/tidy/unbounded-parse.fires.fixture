@@ -1,0 +1,15 @@
+// path: xtask/src/example.rs
+//! Reads a Rust source file with `syn` directly, so a file nested deep enough overflows the
+//! stack instead of failing to parse.
+
+use syn::parse_str;
+
+pub fn items(text: &str) -> Result<usize, syn::Error> {
+    let file = syn::parse_file(text)?;
+    Ok(file.items.len())
+}
+
+pub fn attributes(text: &str) -> Result<usize, syn::Error> {
+    let file: syn::File = parse_str(text)?;
+    Ok(file.attrs.len())
+}

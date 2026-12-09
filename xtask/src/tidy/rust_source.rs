@@ -96,6 +96,20 @@ const ITERABLE_STEPS_MAX: u32 = 256;
 /// Upper bound on the subtrees of one `use` item, so the walk is bounded.
 const USE_TREES_MAX: u32 = 100_000;
 
+/// The files of `xtask` that may parse with `syn` the text of a whole file: the bound itself,
+/// and two that parse only what it has accepted, the ratchet's spanned parse of a file and
+/// tidy's reading of a macro's tokens.
+const UNBOUNDED_PARSE_ALLOWED: &[&str] =
+    &["xtask/src/tidy/nesting.rs", "xtask/src/ratchet/source.rs", "xtask/src/tidy/rust_source.rs"];
+
+/// The message of `unbounded-parse`.
+const UNBOUNDED_PARSE_MESSAGE: &str = "`syn` may parse a whole file here without the nesting \
+                                       bound, so a file nested deep enough overflows the stack: \
+                                       call `tidy::nesting::parse_file`, which refuses such a \
+                                       file as one that does not parse, or, to parse a part of \
+                                       a file, name its type, as in \
+                                       `syn::parse_str::<syn::Expr>` (ADR-0006)";
+
 /// Upper bound on the `cfg_attr` attributes nested inside one attribute, so the walk is bounded.
 const CONDITIONAL_ATTRIBUTES_MAX: u32 = 1_000;
 
@@ -329,6 +343,18 @@ impl Visitor<'_> {
             if segment == ban.segment && applies && !registry::is_allowed(ban.allowed, self.path) {
                 self.report(segment.span(), ban.identifier, ban.message);
             }
+        }
+    }
+
+    /// Reports `unbounded-parse` at `span`, a direct parse of a whole file with `syn`, in
+    /// `xtask`'s code outside the tests and outside [`UNBOUNDED_PARSE_ALLOWED`].
+    fn check_unbounded_parse(&mut self, span: Span) {
+        let in_xtask = self.path.starts_with("xtask");
+        if in_xtask
+            && !self.in_test_code()
+            && !registry::is_allowed(UNBOUNDED_PARSE_ALLOWED, self.path)
+        {
+            self.report(span, "unbounded-parse", UNBOUNDED_PARSE_MESSAGE);
         }
     }
 
@@ -754,6 +780,9 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         for segment in &node.segments {
             self.check_name(&segment.ident);
         }
+        if is_unbounded_parse(node) {
+            self.check_unbounded_parse(node.span());
+        }
         visit::visit_path(self, node);
     }
 
@@ -765,6 +794,15 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
             self.check_name(name);
         }
         visit::visit_item_use(self, node);
+    }
+
+    fn visit_use_path(&mut self, node: &'ast syn::UsePath) {
+        if node.ident == "syn" {
+            for span in parse_imports(&node.tree) {
+                self.check_unbounded_parse(span);
+            }
+        }
+        visit::visit_use_path(self, node);
     }
 
     fn visit_item_extern_crate(&mut self, node: &'ast syn::ItemExternCrate) {
@@ -1120,6 +1158,62 @@ fn use_names(tree: &UseTree) -> Vec<&Ident> {
         }
     }
     panic!("a `use` item has more than {USE_TREES_MAX} subtrees");
+}
+
+/// The functions of `syn` that parse text or tokens into the type their generic argument
+/// names, `syn::parse_str::<T>`, which may be a whole file, `syn::File`.
+const SYN_GENERIC_PARSES: [&str; 3] = ["parse_str", "parse2", "parse"];
+
+/// True for `syn::parse_file`, and for `syn::parse_str`, `syn::parse2` or `syn::parse` unless
+/// a generic argument names a type other than `File`: `syn::parse_str::<syn::File>`, and
+/// `syn::parse_str` with the type left to inference, may parse the text of a whole file.
+fn is_unbounded_parse(path: &syn::Path) -> bool {
+    let mut segments = path.segments.iter();
+    let (Some(first), Some(last), None) = (segments.next(), segments.next(), segments.next())
+    else {
+        return false;
+    };
+    if first.ident != "syn" {
+        return false;
+    }
+    if last.ident == "parse_file" {
+        return true;
+    }
+    if !SYN_GENERIC_PARSES.iter().any(|name| last.ident == name) {
+        return false;
+    }
+    let syn::PathArguments::AngleBracketed(arguments) = &last.arguments else {
+        return true;
+    };
+    matches!(arguments.args.first(), Some(syn::GenericArgument::Type(Type::Path(named)))
+        if named.path.segments.last().is_some_and(|segment| segment.ident == "File"))
+}
+
+/// The spans of the imports in `tree`, the rest of a `use syn::…`, that a call by the bare name
+/// would use with the type left to inference: `parse_file`, `parse_str` and `parse2`, alone,
+/// in a group or renamed, and the glob `*`. A group inside the group is not read.
+fn parse_imports(tree: &UseTree) -> Vec<Span> {
+    let items: Vec<&UseTree> = match tree {
+        UseTree::Group(group) => group.items.iter().collect(),
+        UseTree::Path(_) | UseTree::Name(_) | UseTree::Rename(_) | UseTree::Glob(_) => vec![tree],
+    };
+    let count = items.len();
+    let spans: Vec<Span> = items
+        .into_iter()
+        .filter_map(|item| match item {
+            UseTree::Name(name) => is_parse_name(&name.ident).then(|| name.ident.span()),
+            UseTree::Rename(rename) => is_parse_name(&rename.ident).then(|| rename.ident.span()),
+            UseTree::Glob(glob) => Some(glob.star_token.span),
+            UseTree::Path(_) | UseTree::Group(_) => None,
+        })
+        .collect();
+    assert!(spans.len() <= count, "at most one span per import");
+    spans
+}
+
+/// True for the functions of `syn` that may parse a whole file when called by a bare name.
+fn is_parse_name(ident: &Ident) -> bool {
+    matches!(ident.to_string().as_str(), "parse_file" | "parse_str" | "parse2")
 }
 
 /// True for a value in `(0, MAGIC_TOLERANCE_MAX]`. A literal carries no sign, so `-1.0e-12` is
@@ -4440,5 +4534,42 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(kernel("#[test]\nfn a() { fn b(y: &mut [f64]) {} }"), NONE, "and tests");
         let path = "crates/kernels/tests/a.rs";
         assert_eq!(rules_at(path, "fn a(y: &mut [f64]) {}"), NONE, "and test files");
+    }
+
+    // Goal: `unbounded-parse` reports, in `xtask`'s code, `syn::parse_file` and a generic parse
+    // of `syn` that may read a whole file, called or imported, but not a parse that names
+    // another type, a `parse_file` of another module, test code, the allowed files, or code
+    // outside `xtask`.
+    #[test]
+    fn unbounded_parse_rule_fires_on_a_whole_file_parse_in_xtask() {
+        let rule = ["unbounded-parse"];
+        let xtask = |text: &str| rules_at("xtask/src/example.rs", text);
+        let called = |call: &str| xtask(&format!("fn a(t: &str) -> bool {{ {call}.is_ok() }}"));
+        assert_eq!(called("syn::parse_file(t)"), rule, "the direct parse");
+        assert_eq!(called("::syn::parse_file(t)"), rule, "with a leading `::`");
+        assert_eq!(called("syn::parse_str::<syn::File>(t)"), rule, "a file named");
+        assert_eq!(called("syn::parse2::<File>(t.parse()?)"), rule, "a file from tokens");
+        assert_eq!(called("syn::parse_str(t)"), rule, "the type left to inference");
+        assert_eq!(xtask("fn a() { let _ = [\"\"].map(syn::parse_file); }"), rule, "passed");
+        assert_eq!(xtask("use syn::parse_file;"), rule, "an import");
+        assert_eq!(xtask("use syn::{Expr, parse_str};"), rule, "an import in a group");
+        assert_eq!(xtask("use syn::parse2 as tokens;"), rule, "a renamed import");
+        assert_eq!(xtask("use syn::*;"), rule, "a glob");
+        assert_eq!(xtask("use crate::syn::parse_file;"), rule, "`syn` re-exported");
+        assert_eq!(called("syn::parse_str::<syn::Expr>(t)"), NONE, "another type named");
+        assert_eq!(called("nesting::parse_file(t)"), NONE, "the bounded parse");
+        assert_eq!(called("syn::parse::<File>"), rule, "`syn::parse` too");
+        assert_eq!(xtask("use syn::parse::{Parse, ParseStream};"), NONE, "the parse module");
+        assert_eq!(xtask("use syn::{Expr, File};\nuse other::parse_file;"), NONE, "other names");
+        assert_eq!(xtask("use syn::Expr as Parsed;"), NONE, "another name renamed");
+        assert_eq!(xtask("use other::parse2 as tokens;\nuse other::*;"), NONE, "outside `syn`");
+        assert_eq!(xtask("use syn::{visit::*, parse::Parse};"), NONE, "a glob of a module");
+        let parse = "fn a(t: &str) -> bool { syn::parse_file(t).is_ok() }";
+        let test_module = format!("#[cfg(test)]\nmod tests {{\n{parse}\n}}");
+        assert_eq!(xtask(&test_module), NONE, "test code");
+        assert_eq!(rules_at("xtask/tests/example.rs", parse), NONE, "a test file");
+        assert_eq!(rules_at("xtask/src/tidy/nesting.rs", parse), NONE, "the bound itself");
+        assert_eq!(rules_at("xtask/src/ratchet/source.rs", parse), NONE, "the spanned parse");
+        assert_eq!(rules_at("lints/src/example.rs", parse), NONE, "outside `xtask`");
     }
 }
