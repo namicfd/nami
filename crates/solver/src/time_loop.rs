@@ -780,14 +780,15 @@ fn output_directory_read(config: &Config) -> Result<Box<str>, InitError> {
             "output.directory is empty; name a directory, such as \".\"".to_owned(),
         ));
     }
-    let bytes = u32::try_from(directory.len()).unwrap_or(u32::MAX);
-    if bytes >= OUTPUT_DIRECTORY_BYTES_LIMIT {
+    let length = u32::try_from(directory.len()).ok();
+    let Some(bytes) = length.filter(|bytes| *bytes < OUTPUT_DIRECTORY_BYTES_LIMIT) else {
         return Err(configuration_error(format!(
-            "output.directory is {bytes} bytes long; it must be shorter than \
+            "output.directory is {} bytes long; it must be shorter than \
              {OUTPUT_DIRECTORY_BYTES_LIMIT} bytes, so that each output's path stays under \
-             {PATH_BYTES_LIMIT} bytes; choose a shorter directory"
+             {PATH_BYTES_LIMIT} bytes; choose a shorter directory",
+            directory.len(),
         )));
-    }
+    };
     assert!(bytes > 0, "the directory is named");
     assert!(bytes < PATH_BYTES_LIMIT, "the directory leaves room in a path");
     Ok(directory.into())
@@ -809,12 +810,14 @@ fn pools_allocate(layout: BlockLayout, budget: u64) -> Result<[Pool; 4], InitErr
     let share = MemoryBudget { bytes: (budget - SCRATCH_ARRAYS * block_bytes).div_euclid(pools) };
     assert!(share.bytes >= block_bytes, "each pool's share holds a block");
     assert!(share.bytes.saturating_mul(pools) <= budget, "the pools fit the budget");
-    let allocate = || {
-        Pool::new(layout, share).map_err(|error| {
+    let mut allocated = [None, None, None, None];
+    for slot in &mut allocated {
+        let pool = Pool::new(layout, share).map_err(|error| {
             configuration_error(format!("memory.budget_bytes = {budget}: {error}; lower it"))
-        })
-    };
-    Ok([allocate()?, allocate()?, allocate()?, allocate()?])
+        })?;
+        *slot = Some(pool);
+    }
+    Ok(allocated.map(|pool| pool.expect("the loop allocates every pool")))
 }
 
 /// The geometry of one block that covers the unit cube with `interior` cells.
@@ -828,6 +831,9 @@ fn unit_cube(interior: InteriorCells) -> Geometry {
         along_y: axis(interior.along_y),
         along_z: axis(interior.along_z),
     };
+    // Each axis asserts a cell, so its origin is 0 and its spacing 1/N is finite and positive,
+    // and `Pool::take`, `Block::new` and `BlockMut::new` assert the same of the geometry again.
+    // #[gamma::skip(stmt.delete_call, reason = "an assertion that holds, as said above")]
     geometry.assert_admissible();
     geometry
 }
@@ -1052,6 +1058,7 @@ fn signal_speed_max<C: Combination>(state: &Pool, frame: &Frame<C>) -> f64 {
             let face = primitive.to_face_frame(frame.direction);
             let speed = SystemOf::<C>::signal_speed_max(face, &frame.face);
             assert!(speed >= 0.0, "a bound on the signal speed is not negative: {speed}");
+            // #[gamma::skip(relational.gt_to_ge, reason = "a tie keeps a speed of equal value")]
             speed_max = if speed > speed_max { speed } else { speed_max };
         }
     }
@@ -1109,6 +1116,7 @@ fn primitives_compute<C: Combination>(
             let conserved = SystemOf::<C>::conserved_load(|index| gather(state, index, cell));
             let converted = SystemOf::<C>::primitive_from_conserved(conserved, parameters);
             SystemOf::<C>::primitive_store(converted, |index, value| {
+                // #[gamma::skip(call_result.default, reason = "the call stays; its result is ()")]
                 scatter(primitive, index, cell, value);
             });
         }
@@ -1135,6 +1143,7 @@ fn face_flux<C: Combination>(
         &frame.face,
     );
     SystemOf::<C>::conserved_store(normal.to_global_frame(frame.direction), |index, value| {
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         scatter(flux, index, cell, value);
     });
 }
@@ -1311,7 +1320,7 @@ mod tests {
     use core::marker::PhantomData;
 
     use base::index::{CellCount, CellIndex};
-    use base::rows::{RowPosition, VariableIndex};
+    use base::rows::{AxisExtent, RowPosition, VariableIndex};
     use kernels::advection::{Advection, AdvectionParameters};
     use kernels::coordinates::{Cartesian, CellPosition};
     use kernels::integrator::{FORWARD_EULER, Stage, Table};
@@ -1403,11 +1412,11 @@ mod tests {
         const GHOST_WIDTH: CellCount = CellCount::new(3);
 
         fn faces_along_row(_cells: &[f64], _left: &mut [f64], _right: &mut [f64]) {
-            panic!("init refuses the mesh before a step");
+            panic!("no test runs this reconstruction's kernels");
         }
 
         fn faces_across_rows(_rows: &[&[f64]], _left: &mut [f64], _right: &mut [f64]) {
-            panic!("init refuses the mesh before a step");
+            panic!("no test runs this reconstruction's kernels");
         }
     }
 
@@ -2073,5 +2082,173 @@ mod tests {
         assert_eq!(solver.time().to_bits(), 1.0e20_f64.to_bits(), "the time stays");
         assert_eq!(solver.steps(), StepCount::new(0), "the steps stay");
         assert_eq!(bits(&averages(&solver)), bits(&varied(4)), "the state stays");
+    }
+
+    /// A reconstruction whose stencil reaches two cells on each side of a face. Each face state
+    /// leans on the cell beyond it: `ū_{i−1} + (ū_i − ū_{i−2})/4` on the left and
+    /// `ū_i − (ū_{i+1} − ū_{i−1})/4` on the right, so that each of the four rows changes one
+    /// of the two states.
+    #[derive(Debug)]
+    struct FourCells;
+
+    impl Reconstruction for FourCells {
+        const GHOST_WIDTH: CellCount = CellCount::new(2);
+
+        fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64]) {
+            assert_eq!(left.len() + 3, cells.len(), "one face state per interior face");
+            assert_eq!(right.len(), left.len(), "as many right states as left states");
+            let states = left.iter_mut().zip(right.iter_mut());
+            for ((left_state, right_state), &[far_below, below, above, far_above]) in
+                states.zip(cells.array_windows())
+            {
+                *left_state = below + (above - far_below) * 0.25;
+                *right_state = above - (far_above - below) * 0.25;
+            }
+        }
+
+        fn faces_across_rows(rows: &[&[f64]], left: &mut [f64], right: &mut [f64]) {
+            let &[far_below, below, above, far_above] = rows else {
+                panic!("the stencil reads four rows, not {}", rows.len());
+            };
+            assert_eq!(left.len(), below.len(), "one left state per cell along x");
+            assert_eq!(right.len(), below.len(), "one right state per cell along x");
+            let states = left.iter_mut().zip(right.iter_mut());
+            let cells = far_below.iter().zip(below).zip(above.iter().zip(far_above));
+            for (
+                (left_state, right_state),
+                ((&cell_far_below, &cell_below), (&cell_above, &cell_far_above)),
+            ) in states.zip(cells)
+            {
+                *left_state = cell_below + (cell_above - cell_far_below) * 0.25;
+                *right_state = cell_above - (cell_far_above - cell_below) * 0.25;
+            }
+        }
+    }
+
+    /// M0's combination with [`FourCells`] as its reconstruction.
+    #[derive(Debug)]
+    struct FourCellsLlf;
+
+    impl Combination for FourCellsLlf {
+        type Coordinates = Cartesian;
+        type Reconstruction = FourCells;
+        type Riemann = LocalLaxFriedrichs;
+        type System = Advection;
+
+        const INTEGRATOR: Table = FORWARD_EULER;
+    }
+
+    // Goal: across rows, the stencil holds every row of a reconstruction that reads two rows on
+    // each side of a face, in order: a run of [`FourCells`] along y or z gives the bits of the
+    // same run along x, whose stencil is the row itself. Method: three steps at N = 16 and
+    // ν = 0.45.
+    #[test]
+    fn a_wide_stencil_across_rows_gives_the_bits_along_a_row() {
+        let results = Direction::ALL.map(|direction| {
+            let run = Run { direction, cells: 16, speed: 0.7, courant: 0.45, end: 1.0 };
+            let initialised = init_with::<FourCellsLlf>(run, &varied(16), &[]);
+            let mut solver = initialised.expect("the run initialises");
+            for _ in 0..3 {
+                let step = solver.step(1.0).expect("the step is taken");
+                assert!(step > 0.0, "the step moves the time forward");
+            }
+            bits(&averages(&solver))
+        });
+        let [along_x, along_y, along_z] = results;
+        assert_ne!(along_x, bits(&varied(16)), "the steps change the state");
+        assert_eq!(along_x, along_y, "x and y");
+        assert_eq!(along_x, along_z, "x and z");
+    }
+
+    // Goal: the memory budget must hold one block in each pool and the scratch arrays. The bytes
+    // that needs are accepted; one byte fewer is refused, with the count of each; 0 bytes are
+    // refused as not positive, and 1 byte as too few; and a budget whose pools would hold more
+    // blocks than a `u32` counts is refused. Each pool holds the whole blocks of its quarter of
+    // what the scratch arrays leave. Method: 4 cells along x and a ghost cell on each
+    // side are 6 values, 48 bytes; 4 pools and 3 scratch arrays need 7 × 48 = 336 bytes. Each
+    // pool's share is what the scratch arrays leave, split four ways: 528 bytes give each pool
+    // 96 bytes, two blocks, and 524 bytes 95, one block. 2⁴⁰ bytes give each pool more than 2³²
+    // blocks.
+    #[test]
+    fn the_memory_budget_must_hold_one_block() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let averages = varied(4);
+        let exact =
+            init_with::<AdvectionDonorCellLlf>(run, &averages, &["memory.budget_bytes=336"]);
+        let solver = exact.expect("the bytes needed are accepted");
+        assert_eq!(solver.state.capacity().value(), 1, "the pool holds one block");
+        for (budget, blocks) in [(524, 1), (528, 2)] {
+            let set = format!("memory.budget_bytes={budget}");
+            let initialised = init_with::<AdvectionDonorCellLlf>(run, &averages, &[&set]);
+            let shared = initialised.expect("the budget holds a block");
+            assert_eq!(shared.state.capacity().value(), blocks, "{budget} bytes");
+        }
+        let short = refusal(run, &averages, &["memory.budget_bytes=335"]);
+        let expected = "memory.budget_bytes = 335 does not hold one block: its 4 registers and \
+                        flux arrays and the 3 scratch arrays of 48 bytes each need 336 bytes; \
+                        raise it to at least 336";
+        assert_eq!(&*short, expected, "one byte fewer");
+        let zero = refusal(run, &averages, &["memory.budget_bytes=0"]);
+        let not_positive =
+            "memory.budget_bytes = 0 is not positive; set the bytes the blocks may take";
+        assert_eq!(&*zero, not_positive, "no bytes");
+        let one = refusal(run, &averages, &["memory.budget_bytes=1"]);
+        assert!(one.starts_with("memory.budget_bytes = 1 does not hold one block: "), "{one}");
+        let huge = refusal(run, &averages, &["memory.budget_bytes=1099511627776"]);
+        assert!(huge.starts_with("memory.budget_bytes = 1099511627776: "), "{huge}");
+        assert!(huge.contains("more than a pool can count"), "{huge}");
+        assert!(huge.ends_with("; lower it"), "{huge}");
+    }
+
+    // Goal: an active axis of exactly the ghost width is accepted. Method: [`WideStencil`]'s
+    // ghost width is 3, and the run has 3 cells; no test runs its kernels.
+    #[test]
+    fn an_axis_of_exactly_the_ghost_width_is_accepted() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 3, speed: 1.0, courant: 0.5, end: 1.0 };
+        let initialised = init_with::<Wide>(run, &varied(3), &[]);
+        let solver = initialised.expect("three cells hold the ghost width 3");
+        assert_eq!(averages(&solver), varied(3), "the initial conditions are set");
+    }
+
+    // Goal: the block covers the unit cube from the origin: each axis starts at 0, and its cells
+    // are 1/N long, so 1 along an axis of one cell.
+    #[test]
+    fn the_block_covers_the_unit_cube() {
+        let run =
+            Run { direction: Direction::AlongY, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let solver = init(run, &varied(4));
+        let (_, block) = solver.blocks().next().expect("the run's block");
+        let geometry = block.geometry();
+        let axes = [geometry.row, geometry.along_y, geometry.along_z];
+        let origins = axes.map(|axis| axis.origin.to_bits());
+        let spacings = axes.map(|axis| axis.spacing.to_bits());
+        assert_eq!(origins, [0.0_f64.to_bits(); 3], "each axis starts at 0");
+        assert_eq!(spacings, [1.0_f64, 0.25, 1.0].map(f64::to_bits), "the cells' lengths");
+    }
+
+    // Goal: an axis's cells are its interior and its ghost width on each side. Method: 5
+    // interior cells with 2 ghost cells on each side are the positions 0 to 8; an axis of one
+    // cell and no ghost cells is position 0.
+    #[test]
+    fn an_axis_spans_its_interior_and_its_ghost_cells() {
+        let extent = AxisExtent { interior: CellCount::new(5), ghosts: CellCount::new(2) };
+        assert_eq!(super::cells_span(extent), 0..9, "the interior and two ghosts on each side");
+        let inactive = AxisExtent { interior: CellCount::new(1), ghosts: CellCount::new(0) };
+        assert_eq!(super::cells_span(inactive), 0..1, "an axis of one cell");
+    }
+
+    // Goal: the backstop counts a cell along y from the first interior cell, past the ghost
+    // cells below it, as it does along x and z.
+    #[test]
+    fn the_backstop_counts_a_cell_along_y_from_the_interior() {
+        let run =
+            Run { direction: Direction::AlongY, cells: 4, speed: 1.0, courant: 0.45, end: 1.0 };
+        let refused = init_with::<AdvectionDonorCellLlf>(run, &[0.0, 1.0, f64::NAN, 1.0], &[]);
+        let error = refused.expect_err("init refuses initial conditions that are not finite");
+        assert_eq!(error.reason, InitReason::NonFinite, "{}", error.message);
+        let named = "block 0: variable 0 of interior cell (0, 2, 0) is NaN";
+        assert!(error.message.contains(named), "{}", error.message);
     }
 }
