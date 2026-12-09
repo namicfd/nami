@@ -52,7 +52,6 @@ use base::index::{CellCount, CellIndex, CellSlice, CellSliceMut};
 use base::rows::{AxisExtent, Extents, RowPosition, Rows, RowsMut, VariableIndex};
 use kernels::coordinates::CellPosition;
 use kernels::integrator::{Stage, combine_registers};
-use kernels::math;
 use kernels::reconstruct::Reconstruction as _;
 use kernels::reduce::all_finite;
 use kernels::riemann::RiemannSolver;
@@ -190,7 +189,8 @@ pub enum StepReason {
     /// The run has taken [`STEPS_MAX`] steps.
     StepLimit,
     /// The time step is zero or not finite: the signal speed is zero, or too small or too large
-    /// for the step to be a positive `f64`.
+    /// for the step to be a positive `f64`. Or the step is so short beside the time reached
+    /// that the time plus the step rounds back to the time.
     TimeStep,
 }
 
@@ -357,6 +357,7 @@ impl<P: Problem> Solver<P> {
         let [mut state, mut accumulated, mut initial, mut fluxes] =
             pools_allocate(layout, settings.budget)?;
         let geometry = unit_cube(settings.interior);
+        // #[gamma::skip(collection.reverse_array, reason = "each pool takes its own block")]
         let taken = [&mut state, &mut accumulated, &mut initial, &mut fluxes]
             .map(|pool| pool.take(geometry).expect("a pool from `pools_allocate` holds a block"));
         assert!(taken.iter().all(|index| index.value() == 0), "every pool takes slot 0");
@@ -481,18 +482,19 @@ impl<P: Problem> Solver<P> {
     pub fn advance_to(&mut self, time: f64) -> Result<(), StepError> {
         assert!(time.is_finite(), "a run advances to a finite time: {time}");
         assert!(time >= self.time, "a run never goes back in time: {time} < {}", self.time);
-        for _ in self.steps.value()..STEPS_MAX {
+        // One pass more than the steps left: in it, either the time is reached, or the step
+        // at STEPS_MAX steps returns the step limit's error.
+        for _ in self.steps.value()..=STEPS_MAX {
             if self.time >= time {
-                break;
+                assert_eq!(self.time.to_bits(), time.to_bits(), "a run ends exactly at its time");
+                return Ok(());
             }
+            let time_before = self.time;
             let time_step = self.step(time)?;
-            assert!(time_step > 0.0, "each step moves time forward");
+            assert!(time_step > 0.0, "each step has a positive length");
+            assert!(self.time > time_before, "each step moves the time forward from {time_before}");
         }
-        if self.time < time {
-            return Err(self.step_limit_error());
-        }
-        assert_eq!(self.time.to_bits(), time.to_bits(), "a run ends exactly at its time");
-        Ok(())
+        unreachable!("the pass at {STEPS_MAX} steps reaches the time or returns the limit's error")
     }
 
     /// Takes one step toward `end`, later than the time reached, and returns its length: the
@@ -506,7 +508,8 @@ impl<P: Problem> Solver<P> {
     /// that the step itself makes non-finite is a bug and panics in the kernels' assertions
     /// (see the module documentation). [`StepReason::StepLimit`] if the run has taken
     /// [`STEPS_MAX`] steps; [`StepReason::TimeStep`] if the time step is not a positive finite
-    /// number.
+    /// number, or is too short to move the time. The state, the time and the steps then stay
+    /// those before the step.
     pub fn step(&mut self, end: f64) -> Result<f64, StepError> {
         assert!(end.is_finite(), "a step goes toward a finite time: {end}");
         assert!(end > self.time, "a step goes toward a later time: {end} <= {}", self.time);
@@ -519,12 +522,18 @@ impl<P: Problem> Solver<P> {
             return Err(StepError { reason: StepReason::TimeStep, message: message.into() });
         };
         let remaining = end - self.time;
-        let reaches_end = remaining <= time_step_cfl || self.time + time_step_cfl >= end;
-        let (time_step, time_next) = if reaches_end {
-            (math::min(remaining, time_step_cfl), end)
-        } else {
-            (time_step_cfl, self.time + time_step_cfl)
-        };
+        let reaches_end = remaining <= time_step_cfl;
+        let (time_step, time_next) =
+            if reaches_end { (remaining, end) } else { (time_step_cfl, self.time + time_step_cfl) };
+        if time_next <= self.time {
+            let message = format!(
+                "step {} at time {:e}: the time step {time_step:e} is too short to move the \
+                 time, which rounds back to itself; raise time.courant, or lower the cells",
+                self.steps.value(),
+                self.time,
+            );
+            return Err(StepError { reason: StepReason::TimeStep, message: message.into() });
+        }
         assert!(time_step > 0.0, "a step moves time forward");
         assert!(time_step <= time_step_cfl, "no step is longer than the CFL step");
 
@@ -579,7 +588,9 @@ impl<P: Problem> Solver<P> {
         let time_step = courant * spacing / speed;
         assert!(courant > 0.0, "the Courant number is positive");
         assert!(spacing > 0.0, "the cell length is positive");
-        (speed > 0.0 && time_step > 0.0 && time_step.is_finite()).then_some((speed, time_step))
+        // A positive finite step comes only from a positive speed: a zero speed gives an infinite
+        // step, and `signal_speed_max_now` asserts that the speed is neither negative nor NaN.
+        (time_step > 0.0 && time_step.is_finite()).then_some((speed, time_step))
     }
 
     /// The largest signal speed of any interior cell along the active axis, in the state now.
@@ -620,7 +631,9 @@ impl<P: Problem> Solver<P> {
             self.fill.fill(&mut block);
         }
         let frame = Frame::<P::Combination>::new(&self.parameters, self.settings.direction);
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         fluxes_compute(&self.state, &mut self.fluxes, &mut self.scratch, &frame);
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         registers_combine(stage, &mut self.state, &mut self.accumulated, &self.initial);
         fluxes_apply::<P::Combination>(
             &mut self.state,
@@ -1901,5 +1914,164 @@ mod tests {
         assert!(schema_holds_solver_keys(&SCHEMA), "the test schema lists them");
         let (_, without_cells_x) = SCHEMA.split_at(1);
         assert!(!schema_holds_solver_keys(without_cells_x), "mesh.cells_x is missing");
+    }
+
+    /// A problem that refuses its parameters, as one refuses a value its key's kind allows.
+    #[derive(Debug)]
+    struct Refusing;
+
+    impl Problem for Refusing {
+        type Combination = AdvectionDonorCellLlf;
+        type Settings = ();
+
+        const SCHEMA: &'static [Key] = &SCHEMA;
+
+        fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
+            let velocity = config.float(KEY_VELOCITY_X.name);
+            assert!(velocity.is_finite(), "the configuration holds a finite velocity: {velocity}");
+            let message = format!("advection.velocity_x = {velocity} is refused");
+            Err(InitError { reason: InitReason::Configuration, message: message.into() })
+        }
+
+        fn initial_conditions(
+            &self,
+            _parameters: &AdvectionParameters,
+            _settings: &(),
+            _block: &mut BlockMut<'_>,
+        ) {
+            panic!("init stops at the refused parameters");
+        }
+    }
+
+    // Goal: each error prints as its message alone, which the command line writes after
+    // `ERROR`.
+    #[test]
+    fn errors_print_as_their_messages() {
+        let init = super::configuration_error("time.end = 0 is not positive".to_owned());
+        assert_eq!(init.to_string(), "time.end = 0 is not positive", "an init error");
+        let message = "step 3 at time 1e0: the largest signal speed is zero";
+        let step = super::StepError { reason: StepReason::TimeStep, message: message.into() };
+        assert_eq!(step.to_string(), message, "a step error");
+    }
+
+    // Goal: a solver's debug form names the solver and its settings, time, steps and signal
+    // speed. Method: one step of Δt = 1/8, at N = 4, ν = 1/2 and a = 1.
+    #[test]
+    fn a_solver_prints_its_time_and_steps_for_debugging() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let mut solver = init(run, &varied(4));
+        let step = solver.step(1.0).expect("the step is taken");
+        assert_eq!(step.to_bits(), 0.125_f64.to_bits(), "Δt = ν Δx / a = 1/8");
+        let text = format!("{solver:?}");
+        assert!(text.starts_with("Solver { settings: Settings { "), "{text}");
+        let end = ", time: 0.125, steps: StepCount(1), signal_speed: 1.0, .. }";
+        assert!(text.ends_with(end), "{text}");
+    }
+
+    // Goal: a problem's refusal of its parameters is init's refusal, not a panic.
+    #[test]
+    fn a_problem_that_refuses_its_parameters_refuses_the_run() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let text = run.text();
+        let input = Input { file: "run.toml", text: &text, overrides: &[] };
+        let config = Config::parse(input, &SCHEMA).expect("the test's configuration parses");
+        let refused = Solver::init(&config, Refusing).expect_err("init refuses the run");
+        let message = "advection.velocity_x = 1 is refused";
+        let expected = InitError { reason: InitReason::Configuration, message: message.into() };
+        assert_eq!(refused, expected, "the problem's error");
+    }
+
+    // Goal: a run whose end time is exactly STEPS_MAX steps of its time step is accepted at
+    // init, and one that needs a step more is refused. Method: N = 4, ν = 1 and a = 1 give
+    // Δt = 1/4, so the end times (2³² − 1)/4 and 2³²/4 need STEPS_MAX and STEPS_MAX + 1 steps,
+    // both exactly.
+    #[test]
+    fn a_run_of_exactly_the_most_steps_is_accepted() {
+        let most = f64::from(STEPS_MAX) / 4.0;
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 1.0, end: most };
+        assert_eq!(most / 0.25, f64::from(STEPS_MAX), "the end time is STEPS_MAX steps");
+        let solver = init_with::<AdvectionDonorCellLlf>(run, &varied(4), &[]);
+        let taken = solver.expect("the run is taken");
+        assert_eq!(taken.end_time().to_bits(), most.to_bits(), "with its end time");
+        let more = Run { end: 1_073_741_824.0, ..run };
+        let message = refusal(more, &varied(4), &[]);
+        assert!(
+            message.starts_with("time.end = 1073741824 needs about 4.294967296e9"),
+            "{message}"
+        );
+    }
+
+    // Goal: a checkpoint whose state is not finite is refused as not finite, and the time and
+    // the steps stay those of the initial conditions.
+    #[test]
+    fn a_checkpoint_that_is_not_finite_is_refused() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let mut solver = init(run, &varied(4));
+        let values = solver.state.layout().values().to_usize();
+        let blocks: Vec<Box<[f64]>> =
+            solver.blocks().map(|_| vec![f64::NAN; values].into_boxed_slice()).collect();
+        let refused = solver.restore(0.5, StepCount::new(7), &blocks).expect_err("refused");
+        assert_eq!(refused.reason, InitReason::NonFinite, "{}", refused.message);
+        assert!(refused.message.starts_with("the checkpoint's state is not finite: "), "{refused}");
+        assert_eq!(solver.time().to_bits(), 0.0_f64.to_bits(), "the time stays 0");
+        assert_eq!(solver.steps(), StepCount::new(0), "the steps stay 0");
+    }
+
+    // Goal: a run may take its last step, the one that brings its steps to STEPS_MAX, and only
+    // the run past it fails. Method: the counter is set one below the limit; Δt = 1/8 at N = 4,
+    // ν = 1/2 and a = 1.
+    #[test]
+    fn a_run_may_take_its_last_step() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let mut solver = init(run, &varied(4));
+        solver.steps = StepCount::new(STEPS_MAX - 1);
+        solver.advance_to(0.125).expect("the last step is taken");
+        assert_eq!(solver.steps(), StepCount::new(STEPS_MAX), "the run took its last step");
+        assert_eq!(solver.time().to_bits(), 0.125_f64.to_bits(), "to the time asked for");
+        let past = solver.advance_to(0.25).expect_err("no run past the limit");
+        assert_eq!(past.reason, StepReason::StepLimit, "{}", past.message);
+    }
+
+    // Goal: a step whose time left is exactly the CFL step ends at the end time, though the
+    // time reached plus the step rounds to another number. Method: N = 4, ν = 0.8 and a = 1
+    // give Δt = 0.2; from t = 0.044, the end 0.24400000000000002 is 0.2 away after rounding,
+    // while 0.044 + 0.2 rounds to 0.244.
+    #[test]
+    fn a_step_of_exactly_the_time_left_ends_at_the_end_time() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.8, end: 1.0 };
+        let mut solver = init(run, &varied(4));
+        let (start, end) = (0.044_f64, 0.244_000_000_000_000_02_f64);
+        assert_eq!((end - start).to_bits(), 0.2_f64.to_bits(), "the time left is Δt");
+        assert_ne!((start + 0.2).to_bits(), end.to_bits(), "the time plus Δt is not the end");
+        solver.time = start;
+        let step = solver.step(end).expect("the step is taken");
+        assert_eq!(step.to_bits(), 0.2_f64.to_bits(), "the step is Δt");
+        assert_eq!(solver.time().to_bits(), end.to_bits(), "the step ends at the end time");
+    }
+
+    // Goal: a step too short to move the time, so that the time plus the step rounds back to
+    // the time, is an error that leaves the state, the time and the steps alone, not a step
+    // that a run repeats until STEPS_MAX. Method: Δt = 1/8, at N = 4, ν = 1/2 and a = 1, from
+    // t = 1e20, whose neighbours are 16384 apart.
+    #[test]
+    fn a_step_too_short_to_move_the_time_is_refused() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let mut solver = init(run, &varied(4));
+        solver.time = 1.0e20;
+        let refused = solver.step(2.0e20).expect_err("the step is refused");
+        assert_eq!(refused.reason, StepReason::TimeStep, "{}", refused.message);
+        let message = "step 0 at time 1e20: the time step 1.25e-1 is too short to move the time, \
+                       which rounds back to itself; raise time.courant, or lower the cells";
+        assert_eq!(&*refused.message, message, "the error names the step and the time");
+        assert_eq!(solver.time().to_bits(), 1.0e20_f64.to_bits(), "the time stays");
+        assert_eq!(solver.steps(), StepCount::new(0), "the steps stay");
+        assert_eq!(bits(&averages(&solver)), bits(&varied(4)), "the state stays");
     }
 }
