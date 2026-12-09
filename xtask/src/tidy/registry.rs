@@ -557,6 +557,19 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, How rules are enforced",
     },
     Rule {
+        identifier: "document-suppression",
+        kind: RuleKind::Workspace,
+        summary: "No document holds a suppression, an `expect(...)` lint suppression or a \
+                  cargo-gamma directive.",
+        detail: "The documents are the entries directly in `docs/design/` and `docs/decisions/` \
+                 and the style guide. A `.rs` file among them is counted as `expect-budget` \
+                 counts a source. Nothing compiles a document, so a suppression in one \
+                 suppresses nothing, and `expect-budget`, whose walk skips `docs/`, does not \
+                 count it. One violation per document, for the whole file. Its code is core, \
+                 in `xtask/src/tidy.rs`, beside the walk over the documents.",
+        reference: "ADR-0006, ADR-20261204-1926",
+    },
+    Rule {
         identifier: "executable",
         kind: RuleKind::Workspace,
         summary: "Only the scripts that are run directly, which `EXECUTABLES` in \
