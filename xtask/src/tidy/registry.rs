@@ -662,15 +662,17 @@ pub const RULES: &[Rule] = &[
     Rule {
         identifier: "gamma-variable",
         kind: RuleKind::Source,
-        summary: "No Rust source names `GAMMA_ACTIVE` or `GAMMA_REACH`, cargo-gamma's \
-                  environment variables for the live mutant and the mutants it reaches.",
+        summary: "No Rust source names cargo-gamma's environment variables for the live \
+                  mutant and the mutants it reaches, `ACTIVE_VAR` and `REACH_VAR` of \
+                  cargo-gamma-rt, which `GAMMA_VARIABLES` in `xtask/src/tidy/workspace.rs` \
+                  spells.",
         detail: "Reads every string literal and identifier, at any depth and in macro bodies, \
                  and reports one that contains either name. A test that read them could tell \
                  each mutant from the baseline and fail on every one, so that each looks \
-                 killed. Not read: comments, so a document may name them, \
+                 killed. Not read: comments, so a document may name them, and \
                  `xtask/src/tidy/workspace.rs`, which holds the names for this rule and its \
-                 tests, and this registry, whose row names them. Not seen: a name assembled \
-                 at run time from parts.",
+                 tests. Not seen: a name built at run time from parts, with `concat!` or \
+                 `format!`.",
         reference: "ADR-20261204-1926",
     },
     Rule {

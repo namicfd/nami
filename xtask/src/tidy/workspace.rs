@@ -5,6 +5,11 @@
 //! ratchet runs, workspace cases in `xtask/fixtures/workspace/` for the budget and the density,
 //! and tidy fixtures for snapshot drafts. The density's threshold and counting stay in the core
 //! (`assertions.rs`).
+//!
+//! Known limit of `gamma-variable`: it reads the names of cargo-gamma's variables as they are
+//! written, in a string literal or an identifier, so a name built at run time from parts, with
+//! `concat!` or `format!`, passes it. Only a deliberate act builds one, which review sees
+//! (ADR-20261202-1638).
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -278,12 +283,11 @@ pub(crate) fn snapshot_draft_violation(relative: &Path) -> Violation {
 /// live and which it reaches (`ACTIVE_VAR` and `REACH_VAR` of cargo-gamma-rt 0.8.0).
 const GAMMA_VARIABLES: [&str; 2] = ["GAMMA_ACTIVE", "GAMMA_REACH"];
 
-/// The files that may name [`GAMMA_VARIABLES`]: this one, which holds them and tests the rule
-/// that refuses them elsewhere, and the registry, whose row for the rule says what it refuses.
-const GAMMA_VARIABLES_HOMES: [&str; 2] =
-    ["xtask/src/tidy/workspace.rs", "xtask/src/tidy/registry.rs"];
+/// The one file that may name [`GAMMA_VARIABLES`]: this one, which holds them and tests the
+/// rule that refuses them elsewhere.
+const GAMMA_VARIABLES_HOME: &str = "xtask/src/tidy/workspace.rs";
 
-/// `gamma-variable`: no Rust source but [`GAMMA_VARIABLES_HOMES`] names cargo-gamma's
+/// `gamma-variable`: no Rust source but [`GAMMA_VARIABLES_HOME`] names cargo-gamma's
 /// environment variables, in a string literal or an identifier, at any depth, macro bodies
 /// included (ADR-20261204-1926). A test that read them could tell each mutant from the
 /// baseline and fail on every mutant, so that each looks killed with nothing tested. Comments
@@ -291,7 +295,7 @@ const GAMMA_VARIABLES_HOMES: [&str; 2] =
 /// the `parse` rule reports it.
 pub(crate) fn gamma_variable_violations(path: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
-    if GAMMA_VARIABLES_HOMES.iter().any(|home| path == Path::new(home)) {
+    if path == Path::new(GAMMA_VARIABLES_HOME) {
         return violations;
     }
     let Ok(stream) = text.parse::<TokenStream>() else {
