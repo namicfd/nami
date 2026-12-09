@@ -355,16 +355,12 @@ fn proposed_fix(pull: u32, author: &str) -> String {
          UTC minute: its file name, its `# ADR-…:` title and every reference \
          (ADR-20261128-1856). Push to #{pull}'s branch, add `Fixes #<this issue>` to #{pull}'s \
          description, and add #{pull} to the merge queue again. If #{pull} passes as it is, \
-         re-queue it the same way. If the `ratchet` job gave no verdict because its carried \
-         mutation evidence observed another rule-path diff, another rule PR changed the same \
-         files first: the rebase and push are the fix, since they make the ratchet observe \
-         #{pull} on the new base; re-running the workflow does not help. A push dismisses an \
-         approval, so if #{pull} changes protected paths, it needs the code owner again. Keep \
-         the claim: this issue closes when #{pull} merges, or when a human closes it. While \
-         #{pull} is open and says `Fixes #<this issue>`, queued or not, its fix is in flight: \
-         take no new work from this issue and push nothing to #{pull}. A claim on this issue is \
-         stale only if #{pull} has had no push since the claim and does not say `Fixes #<this \
-         issue>`.\n"
+         re-queue it the same way. A push dismisses an approval, so if #{pull} changes protected \
+         paths, it needs the code owner again. Keep the claim: this issue closes when #{pull} \
+         merges, or when a human closes it. While #{pull} is open and says `Fixes #<this \
+         issue>`, queued or not, its fix is in flight: take no new work from this issue and push \
+         nothing to #{pull}. A claim on this issue is stale only if #{pull} has had no push \
+         since the claim and does not say `Fixes #<this issue>`.\n"
     )
 }
 
