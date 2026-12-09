@@ -41,6 +41,7 @@ use syn::visit::{self, Visit};
 use syn::{Attribute, Lit};
 
 use super::{GROUPS_MAX, sequences};
+use crate::tidy::nesting;
 
 /// The name of the module that a file itself is: no module identifier can spell it, so the
 /// place of a file's own gates differs from that of any module's, an inline `mod file` included.
@@ -132,7 +133,7 @@ pub(crate) fn model(files: &[(String, String)]) -> Model {
     let parsed: Vec<(&str, Source<'_>, syn::File)> = files
         .iter()
         .filter_map(|(path, text)| {
-            let file = syn::parse_file(text).ok()?;
+            let file = nesting::parse_file(text).ok()?;
             Some((path.as_str(), Source::new(text), file))
         })
         .collect();

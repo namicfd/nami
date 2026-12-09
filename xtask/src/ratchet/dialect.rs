@@ -38,6 +38,8 @@ use std::path::Path;
 
 use proc_macro2::{TokenStream, TokenTree};
 
+use crate::tidy::nesting;
+
 /// The names of the registry's tables of rules and bans.
 ///
 /// Rule code may not bind these names, nor import or name them from anywhere but the registry
@@ -144,7 +146,7 @@ fn parse(relative: &str, text: &str) -> Result<syn::File, String> {
     {
         return Err(outside(relative, &format!("the raw identifier `{raw}`")));
     }
-    syn::parse_file(text).map_err(|error| format!("{relative} does not parse: {error}"))
+    nesting::parse_file(text).map_err(|error| format!("{relative} does not parse: {error}"))
 }
 
 /// True for a doc comment, which is `#[doc = "..."]`.
@@ -691,5 +693,22 @@ mod tests {
             let error = library_with("ratchet-lints-module", &files, str::to_owned).unwrap_err();
             assert!(error.contains(reason), "{extra}: {error}");
         }
+    }
+
+    /// A type of 600 nested generic arguments, `V<V<…u8…>>`: twice the depth at which `syn`'s
+    /// parser overflows a test thread's 2 MiB stack.
+    fn too_deep() -> String {
+        format!("type T = {}u8{};\n", "V<".repeat(600), ">".repeat(600))
+    }
+
+    // Goal: a file of the dialect nested too deep for `syn` is outside the dialect, with an
+    // error that names the depth, not a stack overflow that aborts the ratchet.
+    #[test]
+    fn a_file_too_deep_for_syn_does_not_parse() {
+        let Err(refused) = super::parse("lints/src/deep.rs", &too_deep()) else {
+            panic!("a file too deep for syn is refused");
+        };
+        assert!(refused.starts_with("lints/src/deep.rs does not parse: "), "{refused}");
+        assert!(refused.contains("levels deep, more than the 512"), "{refused}");
     }
 }

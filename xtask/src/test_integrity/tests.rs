@@ -1,9 +1,9 @@
 //! The acceptance tests of `test-integrity` (ADR-0033, point 7; ADR-20261202-1021;
 //! ADR-20261202-2046), each case named as the plan's `test-integrity` section lists it.
 
-use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::{fs, slice};
 
 use super::compare::{compare, packages};
 use super::model::model;
@@ -951,4 +951,127 @@ fn a_base_larger_than_a_pipe_is_read() {
         .enumerate()
         .all(|(index, text)| text.starts_with(&format!("pub fn f{index}()")));
     assert!(in_order, "each text is its own blob's, in order");
+}
+
+/// A new test with the allowed Miri skip on its second line: a gated test that needs the label,
+/// and a `miri` that only a parse of the file exempts from the forbidden forms.
+const GATED: &str = "#[test]\n#[cfg_attr(miri, ignore = \"too slow\")]\nfn a() {}\n";
+
+/// A file of `items`, then a line with a type of 600 nested generic arguments, `V<V<…u8…>>`:
+/// twice the depth at which `syn`'s parser overflows a test thread's 2 MiB stack.
+fn too_deep_after(items: &str) -> String {
+    format!("{items}type T = {}u8{};\n", "V<".repeat(600), ">".repeat(600))
+}
+
+/// A file whose first three lines are [`GATED`], and whose fourth line is too deep for `syn`.
+fn too_deep() -> String {
+    too_deep_after(GATED)
+}
+
+// Goal: a file nested too deep for `syn` is one that the check cannot parse, not a stack
+// overflow that aborts it: the models leave it out, with the gated test in it, the forbidden
+// forms are still found on its tokens, its Miri skip among them since no parse exempts it, and
+// the change to it needs the label, with a message that names the depth.
+#[test]
+fn a_file_too_deep_for_syn_is_one_that_does_not_parse() {
+    let deep = too_deep();
+    assert!(!compared_trees(&[], &[(PATH, GATED)]).is_empty(), "the gated test alone is found");
+    assert_eq!(compared_trees(&[], &[(PATH, &deep)]), compared_trees(&[], &[]), "left out");
+    let forbidden = super::forbidden::rust_findings(PATH, &deep);
+    let lines: Vec<u32> = forbidden.iter().map(|finding| finding.line).collect();
+    assert_eq!(super::forbidden::rust_findings(PATH, GATED), [], "the parsed skip is exempt");
+    assert_eq!(lines, [2], "the `miri` on the second line, which no parse exempts");
+    let found = super::unparsed(&[], &[(PATH.to_owned(), deep)]);
+    let [finding] = found.as_slice() else {
+        panic!("one finding for the file, not {found:?}");
+    };
+    assert_eq!(finding.lift, Lift::Label, "the label lifts it");
+    assert_eq!(finding.line, 4, "the line of the type");
+    assert!(finding.message.contains("levels deep, more than the 512"), "{}", finding.message);
+}
+
+/// The one finding of `found`, at the third line, where the base's text is too deep, which a
+/// code owner's label lifts and whose message names the base's text, its line and the depth.
+fn one_base_finding(case: &str, found: &[Finding]) {
+    let [finding] = found else {
+        panic!("{case}: one finding for the file, not {found:?}");
+    };
+    assert_eq!((finding.path.as_str(), finding.line), (PATH, 3), "{case}: the base's line 3");
+    assert_eq!(finding.lift, Lift::Label, "{case}: the label lifts it");
+    assert!(finding.message.contains("the base's text"), "{case}: {}", finding.message);
+    assert!(finding.message.contains("at its line 3 ("), "{case}: {}", finding.message);
+    assert!(finding.message.contains("more than the 512"), "{case}: {}", finding.message);
+}
+
+// Goal: a change to a base file that the check cannot parse needs the label, whether the head
+// rewrites the file so that it parses or removes it: the base's model leaves the file out, so
+// the comparison alone misses the test that the change removes. A file that the head keeps
+// unchanged is no finding, and one that stays too deep is one finding, not two.
+#[test]
+fn a_changed_or_removed_base_file_too_deep_for_syn_needs_the_label() {
+    let deep = too_deep_after("#[test]\nfn b() {}\n");
+    let shallow = "pub fn c() {}\n";
+    assert_eq!(compared_trees(&[(PATH, &deep)], &[(PATH, shallow)]), [], "the models miss it");
+    let base = [(PATH.to_owned(), deep.clone())];
+    one_base_finding(
+        "rewritten",
+        &super::unparsed(&base, &[(PATH.to_owned(), shallow.to_owned())]),
+    );
+    one_base_finding("removed", &super::unparsed(&base, &[]));
+    assert_eq!(super::unparsed(&base, &base), [], "an unchanged file is no finding");
+    let deeper = [(PATH.to_owned(), too_deep_after("#[test]\nfn d() {}\n"))];
+    let found = super::unparsed(&base, &deeper);
+    let [finding] = found.as_slice() else {
+        panic!("one finding for a file that stays too deep, not {found:?}");
+    };
+    assert!(finding.message.contains("new or changed file"), "the head's: {}", finding.message);
+}
+
+/// The paths of `found`, in order.
+fn paths(found: &[Finding]) -> Vec<&str> {
+    found.iter().map(|finding| finding.path.as_str()).collect()
+}
+
+// Goal: a file that the head keeps unchanged does not end the search through the others, in
+// the head or in the base, and a new file that does not lex is left to the forbidden forms,
+// whose finding no label lifts.
+#[test]
+fn unparsed_reads_past_unchanged_files_and_leaves_unlexed_ones_out() {
+    let kept = ("crates/a/src/kept.rs".to_owned(), "pub fn k() {}\n".to_owned());
+    let deep = (PATH.to_owned(), too_deep_after(""));
+    let added = super::unparsed(slice::from_ref(&kept), &[kept.clone(), deep.clone()]);
+    assert_eq!(paths(&added), [PATH], "the new file after an unchanged one");
+    let removed = super::unparsed(&[kept.clone(), deep], &[kept]);
+    assert_eq!(paths(&removed), [PATH], "the removed file after an unchanged one");
+    let unlexed = (PATH.to_owned(), "fn a() { \"\n".to_owned());
+    let lexed = super::forbidden::rust_findings(PATH, &unlexed.1);
+    let lifts: Vec<Lift> = lexed.iter().map(|finding| finding.lift).collect();
+    assert_eq!(lifts, [Lift::Never], "the forbidden forms' finding, which no label lifts");
+    assert_eq!(super::unparsed(&[], &[unlexed]), [], "left to the forbidden forms");
+}
+
+// Goal: in a file that the check cannot parse, a finding on `miri` says that the allowed skip
+// is exempt only in a file that the check can parse, and why it cannot parse this one, for the
+// identifier in an attribute and for a token in `crates/` alike; in a file that parses, the
+// finding says only where `miri` may stand.
+#[test]
+fn a_miri_finding_in_a_file_too_deep_says_that_the_skip_needs_a_parse() {
+    let needs_parse = "exempt only in a file that the check can parse";
+    let messages = |text: &str| -> Vec<String> {
+        let found = super::forbidden::rust_findings(PATH, text);
+        found.into_iter().map(|finding| finding.message).collect()
+    };
+    let skip = messages(&too_deep());
+    let named = messages(&too_deep_after("pub const M: &str = \"miri\";\n"));
+    assert_eq!((skip.len(), named.len()), (1, 1), "one finding in each file");
+    for message in skip.iter().chain(&named) {
+        assert!(message.contains(needs_parse), "{message}");
+        assert!(message.contains("more than the 512"), "names the parse's error: {message}");
+    }
+    assert!(named[0].starts_with("a token in `crates/` names Miri"), "{}", named[0]);
+    let parsed = messages("#[cfg(miri)]\nfn a() {}\n");
+    let [message] = parsed.as_slice() else {
+        panic!("one finding in a file that parses, not {parsed:?}");
+    };
+    assert!(!message.contains(needs_parse), "a file that parses: {message}");
 }

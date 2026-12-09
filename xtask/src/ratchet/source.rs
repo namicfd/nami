@@ -22,6 +22,7 @@ use syn::{Expr, ExprArray, Lit};
 
 use super::{Check, Finding, Reason, Step, Tools, Verdict, dialect};
 use crate::tidy::lints::DylintLint;
+use crate::tidy::nesting;
 
 /// The rule registry, relative to the root.
 pub const REGISTRY: &str = "xtask/src/tidy/registry.rs";
@@ -94,7 +95,7 @@ impl Registry {
 /// not written as a literal.
 pub fn parse_registry(text: &str) -> Result<Registry, String> {
     let file =
-        syn::parse_file(text).map_err(|error| format!("{REGISTRY} does not parse: {error}"))?;
+        nesting::parse_file(text).map_err(|error| format!("{REGISTRY} does not parse: {error}"))?;
     let mut registry = Registry::default();
     let mut tables = 0_u32;
     for item in &file.items {
@@ -139,7 +140,7 @@ pub fn parse_registry(text: &str) -> Result<Registry, String> {
 ///
 /// The text does not parse.
 pub fn parse_spanned(text: &str) -> Result<(String, syn::File), syn::Error> {
-    let shebang = syn::parse_file(text)?.shebang;
+    let shebang = nesting::parse_file(text)?.shebang;
     let spanned = blank_shebang(text, shebang.as_deref());
     let file = syn::parse_str::<syn::File>(&spanned)?;
     assert_eq!(spanned.len(), text.len(), "the spanned text keeps every byte offset");
@@ -835,5 +836,25 @@ mod tests {
         assert_eq!(unchanged, Vec::<String>::new(), "no new rule");
         fs::remove_file(head.join(super::REGISTRY)).unwrap();
         assert_eq!(super::new_rules_without_cases(&base, &head).unwrap(), Vec::<String>::new());
+    }
+
+    /// A type of 600 nested generic arguments, `V<V<…u8…>>`: twice the depth at which `syn`'s
+    /// parser overflows a test thread's 2 MiB stack.
+    fn too_deep() -> String {
+        format!("type T = {}u8{};\n", "V<".repeat(600), ">".repeat(600))
+    }
+
+    // Goal: a registry or a rule file nested too deep for `syn` is one that does not parse, an
+    // error that names the depth, not a stack overflow that aborts the ratchet.
+    #[test]
+    fn a_file_too_deep_for_syn_does_not_parse() {
+        let deep = too_deep();
+        let registry = parse_registry(&deep).expect_err("the registry is refused");
+        assert!(registry.starts_with("xtask/src/tidy/registry.rs does not parse: "), "{registry}");
+        assert!(registry.contains("levels deep, more than the 512"), "{registry}");
+        let Err(spanned) = super::parse_spanned(&deep) else {
+            panic!("a file too deep for syn is refused");
+        };
+        assert!(spanned.to_string().contains("levels deep, more than the 512"), "{spanned}");
     }
 }
