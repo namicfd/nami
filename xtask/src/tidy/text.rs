@@ -1676,12 +1676,19 @@ fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<
 /// What is wrong with a step that mints the CI app's token, from its `script` and the keys of
 /// its `env:`, or `None`. The step sets `NAMI_AGENT_APP: ci`, runs one allowed `cargo xtask`
 /// command with the permissions allowed for it, and runs no program but the mint, `rm`,
-/// `export`, `trap` and `echo`.
+/// `export`, `trap` and `echo`. The `cargo xtask` command is read only from a command whose
+/// program is `cargo` ([`command_segments`]), so the words of an `echo` name none.
 fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<String> {
     let allowed = [("queue failed", r#"{"issues":"write"}"#)];
     let value = |key: &str| vars.iter().find(|entry| entry.key == key).map(|entry| entry.value);
     let words: Vec<&str> = script.iter().flat_map(|line| line.split_whitespace()).collect();
-    let commands = xtask_commands(&words);
+    let segments: Vec<String> = script.iter().flat_map(|line| command_segments(line)).collect();
+    let commands: Vec<String> = segments
+        .iter()
+        .map(|segment| segment.split_whitespace().collect::<Vec<&str>>())
+        .filter(|command| command.first() == Some(&"cargo"))
+        .flat_map(|command| xtask_commands(&command))
+        .collect();
     let permissions = value("NAMI_AGENT_PERMISSIONS");
     let is_allowed = allowed
         .iter()
