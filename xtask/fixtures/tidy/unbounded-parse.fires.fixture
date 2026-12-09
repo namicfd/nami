@@ -71,3 +71,9 @@ pub fn through_trait(input: syn::parse::ParseStream<'_>) -> bool {
 pub fn returned(input: syn::parse::ParseStream<'_>) -> syn::Result<syn::File> {
     input.parse()
 }
+
+type Parsed = syn::Result<syn::File>;
+
+pub fn wrapped_return(input: syn::parse::ParseStream<'_>) -> syn::Result<syn::File> {
+    Ok(std::convert::identity(dbg!(input.parse()?)))
+}
