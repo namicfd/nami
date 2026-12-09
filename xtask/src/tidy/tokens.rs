@@ -241,7 +241,10 @@ pub(crate) struct Alias<'ast> {
 }
 
 /// A type that `kernel-shape` reads: the module inside the file whose names it uses, and the
-/// types that the type parameters in it stand for, each read from where it was written.
+/// types that the type parameters in it stand for, each read from where it was written. Each
+/// alias read through nests the readings one deeper, and [`aliased`] reads none past the cap.
+///
+/// Nesting depth capped by `OUTPUT_TYPE_STEPS_MAX`.
 #[derive(Clone)]
 struct Reading<'ast> {
     /// The type.
@@ -250,6 +253,8 @@ struct Reading<'ast> {
     module: Vec<String>,
     /// Each type parameter of the alias it was written in, with the type it stands for.
     bindings: Vec<(String, Reading<'ast>)>,
+    /// How many aliases were read through to reach it: its bindings nest at most this deep.
+    depth: u32,
 }
 
 /// True if `written`, a parameter's type in `module`, is a kernel's output: a mutable reference
@@ -263,7 +268,7 @@ pub(crate) fn is_mutable_float_slice<'ast>(
     module: &[String],
     aliases: &BTreeMap<String, Alias<'ast>>,
 ) -> bool {
-    let mut outer = Reading { written, module: module.to_vec(), bindings: Vec::new() };
+    let mut outer = Reading { written, module: module.to_vec(), bindings: Vec::new(), depth: 0 };
     let mut steps = 0_u32;
     for _ in 0..OUTPUT_TYPE_STEPS_MAX {
         let Some(named) = aliased(&outer, aliases) else {
@@ -291,7 +296,7 @@ pub(crate) fn is_mutable_float_slice<'ast>(
             break;
         }
     }
-    let is_alias = aliased(&element, aliases).is_some();
+    let is_alias = element.depth < OUTPUT_TYPE_STEPS_MAX && aliased(&element, aliases).is_some();
     assert!(!(stopped && is_alias), "the walk stops early only at a type that is no alias");
     let syn::Type::Path(element_path) = element.written else {
         return false;
@@ -311,6 +316,8 @@ fn aliased<'ast>(
     reading: &Reading<'ast>,
     aliases: &BTreeMap<String, Alias<'ast>>,
 ) -> Option<Reading<'ast>> {
+    let cap = OUTPUT_TYPE_STEPS_MAX;
+    assert!(reading.depth < cap, "fewer than {cap} aliases are read through before this one");
     let syn::Type::Path(path) = reading.written else {
         return None;
     };
@@ -345,7 +352,8 @@ fn aliased<'ast>(
     });
     let bound = |written| Reading { written, ..reading.clone() };
     let bindings = alias.parameters.iter().cloned().zip(types.map(bound)).collect();
-    Some(Reading { written: alias.aliased, module: alias.module.clone(), bindings })
+    let depth = reading.depth + 1;
+    Some(Reading { written: alias.aliased, module: alias.module.clone(), bindings, depth })
 }
 
 /// True if `tree` is the punctuation `character`.

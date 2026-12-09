@@ -5016,6 +5016,9 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(kernel(local), NONE, "an alias inside a body is local to it");
         let generic = "type R<T> = [T];\ntype W<U> = R<U>;\nfn a(y: &mut W<f64>) {}";
         assert_eq!(kernel(generic), ["kernel-shape"], "a generic alias, its parameter bound");
+        let deep = "type A=B;type B=C;type C=D;type D=E;type E=F;type F=G;type G=H;type H=I;\
+                    type I=J;type J=[f64];fn a(y: &mut A) {}";
+        assert_eq!(kernel(deep), NONE, "no more than eight aliases are read through");
         let paths = "mod t {\npub type O = [f64];\n}\nfn a(y: &mut t::O) {}\nmod u {\n\
                      fn b(y: &mut super::t::O) {}\nfn c(y: &mut O) {}\n}";
         assert_eq!(kernel(paths), ["kernel-shape"; 2], "a path from the module, not a bare name");
