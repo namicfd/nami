@@ -79,9 +79,9 @@ impl Drop for Scratch {
     /// when that walk failed. Each failure is reported, not raised: a directory left below the
     /// platform's temporary directory harms no result.
     fn drop(&mut self) {
-        let opened = make_writable(&self.root);
+        let writable = make_writable(&self.root);
         let removed = fs::remove_dir_all(&self.root);
-        for error in [opened.err(), removed.err()].into_iter().flatten() {
+        for error in [writable.err(), removed.err()].into_iter().flatten() {
             eprintln!("warning: cannot remove {}: {error}", self.root.display());
         }
     }
@@ -185,7 +185,7 @@ mod tests {
     }
 
     // Goal: the scratch directory holds `real/` and the link `tmp` to it, which resolves to
-    // another path; dropping it removes it, a file in a read-only directory included.
+    // another path; dropping it removes it, a file in a directory of mode 000 included.
     #[test]
     fn scratch_links_to_real_and_goes_when_dropped() {
         let parent = parent("scratch-links");
@@ -206,7 +206,8 @@ mod tests {
     }
 
     // Goal: each scratch directory is fresh: a second one below the same parent takes another
-    // name, and a parent that does not exist is an error, not a panic.
+    // name, a parent that does not exist is an error, not a panic, and so is a relative
+    // parent, an `InvalidInput` error.
     #[test]
     fn scratch_directories_are_fresh() {
         let parent = parent("scratch-fresh");
