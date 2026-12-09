@@ -62,7 +62,7 @@
 # generated rule list. They have no owner: a PR that changes only these merges once the
 # required `ratchet` check proves that it only tightens (ADR-0022). The last matching line
 # wins, so these lines stay last. They must be what `flipped_codeowners` in
-# `xtask/src/ratchet/scope.rs` appends; tests in `xtask/src/pr.rs` check it.
+# `xtask/src/ratchet/scope.rs` appends; tests in `xtask/src/pull_request.rs` check it.
 /docs/RULES.md
 /lints/src/
 /lints/ui/
