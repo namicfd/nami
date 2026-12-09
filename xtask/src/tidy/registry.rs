@@ -963,19 +963,24 @@ pub const RULES: &[Rule] = &[
                  argument, with `::<_>` or with a `macro_rules!` fragment such as `::<$t>`, \
                  each may parse a whole file. Also reports a path that ends in `File::parse`, \
                  as in `Parser::parse_str(syn::File::parse, text)`, a qualified path \
-                 `<syn::File>::parse` or `<syn::File as Parse>::parse`, and a method \
-                 `parse::<syn::File>()`, the type ending in `File`. Reads the paths in a \
-                 macro's arguments too, as an expression's paths that start at `syn`, or at a \
-                 `File` that no `::` precedes. Also reports a `use` of `syn::parse_file`, \
-                 `syn::parse_str` or `syn::parse2`, alone, in a group or renamed, and of \
-                 `syn::*`, and a rename of `syn::File`, by `use syn::File as ..` or by a \
-                 `type` alias of `syn::File` or `File`. Only `tidy/nesting.rs`, the bound \
-                 itself, may: the ratchet's spanned parse and tidy's reading of a macro's \
-                 tokens go through its functions. Not seen, and for review: a parse through \
-                 `syn` under another name, a method or qualified path in a macro's arguments, \
-                 `syn::parse::Parser` with a parser other than `File::parse` that reads a \
-                 file, such as a closure, or an import from a group inside a group, as in \
-                 `use syn::{{parse_file}};`.",
+                 `<syn::File>::parse` or `<syn::File as Parse>::parse`, a method \
+                 `parse::<syn::File>()`, the type ending in `File` or a fragment, and a \
+                 `let` whose type mentions `File` and whose value calls a method `parse` \
+                 without a turbofish or with `::<_>`, as in `let file: syn::File = \
+                 input.parse()?;`. Reads a macro's arguments too, as an expression's paths \
+                 that start at `syn`, or at a `File` that no `::` precedes, and its methods, \
+                 qualified paths and `let`s. Also \
+                 reports a `use` of `syn::parse_file`, `syn::parse_str` or `syn::parse2`, \
+                 alone, in a group or renamed, and of `syn::*`, and a rename of `syn::File`, \
+                 by `use syn::File as ..` or by a `type` alias of `syn::File` or `File`. Only \
+                 `tidy/nesting.rs`, the bound itself, may: the ratchet's spanned parse and \
+                 tidy's reading of a macro's tokens go through its functions. Not seen, and \
+                 for review: a parse through `syn` under another name, a method `parse` \
+                 whose type comes from elsewhere than its turbofish or the `let` that it \
+                 initializes, such as a function's return type or a later assignment, \
+                 `let file: syn::File; file = input.parse()?;`, `syn::parse::Parser` with a \
+                 parser other than `File::parse` that reads a file, such as a closure, or an \
+                 import from a group inside a group, as in `use syn::{{parse_file}};`.",
         reference: "ADR-0006",
     },
     Rule {

@@ -38,3 +38,27 @@ macro_rules! parse_as {
         syn::parse_str::<$kind>($text)
     };
 }
+
+pub fn annotated(input: syn::parse::ParseStream<'_>) -> syn::Result<syn::File> {
+    let file: syn::File = input.parse()?;
+    Ok(file)
+}
+
+pub fn wrapped(input: syn::parse::ParseStream<'_>) -> bool {
+    assert!(input.parse::<syn::File>().is_ok(), "the input parses");
+    assert!(<syn::File as syn::parse::Parse>::parse(input).is_ok(), "the input parses");
+    true
+}
+
+macro_rules! parse_input {
+    ($kind:ty, $input:expr) => {
+        $input.parse::<$kind>()
+    };
+}
+
+macro_rules! parse_into {
+    ($input:expr) => {{
+        let file: syn::File = $input.parse()?;
+        file
+    }};
+}
