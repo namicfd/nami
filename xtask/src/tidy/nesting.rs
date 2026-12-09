@@ -48,8 +48,6 @@ pub(crate) const NESTING_MAX: u32 = 512;
 pub(crate) fn parse_file(text: &str) -> syn::Result<syn::File> {
     let parsed = without_shebang(text);
     let stream: TokenStream = parsed.parse().map_err(syn::Error::from)?;
-    // `bytes` bounds the steps of the walk, not the depth, which [`NESTING_MAX`] bounds: the
-    // walk ends within `3 * bytes + 1` steps ([`nesting`]), so a larger bound is never reached.
     // #[gamma::skip(expr.increment, reason = "the walk ends before the bound on its steps")]
     bounded(stream, parsed.len())?;
     syn::parse_file(text)
@@ -64,15 +62,15 @@ pub(crate) fn parse_file(text: &str) -> syn::Result<syn::File> {
 /// A text that does not lex, that nests too deep, or that does not parse.
 pub(crate) fn parse_spanned(text: &str) -> syn::Result<syn::File> {
     let stream: TokenStream = text.parse().map_err(syn::Error::from)?;
-    // `bytes` bounds the steps of the walk, not the depth, which [`NESTING_MAX`] bounds: the
-    // walk ends within `3 * bytes + 1` steps ([`nesting`]), so a larger bound is never reached.
     // #[gamma::skip(expr.increment, reason = "the walk ends before the bound on its steps")]
     bounded(stream, text.len())?;
     syn::parse_str::<syn::File>(text)
 }
 
 /// Parses `tokens` as the items of a file, unless they nest deeper than [`NESTING_MAX`], as
-/// [`parse_file`] does for a file's text: tidy reads a macro's tokens so.
+/// [`parse_file`] does for a file's text: tidy reads a macro's tokens so. The tokens must come
+/// from lexed text, or be rebuilt from such tokens with their delimiters: the bound on the walk
+/// counts on each group printing its two delimiters, which a `Delimiter::None` group does not.
 ///
 /// # Errors
 ///
@@ -81,8 +79,6 @@ pub(crate) fn parse_tokens(tokens: TokenStream) -> syn::Result<syn::File> {
     // Printed, each token takes at least the byte that the text it was lexed from did, and a
     // doc comment more, so the length bounds the walk as the text's would.
     let bytes = tokens.to_string().len();
-    // `bytes` bounds the steps of the walk, not the depth, which [`NESTING_MAX`] bounds: the
-    // walk ends within `3 * bytes + 1` steps ([`nesting`]), so a larger bound is never reached.
     // #[gamma::skip(expr.increment, reason = "the walk ends before the bound on its steps")]
     bounded(tokens.clone(), bytes)?;
     syn::parse2::<syn::File>(tokens)
@@ -93,7 +89,8 @@ pub(crate) fn parse_tokens(tokens: TokenStream) -> syn::Result<syn::File> {
 /// too deep.
 fn bounded(stream: TokenStream, bytes: usize) -> syn::Result<()> {
     // `bytes` bounds the steps of the walk, not the depth, which [`NESTING_MAX`] bounds: the
-    // walk ends within `3 * bytes + 1` steps ([`nesting`]), so a larger bound is never reached.
+    // walk ends within `3 * bytes + 1` steps ([`nesting`]), so a larger bound is never reached,
+    // here or where a caller passes its length. Each such call carries this directive.
     // #[gamma::skip(expr.increment, reason = "the walk ends before the bound on its steps")]
     let (depth, too_deep) = nesting(stream, bytes);
     if let Some(start) = too_deep {

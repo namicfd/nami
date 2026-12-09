@@ -1194,15 +1194,25 @@ fn syn_paths(sequence: &[TokenTree]) -> Vec<syn::Path> {
             found.extend(Parser::parse2(leading, rest).ok());
         }
     }
-    assert!(found.len() <= sequence.len(), "at most one path per token");
+    let from_syn =
+        found.iter().all(|path| path.segments.first().is_some_and(|first| first.ident == "syn"));
+    assert!(from_syn, "each path starts at the `syn` that the walk found");
     found
 }
 
 /// True for `syn::parse_file`, and for `syn::parse_str`, `syn::parse2` or `syn::parse` unless
 /// its first generic argument names a type other than `File`: `syn::parse_str::<syn::File>`,
 /// and `syn::parse_str` or `syn::parse_str::<_>`, with the type left to inference, may parse
-/// the text of a whole file.
+/// the text of a whole file. Also true for a path that ends in `File::parse`, the parser that
+/// `Parser::parse_str(syn::File::parse, text)` runs on a whole file.
 fn is_unbounded_parse(path: &syn::Path) -> bool {
+    let mut reversed = path.segments.iter().rev();
+    if let (Some(last), Some(owner)) = (reversed.next(), reversed.next())
+        && last.ident == "parse"
+        && owner.ident == "File"
+    {
+        return true;
+    }
     let mut segments = path.segments.iter();
     let (Some(first), Some(last), None) = (segments.next(), segments.next(), segments.next())
     else {
@@ -1226,15 +1236,15 @@ fn is_unbounded_parse(path: &syn::Path) -> bool {
     named.path.segments.last().is_none_or(|segment| segment.ident == "File")
 }
 
-/// The spans of the imports in `tree`, the rest of a `use syn::…`, that a call by the bare name
-/// would use with the type left to inference: `parse_file`, `parse_str` and `parse2`, alone,
-/// in a group or renamed, and the glob `*`. A group inside the group is not read.
+/// The spans of the imports in `tree`, the rest of a `use syn::…`, that would let a call by the
+/// bare name parse a whole file unseen: `parse_file`, and `parse_str` and `parse2` with the type
+/// left to inference, alone, in a group or renamed, and the glob `*`. A group inside the group
+/// is not read.
 fn parse_imports(tree: &UseTree) -> Vec<Span> {
     let items: Vec<&UseTree> = match tree {
         UseTree::Group(group) => group.items.iter().collect(),
         UseTree::Path(_) | UseTree::Name(_) | UseTree::Rename(_) | UseTree::Glob(_) => vec![tree],
     };
-    let count = items.len();
     let spans: Vec<Span> = items
         .into_iter()
         .filter_map(|item| match item {
@@ -1244,7 +1254,6 @@ fn parse_imports(tree: &UseTree) -> Vec<Span> {
             UseTree::Path(_) | UseTree::Group(_) => None,
         })
         .collect();
-    assert!(spans.len() <= count, "at most one span per import");
     spans
 }
 
@@ -4575,8 +4584,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
 
     // Goal: `unbounded-parse` reports, in `xtask`'s code, `syn::parse_file` and a generic parse
     // of `syn` that may read a whole file, called or imported, but not a parse that names
-    // another type, a `parse_file` of another module, test code, the allowed files, or code
-    // outside `xtask`.
+    // another type, a `parse_file` of another module, test code, the bound's own file, or code
+    // outside `xtask`; another file of `xtask` is not exempt.
     #[test]
     fn unbounded_parse_rule_fires_on_a_whole_file_parse_in_xtask() {
         let rule = ["unbounded-parse"];
@@ -4589,6 +4598,11 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(called("syn::parse_str(t)"), rule, "the type left to inference");
         assert_eq!(called("syn::parse_str::<_>(t)"), rule, "the type inferred from `_`");
         assert_eq!(called("syn::parse2::<File, Extra>(t)"), rule, "the first argument counts");
+        let parser = "Parser::parse_str(syn::File::parse, t)";
+        assert_eq!(called(parser), rule, "the parser of a whole file");
+        assert_eq!(called("Parser::parse_str(File::parse, t)"), rule, "`File` imported");
+        assert_eq!(called("Parser::parse_str(syn::Expr::parse, t)"), NONE, "another parser");
+        assert_eq!(called("Parser::parse_str(File::read, t)"), NONE, "another function");
         assert_eq!(xtask("fn a() { let _ = [\"\"].map(syn::parse_file); }"), rule, "passed");
         assert_eq!(xtask("use syn::parse_file;"), rule, "an import");
         assert_eq!(xtask("use syn::{Expr, parse_str};"), rule, "an import in a group");

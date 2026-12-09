@@ -17,3 +17,7 @@ pub fn attributes(text: &str) -> Result<usize, syn::Error> {
 pub fn parses(text: &str) -> bool {
     matches!(syn::parse_str::<_>(text), Ok(syn::File { .. }))
 }
+
+pub fn statements(text: &str) -> bool {
+    syn::parse::Parser::parse_str(syn::File::parse, text).is_ok()
+}

@@ -960,15 +960,18 @@ pub const RULES: &[Rule] = &[
                  `syn::parse_file`, and `syn::parse_str`, `syn::parse2` or `syn::parse` unless \
                  their first generic argument names a type other than `File`: with \
                  `::<syn::File>`, or with the type left to inference, without a generic \
-                 argument or with `::<_>`, each may parse a whole file. Reads them in a macro's \
-                 arguments too, as an expression's paths. Also reports a `use` of \
-                 `syn::parse_file`, `syn::parse_str` or `syn::parse2`, alone, in a group or \
-                 renamed, and of `syn::*`. Only `tidy/nesting.rs`, the bound itself, may: the \
-                 ratchet's spanned parse and tidy's reading of a macro's tokens go through its \
-                 functions. Not seen, and for review: a parse through `syn` under another \
-                 name, through `syn::File::parse` or `<syn::File as Parse>::parse`, through \
-                 `syn::parse::Parser`, or imported from a group inside a group, as in \
-                 `use syn::{{parse_file}};`.",
+                 argument or with `::<_>`, each may parse a whole file. Also reports a path \
+                 that ends in `File::parse`, as in `Parser::parse_str(syn::File::parse, text)`. \
+                 Reads these in a macro's arguments too, as the paths of an expression that \
+                 start at `syn`. Also reports a `use` of `syn::parse_file`, `syn::parse_str` \
+                 or `syn::parse2`, alone, in a group or renamed, and of `syn::*`. Only \
+                 `tidy/nesting.rs`, the bound itself, may: the ratchet's spanned parse and \
+                 tidy's reading of a macro's tokens go through its functions. Not seen, and for \
+                 review: a parse through `syn` under another name, through \
+                 `<syn::File as Parse>::parse`, through `File::parse` in a macro's arguments \
+                 without `syn::` before it, through `syn::parse::Parser` with a parser other \
+                 than `File::parse` that reads a file, as `input.parse::<syn::File>()` does, or \
+                 imported from a group inside a group, as in `use syn::{{parse_file}};`.",
         reference: "ADR-0006",
     },
     Rule {
