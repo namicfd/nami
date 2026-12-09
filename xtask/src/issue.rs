@@ -395,9 +395,9 @@ impl<'arguments> DecideOptions<'arguments> {
 
 /// Posts `record` on issue `number`, then removes `needs-decision`, if the removal will count
 /// (ADR-0021, point 7). Before it posts, it refuses unless the decider is a code owner, the
-/// issue is [`decidable`], [`trust::bot_owns_label`] holds, and the decision does not predate
-/// the question. After it posts, it [`answers`] on fresh label events and comments, and removes
-/// the label only if the posted comment is the record that counts.
+/// issue is [`decidable`] by the edits read after it, [`trust::bot_owns_label`] holds, and the
+/// decision does not predate the question. After it posts, it [`answers`] on fresh label events and
+/// comments, and removes the label only if the posted comment is the record that counts.
 fn decide(
     number: u32,
     record: &Record,
@@ -412,7 +412,9 @@ fn decide(
         ));
     }
     let found = github.issue(number)?;
-    decidable(&found, trust)?;
+    // After the issue, so that they vouch for its title and body as read.
+    let edits = github.edits(&found, &[])?;
+    decidable(&found, &edits, trust)?;
     let events = github.label_events(number)?;
     let added = trust::bot_owns_label(&found, &events)
         .map_err(|why| format!("#{number}: {why} (ADR-0021, point 7)"))?;
@@ -496,10 +498,16 @@ fn not_counted(number: u32, record: &Record, posted: &Comment, why: &str) -> Str
 }
 
 /// Why `decide` may not touch `found`, if it may not: an issue that agents may not read, one
-/// that a human opened, a merge-queue failure, or one without `needs-decision`.
-fn decidable(found: &Issue, trust: &Trust) -> Result<(), String> {
+/// whose title or body was last changed by anyone but its author or a code owner, or changed
+/// since it was read, as `edits` say ([`trust::edited`]), one that a human opened, a
+/// merge-queue failure, or one without `needs-decision`. The title tells a merge-queue failure,
+/// so it is judged only once the edits vouch for it.
+fn decidable(found: &Issue, edits: &Edits, trust: &Trust) -> Result<(), String> {
     let number = found.number;
     if let Some(reason) = trust::refused(found, trust) {
+        return Err(reason);
+    }
+    if let Some(reason) = trust::edited(found, edits, trust) {
         return Err(reason);
     }
     if found.author != BOT_LOGIN {
@@ -702,7 +710,8 @@ mod tests {
     /// or at 2026-11-26T09:00:00Z if that is empty, and lists them after `comments` and before
     /// `racing`, which another session posts in the same second. It refuses to remove a label
     /// if asked to. Once something is posted, `meanwhile` label events follow `events`: another
-    /// hand on the label while the record was posted.
+    /// hand on the label while the record was posted. It logs each read, by its method's name,
+    /// in `reads`.
     #[derive(Default)]
     struct Fake {
         issues: Vec<Issue>,
@@ -719,6 +728,7 @@ mod tests {
         /// Who edited the issue and its comments, or why that cannot be read; `None` for
         /// nobody.
         edits: Option<Result<Edits, String>>,
+        reads: RefCell<Vec<&'static str>>,
     }
 
     /// The edits of an issue and its `comments` that nobody edited.
@@ -734,6 +744,25 @@ mod tests {
     }
 
     impl Fake {
+        /// Whether the edits were read, and each of `texts`, the methods that read the texts
+        /// they vouch for, was read, the last time before the first read of the edits: reading
+        /// the edits first, or a text again after them, fails a test.
+        fn reads_edits_after(&self, texts: &[&str]) -> bool {
+            let reads = self.reads.borrow();
+            let Some(edits) = reads.iter().position(|read| *read == "edits") else {
+                return false;
+            };
+            let last = |text: &&str| reads.iter().rposition(|read| read == text);
+            texts.iter().all(|text| last(text).is_some_and(|index| index < edits))
+        }
+
+        /// The comments, the posted ones, and the racing ones, without logging a read.
+        fn every_comment(&self) -> Vec<Comment> {
+            let posted_bodies = self.posted.borrow();
+            let posted = posted_bodies.iter().map(|(_, body)| self.posted_comment(body));
+            self.comments.iter().cloned().chain(posted).chain(self.racing.clone()).collect()
+        }
+
         fn posted_comment(&self, body: &str) -> Comment {
             let time =
                 if self.posted_at.is_empty() { "2026-11-26T09:00:00Z" } else { self.posted_at };
@@ -744,30 +773,34 @@ mod tests {
 
     impl GitHub for Fake {
         fn issue(&self, number: u32) -> Result<Issue, String> {
+            self.reads.borrow_mut().push("issue");
             let found = self.issues.iter().find(|issue| issue.number == number);
             found.cloned().ok_or_else(|| format!("no #{number}"))
         }
 
         fn open_issues(&self) -> Result<Vec<Issue>, String> {
+            self.reads.borrow_mut().push("open_issues");
             Ok(self.issues.clone())
         }
 
         fn comments(&self, _number: u32) -> Result<Vec<Comment>, String> {
-            let posted_bodies = self.posted.borrow();
-            let posted = posted_bodies.iter().map(|(_, body)| self.posted_comment(body));
-            Ok(self.comments.iter().cloned().chain(posted).chain(self.racing.clone()).collect())
+            self.reads.borrow_mut().push("comments");
+            Ok(self.every_comment())
         }
 
         fn label_events(&self, _number: u32) -> Result<Vec<LabelEvent>, String> {
+            self.reads.borrow_mut().push("label_events");
             let meanwhile = if self.posted.borrow().is_empty() { &[][..] } else { &self.meanwhile };
             Ok([&self.events[..], meanwhile].concat())
         }
 
-        fn edits(&self, read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
-            match &self.edits {
+        fn edits(&self, _read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
+            let edits = match &self.edits {
                 Some(edits) => edits.clone(),
-                None => Ok(unedited(&self.comments(read.number)?)),
-            }
+                None => Ok(unedited(&self.every_comment())),
+            };
+            self.reads.borrow_mut().push("edits");
+            edits
         }
 
         fn create(&self, title: &str, body: &str, labels: &[&str]) -> Result<u32, String> {
@@ -995,6 +1028,7 @@ mod tests {
             let fake = Fake { issues, edits: edits.clone(), ..Fake::default() };
             let error = file(&draft, &plain, &fake, &trust()).expect_err("a possible duplicate");
             assert!(fake.filed.borrow().is_empty(), "nothing was filed");
+            assert!(fake.reads_edits_after(&["open_issues"]), "the edits vouch for the list");
             match expected {
                 Ok(()) => assert!(error.contains("\n  #1 Loop misses cycle\n"), "{error}"),
                 Err(reason) => {
@@ -1020,6 +1054,7 @@ mod tests {
              Body.\n\n--- comment by owner\n\nSaid.\n\n(1 comment(s) by other authors, or last \
              edited by others or not checked, left out: agents do not read them, ADR-0021)\n"
         );
+        assert!(fake.reads_edits_after(&["comments"]), "the edits vouch for the comments read");
         let quiet = Fake::default();
         let closed = Issue { is_open: false, ..issue(9, "owner", "Gap") };
         let shown = rendered(&closed, &[], &[]);
@@ -1085,6 +1120,8 @@ mod tests {
             let renamed = shown(author, body, None).expect_err("renamed by another");
             assert!(renamed.starts_with("#9's title was last changed by"), "{renamed}");
         }
+        let changed = shown(BOT_LOGIN, Some(Editor::Changed), None).expect_err("changed");
+        assert!(changed.starts_with("#9's title changed while agents read it"), "{changed}");
         let down = Fake { edits: Some(Err("GitHub is down".to_owned())), ..Fake::default() };
         let unknown = show(&issue(9, BOT_LOGIN, "Gap"), &down, &trust());
         assert_eq!(unknown, Err("GitHub is down".to_owned()), "unknown edits refuse it");
@@ -1196,6 +1233,7 @@ mod tests {
         assert_eq!(output, "decided #9: posted the decision record and removed `needs-decision`\n");
         assert_eq!(*fake.posted.borrow(), [(9, record.render())]);
         assert_eq!(*fake.removed.borrow(), [(9, "needs-decision".to_owned())]);
+        assert!(fake.reads_edits_after(&["issue"]), "the edits vouch for the issue read");
 
         let untrusted = Issue { author: "outsider".to_owned(), ..waiting(9) };
         let owners = Issue { number: 6, author: "owner".to_owned(), ..waiting(6) };
@@ -1222,6 +1260,34 @@ mod tests {
         assert!(error.contains("posted the decision record on #9, but cannot remove"), "{error}");
         assert!(error.contains("GitHub refused"), "{error}");
         assert_eq!(refusing.posted.borrow().len(), 1, "the record was posted first");
+    }
+
+    // Goal: `decide` judges an issue's title, which tells a merge-queue failure, only while its
+    // author or a code owner changed it last, as read: a queue failure that an outsider renamed
+    // to an ordinary title is refused, and so is a title that changed while it was read, or
+    // whose edits cannot be read; a code owner's rename is decided.
+    #[test]
+    fn decide_refuses_an_issue_that_others_renamed() {
+        let record = decide_options("owner").record("Do it.").unwrap();
+        let renamed = |editor: Editor| {
+            let edits = Edits { title: Some(editor), body: None, comments: Vec::new() };
+            Fake { edits: Some(Ok(edits)), ..on_nine(labelled(BOT_LOGIN, 8)) }
+        };
+        let owners = renamed(Editor::Login("owner".to_owned()));
+        assert!(decide(9, &record, &owners, &trust()).is_ok(), "a code owner's rename");
+        let unreadable = Fake {
+            edits: Some(Err("cannot read who edited #9".to_owned())),
+            ..on_nine(labelled(BOT_LOGIN, 8))
+        };
+        for (fake, expected) in [
+            (renamed(Editor::Login("outsider".to_owned())), "#9's title was last changed by"),
+            (renamed(Editor::Changed), "#9's title changed while agents read it"),
+            (unreadable, "cannot read who edited #9"),
+        ] {
+            let error = decide(9, &record, &fake, &trust()).expect_err("refused");
+            assert!(error.starts_with(expected), "{expected}: {error}");
+            assert!(fake.posted.borrow().is_empty(), "a refusal posts nothing");
+        }
     }
 
     // Goal: `decide` refuses before it posts anything when anyone but the bot ever touched
