@@ -264,6 +264,8 @@ where
     SystemOf<P::Combination>: VariableNames,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The buffer holds exactly PATH_BYTES (`Run::assemble`), so one byte less passes too.
+        // #[gamma::skip(expr.decrement, reason = "the buffer is PATH_BYTES long")]
         let capacity = usize::try_from(PATH_BYTES).expect("a u32 fits in usize");
         assert!(self.path.capacity() >= capacity, "the path buffer holds the longest path");
         f.debug_struct("Run")
@@ -948,7 +950,11 @@ where
         let build = BuildFields::current();
         let provenance = Provenance { build: &build, combination, different_build };
         let writer = Writer::new(provenance, &toml, &layouts);
+        // A path is at most 342 bytes (`restart_first`), and `Run`'s `Debug` checks for at
+        // least PATH_BYTES, so one byte more room changes nothing.
+        // #[gamma::skip(expr.increment, reason = "a path stays under 343 bytes")]
         let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
+        // #[gamma::skip(call_result.default, reason = "path_set returns nothing")]
         path_set(&mut path, directory, format_args!("{DIAGNOSTICS_NAME}"));
         let file = match start {
             Start::Fresh => diagnostics_create(&path)?,
@@ -1187,7 +1193,11 @@ fn restart_first<P: Problem>(
     let first = intervals.output_after(Times { reached: time, end });
     assert!(first >= number, "the restart's first output is not before the checkpoint's");
     assert!(first - number <= 1, "the restart's first output is at most the checkpoint's next");
+    // A path is at most 342 bytes: a directory under 320, a separator and a name of at most 22
+    // bytes, `output-4294967295.nami`. One byte more or less room changes nothing.
+    // #[gamma::skip(expr.decrement, expr.increment, reason = "a path stays under 343 bytes")]
     let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
+    // #[gamma::skip(call_result.default, reason = "output_path_set returns nothing")]
     output_path_set(&mut path, solver.output_directory(), first);
     if same_file(&checkpoint.path, &path)? {
         let next = intervals.output_time(first, end);
@@ -1291,6 +1301,8 @@ fn echo(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use base::index::{CellCount, CellIndex};
     use base::rows::{AxisExtent, Extents, VariableCount};
 
@@ -1298,7 +1310,7 @@ mod tests {
         Command, CommandReason, DIAGNOSTICS_NAME, Intervals, KEY_DIAGNOSTICS_INTERVAL,
         KEY_OUTPUT_INTERVAL, OUTPUT_NAME_LONGEST, OUTPUTS_MAX, PATH_BYTES, Times, arguments_parse,
         blocks_text, checkpoint_number, echo, interior_span, intervals_read, key_changed,
-        output_path_set, path_set, schema_holds_cli_keys,
+        output_path_set, path_set, same_file, schema_holds_cli_keys,
     };
     use crate::config::{Config, Input, Key, Kind};
     use crate::output::BlockLayout;
@@ -1691,5 +1703,18 @@ mod tests {
     #[test]
     fn an_echo_escapes_only_control_characters() {
         assert_eq!(echo("a\"b\\c\nd\u{7}é"), "a\"b\\c\\nd\\u{7}é");
+    }
+
+    // Goal: a checkpoint whose path cannot be resolved is refused as a read error that shows
+    // the path, its line break escaped, and says how to fix it.
+    #[test]
+    fn a_checkpoint_that_cannot_be_resolved_is_refused() {
+        let missing = Path::new("/nami-missing\ndirectory/output-00001.nami");
+        let refused = same_file(missing, "/nami-missing/output-00002.nami");
+        let error = refused.expect_err("a missing checkpoint is refused");
+        assert_eq!(error.reason, CommandReason::Read, "{}", error.message);
+        let shown = "/nami-missing\\ndirectory/output-00001.nami: ";
+        assert!(error.message.starts_with(shown), "{}", error.message);
+        assert!(error.message.ends_with(": check that it can be read"), "{}", error.message);
     }
 }

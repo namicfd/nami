@@ -647,3 +647,92 @@ fn a_step_that_fails_ends_the_restart_with_its_error() {
     assert_eq!(errors.lines().count(), 1, "one line: {errors}");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
+
+/// Replaces the first `from` in the checkpoint at `path` with `to`, which is as long, so that
+/// the data stays where it was.
+fn checkpoint_replace(path: &Path, from: &str, to: &str) {
+    assert_eq!(from.len(), to.len(), "the replacement keeps the length: {from} by {to}");
+    assert_ne!(from, to, "the replacement changes the checkpoint");
+    let mut bytes = fs::read(path).expect("the checkpoint can be read");
+    let found = bytes.windows(from.len()).position(|window| window == from.as_bytes());
+    let start = found.unwrap_or_else(|| panic!("the checkpoint holds {from}"));
+    let slot = bytes.get_mut(start..start + from.len()).expect("the match lies in the file");
+    slot.copy_from_slice(to.as_bytes());
+    fs::write(path, bytes).expect("the checkpoint can be written");
+}
+
+// Goal: a restart refuses, as one `ERROR` line that says why, before it writes an output or
+// changes the diagnostics: a `--set` of a key that the schema does not hold, a memory budget
+// that `Solver::init` refuses, a diagnostics interval of 0, a checkpoint whose recorded
+// configuration does not parse, one whose recorded schedule is refused, and one whose blocks
+// are not those its configuration makes. A restart of the same build reports no different
+// build, and the outputs record the one block as starting at the domain's first cell.
+#[test]
+fn a_restart_refuses_each_part_that_does_not_hold() {
+    let directory = scratch("parts");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path, "--set", "time.end=0.2"]);
+    let before = listing(&outputs);
+    let blocks = output_read(&outputs, 2).header.blocks;
+    let first = blocks.first().map(|block| block.first);
+    assert_eq!(first, Some([CellIndex::new(0); 3]), "the one block starts at the domain's start");
+    let diagnostics_before = diagnostics(&outputs);
+    let checkpoint = output_path(&outputs, 2);
+    let original = fs::read(&checkpoint).expect("the checkpoint can be read");
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    // A `--set` that leaves the budget as the configuration has it, for the edited checkpoints.
+    const KEPT: &str = "memory.budget_bytes=1048576";
+    let cases: [(&str, Option<(&str, &str)>, &str); 6] = [
+        ("mesh.cells_q=4", None, "`mesh.cells_q` is not a key"),
+        ("memory.budget_bytes=1", None, "memory.budget_bytes = 1 does not hold one block"),
+        ("diagnostics.step_interval=0", None, "diagnostics.step_interval = 0 is outside 1 to"),
+        (KEPT, Some(("[advection]", "[advectiox]")), "advectiox"),
+        (KEPT, Some(("step_interval = 3", "step_interval = 0")), "is damaged"),
+        (KEPT, Some(("cells_x = 32", "cells_x = 16")), "holds the blocks"),
+    ];
+    for (set, edit, problem) in cases {
+        fs::write(&checkpoint, &original).expect("the checkpoint is restored");
+        if let Some((from, to)) = edit {
+            checkpoint_replace(&checkpoint, from, to);
+        }
+        let arguments = ["restart", checkpoint_path, "--set", "time.end=0.5", "--set", set];
+        let (status, report, errors) = command(&arguments);
+        assert_eq!((status, report.as_str()), (Status::Failure, ""), "{set}, {edit:?}: refused");
+        assert!(errors.starts_with("ERROR "), "{set}, {edit:?}: {errors}");
+        assert!(errors.contains(problem), "{set}, {edit:?}: {errors}");
+        assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+        assert_eq!(listing(&outputs), before, "{set}, {edit:?}: no output is written");
+    }
+    assert_eq!(diagnostics(&outputs), diagnostics_before, "the diagnostics stay as they were");
+
+    fs::write(&checkpoint, &original).expect("the checkpoint is restored");
+    let report = reported(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+    let end = format!("; outputs in {}\n", outputs.display());
+    assert!(report.ends_with(&end), "no different build is reported: {report}");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a restart refuses a diagnostics file that is not text, as one `ERROR` line that names
+// the file and says why, and leaves the file as it was. Read as empty, it would be cut.
+#[test]
+fn a_diagnostics_file_that_is_not_text_is_refused() {
+    let directory = scratch("reopen");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path, "--set", "time.end=0.2"]);
+    let file = outputs.join("diagnostics.jsonl");
+    let named = format!("ERROR {}: ", file.display());
+    let checkpoint = output_path(&outputs, 2);
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let arguments = ["restart", checkpoint_path, "--set", "time.end=0.5"];
+    let not_text = [0xFF, b'\n'];
+    fs::write(&file, not_text).expect("the file is written");
+    let (status, _, errors) = command(&arguments);
+    assert_eq!(status, Status::Failure, "a file that is not UTF-8 is refused");
+    assert!(errors.starts_with(&named), "{errors}");
+    let fix = "valid UTF-8: check that the directory is readable and writable";
+    assert!(errors.contains(fix), "{errors}");
+    assert_eq!(fs::read(&file).expect("the file can be read"), not_text, "the file stays");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}

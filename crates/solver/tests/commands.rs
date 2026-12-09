@@ -1,15 +1,15 @@
-//! The commands `run` and `check`, driven in process through `solver::cli::execute` with a
-//! problem of this file: linear advection of a step along x.
+//! The commands `run` and `check`, driven in process through `solver::cli::execute` with the
+//! problems of this file: linear advection of a step along x, and of a uniform state.
 
 use std::path::{Path, PathBuf};
 use std::{env, fs, process};
 
 use base::index::CellIndex;
-use base::rows::{RowPosition, VariableIndex};
+use base::rows::{AxisExtent, RowPosition, VariableIndex};
 use kernels::advection::AdvectionParameters;
 use mesh::block::BlockMut;
-use solver::cli::{KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Status, execute};
-use solver::config::{Config, Key, Kind};
+use solver::cli::{KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Run, Status, execute};
+use solver::config::{Config, Input, Key, Kind};
 use solver::output;
 use solver::problem::{AdvectionDonorCellLlf, Problem};
 use solver::time_loop::{
@@ -323,6 +323,65 @@ fn a_line_break_in_user_text_stays_on_one_line() {
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
+// Goal: `run` refuses a configuration that its parser refuses, one that only `Solver::init`
+// refuses, and an output interval that only the command line refuses, each before it creates
+// the output directory, with one `ERROR` line that names the `--set` or the file and says why.
+#[test]
+fn run_reports_a_bad_config_without_running() {
+    let directory = scratch("run-bad");
+    let outputs = directory.join("outputs");
+    let file = directory.join("bad.toml");
+    let path = file.to_str().expect("the path is UTF-8");
+    let cases: [(&str, &[&str], &str, &str); 3] = [
+        ("0.25", &["--set", "mesh.cells_q=4"], "--set mesh.cells_q=4", "not a key"),
+        ("0.25", &["--set", "mesh.cells_y=4"], path, "make two axes active"),
+        ("0.0", &[], path, "output.time_interval = 0 is not positive"),
+    ];
+    for (interval, overrides, named, reason) in cases {
+        fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval }))
+            .expect("the configuration is written");
+        let arguments: Vec<&str> = ["run", path].iter().chain(overrides).copied().collect();
+        let (status, report, errors) = command(&arguments);
+        assert_eq!((status, report.as_str()), (Status::Failure, ""), "run refuses: {reason}");
+        assert!(errors.starts_with(&format!("ERROR {named}: ")), "it names {named}: {errors}");
+        assert!(errors.contains(reason), "it says why: {errors}");
+        assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+        assert!(!outputs.exists(), "run creates no output directory before it runs");
+    }
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: an output directory that cannot be created, because a file has its name, and a
+// diagnostics file that cannot be created, because a directory has its name, each end the
+// run before its first step with one `ERROR` line that names the path and says what to check.
+#[test]
+fn run_reports_a_directory_or_diagnostics_it_cannot_create() {
+    let directory = scratch("create-fails");
+    let file = directory.join("step.toml");
+    let path = file.to_str().expect("the path is UTF-8");
+    let as_file = directory.join("taken");
+    fs::write(&as_file, "").expect("a file takes the output directory's name");
+    let with_directory = directory.join("outputs");
+    let diagnostics = with_directory.join("diagnostics.jsonl");
+    fs::create_dir_all(&diagnostics).expect("a directory takes the diagnostics' name");
+    let cases = [
+        (&as_file, as_file.clone(), "check that the directory can be created"),
+        (&with_directory, diagnostics.clone(), "check that the directory is writable"),
+    ];
+    for (outputs, named, fix) in cases {
+        let values = Values { courant: "0.5", interval: "0.1" };
+        fs::write(&file, configuration(outputs, values)).expect("the configuration is written");
+        let (status, report, errors) = command(&["run", path]);
+        assert_eq!((status, report.as_str()), (Status::Failure, ""), "the run fails: {errors}");
+        let start = format!("ERROR {}: ", named.display());
+        assert!(errors.starts_with(&start), "it names {}: {errors}", named.display());
+        assert!(errors.contains(fix), "it says what to check: {errors}");
+        assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+        assert!(!outputs.join("output-00000.nami").exists(), "no output is written");
+    }
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
 // Goal: `check` of a valid configuration reports it valid on stdout and creates nothing, and
 // a missing configuration file is one `ERROR` line that names it.
 #[test]
@@ -344,5 +403,87 @@ fn check_accepts_a_valid_config_and_writes_nothing() {
     assert_eq!(status_missing, Status::Failure, "a missing file fails");
     assert!(errors_missing.starts_with(&format!("ERROR {missing_path}: ")), "{errors_missing}");
     assert_eq!(errors_missing.lines().count(), 1, "one line: {errors_missing}");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+/// Linear advection of a uniform state of 1, along every axis, so that it runs along whichever
+/// axis the configuration makes active.
+#[derive(Debug)]
+struct Uniform;
+
+impl Problem for Uniform {
+    type Combination = AdvectionDonorCellLlf;
+    type Settings = ();
+
+    const SCHEMA: &'static [Key] = &SCHEMA;
+
+    fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
+        let speed = config.float(KEY_SPEED.name);
+        assert!(speed > 0.0, "the test configurations move the state forward: {speed}");
+        Ok((AdvectionParameters { velocity: [speed; 3] }, ()))
+    }
+
+    fn initial_conditions(
+        &self,
+        _parameters: &AdvectionParameters,
+        _settings: &(),
+        block: &mut BlockMut<'_>,
+    ) {
+        assert_eq!(block.layout().variables().value(), 1, "advection has one variable");
+        let extents = block.layout().shape().extents();
+        let span = |axis: AxisExtent| 0..axis.interior.value() + 2 * axis.ghosts.value();
+        let state = block.state_mut();
+        for along_z in span(extents.along_z) {
+            for along_y in span(extents.along_y) {
+                let (along_y, along_z) = (CellIndex::new(along_y), CellIndex::new(along_z));
+                let position = RowPosition { along_y, along_z };
+                state.row_mut(VariableIndex::new(0), position).fill(1.0);
+            }
+        }
+        assert!(extents.row.interior.value() > 0, "a row has an interior cell");
+    }
+}
+
+// Goal: a run along y and one along z, the other axes of one cell each, keep the conservation
+// total of the uniform state of 1 on the unit cube, 1, in every line of diagnostics.
+#[test]
+fn a_run_along_y_or_z_keeps_its_total() {
+    let directory = scratch("axes");
+    let outputs = directory.join("outputs");
+    let file = directory.join("uniform.toml");
+    fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval: "0.1" }))
+        .expect("the configuration is written");
+    let path = file.to_str().expect("the path is UTF-8");
+    for active in ["mesh.cells_y=16", "mesh.cells_z=16"] {
+        let arguments =
+            ["run", path, "--set", "mesh.cells_x=1", "--set", active, "--set", "time.end=0.25"];
+        let (mut report, mut errors) = (Vec::new(), Vec::new());
+        let status = execute(Uniform, &arguments, &mut report, &mut errors);
+        let shown = String::from_utf8_lossy(&errors);
+        assert_eq!((status, shown.as_ref()), (Status::Success, ""), "{active}: the run succeeds");
+        let diagnostics = fs::read_to_string(outputs.join("diagnostics.jsonl"))
+            .expect("the diagnostics file is written");
+        assert!(diagnostics.lines().count() > 1, "{active}: lines are written: {diagnostics}");
+        for line in diagnostics.lines() {
+            let total: f64 = field(line, "u").parse().expect("the total is a float");
+            assert!((total - 1.0).abs() < MASS_TOLERANCE, "{active}: the total stays 1: {line}");
+        }
+    }
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+// Goal: a `Run` formats as its type, the solver, the intervals and the path buffer by name,
+// and leaves the rest out; formatting checks that the path buffer holds the longest path.
+#[test]
+fn a_run_formats_its_solver_intervals_and_path() {
+    let directory = scratch("debug");
+    let outputs = directory.join("outputs");
+    let text = configuration(&outputs, Values { courant: "0.5", interval: "0.1" });
+    let input = Input { file: "step.toml", text: &text, overrides: &[] };
+    let config = Config::parse(input, &SCHEMA).expect("the configuration parses");
+    let run = Run::init(&config, Step).expect("the run is set up");
+    let shown = format!("{run:?}");
+    assert!(shown.starts_with("Run { solver: "), "{shown}");
+    assert!(shown.contains(", intervals: Intervals { "), "{shown}");
+    assert!(shown.contains(", path: \""), "{shown}");
+    assert!(shown.ends_with(", .. }"), "the other fields are left out: {shown}");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
