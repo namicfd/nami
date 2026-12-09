@@ -5,6 +5,20 @@
 //! at a key indented by two spaces under `jobs:`, perhaps with a comment after it, the job's own
 //! keys are indented by four, and a step's command is a `run:` line or the lines of its `run: |`
 //! block. A workflow in any other shape fails these tests.
+//!
+//! Known limits: the readers follow the forms that `main`'s workflows and justfile use. A form
+//! that they do not use stays a known limit, written down here or at its reader, as the code
+//! owner decided, while a false positive is fixed. Among those that a test job is not checked
+//! through:
+//! - a shell line of a `run: |` block that starts with `- ` ends a step for [`check_vulkan`] and
+//!   [`skipping_line`], though [`steps_of`] reads the step on by its indentation;
+//! - in a step whose `working-directory:` is another workspace, such as `lints`, cargo after `cd
+//!   ..` or with `--manifest-path ../Cargo.toml` runs the root workspace's tests, but counts as
+//!   running that workspace's;
+//! - a command written with an expression, such as `run: just ${{ matrix.recipe }}`, is read as its
+//!   literal words, so the recipe is not seen;
+//! - `cargo-nextest` called directly, not through cargo, and tests that an action runs through its
+//!   `with:` inputs, are not counted.
 
 use std::ops::Range;
 use std::path::Path;
@@ -769,9 +783,10 @@ fn test_jobs_are_found_in_every_shape() {
 // matches: a recipe of the justfile that runs them (`just check`, and `check-full` after another
 // recipe), in a quoted `run:` value or before a `;`, cargo's tests with a `+<toolchain>` in a
 // subshell or against a redirection, cargo and `just` called by their paths or after a backslash,
-// cargo after a word that names cargo's path, and `--all` for `--workspace` in `lints/`. A recipe
-// that runs no tests, `--all-targets` in `lints/`, and a recipe's name in another command
-// than `just`'s are not counted.
+// cargo after a word that names cargo's path, `--all` for `--workspace` in `lints/`, and cargo's
+// own options before its subcommand, with or without a value. A recipe that runs no tests,
+// `--all-targets` in `lints/`, a recipe's name in another command than `just`'s, and an
+// option's value that reads as a subcommand (`cargo -C test build`) are not counted.
 #[test]
 fn test_commands_are_found_in_every_spelling() {
     let workflow = concat!(
@@ -791,6 +806,11 @@ fn test_commands_are_found_in_every_spelling() {
         "  targets:\n    steps:\n      - run: cargo test --all-targets\n",
         "        working-directory: lints\n",
         "  argument:\n    steps:\n      - run: echo just; echo check\n",
+        "  options:\n    steps:\n      - run: cargo -q --locked test\n",
+        "  directory:\n    steps:\n      - run: cargo -C crates/base test\n",
+        "  config:\n    steps:\n      - run: cargo --config net.retry=2 nextest run\n",
+        "  xtask:\n    steps:\n      - run: cargo -q xtask test\n",
+        "  value:\n    steps:\n      - run: cargo -C test build\n",
     );
     let keys: Vec<String> = test_jobs(workflow).into_iter().map(|job| job.key).collect();
     let expected = [
@@ -805,6 +825,10 @@ fn test_commands_are_found_in_every_spelling() {
         "recipe-path",
         "variable",
         "all",
+        "options",
+        "directory",
+        "config",
+        "xtask",
     ];
     assert_eq!(keys, expected, "every spelling, and nothing else");
 }
@@ -822,12 +846,22 @@ fn the_test_recipes_are_read_from_the_justfile() {
 // without spaces inside the parentheses, or right after such a group, and an alias of a test
 // recipe. A recipe that names a test recipe only as an argument of another dependency, in a
 // nested group or inside a quoted, single-quoted or backquoted string with a `)` (an escaped `"`
-// included), a recipe and an alias that run no tests are not test recipes. A job that runs such
-// a recipe or alias, or any recipe whose name starts with `test`, is selected.
+// included), a recipe and an alias that run no tests are not test recipes. An attribute line, a
+// `set`, `export`, `import` or `mod` line and a variable are no recipe, and are skipped. A job
+// that runs a test recipe or alias, or any recipe whose name starts with `test`, is selected.
 #[test]
 fn recipes_are_read_through_prefixes_and_aliases() {
     let justfile = concat!(
         "set shell := [\"bash\", \"-c\"]\n",
+        "set export\n",
+        "export TOOL := \"x\"\n",
+        "flags := \"slow\"\n",
+        "import 'other.just'\n",
+        "import? 'maybe.just'\n",
+        "mod tools\n",
+        "mod? extra\n",
+        "[private]\n",
+        "[group: 'checks']\n",
         "slow:\n    @cargo nextest run --workspace\n",
         "loose:\n    -cargo test\n",
         "fmt:\n    @cargo fmt\n",
@@ -1441,17 +1475,17 @@ enum Runner {
 /// at whitespace, quotes, brackets, braces, backquotes, `$` and redirections. A command runs the
 /// tests through `just` followed by a recipe of `recipes` ([`test_recipes`]) or by any word that
 /// starts with `test`, or through `cargo` followed by `test`, `nextest run` or `xtask test`,
-/// with an optional `+<toolchain>` between them. `just` and `cargo` may be called by a path or
-/// with a prefix such as a recipe's `@` ([`calls`]). `cargo xtask test` runs the root
-/// workspace's tests wherever it runs, and so does cargo's with the word `--all`, or the text
-/// `--workspace` anywhere in the line's command. A step's `name:` runs
+/// with cargo's own options between them, such as `+<toolchain>`, `-q` or `-C <dir>`. `just` and
+/// `cargo` may be called by a path or with a prefix such as a recipe's `@` ([`calls`]). `cargo
+/// xtask test` runs the root workspace's tests wherever it runs, and so does cargo's with the word
+/// `--all`, or the text `--workspace` anywhere in the line's command. A step's `name:` runs
 /// nothing. The root `Cargo.toml` is a virtual manifest with no `default-members`, so cargo's
 /// tests at the root are every member's, with or without `--workspace`.
 ///
 /// Known limit: other spellings are not matched, and a job that uses only them is not checked
-/// at all, such as `cargo` split from `test` by a trailing `\`, an option between `cargo` and
-/// its subcommand (`cargo --locked test`), cargo's aliases such as `cargo t`, and a word split
-/// on purpose by a quote (`c"argo" test`). Such a job still fails when it runs taskui's renders
+/// at all, such as `cargo` split from `test` by a trailing `\`, cargo's aliases such as
+/// `cargo t`, and a word split on purpose by a quote (`c"argo" test`); the module's doc names
+/// more. Such a job still fails when it runs taskui's renders
 /// on a runner without a Vulkan driver, so a missing install shows as a red run; what goes
 /// unchecked for it is an `if:` or `continue-on-error:` that hides its tests. Some commands are
 /// counted that run fewer tests or none of the workspace's: cargo narrowed by `-p` or
@@ -1482,7 +1516,17 @@ fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
         return Some(Runner::Just);
     }
     let subcommand = |called: &Vec<String>| -> Vec<String> {
-        called.iter().skip_while(|word| word.starts_with('+')).take(2).cloned().collect()
+        // Cargo's own options before its subcommand, with the values of those that take one.
+        const VALUED: [&str; 5] = ["-C", "-Z", "--color", "--config", "--explain"];
+        let mut rest = called.as_slice();
+        for _ in 0..called.len() {
+            rest = match rest {
+                [option, _, tail @ ..] if VALUED.contains(&option.as_str()) => tail,
+                [option, tail @ ..] if option.starts_with(['-', '+']) => tail,
+                _ => break,
+            };
+        }
+        rest.iter().take(2).cloned().collect()
     };
     let calls_with = |runs: fn(&[String]) -> bool| {
         commands
@@ -1582,8 +1626,9 @@ fn tokens(text: &str) -> Vec<&str> {
 /// whose lines run them ([`runs_the_tests`], at the root), and those that depend on or run such
 /// a recipe, as `check` depends on `test`. A recipe's header is a line at the left margin,
 /// `<name> [arguments]: <dependencies>` ([`dependencies`]), and its lines are the indented lines
-/// below it. An alias, `alias <name> := <recipe>`, depends on its recipe. A setting such as
-/// `set shell := ...` reads as a recipe with no lines, which runs nothing.
+/// below it. An alias, `alias <name> := <recipe>`, depends on its recipe. An attribute line,
+/// `[..]`, a `set`, `export`, `import` or `mod` line, and a variable, `<name> := <value>`, are
+/// no recipe, and are skipped.
 fn test_recipes(justfile: &str) -> Vec<String> {
     let mut recipes: Vec<(&str, Vec<&str>, Vec<&str>)> = Vec::new();
     for line in justfile.lines() {
@@ -1601,7 +1646,16 @@ fn test_recipes(justfile: &str) -> Vec<String> {
             recipes.push((name.trim(), vec![target.trim()], Vec::new()));
             continue;
         }
+        let keyword = header.split_whitespace().next().unwrap_or_default();
+        let is_directive =
+            matches!(keyword, "set" | "export" | "import" | "import?" | "mod" | "mod?");
+        if header.starts_with('[') || is_directive {
+            continue;
+        }
         let (head, needs) = header.split_once(':').expect("a recipe's header has a `:`");
+        if needs.starts_with('=') {
+            continue;
+        }
         let name = head.split_whitespace().next().expect("a recipe has a name");
         recipes.push((name, dependencies(needs), Vec::new()));
     }
