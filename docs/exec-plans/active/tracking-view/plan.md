@@ -326,7 +326,7 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
   why on #309: dropping a report needs the maintainer's decision there. Until then dylint keeps
   skipping `taskui`, as the scaffold's ADR says.
 
-Acceptance: `nami_lints::ui` passes with the cases as above. `the_nightly_has_str_trim_prefix`
+Acceptance: `nami_lints::ui_cases` passes with the cases as above. `the_nightly_has_str_trim_prefix`
 calls `str::trim_prefix`, which `gpui_macros` uses, so it compiles only on a nightly where that
 is stable, and fails on `nightly-2026-08-20`. `the_lints_run_on_the_apps` builds the arguments
 `cargo xtask dylint` passes for a workspace with `taskui` and another member under `apps/`, and

@@ -230,7 +230,7 @@
         "xtask/src/tidy/lints.rs"
       ],
       "acceptance": [
-        "nami_lints::ui",
+        "nami_lints::ui_cases",
         "xtask::tidy::lints::tests::same_type_params_is_declared_at_deny"
       ],
       "passes": true
@@ -257,7 +257,7 @@
         "xtask/src/tidy/lints.rs"
       ],
       "acceptance": [
-        "nami_lints::ui",
+        "nami_lints::ui_cases",
         "xtask::tidy::lints::tests::test_cheat_lints_are_declared_at_deny"
       ],
       "passes": true
