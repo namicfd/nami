@@ -1151,12 +1151,15 @@ pub const RULES: &[Rule] = &[
                  the action; and exports only the variable that the mint is assigned to. A \
                  `trap` or `export` is checked at every command start: the line is cut at \
                  `;`, a pipe, `&`, `(`, `)`, `$(` and backticks outside quotes, and leading \
-                 assignments are skipped. A program is the first word of a shell command: at the \
-                 start of a line that no `\\` joins to the one above, after a separator (glued \
-                 to a word or not) or after assignments, and inside `$(..)` and backticks; \
-                 separators inside quotes count too. Not seen: whether the environment is \
-                 named after the app (rule 1); whether the job's `if:` also checks the \
-                 triggering workflow's path (rule 4); whether the key's step does nothing else \
+                 assignments are skipped; a `#` outside quotes that begins the line or follows \
+                 white space, `;`, a pipe, `&`, `(`, `<`, `>` or a subshell's closing `)` \
+                 opens a comment, whose words are no command. A program is the first word of \
+                 a shell command: at the start of a line that no `\\` joins to the one above, \
+                 after a separator (glued to a word or not) or after assignments, and inside \
+                 `$(..)` and backticks; separators inside quotes count too. Not seen: \
+                 whether the environment is named after the app (rule 1); whether the job's \
+                 `if:` also checks the triggering workflow's path (rule 4); whether the key's \
+                 step does nothing else \
                  and a last step deletes the key's file (rule 3); a setup action that caches \
                  by default without a `cache:` input; a local action or script that restores \
                  a cache or checks out a PR; and the reviewer app's commands, which no \
@@ -1170,9 +1173,11 @@ pub const RULES: &[Rule] = &[
                  hides `gh pr checkout` there; a `trap` or `export` in the token's step can \
                  still hand the token on through such forms, a quoted first word \
                  (`\"trap\"`), a `\\\"` or `\\'` outside quotes, or a quote that a line opens \
-                 and the next line closes, since each line is cut with no quote open; and \
-                 `github .event`, with white space before the dot, is not read as \
-                 `github.event`.",
+                 and the next line closes, since each line is cut with no quote open; a \
+                 backslash outside quotes is not read as an escape, so in `echo \\ # ; cmd`, \
+                 where the shell runs `cmd`, the `#` after the escaped space reads as a \
+                 comment that hides it, a form written only on purpose; and `github .event`, \
+                 with white space before the dot, is not read as `github.event`.",
         reference: "ADR-0023",
     },
 ];

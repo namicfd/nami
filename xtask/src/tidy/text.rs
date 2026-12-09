@@ -1764,17 +1764,32 @@ fn token_line_problems(script: &[&str]) -> Vec<String> {
 
 /// The commands of one shell `line`, each without its leading assignments: the line is cut at
 /// `;`, `|`, `&`, `(`, `)`, `$(` and backticks outside quotes, so that a `trap` or `export`
-/// after any of them is a command of its own. A `#` outside quotes that starts a word starts a
-/// comment, which runs nothing: the rest of the line is dropped.
+/// after any of them is a command of its own. A `#` outside quotes that starts a comment
+/// ([`opens_comment`]) ends the line's commands, since a comment runs nothing.
 fn command_segments(line: &str) -> Vec<String> {
     let mut segments = vec![String::new()];
     let mut quote: Option<char> = None;
+    let mut previous: Option<char> = None;
+    // For each open parenthesis, whether it opens a substitution, `$(`, `<(` or `>(`, not a
+    // subshell.
+    let mut groups: Vec<bool> = Vec::new();
+    // Whether the last `)` closed a substitution (`Some(true)`) or a subshell (`Some(false)`).
+    let mut closed: Option<bool> = None;
     for character in line.chars() {
+        let before = previous.replace(character);
         match quote {
             Some(open) if character == open => quote = None,
             None if matches!(character, '\'' | '"') => quote = Some(character),
-            None if character == '#' && starts_word(&segments) => break,
+            // A `)` that closes a subshell, not a substitution, ends a command: a comment may
+            // follow.
+            None if character == '#' && opens_comment(before, closed) => break,
             None if ";|&()`".contains(character) => {
+                if character == '(' {
+                    groups.push(matches!(before, Some('$' | '<' | '>')));
+                }
+                if character == ')' {
+                    closed = groups.pop();
+                }
                 // `$(` leaves a `$` at the end of the command before it, which is no word.
                 segments.push(String::new());
                 continue;
@@ -1800,12 +1815,21 @@ fn command_segments(line: &str) -> Vec<String> {
     commands
 }
 
-/// True if a character after `segments`, the segments of a line read so far, starts a word: the
-/// current segment is empty or ends with white space.
-fn starts_word(segments: &[String]) -> bool {
-    let current = segments.last().map_or("", String::as_str);
-    assert!(!segments.is_empty(), "a line is read into one segment at least");
-    current.chars().next_back().is_none_or(char::is_whitespace)
+/// True if the reader takes a `#` outside quotes after `before`, the character before it on its
+/// line, to start a comment: it begins the line, or follows white space, one of `;`, `|`, `&`,
+/// `(`, `<` and `>`, or a `)` that closes a subshell, as in `(echo a)# b`: `closed` says
+/// whether the line's last `)` closed a substitution, `$(`, `<(` or `>(` (`Some(true)`), or a
+/// subshell. After any other character it is part of a word, as the shell reads it after the `)`
+/// of `$(echo a)#b` or `<(true)#b`, or a backtick. After the `)` of a `case` pattern the shell
+/// opens a comment where this reads a word, whose words are then read as commands.
+fn opens_comment(before: Option<char>, closed: Option<bool>) -> bool {
+    let opens = before.is_none_or(|character| {
+        character.is_whitespace()
+            || ";|&(<>".contains(character)
+            || (character == ')' && closed == Some(false))
+    });
+    assert!(opens || before.is_some(), "a `#` that begins the line opens a comment");
+    opens
 }
 
 /// What is wrong with one shell `command` of the step that mints the CI app's token, if it is
@@ -3049,6 +3073,15 @@ mod tests {
         assert_eq!(super::command_segments("a # b; c"), ["a"], "a comment runs nothing");
         assert_eq!(super::command_segments("a;# b"), ["a"], "a comment after a separator");
         assert_eq!(super::command_segments("a#b '#'; c"), ["a#b '#'", "c"], "no comment");
+        assert_eq!(super::command_segments("# a; b"), Vec::<String>::new(), "a whole line");
+        assert_eq!(super::command_segments("$(echo a)#b"), ["echo a", "#b"], "after `)`");
+        assert_eq!(super::command_segments("`echo c`#d"), ["echo c", "#d"], "after a backtick");
+        assert_eq!(super::command_segments("a|#b"), ["a"], "after a separator");
+        let subshell = "(echo hi)# ; cargo xtask queue failed --run 1";
+        assert_eq!(super::command_segments(subshell), ["echo hi"], "after a subshell");
+        assert_eq!(super::command_segments("a >#b; c"), ["a >"], "after a redirect");
+        let process = super::command_segments("echo <(true)#b; c");
+        assert_eq!(process, ["echo <", "true", "#b", "c"], "after a process substitution");
     }
 
     // Goal: in the step that mints the CI app's token, the allowed command is read only from a
@@ -3063,6 +3096,7 @@ mod tests {
         assert_eq!(with(&format!("echo {call}\n          {evil}")), [10], "the issue's case");
         assert_eq!(with(&format!("{evil} # then {call}")), [10], "a comment's words");
         assert_eq!(with(&format!("{evil} -- {call}")), [10], "another program's arguments");
+        assert_eq!(with(&format!("(echo hi)# ; {call}")), [10], "a comment after a subshell");
         let none = Vec::<u32>::new();
         assert_eq!(with(&format!("echo {call}\n          {call}")), none, "an echo beside it");
         assert_eq!(with(&format!("{call} # {evil}")), none, "a comment after it");
