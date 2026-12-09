@@ -72,8 +72,13 @@ def _git(rctx, arguments):
     if result.return_code != 0:
         fail("git {} failed:\n{}".format(" ".join(arguments), result.stderr))
 
+# The name of the local bare repository of the git source <n>, under git/. No real URL's last
+# segment is likely to be it, so cargo's clones of these repositories are told apart by name.
+_LOCAL_REPOSITORY = "nami-vendored-{}"
+
 def _fetch_git(rctx, sources):
-    """Fetches each git source's pinned commit into git/<n>.git; returns the cargo config."""
+    """Fetches each git source's pinned commit into git/nami-vendored-<n>.git; returns the cargo
+    config."""
     config = []
     for index, source in enumerate(sorted(sources)):
         # git+<url>?rev=<rev>#<commit>
@@ -81,7 +86,7 @@ def _fetch_git(rctx, sources):
         url, query = location.split("?")
         if not query.startswith("rev="):
             fail("{}: only git dependencies pinned with `rev` are supported".format(source))
-        repository = "git/{}.git".format(index)
+        repository = "git/{}.git".format(_LOCAL_REPOSITORY.format(index))
         _git(rctx, ["init", "--quiet", "--bare", repository])
         _git(rctx, ["-C", repository, "fetch", "--quiet", "--depth", "1", url, commit])
         _git(rctx, ["-C", repository, "update-ref", "refs/heads/pinned", commit])
@@ -133,27 +138,33 @@ def _check_offline(rctx, git_count, name):
     """Fails unless cargo used only this repository's sources, judged by what it left behind.
 
     A crates.io index in cargo_home/registry means cargo read crates.io. Each clone in
-    cargo_home/git/db is named after its URL's last segment and a hash: `<n>-<hash>` for this
-    rule's git/<n>.git, `zed-<hash>` and the like for a remote. The name before the last `-` is
-    compared, so a remote whose last segment starts with `1-` is still one. Cargo's output is not
-    read: its colours, quiet mode and wording vary with the user's configuration.
-
-    Known limit: cargo clones a dependency's submodules into its checkout in
-    cargo_home/git/checkouts, which this does not judge. None of the pinned commits has any.
+    cargo_home/git/db, and each checkout in cargo_home/git/checkouts, is named after its URL's
+    last segment and a hash: `nami-vendored-<n>-<hash>` for this rule's
+    git/nami-vendored-<n>.git, `zed-<hash>` and the like for a remote. The whole name before the
+    last `-` must be a local repository's. Cargo clones a dependency's submodules into its
+    checkout, from their own URLs, so a checkout that holds a `.gitmodules` fails too. Cargo's
+    output is not read: its colours, quiet mode and wording vary with the user's configuration.
     """
     if rctx.path("cargo_home/registry/index").exists:
         fail("cargo metadata for {} read crates.io's index, not ws/'s sources".format(name))
-    databases = rctx.path("cargo_home/git/db")
-    local = ["{}".format(index) for index in range(git_count)]
-    clones = databases.readdir() if databases.exists else []
-    remote = [
-        str(clone.basename)
-        for clone in clones
-        if clone.basename.rpartition("-")[0] not in local
-    ]
+    local = [_LOCAL_REPOSITORY.format(index) for index in range(git_count)]
+    remote = []
+    submodules = []
+    for kind in ["db", "checkouts"]:
+        directory = rctx.path("cargo_home/git/" + kind)
+        entries = directory.readdir() if directory.exists else []
+        for entry in entries:
+            if entry.basename.rpartition("-")[0] not in local:
+                remote.append("{}/{}".format(kind, entry.basename))
+            for revision in entry.readdir() if kind == "checkouts" else []:
+                if revision.get_child(".gitmodules").exists:
+                    submodules.append("checkouts/{}/{}".format(entry.basename, revision.basename))
     if remote:
         message = "cargo metadata for {} cloned {} from the network, not from ws/'s sources"
         fail(message.format(name, ", ".join(remote)))
+    if submodules:
+        message = "cargo metadata for {} checked out {}, which hold submodules from the network"
+        fail(message.format(name, ", ".join(submodules)))
 
 def _crate_sources_impl(rctx):
     packages = _lock_packages(rctx.read(rctx.attr.lockfile))
