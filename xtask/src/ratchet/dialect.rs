@@ -348,7 +348,7 @@ mod tests {
         let module = "lints/src/stray.rs";
         let text = "pub fn register(lint_store: &mut LintStore) {\n    \
                     lint_store.register_lints(&[NAMI_RECURSION]);\n}\n";
-        let probe = library_with("ratchet-lints-stray", &[(module, text)], |library| {
+        let probe = library_with("ratchet-lints-outside-root", &[(module, text)], |library| {
             replaced(library, "mod recursion;\n", "mod recursion;\nmod stray;\n")
         });
         let Err(error) = probe else {
