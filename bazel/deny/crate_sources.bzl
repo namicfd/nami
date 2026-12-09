@@ -134,15 +134,23 @@ def _check_offline(rctx, git_count, name):
 
     A crates.io index in cargo_home/registry means cargo read crates.io. Each clone in
     cargo_home/git/db is named after its URL's last segment and a hash: `<n>-<hash>` for this
-    rule's git/<n>.git, `zed-<hash>` and the like for a remote. Cargo's output is not read: its
-    colours, quiet mode and wording vary with the user's configuration.
+    rule's git/<n>.git, `zed-<hash>` and the like for a remote. The name before the last `-` is
+    compared, so a remote whose last segment starts with `1-` is still one. Cargo's output is not
+    read: its colours, quiet mode and wording vary with the user's configuration.
+
+    Known limit: cargo clones a dependency's submodules into its checkout in
+    cargo_home/git/checkouts, which this does not judge. None of the pinned commits has any.
     """
     if rctx.path("cargo_home/registry/index").exists:
         fail("cargo metadata for {} read crates.io's index, not ws/'s sources".format(name))
     databases = rctx.path("cargo_home/git/db")
     local = ["{}".format(index) for index in range(git_count)]
     clones = databases.readdir() if databases.exists else []
-    remote = [str(clone.basename) for clone in clones if clone.basename.split("-")[0] not in local]
+    remote = [
+        str(clone.basename)
+        for clone in clones
+        if clone.basename.rpartition("-")[0] not in local
+    ]
     if remote:
         message = "cargo metadata for {} cloned {} from the network, not from ws/'s sources"
         fail(message.format(name, ", ".join(remote)))
