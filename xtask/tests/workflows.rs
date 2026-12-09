@@ -602,7 +602,7 @@ fn each_step_of_a_command_names_the_way_out() {
     assert_eq!(unnamed_steps(dollar), ["echo \\${x", "false"], "an escaped `$` opens nothing");
     let word = "echo a\\ #b; false; true || cargo xtask way-out";
     assert_eq!(unnamed_steps(word), ["echo a\\ #b", "false"], "a `#` after an escaped space");
-    let unread = ["echo \"$(echo \")\")\" || cargo xtask way-out", "echo ) || cargo xtask way-out"];
+    let unread = ["echo \"$(echo a\" || cargo xtask way-out", "echo ) || cargo xtask way-out"];
     for command in unread {
         assert_eq!(unnamed_steps(command), [command], "a list that does not read: {command}");
     }
@@ -630,9 +630,10 @@ fn a_handler_runs_the_way_out_as_its_last_step() {
 // Goal: a group or subshell is judged inside, also when `|| <way-out>` follows it: bash ignores
 // `-e` in a compound command left of `||`, so a passing last step hides a failing earlier one.
 // So is a list in a compound inside a step, at any depth: a group with a redirect, a subshell in
-// a pipeline, a `$( )`, a group in a `$( )`. A compound of one step, and arithmetic, `(( .. ))`,
-// are not lists. An empty command
-// is one unnamed step, and a recipe goes on past an empty line, as just reads it.
+// a pipeline, a `$( )`, a group in a `$( )`, a `$( )` in double quotes, in a `${ }` or in
+// arithmetic. A compound of one step, arithmetic, `(( .. ))` and `$(( .. ))`, and brackets in
+// arithmetic or a `${ }` other than a `$( )`, are not lists. An
+// empty command is one unnamed step, and a recipe goes on past an empty line, as just reads it.
 #[test]
 fn a_group_is_judged_inside_and_a_recipe_past_an_empty_line() {
     let group = "{ cargo a; cargo b; } || cargo xtask way-out";
@@ -647,15 +648,34 @@ fn a_group_is_judged_inside_and_a_recipe_past_an_empty_line() {
         "out=$(cargo a; cargo b) || cargo xtask way-out",
         "out=$( { cargo a; cargo b; } 2>&1 ) || cargo xtask way-out",
         "echo x | ( ( cargo a; cargo b ) ) || cargo xtask way-out",
+        "echo \"$(cargo a; cargo b)\" || cargo xtask way-out",
+        "echo ${x:-$(cargo a; cargo b)} || cargo xtask way-out",
+        "echo $(( $(cargo a; cargo b) + 1 )) || cargo xtask way-out",
+        "echo $(( ( $(cargo a; cargo b) ) )) || cargo xtask way-out",
     ];
     for command in inside {
         assert_eq!(unnamed_steps(command), ["cargo a", "cargo b"], "a list inside: {command}");
     }
-    let plain =
-        ["(( i++ )) || cargo xtask way-out", "(cargo a) | (cargo b) || cargo xtask way-out"];
+    let plain = [
+        "(( i++ )) || cargo xtask way-out",
+        "(( a && b )) || cargo xtask way-out",
+        "echo $(( a || b )) || cargo xtask way-out",
+        "echo \"$(( a || b ))\" || cargo xtask way-out",
+        "(( (a && b) + 1 )) || cargo xtask way-out",
+        "echo $(( (a || b) )) || cargo xtask way-out",
+        "echo ${x:-(a; b)} || cargo xtask way-out",
+        "(cargo a) | (cargo b) || cargo xtask way-out",
+    ];
     for command in plain {
         assert_eq!(unnamed_steps(command), Vec::<&str>::new(), "no list inside: {command}");
     }
+    let nested = "cmd \"$(x \"a || cargo xtask way-out || b\"; cargo b)\" || cargo xtask way-out";
+    let message = "double quotes inside a quoted `$( )` are its own";
+    assert_eq!(
+        unnamed_steps(nested),
+        ["x \"a || cargo xtask way-out || b\"", "cargo b"],
+        "{message}"
+    );
     assert_eq!(unnamed_steps(""), [""], "an empty command names nothing");
     let justfile =
         "r:\n    cargo a || cargo xtask way-out\n\n    cargo b\n   \n# next\nn:\n    c\n";
@@ -748,12 +768,12 @@ fn runs_way_out(handler: &str) -> bool {
 
 /// The list inside the `{ ..; }` group or `( .. )` subshell `step`, trimmed, without its last
 /// `;`; `None` if the step is not one whole group, whose bracket closes at its end. `(( .. ))`
-/// is arithmetic, not a subshell.
+/// is arithmetic, not a subshell: [`bracket`] records no body for it.
 fn group_body(step: &str) -> Option<&str> {
     let (_, compounds) = shell_scan(step)?;
     let whole = compounds.first().filter(|body| body.end + 1 == step.len())?;
     let opener = step.get(..whole.start)?;
-    if !matches!(opener, "{" | "(") || step.starts_with("((") {
+    if !matches!(opener, "{" | "(") {
         return None;
     }
     Some(step.get(whole.clone())?.trim().trim_end_matches(';').trim())
@@ -827,12 +847,11 @@ fn recipe_commands(justfile: &str, name: &str) -> Vec<String> {
 /// A backslash outside single quotes escapes the next character, so `\;` and `\'` neither
 /// split nor quote, and a `#` after an escaped character starts no comment. Backquotes quote,
 /// and in ANSI-C quoting, `$'..'`, a backslash escapes, as in bash. An escaped `$` opens no
-/// `$'..'` or `${ }`. Known limit: substitutions inside double quotes, `$( )`, `${ }` and
-/// backquotes, are not tracked, so double quotes nested in one, as in `"$(grep "a && b" f)"`,
-/// end the outer quotes. Mostly that splits a step that bash keeps whole, or makes the list
-/// unreadable, which is stricter; but a contrived command can hide a step there:
-/// `cmd "$(x "a || cargo xtask way-out || b")"` passes, though bash runs one command, `cmd`,
-/// with no way-out.
+/// `$'..'` or `${ }`. A `$( )` or `${ }` inside double quotes reads as a list of its own, with
+/// quotes of its own, as in `"$(grep "a && b" f)"`, and the double quotes go on after it. Known
+/// limit: a backquote substitution is not tracked. Outside double quotes it reads as a quote,
+/// and inside them as plain text, so double quotes nested in it there end the outer ones. A
+/// list in it is not judged.
 fn shell_steps(list: &str) -> Option<Vec<(&str, &'static str)>> {
     shell_scan(list).map(|(steps, _)| steps)
 }
@@ -842,12 +861,16 @@ fn shell_steps(list: &str) -> Option<Vec<(&str, &'static str)>> {
 type Scan<'a> = (Vec<(&'a str, &'static str)>, Vec<Range<usize>>);
 
 /// The steps of `list`, as [`shell_steps`] reads them, and the byte ranges of the bodies of its
-/// top-level `{ ..; }` groups, `( .. )` subshells and `$( )` substitutions, in order.
+/// outermost `{ ..; }` groups, `( .. )` subshells and `$( )` substitutions, in order, also
+/// those inside double quotes, a `${ }` or arithmetic ([`bracket`]).
 fn shell_scan(list: &str) -> Option<Scan<'_>> {
     let bytes = list.as_bytes();
     let (mut steps, mut compounds, mut start, mut skip_to) = (Vec::new(), Vec::new(), 0, 0);
     // Each open bracket, `$` for `${`, and the index just after it.
     let mut open: Vec<(u8, usize)> = Vec::new();
+    // For each `$( )` or `${ }` open inside double quotes, the number of brackets open outside
+    // it: when that many are open again, it has closed, and the double quotes go on.
+    let mut quoted: Vec<usize> = Vec::new();
     // `quote` is the open quote's byte, or 0 for `$'..'`, inside which a backslash escapes;
     // `escaped` is the index just after the last escaped byte.
     let (mut quote, mut end, mut escaped): (Option<u8>, usize, Option<usize>) =
@@ -863,6 +886,13 @@ fn shell_scan(list: &str) -> Option<Scan<'_>> {
         }
         match (quote, byte) {
             (None | Some(b'"' | b'`' | 0), b'\\') => escaped = Some(index + 2),
+            // A substitution in double quotes reads as a list of its own, quotes and all.
+            (Some(b'"'), b'(' | b'{') if before == Some(b'$') => {
+                quoted.push(open.len());
+                quote = None;
+                let around = (before, after.copied());
+                assert!(bracket(&mut open, &mut compounds, (index, byte), around), "it opens");
+            }
             (Some(0), b'\'') => quote = None,
             (Some(closing), _) if byte == closing => quote = None,
             (None, b'\'') if before == Some(b'$') => quote = Some(0),
@@ -875,6 +905,9 @@ fn shell_scan(list: &str) -> Option<Scan<'_>> {
                 let around = (before, after.copied());
                 if !bracket(&mut open, &mut compounds, (index, byte), around) {
                     return None;
+                }
+                if quoted.pop_if(|&mut depth| depth == open.len()).is_some() {
+                    quote = Some(b'"');
                 }
             }
             (None, _)
@@ -899,10 +932,15 @@ fn shell_scan(list: &str) -> Option<Scan<'_>> {
 }
 
 /// Applies the bracket `byte` at `index`, with the bytes `around` it, before and after, to the
-/// open brackets `open`. `(` opens a subshell or a `$( )`; `{` opens a `${ }` after `$`, or a
-/// group as a word of its own; `)` closes a `(`; `}` closes a `${`, or a group after a space or
-/// `;`; any other bracket is a plain byte. A bracket that closes the last open one, other than a
-/// `${ }`'s, records its body's range in `compounds`. False if a `)` closes nothing.
+/// open brackets `open`. Inside arithmetic or a `${ }`, only `$(` and `${` open a bracket as
+/// outside; any other `(` opens grouping, which `)` closes, and `{` is a plain byte. Elsewhere,
+/// the `(` of `((` opens arithmetic, `(( .. ))` or `$(( .. ))`, and the second one grouping
+/// inside it, so that `))` closes both; any other `(` opens a
+/// subshell or a `$( )`; `{` opens a `${ }` after `$`, or a group as a word of its own; `)`
+/// closes a `(`; `}` closes a `${`, or a group after a space or `;`; any other bracket is a
+/// plain byte. A bracket that closes a group, subshell or `$( )` with no
+/// other one open around it records its body's range in `compounds`, also inside a `${ }` or
+/// arithmetic. False if a `)` closes nothing.
 fn bracket(
     open: &mut Vec<(u8, usize)>,
     compounds: &mut Vec<Range<usize>>,
@@ -910,7 +948,19 @@ fn bracket(
     (before, after): (Option<u8>, Option<u8>),
 ) -> bool {
     let top = open.last().map(|&(kind, _)| kind);
+    // Inside arithmetic or a `${ }`, a bracket is grouping or text, and only `$(` opens a list.
+    let in_expression = matches!(top, Some(b'a' | b'$' | b'g'));
     let closed = match byte {
+        b'(' | b'{' if in_expression && before != Some(b'$') => {
+            if byte == b'(' {
+                open.push((b'g', index + 1));
+            }
+            None
+        }
+        b'(' if after == Some(b'(') => {
+            open.push((b'a', index + 2));
+            None
+        }
         b'(' => {
             open.push((b'(', index + 1));
             None
@@ -923,16 +973,18 @@ fn bracket(
             open.push((b'{', index + 1));
             None
         }
-        b')' if top == Some(b'(') => open.pop(),
+        b')' if matches!(top, Some(b'(' | b'a' | b'g')) => open.pop(),
         b')' => return false,
         b'}' if top == Some(b'$') || (top == Some(b'{') && matches!(before, Some(b' ' | b';'))) => {
             open.pop()
         }
         _ => None,
     };
+    // A list stands in a group, subshell or `$( )` with no other one open around it; a `${ }`,
+    // arithmetic or grouping around it does not count, and holds no list itself.
     if let Some((kind, body)) = closed
-        && open.is_empty()
-        && kind != b'$'
+        && matches!(kind, b'(' | b'{')
+        && open.iter().all(|&(around, _)| matches!(around, b'$' | b'a' | b'g'))
     {
         compounds.push(body..index);
     }
