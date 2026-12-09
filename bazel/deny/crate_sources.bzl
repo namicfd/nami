@@ -85,7 +85,8 @@ def _fetch_git(rctx, sources):
         _git(rctx, ["init", "--quiet", "--bare", repository])
         _git(rctx, ["-C", repository, "fetch", "--quiet", "--depth", "1", url, commit])
         _git(rctx, ["-C", repository, "update-ref", "refs/heads/pinned", commit])
-        # Cargo fetches HEAD as well as the commit, so HEAD names the pinned branch.
+        # From a URL that is not GitHub's, cargo fetches every branch and HEAD, not the commit
+        # by its id, so HEAD must name a branch that exists: the pinned one.
         _git(rctx, ["-C", repository, "symbolic-ref", "HEAD", "refs/heads/pinned"])
         config += [
             "[source.\"{}\"]".format(location),
@@ -128,6 +129,24 @@ def _top_level_files(rctx, metadata, root):
                 files.append(str(entry).removeprefix(root + "/"))
     return files
 
+def _check_offline(rctx, git_count, name):
+    """Fails unless cargo used only this repository's sources, judged by what it left behind.
+
+    A crates.io index in cargo_home/registry means cargo read crates.io. Each clone in
+    cargo_home/git/db is named after its URL's last segment and a hash: `<n>-<hash>` for this
+    rule's git/<n>.git, `zed-<hash>` and the like for a remote. Cargo's output is not read: its
+    colours, quiet mode and wording vary with the user's configuration.
+    """
+    if rctx.path("cargo_home/registry/index").exists:
+        fail("cargo metadata for {} read crates.io's index, not ws/'s sources".format(name))
+    databases = rctx.path("cargo_home/git/db")
+    local = ["{}".format(index) for index in range(git_count)]
+    clones = databases.readdir() if databases.exists else []
+    remote = [str(clone.basename) for clone in clones if clone.basename.split("-")[0] not in local]
+    if remote:
+        message = "cargo metadata for {} cloned {} from the network, not from ws/'s sources"
+        fail(message.format(name, ", ".join(remote)))
+
 def _crate_sources_impl(rctx):
     packages = _lock_packages(rctx.read(rctx.attr.lockfile))
     _fetch_registry(rctx, [package for package in packages if package["source"] == REGISTRY])
@@ -149,11 +168,7 @@ def _crate_sources_impl(rctx):
         )
         if result.return_code != 0:
             fail("cargo metadata for {} failed:\n{}".format(name, result.stderr))
-        # The sources are this repository's, so cargo reads no index and fetches no remote.
-        remote = "Updating git repository `http" in result.stderr
-        if remote or rctx.path("cargo_home/registry/index").exists:
-            message = "cargo metadata for {} used the network, not ws/'s sources:\n{}"
-            fail(message.format(name, result.stderr))
+        _check_offline(rctx, len(git_sources), name)
         rctx.file(name + ".json", result.stdout.replace(root, PLACEHOLDER))
         names.append(name + ".json")
         files.update({file: True for file in _top_level_files(rctx, result.stdout, root)})
