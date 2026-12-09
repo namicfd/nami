@@ -251,7 +251,8 @@ struct Row {
 ///
 /// # Errors
 ///
-/// No verdict: either registry does not parse, or a row has no string id, or shares it.
+/// No verdict: either registry does not parse, or a row has no string id, has both `id` and
+/// `identifier` ([`identifier_of`]), or shares its id.
 pub fn unproven_rows(base_text: &str, head_text: &str) -> Result<Vec<String>, String> {
     let (base, head) = (rows_of(base_text)?, rows_of(head_text)?);
     let keys: BTreeSet<&(String, String)> = base.keys().chain(head.keys()).collect();

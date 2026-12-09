@@ -91,8 +91,8 @@ impl Registry {
 ///
 /// # Errors
 ///
-/// Returns what is unreadable: a file that does not parse, a missing table, or a row that is
-/// not written as a literal.
+/// Returns what is unreadable: a file that does not parse, a missing table, a row that is not
+/// written as a literal, or a row with neither or both of `id` and `identifier`.
 pub fn parse_registry(text: &str) -> Result<Registry, String> {
     let file =
         nesting::parse_file(text).map_err(|error| format!("{REGISTRY} does not parse: {error}"))?;
@@ -655,6 +655,24 @@ mod tests {
         assert!(twice.contains("has both `id` and `identifier`"), "{twice}");
         let neither = parse_registry(&base.replacen(row, "", 1)).unwrap_err();
         assert!(neither.contains("has no id: neither `id` nor `identifier`"), "{neither}");
+    }
+
+    // Goal: a registry whose rows mix the spellings, some `id` and some `identifier`, reads the
+    // same rows as either spelling throughout, for the rule-set reader and the row matcher alike.
+    #[test]
+    fn rows_that_mix_the_identifier_spellings_are_read() {
+        let base = real_registry();
+        let mixed = base.replacen(" id: \"", " identifier: \"", 5);
+        assert!(mixed.contains(" id: \""), "some rows keep `id`");
+        assert_eq!(mixed.matches(" identifier: \"").count(), 5, "five rows are renamed");
+        let renamed = base.replace(" id: \"", " identifier: \"");
+        assert_eq!(parse_registry(&mixed), parse_registry(&base), "the same rows as `id`");
+        assert_eq!(messages(&base, &mixed), Vec::<String>::new(), "nothing loosens");
+        let unproven = |base_text: &str, head_text: &str| {
+            ratchet::dialect::registry::unproven_rows(base_text, head_text)
+        };
+        assert_eq!(unproven(&base, &mixed), Ok(Vec::new()), "from `id` to the mix");
+        assert_eq!(unproven(&mixed, &renamed), Ok(Vec::new()), "from the mix to `identifier`");
     }
 
     // Goal: the review's exploits are findings: a narrowed scope, a wider allowed list, a ban
