@@ -1,6 +1,7 @@
 //! The commands `run` and `check`, driven in process through `solver::cli::execute` with a
 //! problem of this file: linear advection of a step along x.
 
+use core::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::{env, fs, process};
 
@@ -79,8 +80,34 @@ impl Problem for Step {
     }
 }
 
-/// A fresh, empty directory for one test, named after it and the process.
-fn scratch(test: &str) -> PathBuf {
+/// A fresh, empty directory for one test, named after it and the process. Dropping it removes the
+/// directory and all it holds, so a test that fails or panics leaves nothing behind either.
+struct Scratch(PathBuf);
+
+impl Deref for Scratch {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    /// Removes the directory, if the test did not already: a drop while a failing test unwinds
+    /// cannot report an error, so it leaves one unreported.
+    fn drop(&mut self) {
+        drop(fs::remove_dir_all(&self.0));
+    }
+}
+
+/// A fresh, empty [`Scratch`] directory for the test `test`.
+fn scratch(test: &str) -> Scratch {
     let directory = env::temp_dir().join(format!("nami-commands-{}-{test}", process::id()));
     if directory.exists() {
         fs::remove_dir_all(&directory).expect("an old scratch directory can be removed");
@@ -89,7 +116,7 @@ fn scratch(test: &str) -> PathBuf {
     assert!(directory.is_dir(), "the scratch directory exists: {}", directory.display());
     let entries = fs::read_dir(&directory).expect("the scratch directory can be listed");
     assert_eq!(entries.count(), 0, "the scratch directory starts empty");
-    directory
+    Scratch(directory)
 }
 
 /// The values that the test configurations vary, as their text.

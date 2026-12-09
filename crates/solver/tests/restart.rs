@@ -1,7 +1,7 @@
 //! The command `restart`, driven in process through `solver::cli::execute` with a problem of
 //! this file: linear advection of a step along x (ADR-0041, points 7 and 8).
 
-use core::ops::Range;
+use core::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
 use std::{env, fs, process};
 
@@ -83,9 +83,9 @@ impl Problem for Step {
     }
 }
 
-/// Linear advection whose signal speed is |a·n| |u|, so that a state of zeros has none: the
-/// CFL time step of such a state is not a number to step with. Everything else is
-/// [`Advection`]'s, whose bounds on the fan, |a·n|, hold for the states |u| ≤ 1 of [`Step`].
+/// Linear advection whose signal speed is the fan's, |a·n|, for a state that is not zero, and
+/// none for a state of zeros: the CFL time step of such a state is not a number to step with.
+/// Everything else is [`Advection`]'s.
 #[derive(Clone, Copy, Debug)]
 struct Scaled;
 
@@ -107,8 +107,9 @@ impl EquationSystem for Scaled {
     }
 
     fn signal_speed_max(primitive: Scalar, parameters: &AdvectionParameters) -> f64 {
-        assert!(primitive.value.abs() <= 1.0, "the states stay within Advection's bounds");
-        Advection::signal_speed_max(primitive, parameters) * primitive.value.abs()
+        assert!(primitive.value.is_finite(), "a state is finite: {}", primitive.value);
+        let fan = Advection::signal_speed_max(primitive, parameters);
+        if primitive.value.abs() > 0.0 { fan } else { 0.0 }
     }
 }
 
@@ -183,15 +184,41 @@ impl Problem for ScaledStep {
     }
 }
 
-/// A fresh, empty directory for one test, named after it and the process.
-fn scratch(test: &str) -> PathBuf {
+/// A fresh, empty directory for one test, named after it and the process. Dropping it removes the
+/// directory and all it holds, so a test that fails or panics leaves nothing behind either.
+struct Scratch(PathBuf);
+
+impl Deref for Scratch {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    /// Removes the directory, if the test did not already: a drop while a failing test unwinds
+    /// cannot report an error, so it leaves one unreported.
+    fn drop(&mut self) {
+        drop(fs::remove_dir_all(&self.0));
+    }
+}
+
+/// A fresh, empty [`Scratch`] directory for the test `test`.
+fn scratch(test: &str) -> Scratch {
     let directory = env::temp_dir().join(format!("nami-restart-{}-{test}", process::id()));
     if directory.exists() {
         fs::remove_dir_all(&directory).expect("an old scratch directory can be removed");
     }
     fs::create_dir_all(&directory).expect("the scratch directory can be created");
     assert!(directory.is_dir(), "the scratch directory exists: {}", directory.display());
-    directory
+    Scratch(directory)
 }
 
 /// Writes, in `directory`, a configuration of [`Step`] that runs to 0.5 with outputs every 0.1
