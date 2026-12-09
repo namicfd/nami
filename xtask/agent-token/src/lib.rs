@@ -163,7 +163,7 @@ pub fn run(
                             with NAMI_AGENT_PERMISSIONS"
                     .to_owned());
             }
-            app_jwt(&identity)? + "\n"
+            app_jwt(&identity, jwt::now)? + "\n"
         }
         "request" => token_request(&identity)? + "\n",
         other => {
@@ -267,8 +267,10 @@ fn ci_settings(
     Ok((Some(PathBuf::from(key)), client_id))
 }
 
-/// The app's JWT, signed with its private key.
-fn app_jwt(identity: &Identity) -> Result<String, String> {
+/// The app's JWT, signed with its private key and issued at the time that `clock` reads, in
+/// seconds since 1970. The clock is read first, so that a test reaches its error without a key.
+fn app_jwt(identity: &Identity, clock: fn() -> Result<u64, String>) -> Result<String, String> {
+    let now = clock()?;
     let app = identity.app.name();
     let file = identity
         .key
@@ -280,7 +282,7 @@ fn app_jwt(identity: &Identity) -> Result<String, String> {
     let key = jwt::private_key(&pem).ok_or_else(|| {
         format!("the {app} app's private key at {path} is no RSA key in PEM form")
     })?;
-    let signed = jwt::sign(key, &identity.client_id, jwt::now()?);
+    let signed = jwt::sign(key, &identity.client_id, now);
     assert_eq!(signed.matches('.').count(), 2, "a JWT has three parts");
     Ok(signed)
 }
@@ -346,7 +348,7 @@ impl Api<'_> {
 /// An installation token, scoped to this one repository.
 fn token(identity: &Identity, github: &mut dyn Github) -> Result<String, String> {
     let request = token_request(identity)?;
-    let bearer = app_jwt(identity)?;
+    let bearer = app_jwt(identity, jwt::now)?;
     let mut api = Api { github, bearer: &bearer };
     let lookup = format!("/repos/{}/installation", identity.repository);
     let installation = json::parse(&api.call("GET", &lookup, None)?).ok();
@@ -463,8 +465,25 @@ fn env_exports(identity: &Identity, github: &mut dyn Github) -> Result<String, S
 
 #[cfg(test)]
 mod tests {
-    use super::Api;
+    use super::{AGENT_CLIENT_ID, Api, App, Identity, app_jwt};
     use crate::github::Curl;
+
+    // Goal: a clock that cannot be read, such as one before 1970, refuses the JWT with its
+    // error instead of signing one.
+    #[test]
+    fn a_clock_that_fails_refuses_the_jwt() {
+        let identity = Identity {
+            app: App::Agent,
+            key: None,
+            client_id: AGENT_CLIENT_ID.to_owned(),
+            repository: "namicfd/nami".to_owned(),
+            permissions: String::new(),
+            must_narrow: false,
+        };
+        let before_1970 = || Err("the clock is before 1970; set the clock".to_owned());
+        let refusal = "the clock is before 1970; set the clock".to_owned();
+        assert_eq!(app_jwt(&identity, before_1970), Err(refusal));
+    }
 
     // Goal: the API's debug output names what answers it, and leaves the JWT out.
     #[test]

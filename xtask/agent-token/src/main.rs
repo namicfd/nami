@@ -1,6 +1,7 @@
 //! `agent-token`: mints the GitHub App tokens that nami's bots act with. The library's docs say
 //! how to use it (ADR-20261206-1451).
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 use std::{env, io};
@@ -8,14 +9,23 @@ use std::{env, io};
 use agent_token::Curl;
 
 fn main() -> ExitCode {
-    let arguments: Vec<String> =
-        env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned()).collect();
+    let arguments = arguments(env::args_os());
     let stdin = io::stdin();
     let outcome =
         agent_token::run(&arguments, &|name| env::var_os(name), &mut stdin.lock(), &mut Curl);
     // The tests cover `report`, not this call: under Bazel a package's tests cannot run its own
     // binary, so keep stdout and stderr in this order by reading it.
     ExitCode::from(report(outcome, &mut io::stdout().lock(), &mut io::stderr().lock()))
+}
+
+/// The command-line arguments `raw` after the program's name, as text; a byte that is not
+/// UTF-8 becomes U+FFFD.
+fn arguments(raw: impl ExactSizeIterator<Item = OsString>) -> Vec<String> {
+    let count = raw.len();
+    let arguments: Vec<String> =
+        raw.skip(1).map(|argument| argument.to_string_lossy().into_owned()).collect();
+    assert_eq!(arguments.len(), count.saturating_sub(1), "all arguments but the program's name");
+    arguments
 }
 
 /// Writes `outcome` as the callers expect, and returns the exit code: the output alone on
@@ -43,7 +53,18 @@ fn report(outcome: Result<String, String>, stdout: &mut dyn Write, stderr: &mut 
 
 #[cfg(test)]
 mod tests {
-    use super::report;
+    use std::ffi::OsString;
+
+    use super::{arguments, report};
+
+    // Goal: the command and its arguments follow the program's name, which is left out.
+    #[test]
+    fn the_program_s_name_is_left_out() {
+        let raw = ["agent-token", "git-credential", "get"].map(OsString::from);
+        assert_eq!(arguments(raw.into_iter()), ["git-credential", "get"]);
+        let alone = [OsString::from("agent-token")];
+        assert_eq!(arguments(alone.into_iter()), Vec::<String>::new(), "no command");
+    }
 
     // Goal: the binary's contract with `GH_TOKEN=$(...)` and git: a success writes its output to
     // stdout alone and exits 0; a refusal writes nothing to stdout, one line to stderr after
