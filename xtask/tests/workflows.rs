@@ -521,9 +521,9 @@ fn ci_gate_builds_the_no_std_crates_for_bare_metal() {
 
 // Goal: every recipe of `just check` but tidy, which prints the sentence itself, gives each
 // step of each command its own `|| cargo xtask way-out`, or puts it in a group whose steps only
-// `&&` joins and which one follows, so that `just check` names the way out (ADR-0033, point 8).
-// Each step is judged on its own ([`unnamed_steps`]), so a later step's way-out does not hide an
-// earlier step without one.
+// `&&` joins, with no command in the background, and which one follows, so that `just check` names
+// the way out (ADR-0033, point 8). Each step is judged on its own ([`unnamed_steps`]), so a later
+// step's way-out does not hide an earlier step without one.
 #[test]
 fn check_recipes_name_the_way_out() {
     let justfile = read("justfile");
@@ -635,7 +635,8 @@ fn a_handler_runs_the_way_out_as_its_last_step() {
 // arithmetic. A compound of one step, arithmetic, `(( .. ))` and `$(( .. ))`, and brackets in
 // arithmetic or a `${ }` other than a `$( )`, are not lists. An empty command is one unnamed
 // step, and a recipe goes on past an empty line, as just reads it. The one exception, a group
-// whose steps only `&&` joins and which `|| <way-out>` follows, passes; the next test pins it.
+// whose steps only `&&` joins, with no lone `&`, and which `|| <way-out>` follows, passes; the next
+// test pins it.
 #[test]
 fn a_group_is_judged_inside_and_a_recipe_past_an_empty_line() {
     let group = "{ cargo a; cargo b; } || cargo xtask way-out";
@@ -689,9 +690,11 @@ fn a_group_is_judged_inside_and_a_recipe_past_an_empty_line() {
 // a failing step skips the rest, so the group fails and the way-out runs, as in a step that
 // enters another directory to use its toolchain. So does such a group of one step. The lists
 // inside its steps are still judged: a group among them, and a compound's list in a step. A
-// group with a `;` or `||` between its steps, or one that no way-out follows, is judged step by
-// step as before. A group among the steps is judged as a list of its own, so a nested `&&`
-// group is reported though bash would name it: stricter than needed, never looser.
+// group with a `;` or `||` between its steps, a lone `&` (a command run in the background,
+// whose failure is lost), or no way-out after it is judged step by step as before; `&&`, `|&`
+// and a redirect such as `2>&1` or `&>` are no lone `&`. A group among the steps is judged as a
+// list of its own, so a nested `&&` group is reported though bash would name it: stricter than
+// needed, never looser.
 #[test]
 fn an_and_chain_in_a_named_group_is_named() {
     let chains = [
@@ -717,15 +720,23 @@ fn an_and_chain_in_a_named_group_is_named() {
     assert_eq!(unnamed_steps(followed), ["cd lints", "cargo a"], "a group `&&` follows");
     let inner = "(cd lints && out=$(cargo a; cargo b)) || cargo xtask way-out";
     assert_eq!(unnamed_steps(inner), ["cargo a", "cargo b"], "a list inside a step of the chain");
+    let background = "(cargo a & cargo b) || cargo xtask way-out";
+    let message = "a lone `&` in the group";
+    assert_eq!(unnamed_steps(background), ["cargo a & cargo b"], "{message}");
+    let trailing = "{ cd a && cargo b & } || cargo xtask way-out";
+    assert_eq!(unnamed_steps(trailing), ["cd a", "cargo b &"], "{message}, at its end");
+    let redirects =
+        "(cd a && cargo b 2>&1 && cargo c &> log && cargo d |& cat) || cargo xtask way-out";
+    assert_eq!(unnamed_steps(redirects), Vec::<&str>::new(), "redirects and `|&` are no lone `&`");
 }
 
 /// The steps of the shell command `command` that have no `|| cargo xtask way-out` of their
 /// own, in order. The command is a list of steps joined by `&&`, `||` and `;`, read outside
 /// quotes, `$( )`, `${ }`, `( )` and `{ }` groups ([`shell_steps`]). A step is named only when `||`
 /// and a handler that runs the way-out follow it directly, or when it stands in a `{ ..; }` group
-/// or `( .. )` subshell whose steps only `&&` joins and which `||` and such a handler follow
-/// ([`named_group_lists`]). At the top level this is stricter than bash on purpose: in
-/// `a && b || <way-out>`, `a` is reported though the `||` catches its failure. Any other
+/// or `( .. )` subshell whose steps only `&&` joins, with no lone `&`, and which `||` and such a
+/// handler follow ([`named_group_lists`]). At the top level this is stricter than bash on purpose:
+/// in `a && b || <way-out>`, `a` is reported though the `||` catches its failure. Any other
 /// `{ ..; }` group or `( .. )` subshell is judged step by step, also when it is named, unless
 /// it is a handler that does not run the way-out: bash ignores `-e` inside a compound command
 /// left of `||`, so in `{ a; b; } || <way-out>` a passing `b` hides a failing `a`. So is a list of
@@ -743,7 +754,7 @@ fn an_and_chain_in_a_named_group_is_named() {
 /// Known limits: a handler after the way-out's `||` is not judged, so in
 /// `cargo test || cargo xtask way-out || true`, the `|| true` makes the recipe pass after the
 /// sentence. A lone `&` does not split a step, so a backgrounded command's failure is lost, as in
-/// `cargo a & cargo b || cargo xtask way-out` or `(cargo a & cargo b) || cargo xtask way-out`.
+/// `cargo a & cargo b || cargo xtask way-out`. A group that holds one is judged step by step.
 fn unnamed_steps(command: &str) -> Vec<&str> {
     const WAY_OUT: &str = "cargo xtask way-out";
     let mut pending = vec![command.trim().trim_start_matches(['@', '-'])];
@@ -789,14 +800,16 @@ fn unnamed_steps(command: &str) -> Vec<&str> {
 /// joins its steps, as in `(cd lints && cargo clippy) || <way-out>`, a failing step skips the
 /// rest, so the group fails and the way-out runs: its steps are named, and only the lists inside
 /// them are judged, the body of a step that is a group itself, or the lists in a step's
-/// compounds ([`inner_lists`]). Otherwise, with a `;` or `||` between two steps or a body that
-/// does not read, the body itself is judged step by step.
+/// compounds ([`inner_lists`]). Otherwise, with a `;` or `||` between two steps, a lone `&`
+/// anywhere in the body ([`has_lone_ampersand`]), or a body that does not read, the body itself
+/// is judged step by step.
 fn named_group_lists(body: &str) -> Vec<&str> {
     let steps = shell_steps(body).unwrap_or_default();
     let Some((_, joined)) = steps.split_last() else {
         return vec![body];
     };
-    if !joined.iter().all(|&(_, operator)| operator == "&&") {
+    let is_chain = joined.iter().all(|&(_, operator)| operator == "&&");
+    if !is_chain || has_lone_ampersand(body) {
         return vec![body];
     }
     let mut lists = Vec::new();
@@ -807,6 +820,19 @@ fn named_group_lists(body: &str) -> Vec<&str> {
         }
     }
     lists
+}
+
+/// True if `list` holds a lone `&`, which runs the command before it in the background, so that
+/// its failure is lost: an `&` that is not part of `&&`, `|&` or a redirect such as `>&`, `<&` or
+/// `&>`. Quotes are not read, so an `&` inside them counts too, which only sends more groups
+/// back to being judged step by step ([`named_group_lists`]).
+fn has_lone_ampersand(list: &str) -> bool {
+    let bytes = list.as_bytes();
+    bytes.iter().enumerate().filter(|&(_, &byte)| byte == b'&').any(|(index, _)| {
+        let before = index.checked_sub(1).and_then(|earlier| bytes.get(earlier));
+        let after = bytes.get(index + 1);
+        !matches!(before, Some(b'&' | b'|' | b'>' | b'<')) && !matches!(after, Some(b'&' | b'>'))
+    })
 }
 
 /// The operator that `byte` and the byte `after` it start: `&&`, `||` or `;`.
