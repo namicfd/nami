@@ -96,6 +96,35 @@ const ITERABLE_STEPS_MAX: u32 = 256;
 /// Upper bound on the subtrees of one `use` item, so the walk is bounded.
 const USE_TREES_MAX: u32 = 100_000;
 
+/// The one file of `xtask` that may parse a whole file with `syn` directly: the nesting bound,
+/// whose functions parse only what it has measured.
+const UNBOUNDED_PARSE_ALLOWED: &[&str] = &["xtask/src/tidy/nesting.rs"];
+
+/// The message of `unbounded-parse` on a call.
+const UNBOUNDED_PARSE_MESSAGE: &str = "`syn` may parse a whole file here without the nesting \
+                                       bound, so a file nested deep enough overflows the stack: \
+                                       call `tidy::nesting::parse_file`, which refuses such a \
+                                       file as one that does not parse, or, to parse a part of \
+                                       a file, name its type, as in \
+                                       `syn::parse_str::<syn::Expr>` (ADR-0006)";
+
+/// The message of `unbounded-parse` on a rename of `syn::File`.
+const UNBOUNDED_PARSE_RENAME_MESSAGE: &str = "renaming `syn::File`, by `use … as` or a \
+                                              `type` alias of a type that names it, hides a \
+                                              parse of a whole file from the check: write \
+                                              the type out with `syn::File` or `File`, and \
+                                              parse a whole file through \
+                                              `tidy::nesting::parse_file` (ADR-0006)";
+
+/// The message of `unbounded-parse` on an import.
+const UNBOUNDED_PARSE_IMPORT_MESSAGE: &str = "this import lets a call by the bare name parse \
+                                              a whole file with `syn` unseen, without the \
+                                              nesting bound: drop it, and call \
+                                              `tidy::nesting::parse_file` for a whole file, \
+                                              or the function by its full path with its type \
+                                              named, as in `syn::parse_str::<syn::Expr>`, for \
+                                              a part of one (ADR-0006)";
+
 /// Upper bound on the `cfg_attr` attributes nested inside one attribute, so the walk is bounded.
 const CONDITIONAL_ATTRIBUTES_MAX: u32 = 1_000;
 
@@ -332,6 +361,29 @@ impl Visitor<'_> {
         }
     }
 
+    /// Reports `unbounded-parse` at `span`, a direct parse of a whole file with `syn` or an
+    /// import that allows one, with `message`, in `xtask`'s code outside the tests and outside
+    /// [`UNBOUNDED_PARSE_ALLOWED`].
+    fn check_unbounded_parse(&mut self, span: Span, message: &'static str) {
+        let in_xtask = self.path.starts_with("xtask");
+        if in_xtask
+            && !self.in_test_code()
+            && !registry::is_allowed(UNBOUNDED_PARSE_ALLOWED, self.path)
+        {
+            self.report(span, "unbounded-parse", message);
+        }
+    }
+
+    /// Checks the body, `block`, of a function whose return type is `output` for the untyped
+    /// parses that the return type may give `File` as their type ([`returns_file`]).
+    fn check_returned_parses(&mut self, output: &syn::ReturnType, block: &Block) {
+        if returns_file(output) {
+            for span in untyped_parses_in_block(block) {
+                self.check_unbounded_parse(span, UNBOUNDED_PARSE_MESSAGE);
+            }
+        }
+    }
+
     /// Applies [`NAME_BANS`] to one identifier of a path, a type, an import or a macro body.
     fn check_name(&mut self, name: &Ident) {
         for ban in NAME_BANS {
@@ -413,6 +465,15 @@ impl Visitor<'_> {
             if let TokenTree::Ident(name) = tree {
                 self.check_name(name);
             }
+        }
+        let filled = fill_fragments(sequence);
+        for path in syn_paths(&filled) {
+            if is_unbounded_parse(&path) {
+                self.check_unbounded_parse(path.span(), UNBOUNDED_PARSE_MESSAGE);
+            }
+        }
+        for span in macro_parse_calls(&filled) {
+            self.check_unbounded_parse(span, UNBOUNDED_PARSE_MESSAGE);
         }
         let literals = found.literals.into_iter().cloned().map(syn::Lit::new);
         for literal in literals {
@@ -575,6 +636,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         });
         let is_test = has_attribute(&node.attrs, "test");
         self.test_function_depth += u32::from(is_test);
+        self.check_returned_parses(&node.sig.output, &node.block);
         self.in_function(&node.sig.ident, |visitor| visit::visit_item_fn(visitor, node));
         self.test_function_depth -= u32::from(is_test);
     }
@@ -585,6 +647,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         } else {
             ParameterTypes::Chosen
         };
+        self.check_returned_parses(&node.sig.output, &node.block);
         self.check_signature(&node.sig, types);
         self.check_body(&Function {
             attributes: &node.attrs,
@@ -597,6 +660,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
     fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
         self.check_signature(&node.sig, ParameterTypes::Chosen);
         if let Some(block) = &node.default {
+            self.check_returned_parses(&node.sig.output, block);
             self.check_body(&Function { attributes: &node.attrs, signature: &node.sig, block });
         }
         self.in_function(&node.sig.ident, |visitor| visit::visit_trait_item_fn(visitor, node));
@@ -716,6 +780,9 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
             let message = "type alias to `usize`; use a typed index or count (ADR-0002)";
             self.report(node.type_token.span, "usize", message);
         }
+        if type_mentions_file(&node.ty) {
+            self.check_unbounded_parse(node.ident.span(), UNBOUNDED_PARSE_RENAME_MESSAGE);
+        }
         visit::visit_item_type(self, node);
     }
 
@@ -754,6 +821,9 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         for segment in &node.segments {
             self.check_name(&segment.ident);
         }
+        if is_unbounded_parse(node) {
+            self.check_unbounded_parse(node.span(), UNBOUNDED_PARSE_MESSAGE);
+        }
         visit::visit_path(self, node);
     }
 
@@ -765,6 +835,49 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
             self.check_name(name);
         }
         visit::visit_item_use(self, node);
+    }
+
+    fn visit_use_path(&mut self, node: &'ast syn::UsePath) {
+        if node.ident == "syn" {
+            for span in parse_imports(&node.tree) {
+                self.check_unbounded_parse(span, UNBOUNDED_PARSE_IMPORT_MESSAGE);
+            }
+            for span in file_renames(&node.tree) {
+                self.check_unbounded_parse(span, UNBOUNDED_PARSE_RENAME_MESSAGE);
+            }
+        }
+        visit::visit_use_path(self, node);
+    }
+
+    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        if node.method == "parse" && node.turbofish.as_ref().is_some_and(turbofish_names_file) {
+            self.check_unbounded_parse(node.method.span(), UNBOUNDED_PARSE_MESSAGE);
+        }
+        visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {
+        if is_qualified_file_parse(node) {
+            self.check_unbounded_parse(node.span(), UNBOUNDED_PARSE_MESSAGE);
+        }
+        visit::visit_expr_path(self, node);
+    }
+
+    fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
+        if returns_file(&node.output) {
+            for span in untyped_parses(&node.body) {
+                self.check_unbounded_parse(span, UNBOUNDED_PARSE_MESSAGE);
+            }
+        }
+        visit::visit_expr_closure(self, node);
+    }
+
+    // `let file: syn::File = input.parse()?;`: the method's type comes from the annotation.
+    fn visit_local(&mut self, node: &'ast syn::Local) {
+        if let Some(span) = annotated_parse(node) {
+            self.check_unbounded_parse(span, UNBOUNDED_PARSE_MESSAGE);
+        }
+        visit::visit_local(self, node);
     }
 
     fn visit_item_extern_crate(&mut self, node: &'ast syn::ItemExternCrate) {
@@ -1120,6 +1233,401 @@ fn use_names(tree: &UseTree) -> Vec<&Ident> {
         }
     }
     panic!("a `use` item has more than {USE_TREES_MAX} subtrees");
+}
+
+/// The functions of `syn` that parse text or tokens into the type their generic argument
+/// names, `syn::parse_str::<T>`, which may be a whole file, `syn::File`.
+const SYN_GENERIC_PARSES: [&str; 3] = ["parse_str", "parse2", "parse"];
+
+/// The paths in `sequence`, a macro's tokens with their fragments filled ([`fill_fragments`]),
+/// that start at an identifier `syn`, or at `File` that no `::` precedes, as an expression
+/// reads them: `syn::parse_file` in `assert!(syn::parse_file(t).is_ok())`, and
+/// `syn::parse_str::<FRAGMENT>` in a `macro_rules!` body that wrote `syn::parse_str::<$t>`.
+fn syn_paths(sequence: &[TokenTree]) -> Vec<syn::Path> {
+    let mut found = Vec::new();
+    for (index, tree) in sequence.iter().enumerate() {
+        let colon_at = |back: usize| {
+            let earlier = index.checked_sub(back).and_then(|position| sequence.get(position));
+            earlier.is_some_and(|token| tokens::is_punct(token, ':'))
+        };
+        let after_colons = colon_at(1) && colon_at(2);
+        let starts = matches!(tree, TokenTree::Ident(ident)
+            if ident == "syn" || (ident == "File" && !after_colons));
+        if starts {
+            let rest: proc_macro2::TokenStream = sequence.iter().skip(index).cloned().collect();
+            // Tokens that do not parse as a path, as in `syn::<`, name no function to check.
+            let parsed = Parser::parse2(leading::<syn::ExprPath>, rest).ok();
+            found.extend(parsed.map(|expression| expression.path));
+        }
+    }
+    let started = |path: &syn::Path| {
+        path.segments.first().is_some_and(|first| first.ident == "syn" || first.ident == "File")
+    };
+    assert!(found.iter().all(started), "each path starts where the walk found `syn` or `File`");
+    found
+}
+
+/// The name that stands for a `macro_rules!` fragment such as `$t` in a macro's tokens, once
+/// [`fill_fragments`] has put it there, so that the tokens around it parse. The type that a
+/// fragment stands for is not known, so it may be `File` ([`is_file`]).
+const FRAGMENT: &str = "macro_rules_fragment";
+
+/// `sequence`, a macro's tokens, with each fragment, a `$` and the identifier after it,
+/// replaced by the identifier [`FRAGMENT`].
+fn fill_fragments(sequence: &[TokenTree]) -> Vec<TokenTree> {
+    let mut filled: Vec<TokenTree> = Vec::with_capacity(sequence.len());
+    for tree in sequence {
+        let after_dollar = filled.last().is_some_and(|last| tokens::is_punct(last, '$'));
+        if let TokenTree::Ident(name) = tree
+            && after_dollar
+        {
+            let dollar = filled.pop();
+            assert!(dollar.is_some_and(|last| tokens::is_punct(&last, '$')), "a fragment's `$`");
+            filled.push(TokenTree::Ident(Ident::new(FRAGMENT, name.span())));
+        } else {
+            filled.push(tree.clone());
+        }
+    }
+    assert!(filled.len() <= sequence.len(), "filling a fragment drops its `$`");
+    filled
+}
+
+/// A `T` parsed from the start of `input`, the rest read as tokens: a probe of a macro's
+/// tokens at one of them.
+fn leading<T: Parse>(input: ParseStream<'_>) -> syn::Result<T> {
+    let parsed = input.parse()?;
+    input.parse::<proc_macro2::TokenStream>().map(|_rest| parsed)
+}
+
+/// The spans of the parses in `sequence`, a macro's tokens with their fragments filled, that
+/// an expression, a statement or a function writes as a method, a qualified path, an
+/// annotated `let` or an untyped parse in a function that returns `File`:
+/// `input.parse::<syn::File>()` and `<syn::File as Parse>::parse` in `assert!(…)`, or
+/// `input.parse::<$t>()` and `let file: syn::File = input.parse()?;` in a `macro_rules!`
+/// body. A method is read from its name, `parse` after a `.`, a qualified path from each `<`,
+/// a statement from each `let` and a function from each `fn`.
+fn macro_parse_calls(sequence: &[TokenTree]) -> Vec<Span> {
+    let mut found = Vec::new();
+    for (index, tree) in sequence.iter().enumerate() {
+        let rest = |start: usize| sequence.iter().skip(start).cloned().collect();
+        let after_dot = index.checked_sub(1).and_then(|before| sequence.get(before));
+        match tree {
+            TokenTree::Ident(name)
+                if name == "parse" && after_dot.is_some_and(|dot| tokens::is_punct(dot, '.')) =>
+            {
+                let arguments = Parser::parse2(leading, rest(index + 1));
+                if arguments.is_ok_and(|named| turbofish_names_file(&named)) {
+                    found.push(name.span());
+                }
+            }
+            TokenTree::Punct(open) if open.as_char() == '<' => {
+                let path = Parser::parse2(leading, rest(index));
+                if path.is_ok_and(|parsed| is_qualified_file_parse(&parsed)) {
+                    found.push(open.span());
+                }
+            }
+            TokenTree::Ident(keyword) if keyword == "let" => {
+                if let Ok(syn::Stmt::Local(local)) = Parser::parse2(leading, rest(index)) {
+                    found.extend(annotated_parse(&local));
+                }
+            }
+            TokenTree::Ident(keyword) if keyword == "fn" => {
+                let function = Parser::parse2(leading::<syn::ItemFn>, rest(index));
+                if let Ok(read) = function
+                    && returns_file(&read.sig.output)
+                {
+                    found.extend(untyped_parses_in_block(&read.block));
+                }
+            }
+            TokenTree::Group(_)
+            | TokenTree::Ident(_)
+            | TokenTree::Punct(_)
+            | TokenTree::Literal(_) => {}
+        }
+    }
+    found
+}
+
+/// True for a turbofish whose first generic argument is a type that may be `File`, as in
+/// `input.parse::<syn::File>()`.
+fn turbofish_names_file(arguments: &syn::AngleBracketedGenericArguments) -> bool {
+    matches!(arguments.args.first(), Some(syn::GenericArgument::Type(named)) if is_file(named))
+}
+
+/// True for a qualified path to the function `parse` of a type that may be `File`:
+/// `<syn::File>::parse` or `<syn::File as Parse>::parse`.
+fn is_qualified_file_parse(node: &syn::ExprPath) -> bool {
+    let of_file = node.qself.as_ref().is_some_and(|qself| is_file(&qself.ty));
+    of_file && node.path.segments.last().is_some_and(|last| last.ident == "parse")
+}
+
+/// True for a type that may be `File`: one whose last segment is `File`, `syn::File` or an
+/// imported `File`, or a `macro_rules!` fragment, [`FRAGMENT`], whose type is not known.
+fn is_file(named: &Type) -> bool {
+    let Type::Path(path) = named else {
+        return false;
+    };
+    path.path.segments.last().is_some_and(|last| last.ident == "File" || last.ident == FRAGMENT)
+}
+
+/// True for a path that ends in `File`, unless `std` qualifies it, as in `std::fs::File`, or
+/// in a fragment ([`FRAGMENT`]) that may stand for it.
+fn names_file(path: &syn::Path) -> bool {
+    let of_std = path.segments.first().is_some_and(|first| first.ident == "std");
+    (last_segment_is(path, "File") && !of_std) || last_segment_is(path, FRAGMENT)
+}
+
+/// True for a type that leaves a part to inference, `_` at any depth, as `syn::Result<_>` does.
+fn leaves_part_to_inference(node: &Type) -> bool {
+    let mut finder = InferFinder { found: false };
+    finder.visit_type(node);
+    finder.found
+}
+
+/// Finds `_` in a type.
+struct InferFinder {
+    /// True once a `_` is found.
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for InferFinder {
+    fn visit_type_infer(&mut self, _node: &'ast syn::TypeInfer) {
+        self.found = true;
+    }
+}
+
+/// The span of the type of `local`, a `let`, if it mentions `File` and its value calls an
+/// untyped parse ([`UntypedParseFinder`]), whose type the annotation names:
+/// `let file: syn::File = input.parse()?;`.
+fn annotated_parse(local: &syn::Local) -> Option<Span> {
+    let syn::Pat::Type(annotated) = &local.pat else {
+        return None;
+    };
+    let init = local.init.as_ref()?;
+    let parses = type_mentions_file(&annotated.ty) && !untyped_parses(&init.expr).is_empty();
+    parses.then(|| annotated.ty.span())
+}
+
+/// True for a return type, `output`, that mentions `File`, which may give an untyped parse
+/// in the body its type: `fn read(input: ParseStream<'_>) -> syn::Result<syn::File> {
+/// input.parse() }`.
+fn returns_file(output: &syn::ReturnType) -> bool {
+    matches!(output, syn::ReturnType::Type(_, returned) if type_mentions_file(returned))
+}
+
+/// True for a type that mentions `File` anywhere, as in `syn::File` or `syn::Result<File>`, or
+/// a fragment.
+fn type_mentions_file(node: &Type) -> bool {
+    let mut finder = PathFinder { matches: names_file, found: false };
+    finder.visit_type(node);
+    finder.found
+}
+
+/// The spans of the untyped parses ([`UntypedParseFinder`]) in `block`.
+fn untyped_parses_in_block(block: &Block) -> Vec<Span> {
+    let mut finder = UntypedParseFinder { found: Vec::new() };
+    finder.visit_block(block);
+    finder.found
+}
+
+/// True for a method's turbofish, `turbofish`, that leaves its type to inference: none, or
+/// `::<_>`.
+fn leaves_type_to_inference(turbofish: Option<&syn::AngleBracketedGenericArguments>) -> bool {
+    turbofish.is_none_or(|arguments| {
+        matches!(arguments.args.first(), Some(syn::GenericArgument::Type(Type::Infer(_))))
+    })
+}
+
+/// The spans of the untyped parses ([`UntypedParseFinder`]) in `sequence`, a macro's tokens:
+/// a `parse` after a `.` whose turbofish, if any, leaves its type to inference, and
+/// `Parse::parse` or `<_ as Parse>::parse`, not a qualified path that names its type, as in
+/// `<syn::Expr as Parse>::parse`.
+/// A turbofish that does not parse, as with a fragment, `::<$t>`, names no type.
+fn untyped_macro_parses(sequence: &[TokenTree]) -> Vec<Span> {
+    let mut found = Vec::new();
+    for (index, tree) in sequence.iter().enumerate() {
+        let rest = |start: usize| sequence.iter().skip(start).cloned().collect();
+        let after_dot = index.checked_sub(1).and_then(|before| sequence.get(before));
+        match tree {
+            TokenTree::Ident(name)
+                if name == "parse" && after_dot.is_some_and(|dot| tokens::is_punct(dot, '.')) =>
+            {
+                let turbofish = Parser::parse2(leading, rest(index + 1)).ok();
+                if leaves_type_to_inference(turbofish.as_ref()) {
+                    found.push(name.span());
+                }
+            }
+            TokenTree::Ident(name) if name == "Parse" => {
+                let path = Parser::parse2(leading, rest(index));
+                if path.is_ok_and(|parsed| is_untyped_trait_parse(&parsed)) {
+                    found.push(name.span());
+                }
+            }
+            TokenTree::Punct(open) if open.as_char() == '<' => {
+                let path = Parser::parse2(leading, rest(index));
+                if path.is_ok_and(|parsed| is_untyped_trait_parse(&parsed)) {
+                    found.push(open.span());
+                }
+            }
+            TokenTree::Group(_)
+            | TokenTree::Ident(_)
+            | TokenTree::Punct(_)
+            | TokenTree::Literal(_) => {}
+        }
+    }
+    found
+}
+
+/// True for the trait's function with its type left to inference: `Parse::parse`,
+/// `syn::parse::Parse::parse` or `<_ as Parse>::parse`, not `<syn::Expr as Parse>::parse`.
+fn is_untyped_trait_parse(node: &syn::ExprPath) -> bool {
+    let mut reversed = node.path.segments.iter().rev();
+    let of_trait = matches!((reversed.next(), reversed.next()), (Some(last), Some(owner))
+        if last.ident == "parse" && owner.ident == "Parse");
+    let inferred = node.qself.as_ref().is_none_or(|qself| matches!(*qself.ty, Type::Infer(_)));
+    of_trait && inferred
+}
+
+/// The spans of the untyped parses ([`UntypedParseFinder`]) in `node`.
+fn untyped_parses(node: &Expr) -> Vec<Span> {
+    let mut finder = UntypedParseFinder { found: Vec::new() };
+    finder.visit_expr(node);
+    finder.found
+}
+
+/// Finds the parses whose type is left to inference, outside the closures, items and `let`s
+/// annotated with a whole type, no `_` in it, inside, though a macro's tokens are read whole,
+/// closures and `let`s included:
+/// a method `parse` without a turbofish or with `::<_>`, as in `input.parse()?`,
+/// `input.parse::<_>()?` or `input.parse().map_err(wrap)?`, and the trait's function,
+/// `Parse::parse(input)` or `<_ as Parse>::parse(input)`. A `let` or a return type that names
+/// `File` gives such a parse its type.
+struct UntypedParseFinder {
+    /// The spans of the parses found.
+    found: Vec<Span>,
+}
+
+impl<'ast> Visit<'ast> for UntypedParseFinder {
+    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        if node.method == "parse" && leaves_type_to_inference(node.turbofish.as_ref()) {
+            self.found.push(node.method.span());
+        }
+        visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {
+        if is_untyped_trait_parse(node) {
+            self.found.push(node.span());
+        }
+        // No walk into the path: it holds an expression only in a const context, a const
+        // generic argument or an array length, which runs at compile time, where no parse of a
+        // file can.
+    }
+
+    // A closure or an item inside has its own return type, which its own check reads, and
+    // a `let` annotated with a whole type, no `_` in it, types its value, which
+    // [`annotated_parse`] reads.
+    fn visit_expr_closure(&mut self, _node: &'ast syn::ExprClosure) {}
+
+    fn visit_local(&mut self, node: &'ast syn::Local) {
+        let typed = matches!(&node.pat, syn::Pat::Type(annotated)
+            if !leaves_part_to_inference(&annotated.ty));
+        if !typed {
+            visit::visit_local(self, node);
+        }
+    }
+
+    // `Ok(id!(input.parse()?))`: a macro's arguments stay tokens, read here whole, closures
+    // and `let`s included.
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        for sequence in tokens::sequences(node.tokens.clone()) {
+            self.found.extend(untyped_macro_parses(&sequence));
+        }
+    }
+
+    fn visit_item(&mut self, _node: &'ast syn::Item) {}
+}
+
+/// True for `syn::parse_file`, and for `syn::parse_str`, `syn::parse2` or `syn::parse` unless
+/// its first generic argument names a type other than `File`: `syn::parse_str::<syn::File>`,
+/// and `syn::parse_str` or `syn::parse_str::<_>`, with the type left to inference, may parse
+/// the text of a whole file. Also true for a path that ends in `File::parse`, the parser that
+/// `Parser::parse_str(syn::File::parse, text)` runs on a whole file.
+fn is_unbounded_parse(path: &syn::Path) -> bool {
+    let mut reversed = path.segments.iter().rev();
+    if let (Some(last), Some(owner)) = (reversed.next(), reversed.next())
+        && last.ident == "parse"
+        && owner.ident == "File"
+    {
+        return true;
+    }
+    let mut segments = path.segments.iter();
+    let (Some(first), Some(last), None) = (segments.next(), segments.next(), segments.next())
+    else {
+        return false;
+    };
+    if first.ident != "syn" {
+        return false;
+    }
+    if last.ident == "parse_file" {
+        return true;
+    }
+    if !SYN_GENERIC_PARSES.iter().any(|name| last.ident == name) {
+        return false;
+    }
+    let syn::PathArguments::AngleBracketed(arguments) = &last.arguments else {
+        return true;
+    };
+    let Some(syn::GenericArgument::Type(named @ Type::Path(_))) = arguments.args.first() else {
+        return true;
+    };
+    is_file(named)
+}
+
+/// The spans of the imports in `tree`, the rest of a `use syn::…`, that would let a call by the
+/// bare name parse a whole file unseen: `parse_file`, and `parse_str` and `parse2` with the type
+/// left to inference, alone, in a group or renamed, and the glob `*`. A group inside the group
+/// is not read.
+fn parse_imports(tree: &UseTree) -> Vec<Span> {
+    let items: Vec<&UseTree> = match tree {
+        UseTree::Group(group) => group.items.iter().collect(),
+        UseTree::Path(_) | UseTree::Name(_) | UseTree::Rename(_) | UseTree::Glob(_) => vec![tree],
+    };
+    let spans: Vec<Span> = items
+        .into_iter()
+        .filter_map(|item| match item {
+            UseTree::Name(name) => is_parse_name(&name.ident).then(|| name.ident.span()),
+            UseTree::Rename(rename) => is_parse_name(&rename.ident).then(|| rename.ident.span()),
+            UseTree::Glob(glob) => Some(glob.star_token.span),
+            UseTree::Path(_) | UseTree::Group(_) => None,
+        })
+        .collect();
+    spans
+}
+
+/// The spans of the renames of `File` in `tree`, the rest of a `use syn::…`: `File as Parsed`,
+/// alone or in a group. A group inside the group is not read.
+fn file_renames(tree: &UseTree) -> Vec<Span> {
+    let items: Vec<&UseTree> = match tree {
+        UseTree::Group(group) => group.items.iter().collect(),
+        UseTree::Path(_) | UseTree::Name(_) | UseTree::Rename(_) | UseTree::Glob(_) => vec![tree],
+    };
+    items
+        .into_iter()
+        .filter_map(|item| match item {
+            UseTree::Rename(rename) if rename.ident == "File" => Some(rename.ident.span()),
+            UseTree::Path(_)
+            | UseTree::Name(_)
+            | UseTree::Rename(_)
+            | UseTree::Glob(_)
+            | UseTree::Group(_) => None,
+        })
+        .collect()
+}
+
+/// True for the functions of `syn` that may parse a whole file when called by a bare name.
+fn is_parse_name(ident: &Ident) -> bool {
+    matches!(ident.to_string().as_str(), "parse_file" | "parse_str" | "parse2")
 }
 
 /// True for a value in `(0, MAGIC_TOLERANCE_MAX]`. A literal carries no sign, so `-1.0e-12` is
@@ -2461,7 +2969,7 @@ impl NameFinder {
     /// Reads the names that `tokens` declare, if they parse as items, comma-separated
     /// expressions or statements, and returns whether they did.
     fn visit_tokens(&mut self, tokens: proc_macro2::TokenStream) -> bool {
-        if let Ok(file) = syn::parse2::<syn::File>(tokens.clone()) {
+        if let Ok(file) = super::nesting::parse_tokens(tokens.clone()) {
             self.visit_file(&file);
         } else if let Ok(arguments) =
             Parser::parse2(MacroArguments::parse_terminated, tokens.clone())
@@ -4440,5 +4948,279 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(kernel("#[test]\nfn a() { fn b(y: &mut [f64]) {} }"), NONE, "and tests");
         let path = "crates/kernels/tests/a.rs";
         assert_eq!(rules_at(path, "fn a(y: &mut [f64]) {}"), NONE, "and test files");
+    }
+
+    // Goal: `unbounded-parse` reports, in `xtask`'s code, `syn::parse_file` and a generic parse
+    // of `syn` that may read a whole file, called or imported, but not a parse that names
+    // another type, a `parse_file` of another module, test code, the bound's own file, or code
+    // outside `xtask`; another file of `xtask` is not exempt.
+    #[test]
+    fn unbounded_parse_rule_fires_on_a_whole_file_parse_in_xtask() {
+        let rule = ["unbounded-parse"];
+        let xtask = |text: &str| rules_at("xtask/src/example.rs", text);
+        let called = |call: &str| xtask(&format!("fn a(t: &str) -> bool {{ {call}.is_ok() }}"));
+        assert_eq!(called("syn::parse_file(t)"), rule, "the direct parse");
+        assert_eq!(called("::syn::parse_file(t)"), rule, "with a leading `::`");
+        assert_eq!(called("syn::parse_str::<syn::File>(t)"), rule, "a file named");
+        assert_eq!(called("syn::parse2::<File>(t.parse()?)"), rule, "a file from tokens");
+        assert_eq!(called("syn::parse_str(t)"), rule, "the type left to inference");
+        assert_eq!(called("syn::parse_str::<_>(t)"), rule, "the type inferred from `_`");
+        assert_eq!(called("syn::parse2::<File, Extra>(t)"), rule, "the first argument counts");
+        let parser = "Parser::parse_str(syn::File::parse, t)";
+        assert_eq!(called(parser), rule, "the parser of a whole file");
+        assert_eq!(called("Parser::parse_str(File::parse, t)"), rule, "`File` imported");
+        assert_eq!(called("Parser::parse_str(syn::Expr::parse, t)"), NONE, "another parser");
+        assert_eq!(called("Parser::parse_str(File::read, t)"), NONE, "another function");
+        assert_eq!(xtask("fn a() { let _ = [\"\"].map(syn::parse_file); }"), rule, "passed");
+        assert_eq!(xtask("use syn::parse_file;"), rule, "an import");
+        assert_eq!(xtask("use syn::{Expr, parse_str};"), rule, "an import in a group");
+        assert_eq!(xtask("use syn::parse2 as tokens;"), rule, "a renamed import");
+        assert_eq!(xtask("use syn::*;"), rule, "a glob");
+        assert_eq!(xtask("use crate::syn::parse_file;"), rule, "`syn` re-exported");
+        assert_eq!(called("syn::parse_str::<syn::Expr>(t)"), NONE, "another type named");
+        assert_eq!(called("nesting::parse_file(t)"), NONE, "the bounded parse");
+        assert_eq!(called("syn::parse::<File>"), rule, "`syn::parse` too");
+        assert_eq!(xtask("use syn::parse::{Parse, ParseStream};"), NONE, "the parse module");
+        assert_eq!(xtask("use syn::{Expr, File};\nuse other::parse_file;"), NONE, "other names");
+        assert_eq!(xtask("use syn::Expr as Parsed;"), NONE, "another name renamed");
+        assert_eq!(xtask("use other::parse2 as tokens;\nuse other::*;"), NONE, "outside `syn`");
+        assert_eq!(xtask("use syn::{visit::*, parse::Parse};"), NONE, "a glob of a module");
+        let parse = "fn a(t: &str) -> bool { syn::parse_file(t).is_ok() }";
+        let test_module = format!("#[cfg(test)]\nmod tests {{\n{parse}\n}}");
+        assert_eq!(xtask(&test_module), NONE, "test code");
+        assert_eq!(rules_at("xtask/tests/example.rs", parse), NONE, "a test file");
+        assert_eq!(rules_at("xtask/src/tidy/nesting.rs", parse), NONE, "the bound itself");
+        let source = "xtask/src/ratchet/source.rs";
+        assert_eq!(rules_at(source, parse), rule, "only the bound's own file may");
+        assert_eq!(rules_at("lints/src/example.rs", parse), NONE, "outside `xtask`");
+    }
+
+    // Goal: `unbounded-parse` reads a macro's arguments too, as an expression's paths, and its
+    // message on a call names the bounded parse, while the one on an import says to drop it.
+    #[test]
+    fn unbounded_parse_rule_reads_macros_and_names_the_fix() {
+        let rule = ["unbounded-parse"];
+        let example = Path::new("xtask/src/example.rs");
+        let xtask = |text: &str| rules_at("xtask/src/example.rs", text);
+        let asserted = |call: &str| xtask(&format!("fn a(t: &str) {{ assert!({call}.is_ok()); }}"));
+        assert_eq!(asserted("syn::parse_file(t)"), rule, "in `assert!`");
+        let printed =
+            "fn a(t: &str) -> String { format!(\"{:?}\", syn::parse_str::<syn::File>(t)) }";
+        assert_eq!(xtask(printed), rule, "in `format!`");
+        let matched = "fn a(t: &str) -> bool { matches!(syn::parse_str::<_>(t), Ok(_)) }";
+        assert_eq!(xtask(matched), rule, "in `matches!`, the type inferred");
+        assert_eq!(asserted("syn::parse_str::<syn::Expr>(t)"), NONE, "another type named");
+        assert_eq!(asserted("nesting::parse_file(t)"), NONE, "the bounded parse");
+        assert_eq!(asserted("syn"), NONE, "`syn` alone");
+        assert_eq!(xtask("fn a() { m!(syn::<); }"), NONE, "`syn` that starts no path");
+        let tested =
+            "#[cfg(test)]\nmod tests {\nfn a(t: &str) { assert!(syn::parse_file(t).is_ok()); }\n}";
+        assert_eq!(xtask(tested), NONE, "test code");
+        let messages = |text: &str| -> Vec<String> {
+            let report = check(example, text, Scope::Tooling);
+            report.violations.into_iter().map(|violation| violation.message).collect()
+        };
+        let calls = messages("fn a(t: &str) -> bool { syn::parse_file(t).is_ok() }");
+        let [call] = calls.as_slice() else { panic!("one finding on a call, not {calls:?}") };
+        assert!(call.starts_with("`syn` may parse a whole file here"), "{call}");
+        assert!(call.contains("call `tidy::nesting::parse_file`"), "{call}");
+        let imports = messages("use syn::parse_str;");
+        let [import] = imports.as_slice() else {
+            panic!("one finding on an import, not {imports:?}")
+        };
+        assert!(import.contains("drop it"), "{import}");
+        assert!(import.contains("by its full path"), "{import}");
+    }
+
+    // Goal: `unbounded-parse` reports the other spellings of a whole-file parse: `syn::File`
+    // renamed by `use` or `type`, a method `parse` that names `File`, a qualified path on
+    // `File`, `File::parse` in a macro's arguments, and a generic parse of a `macro_rules!`
+    // fragment; it leaves alone the same forms with another type or function.
+    #[test]
+    fn unbounded_parse_rule_reads_renames_methods_and_fragments() {
+        let rule = ["unbounded-parse"];
+        let xtask = |text: &str| rules_at("xtask/src/example.rs", text);
+        let called = |call: &str| xtask(&format!("fn a(t: &str) -> bool {{ {call}.is_ok() }}"));
+        assert_eq!(xtask("use syn::File as Parsed;"), rule, "a renamed `File`");
+        assert_eq!(xtask("use syn::{Expr, File as Parsed};"), rule, "renamed in a group");
+        assert_eq!(xtask("type Parsed = syn::File;"), rule, "a `type` alias");
+        assert_eq!(xtask("type Parsed = File;"), rule, "an alias of an imported `File`");
+        assert_eq!(xtask("type Pair = (u8, u8);"), NONE, "an alias of a type that is no path");
+        let others = "use syn::File;\ntype Parsed = syn::Expr;\nuse std::fs::File as Disk;";
+        assert_eq!(xtask(others), NONE, "other names and renames");
+        assert_eq!(called("input.parse::<syn::File>()"), rule, "a method that names `File`");
+        assert_eq!(called("input.parse::<syn::Expr>()"), NONE, "a method with another type");
+        assert_eq!(called("input.read::<File>()"), NONE, "another method");
+        assert_eq!(called("input.parse::<File, Extra>()"), rule, "the first type counts");
+        assert_eq!(called("t.parse()"), NONE, "a method without a type");
+        assert_eq!(called("t.parse::<(File, u8)>()"), NONE, "a type that is no path");
+        assert_eq!(called("<syn::File>::parse(t)"), rule, "a qualified path");
+        let trait_path = "Parser::parse_str(<syn::File as Parse>::parse, t)";
+        assert_eq!(called(trait_path), rule, "a qualified path through the trait");
+        assert_eq!(called("<syn::Expr as Parse>::parse(t)"), NONE, "another type");
+        assert_eq!(called("<syn::File as Parse>::read(t)"), NONE, "another function");
+        let asserted = |call: &str| xtask(&format!("fn a(t: &str) {{ assert!({call}.is_ok()); }}"));
+        assert_eq!(asserted("Parser::parse_str(File::parse, t)"), rule, "in a macro");
+        assert_eq!(asserted("Parser::parse_str(syn::File::parse, t)"), rule, "reported once");
+        assert_eq!(asserted("File::open(t)"), NONE, "another function of `File`");
+        let field = "fn a() { m!(parser: File::parse); }";
+        assert_eq!(xtask(field), rule, "after a single `:`");
+        let borrowed = "fn a() { m!(parser: &File::parse); }";
+        assert_eq!(xtask(borrowed), rule, "after a `:` and another token");
+        let fragment = "macro_rules! m {\n    ($kind:ty) => { syn::parse_str::<$kind>(t) };\n}";
+        assert_eq!(xtask(fragment), rule, "a fragment for the type");
+        let bound =
+            "macro_rules! m {\n    ($kind:ty) => { let parsed = syn::parse_str::<$kind>(t); };\n}";
+        assert_eq!(xtask(bound), rule, "a fragment after other tokens");
+        let owned =
+            "macro_rules! m {\n    ($kind:ty) => { let parsed = File::parse::<$kind>; };\n}";
+        assert_eq!(xtask(owned), rule, "`File::parse` before a fragment");
+        let named =
+            "macro_rules! m {\n    ($text:expr) => { syn::parse_str::<syn::Expr>($text) };\n}";
+        assert_eq!(xtask(named), NONE, "a type named");
+    }
+
+    // Goal: `unbounded-parse` reads a macro's methods, qualified paths and `let`s, a fragment
+    // standing for a type that may be `File`, and reports a `let` whose annotation names
+    // `File` for an untyped `parse`; it leaves alone other types, a comparison, another
+    // fragment, and a `let` without an annotation, a `parse` or a value.
+    #[test]
+    fn unbounded_parse_rule_reads_macro_methods_and_annotated_lets() {
+        let rule = ["unbounded-parse"];
+        let xtask = |text: &str| rules_at("xtask/src/example.rs", text);
+        let asserted = |call: &str| xtask(&format!("fn a(t: &str) {{ assert!({call}.is_ok()); }}"));
+        assert_eq!(asserted("input.parse::<syn::File>()"), rule, "a method in a macro");
+        assert_eq!(asserted("input.parse::<syn::Expr>()"), NONE, "another type in a macro");
+        assert_eq!(asserted("t.parse()"), NONE, "a method without a type in a macro");
+        assert_eq!(asserted("input.read::<syn::File>()"), NONE, "another method in a macro");
+        assert_eq!(asserted("syn::parse::<syn::Expr>(t)"), NONE, "a function, not a method");
+        assert_eq!(asserted("<syn::File>::parse(t)"), rule, "a qualified path in a macro");
+        assert_eq!(asserted("<File as Parse>::parse(t)"), rule, "through the trait");
+        assert_eq!(asserted("<syn::Expr as Parse>::parse(t)"), NONE, "another qualified type");
+        let compared = "fn a(n: u8, m: u8) { assert!(n < m, \"ordered\"); }";
+        assert_eq!(xtask(compared), NONE, "a comparison");
+        let method = "macro_rules! m {\n    ($kind:ty) => { input.parse::<$kind>() };\n}";
+        assert_eq!(xtask(method), rule, "a method with a fragment for the type");
+        let qualified = "macro_rules! m {\n    ($kind:ty) => { <$kind as Parse>::parse };\n}";
+        assert_eq!(xtask(qualified), rule, "a qualified path with a fragment for the type");
+        let crate_path = "macro_rules! m {\n    () => { $crate::parse::<Expr>(t) };\n}";
+        assert_eq!(xtask(crate_path), NONE, "another fragment");
+        let local = |statement: &str| xtask(&format!("fn a() {{ {statement} }}"));
+        assert_eq!(local("let file: syn::File = input.parse()?;"), rule, "an annotated `let`");
+        let wrapped = "let file: syn::Result<File> = input.parse().map_err(wrap);";
+        assert_eq!(local(wrapped), rule, "`File` inside the annotation, the call inside");
+        let typed = "let file: syn::File = input.parse::<syn::File>()?;";
+        assert_eq!(local(typed), rule, "reported once");
+        assert_eq!(local("let count: u32 = t.parse()?;"), NONE, "another type");
+        assert_eq!(local("let file = t.parse()?;"), NONE, "no annotation");
+        let inferred = "let file: syn::File = input.parse::<_>()?;";
+        assert_eq!(local(inferred), rule, "a turbofish that leaves the type to inference");
+        let named = "let count: syn::File = input.parse::<u32>()?;";
+        assert_eq!(local(named), NONE, "a turbofish that names another type");
+        assert_eq!(local("let file: File = File::open(t)?;"), NONE, "no `parse`");
+        assert_eq!(local("let file: File;"), NONE, "no initializer");
+        assert_eq!(local("let (file, n): (File, u8) = t.parse()?;"), rule, "a tuple");
+        let in_macro = "fn a() { m!({ let file: syn::File = input.parse()?; }); }";
+        assert_eq!(xtask(in_macro), rule, "an annotated `let` in a macro");
+        let other = "fn a() { m!({ let count: u32 = t.parse()?; let file = t.parse()?; }); }";
+        assert_eq!(xtask(other), NONE, "another type, and no annotation, in a macro");
+        let unread = "macro_rules! m {\n    ($kind:ty) => { let value: $kind = t.parse()?; };\n}";
+        assert_eq!(xtask(unread), rule, "a fragment for the annotation");
+    }
+
+    // Goal: `unbounded-parse` reports the trait's function, `Parse::parse`, as an untyped
+    // parse, and an untyped parse in a function, method or closure whose return type names
+    // `File`, a function in a macro too; it leaves alone another type or function, a parse that an
+    // annotated `let`, a closure or an item inside types, and a function without a body or a
+    // return type.
+    #[test]
+    fn unbounded_parse_rule_reads_trait_parses_and_return_types() {
+        let rule = ["unbounded-parse"];
+        let xtask = |text: &str| rules_at("xtask/src/example.rs", text);
+        let local = |value: &str| xtask(&format!("fn a() {{ let file: syn::File = {value}?; }}"));
+        assert_eq!(local("Parse::parse(input)"), rule, "the trait's function");
+        assert_eq!(local("syn::parse::Parse::parse(input)"), rule, "by its full path");
+        assert_eq!(local("<_ as Parse>::parse(input)"), rule, "through the trait, inferred");
+        assert_eq!(local("<syn::Expr as Parse>::parse(input)"), NONE, "another type named");
+        assert_eq!(local("Other::parse(input)"), NONE, "another owner");
+        assert_eq!(local("Parse::read(input)"), NONE, "another function");
+        let read = |signature: &str, body: &str| {
+            xtask(&format!("fn read(input: ParseStream<'_>){signature} {{ {body} }}"))
+        };
+        let file = " -> syn::Result<syn::File>";
+        assert_eq!(read(file, "input.parse()"), rule, "the return type names `File`");
+        let field = "Ok(Module { body: input.parse()? }.body)";
+        assert_eq!(read(file, field), rule, "anywhere in the body");
+        assert_eq!(read(" -> syn::Result<syn::Expr>", "input.parse()"), NONE, "another type");
+        assert_eq!(read("", "input.parse();"), NONE, "no return type");
+        let inferred = "let file = input.parse()?; Ok(file)";
+        assert_eq!(read(file, inferred), rule, "through a `let` without an annotation");
+        let typed = "let count: u32 = input.parse()?; nesting::parse_file(input)";
+        assert_eq!(read(file, typed), NONE, "typed by a `let`");
+        let annotated = "let file: syn::File = input.parse()?; Ok(file)";
+        assert_eq!(read(file, annotated), rule, "reported once, at the `let`");
+        let closure = "let parse = |t: &str| t.parse(); nesting::parse_file(input)";
+        assert_eq!(read(file, closure), NONE, "typed by a closure inside");
+        let item = "fn inner(t: &str) -> u32 { t.parse() } nesting::parse_file(input)";
+        assert_eq!(read(file, item), NONE, "typed by an item inside");
+        let closed =
+            |output: &str| xtask(&format!("fn a() {{ let f = |i: In|{output} {{ i.parse() }}; }}"));
+        assert_eq!(closed(file), rule, "a closure that returns `File`");
+        assert_eq!(closed(" -> syn::Result<u32>"), NONE, "a closure that returns another type");
+        assert_eq!(closed(""), NONE, "a closure without a return type");
+        let method = "impl Reader { fn read(i: In) -> syn::Result<File> { i.parse() } }";
+        assert_eq!(xtask(method), rule, "a method");
+        let provided = "trait Reader { fn read(i: In) -> syn::Result<File> { i.parse() } }";
+        assert_eq!(xtask(provided), rule, "a trait's provided method");
+        let required = "trait Reader { fn read(i: In) -> syn::Result<File>; }";
+        assert_eq!(xtask(required), NONE, "a trait's required method");
+        let defined =
+            "macro_rules! m {\n    () => { fn read(i: In) -> syn::Result<File> { i.parse() } };\n}";
+        assert_eq!(xtask(defined), rule, "a function in a macro");
+        let other = "macro_rules! m {\n    () => { fn read(i: In) -> u32 { i.parse() } };\n}";
+        assert_eq!(xtask(other), NONE, "a function in a macro that returns another type");
+    }
+
+    // Goal: `unbounded-parse` reads an untyped parse in a macro's arguments where a return
+    // type or an annotation names `File`, a `let` annotated `_`, and an alias of a type that
+    // names `File`; it leaves alone a typed parse, another method, a `#[test]` function, and
+    // an alias of another type.
+    #[test]
+    fn unbounded_parse_rule_reads_wrapped_parses_and_aliases() {
+        let rule = ["unbounded-parse"];
+        let xtask = |text: &str| rules_at("xtask/src/example.rs", text);
+        let read = |body: &str| {
+            xtask(&format!("fn read(i: In) -> syn::Result<syn::File> {{ Ok(id!({body})) }}"))
+        };
+        assert_eq!(read("i.parse()?"), rule, "a method in a macro");
+        assert_eq!(read("i.parse::<_>()?"), rule, "a turbofish of `_` in a macro");
+        assert_eq!(read("Parse::parse(i)?"), rule, "the trait's function in a macro");
+        assert_eq!(read("<_ as Parse>::parse(i)?"), rule, "through the trait, inferred");
+        assert_eq!(read("<syn::Expr as Parse>::parse(i)?"), NONE, "through the trait, typed");
+        assert_eq!(read("i.parse::<u32>()?"), NONE, "a turbofish that names a type");
+        assert_eq!(read("i.read()?"), NONE, "another method");
+        assert_eq!(read("parse(i)?"), NONE, "a function named `parse`");
+        assert_eq!(read("Other::parse(i)?"), NONE, "another owner");
+        assert_eq!(read("Parse::read(i)?"), NONE, "another function of the trait");
+        assert_eq!(read("syn::parse::Parse::parse(i)?"), rule, "the trait by its full path");
+        assert_eq!(read("n < m"), NONE, "a comparison");
+        let wrapped = "fn a() { let file: syn::File = dbg!(i.parse()?); }";
+        assert_eq!(xtask(wrapped), rule, "an annotated `let` around a macro");
+        let inferred = "fn read(i: In) -> syn::Result<File> { let file: _ = i.parse()?; Ok(file) }";
+        assert_eq!(xtask(inferred), rule, "a `let` annotated `_`");
+        let partial =
+            "fn read(i: In) -> syn::Result<File> { let file: syn::Result<_> = i.parse(); file }";
+        assert_eq!(xtask(partial), rule, "a `let` annotated with a `_` inside");
+        let error =
+            "fn read(i: In) -> syn::Result<File> { let file: Result<_, E> = i.parse(); file }";
+        assert_eq!(xtask(error), rule, "a `_` beside a named type");
+        assert_eq!(xtask("type Disk = std::fs::File;"), NONE, "the standard library's `File`");
+        let opened = "fn open(t: &str) -> std::io::Result<std::fs::File> { t.parse() }";
+        assert_eq!(xtask(opened), NONE, "a return type of the standard library's `File`");
+        let test = "#[test]\nfn read(i: In) -> syn::Result<syn::File> { i.parse() }";
+        assert_eq!(xtask(test), NONE, "a test function");
+        assert_eq!(xtask("type Parsed = syn::Result<syn::File>;"), rule, "an alias that names it");
+        assert_eq!(xtask("type Files = Vec<File>;"), rule, "an alias of a list of `File`");
+        assert_eq!(xtask("type Parsed = syn::Result<syn::Expr>;"), NONE, "another type");
     }
 }

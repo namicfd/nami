@@ -1,0 +1,79 @@
+// path: xtask/src/example.rs
+//! Reads a Rust source file with `syn` directly, so a file nested deep enough overflows the
+//! stack instead of failing to parse.
+
+use syn::parse_str;
+
+pub fn items(text: &str) -> Result<usize, syn::Error> {
+    let file = syn::parse_file(text)?;
+    Ok(file.items.len())
+}
+
+pub fn attributes(text: &str) -> Result<usize, syn::Error> {
+    let file: syn::File = parse_str(text)?;
+    Ok(file.attrs.len())
+}
+
+pub fn parses(text: &str) -> bool {
+    matches!(syn::parse_str::<_>(text), Ok(syn::File { .. }))
+}
+
+pub fn statements(text: &str) -> bool {
+    syn::parse::Parser::parse_str(syn::File::parse, text).is_ok()
+}
+
+use syn::File as Parsed;
+
+pub fn read(input: syn::parse::ParseStream<'_>) -> syn::Result<syn::File> {
+    input.parse::<syn::File>()
+}
+
+pub fn checked(text: &str) -> bool {
+    assert!(syn::parse::Parser::parse_str(File::parse, text).is_ok(), "the text parses");
+    true
+}
+
+macro_rules! parse_as {
+    ($kind:ty, $text:expr) => {
+        syn::parse_str::<$kind>($text)
+    };
+}
+
+pub fn annotated(input: syn::parse::ParseStream<'_>) -> syn::Result<syn::File> {
+    let file: syn::File = input.parse()?;
+    Ok(file)
+}
+
+pub fn wrapped(input: syn::parse::ParseStream<'_>) -> bool {
+    assert!(input.parse::<syn::File>().is_ok(), "the input parses");
+    assert!(<syn::File as syn::parse::Parse>::parse(input).is_ok(), "the input parses");
+    true
+}
+
+macro_rules! parse_input {
+    ($kind:ty, $input:expr) => {
+        $input.parse::<$kind>()
+    };
+}
+
+macro_rules! parse_into {
+    ($input:expr) => {{
+        let file: syn::File = $input.parse()?;
+        file
+    }};
+}
+
+pub fn through_trait(input: syn::parse::ParseStream<'_>) -> bool {
+    let file: syn::File = syn::parse::Parse::parse(input).unwrap_or_else(|_| empty());
+    file.items.is_empty()
+}
+
+pub fn returned(input: syn::parse::ParseStream<'_>) -> syn::Result<syn::File> {
+    input.parse()
+}
+
+type Parsed = syn::Result<syn::File>;
+
+pub fn wrapped_return(input: syn::parse::ParseStream<'_>) -> syn::Result<syn::File> {
+    Ok(std::convert::identity(dbg!(input.parse()?)))
+}

@@ -1,0 +1,14 @@
+// path: xtask/src/example.rs
+//! Reads a Rust source file through the nesting bound, and parses a part of a file with its
+//! type named.
+
+use crate::tidy::nesting;
+
+pub fn items(text: &str) -> Result<usize, syn::Error> {
+    let file = nesting::parse_file(text)?;
+    Ok(file.items.len())
+}
+
+pub fn literal(text: &str) -> Option<String> {
+    syn::parse_str::<syn::LitStr>(text).ok().map(|literal| literal.value())
+}
