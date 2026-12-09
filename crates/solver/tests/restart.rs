@@ -648,16 +648,16 @@ fn a_step_that_fails_ends_the_restart_with_its_error() {
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
-/// Replaces the first `from` in the checkpoint at `path` with `to`, which is as long, so that
+/// Replaces the first `from` in the checkpoint at `path` with `into`, which is as long, so that
 /// the data stays where it was.
-fn checkpoint_replace(path: &Path, from: &str, to: &str) {
-    assert_eq!(from.len(), to.len(), "the replacement keeps the length: {from} by {to}");
-    assert_ne!(from, to, "the replacement changes the checkpoint");
+fn checkpoint_replace(path: &Path, from: &str, into: &str) {
+    assert_eq!(from.len(), into.len(), "the replacement keeps the length: {from} by {into}");
+    assert_ne!(from, into, "the replacement changes the checkpoint");
     let mut bytes = fs::read(path).expect("the checkpoint can be read");
     let found = bytes.windows(from.len()).position(|window| window == from.as_bytes());
     let start = found.unwrap_or_else(|| panic!("the checkpoint holds {from}"));
     let slot = bytes.get_mut(start..start + from.len()).expect("the match lies in the file");
-    slot.copy_from_slice(to.as_bytes());
+    slot.copy_from_slice(into.as_bytes());
     fs::write(path, bytes).expect("the checkpoint can be written");
 }
 
@@ -682,19 +682,19 @@ fn a_restart_refuses_each_part_that_does_not_hold() {
     let original = fs::read(&checkpoint).expect("the checkpoint can be read");
     let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
     // A `--set` that leaves the budget as the configuration has it, for the edited checkpoints.
-    const KEPT: &str = "memory.budget_bytes=1048576";
-    let cases: [(&str, Option<(&str, &str)>, &str); 6] = [
+    let kept = "memory.budget_bytes=1048576";
+    let cases = [
         ("mesh.cells_q=4", None, "`mesh.cells_q` is not a key"),
         ("memory.budget_bytes=1", None, "memory.budget_bytes = 1 does not hold one block"),
         ("diagnostics.step_interval=0", None, "diagnostics.step_interval = 0 is outside 1 to"),
-        (KEPT, Some(("[advection]", "[advectiox]")), "advectiox"),
-        (KEPT, Some(("step_interval = 3", "step_interval = 0")), "is damaged"),
-        (KEPT, Some(("cells_x = 32", "cells_x = 16")), "holds the blocks"),
+        (kept, Some(("[advection]", "[advectiox]")), "advectiox"),
+        (kept, Some(("step_interval = 3", "step_interval = 0")), "is damaged"),
+        (kept, Some(("cells_x = 32", "cells_x = 16")), "holds the blocks"),
     ];
     for (set, edit, problem) in cases {
         fs::write(&checkpoint, &original).expect("the checkpoint is restored");
-        if let Some((from, to)) = edit {
-            checkpoint_replace(&checkpoint, from, to);
+        if let Some((from, into)) = edit {
+            checkpoint_replace(&checkpoint, from, into);
         }
         let arguments = ["restart", checkpoint_path, "--set", "time.end=0.5", "--set", set];
         let (status, report, errors) = command(&arguments);
@@ -734,5 +734,57 @@ fn a_diagnostics_file_that_is_not_text_is_refused() {
     let fix = "valid UTF-8: check that the directory is readable and writable";
     assert!(errors.contains(fix), "{errors}");
     assert_eq!(fs::read(&file).expect("the file can be read"), not_text, "the file stays");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+/// Sets the step count in the header of the checkpoint at `path` to `steps`, and moves the data
+/// offset that follows the magic by the bytes that the header grows or shrinks.
+fn steps_set(path: &Path, steps: u32) {
+    let bytes = fs::read(path).expect("the checkpoint can be read");
+    let key = b"\nsteps = ";
+    let found = bytes.windows(key.len()).position(|window| window == key);
+    let start = found.expect("the header holds the steps") + key.len();
+    let rest = bytes.get(start..).expect("the value follows the key");
+    let length = rest.iter().position(|&byte| byte == b'\n').expect("the line ends");
+    assert!(length > 0, "the steps have a value");
+    let digits = steps.to_string();
+    let offset_field = bytes.get(8..16).and_then(|field| <[u8; 8]>::try_from(field).ok());
+    let offset = u64::from_le_bytes(offset_field.expect("the data offset follows the magic"));
+    let grown = u64::try_from(digits.len()).expect("fits") + offset;
+    let moved = grown - u64::try_from(length).expect("fits");
+    let mut edited = Vec::with_capacity(bytes.len() + digits.len());
+    edited.extend(bytes.get(..8).expect("the magic"));
+    edited.extend(moved.to_le_bytes());
+    edited.extend(bytes.get(16..start).expect("the header up to the steps"));
+    edited.extend(digits.bytes());
+    edited.extend(bytes.get(start + length..).expect("the rest of the file"));
+    assert_eq!(edited.len() + length, bytes.len() + digits.len(), "only the steps changed");
+    fs::write(path, edited).expect("the checkpoint can be written");
+}
+
+// Goal: a run that reaches u32::MAX steps, the most a run takes, stops with one `ERROR` line
+// that names the time it could not reach, after writing the output that its last step reached.
+// Restarted from the output at 0.2 with a step count as far below the limit as the steps from
+// 0.2 to 0.3, it reaches the output at 0.3 on its last step and cannot go on to 0.4.
+#[test]
+fn a_run_stops_at_the_most_steps() {
+    let directory = scratch("steps-max");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path]);
+    let third = output_read(&outputs, 3).header;
+    let between = third.steps - output_read(&outputs, 2).header.steps;
+    let below = u32::try_from(between).expect("a few steps");
+    let checkpoint = output_path(&outputs, 2);
+    steps_set(&checkpoint, u32::MAX - below);
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let (status, report, errors) = command(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+    assert_eq!((status, report.as_str()), (Status::Failure, ""), "the run stops: {errors}");
+    let stopped = format!("ERROR the run took {} steps, the most a run may take, ", u32::MAX);
+    assert!(errors.starts_with(&stopped), "{errors}");
+    assert!(errors.contains(" before time 4e-1; "), "the time it could not reach: {errors}");
+    assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+    let reached = output_read(&outputs, 3).header;
+    assert_eq!(reached.steps, u64::from(u32::MAX), "the output at 0.3 is at the last step");
+    assert_eq!(reached.time.to_bits(), third.time.to_bits(), "the output at 0.3 is written");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }

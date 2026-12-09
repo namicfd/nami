@@ -419,6 +419,7 @@ impl Problem for Uniform {
     fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
         let speed = config.float(KEY_SPEED.name);
         assert!(speed > 0.0, "the test configurations move the state forward: {speed}");
+        assert!(speed.is_finite(), "the configuration's speed is finite: {speed}");
         Ok((AdvectionParameters { velocity: [speed; 3] }, ()))
     }
 
@@ -432,9 +433,9 @@ impl Problem for Uniform {
         let extents = block.layout().shape().extents();
         let span = |axis: AxisExtent| 0..axis.interior.value() + 2 * axis.ghosts.value();
         let state = block.state_mut();
-        for along_z in span(extents.along_z) {
-            for along_y in span(extents.along_y) {
-                let (along_y, along_z) = (CellIndex::new(along_y), CellIndex::new(along_z));
+        for cell_z in span(extents.along_z) {
+            for cell_y in span(extents.along_y) {
+                let (along_y, along_z) = (CellIndex::new(cell_y), CellIndex::new(cell_z));
                 let position = RowPosition { along_y, along_z };
                 state.row_mut(VariableIndex::new(0), position).fill(1.0);
             }
@@ -485,5 +486,39 @@ fn a_run_formats_its_solver_intervals_and_path() {
     assert!(shown.contains(", intervals: Intervals { "), "{shown}");
     assert!(shown.contains(", path: \""), "{shown}");
     assert!(shown.ends_with(", .. }"), "the other fields are left out: {shown}");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+// Goal: a run stops at its end time: after its last step it writes a line of diagnostics, off
+// the diagnostics interval too, and it writes no output after the end time's, so a directory in
+// the place of the next output's file is left alone.
+#[test]
+fn a_run_stops_at_its_end_time() {
+    let directory = scratch("end");
+    let outputs = directory.join("outputs");
+    let file = directory.join("step.toml");
+    fs::write(&file, configuration(&outputs, Values { courant: "0.5", interval: "0.1" }))
+        .expect("the configuration is written");
+    let next = outputs.join("output-00004.nami");
+    fs::create_dir_all(&next).expect("a directory takes the next output's name");
+    let path = file.to_str().expect("the path is UTF-8");
+    let arguments =
+        ["run", path, "--set", "time.end=0.25", "--set", "diagnostics.step_interval=1000"];
+    let (status, report, errors) = command(&arguments);
+    assert_eq!((status, errors.as_str()), (Status::Success, ""), "the run succeeds");
+    let end = output::read(&outputs.join("output-00003.nami")).expect("the end's output reads");
+    assert_eq!(end.header.time.to_bits(), 0.25_f64.to_bits(), "output 3 is the end time's");
+    let steps = end.header.steps;
+    assert!(steps < 1000, "the run ends before the diagnostics interval: {steps} steps");
+    assert!(report.contains(&format!(" in {steps} steps;")), "{report}");
+
+    let diagnostics = fs::read_to_string(outputs.join("diagnostics.jsonl"))
+        .expect("the diagnostics file is written");
+    let lines: Vec<&str> = diagnostics.lines().collect();
+    assert_eq!(lines.len(), 1, "only the last step has a line: {diagnostics}");
+    let last = lines.first().expect("a line of diagnostics is written");
+    assert_eq!(field(last, "step"), steps.to_string(), "the line is the last step's: {last}");
+    assert_eq!(field(last, "time"), "2.5e-1", "the line is at the end time: {last}");
+    let left = fs::read_dir(&next).expect("the directory is still there");
+    assert_eq!(left.count(), 0, "the directory in the next output's place is left alone");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }

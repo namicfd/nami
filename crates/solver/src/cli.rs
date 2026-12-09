@@ -49,6 +49,7 @@ use core::fmt::{self, Write as _};
 use core::ops::Range;
 use std::env;
 use std::error::Error;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Seek as _, SeekFrom, Write};
 use std::path::Path;
@@ -333,11 +334,19 @@ pub fn main<P: Problem>(problem: P) -> ExitCode
 where
     SystemOf<P::Combination>: VariableNames,
 {
-    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    let arguments = arguments_after_program(env::args_os());
     let read: Option<Vec<&str>> = arguments.iter().map(|argument| argument.to_str()).collect();
     read.map_or_else(not_utf8, |texts| {
         execute(problem, &texts, io::stdout().lock(), io::stderr().lock()).into()
     })
+}
+
+/// The arguments of the command line `raw`, without the program's name that comes first.
+fn arguments_after_program(raw: impl ExactSizeIterator<Item = OsString>) -> Vec<OsString> {
+    let count = raw.len();
+    let arguments: Vec<OsString> = raw.skip(1).collect();
+    assert_eq!(arguments.len(), count.saturating_sub(1), "only the program's name is left out");
+    arguments
 }
 
 /// Reports, on stderr, a command line that is not UTF-8, and returns the failure.
@@ -998,6 +1007,8 @@ where
     /// [`CommandReason::Write`] when an output or the diagnostics cannot be written.
     pub fn complete(mut self) -> Result<(f64, u32), CommandError> {
         let end = self.solver.end_time();
+        // `first` is only asserted on, and the next output's time passes both checks too.
+        // #[gamma::skip(expr.increment, reason = "a later first output passes the checks")]
         let first = self.intervals.output_time(self.output_first, end);
         assert!(first >= self.solver.time(), "the first output is not before the time reached");
         assert!(
@@ -1005,6 +1016,8 @@ where
             "a restart's first output is after the checkpoint's"
         );
         for number in self.output_first..OUTPUTS_MAX {
+            // A restart starts before the end time, and the run returns at its output.
+            assert!(self.solver.time() < end, "no output follows the end time's: {number}");
             let target = self.intervals.output_time(number, end);
             self.advance_to(target)?;
             self.output_write(number)?;
@@ -1054,11 +1067,15 @@ where
 
     /// Writes the output numbered `number`, of the state reached.
     fn output_write(&mut self, number: u32) -> Result<(), CommandError> {
+        // #[gamma::skip(call_result.default, reason = "output_path_set returns nothing")]
         output_path_set(&mut self.path, self.solver.output_directory(), number);
         let steps = u64::from(self.solver.steps().value());
         let file = self.writer.create(Path::new(&self.path), self.solver.time(), steps)?;
         let mut written = 0_u32;
-        for (block_number, (_, block)) in (0..u32::MAX).zip(self.solver.blocks()) {
+        // #[gamma::skip(expr.decrement, reason = "M0 runs one block, far below u32::MAX - 1")]
+        let numbers = 0..u32::MAX;
+        for (block_number, (_, block)) in numbers.zip(self.solver.blocks()) {
+            // #[gamma::skip(call_result.default, reason = "block_gather returns nothing")]
             block_gather(&block, &mut self.values);
             // M0's boundaries are periodic, the only kind `Solver::init` sets up.
             let mut gathered = BlockMut::new(block.layout(), block.geometry(), &mut self.values);
@@ -1080,7 +1097,10 @@ where
         let geometry = block.geometry();
         let volume = geometry.row.spacing * geometry.along_y.spacing * geometry.along_z.spacing;
         assert!(volume > 0.0, "the cell volume is positive, not underflowed: {volume}");
-        for (variable, total) in (0..u32::MAX).map(VariableIndex::new).zip(&mut self.totals) {
+        // #[gamma::skip(expr.decrement, reason = "far fewer variables than u32::MAX")]
+        let numbers = 0..u32::MAX;
+        for (variable, total) in numbers.map(VariableIndex::new).zip(&mut self.totals) {
+            // #[gamma::skip(call_result.default, reason = "interior_gather returns nothing")]
             interior_gather(&block, variable, &mut self.cells);
             *total = conservation_total(&self.cells, volume);
         }
@@ -1123,6 +1143,8 @@ fn diagnostics_error(directory: &str, error: &io::Error) -> CommandError {
 /// file there.
 fn diagnostics_create(path: &str) -> Result<File, CommandError> {
     assert!(path.ends_with(DIAGNOSTICS_NAME), "the path names the diagnostics file: {path}");
+    // A path is at most 342 bytes (`restart_first`), far from either side of the limit.
+    // #[gamma::skip(expr.decrement, expr.increment, reason = "a path stays under 343 bytes")]
     let limit = usize::try_from(PATH_BYTES).expect("a u32 fits in usize");
     assert!(path.len() <= limit, "the path fits the run's path buffer: {path}");
     File::create(path).map_err(|error| {
@@ -1301,6 +1323,7 @@ fn echo(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
     use std::path::Path;
 
     use base::index::{CellCount, CellIndex};
@@ -1308,9 +1331,10 @@ mod tests {
 
     use super::{
         Command, CommandReason, DIAGNOSTICS_NAME, Intervals, KEY_DIAGNOSTICS_INTERVAL,
-        KEY_OUTPUT_INTERVAL, OUTPUT_NAME_LONGEST, OUTPUTS_MAX, PATH_BYTES, Times, arguments_parse,
-        blocks_text, checkpoint_number, echo, interior_span, intervals_read, key_changed,
-        output_path_set, path_set, same_file, schema_holds_cli_keys,
+        KEY_OUTPUT_INTERVAL, OUTPUT_NAME_LONGEST, OUTPUTS_MAX, PATH_BYTES, Times,
+        arguments_after_program, arguments_parse, blocks_text, checkpoint_number, echo,
+        interior_span, intervals_read, key_changed, output_path_set, path_set, same_file,
+        schema_holds_cli_keys,
     };
     use crate::config::{Config, Input, Key, Kind};
     use crate::output::BlockLayout;
@@ -1716,5 +1740,14 @@ mod tests {
         let shown = "/nami-missing\\ndirectory/output-00001.nami: ";
         assert!(error.message.starts_with(shown), "{}", error.message);
         assert!(error.message.ends_with(": check that it can be read"), "{}", error.message);
+    }
+
+    // Goal: a problem binary's command line is the process's arguments after the program's name.
+    #[test]
+    fn the_program_s_name_is_left_out() {
+        let raw = ["advection", "run", "a.toml"].map(OsString::from);
+        let arguments = arguments_after_program(raw.into_iter());
+        assert_eq!(arguments, ["run", "a.toml"].map(OsString::from), "the name is dropped");
+        assert!(arguments_after_program([].into_iter()).is_empty(), "nothing stays nothing");
     }
 }
