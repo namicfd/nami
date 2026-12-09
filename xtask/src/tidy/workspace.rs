@@ -883,7 +883,7 @@ mod tests {
     // Goal: only suppressions count: the method `expect`, text in strings and comments, other
     // attributes and a file that does not lex all count as zero.
     #[test]
-    fn suppression_count_ignores_everything_else() {
+    fn expect_count_ignores_everything_else() {
         assert_eq!(suppression_count("fn a() { b().expect(\"reason\"); }"), 0, "a method call");
         assert_eq!(suppression_count("const A: &str = \"#[expect(dead_code)]\";"), 0, "a string");
         assert_eq!(suppression_count("/// #[expect(dead_code)]\nfn a() {}"), 0, "a doc comment");
