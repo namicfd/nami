@@ -451,6 +451,26 @@ mod tests {
         }
     }
 
+    // Goal: a row's identifier field is read as `id` or as `identifier`, so renaming it in
+    // every row matches each row to itself and leaves nothing unproven, whichever side has
+    // which spelling; a row with both, or with neither, gives no verdict.
+    #[test]
+    fn registry_rows_are_matched_by_either_identifier_field() {
+        let base = real(super::super::source::REGISTRY);
+        let renamed = base.replace(" id: \"", " identifier: \"");
+        assert!(renamed.contains("    identifier: \"direct-libm\","), "the rows are renamed");
+        assert!(!renamed.contains(" id: \""), "no row keeps `id`");
+        assert_eq!(registry::unproven_rows(&base, &renamed), Ok(Vec::new()), "base `id`");
+        assert_eq!(registry::unproven_rows(&renamed, &base), Ok(Vec::new()), "head `id`");
+        let row = "    id: \"direct-libm\",\n";
+        let both = replaced(&base, row, &format!("{row}    identifier: \"direct-libm\",\n"));
+        let twice = registry::unproven_rows(&base, &both).unwrap_err();
+        assert!(twice.contains("a row of `PATH_BANS`"), "{twice}");
+        assert!(twice.contains("has both `id` and `identifier`"), "{twice}");
+        let neither = registry::unproven_rows(&renamed, &replaced(&base, row, "")).unwrap_err();
+        assert!(neither.contains("neither `id` nor `identifier`"), "{neither}");
+    }
+
     // Goal: a changed `mechanism`, a planned row added or removed, and a field no check knows
     // are unproven, each naming the field, the row and the table. A row without an id, or two
     // rows that share one, give no verdict.

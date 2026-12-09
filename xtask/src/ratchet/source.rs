@@ -196,6 +196,14 @@ fn field<'a>(fields: &BTreeMap<String, &'a Expr>, name: &str) -> Result<&'a Expr
     fields.get(name).copied().ok_or_else(|| format!("a row in {REGISTRY} has no `{name}`"))
 }
 
+/// The expression of a row's identifier field, `id` or `identifier`, which every row of
+/// `RULES`, `PATH_BANS` and `MACRO_BANS` has once
+/// ([`dialect::registry::IDENTIFIER_FIELDS`]).
+fn identifier<'a>(fields: &BTreeMap<String, &'a Expr>) -> Result<&'a Expr, String> {
+    let what = format!("a row in {REGISTRY}");
+    dialect::registry::identifier_of(fields, &what).copied()
+}
+
 /// The value of a field written as a string literal.
 fn string(expr: &Expr) -> Result<String, String> {
     if let Expr::Lit(literal) = expr
@@ -229,13 +237,14 @@ fn variant(expr: &Expr, expected: &str) -> Result<String, String> {
 /// Reads a row of the rule table into its id and the variant of its `RuleKind`.
 fn rule_row(row: &Expr) -> Result<(String, String), String> {
     let fields = fields(row)?;
-    Ok((string(field(&fields, "id")?)?, variant(field(&fields, "kind")?, "RuleKind")?))
+    let rule_id = identifier(&fields)?;
+    Ok((string(rule_id)?, variant(field(&fields, "kind")?, "RuleKind")?))
 }
 
 /// Reads a row of the ban table `table`, `PATH_BANS` or `MACRO_BANS`.
 fn ban_row(row: &Expr, table: &str) -> Result<Ban, String> {
     let fields = fields(row)?;
-    let rule_id = string(field(&fields, "id")?)?;
+    let rule_id = string(identifier(&fields)?)?;
     let allowed = strings(field(&fields, "allowed")?)?;
     let scope = variant(field(&fields, "scope")?, "BanScope")
         .map_err(|problem| format!("ban `{rule_id}`: {problem}, with a scope the ratchet knows"))?;
@@ -627,6 +636,25 @@ mod tests {
                 .iter()
                 .any(|(rule_id, kind)| rule_id == "assertion-density" && kind == "Workspace")
         );
+    }
+
+    // Goal: a row's identifier field is read as `id` or as `identifier`, so the registry reads
+    // the same rows either way and renaming the field loosens nothing; a row with both or with
+    // neither is unreadable.
+    #[test]
+    fn rows_are_read_by_either_identifier_field() {
+        let base = real_registry();
+        let renamed = base.replace(" id: \"", " identifier: \"");
+        assert!(renamed.contains("    identifier: \"direct-libm\","), "the rows are renamed");
+        assert!(!renamed.contains(" id: \""), "no row keeps `id`");
+        assert_eq!(parse_registry(&renamed), parse_registry(&base), "the same rows");
+        assert_eq!(messages(&base, &renamed), Vec::<String>::new(), "nothing loosens");
+        let row = "    id: \"direct-libm\",\n";
+        let both = base.replacen(row, &format!("{row}    identifier: \"direct-libm\",\n"), 1);
+        let twice = parse_registry(&both).unwrap_err();
+        assert!(twice.contains("has both `id` and `identifier`"), "{twice}");
+        let neither = parse_registry(&base.replacen(row, "", 1)).unwrap_err();
+        assert!(neither.contains("has no id: neither `id` nor `identifier`"), "{neither}");
     }
 
     // Goal: the review's exploits are findings: a narrowed scope, a wider allowed list, a ban

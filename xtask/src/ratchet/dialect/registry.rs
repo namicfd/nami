@@ -34,11 +34,36 @@ const ROW_TYPES: [(&str, &str); 4] = [
 /// The fields of each table's rows that the rule-set check compares
 /// ([`super::super::source::loosened_rows`]).
 pub const COMPARED: [(&str, &[&str]); 4] = [
-    ("RULES", &["id", "kind"]),
-    ("PATH_BANS", &["id", "segment", "allowed", "scope"]),
-    ("MACRO_BANS", &["id", "names", "allowed", "scope"]),
+    ("RULES", &["id", "identifier", "kind"]),
+    ("PATH_BANS", &["id", "identifier", "segment", "allowed", "scope"]),
+    ("MACRO_BANS", &["id", "identifier", "names", "allowed", "scope"]),
     ("PLANNED", &[]),
 ];
+
+/// The names a row may give its identifier field, of which it has exactly one.
+///
+/// Both are read, so that a pull request can rename the field of `RULES`, `PATH_BANS` and
+/// `MACRO_BANS` while the base's ratchet still reads the head's rows. `PLANNED`'s rows name
+/// theirs `id` ([`PLANNED_FIELDS`]).
+pub const IDENTIFIER_FIELDS: [&str; 2] = ["id", "identifier"];
+
+/// The one identifier field of a row's `fields`, by name ([`IDENTIFIER_FIELDS`]).
+///
+/// # Errors
+///
+/// The row has none of them, or more than one; `what` names the row in the message.
+pub fn identifier_of<'row, V>(
+    fields: &'row BTreeMap<String, V>,
+    what: &str,
+) -> Result<&'row V, String> {
+    let mut named = IDENTIFIER_FIELDS.iter().filter_map(|name| fields.get(*name));
+    let found =
+        named.next().ok_or_else(|| format!("{what} has no id: neither `id` nor `identifier`"))?;
+    if named.next().is_some() {
+        return Err(format!("{what} has both `id` and `identifier`"));
+    }
+    Ok(found)
+}
 
 /// The fields that only tidy's violation messages and `docs/RULES.md` print: `detail` is the
 /// "What it sees and misses" column there.
@@ -275,10 +300,9 @@ fn rows_of(text: &str) -> Result<BTreeMap<(String, String), Row>, String> {
         };
         for row in elements(&constant.expr, table)? {
             let fields = row_fields(&spanned, row, table)?;
-            let literal =
-                fields.get("id").and_then(|value| syn::parse_str::<syn::LitStr>(value).ok());
-            let row_id =
-                literal.ok_or_else(|| format!("a row of `{table}` in {REGISTRY} has no id"))?;
+            let what = format!("a row of `{table}` in {REGISTRY}");
+            let literal = syn::parse_str::<syn::LitStr>(identifier_of(&fields, &what)?);
+            let row_id = literal.map_err(|_error| format!("{what} has no string id"))?;
             let line = row.span().start().line;
             let key = ((*table).to_owned(), row_id.value());
             if rows.insert(key, Row { line, fields }).is_some() {
