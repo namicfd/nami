@@ -62,3 +62,12 @@ macro_rules! parse_into {
         file
     }};
 }
+
+pub fn through_trait(input: syn::parse::ParseStream<'_>) -> bool {
+    let file: syn::File = syn::parse::Parse::parse(input).unwrap_or_else(|_| empty());
+    file.items.is_empty()
+}
+
+pub fn returned(input: syn::parse::ParseStream<'_>) -> syn::Result<syn::File> {
+    input.parse()
+}
