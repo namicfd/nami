@@ -672,14 +672,14 @@ mod tests {
     use base::index::CellCount;
 
     use super::{
-        Motion, Profile, Shape, cases, ceiling_verdict, check_advection, checks,
+        Motion, Profile, Shape, assert_shape, cases, ceiling_verdict, check_advection, checks,
         exact_cell_averages, moved_correctly_verdict, order_verdict, translation_verdict,
         whole_and_fraction,
     };
     use crate::checks::invariants::sum_compensated;
     use crate::checks::schemes::{
         CountingNoOp, DoubleDiffusion, Exact, HalfSpeed, HalvingError, NoOp, OffByOneWrap,
-        Reversed, SlowError, Sound, Unperturbed, Upwind, ZeroGradientWrap,
+        ProducesNan, Reversed, SlowError, Sound, Unperturbed, Upwind, ZeroGradientWrap,
     };
     use crate::checks::{Check, Report, boundary_checks, run_check, run_checks, select};
     use crate::combinations::TABLE;
@@ -1192,6 +1192,74 @@ mod tests {
             + 6 * rest_cubed * rest * rest;
         assert!(polynomial >= 0, "U is non-negative on a period");
         periods * unit_squared * unit_squared * unit + polynomial
+    }
+
+    // Goal: every shape that `assert_shape` must take passes: the smooth profile, a pulse of
+    // exactly 8ε at the left end of the range, and one that fills the whole period.
+    #[test]
+    fn shapes_in_range_are_taken() {
+        let narrowest = Shape::Pulse { start: -1.0, end: -1.0 + 8.0 * f64::EPSILON };
+        for shape in [Shape::Smooth, narrowest, Shape::Pulse { start: 0.0, end: 1.0 }] {
+            assert_shape(shape);
+        }
+    }
+
+    // Goal: a pulse narrower than 8ε is refused, since a copy a period away could round its
+    // ends together. Method: a pulse 4ε wide.
+    #[test]
+    #[should_panic(expected = "must be at least 8ε wide")]
+    fn a_pulse_narrower_than_eight_epsilon_is_refused() {
+        assert_shape(Shape::Pulse { start: 0.0, end: 4.0 * f64::EPSILON });
+    }
+
+    // Goal: a pulse that starts outside [−1, 1) is refused. Method: a pulse [1, 1.5), which
+    // starts at the range's open end; the start is checked first.
+    #[test]
+    #[should_panic(expected = "the pulse must start in [−1, 1)")]
+    fn a_pulse_that_starts_at_one_is_refused() {
+        assert_shape(Shape::Pulse { start: 1.0, end: 1.5 });
+    }
+
+    // Goal: a pulse that ends where it starts is refused. Method: the empty pulse [0.5, 0.5).
+    #[test]
+    #[should_panic(expected = "the pulse must end after it starts")]
+    fn an_empty_pulse_is_refused() {
+        assert_shape(Shape::Pulse { start: 0.5, end: 0.5 });
+    }
+
+    // Goal: a pulse that ends after 1 is refused. Method: a pulse [0.5, 1.25), which fits in
+    // one period and starts in range.
+    #[test]
+    #[should_panic(expected = "the pulse must end in (−1, 1]")]
+    fn a_pulse_that_ends_after_one_is_refused() {
+        assert_shape(Shape::Pulse { start: 0.5, end: 1.25 });
+    }
+
+    // Goal: a pulse wider than a period is refused. Method: a pulse [−0.5, 0.75), whose ends
+    // are both in range.
+    #[test]
+    #[should_panic(expected = "the pulse must fit in one period")]
+    fn a_pulse_wider_than_a_period_is_refused() {
+        assert_shape(Shape::Pulse { start: -0.5, end: 0.75 });
+    }
+
+    // Goal: a run that fails inside an advection check comes back as that check's failure, a
+    // `Failure` the caller reports, not a panic: each check that runs the scheme, those on
+    // the smooth profile among them, fails as finite first on a scheme that produces NaN.
+    #[test]
+    fn a_failed_run_is_a_failure_of_each_advection_check() {
+        let cases = cases();
+        let advection = [
+            Check::MovedCorrectly,
+            Check::Order { formal_order: 1 },
+            Check::ErrorCeiling { formal_order: 1 },
+            Check::Periodic,
+            Check::TranslationInvariance,
+        ];
+        for check in advection {
+            let failure = run_check::<Upwind<ProducesNan>>(check, &cases).expect_err("NaN fails");
+            assert_eq!(failure.check, Check::Finite, "{check} fails as finite: {failure}");
+        }
     }
 
     /// `value` · `unit`, which must be a whole number: the dyadic ends of the test pulses.
