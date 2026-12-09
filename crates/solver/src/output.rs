@@ -58,7 +58,7 @@ use core::{fmt, mem};
 use std::error::Error;
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::FileExt as _;
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 use base::index::{CellCount, CellIndex};
@@ -186,13 +186,60 @@ pub struct Writer {
     written: Box<[AtomicBool]>,
 }
 
+/// The simulation's time and steps that an output's header records.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moment {
+    /// The simulation time.
+    pub time: f64,
+    /// The steps taken.
+    pub steps: u64,
+}
+
+/// What an output is written to: a [`File`], or a stand-in that a test makes refuse.
+pub trait Sink {
+    /// Writes all of `bytes` at `position`, in bytes from the start.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's, when it refuses the write.
+    fn write_all_at(&self, bytes: &[u8], position: u64) -> io::Result<()>;
+
+    /// Makes the sink `length` bytes long.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's, when it refuses the length.
+    fn set_len(&self, length: u64) -> io::Result<()>;
+
+    /// Flushes everything written to the disk.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's, when it cannot flush.
+    fn sync_all(&self) -> io::Result<()>;
+}
+
+impl Sink for File {
+    fn write_all_at(&self, bytes: &[u8], position: u64) -> io::Result<()> {
+        FileExt::write_all_at(self, bytes, position)
+    }
+
+    fn set_len(&self, length: u64) -> io::Result<()> {
+        Self::set_len(self, length)
+    }
+
+    fn sync_all(&self) -> io::Result<()> {
+        Self::sync_all(self)
+    }
+}
+
 /// One output file, whose header is written and whose blocks are not yet all written.
 #[derive(Debug)]
-pub struct OutputFile<'output> {
+pub struct OutputFile<'output, Out = File> {
     /// The run's writer, which holds the blocks' offsets and flags.
     writer: &'output Writer,
     /// The file, sized for every block.
-    file: File,
+    file: Out,
     /// The file's path, which an error names.
     path: &'output Path,
     /// The byte at which the data starts.
@@ -379,6 +426,26 @@ impl Writer {
         time: f64,
         steps: u64,
     ) -> Result<OutputFile<'output>, OutputError> {
+        self.create_with(path, Moment { time, steps }, |target: &Path| File::create(target))
+    }
+
+    /// Does what [`Writer::create`] does at the simulation's moment `when`, in the sink that `open`
+    /// creates at `path` instead of a file, so that a test can hand it a sink that refuses.
+    ///
+    /// # Errors
+    ///
+    /// [`Reason::System`] when `open` or the sink refuses to create, write or size the output.
+    pub fn create_with<'output, Out, Open>(
+        &'output mut self,
+        path: &'output Path,
+        when: Moment,
+        open: Open,
+    ) -> Result<OutputFile<'output, Out>, OutputError>
+    where
+        Out: Sink,
+        Open: FnOnce(&Path) -> io::Result<Out>,
+    {
+        let Moment { time, steps } = when;
         assert!(time.is_finite(), "the time must be finite: {time}");
         assert!(time >= 0.0, "the time must not be negative: {time}");
         let limit = usize::try_from(PATH_BYTES_LIMIT).expect("a u32 fits in usize");
@@ -410,7 +477,7 @@ impl Writer {
 
         let refused =
             |error: io::Error| failure(path, Reason::System, &error.to_string(), FIX_WRITE);
-        let file = File::create(path).map_err(refused)?;
+        let file = open(path).map_err(refused)?;
         let mut position = 0_u64;
         for piece in pieces {
             file.write_all_at(piece, position).map_err(refused)?;
@@ -423,7 +490,7 @@ impl Writer {
     }
 }
 
-impl OutputFile<'_> {
+impl<Out: Sink> OutputFile<'_, Out> {
     /// Writes the values of `block` at its offset, without allocating unless the write fails. The
     /// values are the block's storage, in its own layout, with its ghost cells. Each block is
     /// written once.
