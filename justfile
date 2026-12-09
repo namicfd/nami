@@ -38,9 +38,10 @@ clippy:
 # shell's $PWD, fails on every platform, not only on macOS. The directory goes as the recipe
 # ends, also when it fails.
 test:
-    @scratch="$(mktemp -d)" && trap 'chmod -R u+w "$scratch"; rm -rf "$scratch"' EXIT && \
+    @{ scratch="$(mktemp -d)" && \
+      trap 'chmod -R u+w "$scratch" || true; rm -rf "$scratch"' EXIT && \
       mkdir "$scratch/real" && ln -s "$scratch/real" "$scratch/tmp" && \
-      export TMPDIR="$scratch/tmp" && \
+      export TMPDIR="$scratch/tmp"; } || cargo xtask way-out && \
       { cargo nextest run --workspace --locked --no-tests=pass || cargo xtask way-out; } && \
       { out=$(cargo test --workspace --doc --locked --quiet 2>&1) || \
         { echo "$out"; cargo xtask way-out; }; }
