@@ -1042,7 +1042,7 @@ mod tests {
             report.expect("the file is checked").suppression_count
         };
         assert_eq!(counted("docs/decisions/x.rs"), 0, "a document suppresses nothing");
-        assert_eq!(counted(style_guide::STYLE_GUIDE), 0, "nor does the style guide");
+        assert_eq!(counted("docs/decisions/sub/x.rs"), 2, "only an entry directly in it is one");
         assert_eq!(counted("xtask/src/x.rs"), 2, "a source counts its expect and directive");
     }
 
