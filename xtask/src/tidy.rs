@@ -360,8 +360,9 @@ struct FileReport {
     violations: Vec<Violation>,
     /// The file's assertion statistics, for the density rule.
     stats: AssertionStats,
-    /// The number of `#[expect]` attributes in the file, for the budget.
-    expect_count: u32,
+    /// The number of suppressions in the file, `#[expect]` and cargo-gamma directives, for the
+    /// budget.
+    suppression_count: u32,
 }
 
 /// Checks the whole workspace and returns every violation, sorted by path and line.
@@ -496,7 +497,7 @@ fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Viol
     let mut violations = check_files(root, &paths, policy_root, &mut tally)?;
     violations.extend(workspace::density_violations(&tally.stats_by_crate));
     let budget_root = policy_root.unwrap_or(root);
-    violations.extend(workspace::check_expect_budget(budget_root, tally.expect_count)?);
+    violations.extend(workspace::check_expect_budget(budget_root, tally.suppression_count)?);
     violations.extend(workspace::check_bazel_lockfile(root)?);
     Ok(violations)
 }
@@ -508,7 +509,7 @@ fn check_documents(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Vi
     let paths = document_files(root)?;
     let mut tally = workspace::Tally::new();
     let mut violations = check_files(root, &paths, policy_root, &mut tally)?;
-    assert_eq!(tally.expect_count, 0, "documents hold no Rust, so no #[expect]");
+    assert_eq!(tally.suppression_count, 0, "documents hold no Rust, so no suppression");
     assert!(tally.stats_by_crate.is_empty(), "documents lie in no crate");
     violations.extend(plan::check(root)?);
     violations.extend(adr::check(root)?);
@@ -548,7 +549,7 @@ fn check_files(
         let judged = report.violations.into_iter();
         violations
             .extend(judged.filter(|violation| !is_foreign || !is_registry_bound(violation.rule)));
-        tally.add(relative, report.expect_count, report.stats);
+        tally.add(relative, report.suppression_count, report.stats);
     }
     Ok(violations)
 }
@@ -581,11 +582,13 @@ fn check_file(
 ) -> io::Result<FileReport> {
     assert!(relative.is_relative(), "the path must be relative to the workspace root");
     let mut report =
-        FileReport { violations: Vec::new(), stats: AssertionStats::zero(), expect_count: 0 };
+        FileReport { violations: Vec::new(), stats: AssertionStats::zero(), suppression_count: 0 };
     match FileKind::of_path(relative) {
         FileKind::RustSource => {
             (report.violations, report.stats) = check_rust_source(relative, text);
-            report.expect_count = workspace::expect_count(text);
+            report.violations.extend(workspace::gamma_reason_violations(relative, text));
+            report.violations.extend(workspace::gamma_variable_violations(relative, text));
+            report.suppression_count = workspace::suppression_count(text);
         }
         FileKind::CrateManifest => {
             let crates = manifest::workspace_crates(root)?;
