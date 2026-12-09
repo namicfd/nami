@@ -15,7 +15,9 @@
 //!   compiles it as the UI test does: as an example, or as a benchmark if it is a test harness. One
 //!   more run plants a probe, a recursive function, in a crate's `tests/`, and the head's `xtask
 //!   dylint` must report what the base's library reports on it there, so that a head that stops
-//!   linting integration tests fails too.
+//!   linting integration tests fails too. Only the case's file is planted, so a case is expected to
+//!   report there only what its own compilation reported in that file, not what it reported in a
+//!   module file it declares, nor what another case's compilation reported in its file.
 //! - **head cases:** the head's library, run through this harness on the head's own cases, must
 //!   reproduce the head's `.stderr` files as the base's must reproduce the base's: each located
 //!   error there is a diagnostic of the run, and each diagnostic of a declared lint is located
@@ -134,6 +136,9 @@ pub(crate) struct UiCase {
 /// One diagnostic of a lint, at its primary location.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Diagnostic {
+    /// The cargo target whose compilation reported it: a UI case's name, or the probe's. A case
+    /// that declares a module in a file of its own reports there too, under its own name.
+    pub target: String,
     /// The file it points at, relative to the package or workspace.
     pub file: String,
     /// One-based line.
@@ -264,7 +269,7 @@ fn is_test_case(text: &str) -> Result<bool, String> {
 }
 
 /// The diagnostics that `cargo --message-format=json` printed for lints: messages with a lint
-/// code and a primary span. Other lines are skipped.
+/// code, a primary span and the name of the target compiled. Other lines are skipped.
 #[must_use]
 pub(crate) fn parse_json(text: &str) -> Vec<Diagnostic> {
     let mut found = Vec::new();
@@ -275,15 +280,23 @@ pub(crate) fn parse_json(text: &str) -> Vec<Diagnostic> {
         if value.get("reason").and_then(Value::as_str) != Some("compiler-message") {
             continue;
         }
-        if let Some(diagnostic) = value.get("message").and_then(diagnostic_of) {
+        let name = value.get("target").and_then(|compiled| compiled.get("name"));
+        let Some(target) = name.and_then(Value::as_str) else {
+            continue;
+        };
+        let message = value.get("message");
+        if let Some(diagnostic) =
+            message.and_then(|found_message| diagnostic_of(found_message, target))
+        {
             found.push(diagnostic);
         }
     }
     found
 }
 
-/// The diagnostic in a compiler message, located at its primary span; `None` without a lint.
-fn diagnostic_of(message: &Value) -> Option<Diagnostic> {
+/// The diagnostic in a compiler message of the compilation of `target`, located at its primary
+/// span; `None` without a lint.
+fn diagnostic_of(message: &Value, target: &str) -> Option<Diagnostic> {
     let lint = message.get("code")?.get("code")?.as_str()?.to_owned();
     let level = message.get("level")?.as_str()?.to_owned();
     let spans = message.get("spans")?.as_array()?;
@@ -294,6 +307,7 @@ fn diagnostic_of(message: &Value) -> Option<Diagnostic> {
     };
     let file = primary.get("file_name")?.as_str()?.to_owned();
     Some(Diagnostic {
+        target: target.to_owned(),
         file,
         line: number("line_start")?,
         column: number("column_start")?,
@@ -680,10 +694,8 @@ fn cases_step(
     assert_eq!(setup.cases.len(), placements.cases.len(), "one placement per case");
     verdict.ran(Check::EndToEnd);
     let of_cases = setup.cases.iter().zip(&placements.cases).map(|(case, placement)| {
-        let file = format!("{}.rs", case.stem);
-        let of_case: Vec<&Diagnostic> =
-            setup.expected.iter().filter(|diagnostic| diagnostic.file == file).collect();
-        (format!("{UI_DIRECTORY}/{file}"), directory_of(case), placement, of_case)
+        let of_case = planted_expectation(&setup.expected, case);
+        (format!("{UI_DIRECTORY}/{}.rs", case.stem), directory_of(case), placement, of_case)
     });
     let of_probe =
         (PROBE_SUBJECT.to_owned(), TESTS, &placements.probe, setup.probe.iter().collect());
@@ -702,6 +714,18 @@ fn cases_step(
             Err(problem) => verdict.fail(Step::LintCases, problem),
         }
     }
+}
+
+/// The diagnostics of the base's run, `expected`, that `case` must report when it is planted
+/// alone: its own compilation's, in its own file. Only the case's file is planted, so what it
+/// reported in a module file it declares, and what another case reported in its file, are not.
+fn planted_expectation<'run>(expected: &'run [Diagnostic], case: &UiCase) -> Vec<&'run Diagnostic> {
+    assert!(!case.stem.is_empty(), "a case has a name");
+    let file = format!("{}.rs", case.stem);
+    expected
+        .iter()
+        .filter(|diagnostic| diagnostic.target == case.stem && diagnostic.file == file)
+        .collect()
 }
 
 /// The step [`Step::LintHeadCases`]: the head's library, run through this harness on the head's
@@ -762,10 +786,12 @@ fn head_cases_step(
     let names: BTreeSet<&str> = declared.iter().flatten().map(|lint| lint.name.as_str()).collect();
     let lints: Vec<Diagnostic> =
         all.iter().filter(|diagnostic| names.contains(diagnostic.lint.as_str())).cloned().collect();
-    let as_in_base = unchanged_places(base, &cases);
+    let as_in_base = unchanged_cases(base, &cases);
     verdict.ran(Check::LintCorpus);
     for mismatch in mismatches(&cases, &all, &lints, "head") {
-        let is_unchanged = as_in_base.iter().any(|case| mismatch.place.starts_with(case));
+        // A module file that the PR changed changes the case's output, as the case would.
+        let is_unchanged =
+            as_in_base.contains(&mismatch.case) && same_in_base(base, head, &mismatch.file);
         let case = if is_unchanged { HeadCase::AsInBase } else { HeadCase::Changed };
         let message = head_case_message(&mismatch, case);
         verdict.record(Finding::new(&mismatch.place, Check::LintCorpus, message));
@@ -776,17 +802,22 @@ fn head_cases_step(
     }
 }
 
-/// The places' prefix `lints/ui/<case>.rs:` of each of the head's `cases` whose source and
-/// `.stderr` are as in the base; none if the base's cases cannot be read.
-fn unchanged_places(base: &Path, cases: &[UiCase]) -> Vec<String> {
+/// The name of each of the head's `cases` whose source and `.stderr` are as in the base; none if
+/// the base's cases cannot be read.
+fn unchanged_cases(base: &Path, cases: &[UiCase]) -> Vec<String> {
     assert!(!cases.is_empty(), "the head's cases are judged only when there are some");
     // A base whose cases cannot be read has none in common; the lint-corpus step says why.
     let base_cases = self::cases(base, "base").unwrap_or_default();
-    cases
-        .iter()
-        .filter(|case| base_cases.contains(case))
-        .map(|case| format!("{UI_DIRECTORY}/{}.rs:", case.stem))
-        .collect()
+    cases.iter().filter(|case| base_cases.contains(case)).map(|case| case.stem.clone()).collect()
+}
+
+/// Whether `file`, below `lints/ui/`, holds the same bytes in the base and the head; false if
+/// either cannot be read.
+fn same_in_base(base: &Path, head: &Path, file: &str) -> bool {
+    assert!(!file.is_empty(), "a mismatch names the file of its place");
+    let read = |tree: &Path| fs::read(tree.join(UI_DIRECTORY).join(file)).ok();
+    let in_base = read(base);
+    in_base.is_some() && in_base == read(head)
 }
 
 /// Whether one of the head's own UI cases, with its `.stderr`, is as in the base.
@@ -1055,7 +1086,11 @@ fn reproduces_expectations(
 /// A place where a library's run and the `.stderr` files disagree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Mismatch {
-    /// `lints/ui/<case>.rs:line:column`.
+    /// The case whose compilation or `.stderr` disagrees.
+    case: String,
+    /// The file the place is in, below `lints/ui/`: the case's own, or a module file it declares.
+    file: String,
+    /// `lints/ui/<file>.rs:line:column`: in the case's file, or in a module file it declares.
     place: String,
     /// What is wrong there.
     problem: String,
@@ -1065,9 +1100,12 @@ struct Mismatch {
 }
 
 /// Where the `side`'s library, run through this harness, disagrees with the `side`'s `.stderr`
-/// files, as each place and what is wrong there, case by case: each located error there that
-/// is not a diagnostic here, then each lint diagnostic here that is not located there. `all` is
-/// every diagnostic of the run, and `lints` those of the `side`'s own lints.
+/// files, as each place and what is wrong there, case by case: each located error of the case's
+/// `.stderr` that its compilation does not report, then each lint diagnostic of its compilation
+/// that its `.stderr` does not locate. Both are in the case's file, or in a file of a module it
+/// declares, which its `.stderr` names `$DIR/<file>.rs` and which is a case of its own too:
+/// the case's compilation is the run's target of its name. `all` is every diagnostic of the run,
+/// and `lints` those of the `side`'s own lints.
 fn mismatches(
     cases: &[UiCase],
     all: &[Diagnostic],
@@ -1077,37 +1115,44 @@ fn mismatches(
     assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
     let mut found = Vec::new();
     for case in cases {
-        let file = format!("{}.rs", case.stem);
-        let written: BTreeSet<(String, u32, u32)> = parse_located(&case.stderr)
+        // The case's own compilation, in its file and in any module file it declares.
+        let ours = |diagnostic: &&Diagnostic| diagnostic.target == case.stem;
+        let key = |diagnostic: &Diagnostic| {
+            let (file, level) = (diagnostic.file.clone(), diagnostic.level.clone());
+            (file, level, diagnostic.line, diagnostic.column)
+        };
+        let written: BTreeSet<(String, String, u32, u32)> = parse_located(&case.stderr)
             .into_iter()
-            .map(|located| (located.level, located.line, located.column))
+            .map(|located| {
+                let file = located.path.strip_prefix("$DIR/").unwrap_or(&located.path);
+                (file.to_owned(), located.level, located.line, located.column)
+            })
             .collect();
-        let compiled: BTreeSet<(String, u32, u32)> = all
-            .iter()
-            .filter(|diagnostic| diagnostic.file == file)
-            .map(|diagnostic| (diagnostic.level.clone(), diagnostic.line, diagnostic.column))
-            .collect();
-        for (_, line, column) in
-            written.iter().filter(|entry| entry.0 == "error" && !compiled.contains(*entry))
+        let compiled: BTreeSet<(String, String, u32, u32)> =
+            all.iter().filter(ours).map(key).collect();
+        for (file, _, line, column) in
+            written.iter().filter(|entry| entry.1 == "error" && !compiled.contains(*entry))
         {
             let place = format!("{UI_DIRECTORY}/{file}:{line}:{column}");
             let problem = format!(
-                "the {side}'s library does not report {place}, which the {side}'s .stderr expects"
+                "the {side}'s library does not report {place}, which the {side}'s .stderr of {} \
+                 expects",
+                case.stem
             );
-            found.push(Mismatch { place, problem, missing: true });
+            let (stem, in_file) = (case.stem.clone(), file.clone());
+            found.push(Mismatch { case: stem, file: in_file, place, problem, missing: true });
         }
-        let unwritten = lints
-            .iter()
-            .filter(|diagnostic| diagnostic.file == file)
-            .filter(|lint| !written.contains(&(lint.level.clone(), lint.line, lint.column)));
+        let unwritten = lints.iter().filter(ours).filter(|lint| !written.contains(&key(lint)));
         for diagnostic in unwritten {
-            let place = format!("{UI_DIRECTORY}/{file}:{}:{}", diagnostic.line, diagnostic.column);
+            let (file, line, column) = (&diagnostic.file, diagnostic.line, diagnostic.column);
+            let place = format!("{UI_DIRECTORY}/{file}:{line}:{column}");
             let problem = format!(
-                "the {side}'s library reports `{}` at {place}, which the {side}'s .stderr does \
-                 not expect",
-                diagnostic.lint
+                "the {side}'s library reports `{}` at {place}, compiling {}, which the {side}'s \
+                 .stderr does not expect",
+                diagnostic.lint, case.stem
             );
-            found.push(Mismatch { place, problem, missing: false });
+            let (stem, in_file) = (case.stem.clone(), file.clone());
+            found.push(Mismatch { case: stem, file: in_file, place, problem, missing: false });
         }
     }
     assert!(
@@ -1165,7 +1210,8 @@ mod tests {
     use crate::ratchet::observations::Run;
     use crate::tidy::scratch::Scratch;
 
-    /// A diagnostic of `lint` at `level`, at `place`, written `file:line:column`.
+    /// A diagnostic of `lint` at `level`, at `place`, written `file:line:column`, reported by
+    /// the target named after the file.
     fn diagnostic(place: &str, lint: &str, level: &str) -> Diagnostic {
         let parts: Vec<&str> = place.split(':').collect();
         let [file, line_text, column_text] = parts.as_slice() else {
@@ -1173,7 +1219,9 @@ mod tests {
         };
         let line = line_text.parse().expect("a line number");
         let column = column_text.parse().expect("a column number");
+        let target = Path::new(file).file_stem().and_then(|stem| stem.to_str());
         Diagnostic {
+            target: target.expect("a file name").to_owned(),
             file: (*file).to_owned(),
             line,
             column,
@@ -1198,8 +1246,8 @@ mod tests {
         }
     }
 
-    // Goal: lint diagnostics are read from cargo's JSON at their primary span; messages without
-    // a code, other reasons and broken lines are skipped.
+    // Goal: lint diagnostics are read from cargo's JSON at their primary span, with the target
+    // compiled; messages without a code or a target, other reasons and broken lines are skipped.
     #[test]
     fn json_diagnostics_are_read() {
         let span = |primary: bool, file: &str, line: u32, column: u32| {
@@ -1211,13 +1259,16 @@ mod tests {
         let spans = format!("[{},{}]", span(false, "a.rs", 1, 1), span(true, "main.rs", 4, 9));
         let message = |code: &str, level: &str| {
             format!(
-                "{{\"reason\":\"compiler-message\",\"message\":{{\"code\":{code},\
+                "{{\"reason\":\"compiler-message\",\"target\":{{\"name\":\"main\"}},\
+                 \"message\":{{\"code\":{code},\
                  \"level\":\"{level}\",\"spans\":{spans}}}}}"
             )
         };
         let text = [
             message("{\"code\":\"nami_recursion\",\"explanation\":null}", "error"),
             message("null", "error"),
+            message("{\"code\":\"nami_recursion\"}", "error")
+                .replace("\"target\":{\"name\":\"main\"},", ""),
             "{\"reason\":\"compiler-artifact\"}".to_owned(),
             "{broken".to_owned(),
             "   Compiling nami".to_owned(),
@@ -1504,6 +1555,76 @@ mod tests {
         assert!(!not_written.missing, "a diagnostic that no .stderr holds: {found:?}");
         let reproduced = super::mismatches(&cases[1..], &all[..1], &all[..1], "head");
         assert_eq!(reproduced, Vec::new(), "a run that reproduces the `.stderr` has none");
+    }
+
+    // Goal: a case that declares a module in a file of its own is judged on its own compilation,
+    // in the module's file too, where its `.stderr` names `$DIR/<file>.rs`; the module's file,
+    // a case of its own, is judged on its own compilation against its own `.stderr`.
+    #[test]
+    fn a_case_s_module_file_is_judged_with_the_case() {
+        let case = |stem: &str, stderr: &str| UiCase {
+            stem: stem.to_owned(),
+            is_test: false,
+            text: String::new(),
+            stderr: stderr.to_owned(),
+        };
+        let cases = [
+            case("gate", "error: gated\n  --> $DIR/gate_module.rs:8:5\n"),
+            case("gate_module", ""),
+        ];
+        let own = diagnostic("gate_module.rs:8:5", "nami_test_gate_in_body", "error");
+        let of_case = Diagnostic { target: "gate".to_owned(), ..own.clone() };
+        let reproduced =
+            super::mismatches(&cases, slice::from_ref(&of_case), slice::from_ref(&of_case), "head");
+        assert_eq!(reproduced, Vec::new(), "the case's report in its module's file is its own");
+        let found = super::mismatches(&cases, slice::from_ref(&own), slice::from_ref(&own), "head");
+        let seen: Vec<(&str, &str, bool)> = found
+            .iter()
+            .map(|mismatch| (mismatch.case.as_str(), mismatch.place.as_str(), mismatch.missing))
+            .collect();
+        let place = "lints/ui/gate_module.rs:8:5";
+        assert_eq!(seen, [("gate", place, true), ("gate_module", place, false)], "{found:?}");
+    }
+
+    // Goal: a case planted alone is expected to report only its own compilation's diagnostics in
+    // its own file: not those it reported in a module file it declares, nor those another case's
+    // compilation reported in its file.
+    #[test]
+    fn a_planted_case_expects_only_its_own_diagnostics_in_its_file() {
+        let case = |stem: &str| UiCase {
+            stem: stem.to_owned(),
+            is_test: false,
+            text: String::new(),
+            stderr: String::new(),
+        };
+        let lint = "nami_test_gate_in_body";
+        let in_case = diagnostic("gate.rs:13:5", lint, "error");
+        let in_module = diagnostic("gate_module.rs:8:5", lint, "error");
+        let in_module_of_case = Diagnostic { target: "gate".to_owned(), ..in_module.clone() };
+        let in_case_of_other = Diagnostic { target: "other".to_owned(), ..in_case.clone() };
+        let expected = [in_case.clone(), in_module_of_case, in_case_of_other, in_module.clone()];
+        let of_gate = super::planted_expectation(&expected, &case("gate"));
+        assert_eq!(of_gate, [&in_case], "the case's own, in its own file");
+        let of_module = super::planted_expectation(&expected, &case("gate_module"));
+        assert_eq!(of_module, [&in_module], "the module's case, compiled as a case of its own");
+    }
+
+    // Goal: a file is the same in the base only when both trees hold it with the same bytes, so
+    // a case whose module file the PR changed is not labelled as in the base.
+    #[test]
+    fn a_module_file_the_pr_changed_is_not_as_in_the_base() {
+        let base = Scratch::new("ratchet-ui-same-base");
+        let head = Scratch::new("ratchet-ui-same-head");
+        base.write("lints/ui/gate_module.rs", "mod a;\n");
+        head.write("lints/ui/gate_module.rs", "mod a;\n");
+        base.write("lints/ui/changed.rs", "fn a() {}\n");
+        head.write("lints/ui/changed.rs", "fn b() {}\n");
+        head.write("lints/ui/added.rs", "fn a() {}\n");
+        let same = |file: &str| super::same_in_base(base.root(), head.root(), file);
+        assert!(same("gate_module.rs"), "the same bytes in both");
+        assert!(!same("changed.rs"), "changed by the PR");
+        assert!(!same("added.rs"), "added by the PR");
+        assert!(!same("missing.rs"), "in neither tree");
     }
 
     // Goal: a missing diagnostic is a finding at its place; a head that reports nothing at all
