@@ -1165,7 +1165,8 @@ pub const RULES: &[Rule] = &[
                  which also evaluates a pinned workflow linter instead of more text rules: a \
                  `''` outside an index shifts the literal quoting of the whole-`github` check \
                  (as in `github.ref != '' && toJSON(github)`); a `$(` or backtick inside double \
-                 quotes is not a command start, so a `trap` or `export` there is not checked; \
+                 quotes is not a command start, so a `trap` or `export` there is not checked, \
+                 nor the second word of a `cargo` command there; \
                  white space after an unclosed `[` is dropped to the end of the line, which \
                  hides `gh pr checkout` there; a `trap` or `export` in the token's step can \
                  still hand the token on through such forms, a quoted first word \

@@ -1680,7 +1680,8 @@ fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<
 /// must be the only `cargo xtask` command named there; besides, every command whose program is
 /// `cargo` ([`command_segments`]) must have `xtask` as its second word, so the step's one cargo
 /// program is `cargo xtask`, not a program that names it only in an `echo` beside it or in its
-/// own arguments.
+/// own arguments. A `$(` or backtick inside double quotes starts no command there, so the
+/// second word of a `cargo` command inside one is not checked.
 fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<String> {
     let allowed = [("queue failed", r#"{"issues":"write"}"#)];
     let value = |key: &str| vars.iter().find(|entry| entry.key == key).map(|entry| entry.value);
