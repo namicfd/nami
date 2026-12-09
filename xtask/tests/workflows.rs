@@ -629,11 +629,12 @@ fn a_handler_runs_the_way_out_as_its_last_step() {
 
 // Goal: a group or subshell is judged inside, also when `|| <way-out>` follows it: bash ignores
 // `-e` in a compound command left of `||`, so a passing last step hides a failing earlier one.
-// So is a list in a compound inside a step, at any depth: a group with a redirect, a subshell in
-// a pipeline, a `$( )`, a group in a `$( )`, a `$( )` in double quotes, in a `${ }` or in
-// arithmetic. A compound of one step, arithmetic, `(( .. ))` and `$(( .. ))`, and brackets in
-// arithmetic or a `${ }` other than a `$( )`, are not lists. An
-// empty command is one unnamed step, and a recipe goes on past an empty line, as just reads it.
+// A group whose steps only `&&` joins is the exception, which the next test pins. So is a list in a
+// compound inside a step, at any depth: a group with a redirect, a subshell in a pipeline, a `$(
+// )`, a group in a `$( )`, a `$( )` in double quotes, in a `${ }` or in arithmetic. A compound of
+// one step, arithmetic, `(( .. ))` and `$(( .. ))`, and brackets in arithmetic or a `${ }` other
+// than a `$( )`, are not lists. An empty command is one unnamed step, and a recipe goes on past an
+// empty line, as just reads it.
 #[test]
 fn a_group_is_judged_inside_and_a_recipe_past_an_empty_line() {
     let group = "{ cargo a; cargo b; } || cargo xtask way-out";
@@ -683,6 +684,33 @@ fn a_group_is_judged_inside_and_a_recipe_past_an_empty_line() {
     assert_eq!(recipe_commands(justfile, "r"), commands, "a command after an empty line");
 }
 
+// Goal: a group or subshell whose steps only `&&` joins, followed by `|| <way-out>`, is named:
+// a failing step skips the rest, so the group fails and the way-out runs, as in a step that
+// enters another directory to use its toolchain. The lists in compounds inside its steps are
+// still judged. A group with a `;` or `||` between its steps, or one that no way-out follows,
+// is judged step by step as before.
+#[test]
+fn an_and_chain_in_a_named_group_is_named() {
+    let chains = [
+        "(cd lints && cargo clippy --locked -- -D warnings) || cargo xtask way-out",
+        "{ cd lints && cargo a && cargo b; } || cargo xtask way-out",
+        "{ cargo a; } || cargo xtask way-out",
+    ];
+    for command in chains {
+        assert_eq!(unnamed_steps(command), Vec::<&str>::new(), "an `&&` chain: {command}");
+    }
+    let listed = "(cd lints && cargo a; cargo b) || cargo xtask way-out";
+    assert_eq!(unnamed_steps(listed), ["cd lints", "cargo a", "cargo b"], "a `;` in the group");
+    let caught = "(cd lints && cargo a || cargo b) || cargo xtask way-out";
+    assert_eq!(unnamed_steps(caught), ["cd lints", "cargo a"], "a `||` in the group");
+    let unnamed = "(cd lints && cargo a) || echo failed";
+    assert_eq!(unnamed_steps(unnamed), ["cd lints", "cargo a"], "a group no way-out follows");
+    let followed = "(cd lints && cargo a) && cargo b || cargo xtask way-out";
+    assert_eq!(unnamed_steps(followed), ["cd lints", "cargo a"], "a group `&&` follows");
+    let inner = "(cd lints && out=$(cargo a; cargo b)) || cargo xtask way-out";
+    assert_eq!(unnamed_steps(inner), ["cargo a", "cargo b"], "a list inside a step of the chain");
+}
+
 /// The steps of the shell command `command` that have no `|| cargo xtask way-out` of their
 /// own, in order. The command is a list of steps joined by `&&`, `||` and `;`, read outside
 /// quotes, `$( )`, `${ }`, `( )` and `{ }` groups ([`shell_steps`]). A step is named only when `||`
@@ -692,7 +720,8 @@ fn a_group_is_judged_inside_and_a_recipe_past_an_empty_line() {
 /// that does not run the way-out: bash ignores `-e` inside a compound command left of `||`, so
 /// in `{ a; b; } || <way-out>` a passing `b` hides a failing `a`. So is a list of more than one
 /// step in a compound inside a step, at any depth ([`inner_lists`]), as in a group with a
-/// redirect, a subshell in a pipeline or a `$( )`, which bash runs without `-e`. A handler runs the
+/// redirect, a subshell in a pipeline or a `$( )`, which bash runs without `-e`. The exception is
+/// a named group whose steps only `&&` joins ([`named_group_lists`]). A handler runs the
 /// way-out when it is `cargo xtask way-out` or a group whose last step is that ([`runs_way_out`]).
 /// The step after a `||` is a handler. A handler group that runs the way-out is judged step by
 /// step, as any group: after `;`, `bash -e` ends the recipe at a failing step, and after `&&`, the
@@ -736,6 +765,7 @@ fn unnamed_steps(command: &str) -> Vec<&str> {
                 pending.extend(inner_lists(step));
             }
             match group {
+                Some(body) if is_named && !is_handler => pending.extend(named_group_lists(body)),
                 Some(body) if is_judged => pending.push(body),
                 None if !is_handler && !is_named => unnamed.push(step),
                 _ => {}
@@ -743,6 +773,30 @@ fn unnamed_steps(command: &str) -> Vec<&str> {
         }
     }
     panic!("a command of {} bytes has at most as many groups", command.len());
+}
+
+/// The lists to judge in the body `body` of a group that `|| <way-out>` follows. When `&&` alone
+/// joins its steps, as in `(cd lints && cargo clippy) || <way-out>`, a failing step skips the
+/// rest, so the group fails and the way-out runs: its steps are named, and only the lists inside
+/// them are judged, the body of a step that is a group itself, or the lists in a step's
+/// compounds ([`inner_lists`]). Otherwise, with a `;` or `||` between two steps or a body that
+/// does not read, the body itself is judged step by step.
+fn named_group_lists(body: &str) -> Vec<&str> {
+    let steps = shell_steps(body).unwrap_or_default();
+    let Some((_, joined)) = steps.split_last() else {
+        return vec![body];
+    };
+    if !joined.iter().all(|&(_, operator)| operator == "&&") {
+        return vec![body];
+    }
+    let mut lists = Vec::new();
+    for &(step, _) in &steps {
+        match group_body(step) {
+            Some(inner) => lists.push(inner),
+            None => lists.extend(inner_lists(step)),
+        }
+    }
+    lists
 }
 
 /// The operator that `byte` and the byte `after` it start: `&&`, `||` or `;`.
