@@ -1370,9 +1370,30 @@ fn is_file(named: &Type) -> bool {
     path.path.segments.last().is_some_and(|last| last.ident == "File" || last.ident == FRAGMENT)
 }
 
-/// True for a path that ends in `File`, or in a fragment ([`FRAGMENT`]) that may stand for it.
+/// True for a path that ends in `File`, unless `std` qualifies it, as in `std::fs::File`, or
+/// in a fragment ([`FRAGMENT`]) that may stand for it.
 fn names_file(path: &syn::Path) -> bool {
-    last_segment_is(path, "File") || last_segment_is(path, FRAGMENT)
+    let of_std = path.segments.first().is_some_and(|first| first.ident == "std");
+    (last_segment_is(path, "File") && !of_std) || last_segment_is(path, FRAGMENT)
+}
+
+/// True for a type that leaves a part to inference, `_` at any depth, as `syn::Result<_>` does.
+fn leaves_part_to_inference(node: &Type) -> bool {
+    let mut finder = InferFinder { found: false };
+    finder.visit_type(node);
+    finder.found
+}
+
+/// Finds `_` in a type.
+struct InferFinder {
+    /// True once a `_` is found.
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for InferFinder {
+    fn visit_type_infer(&mut self, _node: &'ast syn::TypeInfer) {
+        self.found = true;
+    }
 }
 
 /// The span of the type of `local`, a `let`, if it mentions `File` and its value calls an
@@ -1475,8 +1496,8 @@ fn untyped_parses(node: &Expr) -> Vec<Span> {
 }
 
 /// Finds the parses whose type is left to inference, outside the closures, items and `let`s
-/// annotated with a type inside, though a macro's tokens are read whole, closures and `let`s
-/// included:
+/// annotated with a whole type, no `_` in it, inside, though a macro's tokens are read whole,
+/// closures and `let`s included:
 /// a method `parse` without a turbofish or with `::<_>`, as in `input.parse()?`,
 /// `input.parse::<_>()?` or `input.parse().map_err(wrap)?`, and the trait's function,
 /// `Parse::parse(input)` or `<_ as Parse>::parse(input)`. A `let` or a return type that names
@@ -1504,12 +1525,13 @@ impl<'ast> Visit<'ast> for UntypedParseFinder {
     }
 
     // A closure or an item inside has its own return type, which its own check reads, and
-    // a `let` annotated with a type types its value, which [`annotated_parse`] reads.
+    // a `let` annotated with a whole type, no `_` in it, types its value, which
+    // [`annotated_parse`] reads.
     fn visit_expr_closure(&mut self, _node: &'ast syn::ExprClosure) {}
 
     fn visit_local(&mut self, node: &'ast syn::Local) {
         let typed = matches!(&node.pat, syn::Pat::Type(annotated)
-            if !matches!(*annotated.ty, Type::Infer(_)));
+            if !leaves_part_to_inference(&annotated.ty));
         if !typed {
             visit::visit_local(self, node);
         }
@@ -5186,6 +5208,15 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(xtask(wrapped), rule, "an annotated `let` around a macro");
         let inferred = "fn read(i: In) -> syn::Result<File> { let file: _ = i.parse()?; Ok(file) }";
         assert_eq!(xtask(inferred), rule, "a `let` annotated `_`");
+        let partial =
+            "fn read(i: In) -> syn::Result<File> { let file: syn::Result<_> = i.parse(); file }";
+        assert_eq!(xtask(partial), rule, "a `let` annotated with a `_` inside");
+        let error =
+            "fn read(i: In) -> syn::Result<File> { let file: Result<_, E> = i.parse(); file }";
+        assert_eq!(xtask(error), rule, "a `_` beside a named type");
+        assert_eq!(xtask("type Disk = std::fs::File;"), NONE, "the standard library's `File`");
+        let opened = "fn open(t: &str) -> std::io::Result<std::fs::File> { t.parse() }";
+        assert_eq!(xtask(opened), NONE, "a return type of the standard library's `File`");
         let test = "#[test]\nfn read(i: In) -> syn::Result<syn::File> { i.parse() }";
         assert_eq!(xtask(test), NONE, "a test function");
         assert_eq!(xtask("type Parsed = syn::Result<syn::File>;"), rule, "an alias that names it");

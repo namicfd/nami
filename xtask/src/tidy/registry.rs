@@ -1024,23 +1024,25 @@ pub const RULES: &[Rule] = &[
                  `Parse::parse` or `<_ as Parse>::parse`, where `File` may be its type: in the \
                  value of a `let` whose type mentions `File`, as in `let file: syn::File = \
                  input.parse()?;`, or in the body of a function or closure whose return type \
-                 mentions `File`, outside the closures, items and `let`s annotated with a type \
-                 inside, and in a macro's arguments there, where every `.parse` is read, closures \
-                 and `let`s included. Reads a macro's arguments too: the paths that start at \
-                 `syn`, or at a `File` that no `::` precedes, and its methods, qualified paths, \
-                 `let`s and functions. Also reports a `use` of `syn::parse_file`, `syn::parse_str` \
-                 or `syn::parse2`, alone, in a group or renamed, and of `syn::*`, and a rename of \
-                 `syn::File`, by `use syn::File as ..` or by a `type` alias of a type that \
-                 mentions `File`, as `syn::Result<syn::File>` does. Only `tidy/nesting.rs`, the \
-                 bound itself, may: the ratchet's spanned parse and tidy's reading of a macro's \
-                 tokens go through its functions. Not seen, and for review: a parse through `syn` \
-                 under another name, an untyped parse whose type comes from elsewhere, such as a \
-                 struct's field, a function's argument or a later assignment, `let file: \
-                 syn::File; file = input.parse()?;`, a closure with a return type in a macro's \
-                 arguments, a `type` alias or a `use … as` rename in a macro's arguments, the \
-                 method written as a path, as in `ParseBuffer::parse(input)`, a renamed `Parse`, \
-                 `syn::parse::Parser` with a parser other than `File::parse` that reads a file, \
-                 such as a closure, or an import from a group inside a group, as in `use \
+                 mentions `File`, outside the closures, items and `let`s annotated with a whole \
+                 type, no `_` in it, inside, and in a macro's arguments there, where every untyped \
+                 `.parse` is read, closures and `let`s included. Reads a macro's arguments too: \
+                 the paths that start at `syn`, or at a `File` that no `::` precedes, and its \
+                 methods, qualified paths, `let`s and functions. Also reports a `use` of \
+                 `syn::parse_file`, `syn::parse_str` or `syn::parse2`, alone, in a group or \
+                 renamed, and of `syn::*`, and a rename of `syn::File`, by `use syn::File as ..` \
+                 or by a `type` alias of a type that mentions `File`, as `syn::Result<syn::File>` \
+                 does. In a type that mentions `File`, of a `let`, a return type or an alias, a \
+                 `File` that `std` qualifies, as in `std::fs::File`, is not `syn`'s. Only \
+                 `tidy/nesting.rs`, the bound itself, may: the ratchet's spanned parse and tidy's \
+                 reading of a macro's tokens go through its functions. Not seen, and for review: a \
+                 parse through `syn` under another name, an untyped parse whose type comes from \
+                 elsewhere, such as a struct's field, a function's argument or a later assignment, \
+                 `let file: syn::File; file = input.parse()?;`, a closure with a return type in a \
+                 macro's arguments, a `type` alias or a `use … as` rename in a macro's arguments, \
+                 the method written as a path, as in `ParseBuffer::parse(input)`, a renamed \
+                 `Parse`, `syn::parse::Parser` with a parser other than `File::parse` that reads a \
+                 file, such as a closure, or an import from a group inside a group, as in `use \
                  syn::{{parse_file}};`.",
         reference: "ADR-0006",
     },
