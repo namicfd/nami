@@ -51,29 +51,29 @@ struct TooLarge;
 
 /// Reports `item` if it is a method of a hand-written comparison `impl` whose result cannot
 /// depend on what it compares.
-pub fn check_impl_item(cx: &LateContext<'_>, lint: &'static Lint, item: &ImplItem<'_>) {
+pub fn check_impl_item(context: &LateContext<'_>, lint: &'static Lint, item: &ImplItem<'_>) {
     let ImplItemKind::Fn(_, body_id) = item.kind else {
         return;
     };
-    let Some(trait_ref) = trait_ref_of_method(cx, item.owner_id) else {
+    let Some(trait_ref) = trait_ref_of_method(context, item.owner_id) else {
         return;
     };
     let Some(trait_id) = trait_ref.trait_def_id() else {
         return;
     };
-    let Some(name) = cx.tcx.get_diagnostic_name(trait_id) else {
+    let Some(name) = context.tcx.get_diagnostic_name(trait_id) else {
         return;
     };
     if !matches!(name, sym::PartialEq | sym::PartialOrd | sym::Ord) {
         return;
     }
-    let body = cx.tcx.hir_body(body_id);
-    let typeck = cx.tcx.typeck_body(body_id);
-    let Some(reason) = constant_reason(cx, typeck, body) else {
+    let body = context.tcx.hir_body(body_id);
+    let typeck = context.tcx.typeck_body(body_id);
+    let Some(reason) = constant_reason(context, typeck, body) else {
         return;
     };
     span_lint(
-        cx,
+        context,
         lint,
         item.span,
         format!(
@@ -86,7 +86,7 @@ pub fn check_impl_item(cx: &LateContext<'_>, lint: &'static Lint, item: &ImplIte
 
 /// Why `body`'s result cannot depend on what it compares, or `None` if it can.
 fn constant_reason<'tcx>(
-    cx: &LateContext<'tcx>,
+    context: &LateContext<'tcx>,
     typeck: &TypeckResults<'tcx>,
     body: &Body<'tcx>,
 ) -> Option<String> {
@@ -96,7 +96,7 @@ fn constant_reason<'tcx>(
         .map(|parameter| {
             let mut bindings: Vec<HirId> = Vec::new();
             parameter.pat.each_binding(|_, binding, _, _| bindings.push(binding));
-            bindings.iter().any(|binding| is_local_used(cx, body.value, *binding))
+            bindings.iter().any(|binding| is_local_used(context, body.value, *binding))
         })
         .collect();
     let types: Vec<_> =
@@ -116,13 +116,13 @@ fn constant_reason<'tcx>(
         // The fallback is only for a parameter whose source rustc cannot load, one that another
         // crate's macro writes, whose report the compiler drops; so it is never shown:
         // #[gamma::skip(literal.str_to_empty, literal.str_to_xyzzy, reason = "unloadable source")]
-        let parameter = snippet(cx, parameter.pat.span, "_");
+        let parameter = snippet(context, parameter.pat.span, "_");
         return Some(format!(
             "compares two values of one type but never reads `{parameter}`, so it is constant \
              or breaks the trait's symmetry"
         ));
     }
-    match returns_one_constant(cx, typeck, body) {
+    match returns_one_constant(context, typeck, body) {
         Ok(true) => Some(
             "returns the same constant on every path, so it gives the same answer for every \
              pair of values"
@@ -141,7 +141,7 @@ fn constant_reason<'tcx>(
 /// `return`, a block that ends in one, a `loop` without `break` or a `panic!`), is no exit; its
 /// `return`s are.
 fn returns_one_constant(
-    cx: &LateContext<'_>,
+    context: &LateContext<'_>,
     typeck: &TypeckResults<'_>,
     body: &Body<'_>,
 ) -> Result<bool, TooLarge> {
@@ -162,7 +162,7 @@ fn returns_one_constant(
     let Some(first) = exits.first() else {
         return Ok(false);
     };
-    let mut same = SpanlessEq::new(cx);
+    let mut same = SpanlessEq::new(context);
     Ok(is_constant(typeck, first)?
         && exits.iter().all(|exit| same.eq_expr(first.span.ctxt(), first, exit)))
 }

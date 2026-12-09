@@ -40,7 +40,7 @@ use rustc_hir::{LetStmt, PatKind};
 use rustc_lint::{LateContext, Lint};
 
 /// Reports `local` if it binds a `#[must_use]` value to a single name that starts with `_`.
-pub fn check_local(cx: &LateContext<'_>, lint: &'static Lint, local: &LetStmt<'_>) {
+pub fn check_local(context: &LateContext<'_>, lint: &'static Lint, local: &LetStmt<'_>) {
     let PatKind::Binding(_, _, ident, None) = local.pat.kind else {
         return;
     };
@@ -51,16 +51,16 @@ pub fn check_local(cx: &LateContext<'_>, lint: &'static Lint, local: &LetStmt<'_
     if !name.starts_with('_') {
         return;
     }
-    let ty = cx.typeck_results().expr_ty(initialiser);
-    let value = if opt_must_use_path(cx, ty).is_some() {
-        format!("a value of the `#[must_use]` type `{ty}`")
-    } else if is_must_use_func_call(cx, initialiser) {
-        format!("the result of a `#[must_use]` call, of type `{ty}`,")
+    let value_type = context.typeck_results().expr_ty(initialiser);
+    let value = if opt_must_use_path(context, value_type).is_some() {
+        format!("a value of the `#[must_use]` type `{value_type}`")
+    } else if is_must_use_func_call(context, initialiser) {
+        format!("the result of a `#[must_use]` call, of type `{value_type}`,")
     } else {
         return;
     };
     span_lint(
-        cx,
+        context,
         lint,
         local.span,
         format!(

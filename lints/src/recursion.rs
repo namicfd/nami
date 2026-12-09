@@ -237,6 +237,18 @@ struct Graph<'tcx> {
     drop_method: DefId,
 }
 
+/// What the search from one root works in: the crate, its call graph, and the typing
+/// environment of the root.
+#[derive(Clone, Copy)]
+struct Scope<'graph, 'tcx> {
+    /// The crate.
+    tcx: TyCtxt<'tcx>,
+    /// The call sites and drops of the crate's functions.
+    graph: &'graph Graph<'tcx>,
+    /// The typing environment of the root, in which every instance is resolved.
+    typing_env: TypingEnv<'tcx>,
+}
+
 /// How the search first reached an instance.
 #[derive(Clone, Copy)]
 struct Reach {
@@ -271,8 +283,8 @@ enum DropUnknown {
 }
 
 /// Reports every function of the crate that can reach itself.
-pub fn check_crate(cx: &LateContext<'_>, lint: &'static Lint) {
-    let tcx = cx.tcx;
+pub fn check_crate(context: &LateContext<'_>, lint: &'static Lint) {
+    let tcx = context.tcx;
     let graph = graph(tcx);
     for &root in graph.calls.keys() {
         let name = tcx.def_path_str(root.to_def_id());
@@ -314,7 +326,7 @@ pub fn check_crate(cx: &LateContext<'_>, lint: &'static Lint) {
                 tcx.def_path_str(stopped_in.to_def_id())
             ),
         };
-        span_lint(cx, lint, tcx.def_span(root), message);
+        span_lint(context, lint, tcx.def_span(root), message);
     }
 }
 
@@ -328,8 +340,8 @@ pub fn check_crate(cx: &LateContext<'_>, lint: &'static Lint) {
 /// a doc line that names no such constant, or sits on a type that does not hold itself, is. The
 /// exemption applies only where the walk finishes: a type that the walk cannot finish
 /// (`DropUnknown::TooLarge`, `DropUnknown::Unnormalized`) is reported whatever its doc says.
-pub fn check_types(cx: &LateContext<'_>, lint: &'static Lint) {
-    let tcx = cx.tcx;
+pub fn check_types(context: &LateContext<'_>, lint: &'static Lint) {
+    let tcx = context.tcx;
     for item in tcx.hir_crate_items(()).definitions() {
         if !matches!(tcx.def_kind(item), DefKind::Struct | DefKind::Enum) {
             continue;
@@ -370,7 +382,7 @@ pub fn check_types(cx: &LateContext<'_>, lint: &'static Lint) {
                  (ADR-0006)"
             ),
         };
-        span_lint(cx, lint, tcx.def_span(item), message);
+        span_lint(context, lint, tcx.def_span(item), message);
     }
 }
 
@@ -581,15 +593,15 @@ impl<'tcx> CallCollector<'tcx> {
 }
 
 impl<'tcx> Visitor<'tcx> for CallCollector<'tcx> {
-    fn visit_expr(&mut self, expression: &'tcx Expr<'tcx>) {
-        self.add_overloaded_derefs(expression);
-        match expression.kind {
+    fn visit_expr(&mut self, ex: &'tcx Expr<'tcx>) {
+        self.add_overloaded_derefs(ex);
+        match ex.kind {
             // A path to a function, called or not: `f(x)`, `T::f(x)`, and `apply(f, x)`.
             ExprKind::Path(ref path) => {
                 if let Res::Def(DefKind::Fn | DefKind::AssocFn, def_id) =
-                    self.typeck.qpath_res(path, expression.hir_id)
+                    self.typeck.qpath_res(path, ex.hir_id)
                 {
-                    self.add_call(def_id, self.typeck.node_args(expression.hir_id));
+                    self.add_call(def_id, self.typeck.node_args(ex.hir_id));
                 }
             }
             // A method call, or an operator that type checking resolved to a trait method:
@@ -601,17 +613,17 @@ impl<'tcx> Visitor<'tcx> for CallCollector<'tcx> {
             | ExprKind::Unary(..)
             | ExprKind::AssignOp(..)
             | ExprKind::Index(..) => {
-                if let Some(def_id) = self.typeck.type_dependent_def_id(expression.hir_id) {
-                    self.add_call(def_id, self.typeck.node_args(expression.hir_id));
+                if let Some(def_id) = self.typeck.type_dependent_def_id(ex.hir_id) {
+                    self.add_call(def_id, self.typeck.node_args(ex.hir_id));
                 }
             }
             _ => {}
         }
-        intravisit::walk_expr(self, expression);
+        intravisit::walk_expr(self, ex);
     }
 
-    fn visit_body(&mut self, body: &Body<'tcx>) {
-        intravisit::walk_body(self, body);
+    fn visit_body(&mut self, b: &Body<'tcx>) {
+        intravisit::walk_body(self, b);
     }
 }
 
@@ -636,7 +648,8 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
             return Outcome::Unbounded(function);
         }
         let mut callees = Vec::new();
-        match instance_callees(tcx, graph, typing_env, (function, args), &mut callees) {
+        let scope = Scope { tcx, graph, typing_env };
+        match instance_callees(scope, (function, args), &mut callees) {
             Ok(()) => {}
             Err(DropUnknown::TooLarge) => return Outcome::UnboundedDrop(function),
             Err(DropUnknown::Unnormalized) => return Outcome::UnnormalizedDrop(function),
@@ -654,12 +667,11 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
 /// Adds to `callees` the instances of this crate that an instance calls, its calls first and its
 /// drops after them. Fails if the drops of a value are not known.
 fn instance_callees<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    graph: &Graph<'tcx>,
-    typing_env: TypingEnv<'tcx>,
+    scope: Scope<'_, 'tcx>,
     (function, args): FunctionInstance<'tcx>,
     callees: &mut Vec<FunctionInstance<'tcx>>,
 ) -> Result<(), DropUnknown> {
+    let Scope { tcx, graph, typing_env } = scope;
     for &site in graph.calls.get(&function).into_iter().flatten() {
         callees.extend(callee_instance(tcx, typing_env, args, site));
     }
@@ -681,7 +693,7 @@ fn instance_callees<'tcx>(
         {
             continue;
         }
-        drop_callees(tcx, graph, typing_env, instantiated, callees)?;
+        drop_callees(scope, instantiated, callees)?;
     }
     Ok(())
 }
@@ -735,12 +747,11 @@ fn callee_instance<'tcx>(
 /// `dropped` runs. Fails if the value holds more than `DROPPED_TYPES_MAX` types, a type that
 /// does not normalize, or a type whose `Drop` impl does not resolve.
 fn drop_callees<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    graph: &Graph<'tcx>,
-    typing_env: TypingEnv<'tcx>,
+    scope: Scope<'_, 'tcx>,
     dropped: Ty<'tcx>,
     callees: &mut Vec<FunctionInstance<'tcx>>,
 ) -> Result<(), DropUnknown> {
+    let Scope { tcx, graph, typing_env } = scope;
     for &(value, _) in &held_types(tcx, typing_env, [dropped])? {
         // Its `drop` is found by resolving `Drop::drop` for the type, as a call to a trait
         // method is resolved. An impl of another crate has no body here.
