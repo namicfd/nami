@@ -541,8 +541,8 @@ fn check_recipes_name_the_way_out() {
 }
 
 // Goal: a step is judged on its own. A step without its own `|| <way-out>` is found even when
-// a later step has one, such as a setup before the test runs, which a check that read the whole
-// command passed. The check is stricter than bash: a step counts as named only when
+// a later step has one, as in a setup before the tests run, though the command as a whole holds
+// the way-out. The check is stricter than bash: a step counts as named only when
 // `|| <way-out>` follows it directly, even where a later `||` would catch its failure. A step
 // followed by `|| <way-out>`, a group whose steps each are, and the way-out's own handler pass;
 // operators inside quotes, `$( )`, `${ }` and a group do not split a step. A comment holds no
@@ -554,7 +554,7 @@ fn each_step_of_a_command_names_the_way_out() {
     let hidden = "@scratch=\"$(mktemp -d)\" && trap 'rm -rf \"$scratch\"' EXIT && \
                   export TMPDIR=\"$scratch\" && \
                   { cargo nextest run || cargo xtask way-out; }";
-    assert!(hidden.contains(way_out), "the old check, which read the whole command, passed it");
+    assert!(hidden.contains(way_out), "the command as a whole holds the way-out");
     let steps = ["scratch=\"$(mktemp -d)\"", "trap 'rm -rf \"$scratch\"' EXIT"];
     let mut expected: Vec<&str> = steps.to_vec();
     expected.push("export TMPDIR=\"$scratch\"");
@@ -590,6 +590,15 @@ fn each_step_of_a_command_names_the_way_out() {
     assert_eq!(unnamed_steps(hash), Vec::<&str>::new(), "a `#` inside a word or quotes");
     let escaped = "echo \\' ; false; echo a\\;b \\' || cargo xtask way-out";
     assert_eq!(unnamed_steps(escaped), ["echo \\'", "false"], "escapes outside quotes");
+    let quoted =
+        ["echo `a || b; c` || cargo xtask way-out", "echo $'it\\'s; x' || cargo xtask way-out"];
+    for command in quoted {
+        assert_eq!(unnamed_steps(command), Vec::<&str>::new(), "backquotes, `$'..'`: {command}");
+    }
+    let dollar = "echo \\${x;false;x} || cargo xtask way-out";
+    assert_eq!(unnamed_steps(dollar), ["echo \\${x", "false"], "an escaped `$` opens nothing");
+    let word = "echo a\\ #b; false; true || cargo xtask way-out";
+    assert_eq!(unnamed_steps(word), ["echo a\\ #b", "false"], "a `#` after an escaped space");
     let echoed = "cargo test || echo see cargo xtask way-out";
     assert_eq!(unnamed_steps(echoed), ["cargo test"], "a handler that only mentions it");
     let unread = ["echo \"$(echo \")\")\" || cargo xtask way-out", "echo ) || cargo xtask way-out"];
@@ -642,7 +651,17 @@ fn unnamed_steps(command: &str) -> Vec<&str> {
     panic!("a command of {} bytes has at most as many groups", command.len());
 }
 
-/// True if the handler `handler` runs `cargo xtask way-out` as a step of its own: it is that
+/// The operator that `byte` and the byte `after` it start: `&&`, `||` or `;`.
+fn operator_at(byte: u8, after: Option<&u8>) -> Option<&'static str> {
+    match (byte, after) {
+        (b'&', Some(b'&')) => Some("&&"),
+        (b'|', Some(b'|')) => Some("||"),
+        (b';', _) => Some(";"),
+        _ => None,
+    }
+}
+
+/// True if the handler `handler` holds `cargo xtask way-out` as a step of its own: it is that
 /// command, or a `{ ..; }` group with that command as one of its top-level steps. A handler
 /// that only mentions it, such as `echo cargo xtask way-out`, does not.
 fn runs_way_out(handler: &str) -> bool {
@@ -684,27 +703,36 @@ fn recipe_commands(justfile: &str, name: &str) -> Vec<String> {
 /// does not read: a quote or group that does not close, or a `)` that closes nothing.
 ///
 /// A backslash outside single quotes escapes the next character, so `\;` and `\'` neither
-/// split nor quote. Known limit: double quotes nested in `$( )` inside double quotes, as in
-/// `"$(grep "a && b" f)"`, end the outer quotes. Mostly that splits a step that bash keeps
-/// whole, or makes the list unreadable, which is stricter; but a contrived command can hide a
-/// step there: `cmd "$(x "a || cargo xtask way-out || b")"` passes, though bash runs one command,
-/// `cmd`, with no way-out.
+/// split nor quote, and a `#` after an escaped character starts no comment. Backquotes quote,
+/// and in ANSI-C quoting, `$'..'`, a backslash escapes, as in bash. An escaped `$` opens no
+/// `$'..'` or `${ }`. Known limit: substitutions inside double quotes, `$( )`, `${ }` and
+/// backquotes, are not tracked, so double quotes nested in one, as in `"$(grep "a && b" f)"`,
+/// end the outer quotes. Mostly that splits a step that bash keeps whole, or makes the list
+/// unreadable, which is stricter; but a contrived command can hide a step there:
+/// `cmd "$(x "a || cargo xtask way-out || b")"` passes, though bash runs one command, `cmd`,
+/// with no way-out.
 fn shell_steps(list: &str) -> Option<Vec<(&str, &'static str)>> {
     let bytes = list.as_bytes();
     let (mut steps, mut open, mut start, mut skip_to) = (Vec::new(), Vec::new(), 0, 0);
-    let (mut quote, mut end): (Option<u8>, usize) = (None, list.len());
+    // `quote` is the open quote's byte, or 0 for `$'..'`, inside which a backslash escapes;
+    // `escaped` is the index just after the last escaped byte.
+    let (mut quote, mut end, mut escaped): (Option<u8>, usize, Option<usize>) =
+        (None, list.len(), None);
     for (index, &byte) in bytes.iter().enumerate() {
-        let (before, after) = (
-            index.checked_sub(1).and_then(|previous| bytes.get(previous)).copied(),
-            bytes.get(index + 1),
-        );
-        if index < skip_to {
+        // An escaped byte counts as no `$`, space or operator before the next one: 0.
+        let byte_before = index.checked_sub(1).and_then(|previous| bytes.get(previous)).copied();
+        let before = byte_before.map(|c| if escaped == Some(index) { 0 } else { c });
+        let after = bytes.get(index + 1);
+        // An escaped byte, the one after a backslash, is skipped.
+        if index < skip_to || escaped == Some(index + 1) {
             continue;
         }
         match (quote, byte) {
-            (None | Some(b'"'), b'\\') => skip_to = index + 2,
+            (None | Some(b'"' | b'`' | 0), b'\\') => escaped = Some(index + 2),
+            (Some(0), b'\'') => quote = None,
             (Some(closing), _) if byte == closing => quote = None,
-            (None, b'\'' | b'"') => quote = Some(byte),
+            (None, b'\'') if before == Some(b'$') => quote = Some(0),
+            (None, b'\'' | b'"' | b'`') => quote = Some(byte),
             (None, b'#') if before.is_none_or(|c| b" \t;&|()".contains(&c)) => {
                 end = index;
                 break;
@@ -725,13 +753,10 @@ fn shell_steps(list: &str) -> Option<Vec<(&str, &'static str)>> {
             {
                 open.truncate(open.len().saturating_sub(1));
             }
-            (None, b'&' | b'|' | b';') if open.is_empty() => {
-                let operator = match (byte, after) {
-                    (b'&', Some(b'&')) => "&&",
-                    (b'|', Some(b'|')) => "||",
-                    (b';', _) => ";",
-                    _ => continue,
-                };
+            (None, _)
+                if open.is_empty()
+                    && let Some(operator) = operator_at(byte, after) =>
+            {
                 steps.push((list[start..index].trim(), operator));
                 (start, skip_to) = (index + operator.len(), index + operator.len());
             }
