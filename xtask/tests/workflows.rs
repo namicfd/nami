@@ -7,9 +7,10 @@
 //! block. A workflow in any other shape fails these tests.
 //!
 //! Known limits: the readers follow the forms that `main`'s workflows and justfile use. A form
-//! that they do not use stays a known limit, written down here or at its reader, as the code
-//! owner decided, while a false positive is fixed. Among those that a test job is not checked
-//! through:
+//! that they do not use stays a known limit, written down here or at its reader, while a false
+//! positive is fixed: `main`'s files use none of these shapes, and their test recipes and test
+//! commands are one-liners, so a change that brings one in shows whole in its diff. Among those
+//! that a test job is not checked through:
 //! - a shell line of a `run: |` block that starts with `- ` ends a step for [`check_vulkan`] and
 //!   [`skipping_line`], though [`steps_of`] reads the step on by its indentation;
 //! - in a step whose `working-directory:` is another workspace, such as `lints`, cargo after `cd
@@ -18,9 +19,7 @@
 //! - a command written with an expression, such as `run: just ${{ matrix.recipe }}`, is read as its
 //!   literal words, so the recipe is not seen;
 //! - `cargo-nextest` called directly, not through cargo, and tests that an action runs through its
-//!   `with:` inputs, are not counted;
-//! - a recipe whose parameter default holds `:=`, as in `gate arg=":=":`, is skipped as a variable,
-//!   since [`test_recipes`] splits its header at the first `:`.
+//!   `with:` inputs, are not counted.
 
 use std::ops::Range;
 use std::path::Path;
@@ -888,15 +887,29 @@ fn recipes_are_read_through_prefixes_and_aliases() {
 
 // Goal: a justfile that brings in recipes from another file, by `import` or `mod`, with or
 // without `?`, fails the reader with a message that says so, since a test recipe there would
-// go unseen.
+// go unseen; so does a recipe whose header holds `:=`, which would read as a variable or with
+// a garbled name or dependencies, as when an earlier `:` cuts the header first.
 #[test]
 fn a_justfile_that_imports_recipes_fails_the_reader() {
-    for line in ["import 'ci.just'", "import? 'ci.just'", "mod tools", "mod? tools"] {
+    let failure = |line: &str| {
         let justfile = format!("{line}\ntest:\n    cargo test\n");
         let failed = panic::catch_unwind(|| test_recipes(&justfile));
         let message = failed.expect_err("the reader fails");
-        let text = message.downcast_ref::<String>().map_or("", String::as_str);
+        message.downcast_ref::<String>().cloned().unwrap_or_default()
+    };
+    for line in ["import 'ci.just'", "import? 'ci.just'", "mod tools", "mod? tools"] {
+        let text = failure(line);
         assert!(text.contains(&format!("`{line}` brings in recipes from another file")), "{text}");
+    }
+    let headers = [
+        "gate arg=\":=\":\n    cargo test",
+        "gate arg=':=': test",
+        "gate url=\"a:b\" flag=\":=\": test",
+    ];
+    for line in headers {
+        let text = failure(line);
+        let header = line.lines().next().unwrap_or_default();
+        assert!(text.contains(&format!("`{header}` holds `:=` in a recipe's header")), "{text}");
     }
 }
 
@@ -1636,6 +1649,45 @@ fn tokens(text: &str) -> Vec<&str> {
     tokens
 }
 
+/// The name and dependencies of the recipe that the justfile line `header`, at the left margin,
+/// uncommented and trimmed, starts, or `None` for a line that starts none: an attribute, a
+/// setting or a variable ([`test_recipes`]). An alias depends on its recipe. An `import` or
+/// `mod` line, and a recipe whose parameters hold `:=`, fail.
+fn recipe_header(header: &str) -> Option<(&str, Vec<&str>)> {
+    if let Some(alias) = header.strip_prefix("alias ") {
+        let (name, target) = alias.split_once(":=").expect("an alias names its recipe");
+        return Some((name.trim(), vec![target.trim()]));
+    }
+    let keyword = header.split_whitespace().next().unwrap_or_default();
+    let brings_recipes = matches!(keyword, "import" | "import?" | "mod" | "mod?");
+    assert!(
+        !brings_recipes,
+        "the justfile's `{header}` brings in recipes from another file, but only the root \
+         justfile's own recipes are read for the tests they run: teach `test_recipes` to read \
+         that file too"
+    );
+    if header.starts_with('[') || keyword == "set" {
+        return None;
+    }
+    let (head, needs) = header.split_once(':').expect("a recipe's header has a `:`");
+    // A variable, `[export] <name> := <value>`: one name before the first `:`, which opens `:=`.
+    let variable = head.trim().strip_prefix("export ").unwrap_or(head.trim());
+    let is_variable = needs.starts_with('=')
+        && !variable.is_empty()
+        && variable.chars().all(|letter| letter.is_ascii_alphanumeric() || "_-".contains(letter));
+    if is_variable {
+        return None;
+    }
+    assert!(
+        !header.contains(":="),
+        "the justfile's `{header}` holds `:=` in a recipe's header, but a header is cut at its \
+         first `:`, so the recipe cannot be read: write it without `:=`, or teach \
+         `test_recipes` to read it"
+    );
+    let name = head.split_whitespace().next().expect("a recipe has a name");
+    Some((name, dependencies(needs)))
+}
+
 /// The recipes of `justfile`, the text of a justfile, that run the workspace's tests: those
 /// whose lines run them ([`runs_the_tests`], at the root), and those that depend on or run such
 /// a recipe, as `check` depends on `test`. A recipe's header is a line at the left margin,
@@ -1643,7 +1695,9 @@ fn tokens(text: &str) -> Vec<&str> {
 /// below it. An alias, `alias <name> := <recipe>`, depends on its recipe. An attribute line,
 /// `[..]`, a setting, `set ..`, and a variable, `[export] <name> := <value>`, are no recipe, and
 /// are skipped. An `import` or `mod` line, which brings in recipes from another file, fails:
-/// only the root justfile's own recipes are read.
+/// only the root justfile's own recipes are read. So does any other line at the left margin that
+/// holds `:=`, as in `gate arg=":=":` or `gate url="a:b" flag=":=":`, since a header is cut at
+/// its first `:` and would read as a variable, or with a garbled name or dependencies.
 fn test_recipes(justfile: &str) -> Vec<String> {
     let mut recipes: Vec<(&str, Vec<&str>, Vec<&str>)> = Vec::new();
     for line in justfile.lines() {
@@ -1656,28 +1710,9 @@ fn test_recipes(justfile: &str) -> Vec<String> {
         if header.is_empty() {
             continue;
         }
-        if let Some(alias) = header.strip_prefix("alias ") {
-            let (name, target) = alias.split_once(":=").expect("an alias names its recipe");
-            recipes.push((name.trim(), vec![target.trim()], Vec::new()));
-            continue;
+        if let Some(recipe) = recipe_header(header) {
+            recipes.push((recipe.0, recipe.1, Vec::new()));
         }
-        let keyword = header.split_whitespace().next().unwrap_or_default();
-        let brings_recipes = matches!(keyword, "import" | "import?" | "mod" | "mod?");
-        assert!(
-            !brings_recipes,
-            "the justfile's `{header}` brings in recipes from another file, but only the root \
-             justfile's own recipes are read for the tests they run: teach `test_recipes` to \
-             read that file too"
-        );
-        if header.starts_with('[') || keyword == "set" {
-            continue;
-        }
-        let (head, needs) = header.split_once(':').expect("a recipe's header has a `:`");
-        if needs.starts_with('=') {
-            continue;
-        }
-        let name = head.split_whitespace().next().expect("a recipe has a name");
-        recipes.push((name, dependencies(needs), Vec::new()));
     }
     let mut found: Vec<String> = Vec::new();
     // Each round adds at least one recipe, or ends the search.
