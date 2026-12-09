@@ -1417,6 +1417,10 @@ fn json_escape(characters: &mut Chars<'_>) -> Option<char> {
         'f' => '\u{c}',
         'u' => {
             let hex: String = characters.by_ref().take(4).collect();
+            // `from_str_radix` also takes a leading `+`, which JSON does not.
+            if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return None;
+            }
             char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?
         }
         other => other,
@@ -1564,8 +1568,10 @@ mod tests {
         let decoded = "a\nb\tc\rd\u{8}e\u{c}f\u{e9}g/h";
         assert_eq!(json_string_field(escapes, "k").as_deref(), Some(decoded));
         assert_eq!(json_string_field(r#"{"k":"a\u00zz"}"#, "k"), None, "not hex");
+        assert_eq!(json_string_field(r#"{"k":"a\u+041"}"#, "k"), None, "a sign is no hex digit");
         assert_eq!(json_string_field(r#"{"k":"a\ud800"}"#, "k"), None, "a surrogate");
         assert_eq!(json_string_field(r#"{"k":"a\"#, "k"), None, "cut off after the backslash");
+        assert_eq!(json_string_field(r#"{"k":"a\u"#, "k"), None, "cut off after the `u`");
     }
 
     // Goal: a string value is read when its characters and its closing quote fit in
