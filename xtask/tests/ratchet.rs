@@ -131,10 +131,12 @@ if [ "$2" = --path ]; then
     message='"reason":"compiler-message","message":{"code":{"code":"nami_fake"},"level":"error"'
     for file in *.rs tests/*.rs; do
         [ -e "$file" ] || continue
+        name=${file##*/}
+        target="\"target\":{\"name\":\"${name%.rs}\"}"
         while IFS=: read -r line column; do
             span="\"is_primary\":true,\"file_name\":\"$file\""
             span="$span,\"line_start\":$line,\"column_start\":$column"
-            echo "{$message,\"spans\":[{$span}]}}"
+            echo "{$target,$message,\"spans\":[{$span}]}}"
         done < "$3/src/fake-lint.txt"
     done
     [ -e "$3/src/exit-zero" ] && exit 0
