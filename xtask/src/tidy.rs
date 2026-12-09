@@ -588,7 +588,11 @@ fn check_file(
             (report.violations, report.stats) = check_rust_source(relative, text);
             report.violations.extend(workspace::gamma_reason_violations(relative, text));
             report.violations.extend(workspace::gamma_variable_violations(relative, text));
-            report.suppression_count = workspace::suppression_count(text);
+            // A `.rs` file among the documents suppresses nothing, so it counts nothing, and
+            // `check_documents` holds the documents to that.
+            if !is_document(relative) {
+                report.suppression_count = workspace::suppression_count(text);
+            }
         }
         FileKind::CrateManifest => {
             let crates = manifest::workspace_crates(root)?;
@@ -774,10 +778,15 @@ fn walk(root: &Path, start: &Path, skips: fn(&Path, &Path) -> bool) -> io::Resul
 /// file below no skipped directory. The ratchet plants cases only where this holds.
 #[must_use]
 pub fn is_walked(root: &Path, relative: &Path) -> bool {
-    let is_document =
-        relative.parent().is_some_and(is_adr_directory) || relative == Path::new(STYLE_GUIDE);
     let mut directories = relative.ancestors().skip(1).filter(|path| !path.as_os_str().is_empty());
-    is_document || !directories.any(|directory| is_skipped(root, directory))
+    is_document(relative) || !directories.any(|directory| is_skipped(root, directory))
+}
+
+/// True if tidy treats the file at `relative` as a document ([`document_files`]): an entry
+/// directly in an ADR directory, or the style guide, whatever its kind. Nothing compiles a
+/// document, so nothing in one suppresses a lint or a mutant.
+fn is_document(relative: &Path) -> bool {
+    relative.parent().is_some_and(is_adr_directory) || relative == Path::new(STYLE_GUIDE)
 }
 
 /// True if the walk skips the directory at `relative` below `root`: another checkout, or one of
@@ -1009,6 +1018,32 @@ mod tests {
         assert_eq!(violations[2].path, Path::new("MODULE.bazel.lock"));
         assert_eq!(violations[3].path, Path::new("crates/demo"));
         assert_eq!(violations[3].to_string().split(':').next(), Some("crates/demo"));
+    }
+
+    // Goal: a `.rs` file among the documents, where the ratchet plants tidy's fixtures, counts
+    // no `#[expect]` and no gamma directive, so the walk does not panic on it, while
+    // its source rules still run. The same text counts both outside the documents.
+    #[test]
+    fn a_rust_file_among_the_documents_counts_no_suppression() {
+        let scratch = broken_workspace("document-rust");
+        let text = "#[expect(dead_code, reason = \"x\")]\n#[gamma::skip]\nfn a() {}\n";
+        let document = Path::new("docs/decisions/x.rs");
+        scratch.write("docs/decisions/x.rs", text);
+        let violations = check(scratch.root()).expect("the walk ends without a panic");
+        let rules: Vec<&str> = violations
+            .iter()
+            .filter(|violation| violation.path == document)
+            .map(|violation| violation.rule)
+            .collect();
+        assert!(rules.contains(&"gamma-reason"), "the source rules run on it: {rules:?}");
+        let all = style_guide::TagScope::All;
+        let counted = |relative: &str| {
+            let report = super::check_file(scratch.root(), Path::new(relative), text, all);
+            report.expect("the file is checked").suppression_count
+        };
+        assert_eq!(counted("docs/decisions/x.rs"), 0, "a document suppresses nothing");
+        assert_eq!(counted(style_guide::STYLE_GUIDE), 0, "nor does the style guide");
+        assert_eq!(counted("xtask/src/x.rs"), 2, "a source counts its expect and directive");
     }
 
     // Goal: every workspace rule in the registry fires on the broken workspace, and no workspace
