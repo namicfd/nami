@@ -520,9 +520,10 @@ fn ci_gate_builds_the_no_std_crates_for_bare_metal() {
 }
 
 // Goal: every recipe of `just check` but tidy, which prints the sentence itself, gives each
-// step of each command its own `|| cargo xtask way-out`, so that `just check` names the way out
-// (ADR-0033, point 8). Each step is judged on its own ([`unnamed_steps`]), so a later step's
-// way-out does not hide an earlier step without one.
+// step of each command its own `|| cargo xtask way-out`, or puts it in a group whose steps only
+// `&&` joins and which one follows, so that `just check` names the way out (ADR-0033, point 8).
+// Each step is judged on its own ([`unnamed_steps`]), so a later step's way-out does not hide an
+// earlier step without one.
 #[test]
 fn check_recipes_name_the_way_out() {
     let justfile = read("justfile");
@@ -629,12 +630,12 @@ fn a_handler_runs_the_way_out_as_its_last_step() {
 
 // Goal: a group or subshell is judged inside, also when `|| <way-out>` follows it: bash ignores
 // `-e` in a compound command left of `||`, so a passing last step hides a failing earlier one.
-// A group whose steps only `&&` joins is the exception, which the next test pins. So is a list in a
-// compound inside a step, at any depth: a group with a redirect, a subshell in a pipeline, a `$(
-// )`, a group in a `$( )`, a `$( )` in double quotes, in a `${ }` or in arithmetic. A compound of
-// one step, arithmetic, `(( .. ))` and `$(( .. ))`, and brackets in arithmetic or a `${ }` other
-// than a `$( )`, are not lists. An empty command is one unnamed step, and a recipe goes on past an
-// empty line, as just reads it.
+// So is a list in a compound inside a step, at any depth: a group with a redirect, a subshell in
+// a pipeline, a `$( )`, a group in a `$( )`, a `$( )` in double quotes, in a `${ }` or in
+// arithmetic. A compound of one step, arithmetic, `(( .. ))` and `$(( .. ))`, and brackets in
+// arithmetic or a `${ }` other than a `$( )`, are not lists. An empty command is one unnamed
+// step, and a recipe goes on past an empty line, as just reads it. The one exception, a group
+// whose steps only `&&` joins and which `|| <way-out>` follows, passes; the next test pins it.
 #[test]
 fn a_group_is_judged_inside_and_a_recipe_past_an_empty_line() {
     let group = "{ cargo a; cargo b; } || cargo xtask way-out";
@@ -684,21 +685,28 @@ fn a_group_is_judged_inside_and_a_recipe_past_an_empty_line() {
     assert_eq!(recipe_commands(justfile, "r"), commands, "a command after an empty line");
 }
 
-// Goal: a group or subshell whose steps only `&&` joins, followed by `|| <way-out>`, is named:
+// Goal: a group or subshell whose steps only `&&` joins, followed by `|| <way-out>`, passes:
 // a failing step skips the rest, so the group fails and the way-out runs, as in a step that
-// enters another directory to use its toolchain. The lists in compounds inside its steps are
-// still judged. A group with a `;` or `||` between its steps, or one that no way-out follows,
-// is judged step by step as before.
+// enters another directory to use its toolchain. So does such a group of one step. The lists
+// inside its steps are still judged: a group among them, and a compound's list in a step. A
+// group with a `;` or `||` between its steps, or one that no way-out follows, is judged step by
+// step as before. A group among the steps is judged as a list of its own, so a nested `&&`
+// group is reported though bash would name it: stricter than needed, never looser.
 #[test]
 fn an_and_chain_in_a_named_group_is_named() {
     let chains = [
         "(cd lints && cargo clippy --locked -- -D warnings) || cargo xtask way-out",
         "{ cd lints && cargo a && cargo b; } || cargo xtask way-out",
-        "{ cargo a; } || cargo xtask way-out",
     ];
     for command in chains {
         assert_eq!(unnamed_steps(command), Vec::<&str>::new(), "an `&&` chain: {command}");
     }
+    let single = "{ cargo a; } || cargo xtask way-out";
+    assert_eq!(unnamed_steps(single), Vec::<&str>::new(), "a named group of one step");
+    let nested = "(cd x && { cargo a; cargo b; }) || cargo xtask way-out";
+    assert_eq!(unnamed_steps(nested), ["cargo a", "cargo b"], "a `;` group in the chain");
+    let strict = "(cd x && (cd y && cargo a)) || cargo xtask way-out";
+    assert_eq!(unnamed_steps(strict), ["cd y", "cargo a"], "an `&&` group in the chain");
     let listed = "(cd lints && cargo a; cargo b) || cargo xtask way-out";
     assert_eq!(unnamed_steps(listed), ["cd lints", "cargo a", "cargo b"], "a `;` in the group");
     let caught = "(cd lints && cargo a || cargo b) || cargo xtask way-out";
@@ -714,26 +722,28 @@ fn an_and_chain_in_a_named_group_is_named() {
 /// The steps of the shell command `command` that have no `|| cargo xtask way-out` of their
 /// own, in order. The command is a list of steps joined by `&&`, `||` and `;`, read outside
 /// quotes, `$( )`, `${ }`, `( )` and `{ }` groups ([`shell_steps`]). A step is named only when `||`
-/// and a handler that runs the way-out follow it directly, which is stricter than bash: in
-/// `a && b || <way-out>`, `a` is reported though the `||` catches its failure. A `{ ..; }` group
-/// or `( .. )` subshell is judged step by step, also when it is named, unless it is a handler
-/// that does not run the way-out: bash ignores `-e` inside a compound command left of `||`, so
-/// in `{ a; b; } || <way-out>` a passing `b` hides a failing `a`. So is a list of more than one
-/// step in a compound inside a step, at any depth ([`inner_lists`]), as in a group with a
-/// redirect, a subshell in a pipeline or a `$( )`, which bash runs without `-e`. The exception is
-/// a named group whose steps only `&&` joins ([`named_group_lists`]). A handler runs the
-/// way-out when it is `cargo xtask way-out` or a group whose last step is that ([`runs_way_out`]).
-/// The step after a `||` is a handler. A handler group that runs the way-out is judged step by
-/// step, as any group: after `;`, `bash -e` ends the recipe at a failing step, and after `&&`, the
-/// `&&` skips the way-out. So in `{ cat log; <way-out>; }` and `{ cat log && <way-out>; }`, `cat
-/// log` is reported. Any other handler is not judged: the step before it is judged instead. Groups
-/// are judged through a work list (no recursion, ADR-0006). A step that is the way-out itself is
-/// named. An empty command or group, and a list that does not read, is one unnamed step, as it
-/// names nothing. A leading `@` or `-`, just's prefixes, is dropped.
+/// and a handler that runs the way-out follow it directly, or when it stands in a `{ ..; }` group
+/// or `( .. )` subshell whose steps only `&&` joins and which `||` and such a handler follow
+/// ([`named_group_lists`]). At the top level this is stricter than bash on purpose: in
+/// `a && b || <way-out>`, `a` is reported though the `||` catches its failure. Any other
+/// `{ ..; }` group or `( .. )` subshell is judged step by step, also when it is named, unless
+/// it is a handler that does not run the way-out: bash ignores `-e` inside a compound command
+/// left of `||`, so in `{ a; b; } || <way-out>` a passing `b` hides a failing `a`. So is a list of
+/// more than one step in a compound inside a step, at any depth ([`inner_lists`]), as in a group
+/// with a redirect, a subshell in a pipeline or a `$( )`, which bash runs without `-e`. A handler
+/// runs the way-out when it is `cargo xtask way-out` or a group whose last step is that
+/// ([`runs_way_out`]). The step after a `||` is a handler. A handler group that runs the way-out is
+/// judged step by step, as any group: after `;`, `bash -e` ends the recipe at a failing step, and
+/// after `&&`, the `&&` skips the way-out. So in `{ cat log; <way-out>; }` and `{ cat log &&
+/// <way-out>; }`, `cat log` is reported. Any other handler is not judged: the step before it is
+/// judged instead. Groups are judged through a work list (no recursion, ADR-0006). A step that is
+/// the way-out itself is named. An empty command or group, and a list that does not read, is one
+/// unnamed step, as it names nothing. A leading `@` or `-`, just's prefixes, is dropped.
 ///
-/// Known limit: a handler after the way-out's `||` is not judged, so in
+/// Known limits: a handler after the way-out's `||` is not judged, so in
 /// `cargo test || cargo xtask way-out || true`, the `|| true` makes the recipe pass after the
-/// sentence.
+/// sentence. A lone `&` does not split a step, so a backgrounded command's failure is lost, as in
+/// `cargo a & cargo b || cargo xtask way-out` or `(cargo a & cargo b) || cargo xtask way-out`.
 fn unnamed_steps(command: &str) -> Vec<&str> {
     const WAY_OUT: &str = "cargo xtask way-out";
     let mut pending = vec![command.trim().trim_start_matches(['@', '-'])];
