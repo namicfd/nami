@@ -341,6 +341,24 @@ mod tests {
         assert!(late.is_ok(), "a way out after the registrations: {late:?}");
     }
 
+    // Goal: a registration of the allowed form in a module other than `lib.rs` gives no
+    // verdict, and the error names that module and the reason, not `lib.rs`'s call count.
+    #[test]
+    fn registration_outside_the_root_names_its_module() {
+        let module = "lints/src/stray.rs";
+        let text = "pub fn register(lint_store: &mut LintStore) {\n    \
+                    lint_store.register_lints(&[NAMI_RECURSION]);\n}\n";
+        let probe = library_with("ratchet-lints-stray", &[(module, text)], |library| {
+            replaced(library, "mod recursion;\n", "mod recursion;\nmod stray;\n")
+        });
+        let Err(error) = probe else {
+            panic!("a registration in {module} must give no verdict");
+        };
+        assert!(error.starts_with(&format!("{module} holds ")), "the module: {error}");
+        let reason = "a `register_lints` call other than `register_lints(&[NAME, ..])` in `lib.rs`";
+        assert!(error.contains(reason), "the reason: {error}");
+    }
+
     // Goal: the real rule-path files are in the dialect, so the check never stops honest PRs.
     #[test]
     fn the_rule_paths_are_in_the_dialect() {
