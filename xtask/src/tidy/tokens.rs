@@ -14,7 +14,7 @@
 //! `syn`. That rule then reads each condition's tokens. `kernel-shape`'s reading of an output's
 //! type steps through a type's parts and aliases in a bounded loop.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map};
 use std::path::Path;
 
 use proc_macro2::{Delimiter, Group, Ident, Literal, Spacing, TokenStream, TokenTree};
@@ -118,10 +118,12 @@ pub(crate) const MUTABLE_ITERATIONS: [&str; 6] =
 /// for `assert_eq!` and `assert_ne!`, whose `operands` are two. A name that follows a single
 /// `.`, a field or a method, is left out, but not one after a range's `..`; so is a path's
 /// segment after `::`, as in `Self::dt`, and so are the message and its format arguments. A
-/// name that the condition binds, as a closure's parameter (`|dt|`) or in a `let` pattern, is
-/// left out of the whole condition on purpose, even where it also names the argument outside
-/// the binding, so that a bound name is never credited: `dt > 0.0 && y.iter().all(|dt| ..)`
-/// credits no `dt`; such an argument needs an assertion of its own.
+/// name that the condition binds, as a closure's parameter (`|dt|`), in a `let` pattern, in a
+/// `match` arm's pattern, or in a `matches!` pattern ([`pattern_names`]), and every name in a
+/// `match` arm's guard or after a block in an arm's body, bound there or not, is left out of the
+/// whole condition on purpose, even where it also names the argument outside the binding, so that a
+/// bound name is never credited: `dt > 0.0 && y.iter().all(|dt| ..)` credits no `dt`; such an
+/// argument needs an assertion of its own.
 pub(crate) fn condition_identifiers(arguments: TokenStream, operands: u32) -> Vec<String> {
     assert!((1..=2).contains(&operands), "an assertion compares one or two operands");
     let mut commas = 0_u32;
@@ -150,13 +152,7 @@ pub(crate) fn condition_identifiers(arguments: TokenStream, operands: u32) -> Ve
                 }
                 (None, TokenTree::Ident(name)) if name == "let" => binding = Some('='),
                 (Some(_), TokenTree::Ident(name)) => bound.push(name.to_string()),
-                (Some(_), TokenTree::Group(group)) => {
-                    let inner = sequences(group.stream()).into_iter().flatten();
-                    bound.extend(inner.filter_map(|tree| match tree {
-                        TokenTree::Ident(name) => Some(name.to_string()),
-                        TokenTree::Group(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => None,
-                    }));
-                }
+                (Some(_), TokenTree::Group(group)) => bound.extend(identifiers(group.stream())),
                 (None, TokenTree::Ident(name)) if dots != 1 && colons != 2 => {
                     found.push(name.to_string());
                 }
@@ -166,9 +162,83 @@ pub(crate) fn condition_identifiers(arguments: TokenStream, operands: u32) -> Ve
             colons = if is_punct(token, ':') { colons + 1 } else { 0 };
             previous = Some(token);
         }
+        bound.extend(pattern_names(&sequence));
     }
     found.retain(|name| !bound.contains(name));
     found
+}
+
+/// The names that [`condition_identifiers`] leaves out for the patterns in `sequence`: every
+/// name before the `=>` of each arm of each `match` ([`arm_names`]), its guard's names
+/// included, in every brace group after a `match` in the sequence, which is stricter than the
+/// names the patterns bind, and the names of a `matches!`
+/// pattern, after its first top-level comma and before its guard's `if`.
+fn pattern_names(sequence: &[TokenTree]) -> Vec<String> {
+    let mut names = Vec::new();
+    for window in sequence.windows(3) {
+        if let [TokenTree::Ident(word), bang, TokenTree::Group(arguments)] = window
+            && word == "matches"
+            && is_punct(bang, '!')
+        {
+            let pattern = arguments.stream().into_iter().skip_while(|tree| !is_punct(tree, ','));
+            let guard = |tree: &TokenTree| matches!(tree, TokenTree::Ident(name) if name == "if");
+            names.extend(identifiers(pattern.take_while(|tree| !guard(tree)).collect()));
+        }
+    }
+    // True after the first `match`. Every brace group after it in the sequence is read as arms,
+    // a block in a scrutinee or after the arms too, which only leaves out more names.
+    let mut after_match = false;
+    for tree in sequence {
+        match tree {
+            TokenTree::Ident(name) if name == "match" => after_match = true,
+            TokenTree::Group(arms) if after_match && arms.delimiter() == Delimiter::Brace => {
+                names.extend(arm_names(arms.stream()));
+            }
+            TokenTree::Group(_)
+            | TokenTree::Ident(_)
+            | TokenTree::Punct(_)
+            | TokenTree::Literal(_) => {}
+        }
+    }
+    names
+}
+
+/// Every name in the patterns and guards of the `arms` of a `match`, before each `=>`. An arm
+/// whose body ends in braces, such as a block, an `if`, a `match` or `unsafe { .. }`, may leave
+/// out its comma, so every brace group in a body starts a pattern again: the rest of an `if`'s
+/// body, its `else`, then counts as a pattern too, which only leaves out more names.
+fn arm_names(arms: TokenStream) -> Vec<String> {
+    let mut names = Vec::new();
+    // True while the tokens are an arm's pattern or guard: at the start, after an arm's `,`, and
+    // after a brace group in an arm's body.
+    let mut in_pattern = true;
+    let mut previous: Option<TokenTree> = None;
+    for token in arms {
+        let is_arrow =
+            previous.as_ref().is_some_and(|tree| is_punct(tree, '=')) && is_punct(&token, '>');
+        if is_arrow {
+            in_pattern = false;
+        } else if in_pattern {
+            names.extend(identifiers(TokenStream::from(token.clone())));
+        } else {
+            let is_block = matches!(&token, TokenTree::Group(group)
+                if group.delimiter() == Delimiter::Brace);
+            in_pattern = is_punct(&token, ',') || is_block;
+        }
+        previous = Some(token);
+    }
+    names
+}
+
+/// Every identifier in `stream`, at any depth.
+fn identifiers(stream: TokenStream) -> Vec<String> {
+    let trees = sequences(stream).into_iter().flatten();
+    trees
+        .filter_map(|tree| match tree {
+            TokenTree::Ident(name) => Some(name.to_string()),
+            TokenTree::Group(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => None,
+        })
+        .collect()
 }
 
 /// True if a `|` after `previous`, the token before it in its sequence, opens a closure's
@@ -229,20 +299,181 @@ pub(crate) fn finite_checked(arguments: TokenStream) -> Vec<String> {
 /// through, around a float output's element type.
 const OUTPUT_TYPE_STEPS_MAX: u32 = 8;
 
-/// A type alias that a file declares, as `kernel-shape` reads it. `rust_source` collects them;
-/// the reading of an output's type through them lives here, beside the rule's token readers.
-pub(crate) struct Alias<'ast> {
+/// Upper bound on the `use` items that [`Aliases::find`] follows to reach one alias.
+const IMPORT_STEPS_MAX: u32 = 16;
+
+/// A type alias that a file declares, as `kernel-shape` reads it.
+struct Alias<'ast> {
     /// The names of its type parameters, in order.
-    pub(crate) parameters: Vec<String>,
+    parameters: Vec<String>,
     /// The type it stands for.
-    pub(crate) aliased: &'ast syn::Type,
+    aliased: &'ast syn::Type,
     /// The modules around it, inside the file, outermost first.
-    pub(crate) module: Vec<String>,
+    module: Vec<String>,
+}
+
+/// A `use` item of a file, as `kernel-shape` follows it to an alias.
+struct Import {
+    /// The modules around it, inside the file, outermost first.
+    module: Vec<String>,
+    /// The name it brings into its module, or `None` for a glob, which brings in every name.
+    local: Option<String>,
+    /// The path it names, as written: of the item, or of the module for a glob.
+    target: Vec<String>,
+}
+
+/// The type aliases and `use` items of a file, outside function bodies and test modules.
+#[derive(Default)]
+pub(crate) struct Aliases<'ast> {
+    /// The aliases, by their path inside the file, such as `types::Out`.
+    by_path: BTreeMap<String, Alias<'ast>>,
+    /// The `use` items, in the order of the file.
+    imports: Vec<Import>,
+}
+
+impl<'ast> Aliases<'ast> {
+    /// The alias that `start`, a path inside the file, names: declared there, or reached through
+    /// the file's own `use` items, named, renamed or glob, which may bring in the alias itself
+    /// or any module on its path, as `use a::types;` does for `types::Out`, following at most
+    /// [`IMPORT_STEPS_MAX`] of them. A `use` of a name the file does not declare, such as one
+    /// from another file, leads nowhere.
+    fn find(&self, start: Vec<String>) -> Option<&Alias<'ast>> {
+        let mut pending = vec![start];
+        for _ in 0..IMPORT_STEPS_MAX {
+            let path = pending.pop()?;
+            if let Some(alias) = self.by_path.get(&path.join("::")) {
+                return Some(alias);
+            }
+            // Each split is a module on the path and the name in it that a `use` may bring in.
+            let steps = (0..path.len()).filter_map(|split| {
+                let (module, after) = path.split_at(split);
+                after.split_first().map(|(name, rest)| self.imported(module, name, rest))
+            });
+            pending.extend(steps.flatten());
+        }
+        None
+    }
+
+    /// The paths inside the file that `module`'s `use` items lead `name` to, each with the
+    /// path's `rest` after it: those of a `use` that brings in `name`, or else those of the
+    /// globs, since a named import shadows a glob in Rust, whatever their order.
+    fn imported(&self, module: &[String], name: &String, rest: &[String]) -> Vec<Vec<String>> {
+        let (mut named, mut globbed) = (Vec::new(), Vec::new());
+        for import in self.imports.iter().filter(|import| import.module == module) {
+            let (target, found) = match &import.local {
+                Some(local) if local == name => (import.target.clone(), &mut named),
+                Some(_) => continue,
+                None => ([import.target.clone(), vec![name.clone()]].concat(), &mut globbed),
+            };
+            found.extend(within(module, &target).map(|path| [path, rest.to_vec()].concat()));
+        }
+        if named.is_empty() { globbed } else { named }
+    }
+}
+
+/// Collects the [`Aliases`] of a file for `kernel-shape`, at any depth outside function bodies
+/// and test modules. An alias's path declared twice, as under two `cfg`s, keeps its first type
+/// and is reported.
+#[derive(Default)]
+pub(crate) struct AliasFinder<'ast> {
+    /// The aliases and `use` items found.
+    pub(crate) aliases: Aliases<'ast>,
+    /// The line and path of each declaration of a path already declared.
+    pub(crate) repeated: Vec<(u32, String)>,
+    /// The modules around the current item, outermost first.
+    module: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for AliasFinder<'ast> {
+    fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
+        let parameters = node.generics.type_params().map(|bound| bound.ident.to_string());
+        let module = self.module.clone();
+        let path = [module.as_slice(), &[node.ident.to_string()]].concat().join("::");
+        let alias = Alias { parameters: parameters.collect(), aliased: &node.ty, module };
+        match self.aliases.by_path.entry(path) {
+            btree_map::Entry::Vacant(first) => _ = first.insert(alias),
+            btree_map::Entry::Occupied(earlier) => {
+                let line = super::rust_source::line_of(node.ident.span());
+                self.repeated.push((line, earlier.key().clone()));
+            }
+        }
+        visit::visit_item_type(self, node);
+    }
+
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        if node.leading_colon.is_some() {
+            return;
+        }
+        let mut pending = vec![(Vec::new(), &node.tree)];
+        // Each tree pushed is a part of the item's tree, which has fewer parts than tokens.
+        for _ in 0..TOKEN_GROUPS_MAX {
+            let Some((prefix, tree)) = pending.pop() else {
+                break;
+            };
+            let (local, target) = match tree {
+                syn::UseTree::Path(step) => {
+                    let inner = [prefix, vec![step.ident.to_string()]].concat();
+                    pending.push((inner, &*step.tree));
+                    continue;
+                }
+                syn::UseTree::Group(group) => {
+                    pending.extend(group.items.iter().map(|item| (prefix.clone(), item)));
+                    continue;
+                }
+                syn::UseTree::Name(name) if name.ident == "self" => {
+                    (prefix.last().cloned(), prefix)
+                }
+                syn::UseTree::Name(name) => {
+                    let named = name.ident.to_string();
+                    (Some(named.clone()), [prefix, vec![named]].concat())
+                }
+                syn::UseTree::Rename(renamed) => {
+                    let target = [prefix, vec![renamed.ident.to_string()]].concat();
+                    (Some(renamed.rename.to_string()), target)
+                }
+                syn::UseTree::Glob(_) => (None, prefix),
+            };
+            let module = self.module.clone();
+            self.aliases.imports.push(Import { module, local, target });
+        }
+        assert!(pending.is_empty(), "every part of a `use` item is read");
+    }
+
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if !super::rust_source::is_test_only(&node.attrs) {
+            self.module.push(node.ident.to_string());
+            visit::visit_item_mod(self, node);
+            let left = self.module.pop();
+            assert_eq!(left, Some(node.ident.to_string()), "the module entered is the one left");
+        }
+    }
+
+    fn visit_block(&mut self, _block: &'ast syn::Block) {
+        // An alias inside a body is local to it; the kernels' outputs are named in signatures.
+    }
+}
+
+/// The path inside the file that `segments`, written in `module`, names, as Rust reads a path:
+/// from `module`, down through child modules, with `self` staying and `super` going up one.
+/// `crate` starts from the file's root, which is exact in a crate's root file and elsewhere
+/// reads the file as if it were the root. `None` for a `super` above the file's root.
+fn within(module: &[String], segments: &[String]) -> Option<Vec<String>> {
+    let mut path = module.to_vec();
+    for segment in segments {
+        match segment.as_str() {
+            "crate" => path.clear(),
+            "self" => {}
+            "super" => _ = path.pop()?,
+            child => path.push(child.to_owned()),
+        }
+    }
+    Some(path)
 }
 
 /// A type that `kernel-shape` reads: the module inside the file whose names it uses, and the
 /// types that the type parameters in it stand for, each read from where it was written. Each
-/// alias read through nests the readings one deeper, and [`aliased`] reads none past the cap.
+/// alias read through nests the readings at most one deeper, and [`aliased`] reads none past
+/// the cap.
 ///
 /// Nesting depth capped by `OUTPUT_TYPE_STEPS_MAX`.
 #[derive(Clone)]
@@ -253,7 +484,9 @@ struct Reading<'ast> {
     module: Vec<String>,
     /// Each type parameter of the alias it was written in, with the type it stands for.
     bindings: Vec<(String, Reading<'ast>)>,
-    /// How many aliases were read through to reach it: its bindings nest at most this deep.
+    /// How deep its bindings nest at most: one more than the reading it was read from, for a
+    /// type that an alias stands for, and the depth of the reading that bound it, for a type
+    /// that a type parameter stands for.
     depth: u32,
 }
 
@@ -266,7 +499,7 @@ struct Reading<'ast> {
 pub(crate) fn is_mutable_float_slice<'ast>(
     written: &'ast syn::Type,
     module: &[String],
-    aliases: &BTreeMap<String, Alias<'ast>>,
+    aliases: &Aliases<'ast>,
 ) -> bool {
     let mut outer = Reading { written, module: module.to_vec(), bindings: Vec::new(), depth: 0 };
     let mut steps = 0_u32;
@@ -282,7 +515,6 @@ pub(crate) fn is_mutable_float_slice<'ast>(
     };
     let mut element = Reading { written: &reference.elem, ..outer };
     let mut is_sequence = false;
-    let mut stopped = false;
     for _ in steps..OUTPUT_TYPE_STEPS_MAX {
         if let syn::Type::Slice(syn::TypeSlice { elem, .. })
         | syn::Type::Array(syn::TypeArray { elem, .. }) = element.written
@@ -292,12 +524,9 @@ pub(crate) fn is_mutable_float_slice<'ast>(
         } else if let Some(named) = aliased(&element, aliases) {
             element = named;
         } else {
-            stopped = true;
             break;
         }
     }
-    let is_alias = element.depth < OUTPUT_TYPE_STEPS_MAX && aliased(&element, aliases).is_some();
-    assert!(!(stopped && is_alias), "the walk stops early only at a type that is no alias");
     let syn::Type::Path(element_path) = element.written else {
         return false;
     };
@@ -308,14 +537,11 @@ pub(crate) fn is_mutable_float_slice<'ast>(
 /// What the type `reading` stands for, one step on: the type that a type parameter of its alias
 /// is bound to, or the type of the file's alias that its path names, with that alias's type
 /// parameters bound to the path's type arguments in order. A path is read from the module of
-/// `reading`: `Out` names that module's own `Out`, `types::Out` its child's, and `self::` and
-/// `super::` move from there. `None` for any other type, for a name the file declares no alias
-/// for in that module, such as one that `use` brings in, and for a path through `crate::` or a
-/// leading `::`, which needs the file's place in the crate.
-fn aliased<'ast>(
-    reading: &Reading<'ast>,
-    aliases: &BTreeMap<String, Alias<'ast>>,
-) -> Option<Reading<'ast>> {
+/// `reading` ([`within`]) and through the file's `use` items ([`Aliases::find`]): `Out` names
+/// that module's own `Out` or the one that a `use` there brings in, and `types::Out` its
+/// child's. `None` for any other type, for a name that leads to no alias of the file, and for a
+/// path with a leading `::`, which leaves the crate.
+fn aliased<'ast>(reading: &Reading<'ast>, aliases: &Aliases<'ast>) -> Option<Reading<'ast>> {
     let cap = OUTPUT_TYPE_STEPS_MAX;
     assert!(reading.depth < cap, "fewer than {cap} aliases are read through before this one");
     let syn::Type::Path(path) = reading.written else {
@@ -324,25 +550,18 @@ fn aliased<'ast>(
     if path.qself.is_some() || path.path.leading_colon.is_some() {
         return None;
     }
-    let segments: Vec<&syn::PathSegment> = path.path.segments.iter().collect();
-    let (last, leading) = segments.split_last()?;
-    let name = last.ident.to_string();
-    if leading.is_empty() && last.arguments.is_none() {
-        let binding = reading.bindings.iter().find(|(parameter, _)| *parameter == name);
+    let segments: Vec<String> =
+        path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+    let last = path.path.segments.last()?;
+    if let [name] = segments.as_slice()
+        && last.arguments.is_none()
+    {
+        let binding = reading.bindings.iter().find(|(parameter, _)| parameter == name);
         if let Some((_, bound)) = binding {
             return Some(bound.clone());
         }
     }
-    let mut module = reading.module.clone();
-    for segment in leading {
-        match segment.ident.to_string().as_str() {
-            "crate" => return None,
-            "self" => {}
-            "super" => _ = module.pop()?,
-            child => module.push(child.to_owned()),
-        }
-    }
-    let alias = aliases.get(&[module.as_slice(), &[name]].concat().join("::"))?;
+    let alias = aliases.find(within(&reading.module, &segments)?)?;
     let arguments = match &last.arguments {
         syn::PathArguments::AngleBracketed(angle) => angle.args.iter().collect(),
         syn::PathArguments::None | syn::PathArguments::Parenthesized(_) => Vec::new(),
@@ -960,6 +1179,17 @@ mod tests {
         let bound = "if let Some(dt) = c.first() { dt > &0.0 } else { true }";
         assert_eq!(credited(bound, 1), ["c", "else", "if", "true"], "a `let` pattern");
         assert_eq!(credited("a || b | c", 1), ["a", "b", "c"], "an or is no closure");
+        let arms = "match c { Some(dt) if dt > y => true, None => { x > 0.0 } _ => z }";
+        assert_eq!(credited(arms, 1), ["c", "match", "true", "x", "z"], "a `match` arm's pattern");
+        let second = "match a { _ => true } == match b { dt => dt > 0.0 }";
+        let nested = "if match c { dt => true } { x } else { y }";
+        assert_eq!(credited(nested, 1), ["c", "else", "if", "match", "true"], "braces after arms");
+        let bodies = "match { c } { Some(v) => if v > x { true } else { false } dt => dt > 0.0 }";
+        let strict = ["if", "match", "true", "x"];
+        assert_eq!(credited(bodies, 1), strict, "a block scrutinee, a comma-less `if` body");
+        assert_eq!(credited(second, 1), ["a", "b", "match", "match", "true"], "every `match`");
+        let matched = "matches!(c, Some(dt) if dt > x)";
+        assert_eq!(credited(matched, 1), ["c", "if", "matches", "x"], "a `matches!` pattern");
         let looped = |text: &str| has_loop(text.parse().unwrap());
         assert!(looped("{ for v in y {} }"), "a loop keyword in a group");
         assert!(looped("y.iter().for_each(|v| f(v))"), "`for_each` as a method");

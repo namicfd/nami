@@ -108,3 +108,26 @@ pub fn relax(dt: f64, cells: &mut [f64]) {
     }
     assert!(all_finite(cells), "relaxed cells must be finite");
 }
+
+/// Kernels in a module of their own, which bring the file's alias in by `use`.
+mod imported {
+    use super::Cells;
+
+    /// Clears `output`, an output behind an alias that `use` brings in, without the backstop.
+    pub fn clear(output: &mut Cells) {
+        assert!(!output.is_empty(), "the output has cells");
+        for cell in output.iter_mut() {
+            *cell = 0.0;
+        }
+    }
+}
+
+use types::Out;
+
+/// Halves `output`, behind an alias that a `use` at the root brings in, without the backstop.
+pub fn halve_out(output: &mut Out) {
+    assert!(!output.is_empty(), "the output has cells");
+    for cell in output.iter_mut() {
+        *cell *= 0.5;
+    }
+}
