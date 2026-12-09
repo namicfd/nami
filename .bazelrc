@@ -69,6 +69,10 @@ build:check --config=rustfmt
 build:dylint --@rules_rust//rust/toolchain/channel=nightly
 build:dylint --aspects=//bazel/dylint:dylint.bzl%dylint_aspect
 build:dylint --output_groups=+dylint_checks
+# Clippy denies warnings in it, so that //lints:clippy, which bazel/check.sh and
+# bazel/check-full.sh build with this config, checks the dylint library and its test code as
+# `just clippy` does in lints/.
+build:dylint --@rules_rust//rust/settings:clippy_flag=-Dwarnings
 
 # --config=release: Cargo.toml's release profile: opt-level 3 everywhere, overflow checks on and
 # debug assertions off. The per-crate flags follow the default build's, so they win over it.

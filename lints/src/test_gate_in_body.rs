@@ -80,7 +80,7 @@ impl Scopes {
     /// [`Scopes::check_attribute`] then leaves it alone, so it is reported once.
     pub fn enter_attributes(
         &mut self,
-        cx: &EarlyContext<'_>,
+        context: &EarlyContext<'_>,
         lint: &'static Lint,
         attributes: &[Attribute],
     ) {
@@ -88,7 +88,7 @@ impl Scopes {
         for attribute in attributes {
             match is_test_scope(attribute) {
                 Ok(scope) => is_test = is_test || scope,
-                Err(TooLarge) => report_too_large(cx, lint, attribute.span),
+                Err(TooLarge) => report_too_large(context, lint, attribute.span),
             }
         }
         if is_test {
@@ -144,7 +144,7 @@ impl Scopes {
     /// reported on entry, and is left alone.
     pub fn check_attribute(
         &self,
-        cx: &EarlyContext<'_>,
+        context: &EarlyContext<'_>,
         lint: &'static Lint,
         attribute: &Attribute,
     ) {
@@ -155,16 +155,21 @@ impl Scopes {
         }
         match is_test_predicate(attribute).and_then(|gate| Ok(gate || is_test_removal(attribute)?))
         {
-            Ok(true) => report(cx, lint, attribute.span, "the attribute"),
+            Ok(true) => report(context, lint, attribute.span, "the attribute"),
             Ok(false) => {}
-            Err(TooLarge) => report_too_large(cx, lint, attribute.span),
+            Err(TooLarge) => report_too_large(context, lint, attribute.span),
         }
     }
 
     /// Reports `call` if it is a `cfg!` whose predicate names `test`, or holds one, or an
     /// attribute `cfg` that names `test`, in its tokens, inside a body (a function body, or a
     /// `const`'s or `static`'s initialiser) and outside test code.
-    pub fn check_macro_call(&self, cx: &EarlyContext<'_>, lint: &'static Lint, call: &MacCall) {
+    pub fn check_macro_call(
+        &self,
+        context: &EarlyContext<'_>,
+        lint: &'static Lint,
+        call: &MacCall,
+    ) {
         let span = call.span();
         let in_body = self.bodies.iter().any(|body| body.contains(span));
         if !in_body || !self.tests.is_empty() {
@@ -181,10 +186,10 @@ impl Scopes {
         match gates {
             Ok(gates) => {
                 for (inner, what) in gates {
-                    report(cx, lint, inner, what);
+                    report(context, lint, inner, what);
                 }
             }
-            Err(TooLarge) => report_too_large(cx, lint, span),
+            Err(TooLarge) => report_too_large(context, lint, span),
         }
     }
 }
@@ -209,9 +214,9 @@ fn associated_body(item: &Item<AssocItemKind>) -> Option<Span> {
 }
 
 /// Reports the `test` predicate of `what` at `span`.
-fn report(cx: &EarlyContext<'_>, lint: &'static Lint, span: Span, what: &str) {
+fn report(context: &EarlyContext<'_>, lint: &'static Lint, span: Span, what: &str) {
     span_lint(
-        cx,
+        context,
         lint,
         span,
         format!(
@@ -223,9 +228,9 @@ fn report(cx: &EarlyContext<'_>, lint: &'static Lint, span: Span, what: &str) {
 }
 
 /// Reports a predicate or a macro call at `span` that holds more than [`PARTS_MAX`] parts.
-fn report_too_large(cx: &EarlyContext<'_>, lint: &'static Lint, span: Span) {
+fn report_too_large(context: &EarlyContext<'_>, lint: &'static Lint, span: Span) {
     span_lint(
-        cx,
+        context,
         lint,
         span,
         format!(

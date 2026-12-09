@@ -4,7 +4,9 @@
 # 1. `bazel test //... --config=check`: formatting (//:fmt_check and the rustfmt aspect), clippy,
 #    tidy's three parts, cargo deny, and every test and doctest;
 # 2. `bazel build --config=dylint`: the dylint library on the workspace's targets, as
-#    `just dylint` (taskui left out: gpui does not build on the nightly).
+#    `just dylint` (taskui left out: gpui does not build on the nightly), and clippy on the
+#    dylint library and its test code (//lints:clippy), the part of `just clippy` that needs
+#    the nightly.
 #
 # Every result is cached by its inputs, so a tree that already passed, by this script or by any
 # `bazel test` with the same config, passes again in seconds. The Claude Code stop hook runs this
@@ -15,4 +17,4 @@ set -euo pipefail
 
 bazel="${BAZEL:-$(dirname "${BASH_SOURCE[0]}")/bazel.sh}"
 "$bazel" test //... --config=check "$@"
-"$bazel" build --config=dylint "$@" -- //... -//apps/...
+"$bazel" build --config=dylint "$@" -- //... -//apps/... //lints:clippy

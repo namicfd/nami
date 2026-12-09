@@ -67,8 +67,12 @@ dylint_linting::declare_lint! {
 dylint_linting::declare_lint_pass!(NamiConstantEq => [NAMI_CONSTANT_EQ]);
 
 impl<'tcx> LateLintPass<'tcx> for NamiConstantEq {
-    fn check_impl_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx rustc_hir::ImplItem<'tcx>) {
-        constant_eq::check_impl_item(cx, NAMI_CONSTANT_EQ, item);
+    fn check_impl_item(
+        &mut self,
+        context: &LateContext<'tcx>,
+        item: &'tcx rustc_hir::ImplItem<'tcx>,
+    ) {
+        constant_eq::check_impl_item(context, NAMI_CONSTANT_EQ, item);
     }
 }
 
@@ -98,8 +102,8 @@ dylint_linting::declare_lint! {
 dylint_linting::declare_lint_pass!(NamiFloatReduction => [NAMI_FLOAT_REDUCTION]);
 
 impl<'tcx> LateLintPass<'tcx> for NamiFloatReduction {
-    fn check_expr(&mut self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
-        float_reduction::check_expr(cx, NAMI_FLOAT_REDUCTION, expression);
+    fn check_expr(&mut self, context: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
+        float_reduction::check_expr(context, NAMI_FLOAT_REDUCTION, expression);
     }
 }
 
@@ -138,9 +142,9 @@ dylint_linting::declare_lint! {
 dylint_linting::declare_lint_pass!(NamiRecursion => [NAMI_RECURSION]);
 
 impl<'tcx> LateLintPass<'tcx> for NamiRecursion {
-    fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
-        recursion::check_crate(cx, NAMI_RECURSION);
-        recursion::check_types(cx, NAMI_RECURSION);
+    fn check_crate_post(&mut self, context: &LateContext<'tcx>) {
+        recursion::check_crate(context, NAMI_RECURSION);
+        recursion::check_types(context, NAMI_RECURSION);
     }
 }
 
@@ -172,16 +176,24 @@ dylint_linting::declare_lint! {
 dylint_linting::declare_lint_pass!(NamiSameTypeParams => [NAMI_SAME_TYPE_PARAMS]);
 
 impl<'tcx> LateLintPass<'tcx> for NamiSameTypeParams {
-    fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx rustc_hir::Item<'tcx>) {
-        same_type_params::check_item(cx, NAMI_SAME_TYPE_PARAMS, item);
+    fn check_item(&mut self, context: &LateContext<'tcx>, item: &'tcx rustc_hir::Item<'tcx>) {
+        same_type_params::check_item(context, NAMI_SAME_TYPE_PARAMS, item);
     }
 
-    fn check_impl_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx rustc_hir::ImplItem<'tcx>) {
-        same_type_params::check_impl_item(cx, NAMI_SAME_TYPE_PARAMS, item);
+    fn check_impl_item(
+        &mut self,
+        context: &LateContext<'tcx>,
+        item: &'tcx rustc_hir::ImplItem<'tcx>,
+    ) {
+        same_type_params::check_impl_item(context, NAMI_SAME_TYPE_PARAMS, item);
     }
 
-    fn check_trait_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx rustc_hir::TraitItem<'tcx>) {
-        same_type_params::check_trait_item(cx, NAMI_SAME_TYPE_PARAMS, item);
+    fn check_trait_item(
+        &mut self,
+        context: &LateContext<'tcx>,
+        item: &'tcx rustc_hir::TraitItem<'tcx>,
+    ) {
+        same_type_params::check_trait_item(context, NAMI_SAME_TYPE_PARAMS, item);
     }
 }
 
@@ -237,15 +249,15 @@ impl rustc_lint::LintPass for NamiTestGateInBody {
 impl rustc_lint::EarlyLintPass for NamiTestGateInBody {
     fn check_attributes(
         &mut self,
-        cx: &rustc_lint::EarlyContext<'_>,
+        context: &rustc_lint::EarlyContext<'_>,
         attributes: &[rustc_ast::Attribute],
     ) {
-        self.scopes.enter_attributes(cx, NAMI_TEST_GATE_IN_BODY, attributes);
+        self.scopes.enter_attributes(context, NAMI_TEST_GATE_IN_BODY, attributes);
     }
 
     fn check_attributes_post(
         &mut self,
-        _cx: &rustc_lint::EarlyContext<'_>,
+        _context: &rustc_lint::EarlyContext<'_>,
         _attributes: &[rustc_ast::Attribute],
     ) {
         self.scopes.leave_attributes();
@@ -253,27 +265,31 @@ impl rustc_lint::EarlyLintPass for NamiTestGateInBody {
 
     fn check_attribute(
         &mut self,
-        cx: &rustc_lint::EarlyContext<'_>,
+        context: &rustc_lint::EarlyContext<'_>,
         attribute: &rustc_ast::Attribute,
     ) {
-        self.scopes.check_attribute(cx, NAMI_TEST_GATE_IN_BODY, attribute);
+        self.scopes.check_attribute(context, NAMI_TEST_GATE_IN_BODY, attribute);
     }
 
-    fn check_item(&mut self, _cx: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::Item) {
+    fn check_item(&mut self, _context: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::Item) {
         self.scopes.enter_item(item);
     }
 
-    fn check_item_post(&mut self, _cx: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::Item) {
+    fn check_item_post(&mut self, _context: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::Item) {
         self.scopes.leave_item(item);
     }
 
-    fn check_impl_item(&mut self, _cx: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::AssocItem) {
+    fn check_impl_item(
+        &mut self,
+        _context: &rustc_lint::EarlyContext<'_>,
+        item: &rustc_ast::AssocItem,
+    ) {
         self.scopes.enter_associated(item);
     }
 
     fn check_impl_item_post(
         &mut self,
-        _cx: &rustc_lint::EarlyContext<'_>,
+        _context: &rustc_lint::EarlyContext<'_>,
         item: &rustc_ast::AssocItem,
     ) {
         self.scopes.leave_associated(item);
@@ -281,7 +297,7 @@ impl rustc_lint::EarlyLintPass for NamiTestGateInBody {
 
     fn check_trait_item(
         &mut self,
-        _cx: &rustc_lint::EarlyContext<'_>,
+        _context: &rustc_lint::EarlyContext<'_>,
         item: &rustc_ast::AssocItem,
     ) {
         self.scopes.enter_associated(item);
@@ -289,14 +305,14 @@ impl rustc_lint::EarlyLintPass for NamiTestGateInBody {
 
     fn check_trait_item_post(
         &mut self,
-        _cx: &rustc_lint::EarlyContext<'_>,
+        _context: &rustc_lint::EarlyContext<'_>,
         item: &rustc_ast::AssocItem,
     ) {
         self.scopes.leave_associated(item);
     }
 
-    fn check_mac(&mut self, cx: &rustc_lint::EarlyContext<'_>, call: &rustc_ast::MacCall) {
-        self.scopes.check_macro_call(cx, NAMI_TEST_GATE_IN_BODY, call);
+    fn check_mac(&mut self, context: &rustc_lint::EarlyContext<'_>, call: &rustc_ast::MacCall) {
+        self.scopes.check_macro_call(context, NAMI_TEST_GATE_IN_BODY, call);
     }
 }
 
@@ -327,8 +343,8 @@ dylint_linting::declare_lint! {
 dylint_linting::declare_lint_pass!(NamiUnboundedFor => [NAMI_UNBOUNDED_FOR]);
 
 impl<'tcx> LateLintPass<'tcx> for NamiUnboundedFor {
-    fn check_expr(&mut self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
-        unbounded_for::check_expr(cx, NAMI_UNBOUNDED_FOR, expression);
+    fn check_expr(&mut self, context: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
+        unbounded_for::check_expr(context, NAMI_UNBOUNDED_FOR, expression);
     }
 }
 
@@ -361,8 +377,8 @@ dylint_linting::declare_lint! {
 dylint_linting::declare_lint_pass!(NamiUnderscoreMustUse => [NAMI_UNDERSCORE_MUST_USE]);
 
 impl<'tcx> LateLintPass<'tcx> for NamiUnderscoreMustUse {
-    fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx rustc_hir::LetStmt<'tcx>) {
-        underscore_must_use::check_local(cx, NAMI_UNDERSCORE_MUST_USE, local);
+    fn check_local(&mut self, context: &LateContext<'tcx>, local: &'tcx rustc_hir::LetStmt<'tcx>) {
+        underscore_must_use::check_local(context, NAMI_UNDERSCORE_MUST_USE, local);
     }
 }
 
@@ -416,7 +432,7 @@ pub fn register_lints(_session: &Session, lint_store: &mut LintStore) {
 // Both case directories run in this one test, `ui/` first: dylint_testing runs one directory at a
 // time under a global mutex, which a failed run poisons, so a second test would fail with it.
 #[test]
-fn ui() {
+fn ui_cases() {
     dylint_testing::ui::Test::src_base(env!("CARGO_PKG_NAME"), "ui")
         .rustc_flags(["--edition=2024"])
         .run();
@@ -441,8 +457,8 @@ fn ui() {
     }
 }
 
-/// The cases of `ui/` that the `ui` test compiles again in a package's `tests/` directory, with
-/// the expected output of the one that is still reported there.
+/// The cases of `ui/` that the `ui_cases` test compiles again in a package's `tests/`
+/// directory, with the expected output of the one that is still reported there.
 #[cfg(test)]
 const PACKAGE_CASES: [&str; 3] = [
     "float_reduction_package_harness.rs",
