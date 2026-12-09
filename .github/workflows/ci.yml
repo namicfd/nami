@@ -507,9 +507,11 @@ jobs:
       - name: cargo xtask determinism
         run: cargo xtask determinism
 
-  # A pull request that changes `crates/solver/determinism.txt` changes output bits (the
-  # determinism hash in `gate (tests)` fails until it does): this job labels it
-  # `changes-results`, so that the reviewer app never approves it and it waits for a human
+  # A pull request that changes output bits must change `crates/solver/determinism.txt` (the
+  # determinism hash in `gate (tests)` fails until it does). This job labels every pull
+  # request that changes that file `changes-results`, whether or not its bits moved (a new
+  # problem or an edited comment changes the file too), so that the reviewer app never
+  # approves it and it waits for a human
   # (ADR-0005, point 8; ADR-0008; ADR-20261203-1937). It runs inside `ci`, so the label is on
   # the pull request before `ci` completes and the CI review starts. It builds and runs none of
   # the pull request's code, only a diff of its test merge against the merge's first parent,
@@ -543,7 +545,7 @@ jobs:
           if git diff --quiet HEAD^1 HEAD -- crates/solver/determinism.txt; then
             echo "The determinism hashes are unchanged."
           else
-            echo "The determinism hashes changed: the pull request changes output bits."
+            echo "The pull request changes crates/solver/determinism.txt: labelling it."
             gh api --method POST "repos/${REPOSITORY}/issues/${PR_NUMBER}/labels" \
               -f "labels[]=changes-results"
           fi
