@@ -1,0 +1,18 @@
+# What tidy reports on the cases of `gamma-variable`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires crates/solver/tests/example.rs
+home passes crates/solver/tests/example.rs
+fires crates/alloc-guard/src/snapshot.rs gamma-variable 9
+fires crates/alloc-guard/tests/snapshot.rs gamma-variable 9
+fires crates/base/src/snapshot.rs gamma-variable 9
+fires crates/kernels/src/snapshot.rs gamma-variable 9
+fires crates/kernels/tests/snapshot.rs gamma-variable 9
+fires crates/reference/src/snapshot.rs gamma-variable 9
+fires crates/solver/src/snapshot.rs gamma-variable 9
+fires home gamma-variable 9
+fires lints/src/snapshot.rs gamma-variable 9
+fires task-model/src/snapshot.rs gamma-variable 9
+fires xtask/src/snapshot.rs gamma-variable 9
+fires xtask/tests/snapshot.rs gamma-variable 9
+passes home -

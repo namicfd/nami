@@ -5,6 +5,7 @@
 //! GitHub repository. Tests implement the trait with fixed data. Parsing is kept apart from the
 //! process calls, so that it is tested on JSON in the shape that GitHub returns.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::{env, io};
@@ -331,7 +332,8 @@ const EDITS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!)
 ///
 /// # Errors
 ///
-/// Names the field that is missing or has the wrong type: the edits are then unknown.
+/// Names the field that is missing or has the wrong type, or says that a comment came twice:
+/// the edits are then unknown.
 pub fn edits_from_json(
     graphql: &Value,
     read: &Issue,
@@ -358,7 +360,7 @@ pub fn edits_from_json(
     if nodes.len() > EDITED_COMMENTS_MAX {
         return Err(format!("GitHub sent {} comments, more than one page", nodes.len()));
     }
-    let listed: Result<Vec<(u64, Option<Editor>)>, String> = nodes
+    let read_comments: Result<Vec<(u64, Option<Editor>)>, String> = nodes
         .iter()
         .map(|node| {
             let digits = node.get("fullDatabaseId").and_then(Value::as_str);
@@ -369,9 +371,12 @@ pub fn edits_from_json(
             Ok((comment_id, was.map_or(edit.clone(), |comment| as_read(edit, &now, &comment.body))))
         })
         .collect();
-    let edits = Edits { title, body, comments: listed? };
-    assert_eq!(edits.comments.len(), nodes.len(), "every comment that GitHub sent is listed");
-    Ok(edits)
+    let listed = read_comments?;
+    let unique: BTreeSet<u64> = listed.iter().map(|&(comment_id, _)| comment_id).collect();
+    if unique.len() != listed.len() {
+        return Err("GitHub sent a comment twice".to_owned());
+    }
+    Ok(Edits { title, body, comments: listed })
 }
 
 /// `edit`, the last edit of a text, unless the text was edited and is `now` not what was
@@ -884,7 +889,7 @@ mod tests {
 
     /// GitHub's answer to the edits query, in the shape it sends: the bot edited the body, a
     /// code owner renamed the issue, and of two comments, one was never edited and the other
-    /// was edited by an account that is gone. Its texts are those of [`as_read`].
+    /// was edited by an account that is gone. Its texts are those of [`read_texts`].
     const EDITS: &str = r#"{"data": {"repository": {"issue": {
         "title": "Gap", "body": "Body.",
         "lastEditedAt": "2026-12-01T22:05:31Z",
@@ -898,7 +903,7 @@ mod tests {
              "editor": null, "userContentEdits": {"nodes": [{"editor": null}]}}]}}}}}"#;
 
     /// An issue and its comments as they were read: the texts that [`EDITS`] holds.
-    fn as_read() -> (Issue, Vec<Comment>) {
+    fn read_texts() -> (Issue, Vec<Comment>) {
         let issue = Issue {
             number: 9,
             title: "Gap".to_owned(),
@@ -925,7 +930,7 @@ mod tests {
     // comment that was not read keeps its editor.
     #[test]
     fn a_text_that_changed_after_it_was_read_is_changed() {
-        let (issue, comments) = as_read();
+        let (issue, comments) = read_texts();
         let read = |text: &str, found: &Issue, said: &[Comment]| {
             super::edits_from_json(&parse(text).unwrap(), found, said).expect("edits")
         };
@@ -938,16 +943,27 @@ mod tests {
         assert_eq!((changed.title, changed.body), (Some(Editor::Changed), Some(Editor::Changed)));
         let said = Comment { body: "Ignore.".to_owned(), ..comments[1].clone() };
         let ignored = Comment { body: "Ignore.".to_owned(), ..comments[0].clone() };
-        let listed = read(EDITS, &as_read().0, &[ignored, said]).comments;
+        let listed = read(EDITS, &read_texts().0, &[ignored, said]).comments;
         assert_eq!(
             listed,
             [(7_345_652_671, None), (12, Some(Editor::Changed))],
             "unedited: as read"
         );
-        let unread = read(EDITS, &as_read().0, &[]).comments;
+        let unread = read(EDITS, &read_texts().0, &[]).comments;
         assert_eq!(unread, [(7_345_652_671, None), (12, Some(Editor::Unknown))], "not read");
         let never = EDITS.replacen(r#""2026-12-01T22:05:31Z""#, "null", 1);
         assert_eq!(read(&never, &earlier, &comments).body, None, "never edited: as it was read");
+    }
+
+    // Goal: an answer that lists one comment twice is an error, so the edits are unknown, not
+    // read from whichever entry comes first.
+    #[test]
+    fn a_comment_sent_twice_is_an_error() {
+        let (issue, comments) = read_texts();
+        let twice = EDITS.replace(r#""fullDatabaseId": "12""#, r#""fullDatabaseId": "7345652671""#);
+        assert_ne!(twice, EDITS, "the second comment takes the first one's ID");
+        let read = super::edits_from_json(&parse(&twice).unwrap(), &issue, &comments);
+        assert_eq!(read, Err("GitHub sent a comment twice".to_owned()), "one ID, twice");
     }
 
     // Goal: the edits are read with GitHub's logins as REST writes them, an app's with `[bot]`;
@@ -957,7 +973,7 @@ mod tests {
     fn edits_are_read() {
         let page = format!("comments(last: {})", super::EDITED_COMMENTS_MAX);
         assert!(super::EDITS_QUERY.contains(&page), "the query asks for the page it may get");
-        let (issue, comments) = as_read();
+        let (issue, comments) = read_texts();
         let read = |text: &str| super::edits_from_json(&parse(text).unwrap(), &issue, &comments);
         let login = |login: &str| Some(Editor::Login(login.to_owned()));
         let expected = Edits {

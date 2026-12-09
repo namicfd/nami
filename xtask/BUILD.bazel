@@ -15,6 +15,7 @@ package(default_visibility = ["//visibility:public"])
 cargo_package(
     name = "xtask",
     run_tests = False,
+    workspace_deps = ["//task-model"],
 )
 
 filegroup(name = "fixtures", srcs = glob(["fixtures/**"]))
@@ -54,13 +55,10 @@ STYLE_GUIDE_DATA = ["//:style_guide", "//:toolchains", "//crates/kernels:sources
 
 # Integration tests: one binary per file in tests/, with the data it reads.
 INTEGRATION = {
-    "bazel_hermetic": [
-        "//apps/taskui:sources",
-        "//bazel:cargo_package.bzl",
-        "//bazel:checkout_test.sh",
-        "//bazel:crate_test.sh",
-        "//bazel:xtask_test.sh",
-    ],
+    # The wrappers, taskui's sources, and the files that `no_test_reads_the_host_environment`
+    # reads (its module doc lists them): the whole checkout, `docs/` and `.claude/` included,
+    # where Bazel would load a package too, so that a new file is read without an edit here.
+    "bazel_hermetic": ["//:checkout"],
     "checkout": [],
     "ci_gate_recipes": ["//:workflows", "//:justfile", "//bazel:check-full.sh"],
     # Every test runs cargo clippy on the fixtures.

@@ -1,0 +1,10 @@
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_module.rs:13:5
+   |
+LL |     cfg!(test)
+   |     ^^^^^^^^^^
+   |
+   = note: `#[deny(nami_test_gate_in_body)]` on by default
+
+error: aborting due to 1 previous error
+

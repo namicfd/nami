@@ -42,9 +42,18 @@ pub(crate) fn private_key(pem: &str) -> Option<PrivateKey> {
               clock; nothing else in this crate reads the clock (ADR-20261206-1451)"
 )]
 pub(crate) fn now() -> Result<u64, String> {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    seconds_since_1970(SystemTime::now())
+}
+
+/// The seconds from 1970 to `time`, which the clock gives as now.
+///
+/// # Errors
+///
+/// When `time` is before 1970.
+fn seconds_since_1970(time: SystemTime) -> Result<u64, String> {
+    let since = time.duration_since(UNIX_EPOCH);
     let seconds = since.map_err(|_| "the clock is before 1970; set the clock".to_owned())?;
-    assert!(seconds.as_secs() > BACKDATE, "the clock is after 1970");
+    assert!(seconds.as_secs() > BACKDATE, "the clock is more than {BACKDATE} seconds after 1970");
     Ok(seconds.as_secs())
 }
 
@@ -64,4 +73,32 @@ pub(crate) fn sign(key: PrivateKey, client_id: &str, now: u64) -> String {
     let encoded = Base64UrlUnpadded::encode_string(&signature.to_bytes());
     assert!(!encoded.is_empty(), "a signature has bytes");
     format!("{message}.{encoded}")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use super::{BACKDATE, seconds_since_1970};
+
+    // Goal: a clock before 1970 is an error that says to set it, and a clock past the
+    // backdating gives its seconds.
+    #[test]
+    fn a_clock_before_1970_is_an_error() {
+        let before =
+            UNIX_EPOCH.checked_sub(Duration::from_secs(1)).expect("the clock reaches 1969");
+        let refusal = "the clock is before 1970; set the clock".to_owned();
+        assert_eq!(seconds_since_1970(before), Err(refusal), "before 1970");
+        let after = UNIX_EPOCH + Duration::from_secs(BACKDATE + 1);
+        assert_eq!(seconds_since_1970(after), Ok(BACKDATE + 1), "just past the backdating");
+    }
+
+    // Goal: a clock within the backdating of 1970 is a bug: the JWT would be issued before it.
+    #[test]
+    #[should_panic(expected = "the clock is more than 60 seconds after 1970")]
+    fn a_clock_within_the_backdating_is_a_bug() {
+        let within = UNIX_EPOCH + Duration::from_secs(BACKDATE);
+        let seconds = seconds_since_1970(within);
+        assert_eq!(seconds, Ok(BACKDATE), "not reached: the assertion in it fires first");
+    }
 }

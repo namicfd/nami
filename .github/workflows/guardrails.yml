@@ -31,11 +31,14 @@ env:
 
 jobs:
   # `base gate`, `ratchet (head)` and the judge `ratchet` run on the maintainer's self-hosted
-  # `nami-home` runner while the repository variable `NAMI_CHECKS_RUNNER` holds its labels,
-  # `["self-hosted","nami-home"]`, and on `ubuntu-latest` when it is unset. Every event but a
-  # pull request, so a merge group, and a pull request from a fork always ask for
-  # `ubuntu-latest`. `ratchet (pull request head)` stays on GitHub's runners (ADR-20261203-0937,
-  # ADR-20261204-1236, ADR-20261204-0829, docs/operations/self-hosted-runners.md).
+  # `nami-home` runner for a pull request from this repository while the repository variable
+  # `NAMI_CHECKS_RUNNER` holds its labels, `["self-hosted","nami-home"]`, and on
+  # `ubuntu-latest` when it is unset; a pull request from a fork always asks for
+  # `ubuntu-latest`. In a merge group `ratchet (head)` and `ratchet` ask for the runner that
+  # `NAMI_BAZEL_RUNNER` names, as `gate (bazel)` does, and for `ubuntu-latest` while it is unset
+  # (ADR-20261207-0230); `base gate` does not run there. `ratchet (pull request head)` stays on
+  # GitHub's runners (ADR-20261203-0937, ADR-20261204-1236, ADR-20261204-0829,
+  # docs/operations/self-hosted-runners.md).
   #
   # CI runs a PR's own checks, so a PR that weakens tidy passes its own gate. This job runs the
   # base branch's tidy on the PR's tree. Red means: this PR passes only because it changed a
@@ -177,9 +180,10 @@ jobs:
   #
   # It runs no mutation testing, on a pull request and in a merge group alike (ADR-20261204-2002):
   # the nightly `mutants (full)` run tests the rule code of `xtask` and `lints/` after merge. It
-  # has 15 minutes on a pull request, where it takes 4 to 5 at home, and 30 in a merge group,
-  # where GitHub's 4-vCPU runner takes 3 to 15 (ADR-20261206-1739). In a merge group the queue's
-  # own 30 minutes bound the chain, not the jobs' timeouts: the pull request head takes seconds
+  # has 30 minutes in a merge group while `NAMI_BAZEL_RUNNER` is unset, on GitHub's 4-vCPU
+  # runner, which takes 3 to 15 (ADR-20261206-1739), and 15 otherwise: at home it takes 4 to 5
+  # (ADR-20261207-0230). In a merge group the queue's own 30 minutes bound the chain, not the
+  # jobs' timeouts: the pull request head takes seconds
   # and the judge about 2 minutes, or about 4 when the group changes `lints/` or
   # `xtask/src/dylint.rs` and it installs dylint, which leaves this job about 27 or 25. This
   # job waits for the pull request head, in a merge group too: the placements' seed is drawn
@@ -188,8 +192,8 @@ jobs:
   ratchet-head:
     name: ratchet (head)
     needs: pull-head
-    runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: ${{ github.event_name == 'merge_group' && 30 || 15 }}
+    runs-on: ${{ (github.event_name == 'merge_group' && fromJSON(vars.NAMI_BAZEL_RUNNER || '"ubuntu-latest"')) || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: ${{ github.event_name == 'merge_group' && vars.NAMI_BAZEL_RUNNER == '' && 30 || 15 }}
     permissions:
       contents: read
     steps:
@@ -230,8 +234,16 @@ jobs:
           cargo xtask ratchet observe --base . --head "${GITHUB_WORKSPACE}" \
             --out "${RUNNER_TEMP}/observations/observations.json" --work "${RUNNER_TEMP}/work" \
             --pr-head "${pr_head}" --commit "$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)"
+      # A network failure of the upload is retried once, after a pause (ADR-0009: infrastructure
+      # failures are retried automatically and once). The action does not say why it failed, so
+      # any failure is retried; one that is not transient fails the retry too, and the job with
+      # it, except a clash with an artifact of the same name, whatever left it (a failed first
+      # attempt, or an earlier upload): the retry overwrites that artifact, so the clash fails
+      # the first attempt and not the retry.
       - uses: actions/upload-artifact@v7
+        id: upload
         if: always()
+        continue-on-error: true
         with:
           name: ratchet-observations
           path: ${{ runner.temp }}/observations/
@@ -240,6 +252,18 @@ jobs:
           # limit set for the repository caps it), so that a review run can judge a PR that
           # stayed open that long. After that, a review run gives no verdict.
           retention-days: 90
+      - name: Pause before the one retry of the upload
+        if: always() && steps.upload.outcome == 'failure'
+        run: sleep 30
+      - name: Upload the observations (retry)
+        uses: actions/upload-artifact@v7
+        if: always() && steps.upload.outcome == 'failure'
+        with:
+          name: ratchet-observations
+          path: ${{ runner.temp }}/observations/
+          if-no-files-found: ignore
+          retention-days: 90
+          overwrite: true
 
   # `ratchet` judges: the base's binary, built here from the base's own checkout, reads the
   # base's corpus from that checkout, the PR's source as data, and the observations. It runs no
@@ -254,7 +278,7 @@ jobs:
     name: ratchet
     needs: [pull-head, ratchet-head]
     if: always()
-    runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ (github.event_name == 'merge_group' && fromJSON(vars.NAMI_BAZEL_RUNNER || '"ubuntu-latest"')) || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: ${{ github.event_name == 'merge_group' && 10 || 60 }}
     # Reading the reviews and their threads is the review check.
     permissions:
@@ -291,7 +315,20 @@ jobs:
           # The versions are those of .github/actions/setup/action.yml.
           cargo install --locked --root "${RUNNER_TEMP}/tools" cargo-dylint@6.4.0 dylint-link@6.4.0
           echo "${RUNNER_TEMP}/tools/bin" >> "${GITHUB_PATH}"
+      # A network failure of the download is retried once, after a pause, as the upload's is
+      # (ADR-0009). If the retry fails too, the judge finds no observations and gives no verdict.
       - uses: actions/download-artifact@v8
+        id: download
+        continue-on-error: true
+        with:
+          name: ratchet-observations
+          path: ${{ runner.temp }}/observations
+      - name: Pause before the one retry of the download
+        if: steps.download.outcome == 'failure'
+        run: sleep 30
+      - name: Download the observations (retry)
+        uses: actions/download-artifact@v8
+        if: steps.download.outcome == 'failure'
         continue-on-error: true
         with:
           name: ratchet-observations

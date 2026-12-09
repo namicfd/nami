@@ -31,8 +31,12 @@
 //!   it; the trait's definition is where the pair is reported, if it is local. The impl of a trait
 //!   from another crate, `impl Sub for CellCount { fn sub(self, rhs: Self) }`, is therefore never
 //!   reported.
-//! - Functions that a macro from another crate writes: their signature is not in nami's source, so
-//!   nami cannot change it.
+//! - Pairs whose types a macro from another crate writes: they are not in nami's source, so nami
+//!   cannot change them, and rustc drops a lint's report at a span that such a macro wrote. The
+//!   report runs from the first parameter's type to the second's, so it is dropped when the macro
+//!   wrote either type and the other is in nami's plain source. A pair whose two types both come
+//!   from nami's source is reported, even when such a macro writes the rest of the function around
+//!   them.
 //!
 //! # Known gaps
 //!
@@ -53,63 +57,62 @@ use rustc_hir::def_id::LocalDefId;
 use rustc_hir::{
     Attribute, FnDecl, ImplItem, ImplItemKind, Item, ItemKind, TraitItem, TraitItemKind,
 };
-use rustc_lint::{LateContext, Lint, LintContext};
+use rustc_lint::{LateContext, Lint};
 use rustc_middle::ty::{self, Ty};
-use rustc_span::Span;
 
 /// Reports a free function's adjacent parameters of the same type.
-pub fn check_item(cx: &LateContext<'_>, lint: &'static Lint, item: &Item<'_>) {
+pub fn check_item(context: &LateContext<'_>, lint: &'static Lint, item: &Item<'_>) {
     if let ItemKind::Fn { sig, .. } = item.kind {
-        check_signature(cx, lint, item.owner_id.def_id, sig.decl, item.span);
+        check_signature(context, lint, item.owner_id.def_id, sig.decl);
     }
 }
 
 /// Reports an inherent method's adjacent parameters of the same type. A method of a trait's
 /// `impl` is skipped: the trait's definition is checked instead.
-pub fn check_impl_item(cx: &LateContext<'_>, lint: &'static Lint, item: &ImplItem<'_>) {
+pub fn check_impl_item(context: &LateContext<'_>, lint: &'static Lint, item: &ImplItem<'_>) {
     let ImplItemKind::Fn(sig, _) = item.kind else {
         return;
     };
-    let in_trait_impl = cx.tcx.trait_impl_of_assoc(item.owner_id.to_def_id()).is_some();
+    let in_trait_impl = context.tcx.trait_impl_of_assoc(item.owner_id.to_def_id()).is_some();
     if !in_trait_impl {
-        check_signature(cx, lint, item.owner_id.def_id, sig.decl, item.span);
+        check_signature(context, lint, item.owner_id.def_id, sig.decl);
     }
 }
 
 /// Reports the adjacent parameters of the same type of a method in a trait's definition.
-pub fn check_trait_item(cx: &LateContext<'_>, lint: &'static Lint, item: &TraitItem<'_>) {
+pub fn check_trait_item(context: &LateContext<'_>, lint: &'static Lint, item: &TraitItem<'_>) {
     if let TraitItemKind::Fn(sig, _) = item.kind {
-        check_signature(cx, lint, item.owner_id.def_id, sig.decl, item.span);
+        check_signature(context, lint, item.owner_id.def_id, sig.decl);
     }
 }
 
 /// Reports each pair of neighbouring parameters of `function` that share a scalar type or a
 /// newtype, unless it has exactly one such pair and its doc comment has a `# Symmetric` section.
 fn check_signature(
-    cx: &LateContext<'_>,
+    context: &LateContext<'_>,
     lint: &'static Lint,
     function: LocalDefId,
     decl: &FnDecl<'_>,
-    span: Span,
 ) {
-    if span.in_external_macro(cx.sess().source_map()) || decl.inputs.len() < 2 {
-        return;
-    }
-    let signature = cx.tcx.instantiate_bound_regions_with_erased(
-        cx.tcx.fn_sig(function).instantiate_identity().skip_norm_wip(),
+    let signature = context.tcx.instantiate_bound_regions_with_erased(
+        context.tcx.fn_sig(function).instantiate_identity().skip_norm_wip(),
     );
-    let types: Vec<Ty<'_>> =
-        signature.inputs().iter().map(|ty| cx.tcx.erase_and_anonymize_regions(*ty)).collect();
+    let types: Vec<Ty<'_>> = signature
+        .inputs()
+        .iter()
+        .map(|input| context.tcx.erase_and_anonymize_regions(*input))
+        .collect();
     assert_eq!(types.len(), decl.inputs.len(), "the signature has one type per parameter");
-    let names = cx.tcx.fn_arg_idents(function);
+    let names = context.tcx.fn_arg_idents(function);
     let mut pairs = Vec::new();
     for index in 1..types.len() {
-        if types[index - 1] == types[index] && is_swappable(types[index]) {
+        let second_type = types[index];
+        if types[index - 1] == second_type && is_swappable(second_type) {
             pairs.push(index);
         }
     }
-    let is_symmetric = pairs.len() == 1 && is_documented_symmetric(cx, function);
-    if pairs.is_empty() || is_symmetric {
+    let is_symmetric = pairs.len() == 1 && is_documented_symmetric(context, function);
+    if is_symmetric {
         return;
     }
     let way_out = if pairs.len() == 1 {
@@ -124,7 +127,7 @@ fn check_signature(
         let second = name(names, index);
         let both = decl.inputs[index - 1].span.to(decl.inputs[index].span);
         span_lint(
-            cx,
+            context,
             lint,
             both,
             format!(
@@ -138,8 +141,8 @@ fn check_signature(
 
 /// True for the types whose values a caller can pass in the wrong order without an error: a
 /// float, an integer or `bool`, or a struct with exactly one field.
-fn is_swappable(ty: Ty<'_>) -> bool {
-    match ty.kind() {
+fn is_swappable(candidate: Ty<'_>) -> bool {
+    match candidate.kind() {
         ty::Bool | ty::Int(_) | ty::Uint(_) | ty::Float(_) => true,
         ty::Adt(definition, _) => {
             definition.is_struct() && definition.non_enum_variant().fields.len() == 1
@@ -155,10 +158,10 @@ fn name(names: &[Option<rustc_span::Ident>], index: usize) -> String {
 
 /// True if the doc comment of `function` has a `# Symmetric` heading with a line of text under
 /// it, before the next heading.
-fn is_documented_symmetric(cx: &LateContext<'_>, function: LocalDefId) -> bool {
-    let hir_id = cx.tcx.local_def_id_to_hir_id(function);
+fn is_documented_symmetric(context: &LateContext<'_>, function: LocalDefId) -> bool {
+    let hir_id = context.tcx.local_def_id_to_hir_id(function);
     let mut text = String::new();
-    for attribute in cx.tcx.hir_attrs(hir_id) {
+    for attribute in context.tcx.hir_attrs(hir_id) {
         if let Attribute::Parsed(AttributeKind::DocComment { comment, .. }) = attribute {
             text.push_str(comment.as_str());
             text.push('\n');

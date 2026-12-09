@@ -21,6 +21,8 @@ fires home async-closure 5
 fires home async-closure 6
 fires lints/src/snapshot.rs async-closure 5
 fires lints/src/snapshot.rs async-closure 6
+fires task-model/src/snapshot.rs async-closure 5
+fires task-model/src/snapshot.rs async-closure 6
 fires xtask/src/snapshot.rs async-closure 5
 fires xtask/src/snapshot.rs async-closure 6
 fires xtask/tests/snapshot.rs async-closure 5

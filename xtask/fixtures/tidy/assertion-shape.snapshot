@@ -46,6 +46,10 @@ fires lints/src/snapshot.rs assertion-shape 5
 fires lints/src/snapshot.rs assertion-shape 7
 fires lints/src/snapshot.rs assertion-shape 8
 fires lints/src/snapshot.rs assertion-shape 15
+fires task-model/src/snapshot.rs assertion-shape 5
+fires task-model/src/snapshot.rs assertion-shape 7
+fires task-model/src/snapshot.rs assertion-shape 8
+fires task-model/src/snapshot.rs assertion-shape 15
 fires xtask/src/snapshot.rs assertion-shape 5
 fires xtask/src/snapshot.rs assertion-shape 7
 fires xtask/src/snapshot.rs assertion-shape 8

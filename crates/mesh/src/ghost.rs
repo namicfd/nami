@@ -90,6 +90,7 @@ impl PeriodicFill {
         assert!(along_z.value() < ghosts + interior, "the plane is not a high ghost plane");
         for along_y in interior_positions(extents.along_y) {
             let row = state.row_mut(variable, RowPosition { along_y, along_z });
+            // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
             fill_along_x(row, extents.row);
         }
         self.fill_rows(state, variable, RowAxis::AlongY { along_z });

@@ -74,7 +74,7 @@
         "xtask::bazel_hermetic::the_guard_fires_on_every_banned_form",
         "xtask::bazel_hermetic::no_test_is_tagged_no_remote"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "taskui-task-model",
@@ -92,12 +92,15 @@
         "xtask/Cargo.toml",
         "xtask/BUILD.bazel",
         "xtask/src/lib.rs",
-        "xtask/src/json.rs",
         "xtask/src/task.rs",
         "xtask/src/task",
         "xtask/src/tidy.rs",
         "xtask/src/issue.rs",
+        "xtask/src/ratchet.rs",
+        "xtask/src/ratchet/plant.rs",
         "xtask/src/ratchet/scope.rs",
+        "xtask/src/ratchet/snapshot.rs",
+        "xtask/fixtures/tidy",
         "xtask/src/pull_request.rs",
         "xtask/tests/crate_graph.rs",
         "apps/taskui/Cargo.toml",
@@ -105,6 +108,7 @@
         "apps/taskui/src",
         "docs/design",
         "AGENTS.md",
+        ".claude/agents/tigerstyle-reviewer.md",
         ".github/CODEOWNERS",
         ".github/workflows/taskui.yml"
       ],
@@ -113,7 +117,7 @@
         "xtask::crate_graph::task_model_has_no_dependencies",
         "xtask::crate_graph::bazel_workspace_deps_match_the_path_dependencies"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "hermetic-c-toolchain",
@@ -132,7 +136,7 @@
       "acceptance": [
         "xtask::bazel_hermetic::cc_comes_from_the_pinned_c_toolchain"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }

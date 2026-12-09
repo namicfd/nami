@@ -1,18 +1,23 @@
 //! The command `restart`, driven in process through `solver::cli::execute` with a problem of
 //! this file: linear advection of a step along x (ADR-0041, points 7 and 8).
 
-use core::ops::Range;
+use core::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
-use std::{env, fs, process};
+use std::{env, fs, io, process};
 
 use base::index::CellIndex;
-use base::rows::{RowPosition, VariableIndex};
-use kernels::advection::AdvectionParameters;
+use base::rows::{RowPosition, VariableCount, VariableIndex};
+use kernels::advection::{Advection, AdvectionParameters, Scalar};
+use kernels::coordinates::Cartesian;
+use kernels::integrator::{FORWARD_EULER, Table};
+use kernels::reconstruct::DonorCell;
+use kernels::riemann::LocalLaxFriedrichs;
+use kernels::system::{EquationSystem, SignalSpeeds, WaveSpeedBounds};
 use mesh::block::BlockMut;
-use solver::cli::{KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Status, execute};
+use solver::cli::{KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Status, VariableNames, execute};
 use solver::config::{Config, Key, Kind};
 use solver::output::{self, Output};
-use solver::problem::{AdvectionDonorCellLlf, Problem};
+use solver::problem::{AdvectionDonorCellLlf, Combination, Problem, SystemOf, Variables};
 use solver::time_loop::{
     InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
     KEY_OUTPUT_DIRECTORY,
@@ -78,15 +83,148 @@ impl Problem for Step {
     }
 }
 
-/// A fresh, empty directory for one test, named after it and the process.
-fn scratch(test: &str) -> PathBuf {
+/// Linear advection whose signal speed is the fan's, |a·n|, for a state that is not zero, and
+/// none for a state of zeros: the CFL time step of such a state is not a number to step with.
+/// Everything else is [`Advection`]'s.
+#[derive(Clone, Copy, Debug)]
+struct Scaled;
+
+impl EquationSystem for Scaled {
+    type Conserved = Scalar;
+    type Parameters = AdvectionParameters;
+    type Primitive = Scalar;
+
+    fn primitive_from_conserved(conserved: Scalar, parameters: &AdvectionParameters) -> Scalar {
+        Advection::primitive_from_conserved(conserved, parameters)
+    }
+
+    fn conserved_from_primitive(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
+        Advection::conserved_from_primitive(primitive, parameters)
+    }
+
+    fn flux_physical(primitive: Scalar, parameters: &AdvectionParameters) -> Scalar {
+        Advection::flux_physical(primitive, parameters)
+    }
+
+    fn signal_speed_max(primitive: Scalar, parameters: &AdvectionParameters) -> f64 {
+        assert!(primitive.value.is_finite(), "a state is finite: {}", primitive.value);
+        let fan = Advection::signal_speed_max(primitive, parameters);
+        if primitive.value.abs() > 0.0 { fan } else { 0.0 }
+    }
+}
+
+impl WaveSpeedBounds for Scaled {
+    fn signal_speeds(
+        left: Scalar,
+        right: Scalar,
+        parameters: &AdvectionParameters,
+    ) -> SignalSpeeds {
+        Advection::signal_speeds(left, right, parameters)
+    }
+}
+
+impl Variables for Scaled {
+    const COUNT: VariableCount = <Advection as Variables>::COUNT;
+
+    fn conserved_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Scalar {
+        Advection::conserved_load(value)
+    }
+
+    fn primitive_load<Read: FnMut(VariableIndex) -> f64>(value: Read) -> Scalar {
+        Advection::primitive_load(value)
+    }
+
+    fn conserved_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, store: Write) {
+        Advection::conserved_store(state, store);
+    }
+
+    fn primitive_store<Write: FnMut(VariableIndex, f64)>(state: Scalar, store: Write) {
+        Advection::primitive_store(state, store);
+    }
+}
+
+impl VariableNames for Scaled {
+    const NAMES: &'static [&'static str] = <Advection as VariableNames>::NAMES;
+}
+
+/// [`AdvectionDonorCellLlf`] with [`Scaled`] for its system.
+#[derive(Clone, Copy, Debug)]
+struct ScaledDonorCellLlf;
+
+impl Combination for ScaledDonorCellLlf {
+    type Coordinates = Cartesian;
+    type Reconstruction = DonorCell;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Scaled;
+
+    const INTEGRATOR: Table = FORWARD_EULER;
+}
+
+/// [`Step`], with the system [`Scaled`].
+#[derive(Debug)]
+struct ScaledStep;
+
+impl Problem for ScaledStep {
+    type Combination = ScaledDonorCellLlf;
+    type Settings = ();
+
+    const SCHEMA: &'static [Key] = &SCHEMA;
+
+    fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
+        Step.parameters(config)
+    }
+
+    fn initial_conditions(
+        &self,
+        parameters: &AdvectionParameters,
+        settings: &(),
+        block: &mut BlockMut<'_>,
+    ) {
+        Step.initial_conditions(parameters, settings, block);
+    }
+}
+
+/// A fresh, empty directory for one test, named after it and the process. Dropping it removes the
+/// directory and all it holds, so a test that fails or panics leaves nothing behind either.
+struct Scratch(PathBuf);
+
+impl Deref for Scratch {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    /// Removes the directory, if the test did not already. A drop while a failing test unwinds
+    /// cannot panic, so a removal that fails is reported on stderr, where the test's output
+    /// shows it, and a directory that is already gone is no failure.
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            eprintln!("cannot remove the scratch directory {}: {error}", self.0.display());
+        }
+    }
+}
+
+/// A fresh, empty [`Scratch`] directory for the test `test`.
+fn scratch(test: &str) -> Scratch {
+    assert!(!test.contains('/'), "a test's name is one path component: {test}");
     let directory = env::temp_dir().join(format!("nami-restart-{}-{test}", process::id()));
     if directory.exists() {
         fs::remove_dir_all(&directory).expect("an old scratch directory can be removed");
     }
     fs::create_dir_all(&directory).expect("the scratch directory can be created");
     assert!(directory.is_dir(), "the scratch directory exists: {}", directory.display());
-    directory
+    Scratch(directory)
 }
 
 /// Writes, in `directory`, a configuration of [`Step`] that runs to 0.5 with outputs every 0.1
@@ -110,11 +248,20 @@ fn configuration(directory: &Path, outputs: &Path) -> String {
     path
 }
 
-/// Runs `arguments` in process, and returns the status, stdout and stderr.
+/// Runs `arguments` in process with [`Step`], and returns the status, stdout and stderr.
 fn command(arguments: &[&str]) -> (Status, String, String) {
+    command_of(Step, arguments)
+}
+
+/// Runs `arguments` in process with `problem`, and returns the status, stdout and stderr.
+fn command_of<P>(problem: P, arguments: &[&str]) -> (Status, String, String)
+where
+    P: Problem,
+    SystemOf<P::Combination>: VariableNames,
+{
     let mut report = Vec::new();
     let mut errors = Vec::new();
-    let status = execute(Step, arguments, &mut report, &mut errors);
+    let status = execute(problem, arguments, &mut report, &mut errors);
     assert_eq!(
         status == Status::Failure,
         !errors.is_empty(),
@@ -501,5 +648,178 @@ fn a_checkpoint_that_the_configuration_does_not_fit_is_refused() {
         command(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
     assert_eq!(status_damaged, Status::Failure, "a damaged diagnostics file is refused");
     assert!(damaged.contains("line 1 is not a line of diagnostics"), "{damaged}");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a step that fails ends the run with its error as one `ERROR` line and a failing
+// status, not a panic. Under [`Scaled`], a checkpoint whose data are all zeros is finite, so
+// the restart takes it, but it has no signal speed, so its first step has no time step.
+#[test]
+fn a_step_that_fails_ends_the_restart_with_its_error() {
+    let directory = scratch("step-fails");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    let (ran, _, ran_errors) = command_of(ScaledStep, &["run", &path, "--set", "time.end=0.2"]);
+    assert_eq!((ran, ran_errors.as_str()), (Status::Success, ""), "the run succeeds");
+    let checkpoint = output_path(&outputs, 1);
+    let mut bytes = fs::read(&checkpoint).expect("the checkpoint can be read");
+    let field = bytes.get(8..16).and_then(|field| <[u8; 8]>::try_from(field).ok());
+    let offset = u64::from_le_bytes(field.expect("the data offset follows the magic"));
+    let start = usize::try_from(offset).expect("the offset fits");
+    let values = bytes.get_mut(start..).expect("the values follow the header");
+    assert!(!values.is_empty(), "the checkpoint holds values");
+    values.fill(0);
+    fs::write(&checkpoint, bytes).expect("the checkpoint can be written");
+
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let arguments = ["restart", checkpoint_path, "--set", "time.end=0.3"];
+    let (status, report, errors) = command_of(ScaledStep, &arguments);
+    assert_eq!((status, report.as_str()), (Status::Failure, ""), "the restart fails: {errors}");
+    let first = "ERROR step 8: the largest signal speed is zero";
+    assert!(errors.starts_with(first), "the first step's error, at step 8: {errors}");
+    assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+/// Replaces the first `from` in the checkpoint at `path` with `into`, which is as long, so that
+/// the data stays where it was.
+fn checkpoint_replace(path: &Path, from: &str, into: &str) {
+    assert_eq!(from.len(), into.len(), "the replacement keeps the length: {from} by {into}");
+    assert_ne!(from, into, "the replacement changes the checkpoint");
+    let mut bytes = fs::read(path).expect("the checkpoint can be read");
+    let found = bytes.windows(from.len()).position(|window| window == from.as_bytes());
+    let start = found.unwrap_or_else(|| panic!("the checkpoint holds {from}"));
+    let slot = bytes.get_mut(start..start + from.len()).expect("the match lies in the file");
+    slot.copy_from_slice(into.as_bytes());
+    fs::write(path, bytes).expect("the checkpoint can be written");
+}
+
+// Goal: a restart refuses, as one `ERROR` line that says why, before it writes an output or
+// changes the diagnostics: a `--set` of a key that the schema does not hold, a memory budget
+// that `Solver::init` refuses, a diagnostics interval of 0, a checkpoint whose recorded
+// configuration does not parse, one whose recorded schedule is refused, and one whose blocks
+// are not those its configuration makes. A restart of the same build reports no different
+// build, and the outputs record the one block as starting at the domain's first cell.
+#[test]
+fn a_restart_refuses_each_part_that_does_not_hold() {
+    let directory = scratch("parts");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path, "--set", "time.end=0.2"]);
+    let before = listing(&outputs);
+    let blocks = output_read(&outputs, 2).header.blocks;
+    let first = blocks.first().map(|block| block.first);
+    assert_eq!(first, Some([CellIndex::new(0); 3]), "the one block starts at the domain's start");
+    let diagnostics_before = diagnostics(&outputs);
+    let checkpoint = output_path(&outputs, 2);
+    let original = fs::read(&checkpoint).expect("the checkpoint can be read");
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    // A `--set` that leaves the budget as the configuration has it, for the edited checkpoints.
+    let kept = "memory.budget_bytes=1048576";
+    let cases = [
+        ("mesh.cells_q=4", None, "`mesh.cells_q` is not a key"),
+        ("memory.budget_bytes=1", None, "memory.budget_bytes = 1 does not hold one block"),
+        ("diagnostics.step_interval=0", None, "diagnostics.step_interval = 0 is outside 1 to"),
+        (kept, Some(("[advection]", "[advectiox]")), "advectiox"),
+        (kept, Some(("step_interval = 3", "step_interval = 0")), "is damaged"),
+        (kept, Some(("cells_x = 32", "cells_x = 16")), "holds the blocks"),
+    ];
+    for (set, edit, problem) in cases {
+        fs::write(&checkpoint, &original).expect("the checkpoint is restored");
+        if let Some((from, into)) = edit {
+            checkpoint_replace(&checkpoint, from, into);
+        }
+        let arguments = ["restart", checkpoint_path, "--set", "time.end=0.5", "--set", set];
+        let (status, report, errors) = command(&arguments);
+        assert_eq!((status, report.as_str()), (Status::Failure, ""), "{set}, {edit:?}: refused");
+        assert!(errors.starts_with("ERROR "), "{set}, {edit:?}: {errors}");
+        assert!(errors.contains(problem), "{set}, {edit:?}: {errors}");
+        assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+        assert_eq!(listing(&outputs), before, "{set}, {edit:?}: no output is written");
+    }
+    assert_eq!(diagnostics(&outputs), diagnostics_before, "the diagnostics stay as they were");
+
+    fs::write(&checkpoint, &original).expect("the checkpoint is restored");
+    let report = reported(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+    let end = format!("; outputs in {}\n", outputs.display());
+    assert!(report.ends_with(&end), "no different build is reported: {report}");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a restart refuses a diagnostics file that is not text, as one `ERROR` line that names
+// the file and says why, and leaves the file as it was. Read as empty, it would be cut.
+#[test]
+fn a_diagnostics_file_that_is_not_text_is_refused() {
+    let directory = scratch("reopen");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path, "--set", "time.end=0.2"]);
+    let file = outputs.join("diagnostics.jsonl");
+    let named = format!("ERROR {}: ", file.display());
+    let checkpoint = output_path(&outputs, 2);
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let arguments = ["restart", checkpoint_path, "--set", "time.end=0.5"];
+    let not_text = [0xFF, b'\n'];
+    fs::write(&file, not_text).expect("the file is written");
+    let (status, _, errors) = command(&arguments);
+    assert_eq!(status, Status::Failure, "a file that is not UTF-8 is refused");
+    assert!(errors.starts_with(&named), "{errors}");
+    let fix = "valid UTF-8: check that the directory is readable and writable";
+    assert!(errors.contains(fix), "{errors}");
+    assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+    assert_eq!(fs::read(&file).expect("the file can be read"), not_text, "the file stays");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+/// Sets the step count in the header of the checkpoint at `path` to `steps`, and moves the data
+/// offset that follows the magic by the bytes that the header grows or shrinks.
+fn steps_set(path: &Path, steps: u32) {
+    let bytes = fs::read(path).expect("the checkpoint can be read");
+    let key = b"\nsteps = ";
+    let found = bytes.windows(key.len()).position(|window| window == key);
+    let start = found.expect("the header holds the steps") + key.len();
+    let rest = bytes.get(start..).expect("the value follows the key");
+    let length = rest.iter().position(|&byte| byte == b'\n').expect("the line ends");
+    assert!(length > 0, "the steps have a value");
+    let digits = steps.to_string();
+    let offset_field = bytes.get(8..16).and_then(|field| <[u8; 8]>::try_from(field).ok());
+    let offset = u64::from_le_bytes(offset_field.expect("the data offset follows the magic"));
+    let grown = u64::try_from(digits.len()).expect("fits") + offset;
+    let moved = grown - u64::try_from(length).expect("fits");
+    let mut edited = Vec::with_capacity(bytes.len() + digits.len());
+    edited.extend(bytes.get(..8).expect("the magic"));
+    edited.extend(moved.to_le_bytes());
+    edited.extend(bytes.get(16..start).expect("the header up to the steps"));
+    edited.extend(digits.bytes());
+    edited.extend(bytes.get(start + length..).expect("the rest of the file"));
+    assert_eq!(edited.len() + length, bytes.len() + digits.len(), "only the steps changed");
+    fs::write(path, edited).expect("the checkpoint can be written");
+}
+
+// Goal: a run that reaches u32::MAX steps, the most a run takes, stops with one `ERROR` line
+// that names the time it could not reach, after writing the output that its last step reached.
+// Restarted from the output at 0.2 with a step count as far below the limit as the steps from
+// 0.2 to 0.3, it reaches the output at 0.3 on its last step and cannot go on to 0.4.
+#[test]
+fn a_run_stops_at_the_most_steps() {
+    let directory = scratch("steps-max");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path]);
+    let third = output_read(&outputs, 3).header;
+    let between = third.steps - output_read(&outputs, 2).header.steps;
+    let below = u32::try_from(between).expect("a few steps");
+    let checkpoint = output_path(&outputs, 2);
+    steps_set(&checkpoint, u32::MAX - below);
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let (status, report, errors) = command(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+    assert_eq!((status, report.as_str()), (Status::Failure, ""), "the run stops: {errors}");
+    let stopped = format!("ERROR the run took {} steps, the most a run may take, ", u32::MAX);
+    assert!(errors.starts_with(&stopped), "{errors}");
+    assert!(errors.contains(" before time 4e-1; "), "the time it could not reach: {errors}");
+    assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+    let reached = output_read(&outputs, 3).header;
+    assert_eq!(reached.steps, u64::from(u32::MAX), "the output at 0.3 is at the last step");
+    assert_eq!(reached.time.to_bits(), third.time.to_bits(), "the output at 0.3 is written");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }

@@ -1,0 +1,16 @@
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_nested_item.rs:12:13
+   |
+LL |             cfg!(test)
+   |             ^^^^^^^^^^
+   |
+   = note: `#[deny(nami_test_gate_in_body)]` on by default
+
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_in_nested_item.rs:14:21
+   |
+LL |         nested() || cfg!(test)
+   |                     ^^^^^^^^^^
+
+error: aborting due to 2 previous errors
+

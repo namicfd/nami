@@ -73,6 +73,7 @@
 //! - An integration test is recognised by its path, `tests/` below the package root. A test target
 //!   that the manifest places elsewhere is linted like library code.
 
+use std::ffi::OsStr;
 use std::path::Path;
 
 use clippy_utils::diagnostics::span_lint;
@@ -109,23 +110,27 @@ const PRODUCT_MESSAGE: &str = "naive float product; `kernels::reduce` has no det
                                the maintainer decides (ADR-0005)";
 
 /// Reports `expression` if it is a naive float sum or product outside test code.
-pub fn check_expr<'tcx>(cx: &LateContext<'tcx>, lint: &'static Lint, expression: &'tcx Expr<'tcx>) {
+pub fn check_expr<'tcx>(
+    context: &LateContext<'tcx>,
+    lint: &'static Lint,
+    expression: &'tcx Expr<'tcx>,
+) {
     let (arguments, span) = match expression.kind {
         ExprKind::MethodCall(_, _, arguments, span) => (arguments, span),
         ExprKind::Call(_, arguments) => (arguments, expression.span),
         _ => return,
     };
-    let Some(callee) = fn_def_id(cx, expression) else {
+    let Some(callee) = fn_def_id(context, expression) else {
         return;
     };
-    if !is_iterator_method(cx.tcx, callee) {
+    if !is_iterator_method(context.tcx, callee) {
         return;
     }
-    let Some(message) = naive_reduction(cx, callee, expression, arguments) else {
+    let Some(message) = naive_reduction(context, callee, expression, arguments) else {
         return;
     };
-    if !is_test_code(cx.tcx, expression.hir_id) {
-        span_lint(cx, lint, span, message);
+    if !is_test_code(context.tcx, expression.hir_id) {
+        span_lint(context, lint, span, message);
     }
 }
 
@@ -142,16 +147,16 @@ fn is_iterator_method(tcx: TyCtxt<'_>, callee: DefId) -> bool {
 /// The message for `expression`, a call of the iterator method `callee`, if it is a naive float
 /// reduction. `arguments` are the call's arguments; the function of a fold is the last one.
 fn naive_reduction<'tcx>(
-    cx: &LateContext<'tcx>,
+    context: &LateContext<'tcx>,
     callee: DefId,
     expression: &'tcx Expr<'tcx>,
     arguments: &'tcx [Expr<'tcx>],
 ) -> Option<&'static str> {
-    let typeck = cx.typeck_results();
+    let typeck = context.typeck_results();
     let result = typeck.expr_ty(expression);
-    let float_result = || is_float_or_fallible_float(cx.tcx, result);
+    let float_result = || is_float_or_fallible_float(context.tcx, result);
     // The names are compared as text: the compiler has no predefined symbols for them.
-    let is_float_fold = match cx.tcx.item_name(callee).as_str() {
+    let is_float_fold = match context.tcx.item_name(callee).as_str() {
         "sum" => return float_result().then_some(SUM_MESSAGE),
         "product" => return float_result().then_some(PRODUCT_MESSAGE),
         "fold" | "rfold" => result.is_floating_point(),
@@ -166,15 +171,15 @@ fn naive_reduction<'tcx>(
     if !is_float_fold {
         return None;
     }
-    combines(cx, arguments).then_some(SUM_MESSAGE)
+    combines(context, arguments).then_some(SUM_MESSAGE)
 }
 
-/// True if `ty` is a float, or an `Option` or `Result` whose value is a float.
-fn is_float_or_fallible_float<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
-    if ty.is_floating_point() {
+/// True if `candidate` is a float, or an `Option` or `Result` whose value is a float.
+fn is_float_or_fallible_float<'tcx>(tcx: TyCtxt<'tcx>, candidate: Ty<'tcx>) -> bool {
+    if candidate.is_floating_point() {
         return true;
     }
-    let ty::Adt(definition, generic_arguments) = ty.kind() else {
+    let ty::Adt(definition, generic_arguments) = candidate.kind() else {
         return false;
     };
     let is_fallible =
@@ -185,19 +190,24 @@ fn is_float_or_fallible_float<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
 /// True if the last of `arguments`, the function of a fold, adds to or subtracts from the
 /// accumulator: a path to `Add::add` or `Sub::sub`, or a closure that the operand rule reports
 /// and that the selection exemption does not cover.
-fn combines<'tcx>(cx: &LateContext<'tcx>, arguments: &'tcx [Expr<'tcx>]) -> bool {
+fn combines<'tcx>(context: &LateContext<'tcx>, arguments: &'tcx [Expr<'tcx>]) -> bool {
+    // A fold's call always passes its function, so the `else` never runs:
+    // #[gamma::skip(literal.bool_flip, reason = "a fold's call passes its function")]
     let Some(function) = arguments.last() else {
         return false;
     };
     match function.kind {
         ExprKind::Closure(closure) => {
-            let body = cx.tcx.hir_body(closure.body);
-            let sums = sums_with_accumulator(cx, body);
-            !sums.is_empty() && !is_exempt_selection(cx, body, &sums)
+            let body = context.tcx.hir_body(closure.body);
+            let sums = sums_with_accumulator(context, body);
+            !sums.is_empty() && !is_exempt_selection(context, body, &sums)
         }
-        ExprKind::Path(ref path) => match cx.qpath_res(path, function.hir_id) {
+        ExprKind::Path(ref path) => match context.qpath_res(path, function.hir_id) {
             Res::Def(DefKind::AssocFn, method) => {
-                matches!(arithmetic_method(cx.tcx, method), Some(Arithmetic::Add | Arithmetic::Sub))
+                matches!(
+                    arithmetic_method(context.tcx, method),
+                    Some(Arithmetic::Add | Arithmetic::Sub)
+                )
             }
             _ => false,
         },
@@ -220,6 +230,8 @@ fn arithmetic_method(tcx: TyCtxt<'_>, method: DefId) -> Option<Arithmetic> {
         .trait_of_assoc(method)
         .or_else(|| tcx.trait_impl_of_assoc(method).map(|block| tcx.impl_trait_id(block)))?;
     let lang_items = tcx.lang_items();
+    // The four traits are distinct, so `find` matches the same one in any order:
+    // #[gamma::skip(collection.reverse_array, reason = "the traits are distinct")]
     let traits = [
         (lang_items.add_trait(), Arithmetic::Add),
         (lang_items.sub_trait(), Arithmetic::Sub),
@@ -272,31 +284,41 @@ struct Found<'tcx> {
     combination: Combination,
 }
 
-/// Upper bound on the ancestors that `lies_within` walks: deeper than any nesting the
-/// compiler accepts.
-const ANCESTORS_MAX: usize = 100_000;
-
-/// True if the node `id` is `ancestor` or lies below it in the HIR.
-fn lies_within(tcx: TyCtxt<'_>, id: HirId, ancestor: HirId) -> bool {
-    id == ancestor
-        || tcx.hir_parent_iter(id).take(ANCESTORS_MAX).any(|(parent, _)| parent == ancestor)
+/// True if the node `hir_id` is `ancestor` or lies below it in the HIR.
+///
+/// The walk is finite: `hir_parent_iter` climbs one parent at a time and ends at the crate
+/// root, so it takes at most as many steps as the HIR is deep.
+// Every call is inside an assertion that holds on every crate that compiles, so returning true
+// changes no result. Testing `!=` also returns true: every `hir_id` passed is a binding or an
+// expression, so it has a parent, and of two distinct nodes at least one is not `ancestor`:
+// #[gamma::skip(fn_value.bool_true, relational.eq_to_ne, reason = "assertions that hold")]
+fn lies_within(tcx: TyCtxt<'_>, hir_id: HirId, ancestor: HirId) -> bool {
+    let parents = tcx.hir_parent_iter(hir_id).map(|(parent, _)| parent);
+    std::iter::once(hir_id).chain(parents).any(|node| node == ancestor)
 }
 
 /// The operand rule: every sum or difference in `body`, closures nested in it included, that
 /// has the accumulator (a binding of the first parameter) as an operand.
-fn sums_with_accumulator<'tcx>(cx: &LateContext<'tcx>, body: &'tcx Body<'tcx>) -> Vec<Found<'tcx>> {
+fn sums_with_accumulator<'tcx>(
+    context: &LateContext<'tcx>,
+    body: &'tcx Body<'tcx>,
+) -> Vec<Found<'tcx>> {
     let Some(accumulator) = body.params.first() else {
         return Vec::new();
     };
     let accumulators = bindings(accumulator.pat);
     assert!(
-        accumulators.iter().all(|&binding| lies_within(cx.tcx, binding, accumulator.hir_id)),
+        accumulators.iter().all(|&binding| lies_within(context.tcx, binding, accumulator.hir_id)),
         "every accumulator binding lies in the first parameter of the fold's closure"
     );
-    let mut finder = AdditionFinder { cx, accumulators, sums: Vec::new() };
+    let mut finder = AdditionFinder { context, accumulators, sums: Vec::new() };
     finder.visit_expr(body.value);
     assert!(
-        finder.sums.iter().all(|sum| lies_within(cx.tcx, sum.expression.hir_id, body.value.hir_id)),
+        finder.sums.iter().all(|sum| lies_within(
+            context.tcx,
+            sum.expression.hir_id,
+            body.value.hir_id
+        )),
         "every sum found lies in the body of the fold's closure"
     );
     finder.sums
@@ -310,7 +332,7 @@ fn sums_with_accumulator<'tcx>(cx: &LateContext<'tcx>, body: &'tcx Body<'tcx>) -
 ///   accumulator as one of the two operands, in any spelling;
 /// - `mul_add` with the accumulator as the addend.
 struct AdditionFinder<'a, 'tcx> {
-    cx: &'a LateContext<'tcx>,
+    context: &'a LateContext<'tcx>,
     /// The bindings of the closure's first parameter.
     accumulators: FxHashSet<HirId>,
     sums: Vec<Found<'tcx>>,
@@ -336,14 +358,16 @@ impl<'tcx> AdditionFinder<'_, 'tcx> {
             },
             ExprKind::Call(function, arguments) => {
                 let method = match function.kind {
-                    ExprKind::Path(ref path) => callee_def_id(self.cx, path, function.hir_id),
+                    ExprKind::Path(ref path) => callee_def_id(self.context, path, function.hir_id),
                     _ => None,
                 };
                 return self.call_combination(method?, arguments.iter().collect());
             }
             ExprKind::MethodCall(_, receiver, arguments, _) => {
-                let method = self.cx.typeck_results().type_dependent_def_id(expression.hir_id);
+                let method = self.context.typeck_results().type_dependent_def_id(expression.hir_id);
                 let operands = std::iter::once(receiver).chain(arguments).collect();
+                // Typeck resolves every method call in a crate that compiles:
+                // #[gamma::skip(try.propagate_to_unwrap, reason = "typeck resolves every method")]
                 return self.call_combination(method?, operands);
             }
             _ => return None,
@@ -358,15 +382,17 @@ impl<'tcx> AdditionFinder<'_, 'tcx> {
         method: DefId,
         operands: Vec<&'tcx Expr<'tcx>>,
     ) -> Option<Combination> {
-        let tcx = self.cx.tcx;
-        let has_accumulator =
-            |count: usize| operands.iter().take(count).any(|operand| self.is_accumulator(operand));
+        let tcx = self.context.tcx;
+        let has_accumulator = || {
+            assert_eq!(operands.len(), 2, "the method of an arithmetic trait takes two operands");
+            operands.iter().any(|operand| self.is_accumulator(operand))
+        };
         match arithmetic_method(tcx, method) {
             Some(Arithmetic::Add | Arithmetic::AddAssign) => {
-                has_accumulator(2).then_some(Combination::Addition)
+                has_accumulator().then_some(Combination::Addition)
             }
             Some(Arithmetic::Sub | Arithmetic::SubAssign) => {
-                has_accumulator(2).then_some(Combination::Difference)
+                has_accumulator().then_some(Combination::Difference)
             }
             None if is_float_mul_add(tcx, method) => operands
                 .get(2)
@@ -378,15 +404,15 @@ impl<'tcx> AdditionFinder<'_, 'tcx> {
 }
 
 impl<'tcx> Visitor<'tcx> for AdditionFinder<'_, 'tcx> {
-    fn visit_expr(&mut self, expression: &'tcx Expr<'tcx>) {
-        if let Some(combination) = self.combination(expression) {
-            self.sums.push(Found { expression, combination });
+    fn visit_expr(&mut self, ex: &'tcx Expr<'tcx>) {
+        if let Some(combination) = self.combination(ex) {
+            self.sums.push(Found { expression: ex, combination });
         }
-        if let ExprKind::Closure(closure) = expression.kind {
+        if let ExprKind::Closure(closure) = ex.kind {
             // A nested closure shares the typeck results of the fold's closure.
-            self.visit_expr(self.cx.tcx.hir_body(closure.body).value);
+            self.visit_expr(self.context.tcx.hir_body(closure.body).value);
         } else {
-            intravisit::walk_expr(self, expression);
+            intravisit::walk_expr(self, ex);
         }
     }
 }
@@ -396,19 +422,21 @@ impl<'tcx> Visitor<'tcx> for AdditionFinder<'_, 'tcx> {
 /// operand rule found in `body`, is a difference that is only compared, and the closure only
 /// selects one of its inputs (`is_selection`). An addition is never exempt.
 fn is_exempt_selection<'tcx>(
-    cx: &LateContext<'tcx>,
+    context: &LateContext<'tcx>,
     body: &'tcx Body<'tcx>,
     sums: &[Found<'tcx>],
 ) -> bool {
     assert!(!sums.is_empty(), "the exemption applies only to a closure the operand rule reports");
     sums.iter().all(|sum| {
-        sum.combination == Combination::Difference && is_compared_sum(cx.tcx, body, sum.expression)
-    }) && is_selection(cx, body)
+        sum.combination == Combination::Difference
+            && is_compared_sum(context.tcx, body, sum.expression)
+    }) && is_selection(context, body)
 }
 
-/// Upper bound on the return positions that `is_selection` checks. A closure past it is not a
-/// selection, so it is reported.
-const SELECTION_EXPRESSIONS_MAX: u32 = 10_000;
+/// Upper bound on the nodes that `is_selection` walks, far above the handful in a selection
+/// written by hand. A closure whose walk reaches it, 64 nodes or more, is not a selection, so
+/// it is reported.
+const SELECTION_EXPRESSIONS_MAX: u32 = 64;
 
 /// True if the closure with body `body` only selects one of its inputs, as a maximum,
 /// minimum, argmin or argmax does.
@@ -421,13 +449,13 @@ const SELECTION_EXPRESSIONS_MAX: u32 = 10_000;
 /// to a parameter binding (`best = value`): it contains no nested closure, no compound
 /// assignment, no other assignment, no `&mut` borrow (written or added by autoref), and no
 /// call of a function or method that takes a `&mut` argument.
-fn is_selection<'tcx>(cx: &LateContext<'tcx>, body: &'tcx Body<'tcx>) -> bool {
+fn is_selection<'tcx>(context: &LateContext<'tcx>, body: &'tcx Body<'tcx>) -> bool {
     assert!(!body.params.is_empty(), "the function of a fold takes at least the accumulator");
     let mut parameters = FxHashSet::default();
     for parameter in body.params {
         parameters.extend(bindings(parameter.pat));
     }
-    let mut exits = ExitFinder { cx, parameters: &parameters, exits: Vec::new(), clean: true };
+    let mut exits = ExitFinder { context, parameters: &parameters, exits: Vec::new(), clean: true };
     exits.visit_expr(body.value);
     if !exits.clean {
         return false;
@@ -448,7 +476,7 @@ fn is_selection<'tcx>(cx: &LateContext<'tcx>, body: &'tcx Body<'tcx>) -> bool {
             ExprKind::Match(_, arms, _) => pending.extend(arms.iter().map(|arm| arm.body)),
             ExprKind::Tup(elements) => pending.extend(elements),
             ExprKind::Struct(_, fields, _) => pending.extend(fields.iter().map(|field| field.expr)),
-            ExprKind::Call(function, arguments) if is_constructor(cx, function) => {
+            ExprKind::Call(function, arguments) if is_constructor(context, function) => {
                 pending.extend(arguments);
             }
             // A `return`, a `break` and a loop diverge or take their value from a `return` or
@@ -463,11 +491,11 @@ fn is_selection<'tcx>(cx: &LateContext<'tcx>, body: &'tcx Body<'tcx>) -> bool {
 
 /// True if `function`, the callee of a call, is the constructor of a tuple struct or of an
 /// enum variant, such as `Some`.
-fn is_constructor(cx: &LateContext<'_>, function: &Expr<'_>) -> bool {
+fn is_constructor(context: &LateContext<'_>, function: &Expr<'_>) -> bool {
     matches!(
         function.kind,
         ExprKind::Path(ref path)
-            if matches!(cx.qpath_res(path, function.hir_id), Res::Def(DefKind::Ctor(..), _))
+            if matches!(context.qpath_res(path, function.hir_id), Res::Def(DefKind::Ctor(..), _))
     )
 }
 
@@ -481,8 +509,8 @@ fn takes_mutable_reference(tcx: TyCtxt<'_>, function: DefId) -> bool {
 
 /// True if typeck adds a mutable borrow to `expression`, as autoref does for
 /// `value.sub_assign(total)`.
-fn is_mutably_adjusted(cx: &LateContext<'_>, expression: &Expr<'_>) -> bool {
-    cx.typeck_results().expr_adjustments(expression).iter().any(|adjustment| {
+fn is_mutably_adjusted(context: &LateContext<'_>, expression: &Expr<'_>) -> bool {
+    context.typeck_results().expr_adjustments(expression).iter().any(|adjustment| {
         matches!(
             adjustment.kind,
             Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Mut { .. }))
@@ -499,7 +527,7 @@ fn is_mutably_adjusted(cx: &LateContext<'_>, expression: &Expr<'_>) -> bool {
 /// Collects the `return` and `break` values of a closure, and finds what a selection may not
 /// contain: anything that can change a value other than `parameter = parameter`.
 struct ExitFinder<'a, 'tcx> {
-    cx: &'a LateContext<'tcx>,
+    context: &'a LateContext<'tcx>,
     parameters: &'a FxHashSet<HirId>,
     exits: Vec<&'tcx Expr<'tcx>>,
     /// False once a nested closure, a compound assignment, an assignment other than of a
@@ -511,7 +539,7 @@ struct ExitFinder<'a, 'tcx> {
 impl<'tcx> ExitFinder<'_, 'tcx> {
     /// True if `expression` may change a value in a way a selection may not.
     fn mutates(&self, expression: &'tcx Expr<'tcx>) -> bool {
-        let cx = self.cx;
+        let context = self.context;
         let changes = match expression.kind {
             ExprKind::AssignOp(..)
             | ExprKind::Closure(..)
@@ -520,10 +548,10 @@ impl<'tcx> ExitFinder<'_, 'tcx> {
                 !(is_path_to(self.parameters, target) && is_path_to(self.parameters, value))
             }
             ExprKind::Call(function, _) => match function.kind {
-                ExprKind::Path(ref path) => match cx.qpath_res(path, function.hir_id) {
+                ExprKind::Path(ref path) => match context.qpath_res(path, function.hir_id) {
                     Res::Def(DefKind::Ctor(..), _) => false,
                     Res::Def(DefKind::AssocFn | DefKind::Fn, callee) => {
-                        takes_mutable_reference(cx.tcx, callee)
+                        takes_mutable_reference(context.tcx, callee)
                     }
                     // A call of a local closure or of anything else unresolved may change
                     // anything.
@@ -531,28 +559,27 @@ impl<'tcx> ExitFinder<'_, 'tcx> {
                 },
                 _ => true,
             },
-            ExprKind::MethodCall(..) => cx
+            ExprKind::MethodCall(..) => context
                 .typeck_results()
                 .type_dependent_def_id(expression.hir_id)
-                .is_none_or(|method| takes_mutable_reference(cx.tcx, method)),
+                .is_none_or(|method| takes_mutable_reference(context.tcx, method)),
             _ => false,
         };
-        changes || is_mutably_adjusted(cx, expression)
+        changes || is_mutably_adjusted(context, expression)
     }
 }
 
 impl<'tcx> Visitor<'tcx> for ExitFinder<'_, 'tcx> {
-    fn visit_expr(&mut self, expression: &'tcx Expr<'tcx>) {
-        if let ExprKind::Ret(Some(value)) | ExprKind::Break(_, Some(value)) = expression.kind {
+    fn visit_expr(&mut self, ex: &'tcx Expr<'tcx>) {
+        if let ExprKind::Ret(Some(value)) | ExprKind::Break(_, Some(value)) = ex.kind {
             self.exits.push(value);
         }
-        if self.mutates(expression) {
+        if self.mutates(ex) {
             self.clean = false;
         }
-        // A nested closure is not entered: it already rules the selection out.
-        if !matches!(expression.kind, ExprKind::Closure(..)) {
-            intravisit::walk_expr(self, expression);
-        }
+        // The walk does not enter the body of a nested closure, which already rules the
+        // selection out.
+        intravisit::walk_expr(self, ex);
     }
 }
 
@@ -619,19 +646,19 @@ struct ReadFinder<'tcx> {
 }
 
 impl<'tcx> Visitor<'tcx> for ReadFinder<'tcx> {
-    fn visit_expr(&mut self, expression: &'tcx Expr<'tcx>) {
-        if let ExprKind::Path(QPath::Resolved(None, path)) = expression.kind
+    fn visit_expr(&mut self, ex: &'tcx Expr<'tcx>) {
+        if let ExprKind::Path(QPath::Resolved(None, path)) = ex.kind
             && path.res == Res::Local(self.binding)
         {
-            self.reads.push(expression);
+            self.reads.push(ex);
         }
-        intravisit::walk_expr(self, expression);
+        intravisit::walk_expr(self, ex);
     }
 }
 
 /// The function that `path`, the callee of a call, resolves to.
-fn callee_def_id(cx: &LateContext<'_>, path: &QPath<'_>, id: HirId) -> Option<DefId> {
-    match cx.qpath_res(path, id) {
+fn callee_def_id(context: &LateContext<'_>, path: &QPath<'_>, hir_id: HirId) -> Option<DefId> {
+    match context.qpath_res(path, hir_id) {
         Res::Def(DefKind::AssocFn | DefKind::Fn, function) => Some(function),
         _ => None,
     }
@@ -639,20 +666,26 @@ fn callee_def_id(cx: &LateContext<'_>, path: &QPath<'_>, id: HirId) -> Option<De
 
 /// True inside `#[cfg(test)]` items and `#[test]` functions, and everywhere in an integration
 /// test.
-fn is_test_code(tcx: TyCtxt<'_>, id: HirId) -> bool {
-    is_in_test(tcx, id) || is_integration_test_crate(tcx)
+fn is_test_code(tcx: TyCtxt<'_>, hir_id: HirId) -> bool {
+    is_in_test(tcx, hir_id) || is_integration_test_crate(tcx)
 }
 
 /// True if the crate being compiled is a test harness whose root file lies in the package's
 /// `tests/` directory.
 fn is_integration_test_crate(tcx: TyCtxt<'_>) -> bool {
     let session = tcx.sess;
-    let (Some(package_root), Some(crate_root)) =
-        (std::env::var_os(PACKAGE_ROOT_VARIABLE), session.io.input.opt_path())
-    else {
+    let package_root = std::env::var_os(PACKAGE_ROOT_VARIABLE);
+    session.opts.test
+        && is_integration_test_root(package_root.as_deref(), session.io.input.opt_path())
+}
+
+/// True if the package root and the crate's root file are both known, and the root file lies
+/// in the package's `tests/` directory. Without either, the crate is no integration test.
+fn is_integration_test_root(package_root: Option<&OsStr>, crate_root: Option<&Path>) -> bool {
+    let (Some(package_root), Some(crate_root)) = (package_root, crate_root) else {
         return false;
     };
-    session.opts.test && is_integration_test_path(Path::new(&package_root), crate_root)
+    is_integration_test_path(Path::new(package_root), crate_root)
 }
 
 /// True if `crate_root` lies in the `tests/` directory directly below `package_root`. A
@@ -669,9 +702,10 @@ fn is_integration_test_path(package_root: &Path, crate_root: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
     use std::path::Path;
 
-    use super::is_integration_test_path;
+    use super::{is_integration_test_path, is_integration_test_root};
 
     // Goal: only a crate root in `tests/` directly below the package root is an integration
     // test; sources, benches and a `tests` directory further down or further up are not.
@@ -688,5 +722,21 @@ mod tests {
         assert!(!is_test("/work/nami/crates/base/tests/index.rs"), "another package");
         let nested = Path::new("/work/tests/demo");
         assert!(!is_integration_test_path(nested, Path::new("/work/tests/demo/src/lib.rs")));
+    }
+
+    // Goal: a crate is an integration test only when both its package root and its root file are
+    // known and the root file is a path: without `CARGO_MANIFEST_DIR`, or compiled from standard
+    // input, or with an empty root file, it is linted like library code.
+    #[test]
+    fn integration_tests_need_both_roots() {
+        let package = OsStr::new("/work/nami/crates/solver");
+        let root_file = Path::new("/work/nami/crates/solver/tests/advection.rs");
+        assert!(is_integration_test_root(Some(package), Some(root_file)), "both are known");
+        assert!(!is_integration_test_root(None, Some(root_file)), "no package root");
+        assert!(!is_integration_test_root(Some(package), None), "no root file");
+        assert!(
+            !is_integration_test_root(Some(package), Some(Path::new(""))),
+            "an empty root file"
+        );
     }
 }

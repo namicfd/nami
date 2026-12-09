@@ -1,0 +1,31 @@
+error: `cfg!` gates code on `test` inside a function body or a `const` or `static` that is not test code, so the code that a test runs is not the code that ships; move what differs into a parameter that the test passes, or into test code
+  --> $DIR/test_gate_malformed_cfg.rs:7:5
+   |
+LL |     cfg!(test)
+   |     ^^^^^^^^^^
+   |
+   = note: `#[deny(nami_test_gate_in_body)]` on by default
+
+error[E0805]: malformed `cfg` attribute input
+  --> $DIR/test_gate_malformed_cfg.rs:5:3
+   |
+LL | #[cfg(test, unix)]
+   |   ^^^------------
+   |      |
+   |      expected a single argument here
+   |
+   = note: for more information, visit <https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute>
+help: if the function should be enabled when all these predicates are, wrap them in `all`
+   |
+LL - #[cfg(test, unix)]
+LL + #[cfg(all(test, unix))]
+   |
+help: alternately, if the function should be enabled when any of these predicates are, wrap them in `any`
+   |
+LL - #[cfg(test, unix)]
+LL + #[cfg(any(test, unix))]
+   |
+
+error: aborting due to 2 previous errors
+
+For more information about this error, try `rustc --explain E0805`.

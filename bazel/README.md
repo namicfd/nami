@@ -23,7 +23,8 @@ build step and test result by its declared inputs, so it reruns only what an edi
   checkouts, moves them; in the agents' sandbox, `NAMI_AGENT_SANDBOX=1`, a cache in RAM
   is refused); at most
   `NAMI_BAZEL_JOBS` cores (8), a server that exits after 15 minutes idle
-  (`--max_idle_secs=900`), and mold as the linker where installed. Plain `bazel` works too, with your own `~/.bazelrc`.
+  (`--max_idle_secs=900`). It sets no linker: the build links with the pinned C toolchain
+  (`@c_toolchain`), whatever the machine's cargo uses. Plain `bazel` works too, with your own `~/.bazelrc`.
 - **`bazel/sweep.sh [--delete] <cache>...`** lists, and with `--delete` removes, the output
   bases under `<cache>/out` whose checkout no longer exists; `--delete` runs outside the sandbox.
 - Nothing else: Bazel downloads the Rust toolchains, every crate and the tools, each pinned by
@@ -38,7 +39,7 @@ Each `just` recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just check` | `bazel test //... --config=check` (it also runs cargo deny) |
 | `just check dylint` (the stop hook) | `bazel/check.sh` |
 | `just fmt-check` | `bazel test //:fmt_check` and `bazel build //... --config=rustfmt` |
-| `just clippy` | `bazel build //... --config=clippy` |
+| `just clippy` | `bazel build //... --config=clippy`, and for `lints/` `bazel build --config=dylint -- //lints:clippy` |
 | `just tidy` | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
 | `just test` | `bazel test //...` |
 | `just test-checked` | `bazel test //... --config=release-checked` |
@@ -64,7 +65,8 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/cargo_package.bzl` | The macro that makes a package's targets as cargo finds them |
 | `bazel/hermetic.sh` | The hermetic environment every test wrapper sources: the base, the pinned tools, the scratch directory and the copy (ADR-20261206-1406) |
 | `bazel/crate_test.sh` | The wrapper of a crate's unit, integration and doc tests |
-| `bazel/debs.bzl` | `deb_tree`: pinned Ubuntu packages, fetched and extracted into one tree |
+| `bazel/debs.bzl` | `deb_tree`: pinned Ubuntu packages, fetched and extracted into one tree; `deb_c_toolchain`: the C toolchain of such packages, whose `toolchain` target `bazel/BUILD.bazel` defines and `MODULE.bazel` registers |
+| `bazel/c_tool.sh` | Each tool of that C toolchain, as `bin/<tool>`: the pinned gcc and binutils over the packages' own libraries and sysroot |
 | `bazel/rust_tools.bzl` | `rustup_toolchains`: rules_rust's toolchains laid out for a rustup home |
 | `bazel/xtask.bzl`, `bazel/xtask_test.sh` | xtask's tests, each run over its declared files with the pinned tools |
 | `bazel/checks.bzl`, `bazel/checkout_test.sh` | Tidy's three parts, `xtask fmt --check` and cargo deny as tests |
@@ -125,7 +127,8 @@ reach a doc example. taskui has no doc example, and `taskui_has_no_doc_example`
 (`xtask/tests/bazel_hermetic.rs`) keeps it so: it fails on what rustdoc could run as one (a
 fenced or indented code block in a line doc comment, a block doc comment, or an attribute that
 sets `doc`, also inside `cfg_attr` and split over lines), which would render with the host's
-driver and fonts, until #625 gives the doc test the pinned ones.
+driver and fonts, until #625 gives the doc test the pinned ones (ADR-20261207-0215,
+Consequences).
 
 A build script's output reaches the library, the binary and the integration tests, as cargo's
 does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
@@ -340,8 +343,10 @@ or a pin changes:
 
 - **A fresh scratch directory** below `/tmp`, never below the output base, which may lie below a
   home or a checkout: it holds the copy of the checkout, `CARGO_HOME`, `RUSTUP_HOME` and
-  `TMPDIR`. The wrapper fails if a parent directory of it holds a `.cargo/config` or
-  `.cargo/config.toml`, which cargo would read, and names the file.
+  `TMPDIR`, a symbolic link to the directory `real-tmp` beside it, as macOS's `/var` is to
+  `/private/var`, so that a test that compares a path with the same path resolved fails here.
+  The wrapper fails if a parent directory of it holds a `.cargo/config` or `.cargo/config.toml`,
+  which cargo would read, and names the file.
 - **No variable of the host's environment:** the test starts from `env -i` with `PATH`, an
   empty `HOME` below `TEST_TMPDIR`, the homes above, Bazel's `TEST_*` variables, and the
   variables each pinned tool needs to find its own files.
@@ -355,7 +360,7 @@ or a pin changes:
     checks; on macOS the base is the image's BSD programs and bash 3.2, and also git;
   - on Linux, git, from the Ubuntu packages of `@test_tools` (`bazel/debs.bzl`), with the
     libraries it needs beyond glibc. Its http, ftp and imap helpers, which load libcurl, are
-    left out, so git over those fails. On macOS git is the image's, a known gap (#606);
+    left out, so git over those fails. On macOS git is the image's, a known gap (#606; ADR-20261206-1406, point 5);
   - rustup 1.29.3 (`@rustup`, `@rustup_macos`) and its proxies (`cargo`, `rustc`, `rustfmt`,
     `cargo-clippy` and the rest), over a rustup home whose only toolchains are the two that
     rules_rust pins for the host, 1.100.0 (the default) and nightly-2026-08-20
@@ -363,16 +368,21 @@ or a pin changes:
     install another: `RUSTUP_AUTO_INSTALL=0`, and its download addresses do not resolve;
   - cargo-nextest (`@cargo_nextest`, `@cargo_nextest_macos`);
   - for `task_passes` alone, whose nextest links a fixture crate, `cc`. On Linux it is the
-    compiler of Bazel's C toolchain, the host's gcc, which the build links every crate with: a
-    known gap, which the task `hermetic-c-toolchain` closes by pinning gcc, binutils and
-    libc6-dev for the build and the tests together. On macOS it is the image's
+    gcc of the pinned C toolchain, `@c_toolchain`'s `bin/gcc`, which the build links every
+    crate with (see Pins). On macOS it is the image's
     `/usr/bin/clang`, since rules_cc's compiler there is a relative path to a wrapper script
-    that the test's files do not hold: a known gap (#617). The wrapper fails when the compiler
+    that the test's files do not hold: a known gap (#617; ADR-20261206-1406, point 4). The wrapper fails when the compiler
     is no executable file.
 
 `unit_test` runs all but 6 unit tests over the tooling files, never crate code;
 `unit_test_tree` runs those 6, which read the whole checkout. `xtask/tests/bazel_hermetic.rs`
-tests the wrappers themselves, with fake trees and links to only base programs on `PATH`.
+tests the wrappers themselves, on Linux, with fake trees and links to only base programs on
+`PATH`. On Linux and macOS it also holds the guard of ADR-20261207-0215,
+`no_test_reads_the_host_environment`: no rule, flag or tag lets a test read the host's
+environment or leave the sandbox, `.bazelrc`'s `--test_tag_filters=-run_by_wrapper` stays, and
+every test runs through one of the wrappers. Its data is the whole checkout (`//:checkout`),
+`docs/` and `.claude/` included, where Bazel would load a package too, so that it reads a new
+Starlark file, script or workflow without an edit of `xtask/BUILD.bazel`.
 
 ## dylint
 
@@ -382,6 +392,15 @@ place). The whole build switches to nightly-2026-08-20 with rustc-dev, because t
 that nightly's rustc. The library is an input of every check, so a lint change reruns all of
 them, which `cargo xtask dylint` needs a fingerprint for (ADR-0018). taskui is left out, as
 `just dylint` leaves it out.
+
+`--config=dylint` also passes `-Dwarnings` to clippy, so that `//lints:clippy`, which
+`bazel/check.sh` and `bazel/check-full.sh` build in their dylint step, runs clippy on the
+library and on its test code (`:nami_lints_test_code`, a `manual` `rust_library` of the same
+sources compiled with `--test`, which no `bazel test` runs), with the `[lints]` table of
+`lints/Cargo.toml`, as `just clippy` does in `lints/`. The test code needs `dylint_testing`, so
+`MODULE.bazel` gives `dylint` its `__driver_from_crates_io` feature, with which its build script
+skips its check for a `../driver` directory, and `dylint_testing` the `RUSTUP_TOOLCHAIN` it
+reads at compile time.
 
 `dylint_driver`'s build script clones rust-clippy to list the symbols clippy_utils adds for the
 nightly. For a pinned nightly its output is fixed: it is checked in as
@@ -402,6 +421,7 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | cargo-nextest | `MODULE.bazel` (`cargo_nextest`, `cargo_nextest_macos`) | each release URL (macOS's is `universal-apple-darwin`), the version `.github/actions/setup` installs; the release publishes no sha256, so download the archive twice, check that both sha256s agree, and pin that one |
 | git and its libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `test_tools`) | a newer snapshot, then each package's `Filename` and `SHA256` from that snapshot's `dists/noble-updates/main/binary-amd64/Packages.xz` (or `noble`'s, `noble-security`'s); a library git newly loads (`readelf -d`, `NEEDED`) gets a package of its own |
 | taskui's driver, fonts and their libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `taskui_tools`) | as for git; the packages are the Depends closure of `mesa-vulkan-drivers`, `libvulkan1`, `libegl1`, `libglvnd0` and `fonts-dejavu-core` but `libc6`, each at its highest version in the snapshot, and `libegl-dev` alone for its link `libEGL.so`; the tree's own `lvp_icd.json` (`files`) copies `api_version` from the new package's `usr/share/vulkan/icd.d/lvp_icd.json`; a driver or layer that a new `mesa-vulkan-drivers` adds is excluded by name |
+| The C toolchain: gcc, binutils and the C library | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `c_toolchain`) | as for git; `packages` are the Depends closure of `gcc-13` and `binutils` but `libc6`, `sysroot_packages` that of `libc6-dev` less those, each at its highest version in the snapshot; a new gcc major version changes the `-13` in `bazel/c_tool.sh` |
 | git dependencies | `Cargo.lock` (commit) | through cargo, as above |
 
 ## What stays on cargo
@@ -417,13 +437,29 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 ## Known limits
 
-- **Not hermetic:** taskui's doc test, which gets none of the pinned driver and fonts (#625):
-  `taskui_has_no_doc_example` keeps taskui free of anything rustdoc could run as a doc example
-  instead. Also the git fetches of `@crate_sources` (the host's `git`; integrity
-  from the commit hash), `task_passes`'s `cc` and every Rust link action of the build (the
-  host's gcc, binutils and C library files, until the task `hermetic-c-toolchain`), the base,
-  which comes from the machine (`bazel/hermetic.sh`), and on macOS the image's git (#606) and
-  the image's clang as `task_passes`'s `cc` (#617).
+- **Not hermetic** (ADR-20261207-0215, Consequences): taskui's doc test, which gets none of the
+  pinned driver and fonts (#625): `taskui_has_no_doc_example` keeps taskui free of anything
+  rustdoc could run as a doc example instead. Also the git fetches of `@crate_sources` (the
+  host's `git`; integrity from the commit hash), the base, which comes from the machine
+  (`bazel/hermetic.sh`), and on macOS the image's git (#606; ADR-20261206-1406, point 5) and
+  the image's C toolchain, which rules_cc detects there, clang as `task_passes`'s `cc`
+  included (#617; ADR-20261206-1406, point 4).
+- **The C toolchain on Linux runs the base and loads glibc.** `bazel/c_tool.sh`, the pinned
+  gcc's and binutils' wrapper, runs the base's `env`, `bash` and `realpath`, which load
+  libraries of the host's; gcc, collect2, `as` and `ld` load the packages' own libraries
+  and, of the host's, only glibc. What a link reads, start files and C library included, is
+  the tree's. A build script that probes the machine (`pkg-config`) still finds what the
+  machine has, as before.
+- **The guard reads text.** `no_test_reads_the_host_environment` (ADR-20261207-0215) scans the
+  Starlark files (`*.bzl`, `BUILD.bazel`, `BUILD`), the bazelrcs (`.bazelrc`, `*.bazelrc`), the
+  scripts here and below `.github/`, the `justfile`, the workflows and the composite actions,
+  so a form assembled from pieces gets past it: a tag or flag built by concatenation, a rule
+  loaded under another name, a wrapper's label in a variable, a package reached through a link
+  to a directory. Each takes a deliberate act (ADR-20261202-1638). A `rust_test` or
+  `rust_doc_test` counts as wrapped when its file also defines an `sh_test` that runs a
+  wrapper; the guard does not check that this wrapper runs it. Flags that no checked-in file
+  holds, on a command line, in `.bazelrc.local` or in `~/.bazelrc`, are the machine's, and the
+  guard does not see them.
 - **taskui's tests still read two host directories of the Vulkan loader:** it lists the
   manifests in `/etc/vulkan/implicit_layer.d`, which its version, 1.3.275, has no variable to
   move, and reads `/etc/vulkan/loader_settings.d/vk_loader_settings.json` if it exists.
@@ -435,8 +471,8 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
   Ubuntu 24.04's fails to start.
 - **Bazel's test runner keeps Bazel's `PATH`.** Its own scripts (`test-setup.sh`,
   `generate-xml.sh`) need `bash` and coreutils; the wrappers give the test program its own
-  `PATH` (ADR-20261206-1406). A test rule written without a wrapper is caught in review until
-  the task `hermetic-guard` adds a check.
+  `PATH` (ADR-20261206-1406). A test rule written without a wrapper fails
+  `no_test_reads_the_host_environment` (ADR-20261207-0215, point 3).
 - **crate_universe re-resolves** all three crate sets when `MODULE.bazel`'s `crate` tags change
   (about three minutes, with network). Its cargo fetches git dependencies with libgit2, which
   failed once here with an SSL error on wgpu and left a broken git database in its cargo home
@@ -463,7 +499,9 @@ was 4 to 23; one run that started at 34 was taken again).
 
 Cargo reruns every check every time; its floor is tidy and nextest themselves. A docs edit
 leaves `tidy_sources` and `tidy_documents` cached (the file is in neither), and a crate edit
-leaves `tidy_documents` cached. Before the hermetic environment, the first row reran
+leaves `tidy_documents` cached. The table predates the guard of ADR-20261207-0215: since then
+`bazel_hermetic` reads the whole checkout, so a crate or docs edit reruns it too, which takes
+about a second. Before the hermetic environment, the first row reran
 `task_passes_rustup`, which was never cached. On 2026-12-04, `bazel/check-full.sh`, warm, took
 11 s for check and deny and 2 s for dylint; release-checked from cold, 181 s. A fresh output
 base resolves the crates and fetches the toolchains first: about half a minute with warm shared

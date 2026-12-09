@@ -10,24 +10,60 @@
 //!   of the caller's `PATH` or environment reaches it;
 //! - rustup's and cargo's homes lie below the scratch directory, and the wrapper fails, naming the
 //!   file, when a cargo configuration lies above it;
+//! - `TMPDIR` is a symbolic link to a directory, as on macOS, so that a test that compares a path
+//!   with the same path resolved fails before the merge;
 //! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base;
+//! - on Linux, the build and a test that links get the pinned C toolchain, and no C toolchain of
+//!   the host's is detected: `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
 //! - `cargo_package.bzl` gives taskui's tests, on Linux, the environment that loads the pinned
 //!   lavapipe driver and fonts, and no other package's tests get it: read as text; taskui's doc
 //!   test, which cannot get it, has nothing that rustdoc could run as a doc example: no fenced or
-//!   indented code block in a line doc comment, no block doc comment, no attribute that sets `doc`.
+//!   indented code block in a line doc comment, no block doc comment, no attribute that sets `doc`;
+//! - no Bazel test reads the host's environment (ADR-20261207-0215): every `*.bzl`, `BUILD.bazel`
+//!   and `BUILD` file, every bazelrc (`.bazelrc` and `*.bazelrc`), the scripts in `bazel/` and
+//!   below `.github/`, the `justfile`, the workflows and the composite actions, read as text, hold
+//!   no `env_inherit`, no tag that lets a test leave the sandbox or a cache, no `local = True`, no
+//!   `PATH` set in Starlark, no `--test_env`, `--action_env` or `--host_action_env` that passes a
+//!   host variable through or names `PATH` or `HOME`, no `--test_tag_filters` without
+//!   `-run_by_wrapper`, no strategy flag set to `local` or `standalone`, no
+//!   `--modify_execution_info` that adds a banned tag, no `--incompatible_strict_action_env` turned
+//!   off, no macro named `sh_test`, `rust_test` or `rust_doc_test`, no test-rule-named macro that
+//!   forwards to `native.<its name>`, and no test that runs no hermetic wrapper. `.bazelrc` keeps
+//!   `test --test_tag_filters=-run_by_wrapper`, and a bazelrc's `import` or a `--bazelrc` flag
+//!   names only a bazelrc the guard reads, or `.bazelrc.local`. The guard's checker is shown to
+//!   fire on each of those forms, planted. It reads `docs/` and `.claude/` too, where Bazel would
+//!   load a package as well, but not the agents' worktrees in `.claude/worktrees`.
 //!
-//! This test runs on Linux, with its pinned trees. On macOS the Bazel gate runs the wrappers
-//! themselves (ADR-20261206-1406, point 5).
-#![cfg(target_os = "linux")]
+//! The guard reads text, so a form assembled from pieces gets past it: a tag or a flag built by
+//! concatenation or `format`, a rule loaded under another name, a wrapper's label held in a
+//! variable, a package reached through a link to a directory, which the guard does not follow.
+//! Building one is a deliberate act, not an honest mistake (ADR-20261202-1638), so
+//! these are known limits. A `rust_test` or `rust_doc_test` counts as wrapped when its file
+//! also defines an `sh_test` that runs a wrapper; the guard does not check that this wrapper runs
+//! that test. Flags that no checked-in file holds, typed on a command line or in a bazelrc of a
+//! home directory or of the machine (`.bazelrc.local`, `~/.bazelrc`), are the machine's, not the
+//! checkout's: the guard does not see them.
+//!
+//! The wrappers' tests run on Linux, with its pinned trees; on macOS the Bazel gate runs the
+//! wrappers themselves (ADR-20261206-1406, point 5). The tests that read text run on both.
 
+#[cfg(target_os = "linux")]
 use std::ffi::OsString;
+use std::fs;
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
+#[cfg(target_os = "linux")]
 use std::process::{Command, Output};
+#[cfg(target_os = "linux")]
 use std::time::{Duration, SystemTime};
-use std::{env, fs, process};
+#[cfg(target_os = "linux")]
+use std::{env, process};
 
 /// The file that lists the base programs and builds the environment.
+#[cfg(target_os = "linux")]
 const HERMETIC: &str = "bazel/hermetic.sh";
 
 /// The macro that defines each package's tests, and taskui's test environment.
@@ -39,6 +75,7 @@ const TASKUI_SOURCES: &str = "apps/taskui/src";
 /// The fake test, which serves as the test binary and the xtask binary alike. It lists one test,
 /// and the test records where it ran, its arguments, a copy of its working directory, its
 /// variables, where each program resolves and every cargo configuration cargo would read.
+#[cfg(target_os = "linux")]
 const FAKE_TEST: &str = r#"
 if [[ "${1:-}" == --list ]]; then
   echo "copies: test"
@@ -48,11 +85,13 @@ printf '%s\n' "$PWD" > "$TEST_TMPDIR/ran-in"
 printf '%s\n' "$*" > "$TEST_TMPDIR/arguments"
 cp -a "$PWD" "$TEST_TMPDIR/seen"
 {
-  for variable in PATH HOME RUSTUP_HOME CARGO_HOME RUSTC_WRAPPER NAMI_DECOY; do
+  for variable in PATH HOME TMPDIR RUSTUP_HOME CARGO_HOME RUSTC_WRAPPER NAMI_DECOY; do
     if [[ -v "$variable" ]]; then
       printf '%s=%s\n' "$variable" "${!variable}"
     fi
   done
+  printf 'tmpdir-is-link=%s\n' "$([[ -L "$TMPDIR" ]] && echo yes || echo no)"
+  printf 'tmpdir-resolved=%s\n' "$(cd "$TMPDIR" && pwd -P)"
   for program in git openssl bash cpio cargo rustfmt rustup cargo-nextest; do
     printf 'program:%s=%s\n' "$program" "$(command -v "$program")"
   done
@@ -75,19 +114,24 @@ echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 "#;
 
 /// The fake crate test, for an empty `PATH`: only bash's builtins.
+#[cfg(target_os = "linux")]
 const FAKE_CRATE_TEST: &str = r#"
 printf 'PATH=%s\nprogram:sed=%s\n' "$PATH" "$(command -v sed)" > "$TEST_TMPDIR/record"
 "#;
 
 /// The fake test binary, the fake xtask binary and the fake crate test, relative to the
 /// runfiles.
+#[cfg(target_os = "linux")]
 const TEST_BINARY: &str = "xtask/fake_test";
+#[cfg(target_os = "linux")]
 const XTASK_BINARY: &str = "xtask/xtask";
+#[cfg(target_os = "linux")]
 const CRATE_TEST: &str = "crate/fake_test";
 
 /// The declared data of the fake runfiles tree, besides `bazel/hermetic.sh`, which links to the
 /// checkout's. Bazel's runfiles are symlinks: `linked/data.txt` links to a file and `tree` to a
 /// directory outside the tree, whose `tree/deep` is read-only.
+#[cfg(target_os = "linux")]
 const DECLARED: &[&str] = &[
     "Cargo.toml",
     "bazel/run.sh",
@@ -100,18 +144,21 @@ const DECLARED: &[&str] = &[
 ];
 
 /// Every file of the fake tree but `bazel/hermetic.sh` has this modification time, long past.
+#[cfg(target_os = "linux")]
 const MODIFIED_SECONDS: u64 = 1_000_000_000;
 
 /// The most directories a walk of a scratch tree visits.
 const WALK_DIRECTORIES_MAX: u32 = 64;
 
 /// The fake toolchain in the fake rustup home.
+#[cfg(target_os = "linux")]
 const TOOLCHAIN: &str = "1.0.0-x86_64-unknown-linux-gnu";
 
 // Goal: both wrappers copy every declared file, dereferenced and with its mode and time, and run
 // the fake test in the copy below the scratch parent, with no program on `PATH` but links to the
 // base programs.
 #[test]
+#[cfg(target_os = "linux")]
 fn the_wrappers_copy_with_only_the_base_programs() {
     let fake = Fake::new("copy");
     let parent = fake.scratch_parent("parent");
@@ -138,8 +185,10 @@ fn the_wrappers_copy_with_only_the_base_programs() {
 
 // Goal: the test's `PATH` is exactly the wrapper's one directory below `$TEST_TMPDIR`: git
 // resolves into the pinned tree, bash to the base's, and neither the caller's decoys nor its
-// variables reach the test; `HOME` is empty, below `$TEST_TMPDIR`.
+// variables reach the test; `HOME` is empty, below `$TEST_TMPDIR`; `TMPDIR` is a symbolic
+// link to a directory.
 #[test]
+#[cfg(target_os = "linux")]
 fn a_test_sees_only_the_pinned_tools_and_the_base() {
     let fake = Fake::new("pinned");
     let decoys = fake.scratch.join("decoys");
@@ -167,6 +216,11 @@ fn a_test_sees_only_the_pinned_tools_and_the_base() {
     let home = Path::new(record.value("HOME").expect("HOME is set"));
     assert!(home.starts_with(test_tmpdir), "HOME {} is below TEST_TMPDIR", home.display());
     assert_eq!(record.value("home-entries"), Some("0"), "HOME is empty");
+    let tmpdir = record.value("TMPDIR").expect("TMPDIR is set");
+    assert_eq!(record.value("tmpdir-is-link"), Some("yes"), "TMPDIR {tmpdir} is a link");
+    let resolved = record.value("tmpdir-resolved").expect("TMPDIR resolves");
+    assert!(!resolved.is_empty(), "TMPDIR {tmpdir} resolves to a directory");
+    assert_ne!(resolved, tmpdir, "TMPDIR resolves to another path than its own");
     fake.remove();
 }
 
@@ -174,6 +228,7 @@ fn a_test_sees_only_the_pinned_tools_and_the_base() {
 // homes lie below the wrapper's scratch directory, the rustup home holds the pinned toolchain,
 // and the caller's RUSTC_WRAPPER and homes do not reach the test.
 #[test]
+#[cfg(target_os = "linux")]
 fn rust_tools_come_from_the_pinned_toolchains() {
     let fake = Fake::new("rust");
     let parent = fake.scratch_parent("parent");
@@ -213,6 +268,7 @@ fn rust_tools_come_from_the_pinned_toolchains() {
 // below its own scratch parent; and a scratch parent below such a configuration fails, naming it.
 // Nothing is written outside this test's own scratch directory.
 #[test]
+#[cfg(target_os = "linux")]
 fn no_cargo_configuration_from_the_host_reaches_a_test() {
     let fake = Fake::new("configuration");
     let host = fake.scratch.join("host");
@@ -244,6 +300,7 @@ fn no_cargo_configuration_from_the_host_reaches_a_test() {
 // Goal: a declared file whose link points nowhere fails both wrappers, naming it, instead of
 // being left out of the copy.
 #[test]
+#[cfg(target_os = "linux")]
 fn a_declared_link_that_points_nowhere_fails() {
     let fake = Fake::new("dangling");
     let gone = fake.runfiles.join("docs/gone.md");
@@ -266,6 +323,7 @@ fn a_declared_link_that_points_nowhere_fails() {
 // Goal: a C compiler (`--cc`) that is no file, or a file that cannot be run, fails the wrapper,
 // naming it, instead of leaving a `cc` that points nowhere or cannot run.
 #[test]
+#[cfg(target_os = "linux")]
 fn a_compiler_that_is_missing_fails() {
     let fake = Fake::new("cc");
     let parent = fake.scratch_parent("parent");
@@ -284,8 +342,96 @@ fn a_compiler_that_is_missing_fails() {
     fake.remove();
 }
 
+// Goal: every Rust link on Linux, the build's and a linking test's, uses the pinned C toolchain
+// and no other (ADR-20261206-1406, point 4): `.bazelrc` turns rules_cc's detection of the host's
+// toolchain off on Linux and registers no toolchain of its own, `MODULE.bazel` registers
+// rules_rust's toolchains and one C toolchain, whose tools lie in the repository of pinned
+// Ubuntu packages that `bazel/debs.bzl`'s `deb_c_toolchain` makes, and `xtask_test(cc = True)`
+// passes that repository's gcc as `--cc`, not rules_cc's `$(CC)`. Method: read the files as
+// text.
+#[test]
+fn cc_comes_from_the_pinned_c_toolchain() {
+    let root = xtask::workspace_root();
+    let read = |path: &str| {
+        fs::read_to_string(root.join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
+    };
+    let bazelrc = read(".bazelrc");
+    let detection_off = bazelrc
+        .lines()
+        .filter(|line| {
+            let command = line.split_whitespace().next().unwrap_or_default();
+            ["common", "build", "common:linux", "build:linux"].contains(&command)
+        })
+        .any(|line| {
+            let values = flag_values(line, "--repo_env");
+            values.iter().any(|value| value == "BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1")
+        });
+    assert!(
+        detection_off,
+        ".bazelrc turns rules_cc's detection of the host's C toolchain off on Linux: \
+         `common:linux --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1`"
+    );
+    let lines = bazelrc.lines().filter(|line| !line.trim_start().starts_with('#'));
+    let options = lines.collect::<Vec<_>>().join("\n");
+    let extra = flag_values(&options, "--extra_toolchains");
+    assert!(extra.is_empty(), ".bazelrc registers no toolchain beside MODULE.bazel's: {extra:?}");
+    let module = read("MODULE.bazel");
+    for wanted in [
+        r#"deb_c_toolchain = use_repo_rule("//bazel:debs.bzl", "deb_c_toolchain")"#,
+        "deb_c_toolchain(\n    name = \"c_toolchain\",",
+    ] {
+        assert!(module.contains(wanted), "MODULE.bazel holds `{wanted}`");
+    }
+    assert_eq!(
+        registered_toolchains(&module),
+        ["@rust_toolchains//:all", "//bazel:c_toolchain"],
+        "MODULE.bazel registers rules_rust's toolchains and the pinned C toolchain, and no other \
+         C toolchain; a new toolchain of another kind joins this list"
+    );
+    let build = read("bazel/BUILD.bazel");
+    let toolchain = build
+        .split("\ntoolchain(\n")
+        .skip(1)
+        .find(|call| call.contains("    name = \"c_toolchain\",\n"))
+        .expect("bazel/BUILD.bazel defines the toolchain `c_toolchain`");
+    let call = toolchain.split("\n)").next().unwrap_or_default();
+    for wanted in [
+        r#"toolchain = "@c_toolchain//:cc_toolchain","#,
+        r#"toolchain_type = "@bazel_tools//tools/cpp:toolchain_type","#,
+    ] {
+        assert!(call.contains(wanted), "the C toolchain is @c_toolchain's: {wanted}: {call}");
+    }
+    let xtask = read("bazel/xtask.bzl");
+    let compiler = r#"_LINUX_CC = "@c_toolchain//:bin/gcc""#;
+    assert!(xtask.contains(compiler), "the Linux `cc` is the pinned gcc: `{compiler}`");
+    let option = r#"["--cc", "$(rootpath {})".format(_LINUX_CC)]"#;
+    assert!(xtask.contains(option), "a test that links gets it as `--cc`: `{option}`");
+    let code = xtask.lines().filter(|line| !line.trim_start().starts_with('#'));
+    let reads_cc = code.filter(|line| line.contains("$(CC)")).collect::<Vec<_>>();
+    assert!(reads_cc.is_empty(), "no test gets rules_cc's `$(CC)` as `--cc`: {reads_cc:?}");
+}
+
+/// The labels that `module`, a `MODULE.bazel`, registers with `register_toolchains`, in order.
+/// Comment lines are not read; a label may be in double or single quotes.
+fn registered_toolchains(module: &str) -> Vec<String> {
+    let lines: Vec<&str> =
+        module.lines().filter(|line| !line.trim_start().starts_with('#')).collect();
+    let code = lines.join("\n");
+    let mut labels = Vec::new();
+    for (start, _) in code.match_indices("register_toolchains(") {
+        let call = &code[start..];
+        let arguments = call.split_once(')').map_or(call, |(inside, _)| inside);
+        let quoted = arguments.split(['"', '\'']).skip(1).step_by(2);
+        labels.extend(quoted.map(str::to_owned));
+    }
+    assert!(!code.is_empty(), "MODULE.bazel holds code");
+    assert!(labels.iter().all(|label| label.contains("//")), "each is a label: {labels:?}");
+    labels
+}
+
 // Goal: a crate's test runs with the empty `PATH`, a doc test with the base's.
 #[test]
+#[cfg(target_os = "linux")]
 fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
     let fake = Fake::new("crate");
     for (mode, sed) in [("empty", false), ("base", true)] {
@@ -311,6 +457,7 @@ fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
 // the variable, also when it is the second of two, so that a taskui test fails early instead of
 // reading the host's fonts or driver, or finding no driver.
 #[test]
+#[cfg(target_os = "linux")]
 fn a_needed_file_that_is_missing_fails_the_test() {
     let fake = Fake::new("needs");
     let fonts = fake.scratch.join("fonts.conf");
@@ -514,6 +661,772 @@ fn the_doc_example_scan_finds_each_form() {
     }
 }
 
+// Goal: no Bazel test reads the host's environment (ADR-20261207-0215). No rule passes a host
+// variable or `PATH` to a test, no tag lets a test leave the sandbox or a cache, no flag passes a
+// host variable through, and every test runs through a hermetic wrapper.
+#[test]
+fn no_test_reads_the_host_environment() {
+    let files = guarded_files(&xtask::workspace_root());
+    let required = [
+        ".bazelrc",
+        "BUILD.bazel",
+        CARGO_PACKAGE,
+        "bazel/xtask.bzl",
+        "bazel/checks.bzl",
+        "bazel/bazel.sh",
+        "bazel/check.sh",
+        "xtask/BUILD.bazel",
+        ".github/workflows/ci.yml",
+        ".github/actions/setup/action.yml",
+        ".github/actions/bazel-macos/action.yml",
+    ];
+    for path in required {
+        assert!(files.iter().any(|(file, _)| file == path), "the guard reads {path}");
+    }
+    let findings = host_environment_findings(&files);
+    assert!(
+        findings.is_empty(),
+        "a Bazel test could read the host's environment (ADR-20261207-0215); run it through a \
+         wrapper in bazel/ and give it what it needs as declared data: {findings:#?}"
+    );
+}
+
+// Goal: no test is tagged `no-remote`, taskui's and the rustup tests included: every result can
+// be cached anywhere, since it depends only on declared inputs and the base.
+#[test]
+fn no_test_is_tagged_no_remote() {
+    let files = guarded_files(&xtask::workspace_root());
+    for path in [CARGO_PACKAGE, "bazel/xtask.bzl", "apps/taskui/BUILD.bazel"] {
+        assert!(files.iter().any(|(file, _)| file == path), "the guard reads {path}");
+    }
+    let tagged: Vec<&str> = files
+        .iter()
+        .filter(|(path, text)| is_starlark(path) && text.contains("no-remote"))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    assert!(tagged.is_empty(), "these files tag a test `no-remote`: {tagged:?}");
+}
+
+/// Planted texts, one per form the guard refuses: its path, its text, and a piece of the finding
+/// it must report. The banned tags are planted in `the_guard_fires_on_every_banned_form`.
+const PLANTED: &[(&str, &str, &str)] = &[
+    ("BUILD.bazel", "sh_test(name = \"t\", srcs = [\"t.sh\"])", "runs no hermetic wrapper"),
+    ("a.bzl", "    native.sh_test(\n        name = name,\n    )", "runs no hermetic wrapper"),
+    ("BUILD.bazel", "cc_test(name = \"t\", srcs = [\"t.cc\"])", "the test rule `cc_test`"),
+    ("a.bzl", "my_test = rule(implementation = _impl, test = True)", "test = True"),
+    ("BUILD.bazel", "rust_test(name = \"t_bin\", srcs = [\"t.rs\"])", "run_by_wrapper"),
+    ("BUILD.bazel", "rust_doc_test(name = \"t_bin\", crate = \":t\")", "manual"),
+    ("BUILD.bazel", "rust_test(name = \"t_bin\", tags = [\"run_by_wrapper\"])", "no wrapper"),
+    ("BUILD.bazel", "rust_doc_test(name = \"t_bin\", tags = [\"manual\"])", "no wrapper"),
+    (
+        "BUILD.bazel",
+        "cargo_package(name = \"c\", test_env = {\"PATH\": \"/usr/bin:/bin\"})",
+        "PATH",
+    ),
+    ("a.bzl", "    env = dict(PATH = \"/usr/bin:/bin\")", "PATH"),
+    ("a.bzl", "sh_test(srcs = [\"//bazel:crate_test.sh\"], env = {\"PATH\": \"/bin\"})", "PATH"),
+    ("BUILD.bazel", "sh_test(name = \"t\", env_inherit = [\"HOME\"])", "env_inherit"),
+    ("BUILD.bazel", "sh_test(name = \"t\", local = True)", "local = True"),
+    ("BUILD.bazel", "rust_test_suite(name = \"t\", srcs = glob([\"tests/*.rs\"]))", "suite"),
+    ("a.bzl", "def sh_test(**kwargs):\n    native.sh_test(**kwargs)", "shadows"),
+    ("a.bzl", "def cc_test(name):\n    native.cc_test(name = name)", "shadows"),
+    ("a.bzl", "def rust_test(name):\n    _rust_test(name = name)", "shadows"),
+    ("BUILD.bazel", "sh_test (name = \"t\", srcs = [\"t.sh\"])", "runs no hermetic wrapper"),
+    ("a/BUILD", "sh_test(name = \"t\", srcs = [\"t.sh\"])", "runs no hermetic wrapper"),
+    ("bazel/a/BUILD", "sh_test(name = \"t\", env_inherit = [\"HOME\"])", "env_inherit"),
+    ("bazel/ci.bazelrc", "test --test_env=PATH=/usr/bin", "sets `PATH`"),
+    ("bazel/ci.bazelrc", "build --action_env=HOME", "passes the host's `HOME`"),
+    ("bazel/ci.bazelrc", "build --host_action_env=CC", "passes the host's `CC`"),
+    ("bazel/ci.bazelrc", "test --test_env USER", "passes the host's `USER`"),
+    ("bazel/ci.bazelrc", "test:ci --test_env=HOME=/tmp", "sets `HOME`"),
+    ("bazel/bazel.sh", "echo \"build --action_env=LANG\" >> \"$rc\"", "passes the host's `LANG`"),
+    (".github/workflows/ci.yml", "      - run: bazel test --test_env=TERM //...", "`TERM`"),
+    (".github/actions/setup/action.yml", "      run: bazel test \"--action_env=PATH\"", "`PATH`"),
+    (".github/scripts/a.sh", "bazel test --test_env=USER //...", "`USER`"),
+    ("justfile", "    bazel test --action_env=HOME //...", "`HOME`"),
+    (".bazelrc", "build --disk_cache=/tmp/cache", "no `test --test_tag_filters"),
+    ("bazel/ci.bazelrc", "test:ci --test_tag_filters=-slow", "lacks `-run_by_wrapper`"),
+    (
+        ".github/workflows/ci.yml",
+        "      - run: bazel test --test_tag_filters=-flaky //...",
+        "lacks",
+    ),
+    ("bazel/ci.bazelrc", "build --spawn_strategy=local", "outside the sandbox"),
+    ("bazel/ci.bazelrc", "build --spawn_strategy=worker,sandboxed,local", "outside the sandbox"),
+    ("bazel/ci.bazelrc", "build --strategy=TestRunner=local", "outside the sandbox"),
+    ("bazel/ci.bazelrc", "build --strategy_regexp=.*=standalone", "outside the sandbox"),
+    ("bazel/ci.bazelrc", "test --test_strategy=standalone", "outside the sandbox"),
+    ("bazel/ci.bazelrc", "build --noincompatible_strict_action_env", "strict_action_env"),
+    ("bazel/ci.bazelrc", "build --incompatible_strict_action_env=false", "strict_action_env"),
+    ("bazel/ci.bazelrc", "import %workspace%/bazel/ci.rc", "which the guard does not read"),
+    ("bazel/ci.bazelrc", "try-import /etc/bazel.bazelrc", "outside the checkout"),
+    (
+        ".github/workflows/ci.yml",
+        "      - run: bazel --bazelrc=.bazelrc.ci test //...",
+        "`--bazelrc=.bazelrc.ci`",
+    ),
+    ("justfile", "    bazel --bazelrc /etc/ci.rc test //...", "`--bazelrc=/etc/ci.rc`"),
+    ("bazel/a.sh", "bazel --bazelrc=\"$HOME/.bazelrc.local\" test //...", "`--bazelrc=$HOME"),
+    ("bazel/ci.bazelrc", "build --modify_execution_info=TestRunner=+no-remote", "no-remote"),
+    ("bazel/ci.bazelrc", "build --modify_execution_info=.*=+requires-network", "network"),
+];
+
+/// A clean text for each kind of file the guard reads (`*.bzl`, `BUILD`, `BUILD.bazel`, the root
+/// `.bazelrc`, another `*.bazelrc`, a script in `bazel/` and below `.github/`, the `justfile`, a
+/// workflow and a composite action): tests wrapped as `xtask_test` and `cargo_package` wrap
+/// them, with a variable of their own, and flags that set a value or a sandboxed strategy.
+const CLEAN: &[(&str, &str)] = &[
+    ("bazel/a.bzl", CLEAN_STARLARK),
+    ("a/BUILD", CLEAN_STARLARK),
+    ("a/BUILD.bazel", "rust_library(name = \"a\", srcs = glob([\"src/**/*.rs\"]))"),
+    (".bazelrc", CLEAN_BAZELRC),
+    ("bazel/ci.bazelrc", "build:ci --disk_cache=/tmp/cache\ntest:ci --test_env=TZ=UTC\n"),
+    ("bazel/a.sh", "bazel test --test_env=LANG=C.UTF-8 --spawn_strategy=sandboxed //..."),
+    ("bazel/ratchet.sh", "startup=(--bazelrc=\"$BUILD_WORKSPACE_DIRECTORY/.bazelrc.local\")"),
+    ("bazel/b.bazelrc", "build --modify_execution_info=GoLink=-requires-network"),
+    (".github/scripts/a.sh", "bazel test --strategy=TestRunner=sandboxed //..."),
+    ("justfile", "check:\n    bazel/check.sh\n"),
+    (".github/actions/setup/action.yml", "      run: bazel test --test_env=CI=true //..."),
+    (
+        ".github/workflows/ci.yml",
+        "      - run: bazel test --test_tag_filters=-run_by_wrapper //...",
+    ),
+];
+
+/// A root `.bazelrc` as the checkout's: the filter that keeps compiled tests to their wrappers, a
+/// variable with a value, the strict action environment, the sandbox, and the machine-local file.
+const CLEAN_BAZELRC: &str = "# --test_env=PATH, in a comment
+build --incompatible_strict_action_env
+build --spawn_strategy=sandboxed
+test --test_tag_filters=-run_by_wrapper
+test:ci --test_tag_filters=-run_by_wrapper,-slow
+test --test_env=LANG=C.UTF-8
+try-import %workspace%/.bazelrc.local
+";
+
+/// Tests wrapped as `xtask_test` and `cargo_package` wrap them: compiled tests tagged
+/// `run_by_wrapper`, a doc test `manual`, and the `sh_test`s that run them, one with a variable,
+/// and a macro that forwards to a native rule that is not a test rule.
+const CLEAN_STARLARK: &str = r#"
+def wrapped_test(name, env = {}):
+    sh_test(
+        name = name,
+        srcs = ["//bazel:crate_test.sh"],
+        args = ["--path", "empty", "--", "$(rootpath :{}_bin)".format(name)],
+        data = [":" + name + "_bin", HERMETIC],
+        env = env,
+    )
+
+def xtask_test(name, binary):
+    sh_test(
+        name = name,
+        srcs = ["//bazel:xtask_test.sh"],
+        args = hermetic_options() + ["$(rootpath :{})".format(binary)],
+        data = [":" + binary] + PINNED_TOOLS,
+        tags = ["cpu:4"],
+    )
+
+def crate_tests(name):
+    rust_test(name = name + "_unit_test_bin", crate = ":" + name, tags = [RUN_BY_WRAPPER])
+    wrapped_test(name + "_unit_test", env = {"VK_DRIVER_FILES": "$(rootpath :icd.json)"})
+    rust_doc_test(name = name + "_doc_test_bin", crate = ":" + name, tags = ["manual"])
+    wrapped_test(name + "_doc_test")
+
+def filegroup(**kwargs):
+    native.filegroup(**kwargs)
+"#;
+
+// Goal: the guard's checker reports each form it refuses, planted alone in a text where nothing
+// else is wrong, and nothing on clean texts, so that a checker that found nothing could not pass
+// `no_test_reads_the_host_environment` on today's tree.
+#[test]
+fn the_guard_fires_on_every_banned_form() {
+    let wrapper = "sh_test(name = \"w\", srcs = [\"//bazel:crate_test.sh\"])\n";
+    let tags: Vec<(String, String)> = BANNED_TAGS
+        .iter()
+        .map(|tag| {
+            (format!("{wrapper}sh_test(name = \"t\", tags = [\"{tag}\"])"), format!("`{tag}`"))
+        })
+        .collect();
+    let planted = PLANTED
+        .iter()
+        .map(|(path, text, expected)| (*path, (*text).to_owned(), (*expected).to_owned()))
+        .chain(tags.into_iter().map(|(text, expected)| ("BUILD.bazel", text, expected)));
+    for (path, text, expected) in planted {
+        assert!(is_guarded(path), "the guard reads a file at {path}");
+        let findings = host_environment_findings(&[(path.to_owned(), text.clone())]);
+        assert!(
+            findings.iter().any(|finding| finding.contains(&expected)),
+            "{path}: {text:?} should be reported as {expected:?}, but the findings are {findings:?}"
+        );
+    }
+    for (path, text) in CLEAN {
+        assert!(is_guarded(path), "the guard reads a file at {path}");
+        let findings = host_environment_findings(&[((*path).to_owned(), (*text).to_owned())]);
+        assert!(findings.is_empty(), "{path}: {text:?} is clean, but: {findings:?}");
+    }
+    // A plain call of a test rule's name is a call of the build's macro, judged in the macro's
+    // body, only in a file that defines that macro or loads it from the very `.bzl` file that
+    // defines it. A call with no `load`, with another repository's, or with a `load` from a `.bzl`
+    // file that only passes the rule on is the rule, and so is every `native.<name>(` call, also in
+    // a file that loads the macro. A `def cc_test` that does not forward to `native.cc_test`
+    // changes nothing.
+    let load = |label: &str| format!("load(\"{label}\", \"cc_test\")\n");
+    let cases = [
+        ("BUILD.bazel", String::new(), true),
+        ("BUILD.bazel", load("@rules_cc//cc:defs.bzl"), true),
+        ("BUILD.bazel", load("//bazel:rules.bzl"), true),
+        ("BUILD.bazel", load(":a.bzl"), true),
+        ("BUILD.bazel", load("//bazel:a.bzl"), false),
+        ("BUILD.bazel", load("@//bazel:a.bzl"), false),
+        ("BUILD.bazel", load("@@//bazel:a.bzl"), false),
+        ("bazel/BUILD.bazel", load(":a.bzl"), false),
+        ("bazel/b.bzl", format!("{}def b(name):\n    native.", load("//bazel:a.bzl")), true),
+    ];
+    for (path, head, is_rule) in cases {
+        let files = [
+            ("bazel/a.bzl".to_owned(), "def cc_test(name):\n    _gen(name = name)".to_owned()),
+            ("bazel/rules.bzl".to_owned(), REEXPORT.to_owned()),
+            (path.to_owned(), format!("{head}cc_test(name = \"t\", srcs = [\"t.cc\"])")),
+        ];
+        let found = host_environment_findings(&files);
+        let rule = format!("{path}: the test rule `cc_test`");
+        let reported = found.iter().any(|finding| finding.starts_with(&rule));
+        assert_eq!(reported, is_rule, "{path} after {head:?}: the findings are {found:?}");
+        assert!(is_rule || found.is_empty(), "a macro's call is judged in its body: {found:?}");
+    }
+    // A `native.<name>(` call is the rule in a file that does not take the name either.
+    let shadowed = [
+        ("a.bzl".to_owned(), "def cc_test(name):\n    my_rule(name = name)".to_owned()),
+        ("b.bzl".to_owned(), "def b(name):\n    native.cc_test (name = name)".to_owned()),
+    ];
+    let found = host_environment_findings(&shadowed);
+    let native = "b.bzl: the test rule `cc_test`";
+    assert!(found.iter().any(|finding| finding.starts_with(native)), "{found:?}");
+}
+
+/// A `.bzl` file that passes the real `cc_test` on, as Bazel lets one: loaded under another
+/// name and assigned, since a file cannot load what another file only loaded.
+const REEXPORT: &str = r#"load("@rules_cc//cc:defs.bzl", _cc_test = "cc_test")
+cc_test = _cc_test
+"#;
+
+// Goal: the guard walks into `docs/` and `.claude/`, where Bazel would load a package too, and
+// skips the agents' worktrees, git's directory, Bazel's links, cargo's outputs, the local tools
+// and mutants' outputs.
+#[test]
+fn the_guard_walks_docs_and_claude_but_not_worktrees() {
+    let walked =
+        ["docs", "docs/design", ".claude", ".claude/skills", ".github/actions/bazel-macos"];
+    let skipped = [
+        ".claude/worktrees",
+        ".git",
+        ".bazel",
+        "target",
+        "lints/target",
+        "bazel-out",
+        "tools-local",
+        "mutants.out",
+        "mutants.out.old",
+    ];
+    for relative in walked {
+        assert!(is_walked(relative), "the guard walks into {relative}");
+    }
+    for relative in skipped {
+        assert!(!is_walked(relative), "the guard skips {relative}");
+    }
+}
+
+/// The hermetic wrappers in `bazel/`, one of which is the `srcs` of every `sh_test`
+/// (ADR-20261206-1406, point 1).
+const WRAPPERS: &[&str] = &[
+    "//bazel:crate_test.sh",
+    "//bazel:xtask_test.sh",
+    "//bazel:checkout_test.sh",
+    "//bazel/deny:deny_test.sh",
+];
+
+/// The tags that run a test outside the sandbox, give it the network, or keep its result out of
+/// a cache, so that it could depend on the host.
+const BANNED_TAGS: &[&str] = &[
+    "no-remote",
+    "no-remote-exec",
+    "no-remote-cache",
+    "no-cache",
+    "external",
+    "local",
+    "no-sandbox",
+    "requires-network",
+];
+
+/// The flags that give a test or an action a variable: none may pass a host one through.
+const ENV_FLAGS: &[&str] = &["--test_env", "--action_env", "--host_action_env"];
+
+/// The test rules whose calls the guard judges by their arguments; no macro may take their names.
+const JUDGED_RULES: &[&str] = &["sh_test", "rust_test", "rust_doc_test"];
+
+/// The variables that name the checkout's root, in a `--bazelrc` path: `bazel run`'s, as
+/// `bazel/ratchet.sh` uses it, and GitHub Actions'.
+const ROOT_VARIABLES: &[&str] = &[
+    "$BUILD_WORKSPACE_DIRECTORY",
+    "${BUILD_WORKSPACE_DIRECTORY}",
+    "$GITHUB_WORKSPACE",
+    "${GITHUB_WORKSPACE}",
+];
+
+/// The flags that choose where a spawn runs: none may choose `local` or `standalone`.
+const STRATEGY_FLAGS: &[&str] =
+    &["--spawn_strategy", "--strategy", "--strategy_regexp", "--test_strategy"];
+
+/// The most directories `guarded_files` walks.
+const GUARD_DIRECTORIES_MAX: u32 = 1024;
+
+/// Whether `path` is a Starlark file of the build: a `*.bzl`, `BUILD.bazel` or `BUILD` file, in
+/// any directory.
+fn is_starlark(path: &str) -> bool {
+    let file = Path::new(path);
+    file.extension().is_some_and(|extension| extension == "bzl")
+        || file.file_name().is_some_and(|name| name == "BUILD.bazel" || name == "BUILD")
+}
+
+/// Whether `path` is a bazelrc of the checkout: `.bazelrc`, or any `*.bazelrc` it may import.
+/// `.bazelrc.local` is not: it is machine-local, written by `bazel/bazel.sh`.
+fn is_bazelrc(path: &str) -> bool {
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(".bazelrc"))
+}
+
+/// Whether the guard reads `path`: a Starlark file, a bazelrc, every script (`*.sh`) in `bazel/`
+/// and below `.github/` (`bazel.sh` with what it writes into `.bazelrc.local`), the `justfile`,
+/// a workflow, or a composite action, whose `run:` steps can pass flags too.
+fn is_guarded(path: &str) -> bool {
+    let name = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let extension = Path::new(path).extension().and_then(|extension| extension.to_str());
+    let yaml = matches!(extension, Some("yml" | "yaml"));
+    let script = extension == Some("sh");
+    is_starlark(path)
+        || is_bazelrc(path)
+        || path == "justfile"
+        || ((path.starts_with("bazel/") || path.starts_with(".github/")) && script)
+        || (path.starts_with(".github/workflows/") && yaml)
+        || (path.starts_with(".github/actions/") && (name == "action.yml" || name == "action.yaml"))
+}
+
+/// Whether the guard walks into the directory at `relative`, a path from the root: not into a
+/// directory named `.git`, `.bazel`, `target` or `tools-local`, nor into the agents' worktrees
+/// (`.claude/worktrees`), nor at the root into one whose name starts with `bazel-` or
+/// `mutants.out`.
+fn is_walked(relative: &str) -> bool {
+    assert!(!relative.is_empty(), "the root itself is always walked");
+    assert!(!relative.starts_with('/'), "{relative} is relative to the root");
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    let at_root = !relative.contains('/');
+    !([".git", ".bazel", "target", "tools-local"].contains(&name)
+        || (at_root && ["bazel-", "mutants.out"].iter().any(|start| name.starts_with(start)))
+        || relative == ".claude/worktrees")
+}
+
+/// The files of the checkout below `root` that the guard reads, as sorted (path, text) pairs. It
+/// leaves out a directory named `.git`, `.bazel`, `target` or `tools-local`, at any depth (git's
+/// directory, Bazel's convenience links, cargo's outputs, also those of `lints/`), the agents'
+/// worktrees (`.claude/worktrees`), which are other checkouts, and at the root a directory whose
+/// name starts with `bazel-` (Bazel's links under its default prefix) or `mutants.out`. It reads
+/// `docs/` and `.claude/`, where Bazel loads a package too. Under Bazel its data is
+/// `//:checkout`, which leaves out the other names at the root only (and `target` also in
+/// `lints/` and `apps/taskui/`, through `.bazelignore` and `all_files`), so a checked-in one
+/// below the root may be read, and the guard reads more there than under cargo, never fewer.
+/// Below the root, a directory named `bazel-*`, such as `.github/actions/bazel-macos`, is read.
+/// It follows no link to a directory, so that it stays in the checkout.
+fn guarded_files(root: &Path) -> Vec<(String, String)> {
+    let mut files = Vec::new();
+    let mut directories = vec![root.to_path_buf()];
+    for _ in 0..GUARD_DIRECTORIES_MAX {
+        let Some(directory) = directories.pop() else { break };
+        for listed in fs::read_dir(&directory).expect("the directory is readable") {
+            let entry = listed.expect("the entry is readable");
+            let path = entry.path();
+            let relative = path.strip_prefix(root).expect("below the root").to_string_lossy();
+            let is_directory = entry.file_type().expect("the entry has a type").is_dir();
+            if is_directory && is_walked(&relative) {
+                directories.push(path.clone());
+            }
+            if !is_directory && is_guarded(&relative) {
+                files.push((relative.into_owned(), read(&path)));
+            }
+        }
+    }
+    assert!(directories.is_empty(), "more than {GUARD_DIRECTORIES_MAX} directories to walk");
+    files.sort();
+    files
+}
+
+/// What in `files`, (path, text) pairs, could let a Bazel test read the host's environment, one
+/// finding per form, each naming its file. Whole-line comments are not read.
+fn host_environment_findings(files: &[(String, String)]) -> Vec<String> {
+    let uncommented = |text: &str| -> String {
+        let lines = text.lines().filter(|line| !line.trim_start().starts_with('#'));
+        lines.collect::<Vec<_>>().join("\n")
+    };
+    let starlark: Vec<(&str, String)> = files
+        .iter()
+        .filter(|(path, _)| is_starlark(path))
+        .map(|(path, text)| (path.as_str(), uncommented(text)))
+        .collect();
+    let definitions: Vec<(&str, Vec<&str>)> =
+        starlark.iter().map(|(path, code)| (*path, defined(code))).collect();
+    let mut findings = Vec::new();
+    for (path, text) in files {
+        let code = uncommented(text);
+        let mut found = flag_findings(&code);
+        if is_starlark(path) {
+            found.extend(starlark_findings(path, &code, &definitions));
+        }
+        if is_bazelrc(path) {
+            found.extend(bazelrc_findings(path, &code, files));
+        }
+        for value in flag_values(&code, "--bazelrc") {
+            if !is_read_rc(&value, files) {
+                found.push(format!(
+                    "`--bazelrc={value}` reads a file the guard does not read; name it `*.bazelrc`"
+                ));
+            }
+        }
+        findings.extend(found.into_iter().map(|finding| format!("{path}: {finding}")));
+    }
+    findings
+}
+
+/// Whether a bazelrc that a `--bazelrc` flag or an `import` names, `named`, is one the guard
+/// reads: a file of `files`, below the checkout's root, or the machine-local `.bazelrc.local`
+/// there, which `bazel/bazel.sh` writes and the guard reads. A name is relative to the root, or
+/// starts with `%workspace%/` or a variable that names the root (`ROOT_VARIABLES`); any other
+/// variable, such as `$HOME`, names a file outside the checkout.
+fn is_read_rc(named: &str, files: &[(String, String)]) -> bool {
+    assert!(files.iter().all(|(path, _)| !path.starts_with('/')), "paths are relative");
+    let relative = match named.split_once('/') {
+        Some((first, rest)) if first == "%workspace%" || ROOT_VARIABLES.contains(&first) => rest,
+        _ if named.starts_with('$') || named.starts_with('/') => return false,
+        _ => named.strip_prefix("./").unwrap_or(named),
+    };
+    relative == ".bazelrc.local" || files.iter().any(|(path, _)| path == relative)
+}
+
+/// The flags of `code` that undo the hermetic environment: an env flag that passes a host
+/// variable through to a test or an action (a name without a value), or that names `PATH` or
+/// `HOME`, with or without a value; a `--test_tag_filters` without `-run_by_wrapper`, which lets
+/// `bazel test` run a compiled test without its wrapper; a strategy flag that runs spawns
+/// `local` or `standalone`, outside the sandbox; a `--modify_execution_info` that adds a banned
+/// tag; and turning `--incompatible_strict_action_env` off, which hands every action the
+/// client's `PATH`.
+fn flag_findings(code: &str) -> Vec<String> {
+    assert!(code.lines().all(|line| !line.trim_start().starts_with('#')), "comments are removed");
+    let mut findings = Vec::new();
+    for flag in ENV_FLAGS {
+        for value in flag_values(code, flag) {
+            match value.split_once('=') {
+                None => findings.push(format!("`{flag}` passes the host's `{value}` through")),
+                Some((name, _)) if name == "PATH" || name == "HOME" => {
+                    findings.push(format!("`{flag}` sets `{name}`"));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    for value in flag_values(code, "--test_tag_filters") {
+        if !value.split(',').any(|tag| tag == "-run_by_wrapper") {
+            findings.push(format!(
+                "`--test_tag_filters={value}` lacks `-run_by_wrapper`, so `bazel test` would run \
+                 a compiled test without its wrapper"
+            ));
+        }
+    }
+    for flag in STRATEGY_FLAGS {
+        for value in flag_values(code, flag) {
+            let strategies = value.rsplit_once('=').map_or(value.as_str(), |(_, after)| after);
+            if strategies.split(',').any(|strategy| ["local", "standalone"].contains(&strategy)) {
+                findings.push(format!("`{flag}={value}` runs outside the sandbox"));
+            }
+        }
+    }
+    // `<mnemonic regex>=+<key>`, comma-separated: a `+` adds the key, as a tag would.
+    for value in flag_values(code, "--modify_execution_info") {
+        let added = value.split(',').filter_map(|entry| entry.rsplit_once("=+"));
+        for (_, key) in added.filter(|(_, key)| BANNED_TAGS.contains(key)) {
+            findings.push(format!("`--modify_execution_info` gives spawns the tag `{key}`"));
+        }
+    }
+    let strict = flag_values(code, "--incompatible_strict_action_env");
+    let off = strict.iter().any(|value| ["false", "0", "no"].contains(&value.as_str()));
+    if off || !flag_values(code, "--noincompatible_strict_action_env").is_empty() {
+        findings.push("turning off `--incompatible_strict_action_env` passes `PATH`".to_owned());
+    }
+    findings
+}
+
+/// The values that `code` gives `flag`: after a `=`, after spaces, or empty when the flag stands
+/// alone. A longer flag that starts with `flag` (`--strategy_regexp` for `--strategy`) is not it.
+fn flag_values(code: &str, flag: &str) -> Vec<String> {
+    let token = |text: &str| -> String {
+        let start = text.trim_start_matches([' ', '\t', '"', '\'']);
+        let end = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | ';');
+        start.chars().take_while(|c| !end(*c)).collect()
+    };
+    let mut values = Vec::new();
+    for (start, _) in code.match_indices(flag) {
+        let rest = &code[start + flag.len()..];
+        if let Some(value) = rest.strip_prefix('=') {
+            values.push(token(value));
+        } else if rest.starts_with([' ', '\t']) {
+            values.push(token(rest));
+        } else if rest.is_empty() || rest.starts_with(['\n', '"', '\'', '\\', ';']) {
+            values.push(String::new());
+        } else {
+            // A longer flag, such as `--strategy_regexp` for `--strategy`.
+        }
+    }
+    assert!(flag.starts_with("--"), "{flag} starts with --");
+    assert!(!flag.contains('='), "{flag} is a flag's name, without a value");
+    values
+}
+
+/// The findings of a bazelrc, `path`, beyond its flags: the root `.bazelrc` must keep a
+/// `test --test_tag_filters` with `-run_by_wrapper`, and each `import` or `try-import` must name a
+/// file below `%workspace%` that `files` holds, or `.bazelrc.local`, which `bazel/bazel.sh` writes
+/// and the guard reads there.
+fn bazelrc_findings(path: &str, code: &str, files: &[(String, String)]) -> Vec<String> {
+    assert!(is_bazelrc(path), "{path} is a bazelrc");
+    let mut findings = Vec::new();
+    let filters = code.lines().any(|line| {
+        line.split_whitespace().next() == Some("test")
+            && flag_values(line, "--test_tag_filters")
+                .iter()
+                .any(|value| value.split(',').any(|tag| tag == "-run_by_wrapper"))
+    });
+    if path == ".bazelrc" && !filters {
+        findings.push(
+            "no `test --test_tag_filters=-run_by_wrapper`, so `bazel test` would run every \
+             compiled test without its wrapper"
+                .to_owned(),
+        );
+    }
+    for line in code.lines() {
+        let mut words = line.split_whitespace();
+        let Some(command @ ("import" | "try-import")) = words.next() else { continue };
+        let target = words.next().unwrap_or_default();
+        if !target.starts_with("%workspace%/") {
+            findings.push(format!("`{command}` reads {target}, outside the checkout"));
+        } else if !is_read_rc(target, files) {
+            findings.push(format!(
+                "`{command}` reads {target}, which the guard does not read; name it `*.bazelrc`"
+            ));
+        } else {
+            // A bazelrc the guard reads, or `.bazelrc.local`.
+        }
+    }
+    findings
+}
+
+/// The forms of a Starlark file's `code` that let a test read the host: `env_inherit`, a banned
+/// tag, `local = True`, a `PATH` set in an `env`, a custom test rule, a macro named `sh_test`,
+/// `rust_test` or `rust_doc_test`, a test-rule-named macro that forwards to `native.<its name>`,
+/// and a test that runs no hermetic wrapper. `definitions` are the functions each of the
+/// build's Starlark files defines: a plain call of one that `code`, the file at `path`, defines,
+/// or loads from the very `.bzl` file that defines it, is judged in the macro's body; any other
+/// call of a test rule's name, and every `native.<name>` call, is judged where it is made, as the
+/// rule.
+fn starlark_findings(path: &str, code: &str, definitions: &[(&str, Vec<&str>)]) -> Vec<String> {
+    assert!(code.lines().all(|line| !line.trim_start().starts_with('#')), "comments are removed");
+    let mut findings = Vec::new();
+    let calls = calls(code);
+    let own = own_macros(path, code, definitions);
+    let is_test_rule = |name: &str| name.ends_with("_test") || name.ends_with("_test_suite");
+    for name in defined(code) {
+        let forwards = calls.iter().any(|(called, _, native)| *native && *called == name);
+        if JUDGED_RULES.contains(&name) || (is_test_rule(name) && forwards) {
+            findings.push(format!(
+                "the macro `{name}` shadows the rule of that name, so the guard cannot tell \
+                 their calls apart; give it a name of its own"
+            ));
+        }
+    }
+    if code.contains("env_inherit") {
+        findings.push("`env_inherit` passes host variables to a test".to_owned());
+    }
+    for tag in BANNED_TAGS {
+        if code.contains(&format!("\"{tag}\"")) || code.contains(&format!("'{tag}'")) {
+            findings.push(format!("the tag `{tag}` lets a test depend on the host"));
+        }
+    }
+    if assigns(code, "local", Some("True")) {
+        findings.push("`local = True` runs a test outside the sandbox".to_owned());
+    }
+    if code.contains("\"PATH\"") || code.contains("'PATH'") || assigns(code, "PATH", None) {
+        findings.push("a test's `PATH` is set in Starlark; the wrappers set it".to_owned());
+    }
+    if assigns(code, "test", Some("True")) {
+        findings.push("a custom test rule (`test = True`) runs no hermetic wrapper".to_owned());
+    }
+    let wrapped = calls.iter().any(|(name, args, _)| *name == "sh_test" && runs_a_wrapper(args));
+    for (name, args, native) in calls {
+        // A test rule's name ends in `_test`, or in `_test_suite`, as rules_rust's
+        // `rust_test_suite`, which creates a `rust_test` per file; the native `test_suite` only
+        // groups tests. A plain call of a macro this file defines, or loads from the very `.bzl`
+        // file that defines it, is judged in the macro's body; any other call of a test rule's
+        // name, and every `native.<name>(` call, is the rule itself, whatever macro takes its
+        // name.
+        if !is_test_rule(name) || (!native && own.contains(&name)) {
+            continue;
+        }
+        let (needed, tagged) = match name {
+            "sh_test" => {
+                if !runs_a_wrapper(args) {
+                    findings.push("an `sh_test` that runs no hermetic wrapper".to_owned());
+                }
+                continue;
+            }
+            "rust_test" => ("run_by_wrapper", args.contains("RUN_BY_WRAPPER")),
+            "rust_doc_test" => ("manual", false),
+            _ => {
+                findings.push(format!("the test rule `{name}`, which runs no hermetic wrapper"));
+                continue;
+            }
+        };
+        if !tagged && !args.contains(&format!("\"{needed}\"")) {
+            findings.push(format!("a `{name}` not tagged `{needed}`, which `bazel test` runs"));
+        }
+        if !wrapped {
+            findings.push(format!("a `{name}` in a file with no wrapper `sh_test` to run it"));
+        }
+    }
+    findings
+}
+
+/// Whether an `sh_test`'s arguments `args` make one of the hermetic wrappers its only source.
+fn runs_a_wrapper(args: &str) -> bool {
+    WRAPPERS.iter().any(|wrapper| args.contains(&format!("srcs = [\"{wrapper}\"]")))
+}
+
+/// Whether `code` assigns the whole word `word`, as a keyword argument or a variable, and, if
+/// `value` is given, a value that starts with it.
+fn assigns(code: &str, word: &str, value: Option<&str>) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(word).any(|(start, _)| {
+        let whole = !code[..start].chars().next_back().is_some_and(ident);
+        let after = code[start + word.len()..].trim_start();
+        let assigned = after.strip_prefix('=').filter(|rest| !rest.starts_with('='));
+        whole
+            && assigned.is_some_and(|rest| {
+                value.is_none_or(|prefix| rest.trim_start().starts_with(prefix))
+            })
+    })
+}
+
+/// The names under which a plain call in `code`, the file at `path`, is a call of one of the
+/// build's own macros: the functions `code` defines, and those it loads from a `.bzl` file of
+/// this repository that itself defines them (`definitions`), under the name the `load` gives
+/// them. A name that a `.bzl` file only loads and passes on is not its macro.
+fn own_macros<'code>(
+    path: &str,
+    code: &'code str,
+    definitions: &[(&str, Vec<&str>)],
+) -> Vec<&'code str> {
+    assert!(is_starlark(path), "only a Starlark file has macros: {path}");
+    let unquoted = |text: &'code str| text.trim().trim_matches(['"', '\'']);
+    let mut own = defined(code);
+    for (name, args, native) in calls(code) {
+        if name != "load" || native {
+            continue;
+        }
+        let mut items = args.split(',').map(str::trim).filter(|item| !item.is_empty());
+        let loaded = loaded_path(unquoted(items.next().unwrap_or_default()), path);
+        let Some(names) = definitions.iter().find(|(file, _)| Some(*file) == loaded.as_deref())
+        else {
+            continue;
+        };
+        for item in items {
+            let (alias, symbol) = item.split_once('=').unwrap_or((item, item));
+            if names.1.contains(&unquoted(symbol)) {
+                own.push(unquoted(alias));
+            }
+        }
+    }
+    assert!(own.iter().all(|name| !name.is_empty()), "every own macro has a name: {own:?}");
+    own
+}
+
+/// The path from the root of the `.bzl` file that a `load` `label` in the file at `from` names,
+/// if the label is this repository's: `//pkg:name.bzl` (also `@//` or `@@//`) is `pkg/name.bzl`,
+/// and `:name.bzl` is `name.bzl` in `from`'s directory. Another repository's label is `None`.
+/// Bazel resolves `:` against the file's package, the nearest directory above it with a `BUILD`
+/// file, which differs from its directory only for a `.bzl` file in a directory with no `BUILD`
+/// file; none exists, so this is a known limit.
+fn loaded_path(label: &str, from: &str) -> Option<String> {
+    let absolute = ["@@//", "@//", "//"].iter().find_map(|prefix| label.strip_prefix(prefix));
+    let (package, name) = match absolute {
+        Some(rest) => rest.split_once(':')?,
+        None => {
+            (from.rsplit_once('/').map_or("", |(directory, _)| directory), label.strip_prefix(':')?)
+        }
+    };
+    let path = if package.is_empty() { name.to_owned() } else { format!("{package}/{name}") };
+    assert!(!path.starts_with('/'), "a loaded path is relative to the root: {path}");
+    assert!(is_starlark(from), "only a Starlark file loads: {from}");
+    Some(path)
+}
+
+/// The functions that Starlark `code` defines with `def`.
+fn defined(code: &str) -> Vec<&str> {
+    let names: Vec<&str> = code
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("def "))
+        .filter_map(|rest| rest.split_once('(').map(|(name, _)| name.trim()))
+        .collect();
+    assert!(names.iter().all(|name| !name.is_empty()), "every def names its function");
+    names
+}
+
+/// The calls in Starlark `code`, as (name, arguments, native) triples: each name before a `(`,
+/// the last part of a dotted one (`native.sh_test`), with the text up to its matching `)`, or to
+/// the end, and whether it is called as `native.<name>`. A `def` is not a call.
+fn calls(code: &str) -> Vec<(&str, &str, bool)> {
+    // A `(` in a comment would read as a call.
+    assert!(code.lines().all(|line| !line.trim_start().starts_with('#')), "comments are removed");
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut found = Vec::new();
+    for (open, _) in code.match_indices('(') {
+        // Starlark allows spaces between a name and its `(`.
+        let before = code[..open].trim_end_matches([' ', '\t']);
+        let start = before
+            .char_indices()
+            .rev()
+            .find(|(_, c)| !ident(*c))
+            .map_or(0, |(index, c)| index + c.len_utf8());
+        let name = &before[start..];
+        let keyword = before[..start].trim_end().rsplit(|c: char| !ident(c)).next();
+        if name.is_empty() || keyword == Some("def") {
+            continue;
+        }
+        // The `(` at `open` counts first, so the depth is 1 or more before any `)`.
+        let mut depth = 0_u32;
+        let close = code[open..]
+            .char_indices()
+            .find_map(|(index, c)| {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                (depth == 0).then_some(open + index)
+            })
+            .unwrap_or(code.len());
+        let native = before[..start].trim_end().ends_with("native.");
+        found.push((name, &code[open + 1..close], native));
+    }
+    found
+}
+
 /// Asserts that `cargo_package` hands `_pinned_test_tools`'s environment, `--needs`, data and
 /// toolchains to the wrappers of the unit tests, the binary's unit tests and the integration
 /// tests, and that `wrapped_test` passes `--needs` to `crate_test.sh`.
@@ -534,6 +1447,7 @@ fn assert_tests_get_the_pinned_tools(source: &str) {
 }
 
 /// The fake runfiles tree, base programs and pinned trees, below a scratch directory.
+#[cfg(target_os = "linux")]
 struct Fake {
     /// The scratch directory that holds everything.
     scratch: PathBuf,
@@ -548,6 +1462,7 @@ struct Fake {
 }
 
 /// One run of a wrapper.
+#[cfg(target_os = "linux")]
 struct Call {
     /// The wrapper's file name in `bazel/`.
     wrapper: &'static str,
@@ -560,6 +1475,7 @@ struct Call {
 }
 
 /// The fake pinned trees that a wrapper's options name.
+#[cfg(target_os = "linux")]
 struct Trees {
     /// The ROOT marker of the fake `@test_tools`.
     tools: PathBuf,
@@ -575,11 +1491,15 @@ struct Trees {
     nextest: PathBuf,
 }
 
+#[cfg(target_os = "linux")]
 impl Fake {
-    /// A fresh fake below a scratch directory named for `name` and this process.
+    /// A fresh fake below a scratch directory named for `name` and this process. Its path is
+    /// resolved, as the fake test records `$PWD`, so that a link in `TMPDIR` does not differ.
     fn new(name: &str) -> Self {
-        let scratch = env::temp_dir().join(format!("nami-bazel-hermetic-{name}-{}", process::id()));
-        remove(&scratch);
+        let named = env::temp_dir().join(format!("nami-bazel-hermetic-{name}-{}", process::id()));
+        remove(&named);
+        fs::create_dir_all(&named).expect("the scratch directory is writable");
+        let scratch = canonical(&named);
         let base = base_programs(&scratch.join("base"));
         let bash = canonical(base.join("bash"));
         let mut fake = Self {
@@ -707,6 +1627,7 @@ impl Fake {
 
 /// Fake pinned trees below `directory`: a `@test_tools` with git, a `@rustup_toolchains` with one
 /// toolchain, rustup-init and cargo-nextest, each a script that names `bash`.
+#[cfg(target_os = "linux")]
 fn fake_trees(directory: &Path, bash: &Path) -> Trees {
     let script = |path: &Path| {
         write(path, &format!("#!{}\necho fake\n", bash.display()), 0o755);
@@ -735,11 +1656,13 @@ fn fake_trees(directory: &Path, bash: &Path) -> Trees {
 }
 
 /// What the fake test recorded: `key=value` lines.
+#[cfg(target_os = "linux")]
 struct Record {
     /// The lines, split at their first `=`.
     entries: Vec<(String, String)>,
 }
 
+#[cfg(target_os = "linux")]
 impl Record {
     /// Reads `$TEST_TMPDIR/record`.
     fn read(test_tmpdir: &Path) -> Self {
@@ -787,6 +1710,7 @@ impl Record {
 
 /// Asserts that the fake test ran in a copy below a scratch directory of `parent`, which the
 /// wrapper removed at the end.
+#[cfg(target_os = "linux")]
 fn assert_ran_below(test_tmpdir: &Path, parent: &Path) {
     let ran_in = PathBuf::from(read(&test_tmpdir.join("ran-in")).trim_end());
     assert!(ran_in.ends_with("checkout"), "the test runs in the copy: {}", ran_in.display());
@@ -797,6 +1721,7 @@ fn assert_ran_below(test_tmpdir: &Path, parent: &Path) {
 
 /// The programs that `HERMETIC_BASE` in `bazel/hermetic.sh` lists on Linux: the common list, and
 /// the line that adds Linux's own.
+#[cfg(target_os = "linux")]
 fn base_list() -> Vec<String> {
     let script = read(&xtask::workspace_root().join(HERMETIC));
     let mut programs = Vec::new();
@@ -833,6 +1758,7 @@ fn string_dict(source: &str, opening: &str) -> Vec<(String, String)> {
 
 /// A directory of links to the base programs, each found on this test's own `PATH`, for the
 /// wrapper's `PATH`.
+#[cfg(target_os = "linux")]
 fn base_programs(directory: &Path) -> PathBuf {
     fs::create_dir_all(directory).expect("the scratch directory is writable");
     let path = env::var_os("PATH").expect("the test has a PATH");
@@ -848,6 +1774,7 @@ fn base_programs(directory: &Path) -> PathBuf {
 }
 
 /// Writes `contents` to `path` with the fixed modification time, then gives it `mode`.
+#[cfg(target_os = "linux")]
 fn write(path: &Path, contents: &str, mode: u32) {
     let parent = path.parent().expect("a file below the scratch directory");
     fs::create_dir_all(parent).expect("the scratch directory is writable");
@@ -867,6 +1794,7 @@ fn read(path: &Path) -> String {
 }
 
 /// The canonical path of `path`, every link resolved.
+#[cfg(target_os = "linux")]
 fn canonical(given: impl AsRef<Path>) -> PathBuf {
     let path = given.as_ref();
     assert!(path.is_absolute(), "{} is absolute", path.display());
@@ -874,6 +1802,7 @@ fn canonical(given: impl AsRef<Path>) -> PathBuf {
 }
 
 /// A wrapper's standard output and error.
+#[cfg(target_os = "linux")]
 fn text(output: &Output) -> String {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -881,6 +1810,7 @@ fn text(output: &Output) -> String {
 }
 
 /// The fixed modification time of every file of the fake tree.
+#[cfg(target_os = "linux")]
 fn modified() -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(MODIFIED_SECONDS)
 }
@@ -888,6 +1818,7 @@ fn modified() -> SystemTime {
 /// Asserts that `checkout` holds exactly the files `expected` and `bazel/hermetic.sh`, each a
 /// regular file with the contents and mode of its runfile, and, but for hermetic.sh, the fixed
 /// modification time.
+#[cfg(target_os = "linux")]
 fn assert_copied(runfiles: &Path, checkout: &Path, expected: &[&str]) {
     let mut wanted: Vec<String> = expected.iter().map(|relative| (*relative).to_owned()).collect();
     wanted.push(HERMETIC.to_owned());
@@ -940,6 +1871,7 @@ fn files_below(root: &Path) -> Vec<String> {
 }
 
 /// Removes `directory` and everything below it, read-only directories included.
+#[cfg(target_os = "linux")]
 fn remove(directory: &Path) {
     if !directory.exists() {
         return;

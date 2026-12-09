@@ -72,8 +72,13 @@ def _git(rctx, arguments):
     if result.return_code != 0:
         fail("git {} failed:\n{}".format(" ".join(arguments), result.stderr))
 
+# The name of the local bare repository of the git source <n>, under git/. No real URL's last
+# segment is likely to be it, so cargo's clones of these repositories are told apart by name.
+_LOCAL_REPOSITORY = "nami-vendored-{}"
+
 def _fetch_git(rctx, sources):
-    """Fetches each git source's pinned commit into git/<n>.git; returns the cargo config."""
+    """Fetches each git source's pinned commit into git/nami-vendored-<n>.git; returns the cargo
+    config."""
     config = []
     for index, source in enumerate(sorted(sources)):
         # git+<url>?rev=<rev>#<commit>
@@ -81,10 +86,13 @@ def _fetch_git(rctx, sources):
         url, query = location.split("?")
         if not query.startswith("rev="):
             fail("{}: only git dependencies pinned with `rev` are supported".format(source))
-        repository = "git/{}.git".format(index)
+        repository = "git/{}.git".format(_LOCAL_REPOSITORY.format(index))
         _git(rctx, ["init", "--quiet", "--bare", repository])
         _git(rctx, ["-C", repository, "fetch", "--quiet", "--depth", "1", url, commit])
         _git(rctx, ["-C", repository, "update-ref", "refs/heads/pinned", commit])
+        # From a URL that is not GitHub's, cargo fetches every branch and HEAD, not the commit
+        # by its id, so HEAD must name a branch that exists: the pinned one.
+        _git(rctx, ["-C", repository, "symbolic-ref", "HEAD", "refs/heads/pinned"])
         config += [
             "[source.\"{}\"]".format(location),
             "git = \"{}\"".format(url),
@@ -126,6 +134,38 @@ def _top_level_files(rctx, metadata, root):
                 files.append(str(entry).removeprefix(root + "/"))
     return files
 
+def _check_offline(rctx, git_count, name):
+    """Fails unless cargo used only this repository's sources, judged by what it left behind.
+
+    A crates.io index in cargo_home/registry means cargo read crates.io. Each clone in
+    cargo_home/git/db, and each checkout in cargo_home/git/checkouts, is named after its URL's
+    last segment and a hash: `nami-vendored-<n>-<hash>` for this rule's
+    git/nami-vendored-<n>.git, `zed-<hash>` and the like for a remote. The whole name before the
+    last `-` must be a local repository's. Cargo clones a dependency's submodules into its
+    checkout, from their own URLs, so a checkout that holds a `.gitmodules` fails too. Cargo's
+    output is not read: its colours, quiet mode and wording vary with the user's configuration.
+    """
+    if rctx.path("cargo_home/registry/index").exists:
+        fail("cargo metadata for {} read crates.io's index, not ws/'s sources".format(name))
+    local = [_LOCAL_REPOSITORY.format(index) for index in range(git_count)]
+    remote = []
+    submodules = []
+    for kind in ["db", "checkouts"]:
+        directory = rctx.path("cargo_home/git/" + kind)
+        entries = directory.readdir() if directory.exists else []
+        for entry in entries:
+            if entry.basename.rpartition("-")[0] not in local:
+                remote.append("{}/{}".format(kind, entry.basename))
+            for revision in entry.readdir() if kind == "checkouts" else []:
+                if revision.get_child(".gitmodules").exists:
+                    submodules.append("checkouts/{}/{}".format(entry.basename, revision.basename))
+    if remote:
+        message = "cargo metadata for {} cloned {} from the network, not from ws/'s sources"
+        fail(message.format(name, ", ".join(remote)))
+    if submodules:
+        message = "cargo metadata for {} checked out {}, which hold submodules from the network"
+        fail(message.format(name, ", ".join(submodules)))
+
 def _crate_sources_impl(rctx):
     packages = _lock_packages(rctx.read(rctx.attr.lockfile))
     _fetch_registry(rctx, [package for package in packages if package["source"] == REGISTRY])
@@ -136,14 +176,18 @@ def _crate_sources_impl(rctx):
     files = {}
     for name, arguments in rctx.attr.metadata.items():
         # Not --offline, which forbids fetching from the local git repositories as well. The
-        # sources are all local, so cargo uses no network.
+        # sources are all local, so cargo uses no network. Cargo reads its configuration from
+        # the directory it runs in and that directory's parents, not from the manifest's, so
+        # it runs in ws/ to read ws/.cargo/config.toml, which replaces the sources.
         result = rctx.execute(
             [rctx.path(rctx.attr.cargo), "metadata", "--format-version", "1", "--locked",
-             "--manifest-path", "ws/" + arguments[0]] + arguments[1:],
+             "--manifest-path", arguments[0]] + arguments[1:],
             environment = {"CARGO_HOME": root + "/cargo_home", "RUSTC": str(rctx.path(rctx.attr.rustc))},
+            working_directory = "ws",
         )
         if result.return_code != 0:
             fail("cargo metadata for {} failed:\n{}".format(name, result.stderr))
+        _check_offline(rctx, len(git_sources), name)
         rctx.file(name + ".json", result.stdout.replace(root, PLACEHOLDER))
         names.append(name + ".json")
         files.update({file: True for file in _top_level_files(rctx, result.stdout, root)})

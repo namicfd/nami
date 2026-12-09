@@ -62,6 +62,7 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
 | `crates/alloc-guard` | Test-only counting allocator: `assert_no_allocations` around everything after init. The only crate with `unsafe` (ADR-0014) until M7's `fabric` (ADR-0040). |
 | `crates/reference` | Numerical references: exact solutions, manufactured solutions, convergence harness. **Protected.** |
 | `xtask/` | Project tooling: `cargo xtask tidy`, the Claude Code hooks, and the `agent-token` crate (`xtask/agent-token/`), which makes git and gh act as the `nami-agent[bot]` GitHub App. |
+| `task-model/` | The task model of the plans and claims, with the JSON parser: what `cargo xtask task status` computes, shared with taskui so that it links no xtask (ADR-20261207-0532). No dependencies. **Protected**, like `xtask/`. |
 | `lints/` | dylint library on a pinned nightly: compiler-level lints such as `nami_recursion`. |
 | `.claude/` | Claude Code configuration: hooks, the reviewer agents, the `review-pr` skill (ADR-0008), and the `chief-of-staff` skill, which the maintainer starts for a supervisor session. |
 | `docs/design/` | Policy ADRs: every rule, its reason and how it is enforced. |
@@ -221,10 +222,10 @@ The protected paths are:
   enough.
 - **Tool configuration:** `deny.toml`, `clippy.toml`, `rustfmt.toml`, `rust-toolchain.toml`,
   `.cargo/` and `.config/`.
-- **Tooling and automation:** `xtask/`, `lints/`, `justfile`, `.github/` and `.claude/`, except
-  the rule paths (ADR-0022): the files that define what a tidy rule or a dylint lint reports, their
-  fixtures and UI cases, and `docs/RULES.md`, which is no longer committed (`rules-doc` keeps it
-  out, ADR-20261201-1517). A PR that changes only rule paths is either:
+- **Tooling and automation:** `xtask/`, `task-model/`, `lints/`, `justfile`, `.github/` and
+  `.claude/`, except the rule paths (ADR-0022): the files that define what a tidy rule or a
+  dylint lint reports, their fixtures and UI cases, and `docs/RULES.md`, which is no longer
+  committed (`rules-doc` keeps it out, ADR-20261201-1517). A PR that changes only rule paths is either:
   - **additive** (new functions and types beside the old code, a new lint at `Deny`, new
     fixtures and UI cases, new rule and ban rows): it merges on the required `ratchet` check's
     proof, with no code owner's approval needed (the AI review of "Done means" still runs,

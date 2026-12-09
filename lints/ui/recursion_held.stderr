@@ -1,0 +1,10 @@
+error: `make_chain::Chain` holds values of its own type, and the doc line that starts `Nesting depth capped by` does not go on with the name of an integer `const` item of the type's module in backticks. Write ``Nesting depth capped by `NAME`.``, naming the constant that caps how deep the values nest (ADR-20261202-0649)
+  --> $DIR/recursion_held.rs:12:5
+   |
+LL |     struct Chain {
+   |     ^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: aborting due to 1 previous error
+

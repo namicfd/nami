@@ -31,6 +31,10 @@ fires lints/src/snapshot.rs unsafe 8
 fires lints/src/snapshot.rs unsafe 11
 fires lints/src/snapshot.rs unsafe 13
 fires lints/src/snapshot.rs unsafe 15
+fires task-model/src/snapshot.rs unsafe 8
+fires task-model/src/snapshot.rs unsafe 11
+fires task-model/src/snapshot.rs unsafe 13
+fires task-model/src/snapshot.rs unsafe 15
 fires xtask/src/snapshot.rs unsafe 8
 fires xtask/src/snapshot.rs unsafe 11
 fires xtask/src/snapshot.rs unsafe 13

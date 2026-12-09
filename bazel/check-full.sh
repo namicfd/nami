@@ -6,7 +6,9 @@
 #
 # 1. `just check` and `just deny`: bazel test //... --config=check, which is formatting, clippy,
 #    tidy's three parts, cargo deny's two graphs, and every test and doctest;
-# 2. `just dylint`: the dylint library on the workspace's targets, on the nightly;
+# 2. `just dylint`: the dylint library on the workspace's targets, on the nightly, and clippy
+#    on the dylint library and its test code (//lints:clippy), the part of `just clippy` that
+#    needs the nightly;
 # 3. `just test-checked`: every test again in the release-checked profile.
 #
 # Each part reports its own failures; the script runs all three and fails if any failed. The
@@ -49,7 +51,7 @@ run() {
 
 run check "check and deny" test //... --config=check "$@"
 # taskui is left out, as `just dylint` leaves it out: gpui does not build on the nightly.
-run dylint "dylint" build --config=dylint "$@" -- //... -//apps/...
+run dylint "dylint" build --config=dylint "$@" -- //... -//apps/... //lints:clippy
 run test-checked "test-checked" test //... --config=release-checked "$@"
 
 if [[ ${#failed[@]} -gt 0 ]]; then

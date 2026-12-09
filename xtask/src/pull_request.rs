@@ -779,6 +779,8 @@ mod tests {
             "lints/Cargo.toml",
             "lints/src/lib.rs",
             "lints/ui/main.rs",
+            "task-model/BUILD.bazel",
+            "task-model/src/plan.rs",
             "xtask/fixtures/tidy/usize.fires.fixture",
             "xtask/src/hook.rs",
             "xtask/src/tidy.rs",

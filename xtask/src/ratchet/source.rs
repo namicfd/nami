@@ -22,6 +22,7 @@ use syn::{Expr, ExprArray, Lit};
 
 use super::{Check, Finding, Reason, Step, Tools, Verdict, dialect};
 use crate::tidy::lints::DylintLint;
+use crate::tidy::nesting;
 
 /// The rule registry, relative to the root.
 pub const REGISTRY: &str = "xtask/src/tidy/registry.rs";
@@ -90,11 +91,11 @@ impl Registry {
 ///
 /// # Errors
 ///
-/// Returns what is unreadable: a file that does not parse, a missing table, or a row that is
-/// not written as a literal.
+/// Returns what is unreadable: a file that does not parse, a missing table, a row that is not
+/// written as a literal, or a row with neither or both of `id` and `identifier`.
 pub fn parse_registry(text: &str) -> Result<Registry, String> {
     let file =
-        syn::parse_file(text).map_err(|error| format!("{REGISTRY} does not parse: {error}"))?;
+        nesting::parse_file(text).map_err(|error| format!("{REGISTRY} does not parse: {error}"))?;
     let mut registry = Registry::default();
     let mut tables = 0_u32;
     for item in &file.items {
@@ -132,16 +133,19 @@ pub fn parse_registry(text: &str) -> Result<Registry, String> {
 ///
 /// `syn::parse_file` strips a leading byte order mark or shebang line before it lexes, so its
 /// spans count from after it. So it only finds the shebang line, which rustc ignores, and
-/// `syn::parse_str` parses the blanked text: it skips a byte order mark but counts from the
-/// start of the text.
+/// [`nesting::parse_spanned`] parses the blanked text: it skips a byte order mark but counts
+/// from the start of the text.
 ///
 /// # Errors
 ///
 /// The text does not parse.
 pub fn parse_spanned(text: &str) -> Result<(String, syn::File), syn::Error> {
-    let shebang = syn::parse_file(text)?.shebang;
+    let shebang = nesting::parse_file(text)?.shebang;
     let spanned = blank_shebang(text, shebang.as_deref());
-    let file = syn::parse_str::<syn::File>(&spanned)?;
+    // `parse_file` leaves out a `#!` before a line comment that `syn` reads as an inner
+    // attribute's start, which is not blanked, so this parse measures a level more and may
+    // refuse a text that `parse_file` accepted.
+    let file = nesting::parse_spanned(&spanned)?;
     assert_eq!(spanned.len(), text.len(), "the spanned text keeps every byte offset");
     Ok((spanned, file))
 }
@@ -195,6 +199,14 @@ fn field<'a>(fields: &BTreeMap<String, &'a Expr>, name: &str) -> Result<&'a Expr
     fields.get(name).copied().ok_or_else(|| format!("a row in {REGISTRY} has no `{name}`"))
 }
 
+/// The expression of a row's identifier field, `id` or `identifier`, which every row of
+/// `RULES`, `PATH_BANS` and `MACRO_BANS` has once
+/// ([`dialect::registry::IDENTIFIER_FIELDS`]).
+fn identifier<'a>(fields: &BTreeMap<String, &'a Expr>) -> Result<&'a Expr, String> {
+    let what = format!("a row in {REGISTRY}");
+    dialect::registry::identifier_of(fields, &what).copied()
+}
+
 /// The value of a field written as a string literal.
 fn string(expr: &Expr) -> Result<String, String> {
     if let Expr::Lit(literal) = expr
@@ -228,13 +240,14 @@ fn variant(expr: &Expr, expected: &str) -> Result<String, String> {
 /// Reads a row of the rule table into its id and the variant of its `RuleKind`.
 fn rule_row(row: &Expr) -> Result<(String, String), String> {
     let fields = fields(row)?;
-    Ok((string(field(&fields, "id")?)?, variant(field(&fields, "kind")?, "RuleKind")?))
+    let rule_id = identifier(&fields)?;
+    Ok((string(rule_id)?, variant(field(&fields, "kind")?, "RuleKind")?))
 }
 
 /// Reads a row of the ban table `table`, `PATH_BANS` or `MACRO_BANS`.
 fn ban_row(row: &Expr, table: &str) -> Result<Ban, String> {
     let fields = fields(row)?;
-    let rule_id = string(field(&fields, "id")?)?;
+    let rule_id = string(identifier(&fields)?)?;
     let allowed = strings(field(&fields, "allowed")?)?;
     let scope = variant(field(&fields, "scope")?, "BanScope")
         .map_err(|problem| format!("ban `{rule_id}`: {problem}, with a scope the ratchet knows"))?;
@@ -560,6 +573,7 @@ mod tests {
     use crate::ratchet::canonical::TEXT_RULE;
     use crate::ratchet::{Verdict, class};
     use crate::tidy::lints::DylintLint;
+    use crate::tidy::nesting;
     use crate::tidy::scratch::Scratch;
 
     // Goal: the judge reads a regular file, `None` for a missing one, and no verdict for a path
@@ -603,7 +617,7 @@ mod tests {
         let registry = parse_registry(&text).unwrap();
         let spelled: BTreeSet<String> = text
             .lines()
-            .filter_map(|line| line.trim().strip_prefix("id: \""))
+            .filter_map(|line| line.trim().strip_prefix("identifier: \""))
             .map(|rest| rest.trim_end_matches("\",").to_owned())
             .collect();
         assert!(spelled.len() > 30, "the frozen registry holds every rule of its day");
@@ -628,6 +642,43 @@ mod tests {
         );
     }
 
+    // Goal: a row's identifier field is read as `id` or as `identifier`, so the registry reads
+    // the same rows either way and renaming the field loosens nothing; a row with both or with
+    // neither is unreadable.
+    #[test]
+    fn rows_are_read_by_either_identifier_field() {
+        let base = real_registry();
+        let renamed = base.replace(" identifier: \"", " id: \"");
+        assert!(renamed.contains("    id: \"direct-libm\","), "the rows are renamed");
+        assert!(!renamed.contains(" identifier: \""), "no row keeps `identifier`");
+        assert_eq!(parse_registry(&renamed), parse_registry(&base), "the same rows");
+        assert_eq!(messages(&base, &renamed), Vec::<String>::new(), "nothing loosens");
+        let row = "    identifier: \"direct-libm\",\n";
+        let both = base.replacen(row, &format!("{row}    id: \"direct-libm\",\n"), 1);
+        let twice = parse_registry(&both).unwrap_err();
+        assert!(twice.contains("has both `id` and `identifier`"), "{twice}");
+        let neither = parse_registry(&base.replacen(row, "", 1)).unwrap_err();
+        assert!(neither.contains("has no id: neither `id` nor `identifier`"), "{neither}");
+    }
+
+    // Goal: a registry whose rows mix the spellings, some `id` and some `identifier`, reads the
+    // same rows as either spelling throughout, for the rule-set reader and the row matcher alike.
+    #[test]
+    fn rows_that_mix_the_identifier_spellings_are_read() {
+        let base = real_registry();
+        let mixed = base.replacen(" identifier: \"", " id: \"", 5);
+        assert!(mixed.contains(" identifier: \""), "some rows keep `identifier`");
+        assert_eq!(mixed.matches(" id: \"").count(), 5, "five rows are renamed");
+        let renamed = base.replace(" identifier: \"", " id: \"");
+        assert_eq!(parse_registry(&mixed), parse_registry(&base), "the same rows as `identifier`");
+        assert_eq!(messages(&base, &mixed), Vec::<String>::new(), "nothing loosens");
+        let unproven = |base_text: &str, head_text: &str| {
+            ratchet::dialect::registry::unproven_rows(base_text, head_text)
+        };
+        assert_eq!(unproven(&base, &mixed), Ok(Vec::new()), "from `identifier` to the mix");
+        assert_eq!(unproven(&mixed, &renamed), Ok(Vec::new()), "from the mix to `id`");
+    }
+
     // Goal: the review's exploits are findings: a narrowed scope, a wider allowed list, a ban
     // that bans less, a removed rule or ban, a changed kind. Unchanged rows, a narrower allowed
     // entry and a new row are not.
@@ -635,8 +686,8 @@ mod tests {
     fn loosened_rows_are_found() {
         let base = real_registry();
         assert_eq!(messages(&base, &base), Vec::<String>::new());
-        let path_ban = "PathBan {\n    id: \"direct-libm\",\n    segment: \"libm\",";
-        let as_macro = "MacroBan {\n    id: \"direct-libm\",\n    names: &[\"libm\"],";
+        let path_ban = "PathBan {\n    identifier: \"direct-libm\",\n    segment: \"libm\",";
+        let as_macro = "MacroBan {\n    identifier: \"direct-libm\",\n    names: &[\"libm\"],";
         let emptied = base.replacen(
             "pub const PATH_BANS: &[PathBan] = &[",
             "pub const PATH_BANS: &[PathBan] = &[];\nconst UNUSED: &[PathBan] = &[",
@@ -674,7 +725,8 @@ mod tests {
         assert!(messages(&base, &allowed)[0].contains("is allowed in [\"crates/solver\"] as well"));
         let fewer = base.replace("names: &[\"debug_assert\", ", "names: &[");
         assert!(messages(&base, &fewer)[0].contains("no longer bans [\"debug_assert\"]"));
-        let removed = base.replace("id: \"line-length\"", "id: \"line-length-renamed\"");
+        let removed =
+            base.replace("identifier: \"line-length\"", "identifier: \"line-length-renamed\"");
         assert!(
             messages(&base, &removed)[0]
                 .contains("tidy rule `line-length` is registered in the base and not")
@@ -835,5 +887,39 @@ mod tests {
         assert_eq!(unchanged, Vec::<String>::new(), "no new rule");
         fs::remove_file(head.join(super::REGISTRY)).unwrap();
         assert_eq!(super::new_rules_without_cases(&base, &head).unwrap(), Vec::<String>::new());
+    }
+
+    /// A type of 600 nested generic arguments, `V<V<…u8…>>`: twice the depth at which `syn`'s
+    /// parser overflows a test thread's 2 MiB stack.
+    fn too_deep() -> String {
+        format!("type T = {}u8{};\n", "V<".repeat(600), ">".repeat(600))
+    }
+
+    // Goal: a registry or a rule file nested too deep for `syn` is one that does not parse, an
+    // error that names the depth, not a stack overflow that aborts the ratchet.
+    #[test]
+    fn a_file_too_deep_for_syn_does_not_parse() {
+        let deep = too_deep();
+        let registry = parse_registry(&deep).expect_err("the registry is refused");
+        assert!(registry.starts_with("xtask/src/tidy/registry.rs does not parse: "), "{registry}");
+        assert!(registry.contains("levels deep, more than the 512"), "{registry}");
+        let Err(spanned) = super::parse_spanned(&deep) else {
+            panic!("a file too deep for syn is refused");
+        };
+        assert!(spanned.to_string().contains("levels deep, more than the 512"), "{spanned}");
+    }
+
+    // Goal: a `#!` before a line comment, which `parse_file` leaves out of its measure but
+    // `syn` reads as an attribute's start, so that it is not blanked, makes a text at the
+    // limit one level too deep for the spanned parse: an error, not a panic.
+    #[test]
+    fn a_commented_shebang_at_the_limit_is_refused_by_the_spanned_parse() {
+        let nested = format!("{}0{}", "(".repeat(251), ")".repeat(251));
+        let text = format!("#! // c\n[allow(dead_code)]\nfn f() -> u8 {{ {nested} }}\n");
+        assert!(nesting::parse_file(&text).is_ok(), "the measure leaves out `#!`");
+        let Err(spanned) = super::parse_spanned(&text) else {
+            panic!("the spanned parse measures the `#!` and refuses the text");
+        };
+        assert!(spanned.to_string().contains("levels deep, more than the 512"), "{spanned}");
     }
 }

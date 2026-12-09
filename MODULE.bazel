@@ -104,6 +104,7 @@ WORKSPACE_MANIFESTS = [
     "//crates/mesh:Cargo.toml",
     "//crates/reference:Cargo.toml",
     "//crates/solver:Cargo.toml",
+    "//task-model:Cargo.toml",
     "//xtask:Cargo.toml",
     "//xtask/agent-token:Cargo.toml",
     "//apps/taskui:Cargo.toml",
@@ -175,6 +176,22 @@ crate.from_cargo(
     host_tools = "@nami_host_tools",
     manifests = ["//lints:Cargo.toml"],
     supported_platform_triples = SUPPORTED_TRIPLES,
+)
+crate.annotation(
+    # dylint_testing, which the lints' test code uses, depends on dylint, whose build script
+    # asserts that the sibling directory `../driver` of its own repository exists. Bazel only
+    # compiles that test code for clippy (//lints:clippy) and never runs it, so dylint takes
+    # its own feature that skips the assertion, as from crates.io.
+    crate = "dylint",
+    crate_features = ["__driver_from_crates_io"],
+    repositories = ["lint_crates"],
+)
+crate.annotation(
+    # dylint_testing reads the toolchain's name at compile time, which rustup sets under cargo:
+    # the pinned nightly's name, as the annotation of dylint_driver gives it.
+    crate = "dylint_testing",
+    repositories = ["lint_crates"],
+    rustc_env = {"RUSTUP_TOOLCHAIN": DYLINT_TOOLCHAIN},
 )
 crate.spec(
     package = "dylint_driver",
@@ -555,6 +572,190 @@ deb_tree(
     },
     snapshot = UBUNTU_SNAPSHOT,
 )
+
+# The C toolchain that links every Rust binary of the build and the tests, on x86_64 Linux
+# (ADR-20261206-1406, point 4): gcc 13 and binutils as Ubuntu 24.04 packages with every library
+# they load beyond glibc, in root/, and the C library that a link reads, glibc's own .so files
+# included, in sysroot/ (bazel/debs.bzl, bazel/c_tool.sh). The packages are the Depends closure
+# of `gcc-13` and `binutils` but `libc6`, and that of `libc6-dev` less those, each at its highest
+# version in the snapshot. .bazelrc keeps rules_cc from detecting the host's toolchain on Linux;
+# macOS keeps the detected one.
+deb_c_toolchain = use_repo_rule("//bazel:debs.bzl", "deb_c_toolchain")
+
+deb_c_toolchain(
+    name = "c_toolchain",
+    packages = {
+        "binutils": [
+            "pool/main/b/binutils/binutils_2.42-4ubuntu2.11_amd64.deb",
+            "79ca084c77df63e9b4508ca3d92764231115540c0ca4e288a30f0f203807ead3",
+        ],
+        "binutils-common": [
+            "pool/main/b/binutils/binutils-common_2.42-4ubuntu2.11_amd64.deb",
+            "8f1c43b47462f3afcf2d68fe444ecbe301272aac76139442204f5afd2ca48f54",
+        ],
+        "binutils-x86-64-linux-gnu": [
+            "pool/main/b/binutils/binutils-x86-64-linux-gnu_2.42-4ubuntu2.11_amd64.deb",
+            "693b6f0278e4627105579535c3ecb6d2594d7b89c25cd2946d499c575a319acb",
+        ],
+        "cpp-13": [
+            "pool/main/g/gcc-13/cpp-13_13.3.0-6ubuntu2~24.04.1_amd64.deb",
+            "c7535331fbb183c802c3bf4b6b210872dcc12d0421b3212b3c4b940f2c59ed3a",
+        ],
+        "cpp-13-x86-64-linux-gnu": [
+            "pool/main/g/gcc-13/cpp-13-x86-64-linux-gnu_13.3.0-6ubuntu2~24.04.1_amd64.deb",
+            "2ca48bf0c2d6465bc39322899715a85d934b4d7442dd5586a7bebbe3ce0f806b",
+        ],
+        "gcc-13": [
+            "pool/main/g/gcc-13/gcc-13_13.3.0-6ubuntu2~24.04.1_amd64.deb",
+            "7438ff160b020a74970672189ecae25d0ca650de6d7f543f12a3134192cffbd9",
+        ],
+        "gcc-13-base": [
+            "pool/main/g/gcc-13/gcc-13-base_13.3.0-6ubuntu2~24.04.1_amd64.deb",
+            "e859aca26585bb91113a451f1e66bc0e5283cb08797d679aacc1d936ae6dff8e",
+        ],
+        "gcc-13-x86-64-linux-gnu": [
+            "pool/main/g/gcc-13/gcc-13-x86-64-linux-gnu_13.3.0-6ubuntu2~24.04.1_amd64.deb",
+            "a134b0319a82d14581b3a14820d2832af4ec9778ed8b9b4ddaeecfb0555ec325",
+        ],
+        "gcc-14-base": [
+            "pool/main/g/gcc-14/gcc-14-base_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "b95c172411a7fdae70307cf33a9f5320ba5e056b556454543dd5b679d5ce1c4f",
+        ],
+        "libasan8": [
+            "pool/main/g/gcc-14/libasan8_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "8321aac6230fa1da320e76eb6288b7436164624aec449ed3933ea6c4cc86daac",
+        ],
+        "libatomic1": [
+            "pool/main/g/gcc-14/libatomic1_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "fe49cbbc7be753528380c724a8eef5f1e31dffa9221f692c5069048d81c7449d",
+        ],
+        "libbinutils": [
+            "pool/main/b/binutils/libbinutils_2.42-4ubuntu2.11_amd64.deb",
+            "db89b9cbe748872d98619c7b24adcf5c4ec2ea71f10e4695c2d0ffef7c52412b",
+        ],
+        "libcc1-0": [
+            "pool/main/g/gcc-14/libcc1-0_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "454456436ca767817a860557263d7cc2489f0a410f03efff4c0bb236d579ec09",
+        ],
+        "libctf-nobfd0": [
+            "pool/main/b/binutils/libctf-nobfd0_2.42-4ubuntu2.11_amd64.deb",
+            "989d5582b6aa676c0294e57f5ce2eb5fec5b015af9c487596ba67227deda49ac",
+        ],
+        "libctf0": [
+            "pool/main/b/binutils/libctf0_2.42-4ubuntu2.11_amd64.deb",
+            "d2b4a3a616f6e2ab84746c3d4cae97a01155121337a830807594f515fccffc70",
+        ],
+        "libgcc-13-dev": [
+            "pool/main/g/gcc-13/libgcc-13-dev_13.3.0-6ubuntu2~24.04.1_amd64.deb",
+            "cd689db2691edaa10f37329307292796bb599e722e0505c79e14caaa1fe9a93a",
+        ],
+        "libgcc-s1": [
+            "pool/main/g/gcc-14/libgcc-s1_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "aa7fadbe33b78bcf99885318040601c550c208929565b179891d9a3cc2aa68cd",
+        ],
+        "libgmp10": [
+            "pool/main/g/gmp/libgmp10_6.3.0+dfsg-2ubuntu6.1_amd64.deb",
+            "285f8a505dfa8e1b33f357a9d8d3477ad35bf18c0b34771a6df4c25923f3ae0d",
+        ],
+        "libgomp1": [
+            "pool/main/g/gcc-14/libgomp1_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "e8a95ec58125b4933597f30ff56c2ae10edf90f287262e366d4b6edea3019144",
+        ],
+        "libgprofng0": [
+            "pool/main/b/binutils/libgprofng0_2.42-4ubuntu2.11_amd64.deb",
+            "2c11ce1f8344de57a86e8a351fa74984d53b426486bb14b93420d5aa8ac0e4b0",
+        ],
+        "libhwasan0": [
+            "pool/main/g/gcc-14/libhwasan0_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "2195318cfe68fe16b601913ef7b33c9a900372f57861643fdc9ae6fef84534cd",
+        ],
+        "libisl23": [
+            "pool/main/i/isl/libisl23_0.26-3build1.1_amd64.deb",
+            "4e040926e50fb961fae9bf95660189d468336a4a17bc321872c434fc8f777e7f",
+        ],
+        "libitm1": [
+            "pool/main/g/gcc-14/libitm1_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "1fca498129dd3510294809d77ee754f72a9de281111200e9b7b9a5adf37faa9f",
+        ],
+        "libjansson4": [
+            "pool/main/j/jansson/libjansson4_2.14-2build2_amd64.deb",
+            "0cf79113f5d193ce9af2be2ff4b2c3b30dd4e55a0b6c47f7d28f6c849ff3aa60",
+        ],
+        "liblsan0": [
+            "pool/main/g/gcc-14/liblsan0_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "dc0c2a1a053e833ba4d71e1ec2ba4244fe301761ad4a91d6725f927a52d86a14",
+        ],
+        "libmpc3": [
+            "pool/main/m/mpclib3/libmpc3_1.3.1-1build1.1_amd64.deb",
+            "cebe6098bb3d66fdacac9dc6fe406a651216d9c00f27c3f9c159d15d96cdf864",
+        ],
+        "libmpfr6": [
+            "pool/main/m/mpfr4/libmpfr6_4.2.1-1build1.1_amd64.deb",
+            "aebc1c8b69a1f98bb43dfc268daecd181116dbf40b13ee4e822eb4bdd52b493a",
+        ],
+        "libquadmath0": [
+            "pool/main/g/gcc-14/libquadmath0_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "dc8f0ca542e09d662f29370c8393c016440dd4bc5c996c5fcc19f632b63ce3b0",
+        ],
+        "libsframe1": [
+            "pool/main/b/binutils/libsframe1_2.42-4ubuntu2.11_amd64.deb",
+            "e0bde78ba820853f76a9a7a8748ba8442f35b7d777a6a37c1bf29cbf203fefc0",
+        ],
+        "libstdc++6": [
+            "pool/main/g/gcc-14/libstdc++6_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "a51f8de7829211db961a31f02158058ad1a95f92ac6d0a5dff6350e2821c54c0",
+        ],
+        "libtsan2": [
+            "pool/main/g/gcc-14/libtsan2_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "8cbcc9b3ae5ef23b449383d47a9035b27596e307d7dce7df9b83d47a7acd1d91",
+        ],
+        "libubsan1": [
+            "pool/main/g/gcc-14/libubsan1_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+            "a16dea3abe2dcac99bcfae27e7e5672fde64573c3c170dcb0cd55631238f9814",
+        ],
+        "libzstd1": [
+            "pool/main/libz/libzstd/libzstd1_1.5.5+dfsg2-2build1.1_amd64.deb",
+            "dfcf25061e07aad7efd3f4f880ba5ad4d4d09ebe7fc8cc77ab6b8a161d6d4727",
+        ],
+        "zlib1g": [
+            "pool/main/z/zlib/zlib1g_1.3.dfsg-3.1ubuntu2.3_amd64.deb",
+            "376249c8de139568221dbb242318cc8cb8f02299e3a62b7432948e1754fbddf9",
+        ],
+    },
+    snapshot = UBUNTU_SNAPSHOT,
+    sysroot_packages = {
+        "libc-dev-bin": [
+            "pool/main/g/glibc/libc-dev-bin_2.39-0ubuntu8.12_amd64.deb",
+            "74ac21dab2a0a6524a2cf9de623adf1bb1f7d9b672e6b0f70adec0c40452bae3",
+        ],
+        "libc6": [
+            "pool/main/g/glibc/libc6_2.39-0ubuntu8.12_amd64.deb",
+            "d821b41fc59cb4978ecd53bc83e5c964ac15d305c8d2ac4c8a35aebe55010fb9",
+        ],
+        "libc6-dev": [
+            "pool/main/g/glibc/libc6-dev_2.39-0ubuntu8.12_amd64.deb",
+            "d81dd6dc9d515762cc93f338efa6219252acf3e2e87b5b89dd7dc517741e6eed",
+        ],
+        "libcrypt-dev": [
+            "pool/main/libx/libxcrypt/libcrypt-dev_4.4.36-4build1_amd64.deb",
+            "2edff420ef80b4a3f3751e65c33423ef30e563122a58b759e4854ea8d84ba1b1",
+        ],
+        "libcrypt1": [
+            "pool/main/libx/libxcrypt/libcrypt1_4.4.36-4build1_amd64.deb",
+            "9474785cd6f398512bf8c305c3901dbb111569dccb6f5832002373c0a8ac5832",
+        ],
+        "linux-libc-dev": [
+            "pool/main/l/linux/linux-libc-dev_6.8.0-151.151_amd64.deb",
+            "badd744a9dc7e43c53975ac08d88e23dd13223f2334637c25fd9b9e9bb5d236d",
+        ],
+        "rpcsvc-proto": [
+            "pool/main/r/rpcsvc-proto/rpcsvc-proto_1.4.2-0ubuntu7_amd64.deb",
+            "7eb710fe148d224c159ddec1ceb0ba53ead52a80a6793dcdae1474acf20d8f71",
+        ],
+    },
+)
+
+register_toolchains("//bazel:c_toolchain")
 
 # Every crates.io package of Cargo.lock, and the metadata of the two graphs cargo deny checks:
 # the workspace with all features (deny.toml), and taskui with its defaults (apps/deny.toml).

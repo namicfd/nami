@@ -4,8 +4,8 @@
 //! now; the board of the real plans and claims comes later. A card's state is the state that
 //! `cargo xtask task status` reports, so the two cannot drift apart.
 
-use xtask::task::State;
-use xtask::task::claims::Claim;
+use task_model::State;
+use task_model::claims::Claim;
 
 /// The most lanes a board holds, so that every coordinate fits in a `u16`.
 pub const LANES_MAX: u16 = 64;

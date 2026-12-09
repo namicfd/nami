@@ -11,7 +11,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{self, AtomicU32};
-use std::{env, fs, process};
+use std::{env, fs, io, process};
 
 use agent_token::{Call, Github, json};
 use base64ct::{Base64UrlUnpadded, Encoding};
@@ -330,6 +330,23 @@ fn the_agents_app_never_acts_in_ci() {
         }
         let not_ci = [repository, (marker, OsStr::new("1"))];
         assert!(run(&["request"], &not_ci).0, "{marker}=1 is not GitHub Actions");
+    }
+}
+
+// Goal: a CI app without its client ID is refused with the step of
+// `docs/operations/github-setup.md` that sets the ID up (8 for `nami-ci`, 11 for
+// `nami-reviewer`), and one without its key file with the variable that names the file.
+#[test]
+fn a_ci_app_without_its_settings_names_what_is_missing() {
+    for (app, label, step) in [(CI_APPS[0], "CI", 8), (CI_APPS[1], "reviewer", 11)] {
+        let named = ("NAMI_AGENT_APP", OsStr::new(app.name));
+        let client =
+            format!("{} is not set; see docs/operations/github-setup.md, step {step}", app.client);
+        let without_client = [named, (app.key, OsStr::new("/the/key/is/not/read"))];
+        assert_eq!(run(&["request"], &without_client), (false, String::new(), client));
+        let key = format!("{} is not set; it names the file with the {label} app's key", app.key);
+        let without_key = [named, (app.client, OsStr::new("Iv-ci"))];
+        assert_eq!(run(&["request"], &without_key), (false, String::new(), key), "{app:?}");
     }
 }
 
@@ -744,5 +761,96 @@ fn odd_answers_are_refused() {
         assert!(refusal.contains(expected), "{answer}: {refusal}");
         assert!(!refusal.contains("ghs_"), "{answer}: no token in {refusal}");
     }
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+// Goal: a token that holds a single quote or a backslash between plain characters is refused,
+// and the refusal quotes no token.
+#[test]
+fn a_token_with_a_quote_or_a_backslash_is_refused() {
+    let directory = scratch("quoted-tokens");
+    let key = directory.join("key.pem");
+    write_key(&key, 0, Form::Pkcs1);
+    let environment = [("NAMI_AGENT_KEY", key.as_os_str())];
+    let variable = |name: &str| {
+        environment.iter().find(|(other, _)| *other == name).map(|(_, value)| value.into())
+    };
+    let owned = vec!["token".to_owned()];
+    for answer in [r#"{"id":7,"token":"ghs_a'b"}"#, r#"{"id":7,"token":"ghs_a\\b"}"#] {
+        let outcome =
+            agent_token::run(&owned, &variable, &mut "".as_bytes(), &mut Answering { answer });
+        let refusal = outcome.expect_err(answer);
+        assert!(refusal.contains("holds a quote, a backslash"), "{answer}: {refusal}");
+        assert!(!refusal.contains("ghs_"), "{answer}: no token in {refusal}");
+    }
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+/// A GitHub that finds the installation and refuses to mint its token.
+#[derive(Debug)]
+struct Unminting;
+
+impl Github for Unminting {
+    fn call(&mut self, call: &Call<'_>) -> Result<String, String> {
+        if call.url.ends_with("/installation") {
+            Ok(r#"{"id":7}"#.to_owned())
+        } else {
+            Err(r#"{"message":"Forbidden"}"#.to_owned())
+        }
+    }
+}
+
+// Goal: a refused token request is an error that names the call and GitHub's message.
+#[test]
+fn a_refused_token_request_is_an_error() {
+    let directory = scratch("unminted");
+    let key = directory.join("key.pem");
+    write_key(&key, 0, Form::Pkcs1);
+    let environment = [("NAMI_AGENT_KEY", key.as_os_str())];
+    let variable = |name: &str| {
+        environment.iter().find(|(other, _)| *other == name).map(|(_, value)| value.into())
+    };
+    let owned = vec!["token".to_owned()];
+    let outcome = agent_token::run(&owned, &variable, &mut "".as_bytes(), &mut Unminting);
+    let expected = "GitHub API POST /app/installations/7/access_tokens failed: Forbidden";
+    assert_eq!(outcome, Err(expected.to_owned()), "the mint's refusal is the error");
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+/// A reader whose every read fails, as a broken pipe's would.
+#[derive(Debug)]
+struct Unreadable;
+
+impl io::Read for Unreadable {
+    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("the pipe broke"))
+    }
+}
+
+// Goal: with no command, agent-token prints a token, as `token` does; `env` prints whole lines,
+// the last one included; and a credential request that cannot be read is an error, which mints
+// no token.
+#[test]
+fn no_command_prints_a_token_env_whole_lines_and_an_unread_request_fails() {
+    let directory = scratch("commands");
+    let key = directory.join("key.pem");
+    write_key(&key, 0, Form::Pkcs1);
+    let environment =
+        [("NAMI_AGENT_REPO", OsStr::new("owner/name")), ("NAMI_AGENT_KEY", key.as_os_str())];
+    assert_eq!(run(&[], &environment), (true, "ghs_fake\n".to_owned(), String::new()));
+    let (exported, exports, failure) = run(&["env"], &environment);
+    assert!(exported, "{failure}");
+    assert_eq!(exports.lines().count(), 8, "the token's line and seven more: {exports}");
+    assert!(exports.ends_with("='false'\n"), "the last line ends: {exports}");
+    let variable = |name: &str| {
+        environment.iter().find(|(other, _)| *other == name).map(|(_, value)| value.into())
+    };
+    let owned = ["git-credential".to_owned(), "get".to_owned()];
+    let mut github = FakeGithub::default();
+    let mut input = io::BufReader::new(Unreadable);
+    let outcome = agent_token::run(&owned, &variable, &mut input, &mut github);
+    let expected = "cannot read git's request: the pipe broke";
+    assert_eq!(outcome, Err(expected.to_owned()), "the read's error is the error");
+    assert_eq!(github.mints(), 0, "no token minted");
     fs::remove_dir_all(&directory).unwrap();
 }

@@ -40,6 +40,8 @@ impl Document {
     #[must_use]
     pub fn string(&self, key: &str) -> Option<String> {
         let value = self.member(key)?;
+        // A compact value that ends with a quote is a string too, so either end tells:
+        // #[gamma::skip(string.starts_with_to_ends_with, reason = "either end tells a string")]
         let text = value.starts_with('"').then(|| decode(value));
         assert!(text.is_none() || value.ends_with('"'), "a string value is quoted");
         text
@@ -108,20 +110,33 @@ pub fn parse(text: &str) -> Result<Document, String> {
     let mut parser = Parser::default();
     let mut expect = Expect::Value;
     let mut rest = text;
-    for _ in 0..=text.len() {
-        rest = rest.trim_start_matches([' ', '\t', '\n', '\r']);
-        if rest.is_empty() {
-            break;
-        }
-        let (token, after) = next_token(rest)?;
+    // Each pass reads a token of one character or more, or finds the end of the text: at most
+    // one pass per character, and one more. A larger bound is never reached:
+    // #[gamma::skip(expr.increment, reason = "a larger bound is never reached")]
+    let passes = 0..=text.len();
+    for _ in passes {
+        // The order of the blanks does not matter: any of them is trimmed.
+        // #[gamma::skip(collection.reverse_array, reason = "the set's order does not matter")]
+        let blanks = [' ', '\t', '\n', '\r'];
+        rest = rest.trim_start_matches(blanks);
+        let Some(first) = rest.chars().next() else {
+            return finish(parser, expect);
+        };
+        let (token, after) = next_token(first, rest)?;
         assert!(after.len() < rest.len(), "each token takes at least one character");
         expect = parser.take(token, expect)?;
         rest = after;
     }
-    assert!(rest.trim_start().is_empty() || expect == Expect::End, "the whole text was read");
+    unreachable!("each pass reads a character or more, so the text ends within its length")
+}
+
+/// The document that `parser` read, once the text has ended where `expect` says what came next.
+fn finish(parser: Parser, expect: Expect) -> Result<Document, String> {
     if expect != Expect::End {
         return Err("the text ends before the value does".to_owned());
     }
+    assert!(!parser.compact.is_empty(), "a whole value has text");
+    assert!(parser.is_object || parser.members.is_empty(), "only an object has members");
     let members = parser.is_object.then_some(parser.members);
     Ok(Document { compact: parser.compact, members })
 }
@@ -191,9 +206,16 @@ impl Parser {
         Ok(self.end_value())
     }
 
+    /// Whether the value that begins or ends now is a member's value of a top-level object.
+    fn in_member(&self) -> bool {
+        let inside = self.stack.len() == 1 && self.stack.last() == Some(&'{');
+        assert!(!inside || self.is_object, "a top-level object's member is in an object");
+        inside
+    }
+
     /// Notes where a value starts, if it is a member's value of a top-level object.
     fn begin_value(&mut self) {
-        if self.stack.len() == 1 && self.stack.last() == Some(&'{') {
+        if self.in_member() {
             self.start = self.compact.len();
         }
         assert!(self.start <= self.compact.len(), "a value starts in the text read so far");
@@ -202,7 +224,7 @@ impl Parser {
     /// Ends a value, records it if it is a member's value of a top-level object, and returns
     /// what may come next.
     fn end_value(&mut self) -> Expect {
-        if self.stack.len() == 1 && self.stack.last() == Some(&'{') {
+        if self.in_member() {
             let value = self.compact.get(self.start..).unwrap_or_default().to_owned();
             assert!(!value.is_empty(), "a member's value has text");
             self.members.push((mem::take(&mut self.key), value));
@@ -211,9 +233,10 @@ impl Parser {
     }
 }
 
-/// The first token of `text`, which starts with a non-blank character, and the text after it.
-fn next_token(text: &str) -> Result<(Token<'_>, &str), String> {
-    let first = text.chars().next().ok_or("no token in an empty text")?;
+/// The first token of `text`, which starts with the non-blank character `first`, and the text
+/// after it.
+fn next_token(first: char, text: &str) -> Result<(Token<'_>, &str), String> {
+    assert!(text.starts_with(first), "the text starts with its first character");
     let length = match first {
         '{' | '[' | '}' | ']' | ':' | ',' => 1,
         '"' => string_length(text)?,
@@ -226,7 +249,12 @@ fn next_token(text: &str) -> Result<(Token<'_>, &str), String> {
     if length == 0 {
         return Err(format!("`{first}` starts no JSON token"));
     }
-    let (literal, rest) = text.split_at_checked(length).ok_or("a token ends inside a character")?;
+    // Every length above ends on a character boundary: after a one-byte punctuation mark or a
+    // closing quote, before the first character that no bare token holds, or at the end of the
+    // text, where a bare token that runs to it ends.
+    let split = text.split_at_checked(length);
+    assert!(split.is_some(), "a token ends before a character, or at the end of the text");
+    let (literal, rest) = split.unwrap_or_default();
     let token = match first {
         '{' | '[' => Token::Open(first),
         '}' | ']' => Token::Close(first),
@@ -251,6 +279,7 @@ fn string_length(text: &str) -> Result<usize, String> {
             }
             hex_digits -= 1;
         } else if escaped {
+            // #[gamma::skip(assign_value.default, reason = "the default of a bool is false")]
             escaped = false;
             match character {
                 '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' => {}
@@ -273,10 +302,15 @@ fn string_length(text: &str) -> Result<usize, String> {
 /// Whether `text` is `true`, `false`, `null` or a JSON number.
 fn is_scalar(text: &str) -> bool {
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    if ["true", "false", "null"].contains(&text) {
+    // The order of the literals does not matter: any of them is one.
+    // #[gamma::skip(collection.reverse_array, reason = "the order does not matter")]
+    let literal = ["true", "false", "null"].contains(&text);
+    if literal {
         return true;
     }
     let unsigned = text.strip_prefix('-').unwrap_or(text);
+    // Nor does the order of `e` and `E`, or of the exponent's signs:
+    // #[gamma::skip(collection.reverse_array, reason = "the order does not matter")]
     let (mantissa, exponent) = unsigned.split_once(['e', 'E']).map_or((unsigned, None), |parts| {
         let (before, after) = parts;
         (before, Some(after.strip_prefix(['+', '-']).unwrap_or(after)))
@@ -301,15 +335,19 @@ pub fn decode(literal: &str) -> String {
     let mut high: Option<u32> = None;
     for character in inner.chars() {
         if let Some((value, count)) = hex {
+            // `string_length` lets only hex digits through, which radix 17 reads alike:
+            // #[gamma::skip(literal.int_increment, reason = "a hex digit is the same in radix 17")]
             let digit = character.to_digit(16).unwrap_or_default();
             hex = Some((value * 16 + digit, count + 1));
             if count + 1 == 4 {
+                // #[gamma::skip(assign_value.default, reason = "the default of an option is None")]
                 hex = None;
                 high = push_unit(&mut text, high, value * 16 + digit);
             }
             continue;
         }
         if escaped {
+            // #[gamma::skip(assign_value.default, reason = "the default of a bool is false")]
             escaped = false;
             if character == 'u' {
                 hex = Some((0, 0));
@@ -362,15 +400,17 @@ fn push_unit(text: &mut String, high: Option<u32>, unit: u32) -> Option<u32> {
 /// `text` as a JSON string literal, quotes included.
 #[must_use]
 pub fn quote(text: &str) -> String {
-    let mut literal = String::with_capacity(text.len() + 2);
-    literal.push('"');
+    let mut literal = String::from('"');
     for character in text.chars() {
         match character {
             '"' => literal.push_str("\\\""),
             '\\' => literal.push_str("\\\\"),
             control if control < ' ' => {
                 let code = u32::from(control);
-                let digits = [code >> 4, code & 0xF].map(|digit| char::from_digit(digit, 16));
+                let nibbles = [code >> 4, code & 0xF];
+                // A digit below 16 is the same in radix 17:
+                // #[gamma::skip(literal.int_increment, reason = "a digit below 16 reads alike")]
+                let digits = nibbles.map(|digit| char::from_digit(digit, 16));
                 literal.push_str("\\u00");
                 literal.extend(digits.into_iter().flatten());
             }
@@ -385,6 +425,110 @@ pub fn quote(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{decode, parse, quote};
+
+    /// The JSON escape of the UTF-16 unit with the four hex digits `hex`. It is built here, so
+    /// that this file never holds the escape whole: an editing tool may read it as its own.
+    fn escape(hex: &str) -> String {
+        assert_eq!(hex.len(), 4, "a unit has four hex digits");
+        format!("\\u{hex}")
+    }
+
+    // Goal: a bare token is a literal or a JSON number exactly: a minus only before the
+    // integer, a sign only in the exponent, no leading zero, and digits on each side of the
+    // point and after the `e`.
+    #[test]
+    fn bare_tokens_follow_the_json_grammar() {
+        let valid = [
+            "0", "-0", "7", "10", "-120", "0.5", "1.25", "1e5", "1E5", "1e+5", "2E-12", "-0.5e-0",
+            "true", "false", "null",
+        ];
+        for text in valid {
+            let compact = parse(text).map(|document| document.compact);
+            assert_eq!(compact, Ok(text.to_owned()), "{text} is accepted");
+        }
+        let invalid = [
+            "00", "-01", "+1", "--1", "1-", "1.", ".5", "1.e5", "1..5", "1.5.5", "1e", "1e+",
+            "1e5.5", "1e+-5", "1ee5", "e5", "1x", "0x10", "True", "nulls", "-true",
+        ];
+        for text in invalid {
+            let refusal = format!("`{text}` is not a JSON value");
+            assert_eq!(parse(text), Err(refusal), "{text} is refused");
+        }
+    }
+
+    // Goal: each refusal of a text says what is wrong with it.
+    #[test]
+    fn refusals_say_what_is_wrong() {
+        let cases = [
+            ("[1".to_owned(), "the text ends before the value does"),
+            ("@".to_owned(), "`@` starts no JSON token"),
+            (r#""\x""#.to_owned(), "`\\x` is no JSON escape"),
+            ("\"\\u12zz\"".to_owned(), "`z` in a `\\u` escape"),
+            ("\"\\u123\"".to_owned(), "`\"` in a `\\u` escape"),
+            ("\"a\u{1}b\"".to_owned(), "a control character in a string"),
+            ("\"open".to_owned(), "a string that does not end"),
+            (r#""\""#.to_owned(), "a string that does not end"),
+        ];
+        for (text, refusal) in cases {
+            assert_eq!(parse(&text), Err(refusal.to_owned()), "{text:?}");
+        }
+    }
+
+    // Goal: tabs, line feeds and carriage returns between tokens are dropped, as spaces are.
+    #[test]
+    fn blanks_between_tokens_are_dropped() {
+        let document = parse("\t{\r\n\"a\"\t:\r[1,\n2]\r}\n").unwrap();
+        assert_eq!(document.compact, r#"{"a":[1,2]}"#);
+        assert_eq!(document.member("a"), Some("[1,2]"));
+    }
+
+    // Goal: an object's members hold their keys decoded and their whole values, arrays and
+    // objects nested in them included; a string member decodes and no other does; and only a
+    // top-level object has members.
+    #[test]
+    fn members_hold_their_whole_values() {
+        let text = r#"{"a":1,"b":{"c":{"d":[2]},"e":3},"f\"g":[{"h":4}],"i":"j\n","k":["l"]}"#;
+        let document = parse(text).unwrap();
+        let members = [
+            ("a", "1"),
+            ("b", r#"{"c":{"d":[2]},"e":3}"#),
+            ("f\"g", r#"[{"h":4}]"#),
+            ("i", r#""j\n""#),
+            ("k", r#"["l"]"#),
+        ];
+        let expected = members.map(|(key, value)| (key.to_owned(), value.to_owned()));
+        assert_eq!(document.members, Some(expected.to_vec()));
+        assert_eq!(document.string("i").as_deref(), Some("j\n"), "a string decodes");
+        assert_eq!(document.string("k"), None, "an array of strings is no string");
+        assert_eq!(document.string("a"), None, "a number is no string");
+        assert_eq!(document.string("x"), None, "no such member");
+        let array = parse(r#"[{"a":"b"},2]"#).unwrap();
+        assert_eq!(array.members, None, "an array has no members");
+        assert_eq!(array.member("a"), None, "nor does an object in it count");
+        assert_eq!(array.string("a"), None, "nor its strings");
+    }
+
+    // Goal: a string ends at its closing quote, also when it is empty or an escaped quote or
+    // backslash comes before it, and a `\u` escape takes four hex digits of either case.
+    #[test]
+    fn strings_end_at_their_closing_quote() {
+        for text in [r#""""#, r#""\"""#, r#""\\""#, r#"" ""#, r#"["a","b"]"#] {
+            assert_eq!(parse(text).map(|document| document.compact), Ok(text.to_owned()));
+        }
+        let units = format!("\"{}{}{}x\"", escape("20AC"), escape("00e9"), escape("aBcD"));
+        assert_eq!(parse(&units).map(|document| document.compact), Ok(units.clone()));
+        assert_eq!(decode(&units), "\u{20ac}\u{e9}\u{abcd}x");
+    }
+
+    // Goal: quoting escapes a quote, a backslash and each control character, the last as
+    // `\u00` and two lowercase hex digits, and leaves every other character, a space included,
+    // as it is.
+    #[test]
+    fn quoting_escapes_only_what_it_must() {
+        assert_eq!(quote(""), r#""""#);
+        let expected = format!(r#""a\"\\ {}{}é""#, escape("001f"), escape("0001"));
+        assert_eq!(quote("a\"\\ \u{1f}\u{1}é"), expected);
+    }
 
     // Goal: a valid text comes back without the whitespace between tokens, and an object's
     // members carry their decoded keys and compact values.
@@ -433,6 +577,12 @@ mod tests {
             "1 2",
             "{\"a\":1}x",
             "\"tab\there\"",
+            "{{}}",
+            "[1 [2]]",
+            "[1:2]",
+            "[,1]",
+            "{,\"a\":1}",
+            "{\"a\":1:2}",
         ];
         for text in invalid {
             assert!(parse(text).is_err(), "{text:?} is refused");
@@ -448,13 +598,71 @@ mod tests {
     #[test]
     fn strings_decode_and_quote() {
         assert_eq!(decode(r#""a\"b\\c\/d\n\tA""#), "a\"b\\c/d\n\tA");
-        assert_eq!(decode(r#""\ud83d\ude00""#), "\u{1F600}");
-        assert_eq!(decode(r#""\ud83dx""#), "\u{FFFD}x");
-        assert_eq!(decode(r#""\ude00""#), "\u{FFFD}");
+        assert_eq!(decode(&format!("\"{}{}\"", escape("d83d"), escape("de00"))), "\u{1F600}");
+        assert_eq!(decode(&format!("\"{}x\"", escape("d83d"))), "\u{FFFD}x");
+        assert_eq!(decode(&format!("\"{}\"", escape("de00"))), "\u{FFFD}");
         for text in ["plain", "quote \" and \\ backslash", "line\nbreak\u{1}", "ü€"] {
             let literal = quote(text);
             assert!(parse(&literal).is_ok(), "{literal} is JSON");
             assert_eq!(decode(&literal), text);
         }
+    }
+
+    // Goal: every short escape decodes, and the surrogate ranges hold at their bounds: a unit
+    // just outside them stands alone, the lowest and highest pairs join, and a high surrogate
+    // that a `\u` escape outside the low range follows, or an escape, or the end, is U+FFFD.
+    #[test]
+    fn escapes_and_surrogates_decode_at_their_bounds() {
+        assert_eq!(decode(r#""\b\f\r""#), "\u{8}\u{c}\r");
+        assert_eq!(
+            decode(&format!("\"{}{}\"", escape("d7ff"), escape("e000"))),
+            "\u{d7ff}\u{e000}",
+            "next to the surrogates"
+        );
+        assert_eq!(
+            decode(&format!(
+                "\"{}{}{}{}\"",
+                escape("d800"),
+                escape("dc00"),
+                escape("dbff"),
+                escape("dfff")
+            )),
+            "\u{10000}\u{10ffff}",
+            "the pairs"
+        );
+        assert_eq!(decode(&format!("\"{}A\"", escape("d800"))), "\u{fffd}A", "a plain character");
+        assert_eq!(
+            decode(&format!("\"{}{}\"", escape("d800"), escape("e000"))),
+            "\u{fffd}\u{e000}",
+            "a unit above the low range"
+        );
+        assert_eq!(
+            decode(&format!("\"{}{}\"", escape("d800"), escape("dbff"))),
+            "\u{fffd}\u{fffd}",
+            "two high surrogates"
+        );
+        assert_eq!(
+            decode(&format!("\"{}{}\"", escape("dc00"), escape("dc00"))),
+            "\u{fffd}\u{fffd}",
+            "two low surrogates"
+        );
+        assert_eq!(
+            decode(&format!("\"{}\\n\"", escape("d800"))),
+            "\u{fffd}\n",
+            "a high surrogate, then an escape"
+        );
+        assert_eq!(
+            decode(&format!("\"a{}\"", escape("d800"))),
+            "a\u{fffd}",
+            "a high surrogate at the end"
+        );
+    }
+
+    // Goal: a document of one-character tokens and no whitespace needs every pass of the
+    // parser's bound: one per character, and one to find the end.
+    #[test]
+    fn one_character_tokens_need_every_pass() {
+        assert_eq!(parse("[]").map(|document| document.compact), Ok("[]".to_owned()));
+        assert_eq!(parse("{}").map(|document| document.members), Ok(Some(Vec::new())));
     }
 }

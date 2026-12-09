@@ -21,6 +21,8 @@ fires home comment-sentence 4
 fires home comment-sentence 7
 fires lints/src/snapshot.rs comment-sentence 4
 fires lints/src/snapshot.rs comment-sentence 7
+fires task-model/src/snapshot.rs comment-sentence 4
+fires task-model/src/snapshot.rs comment-sentence 7
 fires xtask/src/snapshot.rs comment-sentence 4
 fires xtask/src/snapshot.rs comment-sentence 7
 fires xtask/tests/snapshot.rs comment-sentence 4

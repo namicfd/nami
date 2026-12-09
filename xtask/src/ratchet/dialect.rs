@@ -38,6 +38,8 @@ use std::path::Path;
 
 use proc_macro2::{TokenStream, TokenTree};
 
+use crate::tidy::nesting;
+
 /// The names of the registry's tables of rules and bans.
 ///
 /// Rule code may not bind these names, nor import or name them from anywhere but the registry
@@ -144,7 +146,7 @@ fn parse(relative: &str, text: &str) -> Result<syn::File, String> {
     {
         return Err(outside(relative, &format!("the raw identifier `{raw}`")));
     }
-    syn::parse_file(text).map_err(|error| format!("{relative} does not parse: {error}"))
+    nesting::parse_file(text).map_err(|error| format!("{relative} does not parse: {error}"))
 }
 
 /// True for a doc comment, which is `#[doc = "..."]`.
@@ -339,6 +341,24 @@ mod tests {
         assert!(late.is_ok(), "a way out after the registrations: {late:?}");
     }
 
+    // Goal: a registration of the allowed form in a module other than `lib.rs` gives no
+    // verdict, and the error names that module and the reason, not `lib.rs`'s call count.
+    #[test]
+    fn registration_outside_the_root_names_its_module() {
+        let module = "lints/src/stray.rs";
+        let text = "pub fn register(lint_store: &mut LintStore) {\n    \
+                    lint_store.register_lints(&[NAMI_RECURSION]);\n}\n";
+        let probe = library_with("ratchet-lints-outside-root", &[(module, text)], |library| {
+            replaced(library, "mod recursion;\n", "mod recursion;\nmod stray;\n")
+        });
+        let Err(error) = probe else {
+            panic!("a registration in {module} must give no verdict");
+        };
+        assert!(error.starts_with(&format!("{module} holds ")), "the module: {error}");
+        let reason = "a `register_lints` call other than `register_lints(&[NAME, ..])` in `lib.rs`";
+        assert!(error.contains(reason), "the reason: {error}");
+    }
+
     // Goal: the real rule-path files are in the dialect, so the check never stops honest PRs.
     #[test]
     fn the_rule_paths_are_in_the_dialect() {
@@ -439,7 +459,7 @@ mod tests {
             replaced(
                 &base,
                 ban,
-                "pub const PATH_BANS: &[PathBan] = &[PathBan { id: \"a-new-ban\", segment: \
+                "pub const PATH_BANS: &[PathBan] = &[PathBan { identifier: \"a-new-ban\", segment: \
                  \"banned\", allowed: &[], scope: BanScope::Everywhere, message: \"a ban\" }, \
                  PathBan {",
             ),
@@ -447,6 +467,26 @@ mod tests {
         for (index, probe) in covered.iter().enumerate() {
             assert_eq!(registry::unproven_rows(&base, probe), Ok(Vec::new()), "probe {index}");
         }
+    }
+
+    // Goal: a row's identifier field is read as `id` or as `identifier`, so renaming it in
+    // every row matches each row to itself and leaves nothing unproven, whichever side has
+    // which spelling; a row with both, or with neither, gives no verdict.
+    #[test]
+    fn registry_rows_are_matched_by_either_identifier_field() {
+        let base = real(super::super::source::REGISTRY);
+        let renamed = base.replace(" identifier: \"", " id: \"");
+        assert!(renamed.contains("    id: \"direct-libm\","), "the rows are renamed");
+        assert!(!renamed.contains(" identifier: \""), "no row keeps `identifier`");
+        assert_eq!(registry::unproven_rows(&base, &renamed), Ok(Vec::new()), "head `id`");
+        assert_eq!(registry::unproven_rows(&renamed, &base), Ok(Vec::new()), "base `id`");
+        let row = "    identifier: \"direct-libm\",\n";
+        let both = replaced(&base, row, &format!("{row}    id: \"direct-libm\",\n"));
+        let twice = registry::unproven_rows(&base, &both).unwrap_err();
+        assert!(twice.contains("a row of `PATH_BANS`"), "{twice}");
+        assert!(twice.contains("has both `id` and `identifier`"), "{twice}");
+        let neither = registry::unproven_rows(&renamed, &replaced(&base, row, "")).unwrap_err();
+        assert!(neither.contains("neither `id` nor `identifier`"), "{neither}");
     }
 
     // Goal: a changed `mechanism`, a planned row added or removed, and a field no check knows
@@ -495,10 +535,10 @@ mod tests {
             assert!(found.iter().any(|item| item.contains(expected.as_str())), "{found:?}");
             assert_eq!(found.len(), *count, "{found:?}");
         }
-        let anonymous = replaced(&base, "    id: \"direct-libm\",\n", "");
+        let anonymous = replaced(&base, "    identifier: \"direct-libm\",\n", "");
         let no_id = registry::unproven_rows(&base, &anonymous).unwrap_err();
         assert!(no_id.contains("a row of `PATH_BANS` in xtask/src/tidy/registry.rs has no id"));
-        let twice = replaced(&base, "id: \"adr-number\"", "id: \"adr-index\"");
+        let twice = replaced(&base, "identifier: \"adr-number\"", "identifier: \"adr-index\"");
         let shared = registry::unproven_rows(&base, &twice).unwrap_err();
         assert!(shared.contains("two rows of `RULES`"), "{shared}");
     }
@@ -691,5 +731,22 @@ mod tests {
             let error = library_with("ratchet-lints-module", &files, str::to_owned).unwrap_err();
             assert!(error.contains(reason), "{extra}: {error}");
         }
+    }
+
+    /// A type of 600 nested generic arguments, `V<V<…u8…>>`: twice the depth at which `syn`'s
+    /// parser overflows a test thread's 2 MiB stack.
+    fn too_deep() -> String {
+        format!("type T = {}u8{};\n", "V<".repeat(600), ">".repeat(600))
+    }
+
+    // Goal: a file of the dialect nested too deep for `syn` is outside the dialect, with an
+    // error that names the depth, not a stack overflow that aborts the ratchet.
+    #[test]
+    fn a_file_too_deep_for_syn_does_not_parse() {
+        let Err(refused) = super::parse("lints/src/deep.rs", &too_deep()) else {
+            panic!("a file too deep for syn is refused");
+        };
+        assert!(refused.starts_with("lints/src/deep.rs does not parse: "), "{refused}");
+        assert!(refused.contains("levels deep, more than the 512"), "{refused}");
     }
 }

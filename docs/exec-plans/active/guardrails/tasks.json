@@ -71,7 +71,7 @@
         "docs/RULES.md"
       ],
       "acceptance": [
-        "nami_lints::ui"
+        "nami_lints::ui_cases"
       ],
       "passes": false
     },
@@ -90,7 +90,7 @@
         "docs/RULES.md"
       ],
       "acceptance": [
-        "nami_lints::ui"
+        "nami_lints::ui_cases"
       ],
       "passes": false
     },

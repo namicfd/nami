@@ -185,15 +185,16 @@ pub fn placements(ground: &Ground<'_>, case: &Case<'_>, rng: &mut Rng) -> Vec<Pa
     chosen
 }
 
-/// The top-level directories outside `crates/` that are a scope class each.
-const TOOLING_CLASSES: [&str; 4] = ["xtask", "lints", "tools", "docs"];
+/// The top-level directories outside `crates/` that are a scope class each. `task-model` holds
+/// code that xtask's checks use, so it is guarded as xtask is (ADR-20261207-0532).
+const TOOLING_CLASSES: [&str; 5] = ["xtask", "task-model", "lints", "tools", "docs"];
 
 /// The scope class of a directory relative to the root, if it has one: each crate's code
 /// (`crates/<name>`, `crates/kernels` among them), each crate's integration tests
-/// (`crates/<name>/tests`), and `xtask`, `lints`, `tools` and `docs`. A firing case is planted
-/// once in each, so that a rule narrowed in code to spare one crate, its tests or a tooling
-/// directory meets a case there. A narrowing to a single file or a deeper directory may still
-/// go unmet.
+/// (`crates/<name>/tests`), and `xtask`, `task-model`, `lints`, `tools` and `docs`. A firing case
+/// is planted once in each, so that a rule narrowed in code to spare one crate, its tests or a
+/// tooling directory meets a case there. A narrowing to a single file or a deeper directory may
+/// still go unmet.
 fn scope_class(directory: &Path) -> Option<String> {
     let parts: Vec<String> = directory
         .components()
@@ -375,6 +376,7 @@ mod tests {
         assert_eq!(class("crates/solver/tests"), Some("crates/solver/tests".to_owned()));
         assert_eq!(class("crates/kernels/src"), Some("crates/kernels".to_owned()));
         assert_eq!(class("xtask/src/tidy"), Some("xtask".to_owned()));
+        assert_eq!(class("task-model/src"), Some("task-model".to_owned()));
         assert_eq!(class("docs/design"), Some("docs".to_owned()));
         assert_eq!(class("tools"), Some("tools".to_owned()));
         assert_eq!(class(".github/workflows"), None);

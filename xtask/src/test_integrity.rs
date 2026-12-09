@@ -53,6 +53,7 @@ use proc_macro2::{TokenStream, TokenTree};
 use crate::issue::github::{GitHub, GitHubCli};
 use crate::issue::trust::{self, Trust};
 use crate::task::claims;
+use crate::tidy::nesting;
 
 /// The label that lifts the findings a code owner may accept.
 pub const LABEL: &str = "changes-tests";
@@ -200,32 +201,61 @@ pub fn findings(
     Ok(found)
 }
 
-/// A finding for each Rust file of `head` that lexes but that `syn` cannot parse, unless the
-/// base holds it with the same text: the model leaves such a file out, so the check cannot tell
-/// what changed in its tests, and when in doubt, a change counts (ADR-20261202-1021, point 4). A
-/// file that does not lex is already a finding that no label lifts ([`forbidden`]).
+/// A finding for each Rust file of `head` that lexes but that the check cannot parse, unless
+/// the base holds it with the same text, and for each Rust file of `base` that the check cannot
+/// parse and that the head changes or removes: the model leaves such a file out, so the check
+/// cannot tell what changed in its tests, and when in doubt, a change counts
+/// (ADR-20261202-1021, point 4). A head file that does not lex is already a finding that no
+/// label lifts ([`forbidden`]). A file gets at most one finding.
 fn unparsed(base: &[(String, String)], head: &[(String, String)]) -> Vec<Finding> {
-    let unchanged: BTreeSet<(&str, &str)> =
+    let based: BTreeSet<(&str, &str)> =
         base.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
+    let headed: BTreeSet<(&str, &str)> =
+        head.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect();
     let mut found = Vec::new();
     for (path, text) in head {
-        if unchanged.contains(&(path.as_str(), text.as_str()))
-            || TokenStream::from_str(text).is_err()
-        {
+        if based.contains(&(path.as_str(), text.as_str())) || TokenStream::from_str(text).is_err() {
             continue;
         }
-        if let Err(error) = syn::parse_file(text) {
-            let line = u32::try_from(error.span().start().line).unwrap_or(1).max(1);
-            let message = format!(
-                "the check cannot parse this new or changed file ({error}), so it cannot tell what \
-                 changed in its tests; when in doubt, a change counts: it needs the \
-                 `changes-tests` label (ADR-20261202-1021, point 4)"
-            );
-            found.push(Finding::new(path, line, message, Lift::Label));
+        if let Some((line, error)) = parse_error(text) {
+            let message = format!("the check cannot parse this new or changed file ({error})");
+            found.push(Finding::new(path, line, unparsed_message(&message), Lift::Label));
         }
     }
-    assert!(found.len() <= head.len(), "at most one finding per file");
+    for (path, text) in base {
+        let flagged = found.iter().any(|finding| finding.path == *path);
+        if headed.contains(&(path.as_str(), text.as_str())) || flagged {
+            continue;
+        }
+        if let Some((line, error)) = parse_error(text) {
+            let message = format!(
+                "the check cannot parse the base's text of this changed or removed file, at its \
+                 line {line} ({error})"
+            );
+            found.push(Finding::new(path, line, unparsed_message(&message), Lift::Label));
+        }
+    }
+    let paths: BTreeSet<&str> = found.iter().map(|finding| finding.path.as_str()).collect();
+    assert_eq!(paths.len(), found.len(), "at most one finding per file");
     found
+}
+
+/// The line at which the check's parse of `text` fails, and its error, or `None` if it parses.
+fn parse_error(text: &str) -> Option<(u32, syn::Error)> {
+    let error = nesting::parse_file(text).err()?;
+    let line = u32::try_from(error.span().start().line).expect("a file has fewer than 2^32 lines");
+    assert!(!error.to_string().is_empty(), "a refused parse says why");
+    Some((line, error))
+}
+
+/// The message of a finding for a file that the check cannot parse, which `what` begins.
+fn unparsed_message(what: &str) -> String {
+    assert!(what.starts_with("the check cannot parse"), "`what` says what cannot be parsed");
+    let message = format!(
+        "{what}, so it cannot tell what changed in its tests; when in doubt, a change counts: it \
+         needs the `changes-tests` label (ADR-20261202-1021, point 4)"
+    );
+    message
 }
 
 /// The files of the base: every file's path, and every Rust file's and manifest's path and

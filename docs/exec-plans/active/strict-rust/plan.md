@@ -418,7 +418,7 @@ Make each of these true:
   placements, which are §3 and §4.
 - The `GitHub` trait in `xtask/src/issue/github.rs`: "Every error says what failed and how to fix
   it", which "GitHub sent no string at …" does not.
-- `Stamp::new` in `xtask/src/adr/id.rs`: leaves out the upper bound, year 9999.
+- `Stamp::new` in `xtask/src/adr/identifier.rs`: leaves out the upper bound, year 9999.
 - "`TIGER_STYLE.md`, Limits" in `xtask/src/tidy.rs` and `xtask/src/ratchet/tree.rs`: the
   section is "Put a limit on everything". `citations-exist` would report both later.
 - The crate doc of `crates/solver/src/lib.rs`: describes `Solver::init` and a time loop, which do

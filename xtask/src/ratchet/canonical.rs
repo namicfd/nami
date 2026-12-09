@@ -8,8 +8,10 @@
 //! stop them from passing fails in CI. The end-to-end tests in
 //! `xtask/tests/ratchet.rs` apply the same diffs to the live files in a copy of the tree and
 //! run the whole ratchet with the real tools, nightly in `post-merge.yml`; an anchor that the
-//! live file no longer holds once stops them, and is named. The frozen copies stay as they
-//! are: the other unit tests anchor on their text.
+//! live file no longer holds once stops them, and is named. The other unit tests anchor on the
+//! frozen copies' text, so a frozen copy changes only where the live file changes text that every
+//! anchor must name, such as the name of the registry rows' identifier field, which no anchor of
+//! a row can leave out.
 
 use std::collections::BTreeMap;
 
@@ -43,7 +45,7 @@ pub struct Diff {
 const CHECK_LOOP_END: &str = "\"test-goal\", message));\n        }\n    }\n";
 
 /// The registry row that `trailing-space` sorts just before, by id.
-const NEXT_ROW: &str = "    Rule {\n        id: \"unasserted-function\",\n";
+const NEXT_ROW: &str = "    Rule {\n        identifier: \"unasserted-function\",\n";
 
 /// A new line rule, `trailing-space`, with its registry row and two fixtures.
 ///
@@ -81,14 +83,14 @@ fn to_line_number(",
             path: "xtask/src/tidy/registry.rs",
             from: NEXT_ROW,
             replacement: "    Rule {
-        id: \"trailing-space\",
+        identifier: \"trailing-space\",
         kind: RuleKind::Source,
         summary: \"No line ends in white space.\",
         detail: \"\",
         reference: \"TIGER_STYLE.md, Style by the numbers\",
     },
     Rule {
-        id: \"unasserted-function\",
+        identifier: \"unasserted-function\",
 ",
         },
     ],

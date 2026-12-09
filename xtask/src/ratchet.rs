@@ -925,13 +925,15 @@ pub fn judge_with(
     assert!(head.is_absolute(), "the trees have absolute paths");
     let range = tools.commits.clone().unwrap_or_else(|| "the two trees given".to_owned());
     let mut verdict = Verdict { range, ..Verdict::default() };
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     scope_step(base, head, tools, &mut verdict);
     let scoped = verdict.progress.scoped;
     if scoped && !verdict.changed.iter().any(|path| scope::is_tooling(path)) {
         if let Err(reason) = observed {
             verdict.fail(Step::Observations, reason);
         }
-        let nothing = "No change to `xtask/`, `lints/` or a rule path: nothing to prove.";
+        let nothing =
+            "No change to `xtask/`, `task-model/`, `lints/` or a rule path: nothing to prove.";
         for step in STEPS.into_iter().skip(1) {
             verdict.enter(step);
             verdict.skip(step, nothing);

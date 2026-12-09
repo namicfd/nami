@@ -133,7 +133,7 @@ fn rules_section() -> Vec<String> {
             RuleKind::Source => "source",
             RuleKind::Workspace => "workspace",
         };
-        lines.push(row(&[&code(rule.id), kind, rule.summary, rule.detail, rule.reference]));
+        lines.push(row(&[&code(rule.identifier), kind, rule.summary, rule.detail, rule.reference]));
     }
     lines
 }
@@ -156,7 +156,13 @@ fn bans_section() -> Vec<String> {
         let bans =
             format!("paths that start with `{}::`, as calls, types and imports", ban.segment);
         let scope = scope_text(ban.scope);
-        lines.push(row(&[&code(ban.id), &bans, &code_list(ban.allowed), scope, ban.message]));
+        lines.push(row(&[
+            &code(ban.identifier),
+            &bans,
+            &code_list(ban.allowed),
+            scope,
+            ban.message,
+        ]));
     }
     for ban in registry::MACRO_BANS {
         let invocations: Vec<String> = ban.names.iter().map(|name| format!("{name}!")).collect();
@@ -164,7 +170,7 @@ fn bans_section() -> Vec<String> {
         let bans = format!("the macros {}", code_list(&names));
         let allowed = code_list(ban.allowed);
         let scope = scope_text(ban.scope);
-        lines.push(row(&[&code(ban.id), &bans, &allowed, scope, ban.message]));
+        lines.push(row(&[&code(ban.identifier), &bans, &allowed, scope, ban.message]));
     }
     for ban in registry::NAME_BANS {
         let bans =
@@ -372,7 +378,7 @@ mod tests {
         assert!(text.contains("| `a_lint` | Deny | reports a \\| b | Sees `x`. |"), "lints");
         for rule in registry::RULES {
             let cells = format!("| {} | {} |", rule.summary, rule.detail);
-            assert!(text.contains(&cells), "`{}` and its detail", rule.id);
+            assert!(text.contains(&cells), "`{}` and its detail", rule.identifier);
         }
         let built_at = text.find("\n## Tests and CI jobs\n").expect("the built section");
         let planned_at = text.find("\n## Planned mechanisms\n").expect("the planned section");

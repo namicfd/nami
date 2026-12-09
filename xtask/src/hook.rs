@@ -1417,6 +1417,10 @@ fn json_escape(characters: &mut Chars<'_>) -> Option<char> {
         'f' => '\u{c}',
         'u' => {
             let hex: String = characters.by_ref().take(4).collect();
+            // `from_str_radix` also takes a leading `+`, which JSON does not.
+            if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return None;
+            }
             char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?
         }
         other => other,
@@ -1434,9 +1438,10 @@ mod tests {
     use std::{env, fs, io, process, slice};
 
     use super::{
-        BAZEL_MODULE, BAZELISK_SHA256, EXIT_FEEDBACK, Failure, Gate, GateRun, LOCAL_BAZELISK,
-        STOP_BLOCKS_MAX, StopHook, failure_decision, failure_message, format_in_place,
-        gate_decision, json_bool_field, json_string_field, sha256_of,
+        BAZEL_MODULE, BAZELISK_SHA256, EXIT_FEEDBACK, Failure, Gate, GateRun,
+        JSON_STRING_CHARACTERS_MAX, LOCAL_BAZELISK, STOP_BLOCKS_MAX, StopHook, failure_decision,
+        failure_message, format_in_place, gate_decision, json_bool_field, json_string_field,
+        sha256_of,
     };
     use crate::json;
     use crate::json::Value;
@@ -1546,7 +1551,9 @@ mod tests {
         }
     }
 
-    // Goal: the file path is extracted from a PostToolUse payload, with escapes decoded.
+    // Goal: the file path is extracted from a PostToolUse payload, and a string field decodes
+    // every escape that JSON has; a `\u` escape that is not four hex digits or names a
+    // surrogate, and an escape cut off by the end of the payload, give no field.
     #[test]
     fn string_fields_are_extracted() {
         let payload = concat!(
@@ -1556,6 +1563,26 @@ mod tests {
         assert_eq!(json_string_field(payload, "file_path").as_deref(), Some("/a/b \"c\"\\d.rs"));
         assert_eq!(json_string_field(r#"{"cwd": "/w/é"}"#, "cwd").as_deref(), Some("/w/é"));
         assert_eq!(json_string_field(payload, "missing"), None);
+        // In two pieces, so that the `\u` escape stays an escape in every tool that edits this.
+        let escapes = concat!(r#"{"k":"a\nb\tc\rd\be\ff\"#, r#"u00e9g\/h"}"#);
+        let decoded = "a\nb\tc\rd\u{8}e\u{c}f\u{e9}g/h";
+        assert_eq!(json_string_field(escapes, "k").as_deref(), Some(decoded));
+        assert_eq!(json_string_field(r#"{"k":"a\u00zz"}"#, "k"), None, "not hex");
+        assert_eq!(json_string_field(r#"{"k":"a\u+041"}"#, "k"), None, "a sign is no hex digit");
+        assert_eq!(json_string_field(r#"{"k":"a\ud800"}"#, "k"), None, "a surrogate");
+        assert_eq!(json_string_field(r#"{"k":"a\"#, "k"), None, "cut off after the backslash");
+        assert_eq!(json_string_field(r#"{"k":"a\u"#, "k"), None, "cut off after the `u`");
+    }
+
+    // Goal: a string value is read when its characters and its closing quote fit in
+    // `JSON_STRING_CHARACTERS_MAX`, and a longer one gives no field, not a part of it.
+    #[test]
+    fn string_fields_are_read_up_to_their_bound() {
+        let longest = usize::try_from(JSON_STRING_CHARACTERS_MAX - 1).expect("a u32 fits");
+        let field = |length: usize| format!(r#"{{"k":"{}"}}"#, "a".repeat(length));
+        let read = json_string_field(&field(longest), "k");
+        assert_eq!(read.map(|value| value.len()), Some(longest), "the longest is read whole");
+        assert_eq!(json_string_field(&field(longest + 1), "k"), None, "a longer one is not read");
     }
 
     // Goal: the stop-hook loop guard is read correctly, including whitespace around the colon.

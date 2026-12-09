@@ -533,9 +533,13 @@ mod tests {
             "crates/default:0: 1 assertions across 1 non-trivial functions",
             "crates/free:0: 1 assertions across 1 non-trivial functions",
             "crates/method:0: 1 assertions across 1 non-trivial functions",
-            "xtask/expect-budget.txt:1: 7 `#[expect]` attributes, but the budget is 6",
-            "xtask/expect-budget.txt:1: only 7 `#[expect]` attributes remain",
+            "xtask/expect-budget.txt:1: 7 suppressions, `#[expect]` and cargo-gamma \
+             directives, but the budget is 6",
+            "xtask/expect-budget.txt:1: only 7 suppressions, `#[expect]` and cargo-gamma \
+             directives, remain",
             "xtask/expect-budget.txt:1: the budget file must contain a single",
+            "xtask/expect-budget.txt:1: 8 suppressions, `#[expect]` and cargo-gamma \
+             directives, but the budget is 7",
         ];
         let density = messages.iter().filter(|message| message.starts_with("crates/")).count();
         assert_eq!(density, 3, "only the three thin crates fall short: {messages:#?}");

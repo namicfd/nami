@@ -121,4 +121,31 @@ mod tests {
         let get = Call { method: "GET", body: None, ..call };
         assert!(!curl_arguments(&get).contains(&"--data".to_owned()), "a GET has no body");
     }
+
+    // Goal: curl's command line is pinned whole, so that no flag or header changes unseen, and
+    // a call's debug output names its method, URL and body, and nothing else.
+    #[test]
+    fn curl_runs_with_its_whole_command_line() {
+        let url = "https://api.github.com/app/installations";
+        let call = Call { method: "POST", url, bearer: "the.jwt", body: Some("{}") };
+        let expected = [
+            "--silent",
+            "--show-error",
+            "--fail-with-body",
+            "--request",
+            "POST",
+            "--header",
+            "@-",
+            "--header",
+            "Accept: application/vnd.github+json",
+            "--header",
+            "X-GitHub-Api-Version: 2022-11-28",
+            "--data",
+            "{}",
+            url,
+        ];
+        assert_eq!(curl_arguments(&call), expected);
+        let debug = format!(r#"Call {{ method: "POST", url: "{url}", body: Some("{{}}"), .. }}"#);
+        assert_eq!(format!("{call:?}"), debug, "the bearer is left out");
+    }
 }

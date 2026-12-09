@@ -18,7 +18,7 @@
         "apps/taskui/tests"
       ],
       "acceptance": [
-        "nami_lints::ui",
+        "nami_lints::ui_cases",
         "nami_lints::the_nightly_has_str_trim_prefix",
         "xtask::dylint::tests::the_lints_run_on_the_apps"
       ],

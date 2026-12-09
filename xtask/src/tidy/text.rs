@@ -107,6 +107,43 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
 /// The start of cargo-gamma's markers, which it reads from `//` comments (ADR-20261204-1926).
 const GAMMA_MARKER: &str = "#[gamma::";
 
+/// What follows `#[` and any spaces in a comment that cargo-gamma reads as a directive.
+const GAMMA_DIRECTIVE_STARTS: [&str; 3] = ["gamma::", "gamma(", "gamma]"];
+
+/// The `//` comments of the Rust source `text` that cargo-gamma reads as directives
+/// (ADR-20261204-1926), each with its line and its text without its delimiters and the spaces
+/// around it, which cargo-gamma 0.8.0 strips as this does: every leading `/`, then `*`, then
+/// `!`, and every trailing `/`, then `*` (`build_comment` in cargo-gamma-engine's
+/// `src/parse/comment.rs`). So `//// #[gamma::skip(..)]`, which an editor writes when it
+/// comments out a directive, and `//* #[gamma::skip(..)]` are directives too. A comment is one
+/// when that text starts with `#[`, then, after any spaces, with `gamma::`, `gamma(` or
+/// `gamma]` (`directive_source` in cargo-gamma-lib's `src/suppress/scan.rs`), whether code
+/// comes before it on its line or not. A doc comment, `///` or `//!`, is never one.
+pub(crate) fn gamma_comments(text: &str) -> Vec<(u32, &str)> {
+    let mut found = Vec::new();
+    for comment in line_comments(text) {
+        let opened = comment.content.trim_start_matches('/').trim_start_matches('*');
+        let closed = opened.trim_start_matches('!').trim_end_matches('/');
+        let body = closed.trim_end_matches('*').trim();
+        let inner = body.strip_prefix("#[").map(str::trim_start);
+        let is_directive = comment.marker == "//"
+            && inner.is_some_and(|after_bracket| {
+                GAMMA_DIRECTIVE_STARTS.iter().any(|start| after_bracket.starts_with(start))
+            });
+        if is_directive {
+            found.push((comment.line, body));
+        }
+    }
+    let on_its_line = |&(line, body): &(u32, &str)| {
+        let index = usize::try_from(line).ok().and_then(|number| number.checked_sub(1));
+        index
+            .and_then(|zero_based| text.lines().nth(zero_based))
+            .is_some_and(|held| held.contains(body))
+    };
+    assert!(found.iter().all(on_its_line), "each directive comment is on its line");
+    found
+}
+
 /// The prefix of the random name that the ratchet puts in place of a fixture's `// path:` line,
 /// before its eight hexadecimal digits (`xtask/src/ratchet/plant.rs`, `Rng::stem`).
 const DISGUISED_PATH_PREFIX: &str = "r";
@@ -992,13 +1029,20 @@ fn yaml_code(text: &str) -> &str {
     let mut end = text.len();
     for (position, character) in text.char_indices() {
         let before = text.get(..position).unwrap_or_default().trim_end();
+        // #[gamma::skip(collection.reverse_array, reason = "a set of characters has no order")]
         let opens = before.is_empty() || before.ends_with([':', '-', '[', '{', ',']);
         let doubled = text.get(position + 1..).is_some_and(|rest| rest.starts_with('\''));
         match quote {
-            Some(_) if escaped => escaped = false,
+            Some(_) if escaped => {
+                // #[gamma::skip(assign_value.default, reason = "the default of a bool is false")]
+                escaped = false;
+            }
             Some('"') if character == '\\' => escaped = true,
             Some('\'') if character == '\'' && doubled => escaped = true,
-            Some(open) if character == open => quote = None,
+            Some(open) if character == open => {
+                // #[gamma::skip(assign_value.default, reason = "the default of an Option is None")]
+                quote = None;
+            }
             None if matches!(character, '\'' | '"') && opens => quote = Some(character),
             None if character == '#' && previous.is_whitespace() => {
                 end = position;
@@ -2157,12 +2201,15 @@ mod tests {
     }
 
     // Goal: an unsupported event in a block of keys is reported on its own line,
-    // whatever its activity types, and the supported events around it are not.
+    // whatever its activity types and after a blank line, and the supported events around it
+    // are not.
     #[test]
     fn unsupported_block_event_is_reported() {
         let text = "name: x\non:\n  # c\n  pull_request_review:\n    types: [submitted]\n  \
                     pull_request_review_thread:\n    types: [resolved]\n\njobs:\n  a:\n";
         assert_eq!(workflow_lines(text), [6]);
+        let blank = "on:\n  push:\n\n  pull_request_review_thread:\njobs:\n";
+        assert_eq!(workflow_lines(blank), [4], "a blank line does not end the block");
         assert_eq!(workflow_lines("on:\n  push:\n  merge_group:\njobs:\n"), Vec::<u32>::new());
     }
 
@@ -2878,12 +2925,19 @@ mod tests {
     }
 
     // Goal: `''` inside a single-quoted scalar is a quote, so a ` #` after it stays in the
-    // scalar, and a secret there is seen; a key job's lines may name many secrets without
-    // tidy failing; a key in any case is a key.
+    // scalar, and a secret there is seen; an empty quoted scalar closes at once, so a ` #`
+    // after it starts a comment; a quote opens a scalar at the start of the text and after `[`
+    // or `{`; the first ` #` outside a scalar starts the comment; a key job's lines may name
+    // many secrets without tidy failing; a key in any case is a key.
     #[test]
     fn quoted_scalars_and_many_secrets_are_read() {
         assert_eq!(super::yaml_code("K: 'a''b # c' # d"), "K: 'a''b # c'");
         assert_eq!(super::yaml_code("K: 'a''' # d"), "K: 'a'''");
+        assert_eq!(super::yaml_code("run: \"\" # note"), "run: \"\"");
+        assert_eq!(super::yaml_code("'a # b' # c"), "'a # b'");
+        assert_eq!(super::yaml_code("K: ['a # b'] # c"), "K: ['a # b']");
+        assert_eq!(super::yaml_code("K: {'a # b': c} # d"), "K: {'a # b': c}");
+        assert_eq!(super::yaml_code("K: a # b # c"), "K: a");
         let hidden =
             "on: workflow_run\njobs:\n  a:\n    env:\n      K: 'a''b # ${{ secrets.X }}'\n";
         assert!(key_job_lines(hidden).contains(&5), "the secret after `''` is seen");

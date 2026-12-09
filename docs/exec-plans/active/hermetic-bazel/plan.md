@@ -34,8 +34,8 @@ that choice. Nothing in this plan assumes R2, BuildBuddy or neither. The tasks m
 hermetic, which any of them needs. The cache and executor settings are not part of this plan
 (see Out of scope).
 
-**#545.** This plan is part of #545. The last of its tasks to merge, `hermetic-c-toolchain`, says
-`Fixes #545`.
+**#545.** This plan is part of #545, which is closed. The last of its tasks to merge,
+`hermetic-c-toolchain`, says `Part of #545`.
 
 ## What hermetic means here
 
@@ -57,11 +57,11 @@ A test may use:
 Nothing else. In particular, the test process gets no `PATH`, `HOME`, `RUSTUP_HOME` or
 `CARGO_HOME` from the host, and no directory of the host such as `/usr/bin` on its `PATH`.
 Bazel's own test runner keeps Bazel's `PATH`, which it cannot run without; the wrapper that runs
-the test program gives the program its own (ADR-20261206-1406). One gap stays, named and with
-its task: a test that links, today only `task_passes`, gets the host's gcc through Bazel's C
-toolchain until `hermetic-c-toolchain` pins it. A
-program outside the base and the pinned tools is not found, so the test fails hard and names the
-program. It never falls back to whatever the host has.
+the test program gives the program its own (ADR-20261206-1406). A test that links, today only
+`task_passes`, gets the gcc of the pinned C toolchain as `cc` on Linux (`hermetic-c-toolchain`),
+and the image's `/usr/bin/clang` on macOS, a known gap (#617). A program outside the base and
+the pinned tools is not found, so the test fails hard and names the program. It never falls back
+to whatever the host has.
 
 **No exception, taskui's tests included.** They need a Vulkan driver and fonts, and those
 become pinned inputs too: Mesa's software Vulkan driver (lavapipe), the Vulkan loader, a font
@@ -138,7 +138,7 @@ without one.
   - `hermetic-guard`: `bazel/`, `xtask/`, `docs/design/`;
   - `taskui-task-model`: `Cargo.toml`, `Cargo.lock`, `MODULE.bazel`, `MODULE.bazel.lock`,
     `xtask/`, `.github/CODEOWNERS`, `.github/workflows/taskui.yml`, `docs/design/`, `AGENTS.md`,
-    and the manifests of taskui and the new package.
+    `.claude/agents/tigerstyle-reviewer.md`, and the manifests of taskui and the new package.
 
   None of them is a rule path, so none can merge on the ratchet's proof alone.
 
@@ -450,9 +450,9 @@ tree's driver.
   names no readable file (`--needs`); `a_needed_file_that_is_missing_fails_the_test` tests
   it, and the acceptance test also checks that `cargo_package` hands the environment and
   `--needs` to taskui's test wrappers.
-- **The container run:** the agents' sandbox cannot start a container, so the strace of the
-  tests on a host with its own Mesa, NVIDIA EGL and fonts stands in for it, until the code owner
-  runs it or decides to skip it.
+- **The container run:** the agents' sandbox cannot start a container. It was not run: a known
+  gap, accepted by the code owner on 2026-12-07 on the strace evidence, the strace of the tests
+  on a host with its own Mesa, NVIDIA EGL and fonts.
 - **Mechanics:** `deb_tree` gains `files`, which writes the `fonts.conf` and the manifest into
   the tree, and exports each file of the tree as a target, for `$(rootpath)`. `LD_LIBRARY_PATH` is a make
   variable of a small rule in `bazel/cargo_package.bzl` that takes a file's runfiles directory,
@@ -532,6 +532,31 @@ that is also run on short planted texts, one per banned form, each of which must
 
 **Also:** update `bazel/README.md`'s Known limits.
 
+**As built.** Where the PR differs from the above:
+
+- **The policy ADR** is ADR-20261207-0215. It also records the code owner's decision that
+  pinned distro packages, the loaded lavapipe driver included, count as pinned tools under
+  ADR-20261204-1031 point 2.
+- **The guard's data** is the whole checkout (`//:checkout`), not a list of files, so that a
+  new Starlark file, script or workflow is read without an edit of `xtask/BUILD.bazel`. It
+  reads more than the plan lists: plain `BUILD` files, every `*.bazelrc`, every script in
+  `bazel/` and below `.github/`, the `justfile`, and `docs/` and `.claude/`, where Bazel
+  would load a package too.
+- **More forms fail:** a test rule other than `sh_test`, `rust_test` and `rust_doc_test`
+  (`rust_test_suite` included), a custom test rule (`test = True`), a `--test_tag_filters`
+  without `-run_by_wrapper` or a `.bazelrc` without it, a strategy flag set to `local` or
+  `standalone`, a `--modify_execution_info` that adds a banned tag,
+  `--incompatible_strict_action_env` turned off, a bazelrc `import` or `--bazelrc` flag that
+  names a file the guard does not read, and a macro named `sh_test`, `rust_test` or
+  `rust_doc_test`. A plain call of any other test rule's name is judged as the rule unless its
+  file defines that macro or loads it from the build's own `.bzl` files. A compiled test
+  counts as "the `data` of such a wrapper" when its file also defines an `sh_test` that runs a wrapper; the guard does not check that this
+  wrapper runs that test, a known limit the test's module doc names.
+- **`no_test_is_tagged_no_remote` passes from the start:** `hermetic-rust-tools` removed the
+  `*_rustup` targets before this task began.
+- **The tests that read text run on macOS too:** `bazel_hermetic`'s Linux-only gate now covers
+  only the wrappers' tests, which fake Linux's pinned trees.
+
 ### taskui-task-model
 
 taskui stops depending on xtask. Today it reads two types from it, `xtask::task::State` and
@@ -554,12 +579,21 @@ twice.
   the tidy rules do not change. taskui, which will call the loader once tracking-view's
   `taskui-model` lands, needs no such check of its own: tidy runs that check on every plan
   before it reaches `main`, which taskui reads.
+  As built, the loader reports what keeps it from loading a task, a plan directory without both
+  files and a schema error, as a `Problem` that names its rule (`plan-files`, `tasks-json`),
+  and xtask's wrapper reports it as a tidy violation; the other rules' checks are xtask's.
 - **It stays guarded like xtask.** The moved code includes what `task check-pr` and tidy use to
   read plans, and what the ratchet, the review and the queue use to parse JSON. So
   `/task-model/ @cxkoda` goes in `.github/CODEOWNERS`, `task-model/` in AGENTS.md's protected
   paths, and `task-model/` in the ratchet's `TOOLING_DIRECTORIES`
   (`xtask/src/ratchet/scope.rs`), so that an edit there gets the ratchet's checks as an edit of
   xtask's core does. The tests that pin the CODEOWNERS list (`xtask/src/pull_request.rs`) follow.
+  As built, `task-model` is also one of the ratchet's scope classes
+  (`TOOLING_CLASSES` in `xtask/src/ratchet/plant.rs`, `CLASS_DIRECTORIES` in
+  `xtask/src/ratchet/snapshot.rs`, with the snapshots under `xtask/fixtures/tidy` refreshed),
+  so that a rule narrowed to spare it meets a planted case, as one narrowed to spare xtask does;
+  the ratchet's skip note and the tigerstyle reviewer's list of guarded paths name it too. The
+  task's `owner_paths` grew by those files.
 - **No program in its own tests.** Under Bazel the package's tests have an empty `PATH`
   (`hermetic-rust-tools`). Its code that runs git, the claims listing, is tested through
   xtask's tests, which get the pinned git.
@@ -596,7 +630,7 @@ tracking-view plan says so.
 
 The PR also reports what an xtask-only edit rebuilds before and after, for example with
 `bazel build //... --explain`. taskui's binary and test binaries must no longer be among them.
-Its description says `Part of #545`; `hermetic-c-toolchain`, which follows, fixes it.
+Its description says `Part of #545`, as does that of `hermetic-c-toolchain`, which follows.
 
 ### hermetic-c-toolchain
 
@@ -638,6 +672,38 @@ too) or the dylint driver cannot use the registered toolchain, the task stops an
 The PR also reports `bazel test //...` passing, `bazel build --config=dylint` passing, the
 targets and test counts before and after, and which programs of the host a link still opens,
 from `strace -f -e trace=execve,openat` on one link action: none outside the base's glibc.
-Its description says `Fixes #545`.
+Its description says `Part of #545`.
+
+**As built.** Where the PR differs from the above:
+
+- **A rule of its own beside `deb_tree`.** `deb_c_toolchain` (`bazel/debs.bzl`) unpacks with
+  `deb_tree`'s code, but into two directories: gcc 13 and binutils with every library they load
+  beyond glibc (34 packages) into `root/`, and the C library that a link reads into `sysroot/`
+  (7 packages, `libc6` included). libc6-dev's linker scripts name `libc.so.6`, so a link with
+  the pinned libc6-dev needs a libc6 too; it lies apart from `root/` so that the tools'
+  `LD_LIBRARY_PATH` never holds a glibc that differs from the host's loader. So the acceptance
+  test reads "a `deb_c_toolchain` repository" for "a `deb_tree` repository".
+- **One wrapper, `bazel/c_tool.sh`.** Each tool is a copy of it, `bin/<tool>`: it gives gcc
+  `--sysroot` and `-B` into the tree, the packages' libraries and a `PATH` of the tree's
+  programs alone, and it finds the tree from its own path, through the link that
+  `bazel/hermetic.sh` makes as `cc`.
+- **`cc` by label.** rules_cc's `$(CC)` is the tool's path in the execution root, which a
+  test's runfiles do not hold, so `xtask_test(cc = True)` names the same file,
+  `@c_toolchain//:bin/gcc`, with the files a link reads. It is still the one way to give a
+  test a compiler.
+- **The toolchain target lies in `bazel/BUILD.bazel`,** so that toolchain resolution on macOS
+  does not fetch the Linux packages to read its constraints. On macOS, rules_cc still detects
+  the image's toolchain (#617).
+- **No mold.** `bazel/bazel.sh` no longer adds `-fuse-ld=mold` where the machine has it:
+  with `-B` and `PATH` into the tree, which holds no mold, the flag would fail every link.
+  Bazel's link actions run the pinned binutils' `ld`.
+- **Known limit:** the wrapper runs the base's `env`, `bash` and `realpath`, which load
+  libraries of the host's, as every wrapper in `bazel/` does.
+- **C compiles pass Bazel's header check:** the wrapper gives gcc its own and the sysroot's
+  header directories by paths below the execution root (`-nostdinc`, `-idirafter`), after
+  the caller's, and the toolchain declares them (`cxx_builtin_include_directories`), so that a
+  `cc_library` builds. It includes the sysroot's `stdc-predef.h`, which stock gcc includes in
+  a hosted compile, in every compile.
+- **A glibc in `root/` fails the fetch,** naming the file: it belongs in `sysroot_packages`.
 
 **Also:** update `bazel/README.md`'s Known limits and Pins.

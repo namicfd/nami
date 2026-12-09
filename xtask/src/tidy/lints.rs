@@ -280,6 +280,18 @@ mod tests {
         assert!(found.is_some_and(DylintLint::is_enforced), "`nami_same_type_params` is at `Deny`");
     }
 
+    // Goal: `nami_test_gate_in_body` and `nami_constant_eq` gate: each is declared, at a level
+    // that fails `just dylint` (strict-rust task `test-cheat-lints`).
+    #[test]
+    fn test_cheat_lints_are_declared_at_deny() {
+        let declared = declared(&crate::workspace_root()).unwrap();
+        for name in ["nami_test_gate_in_body", "nami_constant_eq"] {
+            let found = declared.iter().find(|lint| lint.name == name);
+            assert!(found.is_some(), "the dylint library declares `{name}`");
+            assert!(found.is_some_and(DylintLint::is_enforced), "`{name}` is at `Deny`");
+        }
+    }
+
     // Goal: every lint that gates says what it sees and misses, because `cargo xtask rules` shows
     // that section and the style guide no longer does.
     #[test]

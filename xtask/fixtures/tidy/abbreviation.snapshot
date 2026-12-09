@@ -71,6 +71,12 @@ fires lints/src/snapshot.rs abbreviation 9
 fires lints/src/snapshot.rs abbreviation 11
 fires lints/src/snapshot.rs abbreviation 12
 fires lints/src/snapshot.rs abbreviation 13
+fires task-model/src/snapshot.rs abbreviation 5
+fires task-model/src/snapshot.rs abbreviation 6
+fires task-model/src/snapshot.rs abbreviation 9
+fires task-model/src/snapshot.rs abbreviation 11
+fires task-model/src/snapshot.rs abbreviation 12
+fires task-model/src/snapshot.rs abbreviation 13
 fires xtask/src/snapshot.rs abbreviation 5
 fires xtask/src/snapshot.rs abbreviation 6
 fires xtask/src/snapshot.rs abbreviation 9

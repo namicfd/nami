@@ -17,8 +17,10 @@
 # The apps' supply-chain policy, which `/deny.toml` does not cover (ADR-20261201-2115).
 /apps/deny.toml            @cxkoda
 
-# Tooling and automation.
+# Tooling and automation. `task-model/` holds the plan loader and the JSON parser that xtask's
+# checks use, so it is guarded like xtask (ADR-20261207-0532).
 /xtask/                    @cxkoda
+/task-model/               @cxkoda
 /lints/                    @cxkoda
 /justfile                  @cxkoda
 /.github/                  @cxkoda
@@ -60,7 +62,7 @@
 # generated rule list. They have no owner: a PR that changes only these merges once the
 # required `ratchet` check proves that it only tightens (ADR-0022). The last matching line
 # wins, so these lines stay last. They must be what `flipped_codeowners` in
-# `xtask/src/ratchet/scope.rs` appends; tests in `xtask/src/pr.rs` check it.
+# `xtask/src/ratchet/scope.rs` appends; tests in `xtask/src/pull_request.rs` check it.
 /docs/RULES.md
 /lints/src/
 /lints/ui/

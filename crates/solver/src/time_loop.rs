@@ -52,7 +52,6 @@ use base::index::{CellCount, CellIndex, CellSlice, CellSliceMut};
 use base::rows::{AxisExtent, Extents, RowPosition, Rows, RowsMut, VariableIndex};
 use kernels::coordinates::CellPosition;
 use kernels::integrator::{Stage, combine_registers};
-use kernels::math;
 use kernels::reconstruct::Reconstruction as _;
 use kernels::reduce::all_finite;
 use kernels::riemann::RiemannSolver;
@@ -190,7 +189,8 @@ pub enum StepReason {
     /// The run has taken [`STEPS_MAX`] steps.
     StepLimit,
     /// The time step is zero or not finite: the signal speed is zero, or too small or too large
-    /// for the step to be a positive `f64`.
+    /// for the step to be a positive `f64`. Or the step is so short beside the time reached
+    /// that the time plus the step rounds back to the time.
     TimeStep,
 }
 
@@ -357,6 +357,7 @@ impl<P: Problem> Solver<P> {
         let [mut state, mut accumulated, mut initial, mut fluxes] =
             pools_allocate(layout, settings.budget)?;
         let geometry = unit_cube(settings.interior);
+        // #[gamma::skip(collection.reverse_array, reason = "each pool takes its own block")]
         let taken = [&mut state, &mut accumulated, &mut initial, &mut fluxes]
             .map(|pool| pool.take(geometry).expect("a pool from `pools_allocate` holds a block"));
         assert!(taken.iter().all(|index| index.value() == 0), "every pool takes slot 0");
@@ -481,18 +482,19 @@ impl<P: Problem> Solver<P> {
     pub fn advance_to(&mut self, time: f64) -> Result<(), StepError> {
         assert!(time.is_finite(), "a run advances to a finite time: {time}");
         assert!(time >= self.time, "a run never goes back in time: {time} < {}", self.time);
-        for _ in self.steps.value()..STEPS_MAX {
+        // One pass more than the steps left: in it, either the time is reached, or the step
+        // at STEPS_MAX steps returns the step limit's error.
+        for _ in self.steps.value()..=STEPS_MAX {
             if self.time >= time {
-                break;
+                assert_eq!(self.time.to_bits(), time.to_bits(), "a run ends exactly at its time");
+                return Ok(());
             }
+            let time_before = self.time;
             let time_step = self.step(time)?;
-            assert!(time_step > 0.0, "each step moves time forward");
+            assert!(time_step > 0.0, "each step has a positive length");
+            assert!(self.time > time_before, "each step moves the time forward from {time_before}");
         }
-        if self.time < time {
-            return Err(self.step_limit_error());
-        }
-        assert_eq!(self.time.to_bits(), time.to_bits(), "a run ends exactly at its time");
-        Ok(())
+        unreachable!("the pass at {STEPS_MAX} steps reaches the time or returns the limit's error")
     }
 
     /// Takes one step toward `end`, later than the time reached, and returns its length: the
@@ -506,7 +508,8 @@ impl<P: Problem> Solver<P> {
     /// that the step itself makes non-finite is a bug and panics in the kernels' assertions
     /// (see the module documentation). [`StepReason::StepLimit`] if the run has taken
     /// [`STEPS_MAX`] steps; [`StepReason::TimeStep`] if the time step is not a positive finite
-    /// number.
+    /// number, or is too short to move the time. The state, the time and the steps then stay
+    /// those before the step.
     pub fn step(&mut self, end: f64) -> Result<f64, StepError> {
         assert!(end.is_finite(), "a step goes toward a finite time: {end}");
         assert!(end > self.time, "a step goes toward a later time: {end} <= {}", self.time);
@@ -519,12 +522,18 @@ impl<P: Problem> Solver<P> {
             return Err(StepError { reason: StepReason::TimeStep, message: message.into() });
         };
         let remaining = end - self.time;
-        let reaches_end = remaining <= time_step_cfl || self.time + time_step_cfl >= end;
-        let (time_step, time_next) = if reaches_end {
-            (math::min(remaining, time_step_cfl), end)
-        } else {
-            (time_step_cfl, self.time + time_step_cfl)
-        };
+        let reaches_end = remaining <= time_step_cfl;
+        let (time_step, time_next) =
+            if reaches_end { (remaining, end) } else { (time_step_cfl, self.time + time_step_cfl) };
+        if time_next <= self.time {
+            let message = format!(
+                "step {} at time {:e}: the time step {time_step:e} is too short to move the \
+                 time, which rounds back to itself; raise time.courant, or lower the cells",
+                self.steps.value(),
+                self.time,
+            );
+            return Err(StepError { reason: StepReason::TimeStep, message: message.into() });
+        }
         assert!(time_step > 0.0, "a step moves time forward");
         assert!(time_step <= time_step_cfl, "no step is longer than the CFL step");
 
@@ -579,7 +588,9 @@ impl<P: Problem> Solver<P> {
         let time_step = courant * spacing / speed;
         assert!(courant > 0.0, "the Courant number is positive");
         assert!(spacing > 0.0, "the cell length is positive");
-        (speed > 0.0 && time_step > 0.0 && time_step.is_finite()).then_some((speed, time_step))
+        // A positive finite step comes only from a positive speed: a zero speed gives an infinite
+        // step, and `signal_speed_max_now` asserts that the speed is neither negative nor NaN.
+        (time_step > 0.0 && time_step.is_finite()).then_some((speed, time_step))
     }
 
     /// The largest signal speed of any interior cell along the active axis, in the state now.
@@ -620,7 +631,9 @@ impl<P: Problem> Solver<P> {
             self.fill.fill(&mut block);
         }
         let frame = Frame::<P::Combination>::new(&self.parameters, self.settings.direction);
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         fluxes_compute(&self.state, &mut self.fluxes, &mut self.scratch, &frame);
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         registers_combine(stage, &mut self.state, &mut self.accumulated, &self.initial);
         fluxes_apply::<P::Combination>(
             &mut self.state,
@@ -767,14 +780,15 @@ fn output_directory_read(config: &Config) -> Result<Box<str>, InitError> {
             "output.directory is empty; name a directory, such as \".\"".to_owned(),
         ));
     }
-    let bytes = u32::try_from(directory.len()).unwrap_or(u32::MAX);
-    if bytes >= OUTPUT_DIRECTORY_BYTES_LIMIT {
+    let length = u32::try_from(directory.len()).ok();
+    let Some(bytes) = length.filter(|bytes| *bytes < OUTPUT_DIRECTORY_BYTES_LIMIT) else {
         return Err(configuration_error(format!(
-            "output.directory is {bytes} bytes long; it must be shorter than \
+            "output.directory is {} bytes long; it must be shorter than \
              {OUTPUT_DIRECTORY_BYTES_LIMIT} bytes, so that each output's path stays under \
-             {PATH_BYTES_LIMIT} bytes; choose a shorter directory"
+             {PATH_BYTES_LIMIT} bytes; choose a shorter directory",
+            directory.len(),
         )));
-    }
+    };
     assert!(bytes > 0, "the directory is named");
     assert!(bytes < PATH_BYTES_LIMIT, "the directory leaves room in a path");
     Ok(directory.into())
@@ -796,12 +810,14 @@ fn pools_allocate(layout: BlockLayout, budget: u64) -> Result<[Pool; 4], InitErr
     let share = MemoryBudget { bytes: (budget - SCRATCH_ARRAYS * block_bytes).div_euclid(pools) };
     assert!(share.bytes >= block_bytes, "each pool's share holds a block");
     assert!(share.bytes.saturating_mul(pools) <= budget, "the pools fit the budget");
-    let allocate = || {
-        Pool::new(layout, share).map_err(|error| {
+    let mut allocated = [None, None, None, None];
+    for slot in &mut allocated {
+        let pool = Pool::new(layout, share).map_err(|error| {
             configuration_error(format!("memory.budget_bytes = {budget}: {error}; lower it"))
-        })
-    };
-    Ok([allocate()?, allocate()?, allocate()?, allocate()?])
+        })?;
+        *slot = Some(pool);
+    }
+    Ok(allocated.map(|pool| pool.expect("the loop allocates every pool")))
 }
 
 /// The geometry of one block that covers the unit cube with `interior` cells.
@@ -815,6 +831,9 @@ fn unit_cube(interior: InteriorCells) -> Geometry {
         along_y: axis(interior.along_y),
         along_z: axis(interior.along_z),
     };
+    // Each axis asserts a cell, so its origin is 0 and its spacing 1/N is finite and positive,
+    // and `Pool::take`, `Block::new` and `BlockMut::new` assert the same of the geometry again.
+    // #[gamma::skip(stmt.delete_call, reason = "an assertion that holds, as said above")]
     geometry.assert_admissible();
     geometry
 }
@@ -1039,6 +1058,7 @@ fn signal_speed_max<C: Combination>(state: &Pool, frame: &Frame<C>) -> f64 {
             let face = primitive.to_face_frame(frame.direction);
             let speed = SystemOf::<C>::signal_speed_max(face, &frame.face);
             assert!(speed >= 0.0, "a bound on the signal speed is not negative: {speed}");
+            // #[gamma::skip(relational.gt_to_ge, reason = "a tie keeps a speed of equal value")]
             speed_max = if speed > speed_max { speed } else { speed_max };
         }
     }
@@ -1096,6 +1116,7 @@ fn primitives_compute<C: Combination>(
             let conserved = SystemOf::<C>::conserved_load(|index| gather(state, index, cell));
             let converted = SystemOf::<C>::primitive_from_conserved(conserved, parameters);
             SystemOf::<C>::primitive_store(converted, |index, value| {
+                // #[gamma::skip(call_result.default, reason = "the call stays; its result is ()")]
                 scatter(primitive, index, cell, value);
             });
         }
@@ -1122,6 +1143,7 @@ fn face_flux<C: Combination>(
         &frame.face,
     );
     SystemOf::<C>::conserved_store(normal.to_global_frame(frame.direction), |index, value| {
+        // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         scatter(flux, index, cell, value);
     });
 }
@@ -1298,7 +1320,7 @@ mod tests {
     use core::marker::PhantomData;
 
     use base::index::{CellCount, CellIndex};
-    use base::rows::{RowPosition, VariableIndex};
+    use base::rows::{AxisExtent, RowPosition, VariableIndex};
     use kernels::advection::{Advection, AdvectionParameters};
     use kernels::coordinates::{Cartesian, CellPosition};
     use kernels::integrator::{FORWARD_EULER, Stage, Table};
@@ -1390,11 +1412,11 @@ mod tests {
         const GHOST_WIDTH: CellCount = CellCount::new(3);
 
         fn faces_along_row(_cells: &[f64], _left: &mut [f64], _right: &mut [f64]) {
-            panic!("init refuses the mesh before a step");
+            panic!("no test runs this reconstruction's kernels");
         }
 
         fn faces_across_rows(_rows: &[&[f64]], _left: &mut [f64], _right: &mut [f64]) {
-            panic!("init refuses the mesh before a step");
+            panic!("no test runs this reconstruction's kernels");
         }
     }
 
@@ -1597,6 +1619,23 @@ mod tests {
         again.advance_to(0.3).expect("the run advances");
         assert_eq!(again.steps(), StepCount::new(22), "`advance_to` takes the same steps");
         assert_eq!(bits(&averages(&again)), bits(&averages(&solver)), "and gives the same bits");
+    }
+
+    // Goal: a step that falls short of the end time is a whole CFL step that lands at the time
+    // reached plus Δt. With N = 4, ν = 1 and a = 1/8, Δt = 0.25 / (1/8) = 2 exactly, so a run to
+    // 8 takes four steps, to 2, 4, 6 and 8, each 2 long. At t = 4 the product t Δt is already 8,
+    // so a step that took it for the sum would jump to the end time.
+    #[test]
+    fn a_whole_step_lands_at_the_time_reached_plus_the_time_step() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 0.125, courant: 1.0, end: 8.0 };
+        let mut solver = init(run, &varied(4));
+        for expected in [2.0_f64, 4.0, 6.0, 8.0] {
+            let step = solver.step(8.0).expect("the step is taken");
+            assert_eq!(step.to_bits(), 2.0_f64.to_bits(), "each step is the CFL step, 2");
+            assert_eq!(solver.time().to_bits(), expected.to_bits(), "the step lands at {expected}");
+        }
+        assert_eq!(solver.steps(), StepCount::new(4), "the run to 8 takes four steps");
     }
 
     // Goal: an end time far below the CFL step is a run of one step, not a refusal or a panic.
@@ -1884,5 +1923,332 @@ mod tests {
         assert!(schema_holds_solver_keys(&SCHEMA), "the test schema lists them");
         let (_, without_cells_x) = SCHEMA.split_at(1);
         assert!(!schema_holds_solver_keys(without_cells_x), "mesh.cells_x is missing");
+    }
+
+    /// A problem that refuses its parameters, as one refuses a value its key's kind allows.
+    #[derive(Debug)]
+    struct Refusing;
+
+    impl Problem for Refusing {
+        type Combination = AdvectionDonorCellLlf;
+        type Settings = ();
+
+        const SCHEMA: &'static [Key] = &SCHEMA;
+
+        fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
+            let velocity = config.float(KEY_VELOCITY_X.name);
+            assert!(velocity.is_finite(), "the configuration holds a finite velocity: {velocity}");
+            let message = format!("advection.velocity_x = {velocity} is refused");
+            Err(InitError { reason: InitReason::Configuration, message: message.into() })
+        }
+
+        fn initial_conditions(
+            &self,
+            _parameters: &AdvectionParameters,
+            _settings: &(),
+            _block: &mut BlockMut<'_>,
+        ) {
+            panic!("init stops at the refused parameters");
+        }
+    }
+
+    // Goal: each error prints as its message alone, which the command line writes after
+    // `ERROR`.
+    #[test]
+    fn errors_print_as_their_messages() {
+        let init = super::configuration_error("time.end = 0 is not positive".to_owned());
+        assert_eq!(init.to_string(), "time.end = 0 is not positive", "an init error");
+        let message = "step 3 at time 1e0: the largest signal speed is zero";
+        let step = super::StepError { reason: StepReason::TimeStep, message: message.into() };
+        assert_eq!(step.to_string(), message, "a step error");
+    }
+
+    // Goal: a solver's debug form names the solver and its settings, time, steps and signal
+    // speed. Method: one step of Δt = 1/8, at N = 4, ν = 1/2 and a = 1.
+    #[test]
+    fn a_solver_prints_its_time_and_steps_for_debugging() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let mut solver = init(run, &varied(4));
+        let step = solver.step(1.0).expect("the step is taken");
+        assert_eq!(step.to_bits(), 0.125_f64.to_bits(), "Δt = ν Δx / a = 1/8");
+        let text = format!("{solver:?}");
+        assert!(text.starts_with("Solver { settings: Settings { "), "{text}");
+        let end = ", time: 0.125, steps: StepCount(1), signal_speed: 1.0, .. }";
+        assert!(text.ends_with(end), "{text}");
+    }
+
+    // Goal: a problem's refusal of its parameters is init's refusal, not a panic.
+    #[test]
+    fn a_problem_that_refuses_its_parameters_refuses_the_run() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let text = run.text();
+        let input = Input { file: "run.toml", text: &text, overrides: &[] };
+        let config = Config::parse(input, &SCHEMA).expect("the test's configuration parses");
+        let refused = Solver::init(&config, Refusing).expect_err("init refuses the run");
+        let message = "advection.velocity_x = 1 is refused";
+        let expected = InitError { reason: InitReason::Configuration, message: message.into() };
+        assert_eq!(refused, expected, "the problem's error");
+    }
+
+    // Goal: a run whose end time is exactly STEPS_MAX steps of its time step is accepted at
+    // init, and one that needs a step more is refused. Method: N = 4, ν = 1 and a = 1 give
+    // Δt = 1/4, so the end times (2³² − 1)/4 and 2³²/4 need STEPS_MAX and STEPS_MAX + 1 steps,
+    // both exactly.
+    #[test]
+    fn a_run_of_exactly_the_most_steps_is_accepted() {
+        let most = f64::from(STEPS_MAX) / 4.0;
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 1.0, end: most };
+        assert_eq!(most / 0.25, f64::from(STEPS_MAX), "the end time is STEPS_MAX steps");
+        let solver = init_with::<AdvectionDonorCellLlf>(run, &varied(4), &[]);
+        let taken = solver.expect("the run is taken");
+        assert_eq!(taken.end_time().to_bits(), most.to_bits(), "with its end time");
+        let more = Run { end: 1_073_741_824.0, ..run };
+        let message = refusal(more, &varied(4), &[]);
+        assert!(
+            message.starts_with("time.end = 1073741824 needs about 4.294967296e9"),
+            "{message}"
+        );
+    }
+
+    // Goal: a checkpoint whose state is not finite is refused as not finite, and the time and
+    // the steps stay those of the initial conditions.
+    #[test]
+    fn a_checkpoint_that_is_not_finite_is_refused() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let mut solver = init(run, &varied(4));
+        let values = solver.state.layout().values().to_usize();
+        let blocks: Vec<Box<[f64]>> =
+            solver.blocks().map(|_| vec![f64::NAN; values].into_boxed_slice()).collect();
+        let refused = solver.restore(0.5, StepCount::new(7), &blocks).expect_err("refused");
+        assert_eq!(refused.reason, InitReason::NonFinite, "{}", refused.message);
+        assert!(refused.message.starts_with("the checkpoint's state is not finite: "), "{refused}");
+        assert_eq!(solver.time().to_bits(), 0.0_f64.to_bits(), "the time stays 0");
+        assert_eq!(solver.steps(), StepCount::new(0), "the steps stay 0");
+    }
+
+    // Goal: a run may take its last step, the one that brings its steps to STEPS_MAX, and only
+    // the run past it fails. Method: the counter is set one below the limit; Δt = 1/8 at N = 4,
+    // ν = 1/2 and a = 1.
+    #[test]
+    fn a_run_may_take_its_last_step() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let mut solver = init(run, &varied(4));
+        solver.steps = StepCount::new(STEPS_MAX - 1);
+        solver.advance_to(0.125).expect("the last step is taken");
+        assert_eq!(solver.steps(), StepCount::new(STEPS_MAX), "the run took its last step");
+        assert_eq!(solver.time().to_bits(), 0.125_f64.to_bits(), "to the time asked for");
+        let past = solver.advance_to(0.25).expect_err("no run past the limit");
+        assert_eq!(past.reason, StepReason::StepLimit, "{}", past.message);
+    }
+
+    // Goal: a step whose time left is exactly the CFL step ends at the end time, though the
+    // time reached plus the step rounds to another number. Method: N = 4, ν = 0.8 and a = 1
+    // give Δt = 0.2; from t = 0.044, the end 0.24400000000000002 is 0.2 away after rounding,
+    // while 0.044 + 0.2 rounds to 0.244.
+    #[test]
+    fn a_step_of_exactly_the_time_left_ends_at_the_end_time() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.8, end: 1.0 };
+        let mut solver = init(run, &varied(4));
+        let (start, end) = (0.044_f64, 0.244_000_000_000_000_02_f64);
+        assert_eq!((end - start).to_bits(), 0.2_f64.to_bits(), "the time left is Δt");
+        assert_ne!((start + 0.2).to_bits(), end.to_bits(), "the time plus Δt is not the end");
+        solver.time = start;
+        let step = solver.step(end).expect("the step is taken");
+        assert_eq!(step.to_bits(), 0.2_f64.to_bits(), "the step is Δt");
+        assert_eq!(solver.time().to_bits(), end.to_bits(), "the step ends at the end time");
+    }
+
+    // Goal: a step too short to move the time, so that the time plus the step rounds back to
+    // the time, is an error that leaves the state, the time and the steps alone, not a step
+    // that a run repeats until STEPS_MAX. Method: Δt = 1/8, at N = 4, ν = 1/2 and a = 1, from
+    // t = 1e20, whose neighbours are 16384 apart.
+    #[test]
+    fn a_step_too_short_to_move_the_time_is_refused() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let mut solver = init(run, &varied(4));
+        solver.time = 1.0e20;
+        let refused = solver.step(2.0e20).expect_err("the step is refused");
+        assert_eq!(refused.reason, StepReason::TimeStep, "{}", refused.message);
+        let message = "step 0 at time 1e20: the time step 1.25e-1 is too short to move the time, \
+                       which rounds back to itself; raise time.courant, or lower the cells";
+        assert_eq!(&*refused.message, message, "the error names the step and the time");
+        assert_eq!(solver.time().to_bits(), 1.0e20_f64.to_bits(), "the time stays");
+        assert_eq!(solver.steps(), StepCount::new(0), "the steps stay");
+        assert_eq!(bits(&averages(&solver)), bits(&varied(4)), "the state stays");
+    }
+
+    /// A reconstruction whose stencil reaches two cells on each side of a face. Each face state
+    /// leans on the cell beyond it: `ū_{i−1} + (ū_i − ū_{i−2})/4` on the left and
+    /// `ū_i − (ū_{i+1} − ū_{i−1})/4` on the right, so that each of the four rows changes one
+    /// of the two states.
+    #[derive(Debug)]
+    struct FourCells;
+
+    impl Reconstruction for FourCells {
+        const GHOST_WIDTH: CellCount = CellCount::new(2);
+
+        fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64]) {
+            assert_eq!(left.len() + 3, cells.len(), "one face state per interior face");
+            assert_eq!(right.len(), left.len(), "as many right states as left states");
+            let states = left.iter_mut().zip(right.iter_mut());
+            for ((left_state, right_state), &[far_below, below, above, far_above]) in
+                states.zip(cells.array_windows())
+            {
+                *left_state = below + (above - far_below) * 0.25;
+                *right_state = above - (far_above - below) * 0.25;
+            }
+        }
+
+        fn faces_across_rows(rows: &[&[f64]], left: &mut [f64], right: &mut [f64]) {
+            let &[far_below, below, above, far_above] = rows else {
+                panic!("the stencil reads four rows, not {}", rows.len());
+            };
+            assert_eq!(left.len(), below.len(), "one left state per cell along x");
+            assert_eq!(right.len(), below.len(), "one right state per cell along x");
+            let states = left.iter_mut().zip(right.iter_mut());
+            let cells = far_below.iter().zip(below).zip(above.iter().zip(far_above));
+            for (
+                (left_state, right_state),
+                ((&cell_far_below, &cell_below), (&cell_above, &cell_far_above)),
+            ) in states.zip(cells)
+            {
+                *left_state = cell_below + (cell_above - cell_far_below) * 0.25;
+                *right_state = cell_above - (cell_far_above - cell_below) * 0.25;
+            }
+        }
+    }
+
+    /// M0's combination with [`FourCells`] as its reconstruction.
+    #[derive(Debug)]
+    struct FourCellsLlf;
+
+    impl Combination for FourCellsLlf {
+        type Coordinates = Cartesian;
+        type Reconstruction = FourCells;
+        type Riemann = LocalLaxFriedrichs;
+        type System = Advection;
+
+        const INTEGRATOR: Table = FORWARD_EULER;
+    }
+
+    // Goal: across rows, the stencil holds every row of a reconstruction that reads two rows on
+    // each side of a face, in order: a run of [`FourCells`] along y or z gives the bits of the
+    // same run along x, whose stencil is the row itself. Method: three steps at N = 16 and
+    // ν = 0.45.
+    #[test]
+    fn a_wide_stencil_across_rows_gives_the_bits_along_a_row() {
+        let results = Direction::ALL.map(|direction| {
+            let run = Run { direction, cells: 16, speed: 0.7, courant: 0.45, end: 1.0 };
+            let initialised = init_with::<FourCellsLlf>(run, &varied(16), &[]);
+            let mut solver = initialised.expect("the run initialises");
+            for _ in 0..3 {
+                let step = solver.step(1.0).expect("the step is taken");
+                assert!(step > 0.0, "the step moves the time forward");
+            }
+            bits(&averages(&solver))
+        });
+        let [along_x, along_y, along_z] = results;
+        assert_ne!(along_x, bits(&varied(16)), "the steps change the state");
+        assert_eq!(along_x, along_y, "x and y");
+        assert_eq!(along_x, along_z, "x and z");
+    }
+
+    // Goal: the memory budget must hold one block in each pool and the scratch arrays. The bytes
+    // that needs are accepted; one byte fewer is refused, with the count of each; 0 bytes are
+    // refused as not positive, and 1 byte as too few; and a budget whose pools would hold more
+    // blocks than a `u32` counts is refused. Each pool holds the whole blocks of its quarter of
+    // what the scratch arrays leave. Method: 4 cells along x and a ghost cell on each
+    // side are 6 values, 48 bytes; 4 pools and 3 scratch arrays need 7 × 48 = 336 bytes. Each
+    // pool's share is what the scratch arrays leave, split four ways: 528 bytes give each pool
+    // 96 bytes, two blocks, and 524 bytes 95, one block. 2⁴⁰ bytes give each pool more than 2³²
+    // blocks.
+    #[test]
+    fn the_memory_budget_must_hold_one_block() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let averages = varied(4);
+        let exact =
+            init_with::<AdvectionDonorCellLlf>(run, &averages, &["memory.budget_bytes=336"]);
+        let solver = exact.expect("the bytes needed are accepted");
+        assert_eq!(solver.state.capacity().value(), 1, "the pool holds one block");
+        for (budget, blocks) in [(524, 1), (528, 2)] {
+            let set = format!("memory.budget_bytes={budget}");
+            let initialised = init_with::<AdvectionDonorCellLlf>(run, &averages, &[&set]);
+            let shared = initialised.expect("the budget holds a block");
+            assert_eq!(shared.state.capacity().value(), blocks, "{budget} bytes");
+        }
+        let short = refusal(run, &averages, &["memory.budget_bytes=335"]);
+        let expected = "memory.budget_bytes = 335 does not hold one block: its 4 registers and \
+                        flux arrays and the 3 scratch arrays of 48 bytes each need 336 bytes; \
+                        raise it to at least 336";
+        assert_eq!(&*short, expected, "one byte fewer");
+        let zero = refusal(run, &averages, &["memory.budget_bytes=0"]);
+        let not_positive =
+            "memory.budget_bytes = 0 is not positive; set the bytes the blocks may take";
+        assert_eq!(&*zero, not_positive, "no bytes");
+        let one = refusal(run, &averages, &["memory.budget_bytes=1"]);
+        assert!(one.starts_with("memory.budget_bytes = 1 does not hold one block: "), "{one}");
+        let huge = refusal(run, &averages, &["memory.budget_bytes=1099511627776"]);
+        assert!(huge.starts_with("memory.budget_bytes = 1099511627776: "), "{huge}");
+        assert!(huge.contains("more than a pool can count"), "{huge}");
+        assert!(huge.ends_with("; lower it"), "{huge}");
+    }
+
+    // Goal: an active axis of exactly the ghost width is accepted. Method: [`WideStencil`]'s
+    // ghost width is 3, and the run has 3 cells; no test runs its kernels.
+    #[test]
+    fn an_axis_of_exactly_the_ghost_width_is_accepted() {
+        let run =
+            Run { direction: Direction::AlongX, cells: 3, speed: 1.0, courant: 0.5, end: 1.0 };
+        let initialised = init_with::<Wide>(run, &varied(3), &[]);
+        let solver = initialised.expect("three cells hold the ghost width 3");
+        assert_eq!(averages(&solver), varied(3), "the initial conditions are set");
+    }
+
+    // Goal: the block covers the unit cube from the origin: each axis starts at 0, and its cells
+    // are 1/N long, so 1 along an axis of one cell.
+    #[test]
+    fn the_block_covers_the_unit_cube() {
+        let run =
+            Run { direction: Direction::AlongY, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let solver = init(run, &varied(4));
+        let (_, block) = solver.blocks().next().expect("the run's block");
+        let geometry = block.geometry();
+        let axes = [geometry.row, geometry.along_y, geometry.along_z];
+        let origins = axes.map(|axis| axis.origin.to_bits());
+        let spacings = axes.map(|axis| axis.spacing.to_bits());
+        assert_eq!(origins, [0.0_f64.to_bits(); 3], "each axis starts at 0");
+        assert_eq!(spacings, [1.0_f64, 0.25, 1.0].map(f64::to_bits), "the cells' lengths");
+    }
+
+    // Goal: an axis's cells are its interior and its ghost width on each side. Method: 5
+    // interior cells with 2 ghost cells on each side are the positions 0 to 8; an axis of one
+    // cell and no ghost cells is position 0.
+    #[test]
+    fn an_axis_spans_its_interior_and_its_ghost_cells() {
+        let extent = AxisExtent { interior: CellCount::new(5), ghosts: CellCount::new(2) };
+        assert_eq!(super::cells_span(extent), 0..9, "the interior and two ghosts on each side");
+        let inactive = AxisExtent { interior: CellCount::new(1), ghosts: CellCount::new(0) };
+        assert_eq!(super::cells_span(inactive), 0..1, "an axis of one cell");
+    }
+
+    // Goal: the backstop counts a cell along y from the first interior cell, past the ghost
+    // cells below it, as it does along x and z.
+    #[test]
+    fn the_backstop_counts_a_cell_along_y_from_the_interior() {
+        let run =
+            Run { direction: Direction::AlongY, cells: 4, speed: 1.0, courant: 0.45, end: 1.0 };
+        let refused = init_with::<AdvectionDonorCellLlf>(run, &[0.0, 1.0, f64::NAN, 1.0], &[]);
+        let error = refused.expect_err("init refuses initial conditions that are not finite");
+        assert_eq!(error.reason, InitReason::NonFinite, "{}", error.message);
+        let named = "block 0: variable 0 of interior cell (0, 2, 0) is NaN";
+        assert!(error.message.contains(named), "{}", error.message);
     }
 }

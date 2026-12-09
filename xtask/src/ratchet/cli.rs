@@ -105,8 +105,14 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
         (None, None, None, None, NoReview::Absent);
     let (mut pull_head, mut commits, mut commit) = (None, None, None);
     let (mut head_xtask, mut seed, mut work, mut file) = (None, None, None, None);
-    for _ in 0..options.len() {
+    // Each pass reads an option, and its value if it takes one: at most one pass per word, which
+    // a line of one-word options needs. A larger bound, or passes after the last word, which
+    // read nothing, change nothing:
+    // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "a larger bound")]
+    let passes = 0..options.len();
+    for _ in passes {
         let Some(option) = rest.next() else {
+            // #[gamma::skip(loop.break_to_continue, reason = "the passes left read nothing")]
             break;
         };
         let mut value = || rest.next().copied().ok_or(format!("`{option}` needs a value; {USAGE}"));
@@ -436,5 +442,58 @@ mod tests {
         for options in errors {
             assert!(parse(&options).is_err(), "{options:?}");
         }
+    }
+
+    // Goal: the option loop reads every word of a command line made of one-word options, which
+    // takes one pass per word: a lone unknown option, or one after `--no-review`, is reported
+    // as unknown, and a lone `--no-review` is read, so that what is missing is `--base` and
+    // `--head`, not the choice between `--pr` and `--no-review`.
+    #[test]
+    fn every_one_word_option_is_read() {
+        let unknown = parse(&["--fast"]).expect_err("an unknown option");
+        assert!(unknown.starts_with("unknown option `--fast`"), "{unknown}");
+        let last = parse(&["--no-review", "--fast"]).expect_err("an unknown option");
+        assert!(last.starts_with("unknown option `--fast`"), "{last}");
+        let lone = parse(&["--no-review"]).expect_err("no base and head");
+        assert!(lone.starts_with("`--base` and `--head` are required"), "{lone}");
+    }
+
+    // Goal: an option that takes a value, given last without it, is an error that names it,
+    // and so is a number that is none; `--pr 0` is no pull request; and `--out` outside
+    // `observe`, and `--observations` outside `judge`, are unknown options.
+    #[test]
+    fn options_without_their_values_are_named() {
+        let valued = [
+            ["", "--base"],
+            ["", "--head"],
+            ["", "--pr"],
+            ["", "--pr-head"],
+            ["", "--commits"],
+            ["", "--commit"],
+            ["", "--reviewer"],
+            ["", "--head-xtask"],
+            ["", "--seed"],
+            ["", "--work"],
+            ["observe", "--out"],
+            ["judge", "--observations"],
+        ];
+        for [subcommand, option] in valued {
+            let words: Vec<&str> = [subcommand, "--no-review", option]
+                .into_iter()
+                .filter(|word| !word.is_empty())
+                .collect();
+            let error = parse(&words).expect_err(option);
+            assert!(error.starts_with(&format!("`{option}` needs a value")), "{error}");
+        }
+        let pull = parse(&["--pr", "x"]).expect_err("no number");
+        assert!(pull.starts_with("`--pr` takes a number, not `x`"), "{pull}");
+        let seed = parse(&["--seed", "x"]).expect_err("no number");
+        assert!(seed.starts_with("`--seed` takes a number, not `x`"), "{seed}");
+        let zero = parse(&["--base", "b", "--head", "h", "--pr", "0", "--no-review"]);
+        assert_eq!(zero.map(|arguments| arguments.pull), Ok(None), "`--pr 0` is no pull request");
+        let out = parse(&["--no-review", "--out", "o"]).expect_err("`--out` is for `observe`");
+        assert!(out.starts_with("unknown option `--out`"), "{out}");
+        let observations = parse(&["--no-review", "--observations", "o"]).expect_err("`judge`");
+        assert!(observations.starts_with("unknown option `--observations`"), "{observations}");
     }
 }

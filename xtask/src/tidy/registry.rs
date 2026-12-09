@@ -39,13 +39,7 @@ pub enum RuleKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
     /// Identifier printed as `error[<id>]`, and the stem of the rule's fixture files.
-    #[expect(
-        clippy::min_ident_chars,
-        reason = "the base's ratchet reads the rows of this table by the field name `id` \
-                  (ADR-0022), so a new name breaks every pull request's ratchet until the \
-                  ratchet on main reads both names"
-    )]
-    pub id: &'static str,
+    pub identifier: &'static str,
     /// How much of the tree the rule needs.
     pub kind: RuleKind,
     /// One line that says what the rule requires.
@@ -64,7 +58,7 @@ pub struct Rule {
 /// it (ADR-0022).
 pub const RULES: &[Rule] = &[
     Rule {
-        id: "abbreviation",
+        identifier: "abbreviation",
         kind: RuleKind::Source,
         summary: "No segment of a name that the code declares is an abbreviation that \
                   `TIGER_STYLE.md`, Naming, forbids: `tmp`, `temp`, `val`, `idx`, `buf`, \
@@ -97,7 +91,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
-        id: "adr-id",
+        identifier: "adr-id",
         kind: RuleKind::Workspace,
         summary: "Every file in `docs/design/` and `docs/decisions/` but their indexes is named \
                   `YYYYMMDD-HHMM-<slug>.md`, after a UTC minute, or carries the number of an \
@@ -108,7 +102,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261128-1856",
     },
     Rule {
-        id: "adr-in-force",
+        identifier: "adr-in-force",
         kind: RuleKind::Workspace,
         summary: "An ADR on `main` is in force: its only status line, if any, is `- Status: \
                   Superseded by ADR-<id>`, once, in its header.",
@@ -126,7 +120,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261129-1613",
     },
     Rule {
-        id: "adr-index-doc",
+        identifier: "adr-index-doc",
         kind: RuleKind::Workspace,
         summary: "`docs/design/README.md` and `docs/decisions/README.md` hold no table: the ADR \
                   index is not committed, and `cargo xtask adr index` prints it.",
@@ -136,7 +130,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261201-1517",
     },
     Rule {
-        id: "adr-kind",
+        identifier: "adr-kind",
         kind: RuleKind::Workspace,
         summary: "No technical ADR, in `docs/decisions/`, amends or supersedes a policy ADR, in \
                   `docs/design/`.",
@@ -147,7 +141,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261129-0742",
     },
     Rule {
-        id: "adr-number",
+        identifier: "adr-number",
         kind: RuleKind::Source,
         summary: "No two ADR files share an ID, and an ADR's title repeats the ID of its file \
                   name.",
@@ -156,7 +150,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0000",
     },
     Rule {
-        id: "adr-reference",
+        identifier: "adr-reference",
         kind: RuleKind::Workspace,
         summary: "Every `ADR-` followed by a digit names an ADR in `docs/design/` or \
                   `docs/decisions/`.",
@@ -168,14 +162,14 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261128-1856",
     },
     Rule {
-        id: "adr-section",
+        identifier: "adr-section",
         kind: RuleKind::Source,
         summary: "Every ADR has the six required sections.",
         detail: "",
         reference: "ADR-0000",
     },
     Rule {
-        id: "adr-status",
+        identifier: "adr-status",
         kind: RuleKind::Source,
         summary: "An ADR's status line, if it has one, is well formed.",
         detail: "An ADR needs none. A well-formed line starts, at the start of the line, with \
@@ -187,7 +181,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0000",
     },
     Rule {
-        id: "adr-summary",
+        identifier: "adr-summary",
         kind: RuleKind::Workspace,
         summary: "Every ADR has a `- Summary:` line in its header: the one line its index row \
                   shows.",
@@ -196,48 +190,49 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261128-1856",
     },
     Rule {
-        id: "assertion-density",
+        identifier: "assertion-density",
         kind: RuleKind::Workspace,
         summary: "Each nami crate averages at least two assertions per non-trivial function.",
         detail: "",
         reference: "ADR-0004",
     },
     Rule {
-        id: "assertion-shape",
+        identifier: "assertion-shape",
         kind: RuleKind::Source,
-        summary: "No `assert!` has a condition `a == b`, `a != b` or `a && b`: write \
-                  `assert_eq!`, `assert_ne!` or one assertion per condition.",
-        detail: "Parses the condition of every `assert!`, whatever its path, and reads the \
-                 operator at its top, so `assert!(!(a && b))` and a disjunction of comparisons \
-                 are not reported. A comparison with a float literal on either side, such as \
-                 `assert!(x == 0.0)` or `assert!(x != -1.0)`, is not reported: it is \
-                 left to `clippy::float_cmp`, which allows 0.0 and infinities as sentinels. The \
-                 rule sees no types, so it does report \
-                 `==` or `!=` between two float values that are not literals, and its message \
+        summary: "No `assert!` or `debug_assert!` has a condition `a == b`, `a != b` or \
+                  `a && b`: write `assert_eq!`, `assert_ne!` or one assertion per condition, \
+                  or their `debug_` forms.",
+        detail: "Parses the condition of every `assert!` and `debug_assert!`, whatever its \
+                 path, and reads the operator at its top, so `assert!(!(a && b))` and a \
+                 disjunction of comparisons are not reported. A comparison with a float literal \
+                 on either side, such as `assert!(x == 0.0)` or `assert!(x != -1.0)`, is not \
+                 reported: it is left to `clippy::float_cmp`, which allows 0.0 and infinities \
+                 as sentinels. The rule sees no types, so it does report `==` or `!=` between \
+                 two float values that are not literals, and its message \
                  says to compare floats within a named tolerance, because `float_cmp` does not \
                  look inside `assert_eq!`. Exempt: const contexts (constants, statics, \
                  `const fn` bodies and `const` blocks), where `assert_eq!` cannot run, and \
-                 `lints/ui/`, whose files are compiler test input. It also reads an `assert!` \
+                 `lints/ui/`, whose files are compiler test input. It also reads an assertion \
                  inside another macro's tokens, such as a `macro_rules!` body or a closure in \
                  another `assert!`'s condition, where a metavariable `$a` reads as `a` and a \
                  repetition with a separator, at any depth, reads as written out twice: \
                  `assert!($($c)&&+)` is a conjunction, but not when a logical or joins it to \
                  the rest of the condition, and `assert!($x == [$($e),*])` an equality. Not \
-                 read: `debug_assert!`, a condition that does not parse as an expression, such \
-                 as a repetition whose operator an `=` joins, `$($c)*==1`, a condition \
-                 bound to a name first, as in `let both = a && b; assert!(both)`, and an \
-                 `assert!` inside a macro's tokens spelt as a raw identifier, `r#assert!`.",
+                 read: a condition that does not parse as an expression, such as a repetition \
+                 whose operator an `=` joins, `$($c)*==1`, a condition bound to a name first, \
+                 as in `let both = a && b; assert!(both)`, and an assertion inside a macro's \
+                 tokens spelt as a raw identifier, `r#assert!`.",
         reference: "TIGER_STYLE.md, Assertions",
     },
     Rule {
-        id: "async",
+        identifier: "async",
         kind: RuleKind::Source,
         summary: "No `async` functions or blocks: functions run to completion.",
         detail: "",
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
-        id: "async-closure",
+        identifier: "async-closure",
         kind: RuleKind::Source,
         summary: "No `async` closures: functions run to completion.",
         detail: "The `async` rule's closure half: it reports every closure marked `async`, \
@@ -247,7 +242,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
-        id: "bazel-lockfile-fresh",
+        identifier: "bazel-lockfile-fresh",
         kind: RuleKind::Workspace,
         summary: "Every workspace file that `MODULE.bazel.lock` records by SHA-256, each \
                   `Cargo.toml` and `Cargo.lock` that crate_universe reads, still has that \
@@ -266,7 +261,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1031",
     },
     Rule {
-        id: "build-file-form",
+        identifier: "build-file-form",
         kind: RuleKind::Source,
         summary: "A package's Bazel build file is a `load` of `cargo_package` and one call of \
                   it, with no argument that can switch a test off.",
@@ -285,7 +280,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1031",
     },
     Rule {
-        id: "callbacks-last",
+        identifier: "callbacks-last",
         kind: RuleKind::Source,
         summary: "A parameter that is a callback comes after every parameter that is not.",
         detail: "A callback is a parameter whose type is a function pointer, an `impl` or `dyn` \
@@ -301,7 +296,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
-        id: "cargo-config-override",
+        identifier: "cargo-config-override",
         kind: RuleKind::Source,
         summary: "No cargo configuration file has a `[patch]` or `[source]` table or a \
                   top-level `paths` or `include` key: no dependency is swapped for other source \
@@ -320,7 +315,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0001",
     },
     Rule {
-        id: "cargo-locked",
+        identifier: "cargo-locked",
         kind: RuleKind::Source,
         summary: "Every cargo command in a workflow in `.github/workflows/`, in a composite action \
                   in `.github/actions/` and in the `justfile` passes `--locked`, and every \
@@ -364,7 +359,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0001",
     },
     Rule {
-        id: "cargo-target-table",
+        identifier: "cargo-target-table",
         kind: RuleKind::Source,
         summary: "No package manifest but the lints' and those below `bazel/` has a Cargo \
                   target table (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` or `[[example]]`) \
@@ -384,7 +379,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1031",
     },
     Rule {
-        id: "comment-history",
+        identifier: "comment-history",
         kind: RuleKind::Source,
         summary: "No Rust comment names an issue or pull request number (`#<n>`) or a review \
                   round (`round <n>`): comments describe the code as it is.",
@@ -407,7 +402,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
-        id: "comment-sentence",
+        identifier: "comment-sentence",
         kind: RuleKind::Source,
         summary: "A Rust comment on a line of its own is a sentence: its block starts with a \
                   capital letter or a code span and ends with `.`, `:`, `?` or a code block.",
@@ -436,7 +431,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
-        id: "compile-time-path",
+        identifier: "compile-time-path",
         kind: RuleKind::Source,
         summary: "No Rust file compiles in a path of the tree that built it: no `env!` or \
                   `option_env!` of `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH`, \
@@ -467,21 +462,21 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
-        id: "debt-marker",
+        identifier: "debt-marker",
         kind: RuleKind::Source,
         summary: "No unfinished-work markers in Rust sources; unfinished work is a task.",
         detail: "",
         reference: "TIGER_STYLE.md, Zero technical debt",
     },
     Rule {
-        id: "default",
+        identifier: "default",
         kind: RuleKind::Source,
         summary: "No `Default` derives or impls in nami crates: every field is spelled out.",
         detail: "",
         reference: "TIGER_STYLE.md, External events and control flow",
     },
     Rule {
-        id: "dependency-override",
+        identifier: "dependency-override",
         kind: RuleKind::Source,
         summary: "The workspace manifest has no `[patch]` or `[replace]`: no dependency is swapped \
                   for other source code under its own name.",
@@ -489,7 +484,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0001",
     },
     Rule {
-        id: "doc-tag",
+        identifier: "doc-tag",
         kind: RuleKind::Source,
         summary: "Every mechanism tag in `docs/TIGER_STYLE.md` has a known form and names a tidy \
                   rule, a lint that is switched on, or a planned mechanism that exists.",
@@ -503,7 +498,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, How rules are enforced",
     },
     Rule {
-        id: "doc-tool-name",
+        identifier: "doc-tool-name",
         kind: RuleKind::Source,
         summary: "The rules of `docs/TIGER_STYLE.md` do not name a checking tool in their prose: \
                   the tag names the mechanism, and what it sees and misses is in the registry and \
@@ -562,7 +557,20 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, How rules are enforced",
     },
     Rule {
-        id: "executable",
+        identifier: "document-suppression",
+        kind: RuleKind::Workspace,
+        summary: "No document holds a suppression, an `expect(...)` lint suppression or a \
+                  cargo-gamma directive.",
+        detail: "The documents are the entries directly in `docs/design/` and `docs/decisions/` \
+                 and the style guide. A `.rs` file among them is counted as `expect-budget` \
+                 counts a source. Nothing compiles a document, so a suppression in one \
+                 suppresses nothing, and `expect-budget`, whose walk skips `docs/`, does not \
+                 count it. One violation per document, for the whole file. Its code is core, \
+                 in `xtask/src/tidy.rs`, beside the walk over the documents.",
+        reference: "ADR-0006, ADR-20261204-1926",
+    },
+    Rule {
+        identifier: "executable",
         kind: RuleKind::Workspace,
         summary: "Only the scripts that are run directly, which `EXECUTABLES` in \
                   `xtask/src/tidy.rs` lists, have an executable bit.",
@@ -577,15 +585,26 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
-        id: "expect-budget",
+        identifier: "expect-budget",
         kind: RuleKind::Workspace,
-        summary: "The number of `expect(...)` lint suppressions equals \
-                  `xtask/expect-budget.txt`.",
-        detail: "Counted on tokens, so that `cfg_attr` and macro bodies are included.",
-        reference: "ADR-0006",
+        summary: "The number of suppressions, `expect(...)` lint suppressions and cargo-gamma \
+                  directives, equals `xtask/expect-budget.txt`.",
+        detail: "Counted on tokens, so that `cfg_attr` and macro bodies are included. A \
+                 cargo-gamma directive is a path that starts with `gamma`, or `::gamma`, in an \
+                 attribute, at any depth, or an attribute of a `//` comment that cargo-gamma \
+                 0.8.0 reads as one (ADR-20261204-1926): after code on its line or not, and \
+                 with its text stripped as cargo-gamma strips it, of every leading `/`, then \
+                 `*`, then `!`, and every trailing `/`, then `*`, it starts with `#[`, then \
+                 `gamma::`, `gamma(` or `gamma]` after any spaces. So a `////` comment, as an \
+                 editor comments a directive out, and a `//*` comment count. A directive \
+                 comment that holds no such attribute, or does not lex, counts once. This \
+                 counts every directive that cargo-gamma reads, and a few paths it ignores, \
+                 such as `#[cfg(gamma)]` and `gamma::value(..)`. Not read: doc comments, `///` \
+                 and `//!`, and block comments, which cargo-gamma does not read either.",
+        reference: "ADR-0006, ADR-20261204-1926",
     },
     Rule {
-        id: "file-kind",
+        identifier: "file-kind",
         kind: RuleKind::Workspace,
         summary: "Every file of the tree has an extension or a name that \
                   `xtask/src/tidy/workspace.rs` lists.",
@@ -601,7 +620,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
-        id: "file-size",
+        identifier: "file-size",
         kind: RuleKind::Workspace,
         summary: "No file of the tree is larger than 256 KiB, but those that `LARGE_FILES` in \
                   `xtask/src/tidy.rs` lists.",
@@ -612,7 +631,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
-        id: "float-eq-in-eq-fn",
+        identifier: "float-eq-in-eq-fn",
         kind: RuleKind::Source,
         summary: "In nami crates outside tests, no `==` or `!=` with a float operand in a function \
                   whose name contains `eq` or is `ne` or `is_nan`, where clippy's `float_cmp` is \
@@ -627,7 +646,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0006",
     },
     Rule {
-        id: "float-literal-form",
+        identifier: "float-literal-form",
         kind: RuleKind::Source,
         summary: "A float literal with an exponent has a fractional mantissa: `1.0e-12`, not \
                   `1e-12`.",
@@ -642,21 +661,52 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0033",
     },
     Rule {
-        id: "function-length",
+        identifier: "function-length",
         kind: RuleKind::Source,
         summary: "Functions are at most 70 physical lines, closures included.",
         detail: "",
         reference: "TIGER_STYLE.md, Scope and size",
     },
     Rule {
-        id: "ignore-reason",
+        identifier: "gamma-reason",
+        kind: RuleKind::Source,
+        summary: "Each cargo-gamma directive carries a reason, `reason = \"...\"`.",
+        detail: "Reads the directives that `expect-budget` counts, in attributes and in `//` \
+                 comments, and asks the arguments of each for `reason = ` and a string at \
+                 their top level, plain or raw, that holds more than spaces. A directive \
+                 without arguments has none, and so has a directive comment that holds no \
+                 attribute or does not lex.",
+        reference: "ADR-20261204-1926",
+    },
+    Rule {
+        identifier: "gamma-variable",
+        kind: RuleKind::Source,
+        summary: "No Rust source names cargo-gamma's environment variables for the live \
+                  mutant and the mutants it reaches, `ACTIVE_VAR` and `REACH_VAR` of \
+                  cargo-gamma-rt, which `GAMMA_VARIABLES` in `xtask/src/tidy/workspace.rs` \
+                  spells.",
+        detail: "Reads every string literal and identifier, at any depth and in macro bodies, \
+                 and reports one that contains either name. A test that read them could tell \
+                 each mutant from the baseline and fail on every one, so that each looks \
+                 killed. Not read: comments, doc comments included, whose text is an \
+                 attribute `#[doc = \"..\"]`, so a document may name them, and the value of \
+                 `GAMMA_VARIABLES` in `xtask/src/tidy/workspace.rs`, which spells the names \
+                 for this rule; the rest of that file is read. Not seen, and only written on \
+                 purpose: a name built at run time from parts, with `concat!` or `format!`, \
+                 a name spelled with an escape, such as `\\x5f` for `_`, and a filter over \
+                 `env::vars()` by a prefix. Not read either: a doctest, whose code is the text \
+                 of a doc comment.",
+        reference: "ADR-20261204-1926",
+    },
+    Rule {
+        identifier: "ignore-reason",
         kind: RuleKind::Source,
         summary: "`#[ignore]` carries a reason.",
         detail: "",
         reference: "ADR-0006",
     },
     Rule {
-        id: "kernel-indirection",
+        identifier: "kernel-indirection",
         kind: RuleKind::Source,
         summary: "No `dyn` trait objects and no function pointers outside `xtask`.",
         detail: "Every Rust file that tidy walks is covered, except below `xtask/` (build \
@@ -669,7 +719,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1111",
     },
     Rule {
-        id: "kernel-shape",
+        identifier: "kernel-shape",
         kind: RuleKind::Source,
         summary: "In `crates/kernels` outside tests, functions follow the template of \
                   `crates/kernels/src/update.rs`: a public function with a loop takes no \
@@ -700,14 +750,14 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Numerical code",
     },
     Rule {
-        id: "line-length",
+        identifier: "line-length",
         kind: RuleKind::Source,
         summary: "Lines in Rust sources are at most 100 columns.",
         detail: "rustfmt cannot wrap long string literals or comments, so tidy checks the limit.",
         reference: "TIGER_STYLE.md, Style by the numbers",
     },
     Rule {
-        id: "lint-library-order",
+        identifier: "lint-library-order",
         kind: RuleKind::Source,
         summary: "In the lint library, each list that a new lint adds to is sorted by name, so \
                   that two pull requests that add lints whose names sort into different places \
@@ -731,7 +781,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0022",
     },
     Rule {
-        id: "magic-tolerance",
+        identifier: "magic-tolerance",
         kind: RuleKind::Source,
         summary: "In nami crates outside tests, a float literal in (0, 1e-6] appears only in the \
                   initialiser of a `const` item that has a doc comment.",
@@ -739,7 +789,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Floating point",
     },
     Rule {
-        id: "orphan-module",
+        identifier: "orphan-module",
         kind: RuleKind::Workspace,
         summary: "Every `.rs` file lies in a Cargo package and is a crate root that Cargo \
                   finds, or is reached from one through `mod` items, or is a compiled case or \
@@ -761,14 +811,14 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261202-1021",
     },
     Rule {
-        id: "parse",
+        identifier: "parse",
         kind: RuleKind::Source,
         summary: "Every Rust source file parses.",
         detail: "",
         reference: "ADR-0006",
     },
     Rule {
-        id: "plan-files",
+        identifier: "plan-files",
         kind: RuleKind::Workspace,
         summary: "Every plan directory under `docs/exec-plans/` holds both `plan.md` and \
                   `tasks.json`.",
@@ -776,21 +826,21 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0011",
     },
     Rule {
-        id: "plan-section",
+        identifier: "plan-section",
         kind: RuleKind::Workspace,
         summary: "Every task has a `### <id>` section in its plan's `plan.md`.",
         detail: "",
         reference: "ADR-0011",
     },
     Rule {
-        id: "plan-stage",
+        identifier: "plan-stage",
         kind: RuleKind::Workspace,
         summary: "A plan under `completed/` has no unfinished task.",
         detail: "",
         reference: "ADR-0011",
     },
     Rule {
-        id: "planned-task",
+        identifier: "planned-task",
         kind: RuleKind::Workspace,
         summary: "Every planned mechanism has a task with the same id in a `tasks.json` under \
                   `docs/exec-plans/active/`.",
@@ -798,7 +848,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0018",
     },
     Rule {
-        id: "qualifier-last",
+        identifier: "qualifier-last",
         kind: RuleKind::Source,
         summary: "In nami crates, no binding, parameter, field, function or constant name starts \
                   with a qualifier: `max_`, `min_`, `num_`, `n_`, `total_`, `count_`, \
@@ -817,7 +867,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
-        id: "rules-doc",
+        identifier: "rules-doc",
         kind: RuleKind::Workspace,
         summary: "Nothing is committed at `docs/RULES.md`: `cargo xtask rules` prints the rules \
                   document.",
@@ -826,22 +876,33 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261201-1517",
     },
     Rule {
-        id: "runtime-dependency",
+        identifier: "runtime-dependency",
         kind: RuleKind::Source,
         summary: "Runtime and build dependencies of nami crates are `libm` and workspace crates \
-                  only, and none is renamed with `package = \"...\"`.",
-        detail: "",
+                  only, and none is renamed with `package = \"...\"`; no dev-dependency is a \
+                  tooling crate.",
+        detail: "A tooling crate is one of cargo-deny's allow-list other than `libm`, or one of \
+                 xtask's own packages; a test keeps the table in step with `deny.toml`. Other \
+                 dev-dependencies are left to that allow-list. A dependency table written as a \
+                 dotted key, `dependencies.serde = \"1\"`, is read like one under its own \
+                 header. A whole dependency table written as an inline table, \
+                 `dependencies = { .. }`, alone or inside a larger inline table at any depth, \
+                 is reported: tidy does not read it. Known limits: an escaped quote in a basic \
+                 string key, `\"a\\\"b\"`, ends the string early, so the line is misread or not \
+                 read at all, and a multi-line string written on \
+                 one line inside an inline table, `\"\"\"..\"\"\"`, that holds a lone quote is \
+                 misread, with the keys after it.",
         reference: "ADR-0001",
     },
     Rule {
-        id: "snapshot-draft",
+        identifier: "snapshot-draft",
         kind: RuleKind::Source,
         summary: "No unreviewed insta snapshots (`*.snap.new`).",
         detail: "",
         reference: "ADR-0006",
     },
     Rule {
-        id: "target-cfg",
+        identifier: "target-cfg",
         kind: RuleKind::Source,
         summary: "Under `crates/`, no platform condition (`target_*`, `unix`, `windows`) in a \
                   `cfg` attribute, a `cfg_attr`, `cfg!` or `cfg_select!`, outside \
@@ -877,7 +938,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261206-0045",
     },
     Rule {
-        id: "task-graph",
+        identifier: "task-graph",
         kind: RuleKind::Workspace,
         summary: "Task ids are unique, every dependency exists, no task passes before its \
                   dependencies, and the dependencies form no cycle.",
@@ -885,14 +946,14 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0011",
     },
     Rule {
-        id: "task-owner-paths",
+        identifier: "task-owner-paths",
         kind: RuleKind::Workspace,
         summary: "Two unfinished tasks that can run at the same time own no common path.",
         detail: "",
         reference: "ADR-0011",
     },
     Rule {
-        id: "tasks-json",
+        identifier: "tasks-json",
         kind: RuleKind::Workspace,
         summary: "Every `tasks.json` is valid JSON with one `tasks` array, and every task has \
                   exactly the six fields of the schema.",
@@ -900,14 +961,14 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0011",
     },
     Rule {
-        id: "test-goal",
+        identifier: "test-goal",
         kind: RuleKind::Source,
         summary: "Every test starts with a comment that states its goal.",
         detail: "",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
-        id: "text-bytes",
+        identifier: "text-bytes",
         kind: RuleKind::Workspace,
         summary: "No text file holds a tab, a carriage return or trailing whitespace, and each \
                   one that is not empty ends in a newline.",
@@ -920,14 +981,14 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
-        id: "unasserted-function",
+        identifier: "unasserted-function",
         kind: RuleKind::Source,
         summary: "A function in a nami crate longer than 10 lines contains an assertion.",
         detail: "",
         reference: "ADR-0004",
     },
     Rule {
-        id: "unbounded-loop",
+        identifier: "unbounded-loop",
         kind: RuleKind::Source,
         summary: "No `loop`, no `while`, and no `for` over a range without an end or an endless \
                   `core::iter` source: every loop has a fixed upper bound.",
@@ -945,14 +1006,55 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Put a limit on everything",
     },
     Rule {
-        id: "unsafe",
+        identifier: "unbounded-parse",
+        kind: RuleKind::Source,
+        summary: "`xtask` parses a whole file only through the functions of \
+                  `tidy::nesting`, which bound how deep the file nests before `syn` reads it \
+                  by recursion.",
+        detail: "Reports, in files under `xtask/` outside test code, the paths `syn::parse_file`, \
+                 and `syn::parse_str`, `syn::parse2` or `syn::parse` unless their first generic \
+                 argument names a type other than `File`: with `::<syn::File>`, or with the type \
+                 left to inference, without a generic argument, with `::<_>` or with a \
+                 `macro_rules!` fragment such as `::<$t>`, each may parse a whole file. Also \
+                 reports a path that ends in `File::parse`, as in \
+                 `Parser::parse_str(syn::File::parse, text)`, a qualified path \
+                 `<syn::File>::parse` or `<syn::File as Parse>::parse`, and a method \
+                 `parse::<syn::File>()`, the type ending in `File` or a fragment. Also reports an \
+                 untyped parse, a method `parse` without a turbofish or with `::<_>`, or \
+                 `Parse::parse` or `<_ as Parse>::parse`, where `File` may be its type: in the \
+                 value of a `let` whose type mentions `File`, as in `let file: syn::File = \
+                 input.parse()?;`, or in the body of a function or closure whose return type \
+                 mentions `File`, outside the closures, items and `let`s annotated with a whole \
+                 type, no `_` in it, inside, and in a macro's arguments there, where every untyped \
+                 `.parse` is read, closures and `let`s included. Reads a macro's arguments too: \
+                 the paths that start at `syn`, or at a `File` that no `::` precedes, and its \
+                 methods, qualified paths, `let`s and functions. Also reports a `use` of \
+                 `syn::parse_file`, `syn::parse_str` or `syn::parse2`, alone, in a group or \
+                 renamed, and of `syn::*`, and a rename of `syn::File`, by `use syn::File as ..` \
+                 or by a `type` alias of a type that mentions `File`, as `syn::Result<syn::File>` \
+                 does. In a type that mentions `File`, of a `let`, a return type or an alias, a \
+                 `File` that `std` qualifies, as in `std::fs::File`, is not `syn`'s. Only \
+                 `tidy/nesting.rs`, the bound itself, may: the ratchet's spanned parse and tidy's \
+                 reading of a macro's tokens go through its functions. Not seen, and for review: a \
+                 parse through `syn` under another name, an untyped parse whose type comes from \
+                 elsewhere, such as a struct's field, a function's argument or a later assignment, \
+                 `let file: syn::File; file = input.parse()?;`, a closure with a return type in a \
+                 macro's arguments, a `type` alias or a `use … as` rename in a macro's arguments, \
+                 the method written as a path, as in `ParseBuffer::parse(input)`, a renamed \
+                 `Parse`, `syn::parse::Parser` with a parser other than `File::parse` that reads a \
+                 file, such as a closure, or an import from a group inside a group, as in `use \
+                 syn::{{parse_file}};`.",
+        reference: "ADR-0006",
+    },
+    Rule {
+        identifier: "unsafe",
         kind: RuleKind::Source,
         summary: "`unsafe` appears only in `crates/alloc-guard`.",
         detail: "",
         reference: "ADR-0014",
     },
     Rule {
-        id: "usize",
+        identifier: "usize",
         kind: RuleKind::Source,
         summary: "In nami crates, `usize` appears in function signatures, fields, public constants \
                   and statics, and type aliases only in `base::index`.",
@@ -960,7 +1062,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0002",
     },
     Rule {
-        id: "vec-field",
+        identifier: "vec-field",
         kind: RuleKind::Source,
         summary: "No `Vec` anywhere inside a field type in nami crates: fixed-size storage is \
                   `Box<[T]>`.",
@@ -968,7 +1070,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0003",
     },
     Rule {
-        id: "workflow-event",
+        identifier: "workflow-event",
         kind: RuleKind::Source,
         summary: "Every event under the top-level `on:` of a workflow in `.github/workflows/` is \
                   one that can trigger a GitHub Actions workflow. GitHub rejects a file that \
@@ -984,7 +1086,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0020",
     },
     Rule {
-        id: "workflow-key-job",
+        identifier: "workflow-key-job",
         kind: RuleKind::Source,
         summary: "A job in `.github/workflows/` that names a secret other than `GITHUB_TOKEN` \
                   holds an app's key, and keeps it from a PR's code: it names an \
@@ -1092,14 +1194,8 @@ impl BanScope {
 /// `libm::Foo`. It also applies inside macro invocations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PathBan {
-    /// Rule identifier, as for [`Rule::id`].
-    #[expect(
-        clippy::min_ident_chars,
-        reason = "the base's ratchet reads the rows of this table by the field name `id` \
-                  (ADR-0022), so a new name breaks every pull request's ratchet until the \
-                  ratchet on main reads both names"
-    )]
-    pub id: &'static str,
+    /// Rule identifier, as for [`Rule::identifier`].
+    pub identifier: &'static str,
     /// The banned leading path segment.
     pub segment: &'static str,
     /// Files or directories, relative to the root, where the path is allowed.
@@ -1113,14 +1209,8 @@ pub struct PathBan {
 /// A ban on invoking macros by name. It also applies inside other macro invocations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MacroBan {
-    /// Rule identifier, as for [`Rule::id`].
-    #[expect(
-        clippy::min_ident_chars,
-        reason = "the base's ratchet reads the rows of this table by the field name `id` \
-                  (ADR-0022), so a new name breaks every pull request's ratchet until the \
-                  ratchet on main reads both names"
-    )]
-    pub id: &'static str,
+    /// Rule identifier, as for [`Rule::identifier`].
+    pub identifier: &'static str,
     /// The banned macro names, without the `!`.
     pub names: &'static [&'static str],
     /// Files or directories, relative to the root, where the macros are allowed.
@@ -1133,7 +1223,7 @@ pub struct MacroBan {
 
 /// Banned leading path segments. Keep the rows sorted by id.
 pub const PATH_BANS: &[PathBan] = &[PathBan {
-    id: "direct-libm",
+    identifier: "direct-libm",
     segment: "libm",
     allowed: &["crates/kernels/src/math.rs"],
     scope: BanScope::Everywhere,
@@ -1144,7 +1234,7 @@ pub const PATH_BANS: &[PathBan] = &[PathBan {
 /// Banned macros. Keep the rows sorted by id.
 pub const MACRO_BANS: &[MacroBan] = &[
     MacroBan {
-        id: "debug-assert-placement",
+        identifier: "debug-assert-placement",
         names: &["debug_assert", "debug_assert_eq", "debug_assert_ne"],
         allowed: &["crates/kernels"],
         scope: BanScope::Everywhere,
@@ -1152,7 +1242,7 @@ pub const MACRO_BANS: &[MacroBan] = &[
                   per-cell checks inside hot loops in `kernels` (ADR-0004)",
     },
     MacroBan {
-        id: "declarative-macro",
+        identifier: "declarative-macro",
         names: &["macro_rules"],
         allowed: &[],
         scope: BanScope::NamiCrates,
@@ -1166,7 +1256,7 @@ pub const MACRO_BANS: &[MacroBan] = &[
 /// and `use std::rc::Rc;`. It also applies inside macro invocations, to every identifier there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NameBan {
-    /// Rule identifier, as for [`Rule::id`].
+    /// Rule identifier, as for [`Rule::identifier`].
     pub identifier: &'static str,
     /// The banned identifiers.
     pub names: &'static [&'static str],
@@ -1416,19 +1506,19 @@ pub fn is_registered(rule_id: &str) -> bool {
 
 /// The id of every tidy rule, from every table.
 pub fn rule_ids() -> impl Iterator<Item = &'static str> {
-    RULES.iter().map(|rule| rule.id).chain(ban_ids())
+    RULES.iter().map(|rule| rule.identifier).chain(ban_ids())
 }
 
 /// The ids of the rules of one kind. Bans are source rules.
 pub fn rule_ids_of(kind: RuleKind) -> impl Iterator<Item = &'static str> {
-    let coded = RULES.iter().filter(move |rule| rule.kind == kind).map(|rule| rule.id);
+    let coded = RULES.iter().filter(move |rule| rule.kind == kind).map(|rule| rule.identifier);
     coded.chain(ban_ids().filter(move |_| kind == RuleKind::Source))
 }
 
 /// The id of every ban: path bans, then macro bans, then name bans.
 fn ban_ids() -> impl Iterator<Item = &'static str> {
-    let paths = PATH_BANS.iter().map(|ban| ban.id);
-    let macros = MACRO_BANS.iter().map(|ban| ban.id);
+    let paths = PATH_BANS.iter().map(|ban| ban.identifier);
+    let macros = MACRO_BANS.iter().map(|ban| ban.identifier);
     paths.chain(macros).chain(NAME_BANS.iter().map(|ban| ban.identifier))
 }
 
@@ -1455,11 +1545,11 @@ mod tests {
     // and each table reads like an index.
     #[test]
     fn rule_ids_are_sorted_and_unique() {
-        let coded: Vec<&str> = RULES.iter().map(|rule| rule.id).collect();
+        let coded: Vec<&str> = RULES.iter().map(|rule| rule.identifier).collect();
         assert!(is_sorted_and_unique(&coded), "RULES must be sorted by id, without duplicates");
-        let paths: Vec<&str> = PATH_BANS.iter().map(|ban| ban.id).collect();
+        let paths: Vec<&str> = PATH_BANS.iter().map(|ban| ban.identifier).collect();
         assert!(is_sorted_and_unique(&paths), "PATH_BANS must be sorted by id");
-        let macros: Vec<&str> = MACRO_BANS.iter().map(|ban| ban.id).collect();
+        let macros: Vec<&str> = MACRO_BANS.iter().map(|ban| ban.identifier).collect();
         assert!(is_sorted_and_unique(&macros), "MACRO_BANS must be sorted by id");
         let names: Vec<&str> = NAME_BANS.iter().map(|ban| ban.identifier).collect();
         assert!(is_sorted_and_unique(&names), "NAME_BANS must be sorted by id");
@@ -1476,14 +1566,26 @@ mod tests {
     #[test]
     fn rule_rows_are_complete() {
         for rule in RULES {
-            assert!(is_dashed(rule.id), "id `{}` must be lowercase-dashed", rule.id);
-            assert!(rule.summary.ends_with('.'), "summary of `{}` must be a sentence", rule.id);
+            assert!(
+                is_dashed(rule.identifier),
+                "id `{}` must be lowercase-dashed",
+                rule.identifier
+            );
+            assert!(
+                rule.summary.ends_with('.'),
+                "summary of `{}` must be a sentence",
+                rule.identifier
+            );
             let detail_is_prose = rule.detail.is_empty() || rule.detail.ends_with('.');
-            assert!(detail_is_prose, "detail of `{}` must be empty or sentences", rule.id);
+            assert!(detail_is_prose, "detail of `{}` must be empty or sentences", rule.identifier);
             let cites = ["ADR-", "TIGER_STYLE.md, ", "docs/"]
                 .iter()
                 .any(|prefix| rule.reference.starts_with(prefix));
-            assert!(cites, "reference of `{}` must be an ADR, a section or a document", rule.id);
+            assert!(
+                cites,
+                "reference of `{}` must be an ADR, a section or a document",
+                rule.identifier
+            );
         }
         assert!(is_dashed("line-length"));
         assert!(!is_dashed("Line_Length"));
@@ -1495,16 +1597,32 @@ mod tests {
     #[test]
     fn ban_rows_are_complete() {
         for ban in PATH_BANS {
-            assert!(is_dashed(ban.id), "id `{}` must be lowercase-dashed", ban.id);
-            assert!(!ban.segment.is_empty(), "`{}` must ban a segment", ban.id);
-            assert!(ban.message.contains("; "), "message of `{}` must name the fix", ban.id);
-            assert!(ban.message.ends_with(')'), "message of `{}` must cite its reason", ban.id);
+            assert!(is_dashed(ban.identifier), "id `{}` must be lowercase-dashed", ban.identifier);
+            assert!(!ban.segment.is_empty(), "`{}` must ban a segment", ban.identifier);
+            assert!(
+                ban.message.contains("; "),
+                "message of `{}` must name the fix",
+                ban.identifier
+            );
+            assert!(
+                ban.message.ends_with(')'),
+                "message of `{}` must cite its reason",
+                ban.identifier
+            );
         }
         for ban in MACRO_BANS {
-            assert!(is_dashed(ban.id), "id `{}` must be lowercase-dashed", ban.id);
-            assert!(!ban.names.is_empty(), "`{}` must ban a macro", ban.id);
-            assert!(ban.message.contains("; "), "message of `{}` must name the fix", ban.id);
-            assert!(ban.message.ends_with(')'), "message of `{}` must cite its reason", ban.id);
+            assert!(is_dashed(ban.identifier), "id `{}` must be lowercase-dashed", ban.identifier);
+            assert!(!ban.names.is_empty(), "`{}` must ban a macro", ban.identifier);
+            assert!(
+                ban.message.contains("; "),
+                "message of `{}` must name the fix",
+                ban.identifier
+            );
+            assert!(
+                ban.message.ends_with(')'),
+                "message of `{}` must cite its reason",
+                ban.identifier
+            );
         }
         for ban in NAME_BANS {
             let rule_id = ban.identifier;

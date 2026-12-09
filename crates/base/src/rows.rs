@@ -118,7 +118,9 @@ impl BlockShape {
         let row_length = total(extents.row);
         let cells_y = total(extents.along_y);
         let cells_z = total(extents.along_z);
-        let cells = CellCount::new(product(&[row_length, cells_y, cells_z].map(CellCount::value)));
+        let plane = row_length.value().checked_mul(cells_y.value());
+        let block = plane.and_then(|plane_cells| plane_cells.checked_mul(cells_z.value()));
+        let cells = CellCount::new(block.expect("the block's cells must fit in u32 (ADR-0002)"));
         let shape = Self { extents, row_length, cells_y, cells_z, cells };
         assert!(shape.cells >= shape.row_length, "a block holds at least a row");
         let origin = RowPosition { along_y: CellIndex::new(0), along_z: CellIndex::new(0) };
@@ -149,7 +151,9 @@ impl BlockShape {
     #[must_use]
     pub fn values(&self, variables: VariableCount) -> CellCount {
         assert!(variables.value() > 0, "a block holds at least one variable");
-        let values = product(&[self.cells.value(), variables.value()]);
+        assert!(self.cells >= self.row_length, "a block holds at least a row");
+        let product = self.cells.value().checked_mul(variables.value());
+        let values: u32 = product.expect("the block's values must fit in u32 (ADR-0002)");
         assert!(values >= self.cells.value(), "each variable holds every cell");
         CellCount::new(values)
     }
@@ -207,19 +211,6 @@ fn total(extent: AxisExtent) -> CellCount {
     let cells = summed.expect("the cells along an axis must fit in u32 (ADR-0002)");
     assert!(cells >= extent.interior.value(), "ghost cells add to the interior");
     CellCount::new(cells)
-}
-
-/// The product of `factors`, asserting that it fits in `u32` (ADR-0002).
-fn product(factors: &[u32]) -> u32 {
-    assert!(!factors.is_empty(), "a product has factors");
-    assert!(factors.iter().all(|factor| *factor > 0), "every factor is positive: {factors:?}");
-    let mut running = 1_u32;
-    for factor in factors {
-        let next = running.checked_mul(*factor);
-        running = next.expect("the block's values must fit in u32 (ADR-0002)");
-    }
-    assert!(running > 0, "a product of positive factors is positive");
-    running
 }
 
 /// A block's values, read through rows: `[var][k][j][i]`, i fastest.
@@ -383,6 +374,16 @@ mod tests {
         (start..start + 6).collect()
     }
 
+    // Goal: a block's variables hold its cells once each, ghost cells included, and no value
+    // more. Method: compare `values` for one and three variables with the 6 × 4 × 5 cells of
+    // `shape()` times the variables.
+    #[test]
+    fn the_values_are_the_cells_once_per_variable() {
+        let block = shape();
+        assert_eq!(block.values(VariableCount::new(1)), CellCount::new(6 * 4 * 5));
+        assert_eq!(block.values(VariableCount::new(3)), CellCount::new(3 * 6 * 4 * 5));
+    }
+
     // Goal: a row is the run of cells along x at one (j, k) of one variable, in place in the
     // `[var][k][j][i]` layout. Method: number the values by memory position, read rows of both
     // variables, and write one row through `RowsMut`.
@@ -449,6 +450,37 @@ mod tests {
         assert_eq!(single, rows.row(variable, RowPosition { along_y: cell(0), along_z: cell(0) }));
     }
 
+    // Goal: a stencil wider than three reaches as far on each side of its centre: width 5 holds
+    // the rows at k − 2 to k + 2. Method: number the values by memory position and compare each
+    // row of a stencil along z, centred on the middle of the block's five rows along z, with its
+    // place in memory.
+    #[test]
+    fn a_wide_stencil_reaches_two_rows_each_way() {
+        let block = shape();
+        let variables = VariableCount::new(1);
+        let values = numbered(block.values(variables));
+        let rows = Rows::new(block, variables, &values);
+        let centred = RowPosition { along_y: cell(1), along_z: cell(2) };
+        let stencil = rows.stencil::<5>(VariableIndex::new(0), centred, StencilAxis::AlongZ);
+        for (along_z, row) in (0_u32..).zip(stencil) {
+            assert_eq!(row, run((along_z * 4 + 1) * 6), "the row at k = {along_z}");
+        }
+    }
+
+    // Goal: a one-dimensional block, one cell along y and along z and no ghost cells there, is
+    // built, and its one row is all of it. Method: build it, then read the row at j = 0, k = 0.
+    #[test]
+    fn a_one_dimensional_block_is_one_row() {
+        let single = AxisExtent { interior: CellCount::new(1), ghosts: CellCount::new(0) };
+        let block = BlockShape::new(Extents { row: axis(4), along_y: single, along_z: single });
+        assert_eq!(block.cells(), block.row_length());
+        let variables = VariableCount::new(1);
+        let values = numbered(block.values(variables));
+        let rows = Rows::new(block, variables, &values);
+        let origin = RowPosition { along_y: cell(0), along_z: cell(0) };
+        assert_eq!(rows.row(VariableIndex::new(0), origin), run(0));
+    }
+
     // Goal: values that are not exactly the block's shape times its variables are refused when
     // the view is made, before any row is read.
     #[test]
@@ -458,6 +490,17 @@ mod tests {
         let values = numbered(block.values(VariableCount::new(2)));
         let rows = Rows::new(block, VariableCount::new(3), &values);
         unreachable!("Rows::new must panic, not return {rows:?}");
+    }
+
+    // Goal: as `a_shape_mismatch_is_rejected`, for the writable view. Method: wrap the values
+    // of two variables as three.
+    #[test]
+    #[should_panic(expected = "the values must match the block's shape and variables")]
+    fn a_shape_mismatch_is_rejected_for_writing() {
+        let block = shape();
+        let mut values = numbered(block.values(VariableCount::new(2)));
+        let rows = RowsMut::new(block, VariableCount::new(3), &mut values);
+        unreachable!("RowsMut::new must panic, not return {rows:?}");
     }
 
     // Goal: a stencil that would reach before the first row of the block is refused, not

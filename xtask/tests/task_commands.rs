@@ -30,8 +30,10 @@ enum Partly {
 }
 
 /// GitHub with fixed issues, label events, comments and merge-queue entries, or unreachable.
-/// It records whose comments were asked for, the comments posted and the labels removed. The
-/// repository has the kind labels and `needs-decision`, unless `needs-decision` is gone.
+/// It records whose comments were asked for, the comments posted and the labels removed, and
+/// logs each read of an issue's text or edits, by its method's name and the issue's number (0
+/// for the listing). The repository has the kind labels and `needs-decision`, unless
+/// `needs-decision` is gone.
 #[derive(Default)]
 struct Fake {
     issues: Vec<Issue>,
@@ -51,15 +53,45 @@ struct Fake {
     asked: RefCell<Vec<u32>>,
     posted: RefCell<Vec<(u32, String)>>,
     removed: RefCell<Vec<(u32, String)>>,
+    reads: RefCell<Vec<(&'static str, u32)>>,
+}
+
+impl Fake {
+    /// Whether some issue's edits were read, and each such issue's texts were read, the last
+    /// time before its first edits: the issue itself, or the listing where the issue was not
+    /// read by itself, and its comments, if they were read at all. A caller that reads the edits
+    /// first, or a text again after them, fails it. A listing after the edits of an issue read
+    /// by itself, such as `claim`'s of the open pull requests, vouches for nothing here.
+    fn reads_edits_after_texts(&self) -> bool {
+        let reads = self.reads.borrow();
+        let first = |kind: &str, number: u32| {
+            reads.iter().position(|&(read, issue)| read == kind && issue == number)
+        };
+        let last = |kind: &str, number: u32| {
+            reads.iter().rposition(|&(read, issue)| read == kind && issue == number)
+        };
+        let listing = reads.iter().rposition(|&(read, _)| read == "open_issues");
+        let edited: BTreeSet<u32> =
+            reads.iter().filter(|(read, _)| *read == "edits").map(|&(_, number)| number).collect();
+        let after_texts = |number: u32| {
+            let edits = first("edits", number).expect("its edits were read");
+            let text = last("issue", number).or(listing);
+            let comments = last("comments", number);
+            text.is_some_and(|index| index < edits) && comments.is_none_or(|index| index < edits)
+        };
+        !edited.is_empty() && edited.into_iter().all(after_texts)
+    }
 }
 
 impl GitHub for Fake {
     fn issue(&self, number: u32) -> Result<Issue, String> {
+        self.reads.borrow_mut().push(("issue", number));
         let found = self.issues.iter().find(|issue| issue.number == number).cloned();
         found.filter(|_| !self.is_down).ok_or_else(|| format!("no issue #{number}"))
     }
 
     fn open_issues(&self) -> Result<Vec<Issue>, String> {
+        self.reads.borrow_mut().push(("open_issues", 0));
         let open = self.issues.iter().filter(|issue| issue.is_open).cloned().collect();
         if self.is_down || self.partly_down == Some(Partly::Listing) {
             Err("GitHub is down".to_owned())
@@ -70,6 +102,7 @@ impl GitHub for Fake {
 
     fn comments(&self, number: u32) -> Result<Vec<Comment>, String> {
         self.asked.borrow_mut().push(number);
+        self.reads.borrow_mut().push(("comments", number));
         let comments = self.comments.iter().filter(|(comment_number, _)| *comment_number == number);
         Ok(comments.map(|(_, comment)| comment.clone()).collect())
     }
@@ -81,6 +114,7 @@ impl GitHub for Fake {
 
     fn edits(&self, read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
         let number = read.number;
+        self.reads.borrow_mut().push(("edits", number));
         let is_unreadable = self.unreadable_edits.contains(&number);
         if self.is_down || self.partly_down == Some(Partly::Edits) || is_unreadable {
             return Err(format!("cannot read who edited #{number}"));
@@ -448,6 +482,7 @@ fn issues_are_claimed_like_tasks() {
     assert_eq!(task(&github, &["ready"]), Ok(both.to_owned()), "plan tasks, then issues");
     let asked = [7, 10, 11, 14];
     assert_eq!(*github.asked.borrow(), asked, "comments matter only for the bot's own labels");
+    assert!(github.reads_edits_after_texts(), "`ready` reads the edits after the texts");
 
     for (task_id, reason) in [
         ("issue-4", "neither the bot nor a code owner"),
@@ -465,7 +500,9 @@ fn issues_are_claimed_like_tasks() {
         let error = task(&github, &["claim", task_id]).expect_err("not claimable");
         assert!(error.contains(reason), "{task_id}: {error}");
     }
+    github.reads.borrow_mut().clear();
     let claimed = task(&github, &["claim", "issue-3"]).expect("a workable issue");
+    assert!(github.reads_edits_after_texts(), "`claim` reads the edits after the issue");
     assert!(claimed.starts_with("claimed issue-3: "), "{claimed}");
     assert!(claimed.contains("Fixes #3"), "{claimed}");
     let again = task(&github, &["claim", "issue-3"]).expect_err("held");
@@ -496,9 +533,9 @@ fn issues_are_claimed_like_tasks() {
 
 // Goal: `ready` and `claim` take an issue only while its author or a code owner changed its
 // title and body last (ADR-0021): one that the CI app or an outsider edited, that the bot edited
-// on an owner's issue, or whose editor GitHub does not name, is neither listed nor claimed, and
-// the claim says why. When who edited an issue cannot be read, `ready` fails and leaves it out,
-// and `claim` refuses it.
+// on an owner's issue, whose editor GitHub does not name, or whose title changed while it was
+// read, is neither listed nor claimed, and the claim says why. When who edited an issue cannot be
+// read, `ready` fails and leaves it out, and `claim` refuses it.
 #[test]
 fn issues_that_others_edited_are_not_taken() {
     let (root, clone) = setup("edited-issues");
@@ -507,10 +544,19 @@ fn issues_that_others_edited_are_not_taken() {
     let edited_by = |login: &str| Some(Editor::Login(login.to_owned()));
     let edited = |title, body| Edits { title, body, comments: Vec::new() };
     let mut github = Fake {
-        issues: [(3, bot), (4, bot), (5, "owner"), (6, bot), (7, "owner"), (8, bot), (9, bot)]
-            .iter()
-            .map(|(number, author)| issue(*number, author, &["bug"]))
-            .collect(),
+        issues: [
+            (3, bot),
+            (4, bot),
+            (5, "owner"),
+            (6, bot),
+            (7, "owner"),
+            (8, bot),
+            (9, bot),
+            (10, bot),
+        ]
+        .iter()
+        .map(|(number, author)| issue(*number, author, &["bug"]))
+        .collect(),
         edits: vec![
             (3, edited(None, edited_by(bot))),
             (4, edited(edited_by("nami-ci[bot]"), None)),
@@ -518,6 +564,7 @@ fn issues_that_others_edited_are_not_taken() {
             (6, edited(None, edited_by("outsider"))),
             (7, edited(None, edited_by(bot))),
             (8, edited(edited_by(bot), Some(Editor::Unknown))),
+            (10, edited(Some(Editor::Changed), None)),
         ],
         ..Fake::default()
     };
@@ -529,6 +576,7 @@ fn issues_that_others_edited_are_not_taken() {
         ("issue-6", "#6's body was last changed by `outsider`"),
         ("issue-7", "by `nami-agent[bot]`, who is neither its author `owner` nor a code owner"),
         ("issue-8", "#8's body was last changed by an editor whom GitHub does not name"),
+        ("issue-10", "#10's title changed while agents read it"),
     ] {
         let error = task(&github, &["claim", task_id]).expect_err("edited by another");
         let start = format!("cannot claim `{task_id}`: ");
@@ -539,7 +587,7 @@ fn issues_that_others_edited_are_not_taken() {
 
     github.partly_down = Some(Partly::Edits);
     let partial = task(&github, &["ready"]).expect_err("unknown edits leave the list incomplete");
-    let start = "7 issue(s) left out because their state is unknown or cannot be checked";
+    let start = "8 issue(s) left out because their state is unknown or cannot be checked";
     assert!(partial.starts_with(start), "{partial}");
     assert!(partial.ends_with("\na\tTask a\n"), "{partial}");
     let unknown = task(&github, &["claim", "issue-3"]).expect_err("unknown edits refuse it");

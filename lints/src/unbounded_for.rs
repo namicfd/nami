@@ -76,7 +76,11 @@ enum Verdict {
 }
 
 /// Reports `expression` if it is a `for` loop whose iterator never ends.
-pub fn check_expr<'tcx>(cx: &LateContext<'tcx>, lint: &'static Lint, expression: &'tcx Expr<'tcx>) {
+pub fn check_expr<'tcx>(
+    context: &LateContext<'tcx>,
+    lint: &'static Lint,
+    expression: &'tcx Expr<'tcx>,
+) {
     let ExprKind::Match(into_iter, [_], MatchSource::ForLoopDesugar) = expression.kind else {
         return;
     };
@@ -85,39 +89,46 @@ pub fn check_expr<'tcx>(cx: &LateContext<'tcx>, lint: &'static Lint, expression:
     };
     // After type checking, as in code generation: `impl Trait` reveals its hidden type, so
     // `<impl IntoIterator as IntoIterator>::IntoIter` becomes the iterator it names.
-    let owner = cx.tcx.hir_enclosing_body_owner(expression.hir_id);
-    let typing_env = ty::TypingEnv::post_analysis(cx.tcx, owner);
-    let typeck_type = cx.typeck_results().expr_ty(into_iter);
-    let normalized =
-        cx.tcx.try_normalize_erasing_regions(typing_env, ty::Unnormalized::new_wip(typeck_type));
+    let owner = context.tcx.hir_enclosing_body_owner(expression.hir_id);
+    let typing_env = ty::TypingEnv::post_analysis(context.tcx, owner);
+    let typeck_type = context.typeck_results().expr_ty(into_iter);
+    let normalized = context
+        .tcx
+        .try_normalize_erasing_regions(typing_env, ty::Unnormalized::new_wip(typeck_type));
+    // Type checking normalized this type, and the environment after it differs only in revealing
+    // `impl Trait`, whose hidden type type checking proved to meet its bounds. So the type
+    // normalizes in every crate that compiles, and a crate with errors fails whatever the lint
+    // says:
+    // #[gamma::skip(literal.str_to_empty, literal.str_to_xyzzy, reason = "type checking passed")]
+    // #[gamma::skip(stmt.delete_call, reason = "type checking normalized the type")]
     let Ok(iterator) = normalized else {
         // Not shown to end: an unnormalized projection would pass as bounded.
         let message = "`for` over an iterator whose type cannot be normalized, so it was not \
                        shown to end; end the chain with `.take(LIMIT)`, or name the iterator's \
                        concrete type, and assert after the loop (TIGER_STYLE.md, Put a limit on \
                        everything)";
-        span_lint(cx, lint, iterable.span, message);
+        span_lint(context, lint, iterable.span, message);
         return;
     };
     let fix = "bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use \
                `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the \
                loop (TIGER_STYLE.md, Put a limit on everything)";
-    match walk(cx, iterator) {
+    match walk(context, iterator) {
         Verdict::Bounded => {}
         Verdict::Endless(source) => {
-            let source = cx.tcx.def_path_str(source);
+            let source = context.tcx.def_path_str(source);
             let message = format!(
                 "`for` over an iterator without an end: its type starts from `{source}`, with \
                  no `take` and no `zip` with a bounded side after it; {fix}"
             );
-            span_lint(cx, lint, iterable.span, message);
+            span_lint(context, lint, iterable.span, message);
         }
         Verdict::TooLarge => {
             let message = "`for` over an iterator whose type has more than 256 types in all, \
                            too many to show that it ends; end the chain with `.take(LIMIT)`, \
                            which bounds it whatever it holds, and assert after the loop \
                            (TIGER_STYLE.md, Put a limit on everything)";
-            span_lint(cx, lint, iterable.span, message);
+            span_lint(context, lint, iterable.span, message);
         }
     }
 }
@@ -127,15 +138,18 @@ pub fn check_expr<'tcx>(cx: &LateContext<'tcx>, lint: &'static Lint, expression:
 /// Every type is recorded with the range of its inner types, which come after it in the list.
 /// The verdicts are then settled from the last type to the first, so the inner types of a type
 /// are settled before it.
-fn walk<'tcx>(cx: &LateContext<'tcx>, root: Ty<'tcx>) -> Verdict {
+fn walk<'tcx>(context: &LateContext<'tcx>, root: Ty<'tcx>) -> Verdict {
     let types_max: usize = 256;
     let mut types: Vec<Ty<'tcx>> = vec![root];
     let mut kinds: Vec<(Kind, core::ops::Range<usize>)> = Vec::new();
     for index in 0..types_max {
+        // Only a found type pushes more, so once `types.get(index)` is `None` every later index
+        // is `None` too, and `continue` runs the rest of the loop without effect:
+        // #[gamma::skip(loop.break_to_continue, reason = "no later index finds a type")]
         let Some(&current) = types.get(index) else {
             break;
         };
-        let (kind, inner) = classify(cx, current);
+        let (kind, inner) = classify(context, current);
         let start = types.len();
         types.extend(inner);
         kinds.push((kind, start..types.len()));
@@ -159,23 +173,30 @@ fn walk<'tcx>(cx: &LateContext<'tcx>, root: Ty<'tcx>) -> Verdict {
     sources[0].map_or(Verdict::Bounded, Verdict::Endless)
 }
 
-/// How `ty` decides whether its iterator ends, and the types it holds that decide it.
+/// How `iterable` decides whether its iterator ends, and the types it holds that decide it.
 ///
 /// The type is normalized, so an `impl Trait` in it is revealed already.
-fn classify<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> (Kind, Vec<Ty<'tcx>>) {
-    match *ty.kind() {
+fn classify<'tcx>(context: &LateContext<'tcx>, iterable: Ty<'tcx>) -> (Kind, Vec<Ty<'tcx>>) {
+    match *iterable.kind() {
         ty::Ref(_, inner, ty::Mutability::Mut) => (Kind::Any, vec![inner]),
         ty::Adt(adt, args) if adt.is_box() => (Kind::Any, vec![args.type_at(0)]),
         ty::Adt(adt, args) => {
             let did = adt.did();
-            if cx.tcx.is_lang_item(did, LangItem::RangeFrom) {
+            if context.tcx.is_lang_item(did, LangItem::RangeFrom) {
                 return (Kind::Source(did), Vec::new());
             }
-            let path = cx.get_def_path(did);
+            let path = context.get_def_path(did);
             let [krate, iter, module, ..] = path.as_slice() else {
                 return (Kind::Bounded, Vec::new());
             };
+            // The pattern above matched three segments, so `last` always finds one and the
+            // default is never returned:
+            // #[gamma::skip(literal.str_to_xyzzy, reason = "the path has three segments")]
             let name = path.last().map_or("", |name| name.as_str());
+            // In `core`, modules named `sources` and `adapters` exist only in `core::iter` (on
+            // nightly-2026-08-20, the lints' toolchain), so a path of `core` that matches an arm
+            // below is a path of `core::iter` whether `iter` is compared or not:
+            // #[gamma::skip(logical.or_remove_right, reason = "core has them only in iter")]
             if *krate != sym::core || *iter != sym::iter {
                 return (Kind::Bounded, Vec::new());
             }
@@ -189,11 +210,11 @@ fn classify<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> (Kind, Vec<Ty<'tcx>>)
                 ("adapters", _) => Kind::Any,
                 _ => return (Kind::Bounded, Vec::new()),
             };
-            let Some(iterator) = cx.tcx.get_diagnostic_item(sym::Iterator) else {
+            let Some(iterator) = context.tcx.get_diagnostic_item(sym::Iterator) else {
                 return (Kind::Bounded, Vec::new());
             };
             let inner: Vec<Ty<'tcx>> =
-                args.types().filter(|&arg| implements_trait(cx, arg, iterator, &[])).collect();
+                args.types().filter(|&arg| implements_trait(context, arg, iterator, &[])).collect();
             assert!(kind != Kind::Every || inner.len() == 2, "a `Zip` holds two iterators");
             (kind, inner)
         }

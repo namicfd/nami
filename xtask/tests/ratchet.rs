@@ -131,10 +131,15 @@ if [ "$2" = --path ]; then
     message='"reason":"compiler-message","message":{"code":{"code":"nami_fake"},"level":"error"'
     for file in *.rs tests/*.rs; do
         [ -e "$file" ] || continue
+        # A case's target is named after its file; the probe, the only file in tests/, is not.
+        name=${file##*/}
+        name=${name%.rs}
+        case "$file" in tests/*) name=ratchet-probe ;; esac
+        target="\"target\":{\"name\":\"$name\"}"
         while IFS=: read -r line column; do
             span="\"is_primary\":true,\"file_name\":\"$file\""
             span="$span,\"line_start\":$line,\"column_start\":$column"
-            echo "{$message,\"spans\":[{$span}]}}"
+            echo "{$target,$message,\"spans\":[{$span}]}}"
         done < "$3/src/fake-lint.txt"
     done
     [ -e "$3/src/exit-zero" ] && exit 0
@@ -625,13 +630,13 @@ fn a_workspace_case_is_run_end_to_end() {
 fn a_pure_new_ban_row_passes() {
     let case = Case::new("data-only");
     let registry = "xtask/src/tidy/registry.rs";
-    let rule = "    Rule {\n        id: \"adr-index\",";
-    let new_rule = "    Rule {\n        id: \"a-new-ban\",\n        kind: \
+    let rule = "    Rule {\n        identifier: \"adr-index\",";
+    let new_rule = "    Rule {\n        identifier: \"a-new-ban\",\n        kind: \
                     RuleKind::Source,\n        summary: \"A new ban.\",\n        reference: \
                     \"ADR-0000\",\n    },\n";
     let ban = "pub const PATH_BANS: &[PathBan] = &[PathBan {";
-    let new_ban = "pub const PATH_BANS: &[PathBan] = &[PathBan {\n    id: \"a-new-ban\",\n    \
-                   segment: \"banned_crate\",\n    allowed: &[],\n    scope: \
+    let new_ban = "pub const PATH_BANS: &[PathBan] = &[PathBan {\n    identifier: \
+                   \"a-new-ban\",\n    segment: \"banned_crate\",\n    allowed: &[],\n    scope: \
                    BanScope::Everywhere,\n    message: \"a new ban\",\n}, PathBan {";
     let edited =
         replaced(&replaced(&real(registry), rule, &format!("{new_rule}{rule}")), ban, new_ban);
@@ -730,7 +735,8 @@ fn loosened_rule_tables_fail_the_rule_set() {
         "allowed: &[\"crates/kernels\"]",
         "allowed: &[\"crates/kernels\", \"xtask\"]",
     );
-    let removed = replaced(&excepted, "id: \"line-length\"", "id: \"line-length-v2\"");
+    let removed =
+        replaced(&excepted, "identifier: \"line-length\"", "identifier: \"line-length-v2\"");
     write(&case.head(), "xtask/src/tidy/registry.rs", &removed);
     let verdict = case.run(NOTHING, "any");
     let messages: Vec<&str> = verdict
@@ -1294,7 +1300,8 @@ fn a_manifest_in_a_rule_path_needs_the_code_owner() {
 fn findings_without_observations_still_fail() {
     let case = Case::new("round-12-unobserved");
     let registry = real("xtask/src/tidy/registry.rs");
-    let renamed = replaced(&registry, "id: \"line-length\"", "id: \"line-length-v2\"");
+    let renamed =
+        replaced(&registry, "identifier: \"line-length\"", "identifier: \"line-length-v2\"");
     write(&case.head(), "xtask/src/tidy/registry.rs", &renamed);
     write(&case.head(), "broken-build", "");
     let mut tools = case.tools(&HONEST, &OWNER_APPROVED);
@@ -1389,7 +1396,8 @@ fn an_empty_base_corpus_fails_its_step() {
 fn a_symlinked_head_keeps_its_findings() {
     let case = Case::new("round-13-symlink");
     let registry = real("xtask/src/tidy/registry.rs");
-    let renamed = replaced(&registry, "id: \"line-length\"", "id: \"line-length-v2\"");
+    let renamed =
+        replaced(&registry, "identifier: \"line-length\"", "identifier: \"line-length-v2\"");
     write(&case.head(), "xtask/src/tidy/registry.rs", &renamed);
     case.link_outside("lints/src/linked.rs");
     let changes =
