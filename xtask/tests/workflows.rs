@@ -13,8 +13,8 @@
 //! - a shell line of a `run: |` block that starts with `- ` ends a step for [`check_vulkan`] and
 //!   [`skipping_line`], though [`steps_of`] reads the step on by its indentation;
 //! - in a step whose `working-directory:` is another workspace, such as `lints`, cargo after `cd
-//!   ..` or with `--manifest-path ../Cargo.toml` runs the root workspace's tests, but counts as
-//!   running that workspace's;
+//!   ..`, with nightly's `-Z unstable-options -C ..` or with `--manifest-path ../Cargo.toml` runs
+//!   the root workspace's tests, but counts as running that workspace's;
 //! - a command written with an expression, such as `run: just ${{ matrix.recipe }}`, is read as its
 //!   literal words, so the recipe is not seen;
 //! - `cargo-nextest` called directly, not through cargo, and tests that an action runs through its
@@ -22,7 +22,7 @@
 
 use std::ops::Range;
 use std::path::Path;
-use std::{fs, mem};
+use std::{fs, mem, panic};
 
 /// The text of the file at `relative` from the repository root.
 fn read(relative: &str) -> String {
@@ -847,19 +847,16 @@ fn the_test_recipes_are_read_from_the_justfile() {
 // recipe. A recipe that names a test recipe only as an argument of another dependency, in a
 // nested group or inside a quoted, single-quoted or backquoted string with a `)` (an escaped `"`
 // included), a recipe and an alias that run no tests are not test recipes. An attribute line, a
-// `set`, `export`, `import` or `mod` line and a variable are no recipe, and are skipped. A job
-// that runs a test recipe or alias, or any recipe whose name starts with `test`, is selected.
+// `set` line and a variable, exported or not, whose value is a test recipe's name, are no recipe.
+// A job that runs a test recipe or alias, or any recipe whose name starts with `test`, is
+// selected.
 #[test]
 fn recipes_are_read_through_prefixes_and_aliases() {
     let justfile = concat!(
         "set shell := [\"bash\", \"-c\"]\n",
         "set export\n",
-        "export TOOL := \"x\"\n",
-        "flags := \"slow\"\n",
-        "import 'other.just'\n",
-        "import? 'maybe.just'\n",
-        "mod tools\n",
-        "mod? extra\n",
+        "export TOOL := slow\n",
+        "flags := loose\n",
         "[private]\n",
         "[group: 'checks']\n",
         "slow:\n    @cargo nextest run --workspace\n",
@@ -885,6 +882,20 @@ fn recipes_are_read_through_prefixes_and_aliases() {
     assert!(tests("run: just bench"), "a recipe that depends on a test recipe with arguments");
     assert!(!tests("run: just f"), "nothing that runs no tests");
     assert!(!tests("run: just fmt"), "nothing that runs no tests");
+}
+
+// Goal: a justfile that brings in recipes from another file, by `import` or `mod`, with or
+// without `?`, fails the reader with a message that says so, since a test recipe there would
+// go unseen.
+#[test]
+fn a_justfile_that_imports_recipes_fails_the_reader() {
+    for line in ["import 'ci.just'", "import? 'ci.just'", "mod tools", "mod? tools"] {
+        let justfile = format!("{line}\ntest:\n    cargo test\n");
+        let failed = panic::catch_unwind(|| test_recipes(&justfile));
+        let message = failed.expect_err("the reader fails");
+        let text = message.downcast_ref::<String>().map_or("", String::as_str);
+        assert!(text.contains(&format!("`{line}` brings in recipes from another file")), "{text}");
+    }
 }
 
 // Goal: a job that tests mutants is found in the shapes `runs_mutants` matches: a `run:` line,
@@ -1488,9 +1499,10 @@ enum Runner {
 /// more. Such a job still fails when it runs taskui's renders
 /// on a runner without a Vulkan driver, so a missing install shows as a red run; what goes
 /// unchecked for it is an `if:` or `continue-on-error:` that hides its tests. Some commands are
-/// counted that run fewer tests or none of the workspace's: cargo narrowed by `-p` or
-/// `--manifest-path`, `--workspace` in `lints/`, cargo after a `cd` in the script, under a
-/// `working-directory:` set by `defaults:` instead of the step, or in a shell comment. The check
+/// counted that run fewer tests or none of the workspace's: cargo narrowed by `-p`,
+/// `--manifest-path` or `-C <dir>` (nightly's), `--workspace` in `lints/`, cargo after a `cd`
+/// in the script, under a `working-directory:` set by `defaults:` instead of the step, or in a
+/// shell comment. The check
 /// then asks such a job for the install too, a failure that shows and is fixed in the workflow.
 fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
     let command = command(line)?;
@@ -1627,8 +1639,9 @@ fn tokens(text: &str) -> Vec<&str> {
 /// a recipe, as `check` depends on `test`. A recipe's header is a line at the left margin,
 /// `<name> [arguments]: <dependencies>` ([`dependencies`]), and its lines are the indented lines
 /// below it. An alias, `alias <name> := <recipe>`, depends on its recipe. An attribute line,
-/// `[..]`, a `set`, `export`, `import` or `mod` line, and a variable, `<name> := <value>`, are
-/// no recipe, and are skipped.
+/// `[..]`, a setting, `set ..`, and a variable, `[export] <name> := <value>`, are no recipe, and
+/// are skipped. An `import` or `mod` line, which brings in recipes from another file, fails:
+/// only the root justfile's own recipes are read.
 fn test_recipes(justfile: &str) -> Vec<String> {
     let mut recipes: Vec<(&str, Vec<&str>, Vec<&str>)> = Vec::new();
     for line in justfile.lines() {
@@ -1647,9 +1660,14 @@ fn test_recipes(justfile: &str) -> Vec<String> {
             continue;
         }
         let keyword = header.split_whitespace().next().unwrap_or_default();
-        let is_directive =
-            matches!(keyword, "set" | "export" | "import" | "import?" | "mod" | "mod?");
-        if header.starts_with('[') || is_directive {
+        let brings_recipes = matches!(keyword, "import" | "import?" | "mod" | "mod?");
+        assert!(
+            !brings_recipes,
+            "the justfile's `{header}` brings in recipes from another file, but only the root \
+             justfile's own recipes are read for the tests they run: teach `test_recipes` to \
+             read that file too"
+        );
+        if header.starts_with('[') || keyword == "set" {
             continue;
         }
         let (head, needs) = header.split_once(':').expect("a recipe's header has a `:`");
