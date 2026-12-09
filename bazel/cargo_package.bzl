@@ -30,7 +30,9 @@ that needs one needs this macro extended.
 Target names: the target named after the package directory is what `bazel run` or a dependent
 wants: the binary when there is one, else the library. With a binary, the library is
 `<name>_lib`. Tests: `<name>_unit_test` (the library's unit tests), `<name>_bin_unit_test` (the
-binary's), `<name>_doc_test`, and `<test>_test` for `tests/<test>.rs`.
+binary's), `<name>_doc_test`, and `<test>_test` for `tests/<test>.rs`. In a package with a
+binary, an integration test gets the binary among its data and its runfiles path in
+`CARGO_BIN_EXE_<name>`, which nextest also sets when it runs one.
 
 Every test runs through `bazel/crate_test.sh` (`wrapped_test`), which gives it the PATH of
 bazel/hermetic.sh in place of Bazel's: none for a unit or integration test, the base for a doc
@@ -298,6 +300,9 @@ def cargo_package(
             tags = test_tags,
         )
     if run_tests:
+        # As under nextest, an integration test finds the package's binary in
+        # `CARGO_BIN_EXE_<name>`: here a runfiles path, relative to the directory it runs in.
+        binary = {"CARGO_BIN_EXE_" + name: "$(rootpath :{})".format(name)} if has_bin else {}
         for test in integration_test_names():
             rust_test(
                 name = test + "_test_bin",
@@ -313,9 +318,9 @@ def cargo_package(
             wrapped_test(
                 test + "_test",
                 "empty",
-                env = pinned.env or {},
+                env = (pinned.env or {}) | binary,
                 needs = pinned.needs,
-                data = pinned.data,
+                data = pinned.data + ([":" + name] if has_bin else []),
                 toolchains = pinned.toolchains,
             )
     for example in example_names():
