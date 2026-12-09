@@ -7,19 +7,22 @@
 //! block. A workflow in any other shape fails these tests.
 //!
 //! Known limits: the readers follow the forms that `main`'s workflows and justfile use. A form
-//! that they do not use stays a known limit, written down here or at its reader, while a false
-//! positive is fixed: `main`'s files use none of these shapes, and their test recipes and test
-//! commands are one-liners, so a change that brings one in shows whole in its diff. Among those
-//! that a test job is not checked through:
+//! that they do not use stays a known limit, written down here or at its reader, with its fix
+//! filed as an issue, as AGENTS.md's "Be pragmatic" allows for a short, known gap in a safeguard:
+//! `main`'s files use none of these shapes, and their test recipes and test commands are
+//! one-liners, so a change that brings one in shows whole in its diff. A false positive is
+//! fixed. Among the shapes that a test job is not checked through:
 //! - a shell line of a `run: |` block that starts with `- ` ends a step for [`check_vulkan`] and
 //!   [`skipping_line`], though [`steps_of`] reads the step on by its indentation;
 //! - in a step whose `working-directory:` is another workspace, such as `lints`, cargo after `cd
 //!   ..`, with nightly's `-Z unstable-options -C ..` or with `--manifest-path ../Cargo.toml` runs
 //!   the root workspace's tests, but counts as running that workspace's;
-//! - a command written with an expression, such as `run: just ${{ matrix.recipe }}`, is read as its
-//!   literal words, so the recipe is not seen;
-//! - `cargo-nextest` called directly, not through cargo, and tests that an action runs through its
-//!   `with:` inputs, are not counted.
+//! - an expression among a command's arguments, such as `cargo test ${{ matrix.flags }}`, or one
+//!   that stands for the whole program, as in `run: ${{ matrix.command }}`, is read as one word, so
+//!   its value is not seen; one that stands for a just recipe or cargo's subcommand fails the
+//!   reader ([`runs_the_tests`]);
+//! - an action that runs the tests without naming `test` or `nextest` in its step, such as a
+//!   composite action whose own steps run them, is not counted ([`test_lines`]).
 
 use std::ops::Range;
 use std::path::Path;
@@ -848,7 +851,8 @@ fn the_test_recipes_are_read_from_the_justfile() {
 // recipe. A recipe that names a test recipe only as an argument of another dependency, in a
 // nested group or inside a quoted, single-quoted or backquoted string with a `)` (an escaped `"`
 // included), a recipe and an alias that run no tests are not test recipes. An attribute line, a
-// `set` line and a variable, exported or not, whose value is a test recipe's name, are no recipe.
+// `set` line and a variable, exported or not, with any white space after `export`, whose value
+// is a test recipe's name, are no recipe.
 // A job that runs a test recipe or alias, or any recipe whose name starts with `test`, is
 // selected.
 #[test]
@@ -857,6 +861,8 @@ fn recipes_are_read_through_prefixes_and_aliases() {
         "set shell := [\"bash\", \"-c\"]\n",
         "set export\n",
         "export TOOL := slow\n",
+        "export  WIDE := slow\n",
+        "export\tTABBED := slow\n",
         "flags := loose\n",
         "[private]\n",
         "[group: 'checks']\n",
@@ -887,8 +893,7 @@ fn recipes_are_read_through_prefixes_and_aliases() {
 
 // Goal: a justfile that brings in recipes from another file, by `import` or `mod`, with or
 // without `?`, fails the reader with a message that says so, since a test recipe there would
-// go unseen; so does a recipe whose header holds `:=`, which would read as a variable or with
-// a garbled name or dependencies, as when an earlier `:` cuts the header first.
+// go unseen.
 #[test]
 fn a_justfile_that_imports_recipes_fails_the_reader() {
     let failure = |line: &str| {
@@ -901,16 +906,81 @@ fn a_justfile_that_imports_recipes_fails_the_reader() {
         let text = failure(line);
         assert!(text.contains(&format!("`{line}` brings in recipes from another file")), "{text}");
     }
-    let headers = [
-        "gate arg=\":=\":\n    cargo test",
-        "gate arg=':=': test",
-        "gate url=\"a:b\" flag=\":=\": test",
+}
+
+// Goal: a command whose just recipe or cargo subcommand is a GitHub expression fails the
+// reader, while an expression among a command's arguments, at the start of a line or in a key's
+// value is read as a word; `cargo-nextest` called directly runs the tests, and naming it does
+// not.
+#[test]
+fn expressions_and_direct_nextest_are_read() {
+    let recipes = vec!["check".to_owned()];
+    let message = |line: &str| {
+        let Err(error) = panic::catch_unwind(|| runs_the_tests(line, &recipes)) else {
+            panic!("the reader fails on `{line}`");
+        };
+        error.downcast_ref::<String>().cloned().unwrap_or_default()
+    };
+    let hidden = [
+        "run: just ${{ matrix.recipe }}",
+        "run: just --quiet check-${{ matrix.kind }}",
+        "run: cargo ${{ matrix.command }} --locked",
+        "cargo build && cargo +nightly ${{ inputs.run }}",
     ];
-    for line in headers {
-        let text = failure(line);
-        let header = line.lines().next().unwrap_or_default();
-        assert!(text.contains(&format!("`{header}` holds `:=` in a recipe's header")), "{text}");
+    for line in hidden {
+        assert!(message(line).contains("through an expression"), "{line}");
     }
+    let tests = |line: &str| runs_the_tests(line, &recipes).is_some();
+    assert!(tests("run: cargo test --target ${{ matrix.target }}"), "an argument");
+    assert!(tests("run: just check ${{ matrix.flags }}"), "a recipe's argument");
+    assert!(!tests("if: ${{ a || b }}"), "an expression in a key's value");
+    assert!(!tests("${{ runner.temp }}/gamma.out/run.log"), "a block scalar's line");
+    assert!(tests("run: cargo-nextest nextest run --workspace"), "as cargo passes it");
+    assert!(tests("run: ~/.cargo/bin/cargo-nextest run"), "by its path");
+    assert!(!tests("tools: cargo-nextest"), "named, not run");
+    assert!(!tests("run: cargo-nextest nextest list"), "a listing");
+}
+
+// Goal: in a step that uses an action, an input that runs cargo's tests counts as a test run,
+// and an input that names `test` or `nextest` without a command the reader reads fails it;
+// inputs that name neither as a word pass.
+#[test]
+fn action_inputs_are_read() {
+    let step = |inputs: &str| {
+        format!("name: x\njobs:\n  a:\n    steps:\n      - uses: o/a@v1\n        with:\n{inputs}")
+    };
+    let counted = test_jobs(&step("          args: cargo test --locked\n"));
+    assert_eq!(counted.len(), 1, "an input that runs cargo's tests");
+    for inputs in ["          command: test\n", "          tool: nextest\n"] {
+        let workflow = step(inputs);
+        let Err(error) = panic::catch_unwind(|| test_jobs(&workflow)) else {
+            panic!("the reader fails on `{inputs}`");
+        };
+        let text = error.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(text.contains("in a step that uses an action, names `test`"), "{text}");
+    }
+    let plain = step("          cache: gate-tests\n          tools: cargo-nextest # tests\n");
+    assert!(test_jobs(&plain).is_empty(), "no input that names a test run");
+}
+
+// Goal: a recipe's header is cut at its first `:` outside quoted strings, so a parameter's
+// quoted default that holds `:` or `:=`, in double, single or back quotes or with an escaped
+// `"`, leaves the recipe's name and dependencies whole, and so does a `:=` in a dependency's
+// argument; a recipe named `set` is a recipe.
+#[test]
+fn recipe_headers_with_colons_in_strings_are_read() {
+    let justfile = concat!(
+        "gate arg=\":=\":\n    cargo test\n",
+        "link url=\"a:b\" flag=':=': gate\n",
+        "tick mark=`echo :=` quote=\"\\\":=\": gate\n",
+        "lint mode=\"a:=b\":\n    cargo clippy\n",
+        "check: (lint \"a:=b\")\n",
+        "verify: (gate \"a:=b\")\n",
+        "set target: gate\n",
+    );
+    let recipes = test_recipes(justfile);
+    let expected = ["gate", "link", "set", "tick", "verify"];
+    assert_eq!(recipes, expected, "the recipes whose headers hold quoted `:` and `:=`");
 }
 
 // Goal: a job that tests mutants is found in the shapes `runs_mutants` matches: a `run:` line,
@@ -1288,7 +1358,10 @@ fn steps_of(job: &Job) -> Vec<Range<usize>> {
 
 /// For each line of `job`, whether it runs the workspace's tests. Only lines of the job's steps
 /// run them. Cargo without `--workspace` or `--all` runs the tests of the workspace its step's
-/// `working-directory:` is in (`in_root_workspace`), such as `lints/`'s own.
+/// `working-directory:` is in (`in_root_workspace`), such as `lints/`'s own. A step that uses
+/// an action has its inputs read as commands too, so `args: cargo test` counts; one of its lines
+/// that names `test` or `nextest` but runs no command that [`runs_the_tests`] reads, such as
+/// `command: test`, fails, since the action may run the tests where the reader cannot see.
 fn test_lines(job: &Job) -> Vec<bool> {
     let recipes = test_recipes(&read("justfile"));
     let mut lines = vec![false; job.lines.len()];
@@ -1301,9 +1374,20 @@ fn test_lines(job: &Job) -> Vec<bool> {
             line.strip_prefix("- ").unwrap_or(line).strip_prefix("working-directory:")
         });
         let in_root = directory.all(in_root_workspace);
+        let uses_action =
+            text.iter().any(|line| line.strip_prefix("- ").unwrap_or(line).starts_with("uses:"));
         let marks = lines.get_mut(step).expect("the same lines");
         for (mark, line) in marks.iter_mut().zip(text) {
-            *mark = match runs_the_tests(line, &recipes) {
+            let runner = runs_the_tests(line, &recipes);
+            let unread = uses_action && runner.is_none() && names_tests(line);
+            assert!(
+                !unread,
+                "job `{}`: `{line}`, in a step that uses an action, names `test` or `nextest` but \
+                 runs no test command that the reader reads, so the action may run the tests \
+                 unseen: run them in a `run:` step, or teach `test_lines` to read the action",
+                job.key
+            );
+            *mark = match runner {
                 Some(Runner::Just | Runner::Workspace) => true,
                 Some(Runner::Cargo) => in_root,
                 None => false,
@@ -1311,6 +1395,18 @@ fn test_lines(job: &Job) -> Vec<bool> {
         }
     }
     lines
+}
+
+/// True if `line`, a job's trimmed line read as a command ([`command`]), holds the word `test`
+/// or `nextest` outside its comment, words being split at characters other than letters,
+/// digits, `-` and `_`: `command: test` does, `cache: gate-tests` and `tools: cargo-nextest`
+/// do not.
+fn names_tests(line: &str) -> bool {
+    let text = command(line).map_or("", uncommented);
+    let mut words = text.split(|letter: char| !letter.is_alphanumeric() && !"-_".contains(letter));
+    let named = words.any(|word| matches!(word, "test" | "nextest"));
+    assert!(!named || !text.is_empty(), "a word comes from the command's text");
+    named
 }
 
 /// `text` up to its comment: none if it starts with `#`, else the part before a ` #`.
@@ -1501,10 +1597,15 @@ enum Runner {
 /// at whitespace, quotes, brackets, braces, backquotes, `$` and redirections. A command runs the
 /// tests through `just` followed by a recipe of `recipes` ([`test_recipes`]) or by any word that
 /// starts with `test`, or through `cargo` followed by `test`, `nextest run` or `xtask test`,
-/// with cargo's own options between them, such as `+<toolchain>`, `-q` or `-C <dir>`. `just` and
-/// `cargo` may be called by a path or with a prefix such as a recipe's `@` ([`calls`]). `cargo
-/// xtask test` runs the root workspace's tests wherever it runs, and so does cargo's with the word
-/// `--all`, or the text `--workspace` anywhere in the line's command. A step's `name:` runs
+/// with cargo's own options between them, such as `+<toolchain>`, `-q` or `-C <dir>`, or through
+/// `cargo-nextest` called directly, followed by `run` or by `nextest run`. A GitHub expression,
+/// `${{ .. }}`, is one word ([`without_expressions`]); a command whose just recipe or cargo
+/// subcommand is one fails the reader, since its value cannot be read ([`assert_readable`]). An
+/// expression as a line's first word is not checked: a block scalar of an action's input, such
+/// as `${{ runner.temp }}/log`, starts so, and is no command. `just` and `cargo` may be called by a
+/// path or with a prefix such as a recipe's `@` ([`calls`]). `cargo xtask test` runs the root
+/// workspace's tests wherever it runs, and so does cargo's with the word `--all`, or the text
+/// `--workspace` anywhere in the line's command. A step's `name:` runs
 /// nothing. The root `Cargo.toml` is a virtual manifest with no `default-members`, so cargo's
 /// tests at the root are every member's, with or without `--workspace`.
 ///
@@ -1520,7 +1621,7 @@ enum Runner {
 /// shell comment. The check
 /// then asks such a job for the install too, a failure that shows and is fixed in the workflow.
 fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
-    let command = command(line)?;
+    let command = without_expressions(command(line)?);
     let separators: &[char] = &['(', ')', '"', '\'', '`', '$', '<', '>', '{', '}'];
     let split = |part: &str| -> Vec<String> {
         let words =
@@ -1528,13 +1629,9 @@ fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
         words.filter(|word| !word.is_empty()).map(str::to_owned).collect()
     };
     let commands: Vec<Vec<String>> = command.split(['&', '|', ';']).map(split).collect();
-    // The words after each word that calls `program`: one list for each such word.
-    let after = |words: &[String], program: &str| -> Vec<Vec<String>> {
-        let calling = words.iter().enumerate().filter(|(_, word)| calls(word, program));
-        calling
-            .map(|(position, _)| words.get(position + 1..).unwrap_or_default().to_vec())
-            .collect()
-    };
+    assert_readable(line, &commands);
+    let after = called_after;
+    let subcommand = |called: &Vec<String>| cargo_subcommand(called);
     let just = commands.iter().any(|words| {
         let recipe = |word: &String| word.starts_with("test") || recipes.contains(word);
         after(words, "just").iter().flatten().any(recipe)
@@ -1542,19 +1639,6 @@ fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
     if just {
         return Some(Runner::Just);
     }
-    let subcommand = |called: &Vec<String>| -> Vec<String> {
-        // Cargo's own options before its subcommand, with the values of those that take one.
-        const VALUED: [&str; 5] = ["-C", "-Z", "--color", "--config", "--explain"];
-        let mut rest = called.as_slice();
-        for _ in 0..called.len() {
-            rest = match rest {
-                [option, _, tail @ ..] if VALUED.contains(&option.as_str()) => tail,
-                [option, tail @ ..] if option.starts_with(['-', '+']) => tail,
-                _ => break,
-            };
-        }
-        rest.iter().take(2).cloned().collect()
-    };
     let calls_with = |runs: fn(&[String]) -> bool| {
         commands
             .iter()
@@ -1568,12 +1652,93 @@ fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
         [first, second] => first == "nextest" && second == "run",
         _ => false,
     });
-    if !cargo && !xtask {
+    // `cargo-nextest` called directly takes `nextest` first, as cargo passes it.
+    let nextest = commands.iter().any(|words| {
+        after(words, "cargo-nextest").iter().any(|called| {
+            let mut rest = called.iter().skip_while(|word| word.as_str() == "nextest");
+            rest.next().is_some_and(|word| word == "run")
+        })
+    });
+    if !cargo && !xtask && !nextest {
         return None;
     }
     let all = commands.iter().flatten().any(|word| word == "--all");
     let workspace = xtask || all || command.contains("--workspace");
     Some(if workspace { Runner::Workspace } else { Runner::Cargo })
+}
+
+/// The words after each word of `words`, a command's, that calls `program` ([`calls`]): one list
+/// for each such word.
+fn called_after(words: &[String], program: &str) -> Vec<Vec<String>> {
+    let calling = words.iter().enumerate().filter(|(_, word)| calls(word, program));
+    let lists: Vec<Vec<String>> = calling
+        .map(|(position, _)| words.get(position + 1..).unwrap_or_default().to_vec())
+        .collect();
+    assert!(lists.len() <= words.len(), "a list for each word at most");
+    lists
+}
+
+/// The first two words of cargo's subcommand and its arguments in `called`, the words after
+/// `cargo`: cargo's own options before the subcommand are skipped, with the values of those that
+/// take one.
+fn cargo_subcommand(called: &[String]) -> Vec<String> {
+    const VALUED: [&str; 5] = ["-C", "-Z", "--color", "--config", "--explain"];
+    let mut rest = called;
+    for _ in 0..called.len() {
+        rest = match rest {
+            [option, _, tail @ ..] if VALUED.contains(&option.as_str()) => tail,
+            [option, tail @ ..] if option.starts_with(['-', '+']) => tail,
+            _ => break,
+        };
+    }
+    assert!(rest.len() <= called.len(), "the subcommand is among the words");
+    rest.iter().take(2).cloned().collect()
+}
+
+/// Fails if one of `commands`, the words of `line`'s commands after [`without_expressions`],
+/// has its just recipe or cargo's subcommand written as an expression, whose value the reader
+/// cannot see.
+fn assert_readable(line: &str, commands: &[Vec<String>]) {
+    let hidden = |word: Option<&String>| word.is_some_and(|text| text.contains(EXPRESSION));
+    let unread = commands.iter().find(|words| {
+        let recipe = called_after(words, "just")
+            .iter()
+            .any(|called| hidden(called.iter().find(|word| !word.starts_with('-'))));
+        let cargo = called_after(words, "cargo")
+            .iter()
+            .any(|called| hidden(cargo_subcommand(called).first()));
+        recipe || cargo
+    });
+    assert!(
+        unread.is_none(),
+        "`{line}` names its just recipe or cargo's subcommand through an \
+         expression, `${{{{ .. }}}}`, whose value the reader cannot see: write the command out, or \
+         teach `runs_the_tests` to read the expression's values"
+    );
+}
+
+/// The word that stands for a GitHub expression, `${{ .. }}`, in a command that
+/// [`without_expressions`] rewrote. No command writes it.
+const EXPRESSION: &str = "@expression@";
+
+/// `command` with each GitHub expression, `${{ .. }}`, replaced by [`EXPRESSION`], so that the
+/// words of a command show where an expression stands. An expression that is not closed runs to
+/// the end of the command.
+fn without_expressions(command: &str) -> String {
+    let mut rest = command;
+    let mut written = String::new();
+    for _ in 0..=command.len() {
+        let Some(start) = rest.find("${{") else {
+            break;
+        };
+        written.push_str(rest.get(..start).expect("the text before the expression"));
+        written.push_str(EXPRESSION);
+        let inside = rest.get(start + 3..).expect("the text after `${{`");
+        rest = inside.find("}}").map_or("", |end| inside.get(end + 2..).unwrap_or_default());
+    }
+    written.push_str(rest);
+    assert!(!written.contains("${{"), "every expression is replaced");
+    written
 }
 
 /// Whether `word` calls `program`: its last path component, without leading characters that
@@ -1652,13 +1817,14 @@ fn tokens(text: &str) -> Vec<&str> {
 /// The name and dependencies of the recipe that the justfile line `header`, at the left margin,
 /// uncommented and trimmed, starts, or `None` for a line that starts none: an attribute, a
 /// setting or a variable ([`test_recipes`]). An alias depends on its recipe. An `import` or
-/// `mod` line, and a recipe whose parameters hold `:=`, fail.
+/// `mod` line fails.
 fn recipe_header(header: &str) -> Option<(&str, Vec<&str>)> {
-    if let Some(alias) = header.strip_prefix("alias ") {
+    let keyword = header.split_whitespace().next().unwrap_or_default();
+    if keyword == "alias" {
+        let alias = header.get(keyword.len()..).expect("the rest after `alias`");
         let (name, target) = alias.split_once(":=").expect("an alias names its recipe");
         return Some((name.trim(), vec![target.trim()]));
     }
-    let keyword = header.split_whitespace().next().unwrap_or_default();
     let brings_recipes = matches!(keyword, "import" | "import?" | "mod" | "mod?");
     assert!(
         !brings_recipes,
@@ -1666,38 +1832,57 @@ fn recipe_header(header: &str) -> Option<(&str, Vec<&str>)> {
          justfile's own recipes are read for the tests they run: teach `test_recipes` to read \
          that file too"
     );
-    if header.starts_with('[') || keyword == "set" {
+    if header.starts_with('[') {
         return None;
     }
-    let (head, needs) = header.split_once(':').expect("a recipe's header has a `:`");
-    // A variable, `[export] <name> := <value>`: one name before the first `:`, which opens `:=`.
-    let variable = head.trim().strip_prefix("export ").unwrap_or(head.trim());
-    let is_variable = needs.starts_with('=')
-        && !variable.is_empty()
-        && variable.chars().all(|letter| letter.is_ascii_alphanumeric() || "_-".contains(letter));
-    if is_variable {
+    let Some(colon) = header_colon(header) else {
+        assert_eq!(keyword, "set", "the justfile's `{header}` is a setting or has a `:`");
+        return None;
+    };
+    let (head, rest) = header.split_at(colon);
+    let needs = rest.strip_prefix(':').expect("the header's `:` starts the rest");
+    // A variable, `export` or not, or a setting with a value: its first `:` opens `:=`.
+    if needs.starts_with('=') {
         return None;
     }
-    assert!(
-        !header.contains(":="),
-        "the justfile's `{header}` holds `:=` in a recipe's header, but a header is cut at its \
-         first `:`, so the recipe cannot be read: write it without `:=`, or teach \
-         `test_recipes` to read it"
-    );
     let name = head.split_whitespace().next().expect("a recipe has a name");
     Some((name, dependencies(needs)))
+}
+
+/// The position of the first `:` of a justfile's `header` that is outside a quoted or
+/// backquoted string, which ends a recipe's name and parameters or opens a variable's `:=`: a
+/// parameter's quoted default, as in `gate arg=":=":`, holds no such `:`. A `\` in a
+/// double-quoted string escapes the character after it.
+fn header_colon(header: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (position, letter) in header.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match quote {
+            Some('"') if letter == '\\' => escaped = true,
+            Some(open) if letter == open => quote = None,
+            None if matches!(letter, '"' | '\'' | '`') => quote = Some(letter),
+            None if letter == ':' => return Some(position),
+            Some(_) | None => {}
+        }
+    }
+    assert!(!escaped || quote.is_some(), "an escape is read only inside a string");
+    None
 }
 
 /// The recipes of `justfile`, the text of a justfile, that run the workspace's tests: those
 /// whose lines run them ([`runs_the_tests`], at the root), and those that depend on or run such
 /// a recipe, as `check` depends on `test`. A recipe's header is a line at the left margin,
-/// `<name> [arguments]: <dependencies>` ([`dependencies`]), and its lines are the indented lines
-/// below it. An alias, `alias <name> := <recipe>`, depends on its recipe. An attribute line,
-/// `[..]`, a setting, `set ..`, and a variable, `[export] <name> := <value>`, are no recipe, and
-/// are skipped. An `import` or `mod` line, which brings in recipes from another file, fails:
-/// only the root justfile's own recipes are read. So does any other line at the left margin that
-/// holds `:=`, as in `gate arg=":=":` or `gate url="a:b" flag=":=":`, since a header is cut at
-/// its first `:` and would read as a variable, or with a garbled name or dependencies.
+/// `<name> [parameters]: <dependencies>` ([`dependencies`]), cut at its first `:` outside quoted
+/// strings ([`header_colon`]), so that a parameter's quoted default may hold `:` or `:=`, as in
+/// `gate arg=":=":`; its lines are the indented lines below it. An alias,
+/// `alias <name> := <recipe>`, depends on its recipe. An attribute line, `[..]`, a setting, such
+/// as `set export` or `set shell := [..]`, and a variable, `<name> := <value>` with or without
+/// `export` before it, are no recipe, and are skipped. An `import` or `mod` line, which brings in
+/// recipes from another file, fails: only the root justfile's own recipes are read.
 fn test_recipes(justfile: &str) -> Vec<String> {
     let mut recipes: Vec<(&str, Vec<&str>, Vec<&str>)> = Vec::new();
     for line in justfile.lines() {
