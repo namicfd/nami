@@ -18,7 +18,9 @@
 //! - a command written with an expression, such as `run: just ${{ matrix.recipe }}`, is read as its
 //!   literal words, so the recipe is not seen;
 //! - `cargo-nextest` called directly, not through cargo, and tests that an action runs through its
-//!   `with:` inputs, are not counted.
+//!   `with:` inputs, are not counted;
+//! - a recipe whose parameter default holds `:=`, as in `gate arg=":=":`, is skipped as a variable,
+//!   since [`test_recipes`] splits its header at the first `:`.
 
 use std::ops::Range;
 use std::path::Path;
