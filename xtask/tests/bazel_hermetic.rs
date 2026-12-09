@@ -10,6 +10,8 @@
 //!   of the caller's `PATH` or environment reaches it;
 //! - rustup's and cargo's homes lie below the scratch directory, and the wrapper fails, naming the
 //!   file, when a cargo configuration lies above it;
+//! - `TMPDIR` is a symbolic link to a directory, as on macOS, so that a test that compares a path
+//!   with the same path resolved fails before the merge;
 //! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base;
 //! - on Linux, the build and a test that links get the pinned C toolchain, and no C toolchain of
 //!   the host's is detected: `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
@@ -83,11 +85,13 @@ printf '%s\n' "$PWD" > "$TEST_TMPDIR/ran-in"
 printf '%s\n' "$*" > "$TEST_TMPDIR/arguments"
 cp -a "$PWD" "$TEST_TMPDIR/seen"
 {
-  for variable in PATH HOME RUSTUP_HOME CARGO_HOME RUSTC_WRAPPER NAMI_DECOY; do
+  for variable in PATH HOME TMPDIR RUSTUP_HOME CARGO_HOME RUSTC_WRAPPER NAMI_DECOY; do
     if [[ -v "$variable" ]]; then
       printf '%s=%s\n' "$variable" "${!variable}"
     fi
   done
+  printf 'tmpdir-is-link=%s\n' "$([[ -L "$TMPDIR" ]] && echo yes || echo no)"
+  printf 'tmpdir-resolved=%s\n' "$(cd "$TMPDIR" && pwd -P)"
   for program in git openssl bash cpio cargo rustfmt rustup cargo-nextest; do
     printf 'program:%s=%s\n' "$program" "$(command -v "$program")"
   done
@@ -181,7 +185,8 @@ fn the_wrappers_copy_with_only_the_base_programs() {
 
 // Goal: the test's `PATH` is exactly the wrapper's one directory below `$TEST_TMPDIR`: git
 // resolves into the pinned tree, bash to the base's, and neither the caller's decoys nor its
-// variables reach the test; `HOME` is empty, below `$TEST_TMPDIR`.
+// variables reach the test; `HOME` is empty, below `$TEST_TMPDIR`; `TMPDIR` is a symbolic
+// link to a directory.
 #[test]
 #[cfg(target_os = "linux")]
 fn a_test_sees_only_the_pinned_tools_and_the_base() {
@@ -211,6 +216,11 @@ fn a_test_sees_only_the_pinned_tools_and_the_base() {
     let home = Path::new(record.value("HOME").expect("HOME is set"));
     assert!(home.starts_with(test_tmpdir), "HOME {} is below TEST_TMPDIR", home.display());
     assert_eq!(record.value("home-entries"), Some("0"), "HOME is empty");
+    let tmpdir = record.value("TMPDIR").expect("TMPDIR is set");
+    assert_eq!(record.value("tmpdir-is-link"), Some("yes"), "TMPDIR {tmpdir} is a link");
+    let resolved = record.value("tmpdir-resolved").expect("TMPDIR resolves");
+    assert!(!resolved.is_empty(), "TMPDIR {tmpdir} resolves to a directory");
+    assert_ne!(resolved, tmpdir, "TMPDIR resolves to another path than its own");
     fake.remove();
 }
 
@@ -1483,10 +1493,13 @@ struct Trees {
 
 #[cfg(target_os = "linux")]
 impl Fake {
-    /// A fresh fake below a scratch directory named for `name` and this process.
+    /// A fresh fake below a scratch directory named for `name` and this process. Its path is
+    /// resolved, as the fake test records `$PWD`, so that a link in `TMPDIR` does not differ.
     fn new(name: &str) -> Self {
-        let scratch = env::temp_dir().join(format!("nami-bazel-hermetic-{name}-{}", process::id()));
-        remove(&scratch);
+        let named = env::temp_dir().join(format!("nami-bazel-hermetic-{name}-{}", process::id()));
+        remove(&named);
+        fs::create_dir_all(&named).expect("the scratch directory is writable");
+        let scratch = canonical(&named);
         let base = base_programs(&scratch.join("base"));
         let bash = canonical(base.join("bash"));
         let mut fake = Self {
