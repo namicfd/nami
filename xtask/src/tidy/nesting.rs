@@ -7,7 +7,9 @@
 //! such a file would depend on the thread that runs it. [`parse_file`] measures the nesting on
 //! the file's tokens first, which `proc_macro2` reads without recursion, and refuses a file that
 //! nests deeper than [`NESTING_MAX`], as one that does not parse, which the `parse` rule
-//! reports. Every syntax tree of a whole file that tidy reads comes from [`parse_file`].
+//! reports. Every syntax tree of a whole file that tidy reads comes from [`parse_file`], and the
+//! ratchet and test-integrity parse a whole file only once [`parse_file`] has accepted its text:
+//! each treats a refusal as a file that does not parse.
 //!
 //! The measure counts what can nest in the syntax tree, since each level of the tree takes at
 //! least one token or one group:
@@ -54,7 +56,7 @@ pub(crate) fn parse_file(text: &str) -> syn::Result<syn::File> {
         return Err(syn::Error::new(
             start,
             format!(
-                "it nests {depth} levels deep, more than the {NESTING_MAX} that tidy reads \
+                "it nests {depth} levels deep, more than the {NESTING_MAX} that xtask parses \
                  (`syn` would overflow its stack); split this expression, type or chain"
             ),
         ));

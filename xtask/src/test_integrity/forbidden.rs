@@ -10,6 +10,9 @@
 //!   the allowed attribute is exempt. Plain comments are not tokens and are not read;
 //! - `include!`, and a `path` attribute, raw or not, bare or inside a `cfg_attr` at any depth.
 //!
+//! The allowed skip is found on the file's syntax tree, so in a file that the check cannot parse,
+//! such as one nested too deep, no skip is exempt, and each finding on `miri` says why.
+//!
 //! Detecting Miri at run time without such a token is a known limit, left to review
 //! (ADR-20261202-1021, point 7).
 
@@ -20,6 +23,7 @@ use syn::visit::{self, Visit};
 
 use super::model::{Source, bracket_contents, is_allowed_skip, is_test};
 use super::{Finding, GROUPS_MAX, Lift};
+use crate::tidy::nesting;
 
 /// Where the identifier `miri` may stand: the reason the check gives for every other place.
 const MIRI_RULE: &str = "the only place `miri` may stand is the one allowed Miri skip, \
@@ -41,9 +45,12 @@ pub(crate) fn rust_findings(path: &str, text: &str) -> Vec<Finding> {
         }
     };
     let source = Source::new(text);
-    let exempt =
-        syn::parse_file(text).map_or_else(|_| Vec::new(), |file| allowed_skips(&source, &file));
-    let scan = Scan { path, in_crates: path.starts_with("crates/"), exempt: &exempt };
+    let (exempt, unparsed) = match nesting::parse_file(text) {
+        Ok(file) => (allowed_skips(&source, &file), None),
+        Err(error) => (Vec::new(), Some(error.to_string())),
+    };
+    let in_crates = path.starts_with("crates/");
+    let scan = Scan { path, in_crates, exempt: &exempt, unparsed: unparsed.as_deref() };
     let found = scan.findings(tokens);
     assert!(found.iter().all(|finding| finding.lift == Lift::Never), "no label lifts these");
     found
@@ -88,6 +95,8 @@ struct Scan<'scan> {
     in_crates: bool,
     /// The spans of the allowed Miri skips.
     exempt: &'scan [(LineColumn, LineColumn)],
+    /// Why the check cannot parse the file, if it cannot, which leaves no skip exempt.
+    unparsed: Option<&'scan str>,
 }
 
 /// Where a token sequence stands.
@@ -155,7 +164,7 @@ impl Scan<'_> {
             return Some(Finding::new(self.path, line, message.to_owned(), Lift::Never));
         }
         if name == "miri" && (place.in_attribute || place.in_macro) && !self.is_exempt(span) {
-            return Some(Finding::new(self.path, line, MIRI_RULE.to_owned(), Lift::Never));
+            return Some(Finding::new(self.path, line, self.miri_rule(), Lift::Never));
         }
         self.named_miri(name, span)
     }
@@ -166,10 +175,24 @@ impl Scan<'_> {
             return None;
         }
         let message = format!(
-            "a token in `crates/` names Miri; {MIRI_RULE}. In `crates/` that holds for string \
-             literals and doc comments too, so that nothing reads Miri's environment at run time"
+            "a token in `crates/` names Miri; {}. In `crates/` that holds for string literals \
+             and doc comments too, so that nothing reads Miri's environment at run time",
+            self.miri_rule()
         );
         Some(Finding::new(self.path, line_of(span), message, Lift::Never))
+    }
+
+    /// Where the identifier `miri` may stand, and, in a file that the check cannot parse, that
+    /// the allowed skip is exempt only in one that it can.
+    fn miri_rule(&self) -> String {
+        let Some(error) = self.unparsed else {
+            return MIRI_RULE.to_owned();
+        };
+        assert!(self.exempt.is_empty(), "a file that does not parse has no skip found in it");
+        format!(
+            "{MIRI_RULE}; the allowed skip is exempt only in a file that the check can parse, and \
+             it cannot parse this one ({error})"
+        )
     }
 
     /// True if `span` lies inside an allowed Miri skip.

@@ -25,7 +25,7 @@ pub(crate) mod docs;
 mod fixtures;
 pub(crate) mod lints;
 pub(crate) mod manifest;
-mod nesting;
+pub(crate) mod nesting;
 pub mod registry;
 mod rules_doc;
 mod rust_source;
