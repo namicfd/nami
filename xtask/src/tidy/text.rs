@@ -134,9 +134,13 @@ pub(crate) fn gamma_comments(text: &str) -> Vec<(u32, &str)> {
             found.push((comment.line, body));
         }
     }
-    assert!(found.iter().all(|&(line, _)| line >= 1), "lines are counted from 1");
-    let in_order = found.is_sorted_by_key(|&(line, _)| line);
-    assert!(in_order, "the comments come in the order of the text");
+    let on_its_line = |&(line, body): &(u32, &str)| {
+        let index = usize::try_from(line).ok().and_then(|number| number.checked_sub(1));
+        index
+            .and_then(|zero_based| text.lines().nth(zero_based))
+            .is_some_and(|held| held.contains(body))
+    };
+    assert!(found.iter().all(on_its_line), "each directive comment is on its line");
     found
 }
 

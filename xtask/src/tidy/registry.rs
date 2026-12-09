@@ -681,7 +681,8 @@ pub const RULES: &[Rule] = &[
                  for this rule; the rest of that file is read. Not seen, and only written on \
                  purpose: a name built at run time from parts, with `concat!` or `format!`, \
                  a name spelled with an escape, such as `\\x5f` for `_`, and a filter over \
-                 `env::vars()` by a prefix.",
+                 `env::vars()` by a prefix. Not read either: a doctest, whose code is the text \
+                 of a doc comment.",
         reference: "ADR-20261204-1926",
     },
     Rule {

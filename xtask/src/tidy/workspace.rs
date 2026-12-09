@@ -10,7 +10,9 @@
 //! written, in a string literal or an identifier. So these pass it: a name built at run time
 //! from parts, with `concat!` or `format!`; a name spelled with an escape, such as
 //! `"GAMMA\x5fACTIVE"`; and a filter over `env::vars()` by a prefix such as `GAMMA_`. Only a
-//! deliberate act writes any of them, which review sees (ADR-20261202-1638).
+//! deliberate act writes any of them, which review sees (ADR-20261202-1638). A doctest passes
+//! it too, whatever it names: its code is the text of a doc comment, which the rule does not
+//! read.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,9 +42,11 @@ const TOKEN_GROUPS_MAX: u32 = 4_000_000;
 /// ADR-20261204-1926 counts in the same budget. A file that does not lex counts no `expect`;
 /// the `parse` rule reports it.
 #[must_use]
-pub(crate) fn expect_count(text: &str) -> u32 {
+pub(crate) fn suppression_count(text: &str) -> u32 {
     let directives = gamma_directives(text);
-    let mut count = u32::try_from(directives.len()).expect("a file has fewer than 2^32 directives");
+    let directive_count =
+        u32::try_from(directives.len()).expect("a file has fewer than 2^32 directives");
+    let mut count = directive_count;
     let Ok(stream) = text.parse::<TokenStream>() else {
         return count;
     };
@@ -51,6 +55,9 @@ pub(crate) fn expect_count(text: &str) -> u32 {
             count += expect_calls(attribute.stream());
         }
     }
+    let expects = usize::try_from(count - directive_count).expect("a u32 fits a usize");
+    let written = text.matches(EXPECT).count();
+    assert!(expects <= written, "{expects} `expect`s counted, {written} written in the text");
     count
 }
 
@@ -102,13 +109,14 @@ pub(crate) fn gamma_directives(text: &str) -> Vec<GammaDirective> {
         found.extend(in_comment);
     }
     found.sort_by_key(|directive| directive.line);
-    assert!(found.iter().all(|directive| directive.line >= 1), "lines are counted from 1");
+    let written = text.matches(GAMMA).count();
+    assert!(found.len() <= written, "each directive has its own `gamma`, {written} in the text");
     found
 }
 
 /// The cargo-gamma directives in the tokens of one attribute, at any depth: each `gamma` that
-/// starts a path ([`starts_path`]) and that `::`, its arguments, a `,` or nothing follows. Each
-/// is on `line` if one is given, else on the line of its `gamma`.
+/// starts a path ([`starts_path`]) and that a `:`, as in `::`, its arguments, a `,` or nothing
+/// follows. Each is on `line` if one is given, else on the line of its `gamma`.
 ///
 /// This finds every directive that cargo-gamma 0.8.0 reads, and a few that it ignores, such as
 /// `#[cfg(gamma)]`, `gamma::value(..)` and a `cfg_attr` predicate `gamma::skip`: these count in
@@ -128,6 +136,7 @@ fn gamma_paths(attribute: TokenStream, line: Option<u32>) -> Vec<GammaDirective>
                 continue;
             }
             let located = u32::try_from(ident.span().start().line).expect("fewer than 2^32 lines");
+            assert!(located >= 1, "spans carry their lines, counted from 1");
             let arguments = sequence
                 .get(index + 1..)
                 .unwrap_or_default()
@@ -137,7 +146,6 @@ fn gamma_paths(attribute: TokenStream, line: Option<u32>) -> Vec<GammaDirective>
             found.push(GammaDirective { line: line.unwrap_or(located), has_reason });
         }
     }
-    assert!(found.iter().all(|directive| directive.line >= 1), "lines are counted from 1");
     found
 }
 
@@ -187,8 +195,11 @@ pub(crate) fn gamma_reason_violations(path: &Path, text: &str) -> Vec<Violation>
     let violations: Vec<Violation> = unreasoned
         .map(|directive| Violation::new(path, directive.line, GAMMA_REASON, message))
         .collect();
-    let in_order = violations.is_sorted_by_key(|violation| violation.line);
-    assert!(in_order, "the reports come in the order of the text");
+    let lines = text.lines().count();
+    let on_a_line = |violation: &Violation| {
+        usize::try_from(violation.line).is_ok_and(|line| (1..=lines).contains(&line))
+    };
+    assert!(violations.iter().all(on_a_line), "each report is on a line of the text");
     violations
 }
 
@@ -254,7 +265,7 @@ fn is_punct(tree: &TokenTree, character: char) -> bool {
 /// Counts that only mean something once every file has been seen.
 pub(crate) struct Tally {
     /// Suppressions in the whole tree: `#[expect]` attributes and cargo-gamma directives.
-    pub expect_count: u32,
+    pub suppression_count: u32,
     /// Assertion statistics per nami crate, keyed by `crates/<name>`.
     pub stats_by_crate: BTreeMap<PathBuf, AssertionStats>,
 }
@@ -262,12 +273,12 @@ pub(crate) struct Tally {
 impl Tally {
     /// The tally before the walk adds its first file: no `#[expect]` and no crate's statistics.
     pub(crate) fn new() -> Self {
-        Self { expect_count: 0, stats_by_crate: BTreeMap::new() }
+        Self { suppression_count: 0, stats_by_crate: BTreeMap::new() }
     }
 
     /// Adds the counts of one Rust source file.
-    pub(crate) fn add(&mut self, relative: &Path, expect_count: u32, stats: AssertionStats) {
-        self.expect_count += expect_count;
+    pub(crate) fn add(&mut self, relative: &Path, suppression_count: u32, stats: AssertionStats) {
+        self.suppression_count += suppression_count;
         if let Some(crate_root) = crate_root(relative) {
             self.stats_by_crate.entry(crate_root).or_insert_with(AssertionStats::zero).add(stats);
         }
@@ -342,7 +353,11 @@ pub(crate) fn gamma_variable_violations(path: &Path, text: &str) -> Vec<Violatio
         }
     }
     violations.sort_by_key(|violation| violation.line);
-    assert!(violations.iter().all(|violation| violation.line >= 1), "lines count from 1");
+    let lines = text.lines().count();
+    let on_a_line = |violation: &Violation| {
+        usize::try_from(violation.line).is_ok_and(|line| (1..=lines).contains(&line))
+    };
+    assert!(violations.iter().all(on_a_line), "each report is on a line of the text");
     violations
 }
 
@@ -364,7 +379,8 @@ fn doc_texts(stream: &TokenStream) -> Vec<(usize, usize)> {
             }
         }
     }
-    assert!(found.iter().all(|&(line, _)| line >= 1), "lines count from 1");
+    let distinct: BTreeSet<&(usize, usize)> = found.iter().collect();
+    assert_eq!(distinct.len(), found.len(), "each doc text is found once");
     found
 }
 
@@ -407,7 +423,7 @@ fn gamma_variables_definition(path: &Path, stream: &TokenStream) -> Vec<(usize, 
 /// against another revision's policy.
 pub(crate) fn check_expect_budget(
     policy_root: &Path,
-    expect_count: u32,
+    suppression_count: u32,
 ) -> io::Result<Vec<Violation>> {
     let path = Path::new(EXPECT_BUDGET_FILE);
     let text = fs::read_to_string(policy_root.join(path))?;
@@ -415,15 +431,15 @@ pub(crate) fn check_expect_budget(
         let message = "the budget file must contain a single non-negative integer";
         return Ok(vec![Violation::new(path, 1, "expect-budget", message)]);
     };
-    let message = match expect_count.cmp(&budget) {
+    let message = match suppression_count.cmp(&budget) {
         Ordering::Greater => format!(
-            "{expect_count} suppressions, `#[expect]` and cargo-gamma directives, but the \
+            "{suppression_count} suppressions, `#[expect]` and cargo-gamma directives, but the \
              budget is {budget}; fix the code instead of suppressing the lint or the mutants. \
              Only a human may raise the budget (ADR-0006, ADR-20261204-1926)"
         ),
         Ordering::Less => format!(
-            "only {expect_count} suppressions, `#[expect]` and cargo-gamma directives, remain; \
-             lower the budget to match"
+            "only {suppression_count} suppressions, `#[expect]` and cargo-gamma directives, \
+             remain; lower the budget to match"
         ),
         Ordering::Equal => return Ok(Vec::new()),
     };
@@ -836,7 +852,8 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        Tally, check_expect_budget, crate_root, density_violations, expect_count, is_snapshot_draft,
+        Tally, check_expect_budget, crate_root, density_violations, is_snapshot_draft,
+        suppression_count,
     };
     use crate::tidy::AssertionStats;
     use crate::tidy::scratch::Scratch;
@@ -845,36 +862,48 @@ mod tests {
     // attribute, and inside a macro body.
     #[test]
     fn expect_attributes_are_counted_on_tokens() {
-        assert_eq!(expect_count("#[expect(dead_code, reason = \"x\")]\nfn a() {}"), 1);
-        assert_eq!(expect_count("#![expect(dead_code, reason = \"x\")]"), 1);
-        assert_eq!(expect_count("# [ expect ( dead_code ) ]\nfn a() {}"), 1, "spacing is free");
+        assert_eq!(suppression_count("#[expect(dead_code, reason = \"x\")]\nfn a() {}"), 1);
+        assert_eq!(suppression_count("#![expect(dead_code, reason = \"x\")]"), 1);
+        assert_eq!(
+            suppression_count("# [ expect ( dead_code ) ]\nfn a() {}"),
+            1,
+            "spacing is free"
+        );
         let hidden = "#[cfg_attr(all(), expect(clippy::indexing_slicing, reason = \"x\"))]";
-        assert_eq!(expect_count(hidden), 1, "cfg_attr does not hide a suppression");
+        assert_eq!(suppression_count(hidden), 1, "cfg_attr does not hide a suppression");
         let two = "#[cfg_attr(test, expect(a, reason = \"x\"), expect(b, reason = \"y\"))]";
-        assert_eq!(expect_count(two), 2, "each suppression counts");
+        assert_eq!(suppression_count(two), 2, "each suppression counts");
         let in_macro = "macro_rules! m { () => { #[expect(dead_code)] fn a() {} }; }";
-        assert_eq!(expect_count(in_macro), 1, "macro bodies are counted");
+        assert_eq!(suppression_count(in_macro), 1, "macro bodies are counted");
         let deep = "mod tests { impl A { fn b() { { #[cfg_attr(all(), cfg_attr(all(), \
                     expect(dead_code)))] let _c = 1; } } } }";
-        assert_eq!(expect_count(deep), 1, "any depth");
+        assert_eq!(suppression_count(deep), 1, "any depth");
     }
 
     // Goal: only suppressions count: the method `expect`, text in strings and comments, other
     // attributes and a file that does not lex all count as zero.
     #[test]
-    fn expect_count_ignores_everything_else() {
-        assert_eq!(expect_count("fn a() { b().expect(\"reason\"); }"), 0, "a method call");
-        assert_eq!(expect_count("const A: &str = \"#[expect(dead_code)]\";"), 0, "a string");
-        assert_eq!(expect_count("/// #[expect(dead_code)]\nfn a() {}"), 0, "a doc comment");
-        assert_eq!(expect_count("// #[expect(dead_code)]\nfn a() {}"), 0, "a comment");
-        assert_eq!(expect_count("#[should_panic(expected = \"x\")]\nfn a() {}"), 0, "expected");
-        assert_eq!(expect_count("#[derive(Debug)]\nstruct A;"), 0, "another attribute");
-        assert_eq!(expect_count("#[expect]\nfn a() {}"), 0, "no parenthesised lint");
-        assert_eq!(expect_count("fn a() { expect(1); }"), 0, "a function outside an attribute");
-        assert_eq!(expect_count("fn a() { m![expect(1)]; }"), 0, "a macro's brackets");
+    fn suppression_count_ignores_everything_else() {
+        assert_eq!(suppression_count("fn a() { b().expect(\"reason\"); }"), 0, "a method call");
+        assert_eq!(suppression_count("const A: &str = \"#[expect(dead_code)]\";"), 0, "a string");
+        assert_eq!(suppression_count("/// #[expect(dead_code)]\nfn a() {}"), 0, "a doc comment");
+        assert_eq!(suppression_count("// #[expect(dead_code)]\nfn a() {}"), 0, "a comment");
+        assert_eq!(
+            suppression_count("#[should_panic(expected = \"x\")]\nfn a() {}"),
+            0,
+            "expected"
+        );
+        assert_eq!(suppression_count("#[derive(Debug)]\nstruct A;"), 0, "another attribute");
+        assert_eq!(suppression_count("#[expect]\nfn a() {}"), 0, "no parenthesised lint");
+        assert_eq!(
+            suppression_count("fn a() { expect(1); }"),
+            0,
+            "a function outside an attribute"
+        );
+        assert_eq!(suppression_count("fn a() { m![expect(1)]; }"), 0, "a macro's brackets");
         let after_attribute = "#[derive(Debug)] static A: [u8; expect(3)] = [0; 3];";
-        assert_eq!(expect_count(after_attribute), 0, "brackets later in the same sequence");
-        assert_eq!(expect_count("fn a( {"), 0, "a file that does not lex");
+        assert_eq!(suppression_count(after_attribute), 0, "brackets later in the same sequence");
+        assert_eq!(suppression_count("fn a( {"), 0, "a file that does not lex");
     }
 
     // Goal: every cargo-gamma directive is found, with its line and whether it gives a reason:
@@ -905,7 +934,7 @@ mod tests {
             "#[::gamma::skip(arith)]\nfn a() {}\n#[cfg_attr(test, ::gamma::skip)]\nfn b() {}";
         assert_eq!(found(rooted), [(1, false), (3, false)], "a leading `::`");
         assert_eq!(found("// #[gamma::skip(\"]\nfn a() {}"), [(1, false)], "a comment that fails");
-        assert_eq!(expect_count(two), 2, "each directive counts in the budget");
+        assert_eq!(suppression_count(two), 2, "each directive counts in the budget");
     }
 
     // Goal: what is not a directive is not found: a doc or block comment, prose that mentions
@@ -1008,7 +1037,7 @@ mod tests {
         tally.add(Path::new("crates/a/src/lib.rs"), 1, stats);
         tally.add(Path::new("crates/a/src/b.rs"), 0, stats);
         tally.add(Path::new("xtask/src/main.rs"), 2, stats);
-        assert_eq!(tally.expect_count, 3);
+        assert_eq!(tally.suppression_count, 3);
         let expected = AssertionStats { functions: 2, assertions: 2 };
         assert_eq!(tally.stats_by_crate.get(Path::new("crates/a")), Some(&expected));
         assert_eq!(tally.stats_by_crate.len(), 1, "tooling has no density requirement");
