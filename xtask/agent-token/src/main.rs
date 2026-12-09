@@ -13,8 +13,6 @@ fn main() -> ExitCode {
     let stdin = io::stdin();
     let outcome =
         agent_token::run(&arguments, &|name| env::var_os(name), &mut stdin.lock(), &mut Curl);
-    // The tests cover `report`, not this call: under Bazel a package's tests cannot run its own
-    // binary, so keep stdout and stderr in this order by reading it.
     ExitCode::from(report(outcome, &mut io::stdout().lock(), &mut io::stderr().lock()))
 }
 
