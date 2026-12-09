@@ -1676,25 +1676,22 @@ fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<
 /// What is wrong with a step that mints the CI app's token, from its `script` and the keys of
 /// its `env:`, or `None`. The step sets `NAMI_AGENT_APP: ci`, runs one allowed `cargo xtask`
 /// command with the permissions allowed for it, and runs no program but the mint, `rm`,
-/// `export`, `trap` and `echo`. The `cargo xtask` command is read only from a command whose
-/// program is `cargo` and whose second word is `xtask` ([`command_segments`]), so the words
-/// of an `echo` or of another cargo program's arguments name none; any other `cargo` command
-/// is found whole, and reported.
+/// `export`, `trap` and `echo`. The allowed command is read from all of the step's words, and
+/// must be the only `cargo xtask` command named there; besides, every command whose program is
+/// `cargo` ([`command_segments`]) must have `xtask` as its second word, so the step's one cargo
+/// program is `cargo xtask`, not a program that names it only in an `echo` beside it or in its
+/// own arguments.
 fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<String> {
     let allowed = [("queue failed", r#"{"issues":"write"}"#)];
     let value = |key: &str| vars.iter().find(|entry| entry.key == key).map(|entry| entry.value);
     let words: Vec<&str> = script.iter().flat_map(|line| line.split_whitespace()).collect();
+    let commands = xtask_commands(&words);
     let segments: Vec<String> = script.iter().flat_map(|line| command_segments(line)).collect();
-    let commands: Vec<String> = segments
+    let foreign: Vec<&String> = segments
         .iter()
-        .map(|segment| segment.split_whitespace().collect::<Vec<&str>>())
-        .filter(|command| command.first() == Some(&"cargo"))
-        .flat_map(|command| {
-            if command.get(1) == Some(&"xtask") {
-                xtask_commands(&command)
-            } else {
-                vec![command.join(" ")]
-            }
+        .filter(|segment| {
+            let mut parts = segment.split_whitespace();
+            parts.next() == Some("cargo") && parts.next() != Some("xtask")
         })
         .collect();
     let permissions = value("NAMI_AGENT_PERMISSIONS");
@@ -1721,16 +1718,20 @@ fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<Str
     let fine = value("NAMI_AGENT_APP") == Some("ci") && is_allowed && others.is_empty();
     assert!(commands.len() <= words.len(), "each command takes words");
     assert!(others.len() <= programs.len(), "the others are programs");
-    (!fine || cargo_runs != 1 || calls_client || !lines.is_empty()).then(|| {
-        format!(
-            "the CI app's token goes to one allowed command only: set `NAMI_AGENT_APP: ci` in \
+    assert!(foreign.len() <= segments.len(), "the other cargo commands are commands");
+    (!fine || cargo_runs != 1 || !foreign.is_empty() || calls_client || !lines.is_empty()).then(
+        || {
+            format!(
+                "the CI app's token goes to one allowed command only: set `NAMI_AGENT_APP: ci` in \
              this step's `env:`, run one of {allowed:?} as `cargo xtask <command>` with \
              `NAMI_AGENT_PERMISSIONS` set to its value, and no program but {harmless:?} beside \
              it, with no redirect, `trap` only as `trap 'rm -f <file>' <signals>` and `export` \
              only of the token; found the commands {commands:?} with {permissions:?}, the \
-             programs {others:?}, and {lines:?} (ADR-0023, one app per role)"
-        )
-    })
+             programs {others:?}, the cargo commands other than `cargo xtask` {foreign:?}, \
+             and {lines:?} (ADR-0023, one app per role)"
+            )
+        },
+    )
 }
 
 /// The lines of the shell `script` of a step that mints the CI app's token that could hand the
@@ -3038,10 +3039,11 @@ mod tests {
         assert_eq!(segments, ["a 'x;y'", "b \"c&d\"", "e", "f"]);
     }
 
-    // Goal: in the step that mints the CI app's token, the allowed command is read only from a
-    // `cargo` command whose second word is `xtask`: the words of an `echo` or of another cargo
-    // program's arguments, a comment after it included, name none, and another `cargo` program
-    // is reported; an `echo` of the allowed command beside running it passes.
+    // Goal: in the step that mints the CI app's token, its one cargo program must be
+    // `cargo xtask`: another `cargo` program is reported even when an `echo` beside it, its own
+    // arguments or a comment after it names the allowed command; and the allowed command must
+    // be named once among the step's words, so an `echo` of it beside running it is reported
+    // too.
     #[test]
     fn token_step_reads_the_command_only_from_cargo_xtask() {
         let call = "cargo xtask queue failed --run 1";
@@ -3051,6 +3053,7 @@ mod tests {
         assert_eq!(with(&format!("{evil} # then {call}")), [10], "a comment after it");
         assert_eq!(with(&format!("{evil} -- {call}")), [10], "another program's arguments");
         let none = Vec::<u32>::new();
-        assert_eq!(with(&format!("echo {call}\n          {call}")), none, "an echo beside it");
+        assert_eq!(with(&format!("echo {call}\n          {call}")), [10], "an echo beside it");
+        assert_eq!(with(call), none, "the allowed command alone");
     }
 }
