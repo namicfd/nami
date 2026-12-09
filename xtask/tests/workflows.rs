@@ -20,10 +20,16 @@
 //! - an expression among a command's arguments, such as `cargo test ${{ matrix.flags }}`, or one
 //!   that stands for the whole program, as in `run: ${{ matrix.command }}`, is read as one word, so
 //!   its value is not seen; one that stands for a just recipe or cargo's subcommand, or for part of
-//!   a program that starts with `cargo` or `just`, fails the reader ([`runs_the_tests`]);
-//! - an action that runs the tests without naming `test` or `nextest` in an input that carries a
-//!   command, such as a composite action whose own steps run them, or an input under another key
-//!   than [`COMMAND_INPUTS`], is not counted ([`test_lines`]).
+//!   a program's file name that starts with `cargo` or `just`, fails the reader
+//!   ([`runs_the_tests`]);
+//! - an action that runs the tests is neither counted nor failed ([`test_lines`]) when it names no
+//!   `test` or `nextest` in an input that carries a command, such as a composite action whose own
+//!   steps run them, or when it names them without a command the reader reads (such as `nextest
+//!   run`) in an input that the reader does not take as one that carries a command: under a key
+//!   that is not one of [`COMMAND_INPUTS`], such as `extra-args:` or a quoted `"command":`, in a
+//!   flow mapping (`with: { command: test }`), or in a `- ` list item at its key's own column,
+//!   which reads as an input under a key of its own. A command the reader reads, such as `cargo
+//!   test`, counts under any input.
 
 use std::ops::Range;
 use std::path::Path;
@@ -910,9 +916,10 @@ fn a_justfile_that_imports_recipes_fails_the_reader() {
 }
 
 // Goal: a command whose just recipe or cargo subcommand is a GitHub expression, or whose
-// program starts with `cargo` or `just` and is partly one, fails the reader, while an expression
-// among a command's arguments, at the start of a line or in a key's value is read as a word;
-// `cargo-nextest` called directly runs the tests, and naming it does not.
+// program's file name starts with `cargo` or `just` and is partly one, also by a path or after
+// `env`, `timeout` and assignments, fails the reader, while an expression among a command's
+// arguments, at the start of a line or in a key's value is read as a word; `cargo-nextest`
+// called directly runs the tests, and naming it does not.
 #[test]
 fn expressions_and_direct_nextest_are_read() {
     let recipes = vec!["check".to_owned()];
@@ -929,6 +936,10 @@ fn expressions_and_direct_nextest_are_read() {
         "cargo build && cargo +nightly ${{ inputs.run }}",
         "run: cargo-${{ matrix.tool }} run",
         "run: @just${{ matrix.flavour }} test",
+        "run: /usr/local/bin/cargo-${{ matrix.tool }} run",
+        "run: env RUST_BACKTRACE=1 cargo-${{ matrix.tool }} run",
+        "run: ${{ env.CARGO_HOME }}/bin/cargo-${{ matrix.tool }} run",
+        "run: timeout 30m sudo -E cargo-${{ matrix.tool }} run",
     ];
     for line in hidden {
         assert!(message(line).contains("through an expression"), "{line}");
@@ -939,6 +950,7 @@ fn expressions_and_direct_nextest_are_read() {
     assert!(!tests("if: ${{ a || b }}"), "an expression in a key's value");
     assert!(!tests("${{ runner.temp }}/gamma.out/run.log"), "a block scalar's line");
     assert!(!tests("key: cargo-${{ runner.os }}"), "a value that starts with `cargo`");
+    assert!(!tests("run: echo cargo-${{ matrix.tool }}"), "an argument that starts with `cargo`");
     assert!(!tests("target/cargo-${{ runner.os }}/log"), "a path in a block scalar");
     assert!(tests("run: cargo-nextest nextest run --workspace"), "as cargo passes it");
     assert!(tests("run: ~/.cargo/bin/cargo-nextest run"), "by its path");
@@ -1749,18 +1761,21 @@ fn cargo_subcommand(called: &[String]) -> Vec<String> {
 }
 
 /// Fails if one of `commands`, the words of `line`'s commands after [`without_expressions`],
-/// has its just recipe or cargo's subcommand written as an expression, or a program partly
-/// written as one that starts with `cargo` or `just` without it, as `cargo-${{ matrix.tool }}`:
-/// the reader cannot see their values.
+/// has its just recipe or cargo's subcommand written as an expression, or its program
+/// ([`program_word`]) with a file name partly written as one that starts with `cargo` or
+/// `just` without it, as `cargo-${{ matrix.tool }}`: the reader cannot see their values. As
+/// in [`calls`], the file name is the word's last path component, so
+/// `/usr/local/bin/cargo-${{ matrix.tool }}` and `env X=1 cargo-${{ matrix.tool }}` fail too.
 fn assert_readable(line: &str, commands: &[Vec<String>]) {
     let hidden = |word: Option<&String>| word.is_some_and(|text| text.contains(EXPRESSION));
     let partial = |word: &String| {
-        let bare = word.replace(EXPRESSION, "");
+        let file = word.rsplit('/').next().unwrap_or(word);
+        let bare = file.replace(EXPRESSION, "");
         let name = bare.trim_start_matches(|letter: char| !letter.is_alphanumeric());
-        word.contains(EXPRESSION) && (name.starts_with("cargo") || name.starts_with("just"))
+        file.contains(EXPRESSION) && (name.starts_with("cargo") || name.starts_with("just"))
     };
     let unread = commands.iter().find(|words| {
-        let program = words.first().is_some_and(partial);
+        let program = program_word(words).is_some_and(partial);
         let recipe = called_after(words, "just")
             .iter()
             .any(|called| hidden(called.iter().find(|word| !word.starts_with('-'))));
@@ -1776,6 +1791,24 @@ fn assert_readable(line: &str, commands: &[Vec<String>]) {
          teach `runs_the_tests` to read the expression's values"
     );
 }
+
+/// The word of `words`, a command's, that names its program: the first, after the launchers
+/// [`LAUNCHERS`], words that start with `-` or a digit (their options, and `timeout`'s
+/// duration) and words that hold `=`, such as `NAME=value` assignments. `None` if every word
+/// is one of those.
+fn program_word(words: &[String]) -> Option<&String> {
+    let skipped = |word: &&String| {
+        LAUNCHERS.contains(&word.as_str())
+            || word.starts_with(|letter: char| letter == '-' || letter.is_ascii_digit())
+            || word.contains('=')
+    };
+    let program = words.iter().find(|word| !skipped(word));
+    assert!(program.is_none_or(|word| !word.is_empty()), "a word is not empty");
+    program
+}
+
+/// The commands that run the program named after them, as [`program_word`] reads a command.
+const LAUNCHERS: [&str; 7] = ["command", "env", "exec", "nice", "sudo", "time", "timeout"];
 
 /// The word that stands for a GitHub expression, `${{ .. }}`, in a command that
 /// [`without_expressions`] rewrote. No command writes it.
