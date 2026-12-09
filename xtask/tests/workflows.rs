@@ -546,8 +546,8 @@ fn check_recipes_name_the_way_out() {
 // `|| <way-out>` follows it directly, even where a later `||` would catch its failure. A step
 // followed by `|| <way-out>`, a group whose steps each are, and the way-out's own handler pass;
 // operators inside quotes, `$( )`, `${ }` and a group do not split a step. A comment holds no
-// way-out, a handler names it only as a step of its own, and a list that does not read, such as
-// one whose quotes or groups do not close, is reported whole.
+// way-out, and a list that does not read, such as one whose quotes or groups do not close, is
+// reported whole. The handlers have a test of their own.
 #[test]
 fn each_step_of_a_command_names_the_way_out() {
     let way_out = "cargo xtask way-out";
@@ -561,11 +561,13 @@ fn each_step_of_a_command_names_the_way_out() {
     assert_eq!(unnamed_steps(hidden), expected, "each step before the way-out is found");
     let named = [
         "cargo xtask fmt --check || cargo xtask way-out",
-        "@out=$(cargo test --doc 2>&1) || { echo \"$out\"; cargo xtask way-out; }",
+        "@out=$(cargo test --doc 2>&1) || \
+         { echo \"$out\" || cargo xtask way-out; cargo xtask way-out; }",
         "@{ scratch=\"$(mktemp -d)\" && trap 'chmod -R u+w \"$scratch\" || true' EXIT && \
          export TMPDIR=\"${scratch}/tmp\"; } || cargo xtask way-out && \
          { cargo nextest run || cargo xtask way-out; } && \
-         { out=$(cargo test 2>&1) || { echo \"$out\"; cargo xtask way-out; }; }",
+         { out=$(cargo test 2>&1) || \
+         { echo \"$out\" || cargo xtask way-out; cargo xtask way-out; }; }",
         "echo 'a && b; c' \"d || e\" || cargo xtask way-out",
     ];
     for command in named {
@@ -599,16 +601,29 @@ fn each_step_of_a_command_names_the_way_out() {
     assert_eq!(unnamed_steps(dollar), ["echo \\${x", "false"], "an escaped `$` opens nothing");
     let word = "echo a\\ #b; false; true || cargo xtask way-out";
     assert_eq!(unnamed_steps(word), ["echo a\\ #b", "false"], "a `#` after an escaped space");
-    let echoed = "cargo test || echo see cargo xtask way-out";
-    assert_eq!(unnamed_steps(echoed), ["cargo test"], "a handler that only mentions it");
-    let skipped = "cargo test || { cat log && cargo xtask way-out; }";
-    assert_eq!(unnamed_steps(skipped), ["cat log"], "a handler step whose failure skips it");
-    let early = "cargo test || { cargo xtask way-out; cat log; }";
-    assert_eq!(unnamed_steps(early), ["cargo test"], "a handler that runs it before a step");
     let unread = ["echo \"$(echo \")\")\" || cargo xtask way-out", "echo ) || cargo xtask way-out"];
     for command in unread {
         assert_eq!(unnamed_steps(command), [command], "a list that does not read: {command}");
     }
+}
+
+// Goal: a handler runs the way-out only as its own last step. One that only mentions it, or runs
+// it before another step, leaves the step before it unnamed. A handler group that ends with it is
+// judged as any group: each of its other steps needs a way-out of its own. After `;`, `bash -e`
+// ends the recipe at a failing step; after `&&`, the `&&` skips the way-out and the group fails
+// without it.
+#[test]
+fn a_handler_runs_the_way_out_as_its_last_step() {
+    let echoed = "cargo test || echo see cargo xtask way-out";
+    assert_eq!(unnamed_steps(echoed), ["cargo test"], "a handler that only mentions it");
+    let skipped = "cargo test || { cat log && cargo xtask way-out; }";
+    assert_eq!(unnamed_steps(skipped), ["cat log"], "a handler step whose failure skips it");
+    let listed = "cargo test || { cat log; cargo xtask way-out; }";
+    assert_eq!(unnamed_steps(listed), ["cat log"], "a handler step that `bash -e` stops at");
+    let early = "cargo test || { cargo xtask way-out; cat log; }";
+    assert_eq!(unnamed_steps(early), ["cargo test"], "a handler that runs it before a step");
+    let named = "cargo test || { echo log || cargo xtask way-out; cargo xtask way-out; }";
+    assert_eq!(unnamed_steps(named), Vec::<&str>::new(), "a handler step with its own way-out");
 }
 
 /// The steps of the shell command `command` that have no `|| cargo xtask way-out` of their
@@ -618,21 +633,20 @@ fn each_step_of_a_command_names_the_way_out() {
 /// `a && b || <way-out>`, `a` is reported though the `||` catches its failure. A handler runs
 /// the way-out when it is `cargo xtask way-out` or a `{ ..; }` group whose last step is that
 /// ([`runs_way_out`]). The step after a `||` is a handler. A handler group that runs the
-/// way-out is judged step by step, but a step of it followed by `;` needs no way-out of its
-/// own, since the group runs on to its last step: in `{ cat log && <way-out>; }`, `cat log` is
-/// reported, as its failure skips the way-out. Any other handler is not judged: the step before
-/// it is judged instead. A `{ ..; }` group that is not named is judged step by step. Groups are
-/// judged through a work list (no recursion, ADR-0006). A step that is the way-out itself is
-/// named. An empty command or group, and a list that does not read, is one unnamed step, as
-/// it names nothing. A leading `@` or `-`, just's prefixes, is dropped.
+/// way-out is judged step by step, as any group: its other steps each need a way-out of their
+/// own: after `;`, `bash -e` ends the recipe at a failing step, and after `&&`, the `&&` skips
+/// the way-out. So in `{ cat log; <way-out>; }` and `{ cat log && <way-out>; }`, `cat log` is
+/// reported. Any other
+/// handler is not judged: the step before it is judged instead. A `{ ..; }` group that is not named
+/// is judged step by step. Groups are judged through a work list (no recursion, ADR-0006). A step
+/// that is the way-out itself is named. An empty command or group, and a list that does not read,
+/// is one unnamed step, as it names nothing. A leading `@` or `-`, just's prefixes, is dropped.
 fn unnamed_steps(command: &str) -> Vec<&str> {
     const WAY_OUT: &str = "cargo xtask way-out";
-    // Each list still to judge, and whether it is the body of a handler group that runs the
-    // way-out.
-    let mut pending = vec![(command.trim().trim_start_matches(['@', '-']), false)];
+    let mut pending = vec![command.trim().trim_start_matches(['@', '-'])];
     let mut unnamed = Vec::new();
     for _ in 0..=command.len() {
-        let Some((list, is_handler_body)) = pending.pop() else {
+        let Some(list) = pending.pop() else {
             return unnamed;
         };
         let Some(steps) = shell_steps(list) else {
@@ -643,7 +657,7 @@ fn unnamed_steps(command: &str) -> Vec<&str> {
             unnamed.push(list);
         }
         for (index, &(step, operator)) in steps.iter().enumerate() {
-            if step == WAY_OUT || (is_handler_body && operator == ";") {
+            if step == WAY_OUT {
                 continue;
             }
             let next = steps.get(index + 1).map_or("", |&(handler, _)| handler);
@@ -652,11 +666,11 @@ fn unnamed_steps(command: &str) -> Vec<&str> {
             }
             let previous = index.checked_sub(1).and_then(|before| steps.get(before));
             let is_handler = previous.is_some_and(|&(_, before)| before == "||");
-            match (group_body(step), is_handler) {
-                (Some(body), true) if runs_way_out(step) => pending.push((body, true)),
-                (_, true) => {}
-                (Some(body), false) => pending.push((body, false)),
-                (None, false) => unnamed.push(step),
+            let is_judged = !is_handler || runs_way_out(step);
+            match group_body(step) {
+                Some(body) if is_judged => pending.push(body),
+                None if !is_handler => unnamed.push(step),
+                _ => {}
             }
         }
     }
