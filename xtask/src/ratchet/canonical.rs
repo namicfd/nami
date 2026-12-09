@@ -8,8 +8,10 @@
 //! stop them from passing fails in CI. The end-to-end tests in
 //! `xtask/tests/ratchet.rs` apply the same diffs to the live files in a copy of the tree and
 //! run the whole ratchet with the real tools, nightly in `post-merge.yml`; an anchor that the
-//! live file no longer holds once stops them, and is named. The frozen copies stay as they
-//! are: the other unit tests anchor on their text.
+//! live file no longer holds once stops them, and is named. The other unit tests anchor on the
+//! frozen copies' text, so a frozen copy changes only where the live file changes text that every
+//! anchor must name, such as the name of the registry rows' identifier field, which no anchor of
+//! a row can leave out.
 
 use std::collections::BTreeMap;
 
