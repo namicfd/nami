@@ -5,7 +5,8 @@
 #    tidy's three parts, cargo deny, and every test and doctest;
 # 2. `bazel build --config=dylint`: the dylint library on the workspace's targets, as
 #    `just dylint` (taskui left out: gpui does not build on the nightly), and clippy on the
-#    dylint library itself (//lints:clippy), the part of `just clippy` that needs the nightly.
+#    dylint library and its test code (//lints:clippy), the part of `just clippy` that needs
+#    the nightly.
 #
 # Every result is cached by its inputs, so a tree that already passed, by this script or by any
 # `bazel test` with the same config, passes again in seconds. The Claude Code stop hook runs this

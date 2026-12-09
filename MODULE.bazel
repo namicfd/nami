@@ -177,6 +177,22 @@ crate.from_cargo(
     manifests = ["//lints:Cargo.toml"],
     supported_platform_triples = SUPPORTED_TRIPLES,
 )
+crate.annotation(
+    # dylint_testing, which the lints' test code uses, depends on dylint, whose build script
+    # asserts that the sibling directory `../driver` of its own repository exists. Bazel only
+    # compiles that test code for clippy (//lints:clippy) and never runs it, so dylint takes
+    # its own feature that skips the assertion, as from crates.io.
+    crate = "dylint",
+    crate_features = ["__driver_from_crates_io"],
+    repositories = ["lint_crates"],
+)
+crate.annotation(
+    # dylint_testing reads the toolchain's name at compile time, which rustup sets under cargo:
+    # the pinned nightly's name, as the annotation of dylint_driver gives it.
+    crate = "dylint_testing",
+    repositories = ["lint_crates"],
+    rustc_env = {"RUSTUP_TOOLCHAIN": DYLINT_TOOLCHAIN},
+)
 crate.spec(
     package = "dylint_driver",
     repositories = ["dylint_driver_crates"],

@@ -1,7 +1,7 @@
 """The dylint library, on the nightly of rust-toolchain.toml here; built only by --config=dylint."""
 
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
-load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_shared_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_library", "rust_shared_library")
 load("//bazel:cargo_package.bzl", "all_files")
 
 package(default_visibility = ["//visibility:public"])
@@ -37,12 +37,34 @@ rust_shared_library(
     ],
 )
 
-# Clippy on the library, warnings denied, as `just clippy` runs it in lints/: on the nightly,
-# so only --config=dylint builds it (bazel/check.sh, bazel/check-full.sh).
+# The library's test code, `#[cfg(test)]` included, for clippy alone: a library compiled with
+# `--test`, so that no `bazel test` runs it. The tests run with cargo, in CI's `lints (UI tests)`.
+rust_library(
+    name = "nami_lints_test_code",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "nami_lints",
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    lint_config = ":cargo_lints",
+    rustc_flags = ["--test"],
+    tags = ["manual"],
+    deps = [
+        "@lint_crates//:clippy_utils",
+        "@lint_crates//:dylint_linting",
+        "@lint_crates//:dylint_testing",
+    ],
+)
+
+# Clippy on the library and its test code, warnings denied, as `just clippy` runs it in
+# lints/ with `--all-targets`: on the nightly, so only --config=dylint builds it
+# (bazel/check.sh, bazel/check-full.sh).
 rust_clippy(
     name = "clippy",
     tags = ["manual"],
-    deps = [":nami_lints"],
+    deps = [
+        ":nami_lints",
+        ":nami_lints_test_code",
+    ],
 )
 
 # The name the dylint driver parses: lib<name>@<toolchain> and the platform's suffix for a

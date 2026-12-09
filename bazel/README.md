@@ -39,7 +39,7 @@ Each `just` recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just check` | `bazel test //... --config=check` (it also runs cargo deny) |
 | `just check dylint` (the stop hook) | `bazel/check.sh` |
 | `just fmt-check` | `bazel test //:fmt_check` and `bazel build //... --config=rustfmt` |
-| `just clippy` | `bazel build //... --config=clippy` |
+| `just clippy` | `bazel build //... --config=clippy`, and for `lints/` `bazel build --config=dylint -- //lints:clippy` |
 | `just tidy` | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
 | `just test` | `bazel test //...` |
 | `just test-checked` | `bazel test //... --config=release-checked` |
@@ -392,6 +392,15 @@ place). The whole build switches to nightly-2026-08-20 with rustc-dev, because t
 that nightly's rustc. The library is an input of every check, so a lint change reruns all of
 them, which `cargo xtask dylint` needs a fingerprint for (ADR-0018). taskui is left out, as
 `just dylint` leaves it out.
+
+`--config=dylint` also passes `-Dwarnings` to clippy, so that `//lints:clippy`, which
+`bazel/check.sh` and `bazel/check-full.sh` build in their dylint step, runs clippy on the
+library and on its test code (`:nami_lints_test_code`, a `manual` `rust_library` of the same
+sources compiled with `--test`, which no `bazel test` runs), with the `[lints]` table of
+`lints/Cargo.toml`, as `just clippy` does in `lints/`. The test code needs `dylint_testing`, so
+`MODULE.bazel` gives `dylint` its `__driver_from_crates_io` feature, with which its build script
+skips its check for a `../driver` directory, and `dylint_testing` the `RUSTUP_TOOLCHAIN` it
+reads at compile time.
 
 `dylint_driver`'s build script clones rust-clippy to list the symbols clippy_utils adds for the
 nightly. For a pinned nightly its output is fixed: it is checked in as
