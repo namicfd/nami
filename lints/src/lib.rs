@@ -257,7 +257,7 @@ impl rustc_lint::EarlyLintPass for NamiTestGateInBody {
 
     fn check_attributes_post(
         &mut self,
-        _cx: &rustc_lint::EarlyContext<'_>,
+        _context: &rustc_lint::EarlyContext<'_>,
         _attributes: &[rustc_ast::Attribute],
     ) {
         self.scopes.leave_attributes();
@@ -271,21 +271,25 @@ impl rustc_lint::EarlyLintPass for NamiTestGateInBody {
         self.scopes.check_attribute(context, NAMI_TEST_GATE_IN_BODY, attribute);
     }
 
-    fn check_item(&mut self, _cx: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::Item) {
+    fn check_item(&mut self, _context: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::Item) {
         self.scopes.enter_item(item);
     }
 
-    fn check_item_post(&mut self, _cx: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::Item) {
+    fn check_item_post(&mut self, _context: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::Item) {
         self.scopes.leave_item(item);
     }
 
-    fn check_impl_item(&mut self, _cx: &rustc_lint::EarlyContext<'_>, item: &rustc_ast::AssocItem) {
+    fn check_impl_item(
+        &mut self,
+        _context: &rustc_lint::EarlyContext<'_>,
+        item: &rustc_ast::AssocItem,
+    ) {
         self.scopes.enter_associated(item);
     }
 
     fn check_impl_item_post(
         &mut self,
-        _cx: &rustc_lint::EarlyContext<'_>,
+        _context: &rustc_lint::EarlyContext<'_>,
         item: &rustc_ast::AssocItem,
     ) {
         self.scopes.leave_associated(item);
@@ -293,7 +297,7 @@ impl rustc_lint::EarlyLintPass for NamiTestGateInBody {
 
     fn check_trait_item(
         &mut self,
-        _cx: &rustc_lint::EarlyContext<'_>,
+        _context: &rustc_lint::EarlyContext<'_>,
         item: &rustc_ast::AssocItem,
     ) {
         self.scopes.enter_associated(item);
@@ -301,7 +305,7 @@ impl rustc_lint::EarlyLintPass for NamiTestGateInBody {
 
     fn check_trait_item_post(
         &mut self,
-        _cx: &rustc_lint::EarlyContext<'_>,
+        _context: &rustc_lint::EarlyContext<'_>,
         item: &rustc_ast::AssocItem,
     ) {
         self.scopes.leave_associated(item);
@@ -453,8 +457,8 @@ fn ui_cases() {
     }
 }
 
-/// The cases of `ui/` that the `ui` test compiles again in a package's `tests/` directory, with
-/// the expected output of the one that is still reported there.
+/// The cases of `ui/` that the `ui_cases` test compiles again in a package's `tests/`
+/// directory, with the expected output of the one that is still reported there.
 #[cfg(test)]
 const PACKAGE_CASES: [&str; 3] = [
     "float_reduction_package_harness.rs",
