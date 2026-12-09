@@ -38,7 +38,7 @@ pub(crate) mod unmutated;
 mod workspace;
 
 use std::path::{Path, PathBuf};
-use std::{fmt, fs, io, process};
+use std::{fmt, fs, io, process, slice};
 
 pub use assertions::AssertionStats;
 
@@ -360,8 +360,9 @@ struct FileReport {
     violations: Vec<Violation>,
     /// The file's assertion statistics, for the density rule.
     stats: AssertionStats,
-    /// The number of `#[expect]` attributes in the file, for the budget.
-    expect_count: u32,
+    /// The number of suppressions in the file, `#[expect]` and cargo-gamma directives, for the
+    /// budget.
+    suppression_count: u32,
 }
 
 /// Checks the whole workspace and returns every violation, sorted by path and line.
@@ -496,20 +497,24 @@ fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Viol
     let mut violations = check_files(root, &paths, policy_root, &mut tally)?;
     violations.extend(workspace::density_violations(&tally.stats_by_crate));
     let budget_root = policy_root.unwrap_or(root);
-    violations.extend(workspace::check_expect_budget(budget_root, tally.expect_count)?);
+    violations.extend(workspace::check_expect_budget(budget_root, tally.suppression_count)?);
     violations.extend(workspace::check_bazel_lockfile(root)?);
     Ok(violations)
 }
 
-/// [`Part::Documents`]: the source rules on the documents, then the rules on the plans, the ADR
-/// indexes and the generated documents. A foreign gate (`policy_root`) skips the planned tasks'
-/// rule.
+/// [`Part::Documents`]: the source rules on the documents, and `document-suppression` on each,
+/// then the rules on the plans, the ADR indexes and the generated documents. A foreign gate
+/// (`policy_root`) skips the planned tasks' rule.
 fn check_documents(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
     let paths = document_files(root)?;
-    let mut tally = workspace::Tally::new();
-    let mut violations = check_files(root, &paths, policy_root, &mut tally)?;
-    assert_eq!(tally.expect_count, 0, "documents hold no Rust, so no #[expect]");
-    assert!(tally.stats_by_crate.is_empty(), "documents lie in no crate");
+    let mut violations = Vec::new();
+    for relative in &paths {
+        let mut tally = workspace::Tally::new();
+        let single = slice::from_ref(relative);
+        violations.extend(check_files(root, single, policy_root, &mut tally)?);
+        assert!(tally.stats_by_crate.is_empty(), "documents lie in no crate");
+        violations.extend(document_suppression(relative, tally.suppression_count));
+    }
     violations.extend(plan::check(root)?);
     violations.extend(adr::check(root)?);
     violations.extend(rules_doc::check(root)?);
@@ -517,6 +522,22 @@ fn check_documents(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Vi
         violations.extend(rules_doc::check_planned_tasks(root)?);
     }
     Ok(violations)
+}
+
+/// `document-suppression`: the document at `relative`, such as an `.rs` file in an ADR
+/// directory, holds `suppression_count` suppressions. Nothing compiles a document, so they
+/// suppress nothing, and the `expect-budget` walk, which skips `docs/`, does not count them.
+fn document_suppression(relative: &Path, suppression_count: u32) -> Option<Violation> {
+    assert!(relative.is_relative(), "the path is relative to the root");
+    if suppression_count == 0 {
+        return None;
+    }
+    let message = format!(
+        "{suppression_count} suppression(s), `#[expect]` or cargo-gamma directives, in a \
+         document, which nothing compiles, so they suppress nothing and the budget does not \
+         count them; delete them, or move the file into a crate (ADR-0006, ADR-20261204-1926)"
+    );
+    Some(Violation::new(relative, 0, "document-suppression", message))
 }
 
 /// Runs the source rules on each of `paths` below `root` and adds their counts to `tally`. A
@@ -548,7 +569,7 @@ fn check_files(
         let judged = report.violations.into_iter();
         violations
             .extend(judged.filter(|violation| !is_foreign || !is_registry_bound(violation.rule)));
-        tally.add(relative, report.expect_count, report.stats);
+        tally.add(relative, report.suppression_count, report.stats);
     }
     Ok(violations)
 }
@@ -581,11 +602,13 @@ fn check_file(
 ) -> io::Result<FileReport> {
     assert!(relative.is_relative(), "the path must be relative to the workspace root");
     let mut report =
-        FileReport { violations: Vec::new(), stats: AssertionStats::zero(), expect_count: 0 };
+        FileReport { violations: Vec::new(), stats: AssertionStats::zero(), suppression_count: 0 };
     match FileKind::of_path(relative) {
         FileKind::RustSource => {
             (report.violations, report.stats) = check_rust_source(relative, text);
-            report.expect_count = workspace::expect_count(text);
+            report.violations.extend(workspace::gamma_reason_violations(relative, text));
+            report.violations.extend(workspace::gamma_variable_violations(relative, text));
+            report.suppression_count = workspace::suppression_count(text);
         }
         FileKind::CrateManifest => {
             let crates = manifest::workspace_crates(root)?;
@@ -898,6 +921,8 @@ mod tests {
         );
         scratch.write("docs/decisions/0035-y.md", &technical);
         scratch.write("docs/decisions/README.md", "| [0035](0035-y.md) |\n");
+        // A suppression in a document, which nothing compiles.
+        scratch.write("docs/decisions/x.rs", "#![expect(dead_code, reason = \"x\")]\n");
         scratch.write("docs/RULES.md", "A committed copy of the rules document.\n");
         // Built at run time, so that this file cites no missing ADR itself.
         scratch.write("docs/notes.md", &format!("See ADR-{}.\n", "0044"));
@@ -992,6 +1017,7 @@ mod tests {
                 .chain(["rules-doc"])
                 .chain(["doc-tag"])
                 .chain(["adr-kind", "adr-status", "adr-in-force", "adr-index-doc"])
+                .chain(["adr-id", "document-suppression", "orphan-module"])
                 .chain(["adr-number"])
                 .chain(["adr-section"; 6])
                 .chain(["adr-status", "adr-summary", "adr-in-force", "adr-id"])
@@ -1006,6 +1032,29 @@ mod tests {
         assert_eq!(violations[2].path, Path::new("MODULE.bazel.lock"));
         assert_eq!(violations[3].path, Path::new("crates/demo"));
         assert_eq!(violations[3].to_string().split(':').next(), Some("crates/demo"));
+    }
+
+    // Goal: a suppression in a document is reported once for the file, with its count, and the
+    // walk goes on past it: the ratchet plants tidy's fixtures in the ADR directories too. The
+    // same text in a source is no document's, and a document without one is not reported.
+    #[test]
+    fn a_suppression_in_a_document_is_reported() {
+        let scratch = broken_workspace("document-suppression");
+        let text = "#[expect(dead_code, reason = \"x\")]\n#[gamma::skip]\nfn a() {}\n";
+        scratch.write("docs/design/y.rs", text);
+        scratch.write("xtask/src/y.rs", text);
+        let violations = check(scratch.root()).expect("the walk ends without a panic");
+        let reported: Vec<(&Path, u32, &str)> = violations
+            .iter()
+            .filter(|violation| violation.rule == "document-suppression")
+            .map(|violation| (violation.path.as_path(), violation.line, violation.message.as_str()))
+            .collect();
+        let paths: Vec<&Path> = reported.iter().map(|&(path, _, _)| path).collect();
+        assert_eq!(paths, [Path::new("docs/decisions/x.rs"), Path::new("docs/design/y.rs")]);
+        assert!(reported.iter().all(|&(_, line, _)| line == 0), "one report for the whole file");
+        assert!(reported[1].2.starts_with("2 suppression(s)"), "counted: {}", reported[1].2);
+        let none = super::document_suppression(Path::new("docs/design/z.rs"), 0);
+        assert!(none.is_none(), "a document without a suppression");
     }
 
     // Goal: every workspace rule in the registry fires on the broken workspace, and no workspace

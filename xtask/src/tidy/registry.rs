@@ -557,6 +557,19 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, How rules are enforced",
     },
     Rule {
+        identifier: "document-suppression",
+        kind: RuleKind::Workspace,
+        summary: "No document holds a suppression, an `expect(...)` lint suppression or a \
+                  cargo-gamma directive.",
+        detail: "The documents are the entries directly in `docs/design/` and `docs/decisions/` \
+                 and the style guide. A `.rs` file among them is counted as `expect-budget` \
+                 counts a source. Nothing compiles a document, so a suppression in one \
+                 suppresses nothing, and `expect-budget`, whose walk skips `docs/`, does not \
+                 count it. One violation per document, for the whole file. Its code is core, \
+                 in `xtask/src/tidy.rs`, beside the walk over the documents.",
+        reference: "ADR-0006, ADR-20261204-1926",
+    },
+    Rule {
         identifier: "executable",
         kind: RuleKind::Workspace,
         summary: "Only the scripts that are run directly, which `EXECUTABLES` in \
@@ -574,10 +587,21 @@ pub const RULES: &[Rule] = &[
     Rule {
         identifier: "expect-budget",
         kind: RuleKind::Workspace,
-        summary: "The number of `expect(...)` lint suppressions equals \
-                  `xtask/expect-budget.txt`.",
-        detail: "Counted on tokens, so that `cfg_attr` and macro bodies are included.",
-        reference: "ADR-0006",
+        summary: "The number of suppressions, `expect(...)` lint suppressions and cargo-gamma \
+                  directives, equals `xtask/expect-budget.txt`.",
+        detail: "Counted on tokens, so that `cfg_attr` and macro bodies are included. A \
+                 cargo-gamma directive is a path that starts with `gamma`, or `::gamma`, in an \
+                 attribute, at any depth, or an attribute of a `//` comment that cargo-gamma \
+                 0.8.0 reads as one (ADR-20261204-1926): after code on its line or not, and \
+                 with its text stripped as cargo-gamma strips it, of every leading `/`, then \
+                 `*`, then `!`, and every trailing `/`, then `*`, it starts with `#[`, then \
+                 `gamma::`, `gamma(` or `gamma]` after any spaces. So a `////` comment, as an \
+                 editor comments a directive out, and a `//*` comment count. A directive \
+                 comment that holds no such attribute, or does not lex, counts once. This \
+                 counts every directive that cargo-gamma reads, and a few paths it ignores, \
+                 such as `#[cfg(gamma)]` and `gamma::value(..)`. Not read: doc comments, `///` \
+                 and `//!`, and block comments, which cargo-gamma does not read either.",
+        reference: "ADR-0006, ADR-20261204-1926",
     },
     Rule {
         identifier: "file-kind",
@@ -642,6 +666,37 @@ pub const RULES: &[Rule] = &[
         summary: "Functions are at most 70 physical lines, closures included.",
         detail: "",
         reference: "TIGER_STYLE.md, Scope and size",
+    },
+    Rule {
+        identifier: "gamma-reason",
+        kind: RuleKind::Source,
+        summary: "Each cargo-gamma directive carries a reason, `reason = \"...\"`.",
+        detail: "Reads the directives that `expect-budget` counts, in attributes and in `//` \
+                 comments, and asks the arguments of each for `reason = ` and a string at \
+                 their top level, plain or raw, that holds more than spaces. A directive \
+                 without arguments has none, and so has a directive comment that holds no \
+                 attribute or does not lex.",
+        reference: "ADR-20261204-1926",
+    },
+    Rule {
+        identifier: "gamma-variable",
+        kind: RuleKind::Source,
+        summary: "No Rust source names cargo-gamma's environment variables for the live \
+                  mutant and the mutants it reaches, `ACTIVE_VAR` and `REACH_VAR` of \
+                  cargo-gamma-rt, which `GAMMA_VARIABLES` in `xtask/src/tidy/workspace.rs` \
+                  spells.",
+        detail: "Reads every string literal and identifier, at any depth and in macro bodies, \
+                 and reports one that contains either name. A test that read them could tell \
+                 each mutant from the baseline and fail on every one, so that each looks \
+                 killed. Not read: comments, doc comments included, whose text is an \
+                 attribute `#[doc = \"..\"]`, so a document may name them, and the value of \
+                 `GAMMA_VARIABLES` in `xtask/src/tidy/workspace.rs`, which spells the names \
+                 for this rule; the rest of that file is read. Not seen, and only written on \
+                 purpose: a name built at run time from parts, with `concat!` or `format!`, \
+                 a name spelled with an escape, such as `\\x5f` for `_`, and a filter over \
+                 `env::vars()` by a prefix. Not read either: a doctest, whose code is the text \
+                 of a doc comment.",
+        reference: "ADR-20261204-1926",
     },
     Rule {
         identifier: "ignore-reason",
