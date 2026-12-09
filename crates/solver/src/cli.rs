@@ -49,6 +49,7 @@ use core::fmt::{self, Write as _};
 use core::ops::Range;
 use std::env;
 use std::error::Error;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Seek as _, SeekFrom, Write};
 use std::path::Path;
@@ -264,6 +265,8 @@ where
     SystemOf<P::Combination>: VariableNames,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The buffer holds exactly PATH_BYTES (`Run::assemble`), so one byte less passes too.
+        // #[gamma::skip(expr.decrement, reason = "the buffer is PATH_BYTES long")]
         let capacity = usize::try_from(PATH_BYTES).expect("a u32 fits in usize");
         assert!(self.path.capacity() >= capacity, "the path buffer holds the longest path");
         f.debug_struct("Run")
@@ -331,11 +334,16 @@ pub fn main<P: Problem>(problem: P) -> ExitCode
 where
     SystemOf<P::Combination>: VariableNames,
 {
-    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    let arguments = arguments_after_program(env::args_os());
     let read: Option<Vec<&str>> = arguments.iter().map(|argument| argument.to_str()).collect();
     read.map_or_else(not_utf8, |texts| {
         execute(problem, &texts, io::stdout().lock(), io::stderr().lock()).into()
     })
+}
+
+/// The arguments of the command line `raw`, without the program's name that comes first.
+fn arguments_after_program(raw: impl Iterator<Item = OsString>) -> Vec<OsString> {
+    raw.skip(1).collect()
 }
 
 /// Reports, on stderr, a command line that is not UTF-8, and returns the failure.
@@ -948,7 +956,11 @@ where
         let build = BuildFields::current();
         let provenance = Provenance { build: &build, combination, different_build };
         let writer = Writer::new(provenance, &toml, &layouts);
+        // A path is at most 342 bytes (`restart_first`), and `Run`'s `Debug` checks for at
+        // least PATH_BYTES, so one byte more room changes nothing.
+        // #[gamma::skip(expr.increment, reason = "a path stays under 343 bytes")]
         let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
+        // #[gamma::skip(call_result.default, reason = "path_set returns nothing")]
         path_set(&mut path, directory, format_args!("{DIAGNOSTICS_NAME}"));
         let file = match start {
             Start::Fresh => diagnostics_create(&path)?,
@@ -992,6 +1004,8 @@ where
     /// [`CommandReason::Write`] when an output or the diagnostics cannot be written.
     pub fn complete(mut self) -> Result<(f64, u32), CommandError> {
         let end = self.solver.end_time();
+        // `first` is only asserted on, and the next output's time passes both checks too.
+        // #[gamma::skip(expr.increment, reason = "a later first output passes the checks")]
         let first = self.intervals.output_time(self.output_first, end);
         assert!(first >= self.solver.time(), "the first output is not before the time reached");
         assert!(
@@ -999,6 +1013,8 @@ where
             "a restart's first output is after the checkpoint's"
         );
         for number in self.output_first..OUTPUTS_MAX {
+            // A restart starts before the end time, and the run returns at its output.
+            assert!(self.solver.time() < end, "no output follows the end time's: {number}");
             let target = self.intervals.output_time(number, end);
             self.advance_to(target)?;
             self.output_write(number)?;
@@ -1048,11 +1064,15 @@ where
 
     /// Writes the output numbered `number`, of the state reached.
     fn output_write(&mut self, number: u32) -> Result<(), CommandError> {
+        // #[gamma::skip(call_result.default, reason = "output_path_set returns nothing")]
         output_path_set(&mut self.path, self.solver.output_directory(), number);
         let steps = u64::from(self.solver.steps().value());
         let file = self.writer.create(Path::new(&self.path), self.solver.time(), steps)?;
         let mut written = 0_u32;
-        for (block_number, (_, block)) in (0..u32::MAX).zip(self.solver.blocks()) {
+        // #[gamma::skip(expr.decrement, reason = "M0 runs one block, far below u32::MAX - 1")]
+        let block_numbers = 0..u32::MAX;
+        for (block_number, (_, block)) in block_numbers.zip(self.solver.blocks()) {
+            // #[gamma::skip(call_result.default, reason = "block_gather returns nothing")]
             block_gather(&block, &mut self.values);
             // M0's boundaries are periodic, the only kind `Solver::init` sets up.
             let mut gathered = BlockMut::new(block.layout(), block.geometry(), &mut self.values);
@@ -1074,7 +1094,10 @@ where
         let geometry = block.geometry();
         let volume = geometry.row.spacing * geometry.along_y.spacing * geometry.along_z.spacing;
         assert!(volume > 0.0, "the cell volume is positive, not underflowed: {volume}");
-        for (variable, total) in (0..u32::MAX).map(VariableIndex::new).zip(&mut self.totals) {
+        // #[gamma::skip(expr.decrement, reason = "far fewer variables than u32::MAX")]
+        let variable_numbers = 0..u32::MAX;
+        for (variable, total) in variable_numbers.map(VariableIndex::new).zip(&mut self.totals) {
+            // #[gamma::skip(call_result.default, reason = "interior_gather returns nothing")]
             interior_gather(&block, variable, &mut self.cells);
             *total = conservation_total(&self.cells, volume);
         }
@@ -1117,6 +1140,8 @@ fn diagnostics_error(directory: &str, error: &io::Error) -> CommandError {
 /// file there.
 fn diagnostics_create(path: &str) -> Result<File, CommandError> {
     assert!(path.ends_with(DIAGNOSTICS_NAME), "the path names the diagnostics file: {path}");
+    // A path is at most 342 bytes (`restart_first`), far from either side of the limit.
+    // #[gamma::skip(expr.decrement, expr.increment, reason = "a path stays under 343 bytes")]
     let limit = usize::try_from(PATH_BYTES).expect("a u32 fits in usize");
     assert!(path.len() <= limit, "the path fits the run's path buffer: {path}");
     File::create(path).map_err(|error| {
@@ -1187,7 +1212,11 @@ fn restart_first<P: Problem>(
     let first = intervals.output_after(Times { reached: time, end });
     assert!(first >= number, "the restart's first output is not before the checkpoint's");
     assert!(first - number <= 1, "the restart's first output is at most the checkpoint's next");
+    // A path is at most 342 bytes: a directory under 320, a separator and a name of at most 22
+    // bytes, `output-4294967295.nami`. One byte more or less room changes nothing.
+    // #[gamma::skip(expr.decrement, expr.increment, reason = "a path stays under 343 bytes")]
     let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
+    // #[gamma::skip(call_result.default, reason = "output_path_set returns nothing")]
     output_path_set(&mut path, solver.output_directory(), first);
     if same_file(&checkpoint.path, &path)? {
         let next = intervals.output_time(first, end);
@@ -1291,14 +1320,18 @@ fn echo(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+    use std::path::Path;
+
     use base::index::{CellCount, CellIndex};
     use base::rows::{AxisExtent, Extents, VariableCount};
 
     use super::{
         Command, CommandReason, DIAGNOSTICS_NAME, Intervals, KEY_DIAGNOSTICS_INTERVAL,
-        KEY_OUTPUT_INTERVAL, OUTPUT_NAME_LONGEST, OUTPUTS_MAX, PATH_BYTES, Times, arguments_parse,
-        blocks_text, checkpoint_number, echo, interior_span, intervals_read, key_changed,
-        output_path_set, path_set, schema_holds_cli_keys,
+        KEY_OUTPUT_INTERVAL, OUTPUT_NAME_LONGEST, OUTPUTS_MAX, PATH_BYTES, Times,
+        arguments_after_program, arguments_parse, blocks_text, checkpoint_number, echo,
+        interior_span, intervals_read, key_changed, output_path_set, path_set, same_file,
+        schema_holds_cli_keys,
     };
     use crate::config::{Config, Input, Key, Kind};
     use crate::output::BlockLayout;
@@ -1691,5 +1724,27 @@ mod tests {
     #[test]
     fn an_echo_escapes_only_control_characters() {
         assert_eq!(echo("a\"b\\c\nd\u{7}é"), "a\"b\\c\\nd\\u{7}é");
+    }
+
+    // Goal: a checkpoint whose path cannot be resolved is refused as a read error that shows
+    // the path, its line break escaped, and says how to fix it.
+    #[test]
+    fn a_checkpoint_that_cannot_be_resolved_is_refused() {
+        let missing = Path::new("/nami-missing\ndirectory/output-00001.nami");
+        let refused = same_file(missing, "/nami-missing/output-00002.nami");
+        let error = refused.expect_err("a missing checkpoint is refused");
+        assert_eq!(error.reason, CommandReason::Read, "{}", error.message);
+        let shown = "/nami-missing\\ndirectory/output-00001.nami: ";
+        assert!(error.message.starts_with(shown), "{}", error.message);
+        assert!(error.message.ends_with(": check that it can be read"), "{}", error.message);
+    }
+
+    // Goal: a problem binary's command line is the process's arguments after the program's name.
+    #[test]
+    fn the_program_s_name_is_left_out() {
+        let raw = ["advection", "run", "a.toml"].map(OsString::from);
+        let arguments = arguments_after_program(raw.into_iter());
+        assert_eq!(arguments, ["run", "a.toml"].map(OsString::from), "the name is dropped");
+        assert!(arguments_after_program([].into_iter()).is_empty(), "nothing stays nothing");
     }
 }
