@@ -744,13 +744,16 @@ mod tests {
     }
 
     impl Fake {
-        /// Whether the edits were read, and only after each read of `texts`, the methods that
-        /// read the texts they vouch for: a reordering fails a test.
+        /// Whether the edits were read, and each of `texts`, the methods that read the texts
+        /// they vouch for, was read, the last time before the first read of the edits: reading
+        /// the edits first, or a text again after them, fails a test.
         fn reads_edits_after(&self, texts: &[&str]) -> bool {
             let reads = self.reads.borrow();
-            let first = reads.iter().position(|read| *read == "edits");
-            let before = first.and_then(|edits| reads.get(..edits)).unwrap_or_default();
-            first.is_some() && texts.iter().all(|text| before.contains(text))
+            let Some(edits) = reads.iter().position(|read| *read == "edits") else {
+                return false;
+            };
+            let last = |text: &&str| reads.iter().rposition(|read| read == text);
+            texts.iter().all(|text| last(text).is_some_and(|index| index < edits))
         }
 
         /// The comments, the posted ones, and the racing ones, without logging a read.

@@ -57,21 +57,26 @@ struct Fake {
 }
 
 impl Fake {
-    /// Whether some issue's edits were read, and each such issue's text was read before its
-    /// first edits: the issue itself or the listing, and its comments, if they were read at all.
-    /// A caller that read the edits first fails it.
+    /// Whether some issue's edits were read, and each such issue's texts were read, the last
+    /// time before its first edits: the issue itself, or the listing where the issue was not
+    /// read by itself, and its comments, if they were read at all. A caller that reads the edits
+    /// first, or a text again after them, fails it. A listing after the edits of an issue read
+    /// by itself, such as `claim`'s of the open pull requests, vouches for nothing here.
     fn reads_edits_after_texts(&self) -> bool {
         let reads = self.reads.borrow();
         let first = |kind: &str, number: u32| {
             reads.iter().position(|&(read, issue)| read == kind && issue == number)
         };
-        let listing = reads.iter().position(|&(read, _)| read == "open_issues");
+        let last = |kind: &str, number: u32| {
+            reads.iter().rposition(|&(read, issue)| read == kind && issue == number)
+        };
+        let listing = reads.iter().rposition(|&(read, _)| read == "open_issues");
         let edited: BTreeSet<u32> =
             reads.iter().filter(|(read, _)| *read == "edits").map(|&(_, number)| number).collect();
         let after_texts = |number: u32| {
             let edits = first("edits", number).expect("its edits were read");
-            let text = [first("issue", number), listing].into_iter().flatten().min();
-            let comments = first("comments", number);
+            let text = last("issue", number).or(listing);
+            let comments = last("comments", number);
             text.is_some_and(|index| index < edits) && comments.is_none_or(|index| index < edits)
         };
         !edited.is_empty() && edited.into_iter().all(after_texts)
