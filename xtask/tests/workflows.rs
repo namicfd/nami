@@ -519,9 +519,10 @@ fn ci_gate_builds_the_no_std_crates_for_bare_metal() {
     assert!(!listed, "rust-toolchain.toml lists no target");
 }
 
-// Goal: every recipe of `just check` but tidy, which prints the sentence itself, ends each
-// command's failure with `cargo xtask way-out`, so that `just check` names the way out
-// (ADR-0033, point 8).
+// Goal: every recipe of `just check` but tidy, which prints the sentence itself, gives each
+// step of each command its own `|| cargo xtask way-out`, so that `just check` names the way out
+// (ADR-0033, point 8). Each step is judged on its own ([`unnamed_steps`]), so a later step's
+// way-out does not hide an earlier step without one.
 #[test]
 fn check_recipes_name_the_way_out() {
     let justfile = read("justfile");
@@ -532,26 +533,299 @@ fn check_recipes_name_the_way_out() {
         let commands = recipe_commands(&justfile, recipe);
         assert!(!commands.is_empty(), "`{recipe}` runs a command");
         for command in &commands {
-            assert!(
-                command.contains("cargo xtask way-out"),
-                "`{recipe}` names the way out: {command}"
-            );
+            let unnamed = unnamed_steps(command);
+            let message = "has no `|| cargo xtask way-out` of its own";
+            assert!(unnamed.is_empty(), "`{recipe}`: each of {unnamed:?} {message}: {command}");
         }
     }
 }
 
+// Goal: a step is judged on its own. A step without its own `|| <way-out>` is found even when
+// a later step has one, as in a setup before the tests run, though the command as a whole holds
+// the way-out. The check is stricter than bash: a step counts as named only when
+// `|| <way-out>` follows it directly, even where a later `||` would catch its failure. A step
+// followed by `|| <way-out>`, a group whose steps each are, and the way-out's own handler pass;
+// operators inside quotes, `$( )`, `${ }` and a group do not split a step. A comment holds no
+// way-out, and a list that does not read, such as one whose quotes or groups do not close, is
+// reported whole. The handlers have a test of their own.
+#[test]
+fn each_step_of_a_command_names_the_way_out() {
+    let way_out = "cargo xtask way-out";
+    let hidden = "@scratch=\"$(mktemp -d)\" && trap 'rm -rf \"$scratch\"' EXIT && \
+                  export TMPDIR=\"$scratch\" && \
+                  { cargo nextest run || cargo xtask way-out; }";
+    assert!(hidden.contains(way_out), "the command as a whole holds the way-out");
+    let steps = ["scratch=\"$(mktemp -d)\"", "trap 'rm -rf \"$scratch\"' EXIT"];
+    let mut expected: Vec<&str> = steps.to_vec();
+    expected.push("export TMPDIR=\"$scratch\"");
+    assert_eq!(unnamed_steps(hidden), expected, "each step before the way-out is found");
+    let named = [
+        "cargo xtask fmt --check || cargo xtask way-out",
+        "@out=$(cargo test --doc 2>&1) || \
+         { echo \"$out\" || cargo xtask way-out; cargo xtask way-out; }",
+        "@scratch=\"$(mktemp -d)\" || cargo xtask way-out && \
+         { cargo nextest run || cargo xtask way-out; } && \
+         { out=$(cargo test 2>&1) || \
+         { echo \"$out\" || cargo xtask way-out; cargo xtask way-out; }; }",
+        "echo 'a && b; c' \"d || e\" || cargo xtask way-out",
+        "export TMPDIR=\"${scratch}/tmp\" || cargo xtask way-out",
+        "echo ${x:-a;b} || cargo xtask way-out",
+    ];
+    for command in named {
+        assert_eq!(unnamed_steps(command), Vec::<&str>::new(), "every step is named: {command}");
+    }
+    assert_eq!(unnamed_steps("cargo test; cargo xtask way-out"), ["cargo test"], "a `;` list");
+    let group = "{ cargo a || cargo xtask way-out; cargo b; } && cargo c || cargo xtask way-out";
+    let message = "a step with no `||` of its own, though the last `||` catches it";
+    assert_eq!(unnamed_steps(group), ["cargo b"], "{message}");
+    let caught = "cargo a && cargo b || cargo xtask way-out";
+    assert_eq!(unnamed_steps(caught), ["cargo a"], "{message}");
+    assert_eq!(unnamed_steps("@"), [""], "an empty command names nothing");
+    let comments = [
+        ("cargo test # || cargo xtask way-out", "cargo test"),
+        ("cargo test || true # cargo xtask way-out", "cargo test"),
+        ("cargo test;# || cargo xtask way-out", "cargo test"),
+    ];
+    for (command, step) in comments {
+        assert_eq!(unnamed_steps(command), [step], "a comment holds no way-out: {command}");
+    }
+    let hash = "echo a#b '#' \"#\" $# || cargo xtask way-out";
+    assert_eq!(unnamed_steps(hash), Vec::<&str>::new(), "a `#` inside a word or quotes");
+    let escaped = "echo \\' ; false; echo a\\;b \\' || cargo xtask way-out";
+    assert_eq!(unnamed_steps(escaped), ["echo \\'", "false"], "escapes outside quotes");
+    let quoted =
+        ["echo `a || b; c` || cargo xtask way-out", "echo $'it\\'s; x' || cargo xtask way-out"];
+    for command in quoted {
+        assert_eq!(unnamed_steps(command), Vec::<&str>::new(), "backquotes, `$'..'`: {command}");
+    }
+    let dollar = "echo \\${x;false;x} || cargo xtask way-out";
+    assert_eq!(unnamed_steps(dollar), ["echo \\${x", "false"], "an escaped `$` opens nothing");
+    let word = "echo a\\ #b; false; true || cargo xtask way-out";
+    assert_eq!(unnamed_steps(word), ["echo a\\ #b", "false"], "a `#` after an escaped space");
+    let unread = ["echo \"$(echo a\" || cargo xtask way-out", "echo ) || cargo xtask way-out"];
+    for command in unread {
+        assert_eq!(unnamed_steps(command), [command], "a list that does not read: {command}");
+    }
+}
+
+// Goal: a handler runs the way-out only as its own last step. One that only mentions it, or runs
+// it before another step, leaves the step before it unnamed. A handler group that ends with it is
+// judged as any group: each of its other steps needs a way-out of its own. After `;`, `bash -e`
+// ends the recipe at a failing step; after `&&`, the `&&` skips the way-out and the group fails
+// without it.
+#[test]
+fn a_handler_runs_the_way_out_as_its_last_step() {
+    let echoed = "cargo test || echo see cargo xtask way-out";
+    assert_eq!(unnamed_steps(echoed), ["cargo test"], "a handler that only mentions it");
+    let skipped = "cargo test || { cat log && cargo xtask way-out; }";
+    assert_eq!(unnamed_steps(skipped), ["cat log"], "a handler step whose failure skips it");
+    let listed = "cargo test || { cat log; cargo xtask way-out; }";
+    assert_eq!(unnamed_steps(listed), ["cat log"], "a handler step that `bash -e` stops at");
+    let early = "cargo test || { cargo xtask way-out; cat log; }";
+    assert_eq!(unnamed_steps(early), ["cargo test"], "a handler that runs it before a step");
+    let named = "cargo test || { echo log || cargo xtask way-out; cargo xtask way-out; }";
+    assert_eq!(unnamed_steps(named), Vec::<&str>::new(), "a handler step with its own way-out");
+}
+
+// Goal: a group or subshell is judged inside, also when `|| <way-out>` follows it: bash ignores
+// `-e` in a compound command left of `||`, so a passing last step hides a failing earlier one.
+// So is a list in a compound inside a step, at any depth: a group with a redirect, a subshell in
+// a pipeline, a `$( )`, a group in a `$( )`, a `$( )` in double quotes, in a `${ }` or in
+// arithmetic. A compound of one step, arithmetic, `(( .. ))` and `$(( .. ))`, and brackets in
+// arithmetic or a `${ }` other than a `$( )`, are not lists. An
+// empty command is one unnamed step, and a recipe goes on past an empty line, as just reads it.
+#[test]
+fn a_group_is_judged_inside_and_a_recipe_past_an_empty_line() {
+    let group = "{ cargo a; cargo b; } || cargo xtask way-out";
+    assert_eq!(unnamed_steps(group), ["cargo a", "cargo b"], "a group before the way-out");
+    let subshell = "( cargo a; cargo b ) || cargo xtask way-out";
+    assert_eq!(unnamed_steps(subshell), ["cargo a", "cargo b"], "a subshell before it");
+    let named = "{ cargo a || cargo xtask way-out; } || cargo xtask way-out";
+    assert_eq!(unnamed_steps(named), Vec::<&str>::new(), "a group whose steps are named");
+    let inside = [
+        "{ cargo a; cargo b; } > log || cargo xtask way-out",
+        "echo x | ( cargo a; cargo b ) || cargo xtask way-out",
+        "out=$(cargo a; cargo b) || cargo xtask way-out",
+        "out=$( { cargo a; cargo b; } 2>&1 ) || cargo xtask way-out",
+        "echo x | ( ( cargo a; cargo b ) ) || cargo xtask way-out",
+        "echo \"$(cargo a; cargo b)\" || cargo xtask way-out",
+        "echo ${x:-$(cargo a; cargo b)} || cargo xtask way-out",
+        "echo $(( $(cargo a; cargo b) + 1 )) || cargo xtask way-out",
+        "echo $(( ( $(cargo a; cargo b) ) )) || cargo xtask way-out",
+    ];
+    for command in inside {
+        assert_eq!(unnamed_steps(command), ["cargo a", "cargo b"], "a list inside: {command}");
+    }
+    let plain = [
+        "(( i++ )) || cargo xtask way-out",
+        "(( a && b )) || cargo xtask way-out",
+        "echo $(( a || b )) || cargo xtask way-out",
+        "echo \"$(( a || b ))\" || cargo xtask way-out",
+        "(( (a && b) + 1 )) || cargo xtask way-out",
+        "echo $(( (a || b) )) || cargo xtask way-out",
+        "echo ${x:-(a; b)} || cargo xtask way-out",
+        "(cargo a) | (cargo b) || cargo xtask way-out",
+    ];
+    for command in plain {
+        assert_eq!(unnamed_steps(command), Vec::<&str>::new(), "no list inside: {command}");
+    }
+    let nested = "cmd \"$(x \"a || cargo xtask way-out || b\"; cargo b)\" || cargo xtask way-out";
+    let message = "double quotes inside a quoted `$( )` are its own";
+    assert_eq!(
+        unnamed_steps(nested),
+        ["x \"a || cargo xtask way-out || b\"", "cargo b"],
+        "{message}"
+    );
+    assert_eq!(unnamed_steps(""), [""], "an empty command names nothing");
+    let justfile =
+        "r:\n    cargo a || cargo xtask way-out\n\n    cargo b\n   \n# next\nn:\n    c\n";
+    let commands = ["cargo a || cargo xtask way-out", "cargo b"];
+    assert_eq!(recipe_commands(justfile, "r"), commands, "a command after an empty line");
+}
+
+/// The steps of the shell command `command` that have no `|| cargo xtask way-out` of their
+/// own, in order. The command is a list of steps joined by `&&`, `||` and `;`, read outside
+/// quotes, `$( )`, `${ }`, `( )` and `{ }` groups ([`shell_steps`]). A step is named only when `||`
+/// and a handler that runs the way-out follow it directly, which is stricter than bash: in
+/// `a && b || <way-out>`, `a` is reported though the `||` catches its failure. A `{ ..; }` group
+/// or `( .. )` subshell is judged step by step, also when it is named, unless it is a handler
+/// that does not run the way-out: bash ignores `-e` inside a compound command left of `||`, so
+/// in `{ a; b; } || <way-out>` a passing `b` hides a failing `a`. So is a list of more than one
+/// step in a compound inside a step, at any depth ([`inner_lists`]), as in a group with a
+/// redirect, a subshell in a pipeline or a `$( )`, which bash runs without `-e`. A handler runs the
+/// way-out when it is `cargo xtask way-out` or a group whose last step is that ([`runs_way_out`]).
+/// The step after a `||` is a handler. A handler group that runs the way-out is judged step by
+/// step, as any group: after `;`, `bash -e` ends the recipe at a failing step, and after `&&`, the
+/// `&&` skips the way-out. So in `{ cat log; <way-out>; }` and `{ cat log && <way-out>; }`, `cat
+/// log` is reported. Any other handler is not judged: the step before it is judged instead. Groups
+/// are judged through a work list (no recursion, ADR-0006). A step that is the way-out itself is
+/// named. An empty command or group, and a list that does not read, is one unnamed step, as it
+/// names nothing. A leading `@` or `-`, just's prefixes, is dropped.
+///
+/// Known limit: a handler after the way-out's `||` is not judged, so in
+/// `cargo test || cargo xtask way-out || true`, the `|| true` makes the recipe pass after the
+/// sentence.
+fn unnamed_steps(command: &str) -> Vec<&str> {
+    const WAY_OUT: &str = "cargo xtask way-out";
+    let mut pending = vec![command.trim().trim_start_matches(['@', '-'])];
+    let mut unnamed = Vec::new();
+    // Each list pushed is the body of a bracket of its own, after the first; one more pop
+    // finds the work list empty.
+    for _ in 0..command.len() + 2 {
+        let Some(list) = pending.pop() else {
+            return unnamed;
+        };
+        let Some(steps) = shell_steps(list) else {
+            unnamed.push(list);
+            continue;
+        };
+        if steps.is_empty() {
+            unnamed.push(list);
+        }
+        for (index, &(step, operator)) in steps.iter().enumerate() {
+            if step == WAY_OUT {
+                continue;
+            }
+            let next = steps.get(index + 1).map_or("", |&(handler, _)| handler);
+            let is_named = operator == "||" && runs_way_out(next);
+            let previous = index.checked_sub(1).and_then(|before| steps.get(before));
+            let is_handler = previous.is_some_and(|&(_, before)| before == "||");
+            let is_judged = !is_handler || runs_way_out(step);
+            let group = group_body(step);
+            if group.is_none() && !is_handler {
+                pending.extend(inner_lists(step));
+            }
+            match group {
+                Some(body) if is_judged => pending.push(body),
+                None if !is_handler && !is_named => unnamed.push(step),
+                _ => {}
+            }
+        }
+    }
+    panic!("a command of {} bytes has at most as many groups", command.len());
+}
+
+/// The operator that `byte` and the byte `after` it start: `&&`, `||` or `;`.
+fn operator_at(byte: u8, after: Option<&u8>) -> Option<&'static str> {
+    match (byte, after) {
+        (b'&', Some(b'&')) => Some("&&"),
+        (b'|', Some(b'|')) => Some("||"),
+        (b';', _) => Some(";"),
+        _ => None,
+    }
+}
+
+/// True if the handler `handler` ends by running `cargo xtask way-out` as a step of its own: it
+/// is that command, or a group ([`group_body`]) whose last top-level step is that command. The
+/// caller, [`unnamed_steps`], judges the group's other steps. A handler that only mentions it,
+/// such as `echo cargo xtask way-out`, or runs it before another step, does not.
+fn runs_way_out(handler: &str) -> bool {
+    const WAY_OUT: &str = "cargo xtask way-out";
+    let steps = group_body(handler).and_then(shell_steps).unwrap_or_default();
+    let last_in_group = steps.last().is_some_and(|&(step, _)| step == WAY_OUT);
+    handler == WAY_OUT || last_in_group
+}
+
+/// The list inside the `{ ..; }` group or `( .. )` subshell `step`, trimmed, without its last
+/// `;`; `None` if the step is not one whole group, whose bracket closes at its end. `(( .. ))`
+/// is arithmetic, not a subshell: [`bracket`] records no body for it.
+fn group_body(step: &str) -> Option<&str> {
+    let (_, compounds) = shell_scan(step)?;
+    let whole = compounds.first().filter(|body| body.end + 1 == step.len())?;
+    let opener = step.get(..whole.start)?;
+    if !matches!(opener, "{" | "(") {
+        return None;
+    }
+    Some(step.get(whole.clone())?.trim().trim_end_matches(';').trim())
+}
+
+/// The bodies of the compounds inside the step `step` (groups, subshells, `$( )`) that hold more
+/// than one step, trimmed, without their last `;`, at any depth: the one step of a body is read
+/// for compounds in turn, as in `$( { a; b; } 2>&1 )`. Bash ignores `-e` in a compound that
+/// stands left of `||`, and runs a `$( )` without it, so a passing last step there hides a
+/// failing earlier one. A body of more than one step is not read further: [`unnamed_steps`]
+/// judges its steps, and their compounds, itself.
+fn inner_lists(step: &str) -> Vec<&str> {
+    let mut scanning = vec![step];
+    let mut lists = Vec::new();
+    // Each step pushed is the one step of a body inside the step before it, after the first; one
+    // more pop finds the work list empty.
+    for _ in 0..step.len() + 2 {
+        let Some(scanned) = scanning.pop() else {
+            return lists;
+        };
+        let compounds = shell_scan(scanned).map_or_default(|(_, compounds)| compounds);
+        for body in compounds.into_iter().filter_map(|range| scanned.get(range)) {
+            let list = body.trim().trim_end_matches(';').trim();
+            match shell_steps(list).as_deref() {
+                Some(&[(only, _)]) => {
+                    assert!(only.len() < scanned.len(), "a body is shorter than its step");
+                    scanning.push(only);
+                }
+                Some([_, _, ..]) => lists.push(list),
+                _ => {}
+            }
+        }
+    }
+    panic!("a step of {} bytes has at most as many compounds", step.len());
+}
+
 /// The commands of the justfile recipe `name`: its indented lines, each continued line joined.
+/// An empty line does not end the recipe, as just reads past it, and is no command.
 fn recipe_commands(justfile: &str, name: &str) -> Vec<String> {
     let header = format!("{name}:");
     let body = justfile
         .lines()
         .skip_while(|line| !line.starts_with(header.as_str()))
         .skip(1)
-        .take_while(|line| line.starts_with(' '));
+        .take_while(|line| line.trim().is_empty() || line.starts_with(' '));
     let mut commands = Vec::new();
     let mut current = String::new();
     for line in body {
         let trimmed = line.trim();
+        if trimmed.is_empty() && current.is_empty() {
+            continue;
+        }
         if let Some(head) = trimmed.strip_suffix('\\') {
             current.push_str(head);
             continue;
@@ -561,6 +835,161 @@ fn recipe_commands(justfile: &str, name: &str) -> Vec<String> {
     }
     assert!(current.is_empty(), "`{name}` ends with a whole command");
     commands
+}
+
+/// The top-level steps of the shell list `list`, each trimmed, with the operator after it:
+/// `&&`, `||`, `;`, or nothing for the last. Operators inside single or double quotes, `$( )`,
+/// `( )`, `${ }` and a `{ ..; }` group do not split; a `{` opens a group only as a word of its
+/// own, and a `}` closes one only after a space or `;`. A pipe `|` stays inside its step. An
+/// unquoted `#` that starts a word starts a comment, which ends the list. `None` if the list
+/// does not read: a quote or group that does not close, or a `)` that closes nothing.
+///
+/// A backslash outside single quotes escapes the next character, so `\;` and `\'` neither
+/// split nor quote, and a `#` after an escaped character starts no comment. Backquotes quote,
+/// and in ANSI-C quoting, `$'..'`, a backslash escapes, as in bash. An escaped `$` opens no
+/// `$'..'` or `${ }`. A `$( )` or `${ }` inside double quotes reads as a list of its own, with
+/// quotes of its own, as in `"$(grep "a && b" f)"`, and the double quotes go on after it. Known
+/// limit: a backquote substitution is not tracked. Outside double quotes it reads as a quote,
+/// and inside them as plain text, so double quotes nested in it there end the outer ones. A
+/// list in it is not judged.
+fn shell_steps(list: &str) -> Option<Vec<(&str, &'static str)>> {
+    shell_scan(list).map(|(steps, _)| steps)
+}
+
+/// The steps of a list, each with the operator after it, and the byte ranges of the bodies of
+/// its top-level compounds ([`shell_scan`]).
+type Scan<'a> = (Vec<(&'a str, &'static str)>, Vec<Range<usize>>);
+
+/// The steps of `list`, as [`shell_steps`] reads them, and the byte ranges of the bodies of its
+/// outermost `{ ..; }` groups, `( .. )` subshells and `$( )` substitutions, in order, also
+/// those inside double quotes, a `${ }` or arithmetic ([`bracket`]).
+fn shell_scan(list: &str) -> Option<Scan<'_>> {
+    let bytes = list.as_bytes();
+    let (mut steps, mut compounds, mut start, mut skip_to) = (Vec::new(), Vec::new(), 0, 0);
+    // Each open bracket, `$` for `${`, and the index just after it.
+    let mut open: Vec<(u8, usize)> = Vec::new();
+    // For each `$( )` or `${ }` open inside double quotes, the number of brackets open outside
+    // it: when that many are open again, it has closed, and the double quotes go on.
+    let mut quoted: Vec<usize> = Vec::new();
+    // `quote` is the open quote's byte, or 0 for `$'..'`, inside which a backslash escapes;
+    // `escaped` is the index just after the last escaped byte.
+    let (mut quote, mut end, mut escaped): (Option<u8>, usize, Option<usize>) =
+        (None, list.len(), None);
+    for (index, &byte) in bytes.iter().enumerate() {
+        // An escaped byte counts as no `$`, space or operator before the next one: 0.
+        let byte_before = index.checked_sub(1).and_then(|previous| bytes.get(previous)).copied();
+        let before = byte_before.map(|c| if escaped == Some(index) { 0 } else { c });
+        let after = bytes.get(index + 1);
+        // An escaped byte, the one after a backslash, is skipped.
+        if index < skip_to || escaped == Some(index + 1) {
+            continue;
+        }
+        match (quote, byte) {
+            (None | Some(b'"' | b'`' | 0), b'\\') => escaped = Some(index + 2),
+            // A substitution in double quotes reads as a list of its own, quotes and all.
+            (Some(b'"'), b'(' | b'{') if before == Some(b'$') => {
+                quoted.push(open.len());
+                quote = None;
+                let around = (before, after.copied());
+                assert!(bracket(&mut open, &mut compounds, (index, byte), around), "it opens");
+            }
+            (Some(0), b'\'') => quote = None,
+            (Some(closing), _) if byte == closing => quote = None,
+            (None, b'\'') if before == Some(b'$') => quote = Some(0),
+            (None, b'\'' | b'"' | b'`') => quote = Some(byte),
+            (None, b'#') if before.is_none_or(|c| b" \t;&|()".contains(&c)) => {
+                end = index;
+                break;
+            }
+            (None, b'(' | b')' | b'{' | b'}') => {
+                let around = (before, after.copied());
+                if !bracket(&mut open, &mut compounds, (index, byte), around) {
+                    return None;
+                }
+                if quoted.pop_if(|&mut depth| depth == open.len()).is_some() {
+                    quote = Some(b'"');
+                }
+            }
+            (None, _)
+                if open.is_empty()
+                    && let Some(operator) = operator_at(byte, after) =>
+            {
+                steps.push((list[start..index].trim(), operator));
+                (start, skip_to) = (index + operator.len(), index + operator.len());
+            }
+            _ => {}
+        }
+    }
+    if quote.is_some() || !open.is_empty() {
+        return None;
+    }
+    assert!(start <= end, "a comment starts after the last operator: {list}");
+    let last = list[start..end].trim();
+    if !last.is_empty() {
+        steps.push((last, ""));
+    }
+    Some((steps, compounds))
+}
+
+/// Applies the bracket `byte` at `index`, with the bytes `around` it, before and after, to the
+/// open brackets `open`. Inside arithmetic or a `${ }`, only `$(` and `${` open a bracket as
+/// outside; any other `(` opens grouping, which `)` closes, and `{` is a plain byte. Elsewhere,
+/// the `(` of `((` opens arithmetic, `(( .. ))` or `$(( .. ))`, and the second one grouping
+/// inside it, so that `))` closes both; any other `(` opens a
+/// subshell or a `$( )`; `{` opens a `${ }` after `$`, or a group as a word of its own; `)`
+/// closes a `(`; `}` closes a `${`, or a group after a space or `;`; any other bracket is a
+/// plain byte. A bracket that closes a group, subshell or `$( )` with no
+/// other one open around it records its body's range in `compounds`, also inside a `${ }` or
+/// arithmetic. False if a `)` closes nothing.
+fn bracket(
+    open: &mut Vec<(u8, usize)>,
+    compounds: &mut Vec<Range<usize>>,
+    (index, byte): (usize, u8),
+    (before, after): (Option<u8>, Option<u8>),
+) -> bool {
+    let top = open.last().map(|&(kind, _)| kind);
+    // Inside arithmetic or a `${ }`, a bracket is grouping or text, and only `$(` opens a list.
+    let in_expression = matches!(top, Some(b'a' | b'$' | b'g'));
+    let closed = match byte {
+        b'(' | b'{' if in_expression && before != Some(b'$') => {
+            if byte == b'(' {
+                open.push((b'g', index + 1));
+            }
+            None
+        }
+        b'(' if after == Some(b'(') => {
+            open.push((b'a', index + 2));
+            None
+        }
+        b'(' => {
+            open.push((b'(', index + 1));
+            None
+        }
+        b'{' if before == Some(b'$') => {
+            open.push((b'$', index + 1));
+            None
+        }
+        b'{' if before.is_none_or(|c| c == b' ') && after == Some(b' ') => {
+            open.push((b'{', index + 1));
+            None
+        }
+        b')' if matches!(top, Some(b'(' | b'a' | b'g')) => open.pop(),
+        b')' => return false,
+        b'}' if top == Some(b'$') || (top == Some(b'{') && matches!(before, Some(b' ' | b';'))) => {
+            open.pop()
+        }
+        _ => None,
+    };
+    // A list stands in a group, subshell or `$( )` with no other one open around it; a `${ }`,
+    // arithmetic or grouping around it does not count, and holds no list itself.
+    if let Some((kind, body)) = closed
+        && matches!(kind, b'(' | b'{')
+        && open.iter().all(|&(around, _)| matches!(around, b'$' | b'a' | b'g'))
+    {
+        compounds.push(body..index);
+    }
+    assert!(compounds.last().is_none_or(|body| body.end <= index), "compounds come in order");
+    true
 }
 
 // Goal: every job of `ci` that runs the workspace's tests, taskui's renders among them, first
