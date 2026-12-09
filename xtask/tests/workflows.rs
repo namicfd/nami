@@ -19,10 +19,11 @@
 //!   the root workspace's tests, but counts as running that workspace's;
 //! - an expression among a command's arguments, such as `cargo test ${{ matrix.flags }}`, or one
 //!   that stands for the whole program, as in `run: ${{ matrix.command }}`, is read as one word, so
-//!   its value is not seen; one that stands for a just recipe or cargo's subcommand fails the
-//!   reader ([`runs_the_tests`]);
-//! - an action that runs the tests without naming `test` or `nextest` in its step, such as a
-//!   composite action whose own steps run them, is not counted ([`test_lines`]).
+//!   its value is not seen; one that stands for a just recipe or cargo's subcommand, or for part of
+//!   a program that starts with `cargo` or `just`, fails the reader ([`runs_the_tests`]);
+//! - an action that runs the tests without naming `test` or `nextest` in an input that carries a
+//!   command, such as a composite action whose own steps run them, or an input under another key
+//!   than [`COMMAND_INPUTS`], is not counted ([`test_lines`]).
 
 use std::ops::Range;
 use std::path::Path;
@@ -908,10 +909,10 @@ fn a_justfile_that_imports_recipes_fails_the_reader() {
     }
 }
 
-// Goal: a command whose just recipe or cargo subcommand is a GitHub expression fails the
-// reader, while an expression among a command's arguments, at the start of a line or in a key's
-// value is read as a word; `cargo-nextest` called directly runs the tests, and naming it does
-// not.
+// Goal: a command whose just recipe or cargo subcommand is a GitHub expression, or whose
+// program starts with `cargo` or `just` and is partly one, fails the reader, while an expression
+// among a command's arguments, at the start of a line or in a key's value is read as a word;
+// `cargo-nextest` called directly runs the tests, and naming it does not.
 #[test]
 fn expressions_and_direct_nextest_are_read() {
     let recipes = vec!["check".to_owned()];
@@ -926,6 +927,8 @@ fn expressions_and_direct_nextest_are_read() {
         "run: just --quiet check-${{ matrix.kind }}",
         "run: cargo ${{ matrix.command }} --locked",
         "cargo build && cargo +nightly ${{ inputs.run }}",
+        "run: cargo-${{ matrix.tool }} run",
+        "run: @just${{ matrix.flavour }} test",
     ];
     for line in hidden {
         assert!(message(line).contains("through an expression"), "{line}");
@@ -935,6 +938,8 @@ fn expressions_and_direct_nextest_are_read() {
     assert!(tests("run: just check ${{ matrix.flags }}"), "a recipe's argument");
     assert!(!tests("if: ${{ a || b }}"), "an expression in a key's value");
     assert!(!tests("${{ runner.temp }}/gamma.out/run.log"), "a block scalar's line");
+    assert!(!tests("key: cargo-${{ runner.os }}"), "a value that starts with `cargo`");
+    assert!(!tests("target/cargo-${{ runner.os }}/log"), "a path in a block scalar");
     assert!(tests("run: cargo-nextest nextest run --workspace"), "as cargo passes it");
     assert!(tests("run: ~/.cargo/bin/cargo-nextest run"), "by its path");
     assert!(!tests("tools: cargo-nextest"), "named, not run");
@@ -942,8 +947,9 @@ fn expressions_and_direct_nextest_are_read() {
 }
 
 // Goal: in a step that uses an action, an input that runs cargo's tests counts as a test run,
-// and an input that names `test` or `nextest` without a command the reader reads fails it;
-// inputs that name neither as a word pass.
+// and an input that carries a command, or a line of its block scalar, that names `test` or
+// `nextest` without a command the reader reads fails it; the step's own keys (`uses:`, `id:`,
+// `if:`, `env:`) and inputs that carry no command (`path:`, `tool:`, `tools:`, `cache:`) pass.
 #[test]
 fn action_inputs_are_read() {
     let step = |inputs: &str| {
@@ -951,16 +957,24 @@ fn action_inputs_are_read() {
     };
     let counted = test_jobs(&step("          args: cargo test --locked\n"));
     assert_eq!(counted.len(), 1, "an input that runs cargo's tests");
-    for inputs in ["          command: test\n", "          tool: nextest\n"] {
+    let script = "          script: |\n            echo start\n            nextest run\n";
+    for inputs in ["          command: test\n", "          args: nextest run\n", script] {
         let workflow = step(inputs);
         let Err(error) = panic::catch_unwind(|| test_jobs(&workflow)) else {
             panic!("the reader fails on `{inputs}`");
         };
         let text = error.downcast_ref::<String>().cloned().unwrap_or_default();
-        assert!(text.contains("in a step that uses an action, names `test`"), "{text}");
+        assert!(text.contains("a command input of the action that a step uses"), "{text}");
     }
     let plain = step("          cache: gate-tests\n          tools: cargo-nextest # tests\n");
     assert!(test_jobs(&plain).is_empty(), "no input that names a test run");
+    let keys = concat!(
+        "name: x\njobs:\n  a:\n    steps:\n      - uses: ./.github/actions/test\n",
+        "        id: test\n        if: ${{ needs.test.result == 'success' }}\n",
+        "        with:\n          path: target/nextest/ci/junit.xml\n          tool: nextest\n",
+        "        env:\n          command: test\n",
+    );
+    assert!(test_jobs(keys).is_empty(), "the step's keys and inputs that carry no command");
 }
 
 // Goal: a recipe's header is cut at its first `:` outside quoted strings, so a parameter's
@@ -1359,9 +1373,10 @@ fn steps_of(job: &Job) -> Vec<Range<usize>> {
 /// For each line of `job`, whether it runs the workspace's tests. Only lines of the job's steps
 /// run them. Cargo without `--workspace` or `--all` runs the tests of the workspace its step's
 /// `working-directory:` is in (`in_root_workspace`), such as `lints/`'s own. A step that uses
-/// an action has its inputs read as commands too, so `args: cargo test` counts; one of its lines
-/// that names `test` or `nextest` but runs no command that [`runs_the_tests`] reads, such as
-/// `command: test`, fails, since the action may run the tests where the reader cannot see.
+/// an action has its inputs read as commands too, so `args: cargo test` counts; an input that
+/// carries a command ([`action_inputs`], [`COMMAND_INPUTS`]) and names `test` or `nextest` but
+/// runs no command that [`runs_the_tests`] reads, such as `command: test`, fails, since the
+/// action may run the tests where the reader cannot see.
 fn test_lines(job: &Job) -> Vec<bool> {
     let recipes = test_recipes(&read("justfile"));
     let mut lines = vec![false; job.lines.len()];
@@ -1374,17 +1389,18 @@ fn test_lines(job: &Job) -> Vec<bool> {
             line.strip_prefix("- ").unwrap_or(line).strip_prefix("working-directory:")
         });
         let in_root = directory.all(in_root_workspace);
-        let uses_action =
-            text.iter().any(|line| line.strip_prefix("- ").unwrap_or(line).starts_with("uses:"));
+        let inputs = action_inputs(text, indents);
         let marks = lines.get_mut(step).expect("the same lines");
-        for (mark, line) in marks.iter_mut().zip(text) {
+        for ((mark, line), input) in marks.iter_mut().zip(text).zip(inputs) {
             let runner = runs_the_tests(line, &recipes);
-            let unread = uses_action && runner.is_none() && names_tests(line);
+            let carries = input.is_some_and(|key| COMMAND_INPUTS.contains(&key.as_str()));
+            let unread = carries && runner.is_none() && names_tests(line);
             assert!(
                 !unread,
-                "job `{}`: `{line}`, in a step that uses an action, names `test` or `nextest` but \
-                 runs no test command that the reader reads, so the action may run the tests \
-                 unseen: run them in a `run:` step, or teach `test_lines` to read the action",
+                "job `{}`: `{line}`, a command input of the action that a step uses, names \
+                 `test` or `nextest` but runs no test command that the reader reads, so the \
+                 action may run the tests unseen: run them in a `run:` step, or teach \
+                 `test_lines` to read the action",
                 job.key
             );
             *mark = match runner {
@@ -1395,6 +1411,41 @@ fn test_lines(job: &Job) -> Vec<bool> {
         }
     }
     lines
+}
+
+/// The inputs of an action that carry a command, by key: a line of such an input that names
+/// `test` or `nextest` must run the tests in a form the reader reads ([`test_lines`]). Other
+/// inputs, such as an install's `tool:` or an upload's `path:`, name no run.
+const COMMAND_INPUTS: [&str; 7] =
+    ["args", "arguments", "cmd", "command", "commands", "run", "script"];
+
+/// For each line of a step, `text` with its `indents`, the key of the action's input that it
+/// belongs to, or `None`: a step that uses an action (`uses:`) has its inputs below its `with:`
+/// key, indented deeper, each a `key: value` line with the lines of its block scalar below it.
+fn action_inputs(text: &[String], indents: &[usize]) -> Vec<Option<String>> {
+    fn bare(line: &str) -> &str {
+        uncommented(line.strip_prefix("- ").unwrap_or(line)).trim_end()
+    }
+    let uses_action = text.iter().any(|line| bare(line).starts_with("uses:"));
+    let mut with: Option<usize> = None;
+    let mut input: Option<(usize, String)> = None;
+    let mut keys = Vec::new();
+    for (line, &indent) in text.iter().zip(indents) {
+        if with.is_some_and(|outer| indent <= outer) {
+            with = None;
+            input = None;
+        }
+        if with.is_some() && input.as_ref().is_none_or(|(inner, _)| indent <= *inner) {
+            let key = bare(line).split_once(':').map_or(bare(line), |(key, _)| key);
+            input = Some((indent, key.trim().to_owned()));
+        }
+        keys.push(input.as_ref().map(|(_, key)| key.clone()));
+        if uses_action && bare(line) == "with:" {
+            with = Some(indent);
+        }
+    }
+    assert_eq!(keys.len(), text.len(), "a key or none for each line");
+    keys
 }
 
 /// True if `line`, a job's trimmed line read as a command ([`command`]), holds the word `test`
@@ -1600,7 +1651,9 @@ enum Runner {
 /// with cargo's own options between them, such as `+<toolchain>`, `-q` or `-C <dir>`, or through
 /// `cargo-nextest` called directly, followed by `run` or by `nextest run`. A GitHub expression,
 /// `${{ .. }}`, is one word ([`without_expressions`]); a command whose just recipe or cargo
-/// subcommand is one fails the reader, since its value cannot be read ([`assert_readable`]). An
+/// subcommand is one, or whose program is `cargo` or `just` partly written as one, such as
+/// `cargo-${{ matrix.tool }}`, fails the reader, since its value cannot be read
+/// ([`assert_readable`]). An
 /// expression as a line's first word is not checked: a block scalar of an action's input, such
 /// as `${{ runner.temp }}/log`, starts so, and is no command. `just` and `cargo` may be called by a
 /// path or with a prefix such as a recipe's `@` ([`calls`]). `cargo xtask test` runs the root
@@ -1696,22 +1749,29 @@ fn cargo_subcommand(called: &[String]) -> Vec<String> {
 }
 
 /// Fails if one of `commands`, the words of `line`'s commands after [`without_expressions`],
-/// has its just recipe or cargo's subcommand written as an expression, whose value the reader
-/// cannot see.
+/// has its just recipe or cargo's subcommand written as an expression, or a program partly
+/// written as one that starts with `cargo` or `just` without it, as `cargo-${{ matrix.tool }}`:
+/// the reader cannot see their values.
 fn assert_readable(line: &str, commands: &[Vec<String>]) {
     let hidden = |word: Option<&String>| word.is_some_and(|text| text.contains(EXPRESSION));
+    let partial = |word: &String| {
+        let bare = word.replace(EXPRESSION, "");
+        let name = bare.trim_start_matches(|letter: char| !letter.is_alphanumeric());
+        word.contains(EXPRESSION) && (name.starts_with("cargo") || name.starts_with("just"))
+    };
     let unread = commands.iter().find(|words| {
+        let program = words.first().is_some_and(partial);
         let recipe = called_after(words, "just")
             .iter()
             .any(|called| hidden(called.iter().find(|word| !word.starts_with('-'))));
         let cargo = called_after(words, "cargo")
             .iter()
             .any(|called| hidden(cargo_subcommand(called).first()));
-        recipe || cargo
+        program || recipe || cargo
     });
     assert!(
         unread.is_none(),
-        "`{line}` names its just recipe or cargo's subcommand through an \
+        "`{line}` names cargo or just, its just recipe or cargo's subcommand through an \
          expression, `${{{{ .. }}}}`, whose value the reader cannot see: write the command out, or \
          teach `runs_the_tests` to read the expression's values"
     );
