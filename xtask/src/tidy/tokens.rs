@@ -14,7 +14,7 @@
 //! `syn`. That rule then reads each condition's tokens. `kernel-shape`'s reading of an output's
 //! type steps through a type's parts and aliases in a bounded loop.
 
-use std::collections::{BTreeMap, btree_map};
+use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::path::Path;
 
 use proc_macro2::{Delimiter, Group, Ident, Literal, Spacing, TokenStream, TokenTree};
@@ -299,8 +299,11 @@ pub(crate) fn finite_checked(arguments: TokenStream) -> Vec<String> {
 /// through, around a float output's element type.
 const OUTPUT_TYPE_STEPS_MAX: u32 = 8;
 
-/// Upper bound on the `use` items that [`Aliases::find`] follows to reach one alias.
-const IMPORT_STEPS_MAX: u32 = 16;
+/// Upper bound on the paths that [`Aliases::find`] expands, each once, to reach one alias: the
+/// path written and the distinct paths that `use` items lead it to. A kernel file's `use`
+/// items lead to a few dozen at most; a search that needs more fails tidy with a panic instead
+/// of reading the output as no float output.
+const PATH_EXPANSIONS_MAX: u32 = 256;
 
 /// A type alias that a file declares, as `kernel-shape` reads it.
 struct Alias<'ast> {
@@ -329,17 +332,31 @@ pub(crate) struct Aliases<'ast> {
     by_path: BTreeMap<String, Alias<'ast>>,
     /// The `use` items, in the order of the file.
     imports: Vec<Import>,
+    /// How deep the file's deepest module lies below its root: 0 for a file without modules.
+    deepest: usize,
 }
 
 impl<'ast> Aliases<'ast> {
     /// The alias that `start`, a path inside the file, names: declared there, or reached through
     /// the file's own `use` items, named, renamed or glob, which may bring in the alias itself
-    /// or any module on its path, as `use a::types;` does for `types::Out`, following at most
-    /// [`IMPORT_STEPS_MAX`] of them. A `use` of a name the file does not declare, such as one
-    /// from another file, leads nowhere.
+    /// or any module on its path, as `use a::types;` does for `types::Out`. Each path is
+    /// expanded once, so globs that import each other end the search, and a path that a `use`
+    /// leads to is followed only while it is no longer than `start` or than a name in the
+    /// file's deepest module, since a glob brings in any name, its own module's too
+    /// (`use b::*;` leads `b::O` on to `b::b::O`). At most [`PATH_EXPANSIONS_MAX`] paths are
+    /// expanded. A `use` of a name the file does not declare, such as one from another file,
+    /// leads nowhere.
+    ///
+    /// # Panics
+    ///
+    /// If paths are still pending after [`PATH_EXPANSIONS_MAX`] expansions, the path written
+    /// included.
     fn find(&self, start: Vec<String>) -> Option<&Alias<'ast>> {
+        let longest = start.len().max(self.deepest + 1);
+        assert!(longest > self.deepest, "a name in the deepest module is never cut off");
+        let mut seen = BTreeSet::from([start.clone()]);
         let mut pending = vec![start];
-        for _ in 0..IMPORT_STEPS_MAX {
+        for _ in 0..PATH_EXPANSIONS_MAX {
             let path = pending.pop()?;
             if let Some(alias) = self.by_path.get(&path.join("::")) {
                 return Some(alias);
@@ -349,8 +366,15 @@ impl<'ast> Aliases<'ast> {
                 let (module, after) = path.split_at(split);
                 after.split_first().map(|(name, rest)| self.imported(module, name, rest))
             });
-            pending.extend(steps.flatten());
+            let fresh = |next: &Vec<String>| next.len() <= longest && seen.insert(next.clone());
+            pending.extend(steps.flatten().filter(fresh));
         }
+        assert!(
+            pending.is_empty(),
+            "kernel-shape: the alias search expanded {PATH_EXPANSIONS_MAX} paths, the path \
+             written included, and more are pending; import the alias directly instead of \
+             through a chain of `use` items"
+        );
         None
     }
 
@@ -442,6 +466,7 @@ impl<'ast> Visit<'ast> for AliasFinder<'ast> {
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
         if !super::rust_source::is_test_only(&node.attrs) {
             self.module.push(node.ident.to_string());
+            self.aliases.deepest = self.aliases.deepest.max(self.module.len());
             visit::visit_item_mod(self, node);
             let left = self.module.pop();
             assert_eq!(left, Some(node.ident.to_string()), "the module entered is the one left");
@@ -1129,13 +1154,15 @@ fn platform_names(condition: &Group) -> Vec<(usize, usize, String)> {
 
 #[cfg(test)]
 mod tests {
+    use std::panic;
     use std::path::Path;
 
     use proc_macro2::TokenStream;
+    use syn::visit::Visit;
 
     use super::{
-        AssertionShape, assertion_shape, assertion_shapes, condition_identifiers, findings,
-        has_loop, sequences, unrolled_repetitions,
+        AliasFinder, Aliases, AssertionShape, assertion_shape, assertion_shapes,
+        condition_identifiers, findings, has_loop, sequences, unrolled_repetitions,
     };
 
     fn names(idents: &[&proc_macro2::Ident]) -> Vec<String> {
@@ -1459,5 +1486,39 @@ mod tests {
             .map(|sequence| findings(sequence).literals.iter().map(ToString::to_string).collect())
             .collect();
         assert_eq!(top, [vec!["1.0e-12".to_owned(), "\"s\"".to_owned()], vec!["3".to_owned()]]);
+    }
+
+    /// Whether `kernel-shape` finds an alias at `path`, written in the root of the file `text`.
+    fn resolves(text: &str, path: &str) -> bool {
+        let file = syn::parse_file(text).unwrap();
+        let mut finder =
+            AliasFinder { aliases: Aliases::default(), repeated: Vec::new(), module: Vec::new() };
+        finder.visit_file(&file);
+        assert!(finder.repeated.is_empty(), "each alias is declared once");
+        finder.aliases.find(path.split("::").map(str::to_owned).collect()).is_some()
+    }
+
+    /// A chain of `length` renaming `use` items, from `T{length}` back to the alias `T0`.
+    fn renames(length: u32) -> String {
+        let chain: Vec<String> =
+            (1..=length).map(|link| format!("use self::T{} as T{link};", link - 1)).collect();
+        assert_eq!(chain.len(), usize::try_from(length).unwrap(), "one `use` per link");
+        format!("type T0 = [f64];\n{}", chain.join("\n"))
+    }
+
+    // Goal: the alias search expands each path once, so globs that import each other and a
+    // glob that brings in its own module end it, reads a long chain of `use` items through,
+    // and fails loudly on a chain longer than its cap instead of finding no alias.
+    #[test]
+    fn alias_search_is_bounded() {
+        let cycle = "mod a {\npub use super::*;\npub use super::b::*;\n}\nmod b {\n\
+                     pub type O = [f64];\n}\nuse a::*;";
+        assert!(resolves(cycle, "O"), "globs in a cycle end the search, and it finds `O`");
+        assert!(!resolves(cycle, "P"), "and find nothing for a name nobody declares");
+        let own = "mod b {\npub type O = [f64];\n}\nuse b::*;";
+        assert!(!resolves(own, "b::P"), "a glob of its own module does not grow the path");
+        assert!(resolves(&renames(200), "T200"), "a long chain is read through");
+        let exhausted = panic::catch_unwind(|| resolves(&renames(300), "T300"));
+        assert!(exhausted.is_err(), "a chain longer than the cap panics");
     }
 }

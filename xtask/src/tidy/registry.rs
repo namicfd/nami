@@ -765,9 +765,13 @@ pub const RULES: &[Rule] = &[
                  crate, so outside a crate's root file a `crate::` path is read from the file's \
                  root, which can name another alias of the same name; a type parameter's default \
                  is not read; a parameter bound by a pattern other than a plain name, such as \
-                 `(dt, dx): (f64, f64)`, is not checked. Only `crates/kernels` is read, because \
-                 the template is that of its kernels (ADR-0033 names \
-                 `crates/kernels/src/update.rs`).",
+                 `(dt, dx): (f64, f64)`, is not checked; a path that `use` items lead to is \
+                 followed only while it is no longer than the path written or than a name in the \
+                 file's deepest module, so a path through a re-export that comes back to an alias \
+                 that way is not resolved. The search expands at most 256 paths, each once, the \
+                 path written included; a search that needs more fails tidy with a panic. Only \
+                 `crates/kernels` is read, because the template is that of its kernels (ADR-0033 \
+                 names `crates/kernels/src/update.rs`).",
         reference: "TIGER_STYLE.md, Numerical code",
     },
     Rule {
