@@ -953,20 +953,21 @@ pub const RULES: &[Rule] = &[
     Rule {
         identifier: "unbounded-parse",
         kind: RuleKind::Source,
-        summary: "`xtask` parses the text of a whole file only through \
-                  `tidy::nesting::parse_file`, which bounds how deep the file nests before \
-                  `syn` reads it by recursion.",
+        summary: "`xtask` parses a whole file only through the functions of \
+                  `tidy::nesting`, which bound how deep the file nests before `syn` reads it \
+                  by recursion.",
         detail: "Reports, in files under `xtask/` outside test code, the paths \
                  `syn::parse_file`, and `syn::parse_str`, `syn::parse2` or `syn::parse` unless \
-                 a generic argument names a type other than `File`: with `::<syn::File>`, or \
-                 with the type left to inference, each may parse a whole file. Also reports a \
-                 `use` of `syn::parse_file`, `syn::parse_str` or `syn::parse2`, in a group or \
-                 renamed, and of `syn::*`. Three files may: `tidy/nesting.rs`, the bound \
-                 itself, `ratchet/source.rs`, whose spanned parse reads a text that the bound \
-                 accepted, and `tidy/rust_source.rs`, which reads a macro's tokens inside a \
-                 file that it accepted. Not seen, and for review: a parse through `syn` under \
-                 another name, through `syn::File::parse` or `<syn::File as Parse>::parse`, \
-                 through `syn::parse::Parser`, or imported from a group inside a group, as in \
+                 their first generic argument names a type other than `File`: with \
+                 `::<syn::File>`, or with the type left to inference, without a generic \
+                 argument or with `::<_>`, each may parse a whole file. Reads them in a macro's \
+                 arguments too, as an expression's paths. Also reports a `use` of \
+                 `syn::parse_file`, `syn::parse_str` or `syn::parse2`, alone, in a group or \
+                 renamed, and of `syn::*`. Only `tidy/nesting.rs`, the bound itself, may: the \
+                 ratchet's spanned parse and tidy's reading of a macro's tokens go through its \
+                 functions. Not seen, and for review: a parse through `syn` under another \
+                 name, through `syn::File::parse` or `<syn::File as Parse>::parse`, through \
+                 `syn::parse::Parser`, or imported from a group inside a group, as in \
                  `use syn::{{parse_file}};`.",
         reference: "ADR-0006",
     },

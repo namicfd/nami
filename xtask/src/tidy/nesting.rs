@@ -48,9 +48,54 @@ pub(crate) const NESTING_MAX: u32 = 512;
 pub(crate) fn parse_file(text: &str) -> syn::Result<syn::File> {
     let parsed = without_shebang(text);
     let stream: TokenStream = parsed.parse().map_err(syn::Error::from)?;
-    // A larger bound on the walk is never reached:
-    // #[gamma::skip(expr.increment, reason = "the walk ends before a larger bound")]
-    let (depth, too_deep) = nesting(stream, parsed.len());
+    // `bytes` bounds the steps of the walk, not the depth, which [`NESTING_MAX`] bounds: the
+    // walk ends within `3 * bytes + 1` steps ([`nesting`]), so a larger bound is never reached.
+    // #[gamma::skip(expr.increment, reason = "the walk ends before the bound on its steps")]
+    bounded(stream, parsed.len())?;
+    syn::parse_file(text)
+}
+
+/// Parses `text`, a file's text without a shebang line, as [`parse_file`] does, but with spans
+/// that count from the start of the text: `syn::parse_file` counts from after a byte order mark.
+/// The ratchet blanks a shebang line as spaces first, to keep every byte offset.
+///
+/// # Errors
+///
+/// A text that does not lex, that nests too deep, or that does not parse.
+pub(crate) fn parse_spanned(text: &str) -> syn::Result<syn::File> {
+    let stream: TokenStream = text.parse().map_err(syn::Error::from)?;
+    // `bytes` bounds the steps of the walk, not the depth, which [`NESTING_MAX`] bounds: the
+    // walk ends within `3 * bytes + 1` steps ([`nesting`]), so a larger bound is never reached.
+    // #[gamma::skip(expr.increment, reason = "the walk ends before the bound on its steps")]
+    bounded(stream, text.len())?;
+    syn::parse_str::<syn::File>(text)
+}
+
+/// Parses `tokens` as the items of a file, unless they nest deeper than [`NESTING_MAX`], as
+/// [`parse_file`] does for a file's text: tidy reads a macro's tokens so.
+///
+/// # Errors
+///
+/// Tokens that nest too deep, or that do not parse as items.
+pub(crate) fn parse_tokens(tokens: TokenStream) -> syn::Result<syn::File> {
+    // Printed, each token takes at least the byte that the text it was lexed from did, and a
+    // doc comment more, so the length bounds the walk as the text's would.
+    let bytes = tokens.to_string().len();
+    // `bytes` bounds the steps of the walk, not the depth, which [`NESTING_MAX`] bounds: the
+    // walk ends within `3 * bytes + 1` steps ([`nesting`]), so a larger bound is never reached.
+    // #[gamma::skip(expr.increment, reason = "the walk ends before the bound on its steps")]
+    bounded(tokens.clone(), bytes)?;
+    syn::parse2::<syn::File>(tokens)
+}
+
+/// Refuses `stream`, the tokens of a text of `bytes` bytes, if it nests deeper than
+/// [`NESTING_MAX`]: then the error names the depth, at the start of the innermost run that is
+/// too deep.
+fn bounded(stream: TokenStream, bytes: usize) -> syn::Result<()> {
+    // `bytes` bounds the steps of the walk, not the depth, which [`NESTING_MAX`] bounds: the
+    // walk ends within `3 * bytes + 1` steps ([`nesting`]), so a larger bound is never reached.
+    // #[gamma::skip(expr.increment, reason = "the walk ends before the bound on its steps")]
+    let (depth, too_deep) = nesting(stream, bytes);
     if let Some(start) = too_deep {
         assert!(depth > NESTING_MAX, "a run is too deep only in a file that is");
         return Err(syn::Error::new(
@@ -62,7 +107,7 @@ pub(crate) fn parse_file(text: &str) -> syn::Result<syn::File> {
         ));
     }
     assert!(depth <= NESTING_MAX, "a file that is too deep has a run that is");
-    syn::parse_file(text)
+    Ok(())
 }
 
 /// The part of `text` that `syn::parse_file` parses as tokens: without a leading byte order
@@ -395,5 +440,57 @@ mod tests {
         }
         let original = format!("ignore! {{ {} }}", "()".repeat(10_000));
         assert!(refused(&original), "a chain of 10 000 calls in a macro is refused");
+    }
+
+    // Goal: the spanned parse and the parse of tokens refuse what `parse_file` refuses, with
+    // the depth named, and parse what it parses; the spanned parse reads a text with a byte
+    // order mark and counts its spans from the start of the text, the mark included.
+    #[test]
+    fn spanned_and_token_parses_share_the_bound() {
+        let over = format!("type T = {}u8{};\n", "V<".repeat(600), ">".repeat(600));
+        let deep = |refusal: Option<syn::Error>| {
+            refusal.is_some_and(|error| error.to_string().contains("levels deep"))
+        };
+        assert!(deep(super::parse_spanned(&over).err()), "the spanned parse refuses it");
+        let deep_tokens: proc_macro2::TokenStream = over.parse().expect("the type lexes");
+        assert!(deep(super::parse_tokens(deep_tokens).err()), "the parse of tokens refuses it");
+        let file = super::parse_spanned("\u{feff}fn main() {}").expect("a marked text parses");
+        let Some(syn::Item::Fn(main)) = file.items.first() else {
+            panic!("the text holds a function");
+        };
+        assert_eq!(main.sig.fn_token.span.start().column, 1, "the mark counts");
+        assert!(super::parse_spanned("fn a() { \"").is_err(), "a text that does not lex");
+        assert!(
+            super::parse_spanned("//!").is_ok(),
+            "an inner doc comment, whose walk the length bounds"
+        );
+        let fitting: proc_macro2::TokenStream = "fn a() {}\nfn b() {}".parse().expect("items");
+        let items = super::parse_tokens(fitting).map(|parsed| parsed.items.len());
+        assert_eq!(items.ok(), Some(2), "tokens that fit are read as items");
+    }
+
+    // Goal: each parse holds the depth limit itself: `parse_file`, the spanned parse and the
+    // parse of tokens each read a file that nests exactly [`NESTING_MAX`] levels, and refuse it
+    // one level deeper.
+    #[test]
+    fn every_parse_reads_the_limit_and_refuses_one_level_more() {
+        let negations = |levels: usize| format!("const C: bool = {}true;\n", "! ".repeat(levels));
+        let deepest = usize::try_from(NESTING_MAX).expect("the bound fits a usize");
+        let limit = (1..=deepest)
+            .map(negations)
+            .find(|text| depth(text) == NESTING_MAX)
+            .expect("a count of negations nests exactly to the limit");
+        let over = format!("const C: bool = ! {}", limit.trim_start_matches("const C: bool = "));
+        assert_eq!(depth(&over), NESTING_MAX + 1, "one negation more is one level more");
+        let tokens = |text: &str| -> proc_macro2::TokenStream { text.parse().expect("it lexes") };
+        let deep = |refusal: Option<syn::Error>| {
+            refusal.is_some_and(|error| error.to_string().contains("levels deep"))
+        };
+        assert!(parse_file(&limit).is_ok(), "parse_file reads the limit");
+        assert!(deep(parse_file(&over).err()), "parse_file refuses one level more");
+        assert!(super::parse_spanned(&limit).is_ok(), "the spanned parse reads the limit");
+        assert!(deep(super::parse_spanned(&over).err()), "and refuses one level more");
+        assert!(super::parse_tokens(tokens(&limit)).is_ok(), "the parse of tokens reads the limit");
+        assert!(deep(super::parse_tokens(tokens(&over)).err()), "and refuses one level more");
     }
 }

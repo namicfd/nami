@@ -19,6 +19,8 @@ fires crates/solver/src/snapshot.rs usize 7
 fires crates/solver/src/snapshot.rs usize 12
 fires home unbounded-parse 5
 fires home unbounded-parse 8
+fires home unbounded-parse 18
 fires xtask/src/snapshot.rs unbounded-parse 5
 fires xtask/src/snapshot.rs unbounded-parse 8
+fires xtask/src/snapshot.rs unbounded-parse 18
 passes home -

@@ -13,3 +13,7 @@ pub fn attributes(text: &str) -> Result<usize, syn::Error> {
     let file: syn::File = parse_str(text)?;
     Ok(file.attrs.len())
 }
+
+pub fn parses(text: &str) -> bool {
+    matches!(syn::parse_str::<_>(text), Ok(syn::File { .. }))
+}

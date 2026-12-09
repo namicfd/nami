@@ -133,8 +133,8 @@ pub fn parse_registry(text: &str) -> Result<Registry, String> {
 ///
 /// `syn::parse_file` strips a leading byte order mark or shebang line before it lexes, so its
 /// spans count from after it. So it only finds the shebang line, which rustc ignores, and
-/// `syn::parse_str` parses the blanked text: it skips a byte order mark but counts from the
-/// start of the text.
+/// [`nesting::parse_spanned`] parses the blanked text: it skips a byte order mark but counts
+/// from the start of the text.
 ///
 /// # Errors
 ///
@@ -142,7 +142,9 @@ pub fn parse_registry(text: &str) -> Result<Registry, String> {
 pub fn parse_spanned(text: &str) -> Result<(String, syn::File), syn::Error> {
     let shebang = nesting::parse_file(text)?.shebang;
     let spanned = blank_shebang(text, shebang.as_deref());
-    let file = syn::parse_str::<syn::File>(&spanned)?;
+    // `parse_file` accepted the text, and blanking its shebang line changes no token of it:
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "the blanked text parses as the text did")]
+    let file = nesting::parse_spanned(&spanned)?;
     assert_eq!(spanned.len(), text.len(), "the spanned text keeps every byte offset");
     Ok((spanned, file))
 }
