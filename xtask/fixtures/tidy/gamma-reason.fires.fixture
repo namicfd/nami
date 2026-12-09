@@ -12,3 +12,9 @@ pub fn sum(left: f64, right: f64) -> f64 {
 pub fn scale(flux: f64) -> f64 {
     flux * 2.0
 }
+
+/// Halves a flux.
+pub fn half(flux: f64) -> f64 {
+    // #[gamma::skip(arith, reason = "")]
+    flux / 2.0
+}

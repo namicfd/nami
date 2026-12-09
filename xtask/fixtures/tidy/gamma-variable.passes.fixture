@@ -1,9 +1,12 @@
 // path: crates/solver/tests/example.rs
-//! A test that checks the behaviour, whichever mutant is live.
+//! A test that checks the behaviour, whichever mutant is live. A comment may name
+//! `GAMMA_ACTIVE`, and a name that only starts like it is no variable of cargo-gamma's.
+
+const GAMMA_RAY_FLUX: u32 = 6;
 
 // Goal: the step conserves mass.
 #[test]
 fn step_conserves_mass() {
     let total: u32 = [1, 2, 3].iter().sum();
-    assert_eq!(total, 6, "the step conserves mass");
+    assert_eq!(total, GAMMA_RAY_FLUX, "the step conserves mass");
 }

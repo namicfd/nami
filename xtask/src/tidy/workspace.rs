@@ -6,10 +6,11 @@
 //! and tidy fixtures for snapshot drafts. The density's threshold and counting stay in the core
 //! (`assertions.rs`).
 //!
-//! Known limit of `gamma-variable`: it reads the names of cargo-gamma's variables as they are
-//! written, in a string literal or an identifier, so a name built at run time from parts, with
-//! `concat!` or `format!`, passes it. Only a deliberate act builds one, which review sees
-//! (ADR-20261202-1638).
+//! Known limits of `gamma-variable`: it reads the names of cargo-gamma's variables as they are
+//! written, in a string literal or an identifier. So these pass it: a name built at run time
+//! from parts, with `concat!` or `format!`; a name spelled with an escape, such as
+//! `"GAMMA\x5fACTIVE"`; and a filter over `env::vars()` by a prefix such as `GAMMA_`. Only a
+//! deliberate act writes any of them, which review sees (ADR-20261202-1638).
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -106,8 +107,12 @@ pub(crate) fn gamma_directives(text: &str) -> Vec<GammaDirective> {
 }
 
 /// The cargo-gamma directives in the tokens of one attribute, at any depth: each `gamma` that
-/// starts a path, first in its sequence or after a `,`, and that `::`, its arguments, a `,` or
-/// nothing follows. Each is on `line` if one is given, else on the line of its `gamma`.
+/// starts a path ([`starts_path`]) and that `::`, its arguments, a `,` or nothing follows. Each
+/// is on `line` if one is given, else on the line of its `gamma`.
+///
+/// This finds every directive that cargo-gamma 0.8.0 reads, and a few that it ignores, such as
+/// `#[cfg(gamma)]`, `gamma::value(..)` and a `cfg_attr` predicate `gamma::skip`: these count in
+/// the budget too, and `gamma-reason` asks them for a reason, which is stricter, not a gap.
 fn gamma_paths(attribute: TokenStream, line: Option<u32>) -> Vec<GammaDirective> {
     let mut found = Vec::new();
     for sequence in sequences(attribute) {
@@ -115,13 +120,11 @@ fn gamma_paths(attribute: TokenStream, line: Option<u32>) -> Vec<GammaDirective>
             let TokenTree::Ident(ident) = tree else {
                 continue;
             };
-            let before = index.checked_sub(1).and_then(|previous| sequence.get(previous));
             let after = sequence.get(index + 1);
-            let starts_path = before.is_none_or(|previous| is_punct(previous, ','));
             let is_path = after.is_none_or(|next| {
                 is_punct(next, ':') || is_punct(next, ',') || is_parenthesised(next)
             });
-            if ident != GAMMA || !starts_path || !is_path {
+            if ident != GAMMA || !starts_path(&sequence, index) || !is_path {
                 continue;
             }
             let located = u32::try_from(ident.span().start().line).expect("fewer than 2^32 lines");
@@ -138,14 +141,25 @@ fn gamma_paths(attribute: TokenStream, line: Option<u32>) -> Vec<GammaDirective>
     found
 }
 
+/// True if the tree at `index` of `sequence` starts a path: it comes first or after a `,`, or
+/// after a leading `::` that does, as in `#[::gamma::skip(..)]`, which cargo-gamma reads too.
+fn starts_path(sequence: &[TokenTree], index: usize) -> bool {
+    let back =
+        |offset: usize| index.checked_sub(offset).and_then(|position| sequence.get(position));
+    let opens = |tree: Option<&TokenTree>| tree.is_none_or(|previous| is_punct(previous, ','));
+    let is_colon = |tree: Option<&TokenTree>| tree.is_some_and(|previous| is_punct(previous, ':'));
+    let after_colons = is_colon(back(1)) && is_colon(back(2));
+    opens(back(1)) || after_colons && opens(back(3))
+}
+
 /// True if `tree` is a group in parentheses.
 fn is_parenthesised(tree: &TokenTree) -> bool {
     matches!(tree, TokenTree::Group(group) if group.delimiter() == Delimiter::Parenthesis)
 }
 
 /// True if `arguments`, a directive's group in parentheses, holds `reason = ` and a string at
-/// its top level. Any other tree, such as the `,` after a directive without arguments, holds
-/// none.
+/// its top level, plain or raw, that holds more than spaces. Any other tree, such as the `,`
+/// after a directive without arguments, holds none.
 fn gives_reason(arguments: &TokenTree) -> bool {
     let TokenTree::Group(group) = arguments else {
         return false;
@@ -157,7 +171,8 @@ fn gives_reason(arguments: &TokenTree) -> bool {
         };
         let value = literal.to_string();
         let is_string = value.starts_with('"') || value.starts_with('r');
-        name == REASON && is_punct(equals, '=') && is_string
+        let content = value.trim_start_matches('r').trim_matches('#').trim_matches('"');
+        name == REASON && is_punct(equals, '=') && is_string && !content.trim().is_empty()
     })
 }
 
@@ -172,7 +187,8 @@ pub(crate) fn gamma_reason_violations(path: &Path, text: &str) -> Vec<Violation>
     let violations: Vec<Violation> = unreasoned
         .map(|directive| Violation::new(path, directive.line, GAMMA_REASON, message))
         .collect();
-    assert!(violations.len() <= directives.len(), "at most one report per directive");
+    let in_order = violations.is_sorted_by_key(|violation| violation.line);
+    assert!(in_order, "the reports come in the order of the text");
     violations
 }
 
@@ -283,27 +299,31 @@ pub(crate) fn snapshot_draft_violation(relative: &Path) -> Violation {
 /// live and which it reaches (`ACTIVE_VAR` and `REACH_VAR` of cargo-gamma-rt 0.8.0).
 const GAMMA_VARIABLES: [&str; 2] = ["GAMMA_ACTIVE", "GAMMA_REACH"];
 
-/// The one file that may name [`GAMMA_VARIABLES`]: this one, which holds them and tests the
-/// rule that refuses them elsewhere.
+/// The file whose definition of [`GAMMA_VARIABLES`] may spell them: this one.
 const GAMMA_VARIABLES_HOME: &str = "xtask/src/tidy/workspace.rs";
 
-/// `gamma-variable`: no Rust source but [`GAMMA_VARIABLES_HOME`] names cargo-gamma's
-/// environment variables, in a string literal or an identifier, at any depth, macro bodies
-/// included (ADR-20261204-1926). A test that read them could tell each mutant from the
-/// baseline and fail on every mutant, so that each looks killed with nothing tested. Comments
-/// are not read, so a document may still name them. A file that does not lex yields nothing;
-/// the `parse` rule reports it.
+/// The name of the constant that spells cargo-gamma's variables.
+const GAMMA_VARIABLES_NAME: &str = "GAMMA_VARIABLES";
+
+/// `gamma-variable`: no Rust source names cargo-gamma's environment variables, in a string
+/// literal or an identifier, at any depth, macro bodies included (ADR-20261204-1926). A test
+/// that read them could tell each mutant from the baseline and fail on every mutant, so that
+/// each looks killed with nothing tested. Comments are not read, so a document may still name
+/// them. The one exception is the definition of [`GAMMA_VARIABLES`] in
+/// [`GAMMA_VARIABLES_HOME`] ([`gamma_variables_definition`]): this file's tests build their
+/// texts from that constant. A file that does not lex yields nothing; the `parse` rule
+/// reports it.
 pub(crate) fn gamma_variable_violations(path: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
-    if path == Path::new(GAMMA_VARIABLES_HOME) {
-        return violations;
-    }
     let Ok(stream) = text.parse::<TokenStream>() else {
         return violations;
     };
-    let message = "a Rust source names `GAMMA_ACTIVE` or `GAMMA_REACH`, cargo-gamma's \
-                   variables for the live mutant; a test that reads them can fail every mutant \
-                   without testing anything, so test the behaviour instead (ADR-20261204-1926)";
+    let definition = gamma_variables_definition(path, &stream);
+    let doc_texts = doc_texts(&stream);
+    let message = "a Rust source names one of cargo-gamma's variables for the live mutant, \
+                   `ACTIVE_VAR` and `REACH_VAR` of cargo-gamma-rt; a test that reads them can \
+                   fail every mutant without testing anything, so test the behaviour instead \
+                   (ADR-20261204-1926)";
     for sequence in sequences(stream) {
         for tree in &sequence {
             let (spelled, span) = match tree {
@@ -311,6 +331,10 @@ pub(crate) fn gamma_variable_violations(path: &Path, text: &str) -> Vec<Violatio
                 TokenTree::Literal(literal) => (literal.to_string(), literal.span()),
                 TokenTree::Group(_) | TokenTree::Punct(_) => continue,
             };
+            let start = (span.start().line, span.start().column);
+            if definition.contains(&start) || doc_texts.contains(&start) {
+                continue;
+            }
             if GAMMA_VARIABLES.iter().any(|variable| spelled.contains(variable)) {
                 let line = u32::try_from(span.start().line).expect("fewer than 2^32 lines");
                 violations.push(Violation::new(path, line, "gamma-variable", message));
@@ -320,6 +344,61 @@ pub(crate) fn gamma_variable_violations(path: &Path, text: &str) -> Vec<Violatio
     violations.sort_by_key(|violation| violation.line);
     assert!(violations.iter().all(|violation| violation.line >= 1), "lines count from 1");
     violations
+}
+
+/// The positions, line and column, of the texts of the doc comments in `stream`, at any
+/// depth. The lexer turns a doc comment into the attribute `#[doc = "..."]` or
+/// `#![doc = "..."]`: its text is the literal that makes up the attribute with `doc` and `=`
+/// and nothing else. So doc comments are not read, as other comments are not, and neither is
+/// such an attribute written out; a `doc = ".."` anywhere else, such as in a `let`, is read.
+fn doc_texts(stream: &TokenStream) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    for sequence in sequences(stream.clone()) {
+        for attribute in attributes(&sequence) {
+            let trees: Vec<TokenTree> = attribute.stream().into_iter().collect();
+            if let [TokenTree::Ident(name), equals, TokenTree::Literal(text)] = trees.as_slice()
+                && name == "doc"
+                && is_punct(equals, '=')
+            {
+                found.push((text.span().start().line, text.span().start().column));
+            }
+        }
+    }
+    assert!(found.iter().all(|&(line, _)| line >= 1), "lines count from 1");
+    found
+}
+
+/// The positions, line and column, of the literals inside the value of the top-level item
+/// `const GAMMA_VARIABLES: .. = [..];` of `stream`, if `path` is [`GAMMA_VARIABLES_HOME`]: the
+/// one place that may spell cargo-gamma's variables. Any other file has none, even one that
+/// defines a constant of that name.
+fn gamma_variables_definition(path: &Path, stream: &TokenStream) -> Vec<(usize, usize)> {
+    if path != Path::new(GAMMA_VARIABLES_HOME) {
+        return Vec::new();
+    }
+    let top: Vec<TokenTree> = stream.clone().into_iter().collect();
+    let Some(start) = top.windows(2).position(|pair| {
+        matches!(pair, [TokenTree::Ident(keyword), TokenTree::Ident(name)]
+            if keyword == "const" && name == GAMMA_VARIABLES_NAME)
+    }) else {
+        return Vec::new();
+    };
+    let item = top.get(start..).unwrap_or_default();
+    let value = item.iter().skip_while(|tree| !is_punct(tree, '=')).nth(1);
+    let Some(TokenTree::Group(group)) = value else {
+        return Vec::new();
+    };
+    let positions: Vec<(usize, usize)> = group
+        .stream()
+        .into_iter()
+        .filter_map(|tree| match tree {
+            TokenTree::Literal(literal) => Some(literal.span().start()),
+            TokenTree::Group(_) | TokenTree::Ident(_) | TokenTree::Punct(_) => None,
+        })
+        .map(|location| (location.line, location.column))
+        .collect();
+    assert!(positions.len() <= GAMMA_VARIABLES.len(), "the constant holds the variables");
+    positions
 }
 
 /// The count of suppressions, `#[expect]` and cargo-gamma directives, must equal the budget:
@@ -819,6 +898,12 @@ mod tests {
         assert_eq!(found(trailing), [(1, true)], "a comment after code");
         let two = "// #[gamma::skip(a, reason = \"x\")] #[gamma::skip(b)]\nfn a() {}";
         assert_eq!(found(two), [(1, true), (1, false)], "each attribute of a comment");
+        let commented = "//// #[gamma::skip(arith)]\nfn a() {}\n//* #[gamma::skip(arith)]\n\
+                         fn b() {}\n//! #[gamma::skip(arith)] //\n//!/ #[gamma::skip(arith)]";
+        assert_eq!(found(commented), [(1, false), (3, false)], "`////` and `//*`, not `//!`");
+        let rooted =
+            "#[::gamma::skip(arith)]\nfn a() {}\n#[cfg_attr(test, ::gamma::skip)]\nfn b() {}";
+        assert_eq!(found(rooted), [(1, false), (3, false)], "a leading `::`");
         assert_eq!(found("// #[gamma::skip(\"]\nfn a() {}"), [(1, false)], "a comment that fails");
         assert_eq!(expect_count(two), 2, "each directive counts in the budget");
     }
@@ -841,11 +926,22 @@ mod tests {
         for text in none {
             assert_eq!(super::gamma_directives(text), [], "no directive in {text}");
         }
+        for path_inside in ["#[crate::gamma::skip]\nfn a() {}", "#[a::b(::gamma::skip)]\nfn a() {}"]
+        {
+            let found = super::gamma_directives(path_inside);
+            assert_eq!(found.len(), usize::from(path_inside.contains("a::b")), "{path_inside}");
+        }
         let no_string = super::gamma_directives("#[gamma::skip(reason = 1)]\nfn a() {}");
         assert_eq!(no_string.len(), 1, "a directive whose reason is no string");
         assert!(!no_string[0].has_reason, "a reason is a string");
         let nested = super::gamma_directives("#[gamma::skip(all(reason = \"x\"))]\nfn a() {}");
         assert!(!nested[0].has_reason, "the reason sits at the top level of the arguments");
+        for empty in ["\"\"", "\"  \"", "r\"\"", "r#\"\"#"] {
+            let text = format!("// #[gamma::skip(arith, reason = {empty})]\nfn a() {{}}");
+            assert!(!super::gamma_directives(&text)[0].has_reason, "an empty reason: {empty}");
+        }
+        let raw = super::gamma_directives("// #[gamma::skip(reason = r#\"x\"#)]\nfn a() {}");
+        assert!(raw[0].has_reason, "a raw string with hashes is a reason");
     }
 
     // Goal: `gamma-reason` reports each directive without a reason on its line, and nothing
@@ -860,18 +956,32 @@ mod tests {
         assert!(violations.iter().all(|violation| violation.rule == "gamma-reason"), "the rule");
     }
 
-    // Goal: `gamma-variable` reports cargo-gamma's variables in a string, an identifier and a
-    // macro body, each on its line, but not in a comment, nor in the file that holds them.
+    // Goal: `gamma-variable` reports cargo-gamma's variables in a string, an identifier, a
+    // macro body and a `let doc = ..`, each on its line, but not in a comment, a doc comment or
+    // a `#[doc = ..]`, nor in the definition of
+    // `GAMMA_VARIABLES` in this file, while the rest of this file is read. The texts are built
+    // from that constant, which is the one place that spells the names.
     #[test]
     fn gamma_variables_are_reported_outside_comments() {
-        let text = "// GAMMA_ACTIVE in a comment.\nfn a() { let _x = env::var(\"GAMMA_ACTIVE\"); }\
-                    \nconst GAMMA_REACH_NAME: u8 = 0;\nfn b() { m!(\"x GAMMA_REACH\"); }";
+        let [active, reach] = super::GAMMA_VARIABLES;
+        let text = format!(
+            "// {active} in a comment.\nfn a() {{ let _x = env::var(\"{active}\"); }}\n\
+             const {reach}_NAME: u8 = 0;\nfn b() {{ m!(\"x {reach}\"); }}\n/// {active} in a doc.\n\
+             //! {reach} in an inner doc.\n#[doc = \"{active}\"]\nfn c() {{}}\n\
+             fn d() {{ let doc = \"{active}\"; }}"
+        );
         let path = Path::new("xtask/tests/example.rs");
-        let violations = super::gamma_variable_violations(path, text);
-        let lines: Vec<u32> = violations.iter().map(|violation| violation.line).collect();
-        assert_eq!(lines, [2, 3, 4], "a string, an identifier and a macro body");
+        let lines = |file: &Path, source: &str| -> Vec<u32> {
+            let violations = super::gamma_variable_violations(file, source);
+            violations.iter().map(|violation| violation.line).collect()
+        };
+        let expected = [2, 3, 4, 9];
+        assert_eq!(lines(path, &text), expected, "a string, an identifier, a macro, a `let doc`");
         let home = Path::new("xtask/src/tidy/workspace.rs");
-        assert_eq!(super::gamma_variable_violations(home, text), [], "the file that holds them");
+        assert_eq!(lines(home, &text), expected, "the rest of the home is read");
+        let definition = format!("const GAMMA_VARIABLES: [&str; 2] = [\"{active}\", \"{reach}\"];");
+        assert_eq!(lines(home, &definition), Vec::<u32>::new(), "the definition in the home");
+        assert_eq!(lines(path, &definition), [1, 1], "a definition anywhere else");
     }
 
     // Goal: unreviewed insta snapshots are recognised by their extension.

@@ -538,6 +538,8 @@ mod tests {
             "xtask/expect-budget.txt:1: only 7 suppressions, `#[expect]` and cargo-gamma \
              directives, remain",
             "xtask/expect-budget.txt:1: the budget file must contain a single",
+            "xtask/expect-budget.txt:1: 8 suppressions, `#[expect]` and cargo-gamma \
+             directives, but the budget is 7",
         ];
         let density = messages.iter().filter(|message| message.starts_with("crates/")).count();
         assert_eq!(density, 3, "only the three thin crates fall short: {messages:#?}");
