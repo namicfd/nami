@@ -1,6 +1,6 @@
 // path: xtask/src/example.rs
 //! Callbacks last: one or several, of every form, after the receiver and the other parameters.
-//! An implementation of a trait keeps the trait's order.
+//! An implementation of a trait keeps the trait's order. An alias is read through.
 
 use other::Fold;
 
@@ -29,4 +29,11 @@ impl Fold for Cells {
 
 fn scaled(factor: u32, values: &[u32]) -> Vec<u32> {
     values.iter().map(|value| value * factor).collect()
+}
+
+type Report = fn(&str);
+type Count = u32;
+
+fn tally(count: Count, report: Report) {
+    report(&count.to_string());
 }

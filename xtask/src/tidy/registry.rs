@@ -284,15 +284,19 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "A parameter that is a callback comes after every parameter that is not.",
         detail: "A callback is a parameter whose type is a function pointer, an `impl` or `dyn` \
-                 `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function, of its \
-                 `impl` block or of its trait that one of those bounds inline or in a `where` \
-                 clause, behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`. \
-                 Reads free functions, inherent methods and a trait's own methods, in every \
-                 crate and in tests, `lints/ui/` included, but not the methods of an \
-                 `impl Trait for Type` block, whose trait chose the order. Reports the first \
-                 callback that a later parameter that is not a callback follows; several \
-                 callbacks at the end are fine. Does not see a callback inside another type \
-                 (`Vec<fn()>`), or behind a type alias or a trait other than the three.",
+                 `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function, of its `impl` \
+                 block or of its trait that one of those bounds inline or in a `where` clause, \
+                 behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`, and through the \
+                 type aliases that the file declares outside function bodies, seven wrappers and \
+                 aliases deep at most. Reads free functions, inherent methods and a trait's own \
+                 methods, in every crate and in tests, `lints/ui/` included, but not the methods \
+                 of an `impl Trait for Type` block, whose trait chose the order. Reports the first \
+                 callback that a later parameter that is not a callback follows; several callbacks \
+                 at the end are fine. Does not see a callback inside another type (`Vec<fn()>`), \
+                 or behind a trait other than the three. Known limits: a type alias declared in \
+                 another file, or imported, is not resolved, because the rule reads one file; a \
+                 generic parameter that no callback trait bounds but that shares the name of one \
+                 of the file's aliases of a callback is read as the alias, and reported.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {

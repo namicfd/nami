@@ -17,6 +17,7 @@
 //! declare (`make_fn!(tmp)` with `fn $name() {}`) is read as a use, not as a declaration, by
 //! `abbreviation` and `qualifier-last` (ADR-20261204-1501, point 4).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::{cmp, mem};
 
@@ -30,7 +31,7 @@ use syn::visit::{self, Visit};
 use syn::{Attribute, Block, Expr, Signature, Type, UseTree, Visibility};
 
 use super::registry::{self, MACRO_BANS, NAME_BANS, PATH_BANS};
-use super::{Scope, Violation, assertions, tokens};
+use super::{Scope, Violation, assertions, tokens, types};
 
 /// Hard limit on physical lines per function, closures included (`TIGER_STYLE.md`).
 const FUNCTION_LINES_MAX: u32 = 70;
@@ -2282,17 +2283,6 @@ const QUALIFIERS: [(&str, &str); 11] = [
 /// clippy's `allow-renamed-params-for`).
 const PARAMETER_NAMING_TRAITS: [&str; 4] = ["From", "FromStr", "TryFrom", "Visit"];
 
-/// The traits that make a parameter a callback, by the last segment of their path.
-const CALLBACK_TRAITS: [&str; 3] = ["Fn", "FnMut", "FnOnce"];
-
-/// The types that hold a callback for a parameter, by the last segment of their path: a
-/// parameter of type `Option<fn()>` or `Arc<dyn Fn()>` is a callback.
-const CALLBACK_WRAPPER_TYPES: [&str; 4] = ["Arc", "Box", "Option", "Rc"];
-
-/// Upper bound on the wrappers (`&`, `(..)` and [`CALLBACK_WRAPPER_TYPES`]) peeled off a
-/// parameter's type to find a callback, so the walk is bounded.
-const CALLBACK_WRAPPERS_MAX: u32 = 8;
-
 /// What kind of item a declared name names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NameKind {
@@ -2348,6 +2338,7 @@ struct ParameterList {
 fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     let path = visitor.path;
     let mut finder = NameFinder {
+        aliases: types::file_aliases(file),
         names: Vec::new(),
         lists: Vec::new(),
         impl_block: ImplBlock::Inherent,
@@ -2483,91 +2474,6 @@ fn parameter_label(pattern: &syn::Pat, position: usize) -> String {
     }
 }
 
-/// True if `bounds` hold a callback trait: `Fn`, `FnMut` or `FnOnce`.
-fn has_callback_bound<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBound>) -> bool {
-    bounds.into_iter().any(|bound| {
-        let syn::TypeParamBound::Trait(traits) = bound else {
-            return false;
-        };
-        let last = traits.path.segments.last();
-        last.is_some_and(|segment| CALLBACK_TRAITS.iter().any(|name| segment.ident == name))
-    })
-}
-
-/// The names that a callback trait bounds in `generics`, a function's, an `impl` block's or a
-/// trait's: its type parameters bounded inline, and any single-name type that its `where`
-/// clause bounds, such as an `impl` block's parameter in a method's `where` clause.
-fn callback_generics(generics: &syn::Generics) -> Vec<Ident> {
-    let mut found = Vec::new();
-    for parameter in generics.type_params() {
-        if has_callback_bound(&parameter.bounds) {
-            found.push(parameter.ident.clone());
-        }
-    }
-    let predicates = generics.where_clause.iter().flat_map(|clause| &clause.predicates);
-    for predicate in predicates {
-        if let syn::WherePredicate::Type(typed) = predicate
-            && let Type::Path(bounded) = &typed.bounded_ty
-            && let Some(ident) = bounded.path.get_ident()
-            && has_callback_bound(&typed.bounds)
-        {
-            found.push(ident.clone());
-        }
-    }
-    found
-}
-
-/// True if `written` is a callback: a function pointer, an `impl` or `dyn` callback trait, or a
-/// generic parameter among `generics`, behind references, parentheses and
-/// [`CALLBACK_WRAPPER_TYPES`], up to [`CALLBACK_WRAPPERS_MAX`] of them.
-fn is_callback(written: &Type, generics: &[Ident]) -> bool {
-    let mut current = written;
-    for _ in 0..CALLBACK_WRAPPERS_MAX {
-        match unwrapped(current) {
-            Some(inner) => current = inner,
-            None => return is_callback_type(current, generics),
-        }
-    }
-    false
-}
-
-/// The type that `written` wraps, if it is a reference, a parenthesized type or one of
-/// [`CALLBACK_WRAPPER_TYPES`] with a type argument.
-fn unwrapped(written: &Type) -> Option<&Type> {
-    if let Type::Reference(reference) = written {
-        Some(&reference.elem)
-    } else if let Type::Paren(inner) = written {
-        Some(&inner.elem)
-    } else if let Type::Path(path) = written {
-        let last = path.path.segments.last();
-        let segment = last.filter(|segment| {
-            CALLBACK_WRAPPER_TYPES.iter().any(|wrapper| segment.ident == wrapper)
-        })?;
-        let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
-            return None;
-        };
-        arguments.args.iter().find_map(|argument| {
-            if let syn::GenericArgument::Type(inner) = argument { Some(inner) } else { None }
-        })
-    } else {
-        None
-    }
-}
-
-/// True if `written`, unwrapped, is a callback: a function pointer, an `impl` or `dyn` callback
-/// trait, or one of the generic parameters `generics`.
-fn is_callback_type(written: &Type, generics: &[Ident]) -> bool {
-    if let Type::ImplTrait(implemented) = written {
-        has_callback_bound(&implemented.bounds)
-    } else if let Type::TraitObject(object) = written {
-        has_callback_bound(&object.bounds)
-    } else if let Type::Path(path) = written {
-        path.path.get_ident().is_some_and(|ident| generics.contains(ident))
-    } else {
-        matches!(written, Type::FnPtr(_))
-    }
-}
-
 /// The kind of the `impl` block `node`: inherent, or of a trait that names its methods'
 /// parameters or not.
 fn impl_block_of(node: &syn::ItemImpl) -> ImplBlock {
@@ -2581,7 +2487,10 @@ fn impl_block_of(node: &syn::ItemImpl) -> ImplBlock {
 }
 
 /// Collects the names that a file declares and the parameter lists that it chose.
-struct NameFinder {
+struct NameFinder<'file> {
+    /// The type aliases that the file declares, by name: a parameter's type is read through them
+    /// for a callback.
+    aliases: BTreeMap<String, &'file Type>,
     /// The names, in the order the walk finds them.
     names: Vec<DeclaredName>,
     /// The parameter lists of the functions whose signatures the code chose.
@@ -2609,7 +2518,7 @@ enum ImplBlock {
     TraitNamingNoParameters,
 }
 
-impl NameFinder {
+impl NameFinder<'_> {
     /// Records `ident` as a name of `kind` that `chooser` chose.
     fn declare(&mut self, ident: &Ident, kind: NameKind, chooser: Chooser) {
         self.names.push(DeclaredName { ident: ident.clone(), kind, chooser });
@@ -2638,7 +2547,7 @@ impl NameFinder {
         parameter_chooser: Chooser,
     ) {
         self.declare(&signature.ident, NameKind::Function, name_chooser);
-        let mut generics = callback_generics(&signature.generics);
+        let mut generics = types::callback_generics(&signature.generics);
         generics.extend(self.impl_callback_generics.iter().cloned());
         let mut parameters = Vec::new();
         let typed = signature.inputs.iter().filter_map(|input| {
@@ -2648,7 +2557,8 @@ impl NameFinder {
             self.declare_bindings(&parameter.pat, parameter_chooser);
             let label = parameter_label(&parameter.pat, index + 1);
             let line = line_of(parameter.pat.span());
-            parameters.push((label, line, is_callback(&parameter.ty, &generics)));
+            let is_callback = types::is_callback(&parameter.ty, &generics, &self.aliases);
+            parameters.push((label, line, is_callback));
         }
         if name_chooser != Chooser::Trait {
             self.lists.push(ParameterList { function: signature.ident.to_string(), parameters });
@@ -2677,7 +2587,7 @@ impl NameFinder {
     }
 }
 
-impl<'ast> Visit<'ast> for NameFinder {
+impl<'ast> Visit<'ast> for NameFinder<'_> {
     fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
         let is_test = has_attribute(&node.attrs, "test");
         let name_chooser = if is_test { Chooser::Test } else { Chooser::Code };
@@ -2705,8 +2615,10 @@ impl<'ast> Visit<'ast> for NameFinder {
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
         self.visit_generics(&node.generics);
         let outer = mem::replace(&mut self.impl_block, impl_block_of(node));
-        let outer_generics =
-            mem::replace(&mut self.impl_callback_generics, callback_generics(&node.generics));
+        let outer_generics = mem::replace(
+            &mut self.impl_callback_generics,
+            types::callback_generics(&node.generics),
+        );
         for item in &node.items {
             self.visit_impl_item(item);
         }
@@ -2796,8 +2708,10 @@ impl<'ast> Visit<'ast> for NameFinder {
     fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
         self.declare(&node.ident, NameKind::Other, Chooser::Code);
         // A trait's methods may name its generic parameters, as an `impl` block's methods do.
-        let outer_generics =
-            mem::replace(&mut self.impl_callback_generics, callback_generics(&node.generics));
+        let outer_generics = mem::replace(
+            &mut self.impl_callback_generics,
+            types::callback_generics(&node.generics),
+        );
         visit::visit_item_trait(self, node);
         self.impl_callback_generics = outer_generics;
     }
@@ -2932,7 +2846,7 @@ fn visibility_fragments(tokens: &proc_macro2::TokenStream) -> Option<Vec<String>
 /// The comma-separated expressions of a macro call such as `assert!(a, "b")`.
 type MacroArguments = Punctuated<Expr, Comma>;
 
-impl NameFinder {
+impl NameFinder<'_> {
     /// Reads the bindings of a `matches!` call's pattern, and its scrutinee and guard.
     fn visit_matches(&mut self, arguments: &MatchesArguments) {
         self.visit_expr(&arguments.scrutinee);
@@ -4663,6 +4577,37 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert!(messages[0].contains("`visit` of `walk` comes before parameter 2"), "{messages:?}");
         let named = naming_messages("fn walk(visit: fn(), depth: u32) {}");
         assert!(named[0].contains("before `depth`"), "{named:?}");
+    }
+
+    // Goal: `callbacks-last` reads a parameter's type through the type aliases that the file
+    // declares, outside function bodies, with generic arguments, through other aliases and
+    // wrappers, in a bounded walk; an alias of a type that is no callback is none.
+    #[test]
+    fn callbacks_last_rule_reads_the_file_s_aliases() {
+        let fires = |text: &str| naming_at("xtask/src/example.rs", text);
+        let second = [("callbacks-last", 2)];
+        let boxed = "type Visit = Box<dyn Fn(u32)>;\nfn walk(visit: Visit, depth: u32) {}";
+        assert_eq!(fires(boxed), second, "the issue's alias of a boxed callback");
+        let generic = "type Visit<T> = fn(T);\nfn walk(visit: Visit<u32>, depth: u32) {}";
+        assert_eq!(fires(generic), second, "an alias with generic arguments");
+        let wrapped = "type Visit = fn();\nfn walk(visit: Option<&Visit>, depth: u32) {}";
+        assert_eq!(fires(wrapped), second, "an alias inside wrappers");
+        let nested = "mod m { pub type Visit = fn(); }\nfn walk(visit: Visit, depth: u32) {}";
+        assert_eq!(fires(nested), second, "an alias declared in an inline module");
+        let chained = "type Inner = dyn FnMut();\ntype Visit = &'static Inner;\n\
+                       fn walk(visit: Visit, depth: u32) {}";
+        assert_eq!(fires(chained), [("callbacks-last", 3)], "an alias of an alias");
+        let none: [(&str, u32); 0] = [];
+        let count = "type Count = u32;\nfn walk(count: Count, visit: fn()) {}";
+        assert_eq!(fires(count), none, "an alias of a type that is no callback");
+        let last = "type Visit = fn();\nfn walk(depth: u32, visit: Visit) {}";
+        assert_eq!(fires(last), none, "an aliased callback that comes last");
+        let local = "fn walk() { type Visit = fn(); }\nfn run(visit: Visit, depth: u32) {}";
+        assert_eq!(fires(local), none, "an alias inside a body is local to it");
+        let cycle = "type First = Second;\ntype Second = First;\nfn walk(a: First, b: u32) {}";
+        assert_eq!(fires(cycle), none, "aliases that name each other end the bounded walk");
+        let deep = "type Visit = &&&&&&&fn();\nfn walk(visit: Visit, depth: u32) {}";
+        assert_eq!(fires(deep), none, "the aliases count toward the bound on wrappers");
     }
 
     // Goal: the abbreviations are tidy's alone. `clippy.toml` configures no `disallowed-names`,
