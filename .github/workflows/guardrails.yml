@@ -237,7 +237,9 @@ jobs:
       # A network failure of the upload is retried once, after a pause (ADR-0009: infrastructure
       # failures are retried automatically and once). The action does not say why it failed, so
       # any failure is retried; one that is not transient fails the retry too, and the job with
-      # it. The retry overwrites what a failed first attempt may have left under the name.
+      # it, except a clash with an artifact of the same name, whatever left it (a failed first
+      # attempt, or an earlier upload): the retry overwrites that artifact, so the clash fails
+      # the first attempt and not the retry.
       - uses: actions/upload-artifact@v7
         id: upload
         if: always()
@@ -253,7 +255,8 @@ jobs:
       - name: Pause before the one retry of the upload
         if: always() && steps.upload.outcome == 'failure'
         run: sleep 30
-      - uses: actions/upload-artifact@v7
+      - name: Upload the observations (retry)
+        uses: actions/upload-artifact@v7
         if: always() && steps.upload.outcome == 'failure'
         with:
           name: ratchet-observations
@@ -323,7 +326,8 @@ jobs:
       - name: Pause before the one retry of the download
         if: steps.download.outcome == 'failure'
         run: sleep 30
-      - uses: actions/download-artifact@v8
+      - name: Download the observations (retry)
+        uses: actions/download-artifact@v8
         if: steps.download.outcome == 'failure'
         continue-on-error: true
         with:
