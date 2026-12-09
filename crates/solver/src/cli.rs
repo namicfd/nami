@@ -379,6 +379,8 @@ where
 #[must_use]
 pub fn schema_holds_cli_keys(schema: &[Key]) -> bool {
     assert!(!schema.is_empty(), "a schema has keys");
+    // The keys are constants that share no name, so `any` finds what `all` does:
+    // #[gamma::skip(iter.all_to_any, reason = "the constant keys share no name")]
     let distinct =
         CLI_KEYS.iter().all(|key| SOLVER_KEYS.iter().all(|solver| solver.name != key.name));
     assert!(distinct, "the command line reads keys of its own, not the solver's");
@@ -608,8 +610,14 @@ fn arguments_parse<'text>(arguments: &[&'text str]) -> Result<Arguments<'text>, 
     let mut overrides = Vec::new();
     let mut allow_different_build = false;
     let mut remaining = rest.iter();
-    for _ in 0..rest.len() {
+    // A `--set` reads two arguments, so the passes can outlast them; a pass after the last
+    // argument breaks, and so would one more:
+    // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "it breaks first")]
+    let passes = 0..rest.len();
+    for _ in passes {
         let Some(&argument) = remaining.next() else {
+            // Every later pass finds no argument either, so going on changes nothing:
+            // #[gamma::skip(loop.break_to_continue, reason = "no argument is left")]
             break;
         };
         match argument {
@@ -707,6 +715,7 @@ fn path_set(path: &mut String, directory: &str, name: fmt::Arguments<'_>) {
 /// Writes the path of the output numbered `number` in `directory` into `path`: its name is
 /// [`OUTPUT_PREFIX`], the number in at least five digits, and [`OUTPUT_SUFFIX`].
 fn output_path_set(path: &mut String, directory: &str, number: u32) {
+    // #[gamma::skip(call_result.default, reason = "path_set returns nothing")]
     path_set(path, directory, format_args!("{OUTPUT_PREFIX}{number:05}{OUTPUT_SUFFIX}"));
     assert!(path.ends_with(OUTPUT_SUFFIX), "an output's name ends with its suffix: {path}");
     assert!(path.len() > directory.len() + OUTPUT_PREFIX.len(), "the name follows the directory");
@@ -760,16 +769,27 @@ impl Intervals {
     /// The output times grow with the number, and the largest number's time is the end time, so
     /// a binary search over the numbers finds it in 32 halvings.
     fn output_first_where<Holds: Fn(f64) -> bool>(self, end: f64, holds: Holds) -> u32 {
+        // `u32::MAX` is past the end time's number too, and 32 halvings still narrow its range:
+        // #[gamma::skip(arith.sub_to_div, literal.int_decrement, reason = "u32::MAX works too")]
         let (mut low, mut high) = (0_u32, OUTPUTS_MAX - 1);
-        let last = self.output_time(high, end);
+        let time_of = |number: u32| self.output_time(number, end);
+        // A later number's time is the end time too:
+        // #[gamma::skip(expr.increment, reason = "a later number's time is the end time too")]
+        let last = time_of(high);
         assert_eq!(last.to_bits(), end.to_bits(), "init leaves the end time's output below");
         assert!(holds(last), "the condition holds of the end time");
-        for _ in 0..u32::BITS {
+        // A pass once `low` meets `high` keeps them, as `holds` holds of `high`'s time:
+        // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "it keeps them")]
+        let halvings = 0..u32::BITS;
+        for _ in halvings {
+            // Once `low` meets `high`, a pass keeps them, so the break only saves passes:
+            // #[gamma::skip(cond.always_false, reason = "a pass keeps low and high")]
+            // #[gamma::skip(loop.break_to_continue, loop.delete_break, reason = "the same")]
             if low == high {
                 break;
             }
             let middle = low + (high - low).div_euclid(2);
-            if holds(self.output_time(middle, end)) {
+            if holds(time_of(middle)) {
                 high = middle;
             } else {
                 low = middle + 1;
@@ -777,7 +797,7 @@ impl Intervals {
         }
         assert_eq!(low, high, "the search ends within 32 halvings");
         assert!(
-            low == 0 || !holds(self.output_time(low - 1, end)),
+            low == 0 || !holds(time_of(low - 1)),
             "the condition does not hold of the output before"
         );
         low
@@ -801,6 +821,8 @@ fn interior_span(extent: AxisExtent) -> Range<u32> {
 /// block's order, x fastest.
 fn interior_gather(block: &Block<'_>, variable: VariableIndex, cells: &mut [f64]) {
     let extents = block.layout().shape().extents();
+    // Only the product of the counts is read, which their order does not change:
+    // #[gamma::skip(collection.reverse_array, reason = "only their product is read")]
     let interior_cells =
         [extents.row, extents.along_y, extents.along_z].map(|axis| axis.interior.value());
     let count = interior_cells.iter().product::<u32>();
@@ -1264,12 +1286,17 @@ fn echo(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use base::index::{CellCount, CellIndex};
+    use base::rows::{AxisExtent, Extents, VariableCount};
+
     use super::{
         Command, CommandReason, DIAGNOSTICS_NAME, Intervals, KEY_DIAGNOSTICS_INTERVAL,
-        KEY_OUTPUT_INTERVAL, OUTPUT_NAME_LONGEST, PATH_BYTES, Times, arguments_parse,
-        checkpoint_number, output_path_set,
+        KEY_OUTPUT_INTERVAL, OUTPUT_NAME_LONGEST, OUTPUTS_MAX, PATH_BYTES, Times, arguments_parse,
+        blocks_text, checkpoint_number, echo, interior_span, intervals_read, key_changed,
+        output_path_set, path_set, schema_holds_cli_keys,
     };
-    use crate::config::{Config, Input, Key};
+    use crate::config::{Config, Input, Key, Kind};
+    use crate::output::BlockLayout;
     use crate::time_loop::{
         KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
         KEY_OUTPUT_DIRECTORY, OUTPUT_DIRECTORY_BYTES_LIMIT, OUTPUT_NAME_BYTES_MAX,
@@ -1355,8 +1382,9 @@ mod tests {
     // the usage.
     #[test]
     fn malformed_arguments_are_usage_errors() {
-        let cases: [(&[&str], &str); 11] = [
+        let cases: [(&[&str], &str); 12] = [
             (&[], "no command"),
+            (&["check", "a.toml", "b.toml"], "a second configuration `b.toml`"),
             (&["resume", "a.toml"], "unknown command `resume`"),
             (&["run"], "no configuration file"),
             (&["run", ""], "no configuration file"),
@@ -1446,5 +1474,217 @@ mod tests {
             let expected = format!("c.nami: {problem}; the file is damaged, write it again");
             assert_eq!(&*error.message, expected, "{time}: the message");
         }
+    }
+
+    /// The text of a configuration of [`SCHEMA`] whose end time, output interval and
+    /// diagnostics interval are the TOML values `end`, `output` and `diagnostics`.
+    fn config_text(end: &str, output: &str, diagnostics: &str) -> String {
+        assert!(!end.is_empty(), "the end time is written");
+        assert!(!output.is_empty(), "the output interval is written");
+        let text = format!(
+            "[mesh]\ncells_x = 32\ncells_y = 1\ncells_z = 1\n\n[time]\ncourant = 0.45\n\
+             end = {end}\n\n[memory]\nbudget_bytes = 1048576\n\n[output]\ndirectory = \"out\"\n\
+             time_interval = {output}\n\n[diagnostics]\nstep_interval = {diagnostics}\n"
+        );
+        text
+    }
+
+    /// The configuration of [`config_text`], parsed.
+    fn config_with(end: &str, output: &str, diagnostics: &str) -> Config {
+        let text = config_text(end, output, diagnostics);
+        let input = Input { file: "c.nami", text: &text, overrides: &[] };
+        Config::parse(input, &SCHEMA).expect("the configuration parses")
+    }
+
+    // Goal: a schema holds the command line's keys only when it lists both, each with its kind.
+    #[test]
+    fn a_schema_holds_the_cli_keys_only_with_both_and_their_kinds() {
+        assert!(schema_holds_cli_keys(&SCHEMA), "the test schema lists both");
+        for missing in [KEY_OUTPUT_INTERVAL, KEY_DIAGNOSTICS_INTERVAL] {
+            let without: Vec<Key> = SCHEMA.into_iter().filter(|key| *key != missing).collect();
+            assert!(!schema_holds_cli_keys(&without), "{} is missing", missing.name);
+        }
+        let retyped = SCHEMA.map(|key| {
+            if key == KEY_OUTPUT_INTERVAL { Key { kind: Kind::Integer, ..key } } else { key }
+        });
+        assert!(!schema_holds_cli_keys(&retyped), "the output interval is an integer");
+    }
+
+    // Goal: a recorded end time that is not positive, or a recorded output interval that is
+    // refused, is a damaged checkpoint, a `Read` error that names the file and says why.
+    #[test]
+    fn a_checkpoint_with_a_refused_schedule_is_damaged() {
+        let cases = [
+            (config_with("0.0", "0.1", "1"), "its time.end = 0e0 is not positive"),
+            (
+                config_with("0.25", "0.0", "1"),
+                "output.time_interval = 0 is not positive; set the simulation time between \
+                 outputs, above 0",
+            ),
+        ];
+        for (recorded, problem) in cases {
+            let error = checkpoint_number(&recorded, 0.0, "c.nami").expect_err("it is damaged");
+            assert_eq!(error.reason, CommandReason::Read, "{problem}: a damaged file");
+            let expected = format!("c.nami: {problem}; the file is damaged, write it again");
+            assert_eq!(&*error.message, expected, "the message");
+        }
+    }
+
+    // Goal: the output interval may fit at most `OUTPUTS_MAX - 2` times in the end time, and
+    // the diagnostics interval is from 1 to `u32::MAX`; a refusal names the key and the fix.
+    #[test]
+    fn intervals_are_read_up_to_their_bounds() {
+        let most = f64::from(OUTPUTS_MAX - 2);
+        let read = |output: &str, diagnostics: &str, end: f64| {
+            intervals_read(&config_with("1.0", output, diagnostics), end)
+        };
+        let fitting = read("2.0", "1", 2.0 * most).expect("the most intervals fit");
+        assert_eq!(fitting.output_time_interval.to_bits(), 2.0_f64.to_bits(), "the output's");
+        assert_eq!(fitting.diagnostics_step_interval, 1, "the least diagnostics interval");
+        let widest = read("2.0", "4294967295", 1.0).expect("the widest diagnostics interval");
+        assert_eq!(widest.diagnostics_step_interval, u32::MAX, "the diagnostics interval");
+        let over = 2.0 * (most + 1.0);
+        let too_many = format!(
+            "output.time_interval = 2 fits about {:e} times in time.end = {over}, more than the \
+             4294967293 output intervals a run may have; raise output.time_interval",
+            most + 1.0
+        );
+        assert_eq!(read("2.0", "1", over).map(|_| ()), Err(too_many), "one interval too many");
+        for steps in ["0", "-1", "4294967296"] {
+            let refusal = format!(
+                "diagnostics.step_interval = {steps} is outside 1 to 4294967295; set the steps \
+                 between lines of diagnostics"
+            );
+            assert_eq!(read("2.0", steps, 1.0).map(|_| ()), Err(refusal), "{steps}");
+        }
+    }
+
+    /// The keys of [`SCHEMA`], and one key outside [`super::RESTART_KEYS`] of each kind that
+    /// no other key has.
+    const EXTENDED: [Key; 12] = [
+        KEY_CELLS_X,
+        KEY_CELLS_Y,
+        KEY_CELLS_Z,
+        KEY_COURANT,
+        KEY_END,
+        KEY_BUDGET,
+        KEY_OUTPUT_DIRECTORY,
+        KEY_OUTPUT_INTERVAL,
+        KEY_DIAGNOSTICS_INTERVAL,
+        Key { name: "extra.name", kind: Kind::Text, meaning: "a name" },
+        Key { name: "extra.count", kind: Kind::Integer, meaning: "a count" },
+        Key { name: "extra.on", kind: Kind::Boolean, meaning: "a switch" },
+    ];
+
+    // Goal: a restart's `--set` of a key outside `RESTART_KEYS`, of any kind, is the key that
+    // changed, and a configuration that changes none, or only those keys, has none.
+    #[test]
+    fn a_changed_key_of_each_kind_is_found() {
+        let text =
+            config_text("0.25", "0.1", "3") + "\n[extra]\nname = \"a\"\ncount = 2\non = true\n";
+        let parse = |overrides: &[&str]| {
+            let input = Input { file: "c.nami", text: &text, overrides };
+            Config::parse(input, &EXTENDED).expect("the configuration parses")
+        };
+        let recorded = parse(&[]);
+        assert_eq!(key_changed(&EXTENDED, &recorded, &parse(&[])), None, "nothing changed");
+        let restart_keys = ["time.end=0.5", "diagnostics.step_interval=4"];
+        assert_eq!(key_changed(&EXTENDED, &recorded, &parse(&restart_keys)), None, "allowed");
+        let cases = [
+            ("extra.name=\"b\"", "extra.name"),
+            ("extra.count=3", "extra.count"),
+            ("extra.on=false", "extra.on"),
+            ("time.courant=0.5", "time.courant"),
+            ("mesh.cells_x=16", "mesh.cells_x"),
+        ];
+        for (set, key) in cases {
+            assert_eq!(key_changed(&EXTENDED, &recorded, &parse(&[set])), Some(key), "{set}");
+        }
+    }
+
+    // Goal: a file name of `OUTPUT_NAME_BYTES_MAX` bytes fits after the directory.
+    #[test]
+    fn a_name_of_the_most_bytes_fits() {
+        let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
+        let name = "n".repeat(usize::try_from(OUTPUT_NAME_BYTES_MAX).expect("a u32 fits"));
+        path_set(&mut path, "out", format_args!("{name}"));
+        assert_eq!(path, format!("out/{name}"), "the directory, a separator and the name");
+    }
+
+    // Goal: a file name longer than `OUTPUT_NAME_BYTES_MAX` bytes is a bug of the caller.
+    #[test]
+    #[should_panic(expected = "a file name is at most OUTPUT_NAME_BYTES_MAX")]
+    fn a_longer_name_is_a_bug() {
+        let mut path = String::with_capacity(usize::try_from(PATH_BYTES).expect("a u32 fits"));
+        let name = "n".repeat(usize::try_from(OUTPUT_NAME_BYTES_MAX + 1).expect("a u32 fits"));
+        path_set(&mut path, "out", format_args!("{name}"));
+        assert!(path.is_empty(), "not reached: the assertion in path_set fires first");
+    }
+
+    // Goal: the search finds the first output in the largest schedule that it accepts, whose
+    // end time's number is `OUTPUTS_MAX - 1` and which takes every halving, and an output whose
+    // multiple rounds to just below the end time counts as the end time's.
+    #[test]
+    fn the_first_output_is_found_in_the_largest_schedule() {
+        let units = Intervals { output_time_interval: 1.0, diagnostics_step_interval: 1 };
+        let last = f64::from(OUTPUTS_MAX - 1);
+        let at_least = |time: f64| units.output_first_where(last, |output| output >= time);
+        assert_eq!(at_least(3_000_000_000.0), 3_000_000_000, "a time in the middle");
+        assert_eq!(at_least(last), OUTPUTS_MAX - 1, "the end time, at the largest number");
+        assert_eq!(at_least(0.0), 0, "the initial output");
+        let (end, interval) = (0.11_f64, 0.011_f64);
+        let elevenths = Intervals { output_time_interval: interval, diagnostics_step_interval: 1 };
+        let at_end = elevenths.output_first_where(end, |output| output >= end);
+        assert_eq!(at_end, 10, "10 × 0.011 rounds to the float below 0.11, the end time's");
+    }
+
+    /// An axis of `interior` cells with `ghosts` ghost cells on each side.
+    fn axis(interior: u32, ghosts: CellCount) -> AxisExtent {
+        assert!(interior > 0, "an axis has a cell");
+        let extent = AxisExtent { interior: CellCount::new(interior), ghosts };
+        assert!(ghosts.value() <= interior, "an axis has no more ghost cells than cells");
+        extent
+    }
+
+    // Goal: the interior of an axis follows its ghost cells, for an axis of two cells with as
+    // many ghosts and for an inactive axis of one cell without any.
+    #[test]
+    fn the_interior_follows_the_ghost_cells() {
+        assert_eq!(interior_span(axis(2, CellCount::new(2))), 2..4, "two cells after two ghosts");
+        assert_eq!(interior_span(axis(1, CellCount::new(0))), 0..1, "an inactive axis");
+    }
+
+    // Goal: an inactive axis, of one cell, with ghost cells is a bug of the solver.
+    #[test]
+    #[should_panic(expected = "an inactive axis has no ghost cells")]
+    fn an_inactive_axis_with_ghosts_is_a_bug() {
+        let span = interior_span(axis(1, CellCount::new(1)));
+        assert_eq!(span, 1..2, "not reached: the assertion in interior_span fires first");
+    }
+
+    // Goal: a refusal names each block by its interior cells along x, y and z, its variables
+    // and its first cell, the blocks separated by commas.
+    #[test]
+    fn blocks_are_named_by_their_cells_and_place() {
+        let block = |x_cells: u32, first: [u32; 3]| BlockLayout {
+            first: first.map(CellIndex::new),
+            extents: Extents {
+                row: axis(x_cells, CellCount::new(2)),
+                along_y: axis(3, CellCount::new(2)),
+                along_z: axis(1, CellCount::new(0)),
+            },
+            variables: VariableCount::new(2),
+        };
+        let text = blocks_text(&[block(8, [0, 0, 0]), block(4, [8, 1, 2])]);
+        let expected = "8×3×1 cells of 2 variables from (0, 0, 0), \
+                        4×3×1 cells of 2 variables from (8, 1, 2)";
+        assert_eq!(text, expected);
+    }
+
+    // Goal: an echo escapes control characters only, and leaves quotes, backslashes and other
+    // characters as they are.
+    #[test]
+    fn an_echo_escapes_only_control_characters() {
+        assert_eq!(echo("a\"b\\c\nd\u{7}é"), "a\"b\\c\\nd\\u{7}é");
     }
 }
