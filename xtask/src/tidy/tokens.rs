@@ -101,6 +101,78 @@ fn starts_with_path_separator(trees: &[TokenTree]) -> bool {
     matches!(trees, [first, second, ..] if is_punct(first, ':') && is_punct(second, ':'))
 }
 
+/// The slice methods that iterate over the items mutably: a statement of a kernel that calls one
+/// writes every item it reaches, so `kernel-shape` counts it as a loop.
+pub(crate) const MUTABLE_ITERATIONS: [&str; 5] =
+    ["iter_mut", "chunks_mut", "chunks_exact_mut", "rchunks_mut", "rchunks_exact_mut"];
+
+/// The identifiers that the condition of an assertion with `arguments` names as values, at any
+/// depth, for `kernel-shape`: the tokens before the first top-level comma, or before the second
+/// for `assert_eq!` and `assert_ne!`, whose `operands` are two. A name that follows a `.`, a
+/// field or a method, is left out, and so are the message and its format arguments.
+pub(crate) fn condition_identifiers(arguments: TokenStream, operands: u32) -> Vec<String> {
+    assert!((1..=2).contains(&operands), "an assertion compares one or two operands");
+    let mut commas = 0_u32;
+    let condition: TokenStream = arguments
+        .into_iter()
+        .take_while(|token| {
+            commas += u32::from(is_punct(token, ','));
+            commas < operands
+        })
+        .collect();
+    let mut found = Vec::new();
+    for sequence in sequences(condition) {
+        let mut after_dot = false;
+        for token in &sequence {
+            if let TokenTree::Ident(name) = token
+                && !after_dot
+            {
+                found.push(name.to_string());
+            }
+            after_dot = is_punct(token, '.');
+        }
+    }
+    found
+}
+
+/// True if a macro's `arguments` hold a loop at any depth, for `kernel-shape`: `for`, `while`
+/// or `loop`, or a method of [`MUTABLE_ITERATIONS`] after a `.`. `syn` keeps a macro's
+/// arguments as tokens, so the syntax walk does not see a loop inside them.
+pub(crate) fn has_loop(arguments: TokenStream) -> bool {
+    let keywords = ["for", "while", "loop"];
+    let mut after_dot = false;
+    for token in sequences(arguments).iter().flatten() {
+        if let TokenTree::Ident(name) = token {
+            let word = name.to_string();
+            let is_iteration = after_dot && MUTABLE_ITERATIONS.contains(&word.as_str());
+            if keywords.contains(&word.as_str()) || is_iteration {
+                return true;
+            }
+        }
+        after_dot = is_punct(token, '.');
+    }
+    false
+}
+
+/// The identifiers in the arguments of every call of `all_finite`, the per-row backstop
+/// (ADR-0004), in a macro's `arguments`, for `kernel-shape`: `state` in `all_finite(state)`.
+pub(crate) fn finite_checked(arguments: TokenStream) -> Vec<String> {
+    let mut found = Vec::new();
+    for pair in sequences(arguments).iter().flat_map(|sequence| sequence.windows(2)) {
+        let [TokenTree::Ident(callee), TokenTree::Group(inner)] = pair else {
+            continue;
+        };
+        if callee == "all_finite" && inner.delimiter() == Delimiter::Parenthesis {
+            let names = sequences(inner.stream()).into_iter().flatten();
+            found.extend(names.filter_map(|token| match token {
+                TokenTree::Ident(name) => Some(name.to_string()),
+                TokenTree::Group(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => None,
+            }));
+        }
+    }
+    found
+}
+
 /// True if `tree` is the punctuation `character`.
 pub(crate) fn is_punct(tree: &TokenTree, character: char) -> bool {
     matches!(tree, TokenTree::Punct(punct) if punct.as_char() == character)

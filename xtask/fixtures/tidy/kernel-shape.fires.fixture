@@ -37,3 +37,32 @@ pub fn double(input: &[f64], output: &mut [f64]) {
         *next = 2.0 * current;
     }
 }
+
+/// Halves `input` into `output` through `map`, which another adaptor consumes, with the
+/// backstop before it: a mutable iteration is a loop, whatever adaptor ends it.
+pub fn halve(input: &[f64], output: &mut [f64]) {
+    assert_eq!(input.len(), output.len(), "the buffers must match");
+    assert!(all_finite(output), "a check before the iteration is not the backstop");
+    let written = output.iter_mut().zip(input).map(|(next, &current)| *next = 0.5 * current);
+    assert_eq!(written.count(), input.len(), "every cell is written");
+}
+
+/// Fills `output` with `first`, which only the method `first` names before the loop.
+pub fn fill_first(first: f64, output: &mut [f64]) {
+    assert!(output.first().is_some(), "the output has a first cell");
+    for cell in output.iter_mut() {
+        *cell = first;
+    }
+    assert!(all_finite(output), "filled cells must be finite");
+}
+
+/// The cells of a pencil, by an alias.
+type Cells = [f64];
+
+/// Negates `output` in place, an output behind an alias, without the backstop.
+pub fn negate(output: &mut Cells) {
+    assert!(!output.is_empty(), "the output has cells");
+    for cell in output.iter_mut() {
+        *cell = -*cell;
+    }
+}
