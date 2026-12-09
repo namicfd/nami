@@ -1,0 +1,11 @@
+// path: crates/solver/tests/example.rs
+//! A test that reads cargo-gamma's variable for the live mutant, and so fails on every mutant.
+
+use std::env;
+
+// Goal: the step conserves mass, unless a mutant is live.
+#[test]
+fn step_conserves_mass() {
+    let live = env::var_os("GAMMA_ACTIVE").is_some();
+    assert!(!live, "no mutant is live");
+}

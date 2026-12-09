@@ -343,8 +343,10 @@ or a pin changes:
 
 - **A fresh scratch directory** below `/tmp`, never below the output base, which may lie below a
   home or a checkout: it holds the copy of the checkout, `CARGO_HOME`, `RUSTUP_HOME` and
-  `TMPDIR`. The wrapper fails if a parent directory of it holds a `.cargo/config` or
-  `.cargo/config.toml`, which cargo would read, and names the file.
+  `TMPDIR`, a symbolic link to the directory `real-tmp` beside it, as macOS's `/var` is to
+  `/private/var`, so that a test that compares a path with the same path resolved fails here.
+  The wrapper fails if a parent directory of it holds a `.cargo/config` or `.cargo/config.toml`,
+  which cargo would read, and names the file.
 - **No variable of the host's environment:** the test starts from `env -i` with `PATH`, an
   empty `HOME` below `TEST_TMPDIR`, the homes above, Bazel's `TEST_*` variables, and the
   variables each pinned tool needs to find its own files.
