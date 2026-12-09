@@ -115,17 +115,18 @@ pub(crate) fn generate(root: &Path) -> Result<Snapshots, String> {
     let fixtures = corpus::fixtures(root)?;
     let mut snapshots = Snapshots::new();
     for rule in RULES {
-        snapshots.entry(rule.id.to_owned()).or_default().kind = Some(format!("{:?}", rule.kind));
+        snapshots.entry(rule.identifier.to_owned()).or_default().kind =
+            Some(format!("{:?}", rule.kind));
     }
     let path_bans = PATH_BANS.iter().map(|ban| Ban {
-        identifier: ban.id.to_owned(),
+        identifier: ban.identifier.to_owned(),
         banned: vec![ban.segment.to_owned()],
         allowed: ban.allowed.iter().map(|entry| (*entry).to_owned()).collect(),
         scope: format!("{:?}", ban.scope),
         table: "PATH_BANS".to_owned(),
     });
     let macro_bans = MACRO_BANS.iter().map(|ban| Ban {
-        identifier: ban.id.to_owned(),
+        identifier: ban.identifier.to_owned(),
         banned: ban.names.iter().map(|name| (*name).to_owned()).collect(),
         allowed: ban.allowed.iter().map(|entry| (*entry).to_owned()).collect(),
         scope: format!("{:?}", ban.scope),

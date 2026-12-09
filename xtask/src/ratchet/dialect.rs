@@ -441,7 +441,7 @@ mod tests {
             replaced(
                 &base,
                 ban,
-                "pub const PATH_BANS: &[PathBan] = &[PathBan { id: \"a-new-ban\", segment: \
+                "pub const PATH_BANS: &[PathBan] = &[PathBan { identifier: \"a-new-ban\", segment: \
                  \"banned\", allowed: &[], scope: BanScope::Everywhere, message: \"a ban\" }, \
                  PathBan {",
             ),
@@ -457,13 +457,13 @@ mod tests {
     #[test]
     fn registry_rows_are_matched_by_either_identifier_field() {
         let base = real(super::super::source::REGISTRY);
-        let renamed = base.replace(" id: \"", " identifier: \"");
-        assert!(renamed.contains("    identifier: \"direct-libm\","), "the rows are renamed");
-        assert!(!renamed.contains(" id: \""), "no row keeps `id`");
-        assert_eq!(registry::unproven_rows(&base, &renamed), Ok(Vec::new()), "base `id`");
-        assert_eq!(registry::unproven_rows(&renamed, &base), Ok(Vec::new()), "head `id`");
-        let row = "    id: \"direct-libm\",\n";
-        let both = replaced(&base, row, &format!("{row}    identifier: \"direct-libm\",\n"));
+        let renamed = base.replace(" identifier: \"", " id: \"");
+        assert!(renamed.contains("    id: \"direct-libm\","), "the rows are renamed");
+        assert!(!renamed.contains(" identifier: \""), "no row keeps `identifier`");
+        assert_eq!(registry::unproven_rows(&base, &renamed), Ok(Vec::new()), "head `id`");
+        assert_eq!(registry::unproven_rows(&renamed, &base), Ok(Vec::new()), "base `id`");
+        let row = "    identifier: \"direct-libm\",\n";
+        let both = replaced(&base, row, &format!("{row}    id: \"direct-libm\",\n"));
         let twice = registry::unproven_rows(&base, &both).unwrap_err();
         assert!(twice.contains("a row of `PATH_BANS`"), "{twice}");
         assert!(twice.contains("has both `id` and `identifier`"), "{twice}");
@@ -517,10 +517,10 @@ mod tests {
             assert!(found.iter().any(|item| item.contains(expected.as_str())), "{found:?}");
             assert_eq!(found.len(), *count, "{found:?}");
         }
-        let anonymous = replaced(&base, "    id: \"direct-libm\",\n", "");
+        let anonymous = replaced(&base, "    identifier: \"direct-libm\",\n", "");
         let no_id = registry::unproven_rows(&base, &anonymous).unwrap_err();
         assert!(no_id.contains("a row of `PATH_BANS` in xtask/src/tidy/registry.rs has no id"));
-        let twice = replaced(&base, "id: \"adr-number\"", "id: \"adr-index\"");
+        let twice = replaced(&base, "identifier: \"adr-number\"", "identifier: \"adr-index\"");
         let shared = registry::unproven_rows(&base, &twice).unwrap_err();
         assert!(shared.contains("two rows of `RULES`"), "{shared}");
     }

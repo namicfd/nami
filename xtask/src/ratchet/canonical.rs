@@ -43,7 +43,7 @@ pub struct Diff {
 const CHECK_LOOP_END: &str = "\"test-goal\", message));\n        }\n    }\n";
 
 /// The registry row that `trailing-space` sorts just before, by id.
-const NEXT_ROW: &str = "    Rule {\n        id: \"unasserted-function\",\n";
+const NEXT_ROW: &str = "    Rule {\n        identifier: \"unasserted-function\",\n";
 
 /// A new line rule, `trailing-space`, with its registry row and two fixtures.
 ///
@@ -81,14 +81,14 @@ fn to_line_number(",
             path: "xtask/src/tidy/registry.rs",
             from: NEXT_ROW,
             replacement: "    Rule {
-        id: \"trailing-space\",
+        identifier: \"trailing-space\",
         kind: RuleKind::Source,
         summary: \"No line ends in white space.\",
         detail: \"\",
         reference: \"TIGER_STYLE.md, Style by the numbers\",
     },
     Rule {
-        id: \"unasserted-function\",
+        identifier: \"unasserted-function\",
 ",
         },
     ],

@@ -327,7 +327,7 @@ impl Visitor<'_> {
         for ban in PATH_BANS {
             let applies = ban.scope.includes(self.scope);
             if segment == ban.segment && applies && !registry::is_allowed(ban.allowed, self.path) {
-                self.report(segment.span(), ban.id, ban.message);
+                self.report(segment.span(), ban.identifier, ban.message);
             }
         }
     }
@@ -349,7 +349,7 @@ impl Visitor<'_> {
             let is_banned = ban.names.iter().any(|banned| name == banned);
             let applies = ban.scope.includes(self.scope);
             if is_banned && applies && !registry::is_allowed(ban.allowed, self.path) {
-                self.report(name.span(), ban.id, ban.message);
+                self.report(name.span(), ban.identifier, ban.message);
             }
         }
     }

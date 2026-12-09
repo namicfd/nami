@@ -613,7 +613,7 @@ mod tests {
         let registry = parse_registry(&text).unwrap();
         let spelled: BTreeSet<String> = text
             .lines()
-            .filter_map(|line| line.trim().strip_prefix("id: \""))
+            .filter_map(|line| line.trim().strip_prefix("identifier: \""))
             .map(|rest| rest.trim_end_matches("\",").to_owned())
             .collect();
         assert!(spelled.len() > 30, "the frozen registry holds every rule of its day");
@@ -644,13 +644,13 @@ mod tests {
     #[test]
     fn rows_are_read_by_either_identifier_field() {
         let base = real_registry();
-        let renamed = base.replace(" id: \"", " identifier: \"");
-        assert!(renamed.contains("    identifier: \"direct-libm\","), "the rows are renamed");
-        assert!(!renamed.contains(" id: \""), "no row keeps `id`");
+        let renamed = base.replace(" identifier: \"", " id: \"");
+        assert!(renamed.contains("    id: \"direct-libm\","), "the rows are renamed");
+        assert!(!renamed.contains(" identifier: \""), "no row keeps `identifier`");
         assert_eq!(parse_registry(&renamed), parse_registry(&base), "the same rows");
         assert_eq!(messages(&base, &renamed), Vec::<String>::new(), "nothing loosens");
-        let row = "    id: \"direct-libm\",\n";
-        let both = base.replacen(row, &format!("{row}    identifier: \"direct-libm\",\n"), 1);
+        let row = "    identifier: \"direct-libm\",\n";
+        let both = base.replacen(row, &format!("{row}    id: \"direct-libm\",\n"), 1);
         let twice = parse_registry(&both).unwrap_err();
         assert!(twice.contains("has both `id` and `identifier`"), "{twice}");
         let neither = parse_registry(&base.replacen(row, "", 1)).unwrap_err();
@@ -662,17 +662,17 @@ mod tests {
     #[test]
     fn rows_that_mix_the_identifier_spellings_are_read() {
         let base = real_registry();
-        let mixed = base.replacen(" id: \"", " identifier: \"", 5);
-        assert!(mixed.contains(" id: \""), "some rows keep `id`");
-        assert_eq!(mixed.matches(" identifier: \"").count(), 5, "five rows are renamed");
-        let renamed = base.replace(" id: \"", " identifier: \"");
-        assert_eq!(parse_registry(&mixed), parse_registry(&base), "the same rows as `id`");
+        let mixed = base.replacen(" identifier: \"", " id: \"", 5);
+        assert!(mixed.contains(" identifier: \""), "some rows keep `identifier`");
+        assert_eq!(mixed.matches(" id: \"").count(), 5, "five rows are renamed");
+        let renamed = base.replace(" identifier: \"", " id: \"");
+        assert_eq!(parse_registry(&mixed), parse_registry(&base), "the same rows as `identifier`");
         assert_eq!(messages(&base, &mixed), Vec::<String>::new(), "nothing loosens");
         let unproven = |base_text: &str, head_text: &str| {
             ratchet::dialect::registry::unproven_rows(base_text, head_text)
         };
-        assert_eq!(unproven(&base, &mixed), Ok(Vec::new()), "from `id` to the mix");
-        assert_eq!(unproven(&mixed, &renamed), Ok(Vec::new()), "from the mix to `identifier`");
+        assert_eq!(unproven(&base, &mixed), Ok(Vec::new()), "from `identifier` to the mix");
+        assert_eq!(unproven(&mixed, &renamed), Ok(Vec::new()), "from the mix to `id`");
     }
 
     // Goal: the review's exploits are findings: a narrowed scope, a wider allowed list, a ban
@@ -682,8 +682,8 @@ mod tests {
     fn loosened_rows_are_found() {
         let base = real_registry();
         assert_eq!(messages(&base, &base), Vec::<String>::new());
-        let path_ban = "PathBan {\n    id: \"direct-libm\",\n    segment: \"libm\",";
-        let as_macro = "MacroBan {\n    id: \"direct-libm\",\n    names: &[\"libm\"],";
+        let path_ban = "PathBan {\n    identifier: \"direct-libm\",\n    segment: \"libm\",";
+        let as_macro = "MacroBan {\n    identifier: \"direct-libm\",\n    names: &[\"libm\"],";
         let emptied = base.replacen(
             "pub const PATH_BANS: &[PathBan] = &[",
             "pub const PATH_BANS: &[PathBan] = &[];\nconst UNUSED: &[PathBan] = &[",
@@ -721,7 +721,8 @@ mod tests {
         assert!(messages(&base, &allowed)[0].contains("is allowed in [\"crates/solver\"] as well"));
         let fewer = base.replace("names: &[\"debug_assert\", ", "names: &[");
         assert!(messages(&base, &fewer)[0].contains("no longer bans [\"debug_assert\"]"));
-        let removed = base.replace("id: \"line-length\"", "id: \"line-length-renamed\"");
+        let removed =
+            base.replace("identifier: \"line-length\"", "identifier: \"line-length-renamed\"");
         assert!(
             messages(&base, &removed)[0]
                 .contains("tidy rule `line-length` is registered in the base and not")

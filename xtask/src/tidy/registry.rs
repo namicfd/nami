@@ -39,13 +39,7 @@ pub enum RuleKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
     /// Identifier printed as `error[<id>]`, and the stem of the rule's fixture files.
-    #[expect(
-        clippy::min_ident_chars,
-        reason = "the base's ratchet reads the rows of this table by the field name `id` \
-                  (ADR-0022), so a new name breaks every pull request's ratchet until the \
-                  ratchet on main reads both names"
-    )]
-    pub id: &'static str,
+    pub identifier: &'static str,
     /// How much of the tree the rule needs.
     pub kind: RuleKind,
     /// One line that says what the rule requires.
@@ -64,7 +58,7 @@ pub struct Rule {
 /// it (ADR-0022).
 pub const RULES: &[Rule] = &[
     Rule {
-        id: "abbreviation",
+        identifier: "abbreviation",
         kind: RuleKind::Source,
         summary: "No segment of a name that the code declares is an abbreviation that \
                   `TIGER_STYLE.md`, Naming, forbids: `tmp`, `temp`, `val`, `idx`, `buf`, \
@@ -97,7 +91,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
-        id: "adr-id",
+        identifier: "adr-id",
         kind: RuleKind::Workspace,
         summary: "Every file in `docs/design/` and `docs/decisions/` but their indexes is named \
                   `YYYYMMDD-HHMM-<slug>.md`, after a UTC minute, or carries the number of an \
@@ -108,7 +102,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261128-1856",
     },
     Rule {
-        id: "adr-in-force",
+        identifier: "adr-in-force",
         kind: RuleKind::Workspace,
         summary: "An ADR on `main` is in force: its only status line, if any, is `- Status: \
                   Superseded by ADR-<id>`, once, in its header.",
@@ -126,7 +120,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261129-1613",
     },
     Rule {
-        id: "adr-index-doc",
+        identifier: "adr-index-doc",
         kind: RuleKind::Workspace,
         summary: "`docs/design/README.md` and `docs/decisions/README.md` hold no table: the ADR \
                   index is not committed, and `cargo xtask adr index` prints it.",
@@ -136,7 +130,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261201-1517",
     },
     Rule {
-        id: "adr-kind",
+        identifier: "adr-kind",
         kind: RuleKind::Workspace,
         summary: "No technical ADR, in `docs/decisions/`, amends or supersedes a policy ADR, in \
                   `docs/design/`.",
@@ -147,7 +141,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261129-0742",
     },
     Rule {
-        id: "adr-number",
+        identifier: "adr-number",
         kind: RuleKind::Source,
         summary: "No two ADR files share an ID, and an ADR's title repeats the ID of its file \
                   name.",
@@ -156,7 +150,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0000",
     },
     Rule {
-        id: "adr-reference",
+        identifier: "adr-reference",
         kind: RuleKind::Workspace,
         summary: "Every `ADR-` followed by a digit names an ADR in `docs/design/` or \
                   `docs/decisions/`.",
@@ -168,14 +162,14 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261128-1856",
     },
     Rule {
-        id: "adr-section",
+        identifier: "adr-section",
         kind: RuleKind::Source,
         summary: "Every ADR has the six required sections.",
         detail: "",
         reference: "ADR-0000",
     },
     Rule {
-        id: "adr-status",
+        identifier: "adr-status",
         kind: RuleKind::Source,
         summary: "An ADR's status line, if it has one, is well formed.",
         detail: "An ADR needs none. A well-formed line starts, at the start of the line, with \
@@ -187,7 +181,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0000",
     },
     Rule {
-        id: "adr-summary",
+        identifier: "adr-summary",
         kind: RuleKind::Workspace,
         summary: "Every ADR has a `- Summary:` line in its header: the one line its index row \
                   shows.",
@@ -196,14 +190,14 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261128-1856",
     },
     Rule {
-        id: "assertion-density",
+        identifier: "assertion-density",
         kind: RuleKind::Workspace,
         summary: "Each nami crate averages at least two assertions per non-trivial function.",
         detail: "",
         reference: "ADR-0004",
     },
     Rule {
-        id: "assertion-shape",
+        identifier: "assertion-shape",
         kind: RuleKind::Source,
         summary: "No `assert!` or `debug_assert!` has a condition `a == b`, `a != b` or \
                   `a && b`: write `assert_eq!`, `assert_ne!` or one assertion per condition, \
@@ -231,14 +225,14 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Assertions",
     },
     Rule {
-        id: "async",
+        identifier: "async",
         kind: RuleKind::Source,
         summary: "No `async` functions or blocks: functions run to completion.",
         detail: "",
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
-        id: "async-closure",
+        identifier: "async-closure",
         kind: RuleKind::Source,
         summary: "No `async` closures: functions run to completion.",
         detail: "The `async` rule's closure half: it reports every closure marked `async`, \
@@ -248,7 +242,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
-        id: "bazel-lockfile-fresh",
+        identifier: "bazel-lockfile-fresh",
         kind: RuleKind::Workspace,
         summary: "Every workspace file that `MODULE.bazel.lock` records by SHA-256, each \
                   `Cargo.toml` and `Cargo.lock` that crate_universe reads, still has that \
@@ -267,7 +261,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1031",
     },
     Rule {
-        id: "build-file-form",
+        identifier: "build-file-form",
         kind: RuleKind::Source,
         summary: "A package's Bazel build file is a `load` of `cargo_package` and one call of \
                   it, with no argument that can switch a test off.",
@@ -286,7 +280,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1031",
     },
     Rule {
-        id: "callbacks-last",
+        identifier: "callbacks-last",
         kind: RuleKind::Source,
         summary: "A parameter that is a callback comes after every parameter that is not.",
         detail: "A callback is a parameter whose type is a function pointer, an `impl` or `dyn` \
@@ -302,7 +296,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
-        id: "cargo-config-override",
+        identifier: "cargo-config-override",
         kind: RuleKind::Source,
         summary: "No cargo configuration file has a `[patch]` or `[source]` table or a \
                   top-level `paths` or `include` key: no dependency is swapped for other source \
@@ -321,7 +315,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0001",
     },
     Rule {
-        id: "cargo-locked",
+        identifier: "cargo-locked",
         kind: RuleKind::Source,
         summary: "Every cargo command in a workflow in `.github/workflows/`, in a composite action \
                   in `.github/actions/` and in the `justfile` passes `--locked`, and every \
@@ -365,7 +359,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0001",
     },
     Rule {
-        id: "cargo-target-table",
+        identifier: "cargo-target-table",
         kind: RuleKind::Source,
         summary: "No package manifest but the lints' and those below `bazel/` has a Cargo \
                   target table (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` or `[[example]]`) \
@@ -385,7 +379,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1031",
     },
     Rule {
-        id: "comment-history",
+        identifier: "comment-history",
         kind: RuleKind::Source,
         summary: "No Rust comment names an issue or pull request number (`#<n>`) or a review \
                   round (`round <n>`): comments describe the code as it is.",
@@ -408,7 +402,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
-        id: "comment-sentence",
+        identifier: "comment-sentence",
         kind: RuleKind::Source,
         summary: "A Rust comment on a line of its own is a sentence: its block starts with a \
                   capital letter or a code span and ends with `.`, `:`, `?` or a code block.",
@@ -437,7 +431,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
-        id: "compile-time-path",
+        identifier: "compile-time-path",
         kind: RuleKind::Source,
         summary: "No Rust file compiles in a path of the tree that built it: no `env!` or \
                   `option_env!` of `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH`, \
@@ -468,21 +462,21 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
-        id: "debt-marker",
+        identifier: "debt-marker",
         kind: RuleKind::Source,
         summary: "No unfinished-work markers in Rust sources; unfinished work is a task.",
         detail: "",
         reference: "TIGER_STYLE.md, Zero technical debt",
     },
     Rule {
-        id: "default",
+        identifier: "default",
         kind: RuleKind::Source,
         summary: "No `Default` derives or impls in nami crates: every field is spelled out.",
         detail: "",
         reference: "TIGER_STYLE.md, External events and control flow",
     },
     Rule {
-        id: "dependency-override",
+        identifier: "dependency-override",
         kind: RuleKind::Source,
         summary: "The workspace manifest has no `[patch]` or `[replace]`: no dependency is swapped \
                   for other source code under its own name.",
@@ -490,7 +484,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0001",
     },
     Rule {
-        id: "doc-tag",
+        identifier: "doc-tag",
         kind: RuleKind::Source,
         summary: "Every mechanism tag in `docs/TIGER_STYLE.md` has a known form and names a tidy \
                   rule, a lint that is switched on, or a planned mechanism that exists.",
@@ -504,7 +498,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, How rules are enforced",
     },
     Rule {
-        id: "doc-tool-name",
+        identifier: "doc-tool-name",
         kind: RuleKind::Source,
         summary: "The rules of `docs/TIGER_STYLE.md` do not name a checking tool in their prose: \
                   the tag names the mechanism, and what it sees and misses is in the registry and \
@@ -563,7 +557,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, How rules are enforced",
     },
     Rule {
-        id: "executable",
+        identifier: "executable",
         kind: RuleKind::Workspace,
         summary: "Only the scripts that are run directly, which `EXECUTABLES` in \
                   `xtask/src/tidy.rs` lists, have an executable bit.",
@@ -578,7 +572,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
-        id: "expect-budget",
+        identifier: "expect-budget",
         kind: RuleKind::Workspace,
         summary: "The number of `expect(...)` lint suppressions equals \
                   `xtask/expect-budget.txt`.",
@@ -586,7 +580,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0006",
     },
     Rule {
-        id: "file-kind",
+        identifier: "file-kind",
         kind: RuleKind::Workspace,
         summary: "Every file of the tree has an extension or a name that \
                   `xtask/src/tidy/workspace.rs` lists.",
@@ -602,7 +596,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
-        id: "file-size",
+        identifier: "file-size",
         kind: RuleKind::Workspace,
         summary: "No file of the tree is larger than 256 KiB, but those that `LARGE_FILES` in \
                   `xtask/src/tidy.rs` lists.",
@@ -613,7 +607,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
-        id: "float-eq-in-eq-fn",
+        identifier: "float-eq-in-eq-fn",
         kind: RuleKind::Source,
         summary: "In nami crates outside tests, no `==` or `!=` with a float operand in a function \
                   whose name contains `eq` or is `ne` or `is_nan`, where clippy's `float_cmp` is \
@@ -628,7 +622,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0006",
     },
     Rule {
-        id: "float-literal-form",
+        identifier: "float-literal-form",
         kind: RuleKind::Source,
         summary: "A float literal with an exponent has a fractional mantissa: `1.0e-12`, not \
                   `1e-12`.",
@@ -643,21 +637,21 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0033",
     },
     Rule {
-        id: "function-length",
+        identifier: "function-length",
         kind: RuleKind::Source,
         summary: "Functions are at most 70 physical lines, closures included.",
         detail: "",
         reference: "TIGER_STYLE.md, Scope and size",
     },
     Rule {
-        id: "ignore-reason",
+        identifier: "ignore-reason",
         kind: RuleKind::Source,
         summary: "`#[ignore]` carries a reason.",
         detail: "",
         reference: "ADR-0006",
     },
     Rule {
-        id: "kernel-indirection",
+        identifier: "kernel-indirection",
         kind: RuleKind::Source,
         summary: "No `dyn` trait objects and no function pointers outside `xtask`.",
         detail: "Every Rust file that tidy walks is covered, except below `xtask/` (build \
@@ -670,7 +664,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1111",
     },
     Rule {
-        id: "kernel-shape",
+        identifier: "kernel-shape",
         kind: RuleKind::Source,
         summary: "In `crates/kernels` outside tests, functions follow the template of \
                   `crates/kernels/src/update.rs`: a public function with a loop takes no \
@@ -701,14 +695,14 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Numerical code",
     },
     Rule {
-        id: "line-length",
+        identifier: "line-length",
         kind: RuleKind::Source,
         summary: "Lines in Rust sources are at most 100 columns.",
         detail: "rustfmt cannot wrap long string literals or comments, so tidy checks the limit.",
         reference: "TIGER_STYLE.md, Style by the numbers",
     },
     Rule {
-        id: "lint-library-order",
+        identifier: "lint-library-order",
         kind: RuleKind::Source,
         summary: "In the lint library, each list that a new lint adds to is sorted by name, so \
                   that two pull requests that add lints whose names sort into different places \
@@ -732,7 +726,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0022",
     },
     Rule {
-        id: "magic-tolerance",
+        identifier: "magic-tolerance",
         kind: RuleKind::Source,
         summary: "In nami crates outside tests, a float literal in (0, 1e-6] appears only in the \
                   initialiser of a `const` item that has a doc comment.",
@@ -740,7 +734,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Floating point",
     },
     Rule {
-        id: "orphan-module",
+        identifier: "orphan-module",
         kind: RuleKind::Workspace,
         summary: "Every `.rs` file lies in a Cargo package and is a crate root that Cargo \
                   finds, or is reached from one through `mod` items, or is a compiled case or \
@@ -762,14 +756,14 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261202-1021",
     },
     Rule {
-        id: "parse",
+        identifier: "parse",
         kind: RuleKind::Source,
         summary: "Every Rust source file parses.",
         detail: "",
         reference: "ADR-0006",
     },
     Rule {
-        id: "plan-files",
+        identifier: "plan-files",
         kind: RuleKind::Workspace,
         summary: "Every plan directory under `docs/exec-plans/` holds both `plan.md` and \
                   `tasks.json`.",
@@ -777,21 +771,21 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0011",
     },
     Rule {
-        id: "plan-section",
+        identifier: "plan-section",
         kind: RuleKind::Workspace,
         summary: "Every task has a `### <id>` section in its plan's `plan.md`.",
         detail: "",
         reference: "ADR-0011",
     },
     Rule {
-        id: "plan-stage",
+        identifier: "plan-stage",
         kind: RuleKind::Workspace,
         summary: "A plan under `completed/` has no unfinished task.",
         detail: "",
         reference: "ADR-0011",
     },
     Rule {
-        id: "planned-task",
+        identifier: "planned-task",
         kind: RuleKind::Workspace,
         summary: "Every planned mechanism has a task with the same id in a `tasks.json` under \
                   `docs/exec-plans/active/`.",
@@ -799,7 +793,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0018",
     },
     Rule {
-        id: "qualifier-last",
+        identifier: "qualifier-last",
         kind: RuleKind::Source,
         summary: "In nami crates, no binding, parameter, field, function or constant name starts \
                   with a qualifier: `max_`, `min_`, `num_`, `n_`, `total_`, `count_`, \
@@ -818,7 +812,7 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
-        id: "rules-doc",
+        identifier: "rules-doc",
         kind: RuleKind::Workspace,
         summary: "Nothing is committed at `docs/RULES.md`: `cargo xtask rules` prints the rules \
                   document.",
@@ -827,7 +821,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261201-1517",
     },
     Rule {
-        id: "runtime-dependency",
+        identifier: "runtime-dependency",
         kind: RuleKind::Source,
         summary: "Runtime and build dependencies of nami crates are `libm` and workspace crates \
                   only, and none is renamed with `package = \"...\"`; no dev-dependency is a \
@@ -846,14 +840,14 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0001",
     },
     Rule {
-        id: "snapshot-draft",
+        identifier: "snapshot-draft",
         kind: RuleKind::Source,
         summary: "No unreviewed insta snapshots (`*.snap.new`).",
         detail: "",
         reference: "ADR-0006",
     },
     Rule {
-        id: "target-cfg",
+        identifier: "target-cfg",
         kind: RuleKind::Source,
         summary: "Under `crates/`, no platform condition (`target_*`, `unix`, `windows`) in a \
                   `cfg` attribute, a `cfg_attr`, `cfg!` or `cfg_select!`, outside \
@@ -889,7 +883,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261206-0045",
     },
     Rule {
-        id: "task-graph",
+        identifier: "task-graph",
         kind: RuleKind::Workspace,
         summary: "Task ids are unique, every dependency exists, no task passes before its \
                   dependencies, and the dependencies form no cycle.",
@@ -897,14 +891,14 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0011",
     },
     Rule {
-        id: "task-owner-paths",
+        identifier: "task-owner-paths",
         kind: RuleKind::Workspace,
         summary: "Two unfinished tasks that can run at the same time own no common path.",
         detail: "",
         reference: "ADR-0011",
     },
     Rule {
-        id: "tasks-json",
+        identifier: "tasks-json",
         kind: RuleKind::Workspace,
         summary: "Every `tasks.json` is valid JSON with one `tasks` array, and every task has \
                   exactly the six fields of the schema.",
@@ -912,14 +906,14 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0011",
     },
     Rule {
-        id: "test-goal",
+        identifier: "test-goal",
         kind: RuleKind::Source,
         summary: "Every test starts with a comment that states its goal.",
         detail: "",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
-        id: "text-bytes",
+        identifier: "text-bytes",
         kind: RuleKind::Workspace,
         summary: "No text file holds a tab, a carriage return or trailing whitespace, and each \
                   one that is not empty ends in a newline.",
@@ -932,14 +926,14 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
-        id: "unasserted-function",
+        identifier: "unasserted-function",
         kind: RuleKind::Source,
         summary: "A function in a nami crate longer than 10 lines contains an assertion.",
         detail: "",
         reference: "ADR-0004",
     },
     Rule {
-        id: "unbounded-loop",
+        identifier: "unbounded-loop",
         kind: RuleKind::Source,
         summary: "No `loop`, no `while`, and no `for` over a range without an end or an endless \
                   `core::iter` source: every loop has a fixed upper bound.",
@@ -957,14 +951,14 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Put a limit on everything",
     },
     Rule {
-        id: "unsafe",
+        identifier: "unsafe",
         kind: RuleKind::Source,
         summary: "`unsafe` appears only in `crates/alloc-guard`.",
         detail: "",
         reference: "ADR-0014",
     },
     Rule {
-        id: "usize",
+        identifier: "usize",
         kind: RuleKind::Source,
         summary: "In nami crates, `usize` appears in function signatures, fields, public constants \
                   and statics, and type aliases only in `base::index`.",
@@ -972,7 +966,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0002",
     },
     Rule {
-        id: "vec-field",
+        identifier: "vec-field",
         kind: RuleKind::Source,
         summary: "No `Vec` anywhere inside a field type in nami crates: fixed-size storage is \
                   `Box<[T]>`.",
@@ -980,7 +974,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0003",
     },
     Rule {
-        id: "workflow-event",
+        identifier: "workflow-event",
         kind: RuleKind::Source,
         summary: "Every event under the top-level `on:` of a workflow in `.github/workflows/` is \
                   one that can trigger a GitHub Actions workflow. GitHub rejects a file that \
@@ -996,7 +990,7 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0020",
     },
     Rule {
-        id: "workflow-key-job",
+        identifier: "workflow-key-job",
         kind: RuleKind::Source,
         summary: "A job in `.github/workflows/` that names a secret other than `GITHUB_TOKEN` \
                   holds an app's key, and keeps it from a PR's code: it names an \
@@ -1104,14 +1098,8 @@ impl BanScope {
 /// `libm::Foo`. It also applies inside macro invocations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PathBan {
-    /// Rule identifier, as for [`Rule::id`].
-    #[expect(
-        clippy::min_ident_chars,
-        reason = "the base's ratchet reads the rows of this table by the field name `id` \
-                  (ADR-0022), so a new name breaks every pull request's ratchet until the \
-                  ratchet on main reads both names"
-    )]
-    pub id: &'static str,
+    /// Rule identifier, as for [`Rule::identifier`].
+    pub identifier: &'static str,
     /// The banned leading path segment.
     pub segment: &'static str,
     /// Files or directories, relative to the root, where the path is allowed.
@@ -1125,14 +1113,8 @@ pub struct PathBan {
 /// A ban on invoking macros by name. It also applies inside other macro invocations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MacroBan {
-    /// Rule identifier, as for [`Rule::id`].
-    #[expect(
-        clippy::min_ident_chars,
-        reason = "the base's ratchet reads the rows of this table by the field name `id` \
-                  (ADR-0022), so a new name breaks every pull request's ratchet until the \
-                  ratchet on main reads both names"
-    )]
-    pub id: &'static str,
+    /// Rule identifier, as for [`Rule::identifier`].
+    pub identifier: &'static str,
     /// The banned macro names, without the `!`.
     pub names: &'static [&'static str],
     /// Files or directories, relative to the root, where the macros are allowed.
@@ -1145,7 +1127,7 @@ pub struct MacroBan {
 
 /// Banned leading path segments. Keep the rows sorted by id.
 pub const PATH_BANS: &[PathBan] = &[PathBan {
-    id: "direct-libm",
+    identifier: "direct-libm",
     segment: "libm",
     allowed: &["crates/kernels/src/math.rs"],
     scope: BanScope::Everywhere,
@@ -1156,7 +1138,7 @@ pub const PATH_BANS: &[PathBan] = &[PathBan {
 /// Banned macros. Keep the rows sorted by id.
 pub const MACRO_BANS: &[MacroBan] = &[
     MacroBan {
-        id: "debug-assert-placement",
+        identifier: "debug-assert-placement",
         names: &["debug_assert", "debug_assert_eq", "debug_assert_ne"],
         allowed: &["crates/kernels"],
         scope: BanScope::Everywhere,
@@ -1164,7 +1146,7 @@ pub const MACRO_BANS: &[MacroBan] = &[
                   per-cell checks inside hot loops in `kernels` (ADR-0004)",
     },
     MacroBan {
-        id: "declarative-macro",
+        identifier: "declarative-macro",
         names: &["macro_rules"],
         allowed: &[],
         scope: BanScope::NamiCrates,
@@ -1178,7 +1160,7 @@ pub const MACRO_BANS: &[MacroBan] = &[
 /// and `use std::rc::Rc;`. It also applies inside macro invocations, to every identifier there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NameBan {
-    /// Rule identifier, as for [`Rule::id`].
+    /// Rule identifier, as for [`Rule::identifier`].
     pub identifier: &'static str,
     /// The banned identifiers.
     pub names: &'static [&'static str],
@@ -1404,19 +1386,19 @@ pub fn is_registered(rule_id: &str) -> bool {
 
 /// The id of every tidy rule, from every table.
 pub fn rule_ids() -> impl Iterator<Item = &'static str> {
-    RULES.iter().map(|rule| rule.id).chain(ban_ids())
+    RULES.iter().map(|rule| rule.identifier).chain(ban_ids())
 }
 
 /// The ids of the rules of one kind. Bans are source rules.
 pub fn rule_ids_of(kind: RuleKind) -> impl Iterator<Item = &'static str> {
-    let coded = RULES.iter().filter(move |rule| rule.kind == kind).map(|rule| rule.id);
+    let coded = RULES.iter().filter(move |rule| rule.kind == kind).map(|rule| rule.identifier);
     coded.chain(ban_ids().filter(move |_| kind == RuleKind::Source))
 }
 
 /// The id of every ban: path bans, then macro bans, then name bans.
 fn ban_ids() -> impl Iterator<Item = &'static str> {
-    let paths = PATH_BANS.iter().map(|ban| ban.id);
-    let macros = MACRO_BANS.iter().map(|ban| ban.id);
+    let paths = PATH_BANS.iter().map(|ban| ban.identifier);
+    let macros = MACRO_BANS.iter().map(|ban| ban.identifier);
     paths.chain(macros).chain(NAME_BANS.iter().map(|ban| ban.identifier))
 }
 
@@ -1443,11 +1425,11 @@ mod tests {
     // and each table reads like an index.
     #[test]
     fn rule_ids_are_sorted_and_unique() {
-        let coded: Vec<&str> = RULES.iter().map(|rule| rule.id).collect();
+        let coded: Vec<&str> = RULES.iter().map(|rule| rule.identifier).collect();
         assert!(is_sorted_and_unique(&coded), "RULES must be sorted by id, without duplicates");
-        let paths: Vec<&str> = PATH_BANS.iter().map(|ban| ban.id).collect();
+        let paths: Vec<&str> = PATH_BANS.iter().map(|ban| ban.identifier).collect();
         assert!(is_sorted_and_unique(&paths), "PATH_BANS must be sorted by id");
-        let macros: Vec<&str> = MACRO_BANS.iter().map(|ban| ban.id).collect();
+        let macros: Vec<&str> = MACRO_BANS.iter().map(|ban| ban.identifier).collect();
         assert!(is_sorted_and_unique(&macros), "MACRO_BANS must be sorted by id");
         let names: Vec<&str> = NAME_BANS.iter().map(|ban| ban.identifier).collect();
         assert!(is_sorted_and_unique(&names), "NAME_BANS must be sorted by id");
@@ -1464,14 +1446,26 @@ mod tests {
     #[test]
     fn rule_rows_are_complete() {
         for rule in RULES {
-            assert!(is_dashed(rule.id), "id `{}` must be lowercase-dashed", rule.id);
-            assert!(rule.summary.ends_with('.'), "summary of `{}` must be a sentence", rule.id);
+            assert!(
+                is_dashed(rule.identifier),
+                "id `{}` must be lowercase-dashed",
+                rule.identifier
+            );
+            assert!(
+                rule.summary.ends_with('.'),
+                "summary of `{}` must be a sentence",
+                rule.identifier
+            );
             let detail_is_prose = rule.detail.is_empty() || rule.detail.ends_with('.');
-            assert!(detail_is_prose, "detail of `{}` must be empty or sentences", rule.id);
+            assert!(detail_is_prose, "detail of `{}` must be empty or sentences", rule.identifier);
             let cites = ["ADR-", "TIGER_STYLE.md, ", "docs/"]
                 .iter()
                 .any(|prefix| rule.reference.starts_with(prefix));
-            assert!(cites, "reference of `{}` must be an ADR, a section or a document", rule.id);
+            assert!(
+                cites,
+                "reference of `{}` must be an ADR, a section or a document",
+                rule.identifier
+            );
         }
         assert!(is_dashed("line-length"));
         assert!(!is_dashed("Line_Length"));
@@ -1483,16 +1477,32 @@ mod tests {
     #[test]
     fn ban_rows_are_complete() {
         for ban in PATH_BANS {
-            assert!(is_dashed(ban.id), "id `{}` must be lowercase-dashed", ban.id);
-            assert!(!ban.segment.is_empty(), "`{}` must ban a segment", ban.id);
-            assert!(ban.message.contains("; "), "message of `{}` must name the fix", ban.id);
-            assert!(ban.message.ends_with(')'), "message of `{}` must cite its reason", ban.id);
+            assert!(is_dashed(ban.identifier), "id `{}` must be lowercase-dashed", ban.identifier);
+            assert!(!ban.segment.is_empty(), "`{}` must ban a segment", ban.identifier);
+            assert!(
+                ban.message.contains("; "),
+                "message of `{}` must name the fix",
+                ban.identifier
+            );
+            assert!(
+                ban.message.ends_with(')'),
+                "message of `{}` must cite its reason",
+                ban.identifier
+            );
         }
         for ban in MACRO_BANS {
-            assert!(is_dashed(ban.id), "id `{}` must be lowercase-dashed", ban.id);
-            assert!(!ban.names.is_empty(), "`{}` must ban a macro", ban.id);
-            assert!(ban.message.contains("; "), "message of `{}` must name the fix", ban.id);
-            assert!(ban.message.ends_with(')'), "message of `{}` must cite its reason", ban.id);
+            assert!(is_dashed(ban.identifier), "id `{}` must be lowercase-dashed", ban.identifier);
+            assert!(!ban.names.is_empty(), "`{}` must ban a macro", ban.identifier);
+            assert!(
+                ban.message.contains("; "),
+                "message of `{}` must name the fix",
+                ban.identifier
+            );
+            assert!(
+                ban.message.ends_with(')'),
+                "message of `{}` must cite its reason",
+                ban.identifier
+            );
         }
         for ban in NAME_BANS {
             let rule_id = ban.identifier;
