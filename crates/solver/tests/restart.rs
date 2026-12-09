@@ -3,7 +3,7 @@
 
 use core::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
-use std::{env, fs, process};
+use std::{env, fs, io, process};
 
 use base::index::CellIndex;
 use base::rows::{RowPosition, VariableCount, VariableIndex};
@@ -203,15 +203,21 @@ impl AsRef<Path> for Scratch {
 }
 
 impl Drop for Scratch {
-    /// Removes the directory, if the test did not already: a drop while a failing test unwinds
-    /// cannot report an error, so it leaves one unreported.
+    /// Removes the directory, if the test did not already. A drop while a failing test unwinds
+    /// cannot panic, so a removal that fails is reported on stderr, where the test's output
+    /// shows it, and a directory that is already gone is no failure.
     fn drop(&mut self) {
-        drop(fs::remove_dir_all(&self.0));
+        if let Err(error) = fs::remove_dir_all(&self.0)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            eprintln!("cannot remove the scratch directory {}: {error}", self.0.display());
+        }
     }
 }
 
 /// A fresh, empty [`Scratch`] directory for the test `test`.
 fn scratch(test: &str) -> Scratch {
+    assert!(!test.contains('/'), "a test's name is one path component: {test}");
     let directory = env::temp_dir().join(format!("nami-restart-{}-{test}", process::id()));
     if directory.exists() {
         fs::remove_dir_all(&directory).expect("an old scratch directory can be removed");
