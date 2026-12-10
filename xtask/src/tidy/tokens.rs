@@ -585,6 +585,8 @@ impl<'ast> Visit<'ast> for AliasFinder<'ast> {
     }
 
     fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
+        // A macro's attribute on the definition or invocation may declare an item beside it.
+        node.attrs.iter().for_each(|attribute| self.visit_attribute(attribute));
         // A `macro_rules!` definition declares only its macro; an invocation may declare items.
         if !node.mac.path.is_ident("macro_rules") {
             _ = self.aliases.macro_modules.insert(self.module.clone());
@@ -2680,9 +2682,10 @@ mod tests {
     // brings in, Rust may read another item there: a `cfg` or `cfg_attr` on the alias, its path
     // declared twice, another item of its name, a macro or a derive in its module or in one
     // around it, or a `use` of its name or of a module on its path, with a leading `::` too,
-    // makes it read no alias. Each is pinned alone, but a `cfg_attr`, which is also an
-    // attribute that may declare an item. A `macro_rules!` definition, which declares no item
-    // where it stands, still lets an alias be read.
+    // makes it read no alias. Each is pinned alone, but a `cfg_attr` on the alias, which is
+    // also an attribute in its module that may declare an item. A `macro_rules!` definition,
+    // which declares no item where it stands, still lets an alias be read, unless an attribute
+    // on it, such as a `cfg_attr`, may declare one.
     #[test]
     fn callbacks_last_rule_reads_only_an_alias_nothing_else_can_take() {
         let walk = "fn walk(visit: fn(), item: Visit) {}";
@@ -2718,6 +2721,11 @@ mod tests {
         let defined = "type Visit = fn();\nmacro_rules! make { () => {} }\n\
                        fn walk(visit: Visit, depth: u32) {}";
         assert_eq!(fires(defined), reported(3), "beside a macro's definition, which declares none");
+        let configured_definition =
+            defined.replace("macro_rules!", "#[cfg_attr(a, make)]\nmacro_rules!");
+        assert_eq!(fires(&configured_definition), [], "a `cfg_attr` on a definition");
+        let marked_definition = defined.replace("macro_rules!", "#[make]\nmacro_rules!");
+        assert_eq!(fires(&marked_definition), [], "an attribute on a definition");
     }
 
     // Goal: `callbacks-last` reads no alias in a file that holds, anywhere outside function
