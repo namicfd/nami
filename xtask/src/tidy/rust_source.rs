@@ -86,7 +86,8 @@ const UNBOUNDED_METHOD: &str = "cycle";
 /// Upper bound on the steps of the walk over the iterable of a `for` loop.
 const ITERABLE_STEPS_MAX: u32 = 256;
 
-/// Upper bound on the subtrees of one `use` item, so the walk is bounded.
+/// Upper bound on the subtrees of one `use` item that a walk visits, its whole tree included, so
+/// the walk is bounded.
 const USE_TREES_MAX: u32 = 100_000;
 
 /// The one file of `xtask` that may parse a whole file with `syn` directly: the nesting bound,
@@ -118,7 +119,8 @@ const UNBOUNDED_PARSE_IMPORT_MESSAGE: &str = "this import lets a call by the bar
                                               named, as in `syn::parse_str::<syn::Expr>`, for \
                                               a part of one (ADR-0006)";
 
-/// Upper bound on the `cfg_attr` attributes nested inside one attribute, so the walk is bounded.
+/// Upper bound on the `cfg_attr`s of one attribute, itself and those nested inside it, so the
+/// walk is bounded.
 const CONDITIONAL_ATTRIBUTES_MAX: u32 = 1_000;
 
 /// The directory of a crate's integration tests, which are test code as a whole.
