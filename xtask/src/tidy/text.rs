@@ -3252,9 +3252,12 @@ mod tests {
         };
         let dollar = [command("echo", &["$(a"]), command("a", &["b"])];
         assert_eq!(commands(&["echo $(a b) c"]), dollar);
-        // A backtick that closes reads as one that opens, so a word after it is a program.
+        // `X=1` after the closing backtick is not `a`'s. A word such as `c` would be a program
+        // there, as a backtick that closes also reads as one that opens.
         let ticked = [command("echo", &["`a"]), command("a", &["b"])];
         assert_eq!(commands(&["echo `a b` X=1"]), ticked);
+        assert_eq!(commands(&["a b; c"]), [command("a", &["b"]), command("c", &[])]);
+        assert_eq!(commands(&["a b #c d"]), [command("a", &["b"])]);
         assert_eq!(commands(&["echo \"a b\" c"]), [command("echo", &["\"a", "b"])]);
         assert_eq!(commands(&["a b# c", "d"]), [command("a", &["b#", "c"]), command("d", &[])]);
         assert_eq!(commands(&["#a b", "c"]), [command("c", &[])]);
