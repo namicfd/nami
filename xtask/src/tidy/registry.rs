@@ -738,6 +738,46 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1926",
     },
     Rule {
+        identifier: "host-program",
+        kind: RuleKind::Source,
+        summary: "No string literal names a program by its path, outside the base of \
+                  `bazel/hermetic.sh`: a crate test under Bazel has an empty `PATH`, which does \
+                  not stop `/usr/bin/git`.",
+        detail: "Reads every string and byte string literal of every Rust file that tidy walks, \
+                 test code included. Reported: a literal that is, as a whole, an absolute path \
+                 into a directory named `bin` or `sbin`, whatever characters its segments hold \
+                 but whitespace, if none is empty \
+                 (`/usr/bin/git`, `/opt/homebrew/opt/python@3.12/bin/python3`); and in a \
+                 script, the command words of each line given by an absolute path. A script is \
+                 a literal that starts with `#!`, follows a literal `\"-c\"` \
+                 (`.args([\"-c\", ..])`), or is the first argument of `write_all` \
+                 (`stdin.write_all(b\"..\")`). Its command words are a `#!` line's \
+                 interpreter (`#!/usr/bin/python3`), and each line's command after any \
+                 `NAME=value` words and an `exec`, without quotes around it \
+                 (`GIT_TRACE=1 /usr/bin/git`, `exec \"/usr/bin/git\"`), with the command that \
+                 an `env` runs (`/usr/bin/env /usr/bin/git`). Allowed: the base programs that \
+                 `HERMETIC_BASE` lists for both systems, in `/bin`, `/usr/bin` or their `sbin` \
+                 (`/bin/sh`, `/usr/bin/env`); `/opt/homebrew/bin/bash` is reported. A literal \
+                 that only mentions such a path among other text (`run: /usr/bin/just check`), \
+                 or a relative path, names no program, so the Rust text `#![..]`, whose `#!` is \
+                 followed by no absolute path, names none; nor does a command word with an \
+                 empty segment or a character other than letters, digits and `._+-@` in a \
+                 segment, so the Rust text `#!//`, `#!//c` and `#!/**/[..]` names none. Known \
+                 limits: a path built at run time, such as `format!(\"{prefix}/git\")` or \
+                 `Path::new(\"/usr/bin\").join(\"git\")`, is not seen, nor a whole literal that \
+                 is a path to a program outside a `bin` or `sbin` directory (`/usr/libexec/x`; \
+                 in a script, the command words are read wherever their directory is), nor in \
+                 a script a command after another on its line (`cd a && /usr/bin/git`, \
+                 `$(/usr/bin/git)`), a command word joined to other characters \
+                 (`/usr/bin/git;`) or a command after an `env` option with an argument \
+                 (`env -u HOME /usr/bin/git`), nor a script handed to a shell through a \
+                 variable or a function (`shell(script)` that runs `sh -c`), nor a checked-in \
+                 shell file that a test runs. The base list is a copy of \
+                 `bazel/hermetic.sh`'s, which nothing compares: a program dropped from \
+                 `HERMETIC_BASE` stays allowed here until the copy drops it.",
+        reference: "ADR-20261207-0215",
+    },
+    Rule {
         identifier: "ignore-reason",
         kind: RuleKind::Source,
         summary: "`#[ignore]` carries a reason.",
