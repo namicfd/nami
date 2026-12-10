@@ -1721,8 +1721,8 @@ fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<Str
         .filter(|program| program.as_str() != "cargo")
         .collect();
     let cargo_runs = programs.iter().filter(|program| program.as_str() == "cargo").count();
-    // A word that names a client after its last `(`, `=`, backtick, `;`, `|`, `&` or `/`, even
-    // where no command starts, as in a comment or an argument.
+    // A word that is a client's name, or names one after its last `(`, `=`, backtick, `;`, `|`,
+    // `&` or `/`, even where no command starts, as in a comment or an argument.
     let calls_client = words.iter().any(|word| {
         let last = word.rsplit(|character: char| "(=`;|&/".contains(character)).next();
         last.is_some_and(|name| name == "gh" || name == "curl" || name == "wget")
@@ -3235,7 +3235,8 @@ mod tests {
         for field in fields {
             assert_eq!(read(&format!("${{{{ github.event.workflow_run.{field} }}}}")), None);
         }
-        let both = "git fetch \"${{ github.head_ref }}\"; gh pr checkout 1";
+        // The line names them in the opposite order to the list's: the list's order decides.
+        let both = "gh pr checkout 1; git fetch \"${{ github.head_ref }}\"";
         assert_eq!(read(both).as_deref(), Some("github.head_ref"));
     }
 
