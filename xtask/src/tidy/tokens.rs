@@ -2995,8 +2995,8 @@ mod tests {
     }
 
     // Goal: [`sequences`] walks in `TOKEN_GROUPS_MAX` rounds: a stream of one sequence fewer
-    // is read, and one of that many panics. It builds four million empty groups: about a
-    // second, and 700 MB at its peak.
+    // is read, and one of that many panics. It builds just under four million empty groups:
+    // about a second, and 700 MB at its peak.
     #[test]
     fn sequences_stop_at_the_token_groups_bound() {
         let group = || TokenTree::Group(Group::new(Delimiter::Parenthesis, TokenStream::new()));
