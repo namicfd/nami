@@ -263,8 +263,8 @@ pub fn rustfmt_finding(channel: &str, listed: Option<&str>) -> Option<String> {
         ));
     };
     let is_rustfmt = |line: &str| {
-        let name = line.split_whitespace().next().unwrap_or("");
-        name == "rustfmt" || name.starts_with("rustfmt-")
+        let first = line.split_whitespace().next();
+        first.is_some_and(|name| name == "rustfmt" || name.starts_with("rustfmt-"))
     };
     if components.lines().any(is_rustfmt) {
         return None;

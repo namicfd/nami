@@ -160,11 +160,14 @@ pub fn runs(nightly: &str, mode: Mode, ui_cases: &[String]) -> Vec<Run> {
 /// The UI cases of the dylint library, as paths relative to its directory, sorted.
 fn ui_cases(root: &Path) -> Result<Vec<String>, String> {
     let directory = root.join(UI_CASES);
-    let entries =
-        fs::read_dir(&directory).map_err(|error| format!("cannot read {UI_CASES}: {error}"))?;
+    // One error path for the directory and its entries alike.
+    let paths = fs::read_dir(&directory)
+        .and_then(|entries| {
+            entries.map(|entry| entry.map(|found| found.path())).collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(|error| format!("cannot read {UI_CASES}: {error}"))?;
     let mut cases = Vec::new();
-    for entry in entries {
-        let path = entry.map_err(|error| format!("cannot read {UI_CASES}: {error}"))?.path();
+    for path in paths {
         if path.extension().is_some_and(|extension| extension == "rs")
             && let Some(name) = path.file_name().and_then(|name| name.to_str())
         {
@@ -247,7 +250,7 @@ mod tests {
     }
 
     // Goal: the UI cases are found in the real library, relative to its directory and sorted,
-    // and a UI directory without a `.rs` case is an error, never an empty list.
+    // and a UI directory without a `.rs` case, or none at all, is an error, never an empty list.
     #[test]
     fn ui_cases_are_listed() {
         let cases = super::ui_cases(&crate::workspace_root()).expect("the UI cases are readable");
@@ -260,6 +263,8 @@ mod tests {
         assert!(cases.iter().any(|case| case == "ui/main.rs"), "{cases:?}");
 
         let scratch = Scratch::new("fmt-ui-cases");
+        let missing = super::ui_cases(scratch.root()).expect_err("no UI directory is an error");
+        assert!(missing.starts_with("cannot read lints/ui: "), "{missing}");
         scratch.write("lints/ui/a.stderr", "");
         assert_eq!(super::ui_cases(scratch.root()), Err("lints/ui holds no `.rs` case".to_owned()));
     }
