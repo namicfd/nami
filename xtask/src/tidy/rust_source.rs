@@ -3288,7 +3288,8 @@ mod tests {
     }
 
     // Goal: every way of naming `libm` is rejected outside `kernels::math`: a call, a type, a
-    // `use` in each form, an `extern crate`, and a call inside macro arguments.
+    // `use` in each form, an `extern crate`, a call inside macro arguments, and a macro called by
+    // a `libm` path.
     #[test]
     fn direct_libm_ban_fires() {
         let fires = [
@@ -3304,6 +3305,7 @@ mod tests {
             "fn a(x: f64) { assert!(libm::sqrt(x) >= 0.0, \"non-negative\"); }",
             "fn a(x: f64) -> f64 { f(&[libm::sqrt(x)]) }",
             "fn a(x: f64) -> f64 { g!(1.0, (h![libm::cbrt(x)])) }",
+            "fn a() { libm::m!(); }",
         ];
         for text in fires {
             assert_eq!(rules_in_crate(text), ["direct-libm"], "{text}");
@@ -3412,6 +3414,7 @@ mod tests {
             "fn eq(a: u32) -> bool { a == f64::MANTISSA_DIGITS || a == NAN }",
             "fn eq(a: f64) -> bool { let a = a.to_bits(); a == 0 }",
             "fn eq(a: f64) -> bool { let (a, _) = (a.to_bits(), 1); a == 0 }",
+            "fn eq(a: f64) -> bool { let all @ (a, _) = (a.to_bits(), 1); a == 0 }",
             "fn eq(a: f64) -> bool { let c = |a: u32| a == 1; c(2) }",
             "fn eq(a: f64) -> bool { let c = |a| a == g(); c(2) }",
             "fn eq(a: f64) -> bool { match a.to_bits() { a if a == 0 => true, a => a == 1 } }",
@@ -3489,6 +3492,7 @@ mod tests {
             "declare_lint_pass!(FloatB => []);\ndeclare_lint_pass!(FloatsA => []);",
             "declare_lint_pass!(A => [A]);\nimpl<'t> LateLintPass<'t> for A {}\nstruct B;",
             "impl Other for B {}\nimpl Other for A {}\nmacro_rules! b { () => {} }\nb!();",
+            "other! { pub B, Deny, \"b\" }\ndeclare_lint! { pub A, Deny, \"a\" }",
             "fn register_lints(s: &mut S) { s.register_lints(&[A]); s.register_lints(&[B]); }",
             "fn other(s: &mut S) { s.register_lints(&[B, A]); s.register_lints(&[A]); }",
             "fn register_lints(s: &mut S) {\n    s.register_late_lint_pass(Box::new(|_| f(A)));\n\
@@ -3525,10 +3529,51 @@ mod tests {
         let repeated = messages("declare_lint_pass!(A => []);\ndeclare_lint_pass!(A => []);");
         assert!(repeated[0].contains("repeats `A`"));
         assert!(repeated[0].contains("remove one"));
+        let list = "among the lint library's lint pass declarations";
+        assert!(repeated[0].contains(list), "the message names the list: {repeated:?}");
         let unsorted = messages("declare_lint_pass!(B => []);\ndeclare_lint_pass!(A => []);");
         assert!(unsorted[0].contains("sorts before `B`; move it"), "{unsorted:?}");
         let shared = messages("fn register_lints(s: &mut S) { s.register_lints(&[A, B]); }");
         assert!(shared[0].contains("names `A` and more lints"), "{shared:?}");
+    }
+
+    // Goal: a report of the lint library's order names the list that the entry is out of order
+    // in, for each of the six lists, and the reports come list by list, in the lists' order.
+    #[test]
+    fn lint_library_reports_name_the_list() {
+        let appended = [
+            "//! - `nami_b`: second.",
+            "//! - `nami_a`: first.",
+            "declare_lint! { pub D, Deny, \"d\" }",
+            "declare_lint! { pub C, Deny, \"c\" }",
+            "declare_lint_pass!(F => []);",
+            "declare_lint_pass!(E => []);",
+            "fn register_lints(s: &mut S) {",
+            "    s.register_lints(&[J]);",
+            "    s.register_lints(&[I]);",
+            "    s.register_late_lint_pass(Box::new(|_| Box::new(L)));",
+            "    s.register_late_lint_pass(Box::new(|_| Box::new(K)));",
+            "}",
+            "impl<'tcx> LateLintPass<'tcx> for H {}",
+            "impl<'tcx> LateLintPass<'tcx> for G {}",
+        ];
+        let path = Path::new("lints/src/lib.rs");
+        let report = check(path, &appended.join("\n"), Scope::of_path(path));
+        let messages: Vec<String> =
+            report.violations.into_iter().map(|violation| violation.message).collect();
+        let lists = [
+            ("nami_a", "documented lints"),
+            ("C", "lint declarations"),
+            ("E", "lint pass declarations"),
+            ("G", "lint pass `impl`s"),
+            ("I", "registered lints"),
+            ("K", "registered lint passes"),
+        ];
+        assert_eq!(messages.len(), lists.len(), "one report for each list: {messages:?}");
+        for (message, (name, holds)) in messages.iter().zip(lists) {
+            let among = format!("`{name}` is out of order among the lint library's {holds}:");
+            assert!(message.contains(&among), "the report names the {holds}: {message}");
+        }
     }
 
     /// The line and message of each report of `compile-time-path` on `text`, by line.
@@ -3717,6 +3762,9 @@ mod tests {
         let try_for_each = "fn a(y: &mut [f64]) -> Option<()> {\nassert!(all_finite(y), \"m\");\n\
                             y.iter_mut().try_for_each(|v| Some(*v = 1.0))\n}";
         assert_eq!(kernel(try_for_each), ["kernel-shape"], "and so is `try_for_each`");
+        let try_by_path = "fn a(y: &mut [f64]) -> Option<()> {\nassert!(all_finite(y), \"m\");\n\
+                           Iterator::try_for_each(y.iter(), |v| Some(*v = 1.0))\n}";
+        assert_eq!(kernel(try_by_path), ["kernel-shape"], "`try_for_each` called by path too");
         let fold =
             "pub fn a(y: &[f64]) -> bool {\ny.iter().fold(true, |all, v| all & v.is_finite())\n}";
         assert_eq!(kernel(fold), NONE, "`fold` is not a loop, as in `all_finite`");
@@ -3751,6 +3799,9 @@ mod tests {
         let by_path = "fn a(y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\n\
                        IntoIterator::into_iter(y).count();\n}";
         assert_eq!(kernel(by_path), ["kernel-shape"], "and a mutable iteration by path");
+        let argument = "fn a(y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\n\
+                        consume(y.iter_mut());\n}";
+        assert_eq!(kernel(argument), ["kernel-shape"], "and one in a call's arguments");
         let method = "pub fn a(len: f64, y: &mut [f64]) {\n\
                       assert!(!y.is_empty(), \"{}\", y.len());\n\
                       for v in y.iter_mut() { *v = len; }\n\

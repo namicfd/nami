@@ -65,16 +65,25 @@ use syn::{BinOp, Expr, Lit, UnOp};
 
 use super::Violation;
 
-/// Upper bound on the token groups in one file, so the walk is bounded.
+/// Upper bound on the rounds of these walks, so that each ends. In [`sequences`], one round
+/// reads the stream, one each token group in it, and one finds none left. In the
+/// `visit_item_use` of [`AliasFinder`] and of [`Dictation`], a round reads one part of a `use`
+/// item's tree; in [`unrolled_repetitions`], a token, a repetition or the end of a group.
 const TOKEN_GROUPS_MAX: u32 = 4_000_000;
 
 /// Every token sequence in `stream`: the stream itself and the content of every group inside
 /// it, at any depth. Tokens that are neighbours in the source are neighbours in one sequence.
 #[must_use]
 pub(crate) fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
+    sequences_within(stream, TOKEN_GROUPS_MAX)
+}
+
+/// [`sequences`], in at most `rounds_max` rounds of its walk. Each round takes one sequence, and
+/// one more finds none left and returns, so a stream of `rounds_max` sequences or more panics.
+fn sequences_within(stream: TokenStream, rounds_max: u32) -> Vec<Vec<TokenTree>> {
     let mut pending = vec![stream];
     let mut found = Vec::new();
-    for _ in 0..TOKEN_GROUPS_MAX {
+    for _ in 0..rounds_max {
         let Some(next) = pending.pop() else {
             assert!(!found.is_empty(), "the stream itself is a sequence");
             return found;
@@ -87,7 +96,7 @@ pub(crate) fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
         }
         found.push(sequence);
     }
-    panic!("more than {TOKEN_GROUPS_MAX} token groups in one stream");
+    panic!("{rounds_max} or more token sequences in one stream, the stream and its groups");
 }
 
 /// What the ban and literal rules look for in the tokens of a macro invocation.
@@ -110,12 +119,8 @@ pub(crate) fn findings(sequence: &[TokenTree]) -> Findings<'_> {
     // Whether the previous tokens were a path segment followed by `::`, so that the next
     // identifier continues that path instead of starting one.
     let mut continues_path = false;
-    let mut rest = sequence;
-    for _ in 0..sequence.len() {
-        let [tree, after @ ..] = rest else {
-            break;
-        };
-        rest = after;
+    for (position, tree) in sequence.iter().enumerate() {
+        let after = sequence.get(position + 1..).unwrap_or_default();
         if let TokenTree::Literal(literal) = tree {
             found.literals.push(literal);
         }
@@ -1194,8 +1199,8 @@ fn unrolled_repetitions(arguments: &TokenStream) -> String {
         }
     }
     panic!(
-        "more than {TOKEN_GROUPS_MAX} steps, a token or the end of a group each, in the \
-         arguments of an `assert!` or a `debug_assert!`"
+        "more than {TOKEN_GROUPS_MAX} steps, a token, a repetition or the end of a group each, \
+         in the arguments of an `assert!` or a `debug_assert!`"
     );
 }
 
@@ -2644,12 +2649,13 @@ mod tests {
     use std::panic;
     use std::path::Path;
 
-    use proc_macro2::TokenStream;
+    use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
     use syn::visit::Visit;
 
     use super::{
-        AliasFinder, Aliases, AssertionShape, Site, arrow_arms, assertion_shape, assertion_shapes,
-        condition_identifiers, findings, has_loop, passed_names, sequences, unrolled_repetitions,
+        AliasFinder, Aliases, AssertionShape, Site, TOKEN_GROUPS_MAX, arrow_arms, assertion_shape,
+        assertion_shapes, condition_identifiers, findings, has_loop, passed_names, sequences,
+        sequences_within, unrolled_repetitions,
     };
 
     fn names(idents: &[&proc_macro2::Ident]) -> Vec<String> {
@@ -2982,6 +2988,38 @@ mod tests {
         assert_eq!(sequences(TokenStream::new()).len(), 1);
     }
 
+    // Goal: the walk of [`sequences`] takes one round for each sequence and one more that
+    // finds none left, so the stream and one group fit in three rounds.
+    #[test]
+    fn sequences_fit_one_round_more_than_they_hold() {
+        let stream: TokenStream = "a (b)".parse().unwrap();
+        assert_eq!(sequences_within(stream, 3).len(), 2, "the stream and its group");
+    }
+
+    // Goal: [`sequences`] walks in `TOKEN_GROUPS_MAX` rounds: a stream of one sequence fewer
+    // is read, and one of that many panics. Only this test kills the mutants that move the
+    // bound that `sequences` passes, `TOKEN_GROUPS_MAX - 1` and `TOKEN_GROUPS_MAX + 1`. It
+    // builds just under four million empty groups: about a second, and 700 MB at its peak.
+    #[test]
+    fn sequences_stop_at_the_token_groups_bound() {
+        let group = || TokenTree::Group(Group::new(Delimiter::Parenthesis, TokenStream::new()));
+        let mut stream: TokenStream = (2..TOKEN_GROUPS_MAX).map(|_| group()).collect();
+        let found = sequences(stream.clone()).len();
+        assert_eq!(found, usize::try_from(TOKEN_GROUPS_MAX - 1).unwrap(), "the most it reads");
+        stream.extend([group()]);
+        let overrun = panic::catch_unwind(|| sequences(stream)).unwrap_err();
+        let message = overrun.downcast_ref::<String>().unwrap();
+        assert!(message.starts_with("4000000 or more token sequences"), "{message}");
+    }
+
+    // Goal: a stream of as many sequences as the walk has rounds panics.
+    #[test]
+    #[should_panic(expected = "2 or more token sequences in one stream")]
+    fn sequences_panic_at_the_bound() {
+        let stream: TokenStream = "a (b)".parse().unwrap();
+        let _: Vec<Vec<TokenTree>> = sequences_within(stream, 2);
+    }
+
     // Goal: an identifier starts a path when `::` follows it and no path segment precedes it.
     #[test]
     fn path_starts_are_found() {
@@ -2993,6 +3031,8 @@ mod tests {
         assert_eq!(found("f(1.0, (libm::sqrt(x)))").0, ["libm"], "inside nested groups");
         assert_eq!(found("kernels::libm::sqrt(x)").0, ["kernels"], "libm continues a path");
         assert_eq!(found("Vec::<f64>::new()").0, ["Vec"], "`>::` continues a path");
+        assert_eq!(found("return libm::sqrt(x)").0, ["libm"], "an identifier before, no `::`");
+        assert_eq!(found("a::b + c::d").0, ["a", "c"], "a path ends at its last segment");
         assert_eq!(found("libm").0, Vec::<String>::new(), "a lone identifier is no path");
         assert_eq!(found("x: libm").0, Vec::<String>::new(), "a single colon is no path");
     }
