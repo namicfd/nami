@@ -339,6 +339,19 @@ pub(crate) struct Aliases<'ast> {
     imports: Vec<Import>,
     /// How deep the file's deepest module lies below its root: 0 for a file without modules.
     deepest: usize,
+    /// The paths of the file's structs, enums, unions, traits, modules and `extern crate`
+    /// names, which shadow a glob's name.
+    items: BTreeSet<String>,
+    /// The modules, outermost first, where a macro may declare an item: one invoked as an item,
+    /// or an attribute that [`declares_nothing`] does not vouch for.
+    macro_modules: BTreeSet<Vec<String>>,
+    /// Whether a path is resolved only where Rust's reading is certain, as far as this reader
+    /// can tell: a path that names one of the `items`, beside an alias or not, resolves to no
+    /// alias, and neither does a `crate::` path, which the file may not be the root of, a glob's
+    /// name that one of the `items` or a named `use` shadows, or a glob in one of the
+    /// `macro_modules`.
+    /// `callbacks-last` sets it; `kernel-shape` does not.
+    pub(crate) cautious: bool,
 }
 
 impl<'ast> Aliases<'ast> {
@@ -363,7 +376,12 @@ impl<'ast> Aliases<'ast> {
         let mut pending = vec![start];
         for _ in 0..PATH_EXPANSIONS_MAX {
             let path = pending.pop()?;
-            if let Some(alias) = self.by_path.get(&path.join("::")) {
+            let key = path.join("::");
+            // Another item at the path, beside an alias under another `cfg`, may be the one read.
+            if self.cautious && self.items.contains(&key) {
+                return None;
+            }
+            if let Some(alias) = self.by_path.get(&key) {
                 return Some(alias);
             }
             // Each split is a module on the path and the name in it that a `use` may bring in.
@@ -388,15 +406,34 @@ impl<'ast> Aliases<'ast> {
     /// globs, since a named import shadows a glob in Rust, whatever their order.
     fn imported(&self, module: &[String], name: &String, rest: &[String]) -> Vec<Vec<String>> {
         let (mut named, mut globbed) = (Vec::new(), Vec::new());
+        // A named import shadows the globs, also one that leads nowhere that this reads.
+        let mut imports_name = false;
         for import in self.imports.iter().filter(|import| import.module == module) {
             let (target, found) = match &import.local {
-                Some(local) if local == name => (import.target.clone(), &mut named),
+                Some(local) if local == name => {
+                    imports_name = true;
+                    (import.target.clone(), &mut named)
+                }
                 Some(_) => continue,
                 None => ([import.target.clone(), vec![name.clone()]].concat(), &mut globbed),
             };
-            found.extend(within(module, &target).map(|path| [path, rest.to_vec()].concat()));
+            let path = self.path_in(module, &target);
+            found.extend(path.map(|inside| [inside, rest.to_vec()].concat()));
         }
-        if named.is_empty() { globbed } else { named }
+        // An item of the module, such as `mod a;`, shadows a glob's name.
+        let mut declared = module.to_vec();
+        declared.push(name.clone());
+        let shadowed = imports_name
+            || self.items.contains(&declared.join("::"))
+            || self.macro_modules.contains(module);
+        if !named.is_empty() || self.cautious && shadowed { named } else { globbed }
+    }
+
+    /// The path inside the file that `segments`, written in `module`, names ([`within`]), or
+    /// `None` for a `crate::` path when the reading is [`Aliases::cautious`].
+    fn path_in(&self, module: &[String], segments: &[String]) -> Option<Vec<String>> {
+        let from_root = segments.first().is_some_and(|first| first == "crate");
+        if self.cautious && from_root { None } else { within(module, segments) }
     }
 }
 
@@ -473,7 +510,45 @@ impl<'ast> Visit<'ast> for AliasFinder<'ast> {
         assert!(pending.is_empty(), "every part of a `use` item is read");
     }
 
+    fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
+        self.declare_item(&node.ident);
+        visit::visit_item_struct(self, node);
+    }
+
+    fn visit_item_enum(&mut self, node: &'ast syn::ItemEnum) {
+        self.declare_item(&node.ident);
+        visit::visit_item_enum(self, node);
+    }
+
+    fn visit_item_union(&mut self, node: &'ast syn::ItemUnion) {
+        self.declare_item(&node.ident);
+        visit::visit_item_union(self, node);
+    }
+
+    fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
+        self.declare_item(&node.ident);
+        visit::visit_item_trait(self, node);
+    }
+
+    fn visit_item_macro(&mut self, _node: &'ast syn::ItemMacro) {
+        _ = self.aliases.macro_modules.insert(self.module.clone());
+    }
+
+    fn visit_attribute(&mut self, node: &'ast syn::Attribute) {
+        if !declares_nothing(node) {
+            _ = self.aliases.macro_modules.insert(self.module.clone());
+        }
+    }
+
+    fn visit_item_extern_crate(&mut self, node: &'ast syn::ItemExternCrate) {
+        let renamed = node.rename.as_ref().map(|(_, name)| name);
+        self.declare_item(renamed.unwrap_or(&node.ident));
+    }
+
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        self.declare_item(&node.ident);
+        // A macro's attribute on the module may declare an item beside it.
+        node.attrs.iter().for_each(|attribute| self.visit_attribute(attribute));
         if self.tests || !super::rust_source::is_test_only(&node.attrs) {
             self.module.push(node.ident.to_string());
             self.aliases.deepest = self.aliases.deepest.max(self.module.len());
@@ -486,6 +561,74 @@ impl<'ast> Visit<'ast> for AliasFinder<'ast> {
     fn visit_block(&mut self, _block: &'ast syn::Block) {
         // An alias inside a body is local to it; the kernels' outputs are named in signatures.
     }
+}
+
+impl AliasFinder<'_> {
+    /// Records `ident`, a struct, enum, union, trait, module or `extern crate` name of the
+    /// current module.
+    fn declare_item(&mut self, ident: &Ident) {
+        let path = [self.module.as_slice(), &[ident.to_string()]].concat().join("::");
+        assert!(!path.is_empty(), "an item has a name");
+        _ = self.aliases.items.insert(path);
+    }
+}
+
+/// The attributes that declare no item, by the first segment of their path: the compiler's
+/// own, and those of its tools. A `cfg_attr` may hold any attribute, so it is none of them.
+const INERT_ATTRIBUTES: [&str; 29] = [
+    "allow",
+    "automatically_derived",
+    "cfg",
+    "clippy",
+    "cold",
+    "deny",
+    "deprecated",
+    "diagnostic",
+    "doc",
+    "expect",
+    "export_name",
+    "forbid",
+    "ignore",
+    "inline",
+    "link",
+    "link_name",
+    "link_section",
+    "macro_export",
+    "macro_use",
+    "must_use",
+    "no_mangle",
+    "non_exhaustive",
+    "path",
+    "repr",
+    "rustfmt",
+    "should_panic",
+    "test",
+    "track_caller",
+    "warn",
+];
+
+/// The traits that the standard library derives, whose `derive` declares no item.
+const STD_DERIVES: [&str; 9] =
+    ["Clone", "Copy", "Debug", "Default", "Eq", "Hash", "Ord", "PartialEq", "PartialOrd"];
+
+/// True if `attribute` declares no item: one of [`INERT_ATTRIBUTES`], or a `derive` of
+/// [`STD_DERIVES`] only. Any other attribute is a macro's, which may declare one, such as a
+/// struct that shadows a glob's alias.
+fn declares_nothing(attribute: &syn::Attribute) -> bool {
+    let path = attribute.path();
+    let Some(first) = path.segments.first() else {
+        return false;
+    };
+    if !path.is_ident("derive") {
+        return INERT_ATTRIBUTES.iter().any(|name| first.ident == name);
+    }
+    let mut derives_std = true;
+    let parsed = attribute.parse_nested_meta(|derived| {
+        let last = derived.path.segments.last();
+        derives_std &= last.is_some_and(|name| STD_DERIVES.iter().any(|std| name.ident == std));
+        Ok(())
+    });
+    parsed.is_ok() && derives_std
 }
 
 /// The path inside the file that `segments`, written in `module`, names, as Rust reads a path:
@@ -1186,16 +1329,15 @@ fn has_callback_bound<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBou
     })
 }
 
-/// The names that a callback trait bounds in `generics`, a function's, an `impl` block's or a
-/// trait's: its type parameters bounded inline, and any single-name type that its `where`
-/// clause bounds, such as an `impl` block's parameter in a method's `where` clause.
-pub(crate) fn callback_generics(generics: &syn::Generics) -> Vec<Ident> {
-    let mut found = Vec::new();
-    for parameter in generics.type_params() {
-        if has_callback_bound(&parameter.bounds) {
-            found.push(parameter.ident.clone());
-        }
-    }
+/// The type parameters of `generics`, a function's, an `impl` block's or a trait's, each with
+/// whether a callback trait bounds it inline, and as callbacks any single-name type that its
+/// `where` clause bounds with one, such as an `impl` block's parameter in a method's `where`
+/// clause.
+pub(crate) fn generic_parameters(generics: &syn::Generics) -> Vec<(Ident, bool)> {
+    let parameters = generics.type_params();
+    let mut found: Vec<(Ident, bool)> = parameters
+        .map(|parameter| (parameter.ident.clone(), has_callback_bound(&parameter.bounds)))
+        .collect();
     let predicates = generics.where_clause.iter().flat_map(|clause| &clause.predicates);
     for predicate in predicates {
         if let syn::WherePredicate::Type(typed) = predicate
@@ -1203,45 +1345,51 @@ pub(crate) fn callback_generics(generics: &syn::Generics) -> Vec<Ident> {
             && let Some(ident) = bounded.path.get_ident()
             && has_callback_bound(&typed.bounds)
         {
-            found.push(ident.clone());
+            found.push((ident.clone(), true));
         }
     }
     found
 }
 
 /// True if `written`, a parameter's type in `module`, is a callback: a function pointer, an
-/// `impl` or `dyn` callback trait, or a generic parameter among `generics`, behind references,
-/// parentheses and [`CALLBACK_WRAPPER_TYPES`], and through the file's type `aliases`
-/// ([`alias_of`]), fewer than [`CALLBACK_WRAPPERS_MAX`] wrappers and aliases on the way to the
-/// type tested. An alias's type names the items of the alias's module, and no generic
-/// parameter of the function. The walk binds no type argument of an alias: a type parameter of
-/// the alias read last ends it as no callback, so `Hold<fn()>` with `type Hold<T> = Box<T>;`
-/// is none, as without the alias.
+/// `impl` or `dyn` callback trait, or one of the type parameters `generics` that a callback
+/// trait bounds, behind references, parentheses and [`CALLBACK_WRAPPER_TYPES`], and through
+/// the file's type `aliases` ([`alias_of`]), fewer than [`CALLBACK_WRAPPERS_MAX`] wrappers and
+/// aliases on the way to the type tested. A type parameter shadows an alias, or a module, of
+/// its name, so a path that starts at one, such as `T` or `T::Out`, names no alias: one of
+/// `generics`, in the parameter's type, or one of the alias's own, in an alias's type, which
+/// names no parameter of the function. The walk binds no type argument of an alias, so
+/// `Hold<fn()>` with `type Hold<T> = Box<T>;` is no callback, as without the alias. A module
+/// of `None`, as inside a block, whose own items may shadow an alias, reads no alias.
 pub(crate) fn is_callback<'ast>(
     written: &'ast syn::Type,
-    generics: &[Ident],
-    module: &[String],
+    generics: &[(Ident, bool)],
+    module: Option<&[String]>,
     aliases: &Aliases<'ast>,
 ) -> bool {
-    let (mut current, mut reading_module, mut reading_generics) =
-        (written, module.to_vec(), generics);
-    // The type parameters of the alias read last, which the walk does not bind.
-    let mut unbound: &[String] = &[];
+    let (mut current, mut reading_module) = (written, module.map(<[String]>::to_vec));
+    // The names of the type parameters that the type read last may name.
+    let mut parameters: Vec<String> = generics.iter().map(|(name, _)| name.to_string()).collect();
+    let mut reading_generics = generics;
     for _ in 0..CALLBACK_WRAPPERS_MAX {
-        let is_unbound = matches!(current, syn::Type::Path(path) if path.qself.is_none()
-            && path.path.get_ident().is_some_and(|ident| unbound.iter().any(|name| ident == name)));
-        if is_unbound {
-            return false;
-        }
+        // A path that starts at a type parameter, such as `T` or `T::Out`, names no alias.
+        let names_parameter =
+            |first: &syn::PathSegment| parameters.iter().any(|name| first.ident == name);
+        let is_parameter = matches!(current, syn::Type::Path(path) if path.qself.is_none()
+            && path.path.segments.first().is_some_and(names_parameter));
         if let Some(inner) = unwrapped(current) {
             current = inner;
         } else if is_callback_type(current, reading_generics) {
             return true;
-        } else if let Some(alias) = alias_of(current, &reading_module, aliases) {
+        } else if let Some(alias) = reading_module
+            .as_deref()
+            .filter(|_| !is_parameter)
+            .and_then(|inside| alias_of(current, inside, aliases))
+        {
             assert!(alias.module.len() <= aliases.deepest, "an alias lies in one of the modules");
             (current, reading_module, reading_generics) =
-                (alias.aliased, alias.module.clone(), &[]);
-            unbound = &alias.parameters;
+                (alias.aliased, Some(alias.module.clone()), &[]);
+            parameters.clone_from(&alias.parameters);
         } else {
             return false;
         }
@@ -1274,24 +1422,25 @@ fn unwrapped(written: &syn::Type) -> Option<&syn::Type> {
 
 /// True if `written`, unwrapped, is a callback: a function pointer, an `impl` or `dyn` callback
 /// trait, or one of the generic parameters `generics`.
-fn is_callback_type(written: &syn::Type, generics: &[Ident]) -> bool {
+fn is_callback_type(written: &syn::Type, generics: &[(Ident, bool)]) -> bool {
     if let syn::Type::ImplTrait(implemented) = written {
         has_callback_bound(&implemented.bounds)
     } else if let syn::Type::TraitObject(object) = written {
         has_callback_bound(&object.bounds)
     } else if let syn::Type::Path(path) = written {
-        path.path.get_ident().is_some_and(|ident| generics.contains(ident))
+        let is_bound = |ident: &Ident| generics.contains(&(ident.clone(), true));
+        path.path.get_ident().is_some_and(is_bound)
     } else {
         matches!(written, syn::Type::FnPtr(_))
     }
 }
 
 /// The alias of the file that `named`, a path written in `module`, names: read as Rust reads a
-/// path ([`within`]), and through the file's `use` items ([`Aliases::find`]), so that `Visit`
-/// names the module's own alias or the one that a `use` there brings in, and `m::Visit`,
-/// `self::Visit`, `super::Visit` and `crate::m::Visit` the alias at that path. `None` for any
-/// other type, for a path with a leading `::`, which leaves the crate, and for a path that the
-/// file declares more than once, as under two `cfg`s, whose alias the walk cannot choose.
+/// path ([`Aliases::path_in`]), and through the file's `use` items ([`Aliases::find`]), so
+/// that `Visit` names the module's own alias or the one that a `use` there brings in, and
+/// `m::Visit`, `self::Visit` and `super::Visit` the alias at that path. `None` for any other
+/// type, for a path with a leading `::`, which leaves the crate, and for a path that the file
+/// declares more than once, as under two `cfg`s, whose alias the walk cannot choose.
 fn alias_of<'map, 'ast>(
     named: &syn::Type,
     module: &[String],
@@ -1305,7 +1454,7 @@ fn alias_of<'map, 'ast>(
     }
     let segments: Vec<String> =
         path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
-    let alias = aliases.find(within(module, &segments)?)?;
+    let alias = aliases.find(aliases.path_in(module, &segments)?)?;
     (!alias.repeated).then_some(alias)
 }
 
@@ -1339,6 +1488,127 @@ mod tests {
         path_starts.sort();
         macro_calls.sort();
         (path_starts, macro_calls)
+    }
+
+    /// The rule and line of each `callbacks-last` report on the Rust source `text`.
+    fn fires(text: &str) -> Vec<(&'static str, u32)> {
+        let path = Path::new("xtask/src/example.rs");
+        let report =
+            super::super::rust_source::check(path, text, super::super::Scope::of_path(path));
+        let violations = report.violations.iter();
+        let callbacks = violations.filter(|violation| violation.rule == "callbacks-last");
+        callbacks.map(|violation| (violation.rule, violation.line)).collect()
+    }
+
+    // Goal: `callbacks-last` reads a parameter's type through the type aliases that the file
+    // declares outside function bodies, by path, use or glob, from the function's module, through
+    // other aliases and wrappers, in a bounded walk; an alias of no callback, of another module or
+    // declared twice is none, and an alias's type names no generic of the function or alias.
+    #[test]
+    fn callbacks_last_rule_reads_the_file_s_aliases() {
+        let second = [("callbacks-last", 2)];
+        let boxed = "type Visit = Box<dyn Fn(u32)>;\nfn walk(visit: Visit, depth: u32) {}";
+        assert_eq!(fires(boxed), second, "the issue's alias of a boxed callback");
+        let generic = "type Visit<T> = fn(T);\nfn walk(visit: Visit<u32>, depth: u32) {}";
+        assert_eq!(fires(generic), second, "an alias with generic arguments");
+        let wrapped = "type Visit = fn();\nfn walk(visit: Option<&Visit>, depth: u32) {}";
+        assert_eq!(fires(wrapped), second, "an alias inside wrappers");
+        let paths = "mod m { pub type Visit = fn(); }\nfn walk(visit: m::Visit, depth: u32) {}";
+        assert_eq!(fires(paths), second, "a path to an alias in an inline module");
+        let used =
+            "mod m { pub type Visit = fn(); }\nuse m::Visit;\nfn walk(visit: Visit, n: u32) {}";
+        assert_eq!(fires(used), [("callbacks-last", 3)], "an alias that a `use` brings in");
+        let chained = "type Inner = dyn FnMut();\ntype Visit = &'static Inner;\n\
+                       fn walk(visit: Visit, depth: u32) {}";
+        assert_eq!(fires(chained), [("callbacks-last", 3)], "an alias of an alias");
+        let none: [(&str, u32); 0] = [];
+        let count = "type Count = u32;\nfn walk(count: Count, visit: fn()) {}";
+        assert_eq!(fires(count), none, "an alias of a type that is no callback");
+        let last = "type Visit = fn();\nfn walk(depth: u32, visit: Visit) {}";
+        assert_eq!(fires(last), none, "an aliased callback that comes last");
+        let local = "fn walk() { type Visit = fn(); }\nfn run(visit: Visit, depth: u32) {}";
+        assert_eq!(fires(local), none, "an alias inside a body is local to it");
+        let cycle = "type First = Second;\ntype Second = First;\nfn walk(a: First, b: u32) {}";
+        assert_eq!(fires(cycle), none, "aliases that name each other end the bounded walk");
+        let deep = "type Visit = &&&&&&&fn();\nfn walk(visit: Visit, depth: u32) {}";
+        assert_eq!(fires(deep), none, "the aliases count toward the bound on wrappers");
+        let tests = "type Visit = Box<dyn Fn(u32)>;\nfn walk(visit: Visit, depth: u32) {}\n\
+                     #[cfg(test)]\nmod tests { type Visit = u32; }";
+        assert_eq!(fires(tests), second, "a later alias of the name in a test module");
+        let earlier = "mod tests { type Visit = u32; }\ntype Visit = fn();\n\
+                       fn walk(visit: Visit, depth: u32) {}";
+        assert_eq!(fires(earlier), [("callbacks-last", 3)], "and an earlier one");
+        let other = "fn walk(visit: fn(), count: Count) {}\nmod m { pub type Count = fn(); }";
+        assert_eq!(fires(other), [("callbacks-last", 1)], "an alias of another module");
+        let glob = "type Visit = fn();\n#[cfg(test)]\nmod tests {\nuse super::*;\n\
+                    fn walk(v: Visit, n: u32) {}\n}";
+        assert_eq!(fires(glob), [("callbacks-last", 5)], "a glob into a test module");
+        let twice = "#[cfg(a)]\ntype Count = fn();\n#[cfg(not(a))]\ntype Count = u32;\n\
+                     fn walk(visit: fn(), count: Count) {}";
+        assert_eq!(fires(twice), [("callbacks-last", 5)], "an alias declared twice is not read");
+        let bound = "type Wrap = Box<F>;\nfn walk<F: Fn()>(visit: F, wrap: Wrap) {}";
+        assert_eq!(fires(bound), second, "an alias's type names no generic of the function");
+        let hold = "type Visit = fn();\ntype Hold<Visit> = Option<Visit>;\n\
+                    fn walk(visit: fn(), hold: Hold<u32>) {}";
+        assert_eq!(fires(hold), [("callbacks-last", 3)], "nor its own type parameter");
+    }
+
+    // Goal: where Rust's reading of a name is not certain, `callbacks-last` reads no alias, so it
+    // reports a callback before the parameter as it did before it read aliases: a struct, enum,
+    // union, trait or module, or what a macro, a derive or an attribute may declare, beside a
+    // glob; an item beside an alias; a generic of the function, also at the start of a path; a
+    // block's own item; a macro's body; and a `crate::` path, written or imported. The
+    // standard library's derives declare nothing.
+    #[test]
+    fn callbacks_last_rule_reads_no_alias_rust_may_shadow() {
+        let second = [("callbacks-last", 2)];
+        let shadowed = "type Visit = fn();\nmod m {\nuse super::*;\nstruct Visit;\n\
+                        fn walk(visit: fn(), item: Visit) {}\n}";
+        assert_eq!(fires(shadowed), [("callbacks-last", 5)], "a struct shadows a glob's alias");
+        let enumerated = shadowed.replace("struct Visit;", "enum Visit {}");
+        assert_eq!(fires(&enumerated), [("callbacks-last", 5)], "and so does an enum");
+        let macro_item = shadowed.replace("struct Visit;", "make!(Visit);");
+        assert_eq!(fires(&macro_item), [("callbacks-last", 5)], "a macro may declare one");
+        let derived = shadowed.replace("struct Visit;", "#[derive(Make)]\nenum Kind {}");
+        assert_eq!(fires(&derived), [("callbacks-last", 6)], "and so may a derive");
+        let marked = shadowed.replace("struct Visit;", "#[make]\nfn other() {}");
+        assert_eq!(fires(&marked), [("callbacks-last", 6)], "or an attribute");
+        let module_marked = shadowed.replace("struct Visit;", "#[make]\nmod x {}");
+        assert_eq!(fires(&module_marked), [("callbacks-last", 6)], "also on a module");
+        let unread = "mod y {\npub type Visit = fn();\n}\nuse y::*;\nuse crate::z::Visit;\n\
+                      fn walk(visit: fn(), item: Visit) {}";
+        assert_eq!(fires(unread), [("callbacks-last", 6)], "a named import shadows a glob");
+        let std = shadowed.replace("struct Visit;", "#[derive(Clone, Debug)]\nenum Kind {}");
+        assert_eq!(fires(&std), [], "the standard library's derives declare nothing");
+        let unioned = shadowed.replace("struct Visit;", "union Visit { a: u32 }");
+        assert_eq!(fires(&unioned), [("callbacks-last", 5)], "a union shadows a glob's alias");
+        let traited = shadowed.replace("struct Visit;", "trait Visit {}");
+        assert_eq!(fires(&traited), [("callbacks-last", 5)], "and so does a trait");
+        let shadowing = "type T = fn();\nfn walk<T: Clone>(visit: fn(), item: T) {}";
+        assert_eq!(fires(shadowing), second, "a generic of the function shadows an alias");
+        let body = "type Visit = fn();\nfn outer() {\nstruct Visit;\n\
+                    fn walk(visit: fn(), item: Visit) {}\n}";
+        assert_eq!(fires(body), [("callbacks-last", 4)], "a body reads no alias");
+        let constant = body.replace("fn outer() {", "const _: () = {").replace("\n}", "\n};");
+        assert_eq!(fires(&constant), [("callbacks-last", 4)], "nor does any other block");
+        let associated = "trait Tr { type Out; }\nmod T { pub type Out = fn(); }\n\
+                          fn walk<T: Tr>(visit: fn(), item: T::Out) {}";
+        assert_eq!(fires(associated), [("callbacks-last", 3)], "a path from a generic");
+        let expanded = "type Visit = fn();\nmacro_rules! make {\n() => {\n\
+                        fn walk(visit: fn(), item: Visit) {}\n};\n}";
+        assert_eq!(fires(expanded), [("callbacks-last", 4)], "a macro's body reads no alias");
+        let gated = "#[cfg(a)]\ntype Visit = fn();\n#[cfg(not(a))]\nstruct Visit;\n\
+                     fn walk(visit: fn(), item: Visit) {}";
+        assert_eq!(fires(gated), [("callbacks-last", 5)], "an item beside an alias");
+        let module = "mod y { pub mod a { pub type Visit = fn(); } }\nuse y::*;\nmod a;\n\
+                      fn walk(visit: fn(), item: a::Visit) {}";
+        assert_eq!(fires(module), [("callbacks-last", 4)], "a module shadows a glob's");
+        let root =
+            "mod m { pub type Visit = fn(); }\nfn walk(visit: fn(), item: crate::m::Visit) {}";
+        assert_eq!(fires(root), second, "nor does a `crate::` path");
+        let imported = "mod m { pub type Visit = fn(); }\nuse crate::m::Visit;\n\
+                        fn walk(visit: fn(), item: Visit) {}";
+        assert_eq!(fires(imported), [("callbacks-last", 3)], "or a `use` of one");
     }
 
     // Goal: `kernel-shape`'s readers of macro tokens: a condition credits the names it uses as

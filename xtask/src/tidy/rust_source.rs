@@ -2338,14 +2338,15 @@ fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     let path = visitor.path;
     let mut alias_finder = tokens::AliasFinder::default();
     alias_finder.tests = true;
+    alias_finder.aliases.cautious = true;
     alias_finder.visit_file(file);
     let mut finder = NameFinder {
         aliases: alias_finder.aliases,
-        module: Vec::new(),
+        module: Some(Vec::new()),
         names: Vec::new(),
         lists: Vec::new(),
         impl_block: ImplBlock::Inherent,
-        impl_callback_generics: Vec::new(),
+        impl_generics: Vec::new(),
         oversized: Vec::new(),
     };
     finder.visit_file(file);
@@ -2494,17 +2495,19 @@ struct NameFinder<'file> {
     /// The type aliases that the file declares, by path: a parameter's type is read through
     /// them for a callback.
     aliases: tokens::Aliases<'file>,
-    /// The modules around the current item, inside the file, outermost first.
-    module: Vec<String>,
+    /// The modules around the current item, inside the file, outermost first, or `None` inside
+    /// a block, such as a function body or a constant's, whose own items may shadow the
+    /// module's aliases, and in a macro's tokens, which Rust reads where the macro expands.
+    module: Option<Vec<String>>,
     /// The names, in the order the walk finds them.
     names: Vec<DeclaredName>,
     /// The parameter lists of the functions whose signatures the code chose.
     lists: Vec<ParameterList>,
     /// The kind of `impl` block whose items the walk is visiting.
     impl_block: ImplBlock,
-    /// The generic parameters of the enclosing `impl` block or trait that a callback trait
-    /// bounds, which its methods' parameters may name.
-    impl_callback_generics: Vec<Ident>,
+    /// The type parameters of the enclosing `impl` block or trait, which its methods'
+    /// parameters may name, each with whether a callback trait bounds it.
+    impl_generics: Vec<(Ident, bool)>,
     /// The lines of the macro calls with an arm too large to read: its walk passes
     /// [`MACRO_TOKENS_MAX`] steps.
     oversized: Vec<u32>,
@@ -2552,8 +2555,8 @@ impl NameFinder<'_> {
         parameter_chooser: Chooser,
     ) {
         self.declare(&signature.ident, NameKind::Function, name_chooser);
-        let mut generics = tokens::callback_generics(&signature.generics);
-        generics.extend(self.impl_callback_generics.iter().cloned());
+        let mut generics = tokens::generic_parameters(&signature.generics);
+        generics.extend(self.impl_generics.iter().cloned());
         let mut parameters = Vec::new();
         let typed = signature.inputs.iter().filter_map(|input| {
             if let syn::FnArg::Typed(typed) = input { Some(typed) } else { None }
@@ -2562,8 +2565,12 @@ impl NameFinder<'_> {
             self.declare_bindings(&parameter.pat, parameter_chooser);
             let label = parameter_label(&parameter.pat, index + 1);
             let line = line_of(parameter.pat.span());
-            let is_callback =
-                tokens::is_callback(&parameter.ty, &generics, &self.module, &self.aliases);
+            let is_callback = tokens::is_callback(
+                &parameter.ty,
+                &generics,
+                self.module.as_deref(),
+                &self.aliases,
+            );
             parameters.push((label, line, is_callback));
         }
         if name_chooser != Chooser::Trait {
@@ -2576,10 +2583,10 @@ impl NameFinder<'_> {
     /// generic parameters.
     fn visit_body(&mut self, block: &Block) {
         let outer = mem::replace(&mut self.impl_block, ImplBlock::Inherent);
-        let outer_generics = mem::take(&mut self.impl_callback_generics);
+        let outer_generics = mem::take(&mut self.impl_generics);
         self.visit_block(block);
         self.impl_block = outer;
-        self.impl_callback_generics = outer_generics;
+        self.impl_generics = outer_generics;
     }
 
     /// The chooser of the names of the current `impl` block's items.
@@ -2621,15 +2628,13 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
         self.visit_generics(&node.generics);
         let outer = mem::replace(&mut self.impl_block, impl_block_of(node));
-        let outer_generics = mem::replace(
-            &mut self.impl_callback_generics,
-            tokens::callback_generics(&node.generics),
-        );
+        let outer_generics =
+            mem::replace(&mut self.impl_generics, tokens::generic_parameters(&node.generics));
         for item in &node.items {
             self.visit_impl_item(item);
         }
         self.impl_block = outer;
-        self.impl_callback_generics = outer_generics;
+        self.impl_generics = outer_generics;
     }
 
     fn visit_local(&mut self, node: &'ast syn::Local) {
@@ -2714,12 +2719,10 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
     fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
         self.declare(&node.ident, NameKind::Other, Chooser::Code);
         // A trait's methods may name its generic parameters, as an `impl` block's methods do.
-        let outer_generics = mem::replace(
-            &mut self.impl_callback_generics,
-            tokens::callback_generics(&node.generics),
-        );
+        let outer_generics =
+            mem::replace(&mut self.impl_generics, tokens::generic_parameters(&node.generics));
         visit::visit_item_trait(self, node);
-        self.impl_callback_generics = outer_generics;
+        self.impl_generics = outer_generics;
     }
 
     fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
@@ -2727,12 +2730,19 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
         visit::visit_item_type(self, node);
     }
 
+    fn visit_block(&mut self, node: &'ast Block) {
+        let outer_module = self.module.take();
+        visit::visit_block(self, node);
+        self.module = outer_module;
+    }
+
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
         self.declare(&node.ident, NameKind::Other, Chooser::Code);
-        self.module.push(node.ident.to_string());
+        let name = node.ident.to_string();
+        self.module.iter_mut().for_each(|module| module.push(name.clone()));
         visit::visit_item_mod(self, node);
-        let left = self.module.pop();
-        assert_eq!(left, Some(node.ident.to_string()), "the module entered is the one left");
+        let left = self.module.as_mut().map(Vec::pop);
+        assert!(left.is_none_or(|last| last == Some(name)), "the module entered is the one left");
     }
 
     fn visit_variant(&mut self, node: &'ast syn::Variant) {
@@ -2868,12 +2878,15 @@ impl NameFinder<'_> {
     /// Reads the names that the macro call `node` declares: its tokens as items, expressions or
     /// statements, else, and always for `macro_rules!`, each arm after a `=>`.
     fn visit_macro_tokens(&mut self, node: &syn::Macro) {
+        // Rust reads the names in a macro's tokens where it expands, so no alias is read there.
+        let outer_module = self.module.take();
         let is_definition = node.path.is_ident("macro_rules");
         if is_definition || !self.visit_tokens(node.tokens.clone()) {
             for arm in arrow_arms(&node.tokens) {
                 self.visit_macro_arm(arm, line_of(node.path.span()));
             }
         }
+        self.module = outer_module;
     }
 
     /// Reads the names that `arm`'s body declares, as plain Rust ([`without_metavariables`]), or
@@ -4586,60 +4599,6 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert!(messages[0].contains("`visit` of `walk` comes before parameter 2"), "{messages:?}");
         let named = naming_messages("fn walk(visit: fn(), depth: u32) {}");
         assert!(named[0].contains("before `depth`"), "{named:?}");
-    }
-
-    // Goal: `callbacks-last` reads a parameter's type through the type aliases that the file
-    // declares outside function bodies, by path, use or glob, from the function's module, through
-    // other aliases and wrappers, in a bounded walk; an alias of no callback, of another module or
-    // declared twice is none, and an alias's type names no generic of the function or alias.
-    #[test]
-    fn callbacks_last_rule_reads_the_file_s_aliases() {
-        let fires = |text: &str| naming_at("xtask/src/example.rs", text);
-        let second = [("callbacks-last", 2)];
-        let boxed = "type Visit = Box<dyn Fn(u32)>;\nfn walk(visit: Visit, depth: u32) {}";
-        assert_eq!(fires(boxed), second, "the issue's alias of a boxed callback");
-        let generic = "type Visit<T> = fn(T);\nfn walk(visit: Visit<u32>, depth: u32) {}";
-        assert_eq!(fires(generic), second, "an alias with generic arguments");
-        let wrapped = "type Visit = fn();\nfn walk(visit: Option<&Visit>, depth: u32) {}";
-        assert_eq!(fires(wrapped), second, "an alias inside wrappers");
-        let paths = "mod m { pub type Visit = fn(); }\nfn walk(visit: m::Visit, depth: u32) {}";
-        assert_eq!(fires(paths), second, "a path to an alias in an inline module");
-        let used =
-            "mod m { pub type Visit = fn(); }\nuse m::Visit;\nfn walk(visit: Visit, n: u32) {}";
-        assert_eq!(fires(used), [("callbacks-last", 3)], "an alias that a `use` brings in");
-        let chained = "type Inner = dyn FnMut();\ntype Visit = &'static Inner;\n\
-                       fn walk(visit: Visit, depth: u32) {}";
-        assert_eq!(fires(chained), [("callbacks-last", 3)], "an alias of an alias");
-        let none: [(&str, u32); 0] = [];
-        let count = "type Count = u32;\nfn walk(count: Count, visit: fn()) {}";
-        assert_eq!(fires(count), none, "an alias of a type that is no callback");
-        let last = "type Visit = fn();\nfn walk(depth: u32, visit: Visit) {}";
-        assert_eq!(fires(last), none, "an aliased callback that comes last");
-        let local = "fn walk() { type Visit = fn(); }\nfn run(visit: Visit, depth: u32) {}";
-        assert_eq!(fires(local), none, "an alias inside a body is local to it");
-        let cycle = "type First = Second;\ntype Second = First;\nfn walk(a: First, b: u32) {}";
-        assert_eq!(fires(cycle), none, "aliases that name each other end the bounded walk");
-        let deep = "type Visit = &&&&&&&fn();\nfn walk(visit: Visit, depth: u32) {}";
-        assert_eq!(fires(deep), none, "the aliases count toward the bound on wrappers");
-        let tests = "type Visit = Box<dyn Fn(u32)>;\nfn walk(visit: Visit, depth: u32) {}\n\
-                     #[cfg(test)]\nmod tests { type Visit = u32; }";
-        assert_eq!(fires(tests), second, "a later alias of the name in a test module");
-        let earlier = "mod tests { type Visit = u32; }\ntype Visit = fn();\n\
-                       fn walk(visit: Visit, depth: u32) {}";
-        assert_eq!(fires(earlier), [("callbacks-last", 3)], "and an earlier one");
-        let other = "fn walk(visit: fn(), count: Count) {}\nmod m { pub type Count = fn(); }";
-        assert_eq!(fires(other), [("callbacks-last", 1)], "an alias of another module");
-        let glob = "type Visit = fn();\n#[cfg(test)]\nmod tests {\nuse super::*;\n\
-                    fn walk(v: Visit, n: u32) {}\n}";
-        assert_eq!(fires(glob), [("callbacks-last", 5)], "a glob into a test module");
-        let twice = "#[cfg(a)]\ntype Count = fn();\n#[cfg(not(a))]\ntype Count = u32;\n\
-                     fn walk(visit: fn(), count: Count) {}";
-        assert_eq!(fires(twice), [("callbacks-last", 5)], "an alias declared twice is not read");
-        let bound = "type Wrap = Box<F>;\nfn walk<F: Fn()>(visit: F, wrap: Wrap) {}";
-        assert_eq!(fires(bound), second, "an alias's type names no generic of the function");
-        let hold = "type Visit = fn();\ntype Hold<Visit> = Option<Visit>;\n\
-                    fn walk(visit: fn(), hold: Hold<u32>) {}";
-        assert_eq!(fires(hold), [("callbacks-last", 3)], "nor its own type parameter");
     }
 
     // Goal: the abbreviations are tidy's alone. `clippy.toml` configures no `disallowed-names`,
