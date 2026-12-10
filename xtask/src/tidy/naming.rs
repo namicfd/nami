@@ -877,6 +877,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(tooling("trait Data {}\ntype Res = u32;").len(), 2, "a trait and an alias");
         assert_eq!(tooling("union TmpBits { a: u32 }\nmod cfg {}").len(), 2, "union, module");
         assert_eq!(tooling("fn a<Val>() {}").len(), 1, "a generic parameter");
+        let trait_generic = "trait T { fn a<Val>(&self); }";
+        assert_eq!(tooling(trait_generic).len(), 1, "a trait method's generic parameter");
         assert_eq!(tooling("use a::Reader as BufReader;").len(), 1, "a `use` rename");
         assert_eq!(tooling("fn a() { b.map(|ret| ret); }").len(), 1, "a closure parameter");
         assert_eq!(tooling("trait T { fn a(&self, cnt: u32); type Temp; }").len(), 2, "trait");

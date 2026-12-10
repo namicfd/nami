@@ -3304,6 +3304,7 @@ mod tests {
             "fn a(x: f64) { assert!(libm::sqrt(x) >= 0.0, \"non-negative\"); }",
             "fn a(x: f64) -> f64 { f(&[libm::sqrt(x)]) }",
             "fn a(x: f64) -> f64 { g!(1.0, (h![libm::cbrt(x)])) }",
+            "fn a() { libm::m!(); }",
         ];
         for text in fires {
             assert_eq!(rules_in_crate(text), ["direct-libm"], "{text}");
@@ -3412,6 +3413,7 @@ mod tests {
             "fn eq(a: u32) -> bool { a == f64::MANTISSA_DIGITS || a == NAN }",
             "fn eq(a: f64) -> bool { let a = a.to_bits(); a == 0 }",
             "fn eq(a: f64) -> bool { let (a, _) = (a.to_bits(), 1); a == 0 }",
+            "fn eq(a: f64) -> bool { let all @ (a, _) = (a.to_bits(), 1); a == 0 }",
             "fn eq(a: f64) -> bool { let c = |a: u32| a == 1; c(2) }",
             "fn eq(a: f64) -> bool { let c = |a| a == g(); c(2) }",
             "fn eq(a: f64) -> bool { match a.to_bits() { a if a == 0 => true, a => a == 1 } }",
@@ -3525,6 +3527,8 @@ mod tests {
         let repeated = messages("declare_lint_pass!(A => []);\ndeclare_lint_pass!(A => []);");
         assert!(repeated[0].contains("repeats `A`"));
         assert!(repeated[0].contains("remove one"));
+        let list = "among the lint library's lint pass declarations";
+        assert!(repeated[0].contains(list), "the message names the list: {repeated:?}");
         let unsorted = messages("declare_lint_pass!(B => []);\ndeclare_lint_pass!(A => []);");
         assert!(unsorted[0].contains("sorts before `B`; move it"), "{unsorted:?}");
         let shared = messages("fn register_lints(s: &mut S) { s.register_lints(&[A, B]); }");
@@ -3717,6 +3721,9 @@ mod tests {
         let try_for_each = "fn a(y: &mut [f64]) -> Option<()> {\nassert!(all_finite(y), \"m\");\n\
                             y.iter_mut().try_for_each(|v| Some(*v = 1.0))\n}";
         assert_eq!(kernel(try_for_each), ["kernel-shape"], "and so is `try_for_each`");
+        let try_by_path = "fn a(y: &mut [f64]) -> Option<()> {\nassert!(all_finite(y), \"m\");\n\
+                           Iterator::try_for_each(y.iter_mut(), |v| Some(*v = 1.0))\n}";
+        assert_eq!(kernel(try_by_path), ["kernel-shape"], "`try_for_each` called by path too");
         let fold =
             "pub fn a(y: &[f64]) -> bool {\ny.iter().fold(true, |all, v| all & v.is_finite())\n}";
         assert_eq!(kernel(fold), NONE, "`fold` is not a loop, as in `all_finite`");
