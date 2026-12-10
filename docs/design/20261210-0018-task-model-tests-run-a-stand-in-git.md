@@ -34,7 +34,10 @@ No new mechanism. The tests in `task-model/tests/claims_git.rs` run the listing,
 
 - The nightly's cargo-gamma runs judge task-model's code that runs git by task-model's own
   tests.
-- The rest of ADR-20261207-0532 stands: an app still gets no general git plumbing.
+- The rest of ADR-20261207-0532 stands. Its item on re-exports holds: the claims listing is a
+  re-export of `task-model`'s (`xtask::task::claims`), and xtask's code and tests use it
+  through that re-export, passing `claims::checkout(root)`, which names the `git` on `PATH`.
+  An app still gets no general git plumbing.
 
 ## Alternatives considered
 
