@@ -80,11 +80,28 @@ pub const RULES: &[Rule] = &[
                  another macro call's tokens as items, comma-separated expressions or \
                  statements, else each group after a `=>`, as in a `macro_rules!` rule's body, \
                  where `$name` reads as `name`, a `$name` that the same arm's matcher declares \
-                 `:vis` goes, and `$( .. )*` reads as what it repeats, once; tokens that parse \
-                 as none of these are not read. A `macro_rules!` arm whose reading takes more \
-                 than 100,000 steps, about one per token, is reported as too large to read. A \
-                 name that a call passes to a macro for its body to declare (`make_fn!(tmp)` \
-                 with `fn $name() {}`) is read as a use, not as a declaration. An acronym in \
+                 `:vis` goes, and `$( .. )*` reads as what it repeats, once; such a body that \
+                 parses as none of these is read as named fields, match arms or parameters, \
+                 and tokens that parse as none of these either are not read. A \
+                 `macro_rules!` arm whose reading takes more than 100,000 steps, about one per \
+                 token, is reported as too large to read, and so is a call, with too many \
+                 tokens to match against the arms, of a `macro_rules!` macro defined before it \
+                 in the file. A name that a call passes to \
+                 a `macro_rules!` macro defined before it in the file, for its body to declare \
+                 (`make_fn!(tmp)` with `fn $name() {}`), is read as a declaration: the call is \
+                 matched against the arms, and an identifier that a fragment holds alone and \
+                 binds to a `$name` counts where the body declares a name with it, after `fn`, \
+                 `let`, `struct`, `enum`, `union`, `trait`, `type` or `mod`, after `const` or \
+                 `static` with a `:` after the name (not in `*const $t` or `&'static $t`), \
+                 between `for` and `in`, or as a field (a struct's, a union's or a variant's), \
+                 a parameter or a variant. It is read at no other site, such as a \
+                 closure's parameters, a `match` arm, a larger pattern, a type or lifetime \
+                 generic parameter or a `use` rename, nor when its fragment holds more tokens \
+                 (`mut tmp`). A call of a macro defined elsewhere, or called through a path, \
+                 passes no names, and neither does a call that tidy's reading of the arms \
+                 does not match: an arm with a nested \
+                 repetition, or a fragment such as `ty` that a group or another fragment \
+                 follows in the matcher. An acronym in \
                  capitals before an \
                  abbreviation stays one segment (`IOCtx`), which `upper_case_acronyms` reports \
                  in type names, and so does a name in capitals without `_` (`TMPDIR`).",
@@ -887,8 +904,9 @@ pub const RULES: &[Rule] = &[
                  trait's names are not exempt: ADR-20261202-2241 lets only its short and \
                  abbreviated names win. Does not read types, which a qualifier does not start, \
                  nor `apps/`, which is outside the nami crates. Reads the names declared in a \
-                 macro call as `abbreviation` does, and so does not read a name that a call \
-                 passes to a macro for its body to declare.",
+                 macro call as `abbreviation` does, a name that a call passes to a \
+                 `macro_rules!` macro defined before it in the file for its body to declare \
+                 included.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
