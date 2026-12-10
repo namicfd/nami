@@ -350,8 +350,9 @@ mod tests {
         assert!(stamp_if_valid([2400, 2, 29], [0, 0]).is_some(), "2400 is one");
     }
 
-    // Goal: Unix time converts to the UTC minute, across days, months and leap days, and a clock
-    // before 2026 or past 9999 gives no stamp instead of a panic.
+    // Goal: Unix time converts to the UTC minute, across days, months, leap days and a century
+    // that is no leap year, and a clock before 2026 or past 9999 gives no stamp instead of a
+    // panic.
     #[test]
     fn unix_seconds_give_the_utc_minute() {
         let stamp_of = Stamp::from_unix_seconds;
@@ -359,6 +360,7 @@ mod tests {
         assert_eq!(stamp_of(1_795_892_639), Some(stamp([2026, 11, 28], [19, 3])));
         assert_eq!(stamp_of(1_767_225_600), Some(stamp([2026, 1, 1], [0, 0])));
         assert_eq!(stamp_of(1_835_395_200), Some(stamp([2028, 2, 29], [0, 0])));
+        assert_eq!(stamp_of(4_116_700_800), Some(stamp([2100, 6, 15], [0, 0])), "2100");
         assert_eq!(stamp_of(253_402_300_799), Some(stamp([9999, 12, 31], [23, 59])));
         assert_eq!(stamp_of(1_767_225_599), None, "2025");
         assert_eq!(stamp_of(0), None, "1970");

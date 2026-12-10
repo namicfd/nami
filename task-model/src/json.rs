@@ -591,6 +591,7 @@ mod tests {
             ("\"\\ud83d\\u0041\"", "unpaired surrogate"),
             ("\"\\u12\"", "short \\u escape"),
             ("\"\\u12zz\"", "invalid \\u escape"),
+            ("\"\\ud83d\\u12zz\"", "invalid \\u escape"),
             ("01", "unexpected text"),
             ("-", "invalid number"),
             ("1.", "no digits after"),

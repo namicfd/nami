@@ -246,7 +246,8 @@ mod tests {
         );
     }
 
-    // Goal: the UI cases are found in the real library, relative to its directory and sorted.
+    // Goal: the UI cases are found in the real library, relative to its directory and sorted,
+    // and a UI directory without a `.rs` case is an error, never an empty list.
     #[test]
     fn ui_cases_are_listed() {
         let cases = super::ui_cases(&crate::workspace_root()).expect("the UI cases are readable");
@@ -257,5 +258,9 @@ mod tests {
         assert!(cases.iter().all(is_case), "{cases:?}");
         assert!(cases.is_sorted(), "{cases:?}");
         assert!(cases.iter().any(|case| case == "ui/main.rs"), "{cases:?}");
+
+        let scratch = Scratch::new("fmt-ui-cases");
+        scratch.write("lints/ui/a.stderr", "");
+        assert_eq!(super::ui_cases(scratch.root()), Err("lints/ui holds no `.rs` case".to_owned()));
     }
 }
