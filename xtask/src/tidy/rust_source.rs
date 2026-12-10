@@ -1165,7 +1165,7 @@ fn use_roots(tree: &UseTree) -> Vec<&Ident> {
             UseTree::Group(group) => pending.extend(&group.items),
         }
     }
-    panic!("a `use` item has more than {USE_TREES_MAX} subtrees");
+    panic!("a `use` item has {USE_TREES_MAX} or more subtrees, its whole tree included");
 }
 
 /// True for `ignore` written without a reason.
@@ -1203,7 +1203,10 @@ fn conditionally_applied(attribute: &Attribute) -> Vec<syn::Meta> {
             }
         }
     }
-    panic!("an attribute holds more than {CONDITIONAL_ATTRIBUTES_MAX} nested `cfg_attr`s");
+    panic!(
+        "an attribute holds {CONDITIONAL_ATTRIBUTES_MAX} or more `cfg_attr`s, itself and those \
+         nested in it"
+    );
 }
 
 /// Every identifier of a `use` tree: each path segment and each imported name, but not the
@@ -1226,7 +1229,7 @@ fn use_names(tree: &UseTree) -> Vec<&Ident> {
             UseTree::Group(group) => pending.extend(&group.items),
         }
     }
-    panic!("a `use` item has more than {USE_TREES_MAX} subtrees");
+    panic!("a `use` item has {USE_TREES_MAX} or more subtrees, its whole tree included");
 }
 
 /// The functions of `syn` that parse text or tokens into the type their generic argument
@@ -1874,7 +1877,7 @@ fn is_float_type(written: &Type) -> bool {
                 && FLOAT_TYPES.iter().any(|float| path.path.is_ident(float)));
         }
     }
-    panic!("a type is wrapped in more than {FLOAT_WRAPPERS_MAX} references, arrays or parentheses");
+    panic!("a type is wrapped in {FLOAT_WRAPPERS_MAX} or more references, arrays or parentheses");
 }
 
 /// True for `1.5`, `1e3` and `1.0_f32`, and for an integer with a float suffix such as `1f64`,
@@ -1919,7 +1922,7 @@ fn is_float_operand(written: &Expr, floats: &[Ident]) -> bool {
                 && is_float_path(&path.path, floats));
         }
     }
-    panic!("an operand is wrapped in more than {FLOAT_WRAPPERS_MAX} operators or parentheses");
+    panic!("an operand is wrapped in {FLOAT_WRAPPERS_MAX} or more operators or parentheses");
 }
 
 /// Reports every `async` closure in `file`, test code included, at the path of the file that

@@ -1023,7 +1023,10 @@ fn reached_modules(
             pending.extend(candidates.into_iter().filter(|candidate| files.contains(candidate)));
         }
     }
-    panic!("the crate roots reach more than {MODULE_FILES_MAX} module files");
+    panic!(
+        "the crate roots reach {MODULE_FILES_MAX} or more module files, a file counted once for \
+         each root or `mod` item that leads to it"
+    );
 }
 
 /// The `mod name;` items of a file whose modules live in `directory`, at any depth of inline
@@ -1052,7 +1055,7 @@ fn declared_modules(text: &str, directory: &Path) -> Vec<(String, PathBuf)> {
             }
         }
     }
-    panic!("a file nests more than {MODULE_FILES_MAX} inline modules");
+    panic!("a file holds {MODULE_FILES_MAX} or more item lists, its own and one per inline module");
 }
 
 #[cfg(test)]
