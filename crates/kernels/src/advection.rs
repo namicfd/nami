@@ -136,7 +136,7 @@ impl WaveSpeedBounds for Advection {
         debug_assert!(left.value.is_finite(), "the left state must be finite");
         debug_assert!(right.value.is_finite(), "the right state must be finite");
         let speed = parameters.velocity_normal();
-        SignalSpeeds { slowest: speed, fastest: speed }
+        SignalSpeeds { lower: speed, upper: speed }
     }
 }
 
@@ -180,8 +180,8 @@ mod tests {
             let bound = Advection::signal_speed_max(right, &parameters);
             assert_eq!(bound.to_bits(), speed.abs().to_bits(), "|a·n|, {direction:?}");
             let speeds = Advection::signal_speeds(left, right, &parameters);
-            assert_eq!(speeds.slowest.to_bits(), speed.to_bits(), "slowest, {direction:?}");
-            assert_eq!(speeds.fastest.to_bits(), speed.to_bits(), "fastest, {direction:?}");
+            assert_eq!(speeds.lower.to_bits(), speed.to_bits(), "lower, {direction:?}");
+            assert_eq!(speeds.upper.to_bits(), speed.to_bits(), "upper, {direction:?}");
         }
     }
 
