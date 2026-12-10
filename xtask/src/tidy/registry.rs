@@ -71,10 +71,13 @@ pub const RULES: &[Rule] = &[
                  crate and in tests, `lints/ui/` included. Names the code only uses, such as \
                  `cfg_attr` or an \
                  imported `BufReader`, are not its to choose and are not read, nor are the \
-                 names of an `impl Trait for Type` block's methods, their parameters, constants \
-                 and types, which the trait dictates (ADR-20261202-2241). The parameters of an \
-                 implementation of `Visit`, `From`, `TryFrom` or `FromStr` are read: those \
-                 traits leave their names to the code. A pattern name that \
+                 names of an `impl Trait for Type` block's methods, constants and types, which \
+                 the trait dictates (ADR-20261202-2241). Its methods' parameters are read, \
+                 except a name that a trait outside the tree dictates and that this rule would \
+                 report: `ptr` in `GlobalAlloc`, `dst` in `TryRng` and `buf` in `Write`, by the \
+                 trait's last path segment. A trait in the tree has its own parameters read, and \
+                 a parameter that a trait declares as `_` or `_name` is the code's to name. A \
+                 pattern name that \
                  starts with an upper-case letter is taken for a constant or variant, not a \
                  binding. Reads the bindings of a `matches!` pattern and its guard. Reads \
                  another macro call's tokens as items, comma-separated expressions or \
