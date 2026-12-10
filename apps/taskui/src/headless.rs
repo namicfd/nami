@@ -55,18 +55,14 @@ pub fn render(board: &Board, window: WindowSize) -> anyhow::Result<Shot> {
     draw(&mut app(), board, window)
 }
 
-/// Renders `board` as [`render`] does, and refuses a render of one colour, in which nothing
-/// was drawn: what the binary writes.
-///
-/// On macOS, call it on the main thread only.
+/// `shot`, unless it is one colour, so that nothing was drawn: the binary writes no such shot.
 ///
 /// # Errors
 ///
-/// When [`render`] fails, or the render is one colour.
-pub fn render_drawn(board: &Board, window: WindowSize) -> anyhow::Result<Shot> {
-    let shot = render(board, window).context("cannot render the board")?;
+/// The reason to print, when `shot` is one colour.
+pub fn refuse_blank(shot: Shot) -> Result<Shot, &'static str> {
     if is_one_colour(&shot.image) {
-        anyhow::bail!("the board rendered as one colour: nothing was drawn");
+        return Err("the board rendered as one colour: nothing was drawn");
     }
     Ok(shot)
 }
@@ -157,9 +153,9 @@ mod tests {
     use gpui::{AppContext as _, Bounds, HeadlessAppContext, point, px, size};
     use image::{Rgba, RgbaImage};
 
+    use super::{Shot, WINDOW, is_one_colour, refuse_blank};
     #[cfg(not(target_os = "macos"))]
-    use super::{Shot, app, capture, draw, render, render_drawn, text_system};
-    use super::{WINDOW, is_one_colour};
+    use super::{app, capture, draw, render, text_system};
     use crate::board;
     #[cfg(not(target_os = "macos"))]
     use crate::board::{Board, Rect};
@@ -181,6 +177,21 @@ mod tests {
         image.put_pixel(2, 1, Rgba([13, 16, 23, 254]));
         assert!(!is_one_colour(&image), "one pixel differs, in alpha only");
         assert!(is_one_colour(&RgbaImage::new(0, 0)), "an empty image");
+    }
+
+    // Goal: the binary writes only a shot in which something was drawn: a shot of two colours
+    // passes unchanged, and one of one colour is refused with the reason that the binary
+    // prints. It renders nothing, so it runs on macOS too.
+    #[test]
+    fn a_shot_of_one_colour_is_refused() {
+        let mut image = RgbaImage::from_pixel(3, 2, Rgba([13, 16, 23, 255]));
+        let why = "the board rendered as one colour: nothing was drawn";
+        let blank = refuse_blank(Shot { image: image.clone(), scale: 2.0 });
+        assert_eq!(blank.map(|shot| shot.image), Err(why), "a blank shot is refused");
+        image.put_pixel(2, 1, Rgba([247, 250, 252, 255]));
+        let drawn = refuse_blank(Shot { image: image.clone(), scale: 2.0 }).expect("drawn");
+        assert_eq!(drawn.image, image, "a drawn shot passes unchanged");
+        assert!(drawn.scale.total_cmp(&2.0).is_eq(), "with its scale factor");
     }
 
     // Goal: the board the binary draws has three lanes, each with a heading and a card, cards
@@ -231,19 +242,6 @@ mod tests {
             let changed = changed_pixels(&labelled, &blank, area);
             assert!(changed > 0, "no glyph drawn in {area:?}");
         }
-    }
-
-    // Goal: the binary writes only a render in which something was drawn: the fixed board's
-    // passes, and an empty board's, all background, is refused with a message that says why.
-    #[cfg(not(target_os = "macos"))]
-    #[test]
-    fn a_render_of_one_colour_is_refused() {
-        let drawn = render_drawn(&board::fixed(), WINDOW).expect(RENDERS);
-        assert!(!is_one_colour(&drawn.image), "the fixed board is drawn");
-        let empty = Board { lanes: Vec::new() };
-        let error = render_drawn(&empty, WINDOW).expect_err("an empty board is one colour");
-        let why = "the board rendered as one colour: nothing was drawn";
-        assert_eq!(error.to_string(), why, "{error:#}");
     }
 
     // Goal: the image is the window's size in device pixels: its logical size times its

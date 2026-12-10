@@ -7,7 +7,7 @@ use std::env;
 use std::process::ExitCode;
 
 use taskui::board;
-use taskui::headless::{WINDOW, render_drawn};
+use taskui::headless::{WINDOW, refuse_blank, render};
 
 fn main() -> ExitCode {
     let output = match taskui::output_path(env::args()) {
@@ -17,10 +17,17 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let shot = match render_drawn(&board::fixed(), WINDOW) {
+    let rendered = match render(&board::fixed(), WINDOW) {
         Ok(shot) => shot,
         Err(error) => {
-            eprintln!("taskui: {error:#}");
+            eprintln!("taskui: cannot render the board: {error:#}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let shot = match refuse_blank(rendered) {
+        Ok(shot) => shot,
+        Err(reason) => {
+            eprintln!("taskui: {reason}");
             return ExitCode::FAILURE;
         }
     };
