@@ -87,7 +87,9 @@ impl<'text> Lexed<'text> {
     #[must_use]
     pub(crate) fn lex(text: &'text str) -> Self {
         let sequences = text.parse::<TokenStream>().map_or_else(|_| Vec::new(), sequences);
-        // A group takes at least its delimiters from the text.
+        // A group takes at least two bytes of the text: its delimiters, or the `///`, `//!`,
+        // `/**` or `/*!` of a doc comment, which the lexer turns into `#[doc = ..]`, or
+        // `#![doc = ..]` for an inner one.
         assert!(sequences.len() <= text.len() + 1, "a sequence per group, and the top level");
         Self { text, sequences }
     }
@@ -95,7 +97,9 @@ impl<'text> Lexed<'text> {
     /// The tokens at the top level of the source, outside every group; none if it does not lex.
     fn top_level(&self) -> &[TokenTree] {
         let top = self.sequences.first().map_or(&[][..], Vec::as_slice);
-        assert!(top.len() <= self.text.len(), "each token holds at least one byte of the text");
+        // A token takes at least one byte of the text, but for those the lexer makes up for a
+        // doc comment: at most three, `#`, `!` and the brackets, for at least three bytes.
+        assert!(top.len() <= self.text.len(), "the text has a byte for each top-level token");
         top
     }
 }
