@@ -287,21 +287,27 @@ pub const RULES: &[Rule] = &[
                  `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function, of its `impl` \
                  block or of its trait that one of those bounds inline or in a `where` clause, \
                  behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`, and through the \
-                 type aliases that the file declares outside function bodies, by name, seven \
-                 wrappers and aliases deep at most. A name that several aliases share, as two \
-                 modules may, is a callback if any of them leads to one, so a wrong resolution can \
-                 only over-report; a parameter whose type leads that way to more than 256 types \
-                 fails tidy with a panic, unless one of the first 256 read is a callback. Reads \
+                 type aliases that the file declares outside function bodies, seven wrappers and \
+                 aliases deep at most. A path to an alias is read as Rust reads it, from the \
+                 function's module or the alias's, through `self`, `super`, `crate` and the \
+                 file's `use` items outside function bodies, so an alias of another module \
+                 applies only through a path or a `use`; an alias's type names no generic \
+                 parameter of the function, and the walk ends at a type parameter of the alias, \
+                 binding no type argument. Reads \
                  free functions, inherent methods and a trait's own methods, in every crate and \
                  in tests, `lints/ui/` included, but not the methods of an `impl Trait for Type` \
                  block, whose trait chose the order. Reports the first \
                  callback that a later parameter that is not a callback follows; several callbacks \
                  at the end are fine. Does not see a callback inside another type (`Vec<fn()>`), \
                  or behind a trait other than the three. Known limits: a type alias declared in \
-                 another file, or imported, is not resolved, because the rule reads one file; a \
-                 generic parameter that no callback trait bounds, or a struct or enum, that shares \
-                 the name of one of the file's aliases of a callback, such as `struct Visit;` \
-                 beside `mod a { pub type Visit = fn(); }`, is read as the alias, and reported.",
+                 another file, or imported from one, is not resolved, because the rule reads one \
+                 file, and neither is a path that the file declares twice, as under two `cfg`s; \
+                 `crate::` is read from the file's root, which is exact in a crate's root file; \
+                 and a struct or enum that shares its name with an alias that a glob `use` brings \
+                 into its module, a generic parameter that shares one with an alias of the \
+                 function's module, and a type that a function body declares under an alias's \
+                 name are read as that alias; and a callback passed as an alias's type argument, \
+                 such as `Hold<fn()>` with `type Hold<T> = Box<T>;`, is not seen.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {

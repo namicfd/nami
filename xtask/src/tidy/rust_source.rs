@@ -17,7 +17,6 @@
 //! declare (`make_fn!(tmp)` with `fn $name() {}`) is read as a use, not as a declaration, by
 //! `abbreviation` and `qualifier-last` (ADR-20261204-1501, point 4).
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::{cmp, mem};
 
@@ -2337,8 +2336,12 @@ struct ParameterList {
 /// macro call are read where its tokens parse ([`NameFinder::visit_tokens`]).
 fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     let path = visitor.path;
+    let mut alias_finder = tokens::AliasFinder::default();
+    alias_finder.tests = true;
+    alias_finder.visit_file(file);
     let mut finder = NameFinder {
-        aliases: tokens::aliases_by_name(file),
+        aliases: alias_finder.aliases,
+        module: Vec::new(),
         names: Vec::new(),
         lists: Vec::new(),
         impl_block: ImplBlock::Inherent,
@@ -2488,9 +2491,11 @@ fn impl_block_of(node: &syn::ItemImpl) -> ImplBlock {
 
 /// Collects the names that a file declares and the parameter lists that it chose.
 struct NameFinder<'file> {
-    /// The type aliases that the file declares, by name, each name with every alias of it: a
-    /// parameter's type is read through them for a callback.
-    aliases: BTreeMap<String, Vec<&'file Type>>,
+    /// The type aliases that the file declares, by path: a parameter's type is read through
+    /// them for a callback.
+    aliases: tokens::Aliases<'file>,
+    /// The modules around the current item, inside the file, outermost first.
+    module: Vec<String>,
     /// The names, in the order the walk finds them.
     names: Vec<DeclaredName>,
     /// The parameter lists of the functions whose signatures the code chose.
@@ -2557,7 +2562,8 @@ impl NameFinder<'_> {
             self.declare_bindings(&parameter.pat, parameter_chooser);
             let label = parameter_label(&parameter.pat, index + 1);
             let line = line_of(parameter.pat.span());
-            let is_callback = tokens::is_callback(&parameter.ty, &generics, &self.aliases);
+            let is_callback =
+                tokens::is_callback(&parameter.ty, &generics, &self.module, &self.aliases);
             parameters.push((label, line, is_callback));
         }
         if name_chooser != Chooser::Trait {
@@ -2723,7 +2729,10 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
 
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
         self.declare(&node.ident, NameKind::Other, Chooser::Code);
+        self.module.push(node.ident.to_string());
         visit::visit_item_mod(self, node);
+        let left = self.module.pop();
+        assert_eq!(left, Some(node.ident.to_string()), "the module entered is the one left");
     }
 
     fn visit_variant(&mut self, node: &'ast syn::Variant) {
@@ -3481,8 +3490,8 @@ fn lacks_fractional_mantissa(literal: &proc_macro2::Literal) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::Path;
-    use std::{fs, panic};
 
     use super::check;
     use crate::tidy::Scope;
@@ -4580,10 +4589,9 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
     }
 
     // Goal: `callbacks-last` reads a parameter's type through the type aliases that the file
-    // declares, outside function bodies, with generic arguments, through other aliases and
-    // wrappers, in a bounded walk; an alias of a type that is no callback is none. A name that
-    // two modules alias is a callback if either alias is one, in either order, and a type that
-    // leads to more types than the walk's cap fails loudly.
+    // declares outside function bodies, by path, use or glob, from the function's module, through
+    // other aliases and wrappers, in a bounded walk; an alias of no callback, of another module or
+    // declared twice is none, and an alias's type names no generic of the function or alias.
     #[test]
     fn callbacks_last_rule_reads_the_file_s_aliases() {
         let fires = |text: &str| naming_at("xtask/src/example.rs", text);
@@ -4594,8 +4602,11 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(fires(generic), second, "an alias with generic arguments");
         let wrapped = "type Visit = fn();\nfn walk(visit: Option<&Visit>, depth: u32) {}";
         assert_eq!(fires(wrapped), second, "an alias inside wrappers");
-        let nested = "mod m { pub type Visit = fn(); }\nfn walk(visit: Visit, depth: u32) {}";
-        assert_eq!(fires(nested), second, "an alias declared in an inline module");
+        let paths = "mod m { pub type Visit = fn(); }\nfn walk(visit: m::Visit, depth: u32) {}";
+        assert_eq!(fires(paths), second, "a path to an alias in an inline module");
+        let used =
+            "mod m { pub type Visit = fn(); }\nuse m::Visit;\nfn walk(visit: Visit, n: u32) {}";
+        assert_eq!(fires(used), [("callbacks-last", 3)], "an alias that a `use` brings in");
         let chained = "type Inner = dyn FnMut();\ntype Visit = &'static Inner;\n\
                        fn walk(visit: Visit, depth: u32) {}";
         assert_eq!(fires(chained), [("callbacks-last", 3)], "an alias of an alias");
@@ -4616,11 +4627,19 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         let earlier = "mod tests { type Visit = u32; }\ntype Visit = fn();\n\
                        fn walk(visit: Visit, depth: u32) {}";
         assert_eq!(fires(earlier), [("callbacks-last", 3)], "and an earlier one");
-        let modules: Vec<String> =
-            (0..300).map(|number| format!("mod m{number} {{ type A = u32; }}")).collect();
-        let many = format!("{}\nfn walk(a: A, b: u32) {{}}", modules.join("\n"));
-        let read = panic::catch_unwind(|| fires(&many));
-        assert!(read.is_err(), "300 aliases of one name are more than the walk reads");
+        let other = "fn walk(visit: fn(), count: Count) {}\nmod m { pub type Count = fn(); }";
+        assert_eq!(fires(other), [("callbacks-last", 1)], "an alias of another module");
+        let glob = "type Visit = fn();\n#[cfg(test)]\nmod tests {\nuse super::*;\n\
+                    fn walk(v: Visit, n: u32) {}\n}";
+        assert_eq!(fires(glob), [("callbacks-last", 5)], "a glob into a test module");
+        let twice = "#[cfg(a)]\ntype Count = fn();\n#[cfg(not(a))]\ntype Count = u32;\n\
+                     fn walk(visit: fn(), count: Count) {}";
+        assert_eq!(fires(twice), [("callbacks-last", 5)], "an alias declared twice is not read");
+        let bound = "type Wrap = Box<F>;\nfn walk<F: Fn()>(visit: F, wrap: Wrap) {}";
+        assert_eq!(fires(bound), second, "an alias's type names no generic of the function");
+        let hold = "type Visit = fn();\ntype Hold<Visit> = Option<Visit>;\n\
+                    fn walk(visit: fn(), hold: Hold<u32>) {}";
+        assert_eq!(fires(hold), [("callbacks-last", 3)], "nor its own type parameter");
     }
 
     // Goal: the abbreviations are tidy's alone. `clippy.toml` configures no `disallowed-names`,

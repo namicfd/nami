@@ -5,7 +5,7 @@
 //! `#[cfg_attr(all(), expect(..))]`. The rules here read those tokens directly. `kernel-shape`,
 //! which `rust_source` checks, keeps its readers here: of a macro's tokens, and of an output's
 //! type through the file's type aliases, by path. So does `callbacks-last`: of a parameter's
-//! type through the file's type aliases, by name.
+//! type through the same reader, with test modules included.
 //!
 //! Token trees nest. Every walk over tokens here uses an explicit work list with a bound and no
 //! recursion, because the no-recursion lint also checks `xtask` (ADR-0006). The walks over a
@@ -302,12 +302,12 @@ pub(crate) fn finite_checked(arguments: TokenStream) -> Vec<String> {
 const OUTPUT_TYPE_STEPS_MAX: u32 = 8;
 
 /// Upper bound on the paths that [`Aliases::find`] expands, each once, to reach one alias: the
-/// path written and the distinct paths that `use` items lead it to. A kernel file's `use`
-/// items lead to a few dozen at most; a search that needs more fails tidy with a panic instead
-/// of reading the output as no float output.
+/// path written and the distinct paths that `use` items lead it to. A file's `use` items lead
+/// to a few dozen at most; a search that needs more fails tidy with a panic instead of reading
+/// the type as no alias, which `kernel-shape` would read as no float output.
 const PATH_EXPANSIONS_MAX: u32 = 256;
 
-/// A type alias that a file declares, as `kernel-shape` reads it.
+/// A type alias that a file declares, as `kernel-shape` and `callbacks-last` read it.
 struct Alias<'ast> {
     /// The names of its type parameters, in order.
     parameters: Vec<String>,
@@ -315,6 +315,8 @@ struct Alias<'ast> {
     aliased: &'ast syn::Type,
     /// The modules around it, inside the file, outermost first.
     module: Vec<String>,
+    /// Whether the file declares its path more than once, as under two `cfg`s.
+    repeated: bool,
 }
 
 /// A `use` item of a file, as `kernel-shape` follows it to an alias.
@@ -327,7 +329,8 @@ struct Import {
     target: Vec<String>,
 }
 
-/// The type aliases and `use` items of a file, outside function bodies and test modules.
+/// The type aliases and `use` items of a file, outside function bodies, and outside test
+/// modules unless [`AliasFinder::tests`] is set.
 #[derive(Default)]
 pub(crate) struct Aliases<'ast> {
     /// The aliases, by their path inside the file, such as `types::Out`.
@@ -373,7 +376,7 @@ impl<'ast> Aliases<'ast> {
         }
         assert!(
             pending.is_empty(),
-            "kernel-shape: the alias search expanded {PATH_EXPANSIONS_MAX} paths, the path \
+            "tidy: the alias search expanded {PATH_EXPANSIONS_MAX} paths, the path \
              written included, and more are pending; import the alias directly instead of \
              through a chain of `use` items"
         );
@@ -397,9 +400,10 @@ impl<'ast> Aliases<'ast> {
     }
 }
 
-/// Collects the [`Aliases`] of a file for `kernel-shape`, at any depth outside function bodies
-/// and test modules. An alias's path declared twice, as under two `cfg`s, keeps its first type
-/// and is reported.
+/// Collects the [`Aliases`] of a file for `kernel-shape` and `callbacks-last`, at any depth
+/// outside function bodies, and outside test modules unless `tests` is set. An alias's path
+/// declared twice, as under two `cfg`s, keeps its first type and is marked: `kernel-shape`
+/// reports it, and `callbacks-last` leaves the path unresolved.
 #[derive(Default)]
 pub(crate) struct AliasFinder<'ast> {
     /// The aliases and `use` items found.
@@ -408,17 +412,21 @@ pub(crate) struct AliasFinder<'ast> {
     pub(crate) repeated: Vec<(u32, String)>,
     /// The modules around the current item, outermost first.
     module: Vec<String>,
+    /// Whether test modules are read too: `callbacks-last` reads tests, `kernel-shape` does not.
+    pub(crate) tests: bool,
 }
 
 impl<'ast> Visit<'ast> for AliasFinder<'ast> {
     fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
-        let parameters = node.generics.type_params().map(|bound| bound.ident.to_string());
+        let names = node.generics.type_params().map(|bound| bound.ident.to_string());
         let module = self.module.clone();
         let path = [module.as_slice(), &[node.ident.to_string()]].concat().join("::");
-        let alias = Alias { parameters: parameters.collect(), aliased: &node.ty, module };
+        let parameters = names.collect();
+        let alias = Alias { parameters, aliased: &node.ty, module, repeated: false };
         match self.aliases.by_path.entry(path) {
             btree_map::Entry::Vacant(first) => _ = first.insert(alias),
-            btree_map::Entry::Occupied(earlier) => {
+            btree_map::Entry::Occupied(mut earlier) => {
+                earlier.get_mut().repeated = true;
                 let line = super::rust_source::line_of(node.ident.span());
                 self.repeated.push((line, earlier.key().clone()));
             }
@@ -466,7 +474,7 @@ impl<'ast> Visit<'ast> for AliasFinder<'ast> {
     }
 
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-        if !super::rust_source::is_test_only(&node.attrs) {
+        if self.tests || !super::rust_source::is_test_only(&node.attrs) {
             self.module.push(node.ident.to_string());
             self.aliases.deepest = self.aliases.deepest.max(self.module.len());
             visit::visit_item_mod(self, node);
@@ -1163,14 +1171,9 @@ const CALLBACK_TRAITS: [&str; 3] = ["Fn", "FnMut", "FnOnce"];
 const CALLBACK_WRAPPER_TYPES: [&str; 4] = ["Arc", "Box", "Option", "Rc"];
 
 /// Upper bound on the wrappers (`&`, `(..)` and [`CALLBACK_WRAPPER_TYPES`]) peeled off a
-/// parameter's type, and the type aliases read through, on the way to each type that is tested
+/// parameter's type, and the type aliases read through, on the way to the type that is tested
 /// as a callback, so that aliases that name each other end the walk.
 const CALLBACK_WRAPPERS_MAX: u32 = 8;
-
-/// Upper bound on the types that [`is_callback`] reads for one parameter. A name that several
-/// aliases share leads to each of them, and a file's aliases of one name are few, so a parameter
-/// whose type leads to more fails tidy with a panic instead of being read as no callback.
-const CALLBACK_READS_MAX: u32 = 256;
 
 /// True if `bounds` hold a callback trait: `Fn`, `FnMut` or `FnOnce`.
 fn has_callback_bound<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBound>) -> bool {
@@ -1206,45 +1209,43 @@ pub(crate) fn callback_generics(generics: &syn::Generics) -> Vec<Ident> {
     found
 }
 
-/// True if `written` is a callback: a function pointer, an `impl` or `dyn` callback trait, or a
-/// generic parameter among `generics`, behind references, parentheses and
-/// [`CALLBACK_WRAPPER_TYPES`], and through the file's type `aliases`, fewer than
-/// [`CALLBACK_WRAPPERS_MAX`] wrappers and aliases on the way to the type tested. A name that
-/// several aliases share, as two modules may, is a callback if any of them leads to one, so a
-/// wrong resolution of a name can only over-report.
-///
-/// # Panics
-///
-/// If the type leads to more than [`CALLBACK_READS_MAX`] types through the aliases and none
-/// of the first [`CALLBACK_READS_MAX`] that it reads is a callback.
-pub(crate) fn is_callback(
-    written: &syn::Type,
+/// True if `written`, a parameter's type in `module`, is a callback: a function pointer, an
+/// `impl` or `dyn` callback trait, or a generic parameter among `generics`, behind references,
+/// parentheses and [`CALLBACK_WRAPPER_TYPES`], and through the file's type `aliases`
+/// ([`alias_of`]), fewer than [`CALLBACK_WRAPPERS_MAX`] wrappers and aliases on the way to the
+/// type tested. An alias's type names the items of the alias's module, and no generic
+/// parameter of the function. The walk binds no type argument of an alias: a type parameter of
+/// the alias read last ends it as no callback, so `Hold<fn()>` with `type Hold<T> = Box<T>;`
+/// is none, as without the alias.
+pub(crate) fn is_callback<'ast>(
+    written: &'ast syn::Type,
     generics: &[Ident],
-    aliases: &BTreeMap<String, Vec<&syn::Type>>,
+    module: &[String],
+    aliases: &Aliases<'ast>,
 ) -> bool {
-    // Each type still to read, with the wrappers and aliases on the way to it.
-    let mut pending = vec![(written, 0_u32)];
-    for _ in 0..CALLBACK_READS_MAX {
-        let Some((current, steps)) = pending.pop() else {
+    let (mut current, mut reading_module, mut reading_generics) =
+        (written, module.to_vec(), generics);
+    // The type parameters of the alias read last, which the walk does not bind.
+    let mut unbound: &[String] = &[];
+    for _ in 0..CALLBACK_WRAPPERS_MAX {
+        let is_unbound = matches!(current, syn::Type::Path(path) if path.qself.is_none()
+            && path.path.get_ident().is_some_and(|ident| unbound.iter().any(|name| ident == name)));
+        if is_unbound {
             return false;
-        };
-        assert!(steps < CALLBACK_WRAPPERS_MAX, "only a type within the bound is read");
-        let next = steps + 1;
-        let within = next < CALLBACK_WRAPPERS_MAX;
+        }
         if let Some(inner) = unwrapped(current) {
-            pending.extend(within.then_some((inner, next)));
-        } else if is_callback_type(current, generics) {
+            current = inner;
+        } else if is_callback_type(current, reading_generics) {
             return true;
+        } else if let Some(alias) = alias_of(current, &reading_module, aliases) {
+            assert!(alias.module.len() <= aliases.deepest, "an alias lies in one of the modules");
+            (current, reading_module, reading_generics) =
+                (alias.aliased, alias.module.clone(), &[]);
+            unbound = &alias.parameters;
         } else {
-            let named = if within { aliases_of(current, aliases) } else { &[] };
-            pending.extend(named.iter().map(|&alias| (alias, next)));
+            return false;
         }
     }
-    assert!(
-        pending.is_empty(),
-        "callbacks-last: a parameter's type leads to more than {CALLBACK_READS_MAX} types \
-         through the file's type aliases; give the aliases of one name distinct names"
-    );
     false
 }
 
@@ -1285,50 +1286,27 @@ fn is_callback_type(written: &syn::Type, generics: &[Ident]) -> bool {
     }
 }
 
-/// The types that `named` stands for if it is a name that the file's type `aliases` declare,
-/// one path segment, generic arguments or not, such as `States` or `Row<5>`: every alias of
-/// that name, in any module. None for any other type.
-fn aliases_of<'map, 'ast>(
+/// The alias of the file that `named`, a path written in `module`, names: read as Rust reads a
+/// path ([`within`]), and through the file's `use` items ([`Aliases::find`]), so that `Visit`
+/// names the module's own alias or the one that a `use` there brings in, and `m::Visit`,
+/// `self::Visit`, `super::Visit` and `crate::m::Visit` the alias at that path. `None` for any
+/// other type, for a path with a leading `::`, which leaves the crate, and for a path that the
+/// file declares more than once, as under two `cfg`s, whose alias the walk cannot choose.
+fn alias_of<'map, 'ast>(
     named: &syn::Type,
-    aliases: &'map BTreeMap<String, Vec<&'ast syn::Type>>,
-) -> &'map [&'ast syn::Type] {
+    module: &[String],
+    aliases: &'map Aliases<'ast>,
+) -> Option<&'map Alias<'ast>> {
     let syn::Type::Path(path) = named else {
-        return &[];
+        return None;
     };
-    let segments = &path.path.segments;
-    let is_plain = path.qself.is_none() && path.path.leading_colon.is_none();
-    let single = segments.first().filter(|_| is_plain && segments.len() == 1);
-    let found = single.and_then(|segment| aliases.get(&segment.ident.to_string()));
-    found.map_or(&[], Vec::as_slice)
-}
-
-/// The type aliases that `file` declares, at any depth outside function bodies, by name, each
-/// name with the type of every alias of it, in the order of the file.
-pub(crate) fn aliases_by_name(file: &syn::File) -> BTreeMap<String, Vec<&syn::Type>> {
-    let mut finder = NameAliases::default();
-    finder.visit_file(file);
-    let NameAliases { aliases } = finder;
-    assert!(aliases.values().all(|types| !types.is_empty()), "each name has an alias");
-    aliases
-}
-
-/// Collects the type aliases of a file, at any depth outside function bodies, by name, for
-/// `callbacks-last`.
-#[derive(Default)]
-struct NameAliases<'ast> {
-    /// The aliases found, by name, each name with the type of every alias of it.
-    aliases: BTreeMap<String, Vec<&'ast syn::Type>>,
-}
-
-impl<'ast> Visit<'ast> for NameAliases<'ast> {
-    fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
-        self.aliases.entry(node.ident.to_string()).or_default().push(&node.ty);
-        visit::visit_item_type(self, node);
+    if path.qself.is_some() || path.path.leading_colon.is_some() {
+        return None;
     }
-
-    fn visit_block(&mut self, _block: &'ast syn::Block) {
-        // An alias inside a body is local to it; the rule reads the types of signatures.
-    }
+    let segments: Vec<String> =
+        path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+    let alias = aliases.find(within(module, &segments)?)?;
+    (!alias.repeated).then_some(alias)
 }
 
 #[cfg(test)]
@@ -1670,8 +1648,12 @@ mod tests {
     /// Whether `kernel-shape` finds an alias at `path`, written in the root of the file `text`.
     fn resolves(text: &str, path: &str) -> bool {
         let file = syn::parse_file(text).unwrap();
-        let mut finder =
-            AliasFinder { aliases: Aliases::default(), repeated: Vec::new(), module: Vec::new() };
+        let mut finder = AliasFinder {
+            aliases: Aliases::default(),
+            repeated: Vec::new(),
+            module: Vec::new(),
+            tests: false,
+        };
         finder.visit_file(&file);
         assert!(finder.repeated.is_empty(), "each alias is declared once");
         finder.aliases.find(path.split("::").map(str::to_owned).collect()).is_some()
