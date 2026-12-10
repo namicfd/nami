@@ -34,7 +34,6 @@ pub(crate) mod scratch;
 mod style_guide;
 mod text;
 mod tokens;
-mod types;
 pub(crate) mod unmutated;
 mod workspace;
 

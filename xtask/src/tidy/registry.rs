@@ -287,16 +287,21 @@ pub const RULES: &[Rule] = &[
                  `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function, of its `impl` \
                  block or of its trait that one of those bounds inline or in a `where` clause, \
                  behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`, and through the \
-                 type aliases that the file declares outside function bodies, seven wrappers and \
-                 aliases deep at most. Reads free functions, inherent methods and a trait's own \
-                 methods, in every crate and in tests, `lints/ui/` included, but not the methods \
-                 of an `impl Trait for Type` block, whose trait chose the order. Reports the first \
+                 type aliases that the file declares outside function bodies, by name, seven \
+                 wrappers and aliases deep at most. A name that several aliases share, as two \
+                 modules may, is a callback if any of them leads to one, so a wrong resolution can \
+                 only over-report; a parameter whose type leads that way to more than 256 types \
+                 fails tidy with a panic, unless one of the first 256 read is a callback. Reads \
+                 free functions, inherent methods and a trait's own methods, in every crate and \
+                 in tests, `lints/ui/` included, but not the methods of an `impl Trait for Type` \
+                 block, whose trait chose the order. Reports the first \
                  callback that a later parameter that is not a callback follows; several callbacks \
                  at the end are fine. Does not see a callback inside another type (`Vec<fn()>`), \
                  or behind a trait other than the three. Known limits: a type alias declared in \
                  another file, or imported, is not resolved, because the rule reads one file; a \
-                 generic parameter that no callback trait bounds but that shares the name of one \
-                 of the file's aliases of a callback is read as the alias, and reported.",
+                 generic parameter that no callback trait bounds, or a struct or enum, that shares \
+                 the name of one of the file's aliases of a callback, such as `struct Visit;` \
+                 beside `mod a { pub type Visit = fn(); }`, is read as the alias, and reported.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {

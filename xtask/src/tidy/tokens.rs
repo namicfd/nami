@@ -4,15 +4,17 @@
 //! so a syntax rule sees neither `assert!(libm::sqrt(x) > 0.0)` nor
 //! `#[cfg_attr(all(), expect(..))]`. The rules here read those tokens directly. `kernel-shape`,
 //! which `rust_source` checks, keeps its readers here: of a macro's tokens, and of an output's
-//! type through the file's type aliases.
+//! type through the file's type aliases, by path. So does `callbacks-last`: of a parameter's
+//! type through the file's type aliases, by name.
 //!
 //! Token trees nest. Every walk over tokens here uses an explicit work list with a bound and no
-//! recursion, because the no-recursion lint also checks `xtask` (ADR-0006). The one walk over a
+//! recursion, because the no-recursion lint also checks `xtask` (ADR-0006). The walks over a
 //! whole syntax tree, the `assertion-shape` rule's search for `assert!` and `debug_assert!`
-//! invocations, goes through `syn::visit` under the tooling exception that `rust_source`
-//! states: the depth is bounded by the nesting of one file, and the recursion happens inside
-//! `syn`. That rule then reads each condition's tokens. `kernel-shape`'s reading of an output's
-//! type steps through a type's parts and aliases in a bounded loop.
+//! invocations and the searches for a file's type aliases and `use` items, go through
+//! `syn::visit` under the tooling exception that `rust_source` states: the depth is bounded by
+//! the nesting of one file, and the recursion happens inside `syn`. That rule then reads each
+//! condition's tokens. `kernel-shape`'s reading of an output's type, and `callbacks-last`'s of a
+//! parameter's, step through a type's parts and aliases in bounded loops.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::path::Path;
@@ -1150,6 +1152,183 @@ fn platform_names(condition: &Group) -> Vec<(usize, usize, String)> {
     }
     assert!(found.iter().all(|(line, _, _)| *line > 0), "lines count from 1");
     found
+}
+
+/// The traits that make a parameter a callback for `callbacks-last`, by the last segment of
+/// their path.
+const CALLBACK_TRAITS: [&str; 3] = ["Fn", "FnMut", "FnOnce"];
+
+/// The types that hold a callback for a parameter, by the last segment of their path: a
+/// parameter of type `Option<fn()>` or `Arc<dyn Fn()>` is a callback.
+const CALLBACK_WRAPPER_TYPES: [&str; 4] = ["Arc", "Box", "Option", "Rc"];
+
+/// Upper bound on the wrappers (`&`, `(..)` and [`CALLBACK_WRAPPER_TYPES`]) peeled off a
+/// parameter's type, and the type aliases read through, on the way to each type that is tested
+/// as a callback, so that aliases that name each other end the walk.
+const CALLBACK_WRAPPERS_MAX: u32 = 8;
+
+/// Upper bound on the types that [`is_callback`] reads for one parameter. A name that several
+/// aliases share leads to each of them, and a file's aliases of one name are few, so a parameter
+/// whose type leads to more fails tidy with a panic instead of being read as no callback.
+const CALLBACK_READS_MAX: u32 = 256;
+
+/// True if `bounds` hold a callback trait: `Fn`, `FnMut` or `FnOnce`.
+fn has_callback_bound<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBound>) -> bool {
+    bounds.into_iter().any(|bound| {
+        let syn::TypeParamBound::Trait(traits) = bound else {
+            return false;
+        };
+        let last = traits.path.segments.last();
+        last.is_some_and(|segment| CALLBACK_TRAITS.iter().any(|name| segment.ident == name))
+    })
+}
+
+/// The names that a callback trait bounds in `generics`, a function's, an `impl` block's or a
+/// trait's: its type parameters bounded inline, and any single-name type that its `where`
+/// clause bounds, such as an `impl` block's parameter in a method's `where` clause.
+pub(crate) fn callback_generics(generics: &syn::Generics) -> Vec<Ident> {
+    let mut found = Vec::new();
+    for parameter in generics.type_params() {
+        if has_callback_bound(&parameter.bounds) {
+            found.push(parameter.ident.clone());
+        }
+    }
+    let predicates = generics.where_clause.iter().flat_map(|clause| &clause.predicates);
+    for predicate in predicates {
+        if let syn::WherePredicate::Type(typed) = predicate
+            && let syn::Type::Path(bounded) = &typed.bounded_ty
+            && let Some(ident) = bounded.path.get_ident()
+            && has_callback_bound(&typed.bounds)
+        {
+            found.push(ident.clone());
+        }
+    }
+    found
+}
+
+/// True if `written` is a callback: a function pointer, an `impl` or `dyn` callback trait, or a
+/// generic parameter among `generics`, behind references, parentheses and
+/// [`CALLBACK_WRAPPER_TYPES`], and through the file's type `aliases`, fewer than
+/// [`CALLBACK_WRAPPERS_MAX`] wrappers and aliases on the way to the type tested. A name that
+/// several aliases share, as two modules may, is a callback if any of them leads to one, so a
+/// wrong resolution of a name can only over-report.
+///
+/// # Panics
+///
+/// If the type leads to more than [`CALLBACK_READS_MAX`] types through the aliases and none
+/// of the first [`CALLBACK_READS_MAX`] that it reads is a callback.
+pub(crate) fn is_callback(
+    written: &syn::Type,
+    generics: &[Ident],
+    aliases: &BTreeMap<String, Vec<&syn::Type>>,
+) -> bool {
+    // Each type still to read, with the wrappers and aliases on the way to it.
+    let mut pending = vec![(written, 0_u32)];
+    for _ in 0..CALLBACK_READS_MAX {
+        let Some((current, steps)) = pending.pop() else {
+            return false;
+        };
+        assert!(steps < CALLBACK_WRAPPERS_MAX, "only a type within the bound is read");
+        let next = steps + 1;
+        let within = next < CALLBACK_WRAPPERS_MAX;
+        if let Some(inner) = unwrapped(current) {
+            pending.extend(within.then_some((inner, next)));
+        } else if is_callback_type(current, generics) {
+            return true;
+        } else {
+            let named = if within { aliases_of(current, aliases) } else { &[] };
+            pending.extend(named.iter().map(|&alias| (alias, next)));
+        }
+    }
+    assert!(
+        pending.is_empty(),
+        "callbacks-last: a parameter's type leads to more than {CALLBACK_READS_MAX} types \
+         through the file's type aliases; give the aliases of one name distinct names"
+    );
+    false
+}
+
+/// The type that `written` wraps, if it is a reference, a parenthesized type or one of
+/// [`CALLBACK_WRAPPER_TYPES`] with a type argument.
+fn unwrapped(written: &syn::Type) -> Option<&syn::Type> {
+    if let syn::Type::Reference(reference) = written {
+        Some(&reference.elem)
+    } else if let syn::Type::Paren(inner) = written {
+        Some(&inner.elem)
+    } else if let syn::Type::Path(path) = written {
+        let last = path.path.segments.last();
+        let segment = last.filter(|segment| {
+            CALLBACK_WRAPPER_TYPES.iter().any(|wrapper| segment.ident == wrapper)
+        })?;
+        let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
+            return None;
+        };
+        arguments.args.iter().find_map(|argument| {
+            if let syn::GenericArgument::Type(inner) = argument { Some(inner) } else { None }
+        })
+    } else {
+        None
+    }
+}
+
+/// True if `written`, unwrapped, is a callback: a function pointer, an `impl` or `dyn` callback
+/// trait, or one of the generic parameters `generics`.
+fn is_callback_type(written: &syn::Type, generics: &[Ident]) -> bool {
+    if let syn::Type::ImplTrait(implemented) = written {
+        has_callback_bound(&implemented.bounds)
+    } else if let syn::Type::TraitObject(object) = written {
+        has_callback_bound(&object.bounds)
+    } else if let syn::Type::Path(path) = written {
+        path.path.get_ident().is_some_and(|ident| generics.contains(ident))
+    } else {
+        matches!(written, syn::Type::FnPtr(_))
+    }
+}
+
+/// The types that `named` stands for if it is a name that the file's type `aliases` declare,
+/// one path segment, generic arguments or not, such as `States` or `Row<5>`: every alias of
+/// that name, in any module. None for any other type.
+fn aliases_of<'map, 'ast>(
+    named: &syn::Type,
+    aliases: &'map BTreeMap<String, Vec<&'ast syn::Type>>,
+) -> &'map [&'ast syn::Type] {
+    let syn::Type::Path(path) = named else {
+        return &[];
+    };
+    let segments = &path.path.segments;
+    let is_plain = path.qself.is_none() && path.path.leading_colon.is_none();
+    let single = segments.first().filter(|_| is_plain && segments.len() == 1);
+    let found = single.and_then(|segment| aliases.get(&segment.ident.to_string()));
+    found.map_or(&[], Vec::as_slice)
+}
+
+/// The type aliases that `file` declares, at any depth outside function bodies, by name, each
+/// name with the type of every alias of it, in the order of the file.
+pub(crate) fn aliases_by_name(file: &syn::File) -> BTreeMap<String, Vec<&syn::Type>> {
+    let mut finder = NameAliases::default();
+    finder.visit_file(file);
+    let NameAliases { aliases } = finder;
+    assert!(aliases.values().all(|types| !types.is_empty()), "each name has an alias");
+    aliases
+}
+
+/// Collects the type aliases of a file, at any depth outside function bodies, by name, for
+/// `callbacks-last`.
+#[derive(Default)]
+struct NameAliases<'ast> {
+    /// The aliases found, by name, each name with the type of every alias of it.
+    aliases: BTreeMap<String, Vec<&'ast syn::Type>>,
+}
+
+impl<'ast> Visit<'ast> for NameAliases<'ast> {
+    fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
+        self.aliases.entry(node.ident.to_string()).or_default().push(&node.ty);
+        visit::visit_item_type(self, node);
+    }
+
+    fn visit_block(&mut self, _block: &'ast syn::Block) {
+        // An alias inside a body is local to it; the rule reads the types of signatures.
+    }
 }
 
 #[cfg(test)]
