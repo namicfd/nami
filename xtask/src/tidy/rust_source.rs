@@ -1659,7 +1659,7 @@ fn has_doc_comment(attributes: &[Attribute]) -> bool {
 }
 
 /// True if one of `attributes` is a `#[cfg(..)]` that names `test`.
-fn is_test_only(attributes: &[Attribute]) -> bool {
+pub(super) fn is_test_only(attributes: &[Attribute]) -> bool {
     attributes.iter().filter(|attribute| attribute.path().is_ident("cfg")).any(|attribute| {
         let mut found = false;
         let parsed = attribute.parse_nested_meta(|meta| {
@@ -3098,29 +3098,37 @@ fn arrow_arms(tokens: &proc_macro2::TokenStream) -> Vec<ArrowArm> {
 /// Checks the functions of a file for `kernel-shape` as the walk meets them: every function with
 /// a body, except inside `#[cfg(test)]` modules, impls, functions and methods and `#[test]`
 /// functions.
-struct KernelFinder {
+struct KernelFinder<'file> {
     /// The lines and messages found, in the order the walk finds them.
     messages: Vec<(u32, String)>,
+    /// The type aliases that the file declares, by path: an output's type is read through them.
+    aliases: tokens::Aliases<'file>,
     /// Depth of test-only items around the current item.
     test_depth: u32,
+    /// The modules around the current item, inside the file, outermost first.
+    module: Vec<String>,
 }
 
-impl KernelFinder {
+impl KernelFinder<'_> {
     /// Checks a function unless it lies in test code. A trait's method has no `visibility` of
     /// its own.
     fn record(&mut self, signature: &Signature, block: &Block, visibility: Option<&Visibility>) {
         if self.test_depth > 0 {
             return;
         }
-        self.messages.extend(kernel_shape_messages(signature, block, visibility));
+        let kernel = Kernel { signature, block, visibility, module: &self.module };
+        self.messages.extend(kernel_shape_messages(&kernel, &self.aliases));
     }
 }
 
-impl<'ast> Visit<'ast> for KernelFinder {
+impl<'ast> Visit<'ast> for KernelFinder<'_> {
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
         let is_test = is_test_only(&node.attrs);
         self.test_depth += u32::from(is_test);
+        self.module.push(node.ident.to_string());
         visit::visit_item_mod(self, node);
+        let left = self.module.pop();
+        assert_eq!(left, Some(node.ident.to_string()), "the module entered is the one left");
         self.test_depth -= u32::from(is_test);
     }
 
@@ -3171,8 +3179,9 @@ struct StatementScan {
     asserted: Vec<String>,
     /// The identifiers in the arguments of each `all_finite` call in those assertions.
     checked_finite: Vec<String>,
-    /// True if it holds a `for`, `while` or `loop`, or a call of `for_each` or `try_for_each`,
-    /// inside a closure or not.
+    /// True if it holds a `for`, `while` or `loop`, a call of `for_each` or `try_for_each`, or
+    /// a mutable iteration of a slice ([`tokens::MUTABLE_ITERATIONS`]), inside a closure or a
+    /// macro's tokens or not.
     has_loop: bool,
 }
 
@@ -3193,9 +3202,12 @@ impl<'ast> Visit<'ast> for StatementScan {
 
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         if is_credited_assertion(node) {
-            self.asserted.extend(macro_identifiers(node));
-            self.checked_finite.extend(finite_checked(node));
+            let operands = if last_segment_is(&node.path, "assert") { 1 } else { 2 };
+            self.asserted.extend(tokens::condition_identifiers(node.tokens.clone(), operands));
+            self.checked_finite.extend(tokens::finite_checked(node.tokens.clone()));
         }
+        // `syn` does not parse a macro's arguments, so its tokens are read for the loops.
+        self.has_loop |= tokens::has_loop(node.tokens.clone());
         visit::visit_macro(self, node);
     }
 
@@ -3216,17 +3228,22 @@ impl<'ast> Visit<'ast> for StatementScan {
 
     fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
         // `for_each` and `try_for_each` are loops written as calls. `fold` is not counted: it
-        // is how a reduction such as `all_finite` visits every value without a loop body.
-        self.has_loop |= node.method == "for_each" || node.method == "try_for_each";
+        // is how a reduction such as `all_finite` visits every value without a loop body. A
+        // mutable iteration of a slice writes every item, whatever adaptor consumes it.
+        let method = node.method.to_string();
+        self.has_loop |= method == "for_each"
+            || method == "try_for_each"
+            || tokens::MUTABLE_ITERATIONS.contains(&method.as_str());
         visit::visit_expr_method_call(self, node);
     }
 
     fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
-        // The same loops called by path, such as `Iterator::for_each(cells, ..)`.
+        // The same loops called by path, such as `Iterator::for_each(cells, ..)` or
+        // `IntoIterator::into_iter(output)`.
         if let Expr::Path(callee) = &*node.func {
             let path = &callee.path;
-            self.has_loop |=
-                last_segment_is(path, "for_each") || last_segment_is(path, "try_for_each");
+            let mut loops = tokens::MUTABLE_ITERATIONS.iter().chain(&["for_each", "try_for_each"]);
+            self.has_loop |= loops.any(|name| last_segment_is(path, name));
         }
         visit::visit_expr_call(self, node);
     }
@@ -3234,15 +3251,28 @@ impl<'ast> Visit<'ast> for StatementScan {
 
 /// Reports the functions of `crates/kernels`, outside test code, that break the template of
 /// `crates/kernels/src/update.rs` (`kernel-shape`). `syn` does not parse macro arguments, so an
-/// assertion or a loop written inside another macro's arguments is not seen.
+/// assertion written inside another macro's arguments is not seen; a loop there is read from the
+/// tokens.
 fn kernel_shape(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     if visitor.scope != Scope::Kernels || visitor.is_test_file {
         return Vec::new();
     }
-    let mut finder = KernelFinder { messages: Vec::new(), test_depth: 0 };
+    let mut alias_finder = tokens::AliasFinder::default();
+    alias_finder.visit_file(file);
+    let tokens::AliasFinder { aliases, repeated, .. } = alias_finder;
+    let mut finder =
+        KernelFinder { messages: Vec::new(), aliases, test_depth: 0, module: Vec::new() };
     finder.visit_file(file);
     assert_eq!(finder.test_depth, 0, "every test item that was entered was left");
+    assert!(finder.module.is_empty(), "every module that was entered was left");
     let mut violations = Vec::new();
+    for (line, name) in repeated {
+        let message = format!(
+            "the type alias `{name}` is declared twice in this file; `kernel-shape` reads an \
+             output's type through the file's aliases by path, so give each its own name"
+        );
+        violations.push(Violation::new(visitor.path, line, "kernel-shape", message));
+    }
     for (line, message) in finder.messages {
         assert!(line > 0, "a report lies on a line of the file");
         violations.push(Violation::new(visitor.path, line, "kernel-shape", message));
@@ -3250,13 +3280,22 @@ fn kernel_shape(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     violations
 }
 
-/// The lines and messages of `kernel-shape` for one function with `signature`, `block` and
-/// `visibility`, which a trait's method does not have.
-fn kernel_shape_messages(
-    signature: &Signature,
-    block: &Block,
-    visibility: Option<&Visibility>,
-) -> Vec<(u32, String)> {
+/// One function that `kernel-shape` checks.
+struct Kernel<'a> {
+    /// Its signature.
+    signature: &'a Signature,
+    /// Its body.
+    block: &'a Block,
+    /// Its visibility, which a trait's method does not have.
+    visibility: Option<&'a Visibility>,
+    /// The modules around it, inside the file, outermost first.
+    module: &'a [String],
+}
+
+/// The lines and messages of `kernel-shape` for `kernel`, whose output types are read through
+/// the file's type `aliases`, from the kernel's module.
+fn kernel_shape_messages(kernel: &Kernel<'_>, aliases: &tokens::Aliases<'_>) -> Vec<(u32, String)> {
+    let Kernel { signature, block, visibility, module } = *kernel;
     let name = &signature.ident;
     let is_public = visibility.is_some_and(is_public);
     let scans: Vec<StatementScan> = block.stmts.iter().map(StatementScan::scan).collect();
@@ -3302,7 +3341,8 @@ fn kernel_shape_messages(
                 ),
             ));
         }
-        if is_mutable_float_slice(&parameter.ty) && !checked_finite.contains(&&argument) {
+        let is_output = tokens::is_mutable_float_slice(&parameter.ty, module, aliases);
+        if is_output && !checked_finite.contains(&&argument) {
             messages.push((
                 line,
                 format!(
@@ -3317,60 +3357,8 @@ fn kernel_shape_messages(
     messages
 }
 
-/// The identifiers in the tokens of `invocation`, at any depth.
-fn macro_identifiers(invocation: &syn::Macro) -> Vec<String> {
-    let sequences = tokens::sequences(invocation.tokens.clone());
-    let found: Vec<String> =
-        sequences.iter().flatten().filter_map(identifier).map(ToString::to_string).collect();
-    found
-}
-
-/// The identifiers in the arguments of every call of `all_finite`, the per-row backstop
-/// (ADR-0004), in the tokens of `invocation`: `state` in `all_finite(state)`.
-fn finite_checked(invocation: &syn::Macro) -> Vec<String> {
-    let sequences = tokens::sequences(invocation.tokens.clone());
-    let mut found = Vec::new();
-    for pair in sequences.iter().flat_map(|sequence| sequence.windows(2)) {
-        let [callee, TokenTree::Group(arguments)] = pair else {
-            continue;
-        };
-        let is_backstop = identifier(callee).is_some_and(|ident| ident == "all_finite");
-        if is_backstop && arguments.delimiter() == proc_macro2::Delimiter::Parenthesis {
-            let inner = tokens::sequences(arguments.stream());
-            found.extend(inner.iter().flatten().filter_map(identifier).map(ToString::to_string));
-        }
-    }
-    found
-}
-
-/// True if `written` is a kernel's output: a mutable reference to a slice or an array of `f64`,
-/// nested up to four deep, such as `&mut [f64]`, `&mut [f64; N]` or the states of
-/// `&mut [[f64; N]]`. A type alias is not resolved.
-fn is_mutable_float_slice(written: &Type) -> bool {
-    let Type::Reference(reference) = written else {
-        return false;
-    };
-    let mut element = &*reference.elem;
-    let mut is_sequence = false;
-    for _ in 0..4 {
-        element = if let Type::Slice(slice) = element {
-            &*slice.elem
-        } else if let Type::Array(array) = element {
-            &*array.elem
-        } else {
-            break;
-        };
-        is_sequence = true;
-    }
-    let Type::Path(element_path) = element else {
-        return false;
-    };
-    let is_float = element_path.qself.is_none() && element_path.path.is_ident("f64");
-    reference.mutability.is_some() && is_sequence && is_float
-}
-
 /// The line on which `span` starts, counted from 1.
-fn line_of(span: Span) -> u32 {
+pub(super) fn line_of(span: Span) -> u32 {
     u32::try_from(span.start().line).expect("source files have fewer than 2^32 lines")
 }
 
@@ -4923,6 +4911,92 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         let fold =
             "pub fn a(y: &[f64]) -> bool {\ny.iter().fold(true, |all, v| all & v.is_finite())\n}";
         assert_eq!(kernel(fold), NONE, "`fold` is not a loop, as in `all_finite`");
+    }
+
+    // Goal: `kernel-shape` counts a mutable iteration that another adaptor consumes, and a loop
+    // inside a macro's tokens, as loops; and credits an argument only where an assertion's
+    // condition names it as a value.
+    #[test]
+    fn kernel_shape_rule_reads_adaptors_macros_and_conditions() {
+        let counted = "pub fn a(x: &[f64], f: f64, y: &mut [f64]) {\n\
+                       assert!(all_finite(y), \"m\");\n\
+                       let n = y.iter_mut().zip(x).map(|(v, &w)| *v = f * w).count();\n\
+                       assert!(n == x.len(), \"m\");\n}";
+        let found = kernel(counted);
+        assert_eq!(found, ["kernel-shape"; 3], "`map` over `iter_mut`: `x`, `f` and the backstop");
+        let chunks = "fn a(y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\n\
+                      let _: Vec<()> = y.chunks_exact_mut(2).map(|c| c[0] = 1.0).collect();\n}";
+        assert_eq!(kernel(chunks), ["kernel-shape"], "and so is `chunks_exact_mut`");
+        let read = "pub fn a(y: &[f64]) -> usize {\ny.iter().map(|v| v.abs()).count()\n}";
+        assert_eq!(kernel(read), NONE, "an iteration that only reads is not a loop");
+        let in_macro = "pub fn a(x: f64, y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\n\
+                        wrap!(for v in y.iter_mut() { *v = x; });\n}";
+        assert_eq!(
+            kernel(in_macro),
+            ["kernel-shape"; 2],
+            "a loop in a macro: `x` and the backstop"
+        );
+        let mutable_in_macro = "fn a(y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\n\
+                                wrap!(y.iter_mut().count());\n}";
+        assert_eq!(kernel(mutable_in_macro), ["kernel-shape"], "and a mutable iteration in one");
+        let by_path = "fn a(y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\n\
+                       IntoIterator::into_iter(y).count();\n}";
+        assert_eq!(kernel(by_path), ["kernel-shape"], "and a mutable iteration by path");
+        let method = "pub fn a(len: f64, y: &mut [f64]) {\n\
+                      assert!(!y.is_empty(), \"{}\", y.len());\n\
+                      for v in y.iter_mut() { *v = len; }\n\
+                      assert!(all_finite(y), \"m\");\n}";
+        assert_eq!(kernel(method), ["kernel-shape"], "a method of the same name credits nothing");
+        let field = "pub fn a(s: S, x: f64) {\nassert!(s.x > 0.0, \"m\");\nfor _ in 0..1 {}\n}";
+        assert_eq!(kernel(field), ["kernel-shape"], "a field of the same name credits nothing");
+    }
+
+    // Goal: `kernel-shape` reads an output's type through the file's type aliases, by their
+    // path from the kernel's module and through the file's `use` items, binding their type
+    // parameters, at most eight deep.
+    #[test]
+    fn kernel_shape_rule_reads_outputs_through_aliases() {
+        let states =
+            "type States = [[f64; 5]];\nfn a(y: &mut States) {\nfor v in y.iter_mut() {}\n}";
+        assert_eq!(
+            kernel(states),
+            ["kernel-shape"],
+            "an output behind an alias needs the backstop"
+        );
+        let element = "type Real = f64;\nfn a(y: &mut [Real]) {}";
+        assert_eq!(kernel(element), ["kernel-shape"], "and so does an aliased element");
+        let reference = "type Out<'a> = &'a mut [f64];\nfn a(y: Out<'_>) {}";
+        assert_eq!(kernel(reference), ["kernel-shape"], "and an aliased reference");
+        let checked =
+            "type Pencil = [f64];\nfn a(y: &mut Pencil) {\nassert!(all_finite(y), \"m\");\n}";
+        assert_eq!(kernel(checked), NONE, "an aliased output with its backstop passes");
+        let integers = "type Counts = [u32];\nfn a(y: &mut Counts) {}";
+        assert_eq!(kernel(integers), NONE, "an alias of integers is no float output");
+        let local = "fn a() {\ntype Pencil = [f64];\n}\nfn b(y: &mut Pencil) {}";
+        assert_eq!(kernel(local), NONE, "an alias inside a body is local to it");
+        let generic = "type R<T> = [T];\ntype W<U> = R<U>;\nfn a(y: &mut W<f64>) {}";
+        assert_eq!(kernel(generic), ["kernel-shape"], "a generic alias, its parameter bound");
+        let deep = "type A=B;type B=C;type C=D;type D=E;type E=F;type F=G;type G=H;type H=I;\
+                    type I=J;type J=[f64];fn a(y: &mut A) {}";
+        assert_eq!(kernel(deep), NONE, "no more than eight aliases are read through");
+        let paths = "mod t {\npub type O = [f64];\n}\nfn a(y: &mut t::O) {}\nmod u {\n\
+                     fn b(y: &mut super::t::O) {}\nfn c(y: &mut O) {}\n}";
+        assert_eq!(kernel(paths), ["kernel-shape"; 2], "a path from the module, not a bare name");
+        let used = "type C = [f64];\nmod k {\nuse super::C;\nfn a(y: &mut C) {}\n}\nmod g {\n\
+                    use super::*;\nfn b(y: &mut C) {}\n}\nuse k::C as D;\nfn c(y: &mut D) {}\n\
+                    fn d(y: &mut crate::C) {}";
+        assert_eq!(kernel(used), ["kernel-shape"; 4], "through `use` items and `crate::`");
+        let module = "mod a {\npub mod types {\npub type Out = [f64];\n}\n}\nuse a::types;\n\
+                      fn f(y: &mut types::Out) {}";
+        assert_eq!(kernel(module), ["kernel-shape"], "through a `use` of a module on the path");
+        let shadowed = "mod a {\npub type O = [f64];\n}\nmod b {\npub type O = [u32];\n}\n\
+                        use b::*;\nuse a::O;\nfn f(y: &mut O) {}";
+        assert_eq!(kernel(shadowed), ["kernel-shape"], "a named `use` shadows a glob");
+        let globbed = shadowed.replace("use b::*;\nuse a::O;", "use a::O;\nuse b::*;");
+        assert_eq!(kernel(&globbed), ["kernel-shape"], "whatever their order");
+        let twice = "type P = [f64];\nmod m {\ntype P = [u32];\n}\n#[cfg(any())]\ntype P = u8;\n\
+                     #[cfg(test)]\nmod t {\ntype P = u8;\n}";
+        assert_eq!(kernel(twice), ["kernel-shape"], "a path declared twice outside tests");
     }
 
     // Goal: `kernel-shape` leaves test code alone: `#[cfg(test)]` modules, impls, functions and

@@ -2,15 +2,19 @@
 //!
 //! `syn` keeps the arguments of a macro invocation and the inside of an attribute as raw tokens,
 //! so a syntax rule sees neither `assert!(libm::sqrt(x) > 0.0)` nor
-//! `#[cfg_attr(all(), expect(..))]`. The rules here read those tokens directly.
+//! `#[cfg_attr(all(), expect(..))]`. The rules here read those tokens directly. `kernel-shape`,
+//! which `rust_source` checks, keeps its readers here: of a macro's tokens, and of an output's
+//! type through the file's type aliases.
 //!
 //! Token trees nest. Every walk over tokens here uses an explicit work list with a bound and no
 //! recursion, because the no-recursion lint also checks `xtask` (ADR-0006). The one walk over a
-//! syntax tree, the `assertion-shape` rule's search for `assert!` and `debug_assert!`
+//! whole syntax tree, the `assertion-shape` rule's search for `assert!` and `debug_assert!`
 //! invocations, goes through `syn::visit` under the tooling exception that `rust_source`
 //! states: the depth is bounded by the nesting of one file, and the recursion happens inside
-//! `syn`. That rule then reads each condition's tokens.
+//! `syn`. That rule then reads each condition's tokens. `kernel-shape`'s reading of an output's
+//! type steps through a type's parts and aliases in a bounded loop.
 
+use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::path::Path;
 
 use proc_macro2::{Delimiter, Group, Ident, Literal, Spacing, TokenStream, TokenTree};
@@ -99,6 +103,501 @@ fn ends_path_segment(tree: &TokenTree) -> bool {
 /// True if `trees` start with `::`, which continues a path.
 fn starts_with_path_separator(trees: &[TokenTree]) -> bool {
     matches!(trees, [first, second, ..] if is_punct(first, ':') && is_punct(second, ':'))
+}
+
+/// The slice methods that iterate over the items mutably: a statement of a kernel that calls one
+/// writes every item it reaches, so `kernel-shape` counts it as a loop. `into_iter` is among
+/// them because on `&mut [f64]` it yields each item mutably; on a value that it only reads, it
+/// counts a loop too, which is stricter than needed: the arguments are then asserted before
+/// it, a float output's backstop comes after it, and a public function with it takes no `self`.
+pub(crate) const MUTABLE_ITERATIONS: [&str; 6] =
+    ["iter_mut", "chunks_mut", "chunks_exact_mut", "rchunks_mut", "rchunks_exact_mut", "into_iter"];
+
+/// The identifiers that the condition of an assertion with `arguments` names as values, at any
+/// depth, for `kernel-shape`: the tokens before the first top-level comma, or before the second
+/// for `assert_eq!` and `assert_ne!`, whose `operands` are two. A name that follows a single
+/// `.`, a field or a method, is left out, but not one after a range's `..`; so is a path's
+/// segment after `::`, as in `Self::dt`, and so are the message and its format arguments. A
+/// name that the condition binds, as a closure's parameter (`|dt|`), in a `let` pattern, in a
+/// `match` arm's pattern, or in a `matches!` pattern ([`pattern_names`]), and every name in a
+/// `match` arm's guard or after a block in an arm's body, bound there or not, is left out of the
+/// whole condition on purpose, even where it also names the argument outside the binding, so that a
+/// bound name is never credited: `dt > 0.0 && y.iter().all(|dt| ..)` credits no `dt`; such an
+/// argument needs an assertion of its own.
+pub(crate) fn condition_identifiers(arguments: TokenStream, operands: u32) -> Vec<String> {
+    assert!((1..=2).contains(&operands), "an assertion compares one or two operands");
+    let mut commas = 0_u32;
+    let condition: TokenStream = arguments
+        .into_iter()
+        .take_while(|token| {
+            commas += u32::from(is_punct(token, ','));
+            commas < operands
+        })
+        .collect();
+    let mut found = Vec::new();
+    let mut bound = Vec::new();
+    for sequence in sequences(condition) {
+        // The dots or colons just before the token: one dot is a field access, two a range, and
+        // two colons go on with a path.
+        let (mut dots, mut colons) = (0_u32, 0_u32);
+        // The punctuation that ends the binding the token stands in: the `|` that closes a
+        // closure's parameters, or the `=` after a `let` pattern.
+        let mut binding: Option<char> = None;
+        let mut previous: Option<&TokenTree> = None;
+        for token in &sequence {
+            match (binding, token) {
+                (Some(end), TokenTree::Punct(punct)) if punct.as_char() == end => binding = None,
+                (None, TokenTree::Punct(_)) if is_punct(token, '|') && opens_closure(previous) => {
+                    binding = Some('|');
+                }
+                (None, TokenTree::Ident(name)) if name == "let" => binding = Some('='),
+                (Some(_), TokenTree::Ident(name)) => bound.push(name.to_string()),
+                (Some(_), TokenTree::Group(group)) => bound.extend(identifiers(group.stream())),
+                (None, TokenTree::Ident(name)) if dots != 1 && colons != 2 => {
+                    found.push(name.to_string());
+                }
+                _ => {}
+            }
+            dots = if is_punct(token, '.') { dots + 1 } else { 0 };
+            colons = if is_punct(token, ':') { colons + 1 } else { 0 };
+            previous = Some(token);
+        }
+        bound.extend(pattern_names(&sequence));
+    }
+    found.retain(|name| !bound.contains(name));
+    found
+}
+
+/// The names that [`condition_identifiers`] leaves out for the patterns in `sequence`: every
+/// name before the `=>` of each arm of each `match` ([`arm_names`]), its guard's names
+/// included, in every brace group after a `match` in the sequence, which is stricter than the
+/// names the patterns bind, and the names of a `matches!`
+/// pattern, after its first top-level comma and before its guard's `if`.
+fn pattern_names(sequence: &[TokenTree]) -> Vec<String> {
+    let mut names = Vec::new();
+    for window in sequence.windows(3) {
+        if let [TokenTree::Ident(word), bang, TokenTree::Group(arguments)] = window
+            && word == "matches"
+            && is_punct(bang, '!')
+        {
+            let pattern = arguments.stream().into_iter().skip_while(|tree| !is_punct(tree, ','));
+            let guard = |tree: &TokenTree| matches!(tree, TokenTree::Ident(name) if name == "if");
+            names.extend(identifiers(pattern.take_while(|tree| !guard(tree)).collect()));
+        }
+    }
+    // True after the first `match`. Every brace group after it in the sequence is read as arms,
+    // a block in a scrutinee or after the arms too, which only leaves out more names.
+    let mut after_match = false;
+    for tree in sequence {
+        match tree {
+            TokenTree::Ident(name) if name == "match" => after_match = true,
+            TokenTree::Group(arms) if after_match && arms.delimiter() == Delimiter::Brace => {
+                names.extend(arm_names(arms.stream()));
+            }
+            TokenTree::Group(_)
+            | TokenTree::Ident(_)
+            | TokenTree::Punct(_)
+            | TokenTree::Literal(_) => {}
+        }
+    }
+    names
+}
+
+/// Every name in the patterns and guards of the `arms` of a `match`, before each `=>`. An arm
+/// whose body ends in braces, such as a block, an `if`, a `match` or `unsafe { .. }`, may leave
+/// out its comma, so every brace group in a body starts a pattern again: the rest of an `if`'s
+/// body, its `else`, then counts as a pattern too, which only leaves out more names.
+fn arm_names(arms: TokenStream) -> Vec<String> {
+    let mut names = Vec::new();
+    // True while the tokens are an arm's pattern or guard: at the start, after an arm's `,`, and
+    // after a brace group in an arm's body.
+    let mut in_pattern = true;
+    let mut previous: Option<TokenTree> = None;
+    for token in arms {
+        let is_arrow =
+            previous.as_ref().is_some_and(|tree| is_punct(tree, '=')) && is_punct(&token, '>');
+        if is_arrow {
+            in_pattern = false;
+        } else if in_pattern {
+            names.extend(identifiers(TokenStream::from(token.clone())));
+        } else {
+            let is_block = matches!(&token, TokenTree::Group(group)
+                if group.delimiter() == Delimiter::Brace);
+            in_pattern = is_punct(&token, ',') || is_block;
+        }
+        previous = Some(token);
+    }
+    names
+}
+
+/// Every identifier in `stream`, at any depth.
+fn identifiers(stream: TokenStream) -> Vec<String> {
+    let trees = sequences(stream).into_iter().flatten();
+    trees
+        .filter_map(|tree| match tree {
+            TokenTree::Ident(name) => Some(name.to_string()),
+            TokenTree::Group(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => None,
+        })
+        .collect()
+}
+
+/// True if a `|` after `previous`, the token before it in its sequence, opens a closure's
+/// parameters: it starts the sequence or follows `move` or punctuation other than `|`. A `|`
+/// after a value is a bitwise or, and the second `|` of `||` a logical one.
+fn opens_closure(previous: Option<&TokenTree>) -> bool {
+    match previous {
+        None => true,
+        Some(TokenTree::Ident(name)) => name == "move",
+        Some(TokenTree::Punct(punct)) => punct.as_char() != '|',
+        Some(TokenTree::Group(_) | TokenTree::Literal(_)) => false,
+    }
+}
+
+/// True if a macro's `arguments` hold a loop at any depth, for `kernel-shape`: `for`, `while`
+/// or `loop`, the name `for_each` or `try_for_each` wherever it stands, which covers a
+/// method and a path call, or one of [`MUTABLE_ITERATIONS`] after a single `.` or after `::`,
+/// a method or a path call such as `IntoIterator::into_iter(output)`. `syn` keeps a macro's
+/// arguments as tokens, so the syntax walk does not see a loop inside them.
+pub(crate) fn has_loop(arguments: TokenStream) -> bool {
+    let loops = ["for", "while", "loop", "for_each", "try_for_each"];
+    let (mut dots, mut colons) = (0_u32, 0_u32);
+    for token in sequences(arguments).iter().flatten() {
+        if let TokenTree::Ident(name) = token {
+            let word = name.to_string();
+            let is_called = dots == 1 || colons == 2;
+            let is_iteration = is_called && MUTABLE_ITERATIONS.contains(&word.as_str());
+            if loops.contains(&word.as_str()) || is_iteration {
+                return true;
+            }
+        }
+        dots = if is_punct(token, '.') { dots + 1 } else { 0 };
+        colons = if is_punct(token, ':') { colons + 1 } else { 0 };
+    }
+    false
+}
+
+/// The identifiers in the arguments of every call of `all_finite`, the per-row backstop
+/// (ADR-0004), in a macro's `arguments`, for `kernel-shape`: `state` in `all_finite(state)`.
+pub(crate) fn finite_checked(arguments: TokenStream) -> Vec<String> {
+    let mut found = Vec::new();
+    for pair in sequences(arguments).iter().flat_map(|sequence| sequence.windows(2)) {
+        let [TokenTree::Ident(callee), TokenTree::Group(inner)] = pair else {
+            continue;
+        };
+        if callee == "all_finite" && inner.delimiter() == Delimiter::Parenthesis {
+            let names = sequences(inner.stream()).into_iter().flatten();
+            found.extend(names.filter_map(|token| match token {
+                TokenTree::Ident(name) => Some(name.to_string()),
+                TokenTree::Group(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => None,
+            }));
+        }
+    }
+    found
+}
+
+/// Upper bound on the slices, arrays and type aliases that [`is_mutable_float_slice`] reads
+/// through, around a float output's element type.
+const OUTPUT_TYPE_STEPS_MAX: u32 = 8;
+
+/// Upper bound on the paths that [`Aliases::find`] expands, each once, to reach one alias: the
+/// path written and the distinct paths that `use` items lead it to. A kernel file's `use`
+/// items lead to a few dozen at most; a search that needs more fails tidy with a panic instead
+/// of reading the output as no float output.
+const PATH_EXPANSIONS_MAX: u32 = 256;
+
+/// A type alias that a file declares, as `kernel-shape` reads it.
+struct Alias<'ast> {
+    /// The names of its type parameters, in order.
+    parameters: Vec<String>,
+    /// The type it stands for.
+    aliased: &'ast syn::Type,
+    /// The modules around it, inside the file, outermost first.
+    module: Vec<String>,
+}
+
+/// A `use` item of a file, as `kernel-shape` follows it to an alias.
+struct Import {
+    /// The modules around it, inside the file, outermost first.
+    module: Vec<String>,
+    /// The name it brings into its module, or `None` for a glob, which brings in every name.
+    local: Option<String>,
+    /// The path it names, as written: of the item, or of the module for a glob.
+    target: Vec<String>,
+}
+
+/// The type aliases and `use` items of a file, outside function bodies and test modules.
+#[derive(Default)]
+pub(crate) struct Aliases<'ast> {
+    /// The aliases, by their path inside the file, such as `types::Out`.
+    by_path: BTreeMap<String, Alias<'ast>>,
+    /// The `use` items, in the order of the file.
+    imports: Vec<Import>,
+    /// How deep the file's deepest module lies below its root: 0 for a file without modules.
+    deepest: usize,
+}
+
+impl<'ast> Aliases<'ast> {
+    /// The alias that `start`, a path inside the file, names: declared there, or reached through
+    /// the file's own `use` items, named, renamed or glob, which may bring in the alias itself
+    /// or any module on its path, as `use a::types;` does for `types::Out`. Each path is
+    /// expanded once, so globs that import each other end the search, and a path that a `use`
+    /// leads to is followed only while it is no longer than `start` or than a name in the
+    /// file's deepest module, since a glob brings in any name, its own module's too
+    /// (`use b::*;` leads `b::O` on to `b::b::O`). At most [`PATH_EXPANSIONS_MAX`] paths are
+    /// expanded. A `use` of a name the file does not declare, such as one from another file,
+    /// leads nowhere.
+    ///
+    /// # Panics
+    ///
+    /// If paths are still pending after [`PATH_EXPANSIONS_MAX`] expansions, the path written
+    /// included.
+    fn find(&self, start: Vec<String>) -> Option<&Alias<'ast>> {
+        let longest = start.len().max(self.deepest + 1);
+        assert!(longest > self.deepest, "a name in the deepest module is never cut off");
+        let mut seen = BTreeSet::from([start.clone()]);
+        let mut pending = vec![start];
+        for _ in 0..PATH_EXPANSIONS_MAX {
+            let path = pending.pop()?;
+            if let Some(alias) = self.by_path.get(&path.join("::")) {
+                return Some(alias);
+            }
+            // Each split is a module on the path and the name in it that a `use` may bring in.
+            let steps = (0..path.len()).filter_map(|split| {
+                let (module, after) = path.split_at(split);
+                after.split_first().map(|(name, rest)| self.imported(module, name, rest))
+            });
+            let fresh = |next: &Vec<String>| next.len() <= longest && seen.insert(next.clone());
+            pending.extend(steps.flatten().filter(fresh));
+        }
+        assert!(
+            pending.is_empty(),
+            "kernel-shape: the alias search expanded {PATH_EXPANSIONS_MAX} paths, the path \
+             written included, and more are pending; import the alias directly instead of \
+             through a chain of `use` items"
+        );
+        None
+    }
+
+    /// The paths inside the file that `module`'s `use` items lead `name` to, each with the
+    /// path's `rest` after it: those of a `use` that brings in `name`, or else those of the
+    /// globs, since a named import shadows a glob in Rust, whatever their order.
+    fn imported(&self, module: &[String], name: &String, rest: &[String]) -> Vec<Vec<String>> {
+        let (mut named, mut globbed) = (Vec::new(), Vec::new());
+        for import in self.imports.iter().filter(|import| import.module == module) {
+            let (target, found) = match &import.local {
+                Some(local) if local == name => (import.target.clone(), &mut named),
+                Some(_) => continue,
+                None => ([import.target.clone(), vec![name.clone()]].concat(), &mut globbed),
+            };
+            found.extend(within(module, &target).map(|path| [path, rest.to_vec()].concat()));
+        }
+        if named.is_empty() { globbed } else { named }
+    }
+}
+
+/// Collects the [`Aliases`] of a file for `kernel-shape`, at any depth outside function bodies
+/// and test modules. An alias's path declared twice, as under two `cfg`s, keeps its first type
+/// and is reported.
+#[derive(Default)]
+pub(crate) struct AliasFinder<'ast> {
+    /// The aliases and `use` items found.
+    pub(crate) aliases: Aliases<'ast>,
+    /// The line and path of each declaration of a path already declared.
+    pub(crate) repeated: Vec<(u32, String)>,
+    /// The modules around the current item, outermost first.
+    module: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for AliasFinder<'ast> {
+    fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
+        let parameters = node.generics.type_params().map(|bound| bound.ident.to_string());
+        let module = self.module.clone();
+        let path = [module.as_slice(), &[node.ident.to_string()]].concat().join("::");
+        let alias = Alias { parameters: parameters.collect(), aliased: &node.ty, module };
+        match self.aliases.by_path.entry(path) {
+            btree_map::Entry::Vacant(first) => _ = first.insert(alias),
+            btree_map::Entry::Occupied(earlier) => {
+                let line = super::rust_source::line_of(node.ident.span());
+                self.repeated.push((line, earlier.key().clone()));
+            }
+        }
+        visit::visit_item_type(self, node);
+    }
+
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        if node.leading_colon.is_some() {
+            return;
+        }
+        let mut pending = vec![(Vec::new(), &node.tree)];
+        // Each tree pushed is a part of the item's tree, which has fewer parts than tokens.
+        for _ in 0..TOKEN_GROUPS_MAX {
+            let Some((prefix, tree)) = pending.pop() else {
+                break;
+            };
+            let (local, target) = match tree {
+                syn::UseTree::Path(step) => {
+                    let inner = [prefix, vec![step.ident.to_string()]].concat();
+                    pending.push((inner, &*step.tree));
+                    continue;
+                }
+                syn::UseTree::Group(group) => {
+                    pending.extend(group.items.iter().map(|item| (prefix.clone(), item)));
+                    continue;
+                }
+                syn::UseTree::Name(name) if name.ident == "self" => {
+                    (prefix.last().cloned(), prefix)
+                }
+                syn::UseTree::Name(name) => {
+                    let named = name.ident.to_string();
+                    (Some(named.clone()), [prefix, vec![named]].concat())
+                }
+                syn::UseTree::Rename(renamed) => {
+                    let target = [prefix, vec![renamed.ident.to_string()]].concat();
+                    (Some(renamed.rename.to_string()), target)
+                }
+                syn::UseTree::Glob(_) => (None, prefix),
+            };
+            let module = self.module.clone();
+            self.aliases.imports.push(Import { module, local, target });
+        }
+        assert!(pending.is_empty(), "every part of a `use` item is read");
+    }
+
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if !super::rust_source::is_test_only(&node.attrs) {
+            self.module.push(node.ident.to_string());
+            self.aliases.deepest = self.aliases.deepest.max(self.module.len());
+            visit::visit_item_mod(self, node);
+            let left = self.module.pop();
+            assert_eq!(left, Some(node.ident.to_string()), "the module entered is the one left");
+        }
+    }
+
+    fn visit_block(&mut self, _block: &'ast syn::Block) {
+        // An alias inside a body is local to it; the kernels' outputs are named in signatures.
+    }
+}
+
+/// The path inside the file that `segments`, written in `module`, names, as Rust reads a path:
+/// from `module`, down through child modules, with `self` staying and `super` going up one.
+/// `crate` starts from the file's root, which is exact in a crate's root file and elsewhere
+/// reads the file as if it were the root. `None` for a `super` above the file's root.
+fn within(module: &[String], segments: &[String]) -> Option<Vec<String>> {
+    let mut path = module.to_vec();
+    for segment in segments {
+        match segment.as_str() {
+            "crate" => path.clear(),
+            "self" => {}
+            "super" => _ = path.pop()?,
+            child => path.push(child.to_owned()),
+        }
+    }
+    Some(path)
+}
+
+/// A type that `kernel-shape` reads: the module inside the file whose names it uses, and the
+/// types that the type parameters in it stand for, each read from where it was written. Each
+/// alias read through nests the readings at most one deeper, and [`aliased`] reads none past
+/// the cap.
+///
+/// Nesting depth capped by `OUTPUT_TYPE_STEPS_MAX`.
+#[derive(Clone)]
+struct Reading<'ast> {
+    /// The type.
+    written: &'ast syn::Type,
+    /// The modules around the place it is written, inside the file, outermost first.
+    module: Vec<String>,
+    /// Each type parameter of the alias it was written in, with the type it stands for.
+    bindings: Vec<(String, Reading<'ast>)>,
+    /// How deep its bindings nest at most: one more than the reading it was read from, for a
+    /// type that an alias stands for, and the depth of the reading that bound it, for a type
+    /// that a type parameter stands for.
+    depth: u32,
+}
+
+/// True if `written`, a parameter's type in `module`, is a kernel's output: a mutable reference
+/// to a slice or an array of `f64`, nested, such as `&mut [f64]`, `&mut [f64; N]` or the states
+/// of `&mut [[f64; N]]`. The type and its parts are read through the file's type `aliases`
+/// ([`aliased`]), so `&mut States` with `type States = [[f64; 5]];` is one too, and so is
+/// `&mut Pencil<f64>` with `type Pencil<T> = [T];`. At most [`OUTPUT_TYPE_STEPS_MAX`] slices,
+/// arrays and aliases are read through, around the reference and inside it.
+pub(crate) fn is_mutable_float_slice<'ast>(
+    written: &'ast syn::Type,
+    module: &[String],
+    aliases: &Aliases<'ast>,
+) -> bool {
+    let mut outer = Reading { written, module: module.to_vec(), bindings: Vec::new(), depth: 0 };
+    let mut steps = 0_u32;
+    for _ in 0..OUTPUT_TYPE_STEPS_MAX {
+        let Some(named) = aliased(&outer, aliases) else {
+            break;
+        };
+        outer = named;
+        steps += 1;
+    }
+    let syn::Type::Reference(reference) = outer.written else {
+        return false;
+    };
+    let mut element = Reading { written: &reference.elem, ..outer };
+    let mut is_sequence = false;
+    for _ in steps..OUTPUT_TYPE_STEPS_MAX {
+        if let syn::Type::Slice(syn::TypeSlice { elem, .. })
+        | syn::Type::Array(syn::TypeArray { elem, .. }) = element.written
+        {
+            is_sequence = true;
+            element.written = elem;
+        } else if let Some(named) = aliased(&element, aliases) {
+            element = named;
+        } else {
+            break;
+        }
+    }
+    let syn::Type::Path(element_path) = element.written else {
+        return false;
+    };
+    let is_float = element_path.qself.is_none() && element_path.path.is_ident("f64");
+    reference.mutability.is_some() && is_sequence && is_float
+}
+
+/// What the type `reading` stands for, one step on: the type that a type parameter of its alias
+/// is bound to, or the type of the file's alias that its path names, with that alias's type
+/// parameters bound to the path's type arguments in order. A path is read from the module of
+/// `reading` ([`within`]) and through the file's `use` items ([`Aliases::find`]): `Out` names
+/// that module's own `Out` or the one that a `use` there brings in, and `types::Out` its
+/// child's. `None` for any other type, for a name that leads to no alias of the file, and for a
+/// path with a leading `::`, which leaves the crate.
+fn aliased<'ast>(reading: &Reading<'ast>, aliases: &Aliases<'ast>) -> Option<Reading<'ast>> {
+    let cap = OUTPUT_TYPE_STEPS_MAX;
+    assert!(reading.depth < cap, "fewer than {cap} aliases are read through before this one");
+    let syn::Type::Path(path) = reading.written else {
+        return None;
+    };
+    if path.qself.is_some() || path.path.leading_colon.is_some() {
+        return None;
+    }
+    let segments: Vec<String> =
+        path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+    let last = path.path.segments.last()?;
+    if let [name] = segments.as_slice()
+        && last.arguments.is_none()
+    {
+        let binding = reading.bindings.iter().find(|(parameter, _)| parameter == name);
+        if let Some((_, bound)) = binding {
+            return Some(bound.clone());
+        }
+    }
+    let alias = aliases.find(within(&reading.module, &segments)?)?;
+    let arguments = match &last.arguments {
+        syn::PathArguments::AngleBracketed(angle) => angle.args.iter().collect(),
+        syn::PathArguments::None | syn::PathArguments::Parenthesized(_) => Vec::new(),
+    };
+    let types = arguments.into_iter().filter_map(|argument| {
+        if let syn::GenericArgument::Type(bound) = argument { Some(bound) } else { None }
+    });
+    let bound = |written| Reading { written, ..reading.clone() };
+    let bindings = alias.parameters.iter().cloned().zip(types.map(bound)).collect();
+    let depth = reading.depth + 1;
+    Some(Reading { written: alias.aliased, module: alias.module.clone(), bindings, depth })
 }
 
 /// True if `tree` is the punctuation `character`.
@@ -655,13 +1154,15 @@ fn platform_names(condition: &Group) -> Vec<(usize, usize, String)> {
 
 #[cfg(test)]
 mod tests {
+    use std::panic;
     use std::path::Path;
 
     use proc_macro2::TokenStream;
+    use syn::visit::Visit;
 
     use super::{
-        AssertionShape, assertion_shape, assertion_shapes, findings, sequences,
-        unrolled_repetitions,
+        AliasFinder, Aliases, AssertionShape, assertion_shape, assertion_shapes,
+        condition_identifiers, findings, has_loop, sequences, unrolled_repetitions,
     };
 
     fn names(idents: &[&proc_macro2::Ident]) -> Vec<String> {
@@ -681,6 +1182,52 @@ mod tests {
         path_starts.sort();
         macro_calls.sort();
         (path_starts, macro_calls)
+    }
+
+    // Goal: `kernel-shape`'s readers of macro tokens: a condition credits the names it uses as
+    // values, a range's bound included, but not a field, a method or the message; a loop is a
+    // loop keyword, `for_each` or `try_for_each`, or a mutable iteration, at any depth.
+    #[test]
+    fn kernel_shape_readers_tell_values_and_loops() {
+        let credited = |text: &str, operands| {
+            let mut names = condition_identifiers(text.parse().unwrap(), operands);
+            names.sort();
+            names
+        };
+        assert_eq!(credited("a.len > b, \"{}\", c", 1), ["a", "b"], "no field, no message");
+        assert_eq!(credited("(0..n).contains(&i), \"m\"", 1), ["i", "n"], "a range's bound");
+        assert_eq!(credited("(0..=n).contains(&i)", 1), ["i", "n"], "an inclusive one");
+        assert_eq!(credited("a, b.c(), \"{}\", d", 2), ["a", "b"], "two operands");
+        let closure = "c.iter().all(|dt| dt.is_finite()) && x > 0.0";
+        assert_eq!(credited(closure, 1), ["c", "x"], "a closure's parameter, where it is used");
+        let moved = "c.iter().all(move |(dt, y)| dt < y)";
+        assert_eq!(credited(moved, 1), ["c", "move"], "a `move` closure's pattern");
+        assert_eq!(credited("Self::dt < f64::MAX", 1), ["Self", "f64"], "a path's later segment");
+        let bound = "if let Some(dt) = c.first() { dt > &0.0 } else { true }";
+        assert_eq!(credited(bound, 1), ["c", "else", "if", "true"], "a `let` pattern");
+        assert_eq!(credited("a || b | c", 1), ["a", "b", "c"], "an or is no closure");
+        let arms = "match c { Some(dt) if dt > y => true, None => { x > 0.0 } _ => z }";
+        assert_eq!(credited(arms, 1), ["c", "match", "true", "x", "z"], "a `match` arm's pattern");
+        let second = "match a { _ => true } == match b { dt => dt > 0.0 }";
+        let nested = "if match c { dt => true } { x } else { y }";
+        assert_eq!(credited(nested, 1), ["c", "else", "if", "match", "true"], "braces after arms");
+        let bodies = "match { c } { Some(v) => if v > x { true } else { false } dt => dt > 0.0 }";
+        let strict = ["if", "match", "true", "x"];
+        assert_eq!(credited(bodies, 1), strict, "a block scrutinee, a comma-less `if` body");
+        assert_eq!(credited(second, 1), ["a", "b", "match", "match", "true"], "every `match`");
+        let matched = "matches!(c, Some(dt) if dt > x)";
+        assert_eq!(credited(matched, 1), ["c", "if", "matches", "x"], "a `matches!` pattern");
+        let looped = |text: &str| has_loop(text.parse().unwrap());
+        assert!(looped("{ for v in y {} }"), "a loop keyword in a group");
+        assert!(looped("y.iter().for_each(|v| f(v))"), "`for_each` as a method");
+        assert!(looped("Iterator::try_for_each(y, g)"), "`try_for_each` by path");
+        assert!(looped("y.chunks_exact_mut(2).count()"), "a mutable iteration");
+        assert!(looped("y.into_iter().map(f).count()"), "`into_iter`");
+        assert!(looped("IntoIterator::into_iter(y).count()"), "`into_iter` by path");
+        assert!(looped("<[f64]>::iter_mut(y).count()"), "`iter_mut` by path");
+        assert!(!looped("y.iter().map(f).count()"), "an iteration that only reads");
+        assert!(!looped("iter_mut(y)"), "a function of that name is no method");
+        assert!(!looped("(0..iter_mut).count()"), "nor a range's bound");
     }
 
     // Goal: every group at any depth is one sequence, and an empty stream is one empty sequence.
@@ -939,5 +1486,39 @@ mod tests {
             .map(|sequence| findings(sequence).literals.iter().map(ToString::to_string).collect())
             .collect();
         assert_eq!(top, [vec!["1.0e-12".to_owned(), "\"s\"".to_owned()], vec!["3".to_owned()]]);
+    }
+
+    /// Whether `kernel-shape` finds an alias at `path`, written in the root of the file `text`.
+    fn resolves(text: &str, path: &str) -> bool {
+        let file = syn::parse_file(text).unwrap();
+        let mut finder =
+            AliasFinder { aliases: Aliases::default(), repeated: Vec::new(), module: Vec::new() };
+        finder.visit_file(&file);
+        assert!(finder.repeated.is_empty(), "each alias is declared once");
+        finder.aliases.find(path.split("::").map(str::to_owned).collect()).is_some()
+    }
+
+    /// A chain of `length` renaming `use` items, from `T{length}` back to the alias `T0`.
+    fn renames(length: u32) -> String {
+        let chain: Vec<String> =
+            (1..=length).map(|link| format!("use self::T{} as T{link};", link - 1)).collect();
+        assert_eq!(chain.len(), usize::try_from(length).unwrap(), "one `use` per link");
+        format!("type T0 = [f64];\n{}", chain.join("\n"))
+    }
+
+    // Goal: the alias search expands each path once, so globs that import each other and a
+    // glob that brings in its own module end it, reads a long chain of `use` items through,
+    // and fails loudly on a chain longer than its cap instead of finding no alias.
+    #[test]
+    fn alias_search_is_bounded() {
+        let cycle = "mod a {\npub use super::*;\npub use super::b::*;\n}\nmod b {\n\
+                     pub type O = [f64];\n}\nuse a::*;";
+        assert!(resolves(cycle, "O"), "globs in a cycle end the search, and it finds `O`");
+        assert!(!resolves(cycle, "P"), "and find nothing for a name nobody declares");
+        let own = "mod b {\npub type O = [f64];\n}\nuse b::*;";
+        assert!(!resolves(own, "b::P"), "a glob of its own module does not grow the path");
+        assert!(resolves(&renames(200), "T200"), "a long chain is read through");
+        let exhausted = panic::catch_unwind(|| resolves(&renames(300), "T300"));
+        assert!(exhausted.is_err(), "a chain longer than the cap panics");
     }
 }
