@@ -2284,12 +2284,6 @@ const QUALIFIERS: [(&str, &str); 11] = [
     ("total", "total"),
 ];
 
-/// The traits whose implementations name their methods' parameters themselves, by the last
-/// segment of their path: syn's `Visit`, whose own name for every parameter is `i`, and the
-/// conversions, whose one parameter names what is converted (ADR-20261202-2241, points 2 and 3;
-/// clippy's `allow-renamed-params-for`).
-const PARAMETER_NAMING_TRAITS: [&str; 4] = ["From", "FromStr", "TryFrom", "Visit"];
-
 /// What kind of item a declared name names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NameKind {
@@ -2310,8 +2304,8 @@ enum NameKind {
 enum Chooser {
     /// The code that declares it.
     Code,
-    /// A trait: a method, parameter, constant or type of an `impl Trait for Type` block
-    /// (ADR-20261202-2241).
+    /// A trait: a method, constant or type of an `impl Trait for Type` block, or one of its
+    /// methods' parameters whose name the trait dictates (ADR-20261202-2241).
     Trait,
     /// A `#[test]` function's own name, which is a sentence.
     Test,
@@ -2356,6 +2350,7 @@ fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
         impl_generics: Vec::new(),
         oversized: Vec::new(),
         macros: Vec::new(),
+        dictation: tokens::Dictation::of_file(file),
     };
     finder.visit_file(file);
     let mut violations = Vec::new();
@@ -2486,16 +2481,13 @@ fn parameter_label(pattern: &syn::Pat, position: usize) -> String {
     }
 }
 
-/// The kind of the `impl` block `node`: inherent, or of a trait that names its methods'
-/// parameters or not.
-fn impl_block_of(node: &syn::ItemImpl) -> ImplBlock {
+/// The kind of the `impl` block `node`: inherent, or of a trait, with the parameter names that
+/// the trait dictates where `finder` is, as its dictation reads them.
+fn impl_block_of(node: &syn::ItemImpl, finder: &NameFinder<'_>) -> ImplBlock {
     let Some((path, _for)) = &node.trait_ else {
         return ImplBlock::Inherent;
     };
-    let last = path.segments.last();
-    let names_no_parameters = last
-        .is_some_and(|segment| PARAMETER_NAMING_TRAITS.iter().any(|name| segment.ident == name));
-    if names_no_parameters { ImplBlock::TraitNamingNoParameters } else { ImplBlock::Trait }
+    ImplBlock::Trait { dictated: finder.dictation.parameters(path, finder.module.as_deref()) }
 }
 
 /// Collects the names that a file declares and the parameter lists that it chose.
@@ -2522,6 +2514,8 @@ struct NameFinder<'file> {
     oversized: Vec<u32>,
     /// The `macro_rules!` macros defined so far, whose calls may pass names to declare.
     macros: Vec<tokens::Definition>,
+    /// What the file shows of the traits that its `impl` blocks name.
+    dictation: tokens::Dictation,
 }
 
 /// The kind of `impl` block around an item, which decides who chose the item's names.
@@ -2529,12 +2523,13 @@ struct NameFinder<'file> {
 enum ImplBlock {
     /// No `impl` block, or an inherent one: the code chose every name.
     Inherent,
-    /// `impl Trait for Type`: the trait chose the names of the methods, of their parameters
-    /// and of the associated items.
-    Trait,
-    /// An implementation of one of [`PARAMETER_NAMING_TRAITS`], which leave the names of their
-    /// methods' parameters to the code.
-    TraitNamingNoParameters,
+    /// `impl Trait for Type`: the trait chose the names of the methods and of the associated
+    /// items, and of the methods' parameters named `dictated` ([`tokens::Dictation`]); the
+    /// code chose the names of the other parameters.
+    Trait {
+        /// The parameter names that the trait dictates and that `abbreviation` spares.
+        dictated: &'static [&'static str],
+    },
 }
 
 impl NameFinder<'_> {
@@ -2557,14 +2552,19 @@ impl NameFinder<'_> {
     }
 
     /// Records the name and parameters of a function with `signature`, whose name `name_chooser`
-    /// and whose parameters `parameter_chooser` chose, and its parameter list unless a trait
-    /// chose the function, and with it the order of its parameters.
+    /// chose, and its parameter list unless a trait chose the function, and with it the order
+    /// of its parameters. A parameter is the code's choice unless its pattern is a plain name
+    /// in `dictated`, which a trait chose.
     fn declare_function(
         &mut self,
         signature: &Signature,
         name_chooser: Chooser,
-        parameter_chooser: Chooser,
+        dictated: &[&str],
     ) {
+        assert!(
+            dictated.is_empty() || name_chooser == Chooser::Trait,
+            "only a trait's method has parameter names that the trait dictates"
+        );
         self.declare(&signature.ident, NameKind::Function, name_chooser);
         let mut generics = tokens::generic_parameters(&signature.generics);
         generics.extend(self.impl_generics.iter().cloned());
@@ -2573,7 +2573,13 @@ impl NameFinder<'_> {
             if let syn::FnArg::Typed(typed) = input { Some(typed) } else { None }
         });
         for (index, parameter) in typed.enumerate() {
-            self.declare_bindings(&parameter.pat, parameter_chooser);
+            let is_dictated = matches!(
+                &*parameter.pat,
+                syn::Pat::Ident(named)
+                    if named.subpat.is_none() && dictated.iter().any(|name| named.ident == name)
+            );
+            let chooser = if is_dictated { Chooser::Trait } else { Chooser::Code };
+            self.declare_bindings(&parameter.pat, chooser);
             let label = parameter_label(&parameter.pat, index + 1);
             let line = line_of(parameter.pat.span());
             let is_callback = tokens::is_callback(
@@ -2605,9 +2611,12 @@ impl NameFinder<'_> {
         if self.impl_block == ImplBlock::Inherent { Chooser::Code } else { Chooser::Trait }
     }
 
-    /// The chooser of the names of the parameters of the current `impl` block's methods.
-    fn impl_parameter_chooser(&self) -> Chooser {
-        if self.impl_block == ImplBlock::Trait { Chooser::Trait } else { Chooser::Code }
+    /// The parameter names that the trait of the current `impl` block dictates to its methods.
+    fn dictated_parameters(&self) -> &'static [&'static str] {
+        match self.impl_block {
+            ImplBlock::Inherent => &[],
+            ImplBlock::Trait { dictated } => dictated,
+        }
     }
 }
 
@@ -2615,21 +2624,20 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
     fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
         let is_test = has_attribute(&node.attrs, "test");
         let name_chooser = if is_test { Chooser::Test } else { Chooser::Code };
-        self.declare_function(&node.sig, name_chooser, Chooser::Code);
+        self.declare_function(&node.sig, name_chooser, &[]);
         visit::visit_signature(self, &node.sig);
         self.visit_body(&node.block);
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
-        let (name_chooser, parameter_chooser) =
-            (self.impl_item_chooser(), self.impl_parameter_chooser());
-        self.declare_function(&node.sig, name_chooser, parameter_chooser);
+        let (name_chooser, dictated) = (self.impl_item_chooser(), self.dictated_parameters());
+        self.declare_function(&node.sig, name_chooser, dictated);
         visit::visit_signature(self, &node.sig);
         self.visit_body(&node.block);
     }
 
     fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
-        self.declare_function(&node.sig, Chooser::Code, Chooser::Code);
+        self.declare_function(&node.sig, Chooser::Code, &[]);
         visit::visit_signature(self, &node.sig);
         if let Some(block) = &node.default {
             self.visit_body(block);
@@ -2638,7 +2646,8 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
         self.visit_generics(&node.generics);
-        let outer = mem::replace(&mut self.impl_block, impl_block_of(node));
+        let block = impl_block_of(node, self);
+        let outer = mem::replace(&mut self.impl_block, block);
         let outer_generics =
             mem::replace(&mut self.impl_generics, tokens::generic_parameters(&node.generics));
         for item in &node.items {
@@ -4387,9 +4396,9 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         let written = "fn configuration(metadata: u32, temporary: u32, buffer: u32) {}";
         assert_eq!(tooling(written), none, "words written out, and a longer segment");
         assert_eq!(tooling("fn a(_: u32, _tmp: u32, __: u32) {}").len(), 1, "underscores");
-        let dictated = "impl Write for S { fn write(&mut self, buf: &[u8]) {} type Res = u32; }";
+        let dictated = "impl std::io::Write for S { fn w(&mut self, buf: u8) {} type Res = u32; }";
         assert_eq!(tooling(dictated), none, "a trait dictates the names of its implementations");
-        let body = "impl Write for S { fn write(&mut self, buf: &[u8]) { let tmp = buf; } }";
+        let body = "impl std::io::Write for S { fn write(&mut self, buf: u8) { let tmp = buf; } }";
         assert_eq!(tooling(body).len(), 1, "but not the bindings in their bodies");
         let visitor =
             "impl<'ast> Visit<'ast> for S { fn visit_item(&mut self, ctx_item: &u32) {} }";
@@ -4412,8 +4421,46 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(tooling(plurals).len(), 5, "plurals, beside singular segments");
         assert_eq!(tooling("fn a(values: u32, buffers: u32, sources: u32) {}"), none, "words");
         assert_eq!(tooling("fn a() { let ptr = b; }").len(), 1, "`ptr`");
-        let dealloc = "impl GlobalAlloc for A { fn dealloc(&self, ptr: *mut u8, layout: L) {} }";
+        let dealloc = "impl std::alloc::GlobalAlloc for A { fn dealloc(&self, ptr: *mut u8) {} }";
         assert_eq!(tooling(dealloc), none, "`ptr` where a trait chose it");
+        let fill = "use rsa::rand_core::TryRng;\nimpl TryRng for A { fn f(&mut self, dst: u8) {} }";
+        assert_eq!(tooling(fill), none, "`dst` where a trait chose it");
+    }
+
+    // Goal: a trait's implementation keeps only the parameter names that a trait outside the
+    // tree dictates; every other parameter it names is read, such as one that the trait
+    // declares as `_` or `_name`, whose name clippy's `renamed_function_params` leaves to it.
+    #[test]
+    fn abbreviation_reads_trait_parameters() {
+        let tooling = |text: &str| naming_at("xtask/src/example.rs", text);
+        let local = "trait Sink { fn put(&mut self, _: u32); }\n\
+                     impl Sink for Log { fn put(&mut self, tmp: u32) {} }";
+        assert_eq!(tooling(local), [("abbreviation", 2)], "a trait's `_` parameter");
+        let marked = "impl Sink for Log { fn put(&mut self, idx: u32) {} }";
+        assert_eq!(tooling(marked).len(), 1, "a trait declared in another file");
+        let lint = "impl<'tcx> LateLintPass<'tcx> for L {\n    \
+                    fn check_expr(&mut self, ctx: &LateContext<'tcx>, e: &Expr<'tcx>) {}\n}";
+        assert_eq!(tooling(lint), [("abbreviation", 2)], "rustc's `_` parameters");
+        let other = "impl std::io::Write for S { fn write_all(&mut self, src: u8) {} }";
+        assert_eq!(tooling(other).len(), 1, "a name other than the row's");
+        let pattern = "impl std::io::Write for S { fn write(&mut self, (buf, tmp): (u8, u8)) {} }";
+        assert_eq!(tooling(pattern).len(), 2, "a row's name only as the whole parameter");
+        let bound = "impl std::io::Write for S { fn f(&mut self, buf @ (tmp, b): (u8, u8)) {} }";
+        assert_eq!(tooling(bound).len(), 2, "and only as a plain name, without a subpattern");
+        let shadowed = "impl core::alloc::GlobalAlloc for A { fn dealloc(&self, buf: *mut u8) {} }";
+        assert_eq!(tooling(shadowed).len(), 1, "another trait's row");
+        let own = "trait Write { fn write(&mut self, _: u8); }\n\
+                   impl Write for S { fn write(&mut self, buf: u8) {} }";
+        assert_eq!(tooling(own), [("abbreviation", 2)], "a trait of the file's own");
+        let crate_trait =
+            "use crate::x::Write;\nimpl Write for S { fn write(&mut self, buf: u8) {} }";
+        assert_eq!(tooling(crate_trait), [("abbreviation", 2)], "a trait of the crate's");
+        for (path, parameters) in super::tokens::DICTATED_PARAMETERS {
+            for parameter in parameters {
+                let text = format!("fn a({parameter}: u32) {{}}");
+                assert_eq!(tooling(&text).len(), 1, "{path}'s `{parameter}` is reported elsewhere");
+            }
+        }
     }
 
     // Goal: the names that a macro call declares are read where its tokens parse: as items,

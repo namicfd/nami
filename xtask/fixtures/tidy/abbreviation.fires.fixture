@@ -1,6 +1,6 @@
 // path: xtask/src/example.rs
-//! Abbreviated names: a type, a field, a function, a parameter, a binding, a constant, a
-//! closure parameter, and a field and a function that macros declare.
+//! Abbreviated names: a type, a field, a function, a parameter, a binding, a constant, a closure
+//! parameter, names that macros declare, and impl parameters that no outside trait dictates.
 
 struct ReadBuf {
     src_path: String,
@@ -25,3 +25,27 @@ macro_rules! make_fn {
 }
 
 make_fn!(tmp);
+
+trait Sink {
+    fn put(&mut self, _: u32);
+}
+
+impl Sink for ReadBuf {
+    fn put(&mut self, val: u32) {}
+}
+
+trait Write {
+    fn write(&mut self, _: &[u8]);
+}
+
+impl Write for ReadBuf {
+    fn write(&mut self, buf: &[u8]) {}
+}
+
+mod allocation {
+    use crate::alloc::GlobalAlloc;
+
+    impl GlobalAlloc for super::ReadBuf {
+        fn dealloc(&self, ptr: *mut u8) {}
+    }
+}
