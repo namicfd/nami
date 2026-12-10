@@ -5,6 +5,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{self, AtomicU32};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::{env, fs, io, process};
 
 use task_model::claims::{Checkout, Claim, ClaimError, Claims, Refs, fetch, list, read_claim};
@@ -45,6 +46,15 @@ esac
 
 /// `ENOENT`, the error of a program that does not exist: 2 on Linux and macOS alike.
 const ENOENT: i32 = 2;
+
+/// Holds the tests of this file to one at a time. Under libtest, as under Bazel, they are
+/// threads of one process, and a stand-in that one thread writes while another forks can fail
+/// to start with `ETXTBSY` ("Text file busy"): the forked child holds a copy of the write's
+/// descriptor until it runs its own program.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A new, empty temporary directory, unique per call: `cargo test` runs the tests as threads
 /// of one process. A leftover of an earlier run with the same name is removed first, so that
@@ -106,6 +116,7 @@ fn claim(task: &str, fields: [&str; 4]) -> Claim {
 // branch without a claim commit gets its tip's time and a note.
 #[test]
 fn the_listing_reads_each_claim_through_git() {
+    let turn = one_at_a_time();
     let directory = scratch("claims-listed");
     let (git, root) = fake_git(&directory);
     let checkout = Checkout { git: &git, root: &root };
@@ -127,12 +138,14 @@ fn the_listing_reads_each_claim_through_git() {
     ];
     assert_eq!(calls(&directory), ran_in(&root, &run), "the git calls, in the root");
     fs::remove_dir_all(&directory).unwrap();
+    drop(turn);
 }
 
 // Goal: without `main`, a claim is read from the whole log of its branch, so the oldest claim
 // commit there names the holder; a fetch of the claim branches alone fetches no `main`.
 #[test]
 fn a_claim_read_without_main_reads_the_whole_log() {
+    let turn = one_at_a_time();
     let directory = scratch("claims-unbounded");
     let (git, root) = fake_git(&directory);
     let checkout = Checkout { git: &git, root: &root };
@@ -145,12 +158,14 @@ fn a_claim_read_without_main_reads_the_whole_log() {
     let run = [log.to_owned(), fetched.to_owned()];
     assert_eq!(calls(&directory), ran_in(&root, &run), "the git calls, in the root");
     fs::remove_dir_all(&directory).unwrap();
+    drop(turn);
 }
 
 // Goal: each git call that fails fails the listing with git's command and message: the list of
 // heads, the fetch, a branch's log, and its tip's; and so does a git that does not start.
 #[test]
 fn each_failed_git_call_fails_the_listing() {
+    let turn = one_at_a_time();
     let directory = scratch("claims-failed");
     let (git, root) = fake_git(&directory);
     let checkout = Checkout { git: &git, root: &root };
@@ -177,4 +192,5 @@ fn each_failed_git_call_fails_the_listing() {
     let not_found = io::Error::from_raw_os_error(ENOENT).to_string();
     assert_eq!(message, not_found, "the error says that no such program exists");
     fs::remove_dir_all(&directory).unwrap();
+    drop(turn);
 }
