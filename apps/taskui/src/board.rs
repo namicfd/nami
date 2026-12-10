@@ -188,7 +188,35 @@ pub fn state_name(state: &State) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Board, Rect};
+    use task_model::State;
+    use task_model::claims::Claim;
+
+    use super::{Board, Card, Rect, fixed};
+
+    // Goal: the binary draws the same board on every run, so that one run's PNG compares with
+    // another's: the lanes in their order, and the claimed card with its claim, which the board
+    // does not draw but carries for the views to come. Method: pin them.
+    #[test]
+    fn the_fixed_board_stays_fixed() {
+        let board = fixed();
+        let plans: Vec<&str> = board.lanes.iter().map(|lane| lane.plan.as_str()).collect();
+        assert_eq!(plans, ["strict-rust", "tracking-view", "m0-advection"], "the lanes in order");
+        let claimed: Vec<&Card> = board
+            .lanes
+            .iter()
+            .flat_map(|lane| &lane.cards)
+            .filter(|card| matches!(card.state, State::Claimed(_)))
+            .collect();
+        let claim = Claim {
+            task: "taskui-scaffold".to_owned(),
+            holder: "an agent".to_owned(),
+            claimed_at: "2026-12-03T08:20:00Z".to_owned(),
+            age: "now".to_owned(),
+            tip: "0".repeat(40),
+        };
+        let card = Card { task: "taskui-scaffold".to_owned(), state: State::Claimed(claim) };
+        assert_eq!(claimed, [&card], "one claimed card, with its claim");
+    }
 
     // Goal: each label sits at its place. The lanes stand 16 pixels in from the window's left
     // and top edges and 16 apart, each 260 wide under a heading 28 high; a lane's cards follow

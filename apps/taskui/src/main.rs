@@ -7,7 +7,7 @@ use std::env;
 use std::process::ExitCode;
 
 use taskui::board;
-use taskui::headless::{WINDOW, is_one_colour, render};
+use taskui::headless::{WINDOW, render_drawn};
 
 fn main() -> ExitCode {
     let output = match taskui::output_path(env::args()) {
@@ -17,17 +17,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let shot = match render(&board::fixed(), WINDOW) {
+    let shot = match render_drawn(&board::fixed(), WINDOW) {
         Ok(shot) => shot,
         Err(error) => {
-            eprintln!("taskui: cannot render the board: {error:#}");
+            eprintln!("taskui: {error:#}");
             return ExitCode::FAILURE;
         }
     };
-    if is_one_colour(&shot.image) {
-        eprintln!("taskui: the board rendered as one colour: nothing was drawn");
-        return ExitCode::FAILURE;
-    }
     if let Err(error) = shot.image.save(&output) {
         eprintln!("taskui: cannot write {output}: {error}");
         return ExitCode::FAILURE;

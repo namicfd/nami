@@ -55,6 +55,22 @@ pub fn render(board: &Board, window: WindowSize) -> anyhow::Result<Shot> {
     draw(&mut app(), board, window)
 }
 
+/// Renders `board` as [`render`] does, and refuses a render of one colour, in which nothing
+/// was drawn: what the binary writes.
+///
+/// On macOS, call it on the main thread only.
+///
+/// # Errors
+///
+/// When [`render`] fails, or the render is one colour.
+pub fn render_drawn(board: &Board, window: WindowSize) -> anyhow::Result<Shot> {
+    let shot = render(board, window).context("cannot render the board")?;
+    if is_one_colour(&shot.image) {
+        anyhow::bail!("the board rendered as one colour: nothing was drawn");
+    }
+    Ok(shot)
+}
+
 /// A headless app with this platform's text system and headless renderer.
 fn app() -> HeadlessAppContext {
     HeadlessAppContext::with_platform(
@@ -142,7 +158,7 @@ mod tests {
     use image::{Rgba, RgbaImage};
 
     #[cfg(not(target_os = "macos"))]
-    use super::{Shot, app, capture, draw, render, text_system};
+    use super::{Shot, app, capture, draw, render, render_drawn, text_system};
     use super::{WINDOW, is_one_colour};
     use crate::board;
     #[cfg(not(target_os = "macos"))]
@@ -215,6 +231,19 @@ mod tests {
             let changed = changed_pixels(&labelled, &blank, area);
             assert!(changed > 0, "no glyph drawn in {area:?}");
         }
+    }
+
+    // Goal: the binary writes only a render in which something was drawn: the fixed board's
+    // passes, and an empty board's, all background, is refused with a message that says why.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_render_of_one_colour_is_refused() {
+        let drawn = render_drawn(&board::fixed(), WINDOW).expect(RENDERS);
+        assert!(!is_one_colour(&drawn.image), "the fixed board is drawn");
+        let empty = Board { lanes: Vec::new() };
+        let error = render_drawn(&empty, WINDOW).expect_err("an empty board is one colour");
+        let why = "the board rendered as one colour: nothing was drawn";
+        assert_eq!(error.to_string(), why, "{error:#}");
     }
 
     // Goal: the image is the window's size in device pixels: its logical size times its
