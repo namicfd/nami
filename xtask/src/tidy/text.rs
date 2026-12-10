@@ -1677,34 +1677,31 @@ fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<
 /// its `env:`, or `None`. The step sets `NAMI_AGENT_APP: ci`, runs one allowed `cargo xtask`
 /// command with the permissions allowed for it, and runs no program but the mint, `rm`,
 /// `export`, `trap` and `echo`. The allowed command is read from all of the step's words, and
-/// must be the only `cargo xtask` command named there; besides, every command whose program is
-/// `cargo` ([`command_segments`]) must have `xtask` as its second word, so the step's one cargo
-/// program is `cargo xtask`, not a program that names it only in an `echo` beside it or in its
-/// own arguments. A `$(` or backtick inside double quotes starts no command there, so the
-/// second word of a `cargo` command inside one is not checked.
+/// must be the only `cargo xtask` command named there; besides, every `cargo` program that
+/// [`script_commands`] finds, also inside `$(..)` and backticks, must have `xtask` as its second
+/// word, so the step's one cargo program is `cargo xtask`, not a program that names it only in
+/// an `echo` beside it or in its own arguments.
 fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<String> {
     let allowed = [("queue failed", r#"{"issues":"write"}"#)];
     let value = |key: &str| vars.iter().find(|entry| entry.key == key).map(|entry| entry.value);
     let words: Vec<&str> = script.iter().flat_map(|line| line.split_whitespace()).collect();
     let commands = xtask_commands(&words);
-    let segments: Vec<String> = script.iter().flat_map(|line| command_segments(line)).collect();
-    let foreign: Vec<&String> = segments
-        .iter()
-        .filter(|segment| {
-            let mut parts = segment.split_whitespace();
-            parts.next() == Some("cargo") && parts.next() != Some("xtask")
-        })
-        .collect();
     let permissions = value("NAMI_AGENT_PERMISSIONS");
     let is_allowed = allowed
         .iter()
         .any(|&(command, narrowed)| commands == [command] && permissions == Some(narrowed));
-    let programs = script_programs(script);
+    let run = script_commands(script);
+    let programs: Vec<&String> = run.iter().map(|(program, _)| program).collect();
+    let foreign: Vec<String> = run
+        .iter()
+        .filter(|(program, second)| program == "cargo" && second.as_deref() != Some("xtask"))
+        .map(|(_, second)| format!("cargo {}", second.as_deref().unwrap_or_default()))
+        .collect();
     // `xtask/agent-token.sh` is accepted beside the mint: no file has that path, so a step that
     // runs it fails at run time (ADR-20261206-1451, point 5).
     let harmless =
         ["target/debug/agent-token", "xtask/agent-token.sh", "rm", "export", "trap", "echo"];
-    let others: Vec<&String> = programs
+    let others: Vec<&&String> = programs
         .iter()
         .filter(|program| !harmless.contains(&program.as_str()))
         .filter(|program| program.as_str() != "cargo")
@@ -1719,7 +1716,7 @@ fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<Str
     let fine = value("NAMI_AGENT_APP") == Some("ci") && is_allowed && others.is_empty();
     assert!(commands.len() <= words.len(), "each command takes words");
     assert!(others.len() <= programs.len(), "the others are programs");
-    assert!(foreign.len() <= segments.len(), "the other cargo commands are commands");
+    assert!(foreign.len() <= cargo_runs, "the other cargo commands are cargo programs");
     (!fine || cargo_runs != 1 || !foreign.is_empty() || calls_client || !lines.is_empty()).then(
         || {
             format!(
@@ -1830,12 +1827,23 @@ fn builtin_problem(command: &str, token: Option<&str>) -> Option<&'static str> {
     found
 }
 
-/// The programs that the shell `script` runs: the first word of each command that is not a
-/// variable assignment, also inside `$(..)` and backticks. A command starts a line, follows
-/// `|`, `||`, `&&`, `;` or `&`, glued to a word or not, or follows assignments; a trailing `\`
-/// joins two lines, and a word that starts with `#` ends the line.
+/// The programs that the shell `script` runs, as [`script_commands`] finds them.
 fn script_programs(script: &[&str]) -> Vec<String> {
+    script_commands(script).into_iter().map(|(program, _)| program).collect()
+}
+
+/// The programs that the shell `script` runs, each with the second word of its command: the
+/// word after the program, when the program ends its own word and a word follows it in the same
+/// command, without the `)`, `;`, backtick or `"` that ends it, and `None` otherwise. A program
+/// is the first word of each command that is not a variable assignment, also inside `$(..)`
+/// and backticks, inside double quotes too. A command starts a line, follows `|`, `||`, `&&`,
+/// `;` or `&`, glued to a word or not, or follows assignments; a trailing `\` joins two lines,
+/// and a word that starts with `#` ends the line.
+fn script_commands(script: &[&str]) -> Vec<(String, Option<String>)> {
     let mut programs = Vec::new();
+    let mut seconds: Vec<Option<String>> = Vec::new();
+    // The program whose second word is the next word, if any.
+    let mut pending: Option<usize> = None;
     let mut expect = true;
     let mut depth = 0_usize;
     // The depth outside the substitution of an assignment `X=$(..)`, after which a command may
@@ -1857,14 +1865,23 @@ fn script_programs(script: &[&str]) -> Vec<String> {
                 break;
             }
             if matches!(word, "|" | "||" | "&&" | ";" | "&") {
-                expect = true;
+                (expect, pending) = (true, None);
                 continue;
+            }
+            if let Some(second) = pending.take().and_then(|index| seconds.get_mut(index)) {
+                *second = Some(word.trim_end_matches([')', ';', '`', '"']).to_owned());
             }
             let opens = shell_assignment(word).and_then(substituted).is_some();
             if expect && opens && assigned.is_none() {
                 assigned = Some(depth);
             }
+            let before = programs.len();
             word_programs(word, &mut expect, &mut programs);
+            seconds.resize(programs.len(), None);
+            let last = programs.last().filter(|_| programs.len() > before);
+            if last.is_some_and(|program| word.ends_with(program.as_str())) {
+                pending = Some(programs.len() - 1);
+            }
             depth = (depth + word.matches('(').count()).saturating_sub(word.matches(')').count());
             if assigned.is_some_and(|outer| depth <= outer) {
                 assigned = None;
@@ -1873,13 +1890,14 @@ fn script_programs(script: &[&str]) -> Vec<String> {
             expect = expect || word.ends_with(';');
         }
         if joined.is_none() {
-            (expect, depth, assigned) = (true, 0, None);
+            (expect, depth, assigned, pending) = (true, 0, None, None);
         }
     }
     assert!(programs.iter().all(|program| !program.is_empty()), "a program has a name");
     let bytes: usize = script.iter().map(|line| line.len()).sum();
     assert!(programs.len() <= bytes, "at most one program per byte");
-    programs
+    assert_eq!(seconds.len(), programs.len(), "a second word, or none, per program");
+    programs.into_iter().zip(seconds).collect()
 }
 
 /// Adds to `programs` what the shell `word` runs, given whether a command is `expecting` at
@@ -3041,10 +3059,10 @@ mod tests {
     }
 
     // Goal: in the step that mints the CI app's token, its one cargo program must be
-    // `cargo xtask`: another `cargo` program is reported even when an `echo` beside it, its own
-    // arguments or a comment after it names the allowed command; and the allowed command must
-    // be named once among the step's words, so an `echo` of it beside running it is reported
-    // too.
+    // `cargo xtask`: another `cargo` program, also one in a quoted `$(..)` or backtick, is
+    // reported even when an `echo` beside it, its own arguments or a comment after it names the
+    // allowed command; and the allowed command must be named once among the step's words, so an
+    // `echo` of it beside running it is reported too.
     #[test]
     fn token_step_reads_the_command_only_from_cargo_xtask() {
         let call = "cargo xtask queue failed --run 1";
@@ -3053,6 +3071,10 @@ mod tests {
         assert_eq!(with(&format!("echo {call}\n          {evil}")), [10], "the issue's case");
         assert_eq!(with(&format!("{evil} # then {call}")), [10], "a comment after it");
         assert_eq!(with(&format!("{evil} -- {call}")), [10], "another program's arguments");
+        let quoted = format!("echo {call}\n          echo \"$({evil})\"");
+        assert_eq!(with(&quoted), [10], "a quoted substitution");
+        let ticked = format!("echo {call}\n          echo \"`{evil}`\"");
+        assert_eq!(with(&ticked), [10], "a quoted backtick");
         let none = Vec::<u32>::new();
         assert_eq!(with(&format!("echo {call}\n          {call}")), [10], "an echo beside it");
         assert_eq!(with(call), none, "the allowed command alone");
