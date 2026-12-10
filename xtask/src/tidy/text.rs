@@ -1757,19 +1757,19 @@ fn token_line_problems(script: &[&str]) -> Vec<String> {
         value.starts_with("$(").then_some(name)
     });
     let mut problems = Vec::new();
-    let mut commands = 0_usize;
     for &line in &lines {
+        let before = problems.len();
         if line.contains('>') || line.contains('<') {
             problems.push(format!("a redirect in `{line}`"));
         }
-        for command in command_segments(line) {
-            commands += 1;
-            if let Some(problem) = builtin_problem(&command, token) {
+        let commands = command_segments(line);
+        for command in &commands {
+            if let Some(problem) = builtin_problem(command, token) {
                 problems.push(format!("{problem} in `{command}`"));
             }
         }
+        assert!(problems.len() <= before + 1 + commands.len(), "a redirect, a problem per command");
     }
-    assert!(problems.len() <= lines.len() + commands, "a redirect per line, a problem per command");
     assert!(lines.len() <= script.len(), "the lines are the script's");
     problems
 }
@@ -1923,7 +1923,11 @@ fn script_commands(script: &[&str]) -> Vec<(String, Vec<String>)> {
 fn word_programs(word: &str, expecting: &mut bool, programs: &mut Vec<String>) {
     let count = programs.len();
     let mut rest = word;
-    for _ in 0..=word.len() {
+    // A `;` never ends a word: `script_commands` spaces each into a word of its own.
+    let closer = |character: char| ")`\"".contains(character);
+    // Each turn that does not return makes `rest` shorter by a character at least, and a turn
+    // on an empty `rest` returns at once.
+    for _ in word.chars() {
         let opened = rest
             .strip_prefix("$(")
             .or_else(|| rest.strip_prefix('('))
@@ -1937,13 +1941,15 @@ fn word_programs(word: &str, expecting: &mut bool, programs: &mut Vec<String>) {
                 None => return,
             },
             (true, None, None) => {
-                let program = rest.trim_end_matches([')', ';', '`', '"']);
+                let program = rest.trim_end_matches(closer);
                 if program.is_empty() {
                     return;
                 }
                 programs.push(program.to_owned());
-                *expecting = false;
-                rest = rest.get(program.len()..).unwrap_or_default();
+                // Only closers follow the program, and of them only a backtick may open a
+                // substitution, after which a command may follow.
+                *expecting = rest.strip_prefix(program).is_some_and(|after| after.contains('`'));
+                return;
             }
             (false, _, _) => match substituted(rest) {
                 Some(inner) => {
@@ -3270,5 +3276,24 @@ mod tests {
         // open decides when a command may follow.
         assert_eq!(programs(&["echo X=$(a) b"]), ["echo", "a"]);
         assert_eq!(programs(&["X=$(Y=1 Z=$(a) b) c"]), ["a", "c"]);
+    }
+
+    // Goal: a program glued to a substitution, as in `a$(b)`, is one program, cut at its
+    // trailing closers; a backtick among those closers, right after the program or after
+    // another closer, lets a command follow, also after a program that ends in a character of
+    // more than one byte; and in the step that mints the CI app's token, a comment line is no
+    // redirect.
+    #[test]
+    fn word_programs_read_glued_substitutions_and_comments_hold_no_redirect() {
+        let programs = |lines: &[&str]| super::script_programs(lines);
+        assert_eq!(programs(&["a$(b) c"]), ["a$(b"]);
+        assert_eq!(programs(&["a` b"]), ["a", "b"]);
+        assert_eq!(programs(&["a)` b"]), ["a", "b"]);
+        assert_eq!(programs(&["é` b"]), ["é", "b"]);
+        assert_eq!(programs(&["a\") b"]), ["a"]);
+        let problems = |line: &str| super::token_line_problems(&[line]);
+        assert_eq!(problems("# a > b < c"), Vec::<String>::new());
+        assert_eq!(problems("  # a > b"), Vec::<String>::new(), "a comment after spaces");
+        assert_eq!(problems("a # > b").len(), 1, "a comment after a command");
     }
 }
