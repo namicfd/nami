@@ -160,7 +160,8 @@ pub fn runs(nightly: &str, mode: Mode, ui_cases: &[String]) -> Vec<Run> {
 /// The UI cases of the dylint library, as paths relative to its directory, sorted.
 fn ui_cases(root: &Path) -> Result<Vec<String>, String> {
     let directory = root.join(UI_CASES);
-    // One error path for the directory and its entries alike.
+    // One error path for the directory and its entries alike: a test cannot make reading an
+    // entry fail, so the test of a missing directory covers the entries' errors too.
     let paths = fs::read_dir(&directory)
         .and_then(|entries| {
             entries.map(|entry| entry.map(|found| found.path())).collect::<Result<Vec<_>, _>>()
