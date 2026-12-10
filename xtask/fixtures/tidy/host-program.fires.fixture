@@ -1,7 +1,8 @@
 // path: xtask/tests/example.rs
 //! A test that runs host programs by their paths, which the empty `PATH` does not stop.
 
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 /// The host's jq, by its path.
 const JQ: &str = "/opt/homebrew/bin/jq";
@@ -17,6 +18,18 @@ const BASH: &str = "/opt/homebrew/bin/bash";
 /// A stand-in that hands its arguments to the host's git.
 const WRAPPER: &str = "#!/bin/sh\nexec /usr/bin/git \"$@\"\n";
 
+/// A stand-in that sets a variable for the host's git.
+const TRACED: &str = "#!/bin/sh\nGIT_TRACE=1 /usr/bin/git status\n";
+
+/// A stand-in that runs the host's git by a quoted path.
+const QUOTED: &str = "#!/bin/sh\nexec \"/usr/bin/git\" \"$@\"\n";
+
+/// A stand-in that runs the host's git through the base's `env`.
+const THROUGH_ENV: &str = "#!/bin/sh\n/usr/bin/env /usr/bin/git status\n";
+
+/// A Homebrew keg's Python, whose path holds an `@`.
+const KEG: &str = "/opt/homebrew/opt/python@3.12/bin/python3";
+
 /// The host's Python, as bytes.
 const PYTHON: &[u8] = b"/usr/local/bin/python3";
 
@@ -27,4 +40,17 @@ fn runs_the_hosts_git() {
     assert!(output.status.success(), "git status succeeds");
     assert!(JQ.len() + BASH.len() + PYTHON.len() > 0, "the paths are set");
     assert!(WRAPPER.len() + FAKE_TOOL.len() > 0, "the scripts are set");
+    assert!(TRACED.len() + QUOTED.len() + THROUGH_ENV.len() + KEG.len() > 0, "the rest are set");
+}
+
+// Goal: a shell runs the host's git from a command line and from its input.
+#[test]
+fn hands_the_hosts_git_to_a_shell() {
+    let line = Command::new("/bin/sh").args(["-c", "/usr/bin/git rev-parse HEAD"]).output();
+    assert!(line.expect("sh runs").status.success(), "the command line runs");
+    let mut shell = Command::new("/bin/sh").stdin(Stdio::piped()).spawn().expect("sh starts");
+    let mut stdin = shell.stdin.take().expect("sh has an input");
+    stdin.write_all(b"/usr/bin/git status\n").expect("the script is written");
+    drop(stdin);
+    assert!(shell.wait().expect("sh ends").success(), "the script runs");
 }

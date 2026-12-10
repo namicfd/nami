@@ -13,6 +13,10 @@
 //! states: the depth is bounded by the nesting of one file, and the recursion happens inside
 //! `syn`. That rule then reads each condition's tokens. `kernel-shape`'s reading of an output's
 //! type steps through a type's parts and aliases in a bounded loop.
+//!
+//! `host-program` reads the string literals of a file, and a script among them by its command
+//! words ([`host_programs`]). Known limit: it reads Rust only, so a checked-in shell file that a
+//! test runs is not read, nor a script handed to a shell through a variable or a function.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::path::Path;
@@ -1166,81 +1170,159 @@ const BASE_PROGRAMS: &[&str] = &[
 /// Reports each host program that a string literal in `text`, a Rust file, names by its path
 /// ([`host_paths`]), at the literal's line: a crate test under Bazel runs with an empty
 /// `PATH`, which stops a program looked up by name but not one named by its path, so the test
-/// would run the host's copy (ADR-20261207-0215). Text that does not tokenise yields nothing: the
-/// `parse` rule reports it.
+/// would run the host's copy (ADR-20261207-0215). A literal is read as a shell script if it
+/// starts with `#!`, follows a literal `"-c"` in the file, or is the first argument of
+/// `write_all` ([`script_literals`]). Text that does not tokenise yields nothing: the `parse`
+/// rule reports it.
 #[must_use]
 pub(crate) fn host_programs(path: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
     let Ok(stream) = text.parse::<TokenStream>() else {
         return violations;
     };
-    for sequence in sequences(stream) {
-        for literal in findings(&sequence).literals {
-            let parsed = Lit::new(literal.clone());
-            let value = if let Lit::Str(string) = &parsed {
-                string.value()
-            } else if let Lit::ByteStr(bytes) = &parsed {
-                String::from_utf8_lossy(&bytes.value()).into_owned()
-            } else {
-                continue;
-            };
-            let start = literal.span().start().line;
-            let line = u32::try_from(start).expect("source files have fewer than 2^32 lines");
-            for program in host_paths(&value) {
-                let message = format!(
-                    "`{program}` names a host program by its path, which the empty `PATH` of a \
-                     crate test under Bazel does not stop, so the test would run the host's copy \
-                     (ADR-20261207-0215); name a program of the base of `bazel/hermetic.sh` in \
-                     `/bin` or `/usr/bin`, such as `/bin/sh`, or a stand-in that the test writes \
-                     into its own directory"
-                );
-                violations.push(Violation::new(path, line, "host-program", message));
-            }
+    for (literal, value, is_script) in script_literals(&sequences(stream)) {
+        let start = literal.span().start().line;
+        let line = u32::try_from(start).expect("source files have fewer than 2^32 lines");
+        let programs = if is_script { script_paths(&value) } else { host_paths(&value) };
+        for program in programs {
+            let message = format!(
+                "`{program}` names a host program by its path, which the empty `PATH` of a \
+                 crate test under Bazel does not stop, so the test would run the host's copy \
+                 (ADR-20261207-0215); name a program of the base of `bazel/hermetic.sh` in \
+                 `/bin` or `/usr/bin`, such as `/bin/sh`, or a stand-in that the test writes \
+                 into its own directory"
+            );
+            violations.push(Violation::new(path, line, "host-program", message));
         }
     }
     assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
     violations
 }
 
+/// The string and byte string literals of `all`, the token sequences of a file, in the order of
+/// the file, each with its value and whether it is a shell script handed to a shell: one that
+/// follows a literal `"-c"` (`.args(["-c", ".."])`, `.arg("-c").arg("..")`), or the first token
+/// of the arguments of `write_all` (`stdin.write_all(b"..")`).
+fn script_literals(all: &[Vec<TokenTree>]) -> Vec<(&Literal, String, bool)> {
+    let mut written = BTreeSet::new();
+    let mut found = Vec::new();
+    for sequence in all {
+        for pair in sequence.windows(2) {
+            if let [TokenTree::Ident(name), TokenTree::Group(arguments)] = pair
+                && name == "write_all"
+                && let Some(TokenTree::Literal(first)) = arguments.stream().into_iter().next()
+            {
+                let start = first.span().start();
+                let _: bool = written.insert((start.line, start.column));
+            }
+        }
+        for literal in findings(sequence).literals {
+            let parsed = Lit::new(literal.clone());
+            let value = if let Lit::Str(string) = &parsed {
+                Some(string.value())
+            } else if let Lit::ByteStr(bytes) = &parsed {
+                Some(String::from_utf8_lossy(&bytes.value()).into_owned())
+            } else {
+                None
+            };
+            found.extend(value.map(|text| (literal, text)));
+        }
+    }
+    found.sort_by_key(|(literal, _)| {
+        let start = literal.span().start();
+        (start.line, start.column)
+    });
+    let mut previous: Option<&str> = None;
+    let mut read = Vec::new();
+    for (literal, value) in &found {
+        let start = literal.span().start();
+        let is_script = previous == Some("-c") || written.contains(&(start.line, start.column));
+        read.push((*literal, value.clone(), is_script));
+        previous = Some(value);
+    }
+    assert_eq!(read.len(), found.len(), "every literal is read once");
+    read
+}
+
 /// The directories where a program of the base may be named: where every machine and executor
 /// image keeps it. Homebrew's `/opt/homebrew/bin/bash` is not the image's.
 const BASE_DIRECTORIES: [&str; 4] = ["/bin", "/usr/bin", "/sbin", "/usr/sbin"];
 
-/// The paths of the host programs that `value`, a string literal's value, names, in order: the
-/// whole value, if it is an absolute path into a directory named `bin` or `sbin`
-/// (`/usr/bin/git`, `/opt/homebrew/bin/jq`); or, in a script, a value that starts with `#!`, the
-/// command of each line given by an absolute path: the interpreter of the `#!` line
-/// (`#!/usr/bin/python3`), and the first word of each later line, or the word after `exec`
-/// (`exec /usr/bin/git "$@"`). Each is a host program unless [`is_base_path`] holds.
+/// The paths of the host programs that `value`, a string literal's value, names, in order: in a
+/// script, a value that starts with `#!`, those of [`script_paths`], the interpreter of the `#!`
+/// line among them (`#!/usr/bin/python3`); otherwise the whole value, if it is an absolute path
+/// into a directory named `bin` or `sbin`, whatever characters its segments hold but whitespace,
+/// if none is empty (`/usr/bin/git`,
+/// `/opt/homebrew/opt/python@3.12/bin/python3`), unless [`is_base_path`] holds.
 fn host_paths(value: &str) -> Vec<&str> {
-    let named: Vec<&str> = if let Some(script) = value.strip_prefix("#!") {
-        script.lines().filter_map(command_word).collect()
-    } else {
-        let directory = value.rsplit_once('/').map(|(directory, _)| directory);
-        let in_bin =
-            matches!(directory.and_then(|path| path.rsplit('/').next()), Some("bin" | "sbin"));
-        let is_path = value.starts_with('/') && !value.contains(char::is_whitespace);
-        (in_bin && is_path).then_some(value).into_iter().collect()
-    };
+    if let Some(script) = value.strip_prefix("#!") {
+        return script_paths(script);
+    }
+    let directory = value.rsplit_once('/').map(|(directory, _)| directory);
+    let in_bin = matches!(directory.and_then(|path| path.rsplit('/').next()), Some("bin" | "sbin"));
+    let is_path = value.starts_with('/') && !value.contains(char::is_whitespace);
+    let whole = value.split('/').skip(1).all(|segment| !segment.is_empty());
     let found: Vec<&str> =
-        named.into_iter().filter(|path| is_program_path(path) && !is_base_path(path)).collect();
-    assert!(found.len() <= value.lines().count().max(1), "at most one program per line");
+        (in_bin && is_path && whole && !is_base_path(value)).then_some(value).into_iter().collect();
+    assert!(found.len() <= 1, "a whole literal names at most one program");
     found
 }
 
-/// The command word of a line of a script: its first word, or the word after `exec`, if it is
-/// an absolute path.
-fn command_word(line: &str) -> Option<&str> {
-    let mut words = line.split_whitespace();
-    let first = words.next()?;
-    let command = if first == "exec" { words.next()? } else { first };
-    command.starts_with('/').then_some(command)
+/// The paths of the host programs that `script`, the text of a shell script, names, in order:
+/// the command words of each line given by an absolute path ([`command_words`]) that are paths
+/// to programs ([`is_program_path`]), unless [`is_base_path`] holds (`exec /usr/bin/git "$@"`).
+fn script_paths(script: &str) -> Vec<&str> {
+    let named = script.lines().flat_map(command_words).filter(|word| is_program_path(word));
+    let found: Vec<&str> = named.filter(|path| !is_base_path(path)).collect();
+    assert!(found.len() <= script.split_whitespace().count(), "each program is a word");
+    found
 }
 
-/// Whether `path` is an absolute path to a program: segments that are not empty and hold only
-/// letters, digits and `._+-`. So the Rust text `#!/**/[..]` names no program, since `*` is no
-/// such character, and nor do `#!//` and `#!//c`, whose path has an empty segment. The Rust text
-/// `#![..]` never reaches here: what follows its `#!` is no absolute path ([`command_word`]).
+/// The command words of a line of a script that are absolute paths: its command, after any
+/// `NAME=value` words and an `exec`, without the quotes around it (`GIT_TRACE=1 /usr/bin/git`,
+/// `exec "/usr/bin/git"`), and, if that command is `env`, the command that `env` runs, after
+/// its options without an argument and `NAME=value` words (`/usr/bin/env /usr/bin/git`). An
+/// option's argument ends the reading: `env -u HOME /usr/bin/git` names no program.
+fn command_words(line: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut after_env = false;
+    for word in line.split_whitespace().map(unquoted) {
+        let is_assignment = word.split_once('=').is_some_and(|(name, _)| is_variable_name(name));
+        if is_assignment || word == "exec" || (after_env && word.starts_with('-')) {
+            continue;
+        }
+        if word.starts_with('/') {
+            found.push(word);
+        }
+        after_env = word == "env" || word.ends_with("/env");
+        if !after_env {
+            break;
+        }
+    }
+    assert!(found.len() <= line.split_whitespace().count(), "each command is a word");
+    found
+}
+
+/// `word` without the double or single quotes around it, if it has them.
+fn unquoted(word: &str) -> &str {
+    let double = word.strip_prefix('"').and_then(|inner| inner.strip_suffix('"'));
+    double
+        .or_else(|| word.strip_prefix('\'').and_then(|inner| inner.strip_suffix('\'')))
+        .unwrap_or(word)
+}
+
+/// Whether `name` is a shell variable's name: a letter or `_`, then letters, digits and `_`.
+fn is_variable_name(name: &str) -> bool {
+    let mut characters = name.chars();
+    let first = characters.next().is_some_and(|first| first.is_ascii_alphabetic() || first == '_');
+    first && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
+/// Whether `path`, a command word of a script, is an absolute path to a program: segments that
+/// are not empty and hold only letters, digits and `._+-`. So the Rust text `#!/**/[..]` names
+/// no program, since `*` is no such character, and nor do `#!//` and `#!//c`, whose path has an
+/// empty segment. The Rust text `#![..]` never reaches here: what follows its `#!` is no
+/// absolute path ([`command_words`]). A whole literal is not held to these characters.
 fn is_program_path(path: &str) -> bool {
     let plain = |character: char| character.is_ascii_alphanumeric() || "._+-".contains(character);
     let mut segments = path.split('/');
@@ -1641,6 +1723,9 @@ mod tests {
         }
         for other in ["sh", "/etc/passwd", "#!sh", "#!", "", "#!//", "#!/**/[allow(unused)]"] {
             assert_eq!(super::host_paths(other), none, "{other} names no program by its path");
+        }
+        for script in ["user.name=nami-test", "echo out; exit 7", "/bin/echo ran", "A=1 /bin/sh"] {
+            assert_eq!(super::script_paths(script), none, "{script} runs only the base");
         }
         let comment = "#!//c\n[allow(unused)]";
         assert_eq!(super::host_paths(comment), none, "a line comment after `#!` is no path");
