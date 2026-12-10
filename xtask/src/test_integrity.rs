@@ -140,7 +140,7 @@ pub(crate) fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
         }
         found.push(sequence);
     }
-    panic!("more than {GROUPS_MAX} token groups in one stream");
+    panic!("{GROUPS_MAX} or more token sequences in one stream, the stream and its groups");
 }
 
 /// The findings for the head tree at `root` against the files of the base: `base_paths`, every
