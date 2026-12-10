@@ -92,11 +92,13 @@ pub const RULES: &[Rule] = &[
                  where `$name` reads as `name`, a `$name` that the same arm's matcher declares \
                  `:vis` goes, and `$( .. )*` reads as what it repeats, once; such a body that \
                  parses as none of these is read as named fields, match arms or parameters, \
-                 and tokens that parse as none of these either are not read. A \
-                 `macro_rules!` arm whose reading takes more than 100,000 steps, about one per \
-                 token, is reported as too large to read, and so is a call, with too many \
-                 tokens to match against the arms, of a `macro_rules!` macro defined before it \
-                 in the file. A name that a call passes to \
+                 and tokens that parse as none of these either are not read. An arm, of a \
+                 `macro_rules!` or of another call read by its arms, whose matcher takes \
+                 100,000 steps or more to read, or whose body takes more than 100,000, about \
+                 one per token, is reported as too large to read, and so is a call, by its bare \
+                 name, of a `macro_rules!` macro defined before it in the file whose tokens, or \
+                 the body of the arm they match, take 100,000 steps or more to read flat. A \
+                 name that a call passes to \
                  a `macro_rules!` macro defined before it in the file, for its body to declare \
                  (`make_fn!(tmp)` with `fn $name() {}`), is read as a declaration: the call is \
                  matched against the arms, and an identifier that a fragment holds alone and \
@@ -1139,7 +1141,7 @@ pub const RULES: &[Rule] = &[
                  that ends in `iter::`, and no `take` follows that source. A `zip` is endless only \
                  if both sides are, a `chain` if either side is. A bare `from_fn` imported from \
                  elsewhere, such as `core::array::from_fn`, is reported too: call it by a \
-                 qualified path. An iterable that takes more than 256 steps to walk, counting each \
+                 qualified path. An iterable that takes 256 steps or more to walk, counting each \
                  expression and each combine, is reported. Not \
                  seen, and for review: any other iterator that never ends, such as a custom one, \
                  one held in a variable, or one returned by a function.",

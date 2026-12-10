@@ -86,7 +86,8 @@ const UNBOUNDED_METHOD: &str = "cycle";
 /// Upper bound on the steps of the walk over the iterable of a `for` loop.
 const ITERABLE_STEPS_MAX: u32 = 256;
 
-/// Upper bound on the subtrees of one `use` item, so the walk is bounded.
+/// Upper bound on the subtrees of one `use` item that a walk visits, its whole tree included, so
+/// the walk is bounded.
 const USE_TREES_MAX: u32 = 100_000;
 
 /// The one file of `xtask` that may parse a whole file with `syn` directly: the nesting bound,
@@ -118,7 +119,8 @@ const UNBOUNDED_PARSE_IMPORT_MESSAGE: &str = "this import lets a call by the bar
                                               named, as in `syn::parse_str::<syn::Expr>`, for \
                                               a part of one (ADR-0006)";
 
-/// Upper bound on the `cfg_attr` attributes nested inside one attribute, so the walk is bounded.
+/// Upper bound on the `cfg_attr`s of one attribute, itself and those nested inside it, so the
+/// walk is bounded.
 const CONDITIONAL_ATTRIBUTES_MAX: u32 = 1_000;
 
 /// The directory of a crate's integration tests, which are test code as a whole.
@@ -1165,7 +1167,10 @@ fn use_roots(tree: &UseTree) -> Vec<&Ident> {
             UseTree::Group(group) => pending.extend(&group.items),
         }
     }
-    panic!("a `use` item has more than {USE_TREES_MAX} subtrees");
+    panic!(
+        "a `use` item has {USE_TREES_MAX} or more subtrees that no path segment leads to, its \
+         whole tree included"
+    );
 }
 
 /// True for `ignore` written without a reason.
@@ -1203,7 +1208,10 @@ fn conditionally_applied(attribute: &Attribute) -> Vec<syn::Meta> {
             }
         }
     }
-    panic!("an attribute holds more than {CONDITIONAL_ATTRIBUTES_MAX} nested `cfg_attr`s");
+    panic!(
+        "an attribute holds {CONDITIONAL_ATTRIBUTES_MAX} or more `cfg_attr`s, itself and those \
+         nested in it"
+    );
 }
 
 /// Every identifier of a `use` tree: each path segment and each imported name, but not the
@@ -1226,7 +1234,7 @@ fn use_names(tree: &UseTree) -> Vec<&Ident> {
             UseTree::Group(group) => pending.extend(&group.items),
         }
     }
-    panic!("a `use` item has more than {USE_TREES_MAX} subtrees");
+    panic!("a `use` item has {USE_TREES_MAX} or more subtrees, its whole tree included");
 }
 
 /// The functions of `syn` that parse text or tokens into the type their generic argument
@@ -1874,7 +1882,10 @@ fn is_float_type(written: &Type) -> bool {
                 && FLOAT_TYPES.iter().any(|float| path.path.is_ident(float)));
         }
     }
-    panic!("a type is wrapped in more than {FLOAT_WRAPPERS_MAX} references, arrays or parentheses");
+    panic!(
+        "a type is wrapped in {FLOAT_WRAPPERS_MAX} or more references, arrays, slices, parentheses \
+         or invisible groups"
+    );
 }
 
 /// True for `1.5`, `1e3` and `1.0_f32`, and for an integer with a float suffix such as `1f64`,
@@ -1919,7 +1930,10 @@ fn is_float_operand(written: &Expr, floats: &[Ident]) -> bool {
                 && is_float_path(&path.path, floats));
         }
     }
-    panic!("an operand is wrapped in more than {FLOAT_WRAPPERS_MAX} operators or parentheses");
+    panic!(
+        "an operand is wrapped in {FLOAT_WRAPPERS_MAX} or more operators, parentheses or \
+         invisible groups"
+    );
 }
 
 /// Reports every `async` closure in `file`, test code included, at the path of the file that

@@ -859,7 +859,10 @@ fn requires_test(predicate: &str) -> bool {
             previous = name;
         }
     }
-    panic!("more than {GROUPS_MAX} groups in the predicate {predicate}");
+    panic!(
+        "{GROUPS_MAX} or more token sequences in the predicate {predicate}, the predicate and its \
+         groups outside every `not(..)`"
+    );
 }
 
 /// True if the tokens printed as `text` hold the identifier `name`, raw or not.
@@ -895,7 +898,9 @@ pub(crate) fn is_test(attributes: &[TokenStream]) -> bool {
             pending.extend(split_commas(arguments).into_iter().skip(1));
         }
     }
-    panic!("more than {GROUPS_MAX} attributes on one function");
+    panic!(
+        "{GROUPS_MAX} or more attributes on one function, those inside its `cfg_attr`s included"
+    );
 }
 
 /// True if `attribute` is the one allowed Miri skip, `#[cfg_attr(miri, ignore = "reason")]`:
@@ -957,7 +962,7 @@ fn skips(attributes: &[TokenStream]) -> (BTreeSet<String>, Vec<ShouldPanic>) {
             _ => {}
         }
     }
-    panic!("more than {GROUPS_MAX} attributes on one test");
+    panic!("{GROUPS_MAX} or more attributes on one test, those inside its `cfg_attr`s included");
 }
 
 /// What the `should_panic` `found` expects: `#[should_panic = ".."]` and

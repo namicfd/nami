@@ -793,7 +793,11 @@ fn walk(root: &Path, start: &Path, skips: fn(&Path, &Path) -> bool) -> io::Resul
             }
         }
     }
-    panic!("tidy visited more than {DIRECTORIES_MAX} directories under {}", root.display());
+    panic!(
+        "tidy entered {DIRECTORIES_MAX} or more directories under {}, the one it started in \
+         included",
+        root.display()
+    );
 }
 
 /// True if [`check`] reads the file at `relative` below `root`: a document with rules, or a

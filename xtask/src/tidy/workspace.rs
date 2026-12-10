@@ -33,7 +33,8 @@ pub(crate) const EXPECT_BUDGET_FILE: &str = "xtask/expect-budget.txt";
 /// The attribute argument that suppresses a lint: `expect(lint, reason = "...")`.
 const EXPECT: &str = "expect";
 
-/// Upper bound on the token groups in one file, so the walk is bounded.
+/// Upper bound on the rounds of [`sequences`], so the walk is bounded: one round per token
+/// sequence (the stream and each group in it) and one that finds none left.
 const TOKEN_GROUPS_MAX: u32 = 4_000_000;
 
 /// One suppression of a file: its line and its kind ([`expect_kind`]).
@@ -342,7 +343,7 @@ fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
         }
         found.push(sequence);
     }
-    panic!("more than {TOKEN_GROUPS_MAX} token groups in one stream");
+    panic!("{TOKEN_GROUPS_MAX} or more token sequences in one stream, the stream and its groups");
 }
 
 /// True if `tree` is the punctuation `character`.
@@ -1022,7 +1023,10 @@ fn reached_modules(
             pending.extend(candidates.into_iter().filter(|candidate| files.contains(candidate)));
         }
     }
-    panic!("the crate roots reach more than {MODULE_FILES_MAX} module files");
+    panic!(
+        "the crate roots reach {MODULE_FILES_MAX} or more module files, a file counted once for \
+         each root or `mod` item that leads to it"
+    );
 }
 
 /// The `mod name;` items of a file whose modules live in `directory`, at any depth of inline
@@ -1051,7 +1055,7 @@ fn declared_modules(text: &str, directory: &Path) -> Vec<(String, PathBuf)> {
             }
         }
     }
-    panic!("a file nests more than {MODULE_FILES_MAX} inline modules");
+    panic!("a file holds {MODULE_FILES_MAX} or more item lists, its own and one per inline module");
 }
 
 #[cfg(test)]
