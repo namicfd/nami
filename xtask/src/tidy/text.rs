@@ -275,20 +275,14 @@ fn line_comments(text: &str) -> Vec<LineComment<'_>> {
             Lexer::Quoted(escaped) => match byte {
                 _ if escaped => (Lexer::Quoted(false), index),
                 b'\\' => (Lexer::Quoted(true), index),
-                b'"' => {
-                    // The closing quote is code, so a comment after it trails code.
-                    line_has_code = true;
-                    (Lexer::Code, index)
-                }
+                b'"' => (Lexer::Code, index),
                 _ => (Lexer::Quoted(false), index),
             },
             Lexer::Raw(hashes) => {
                 let closes = rest.strip_prefix('"').is_some_and(|after| {
                     after.bytes().take(hashes).filter(|&next| next == b'#').count() == hashes
                 });
-                // The closing `#`s are read as code, where they open nothing.
-                line_has_code |= closes;
-                (if closes { Lexer::Code } else { Lexer::Raw(hashes) }, index)
+                if closes { (Lexer::Code, index + 1 + hashes) } else { (Lexer::Raw(hashes), index) }
             }
             Lexer::Block(depth) => block_step(rest, index, depth),
         };
@@ -2257,6 +2251,19 @@ mod tests {
         assert_eq!(sentence_lines(prose), [3], "a marker ends with its bracket");
     }
 
+    // Goal: the comment lexer counts no closing quote of a string as code, so a comment after a
+    // multi-line string's closing quote reads as a comment on a line of its own; and it resumes
+    // right after a raw string's closing `#`s, so a `//` there starts a comment.
+    #[test]
+    fn comment_sentence_reads_a_comment_after_a_closing_quote_alone() {
+        let alone = [2, 2];
+        assert_eq!(sentence_lines("f(\"a\nb\" // a phrase\n);\n"), alone, "after a string");
+        assert_eq!(sentence_lines("f(r\"a\nb\" // a phrase\n);\n"), alone, "a raw one");
+        assert_eq!(sentence_lines("f(r#\"a\nb\"# // a phrase\n);\n"), alone, "with a `#`");
+        assert_eq!(sentence_lines("f(r##\"a\nb\"## // a phrase\n);\n"), alone, "with two");
+        assert_eq!(sentence_lines("f(r#\"a\nb\"#// a phrase\n);\n"), alone, "right after it");
+    }
+
     // Goal: end-of-line comments, `lints/ui/` and the two `//` headers on a file's first line,
     // a fixture's virtual path and the ratchet's random name for it, are exempt, no other first
     // line is, and an end-of-line comment joins no block below it.
@@ -2266,9 +2273,6 @@ mod tests {
         assert_eq!(sentence_lines("fn a() {} // a phrase\n"), none);
         assert_eq!(sentence_lines("fn a() {} // a phrase\n// Then a sentence.\n"), none);
         assert_eq!(sentence_lines("fn a() {} // a phrase\n// then\n"), [2, 2], "both ends");
-        assert_eq!(sentence_lines("f(\"a\nb\" // a phrase\n);\n"), none, "after a string");
-        assert_eq!(sentence_lines("f(r#\"a\nb\"# // a phrase\n);\n"), none, "after a raw one");
-        assert_eq!(sentence_lines("f(r\"a\nb\" // a phrase\n);\n"), none, "one without `#`");
         assert_eq!(sentence_lines_at("lints/ui/a.rs", "// a phrase\nfn a() {}\n"), none);
         assert_eq!(sentence_lines("// path: crates/solver/src/b.rs\n// Fixture.\n"), none);
         assert_eq!(sentence_lines("// r1a2b3c4d\n//! A fixture.\n"), none, "a disguised path");
