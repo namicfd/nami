@@ -122,7 +122,7 @@ impl Scan<'_> {
             found.extend(self.sequence_findings(&sequence, place));
             pending.extend(groups(&sequence, place));
         }
-        panic!("more than {GROUPS_MAX} token groups in {}", self.path);
+        panic!("{GROUPS_MAX} or more token sequences in {}, the file and its groups", self.path);
     }
 
     /// The findings among the tokens of `sequence`, which stands at `place`, its groups left out.

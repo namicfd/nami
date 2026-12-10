@@ -58,8 +58,8 @@ use crate::tidy::nesting;
 /// The label that lifts the findings a code owner may accept.
 pub const LABEL: &str = "changes-tests";
 
-/// Upper bound on the token groups of one walk over tokens (`TIGER_STYLE.md`, Put a limit on
-/// everything).
+/// Upper bound on the rounds of one walk with a work list, over token sequences or attributes
+/// (`TIGER_STYLE.md`, Put a limit on everything).
 pub(crate) const GROUPS_MAX: u32 = 4_000_000;
 
 /// Upper bound on the bytes of one Rust file of the base's tree.
