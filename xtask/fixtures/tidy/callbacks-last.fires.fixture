@@ -34,3 +34,69 @@ fn walk(visit: Visit, names: &[&str]) {
         visit(name);
     }
 }
+
+// Before a parameter whose alias another item may replace, a callback is reported too.
+mod several {
+    mod first {
+        pub type Count = fn();
+    }
+
+    mod second {
+        pub type Count = u32;
+
+        pub fn tally(visit: fn(), count: Count) {}
+    }
+}
+
+mod switched {
+    mod other {
+        pub type Step = u32;
+    }
+
+    #[cfg(a)]
+    mod chosen {
+        pub type Step = fn();
+    }
+
+    #[cfg(not(a))]
+    mod chosen {
+        pub use super::other::*;
+    }
+
+    fn run(callback: fn(), item: chosen::Step) {}
+}
+
+mod replaced {
+    mod unix {
+        pub mod imp {
+            pub type Step = u32;
+        }
+    }
+
+    #[cfg(b)]
+    mod imp {
+        pub type Step = fn();
+    }
+
+    #[cfg(not(b))]
+    use self::unix::imp;
+
+    fn run(callback: fn(), item: imp::Step) {}
+}
+
+mod exclusive {
+    mod unix {
+        pub type Step = fn();
+    }
+
+    mod windows {
+        pub type Step = u32;
+    }
+
+    #[cfg(not(c))]
+    use self::windows::Step;
+    #[cfg(c)]
+    use self::unix::Step;
+
+    fn run(callback: fn(), item: Step) {}
+}

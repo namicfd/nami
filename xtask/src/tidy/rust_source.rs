@@ -2338,7 +2338,6 @@ fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     let path = visitor.path;
     let mut alias_finder = tokens::AliasFinder::default();
     alias_finder.tests = true;
-    alias_finder.aliases.cautious = true;
     alias_finder.visit_file(file);
     let mut finder = NameFinder {
         aliases: alias_finder.aliases,
