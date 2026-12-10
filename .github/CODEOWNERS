@@ -71,6 +71,7 @@
 /xtask/src/tidy/docs.rs
 /xtask/src/tidy/lints.rs
 /xtask/src/tidy/manifest.rs
+/xtask/src/tidy/naming.rs
 /xtask/src/tidy/registry.rs
 /xtask/src/tidy/rules_doc.rs
 /xtask/src/tidy/rust_source.rs
