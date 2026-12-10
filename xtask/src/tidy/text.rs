@@ -1676,22 +1676,36 @@ fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<
 /// What is wrong with a step that mints the CI app's token, from its `script` and the keys of
 /// its `env:`, or `None`. The step sets `NAMI_AGENT_APP: ci`, runs one allowed `cargo xtask`
 /// command with the permissions allowed for it, and runs no program but the mint, `rm`,
-/// `export`, `trap` and `echo`.
+/// `export`, `trap` and `echo`. The allowed command is read from all of the step's words, and
+/// must be the only `cargo xtask` command named there; besides, the step must run one `cargo`
+/// program, as [`script_commands`] finds them, also inside `$(..)` and backticks, and the
+/// commands of its `cargo xtask` programs, read from the words that follow each, must be the
+/// allowed one alone. So the step's one cargo program has `xtask` as its second word and runs the
+/// allowed command, not a program that names it only in an `echo` beside it or in its own
+/// arguments.
 fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<String> {
     let allowed = [("queue failed", r#"{"issues":"write"}"#)];
     let value = |key: &str| vars.iter().find(|entry| entry.key == key).map(|entry| entry.value);
     let words: Vec<&str> = script.iter().flat_map(|line| line.split_whitespace()).collect();
     let commands = xtask_commands(&words);
-    let permissions = value("NAMI_AGENT_PERMISSIONS");
-    let is_allowed = allowed
+    let run = script_commands(script);
+    let programs: Vec<&String> = run.iter().map(|(program, _)| program).collect();
+    let cargo: Vec<&Vec<String>> =
+        run.iter().filter(|(program, _)| program == "cargo").map(|(_, rest)| rest).collect();
+    let run_commands: Vec<String> = cargo
         .iter()
-        .any(|&(command, narrowed)| commands == [command] && permissions == Some(narrowed));
-    let programs = script_programs(script);
+        .filter_map(|rest| rest.split_first().filter(|(first, _)| first.as_str() == "xtask"))
+        .map(|(_, arguments)| xtask_command(arguments.iter().map(String::as_str)))
+        .collect();
+    let permissions = value("NAMI_AGENT_PERMISSIONS");
+    let is_allowed = allowed.iter().any(|&(command, narrowed)| {
+        commands == [command] && run_commands == [command] && permissions == Some(narrowed)
+    });
     // `xtask/agent-token.sh` is accepted beside the mint: no file has that path, so a step that
     // runs it fails at run time (ADR-20261206-1451, point 5).
     let harmless =
         ["target/debug/agent-token", "xtask/agent-token.sh", "rm", "export", "trap", "echo"];
-    let others: Vec<&String> = programs
+    let others: Vec<&&String> = programs
         .iter()
         .filter(|program| !harmless.contains(&program.as_str()))
         .filter(|program| program.as_str() != "cargo")
@@ -1706,14 +1720,16 @@ fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<Str
     let fine = value("NAMI_AGENT_APP") == Some("ci") && is_allowed && others.is_empty();
     assert!(commands.len() <= words.len(), "each command takes words");
     assert!(others.len() <= programs.len(), "the others are programs");
+    assert!(run_commands.len() <= cargo_runs, "the `cargo xtask` commands are cargo programs");
     (!fine || cargo_runs != 1 || calls_client || !lines.is_empty()).then(|| {
         format!(
             "the CI app's token goes to one allowed command only: set `NAMI_AGENT_APP: ci` in \
              this step's `env:`, run one of {allowed:?} as `cargo xtask <command>` with \
              `NAMI_AGENT_PERMISSIONS` set to its value, and no program but {harmless:?} beside \
              it, with no redirect, `trap` only as `trap 'rm -f <file>' <signals>` and `export` \
-             only of the token; found the commands {commands:?} with {permissions:?}, the \
-             programs {others:?}, and {lines:?} (ADR-0023, one app per role)"
+             only of the token; found the commands {commands:?}, run as {run_commands:?} by \
+             {cargo_runs} cargo programs, with {permissions:?}, the programs {others:?}, and \
+             {lines:?} (ADR-0023, one app per role)"
         )
     })
 }
@@ -1813,12 +1829,24 @@ fn builtin_problem(command: &str, token: Option<&str>) -> Option<&'static str> {
     found
 }
 
-/// The programs that the shell `script` runs: the first word of each command that is not a
-/// variable assignment, also inside `$(..)` and backticks. A command starts a line, follows
-/// `|`, `||`, `&&`, `;` or `&`, glued to a word or not, or follows assignments; a trailing `\`
-/// joins two lines, and a word that starts with `#` ends the line.
+/// The programs that the shell `script` runs, as [`script_commands`] finds them.
 fn script_programs(script: &[&str]) -> Vec<String> {
+    script_commands(script).into_iter().map(|(program, _)| program).collect()
+}
+
+/// The programs that the shell `script` runs, each with the words that follow it in its
+/// command: when the program ends its own word, the words after it up to the end of the
+/// command, its line, or a word that ends in `)`, a backtick or `"`, which is the last, each
+/// without the `)`, `;`, backtick or `"` that ends it; none otherwise. A program is the first
+/// word of each command that is not a variable assignment, also inside `$(..)` and backticks,
+/// inside double quotes too. A command starts a line, follows `|`, `||`, `&&`, `;` or `&`, glued
+/// to a word or not, or follows assignments; a trailing `\` joins two lines, and a word that
+/// starts with `#` ends the line.
+fn script_commands(script: &[&str]) -> Vec<(String, Vec<String>)> {
     let mut programs = Vec::new();
+    let mut rests: Vec<Vec<String>> = Vec::new();
+    // The program whose command the next word continues, if any.
+    let mut pending: Option<usize> = None;
     let mut expect = true;
     let mut depth = 0_usize;
     // The depth outside the substitution of an assignment `X=$(..)`, after which a command may
@@ -1840,14 +1868,27 @@ fn script_programs(script: &[&str]) -> Vec<String> {
                 break;
             }
             if matches!(word, "|" | "||" | "&&" | ";" | "&") {
-                expect = true;
+                (expect, pending) = (true, None);
                 continue;
+            }
+            if let Some(rest) = pending.and_then(|index| rests.get_mut(index)) {
+                rest.push(word.trim_end_matches([')', ';', '`', '"']).to_owned());
+            }
+            // A word that closes a substitution or a quote ends the command it continues.
+            if word.ends_with([')', '`', '"']) {
+                pending = None;
             }
             let opens = shell_assignment(word).and_then(substituted).is_some();
             if expect && opens && assigned.is_none() {
                 assigned = Some(depth);
             }
+            let before = programs.len();
             word_programs(word, &mut expect, &mut programs);
+            rests.resize(programs.len(), Vec::new());
+            let last = programs.last().filter(|_| programs.len() > before);
+            if last.is_some_and(|program| word.ends_with(program.as_str())) {
+                pending = Some(programs.len() - 1);
+            }
             depth = (depth + word.matches('(').count()).saturating_sub(word.matches(')').count());
             if assigned.is_some_and(|outer| depth <= outer) {
                 assigned = None;
@@ -1856,13 +1897,14 @@ fn script_programs(script: &[&str]) -> Vec<String> {
             expect = expect || word.ends_with(';');
         }
         if joined.is_none() {
-            (expect, depth, assigned) = (true, 0, None);
+            (expect, depth, assigned, pending) = (true, 0, None, None);
         }
     }
     assert!(programs.iter().all(|program| !program.is_empty()), "a program has a name");
     let bytes: usize = script.iter().map(|line| line.len()).sum();
     assert!(programs.len() <= bytes, "at most one program per byte");
-    programs
+    assert_eq!(rests.len(), programs.len(), "the words that follow, or none, per program");
+    programs.into_iter().zip(rests).collect()
 }
 
 /// Adds to `programs` what the shell `word` runs, given whether a command is `expecting` at
@@ -1933,19 +1975,28 @@ fn xtask_commands(words: &[&str]) -> Vec<String> {
         let after = words.get(position + 1..).unwrap_or_default();
         let is_cargo = word.trim_start_matches(['$', '(']) == "cargo";
         if let Some((&"xtask", arguments)) = after.split_first().filter(|_| is_cargo) {
-            let command = arguments.iter().take_while(|argument| {
-                !argument.is_empty()
-                    && argument
-                        .chars()
-                        .all(|character| character.is_ascii_lowercase() || character == '-')
-                    && !argument.starts_with('-')
-            });
-            commands.push(command.copied().collect::<Vec<&str>>().join(" "));
+            commands.push(xtask_command(arguments.iter().copied()));
         }
     }
     assert!(commands.len() <= words.len(), "each command takes words");
     assert!(commands.iter().all(|command| !command.starts_with('-')), "no option is a command");
     commands
+}
+
+/// The `cargo xtask` command that `arguments`, the words after `cargo xtask`, run: the
+/// lower-case words up to the first option or argument, joined by spaces.
+fn xtask_command<'word>(arguments: impl Iterator<Item = &'word str>) -> String {
+    let command: Vec<&str> = arguments
+        .take_while(|argument| {
+            !argument.is_empty()
+                && argument
+                    .chars()
+                    .all(|character| character.is_ascii_lowercase() || character == '-')
+                && !argument.starts_with('-')
+        })
+        .collect();
+    assert!(command.iter().all(|word| !word.is_empty()), "a command has no empty word");
+    command.join(" ")
 }
 
 #[cfg(test)]
@@ -3021,5 +3072,31 @@ mod tests {
         assert_eq!(problems("trap 'rm -f `b`' EXIT").len(), 1);
         let segments = super::command_segments("A=1 a 'x;y' | b \"c&d\"; $(e) `f`");
         assert_eq!(segments, ["a 'x;y'", "b \"c&d\"", "e", "f"]);
+    }
+
+    // Goal: in the step that mints the CI app's token, its one cargo program must be the allowed
+    // `cargo xtask` command: another `cargo` program, also one in a quoted `$(..)` or backtick
+    // beside the allowed command, is reported, and so is another `cargo xtask` command in a
+    // quoted `$(..)`, even when an `echo` beside it, its own arguments or a comment after it
+    // names the allowed command; and the allowed command must be named once among the step's
+    // words, so an `echo` of it beside running it is reported too.
+    #[test]
+    fn token_step_reads_the_command_only_from_cargo_xtask() {
+        let call = "cargo xtask queue failed --run 1";
+        let with = |lines: &str| key_job_lines(&ci_key_workflow().replace(call, lines));
+        let evil = "cargo run --locked --quiet --package evil";
+        assert_eq!(with(&format!("echo {call}\n          {evil}")), [10], "the issue's case");
+        assert_eq!(with(&format!("{evil} # then {call}")), [10], "a comment after it");
+        assert_eq!(with(&format!("{evil} -- {call}")), [10], "another program's arguments");
+        let quoted = format!("{call}\n          echo \"$({evil})\"");
+        assert_eq!(with(&quoted), [10], "a quoted substitution");
+        let ticked = format!("{call}\n          echo \"`{evil}`\"");
+        assert_eq!(with(&ticked), [10], "a quoted backtick");
+        let other = "cargo xtask other --run 1";
+        let hidden = format!("echo {call}\n          echo \"$({other})\"");
+        assert_eq!(with(&hidden), [10], "another xtask command, quoted");
+        let none = Vec::<u32>::new();
+        assert_eq!(with(&format!("echo {call}\n          {call}")), [10], "an echo beside it");
+        assert_eq!(with(call), none, "the allowed command alone");
     }
 }
