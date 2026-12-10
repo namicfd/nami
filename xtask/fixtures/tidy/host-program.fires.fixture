@@ -11,6 +11,12 @@ const FAKE_TOOL: &str = r#"#!/usr/bin/python3
 print("ran")
 "#;
 
+/// Homebrew's bash, which is not the image's.
+const BASH: &str = "/opt/homebrew/bin/bash";
+
+/// A stand-in that hands its arguments to the host's git.
+const WRAPPER: &str = "#!/bin/sh\nexec /usr/bin/git \"$@\"\n";
+
 /// The host's Python, as bytes.
 const PYTHON: &[u8] = b"/usr/local/bin/python3";
 
@@ -19,5 +25,6 @@ const PYTHON: &[u8] = b"/usr/local/bin/python3";
 fn runs_the_hosts_git() {
     let output = Command::new("/usr/bin/git").arg("status").output().expect("git runs");
     assert!(output.status.success(), "git status succeeds");
-    assert!(JQ.len() + FAKE_TOOL.len() + PYTHON.len() > 0, "the paths are set");
+    assert!(JQ.len() + BASH.len() + PYTHON.len() > 0, "the paths are set");
+    assert!(WRAPPER.len() + FAKE_TOOL.len() > 0, "the scripts are set");
 }

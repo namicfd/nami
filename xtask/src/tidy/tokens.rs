@@ -1163,8 +1163,8 @@ const BASE_PROGRAMS: &[&str] = &[
     "uniq", "wc", "yes", "find", "xargs", "grep", "sed", "bash", "sh",
 ];
 
-/// Reports each string literal in `text`, a Rust file, that names a program outside
-/// [`BASE_PROGRAMS`] by its path ([`host_program`]): a crate test under Bazel runs with an empty
+/// Reports each host program that a string literal in `text`, a Rust file, names by its path
+/// ([`host_paths`]), at the literal's line: a crate test under Bazel runs with an empty
 /// `PATH`, which stops a program looked up by name but not one named by its path, so the test
 /// would run the host's copy (ADR-20261207-0215). Text that does not tokenise yields nothing: the
 /// `parse` rule reports it.
@@ -1184,44 +1184,75 @@ pub(crate) fn host_programs(path: &Path, text: &str) -> Vec<Violation> {
             } else {
                 continue;
             };
-            let Some(program) = host_program(&value) else {
-                continue;
-            };
             let start = literal.span().start().line;
             let line = u32::try_from(start).expect("source files have fewer than 2^32 lines");
-            let message = format!(
-                "`{program}` names a host program by its path, which the empty `PATH` of a crate \
-                 test under Bazel does not stop, so the test would run the host's copy \
-                 (ADR-20261207-0215); name a program of the base of `bazel/hermetic.sh`, such as \
-                 `/bin/sh`, or a stand-in that the test writes into its own directory"
-            );
-            violations.push(Violation::new(path, line, "host-program", message));
+            for program in host_paths(&value) {
+                let message = format!(
+                    "`{program}` names a host program by its path, which the empty `PATH` of a \
+                     crate test under Bazel does not stop, so the test would run the host's copy \
+                     (ADR-20261207-0215); name a program of the base of `bazel/hermetic.sh` in \
+                     `/bin` or `/usr/bin`, such as `/bin/sh`, or a stand-in that the test writes \
+                     into its own directory"
+                );
+                violations.push(Violation::new(path, line, "host-program", message));
+            }
         }
     }
     assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
     violations
 }
 
-/// The program outside [`BASE_PROGRAMS`] that `value`, a string literal's value, names by its
-/// path, if any: the whole value is an absolute path into a directory named `bin` or `sbin`
-/// (`/usr/bin/git`, `/opt/homebrew/bin/jq`), or the value is a script whose first line,
-/// `#!`, names its interpreter by an absolute path (`#!/usr/bin/python3`). A program's path
-/// holds only letters, digits and `/._+-`, so that `#![..]` and `#!//` in Rust text name none.
-fn host_program(value: &str) -> Option<&str> {
-    let named = if let Some(first) = value.strip_prefix("#!") {
-        let interpreter = first.lines().next()?.split_whitespace().next()?;
-        interpreter.starts_with('/').then_some(interpreter)?
+/// The directories where a program of the base may be named: where every machine and executor
+/// image keeps it. Homebrew's `/opt/homebrew/bin/bash` is not the image's.
+const BASE_DIRECTORIES: [&str; 4] = ["/bin", "/usr/bin", "/sbin", "/usr/sbin"];
+
+/// The paths of the host programs that `value`, a string literal's value, names, in order: the
+/// whole value, if it is an absolute path into a directory named `bin` or `sbin`
+/// (`/usr/bin/git`, `/opt/homebrew/bin/jq`); or, in a script, a value that starts with `#!`, the
+/// command of each line given by an absolute path: the interpreter of the `#!` line
+/// (`#!/usr/bin/python3`), and the first word of each later line, or the word after `exec`
+/// (`exec /usr/bin/git "$@"`). Each is a host program unless [`is_base_path`] holds.
+fn host_paths(value: &str) -> Vec<&str> {
+    let named: Vec<&str> = if let Some(script) = value.strip_prefix("#!") {
+        script.lines().filter_map(command_word).collect()
     } else {
-        let (directory, program) = value.rsplit_once('/')?;
-        let in_bin = matches!(directory.rsplit('/').next(), Some("bin" | "sbin"));
+        let directory = value.rsplit_once('/').map(|(directory, _)| directory);
+        let in_bin =
+            matches!(directory.and_then(|path| path.rsplit('/').next()), Some("bin" | "sbin"));
         let is_path = value.starts_with('/') && !value.contains(char::is_whitespace);
-        (in_bin && is_path && !program.is_empty()).then_some(value)?
+        (in_bin && is_path).then_some(value).into_iter().collect()
     };
-    let (_, program) = named.rsplit_once('/')?;
-    let plain = |character: char| character.is_ascii_alphanumeric() || "/._+-".contains(character);
-    let is_program = !program.is_empty() && named.chars().all(plain);
-    assert!(named.starts_with('/'), "a program named by its path: {named}");
-    (is_program && !BASE_PROGRAMS.contains(&program)).then_some(named)
+    let found: Vec<&str> =
+        named.into_iter().filter(|path| is_program_path(path) && !is_base_path(path)).collect();
+    assert!(found.len() <= value.lines().count().max(1), "at most one program per line");
+    found
+}
+
+/// The command word of a line of a script: its first word, or the word after `exec`, if it is
+/// an absolute path.
+fn command_word(line: &str) -> Option<&str> {
+    let mut words = line.split_whitespace();
+    let first = words.next()?;
+    let command = if first == "exec" { words.next()? } else { first };
+    command.starts_with('/').then_some(command)
+}
+
+/// Whether `path` is an absolute path to a program: segments that are not empty and hold only
+/// letters, digits and `._+-`. So the Rust text `#!/**/[..]` names no program, since `*` is no
+/// such character, and nor do `#!//` and `#!//c`, whose path has an empty segment. The Rust text
+/// `#![..]` never reaches here: what follows its `#!` is no absolute path ([`command_word`]).
+fn is_program_path(path: &str) -> bool {
+    let plain = |character: char| character.is_ascii_alphanumeric() || "._+-".contains(character);
+    let mut segments = path.split('/');
+    let rooted = segments.next() == Some("");
+    rooted && segments.all(|segment| !segment.is_empty() && segment.chars().all(plain))
+}
+
+/// Whether `path` names a program of the base in one of [`BASE_DIRECTORIES`], such as `/bin/sh`.
+fn is_base_path(path: &str) -> bool {
+    path.rsplit_once('/').is_some_and(|(directory, program)| {
+        BASE_DIRECTORIES.contains(&directory) && BASE_PROGRAMS.contains(&program)
+    })
 }
 
 #[cfg(test)]
@@ -1594,25 +1625,27 @@ mod tests {
         assert!(exhausted.is_err(), "a chain longer than the cap panics");
     }
 
-    // A program named by its path is a host program unless the base has it: a whole literal
-    // that is a path into a `bin` or `sbin` directory, or a script's `#!` line. Text that only
-    // mentions such a path, or a relative one, names none. The firing cases are in the fixture
-    // `host-program.fires.fixture`.
+    // A program named by its path is a host program unless the base has it in `/bin` or
+    // `/usr/bin`: a whole literal that is a path into a `bin` or `sbin` directory, or a
+    // script's commands. Text that only mentions such a path, a relative one, or Rust text after
+    // `#!` names none. The firing cases are in the fixture `host-program.fires.fixture`, since a
+    // literal here that names a host program would fire on this file.
     #[test]
     fn host_programs_are_named_outside_the_base() {
+        let none: [&str; 0] = [];
         for base in ["/bin/sh", "/bin/bash", "/usr/bin/env", "#!/bin/sh\nexit 1\n", "#! /bin/sh"] {
-            assert_eq!(super::host_program(base), None, "{base} is in the base");
+            assert_eq!(super::host_paths(base), none, "{base} is in the base");
         }
         for other in ["run: /usr/bin/just check", "test_tools/root/usr/bin/git", "/home/u/bin/"] {
-            assert_eq!(super::host_program(other), None, "{other} names no program by its path");
+            assert_eq!(super::host_paths(other), none, "{other} names no program by its path");
         }
         for other in ["sh", "/etc/passwd", "#!sh", "#!", "", "#!//", "#!/**/[allow(unused)]"] {
-            assert_eq!(super::host_program(other), None, "{other} names no program by its path");
+            assert_eq!(super::host_paths(other), none, "{other} names no program by its path");
         }
+        let comment = "#!//c\n[allow(unused)]";
+        assert_eq!(super::host_paths(comment), none, "a line comment after `#!` is no path");
         let text = "const SCRIPT: &str = \"#!/bin/sh\\nexit 0\\n\";\nfn f() { g(\"/bin/cat\"); }\n";
         assert_eq!(super::host_programs(Path::new("xtask/tests/a.rs"), text), [], "the base");
-        assert!(super::BASE_PROGRAMS.contains(&"sh"), "the tests' stand-ins name `/bin/sh`");
-        assert!(super::BASE_PROGRAMS.contains(&"bash"), "the base has bash");
         assert!(!super::BASE_PROGRAMS.contains(&"git"), "git is pinned, not in the base");
     }
 }
