@@ -1,6 +1,6 @@
 // path: xtask/src/example.rs
-//! Abbreviated names: a type, a field, a function, a parameter, a binding, a constant and a
-//! closure parameter.
+//! Abbreviated names: a type, a field, a function, a parameter, a binding, a constant, a
+//! closure parameter, and a field and a function that macros declare.
 
 struct ReadBuf {
     src_path: String,
@@ -13,3 +13,15 @@ fn parse_cfg(text: &str, ctx: &ReadBuf) -> usize {
     let lengths: Vec<usize> = text.lines().map(|val| val.len()).collect();
     tmp + lengths.len() + ctx.src_path.len()
 }
+
+macro_rules! fields {
+    ($name:ident) => { pub $name: u32, pub tmp_count: u32, };
+}
+
+macro_rules! make_fn {
+    ($name:ident) => {
+        fn $name() {}
+    };
+}
+
+make_fn!(tmp);

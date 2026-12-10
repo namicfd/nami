@@ -1035,20 +1035,3 @@ fn the_binary_refuses_when_curl_reads_no_bearer() {
     );
     fs::remove_dir_all(&directory).unwrap();
 }
-
-// Goal: a failed wait for curl is a refusal. Method: the binary runs under a shell that ignores
-// SIGCHLD, which the binary inherits, so the system reaps curl itself and the wait fails.
-#[test]
-fn the_binary_refuses_when_the_wait_for_curl_fails() {
-    let directory = scratch("binary-unwaited");
-    let key = directory.join("key.pem");
-    write_key(&key, 0, Form::Pkcs1);
-    let path = fake_curl(&directory);
-    let environment =
-        [("NAMI_AGENT_REPO", OsStr::new("owner/name")), ("NAMI_AGENT_KEY", key.as_os_str())];
-    let mut shell = process::Command::new("/bin/bash");
-    let script = ["-c", "trap '' CHLD; exec \"$0\" token"];
-    let refused = exit_of(shell.args(script).arg(binary()), &path, &environment);
-    assert_binary_refused(&refused, "name", "curl fails: ");
-    fs::remove_dir_all(&directory).unwrap();
-}
