@@ -1273,7 +1273,7 @@ fn base_candidates(branch: Option<&str>) -> impl Iterator<Item = &'static str> {
 }
 
 /// True for a full git object id: 40 hexadecimal digits, or 64 in a SHA-256 repository.
-fn is_object_id(text: &str) -> bool {
+pub(crate) fn is_object_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.chars().all(|character| character.is_ascii_hexdigit())
 }
 

@@ -204,8 +204,7 @@ pub fn own_base(root: &Path, base: &str, branch: &str) -> Result<String, String>
         return Ok(base.to_owned());
     }
     let parent = run(&["rev-parse", "--verify", "HEAD^1"])?.trim().to_owned();
-    let is_name = parent.len() >= 40 && parent.bytes().all(|byte| byte.is_ascii_hexdigit());
-    assert!(is_name, "rev-parse --verify names one commit: {parent}");
+    assert!(crate::hook::is_object_id(&parent), "rev-parse --verify names one commit: {parent}");
     Ok(parent)
 }
 

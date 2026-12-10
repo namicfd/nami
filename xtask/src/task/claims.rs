@@ -86,10 +86,15 @@ pub fn claim(root: &Path, remote: &str, planned: &ClaimCommit<'_>) -> Result<Str
             "git push {remote} {refspec} did not create the branch: {stderr}"
         )));
     };
-    if tip == commit || is_ancestor(root, remote, &commit, &tip)? {
+    if tip == commit {
         return Ok(commit);
     }
+    // Another push moved or made the branch: fetch its tip, then see whether it holds our claim
+    // commit. The nonce makes `commit` unique, so if the tip descends from it, our push landed.
     fetch(checkout(root), remote, Refs::Claims)?;
+    if is_ancestor_here(root, &commit, &tip)? {
+        return Ok(commit);
+    }
     Err(ClaimError::AlreadyClaimed(read_claim(checkout(root), task, &tip, None)?.holder))
 }
 
@@ -156,17 +161,6 @@ fn read_back(
     let tip = exact_tip(&heads, reference).map(str::to_owned);
     assert!(tip.as_deref().is_none_or(|commit| !commit.is_empty()), "a tip is a commit name");
     Ok(tip)
-}
-
-/// Whether `tip`, the remote's tip of a claim branch, is `commit` or descends from it. The
-/// nonce makes `commit` unique, so if the branch holds it, it was our push.
-fn is_ancestor(root: &Path, remote: &str, commit: &str, tip: &str) -> Result<bool, ClaimError> {
-    assert!(!commit.is_empty(), "both commits are named");
-    assert!(!tip.is_empty(), "both commits are named");
-    if git(root, &["cat-file", "-e", &format!("{tip}^{{commit}}")], &[], None).is_err() {
-        fetch(checkout(root), remote, Refs::Claims)?;
-    }
-    is_ancestor_here(root, commit, tip)
 }
 
 /// Whether `ancestor` is `commit` or one of its ancestors, in this checkout.

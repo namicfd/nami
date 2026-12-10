@@ -131,6 +131,14 @@ pub fn filterset(tests: &[&Listed]) -> String {
     terms.join(" | ")
 }
 
+/// True when some acceptance name of `tasks` names none of the `known` tests, so another
+/// workspace must be listed too.
+fn lacks_a_name(tasks: &[&Task], known: &[Listed]) -> bool {
+    assert!(!tasks.is_empty(), "only a check of some task looks for names");
+    let mut names = tasks.iter().flat_map(|task| &task.acceptance);
+    names.any(|name| !known.iter().any(|test| test.name == *name))
+}
+
 /// What setting `passes` needs from a test runner.
 pub trait Acceptance {
     /// For each task, in order: `Ok(())` if every one of its acceptance tests ran and passed,
@@ -196,12 +204,8 @@ impl Nextest {
         assert!(!tasks.is_empty(), "check lists nothing for no task");
         let [first, rest @ ..] = WORKSPACES;
         let mut listed = self.list_in(first)?;
-        let lacks = |known: &[Listed]| {
-            let mut names = tasks.iter().flat_map(|task| &task.acceptance);
-            names.any(|name| !known.iter().any(|test| test.name == *name))
-        };
         for workspace in rest {
-            if lacks(&listed) {
+            if lacks_a_name(tasks, &listed) {
                 listed.extend(self.list_in(workspace)?);
             }
         }
@@ -255,10 +259,12 @@ impl Acceptance for Nextest {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::slice;
 
-    use super::{Listed, filterset, listed_from_json, resolve};
+    use super::{Listed, filterset, lacks_a_name, listed_from_json, resolve};
     use crate::json;
+    use crate::task::plan::Task;
 
     /// The list output of nextest, cut down: a library, an integration test and a binary.
     const LIST: &str = r#"{"rust-suites": {
@@ -328,5 +334,33 @@ mod tests {
             "(binary_id(=alloc-guard::counting) & test(=allocation_free_work_passes)) | \
              (binary_id(=xtask) & test(=tidy::fixtures::fires))"
         );
+    }
+
+    /// A task whose acceptance tests are `names`.
+    fn naming(names: &[&str]) -> Task {
+        Task {
+            identifier: "t".to_owned(),
+            title: "Task t".to_owned(),
+            depends_on: Vec::new(),
+            owner_paths: Vec::new(),
+            acceptance: names.iter().map(|name| (*name).to_owned()).collect(),
+            passes: false,
+            file: PathBuf::from("docs/exec-plans/active/p/tasks.json"),
+            active: true,
+        }
+    }
+
+    // Goal: another workspace is listed only when some name of some task is not among the
+    // known tests, so `lints/` is not built while the root already has every name.
+    #[test]
+    fn a_name_is_lacking_only_when_no_known_test_has_it() {
+        let known = listed();
+        let found = naming(&["xtask::tidy::fixtures::fires"]);
+        let gone = naming(&["xtask::gone"]);
+        assert!(!lacks_a_name(&[&found], &known), "the second known test has the name");
+        assert!(lacks_a_name(&[&gone], &known), "no known test has the name");
+        assert!(lacks_a_name(&[&found, &gone], &known), "one task of two lacks a name");
+        assert!(lacks_a_name(&[&gone, &found], &known), "in either order");
+        assert!(lacks_a_name(&[&found], &[]), "nothing is known yet");
     }
 }
