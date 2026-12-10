@@ -6,8 +6,9 @@
   that a trait declares as `_`, and the code owner's clause on the short names in `lints/`;
   Enforcement, the issues that track point 4)
 - Summary: issues #442, #460, #461 and #462 are closed, so ADR-20261204-1501, point 4, keeps
-  only the rest of the type-alias limit that #442 left, drops the `lints/` and `_` parameter
-  limits, and its Enforcement no longer names them as tracking its fixes.
+  only the rest of the type-alias limit that #442 left, now tracked by #794, drops the
+  `lints/` and `_` parameter limits, and its Enforcement no longer names them as tracking its
+  fixes.
 
 ## Context
 
@@ -21,7 +22,7 @@ closed:
   file declares: `callbacks-last` reads a parameter's type through the file's type aliases,
   under the conditions listed in its row in `xtask/src/tidy/registry.rs`. That row keeps as
   known limits an alias declared in another file or imported from one, an alias that the rule
-  does not read, and a callback passed as an alias's type argument.
+  does not read, and a callback passed as an alias's type argument. Issue #794 tracks them.
 - **#460 and #462.** The item reads "in `lints/`, which the workspace's lint table does not
   cover, clippy's `renamed_function_params` does not run, and `abbreviation` spares the
   parameters of a trait implementation other than those of `From`, `FromStr`, `TryFrom` and
@@ -49,8 +50,8 @@ ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
    does not see a callback behind a type alias declared in another file or imported from one,
    or behind an alias that it does not read (its row in `xtask/src/tidy/registry.rs` lists the
    aliases it reads), nor a callback passed as an alias's type argument, such as `Hold<fn()>`
-   with `type Hold<T> = Box<T>;`; the narrower rest of the limit of #442, accepted in comment
-   4804768775, 2026-12-04;".
+   with `type Hold<T> = Box<T>;` (#794); the narrower rest of the limit of #442, accepted in
+   comment 4804768775, 2026-12-04;".
 2. **ADR-20261204-1501, point 4, the item on `lints/`.** Read point 4 without it: the item
    that begins "in `lints/`, which the workspace's lint table does not cover" and ends "(#462;
    the code owner's decision of 2026-12-05 below);" is no longer a known limit.
@@ -63,9 +64,9 @@ ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
    no longer waives anything, since `min_ident_chars` runs in `lints/`. The rest of that
    decision stands.
 5. **ADR-20261204-1501, Enforcement, point 4.** Read "issues #442, #770, #773, #774, #460,
-   #461 and #462 track their fixes", as ADR-20261210-0117 reads it, as "issues #770, #773 and
-   #774 track their fixes; #442, closed by pull request #769, left the rest of the type-alias
-   limit recorded in that row".
+   #461 and #462 track their fixes", as ADR-20261210-0117 reads it, as "issues #770, #773,
+   #774 and #794 track their fixes; #442, closed by pull request #769, left the rest of the
+   type-alias limit recorded in that row, which #794 tracks".
 
 The rest of point 4 and of its Enforcement stands.
 
@@ -74,7 +75,7 @@ The rest of point 4 and of its Enforcement stands.
 - The type-alias item: `Aliases` in `xtask/src/tidy/tokens.rs` holds the file's type aliases,
   through which `callbacks-last` reads a parameter's type, and the `callbacks_last_rule_reads_*`
   tests in that module pin it; the `callbacks-last` row of `xtask/src/tidy/registry.rs`
-  records the rest.
+  records the rest, and issue #794 tracks it.
 - The `lints/` item: the `[lints.clippy]` table of `lints/Cargo.toml`, which `just clippy` and
   `//lints:clippy` apply.
 - The `_` parameter item, and the trait-implementation parameters in `lints/`: `Dictation` and
@@ -95,6 +96,6 @@ The rest of point 4 and of its Enforcement stands.
 
 ## Evidence
 
-- Issue #442, closed by pull request #769.
+- Issue #442, closed by pull request #769, and issue #794, which tracks the rest.
 - Issues #460 and #462, closed by pull request #755.
 - Issue #461, closed by pull request #787.
