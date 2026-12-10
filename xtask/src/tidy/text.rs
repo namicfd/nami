@@ -522,7 +522,7 @@ fn history_offsets(prose: &str) -> Vec<usize> {
 fn starts_with_round(text: &str) -> bool {
     let Some(tail) = text.get(..5).filter(|head| head.eq_ignore_ascii_case("round")).map(|_| {
         let tail = &text[5..];
-        tail.strip_prefix(['s', 'S']).unwrap_or(tail)
+        tail.strip_prefix(|letter: char| letter.eq_ignore_ascii_case(&'s')).unwrap_or(tail)
     }) else {
         return false;
     };
@@ -1918,7 +1918,11 @@ fn word_programs(word: &str, expecting: &mut bool, programs: &mut Vec<String>) {
     let count = programs.len();
     let mut rest = word;
     for _ in 0..=word.len() {
-        let opened = ["$(", "(", "`", "\""].iter().find_map(|open| rest.strip_prefix(open));
+        let opened = rest
+            .strip_prefix("$(")
+            .or_else(|| rest.strip_prefix('('))
+            .or_else(|| rest.strip_prefix('`'))
+            .or_else(|| rest.strip_prefix('"'));
         match (*expecting, opened, shell_assignment(rest)) {
             (true, Some(inner), _) => rest = inner,
             // `NAME=value`: a substitution in the value runs, and a command may follow.
@@ -3014,6 +3018,7 @@ mod tests {
         assert_eq!(programs(&["X=$(Y=1 z) w", "X=`a` b c"]), ["z", "w", "a", "b"]);
         assert_eq!(programs(&["a 1;b|c&&d"]), ["a", "b", "c", "d"]);
         assert_eq!(programs(&["$(a) b"]), ["a"]);
+        assert_eq!(programs(&["`a`", "\"b\""]), ["a", "b"]);
     }
 
     // Goal: the step that mints the CI app's token hands it to nothing else: no program glued
