@@ -263,8 +263,8 @@ pub fn rustfmt_finding(channel: &str, listed: Option<&str>) -> Option<String> {
         ));
     };
     let is_rustfmt = |line: &str| {
-        let name = line.split_whitespace().next().unwrap_or("");
-        name == "rustfmt" || name.starts_with("rustfmt-")
+        let first = line.split_whitespace().next();
+        first.is_some_and(|name| name == "rustfmt" || name.starts_with("rustfmt-"))
     };
     if components.lines().any(is_rustfmt) {
         return None;
@@ -457,9 +457,9 @@ mod tests {
     }
 
     // Goal: a nightly installed without its rustfmt is reported with the command that installs
-    // it, since the tree is formatted with that rustfmt (ADR-0033); an installed one, as rustup
-    // names it with its host, gives no finding. Method: `rustup component list --installed`
-    // outputs with and without it.
+    // it, since the tree is formatted with that rustfmt (ADR-0033); an installed one, named with
+    // its host as rustup lists it or by its bare name, gives no finding. Method: `rustup
+    // component list --installed` outputs with and without it.
     #[test]
     fn missing_nightly_rustfmt_is_reported() {
         use super::rustfmt_finding;
@@ -467,6 +467,7 @@ mod tests {
         let with = "cargo-x86_64-unknown-linux-gnu\nrustc-dev-x86_64-unknown-linux-gnu\n\
                     rustfmt-x86_64-unknown-linux-gnu\n";
         assert_eq!(rustfmt_finding(channel, Some(with)), None);
+        assert_eq!(rustfmt_finding(channel, Some("rustfmt\n")), None, "the bare name");
         let without = "cargo-x86_64-unknown-linux-gnu\nrustc-dev-x86_64-unknown-linux-gnu\n\
                        rust-std-x86_64-unknown-linux-gnu\n";
         assert_eq!(
