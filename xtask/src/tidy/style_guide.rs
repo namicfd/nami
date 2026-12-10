@@ -267,8 +267,7 @@ fn fence_line_problems(line: &str, run: Option<Fence>) -> Vec<&'static str> {
 fn starts_an_html_block(line: &str) -> bool {
     let rest = without_markers(line);
     let after = rest.strip_prefix('<').and_then(|tail| tail.chars().next());
-    let opens =
-        after.is_some_and(|next| next.is_ascii_alphabetic() || ['/', '!', '?'].contains(&next));
+    let opens = after.is_some_and(|next| next.is_ascii_alphabetic() || "/!?".contains(next));
     let closed_comment = rest.starts_with("<!--") && rest.contains("-->");
     assert!(!closed_comment || opens, "a comment starts like an HTML block");
     opens && !closed_comment
@@ -547,7 +546,7 @@ fn command_candidates(words: &[&str]) -> Vec<String> {
     let mut candidates = Vec::new();
     for command in unwrapped(words) {
         candidates.push(command.join(" "));
-        let run = command.split_first().filter(|(word, _)| ["just", "cargo"].contains(*word));
+        let run = command.split_first().filter(|&(&word, _)| word == "just" || word == "cargo");
         let Some((runner, rest)) = run else {
             continue;
         };
@@ -576,34 +575,29 @@ fn command_candidates(words: &[&str]) -> Vec<String> {
 
 /// Every reading of `words` without its leading `VAR=value` words and wrappers ([`WRAPPERS`]),
 /// however they nest. A wrapper's options are read as [`after_options`] reads a runner's, so
-/// `env -u NAME cargo clippy` runs `cargo clippy`.
+/// `env -u NAME cargo clippy` runs `cargo clippy`. A wrapper with no words after it runs
+/// nothing, so it gives no reading.
 fn unwrapped<'w, 'a>(words: &'w [&'a str]) -> Vec<&'w [&'a str]> {
     let is_assignment = |word: &&str| word.contains('=') && !word.starts_with('-');
-    // Every reading is a tail of `words`, so its length names it.
-    let mut seen = vec![false; words.len() + 1];
-    if let Some(flag) = seen.last_mut() {
-        *flag = true;
-    }
-    let mut pending = vec![words];
+    // Every reading is a tail of `words`, so its length names it, and a wrapper's command is a
+    // shorter tail than the wrapper's: one pass from the longest tail reads each tail that
+    // `words` or a wrapper reaches, once.
+    let mut reached = vec![words.len()];
     let mut readings = Vec::new();
-    for _ in 0..=words.len() {
-        let Some(tail) = pending.pop() else {
-            break;
-        };
+    for (start, _) in words.iter().enumerate() {
+        let tail = words.get(start..).unwrap_or_default();
+        if !reached.contains(&tail.len()) {
+            continue;
+        }
         let assignments = tail.iter().take_while(|word| is_assignment(word)).count();
         let rest = tail.get(assignments..).unwrap_or_default();
-        let Some(inner_commands) = wrapped(rest) else {
-            readings.push(rest);
-            continue;
-        };
-        for inner in inner_commands {
-            if let Some(flag) = seen.get_mut(inner.len()).filter(|flag| !**flag) {
-                *flag = true;
-                pending.push(inner);
-            }
+        match wrapped(rest) {
+            Some(inner_commands) => reached.extend(inner_commands.iter().map(|inner| inner.len())),
+            None => readings.push(rest),
         }
     }
-    assert!(pending.is_empty(), "each tail is unwrapped once, so the words bound the passes");
+    assert!(readings.iter().all(|reading| words.ends_with(reading)), "a reading is a tail");
+    assert!(readings.len() <= words.len(), "each tail is read once");
     readings
 }
 
@@ -960,6 +954,8 @@ mod tests {
         assert!(is_command_of("tidy", "tidy"), "the name alone");
         assert!(is_command_of(" cargo deny check ", "cargo deny"), "with arguments, trimmed");
         assert!(is_command_of("cargo xtask tidy", "tidy"), "through cargo xtask");
+        assert!(!is_command_of("just xtask tidy", "tidy"), "xtask is a runner after cargo only");
+        assert!(!is_command_of("cargo run tidy", "tidy"), "no tool after cargo but xtask is one");
         assert!(is_command_of("cargo clippy --workspace", "clippy"), "through cargo");
         assert!(is_command_of("just dylint", "dylint"), "through just");
         assert!(is_command_of("just clippy", "clippy"), "another just recipe");
@@ -979,6 +975,7 @@ mod tests {
         assert!(!is_command_of("just deny", "cargo deny"), "just is not cargo");
         assert!(!is_command_of("cargo xtask", "tidy"), "a runner without a tool");
         assert!(!is_command_of("x=tidy", "tidy"), "an assignment only");
+        assert!(!is_command_of("--flag=x tidy", "tidy"), "an option is no assignment");
         assert!(!is_command_of("make tidy", "tidy"), "another runner");
     }
 
@@ -994,6 +991,7 @@ mod tests {
         assert!(is_command_of("rustup run nightly cargo clippy", "clippy"), "rustup run");
         assert!(is_command_of("env tidy", "tidy"), "env");
         assert!(is_command_of("env -i a=1 cargo xtask tidy", "tidy"), "env with an option");
+        assert!(is_command_of("env -u NAME cargo clippy", "clippy"), "env with an option's value");
         assert!(is_command_of("env rustup run x env cargo clippy", "clippy"), "nested wrappers");
         assert!(is_command_of("cargo clippy; cargo xtask tidy", "tidy"), "after `;`");
         assert!(is_command_of("cd x && cargo xtask tidy", "tidy"), "after `&&`");
@@ -1128,7 +1126,7 @@ mod tests {
         let html = "## R\n\n<details>\n```rust\nx\n</details>\n\n- A. `[tidy:x]`\n\n```\n";
         says(html, 3, "HTML block");
         assert_eq!(tool_names(html), [3], "only the line that starts the HTML block");
-        for start in ["<div>", "- <pre>", "> <!-- a", "</p>", "<?x", "<!x"] {
+        for start in ["<div>", "<div> -->", "- <pre>", "> <!-- a", "</p>", "<?x", "<!x"] {
             says(&format!("## R\n\n{start}\n"), 3, "HTML block");
         }
         let not_html = "<!-- a -->\n## R\n\n- A < B, <1 and <\n<!-- b -->\n<!-->\n";

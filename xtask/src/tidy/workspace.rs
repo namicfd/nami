@@ -1275,7 +1275,8 @@ mod tests {
     }
 
     // Goal: the count must equal the budget exactly: one above and one below both fail, and a
-    // budget file that is not a number is itself a violation.
+    // budget file that is not a number is itself a violation, and a missing one is an error,
+    // not a panic.
     #[test]
     fn expect_budget_is_an_exact_match() {
         let scratch = Scratch::new("expect-budget");
@@ -1291,6 +1292,9 @@ mod tests {
         assert_eq!(rules(1), ["expect-budget"], "the budget must be a number");
         scratch.write(super::EXPECT_BUDGET_FILE, "1\nxtask/src/main.rs dead_code 1\n");
         assert_eq!(rules(1), Vec::<&str>::new(), "the total is the first line, rows follow");
+        let error = check_expect_budget(Scratch::new("no-budget").root(), 0).unwrap_err();
+        let kind = error.kind();
+        assert_eq!(kind, super::io::ErrorKind::NotFound, "a missing budget is an error");
     }
 
     // Goal: an `expect`'s kind is the lints it names, without spaces and without its reason,
