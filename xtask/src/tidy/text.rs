@@ -466,7 +466,7 @@ fn fence_run(content: &str) -> Option<(char, usize)> {
     if count < 3 {
         return None;
     }
-    assert!(count >= 3, "a fence is at least three characters long");
+    assert!(content.is_char_boundary(count), "a fence's run ends at a character");
     let is_fence = fence == '~' || !content[count..].contains('`');
     is_fence.then_some((fence, count))
 }
