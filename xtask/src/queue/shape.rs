@@ -136,7 +136,8 @@ fn job_of_line(line: &str, vocabulary: &Vocabulary) -> Option<FailedJob> {
 fn steps_of_list(list: &str) -> Option<Vec<String>> {
     let mut steps = Vec::new();
     let mut rest = list;
-    for _ in 0..list.len() {
+    // Each step takes at least two bytes, so one pass per byte is enough.
+    for _ in list.bytes() {
         let (step, after) = match rest.strip_prefix("another step") {
             Some(after) => ("", after),
             None => rest.strip_prefix('`')?.split_once('`')?,
@@ -354,7 +355,7 @@ pub(crate) mod tests {
             .iter()
             .map(|path| fs::read_to_string(root.join(path)).expect("a queue workflow"))
             .collect();
-        let both = Vocabulary::from_workflow(&texts.join("\n"), &root).expect("lints are readable");
+        let both = Vocabulary::from_workflows(&texts, &root).expect("lints are readable");
         let steps = [
             "Check out the base next to the PR",
             "The base's ratchet judges",
@@ -384,7 +385,7 @@ pub(crate) mod tests {
         let head = "- Job `ratchet (head)` failed at `Check out the base next to the PR` ([log](";
         assert!(draft.body.contains(head), "{}", draft.body);
         assert!(is_finding(&draft.title, &draft.body, &both, "namicfd/nami"), "{}", draft.body);
-        let ci_only = Vocabulary::from_workflow(&texts[0], &root).expect("lints are readable");
+        let ci_only = Vocabulary::from_workflows(&texts[..1], &root).expect("lints are readable");
         assert!(!ci_only.names.contains("ratchet"), "ci.yml has no ratchet job");
         assert!(!is_finding(&draft.title, &draft.body, &ci_only, "namicfd/nami"));
     }
