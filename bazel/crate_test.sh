@@ -2,7 +2,7 @@
 # Runs a crate's test, or a doc test's runner, with the PATH of bazel/hermetic.sh in place of
 # Bazel's: `empty`, for a crate's unit and integration tests, which look no program up on PATH, so
 # that one that does fails instead of using the host's (a test that runs a program names it by its
-# path: its package's binary, in `CARGO_BIN_EXE_<name>`, or a base program, such as `/bin/sh`); or
+# path: its package's binary, in `NEXTEST_BIN_EXE_<name>`, or a base program, such as `/bin/sh`); or
 # `base`, for a doc test, whose runner, a script of rules_rust, runs `env` and `ln` before it clears
 # the environment for rustdoc (bazel/cargo_package.bzl). The test keeps the rest of the environment
 # that Bazel gives it, which holds nothing of the host's but USER: Bazel's TEST_* variables, HOME

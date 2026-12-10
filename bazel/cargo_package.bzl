@@ -32,7 +32,9 @@ wants: the binary when there is one, else the library. With a binary, the librar
 `<name>_lib`. Tests: `<name>_unit_test` (the library's unit tests), `<name>_bin_unit_test` (the
 binary's), `<name>_doc_test`, and `<test>_test` for `tests/<test>.rs`. In a package with a
 binary, an integration test gets the binary among its data and its runfiles path in
-`CARGO_BIN_EXE_<name>`, which nextest also sets when it runs one.
+`NEXTEST_BIN_EXE_<name>`, with each `-` of the name as `_`, as nextest sets it. Cargo's own
+`CARGO_BIN_EXE_<name>` keeps a `-`, and a shell may drop a variable with a `-` in its name
+(dash does), on the way through `crate_test.sh`.
 
 Every test runs through `bazel/crate_test.sh` (`wrapped_test`), which gives it the PATH of
 bazel/hermetic.sh in place of Bazel's: none for a unit or integration test, the base for a doc
@@ -301,8 +303,10 @@ def cargo_package(
         )
     if run_tests:
         # As under nextest, an integration test finds the package's binary in
-        # `CARGO_BIN_EXE_<name>`: here a runfiles path, relative to the directory it runs in.
-        binary = {"CARGO_BIN_EXE_" + name: "$(rootpath :{})".format(name)} if has_bin else {}
+        # `NEXTEST_BIN_EXE_<name>`, `-` as `_`: here a runfiles path, relative to the directory
+        # it runs in.
+        variable = "NEXTEST_BIN_EXE_" + name.replace("-", "_")
+        binary = {variable: "$(rootpath :{})".format(name)} if has_bin else {}
         for test in integration_test_names():
             rust_test(
                 name = test + "_test_bin",
