@@ -139,6 +139,24 @@ fn lacks_a_name(tasks: &[&Task], known: &[Listed]) -> bool {
     names.any(|name| !known.iter().any(|test| test.name == *name))
 }
 
+/// The tests that `tasks` may name, each workspace listed by `list_in`. The root workspace
+/// comes first; `lints/` builds the dylint library on its own nightly, so it is listed only
+/// when the root lacks a name.
+fn list_workspaces(
+    tasks: &[&Task],
+    mut list_in: impl FnMut(&str) -> Result<Vec<Listed>, String>,
+) -> Result<Vec<Listed>, String> {
+    assert!(!tasks.is_empty(), "check lists nothing for no task");
+    let [first, rest @ ..] = WORKSPACES;
+    let mut listed = list_in(first)?;
+    for workspace in rest {
+        if lacks_a_name(tasks, &listed) {
+            listed.extend(list_in(workspace)?);
+        }
+    }
+    Ok(listed)
+}
+
 /// What setting `passes` needs from a test runner.
 pub trait Acceptance {
     /// For each task, in order: `Ok(())` if every one of its acceptance tests ran and passed,
@@ -198,18 +216,9 @@ impl Nextest {
         Ok(listed)
     }
 
-    /// The tests that `tasks` may name. The root workspace comes first; `lints/` builds the
-    /// dylint library on its own nightly, so it is listed only when the root lacks a name.
+    /// The tests that `tasks` may name, listed by nextest.
     fn list(&self, tasks: &[&Task]) -> Result<Vec<Listed>, String> {
-        assert!(!tasks.is_empty(), "check lists nothing for no task");
-        let [first, rest @ ..] = WORKSPACES;
-        let mut listed = self.list_in(first)?;
-        for workspace in rest {
-            if lacks_a_name(tasks, &listed) {
-                listed.extend(self.list_in(workspace)?);
-            }
-        }
-        Ok(listed)
+        list_workspaces(tasks, |workspace| self.list_in(workspace))
     }
 
     /// Runs `task`'s acceptance tests: each name must name a test, and every test must pass.
@@ -262,7 +271,7 @@ mod tests {
     use std::path::PathBuf;
     use std::slice;
 
-    use super::{Listed, filterset, lacks_a_name, listed_from_json, resolve};
+    use super::{Listed, filterset, lacks_a_name, list_workspaces, listed_from_json, resolve};
     use crate::json;
     use crate::task::plan::Task;
 
@@ -362,5 +371,39 @@ mod tests {
         assert!(lacks_a_name(&[&found, &gone], &known), "one task of two lacks a name");
         assert!(lacks_a_name(&[&gone, &found], &known), "in either order");
         assert!(lacks_a_name(&[&found], &[]), "nothing is known yet");
+    }
+
+    // Goal: `lints/` is listed after the root, and only when the root lacks a name; its tests
+    // join the root's, and a workspace that cannot be listed fails the listing.
+    #[test]
+    fn lints_are_listed_only_for_a_name_the_root_lacks() {
+        let root = listed();
+        let in_lints = Listed { name: "lints::case".to_owned(), ..root[1].clone() };
+        let lister = |broken| fake_lister(broken, &root, &in_lints);
+        let found = naming(&["xtask::tidy::fixtures::fires"]);
+        let in_root = list_workspaces(&[&found], lister("lints")).expect("the root has it");
+        assert_eq!(in_root, root, "only the root is listed");
+        let both = naming(&["xtask::tidy::fixtures::fires", "lints::case"]);
+        let with_lints = list_workspaces(&[&both], lister("none")).expect("lints/ has it");
+        assert_eq!(with_lints, [root.clone(), vec![in_lints.clone()]].concat(), "root first");
+        let error = list_workspaces(&[&both], lister("lints")).expect_err("lints/ fails");
+        assert_eq!(error, "cannot list `lints`");
+        let error = list_workspaces(&[&found], lister(".")).expect_err("the root fails");
+        assert_eq!(error, "cannot list `.`");
+    }
+
+    /// A lister that gives `root` for the root workspace and `lints` for any other, and fails
+    /// in the workspace `broken`.
+    fn fake_lister<'a>(
+        broken: &'a str,
+        root: &'a [Listed],
+        lints: &'a Listed,
+    ) -> impl FnMut(&str) -> Result<Vec<Listed>, String> + 'a {
+        move |workspace| {
+            if workspace == broken {
+                return Err(format!("cannot list `{workspace}`"));
+            }
+            Ok(if workspace == "." { root.to_vec() } else { vec![lints.clone()] })
+        }
     }
 }
