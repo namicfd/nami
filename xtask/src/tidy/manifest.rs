@@ -1336,20 +1336,33 @@ fn read_string(tokens: &mut BuildTokens, end: u32) -> Result<(), BuildProblem> {
     }
 }
 
-/// Reads a list of string literals, `[` to `]`, with an optional trailing comma.
+/// Reads a list of string literals, `[` to `]`, with an optional trailing comma: a `]` closes
+/// it anywhere, a string belongs after the `[` or a `,`, and a `,` after a string.
 fn read_string_list(tokens: &mut BuildTokens, end: u32) -> Result<(), BuildProblem> {
+    assert!(end >= 1, "lines count from one");
     expect_token(tokens, &BuildToken::Mark('['), end)?;
-    // Each round reads one string, so the tokens left bound the rounds.
-    for _ in 0..=tokens.len() {
-        if tokens.next_if(|(_, token)| *token == BuildToken::Mark(']')).is_some() {
-            return Ok(());
+    // What a message names as belonging next: `]` after a string, though a `,` belongs there
+    // too, else a string.
+    let wanted = |after_string: bool| {
+        if after_string { describe(&BuildToken::Mark(']')) } else { "a string".to_owned() }
+    };
+    let mut after_string = false;
+    for (line, token) in tokens.by_ref() {
+        match token {
+            BuildToken::Mark(']') => return Ok(()),
+            BuildToken::Text(_) if !after_string => {}
+            BuildToken::Mark(',') if after_string => {}
+            BuildToken::Name(_) | BuildToken::Text(_) | BuildToken::Mark(_) => {
+                assert!(line <= end, "no token lies after the last token's line");
+                return Err((
+                    line,
+                    format!("{} where {} belongs", describe(&token), wanted(after_string)),
+                ));
+            }
         }
-        read_string(tokens, end)?;
-        if tokens.next_if(|(_, token)| *token == BuildToken::Mark(',')).is_none() {
-            return expect_token(tokens, &BuildToken::Mark(']'), end);
-        }
+        after_string = matches!(token, BuildToken::Text(_));
     }
-    Err((end, "the end of the file inside a list".to_owned()))
+    Err((end, format!("the end of the file where {} belongs", wanted(after_string))))
 }
 
 /// Takes the next token if it is `wanted`, else reports what is there instead.
@@ -2065,6 +2078,10 @@ mod tests {
                 5,
             ),
             (format!("{LOAD}cargo_package(name = \"x\"\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\", data = [\"a\"\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\", data =\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\", data = [\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\",\n data = [x])\n"), 3),
             ("cargo_package(name = \"x\")\n".to_owned(), 1),
             (String::new(), 1),
         ];
@@ -2094,6 +2111,34 @@ mod tests {
             (
                 format!("{LOAD}cargo_package(name = x)\n"),
                 "found `x` where a string belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [\n"),
+                "found the end of the file where a string belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [\"a\",\n"),
+                "found the end of the file where a string belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [\"a\"\n"),
+                "found the end of the file where `]` belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [\"a\" \"b\"])\n"),
+                "found the string \"b\" where `]` belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [\"a\", x])\n"),
+                "found `x` where a string belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [,])\n"),
+                "found `,` where a string belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [\"a\",,])\n"),
+                "found `,` where a string belongs".to_owned(),
             ),
         ];
         for (text, found) in &cases {
