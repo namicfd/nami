@@ -10,17 +10,21 @@
 //! tokens (the bans and `magic-tolerance`) also read macro bodies through [`super::tokens`].
 //!
 //! The naming rules (`abbreviation`, `qualifier-last`, `callbacks-last`) parse a macro call's
-//! tokens, or each `macro_rules!` arm's body, as items, expressions or statements. Known limit:
-//! a body that parses as none of these, such as an arm that expands to struct fields
-//! (`pub $name: u32,`) or to match arms, is not read and not reported, since reporting it would
-//! fire on ordinary macros. Known limit: a name that a call passes to a macro for its body to
-//! declare (`make_fn!(tmp)` with `fn $name() {}`) is read as a use, not as a declaration, by
-//! `abbreviation` and `qualifier-last` (ADR-20261204-1501, point 4).
+//! tokens, or each `macro_rules!` arm's body, as items, expressions or statements.
+//! `abbreviation` and `qualifier-last` also read an arm's body that parses as none of these as
+//! named fields (`pub $name: u32,`), match arms or parameters; `callbacks-last` does not check
+//! such a parameter list. Known limit: a body that parses as none of these either is not read
+//! and not reported, since reporting it would fire on ordinary macros. A call of a
+//! `macro_rules!` macro defined before it in the file declares the names that it passes to the
+//! body to declare (`make_fn!(tmp)` with `fn $name() {}`), read by [`super::tokens::passed_names`].
+//! Known limit: a call of a macro defined elsewhere, and the other limits in that module's doc,
+//! pass no names, so `abbreviation` and `qualifier-last` read them as uses
+//! (ADR-20261204-1501, point 4).
 
 use std::path::Path;
 use std::{cmp, mem};
 
-use proc_macro2::{Ident, Span, TokenTree, token_stream};
+use proc_macro2::{Ident, Span, TokenTree};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
@@ -30,6 +34,9 @@ use syn::visit::{self, Visit};
 use syn::{Attribute, Block, Expr, Signature, Type, UseTree, Visibility};
 
 use super::registry::{self, MACRO_BANS, NAME_BANS, PATH_BANS};
+use super::tokens::{
+    ArrowArm, MACRO_TOKENS_MAX, arrow_arms, match_arms, visibility_fragments, without_metavariables,
+};
 use super::{Scope, Violation, assertions, tokens};
 
 /// Hard limit on physical lines per function, closures included (`TIGER_STYLE.md`).
@@ -2354,14 +2361,15 @@ fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
         impl_block: ImplBlock::Inherent,
         impl_callback_generics: Vec::new(),
         oversized: Vec::new(),
+        macros: Vec::new(),
     };
     finder.visit_file(file);
     let mut violations = Vec::new();
     for line in &finder.oversized {
         let message = format!(
-            "this macro has an arm too large for the naming rules to read: reading it takes \
-             more than {MACRO_TOKENS_MAX} steps, about one per token; split it into smaller \
-             macros (TIGER_STYLE.md, Naming)"
+            "this macro has an arm, or this call of a macro has tokens, too large for the \
+             naming rules to read: reading it takes more than {MACRO_TOKENS_MAX} steps, about \
+             one per token; split it into smaller macros or calls (TIGER_STYLE.md, Naming)"
         );
         violations.push(Violation::new(path, *line, "abbreviation", message));
     }
@@ -2592,9 +2600,12 @@ struct NameFinder {
     /// The generic parameters of the enclosing `impl` block or trait that a callback trait
     /// bounds, which its methods' parameters may name.
     impl_callback_generics: Vec<Ident>,
-    /// The lines of the macro calls with an arm too large to read: its walk passes
-    /// [`MACRO_TOKENS_MAX`] steps.
+    /// The lines of the macro calls with an arm too large to read, whose walk passes
+    /// [`MACRO_TOKENS_MAX`] steps, and of the calls with too many tokens to match against
+    /// their macro's arms.
     oversized: Vec<u32>,
+    /// The `macro_rules!` macros defined so far, whose calls may pass names to declare.
+    macros: Vec<tokens::Definition>,
 }
 
 /// The kind of `impl` block around an item, which decides who chose the item's names.
@@ -2836,6 +2847,11 @@ impl<'ast> Visit<'ast> for NameFinder {
     fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
         if let Some(ident) = &node.ident {
             self.declare(ident, NameKind::Other, Chooser::Code);
+            if node.mac.path.is_ident("macro_rules") {
+                let arms = arrow_arms(&node.mac.tokens);
+                let definition = tokens::Definition { name: ident.to_string(), arms };
+                self.macros.push(definition);
+            }
         }
         visit::visit_item_macro(self, node);
     }
@@ -2885,51 +2901,6 @@ impl Parse for MatchesArguments {
     }
 }
 
-/// The tokens of a visibility fragment in a matcher: `$`, its name, `:` and `vis`.
-const VISIBILITY_FRAGMENT_TOKENS: usize = 4;
-
-/// The names of the metavariables that the matcher `tokens` declares as visibilities,
-/// `$vis:vis`: in a body, `$vis` stands for a visibility, which declares no name. Walks the
-/// nested groups with a stack, bounded by [`MACRO_TOKENS_MAX`]: `None` past the bound.
-fn visibility_fragments(tokens: &proc_macro2::TokenStream) -> Option<Vec<String>> {
-    let mut found = Vec::new();
-    let mut stack = vec![tokens.clone().into_iter()];
-    let mut window: Vec<TokenTree> = Vec::new();
-    for _ in 0..MACRO_TOKENS_MAX {
-        let Some(rest) = stack.last_mut() else {
-            return Some(found);
-        };
-        let Some(token) = rest.next() else {
-            let _: Option<token_stream::IntoIter> = stack.pop();
-            window.clear();
-            continue;
-        };
-        if let TokenTree::Group(group) = &token {
-            stack.push(group.stream().into_iter());
-            window.clear();
-            continue;
-        }
-        window.push(token);
-        if window.len() > VISIBILITY_FRAGMENT_TOKENS {
-            let _: TokenTree = window.remove(0);
-        }
-        if let [
-            ..,
-            TokenTree::Punct(dollar),
-            TokenTree::Ident(name),
-            TokenTree::Punct(colon),
-            TokenTree::Ident(kind),
-        ] = window.as_slice()
-            && dollar.as_char() == '$'
-            && colon.as_char() == ':'
-            && kind == "vis"
-        {
-            found.push(name.to_string());
-        }
-    }
-    None
-}
-
 /// The comma-separated expressions of a macro call such as `assert!(a, "b")`.
 type MacroArguments = Punctuated<Expr, Comma>;
 
@@ -2944,13 +2915,40 @@ impl NameFinder {
     }
 
     /// Reads the names that the macro call `node` declares: its tokens as items, expressions or
-    /// statements, else, and always for `macro_rules!`, each arm after a `=>`.
+    /// statements, else, and always for `macro_rules!`, each arm after a `=>`, whose body is
+    /// read as named fields, match arms or parameters if it is none of those
+    /// ([`Self::visit_macro_arm`]); and, for a call, the names it passes to a `macro_rules!`
+    /// macro defined before it in the file ([`Self::visit_passed_names`]).
     fn visit_macro_tokens(&mut self, node: &syn::Macro) {
         let is_definition = node.path.is_ident("macro_rules");
         if is_definition || !self.visit_tokens(node.tokens.clone()) {
             for arm in arrow_arms(&node.tokens) {
                 self.visit_macro_arm(arm, line_of(node.path.span()));
             }
+        }
+        if !is_definition {
+            self.visit_passed_names(node);
+        }
+    }
+
+    /// Declares the names that the call `node` passes to a `macro_rules!` macro defined
+    /// before it in the file, for the macro's body to declare ([`tokens::passed_names`]), or
+    /// records the call's line as too large to read.
+    fn visit_passed_names(&mut self, node: &syn::Macro) {
+        let Some(name) = node.path.get_ident() else {
+            return;
+        };
+        let defined = self.macros.iter().rev().find(|definition| name == &definition.name);
+        let Some(definition) = defined else {
+            return;
+        };
+        match tokens::passed_names(&definition.arms, &node.tokens) {
+            Some(names) => {
+                for (ident, site) in &names {
+                    self.declare(ident, site_kind(*site), Chooser::Code);
+                }
+            }
+            None => self.oversized.push(line_of(node.path.span())),
         }
     }
 
@@ -2961,7 +2959,9 @@ impl NameFinder {
             .and_then(|visibilities| without_metavariables(arm.body, &visibilities));
         match rewritten {
             Some(body) => {
-                let _: bool = self.visit_tokens(body);
+                if !self.visit_tokens(body.clone()) {
+                    self.visit_fragments(body);
+                }
             }
             None => self.oversized.push(line),
         }
@@ -2987,113 +2987,44 @@ impl NameFinder {
         }
         true
     }
-}
 
-/// Upper bound on the steps of the walks of [`without_metavariables`] and
-/// [`visibility_fragments`] over an arm's tokens: about one per token and one per group's end,
-/// one for a `$name` pair. An arm whose walk needs more is reported, not skipped.
-const MACRO_TOKENS_MAX: u32 = 100_000;
-
-/// A group of tokens that [`without_metavariables`] is rebuilding.
-struct TokenFrame {
-    /// The group's tokens still to read.
-    rest: token_stream::IntoIter,
-    /// The tokens written so far.
-    written: Vec<TokenTree>,
-    /// The group's delimiter and span; `None` for the outermost tokens and for a `$( .. )`
-    /// repetition, whose tokens go into the enclosing group.
-    group: Option<(proc_macro2::Delimiter, Span)>,
-    /// True after a repetition closed in this group: its separator and its operator (`*`, `+`
-    /// or `?`) are dropped.
-    after_repetition: bool,
-}
-
-impl TokenFrame {
-    /// A frame that reads `tokens` into `group`.
-    fn new(
-        tokens: proc_macro2::TokenStream,
-        group: Option<(proc_macro2::Delimiter, Span)>,
-    ) -> Self {
-        Self { rest: tokens.into_iter(), written: Vec::new(), group, after_repetition: false }
-    }
-}
-
-/// `tokens` of a `macro_rules!` body as plain Rust: `$name` becomes `name`, a `$name` among
-/// `visibilities` goes, and `$( .. ) sep op` becomes what it repeats, once. Walks the nested groups
-/// with a stack, so it is bounded by [`MACRO_TOKENS_MAX`]; beyond that it gives `None`.
-fn without_metavariables(
-    tokens: proc_macro2::TokenStream,
-    visibilities: &[String],
-) -> Option<proc_macro2::TokenStream> {
-    let mut stack = vec![TokenFrame::new(tokens, None)];
-    for _ in 0..MACRO_TOKENS_MAX {
-        let Some(frame) = stack.last_mut() else {
-            break;
-        };
-        let after_repetition = frame.after_repetition;
-        match frame.rest.next() {
-            None => {
-                let done = stack.pop().expect("the frame that ended is on the stack");
-                let Some(parent) = stack.last_mut() else {
-                    return Some(done.written.into_iter().collect());
-                };
-                if let Some((delimiter, span)) = done.group {
-                    let mut group =
-                        proc_macro2::Group::new(delimiter, done.written.into_iter().collect());
-                    group.set_span(span);
-                    parent.written.push(TokenTree::Group(group));
-                } else {
-                    parent.written.extend(done.written);
-                    parent.after_repetition = true;
-                }
+    /// Reads the names that an arm's body declares that parses as none of items, expressions
+    /// or statements, but as a fragment of them: named fields (`pub a: u32,`), match arms
+    /// (`a => 1,`) or parameters (`mut a: u32, b: u32`), tried in that order. A parameter list
+    /// read so is not checked for `callbacks-last`.
+    fn visit_fragments(&mut self, tokens: proc_macro2::TokenStream) {
+        let braced = proc_macro2::Group::new(proc_macro2::Delimiter::Brace, tokens.clone());
+        let fields = Parser::parse2(syn::FieldsNamed::parse, TokenTree::Group(braced).into());
+        if let Ok(named) = fields {
+            for field in &named.named {
+                self.visit_field(field);
             }
-            Some(TokenTree::Punct(punct)) if after_repetition => {
-                frame.after_repetition = !matches!(punct.as_char(), '*' | '+' | '?');
+            return;
+        }
+        if let Ok(arms) = Parser::parse2(match_arms, tokens.clone()) {
+            for arm in &arms {
+                self.visit_arm(arm);
             }
-            Some(TokenTree::Punct(punct)) if punct.as_char() == '$' => match frame.rest.next() {
-                Some(TokenTree::Group(group)) => stack.push(TokenFrame::new(group.stream(), None)),
-                Some(TokenTree::Ident(name)) if visibilities.iter().any(|vis| name == vis) => {}
-                Some(named) => frame.written.push(named),
-                None => frame.written.push(TokenTree::Punct(punct)),
-            },
-            Some(TokenTree::Group(group)) => {
-                let delimited = Some((group.delimiter(), group.span()));
-                stack.push(TokenFrame::new(group.stream(), delimited));
+            return;
+        }
+        let parameters = Parser::parse2(Punctuated::<syn::FnArg, Comma>::parse_terminated, tokens);
+        for parameter in parameters.iter().flatten() {
+            if let syn::FnArg::Typed(typed) = parameter {
+                self.declare_bindings(&typed.pat, Chooser::Code);
             }
-            Some(other) => frame.written.push(other),
         }
     }
-    None
 }
 
-/// An arm of a `macro_rules!` definition, or of a call such as `select!(a => { .. })`.
-struct ArrowArm {
-    /// The tokens before the `=>`, since the previous arm's body: the rule's matcher.
-    matcher: proc_macro2::TokenStream,
-    /// The group that follows the `=>`.
-    body: proc_macro2::TokenStream,
-}
-
-/// The arms in `tokens`: each group that follows a `=>`, paired with the tokens that precede
-/// the arrow since the previous such group, so a body is read with its own matcher only.
-fn arrow_arms(tokens: &proc_macro2::TokenStream) -> Vec<ArrowArm> {
-    let mut arms = Vec::new();
-    let mut preceding: Vec<TokenTree> = Vec::new();
-    let mut after_arrow = false;
-    let mut previous_equals = false;
-    for token in tokens.clone() {
-        let is_arrow_end =
-            previous_equals && matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '>');
-        previous_equals = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '=');
-        if after_arrow && let TokenTree::Group(group) = &token {
-            let matcher = mem::take(&mut preceding).into_iter().collect();
-            arms.push(ArrowArm { matcher, body: group.stream() });
-        } else {
-            preceding.push(token);
-        }
-        after_arrow = is_arrow_end;
+/// The kind of a name that a macro body declares at `site`.
+fn site_kind(site: tokens::Site) -> NameKind {
+    match site {
+        tokens::Site::Function => NameKind::Function,
+        tokens::Site::Constant => NameKind::Constant,
+        tokens::Site::Binding => NameKind::Binding,
+        tokens::Site::Field => NameKind::Field,
+        tokens::Site::Other => NameKind::Other,
     }
-    arms
 }
 
 /// Checks the functions of a file for `kernel-shape` as the walk meets them: every function with
@@ -4598,6 +4529,38 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         let per_arm = "macro_rules! m { ($vis:vis) => {}; \
                        ($vis:ident) => { struct $vis { max_len: usize } }; }";
         assert_eq!(crate_file(per_arm).len(), 1, "a `$vis:vis` in another arm leaves `$vis`");
+    }
+
+    // Goal: a `macro_rules!` body that parses as none of items, expressions or statements is
+    // read as named fields, match arms or parameters; and a call of a `macro_rules!` macro
+    // defined before it in the file declares the names that it passes to the body to declare,
+    // not those that the body only uses; a call too large to match is reported.
+    #[test]
+    fn naming_rules_read_macro_fragments_and_passed_names() {
+        let tooling = |text: &str| naming_at("xtask/src/example.rs", text);
+        let crate_file = |text: &str| naming_at("crates/solver/src/example.rs", text);
+        let none: [(&str, u32); 0] = [];
+        let fields = "macro_rules! m { ($f:ident) => { pub $f: u32, pub tmp_len: u32, }; }";
+        assert_eq!(tooling(fields).len(), 1, "a body of named fields");
+        let match_arms = "macro_rules! m { () => { Some(val) => 1, None => 2, }; }";
+        assert_eq!(tooling(match_arms).len(), 1, "a body of match arms");
+        let parameters = "macro_rules! m { () => { buf: &[u8], mut pos: u32 }; }";
+        assert_eq!(tooling(parameters).len(), 1, "a body of parameters");
+        assert_eq!(tooling("macro_rules! m { () => { a b }; }"), none, "none of these");
+        let make = "macro_rules! make { ($name:ident) => { fn $name() {} }; }\nmake!(tmp);";
+        assert_eq!(tooling(make), [("abbreviation", 2)], "a name that a call passes");
+        let earlier = "make!(tmp);\nmacro_rules! make { ($name:ident) => { fn $name() {} }; }";
+        assert_eq!(tooling(earlier), none, "a call before the definition");
+        let used = "macro_rules! show { ($name:ident) => { f($name) }; }\nfn a() { show!(tmp); }";
+        assert_eq!(tooling(used), none, "a name that the body only uses");
+        let qualified = "macro_rules! m { ($($f:ident),*) => { struct S { $($f: u32,)* } }; }\n\
+                         m!(cell, num_cells);";
+        assert_eq!(crate_file(qualified), [("qualifier-last", 2)], "a field passed in a list");
+        let large =
+            format!("macro_rules! m {{ ($($x:tt)*) => {{}}; }}\nm!({});", "a; ".repeat(50_001));
+        assert_eq!(tooling(&large), [("abbreviation", 2)], "a call too large to match");
+        let messages = naming_messages(&large);
+        assert!(messages[0].contains("this call of a macro has tokens, too large"), "{messages:?}");
     }
 
     // Goal: a parameter that is not a callback may not follow one; a callback is a function

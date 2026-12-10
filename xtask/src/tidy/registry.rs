@@ -80,11 +80,32 @@ pub const RULES: &[Rule] = &[
                  another macro call's tokens as items, comma-separated expressions or \
                  statements, else each group after a `=>`, as in a `macro_rules!` rule's body, \
                  where `$name` reads as `name`, a `$name` that the same arm's matcher declares \
-                 `:vis` goes, and `$( .. )*` reads as what it repeats, once; tokens that parse \
-                 as none of these are not read. A `macro_rules!` arm whose reading takes more \
-                 than 100,000 steps, about one per token, is reported as too large to read. A \
-                 name that a call passes to a macro for its body to declare (`make_fn!(tmp)` \
-                 with `fn $name() {}`) is read as a use, not as a declaration. An acronym in \
+                 `:vis` goes, and `$( .. )*` reads as what it repeats, once; such a body that \
+                 parses as none of these is read as named fields, match arms or parameters, \
+                 and tokens that parse as none of these either are not read. A \
+                 `macro_rules!` arm whose reading takes more than 100,000 steps, about one per \
+                 token, is reported as too large to read, and so is a call, with too many \
+                 tokens to match against the arms, of a `macro_rules!` macro defined before it \
+                 in the file. A name that a call passes to \
+                 a `macro_rules!` macro defined before it in the file, for its body to declare \
+                 (`make_fn!(tmp)` with `fn $name() {}`), is read as a declaration: the call is \
+                 matched against the arms, and an identifier that a fragment holds alone and \
+                 binds to a `$name` counts where the body declares a name with it, after `fn`, \
+                 `let`, `struct`, `enum`, `union`, `trait`, `type` or `mod`, after `const` or \
+                 `static` with a `:` after the name (not in `*const $t` or `&'static $t`), \
+                 between `for` and `in`, or as a field (a struct's, a union's or a variant's), \
+                 a parameter or a variant. It is read at no other site, such as a \
+                 closure's parameters, a `match` arm, a larger pattern, a type or lifetime \
+                 generic parameter or a `use` rename, nor when its fragment holds more tokens \
+                 (`mut tmp`). A call of a macro defined elsewhere, or called through a path, \
+                 passes no names, and neither does a call that tidy's reading of the arms \
+                 does not match: an arm with a nested \
+                 repetition, a fragment such as `ty` that a group or another fragment \
+                 follows in the matcher, or an `expr` that holds the next literal of the \
+                 matcher in a turbofish or a closure's parameters (a `ty`, `path` or `pat` \
+                 reads past it inside `<` .. `>`), or a repetition of literal tokens before \
+                 the same literal (`$(a)* a`), since a repetition gives no repeat back. An \
+                 acronym in \
                  capitals before an \
                  abbreviation stays one segment (`IOCtx`), which `upper_case_acronyms` reports \
                  in type names, and so does a name in capitals without `_` (`TMPDIR`).",
@@ -588,7 +609,7 @@ pub const RULES: &[Rule] = &[
         identifier: "expect-budget",
         kind: RuleKind::Workspace,
         summary: "The number of suppressions, `expect(...)` lint suppressions and cargo-gamma \
-                  directives, equals `xtask/expect-budget.txt`.",
+                  directives, equals the first line of `xtask/expect-budget.txt`.",
         detail: "Counted on tokens, so that `cfg_attr` and macro bodies are included. A \
                  cargo-gamma directive is a path that starts with `gamma`, or `::gamma`, in an \
                  attribute, at any depth, or an attribute of a `//` comment that cargo-gamma \
@@ -601,6 +622,24 @@ pub const RULES: &[Rule] = &[
                  counts every directive that cargo-gamma reads, and a few paths it ignores, \
                  such as `#[cfg(gamma)]` and `gamma::value(..)`. Not read: doc comments, `///` \
                  and `//!`, and block comments, which cargo-gamma does not read either.",
+        reference: "ADR-0006, ADR-20261204-1926",
+    },
+    Rule {
+        identifier: "expect-listed",
+        kind: RuleKind::Workspace,
+        summary: "Each file's suppressions of each kind equal a row of \
+                  `xtask/expect-budget.txt`, `<path> <kind> <count>`, below its total.",
+        detail: "Counts what `expect-budget` counts, by file and kind. An `expect(..)`'s kind \
+                 is the lints it names, written without spaces and joined by `,`, such as \
+                 `clippy::min_ident_chars` or `dead_code,unused`, or `expect` if it names \
+                 none; a cargo-gamma directive's is `gamma`. A suppression that no row lists \
+                 is reported at its own file and line. On the budget file, at the row's line: \
+                 a count above or below its row, a row whose file and kind hold none, a line \
+                 that is no row, and a row that repeats another, of which the first is read. \
+                 So a suppression that takes the place \
+                 of another, in another file or of another lint, keeps the total but fails \
+                 here. Two of one file and kind are one row, so a swap between two places of \
+                 the same lint in the same file is not seen.",
         reference: "ADR-0006, ADR-20261204-1926",
     },
     Rule {
@@ -927,8 +966,9 @@ pub const RULES: &[Rule] = &[
                  trait's names are not exempt: ADR-20261202-2241 lets only its short and \
                  abbreviated names win. Does not read types, which a qualifier does not start, \
                  nor `apps/`, which is outside the nami crates. Reads the names declared in a \
-                 macro call as `abbreviation` does, and so does not read a name that a call \
-                 passes to a macro for its body to declare.",
+                 macro call as `abbreviation` does, a name that a call passes to a \
+                 `macro_rules!` macro defined before it in the file for its body to declare \
+                 included.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {

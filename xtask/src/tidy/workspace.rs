@@ -15,10 +15,10 @@
 //! read.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
+use std::{fs, io, mem};
 
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
@@ -36,29 +36,41 @@ const EXPECT: &str = "expect";
 /// Upper bound on the token groups in one file, so the walk is bounded.
 const TOKEN_GROUPS_MAX: u32 = 4_000_000;
 
-/// Counts the suppressions in one file. One is every `expect(...)` inside an attribute, inner
-/// or outer, at any depth. That includes `#[cfg_attr(.., expect(..))]` and attributes inside
-/// macro bodies. Another is every cargo-gamma directive ([`gamma_directives`]), which
-/// ADR-20261204-1926 counts in the same budget. A file that does not lex counts no `expect`;
-/// the `parse` rule reports it.
+/// One suppression of a file: its line and its kind ([`expect_kind`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Suppression {
+    /// The 1-based line of its `expect`, or of its cargo-gamma directive.
+    pub line: u32,
+    /// Its kind, as the budget's rows name it.
+    pub kind: String,
+}
+
+/// The suppressions in one file, each with its line and kind ([`expect_kind`]). One is every
+/// `expect(...)` inside an attribute, inner or outer, at any depth. That includes
+/// `#[cfg_attr(.., expect(..))]` and attributes inside macro bodies. Another is every
+/// cargo-gamma directive ([`gamma_directives`]), of the kind `gamma`, which ADR-20261204-1926
+/// counts in the same budget. A file that does not lex counts no `expect`; the `parse` rule
+/// reports it.
 #[must_use]
-pub(crate) fn suppression_count(text: &str) -> u32 {
+pub(crate) fn suppressions(text: &str) -> Vec<Suppression> {
     let directives = gamma_directives(text);
-    let directive_count =
-        u32::try_from(directives.len()).expect("a file has fewer than 2^32 directives");
-    let mut count = directive_count;
+    let mut found: Vec<Suppression> = directives
+        .iter()
+        .map(|directive| Suppression { line: directive.line, kind: GAMMA.to_owned() })
+        .collect();
     let Ok(stream) = text.parse::<TokenStream>() else {
-        return count;
+        return found;
     };
     for sequence in sequences(stream) {
         for attribute in attributes(&sequence) {
-            count += expect_calls(attribute.stream());
+            found.extend(expect_kinds(attribute.stream()));
         }
     }
-    let expects = usize::try_from(count - directive_count).expect("a u32 fits a usize");
+    let expects = found.len() - directives.len();
     let written = text.matches(EXPECT).count();
     assert!(expects <= written, "{expects} `expect`s counted, {written} written in the text");
-    count
+    assert!(found.iter().all(|suppression| suppression.line > 0), "lines count from 1");
+    found
 }
 
 /// The first segment of the path of cargo-gamma's directives.
@@ -220,20 +232,42 @@ fn attributes(sequence: &[TokenTree]) -> Vec<&Group> {
     found
 }
 
-/// Counts `expect(...)` in the tokens of one attribute, at any depth.
-fn expect_calls(attribute: TokenStream) -> u32 {
-    let mut count: u32 = 0;
+/// Each `expect(...)` in the tokens of one attribute, at any depth, with its line and kind.
+fn expect_kinds(attribute: TokenStream) -> Vec<Suppression> {
+    let mut kinds = Vec::new();
     for sequence in sequences(attribute) {
         for pair in sequence.windows(2) {
             if let [TokenTree::Ident(ident), TokenTree::Group(group)] = pair
                 && ident == EXPECT
                 && group.delimiter() == Delimiter::Parenthesis
             {
-                count += 1;
+                let line = u32::try_from(ident.span().start().line).expect("a line fits a u32");
+                kinds.push(Suppression { line, kind: expect_kind(group.stream()) });
             }
         }
     }
-    count
+    kinds
+}
+
+/// The kind of one `expect(..)` with `arguments`, as the budget's rows name it: the lints it
+/// names, each written without spaces, joined by `,`, such as `clippy::min_ident_chars` or
+/// `dead_code,unused`; `expect` if it names none. Its `reason = ".."` is no lint.
+fn expect_kind(arguments: TokenStream) -> String {
+    let mut lints = Vec::new();
+    let mut current = String::new();
+    for tree in arguments {
+        if is_punct(&tree, ',') {
+            lints.push(mem::take(&mut current));
+        } else {
+            current.push_str(&tree.to_string());
+        }
+    }
+    lints.push(current);
+    let named: Vec<String> =
+        lints.into_iter().filter(|lint| !lint.is_empty() && !lint.starts_with("reason=")).collect();
+    let kind = if named.is_empty() { EXPECT.to_owned() } else { named.join(",") };
+    assert!(!kind.contains(char::is_whitespace), "a kind is one field of a row: {kind}");
+    kind
 }
 
 /// Every token sequence in `stream`: the stream itself and the content of every group inside
@@ -266,6 +300,9 @@ fn is_punct(tree: &TokenTree, character: char) -> bool {
 pub(crate) struct Tally {
     /// Suppressions in the whole tree: `#[expect]` attributes and cargo-gamma directives.
     pub suppression_count: u32,
+    /// The lines of the same suppressions, by file and kind ([`suppressions`]), for
+    /// `expect-listed`.
+    pub listed: BTreeMap<(PathBuf, String), Vec<u32>>,
     /// Assertion statistics per nami crate, keyed by `crates/<name>`.
     pub stats_by_crate: BTreeMap<PathBuf, AssertionStats>,
 }
@@ -273,12 +310,22 @@ pub(crate) struct Tally {
 impl Tally {
     /// The tally before the walk adds its first file: no `#[expect]` and no crate's statistics.
     pub(crate) fn new() -> Self {
-        Self { suppression_count: 0, stats_by_crate: BTreeMap::new() }
+        Self { suppression_count: 0, listed: BTreeMap::new(), stats_by_crate: BTreeMap::new() }
     }
 
-    /// Adds the counts of one Rust source file.
-    pub(crate) fn add(&mut self, relative: &Path, suppression_count: u32, stats: AssertionStats) {
-        self.suppression_count += suppression_count;
+    /// Adds the counts of one Rust source file: its `suppressions`, by kind, and its `stats`.
+    pub(crate) fn add(
+        &mut self,
+        relative: &Path,
+        suppressions: &[Suppression],
+        stats: AssertionStats,
+    ) {
+        let count = u32::try_from(suppressions.len()).expect("a file has fewer than 2^32");
+        self.suppression_count += count;
+        for suppression in suppressions {
+            let key = (relative.to_path_buf(), suppression.kind.clone());
+            self.listed.entry(key).or_default().push(suppression.line);
+        }
         if let Some(crate_root) = crate_root(relative) {
             self.stats_by_crate.entry(crate_root).or_insert_with(AssertionStats::zero).add(stats);
         }
@@ -417,8 +464,9 @@ fn gamma_variables_definition(path: &Path, stream: &TokenStream) -> Vec<(usize, 
     positions
 }
 
-/// The count of suppressions, `#[expect]` and cargo-gamma directives, must equal the budget:
-/// higher needs a human, lower ratchets down.
+/// The count of suppressions, `#[expect]` and cargo-gamma directives, must equal the budget,
+/// the first line of the budget file: higher needs a human, lower ratchets down. The rows below
+/// it are `expect-listed`'s ([`check_expect_listed`]).
 /// The budget is read from `policy_root`, which is the tree itself unless tidy checks a tree
 /// against another revision's policy.
 pub(crate) fn check_expect_budget(
@@ -427,8 +475,10 @@ pub(crate) fn check_expect_budget(
 ) -> io::Result<Vec<Violation>> {
     let path = Path::new(EXPECT_BUDGET_FILE);
     let text = fs::read_to_string(policy_root.join(path))?;
-    let Ok(budget) = text.trim().parse::<u32>() else {
-        let message = "the budget file must contain a single non-negative integer";
+    let total = text.lines().next().unwrap_or_default();
+    let Ok(budget) = total.trim().parse::<u32>() else {
+        let message = "the budget file must contain a single non-negative integer on its \
+                       first line, the total";
         return Ok(vec![Violation::new(path, 1, "expect-budget", message)]);
     };
     let message = match suppression_count.cmp(&budget) {
@@ -444,6 +494,110 @@ pub(crate) fn check_expect_budget(
         Ordering::Equal => return Ok(Vec::new()),
     };
     Ok(vec![Violation::new(path, 1, "expect-budget", message)])
+}
+
+/// The rule that names each suppression in a row of the budget file.
+const EXPECT_LISTED: &str = "expect-listed";
+
+/// `expect-listed`: each file's suppressions of each kind, `listed` by [`Tally`] with their
+/// lines, equal a row of the budget file below its first line, `<path> <kind> <count>`, such
+/// as `xtask/src/main.rs clippy::exit 1`. A suppression that no row lists is reported at its
+/// own file and line, and a count above its row, which needs a human as the total does, on the
+/// row; fewer ratchet the row down. So a suppression cannot take the place of another
+/// elsewhere, which keeps the total. Each row is read from `policy_root`, as
+/// [`check_expect_budget`] reads the total.
+pub(crate) fn check_expect_listed(
+    policy_root: &Path,
+    listed: &BTreeMap<(PathBuf, String), Vec<u32>>,
+) -> io::Result<Vec<Violation>> {
+    let path = Path::new(EXPECT_BUDGET_FILE);
+    let text = fs::read_to_string(policy_root.join(path))?;
+    let (rows, mut violations) = budget_rows(&text);
+    for (key, lines) in listed {
+        let (file, kind) = key;
+        let shown = file.display();
+        let count = u32::try_from(lines.len()).expect("a file has fewer than 2^32 suppressions");
+        let Some(&BudgetRow { line, allowed }) = rows.get(key) else {
+            let message = format!(
+                "a `{kind}` suppression that no row of {EXPECT_BUDGET_FILE} lists; fix the code \
+                 instead. Only a human may add the row `{shown} {kind} {count}` (ADR-0006, \
+                 ADR-20261204-1926)"
+            );
+            for &found in lines {
+                violations.push(Violation::new(file, found, EXPECT_LISTED, message.clone()));
+            }
+            continue;
+        };
+        let message = match count.cmp(&allowed) {
+            Ordering::Greater => format!(
+                "{count} `{kind}` suppressions in {shown}, but its row allows {allowed}; fix the \
+                 code instead. Only a human may raise the row (ADR-0006)"
+            ),
+            Ordering::Less => format!(
+                "only {count} `{kind}` suppression(s) in {shown} remain; lower its row from \
+                 {allowed} to match"
+            ),
+            Ordering::Equal => continue,
+        };
+        violations.push(Violation::new(path, line, EXPECT_LISTED, message));
+    }
+    for (key, row) in &rows {
+        if !listed.contains_key(key) {
+            let (file, kind) = key;
+            let message =
+                format!("no `{kind}` suppression in {} remains; delete its row", file.display());
+            violations.push(Violation::new(path, row.line, EXPECT_LISTED, message));
+        }
+    }
+    Ok(violations)
+}
+
+/// One row of the budget file below its first line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BudgetRow {
+    /// The row's 1-based line in the file.
+    line: u32,
+    /// The suppressions of its file and kind that it allows, at least 1.
+    allowed: u32,
+}
+
+/// The rows of the budget file `text` below its first line, by file and kind, and a violation
+/// for each line that is no row or repeats one; of a repeated row, the first is read.
+fn budget_rows(text: &str) -> (BTreeMap<(PathBuf, String), BudgetRow>, Vec<Violation>) {
+    let path = Path::new(EXPECT_BUDGET_FILE);
+    let mut rows = BTreeMap::new();
+    let mut violations = Vec::new();
+    for (index, row) in text.lines().enumerate().skip(1) {
+        let line = u32::try_from(index + 1).expect("the budget file has fewer than 2^32 lines");
+        let mut fields = row.split_whitespace();
+        let parsed = match (fields.next(), fields.next(), fields.next(), fields.next()) {
+            (Some(file), Some(kind), Some(count), None) => count
+                .parse::<u32>()
+                .ok()
+                .filter(|allowed| *allowed > 0)
+                .map(|allowed| ((PathBuf::from(file), kind.to_owned()), allowed)),
+            _ => None,
+        };
+        let message = match parsed {
+            None => {
+                "a row of the budget file reads `<path> <kind> <count>`, with a count of at \
+                     least 1, such as `xtask/src/main.rs clippy::exit 1`"
+            }
+            Some((key, allowed)) => match rows.entry(key) {
+                btree_map::Entry::Vacant(vacant) => {
+                    let inserted = vacant.insert(BudgetRow { line, allowed });
+                    assert_eq!(inserted.line, line, "a new row is read from its own line");
+                    continue;
+                }
+                btree_map::Entry::Occupied(_) => {
+                    "this row repeats an earlier row's path and kind, which is the one read; \
+                     merge them"
+                }
+            },
+        };
+        violations.push(Violation::new(path, line, EXPECT_LISTED, message));
+    }
+    (rows, violations)
 }
 
 /// Bazel's module lockfile, relative to the root (ADR-20261204-1031).
@@ -849,14 +1003,19 @@ fn declared_modules(text: &str, directory: &Path) -> Vec<(String, PathBuf)> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use super::{
-        Tally, check_expect_budget, crate_root, density_violations, is_snapshot_draft,
-        suppression_count,
+        Suppression, Tally, check_expect_budget, check_expect_listed, crate_root,
+        density_violations, is_snapshot_draft, suppressions,
     };
     use crate::tidy::AssertionStats;
     use crate::tidy::scratch::Scratch;
+
+    /// The number of suppressions in `text`.
+    fn suppression_count(text: &str) -> usize {
+        suppressions(text).len()
+    }
 
     // Goal: suppressions are counted as tokens: plain, inner, inside `cfg_attr`, several in one
     // attribute, and inside a macro body.
@@ -1034,10 +1193,15 @@ mod tests {
     fn tally_sums_per_crate() {
         let mut tally = Tally::new();
         let stats = AssertionStats { functions: 1, assertions: 1 };
-        tally.add(Path::new("crates/a/src/lib.rs"), 1, stats);
-        tally.add(Path::new("crates/a/src/b.rs"), 0, stats);
-        tally.add(Path::new("xtask/src/main.rs"), 2, stats);
-        assert_eq!(tally.suppression_count, 3);
+        let found_at = |line: u32, kind: &str| Suppression { line, kind: kind.to_owned() };
+        tally.add(Path::new("crates/a/src/lib.rs"), &[found_at(1, "dead_code")], stats);
+        tally.add(Path::new("crates/a/src/b.rs"), &[], stats);
+        let main = [found_at(2, "dead_code"), found_at(5, "gamma"), found_at(7, "gamma")];
+        tally.add(Path::new("xtask/src/main.rs"), &main, stats);
+        assert_eq!(tally.suppression_count, 4);
+        assert_eq!(tally.listed.len(), 3, "by file and kind");
+        let gamma = (Path::new("xtask/src/main.rs").to_path_buf(), "gamma".to_owned());
+        assert_eq!(tally.listed.get(&gamma), Some(&vec![5, 7]), "with their lines");
         let expected = AssertionStats { functions: 2, assertions: 2 };
         assert_eq!(tally.stats_by_crate.get(Path::new("crates/a")), Some(&expected));
         assert_eq!(tally.stats_by_crate.len(), 1, "tooling has no density requirement");
@@ -1061,6 +1225,71 @@ mod tests {
         assert_eq!(rules(0), ["expect-budget"], "one fewer ratchets the budget down");
         scratch.write(super::EXPECT_BUDGET_FILE, "many\n");
         assert_eq!(rules(1), ["expect-budget"], "the budget must be a number");
+        scratch.write(super::EXPECT_BUDGET_FILE, "1\nxtask/src/main.rs dead_code 1\n");
+        assert_eq!(rules(1), Vec::<&str>::new(), "the total is the first line, rows follow");
+    }
+
+    // Goal: an `expect`'s kind is the lints it names, without spaces and without its reason,
+    // and a cargo-gamma directive's is `gamma`.
+    #[test]
+    fn suppressions_are_named_by_kind() {
+        let kinds = |text: &str| -> Vec<String> {
+            suppressions(text).into_iter().map(|suppression| suppression.kind).collect()
+        };
+        let lint = "#[expect(clippy :: min_ident_chars, reason = \"x\")]\nfn a() {}";
+        assert_eq!(kinds(lint), ["clippy::min_ident_chars"], "a path, without spaces");
+        assert_eq!(kinds("#[expect(dead_code, unused)]"), ["dead_code,unused"], "two lints");
+        assert_eq!(kinds("#[expect(reason = \"x\")]"), ["expect"], "no lint");
+        let gamma = "// #[gamma::skip(reason = \"x\")]\n#[expect(dead_code)]\nfn a() {}";
+        assert_eq!(kinds(gamma), ["gamma", "dead_code"], "directives first, then expects");
+        let lines: Vec<u32> = suppressions(gamma).iter().map(|found| found.line).collect();
+        assert_eq!(lines, [1, 2], "each with its line");
+    }
+
+    // Goal: every file's suppressions of each kind equal its row: a swapped suppression, one
+    // that moves to another file or lint and keeps the total, is reported at its own file and
+    // line, and on the row it left; a count above or below its row, a line that is no row,
+    // and a repeated row are reported on the budget file's lines, and of a repeated row the
+    // first is read.
+    #[test]
+    fn each_suppression_is_listed() {
+        let scratch = Scratch::new("expect-listed");
+        let budget_file = super::EXPECT_BUDGET_FILE;
+        let reported = |budget: &str, found: &[(&str, &str, &[u32])]| -> Vec<String> {
+            scratch.write(budget_file, budget);
+            let listed = found
+                .iter()
+                .map(|(file, kind, lines)| {
+                    ((PathBuf::from(file), (*kind).to_owned()), lines.to_vec())
+                })
+                .collect();
+            let violations = check_expect_listed(scratch.root(), &listed).unwrap();
+            assert!(violations.iter().all(|violation| violation.rule == "expect-listed"));
+            violations
+                .iter()
+                .map(|violation| format!("{}:{}", violation.path.display(), violation.line))
+                .collect()
+        };
+        let row = |line: u32| format!("{budget_file}:{line}");
+        let budget = "2\ncrates/a/src/lib.rs dead_code 1\nxtask/src/main.rs gamma 1\n";
+        let gamma: (&str, &str, &[u32]) = ("xtask/src/main.rs", "gamma", &[4]);
+        let exact = [("crates/a/src/lib.rs", "dead_code", &[3][..]), gamma];
+        assert_eq!(reported(budget, &exact), Vec::<String>::new(), "every row matches");
+        let moved = [("crates/a/src/b.rs", "dead_code", &[7][..]), gamma];
+        assert_eq!(reported(budget, &moved), ["crates/a/src/b.rs:7".to_owned(), row(2)], "moved");
+        let swapped = [("crates/a/src/lib.rs", "unused", &[3, 9][..]), gamma];
+        let at_both = ["crates/a/src/lib.rs:3".to_owned(), "crates/a/src/lib.rs:9".to_owned()];
+        assert_eq!(reported(budget, &swapped), [&at_both[..], &[row(2)]].concat(), "swapped");
+        let more = [("crates/a/src/lib.rs", "dead_code", &[3, 9][..]), gamma];
+        assert_eq!(reported(budget, &more), [row(2)], "more than the row");
+        let fewer = "2\ncrates/a/src/lib.rs dead_code 2\nxtask/src/main.rs gamma 1\n";
+        assert_eq!(reported(fewer, &exact), [row(2)], "fewer than the row");
+        let broken = "2\ncrates/a/src/lib.rs dead_code 1\nxtask/src/main.rs gamma\n\n";
+        assert_eq!(reported(broken, &exact[..1]), [row(3), row(4)], "no count, an empty line");
+        let zero = "2\ncrates/a/src/lib.rs dead_code 0\n";
+        assert_eq!(reported(zero, &[]), [row(2)], "a count of zero is no row");
+        let repeated = "2\ncrates/a/src/lib.rs dead_code 1\ncrates/a/src/lib.rs dead_code 2\n";
+        assert_eq!(reported(repeated, &exact[..1]), [row(3)], "the first copy is read");
     }
 
     // Goal: the lockfile's recorded digests must match the files: no lockfile and a current
