@@ -35,10 +35,10 @@ pub struct LocalLaxFriedrichs;
 impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
     fn flux(left: E::Primitive, right: E::Primitive, parameters: &E::Parameters) -> E::Conserved {
         let speeds = E::signal_speeds(left, right, parameters);
-        debug_assert!(speeds.slowest.is_finite(), "the fan's slowest bound must be finite");
-        debug_assert!(speeds.fastest.is_finite(), "the fan's fastest bound must be finite");
-        debug_assert!(speeds.slowest <= speeds.fastest, "the fan's bounds must be ordered");
-        let speed = math::max(speeds.slowest.abs(), speeds.fastest.abs());
+        debug_assert!(speeds.lower.is_finite(), "the fan's lower bound must be finite");
+        debug_assert!(speeds.upper.is_finite(), "the fan's upper bound must be finite");
+        debug_assert!(speeds.lower <= speeds.upper, "the fan's bounds must be ordered");
+        let speed = math::max(speeds.lower.abs(), speeds.upper.abs());
         debug_assert!(
             speed >= E::signal_speed_max(left, parameters),
             "the LLF speed must bound the left state's signal speed",
@@ -226,10 +226,10 @@ mod tests {
     #[test]
     fn llf_speed_is_the_larger_magnitude_of_the_bounds() {
         let fans = [
-            (SignalSpeeds { slowest: 2.0, fastest: 5.0 }, 2.0, 0.5),
-            (SignalSpeeds { slowest: -2.0, fastest: 5.0 }, 2.0, 0.5),
-            (SignalSpeeds { slowest: -5.0, fastest: -2.0 }, -2.0, -5.5),
-            (SignalSpeeds { slowest: -5.0, fastest: 2.0 }, -2.0, -5.5),
+            (SignalSpeeds { lower: 2.0, upper: 5.0 }, 2.0, 0.5),
+            (SignalSpeeds { lower: -2.0, upper: 5.0 }, 2.0, 0.5),
+            (SignalSpeeds { lower: -5.0, upper: -2.0 }, -2.0, -5.5),
+            (SignalSpeeds { lower: -5.0, upper: 2.0 }, -2.0, -5.5),
         ];
         for (speeds, speed, expected) in fans {
             let flux = misreported_flux(Face { left: 1.0, right: 2.0 }, speed, speeds);
@@ -246,7 +246,7 @@ mod tests {
         let flux = misreported_flux(
             Face { left: 3.0, right: 1.0 },
             2.0,
-            SignalSpeeds { slowest: -4.0, fastest: 4.0 },
+            SignalSpeeds { lower: -4.0, upper: 4.0 },
         );
         unreachable!("LLF must panic, not return {flux}");
     }
@@ -259,7 +259,7 @@ mod tests {
         let flux = misreported_flux(
             Face { left: 1.0, right: 3.0 },
             2.0,
-            SignalSpeeds { slowest: -4.0, fastest: 4.0 },
+            SignalSpeeds { lower: -4.0, upper: 4.0 },
         );
         unreachable!("LLF must panic, not return {flux}");
     }
@@ -271,12 +271,12 @@ mod tests {
         let exact = misreported_flux(
             Face { left: 1.0, right: 1.0 },
             2.0,
-            SignalSpeeds { slowest: 2.0, fastest: 2.0 },
+            SignalSpeeds { lower: 2.0, upper: 2.0 },
         );
         let wider = misreported_flux(
             Face { left: 1.0, right: 1.0 },
             2.0,
-            SignalSpeeds { slowest: -3.0, fastest: 2.0 },
+            SignalSpeeds { lower: -3.0, upper: 2.0 },
         );
         assert_eq!(exact.to_bits(), 2.0_f64.to_bits(), "bounds equal to the speed");
         assert_eq!(wider.to_bits(), 2.0_f64.to_bits(), "bounds wider than the speed");
@@ -290,7 +290,7 @@ mod tests {
         let flux = misreported_flux(
             Face { left: 1.0, right: 1.0 },
             2.0,
-            SignalSpeeds { slowest: 3.0, fastest: 2.0 },
+            SignalSpeeds { lower: 3.0, upper: 2.0 },
         );
         unreachable!("LLF must panic, not return {flux}");
     }
@@ -298,9 +298,9 @@ mod tests {
     // Goal: an infinite bound is rejected at the face (checked builds). It would pass both
     // checks against the states' bounds, and LLF would then return NaN or an infinite flux.
     #[test]
-    #[should_panic(expected = "the fan's fastest bound must be finite")]
+    #[should_panic(expected = "the fan's upper bound must be finite")]
     fn an_infinite_bound_is_rejected() {
-        let speeds = SignalSpeeds { slowest: -2.0, fastest: f64::INFINITY };
+        let speeds = SignalSpeeds { lower: -2.0, upper: f64::INFINITY };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
         unreachable!("LLF must panic, not return {flux}");
     }
@@ -310,32 +310,32 @@ mod tests {
     // order. A build without debug checks still panics, in `math::max`, whose assertion that its
     // arguments are finite always runs.
     #[test]
-    #[should_panic(expected = "the fan's slowest bound must be finite")]
+    #[should_panic(expected = "the fan's lower bound must be finite")]
     fn a_nan_bound_is_rejected() {
-        let speeds = SignalSpeeds { slowest: f64::NAN, fastest: 3.0 };
+        let speeds = SignalSpeeds { lower: f64::NAN, upper: 3.0 };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
         unreachable!("LLF must panic, not return {flux}");
     }
 
-    // Goal: the slowest bound's check rejects an infinite bound too, not only NaN (checked
-    // builds). An infinite slowest bound passes the ordering check and both checks against the
+    // Goal: the lower bound's check rejects an infinite bound too, not only NaN (checked
+    // builds). An infinite lower bound passes the ordering check and both checks against the
     // states' bounds, so a check that rejects only NaN would let LLF return NaN or an infinite
     // flux.
     #[test]
-    #[should_panic(expected = "the fan's slowest bound must be finite")]
-    fn an_infinite_slowest_bound_is_rejected() {
-        let speeds = SignalSpeeds { slowest: f64::NEG_INFINITY, fastest: 3.0 };
+    #[should_panic(expected = "the fan's lower bound must be finite")]
+    fn an_infinite_lower_bound_is_rejected() {
+        let speeds = SignalSpeeds { lower: f64::NEG_INFINITY, upper: 3.0 };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
         unreachable!("LLF must panic, not return {flux}");
     }
 
-    // Goal: the fastest bound's check rejects NaN too, not only infinity (checked builds). With a
-    // check that rejects only infinity, a NaN fastest bound would fail the ordering check instead,
+    // Goal: the upper bound's check rejects NaN too, not only infinity (checked builds). With a
+    // check that rejects only infinity, a NaN upper bound would fail the ordering check instead,
     // with a message about the order.
     #[test]
-    #[should_panic(expected = "the fan's fastest bound must be finite")]
-    fn a_nan_fastest_bound_is_rejected() {
-        let speeds = SignalSpeeds { slowest: -2.0, fastest: f64::NAN };
+    #[should_panic(expected = "the fan's upper bound must be finite")]
+    fn a_nan_upper_bound_is_rejected() {
+        let speeds = SignalSpeeds { lower: -2.0, upper: f64::NAN };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
         unreachable!("LLF must panic, not return {flux}");
     }
