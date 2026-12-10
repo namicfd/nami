@@ -588,7 +588,7 @@ pub const RULES: &[Rule] = &[
         identifier: "expect-budget",
         kind: RuleKind::Workspace,
         summary: "The number of suppressions, `expect(...)` lint suppressions and cargo-gamma \
-                  directives, equals `xtask/expect-budget.txt`.",
+                  directives, equals the first line of `xtask/expect-budget.txt`.",
         detail: "Counted on tokens, so that `cfg_attr` and macro bodies are included. A \
                  cargo-gamma directive is a path that starts with `gamma`, or `::gamma`, in an \
                  attribute, at any depth, or an attribute of a `//` comment that cargo-gamma \
@@ -601,6 +601,24 @@ pub const RULES: &[Rule] = &[
                  counts every directive that cargo-gamma reads, and a few paths it ignores, \
                  such as `#[cfg(gamma)]` and `gamma::value(..)`. Not read: doc comments, `///` \
                  and `//!`, and block comments, which cargo-gamma does not read either.",
+        reference: "ADR-0006, ADR-20261204-1926",
+    },
+    Rule {
+        identifier: "expect-listed",
+        kind: RuleKind::Workspace,
+        summary: "Each file's suppressions of each kind equal a row of \
+                  `xtask/expect-budget.txt`, `<path> <kind> <count>`, below its total.",
+        detail: "Counts what `expect-budget` counts, by file and kind. An `expect(..)`'s kind \
+                 is the lints it names, written without spaces and joined by `,`, such as \
+                 `clippy::min_ident_chars` or `dead_code,unused`, or `expect` if it names \
+                 none; a cargo-gamma directive's is `gamma`. A suppression that no row lists \
+                 is reported at its own file and line. On the budget file, at the row's line: \
+                 a count above or below its row, a row whose file and kind hold none, a line \
+                 that is no row, and a row that repeats another, of which the first is read. \
+                 So a suppression that takes the place \
+                 of another, in another file or of another lint, keeps the total but fails \
+                 here. Two of one file and kind are one row, so a swap between two places of \
+                 the same lint in the same file is not seen.",
         reference: "ADR-0006, ADR-20261204-1926",
     },
     Rule {
