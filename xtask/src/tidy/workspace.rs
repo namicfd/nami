@@ -415,7 +415,7 @@ pub(crate) fn gamma_variable_violations(path: &Path, source: &Lexed<'_>) -> Vec<
 /// or `#![doc = "..."]`: its text is the literal that makes up the attribute with `doc` and `=`
 /// and nothing else. So doc comments are not read, as other comments are not, and neither is
 /// such an attribute written out; a `doc = ".."` anywhere else, such as in a `let`, is read.
-/// A set, since every token of the file is looked up in it.
+/// A set, in which each token that names a variable is looked up.
 fn doc_texts(sequences: &[Vec<TokenTree>]) -> BTreeSet<(usize, usize)> {
     let mut found = Vec::new();
     for sequence in sequences {
