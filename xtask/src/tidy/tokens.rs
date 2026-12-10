@@ -65,8 +65,10 @@ use syn::{BinOp, Expr, Lit, UnOp};
 
 use super::Violation;
 
-/// Upper bound on the rounds of the walk of [`sequences`], so it is bounded: one round for the
-/// stream, one for each token group in it, and one that finds none left.
+/// Upper bound on the rounds of these walks, so that each ends. In [`sequences`], one round
+/// reads the stream, one each token group in it, and one finds none left. In the
+/// `visit_item_use` of [`AliasFinder`] and of [`Dictation`], a round reads one part of a `use`
+/// item's tree; in [`unrolled_repetitions`], a token, a repetition or the end of a group.
 const TOKEN_GROUPS_MAX: u32 = 4_000_000;
 
 /// Every token sequence in `stream`: the stream itself and the content of every group inside
@@ -1197,8 +1199,8 @@ fn unrolled_repetitions(arguments: &TokenStream) -> String {
         }
     }
     panic!(
-        "more than {TOKEN_GROUPS_MAX} steps, a token or the end of a group each, in the \
-         arguments of an `assert!` or a `debug_assert!`"
+        "more than {TOKEN_GROUPS_MAX} steps, a token, a repetition or the end of a group each, \
+         in the arguments of an `assert!` or a `debug_assert!`"
     );
 }
 
@@ -2995,8 +2997,9 @@ mod tests {
     }
 
     // Goal: [`sequences`] walks in `TOKEN_GROUPS_MAX` rounds: a stream of one sequence fewer
-    // is read, and one of that many panics. It builds just under four million empty groups:
-    // about a second, and 700 MB at its peak.
+    // is read, and one of that many panics. Only this test kills the mutants that move the
+    // bound that `sequences` passes, `TOKEN_GROUPS_MAX - 1` and `TOKEN_GROUPS_MAX + 1`. It
+    // builds just under four million empty groups: about a second, and 700 MB at its peak.
     #[test]
     fn sequences_stop_at_the_token_groups_bound() {
         let group = || TokenTree::Group(Group::new(Delimiter::Parenthesis, TokenStream::new()));

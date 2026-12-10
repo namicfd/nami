@@ -3288,7 +3288,8 @@ mod tests {
     }
 
     // Goal: every way of naming `libm` is rejected outside `kernels::math`: a call, a type, a
-    // `use` in each form, an `extern crate`, and a call inside macro arguments.
+    // `use` in each form, an `extern crate`, a call inside macro arguments, and a macro called by
+    // a `libm` path.
     #[test]
     fn direct_libm_ban_fires() {
         let fires = [
