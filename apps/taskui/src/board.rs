@@ -185,3 +185,25 @@ pub fn state_name(state: &State) -> &'static str {
         State::Blocked(_) => "blocked",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Board, Rect};
+
+    // Goal: each label sits at its place. The lanes stand 16 pixels in from the window's left
+    // and top edges and 16 apart, each 260 wide under a heading 28 high; a lane's cards follow
+    // 8 below its heading, 48 high and 8 apart. Method: pin the numbers of the first three
+    // lanes and rows, which the other tests read from these same functions.
+    #[test]
+    fn labels_sit_at_their_places() {
+        let heading = Rect { left: 16, top: 16, width: 260, height: 28 };
+        assert_eq!(Board::heading(0), heading, "lane 0's heading");
+        for (lane, left) in [(0, 16), (1, 292), (2, 568)] {
+            assert_eq!(Board::heading(lane), Rect { left, ..heading }, "lane {lane}'s heading");
+            for (row, top) in [(0, 52), (1, 108), (2, 164)] {
+                let card = Rect { left, top, width: 260, height: 48 };
+                assert_eq!(Board::card(lane, row), card, "lane {lane}'s card {row}");
+            }
+        }
+    }
+}

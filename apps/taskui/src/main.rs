@@ -10,15 +10,13 @@ use taskui::board;
 use taskui::headless::{WINDOW, is_one_colour, render};
 
 fn main() -> ExitCode {
-    let arguments: Vec<String> = env::args().skip(1).collect();
-    let [output] = arguments.as_slice() else {
-        eprintln!("usage: taskui <png>: renders the fixed board to that PNG file");
-        return ExitCode::FAILURE;
+    let output = match taskui::output_path(env::args()) {
+        Ok(output) => output,
+        Err(usage) => {
+            eprintln!("{usage}");
+            return ExitCode::FAILURE;
+        }
     };
-    if output.is_empty() {
-        eprintln!("usage: taskui <png>: the PNG path is empty");
-        return ExitCode::FAILURE;
-    }
     let shot = match render(&board::fixed(), WINDOW) {
         Ok(shot) => shot,
         Err(error) => {
@@ -30,7 +28,7 @@ fn main() -> ExitCode {
         eprintln!("taskui: the board rendered as one colour: nothing was drawn");
         return ExitCode::FAILURE;
     }
-    if let Err(error) = shot.image.save(output) {
+    if let Err(error) = shot.image.save(&output) {
         eprintln!("taskui: cannot write {output}: {error}");
         return ExitCode::FAILURE;
     }
