@@ -14,7 +14,10 @@ use kernels::reconstruct::DonorCell;
 use kernels::riemann::LocalLaxFriedrichs;
 use kernels::system::{EquationSystem, SignalSpeeds, WaveSpeedBounds};
 use mesh::block::BlockMut;
-use solver::cli::{KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Status, VariableNames, execute};
+use solver::cli::{
+    FileSystem, KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Outlets, Status, VariableNames,
+    execute,
+};
 use solver::config::{Config, Key, Kind};
 use solver::output::{self, Output};
 use solver::problem::{AdvectionDonorCellLlf, Combination, Problem, SystemOf, Variables};
@@ -261,7 +264,11 @@ where
 {
     let mut report = Vec::new();
     let mut errors = Vec::new();
-    let status = execute(problem, arguments, &mut report, &mut errors);
+    let status = execute(
+        problem,
+        arguments,
+        Outlets { report: &mut report, errors: &mut errors, disk: FileSystem },
+    );
     assert_eq!(
         status == Status::Failure,
         !errors.is_empty(),
