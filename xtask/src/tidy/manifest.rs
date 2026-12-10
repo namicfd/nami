@@ -1339,6 +1339,7 @@ fn read_string(tokens: &mut BuildTokens, end: u32) -> Result<(), BuildProblem> {
 /// Reads a list of string literals, `[` to `]`, with an optional trailing comma: a `]` closes
 /// it anywhere, a string belongs after the `[` or a `,`, and a `,` after a string.
 fn read_string_list(tokens: &mut BuildTokens, end: u32) -> Result<(), BuildProblem> {
+    assert!(end >= 1, "lines count from one");
     expect_token(tokens, &BuildToken::Mark('['), end)?;
     // What a message names as belonging next: `]` after a string, though a `,` belongs there
     // too, else a string.
@@ -1352,6 +1353,7 @@ fn read_string_list(tokens: &mut BuildTokens, end: u32) -> Result<(), BuildProbl
             BuildToken::Text(_) if !after_string => {}
             BuildToken::Mark(',') if after_string => {}
             BuildToken::Name(_) | BuildToken::Text(_) | BuildToken::Mark(_) => {
+                assert!(line <= end, "no token lies after the last token's line");
                 return Err((
                     line,
                     format!("{} where {} belongs", describe(&token), wanted(after_string)),

@@ -575,13 +575,16 @@ fn command_candidates(words: &[&str]) -> Vec<String> {
 
 /// Every reading of `words` without its leading `VAR=value` words and wrappers ([`WRAPPERS`]),
 /// however they nest. A wrapper's options are read as [`after_options`] reads a runner's, so
-/// `env -u NAME cargo clippy` runs `cargo clippy`. A wrapper with no words after it runs
-/// nothing, so it gives no reading.
+/// `env -u NAME cargo clippy` runs `cargo clippy`. Where a wrapper's own words end the
+/// command, that reading of it gives none: `timeout 5` and `rustup run nightly` give no
+/// reading, though `timeout -s KILL 5` gives `5`, read as if `-s` took no value and `KILL`
+/// were the duration. An empty command gives none either; a command of assignments alone, such
+/// as `A=1` or `env A=1`, gives the empty one.
 fn unwrapped<'w, 'a>(words: &'w [&'a str]) -> Vec<&'w [&'a str]> {
     let is_assignment = |word: &&str| word.contains('=') && !word.starts_with('-');
     // Every reading is a tail of `words`, so its length names it, and a wrapper's command is a
-    // shorter tail than the wrapper's: one pass from the longest tail reads each tail that
-    // `words` or a wrapper reaches, once.
+    // shorter tail than the wrapper's: one pass from the longest tail reads each non-empty tail
+    // that `words` or a wrapper reaches, once. The pass never visits the empty tail.
     let mut reached = vec![words.len()];
     let mut readings = Vec::new();
     for (start, _) in words.iter().enumerate() {
@@ -592,12 +595,19 @@ fn unwrapped<'w, 'a>(words: &'w [&'a str]) -> Vec<&'w [&'a str]> {
         let assignments = tail.iter().take_while(|word| is_assignment(word)).count();
         let rest = tail.get(assignments..).unwrap_or_default();
         match wrapped(rest) {
-            Some(inner_commands) => reached.extend(inner_commands.iter().map(|inner| inner.len())),
+            Some(inner_commands) => {
+                let lengths = inner_commands.iter().map(|inner| inner.len());
+                assert!(
+                    lengths.clone().all(|length| length < tail.len()),
+                    "a wrapper's command is shorter: the pass reaches it later, unless it is empty"
+                );
+                reached.extend(lengths);
+            }
             None => readings.push(rest),
         }
     }
-    assert!(readings.iter().all(|reading| words.ends_with(reading)), "a reading is a tail");
-    assert!(readings.len() <= words.len(), "each tail is read once");
+    let longest_first = readings.is_sorted_by(|longer, shorter| longer.len() >= shorter.len());
+    assert!(longest_first, "the tails are read longest first");
     readings
 }
 
