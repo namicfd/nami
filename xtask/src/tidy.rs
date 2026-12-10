@@ -611,9 +611,9 @@ fn check_file(
     match FileKind::of_path(relative) {
         FileKind::RustSource => {
             (report.violations, report.stats) = check_rust_source(relative, text);
-            report.violations.extend(workspace::gamma_reason_violations(relative, text));
-            report.violations.extend(workspace::gamma_variable_violations(relative, text));
-            report.suppressions = workspace::suppressions(text);
+            let (gamma, suppressions) = workspace::rust_source_rules(relative, text);
+            report.violations.extend(gamma);
+            report.suppressions = suppressions;
         }
         FileKind::CrateManifest => {
             let crates = manifest::workspace_crates(root)?;
