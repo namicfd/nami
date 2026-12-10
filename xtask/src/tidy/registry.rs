@@ -1173,7 +1173,12 @@ pub const RULES: &[Rule] = &[
                  `NAMI_AGENT_PERMISSIONS` in \
                  its block `env:`; runs exactly one cargo command, a `cargo xtask` command that \
                  with those permissions is on the allow-list (`queue failed` with issues write, \
-                 ADR-20261205-1116); runs no program but the mint (`target/debug/agent-token`, \
+                 ADR-20261205-1116), named once among the step's words, and with `xtask` as \
+                 the second word of every `cargo` program, also inside `$(..)` and \
+                 backticks, whose `cargo xtask` commands are the allowed one alone, so that a \
+                 `cargo xtask` in an `echo`'s words or in another cargo program's arguments \
+                 does not make that program allowed; runs no program \
+                 but the mint (`target/debug/agent-token`, \
                  or `xtask/agent-token.sh`, a path that no file has, ADR-20261206-1451 point 5), \
                  `rm`, `export`, `trap` and `echo`, and no word `gh`, \
                  `curl` or `wget` after a separator or `/`; has no redirect; has a `trap` only \
@@ -1196,6 +1201,8 @@ pub const RULES: &[Rule] = &[
                  `''` outside an index shifts the literal quoting of the whole-`github` check \
                  (as in `github.ref != '' && toJSON(github)`); a `$(` or backtick inside double \
                  quotes is not a command start, so a `trap` or `export` there is not checked; \
+                 a word after a leading `$( )`, as in `$(echo) cargo run`, is read as an \
+                 argument, not a program; \
                  white space after an unclosed `[` is dropped to the end of the line, which \
                  hides `gh pr checkout` there; a `trap` or `export` in the token's step can \
                  still hand the token on through such forms, a quoted first word \

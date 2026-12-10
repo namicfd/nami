@@ -57,7 +57,7 @@ fn setup(name: &str, clones: u32) -> (PathBuf, Vec<PathBuf>, String) {
 }
 
 fn claimed(directory: &Path) -> Vec<String> {
-    let list = claims::list(directory, "origin").expect("list works");
+    let list = claims::list(claims::checkout(directory), "origin").expect("list works");
     list.claims.into_iter().map(|claim| format!("{}={}", claim.task, claim.holder)).collect()
 }
 
