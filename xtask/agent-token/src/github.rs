@@ -54,7 +54,7 @@ impl Github for Curl {
             .stderr(Stdio::inherit())
             .spawn()
             .map_err(|error| format!("curl does not start: {error}"))?;
-        let mut stdin = child.stdin.take().ok_or("curl has no stdin")?;
+        let mut stdin = child.stdin.take().expect("curl's stdin is piped, above");
         let written = stdin.write_all(authorization(call.bearer).as_bytes());
         drop(stdin);
         let output = child.wait_with_output().map_err(|error| format!("curl fails: {error}"))?;
