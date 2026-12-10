@@ -146,7 +146,7 @@ type Snapshot = (Vec<(Task, State)>, Vec<Claim>, Option<String>);
 /// a completed plan counts as passing.
 fn snapshot(root: &Path, remote: &str) -> Result<Snapshot, String> {
     let tasks = valid_tasks(root)?;
-    let found = claims::list(root, remote).map_err(|error| error.to_string())?;
+    let found = claims::list(claims::checkout(root), remote).map_err(|error| error.to_string())?;
     let all_states = states(&tasks, &found.claims);
     let active: Vec<(Task, State)> =
         tasks.into_iter().zip(all_states).filter(|(task, _)| task.active).collect();
@@ -1090,7 +1090,8 @@ mod tests {
             &ClaimCommit { task: "t", holder: &holder, parent: &head, environment: &identity },
         )
         .expect("t is free");
-        let listed = claims::list(&clone, "origin").expect("the claims can be read");
+        let listed =
+            claims::list(claims::checkout(&clone), "origin").expect("the claims can be read");
         let recorded: Vec<&str> = listed.claims.iter().map(|claim| claim.holder.as_str()).collect();
         assert_eq!(recorded, [format!("agent: bot\nsession: {session}")], "the claim records it");
 
