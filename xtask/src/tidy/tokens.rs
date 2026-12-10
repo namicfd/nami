@@ -30,9 +30,9 @@
 //! called through a path (`self::m!`), is not read; nor is an arm whose matcher nests a
 //! repetition in a repetition, after which no later arm is tried. A fragment other than
 //! `ident`, `tt`, `lifetime`, `literal`, `vis` and `block` is read up to the token that the
-//! matcher's next literal names, or to its group's end if a group or another fragment comes
-//! next, so a call that matches the arm only otherwise reads nothing. A `ty`, `path` or `pat`
-//! reads past that token inside `<` .. `>`, but an `expr` does not: one that holds it in a
+//! matcher's next literal names, never the `>` of `->`, or to its group's end if a group or another
+//! fragment comes next, so a call that matches the arm only otherwise reads nothing. A `ty`, `path`
+//! or `pat` reads past that token inside `<` .. `>`, but an `expr` does not: one that holds it in a
 //! turbofish or a closure's parameters, such as `|a, b| a + b` before a literal `,`, ends
 //! early, and its call reads nothing. A repetition takes every repeat that matches and gives
 //! none back, so a repeat of literal tokens before the same literal, `$(a)* a`, matches no
@@ -1487,8 +1487,8 @@ fn fragment_end(
             let generic = matches!(fragment, "ty" | "path" | "pat");
             let (mut end, mut depth) = (start, 0_u32);
             for _ in 0..call.len() {
-                let stop =
-                    depth == 0 && text(call.get(end)).is_some_and(|word| stops.contains(&word));
+                let stops_here = text(call.get(end)).is_some_and(|word| stops.contains(&word));
+                let stop = depth == 0 && stops_here && !is_arrow_head(call, end);
                 if stop || matches!(call.get(end), None | Some(Flat::Close)) {
                     break;
                 }
@@ -1513,20 +1513,28 @@ fn fragment_end(
 }
 
 /// The depth of `<` .. `>` in a type, a path or a pattern after the token at `index` of
-/// `call`, from `depth` before it: a `<` opens one, a `>` closes one, but not the `>` of `->`.
+/// `call`, from `depth` before it: a `<` opens one, a `>` closes one, but not the `>` of `->`
+/// ([`is_arrow_head`]).
 fn angle_depth(call: &[Flat], index: usize, depth: u32) -> u32 {
     let item = call.get(index);
-    let arrow = index.checked_sub(1).and_then(|previous| call.get(previous)).is_some_and(|flat| {
-        matches!(flat, Flat::Token(TokenTree::Punct(minus))
-            if minus.as_char() == '-' && minus.spacing() == Spacing::Joint)
-    });
     if is_flat_punct(item, '<') {
         depth + 1
-    } else if is_flat_punct(item, '>') && !arrow {
+    } else if is_flat_punct(item, '>') && !is_arrow_head(call, index) {
         depth.saturating_sub(1)
     } else {
         depth
     }
+}
+
+/// Whether the token at `index` of `call` is the `>` of an arrow `->`, which neither closes a
+/// `<` nor ends a fragment at a literal `>`.
+fn is_arrow_head(call: &[Flat], index: usize) -> bool {
+    let previous = index.checked_sub(1).and_then(|before| call.get(before));
+    let joined = previous.is_some_and(|flat| {
+        matches!(flat, Flat::Token(TokenTree::Punct(minus))
+            if minus.as_char() == '-' && minus.spacing() == Spacing::Joint)
+    });
+    joined && is_flat_punct(call.get(index), '>')
 }
 
 /// The index after a visibility that starts at `start` of `call`, `pub` with its group if it
@@ -2400,6 +2408,9 @@ mod tests {
         let arrow = "($t:ty, $n:ident) => { let $n: $t = f; };";
         let pointer = "fn(u8) -> Vec<u8>, buf";
         assert_eq!(passed(arrow, pointer), sited(Site::Binding, &["buf"]), "`->` closes nothing");
+        let inner = "(Vec<$t:ty>, $n:ident) => { let $n: Vec<$t> = f; };";
+        let returning = "Vec<fn() -> u8>, buf";
+        assert_eq!(passed(inner, returning), sited(Site::Binding, &["buf"]), "`->` stops nothing");
         let pairs = "($($k:ident = $v:expr),*) => { $( let $k = $v; )* };";
         assert_eq!(passed(pairs, "tmp = 1, buf = f(2, 3)"), sited(Site::Binding, &["tmp", "buf"]));
         let fields = "($($f:ident: $t:ty),*) => { struct S { $( $f: $t, )* } };";
