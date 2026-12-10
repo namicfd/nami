@@ -1165,7 +1165,10 @@ fn use_roots(tree: &UseTree) -> Vec<&Ident> {
             UseTree::Group(group) => pending.extend(&group.items),
         }
     }
-    panic!("a `use` item has {USE_TREES_MAX} or more subtrees, its whole tree included");
+    panic!(
+        "a `use` item has {USE_TREES_MAX} or more subtrees that no path segment leads to, its \
+         whole tree included"
+    );
 }
 
 /// True for `ignore` written without a reason.
@@ -1877,7 +1880,10 @@ fn is_float_type(written: &Type) -> bool {
                 && FLOAT_TYPES.iter().any(|float| path.path.is_ident(float)));
         }
     }
-    panic!("a type is wrapped in {FLOAT_WRAPPERS_MAX} or more references, arrays or parentheses");
+    panic!(
+        "a type is wrapped in {FLOAT_WRAPPERS_MAX} or more references, arrays, slices, parentheses \
+         or invisible groups"
+    );
 }
 
 /// True for `1.5`, `1e3` and `1.0_f32`, and for an integer with a float suffix such as `1f64`,

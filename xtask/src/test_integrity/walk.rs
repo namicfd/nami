@@ -41,8 +41,8 @@ pub(crate) struct Tree {
 ///
 /// # Errors
 ///
-/// When a directory cannot be read, or the tree holds [`DIRECTORIES_MAX`] or more of them, its
-/// root included.
+/// When a directory cannot be read, or the walk enters [`DIRECTORIES_MAX`] or more directories:
+/// the root and those below it, except the [`EXCLUDED`] ones, what lies under them, and links.
 pub(crate) fn walk(root: &Path) -> io::Result<Tree> {
     assert!(root.is_dir(), "the walk starts at a directory: {}", root.display());
     let mut tree = Tree::default();
@@ -76,7 +76,8 @@ pub(crate) fn walk(root: &Path) -> io::Result<Tree> {
         }
     }
     Err(io::Error::other(format!(
-        "the tree holds {DIRECTORIES_MAX} or more directories, its root included"
+        "the walk enters {DIRECTORIES_MAX} or more directories, the root included and the \
+         excluded ones and links left out"
     )))
 }
 
