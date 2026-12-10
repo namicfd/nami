@@ -92,8 +92,12 @@ impl Problem for Step {
 /// What a [`Faulty`] disk refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
-    /// A write to an output inside its length: a write of a block, since the header is written
-    /// at the end of the file, which is then sized for the blocks.
+    /// A write to an output at its end: a piece of the header, which is written at the end of
+    /// the file before the file is sized for the blocks.
+    OutputHeader,
+    /// Sizing an output for its blocks.
+    OutputLength,
+    /// A write to an output inside its length: a write of a block.
     OutputBlock,
     /// The flush of an output to the disk.
     OutputSync,
@@ -109,10 +113,14 @@ enum Fault {
     DiagnosticsSeek,
 }
 
+/// The faults in an output; the others are in the diagnostics file.
+const OUTPUT_FAULTS: [Fault; 4] =
+    [Fault::OutputHeader, Fault::OutputLength, Fault::OutputBlock, Fault::OutputSync];
+
 impl Fault {
     /// Whether the fault is in the diagnostics file, not in an output.
     fn in_diagnostics(self) -> bool {
-        !matches!(self, Self::OutputBlock | Self::OutputSync)
+        !OUTPUT_FAULTS.contains(&self)
     }
 }
 
@@ -181,12 +189,15 @@ impl Sink for FaultyFile {
         assert!(output, "only an output is written at a position");
         if position < self.file.metadata()?.len() {
             self.check(Fault::OutputBlock)?;
+        } else {
+            self.check(Fault::OutputHeader)?;
         }
         Sink::write_all_at(&self.file, bytes, position)
     }
 
     fn set_len(&self, length: u64) -> io::Result<()> {
         self.check(Fault::DiagnosticsLength)?;
+        self.check(Fault::OutputLength)?;
         Sink::set_len(&self.file, length)
     }
 
@@ -255,7 +266,7 @@ fn scratch(test: &str) -> Scratch {
 }
 
 /// Writes, in `directory`, a configuration of [`Step`] that runs to 1 with [`OUTPUTS`] outputs
-/// into `directory/outputs`, in 320 steps with a line of diagnostics after each, and returns
+/// into `directory/outputs`, in 322 steps with a line of diagnostics after each, and returns
 /// its path.
 fn configuration(directory: &Path) -> String {
     assert!(directory.is_absolute(), "a scratch directory: {}", directory.display());
@@ -301,24 +312,24 @@ fn refused_with(arguments: &[&str], fault: Fault, outputs: &Path, file: &str) ->
     (0..OUTPUTS).map(written).collect()
 }
 
-// Goal: a run whose output's block cannot be written, or whose output cannot be flushed to the
-// disk, stops at that output with one `ERROR` line that names its file, and writes no later
-// output.
+// Goal: a run whose output's header or block cannot be written, whose output cannot be sized,
+// or whose output cannot be flushed to the disk stops at that output with one `ERROR` line
+// that names its file, and writes no later output.
 #[test]
 fn a_refused_output_stops_the_run() {
     let directory = scratch("output");
     let path = configuration(&directory);
     let outputs = directory.join("outputs");
-    for fault in [Fault::OutputBlock, Fault::OutputSync] {
+    for fault in OUTPUT_FAULTS {
         let written = refused_with(&["run", &path], fault, &outputs, "output-00000.nami");
         assert_eq!(written, [true, false, false, false, false], "{fault:?}: the first only");
         fs::remove_dir_all(&outputs).expect("the outputs are removed");
     }
 }
 
-// Goal: a run whose line of diagnostics cannot be written stops at once with one `ERROR` line
-// that names the diagnostics file, and writes no later output: the end time's output is
-// missing.
+// Goal: a run whose diagnostics cannot be written stops once the lines fill the diagnostics'
+// buffer, which then spills, with one `ERROR` line that names the diagnostics file, and writes
+// no later output.
 #[test]
 fn a_refused_line_of_diagnostics_stops_the_run() {
     let directory = scratch("diagnostics-write");
@@ -326,8 +337,10 @@ fn a_refused_line_of_diagnostics_stops_the_run() {
     let outputs = directory.join("outputs");
     let written =
         refused_with(&["run", &path], Fault::DiagnosticsWrite, &outputs, DIAGNOSTICS_NAME);
-    assert_eq!(written.first(), Some(&true), "the run starts: {written:?}");
-    assert_eq!(written.last(), Some(&false), "and stops before its end: {written:?}");
+    // A line follows each of the 322 steps, and the outputs at 0.25 and 0.5 follow lines 81
+    // and 162. The first 81 lines fit in the 8 KiB buffer, which spills when line 82 is
+    // written.
+    assert_eq!(written, [true, true, false, false, false], "the run stops before 0.5");
 }
 
 // Goal: a run whose diagnostics cannot be flushed at its end fails with one `ERROR` line that
@@ -342,8 +355,8 @@ fn a_refused_flush_of_the_diagnostics_fails_the_run() {
     assert_eq!(written, [true; 5], "every output is written before the end's flush");
 }
 
-// Goal: a restart whose diagnostics file cannot be opened, cut to the lines it keeps or written
-// after them fails with one `ERROR` line that names the diagnostics file, and writes no output.
+// Goal: a restart whose diagnostics file cannot be opened, cut to the lines it keeps or sought
+// to their end fails with one `ERROR` line that names the diagnostics file, and writes no output.
 #[test]
 fn a_refused_diagnostics_file_fails_the_restart() {
     let directory = scratch("restart");

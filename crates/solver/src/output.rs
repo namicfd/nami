@@ -195,7 +195,8 @@ pub struct Moment {
     pub steps: u64,
 }
 
-/// What an output is written to: a [`File`], or a stand-in that a test makes refuse.
+/// What an output is written to, and what a run's diagnostics file is cut and flushed
+/// through: a [`File`], or a stand-in that a test makes refuse.
 pub trait Sink {
     /// Writes all of `bytes` at `position`, in bytes from the start.
     ///

@@ -424,14 +424,14 @@ where
     Errors: Write,
     Store: Disk,
 {
+    // `execute` checks the schema too, but a command line that is not UTF-8 never reaches it.
+    assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
+    assert!(schema_holds_cli_keys(P::SCHEMA), "a problem's schema lists CLI_KEYS");
     let arguments = arguments_after_program(raw);
     let read: Option<Vec<&str>> = arguments.iter().map(|argument| argument.to_str()).collect();
     if let Some(texts) = read {
-        assert_eq!(texts.len(), arguments.len(), "every argument is read as text");
         execute(problem, &texts, outlets)
     } else {
-        let garbled = arguments.iter().any(|argument| argument.to_str().is_none());
-        assert!(garbled, "only an argument that is not UTF-8 stops the reading");
         not_utf8(outlets.errors)
     }
 }
