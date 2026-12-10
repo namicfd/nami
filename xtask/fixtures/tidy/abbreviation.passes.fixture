@@ -1,6 +1,7 @@
 // path: xtask/src/example.rs
 //! Names written out. Names the code only uses (`cfg_attr`, `BufReader`) are not its to choose,
-//! and neither are the method and parameter names that a trait dictates (`buf` in `write`).
+//! and neither are the method and parameter names that a trait dictates (`buf` in `write`),
+//! nor a name that a macro call passes to a body that only uses it.
 
 use std::fs::File;
 use std::io::{self, BufReader, Write};
@@ -10,13 +11,19 @@ struct Reader {
     source: BufReader<File>,
 }
 
+macro_rules! length_of {
+    ($name:ident) => {
+        $name.len()
+    };
+}
+
 struct Sink {
     written: usize,
 }
 
 impl Write for Sink {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.written += buf.len();
+        self.written += length_of!(buf);
         Ok(buf.len())
     }
 
