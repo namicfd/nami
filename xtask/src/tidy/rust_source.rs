@@ -2284,19 +2284,14 @@ const QUALIFIERS: [(&str, &str); 11] = [
     ("total", "total"),
 ];
 
-/// The parameter names that a trait outside the tree dictates to its implementations and that
-/// `abbreviation` would report, by the last segment of the trait's path: `GlobalAlloc`'s `ptr`,
-/// `rand_core`'s `TryRng` and its `dst`, and `io::Write`'s `buf` (ADR-20261202-2241, point 1;
-/// clippy's `renamed_function_params`). Every other parameter of a trait's implementation is
-/// read like an inherent method's:
-/// - a trait declared in the tree has its parameter names read where it declares them, so an
-///   implementation that keeps a name is reported only if the trait's own name is;
-/// - a parameter that a trait declares as `_` or `_name` is named by the implementation, and clippy
-///   does not check that name;
-/// - syn's `Visit` and the conversions leave their parameters' names to the code (points 2 and 3).
+/// The parameter names that a trait outside the tree dictates and `abbreviation` would report,
+/// by the trait's last path segment (ADR-20261202-2241, point 1; clippy's
+/// `renamed_function_params`). Every other parameter of a trait's implementation is read: a
+/// trait in the tree has its own names read where it declares them, and one that a trait
+/// declares as `_` or `_name` is the implementation's to name, which clippy does not check.
 ///
-/// Known limit: a trait in the tree that has a row's name, such as a `Write` of its own, lets
-/// its implementations keep that row's parameter names.
+/// Known limit: a trait in the tree named like a row, such as a `Write` of its own, lets its
+/// implementations keep that row's names.
 const DICTATED_PARAMETERS: [(&str, &[&str]); 3] =
     [("GlobalAlloc", &["ptr"]), ("TryRng", &["dst"]), ("Write", &["buf"])];
 
@@ -2593,7 +2588,8 @@ impl NameFinder<'_> {
         for (index, parameter) in typed.enumerate() {
             let is_dictated = matches!(
                 &*parameter.pat,
-                syn::Pat::Ident(named) if dictated.iter().any(|name| named.ident == name)
+                syn::Pat::Ident(named)
+                    if named.subpat.is_none() && dictated.iter().any(|name| named.ident == name)
             );
             let chooser = if is_dictated { Chooser::Trait } else { Chooser::Code };
             self.declare_bindings(&parameter.pat, chooser);
@@ -4461,6 +4457,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(tooling(other).len(), 1, "a name other than the row's");
         let pattern = "impl Write for S { fn write(&mut self, (buf, tmp): (u8, u8)) {} }";
         assert_eq!(tooling(pattern).len(), 2, "a row's name only as the whole parameter");
+        let bound = "impl Write for S { fn write(&mut self, buf @ (tmp, b): (u8, u8)) {} }";
+        assert_eq!(tooling(bound).len(), 2, "and only as a plain name, without a subpattern");
         let shadowed = "impl GlobalAlloc for A { fn dealloc(&self, buf: *mut u8) {} }";
         assert_eq!(tooling(shadowed).len(), 1, "another trait's row");
         for (name, parameters) in super::DICTATED_PARAMETERS {
