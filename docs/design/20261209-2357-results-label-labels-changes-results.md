@@ -4,11 +4,12 @@
 - Deciders: maintainer
 - Amends: ADR-20261203-1937 (point 4's reading "which has not landed; until it does, the
   author applies the label"; the Enforcement bullet "The label itself"; the known gaps
-  "Nothing labels a pull request yet" and "Removing the label")
+  "Nothing labels a pull request yet" and "Removing the label"), ADR-0038 (the Enforcement
+  bullet "Determinism": "the planned `determinism-hash` job compares runs")
 - Summary: ADR-20261203-1937's passages on who applies `changes-results` now say what is true:
   `ci`'s job `results label` is built and labels every pull request that changes
   `crates/solver/determinism.txt`, and a label removed by hand stays removed until the next
-  push (#636).
+  push (#636). ADR-0038's "planned `determinism-hash` job" is built.
 
 ## Context
 
@@ -33,7 +34,8 @@ hand.
 
 The check compares with the pull request's own committed hashes, so it passes on a pull request
 that wrote its new hashes and cannot tell that the label was removed. Four passages of
-ADR-20261203-1937 no longer describe the tree.
+ADR-20261203-1937, and one of ADR-0038 that calls the check planned, no longer describe the
+tree.
 
 ## Decision
 
@@ -53,6 +55,10 @@ ADR-20261203-1937 no longer describe the tree.
    check of `determinism-hash`, which computes the hash itself, closes it", as "it stays open
    until the next push, whose `results label` run labels the pull request again; #636 tracks
    it". The maintainer accepted this gap on #634.
+5. **ADR-0038, Enforcement.** In the bullet "Determinism (ADR-0005)", read "the planned
+   `determinism-hash` job compares runs" as "the `determinism-hash` check, `cargo xtask
+   determinism` in the `gate`, compares runs (ADR-20261209-2357)". The rest of the bullet is
+   unchanged.
 
 ## Enforcement
 
@@ -65,7 +71,7 @@ ADR-20261203-1937 no longer describe the tree.
 
 ## Consequences
 
-- ADR-20261203-1937 describes the tree again. No rule changes: the label still holds the
+- ADR-20261203-1937 and ADR-0038 describe the tree again. No rule changes: the label still holds the
   reviewer app's approval, and a labelled pull request still waits for a code owner.
 - **Known gaps:** a label removed by hand, until the next push (point 4; #636).
 
