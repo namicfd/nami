@@ -1757,19 +1757,19 @@ fn token_line_problems(script: &[&str]) -> Vec<String> {
         value.starts_with("$(").then_some(name)
     });
     let mut problems = Vec::new();
-    let mut commands = 0_usize;
     for &line in &lines {
+        let before = problems.len();
         if line.contains('>') || line.contains('<') {
             problems.push(format!("a redirect in `{line}`"));
         }
-        for command in command_segments(line) {
-            commands += 1;
-            if let Some(problem) = builtin_problem(&command, token) {
+        let commands = command_segments(line);
+        for command in &commands {
+            if let Some(problem) = builtin_problem(command, token) {
                 problems.push(format!("{problem} in `{command}`"));
             }
         }
+        assert!(problems.len() <= before + 1 + commands.len(), "a redirect, a problem per command");
     }
-    assert!(problems.len() <= lines.len() + commands, "a redirect per line, a problem per command");
     assert!(lines.len() <= script.len(), "the lines are the script's");
     problems
 }
@@ -1917,13 +1917,21 @@ fn script_commands(script: &[&str]) -> Vec<(String, Vec<String>)> {
     programs.into_iter().zip(rests).collect()
 }
 
-/// Adds to `programs` what the shell `word` runs, given whether a command is `expecting` at
-/// its start: its first part, unless it is an assignment, and the start of each `$(..)` or
-/// backtick substitution in it. Sets `expecting` to whether a command may follow the word.
+/// Adds to `programs` the program that the shell `word` runs, if any, given whether a command
+/// is `expecting` at its start: one at most. Where none is expected, a program can start only
+/// inside the word's first `$(..)` or backtick substitution; an assignment `NAME=value` runs
+/// only what starts the substitution in its value. The openers at the start, `$(`, `(`, a
+/// backtick and `"`, are stripped, and the program is what is left, cut at its trailing `)`,
+/// backticks and `"`, so a substitution glued after a program stays part of it, as in
+/// `a$(b)`. Sets `expecting` to whether a command may follow the word.
 fn word_programs(word: &str, expecting: &mut bool, programs: &mut Vec<String>) {
     let count = programs.len();
     let mut rest = word;
-    for _ in 0..=word.len() {
+    // A `;` never ends a word: `script_commands` spaces each into a word of its own.
+    let closer = |character: char| ")`\"".contains(character);
+    // Each turn that does not return makes `rest` shorter by a character at least, and a turn
+    // on an empty `rest` returns at once.
+    for _ in word.chars() {
         let opened = rest
             .strip_prefix("$(")
             .or_else(|| rest.strip_prefix('('))
@@ -1937,13 +1945,17 @@ fn word_programs(word: &str, expecting: &mut bool, programs: &mut Vec<String>) {
                 None => return,
             },
             (true, None, None) => {
-                let program = rest.trim_end_matches([')', ';', '`', '"']);
+                let program = rest.trim_end_matches(closer);
                 if program.is_empty() {
                     return;
                 }
                 programs.push(program.to_owned());
-                *expecting = false;
-                rest = rest.get(program.len()..).unwrap_or_default();
+                // Only closers follow the program, and of them only a backtick may open a
+                // substitution, after which a command may follow.
+                *expecting = rest.strip_prefix(program).is_some_and(|after| after.contains('`'));
+                assert_eq!(programs.len(), count + 1, "the turn adds one program");
+                assert!(word.contains(program), "the program is part of the word");
+                return;
             }
             (false, _, _) => match substituted(rest) {
                 Some(inner) => {
@@ -1954,8 +1966,8 @@ fn word_programs(word: &str, expecting: &mut bool, programs: &mut Vec<String>) {
             },
         }
     }
-    assert!(programs.len() >= count, "programs are only added");
-    assert!(programs.len() <= count + word.len(), "at most one program per byte");
+    assert_eq!(programs.len(), count, "a turn that adds a program returns");
+    assert!(word.ends_with(rest), "the rest is the end of the word");
 }
 
 /// The text inside the first `$(..)` or backtick substitution that `text` opens, from its start,
@@ -3270,5 +3282,25 @@ mod tests {
         // open decides when a command may follow.
         assert_eq!(programs(&["echo X=$(a) b"]), ["echo", "a"]);
         assert_eq!(programs(&["X=$(Y=1 Z=$(a) b) c"]), ["a", "c"]);
+    }
+
+    // Goal: a program glued to a substitution, as in `a$(b)`, is one program, cut at its
+    // trailing closers; a backtick among those closers, right after the program or after
+    // another closer, lets a command follow, also after a program that ends in a character of
+    // more than one byte, and closers without a backtick do not; and in the step that mints the
+    // CI app's token, a comment line is no redirect, but a `#` after a command hides no redirect
+    // from the rest of its line.
+    #[test]
+    fn word_programs_read_glued_substitutions_and_comments_hold_no_redirect() {
+        let programs = |lines: &[&str]| super::script_programs(lines);
+        assert_eq!(programs(&["a$(b) c"]), ["a$(b"]);
+        assert_eq!(programs(&["a` b"]), ["a", "b"]);
+        assert_eq!(programs(&["a)` b"]), ["a", "b"]);
+        assert_eq!(programs(&["é` b"]), ["é", "b"]);
+        assert_eq!(programs(&["a\") b"]), ["a"]);
+        let problems = |line: &str| super::token_line_problems(&[line]);
+        assert_eq!(problems("# a > b < c"), Vec::<String>::new());
+        assert_eq!(problems("  # a > b"), Vec::<String>::new(), "a comment after spaces");
+        assert_eq!(problems("a # > b").len(), 1, "a comment after a command");
     }
 }
