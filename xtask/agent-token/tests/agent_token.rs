@@ -892,10 +892,14 @@ fn fake_curl(directory: &Path) -> PathBuf {
     bin
 }
 
-/// The agent-token binary that cargo, nextest and Bazel built for these tests.
+/// The agent-token binary built for these tests. Cargo and nextest name it in
+/// `CARGO_BIN_EXE_agent-token`; nextest and Bazel in `NEXTEST_BIN_EXE_agent_token`. Bazel sets
+/// only the second: a shell may drop a variable whose name has a `-`, as dash does, on the way
+/// through Bazel's test wrapper.
 fn binary() -> PathBuf {
     let binary = env::var_os("CARGO_BIN_EXE_agent-token")
-        .expect("nextest and Bazel set CARGO_BIN_EXE_agent-token when they run a test");
+        .or_else(|| env::var_os("NEXTEST_BIN_EXE_agent_token"))
+        .expect("cargo, nextest and Bazel name the binary when they run a test");
     absolute(binary).expect("the working directory exists")
 }
 
@@ -1007,7 +1011,11 @@ fn the_binary_refuses_when_curl_fails() {
 
 // Goal: a curl that exits without reading the bearer is a refusal, not a call made without it.
 // Method: a client ID of 100,000 bytes makes the JWT longer than a pipe holds, so the binary's
-// write to curl's stdin waits until curl exits, and then fails.
+// write to curl's stdin waits until curl exits, and then fails. This assumes a pipe of at most
+// 64 KiB, as on Linux with 4 KiB pages and on macOS: with 64 KiB pages a Linux pipe holds 1 MiB,
+// the write may finish before curl exits, and the test fails. No one size fits both: a JWT
+// over that 1 MiB needs an environment string over the 128 KiB (32 pages) that Linux allows
+// one with 4 KiB pages.
 #[test]
 fn the_binary_refuses_when_curl_reads_no_bearer() {
     let directory = scratch("binary-deaf");
