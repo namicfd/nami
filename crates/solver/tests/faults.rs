@@ -367,13 +367,13 @@ fn a_refused_diagnostics_file_fails_the_restart() {
 }
 
 // Goal: a problem binary's command line holds the program's name first, which the command
-// leaves out, and a command line with an argument that is not UTF-8 is refused with one
-// `ERROR` line.
+// leaves out, and a command line with an argument that is not UTF-8, beside others or alone,
+// is refused with one `ERROR` line.
 #[test]
 fn a_command_line_starts_with_the_program_s_name() {
     let directory = scratch("command-line");
     let path = configuration(&directory);
-    let line = |arguments: [OsString; 3]| {
+    let line = |arguments: Vec<OsString>| {
         let (mut report, mut errors) = (Vec::new(), Vec::new());
         let outlets = Outlets { report: &mut report, errors: &mut errors, disk: FileSystem };
         let status = command_line(Step, arguments.into_iter(), outlets);
@@ -381,13 +381,16 @@ fn a_command_line_starts_with_the_program_s_name() {
         (status, text(report), text(errors))
     };
     let program = OsString::from("step");
-    let check = [program.clone(), OsString::from("check"), OsString::from(&path)];
+    let check = vec![program.clone(), OsString::from("check"), OsString::from(&path)];
     let checked = line(check);
     assert_eq!((checked.0, checked.2.as_str()), (Status::Success, ""), "the check succeeds");
     assert_eq!(checked.1, format!("{path}: valid\n"), "and reports the configuration valid");
-    let garbled = [program, OsString::from("check"), OsString::from_vec(vec![b'a', 0xFF])];
-    let (status, report, errors) = line(garbled);
-    assert_eq!((status, report.as_str()), (Status::Failure, ""), "it fails without a report");
-    assert!(errors.starts_with("ERROR an argument is not UTF-8; usage: "), "{errors}");
-    assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+    let garbled = OsString::from_vec(vec![b'a', 0xFF]);
+    let mixed = vec![program.clone(), OsString::from("check"), garbled.clone()];
+    for arguments in [mixed, vec![program, garbled]] {
+        let (status, report, errors) = line(arguments);
+        assert_eq!((status, report.as_str()), (Status::Failure, ""), "it fails without a report");
+        assert!(errors.starts_with("ERROR an argument is not UTF-8; usage: "), "{errors}");
+        assert_eq!(errors.lines().count(), 1, "one line: {errors}");
+    }
 }
