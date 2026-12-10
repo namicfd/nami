@@ -144,7 +144,7 @@ pub(super) fn naming(path: &Path, scope: Scope, file: &syn::File) -> Vec<Violati
     for line in &finder.oversized {
         let message = format!(
             "this macro has an arm, or this call of a macro has tokens, too large for the \
-             naming rules to read: reading it takes more than {MACRO_TOKENS_MAX} steps, about \
+             naming rules to read: reading it takes {MACRO_TOKENS_MAX} steps or more, about \
              one per token; split it into smaller macros or calls (TIGER_STYLE.md, Naming)"
         );
         violations.push(Violation::new(path, *line, "abbreviation", message));
@@ -295,9 +295,11 @@ struct NameFinder<'file> {
     /// The type parameters of the enclosing `impl` block or trait, which its methods'
     /// parameters may name, each with whether a callback trait bounds it.
     impl_generics: Vec<(Ident, bool)>,
-    /// The lines of the macro calls with an arm too large to read, whose walk passes
-    /// [`MACRO_TOKENS_MAX`] steps, and of the calls with too many tokens to match against
-    /// their macro's arms.
+    /// The lines of the macro calls with an arm too large to read: its matcher's walk reaches
+    /// [`MACRO_TOKENS_MAX`] steps, or its body's walk passes them. And the lines of the calls of
+    /// a `macro_rules!` macro defined before them in the file that are too large to match
+    /// against its arms: their tokens, or the body of the arm they match, take that many steps
+    /// or more to read flat.
     oversized: Vec<u32>,
     /// The `macro_rules!` macros defined so far, whose calls may pass names to declare.
     macros: Vec<tokens::Definition>,

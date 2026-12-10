@@ -2543,7 +2543,8 @@ pub(super) fn match_arms(input: ParseStream<'_>) -> syn::Result<Vec<syn::Arm>> {
 /// Upper bound on the steps of the walks of [`without_metavariables`] and
 /// [`visibility_fragments`] over an arm's tokens: about one per token and one per group's end,
 /// one for a `$name` pair; and of [`flatten`]'s, for [`passed_names`], over a matcher, a call
-/// or a body. An arm or a call whose walk needs more is reported, not skipped.
+/// or a body. An arm or a call whose walk needs more is reported, not skipped, and so is one
+/// whose [`flatten`] or [`visibility_fragments`] walk needs exactly as many.
 pub(super) const MACRO_TOKENS_MAX: u32 = 100_000;
 
 /// A group of tokens that [`without_metavariables`] is rebuilding.
