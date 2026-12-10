@@ -316,18 +316,21 @@ pub const RULES: &[Rule] = &[
                  or a module of its name, so a path that starts at one names no alias: the \
                  function's, in a parameter's type, and the alias's own, in an alias's type, which \
                  names no parameter of the function. An alias is read only where nothing else can \
-                 take its name, as far as the file shows: it is the file's only alias of its name, \
-                 declared once; no `cfg` or `cfg_attr` is on it or on a module around it; no `use` \
-                 in the file brings in its name or a module's on its path, with a leading `::` or \
-                 without; no module around it or around the function holds a glob `use`; no other \
-                 item is at its path; and its module invokes no macro as an item and has no \
-                 attribute other than the compiler's or derive other than the standard library's. \
-                 No alias is read either for a `crate::` path, which the file may not be the root \
-                 of, or in a function inside a block, such as a function body or a constant's, or \
-                 in a macro's tokens. Anywhere else, the parameter is read as without aliases. \
-                 Reads free functions, inherent methods and a trait's own methods, in every crate \
-                 and in tests, `lints/ui/` included, but not the methods of an `impl Trait for \
-                 Type` block, whose trait chose the order. Reports the first callback that a later \
+                 take its name, as far as the file shows. Outside function bodies and its test \
+                 modules, those whose attributes are exactly `#[cfg(test)]` and doc comments, the \
+                 file holds no glob `use`, no `mod` item with an attribute other than a doc \
+                 comment, and no `use` of the alias's name or of a module's on its path, with a \
+                 leading `::` or without. There, the alias is the file's only alias of its name, \
+                 declared once, with no `cfg` or `cfg_attr`; no other item is at its path; and no \
+                 macro is invoked as an item, and no attribute other than the compiler's or derive \
+                 other than the standard library's is, in its module or in one around it. No alias \
+                 is read in a test module or through a path into one, either. No alias is read \
+                 either for a `crate::` path, which the file may not be the root of, or in a \
+                 function inside a block, such as a function body or a constant's, or in a macro's \
+                 tokens. Anywhere else, the parameter is read as without aliases. Reads free \
+                 functions, inherent methods and a trait's own methods, in every crate and in \
+                 tests, `lints/ui/` included, but not the methods of an `impl Trait for Type` \
+                 block, whose trait chose the order. Reports the first callback that a later \
                  parameter that is not a callback follows; several callbacks at the end are fine. \
                  Does not see a callback inside another type (`Vec<fn()>`), or behind a trait \
                  other than the three. Known limits, each of which reads the parameter as without \

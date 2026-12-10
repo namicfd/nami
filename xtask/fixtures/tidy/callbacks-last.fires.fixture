@@ -1,6 +1,6 @@
 // path: xtask/src/example.rs
 //! Callbacks before other parameters: an `impl Fn`, a `&dyn Fn`, a function pointer, a
-//! generic parameter bounded in a `where` clause, a trait's own generic parameter, an alias.
+//! generic parameter bounded in a `where` clause, and a trait's own generic parameter.
 
 fn apply(transform: impl Fn(u32) -> u32, value: u32) -> u32 {
     transform(value)
@@ -27,15 +27,8 @@ trait Solver<Flux: Fn(f64) -> f64> {
     fn step(&self, flux: Flux, dt: f64) -> f64;
 }
 
-type Visit = Box<dyn Fn(&str)>;
-
-fn walk(visit: Visit, names: &[&str]) {
-    for name in names {
-        visit(name);
-    }
-}
-
-// A callback before an alias that the rule does not read is reported too.
+// A callback before an alias that the rule does not read, in a file that may replace it, is
+// reported too.
 mod several {
     mod first {
         pub type Count = fn();
@@ -100,3 +93,31 @@ mod exclusive {
 
     fn run(callback: fn(), item: Step) {}
 }
+
+mod attributed {
+    #[my_attr]
+    mod outer {
+        pub mod inner {
+            pub type Step = fn();
+        }
+    }
+
+    fn run(callback: fn(), item: outer::inner::Step) {}
+}
+
+#[cfg(test)]
+#[macro_use]
+mod helpers {}
+
+type Hook = fn();
+
+fn hooked(callback: fn(), item: Hook) {}
+
+#[cfg(test)]
+mod checks {
+    pub type Probe = fn();
+
+    fn probed(callback: fn(), item: super::Hook) {}
+}
+
+fn probe(callback: fn(), item: checks::Probe) {}
