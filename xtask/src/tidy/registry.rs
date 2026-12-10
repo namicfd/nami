@@ -76,10 +76,12 @@ pub const RULES: &[Rule] = &[
                  except a name that a trait outside the tree dictates and that this rule would \
                  report: `ptr` in `std::alloc::GlobalAlloc` (or `core::`), `dst` in \
                  `rand_core::TryRng` (or `rsa::rand_core::`) and `buf` in `std::io::Write`. Such a \
-                 name is spared only where the `impl` names the trait's full path, or a name that \
-                 a `use` of exactly that path brings in, renamed or not, and the file declares no \
-                 item of the trait's name; a trait reached through `crate::`, `super::`, \
-                 `self::`, a module or a glob dictates nothing. A trait in the tree has its own \
+                 name is spared only where the `impl` writes the trait's full path, or names it \
+                 by a name that a `use` of exactly that path in the `impl`'s own module (not a \
+                 parent or sibling, nor a block) brings in, renamed or not, where that module \
+                 holds no glob `use` and the file declares no item of that name; a trait \
+                 reached through `crate::`, `super::`, `self::`, a module or a glob dictates \
+                 nothing. A trait in the tree has its own \
                  parameters read, and a parameter that a trait declares as `_` or `_name` is the \
                  code's to name. A \
                  pattern name that \

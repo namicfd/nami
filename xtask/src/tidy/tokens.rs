@@ -652,55 +652,71 @@ pub(super) const DICTATED_PARAMETERS: [(&str, &[&str]); 5] = [
 ];
 
 /// What a file shows of the traits that its `impl` blocks name, for `abbreviation`: the names
-/// that its `use` items bring in, each with the path it names, and the names of the items that
-/// it declares, at any depth, function bodies and test modules included.
+/// that its `use` items bring in, each with the module that holds the item and the path it
+/// names; the modules that hold a glob `use`; and the names of the items that the file declares,
+/// at any depth, function bodies and test modules included. A `use` inside a block, such as a
+/// function body, is not recorded.
 ///
-/// A row of [`DICTATED_PARAMETERS`] applies to an implementation only where the `impl` names
-/// the row's full path, or a name that a `use` of exactly that path brings in, renamed or not,
-/// and every `use` of that name in the file does; and where the file declares no item of the
-/// trait's name. Any other trait dictates nothing, and its implementations' parameters are
-/// read: one reached through `crate::`, `super::`, `self::`, a module (`io::Write`) or a glob,
-/// or declared in the file. A trait in the tree has its own parameter names read where it
-/// declares them, and one that it declares as `_` or `_name` is the implementation's to name,
-/// which clippy does not check. Known limit: an item that a macro call declares is not seen.
+/// A row of [`DICTATED_PARAMETERS`] spares an implementation's parameter only where either:
+/// - the `impl` writes the row's full path (`impl std::io::Write for S`); or
+/// - the `impl` names the trait by one name, outside any block, and its own module (not a parent or
+///   a sibling) holds a `use` of exactly the row's path that brings that name in, renamed or not,
+///   and every `use` there of that name agrees; that module holds no glob `use`; and the file
+///   declares no item of that name anywhere.
+///
+/// Anything else is read, such as a trait reached through `crate::`, `super::`, `self::`, a
+/// module (`io::Write`) or a glob, or one that the file declares. A trait in the tree has its
+/// own parameter names read where it declares them, and one that it declares as `_` or `_name`
+/// is the implementation's to name, which clippy does not check. Known limit: an item that a
+/// macro call declares is not seen.
 #[derive(Default)]
 pub(super) struct Dictation {
-    /// Each name that a `use` item brings in, with the path that it names.
-    uses: Vec<(String, String)>,
+    /// Each name that a `use` item outside a block brings in, with the module that holds the
+    /// item, outermost first, and the path that it names.
+    uses: Vec<(Vec<String>, String, String)>,
+    /// The modules that hold a glob `use`, outside a block.
+    globbed: BTreeSet<Vec<String>>,
     /// The names of the items that the file declares.
     declared: BTreeSet<String>,
+    /// The modules around the current item, inside the file, outermost first, or `None` inside
+    /// a block.
+    module: Option<Vec<String>>,
 }
 
 impl Dictation {
     /// The [`Dictation`] of `file`.
     pub(super) fn of_file(file: &syn::File) -> Self {
-        let mut dictation = Self::default();
+        let mut dictation = Self { module: Some(Vec::new()), ..Self::default() };
         dictation.visit_file(file);
+        assert_eq!(dictation.module, Some(Vec::new()), "every module entered was left");
         assert!(
-            dictation.uses.iter().all(|(local, path)| !local.is_empty() && !path.is_empty()),
+            dictation.uses.iter().all(|(_, local, path)| !local.is_empty() && !path.is_empty()),
             "every name that a `use` brings in has a path"
         );
         dictation
     }
 
-    /// The parameter names that the trait at `path`, which an `impl` block names, dictates.
-    pub(super) fn parameters(&self, path: &syn::Path) -> &'static [&'static str] {
+    /// The parameter names that the trait at `path` dictates, which an `impl` block names in
+    /// `module`, the modules around it inside the file, or `None` inside a block.
+    pub(super) fn parameters(
+        &self,
+        path: &syn::Path,
+        module: Option<&[String]>,
+    ) -> &'static [&'static str] {
         let segments: Vec<String> =
             path.segments.iter().map(|segment| segment.ident.to_string()).collect();
         assert!(!segments.is_empty(), "a trait's path has a segment");
-        if segments.last().is_some_and(|name| self.declared.contains(name)) {
-            return &[];
-        }
-        let full = match segments.as_slice() {
-            [name] => {
+        let full = match (segments.as_slice(), module) {
+            ([name], Some(own)) if !self.globbed.contains(own) && !self.declared.contains(name) => {
                 let mut paths = self
                     .uses
                     .iter()
-                    .filter(|(local, _path)| local == name)
-                    .map(|(_, target)| target);
+                    .filter(|(held, local, _path)| held == own && local == name)
+                    .map(|(_, _, target)| target);
                 let first = paths.next();
                 first.filter(|target| paths.all(|other| other == *target)).cloned()
             }
+            ([_name], _) => None,
             _ => Some(segments.join("::")),
         };
         let row = DICTATED_PARAMETERS.iter().find(|(row, _)| full.as_deref() == Some(*row));
@@ -709,7 +725,24 @@ impl Dictation {
 }
 
 impl<'ast> Visit<'ast> for Dictation {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        let name = node.ident.to_string();
+        self.module.iter_mut().for_each(|module| module.push(name.clone()));
+        visit::visit_item_mod(self, node);
+        let left = self.module.as_mut().map(Vec::pop);
+        assert!(left.is_none_or(|last| last == Some(name)), "the module entered is the one left");
+    }
+
+    fn visit_block(&mut self, node: &'ast syn::Block) {
+        let outer = self.module.take();
+        visit::visit_block(self, node);
+        self.module = outer;
+    }
+
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        let Some(module) = self.module.clone() else {
+            return;
+        };
         let mut pending = vec![(Vec::new(), &node.tree)];
         // Each tree pushed is a part of the item's tree, which has fewer parts than tokens.
         for _ in 0..TOKEN_GROUPS_MAX {
@@ -727,10 +760,13 @@ impl<'ast> Visit<'ast> for Dictation {
                 }
                 syn::UseTree::Name(named) => (&named.ident, &named.ident),
                 syn::UseTree::Rename(renamed) => (&renamed.rename, &renamed.ident),
-                syn::UseTree::Glob(_) => continue,
+                syn::UseTree::Glob(_) => {
+                    _ = self.globbed.insert(module.clone());
+                    continue;
+                }
             };
             let path = [prefix, vec![name.to_string()]].concat().join("::");
-            self.uses.push((local.to_string(), path));
+            self.uses.push((module.clone(), local.to_string(), path));
         }
         assert!(pending.is_empty(), "every part of a `use` item is read");
     }
@@ -3374,35 +3410,59 @@ mod tests {
         assert_eq!(passed("$x:ident => { fn $x() {} };", "tmp"), [], "a matcher that is no group");
     }
 
-    // Goal: a row of `DICTATED_PARAMETERS` applies only to a trait that the file reaches by the
-    // row's full path, written out or brought in by a `use` of exactly that path, and declares
-    // no item of the name of; any other trait dictates nothing.
+    // Goal: a row of `DICTATED_PARAMETERS` spares a trait's parameters only where the `impl`
+    // writes the row's full path, or names the trait by a name that its own module's `use` of
+    // exactly that path brings in, in a module without a glob `use`, in a file that declares
+    // no item of that name; any other trait dictates nothing.
     #[test]
     fn dictation_reads_the_trait_s_full_path() {
-        let dictated = |text: &str, written: &str| {
+        let dictated = |text: &str, written: &str, module: Option<&[&str]>| {
             let file = super::super::nesting::parse_file(text).expect("the case parses");
             let path = syn::parse_str::<syn::Path>(written).expect("the path parses");
-            super::Dictation::of_file(&file).parameters(&path).to_vec()
+            let held: Option<Vec<String>> =
+                module.map(|names| names.iter().map(ToString::to_string).collect());
+            super::Dictation::of_file(&file).parameters(&path, held.as_deref()).to_vec()
         };
+        let root: Option<&[&str]> = Some(&[]);
         let write = ["buf"];
-        assert_eq!(dictated("", "std::io::Write"), write, "the full path, written out");
-        assert_eq!(dictated("use std::io::Write;", "Write"), write, "a `use` of the path");
-        assert_eq!(dictated("use std::io::{self, Write};", "Write"), write, "in a group");
-        assert_eq!(dictated("use std::io::Write as W;", "W"), write, "renamed");
+        assert_eq!(dictated("", "std::io::Write", root), write, "the full path, written out");
+        assert_eq!(dictated("", "std::io::Write", None), write, "even inside a block");
+        let own_item = "trait Write {}";
+        assert_eq!(dictated(own_item, "std::io::Write", root), write, "whatever the file declares");
+        assert_eq!(dictated("use std::io::Write;", "Write", root), write, "a `use` of the path");
+        assert_eq!(dictated("use std::io::{self, Write};", "Write", root), write, "in a group");
+        assert_eq!(dictated("use std::io::Write as W;", "W", root), write, "renamed");
+        let inner = "mod a { use std::io::Write; }";
+        assert_eq!(dictated(inner, "Write", Some(&["a"])), write, "in the impl's own module");
+        let beside = "mod a { use std::io::Write; }\nmod b { use crate::log::*; }";
+        assert_eq!(dictated(beside, "Write", Some(&["a"])), write, "a glob in a sibling module");
         let try_rng = ["dst"];
-        assert_eq!(dictated("use rsa::rand_core::TryRng;", "TryRng"), try_rng, "a re-export");
+        let rng = "use rsa::rand_core::TryRng;";
+        assert_eq!(dictated(rng, "TryRng", root), try_rng, "a re-export");
         let none: [&str; 0] = [];
-        assert_eq!(dictated("", "Write"), none, "no `use`");
-        assert_eq!(dictated("use std::io;", "io::Write"), none, "through a module");
-        assert_eq!(dictated("use std::io::*;", "Write"), none, "through a glob");
-        assert_eq!(dictated("use crate::x::Write;", "Write"), none, "a trait in the crate");
-        assert_eq!(dictated("", "crate::io::Write"), none, "a path through `crate::`");
-        assert_eq!(dictated("use std::io::Write as Sink;", "Write"), none, "another name");
-        let two = "use std::io::Write;\nmod a { use crate::b::Write; }";
-        assert_eq!(dictated(two, "Write"), none, "two `use` items of the name that disagree");
-        let own = "use std::io::Write;\ntrait Write {}";
-        assert_eq!(dictated(own, "Write"), none, "a trait of the file's own");
-        let deep = "fn a() { struct Write; }";
-        assert_eq!(dictated(deep, "std::io::Write"), none, "any item of the name, at any depth");
+        assert_eq!(dictated("", "Write", root), none, "no `use`");
+        assert_eq!(dictated("use std::io::Write;", "Write", None), none, "a name inside a block");
+        assert_eq!(dictated("use std::io;", "io::Write", root), none, "through a module");
+        assert_eq!(dictated("use std::io::*;", "Write", root), none, "through a glob");
+        assert_eq!(dictated("use crate::x::Write;", "Write", root), none, "a trait in the crate");
+        assert_eq!(dictated("", "crate::io::Write", root), none, "a path through `crate::`");
+        let renamed = "use std::io::Write as Sink;";
+        assert_eq!(dictated(renamed, "Write", root), none, "another name");
+        let parent = "use std::io::Write;\nmod a {}";
+        assert_eq!(dictated(parent, "Write", Some(&["a"])), none, "a parent's `use`");
+        let sibling = "mod b { use std::io::Write; }";
+        assert_eq!(dictated(sibling, "Write", Some(&["a"])), none, "a sibling's `use`");
+        let reviewer = "use std::io::Write;\nmod a { use crate::log::*; }";
+        assert_eq!(dictated(reviewer, "Write", Some(&["a"])), none, "a parent's `use`, own glob");
+        let globbed = "use std::io::Write;\nuse crate::log::*;";
+        assert_eq!(dictated(globbed, "Write", root), none, "a glob in the impl's own module");
+        let other = "mod a { use std::io::Write; }";
+        assert_eq!(dictated(other, "Write", root), none, "a child module's `use`");
+        let two = "use std::io::Write;\nuse crate::b::Write;";
+        assert_eq!(dictated(two, "Write", root), none, "two `use` items of the name that disagree");
+        let in_body = "fn a() { use std::io::Write; }";
+        assert_eq!(dictated(in_body, "Write", root), none, "a `use` inside a block");
+        let own = "use std::io::Write;\nfn a() { struct Write; }";
+        assert_eq!(dictated(own, "Write", root), none, "an item of the name, at any depth");
     }
 }

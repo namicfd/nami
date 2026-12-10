@@ -2482,12 +2482,12 @@ fn parameter_label(pattern: &syn::Pat, position: usize) -> String {
 }
 
 /// The kind of the `impl` block `node`: inherent, or of a trait, with the parameter names that
-/// the trait dictates, as `dictation` reads them.
-fn impl_block_of(node: &syn::ItemImpl, dictation: &tokens::Dictation) -> ImplBlock {
+/// the trait dictates where `finder` is, as its dictation reads them.
+fn impl_block_of(node: &syn::ItemImpl, finder: &NameFinder<'_>) -> ImplBlock {
     let Some((path, _for)) = &node.trait_ else {
         return ImplBlock::Inherent;
     };
-    ImplBlock::Trait { dictated: dictation.parameters(path) }
+    ImplBlock::Trait { dictated: finder.dictation.parameters(path, finder.module.as_deref()) }
 }
 
 /// Collects the names that a file declares and the parameter lists that it chose.
@@ -2646,7 +2646,8 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
         self.visit_generics(&node.generics);
-        let outer = mem::replace(&mut self.impl_block, impl_block_of(node, &self.dictation));
+        let block = impl_block_of(node, self);
+        let outer = mem::replace(&mut self.impl_block, block);
         let outer_generics =
             mem::replace(&mut self.impl_generics, tokens::generic_parameters(&node.generics));
         for item in &node.items {
