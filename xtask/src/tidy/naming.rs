@@ -879,6 +879,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(tooling("fn a<Val>() {}").len(), 1, "a generic parameter");
         let trait_generic = "trait T { fn a<Val>(&self); }";
         assert_eq!(tooling(trait_generic).len(), 1, "a trait method's generic parameter");
+        let default_body = "trait T { fn a(&self) { let tmp = 1; } }";
+        assert_eq!(tooling(default_body).len(), 1, "a binding in a trait method's default body");
         assert_eq!(tooling("use a::Reader as BufReader;").len(), 1, "a `use` rename");
         assert_eq!(tooling("fn a() { b.map(|ret| ret); }").len(), 1, "a closure parameter");
         assert_eq!(tooling("trait T { fn a(&self, cnt: u32); type Temp; }").len(), 2, "trait");

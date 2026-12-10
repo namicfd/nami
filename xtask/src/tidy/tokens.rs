@@ -3028,6 +3028,8 @@ mod tests {
         assert_eq!(found("f(1.0, (libm::sqrt(x)))").0, ["libm"], "inside nested groups");
         assert_eq!(found("kernels::libm::sqrt(x)").0, ["kernels"], "libm continues a path");
         assert_eq!(found("Vec::<f64>::new()").0, ["Vec"], "`>::` continues a path");
+        assert_eq!(found("return libm::sqrt(x)").0, ["libm"], "an identifier before, no `::`");
+        assert_eq!(found("a::b + c::d").0, ["a", "c"], "a path ends at its last segment");
         assert_eq!(found("libm").0, Vec::<String>::new(), "a lone identifier is no path");
         assert_eq!(found("x: libm").0, Vec::<String>::new(), "a single colon is no path");
     }
