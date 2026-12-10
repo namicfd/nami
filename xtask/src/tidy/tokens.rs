@@ -1152,6 +1152,78 @@ fn platform_names(condition: &Group) -> Vec<(usize, usize, String)> {
     found
 }
 
+/// The programs that `HERMETIC_BASE` in `bazel/hermetic.sh` lists for both of its systems: a
+/// crate test may name one by its path, such as `/bin/sh`, since every machine and executor image
+/// has it. A copy of that list, which `host-program` reads.
+const BASE_PROGRAMS: &[&str] = &[
+    "base64", "basename", "cat", "chmod", "comm", "cp", "cut", "date", "dd", "df", "dirname", "du",
+    "echo", "env", "expr", "false", "head", "id", "install", "join", "ln", "ls", "mkdir", "mkfifo",
+    "mktemp", "mv", "od", "paste", "printf", "pwd", "readlink", "realpath", "rm", "rmdir", "seq",
+    "sleep", "sort", "split", "stat", "tail", "tee", "test", "touch", "tr", "true", "uname",
+    "uniq", "wc", "yes", "find", "xargs", "grep", "sed", "bash", "sh",
+];
+
+/// Reports each string literal in `text`, a Rust file, that names a program outside
+/// [`BASE_PROGRAMS`] by its path ([`host_program`]): a crate test under Bazel runs with an empty
+/// `PATH`, which stops a program looked up by name but not one named by its path, so the test
+/// would run the host's copy (ADR-20261207-0215). Text that does not tokenise yields nothing: the
+/// `parse` rule reports it.
+#[must_use]
+pub(crate) fn host_programs(path: &Path, text: &str) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    let Ok(stream) = text.parse::<TokenStream>() else {
+        return violations;
+    };
+    for sequence in sequences(stream) {
+        for literal in findings(&sequence).literals {
+            let parsed = Lit::new(literal.clone());
+            let value = if let Lit::Str(string) = &parsed {
+                string.value()
+            } else if let Lit::ByteStr(bytes) = &parsed {
+                String::from_utf8_lossy(&bytes.value()).into_owned()
+            } else {
+                continue;
+            };
+            let Some(program) = host_program(&value) else {
+                continue;
+            };
+            let start = literal.span().start().line;
+            let line = u32::try_from(start).expect("source files have fewer than 2^32 lines");
+            let message = format!(
+                "`{program}` names a host program by its path, which the empty `PATH` of a crate \
+                 test under Bazel does not stop, so the test would run the host's copy \
+                 (ADR-20261207-0215); name a program of the base of `bazel/hermetic.sh`, such as \
+                 `/bin/sh`, or a stand-in that the test writes into its own directory"
+            );
+            violations.push(Violation::new(path, line, "host-program", message));
+        }
+    }
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
+    violations
+}
+
+/// The program outside [`BASE_PROGRAMS`] that `value`, a string literal's value, names by its
+/// path, if any: the whole value is an absolute path into a directory named `bin` or `sbin`
+/// (`/usr/bin/git`, `/opt/homebrew/bin/jq`), or the value is a script whose first line,
+/// `#!`, names its interpreter by an absolute path (`#!/usr/bin/python3`). A program's path
+/// holds only letters, digits and `/._+-`, so that `#![..]` and `#!//` in Rust text name none.
+fn host_program(value: &str) -> Option<&str> {
+    let named = if let Some(first) = value.strip_prefix("#!") {
+        let interpreter = first.lines().next()?.split_whitespace().next()?;
+        interpreter.starts_with('/').then_some(interpreter)?
+    } else {
+        let (directory, program) = value.rsplit_once('/')?;
+        let in_bin = matches!(directory.rsplit('/').next(), Some("bin" | "sbin"));
+        let is_path = value.starts_with('/') && !value.contains(char::is_whitespace);
+        (in_bin && is_path && !program.is_empty()).then_some(value)?
+    };
+    let (_, program) = named.rsplit_once('/')?;
+    let plain = |character: char| character.is_ascii_alphanumeric() || "/._+-".contains(character);
+    let is_program = !program.is_empty() && named.chars().all(plain);
+    assert!(named.starts_with('/'), "a program named by its path: {named}");
+    (is_program && !BASE_PROGRAMS.contains(&program)).then_some(named)
+}
+
 #[cfg(test)]
 mod tests {
     use std::panic;
@@ -1520,5 +1592,27 @@ mod tests {
         assert!(resolves(&renames(200), "T200"), "a long chain is read through");
         let exhausted = panic::catch_unwind(|| resolves(&renames(300), "T300"));
         assert!(exhausted.is_err(), "a chain longer than the cap panics");
+    }
+
+    // A program named by its path is a host program unless the base has it: a whole literal
+    // that is a path into a `bin` or `sbin` directory, or a script's `#!` line. Text that only
+    // mentions such a path, or a relative one, names none. The firing cases are in the fixture
+    // `host-program.fires.fixture`.
+    #[test]
+    fn host_programs_are_named_outside_the_base() {
+        for base in ["/bin/sh", "/bin/bash", "/usr/bin/env", "#!/bin/sh\nexit 1\n", "#! /bin/sh"] {
+            assert_eq!(super::host_program(base), None, "{base} is in the base");
+        }
+        for other in ["run: /usr/bin/just check", "test_tools/root/usr/bin/git", "/home/u/bin/"] {
+            assert_eq!(super::host_program(other), None, "{other} names no program by its path");
+        }
+        for other in ["sh", "/etc/passwd", "#!sh", "#!", "", "#!//", "#!/**/[allow(unused)]"] {
+            assert_eq!(super::host_program(other), None, "{other} names no program by its path");
+        }
+        let text = "const SCRIPT: &str = \"#!/bin/sh\\nexit 0\\n\";\nfn f() { g(\"/bin/cat\"); }\n";
+        assert_eq!(super::host_programs(Path::new("xtask/tests/a.rs"), text), [], "the base");
+        assert!(super::BASE_PROGRAMS.contains(&"sh"), "the tests' stand-ins name `/bin/sh`");
+        assert!(super::BASE_PROGRAMS.contains(&"bash"), "the base has bash");
+        assert!(!super::BASE_PROGRAMS.contains(&"git"), "git is pinned, not in the base");
     }
 }

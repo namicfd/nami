@@ -699,6 +699,28 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1926",
     },
     Rule {
+        identifier: "host-program",
+        kind: RuleKind::Source,
+        summary: "No string literal names a program by its path, outside the base of \
+                  `bazel/hermetic.sh`: a crate test under Bazel has an empty `PATH`, which does \
+                  not stop `/usr/bin/git`.",
+        detail: "Reads every string and byte string literal of every Rust file that tidy walks, \
+                 test code included. Reported: a literal that is, as a whole, an absolute path \
+                 into a directory named `bin` or `sbin` (`/usr/bin/git`, \
+                 `/opt/homebrew/bin/jq`), and a literal that starts with a `#!` line naming its \
+                 interpreter by an absolute path (`#!/usr/bin/python3`), unless the program is \
+                 one of the base programs that `HERMETIC_BASE` lists for both systems, such as \
+                 `/bin/sh`, `/bin/bash` or `/usr/bin/env`. A literal that only mentions such a \
+                 path among other text (`run: /usr/bin/just check`), a relative path, or a path \
+                 with characters other than letters, digits and `/._+-` (`#!//`), is not \
+                 read as naming a program. Known limits: a path built at run time, such as \
+                 `format!(\"{prefix}/git\")` or `Path::new(\"/usr/bin\").join(\"git\")`, is \
+                 not seen, nor a program outside a `bin` or `sbin` directory (`/usr/libexec/x`). \
+                 The base list is a copy of `bazel/hermetic.sh`'s, which nothing compares: a \
+                 program dropped from `HERMETIC_BASE` stays allowed here until the copy drops it.",
+        reference: "ADR-20261207-0215",
+    },
+    Rule {
         identifier: "ignore-reason",
         kind: RuleKind::Source,
         summary: "`#[ignore]` carries a reason.",

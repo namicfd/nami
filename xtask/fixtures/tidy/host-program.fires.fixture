@@ -1,0 +1,23 @@
+// path: xtask/tests/example.rs
+//! A test that runs host programs by their paths, which the empty `PATH` does not stop.
+
+use std::process::Command;
+
+/// The host's jq, by its path.
+const JQ: &str = "/opt/homebrew/bin/jq";
+
+/// A stand-in whose interpreter is the host's Python.
+const FAKE_TOOL: &str = r#"#!/usr/bin/python3
+print("ran")
+"#;
+
+/// The host's Python, as bytes.
+const PYTHON: &[u8] = b"/usr/local/bin/python3";
+
+// Goal: git status succeeds in the checkout.
+#[test]
+fn runs_the_hosts_git() {
+    let output = Command::new("/usr/bin/git").arg("status").output().expect("git runs");
+    assert!(output.status.success(), "git status succeeds");
+    assert!(JQ.len() + FAKE_TOOL.len() + PYTHON.len() > 0, "the paths are set");
+}

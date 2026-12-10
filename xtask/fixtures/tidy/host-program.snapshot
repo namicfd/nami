@@ -1,0 +1,54 @@
+# What tidy reports on the cases of `host-program`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires xtask/tests/example.rs
+home passes xtask/tests/example.rs
+fires crates/alloc-guard/src/snapshot.rs host-program 7
+fires crates/alloc-guard/src/snapshot.rs host-program 10
+fires crates/alloc-guard/src/snapshot.rs host-program 15
+fires crates/alloc-guard/src/snapshot.rs host-program 20
+fires crates/alloc-guard/tests/snapshot.rs host-program 7
+fires crates/alloc-guard/tests/snapshot.rs host-program 10
+fires crates/alloc-guard/tests/snapshot.rs host-program 15
+fires crates/alloc-guard/tests/snapshot.rs host-program 20
+fires crates/base/src/snapshot.rs host-program 7
+fires crates/base/src/snapshot.rs host-program 10
+fires crates/base/src/snapshot.rs host-program 15
+fires crates/base/src/snapshot.rs host-program 20
+fires crates/kernels/src/snapshot.rs host-program 7
+fires crates/kernels/src/snapshot.rs host-program 10
+fires crates/kernels/src/snapshot.rs host-program 15
+fires crates/kernels/src/snapshot.rs host-program 20
+fires crates/kernels/tests/snapshot.rs host-program 7
+fires crates/kernels/tests/snapshot.rs host-program 10
+fires crates/kernels/tests/snapshot.rs host-program 15
+fires crates/kernels/tests/snapshot.rs host-program 20
+fires crates/reference/src/snapshot.rs host-program 7
+fires crates/reference/src/snapshot.rs host-program 10
+fires crates/reference/src/snapshot.rs host-program 15
+fires crates/reference/src/snapshot.rs host-program 20
+fires crates/solver/src/snapshot.rs host-program 7
+fires crates/solver/src/snapshot.rs host-program 10
+fires crates/solver/src/snapshot.rs host-program 15
+fires crates/solver/src/snapshot.rs host-program 20
+fires home host-program 7
+fires home host-program 10
+fires home host-program 15
+fires home host-program 20
+fires lints/src/snapshot.rs host-program 7
+fires lints/src/snapshot.rs host-program 10
+fires lints/src/snapshot.rs host-program 15
+fires lints/src/snapshot.rs host-program 20
+fires task-model/src/snapshot.rs host-program 7
+fires task-model/src/snapshot.rs host-program 10
+fires task-model/src/snapshot.rs host-program 15
+fires task-model/src/snapshot.rs host-program 20
+fires xtask/src/snapshot.rs host-program 7
+fires xtask/src/snapshot.rs host-program 10
+fires xtask/src/snapshot.rs host-program 15
+fires xtask/src/snapshot.rs host-program 20
+fires xtask/tests/snapshot.rs host-program 7
+fires xtask/tests/snapshot.rs host-program 10
+fires xtask/tests/snapshot.rs host-program 15
+fires xtask/tests/snapshot.rs host-program 20
+passes home -
