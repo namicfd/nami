@@ -15,7 +15,7 @@ use crate::pull_request;
 use crate::pull_request::Pattern;
 
 /// The rule paths, in CODEOWNERS form: `/file` or `/directory/`.
-pub const RULE_PATHS: [&str; 15] = [
+pub const RULE_PATHS: [&str; 16] = [
     "/docs/RULES.md",
     "/lints/src/",
     "/lints/ui/",
@@ -24,6 +24,7 @@ pub const RULE_PATHS: [&str; 15] = [
     "/xtask/src/tidy/docs.rs",
     "/xtask/src/tidy/lints.rs",
     "/xtask/src/tidy/manifest.rs",
+    "/xtask/src/tidy/naming.rs",
     "/xtask/src/tidy/registry.rs",
     "/xtask/src/tidy/rules_doc.rs",
     "/xtask/src/tidy/rust_source.rs",
