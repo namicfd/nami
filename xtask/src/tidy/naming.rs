@@ -296,10 +296,10 @@ struct NameFinder<'file> {
     /// parameters may name, each with whether a callback trait bounds it.
     impl_generics: Vec<(Ident, bool)>,
     /// The lines of the macro calls with an arm too large to read: its matcher's walk reaches
-    /// [`MACRO_TOKENS_MAX`] steps, or its body's walk passes them. And the lines of the calls of
-    /// a `macro_rules!` macro defined before them in the file that are too large to match
-    /// against its arms: their tokens, or the body of the arm they match, take that many steps
-    /// or more to read flat.
+    /// [`MACRO_TOKENS_MAX`] steps, or its body's walk passes them. And the lines of the calls,
+    /// by its bare name, of a `macro_rules!` macro defined before them in the file that are too
+    /// large to match against its arms: their tokens, or the body of the arm they match, take
+    /// that many steps or more to read flat.
     oversized: Vec<u32>,
     /// The `macro_rules!` macros defined so far, whose calls may pass names to declare.
     macros: Vec<tokens::Definition>,
