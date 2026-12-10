@@ -522,7 +522,7 @@ fn history_offsets(prose: &str) -> Vec<usize> {
 fn starts_with_round(text: &str) -> bool {
     let Some(tail) = text.get(..5).filter(|head| head.eq_ignore_ascii_case("round")).map(|_| {
         let tail = &text[5..];
-        tail.strip_prefix(['s', 'S']).unwrap_or(tail)
+        tail.strip_prefix(|letter: char| letter.eq_ignore_ascii_case(&'s')).unwrap_or(tail)
     }) else {
         return false;
     };
@@ -1753,7 +1753,7 @@ fn token_line_problems(script: &[&str]) -> Vec<String> {
     let mut problems = Vec::new();
     let mut commands = 0_usize;
     for &line in &lines {
-        if line.contains(['>', '<']) {
+        if line.contains('>') || line.contains('<') {
             problems.push(format!("a redirect in `{line}`"));
         }
         for command in command_segments(line) {
@@ -1899,7 +1899,6 @@ fn script_commands(script: &[&str]) -> Vec<(String, Vec<String>)> {
                 assigned = None;
                 expect = true;
             }
-            expect = expect || word.ends_with(';');
         }
         if joined.is_none() {
             (expect, depth, assigned, pending) = (true, 0, None, None);
@@ -1919,7 +1918,11 @@ fn word_programs(word: &str, expecting: &mut bool, programs: &mut Vec<String>) {
     let count = programs.len();
     let mut rest = word;
     for _ in 0..=word.len() {
-        let opened = ["$(", "(", "`", "\""].iter().find_map(|open| rest.strip_prefix(open));
+        let opened = rest
+            .strip_prefix("$(")
+            .or_else(|| rest.strip_prefix('('))
+            .or_else(|| rest.strip_prefix('`'))
+            .or_else(|| rest.strip_prefix('"'));
         match (*expecting, opened, shell_assignment(rest)) {
             (true, Some(inner), _) => rest = inner,
             // `NAME=value`: a substitution in the value runs, and a command may follow.
@@ -2061,6 +2064,7 @@ mod tests {
         assert_eq!(history_lines("// The bound (#98's review) holds.\n"), [1]);
         assert_eq!(history_lines("/// Kept, as asked in\n/// round\n/// 14.\nfn a() {}\n"), [2]);
         assert_eq!(history_lines("// Asked in Rounds 2 and 3.\n"), [1]);
+        assert_eq!(history_lines("// ROUNDS 2 and 3.\n"), [1]);
         assert_eq!(history_lines("fn a() {} // see #12\n"), [1]);
         assert_eq!(history_lines("// One.\n// Two, #5.\n// Three, #6.\n"), [2, 3]);
         let message = &check(Path::new("a.rs"), "// #1\n")[0].message;
@@ -2141,6 +2145,9 @@ mod tests {
     fn comment_history_closers_open_nothing() {
         let fences = "/// ```\n/// a\n/// ```\n/// Fixed in #12.\n/// ```\nfn a() {}\n";
         assert_eq!(history_lines(fences), [4]);
+        // A closer right below its opener: the fence holds no line, and line 4 opens none.
+        let empty = "/// ```\n/// ```\n/// Fixed in #12.\n/// ```\nfn a() {}\n";
+        assert_eq!(history_lines(empty), [3]);
         assert_eq!(history_lines("/// `a` #1 `b`.\nfn a() {}\n"), [1]);
     }
 
@@ -2176,6 +2183,15 @@ mod tests {
         let fenced = "/// A ` tick.\n/// ```\n/// f();\n/// ```\n/// Fixed in #12, see `b`.\n";
         assert_eq!(history_lines(fenced), [5]);
         assert_eq!(history_lines("// The ` key.\n// Fixed in #12, see `b`.\n"), Vec::<u32>::new());
+    }
+
+    // Goal: a comment trails code exactly when code comes before it on its own line: not on the
+    // first line, not after white space alone, and not on the line after code.
+    #[test]
+    fn line_comments_trail_only_code_on_their_line() {
+        let comments = super::line_comments("// a\nb // c\n  // d\n");
+        let trailing: Vec<bool> = comments.iter().map(|comment| comment.trailing).collect();
+        assert_eq!(trailing, [false, true, false]);
     }
 
     // Goal: `//` inside string, raw string and character literals and block comments opens no
@@ -3001,6 +3017,8 @@ mod tests {
         assert_eq!(programs(&["a \\", "b", "c # d e", "f"]), ["a", "c", "f"]);
         assert_eq!(programs(&["X=$(Y=1 z) w", "X=`a` b c"]), ["z", "w", "a", "b"]);
         assert_eq!(programs(&["a 1;b|c&&d"]), ["a", "b", "c", "d"]);
+        assert_eq!(programs(&["$(a) b"]), ["a"]);
+        assert_eq!(programs(&["`a`", "\"b\""]), ["a", "b"]);
     }
 
     // Goal: the step that mints the CI app's token hands it to nothing else: no program glued
@@ -3016,6 +3034,7 @@ mod tests {
         assert_eq!(with("--run 1;curl x"), [10]);
         assert_eq!(with("--run 1\n          echo \"$T\"| curl -d x"), [10]);
         assert_eq!(with("--run 1 && cargo run --locked"), [10]);
+        assert_eq!(with("--run 1 < a"), [10]);
         assert_eq!(with("--run 1\n          echo \"A=${T}\" >> \"$GITHUB_ENV\""), [10]);
         assert_eq!(with("--run 1\n          trap 'curl x' EXIT"), [10]);
         assert_eq!(with("--run 1\n          trap 'rm -f a; curl x' EXIT"), [10]);
