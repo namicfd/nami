@@ -31,7 +31,7 @@ where
 mod tests {
     use super::output_path;
 
-    /// The arguments of a run, the program's path first.
+    /// What `output_path` returns for the arguments of a run, the program's path first.
     fn run(arguments: &[&str]) -> Result<String, String> {
         assert!(!arguments.is_empty(), "a run's arguments start with the program's path");
         output_path(arguments.iter().map(|&argument| argument.to_owned()))
