@@ -218,6 +218,9 @@ mod tests {
         assert_eq!(declarations_in("m! { NAME, Deny, \"not public\" }"), []);
         assert_eq!(declarations_in("// pub NAME, Deny, \"in a comment\""), []);
         assert_eq!(declarations_in("m! { pub NAME Deny \"no commas\" x y }"), []);
+        assert_eq!(declarations_in("m! { pub NAME; Deny, \"x\" }"), [], "no first comma");
+        assert_eq!(declarations_in("m! { pub NAME, Deny; \"x\" }"), [], "no second comma");
+        assert_eq!(declarations_in("m! { pib NAME, Deny, \"x\" }"), [], "no `pub`");
         assert_eq!(declarations_in("fn broken( {"), [], "a file that does not lex");
     }
 
@@ -262,6 +265,12 @@ mod tests {
         assert_eq!(documentation_in("m! { pub A, Deny, \"x\" }"), [], "no doc comment");
         let other_attribute = "m! { /// ### What it does\n/// X.\n#[allow(y)] pub A, Deny, \"x\" }";
         assert_eq!(documentation_in(other_attribute), [], "the docs must end at the declaration");
+        let number = "m! { /// ### What it does\n/// X.\n#[doc = 3] pub A, Deny, \"x\" }";
+        assert_eq!(documentation_in(number), [], "a doc attribute holds a string");
+        let note = "m! { /// ### What it does\n#[note = \"X.\"] pub A, Deny, \"x\" }";
+        assert_eq!(documentation_in(note), [], "an attribute other than `doc` is no doc line");
+        let plus = "m! { /// ### What it does\n#[doc + \"X.\"] pub A, Deny, \"x\" }";
+        assert_eq!(documentation_in(plus), [], "a doc line is `doc = ..`");
         assert_eq!(documentation_in("fn broken( {"), [], "a file that does not lex");
         let real = documented(&crate::workspace_root()).unwrap();
         assert!(

@@ -252,7 +252,8 @@ fn line_comments(text: &str) -> Vec<LineComment<'_>> {
     let mut comments = Vec::new();
     let (mut state, mut line, mut line_has_code, mut resume) = (Lexer::Code, 1, false, 0);
     for (index, &byte) in bytes.iter().enumerate() {
-        if index.checked_sub(1).and_then(|previous| bytes.get(previous)) == Some(&b'\n') {
+        // A newline ends its line: no comment starts at it, and it is no code.
+        if byte == b'\n' {
             (line, line_has_code) = (line + 1, false);
         }
         // No delimiter is inside a multi-byte character, so only character starts are read.
@@ -325,7 +326,9 @@ fn code_step(text: &str, index: usize) -> (Lexer, usize) {
     if rest.starts_with('"') {
         return (Lexer::Quoted(false), index);
     }
-    let raw_start = text[..index].strip_suffix(['b', 'c']).map_or(!follows_word, |before| {
+    let before_raw = &text[..index];
+    let prefixed = before_raw.strip_suffix('b').or_else(|| before_raw.strip_suffix('c'));
+    let raw_start = prefixed.map_or(!follows_word, |before| {
         !before.ends_with(|previous: char| previous.is_alphanumeric() || previous == '_')
     });
     if let Some(after) = rest.strip_prefix('r')
@@ -452,10 +455,12 @@ fn fenced_lines(block: &[LineComment<'_>]) -> Vec<bool> {
 /// The fence that `content` opens or closes, as its character and length: a run of at least
 /// three backticks with no backtick after it, or of at least three tildes, as in Markdown.
 fn fence_run(content: &str) -> Option<(char, usize)> {
-    let opening = ["```", "~~~"].into_iter().find(|&opening| content.starts_with(opening))?;
-    let fence = opening.chars().next().expect("a fence has a character");
+    let fence = content.chars().next().filter(|&first| first == '`' || first == '~')?;
     let count = content.len() - content.trim_start_matches(fence).len();
-    assert!(count >= 3, "a fence is at least three characters long");
+    if count < 3 {
+        return None;
+    }
+    assert!(content.is_char_boundary(count), "a fence's run ends at a character");
     let is_fence = fence == '~' || !content[count..].contains('`');
     is_fence.then_some((fence, count))
 }
@@ -2080,6 +2085,9 @@ mod tests {
         assert_eq!(history_lines("/// ~~~\n/// f(#1);\n/// ~~~\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// ````\n/// ```\n/// f(#1);\n/// ````\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// ```x``` is code.\n/// Fixed in #12.\nfn a() {}\n"), [2]);
+        assert_eq!(history_lines("/// ```a```\n/// f(#1);\n/// ```\nfn a() {}\n"), [2]);
+        assert_eq!(history_lines("/// ~~~ `a`\n/// f(#1);\n/// ~~~\nfn a() {}\n"), none);
+        assert_eq!(history_lines("/// ~~ a\n/// f(#1);\n/// ~~\nfn a() {}\n"), [2]);
         assert_eq!(history_lines("// f64::round rounds 2.5 away from zero; Round 0.5 up.\n"), none);
     }
 
@@ -2100,6 +2108,30 @@ mod tests {
         assert_eq!(history_lines("/* /*/ */ // #1 */\n"), none);
         assert_eq!(history_lines("fn a() {} /* x /* y */ z */ // #1\n"), [1]);
         assert_eq!(history_lines("// round14 and rounds2.\n"), none);
+        assert_eq!(history_lines("/*/ // #1 */\n"), none, "`/*` is read whole");
+        assert_eq!(history_lines("/**/ // #1\n"), [1], "and no byte after it");
+        assert_eq!(history_lines("/* x */// #1\n"), [1], "nor after `*/`");
+        assert_eq!(history_lines("const A: &str = r\"\"; // #1\n"), [1], "nor after `r\"`");
+    }
+
+    // Goal: a raw string starts at `r`, `br` or `cr` that ends no word, and its backslash
+    // escapes nothing, unlike a plain string's; a character literal is skipped whole, an escaped
+    // one too, and no byte after it. Each case tells a lexer that reads one of these wrong from
+    // one that reads it right; most are token sequences that no compiler accepts.
+    #[test]
+    fn comment_history_lexer_reads_literals_exactly() {
+        let none = Vec::<u32>::new();
+        assert_eq!(history_lines("x_r\"\\\" // #1 \";\n"), none, "`r` after `_`");
+        assert_eq!(history_lines("xr\"\\\" // #1 \";\n"), none, "`r` after a letter");
+        assert_eq!(history_lines("const A: &[u8] = br\"\\\"; // #1\n"), [1], "`br`");
+        assert_eq!(history_lines("const A: &CStr = cr\"\\\"; // #1\n"), [1], "`cr`");
+        assert_eq!(history_lines("xbr\"\\\" // #1 \";\n"), none, "`br` after a letter");
+        assert_eq!(history_lines("x_br\"\\\" // #1 \";\n"), none, "`br` after `_`");
+        assert_eq!(history_lines("'\\'' '\"' // #1\n"), [1], "an escaped quote");
+        assert_eq!(history_lines("'\\\"' '\"' // #1\n"), [1], "an escaped double quote");
+        assert_eq!(history_lines("const Q: char = '\\\"'; // #1\n"), [1]);
+        assert_eq!(history_lines("'\\\"'\"// #1\"\n"), none, "a string right after one");
+        assert_eq!(history_lines("'\\n'\"x\" // #1\n"), [1], "an escaped letter");
     }
 
     // Goal: a fence closes once, and its closer opens no new fence; a code span closes once,
@@ -2124,6 +2156,15 @@ mod tests {
         assert_eq!(history_lines("// ```\n// a\n//\n// f(#1);\n// ```\n"), [4]);
         let doc = "/// ```\n/// a\n///\n/// f(#1);\n/// ```\nfn a() {}\n";
         assert_eq!(history_lines(doc), Vec::<u32>::new());
+    }
+
+    // Goal: each code span is blanked whole, its backticks included, one space per byte, and
+    // nothing else: a run of backticks that nothing closes stays.
+    #[test]
+    fn code_spans_are_blanked_exactly() {
+        assert_eq!(super::without_code_spans("a ``b`` c"), "a       c");
+        assert_eq!(super::without_code_spans("`a` b"), "    b");
+        assert_eq!(super::without_code_spans("a ` b"), "a ` b");
     }
 
     // Goal: a code span stays inside its paragraph, as in Markdown, so a stray backtick does not
@@ -2208,6 +2249,19 @@ mod tests {
         assert_eq!(sentence_lines(attribute), [3], "only cargo-gamma's markers");
         let prose = "fn a() {}\n// Glue.\n// #[gamma::skip] and then prose\nfn b() {}\n";
         assert_eq!(sentence_lines(prose), [3], "a marker ends with its bracket");
+    }
+
+    // Goal: the comment lexer counts no closing quote of a string as code, so a comment after a
+    // multi-line string's closing quote reads as a comment on a line of its own; and it resumes
+    // right after a raw string's closing `#`s, so a `//` there starts a comment.
+    #[test]
+    fn comment_sentence_reads_a_comment_after_a_closing_quote_alone() {
+        let alone = [2, 2];
+        assert_eq!(sentence_lines("f(\"a\nb\" // a phrase\n);\n"), alone, "after a string");
+        assert_eq!(sentence_lines("f(r\"a\nb\" // a phrase\n);\n"), alone, "a raw one");
+        assert_eq!(sentence_lines("f(r#\"a\nb\"# // a phrase\n);\n"), alone, "with a `#`");
+        assert_eq!(sentence_lines("f(r##\"a\nb\"## // a phrase\n);\n"), alone, "with two");
+        assert_eq!(sentence_lines("f(r#\"a\nb\"#// a phrase\n);\n"), alone, "right after it");
     }
 
     // Goal: end-of-line comments, `lints/ui/` and the two `//` headers on a file's first line,

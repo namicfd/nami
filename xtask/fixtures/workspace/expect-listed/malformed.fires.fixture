@@ -1,0 +1,32 @@
+==> xtask/expect-budget.txt <==
+5
+xtask/src/demo.rs dead_code 2
+xtask/src/demo.rs clippy::indexing_slicing 1
+xtask/src/demo.rs unused,dead_code 1
+xtask/src/tool.rs gamma 1
+xtask/src/tool.rs gamma
+xtask/src/tool.rs gamma 1
+==> docs/design/README.md <==
+# Policy decisions
+==> xtask/src/demo.rs <==
+//! Every suppression matches its row, but the budget file holds a row without its count and
+//! a row that repeats another, each reported on its line.
+
+#[expect(dead_code, reason = "an outer attribute counts")]
+fn outer() {}
+
+#[cfg_attr(all(), expect(clippy :: indexing_slicing, reason = "a path, without spaces"))]
+fn conditional() {}
+
+#[expect(unused, dead_code, reason = "two lints in one `expect` are one kind")]
+fn twice() {}
+
+macro_rules! hidden {
+    () => {
+        #[expect(dead_code, reason = "inside a macro body")]
+        fn generated() {}
+    };
+}
+==> xtask/src/tool.rs <==
+// #[gamma::skip(reason = "a cargo-gamma directive is of the kind `gamma`")]
+fn tool() {}

@@ -360,9 +360,9 @@ struct FileReport {
     violations: Vec<Violation>,
     /// The file's assertion statistics, for the density rule.
     stats: AssertionStats,
-    /// The number of suppressions in the file, `#[expect]` and cargo-gamma directives, for the
-    /// budget.
-    suppression_count: u32,
+    /// The suppressions in the file, `#[expect]` and cargo-gamma directives, each by its kind,
+    /// for the budget.
+    suppressions: Vec<workspace::Suppression>,
 }
 
 /// Checks the whole workspace and returns every violation, sorted by path and line.
@@ -489,8 +489,9 @@ fn is_registry_bound(rule: &str) -> bool {
     registry::REGISTRY_BOUND_RULES.contains(&rule)
 }
 
-/// [`Part::Sources`]: the source rules on every walked file, then the `#[expect]` budget, read
-/// from `policy_root` if given, each crate's assertion density, and `MODULE.bazel.lock`'s digests.
+/// [`Part::Sources`]: the source rules on every walked file, then the `#[expect]` budget and
+/// its rows (`expect-listed`), read from `policy_root` if given, each crate's assertion density,
+/// and `MODULE.bazel.lock`'s digests.
 fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
     let paths = files_below(root, Path::new(""))?;
     let mut tally = workspace::Tally::new();
@@ -498,6 +499,7 @@ fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Viol
     violations.extend(workspace::density_violations(&tally.stats_by_crate));
     let budget_root = policy_root.unwrap_or(root);
     violations.extend(workspace::check_expect_budget(budget_root, tally.suppression_count)?);
+    violations.extend(workspace::check_expect_listed(budget_root, &tally.listed)?);
     violations.extend(workspace::check_bazel_lockfile(root)?);
     Ok(violations)
 }
@@ -569,7 +571,7 @@ fn check_files(
         let judged = report.violations.into_iter();
         violations
             .extend(judged.filter(|violation| !is_foreign || !is_registry_bound(violation.rule)));
-        tally.add(relative, report.suppression_count, report.stats);
+        tally.add(relative, &report.suppressions, report.stats);
     }
     Ok(violations)
 }
@@ -601,14 +603,17 @@ fn check_file(
     tag_scope: style_guide::TagScope,
 ) -> io::Result<FileReport> {
     assert!(relative.is_relative(), "the path must be relative to the workspace root");
-    let mut report =
-        FileReport { violations: Vec::new(), stats: AssertionStats::zero(), suppression_count: 0 };
+    let mut report = FileReport {
+        violations: Vec::new(),
+        stats: AssertionStats::zero(),
+        suppressions: Vec::new(),
+    };
     match FileKind::of_path(relative) {
         FileKind::RustSource => {
             (report.violations, report.stats) = check_rust_source(relative, text);
             let (gamma, suppressions) = workspace::rust_source_rules(relative, text);
             report.violations.extend(gamma);
-            report.suppression_count = suppressions;
+            report.suppressions = suppressions;
         }
         FileKind::CrateManifest => {
             let crates = manifest::workspace_crates(root)?;
@@ -907,7 +912,8 @@ mod tests {
     /// that the rules must spare.
     fn broken_workspace(name: &str) -> Scratch {
         let scratch = Scratch::new(name);
-        scratch.write("xtask/expect-budget.txt", "1\n");
+        // A row for a file that holds no suppression, which `expect-listed` reports.
+        scratch.write("xtask/expect-budget.txt", "1\nxtask/src/gone.rs dead_code 1\n");
         scratch.write("docs/design/README.md", "");
         scratch.write("docs/design/0001-x.md", "- Status: Accepted\n");
         scratch.write("docs/design/notes.md", "Not an ADR, and not the index.\n");
@@ -1023,7 +1029,13 @@ mod tests {
                 .chain(["adr-status", "adr-summary", "adr-in-force", "adr-id"])
                 .chain(planned_tasks)
                 .chain(["plan-files", "tasks-json", "plan-section", "task-graph", "plan-stage"])
-                .chain(["adr-reference", "expect-budget", "file-size", "text-bytes"])
+                .chain([
+                    "adr-reference",
+                    "expect-budget",
+                    "expect-listed",
+                    "file-size",
+                    "text-bytes"
+                ])
                 .chain(["executable", "orphan-module"])
                 .collect::<Vec<_>>()
         );
