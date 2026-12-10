@@ -1928,7 +1928,10 @@ fn is_float_operand(written: &Expr, floats: &[Ident]) -> bool {
                 && is_float_path(&path.path, floats));
         }
     }
-    panic!("an operand is wrapped in {FLOAT_WRAPPERS_MAX} or more operators or parentheses");
+    panic!(
+        "an operand is wrapped in {FLOAT_WRAPPERS_MAX} or more operators, parentheses or \
+         invisible groups"
+    );
 }
 
 /// Reports every `async` closure in `file`, test code included, at the path of the file that
