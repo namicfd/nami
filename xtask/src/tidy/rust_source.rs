@@ -4267,6 +4267,8 @@ mod tests {
             "fn register_lints(s: &mut S) { s.register_lints(&[A, B]); }",
             "fn register_lints(s: &mut S) {\n    s.register_late_lint_pass(f(B));\n    \
                  s.register_early_lint_pass(f(A));\n}",
+            "fn register_lints(s: &mut S) {\n    s.note(a, b);\n    \
+                 s.register_late_lint_pass(f(B));\n    s.register_early_lint_pass(f(A));\n}",
         ];
         for text in fires {
             assert_eq!(rules_at(library, text), ["lint-library-order"], "{text}");
@@ -4288,6 +4290,7 @@ mod tests {
             "fn other(s: &mut S) { s.register_lints(&[B, A]); s.register_lints(&[A]); }",
             "fn register_lints(s: &mut S) {\n    s.register_late_lint_pass(Box::new(|_| f(A)));\n\
                  s.register_late_lint_pass(Box::new(|_| f(B)));\n}",
+            "fn register_lints(s: &mut S) { s.register_late_lint_pass(f(B)); s.note(A); }",
         ];
         for text in passes {
             assert_eq!(rules_at(library, text), NONE, "{text}");

@@ -252,7 +252,8 @@ fn line_comments(text: &str) -> Vec<LineComment<'_>> {
     let mut comments = Vec::new();
     let (mut state, mut line, mut line_has_code, mut resume) = (Lexer::Code, 1, false, 0);
     for (index, &byte) in bytes.iter().enumerate() {
-        if index.checked_sub(1).and_then(|previous| bytes.get(previous)) == Some(&b'\n') {
+        // A newline ends its line: no comment starts at it, and it is no code.
+        if byte == b'\n' {
             (line, line_has_code) = (line + 1, false);
         }
         // No delimiter is inside a multi-byte character, so only character starts are read.
@@ -274,14 +275,20 @@ fn line_comments(text: &str) -> Vec<LineComment<'_>> {
             Lexer::Quoted(escaped) => match byte {
                 _ if escaped => (Lexer::Quoted(false), index),
                 b'\\' => (Lexer::Quoted(true), index),
-                b'"' => (Lexer::Code, index),
+                b'"' => {
+                    // The closing quote is code, so a comment after it trails code.
+                    line_has_code = true;
+                    (Lexer::Code, index)
+                }
                 _ => (Lexer::Quoted(false), index),
             },
             Lexer::Raw(hashes) => {
                 let closes = rest.strip_prefix('"').is_some_and(|after| {
                     after.bytes().take(hashes).filter(|&next| next == b'#').count() == hashes
                 });
-                if closes { (Lexer::Code, index + 1 + hashes) } else { (Lexer::Raw(hashes), index) }
+                // The closing `#`s are read as code, where they open nothing.
+                line_has_code |= closes;
+                (if closes { Lexer::Code } else { Lexer::Raw(hashes) }, index)
             }
             Lexer::Block(depth) => block_step(rest, index, depth),
         };
@@ -325,7 +332,9 @@ fn code_step(text: &str, index: usize) -> (Lexer, usize) {
     if rest.starts_with('"') {
         return (Lexer::Quoted(false), index);
     }
-    let raw_start = text[..index].strip_suffix(['b', 'c']).map_or(!follows_word, |before| {
+    let before_raw = &text[..index];
+    let prefixed = before_raw.strip_suffix('b').or_else(|| before_raw.strip_suffix('c'));
+    let raw_start = prefixed.map_or(!follows_word, |before| {
         !before.ends_with(|previous: char| previous.is_alphanumeric() || previous == '_')
     });
     if let Some(after) = rest.strip_prefix('r')
@@ -452,9 +461,11 @@ fn fenced_lines(block: &[LineComment<'_>]) -> Vec<bool> {
 /// The fence that `content` opens or closes, as its character and length: a run of at least
 /// three backticks with no backtick after it, or of at least three tildes, as in Markdown.
 fn fence_run(content: &str) -> Option<(char, usize)> {
-    let opening = ["```", "~~~"].into_iter().find(|&opening| content.starts_with(opening))?;
-    let fence = opening.chars().next().expect("a fence has a character");
+    let fence = content.chars().next().filter(|&first| first == '`' || first == '~')?;
     let count = content.len() - content.trim_start_matches(fence).len();
+    if count < 3 {
+        return None;
+    }
     assert!(count >= 3, "a fence is at least three characters long");
     let is_fence = fence == '~' || !content[count..].contains('`');
     is_fence.then_some((fence, count))
@@ -2080,6 +2091,9 @@ mod tests {
         assert_eq!(history_lines("/// ~~~\n/// f(#1);\n/// ~~~\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// ````\n/// ```\n/// f(#1);\n/// ````\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// ```x``` is code.\n/// Fixed in #12.\nfn a() {}\n"), [2]);
+        assert_eq!(history_lines("/// ```a```\n/// f(#1);\n/// ```\nfn a() {}\n"), [2]);
+        assert_eq!(history_lines("/// ~~~ `a`\n/// f(#1);\n/// ~~~\nfn a() {}\n"), none);
+        assert_eq!(history_lines("/// ~~ a\n/// f(#1);\n/// ~~\nfn a() {}\n"), [2]);
         assert_eq!(history_lines("// f64::round rounds 2.5 away from zero; Round 0.5 up.\n"), none);
     }
 
@@ -2100,6 +2114,30 @@ mod tests {
         assert_eq!(history_lines("/* /*/ */ // #1 */\n"), none);
         assert_eq!(history_lines("fn a() {} /* x /* y */ z */ // #1\n"), [1]);
         assert_eq!(history_lines("// round14 and rounds2.\n"), none);
+        assert_eq!(history_lines("/*/ // #1 */\n"), none, "`/*` is read whole");
+        assert_eq!(history_lines("/**/ // #1\n"), [1], "and no byte after it");
+        assert_eq!(history_lines("/* x */// #1\n"), [1], "nor after `*/`");
+        assert_eq!(history_lines("const A: &str = r\"\"; // #1\n"), [1], "nor after `r\"`");
+    }
+
+    // Goal: a raw string starts at `r`, `br` or `cr` that ends no word, and its backslash
+    // escapes nothing, unlike a plain string's; a character literal is skipped whole, an escaped
+    // one too, and no byte after it. Each case tells a lexer that reads one of these wrong from
+    // one that reads it right; most are token sequences that no compiler accepts.
+    #[test]
+    fn comment_history_lexer_reads_literals_exactly() {
+        let none = Vec::<u32>::new();
+        assert_eq!(history_lines("x_r\"\\\" // #1 \";\n"), none, "`r` after `_`");
+        assert_eq!(history_lines("xr\"\\\" // #1 \";\n"), none, "`r` after a letter");
+        assert_eq!(history_lines("const A: &[u8] = br\"\\\"; // #1\n"), [1], "`br`");
+        assert_eq!(history_lines("const A: &CStr = cr\"\\\"; // #1\n"), [1], "`cr`");
+        assert_eq!(history_lines("xbr\"\\\" // #1 \";\n"), none, "`br` after a letter");
+        assert_eq!(history_lines("x_br\"\\\" // #1 \";\n"), none, "`br` after `_`");
+        assert_eq!(history_lines("'\\'' '\"' // #1\n"), [1], "an escaped quote");
+        assert_eq!(history_lines("'\\\"' '\"' // #1\n"), [1], "an escaped double quote");
+        assert_eq!(history_lines("const Q: char = '\\\"'; // #1\n"), [1]);
+        assert_eq!(history_lines("'\\\"'\"// #1\"\n"), none, "a string right after one");
+        assert_eq!(history_lines("'\\n'\"x\" // #1\n"), [1], "an escaped letter");
     }
 
     // Goal: a fence closes once, and its closer opens no new fence; a code span closes once,
@@ -2124,6 +2162,15 @@ mod tests {
         assert_eq!(history_lines("// ```\n// a\n//\n// f(#1);\n// ```\n"), [4]);
         let doc = "/// ```\n/// a\n///\n/// f(#1);\n/// ```\nfn a() {}\n";
         assert_eq!(history_lines(doc), Vec::<u32>::new());
+    }
+
+    // Goal: each code span is blanked whole, its backticks included, one space per byte, and
+    // nothing else: a run of backticks that nothing closes stays.
+    #[test]
+    fn code_spans_are_blanked_exactly() {
+        assert_eq!(super::without_code_spans("a ``b`` c"), "a       c");
+        assert_eq!(super::without_code_spans("`a` b"), "    b");
+        assert_eq!(super::without_code_spans("a ` b"), "a ` b");
     }
 
     // Goal: a code span stays inside its paragraph, as in Markdown, so a stray backtick does not
@@ -2219,6 +2266,9 @@ mod tests {
         assert_eq!(sentence_lines("fn a() {} // a phrase\n"), none);
         assert_eq!(sentence_lines("fn a() {} // a phrase\n// Then a sentence.\n"), none);
         assert_eq!(sentence_lines("fn a() {} // a phrase\n// then\n"), [2, 2], "both ends");
+        assert_eq!(sentence_lines("f(\"a\nb\" // a phrase\n);\n"), none, "after a string");
+        assert_eq!(sentence_lines("f(r#\"a\nb\"# // a phrase\n);\n"), none, "after a raw one");
+        assert_eq!(sentence_lines("f(r\"a\nb\" // a phrase\n);\n"), none, "one without `#`");
         assert_eq!(sentence_lines_at("lints/ui/a.rs", "// a phrase\nfn a() {}\n"), none);
         assert_eq!(sentence_lines("// path: crates/solver/src/b.rs\n// Fixture.\n"), none);
         assert_eq!(sentence_lines("// r1a2b3c4d\n//! A fixture.\n"), none, "a disguised path");
