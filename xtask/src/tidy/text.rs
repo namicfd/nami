@@ -1034,8 +1034,7 @@ fn yaml_code(text: &str) -> &str {
     let mut end = text.len();
     for (position, character) in text.char_indices() {
         let before = text.get(..position).unwrap_or_default().trim_end();
-        // #[gamma::skip(collection.reverse_array, reason = "a set of characters has no order")]
-        let opens = before.is_empty() || before.ends_with([':', '-', '[', '{', ',']);
+        let opens = before.is_empty() || before.ends_with(|last: char| ":-[{,".contains(last));
         let doubled = text.get(position + 1..).is_some_and(|rest| rest.starts_with('\''));
         match quote {
             Some(_) if escaped => {
@@ -1416,6 +1415,7 @@ fn pr_head_read(code: &str) -> Option<String> {
     if let Some(head) = heads.iter().find(|&&head| lower.contains(head)) {
         return Some((*head).to_owned());
     }
+    // In order, so that a binary search finds a field.
     let run_fields = [
         "conclusion",
         "event",
@@ -1427,6 +1427,7 @@ fn pr_head_read(code: &str) -> Option<String> {
         "status",
         "workflow_id",
     ];
+    assert!(run_fields.is_sorted(), "the run's metadata fields are in order");
     let name = |text: &str| {
         let end = text
             .find(|character: char| !character.is_ascii_alphanumeric() && character != '_')
@@ -1441,7 +1442,7 @@ fn pr_head_read(code: &str) -> Option<String> {
         }
         let rest = after.get(object.len() + 1..).unwrap_or_default();
         let field = rest.strip_prefix('.').map_or_else(String::new, name);
-        if object == "workflow_run" && !run_fields.contains(&field.as_str()) {
+        if object == "workflow_run" && run_fields.binary_search(&field.as_str()).is_err() {
             return Some(
                 format!("github.event.workflow_run.{field}").trim_end_matches('.').to_owned(),
             );
@@ -1703,9 +1704,13 @@ fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<Str
         .map(|(_, arguments)| xtask_command(arguments.iter().map(String::as_str)))
         .collect();
     let permissions = value("NAMI_AGENT_PERMISSIONS");
-    let is_allowed = allowed.iter().any(|&(command, narrowed)| {
-        commands == [command] && run_commands == [command] && permissions == Some(narrowed)
-    });
+    // One command, named once and run once, with the permissions allowed for it.
+    let is_allowed = match (commands.as_slice(), permissions) {
+        ([command], Some(narrowed)) => {
+            run_commands == commands && allowed.contains(&(command.as_str(), narrowed))
+        }
+        _ => false,
+    };
     // `xtask/agent-token.sh` is accepted beside the mint: no file has that path, so a step that
     // runs it fails at run time (ADR-20261206-1451, point 5).
     let harmless =
@@ -1716,10 +1721,11 @@ fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<Str
         .filter(|program| program.as_str() != "cargo")
         .collect();
     let cargo_runs = programs.iter().filter(|program| program.as_str() == "cargo").count();
-    let clients = ["gh", "curl", "wget"];
+    // A word that names a client after its last `(`, `=`, backtick, `;`, `|`, `&` or `/`, even
+    // where no command starts, as in a comment or an argument.
     let calls_client = words.iter().any(|word| {
-        let last = word.rsplit(['(', '=', '`', ';', '|', '&', '/']).next();
-        last.is_some_and(|name| clients.contains(&name))
+        let last = word.rsplit(|character: char| "(=`;|&/".contains(character)).next();
+        last.is_some_and(|name| name == "gh" || name == "curl" || name == "wget")
     });
     let lines = token_line_problems(script);
     let fine = value("NAMI_AGENT_APP") == Some("ci") && is_allowed && others.is_empty();
@@ -1842,7 +1848,7 @@ fn script_programs(script: &[&str]) -> Vec<String> {
 /// The programs that the shell `script` runs, each with the words that follow it in its
 /// command: when the program ends its own word, the words after it up to the end of the
 /// command, its line, or a word that ends in `)`, a backtick or `"`, which is the last, each
-/// without the `)`, `;`, backtick or `"` that ends it; none otherwise. A program is the first
+/// without the `)`, backticks and `"` that end it; none otherwise. A program is the first
 /// word of each command that is not a variable assignment, also inside `$(..)` and backticks,
 /// inside double quotes too. A command starts a line, follows `|`, `||`, `&&`, `;` or `&`, glued
 /// to a word or not, or follows assignments; a trailing `\` joins two lines, and a word that
@@ -1853,10 +1859,11 @@ fn script_commands(script: &[&str]) -> Vec<(String, Vec<String>)> {
     // The program whose command the next word continues, if any.
     let mut pending: Option<usize> = None;
     let mut expect = true;
-    let mut depth = 0_usize;
-    // The depth outside the substitution of an assignment `X=$(..)`, after which a command may
-    // follow, while that substitution is open.
+    // While the substitution of an assignment `X=$(..)` is open, the number of its `(` not yet
+    // closed; once they all are, a command may follow.
     let mut assigned: Option<usize> = None;
+    // A `;` never ends a word: each is spaced into a word of its own.
+    let closer = |character: char| ")`\"".contains(character);
     for line in script {
         let code = line.trim();
         let joined = code.strip_suffix('\\');
@@ -1876,32 +1883,31 @@ fn script_commands(script: &[&str]) -> Vec<(String, Vec<String>)> {
                 (expect, pending) = (true, None);
                 continue;
             }
+            assert!(pending.is_none_or(|index| index < rests.len()), "a pending program is found");
             if let Some(rest) = pending.and_then(|index| rests.get_mut(index)) {
-                rest.push(word.trim_end_matches([')', ';', '`', '"']).to_owned());
+                rest.push(word.trim_end_matches(closer).to_owned());
             }
             // A word that closes a substitution or a quote ends the command it continues.
-            if word.ends_with([')', '`', '"']) {
-                pending = None;
-            }
+            pending = pending.filter(|_| !word.ends_with(closer));
             let opens = shell_assignment(word).and_then(substituted).is_some();
             if expect && opens && assigned.is_none() {
-                assigned = Some(depth);
+                assigned = Some(0);
             }
             let before = programs.len();
+            // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
             word_programs(word, &mut expect, &mut programs);
             rests.resize(programs.len(), Vec::new());
             let last = programs.last().filter(|_| programs.len() > before);
             if last.is_some_and(|program| word.ends_with(program.as_str())) {
                 pending = Some(programs.len() - 1);
             }
-            depth = (depth + word.matches('(').count()).saturating_sub(word.matches(')').count());
-            if assigned.is_some_and(|outer| depth <= outer) {
-                assigned = None;
-                expect = true;
+            if let Some(open) = assigned.map(|open| open + word.matches('(').count()) {
+                assigned = open.checked_sub(word.matches(')').count()).filter(|&left| left > 0);
+                expect = expect || assigned.is_none();
             }
         }
         if joined.is_none() {
-            (expect, depth, assigned, pending) = (true, 0, None, None);
+            (expect, assigned, pending) = (true, None, None);
         }
     }
     assert!(programs.iter().all(|program| !program.is_empty()), "a program has a name");
@@ -3171,5 +3177,94 @@ mod tests {
         let none = Vec::<u32>::new();
         assert_eq!(with(&format!("echo {call}\n          {call}")), [10], "an echo beside it");
         assert_eq!(with(call), none, "the allowed command alone");
+    }
+
+    // Goal: in the step that mints the CI app's token, a word that names `gh`, `curl` or `wget`
+    // after its last `(`, `=`, backtick, `;`, `|`, `&` or `/` is reported even where no command
+    // starts, in an argument or a comment, and only a whole name counts; the programs allowed
+    // beside the mint pass, and the report lists them in order; only a cargo program runs an
+    // xtask command, and the command and its permissions must be allowed.
+    #[test]
+    fn token_step_reports_any_client_and_only_allowed_commands() {
+        let none = Vec::<u32>::new();
+        let with = |lines: &str| {
+            key_job_lines(&ci_key_workflow().replace("--run 1", &format!("--run 1\n{lines}")))
+        };
+        let clients = [
+            "echo a(gh",
+            "echo a=curl",
+            "echo a/wget",
+            "# gh",
+            "# a`gh",
+            "# a;gh",
+            "# a|curl",
+            "# a&wget",
+        ];
+        for client in clients {
+            assert_eq!(with(&format!("          {client}")), [10], "{client}");
+        }
+        assert_eq!(with("          echo a=ghx a(curly # wgets"), none, "not a client");
+        let harmless = "          rm -f a\n          echo xtask a\n          xtask/agent-token.sh";
+        assert_eq!(with(harmless), none, "the harmless programs, and an echo of `xtask`");
+        let listed = "[\"target/debug/agent-token\", \"xtask/agent-token.sh\", \"rm\", \"export\", \
+                      \"trap\", \"echo\"]";
+        let reports = key_job_reports(&ci_key_workflow().replace("--run 1", "--run 1; ls"));
+        assert!(reports[0].1.contains(listed), "{reports:?}");
+        let other = ci_key_workflow().replace("xtask queue failed", "xtask other");
+        assert_eq!(key_job_lines(&other), [10], "a command that is not allowed");
+        let wide = ci_key_workflow().replace("{\"issues\":\"write\"}", "{\"issues\":\"read\"}");
+        assert_eq!(key_job_lines(&wide), [10], "permissions that are not allowed");
+    }
+
+    // Goal: GitHub's metadata of a `workflow_run` is no read of a PR's head, field by field, and a
+    // line that names two heads reports the first one in `pr_head_read`'s list.
+    #[test]
+    fn pr_head_reads_skip_run_metadata_and_report_the_first_head() {
+        let read = |code: &str| super::pr_head_read(code);
+        let fields = [
+            "conclusion",
+            "event",
+            "id",
+            "name",
+            "path",
+            "run_attempt",
+            "run_number",
+            "status",
+            "workflow_id",
+        ];
+        for field in fields {
+            assert_eq!(read(&format!("${{{{ github.event.workflow_run.{field} }}}}")), None);
+        }
+        let both = "git fetch \"${{ github.head_ref }}\"; gh pr checkout 1";
+        assert_eq!(read(both).as_deref(), Some("github.head_ref"));
+    }
+
+    // Goal: the words after a program that ends its own word are its command's, up to a
+    // separator, the line's end, a word that starts with `#`, or a word that ends in `)`, a
+    // backtick or `"`, which is the last and loses them; a word that ends in `#` is a word;
+    // a command may follow an assignment's substitution once all its `(` are closed, where the
+    // assignment starts a command, and a second one inside it changes nothing.
+    #[test]
+    fn script_commands_read_the_words_after_a_program() {
+        let commands = |lines: &[&str]| super::script_commands(lines);
+        let command = |program: &str, rest: &[&str]| {
+            (program.to_owned(), rest.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>())
+        };
+        let dollar = [command("echo", &["$(a"]), command("a", &["b"])];
+        assert_eq!(commands(&["echo $(a b) c"]), dollar);
+        // A backtick that closes reads as one that opens, so a word after it is a program.
+        let ticked = [command("echo", &["`a"]), command("a", &["b"])];
+        assert_eq!(commands(&["echo `a b` X=1"]), ticked);
+        assert_eq!(commands(&["echo \"a b\" c"]), [command("echo", &["\"a", "b"])]);
+        assert_eq!(commands(&["a b# c", "d"]), [command("a", &["b#", "c"]), command("d", &[])]);
+        assert_eq!(commands(&["#a b", "c"]), [command("c", &[])]);
+        // Only a program that the word itself adds is continued, not one it only ends with.
+        assert_eq!(commands(&["a \"b\" a c"]), [command("a", &["\"b"])]);
+        let programs = |lines: &[&str]| super::script_programs(lines);
+        assert_eq!(programs(&["X=$(a \"$(b)\" c) d"]), ["a", "b", "d"]);
+        // An assignment opens a substitution only where a command starts, and the first one
+        // open decides when a command may follow.
+        assert_eq!(programs(&["echo X=$(a) b"]), ["echo", "a"]);
+        assert_eq!(programs(&["X=$(Y=1 Z=$(a) b) c"]), ["a", "c"]);
     }
 }
