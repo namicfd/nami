@@ -1,6 +1,7 @@
 // path: xtask/src/example.rs
 //! Names written out. Names the code only uses (`cfg_attr`, `BufReader`) are not its to choose,
-//! and neither are the method and parameter names that a trait dictates (`buf` in `write`),
+//! and neither are the method and parameter names that a trait dictates (`buf` in `std::io`'s
+//! `Write`, which a `use` brings in),
 //! nor a name that a macro call passes to a body that only uses it. A parameter that a trait
 //! declares as `_` is the implementation's to name, and is written out.
 

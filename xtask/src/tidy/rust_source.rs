@@ -2284,17 +2284,6 @@ const QUALIFIERS: [(&str, &str); 11] = [
     ("total", "total"),
 ];
 
-/// The parameter names that a trait outside the tree dictates and `abbreviation` would report,
-/// by the trait's last path segment (ADR-20261202-2241, point 1; clippy's
-/// `renamed_function_params`). Every other parameter of a trait's implementation is read: a
-/// trait in the tree has its own names read where it declares them, and one that a trait
-/// declares as `_` or `_name` is the implementation's to name, which clippy does not check.
-///
-/// Known limit: a trait in the tree named like a row, such as a `Write` of its own, lets its
-/// implementations keep that row's names.
-const DICTATED_PARAMETERS: [(&str, &[&str]); 3] =
-    [("GlobalAlloc", &["ptr"]), ("TryRng", &["dst"]), ("Write", &["buf"])];
-
 /// What kind of item a declared name names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NameKind {
@@ -2361,6 +2350,7 @@ fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
         impl_generics: Vec::new(),
         oversized: Vec::new(),
         macros: Vec::new(),
+        dictation: tokens::Dictation::of_file(file),
     };
     finder.visit_file(file);
     let mut violations = Vec::new();
@@ -2492,17 +2482,12 @@ fn parameter_label(pattern: &syn::Pat, position: usize) -> String {
 }
 
 /// The kind of the `impl` block `node`: inherent, or of a trait, with the parameter names that
-/// the trait dictates ([`DICTATED_PARAMETERS`]).
-fn impl_block_of(node: &syn::ItemImpl) -> ImplBlock {
+/// the trait dictates, as `dictation` reads them.
+fn impl_block_of(node: &syn::ItemImpl, dictation: &tokens::Dictation) -> ImplBlock {
     let Some((path, _for)) = &node.trait_ else {
         return ImplBlock::Inherent;
     };
-    let last = path.segments.last();
-    let row = DICTATED_PARAMETERS
-        .iter()
-        .find(|(name, _parameters)| last.is_some_and(|segment| segment.ident == name));
-    let dictated = row.map_or(&[][..], |(_name, parameters)| *parameters);
-    ImplBlock::Trait { dictated }
+    ImplBlock::Trait { dictated: dictation.parameters(path) }
 }
 
 /// Collects the names that a file declares and the parameter lists that it chose.
@@ -2529,6 +2514,8 @@ struct NameFinder<'file> {
     oversized: Vec<u32>,
     /// The `macro_rules!` macros defined so far, whose calls may pass names to declare.
     macros: Vec<tokens::Definition>,
+    /// What the file shows of the traits that its `impl` blocks name.
+    dictation: tokens::Dictation,
 }
 
 /// The kind of `impl` block around an item, which decides who chose the item's names.
@@ -2537,7 +2524,7 @@ enum ImplBlock {
     /// No `impl` block, or an inherent one: the code chose every name.
     Inherent,
     /// `impl Trait for Type`: the trait chose the names of the methods and of the associated
-    /// items, and of the methods' parameters named `dictated` ([`DICTATED_PARAMETERS`]); the
+    /// items, and of the methods' parameters named `dictated` ([`tokens::Dictation`]); the
     /// code chose the names of the other parameters.
     Trait {
         /// The parameter names that the trait dictates and that `abbreviation` spares.
@@ -2659,7 +2646,7 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
         self.visit_generics(&node.generics);
-        let outer = mem::replace(&mut self.impl_block, impl_block_of(node));
+        let outer = mem::replace(&mut self.impl_block, impl_block_of(node, &self.dictation));
         let outer_generics =
             mem::replace(&mut self.impl_generics, tokens::generic_parameters(&node.generics));
         for item in &node.items {
@@ -4408,9 +4395,9 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         let written = "fn configuration(metadata: u32, temporary: u32, buffer: u32) {}";
         assert_eq!(tooling(written), none, "words written out, and a longer segment");
         assert_eq!(tooling("fn a(_: u32, _tmp: u32, __: u32) {}").len(), 1, "underscores");
-        let dictated = "impl Write for S { fn write(&mut self, buf: &[u8]) {} type Res = u32; }";
+        let dictated = "impl std::io::Write for S { fn w(&mut self, buf: u8) {} type Res = u32; }";
         assert_eq!(tooling(dictated), none, "a trait dictates the names of its implementations");
-        let body = "impl Write for S { fn write(&mut self, buf: &[u8]) { let tmp = buf; } }";
+        let body = "impl std::io::Write for S { fn write(&mut self, buf: u8) { let tmp = buf; } }";
         assert_eq!(tooling(body).len(), 1, "but not the bindings in their bodies");
         let visitor =
             "impl<'ast> Visit<'ast> for S { fn visit_item(&mut self, ctx_item: &u32) {} }";
@@ -4433,9 +4420,9 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(tooling(plurals).len(), 5, "plurals, beside singular segments");
         assert_eq!(tooling("fn a(values: u32, buffers: u32, sources: u32) {}"), none, "words");
         assert_eq!(tooling("fn a() { let ptr = b; }").len(), 1, "`ptr`");
-        let dealloc = "impl GlobalAlloc for A { fn dealloc(&self, ptr: *mut u8, layout: L) {} }";
+        let dealloc = "impl std::alloc::GlobalAlloc for A { fn dealloc(&self, ptr: *mut u8) {} }";
         assert_eq!(tooling(dealloc), none, "`ptr` where a trait chose it");
-        let fill = "impl TryRng for A { fn try_fill_bytes(&mut self, dst: &mut [u8]) {} }";
+        let fill = "use rsa::rand_core::TryRng;\nimpl TryRng for A { fn f(&mut self, dst: u8) {} }";
         assert_eq!(tooling(fill), none, "`dst` where a trait chose it");
     }
 
@@ -4453,18 +4440,24 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         let lint = "impl<'tcx> LateLintPass<'tcx> for L {\n    \
                     fn check_expr(&mut self, ctx: &LateContext<'tcx>, e: &Expr<'tcx>) {}\n}";
         assert_eq!(tooling(lint), [("abbreviation", 2)], "rustc's `_` parameters");
-        let other = "impl Write for S { fn write_all(&mut self, src: &[u8]) {} }";
+        let other = "impl std::io::Write for S { fn write_all(&mut self, src: u8) {} }";
         assert_eq!(tooling(other).len(), 1, "a name other than the row's");
-        let pattern = "impl Write for S { fn write(&mut self, (buf, tmp): (u8, u8)) {} }";
+        let pattern = "impl std::io::Write for S { fn write(&mut self, (buf, tmp): (u8, u8)) {} }";
         assert_eq!(tooling(pattern).len(), 2, "a row's name only as the whole parameter");
-        let bound = "impl Write for S { fn write(&mut self, buf @ (tmp, b): (u8, u8)) {} }";
+        let bound = "impl std::io::Write for S { fn f(&mut self, buf @ (tmp, b): (u8, u8)) {} }";
         assert_eq!(tooling(bound).len(), 2, "and only as a plain name, without a subpattern");
-        let shadowed = "impl GlobalAlloc for A { fn dealloc(&self, buf: *mut u8) {} }";
+        let shadowed = "impl core::alloc::GlobalAlloc for A { fn dealloc(&self, buf: *mut u8) {} }";
         assert_eq!(tooling(shadowed).len(), 1, "another trait's row");
-        for (name, parameters) in super::DICTATED_PARAMETERS {
+        let own = "trait Write { fn write(&mut self, _: u8); }\n\
+                   impl Write for S { fn write(&mut self, buf: u8) {} }";
+        assert_eq!(tooling(own), [("abbreviation", 2)], "a trait of the file's own");
+        let crate_trait =
+            "use crate::x::Write;\nimpl Write for S { fn write(&mut self, buf: u8) {} }";
+        assert_eq!(tooling(crate_trait), [("abbreviation", 2)], "a trait of the crate's");
+        for (path, parameters) in super::tokens::DICTATED_PARAMETERS {
             for parameter in parameters {
                 let text = format!("fn a({parameter}: u32) {{}}");
-                assert_eq!(tooling(&text).len(), 1, "{name}'s `{parameter}` is reported elsewhere");
+                assert_eq!(tooling(&text).len(), 1, "{path}'s `{parameter}` is reported elsewhere");
             }
         }
     }

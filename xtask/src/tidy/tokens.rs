@@ -16,8 +16,9 @@
 //! condition's tokens. `kernel-shape`'s reading of an output's type, and `callbacks-last`'s of a
 //! parameter's, step through a type's parts and aliases in bounded loops.
 //!
-//! The naming rules read macros' tokens here too. [`arrow_arms`] splits a `macro_rules!`
-//! definition, or a call such as `select!(a => { .. })`, into its arms, and
+//! The naming rules read macros' tokens here too, and [`Dictation`] gives the parameter names
+//! that a trait outside the tree dictates to an `impl` block. [`arrow_arms`] splits a
+//! `macro_rules!` definition, or a call such as `select!(a => { .. })`, into its arms, and
 //! [`without_metavariables`] rewrites an arm's body as plain Rust, for the rules to parse.
 //! [`passed_names`] gives the names that a call of a `macro_rules!` macro passes to the
 //! macro's body to declare: it matches the call's tokens against each arm's matcher, in order,
@@ -636,6 +637,128 @@ impl AliasFinder<'_> {
         let path = [self.module.as_slice(), &[ident.to_string()]].concat().join("::");
         assert!(!path.is_empty(), "an item has a name");
         _ = self.aliases.items.insert(path);
+    }
+}
+
+/// The parameter names that a trait outside the tree dictates to its implementations and that
+/// `abbreviation` would report, by the trait's full path, with the re-exports that the tree
+/// writes (ADR-20261202-2241, point 1; clippy's `renamed_function_params`).
+pub(super) const DICTATED_PARAMETERS: [(&str, &[&str]); 5] = [
+    ("core::alloc::GlobalAlloc", &["ptr"]),
+    ("std::alloc::GlobalAlloc", &["ptr"]),
+    ("rand_core::TryRng", &["dst"]),
+    ("rsa::rand_core::TryRng", &["dst"]),
+    ("std::io::Write", &["buf"]),
+];
+
+/// What a file shows of the traits that its `impl` blocks name, for `abbreviation`: the names
+/// that its `use` items bring in, each with the path it names, and the names of the items that
+/// it declares, at any depth, function bodies and test modules included.
+///
+/// A row of [`DICTATED_PARAMETERS`] applies to an implementation only where the `impl` names
+/// the row's full path, or a name that a `use` of exactly that path brings in, renamed or not,
+/// and every `use` of that name in the file does; and where the file declares no item of the
+/// trait's name. Any other trait dictates nothing, and its implementations' parameters are
+/// read: one reached through `crate::`, `super::`, `self::`, a module (`io::Write`) or a glob,
+/// or declared in the file. A trait in the tree has its own parameter names read where it
+/// declares them, and one that it declares as `_` or `_name` is the implementation's to name,
+/// which clippy does not check. Known limit: an item that a macro call declares is not seen.
+#[derive(Default)]
+pub(super) struct Dictation {
+    /// Each name that a `use` item brings in, with the path that it names.
+    uses: Vec<(String, String)>,
+    /// The names of the items that the file declares.
+    declared: BTreeSet<String>,
+}
+
+impl Dictation {
+    /// The [`Dictation`] of `file`.
+    pub(super) fn of_file(file: &syn::File) -> Self {
+        let mut dictation = Self::default();
+        dictation.visit_file(file);
+        assert!(
+            dictation.uses.iter().all(|(local, path)| !local.is_empty() && !path.is_empty()),
+            "every name that a `use` brings in has a path"
+        );
+        dictation
+    }
+
+    /// The parameter names that the trait at `path`, which an `impl` block names, dictates.
+    pub(super) fn parameters(&self, path: &syn::Path) -> &'static [&'static str] {
+        let segments: Vec<String> =
+            path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+        assert!(!segments.is_empty(), "a trait's path has a segment");
+        if segments.last().is_some_and(|name| self.declared.contains(name)) {
+            return &[];
+        }
+        let full = match segments.as_slice() {
+            [name] => {
+                let mut paths = self
+                    .uses
+                    .iter()
+                    .filter(|(local, _path)| local == name)
+                    .map(|(_, target)| target);
+                let first = paths.next();
+                first.filter(|target| paths.all(|other| other == *target)).cloned()
+            }
+            _ => Some(segments.join("::")),
+        };
+        let row = DICTATED_PARAMETERS.iter().find(|(row, _)| full.as_deref() == Some(*row));
+        row.map_or(&[], |(_row, parameters)| *parameters)
+    }
+}
+
+impl<'ast> Visit<'ast> for Dictation {
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        let mut pending = vec![(Vec::new(), &node.tree)];
+        // Each tree pushed is a part of the item's tree, which has fewer parts than tokens.
+        for _ in 0..TOKEN_GROUPS_MAX {
+            let Some((prefix, tree)) = pending.pop() else {
+                break;
+            };
+            let (local, name) = match tree {
+                syn::UseTree::Path(step) => {
+                    pending.push(([prefix, vec![step.ident.to_string()]].concat(), &*step.tree));
+                    continue;
+                }
+                syn::UseTree::Group(group) => {
+                    pending.extend(group.items.iter().map(|item| (prefix.clone(), item)));
+                    continue;
+                }
+                syn::UseTree::Name(named) => (&named.ident, &named.ident),
+                syn::UseTree::Rename(renamed) => (&renamed.rename, &renamed.ident),
+                syn::UseTree::Glob(_) => continue,
+            };
+            let path = [prefix, vec![name.to_string()]].concat().join("::");
+            self.uses.push((local.to_string(), path));
+        }
+        assert!(pending.is_empty(), "every part of a `use` item is read");
+    }
+
+    fn visit_item(&mut self, node: &'ast syn::Item) {
+        let ident = match node {
+            syn::Item::Const(item) => Some(&item.ident),
+            syn::Item::Enum(item) => Some(&item.ident),
+            syn::Item::ExternCrate(item) => {
+                Some(item.rename.as_ref().map_or(&item.ident, |(_as, rename)| rename))
+            }
+            syn::Item::Fn(item) => Some(&item.sig.ident),
+            syn::Item::Macro(item) => item.ident.as_ref(),
+            syn::Item::Mod(item) => Some(&item.ident),
+            syn::Item::Static(item) => Some(&item.ident),
+            syn::Item::Struct(item) => Some(&item.ident),
+            syn::Item::Trait(item) => Some(&item.ident),
+            syn::Item::TraitAlias(item) => Some(&item.ident),
+            syn::Item::Type(item) => Some(&item.ident),
+            syn::Item::Union(item) => Some(&item.ident),
+            syn::Item::ForeignMod(_)
+            | syn::Item::Impl(_)
+            | syn::Item::Use(_)
+            | syn::Item::Verbatim(_)
+            | _ => None,
+        };
+        self.declared.extend(ident.map(ToString::to_string));
+        visit::visit_item(self, node);
     }
 }
 
@@ -3249,5 +3372,37 @@ mod tests {
                       { fn $x() {} };";
         assert_eq!(passed(nested, "tmp"), [], "a nested repetition stops the reading");
         assert_eq!(passed("$x:ident => { fn $x() {} };", "tmp"), [], "a matcher that is no group");
+    }
+
+    // Goal: a row of `DICTATED_PARAMETERS` applies only to a trait that the file reaches by the
+    // row's full path, written out or brought in by a `use` of exactly that path, and declares
+    // no item of the name of; any other trait dictates nothing.
+    #[test]
+    fn dictation_reads_the_trait_s_full_path() {
+        let dictated = |text: &str, written: &str| {
+            let file = super::super::nesting::parse_file(text).expect("the case parses");
+            let path = syn::parse_str::<syn::Path>(written).expect("the path parses");
+            super::Dictation::of_file(&file).parameters(&path).to_vec()
+        };
+        let write = ["buf"];
+        assert_eq!(dictated("", "std::io::Write"), write, "the full path, written out");
+        assert_eq!(dictated("use std::io::Write;", "Write"), write, "a `use` of the path");
+        assert_eq!(dictated("use std::io::{self, Write};", "Write"), write, "in a group");
+        assert_eq!(dictated("use std::io::Write as W;", "W"), write, "renamed");
+        let try_rng = ["dst"];
+        assert_eq!(dictated("use rsa::rand_core::TryRng;", "TryRng"), try_rng, "a re-export");
+        let none: [&str; 0] = [];
+        assert_eq!(dictated("", "Write"), none, "no `use`");
+        assert_eq!(dictated("use std::io;", "io::Write"), none, "through a module");
+        assert_eq!(dictated("use std::io::*;", "Write"), none, "through a glob");
+        assert_eq!(dictated("use crate::x::Write;", "Write"), none, "a trait in the crate");
+        assert_eq!(dictated("", "crate::io::Write"), none, "a path through `crate::`");
+        assert_eq!(dictated("use std::io::Write as Sink;", "Write"), none, "another name");
+        let two = "use std::io::Write;\nmod a { use crate::b::Write; }";
+        assert_eq!(dictated(two, "Write"), none, "two `use` items of the name that disagree");
+        let own = "use std::io::Write;\ntrait Write {}";
+        assert_eq!(dictated(own, "Write"), none, "a trait of the file's own");
+        let deep = "fn a() { struct Write; }";
+        assert_eq!(dictated(deep, "std::io::Write"), none, "any item of the name, at any depth");
     }
 }

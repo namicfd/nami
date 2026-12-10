@@ -12,6 +12,8 @@ fires crates/alloc-guard/src/snapshot.rs abbreviation 13
 fires crates/alloc-guard/src/snapshot.rs abbreviation 18
 fires crates/alloc-guard/src/snapshot.rs abbreviation 27
 fires crates/alloc-guard/src/snapshot.rs abbreviation 34
+fires crates/alloc-guard/src/snapshot.rs abbreviation 42
+fires crates/alloc-guard/src/snapshot.rs abbreviation 49
 fires crates/alloc-guard/src/snapshot.rs declarative-macro 17
 fires crates/alloc-guard/src/snapshot.rs declarative-macro 21
 fires crates/alloc-guard/src/snapshot.rs qualifier-last 9
@@ -25,6 +27,8 @@ fires crates/alloc-guard/tests/snapshot.rs abbreviation 13
 fires crates/alloc-guard/tests/snapshot.rs abbreviation 18
 fires crates/alloc-guard/tests/snapshot.rs abbreviation 27
 fires crates/alloc-guard/tests/snapshot.rs abbreviation 34
+fires crates/alloc-guard/tests/snapshot.rs abbreviation 42
+fires crates/alloc-guard/tests/snapshot.rs abbreviation 49
 fires crates/alloc-guard/tests/snapshot.rs declarative-macro 17
 fires crates/alloc-guard/tests/snapshot.rs declarative-macro 21
 fires crates/alloc-guard/tests/snapshot.rs qualifier-last 9
@@ -38,6 +42,8 @@ fires crates/base/src/snapshot.rs abbreviation 13
 fires crates/base/src/snapshot.rs abbreviation 18
 fires crates/base/src/snapshot.rs abbreviation 27
 fires crates/base/src/snapshot.rs abbreviation 34
+fires crates/base/src/snapshot.rs abbreviation 42
+fires crates/base/src/snapshot.rs abbreviation 49
 fires crates/base/src/snapshot.rs declarative-macro 17
 fires crates/base/src/snapshot.rs declarative-macro 21
 fires crates/base/src/snapshot.rs qualifier-last 9
@@ -51,6 +57,8 @@ fires crates/kernels/src/snapshot.rs abbreviation 13
 fires crates/kernels/src/snapshot.rs abbreviation 18
 fires crates/kernels/src/snapshot.rs abbreviation 27
 fires crates/kernels/src/snapshot.rs abbreviation 34
+fires crates/kernels/src/snapshot.rs abbreviation 42
+fires crates/kernels/src/snapshot.rs abbreviation 49
 fires crates/kernels/src/snapshot.rs declarative-macro 17
 fires crates/kernels/src/snapshot.rs declarative-macro 21
 fires crates/kernels/src/snapshot.rs qualifier-last 9
@@ -64,6 +72,8 @@ fires crates/kernels/tests/snapshot.rs abbreviation 13
 fires crates/kernels/tests/snapshot.rs abbreviation 18
 fires crates/kernels/tests/snapshot.rs abbreviation 27
 fires crates/kernels/tests/snapshot.rs abbreviation 34
+fires crates/kernels/tests/snapshot.rs abbreviation 42
+fires crates/kernels/tests/snapshot.rs abbreviation 49
 fires crates/kernels/tests/snapshot.rs declarative-macro 17
 fires crates/kernels/tests/snapshot.rs declarative-macro 21
 fires crates/kernels/tests/snapshot.rs qualifier-last 9
@@ -77,6 +87,8 @@ fires crates/reference/src/snapshot.rs abbreviation 13
 fires crates/reference/src/snapshot.rs abbreviation 18
 fires crates/reference/src/snapshot.rs abbreviation 27
 fires crates/reference/src/snapshot.rs abbreviation 34
+fires crates/reference/src/snapshot.rs abbreviation 42
+fires crates/reference/src/snapshot.rs abbreviation 49
 fires crates/reference/src/snapshot.rs declarative-macro 17
 fires crates/reference/src/snapshot.rs declarative-macro 21
 fires crates/reference/src/snapshot.rs qualifier-last 9
@@ -90,6 +102,8 @@ fires crates/solver/src/snapshot.rs abbreviation 13
 fires crates/solver/src/snapshot.rs abbreviation 18
 fires crates/solver/src/snapshot.rs abbreviation 27
 fires crates/solver/src/snapshot.rs abbreviation 34
+fires crates/solver/src/snapshot.rs abbreviation 42
+fires crates/solver/src/snapshot.rs abbreviation 49
 fires crates/solver/src/snapshot.rs declarative-macro 17
 fires crates/solver/src/snapshot.rs declarative-macro 21
 fires crates/solver/src/snapshot.rs qualifier-last 9
@@ -103,6 +117,8 @@ fires home abbreviation 13
 fires home abbreviation 18
 fires home abbreviation 27
 fires home abbreviation 34
+fires home abbreviation 42
+fires home abbreviation 49
 fires lints/src/snapshot.rs abbreviation 5
 fires lints/src/snapshot.rs abbreviation 6
 fires lints/src/snapshot.rs abbreviation 9
@@ -112,6 +128,8 @@ fires lints/src/snapshot.rs abbreviation 13
 fires lints/src/snapshot.rs abbreviation 18
 fires lints/src/snapshot.rs abbreviation 27
 fires lints/src/snapshot.rs abbreviation 34
+fires lints/src/snapshot.rs abbreviation 42
+fires lints/src/snapshot.rs abbreviation 49
 fires task-model/src/snapshot.rs abbreviation 5
 fires task-model/src/snapshot.rs abbreviation 6
 fires task-model/src/snapshot.rs abbreviation 9
@@ -121,6 +139,8 @@ fires task-model/src/snapshot.rs abbreviation 13
 fires task-model/src/snapshot.rs abbreviation 18
 fires task-model/src/snapshot.rs abbreviation 27
 fires task-model/src/snapshot.rs abbreviation 34
+fires task-model/src/snapshot.rs abbreviation 42
+fires task-model/src/snapshot.rs abbreviation 49
 fires xtask/src/snapshot.rs abbreviation 5
 fires xtask/src/snapshot.rs abbreviation 6
 fires xtask/src/snapshot.rs abbreviation 9
@@ -130,6 +150,8 @@ fires xtask/src/snapshot.rs abbreviation 13
 fires xtask/src/snapshot.rs abbreviation 18
 fires xtask/src/snapshot.rs abbreviation 27
 fires xtask/src/snapshot.rs abbreviation 34
+fires xtask/src/snapshot.rs abbreviation 42
+fires xtask/src/snapshot.rs abbreviation 49
 fires xtask/tests/snapshot.rs abbreviation 5
 fires xtask/tests/snapshot.rs abbreviation 6
 fires xtask/tests/snapshot.rs abbreviation 9
@@ -139,4 +161,6 @@ fires xtask/tests/snapshot.rs abbreviation 13
 fires xtask/tests/snapshot.rs abbreviation 18
 fires xtask/tests/snapshot.rs abbreviation 27
 fires xtask/tests/snapshot.rs abbreviation 34
+fires xtask/tests/snapshot.rs abbreviation 42
+fires xtask/tests/snapshot.rs abbreviation 49
 passes home -

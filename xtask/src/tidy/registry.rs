@@ -74,9 +74,14 @@ pub const RULES: &[Rule] = &[
                  names of an `impl Trait for Type` block's methods, constants and types, which \
                  the trait dictates (ADR-20261202-2241). Its methods' parameters are read, \
                  except a name that a trait outside the tree dictates and that this rule would \
-                 report: `ptr` in `GlobalAlloc`, `dst` in `TryRng` and `buf` in `Write`, by the \
-                 trait's last path segment. A trait in the tree has its own parameters read, and \
-                 a parameter that a trait declares as `_` or `_name` is the code's to name. A \
+                 report: `ptr` in `std::alloc::GlobalAlloc` (or `core::`), `dst` in \
+                 `rand_core::TryRng` (or `rsa::rand_core::`) and `buf` in `std::io::Write`. Such a \
+                 name is spared only where the `impl` names the trait's full path, or a name that \
+                 a `use` of exactly that path brings in, renamed or not, and the file declares no \
+                 item of the trait's name; a trait reached through `crate::`, `super::`, \
+                 `self::`, a module or a glob dictates nothing. A trait in the tree has its own \
+                 parameters read, and a parameter that a trait declares as `_` or `_name` is the \
+                 code's to name. A \
                  pattern name that \
                  starts with an upper-case letter is taken for a constant or variant, not a \
                  binding. Reads the bindings of a `matches!` pattern and its guard. Reads \
