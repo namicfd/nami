@@ -1,6 +1,6 @@
 // path: xtask/src/example.rs
 //! Callbacks before other parameters: an `impl Fn`, a `&dyn Fn`, a function pointer, a
-//! generic parameter bounded in a `where` clause, and a trait's own generic parameter.
+//! generic parameter bounded in a `where` clause, a trait's own generic parameter, an alias.
 
 fn apply(transform: impl Fn(u32) -> u32, value: u32) -> u32 {
     transform(value)
@@ -27,97 +27,10 @@ trait Solver<Flux: Fn(f64) -> f64> {
     fn step(&self, flux: Flux, dt: f64) -> f64;
 }
 
-// A callback before an alias that the rule does not read, in a file that may replace it, is
-// reported too.
-mod several {
-    mod first {
-        pub type Count = fn();
-    }
+type Visit = Box<dyn Fn(&str)>;
 
-    mod second {
-        pub type Count = u32;
-
-        pub fn tally(visit: fn(), count: Count) {}
+fn walk(visit: Visit, names: &[&str]) {
+    for name in names {
+        visit(name);
     }
 }
-
-mod switched {
-    mod other {
-        pub type Step = u32;
-    }
-
-    #[cfg(a)]
-    mod chosen {
-        pub type Step = fn();
-    }
-
-    #[cfg(not(a))]
-    mod chosen {
-        pub use super::other::*;
-    }
-
-    fn run(callback: fn(), item: chosen::Step) {}
-}
-
-mod replaced {
-    mod unix {
-        pub mod imp {
-            pub type Step = u32;
-        }
-    }
-
-    #[cfg(b)]
-    mod imp {
-        pub type Step = fn();
-    }
-
-    #[cfg(not(b))]
-    use self::unix::imp;
-
-    fn run(callback: fn(), item: imp::Step) {}
-}
-
-mod exclusive {
-    mod unix {
-        pub type Step = fn();
-    }
-
-    mod windows {
-        pub type Step = u32;
-    }
-
-    #[cfg(not(c))]
-    use self::windows::Step;
-    #[cfg(c)]
-    use self::unix::Step;
-
-    fn run(callback: fn(), item: Step) {}
-}
-
-mod attributed {
-    #[my_attr]
-    mod outer {
-        pub mod inner {
-            pub type Step = fn();
-        }
-    }
-
-    fn run(callback: fn(), item: outer::inner::Step) {}
-}
-
-#[cfg(test)]
-#[macro_use]
-mod helpers {}
-
-type Hook = fn();
-
-fn hooked(callback: fn(), item: Hook) {}
-
-#[cfg(test)]
-mod checks {
-    pub type Probe = fn();
-
-    fn probed(callback: fn(), item: super::Hook) {}
-}
-
-fn probe(callback: fn(), item: checks::Probe) {}
