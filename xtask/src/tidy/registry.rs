@@ -295,13 +295,16 @@ pub const RULES: &[Rule] = &[
                  name, so a path that starts at one names no alias: the function's, in a \
                  parameter's type, and the alias's own, in an alias's type, which names no \
                  parameter of the function. Where Rust's reading is not certain, no alias is \
-                 read, so the parameter is read as without aliases: a path that a struct, enum, \
-                 union, trait, module or `extern crate` names, beside an alias or not, a glob's \
-                 name that one of those or a named `use` shadows, a glob in a module that \
-                 invokes a macro as an item or has an attribute other than the compiler's or a \
-                 derive other than the standard library's, a `crate::` path, written or \
-                 imported, and a function inside a block, such as a function body or a \
-                 constant's, or in a macro's tokens. Reads \
+                 read, so the parameter is read as without aliases. An alias is read only where \
+                 nothing else in its module can take its name: no `cfg` gates it, the file \
+                 declares its path once, and its module holds no other item of the name, no \
+                 `use` of the name, with a leading `::` or without, no macro invoked as an item, \
+                 and no attribute other than the compiler's or derive other than the standard \
+                 library's. No alias is read either for a path that a struct, enum, union, \
+                 trait, module or `extern crate` names, a glob's name that one of those or a \
+                 named `use` shadows, a glob in a module that holds such a macro, attribute or \
+                 derive, a `crate::` path, written or imported, and a function inside a block, \
+                 such as a function body or a constant's, or in a macro's tokens. Reads \
                  free functions, inherent methods and a trait's own methods, in every crate and \
                  in tests, `lints/ui/` included, but not the methods of an `impl Trait for Type` \
                  block, whose trait chose the order. Reports the first \
@@ -310,8 +313,8 @@ pub const RULES: &[Rule] = &[
                  or behind a trait other than the three. Known limits, each of which reads the \
                  parameter as without aliases, so it misses only a callback that an alias hides: \
                  a type alias declared in another file, or imported from one, is not resolved, \
-                 because the rule reads one file; nor is a path that the file declares twice, as \
-                 under two `cfg`s, or one of the uncertain readings above; and a callback passed \
+                 because the rule reads one file; nor is an alias that something else may take, or \
+                 one of the uncertain readings above; and a callback passed \
                  as an alias's type argument, such as `Hold<fn()>` with \
                  `type Hold<T> = Box<T>;`, is not seen.",
         reference: "TIGER_STYLE.md, Naming",
