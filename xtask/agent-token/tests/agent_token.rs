@@ -170,7 +170,7 @@ fn run_with(
     let variable = |name: &str| {
         variables.iter().find(|(other, _)| other == name).map(|(_, value)| value.clone())
     };
-    match agent_token::run(&owned, &variable, &mut input.as_bytes(), github) {
+    match agent_token::run(&owned, &mut input.as_bytes(), github, &variable) {
         Ok(output) => (true, output, String::new()),
         Err(refusal) => (false, String::new(), refusal),
     }
@@ -758,7 +758,7 @@ fn odd_answers_are_refused() {
             environment.iter().find(|(other, _)| *other == name).map(|(_, value)| value.into())
         };
         let outcome =
-            agent_token::run(&owned, &variable, &mut "".as_bytes(), &mut Answering { answer });
+            agent_token::run(&owned, &mut "".as_bytes(), &mut Answering { answer }, &variable);
         let refusal = outcome.expect_err(answer);
         assert!(refusal.contains(expected), "{answer}: {refusal}");
         assert!(!refusal.contains("ghs_"), "{answer}: no token in {refusal}");
@@ -780,7 +780,7 @@ fn a_token_with_a_quote_or_a_backslash_is_refused() {
     let owned = vec!["token".to_owned()];
     for answer in [r#"{"id":7,"token":"ghs_a'b"}"#, r#"{"id":7,"token":"ghs_a\\b"}"#] {
         let outcome =
-            agent_token::run(&owned, &variable, &mut "".as_bytes(), &mut Answering { answer });
+            agent_token::run(&owned, &mut "".as_bytes(), &mut Answering { answer }, &variable);
         let refusal = outcome.expect_err(answer);
         assert!(refusal.contains("holds a quote, a backslash"), "{answer}: {refusal}");
         assert!(!refusal.contains("ghs_"), "{answer}: no token in {refusal}");
@@ -813,7 +813,7 @@ fn a_refused_token_request_is_an_error() {
         environment.iter().find(|(other, _)| *other == name).map(|(_, value)| value.into())
     };
     let owned = vec!["token".to_owned()];
-    let outcome = agent_token::run(&owned, &variable, &mut "".as_bytes(), &mut Unminting);
+    let outcome = agent_token::run(&owned, &mut "".as_bytes(), &mut Unminting, &variable);
     let expected = "GitHub API POST /app/installations/7/access_tokens failed: Forbidden";
     assert_eq!(outcome, Err(expected.to_owned()), "the mint's refusal is the error");
     fs::remove_dir_all(&directory).unwrap();
@@ -850,7 +850,7 @@ fn no_command_prints_a_token_env_whole_lines_and_an_unread_request_fails() {
     let owned = ["git-credential".to_owned(), "get".to_owned()];
     let mut github = FakeGithub::default();
     let mut input = io::BufReader::new(Unreadable);
-    let outcome = agent_token::run(&owned, &variable, &mut input, &mut github);
+    let outcome = agent_token::run(&owned, &mut input, &mut github, &variable);
     let expected = "cannot read git's request: the pipe broke";
     assert_eq!(outcome, Err(expected.to_owned()), "the read's error is the error");
     assert_eq!(github.mints(), 0, "no token minted");

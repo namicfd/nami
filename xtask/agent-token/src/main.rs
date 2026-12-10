@@ -12,7 +12,7 @@ fn main() -> ExitCode {
     let arguments = arguments(env::args_os());
     let stdin = io::stdin();
     let outcome =
-        agent_token::run(&arguments, &|name| env::var_os(name), &mut stdin.lock(), &mut Curl);
+        agent_token::run(&arguments, &mut stdin.lock(), &mut Curl, &|name| env::var_os(name));
     ExitCode::from(report(outcome, &mut io::stdout().lock(), &mut io::stderr().lock()))
 }
 

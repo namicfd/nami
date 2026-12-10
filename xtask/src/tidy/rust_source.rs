@@ -2290,17 +2290,6 @@ const QUALIFIERS: [(&str, &str); 11] = [
 /// clippy's `allow-renamed-params-for`).
 const PARAMETER_NAMING_TRAITS: [&str; 4] = ["From", "FromStr", "TryFrom", "Visit"];
 
-/// The traits that make a parameter a callback, by the last segment of their path.
-const CALLBACK_TRAITS: [&str; 3] = ["Fn", "FnMut", "FnOnce"];
-
-/// The types that hold a callback for a parameter, by the last segment of their path: a
-/// parameter of type `Option<fn()>` or `Arc<dyn Fn()>` is a callback.
-const CALLBACK_WRAPPER_TYPES: [&str; 4] = ["Arc", "Box", "Option", "Rc"];
-
-/// Upper bound on the wrappers (`&`, `(..)` and [`CALLBACK_WRAPPER_TYPES`]) peeled off a
-/// parameter's type to find a callback, so the walk is bounded.
-const CALLBACK_WRAPPERS_MAX: u32 = 8;
-
 /// What kind of item a declared name names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NameKind {
@@ -2355,11 +2344,16 @@ struct ParameterList {
 /// macro call are read where its tokens parse ([`NameFinder::visit_tokens`]).
 fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     let path = visitor.path;
+    let mut alias_finder = tokens::AliasFinder::default();
+    alias_finder.tests = true;
+    alias_finder.visit_file(file);
     let mut finder = NameFinder {
+        aliases: alias_finder.aliases,
+        module: Some(Vec::new()),
         names: Vec::new(),
         lists: Vec::new(),
         impl_block: ImplBlock::Inherent,
-        impl_callback_generics: Vec::new(),
+        impl_generics: Vec::new(),
         oversized: Vec::new(),
         macros: Vec::new(),
     };
@@ -2492,91 +2486,6 @@ fn parameter_label(pattern: &syn::Pat, position: usize) -> String {
     }
 }
 
-/// True if `bounds` hold a callback trait: `Fn`, `FnMut` or `FnOnce`.
-fn has_callback_bound<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBound>) -> bool {
-    bounds.into_iter().any(|bound| {
-        let syn::TypeParamBound::Trait(traits) = bound else {
-            return false;
-        };
-        let last = traits.path.segments.last();
-        last.is_some_and(|segment| CALLBACK_TRAITS.iter().any(|name| segment.ident == name))
-    })
-}
-
-/// The names that a callback trait bounds in `generics`, a function's, an `impl` block's or a
-/// trait's: its type parameters bounded inline, and any single-name type that its `where`
-/// clause bounds, such as an `impl` block's parameter in a method's `where` clause.
-fn callback_generics(generics: &syn::Generics) -> Vec<Ident> {
-    let mut found = Vec::new();
-    for parameter in generics.type_params() {
-        if has_callback_bound(&parameter.bounds) {
-            found.push(parameter.ident.clone());
-        }
-    }
-    let predicates = generics.where_clause.iter().flat_map(|clause| &clause.predicates);
-    for predicate in predicates {
-        if let syn::WherePredicate::Type(typed) = predicate
-            && let Type::Path(bounded) = &typed.bounded_ty
-            && let Some(ident) = bounded.path.get_ident()
-            && has_callback_bound(&typed.bounds)
-        {
-            found.push(ident.clone());
-        }
-    }
-    found
-}
-
-/// True if `written` is a callback: a function pointer, an `impl` or `dyn` callback trait, or a
-/// generic parameter among `generics`, behind references, parentheses and
-/// [`CALLBACK_WRAPPER_TYPES`], up to [`CALLBACK_WRAPPERS_MAX`] of them.
-fn is_callback(written: &Type, generics: &[Ident]) -> bool {
-    let mut current = written;
-    for _ in 0..CALLBACK_WRAPPERS_MAX {
-        match unwrapped(current) {
-            Some(inner) => current = inner,
-            None => return is_callback_type(current, generics),
-        }
-    }
-    false
-}
-
-/// The type that `written` wraps, if it is a reference, a parenthesized type or one of
-/// [`CALLBACK_WRAPPER_TYPES`] with a type argument.
-fn unwrapped(written: &Type) -> Option<&Type> {
-    if let Type::Reference(reference) = written {
-        Some(&reference.elem)
-    } else if let Type::Paren(inner) = written {
-        Some(&inner.elem)
-    } else if let Type::Path(path) = written {
-        let last = path.path.segments.last();
-        let segment = last.filter(|segment| {
-            CALLBACK_WRAPPER_TYPES.iter().any(|wrapper| segment.ident == wrapper)
-        })?;
-        let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
-            return None;
-        };
-        arguments.args.iter().find_map(|argument| {
-            if let syn::GenericArgument::Type(inner) = argument { Some(inner) } else { None }
-        })
-    } else {
-        None
-    }
-}
-
-/// True if `written`, unwrapped, is a callback: a function pointer, an `impl` or `dyn` callback
-/// trait, or one of the generic parameters `generics`.
-fn is_callback_type(written: &Type, generics: &[Ident]) -> bool {
-    if let Type::ImplTrait(implemented) = written {
-        has_callback_bound(&implemented.bounds)
-    } else if let Type::TraitObject(object) = written {
-        has_callback_bound(&object.bounds)
-    } else if let Type::Path(path) = written {
-        path.path.get_ident().is_some_and(|ident| generics.contains(ident))
-    } else {
-        matches!(written, Type::FnPtr(_))
-    }
-}
-
 /// The kind of the `impl` block `node`: inherent, or of a trait that names its methods'
 /// parameters or not.
 fn impl_block_of(node: &syn::ItemImpl) -> ImplBlock {
@@ -2590,16 +2499,23 @@ fn impl_block_of(node: &syn::ItemImpl) -> ImplBlock {
 }
 
 /// Collects the names that a file declares and the parameter lists that it chose.
-struct NameFinder {
+struct NameFinder<'file> {
+    /// The type aliases that the file declares, by path: a parameter's type is read through
+    /// them for a callback.
+    aliases: tokens::Aliases<'file>,
+    /// The modules around the current item, inside the file, outermost first, or `None` inside
+    /// a block, such as a function body or a constant's, whose own items may shadow the
+    /// module's aliases, and in a macro's tokens, which Rust reads where the macro expands.
+    module: Option<Vec<String>>,
     /// The names, in the order the walk finds them.
     names: Vec<DeclaredName>,
     /// The parameter lists of the functions whose signatures the code chose.
     lists: Vec<ParameterList>,
     /// The kind of `impl` block whose items the walk is visiting.
     impl_block: ImplBlock,
-    /// The generic parameters of the enclosing `impl` block or trait that a callback trait
-    /// bounds, which its methods' parameters may name.
-    impl_callback_generics: Vec<Ident>,
+    /// The type parameters of the enclosing `impl` block or trait, which its methods'
+    /// parameters may name, each with whether a callback trait bounds it.
+    impl_generics: Vec<(Ident, bool)>,
     /// The lines of the macro calls with an arm too large to read, whose walk passes
     /// [`MACRO_TOKENS_MAX`] steps, and of the calls with too many tokens to match against
     /// their macro's arms.
@@ -2621,7 +2537,7 @@ enum ImplBlock {
     TraitNamingNoParameters,
 }
 
-impl NameFinder {
+impl NameFinder<'_> {
     /// Records `ident` as a name of `kind` that `chooser` chose.
     fn declare(&mut self, ident: &Ident, kind: NameKind, chooser: Chooser) {
         self.names.push(DeclaredName { ident: ident.clone(), kind, chooser });
@@ -2650,8 +2566,8 @@ impl NameFinder {
         parameter_chooser: Chooser,
     ) {
         self.declare(&signature.ident, NameKind::Function, name_chooser);
-        let mut generics = callback_generics(&signature.generics);
-        generics.extend(self.impl_callback_generics.iter().cloned());
+        let mut generics = tokens::generic_parameters(&signature.generics);
+        generics.extend(self.impl_generics.iter().cloned());
         let mut parameters = Vec::new();
         let typed = signature.inputs.iter().filter_map(|input| {
             if let syn::FnArg::Typed(typed) = input { Some(typed) } else { None }
@@ -2660,7 +2576,13 @@ impl NameFinder {
             self.declare_bindings(&parameter.pat, parameter_chooser);
             let label = parameter_label(&parameter.pat, index + 1);
             let line = line_of(parameter.pat.span());
-            parameters.push((label, line, is_callback(&parameter.ty, &generics)));
+            let is_callback = tokens::is_callback(
+                &parameter.ty,
+                &generics,
+                self.module.as_deref(),
+                &self.aliases,
+            );
+            parameters.push((label, line, is_callback));
         }
         if name_chooser != Chooser::Trait {
             self.lists.push(ParameterList { function: signature.ident.to_string(), parameters });
@@ -2672,10 +2594,10 @@ impl NameFinder {
     /// generic parameters.
     fn visit_body(&mut self, block: &Block) {
         let outer = mem::replace(&mut self.impl_block, ImplBlock::Inherent);
-        let outer_generics = mem::take(&mut self.impl_callback_generics);
+        let outer_generics = mem::take(&mut self.impl_generics);
         self.visit_block(block);
         self.impl_block = outer;
-        self.impl_callback_generics = outer_generics;
+        self.impl_generics = outer_generics;
     }
 
     /// The chooser of the names of the current `impl` block's items.
@@ -2689,7 +2611,7 @@ impl NameFinder {
     }
 }
 
-impl<'ast> Visit<'ast> for NameFinder {
+impl<'ast> Visit<'ast> for NameFinder<'_> {
     fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
         let is_test = has_attribute(&node.attrs, "test");
         let name_chooser = if is_test { Chooser::Test } else { Chooser::Code };
@@ -2718,12 +2640,12 @@ impl<'ast> Visit<'ast> for NameFinder {
         self.visit_generics(&node.generics);
         let outer = mem::replace(&mut self.impl_block, impl_block_of(node));
         let outer_generics =
-            mem::replace(&mut self.impl_callback_generics, callback_generics(&node.generics));
+            mem::replace(&mut self.impl_generics, tokens::generic_parameters(&node.generics));
         for item in &node.items {
             self.visit_impl_item(item);
         }
         self.impl_block = outer;
-        self.impl_callback_generics = outer_generics;
+        self.impl_generics = outer_generics;
     }
 
     fn visit_local(&mut self, node: &'ast syn::Local) {
@@ -2809,9 +2731,9 @@ impl<'ast> Visit<'ast> for NameFinder {
         self.declare(&node.ident, NameKind::Other, Chooser::Code);
         // A trait's methods may name its generic parameters, as an `impl` block's methods do.
         let outer_generics =
-            mem::replace(&mut self.impl_callback_generics, callback_generics(&node.generics));
+            mem::replace(&mut self.impl_generics, tokens::generic_parameters(&node.generics));
         visit::visit_item_trait(self, node);
-        self.impl_callback_generics = outer_generics;
+        self.impl_generics = outer_generics;
     }
 
     fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
@@ -2819,9 +2741,19 @@ impl<'ast> Visit<'ast> for NameFinder {
         visit::visit_item_type(self, node);
     }
 
+    fn visit_block(&mut self, node: &'ast Block) {
+        let outer_module = self.module.take();
+        visit::visit_block(self, node);
+        self.module = outer_module;
+    }
+
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
         self.declare(&node.ident, NameKind::Other, Chooser::Code);
+        let name = node.ident.to_string();
+        self.module.iter_mut().for_each(|module| module.push(name.clone()));
         visit::visit_item_mod(self, node);
+        let left = self.module.as_mut().map(Vec::pop);
+        assert!(left.is_none_or(|last| last == Some(name)), "the module entered is the one left");
     }
 
     fn visit_variant(&mut self, node: &'ast syn::Variant) {
@@ -2904,7 +2836,7 @@ impl Parse for MatchesArguments {
 /// The comma-separated expressions of a macro call such as `assert!(a, "b")`.
 type MacroArguments = Punctuated<Expr, Comma>;
 
-impl NameFinder {
+impl NameFinder<'_> {
     /// Reads the bindings of a `matches!` call's pattern, and its scrutinee and guard.
     fn visit_matches(&mut self, arguments: &MatchesArguments) {
         self.visit_expr(&arguments.scrutinee);
@@ -2920,6 +2852,8 @@ impl NameFinder {
     /// ([`Self::visit_macro_arm`]); and, for a call, the names it passes to a `macro_rules!`
     /// macro defined before it in the file ([`Self::visit_passed_names`]).
     fn visit_macro_tokens(&mut self, node: &syn::Macro) {
+        // Rust reads the names in a macro's tokens where it expands, so no alias is read there.
+        let outer_module = self.module.take();
         let is_definition = node.path.is_ident("macro_rules");
         if is_definition || !self.visit_tokens(node.tokens.clone()) {
             for arm in arrow_arms(&node.tokens) {
@@ -2929,6 +2863,7 @@ impl NameFinder {
         if !is_definition {
             self.visit_passed_names(node);
         }
+        self.module = outer_module;
     }
 
     /// Declares the names that the call `node` passes to a `macro_rules!` macro defined

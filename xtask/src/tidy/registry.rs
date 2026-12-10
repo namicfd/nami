@@ -305,15 +305,40 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "A parameter that is a callback comes after every parameter that is not.",
         detail: "A callback is a parameter whose type is a function pointer, an `impl` or `dyn` \
-                 `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function, of its \
-                 `impl` block or of its trait that one of those bounds inline or in a `where` \
-                 clause, behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`. \
-                 Reads free functions, inherent methods and a trait's own methods, in every \
-                 crate and in tests, `lints/ui/` included, but not the methods of an \
-                 `impl Trait for Type` block, whose trait chose the order. Reports the first \
-                 callback that a later parameter that is not a callback follows; several \
-                 callbacks at the end are fine. Does not see a callback inside another type \
-                 (`Vec<fn()>`), or behind a type alias or a trait other than the three.",
+                 `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function, of its `impl` \
+                 block or of its trait that one of those bounds inline or in a `where` clause, \
+                 behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`, and through the \
+                 type aliases that the file declares outside function bodies, seven wrappers and \
+                 aliases deep at most. A path to an alias is read as Rust reads it, from the \
+                 function's module or the alias's, through `self` and `super`, so an alias of \
+                 another module applies only through a path; a `use` is not followed, since \
+                 another under another `cfg` may lead elsewhere. A type parameter shadows an alias \
+                 or a module of its name, so a path that starts at one names no alias: the \
+                 function's, in a parameter's type, and the alias's own, in an alias's type, which \
+                 names no parameter of the function. An alias is read only where nothing else can \
+                 take its name, as far as the file shows. Outside function bodies and its test \
+                 modules, those whose attributes are exactly `#[cfg(test)]` and doc comments, the \
+                 file holds no glob `use`, no `mod` item with an attribute other than a doc \
+                 comment, and no `use` of the alias's name or of a module's on its path, with a \
+                 leading `::` or without. There, the alias is the file's only alias of its name, \
+                 declared once, with no `cfg` or `cfg_attr`; no other item is at its path; and no \
+                 macro is invoked as an item, and no attribute other than the compiler's or derive \
+                 other than the standard library's is, in its module or in one around it. No alias \
+                 is read in a test module or through a path into one, either. No alias is read \
+                 either for a `crate::` path, which the file may not be the root of, or in a \
+                 function inside a block, such as a function body or a constant's, or in a macro's \
+                 tokens. Anywhere else, the parameter is read as without aliases. Reads free \
+                 functions, inherent methods and a trait's own methods, in every crate and in \
+                 tests, `lints/ui/` included, but not the methods of an `impl Trait for Type` \
+                 block, whose trait chose the order. Reports the first callback that a later \
+                 parameter that is not a callback follows; several callbacks at the end are fine. \
+                 Does not see a callback inside another type (`Vec<fn()>`), or behind a trait \
+                 other than the three. Known limits, each of which reads the parameter as without \
+                 aliases, so it misses only a callback that an alias hides: a type alias declared \
+                 in another file, or imported from one, is not resolved, because the rule reads \
+                 one file; nor is an alias that is not read above; and a callback passed as an \
+                 alias's type argument, such as `Hold<fn()>` with `type Hold<T> = Box<T>;`, is not \
+                 seen.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
