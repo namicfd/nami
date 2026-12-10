@@ -386,10 +386,10 @@ mod tests {
         let both = naming(&["xtask::tidy::fixtures::fires", "lints::case"]);
         let with_lints = list_workspaces(&[&both], lister("none")).expect("lints/ has it");
         assert_eq!(with_lints, [root.clone(), vec![in_lints.clone()]].concat(), "root first");
-        let error = list_workspaces(&[&both], lister("lints")).expect_err("lints/ fails");
-        assert_eq!(error, "cannot list `lints`");
-        let error = list_workspaces(&[&found], lister(".")).expect_err("the root fails");
-        assert_eq!(error, "cannot list `.`");
+        let lints_error = list_workspaces(&[&both], lister("lints")).expect_err("lints/ fails");
+        assert_eq!(lints_error, "cannot list `lints`");
+        let root_error = list_workspaces(&[&found], lister(".")).expect_err("the root fails");
+        assert_eq!(root_error, "cannot list `.`");
     }
 
     /// A lister that gives `root` for the root workspace and `lints` for any other, and fails
