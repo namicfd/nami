@@ -178,8 +178,8 @@ fn parse_pull(text: &str) -> Result<u32, String> {
 
 /// Parses a positive workflow run ID, written without a sign or leading zeros.
 fn parse_run(text: &str) -> Result<u64, String> {
-    let run_id =
-        text.parse::<u64>().ok().filter(|run_id| *run_id > 0 && !text.starts_with(['0', '+']));
+    // Every text that parses to 0 (`0`, `00`, `+0`) starts with `0` or `+`.
+    let run_id = text.parse::<u64>().ok().filter(|_| !text.starts_with(['0', '+']));
     run_id.ok_or_else(|| format!("`{text}` is not a workflow run ID; {USAGE}"))
 }
 
@@ -828,7 +828,7 @@ mod tests {
         fn open_issues(&self) -> Result<Vec<Issue>, String> {
             self.serve(Serves::WorkflowToken);
             self.issue_reads.set(self.issue_reads.get() + 1);
-            Ok(lines(&self.issues, issue_from_json))
+            parse_lines(&self.issues)?.iter().map(issue_from_json).collect()
         }
 
         fn comments(&self, number: u32) -> Result<Vec<Comment>, String> {
@@ -979,6 +979,17 @@ mod tests {
         assert_eq!(quiet_output, "#51 adds no ADR ID that is in use elsewhere\n");
         assert!(quiet.posted.borrow().is_empty());
         assert!(quiet.edited.borrow().is_empty());
+    }
+
+    // Goal: an absolute path among the PR's files is an error, and nothing is posted.
+    #[test]
+    fn an_absolute_file_path_is_an_error() {
+        let absolute = "{\"filename\": \"/docs/design/0022-x.md\", \"status\": \"added\"}\n";
+        let fake = Fake { files: BTreeMap::from([(51, absolute.to_owned())]), ..clash_fake() };
+        let error = run(&fake, &["clashes", "--pr", "51", "--comment"]).expect_err("absolute");
+        assert_eq!(error, "GitHub sent the absolute path `/docs/design/0022-x.md` for a PR's file");
+        assert!(fake.posted.borrow().is_empty(), "nothing is posted");
+        assert!(fake.edited.borrow().is_empty(), "nothing is edited");
     }
 
     // Goal: a stamp that main already has moves to the first minute after it that nobody has.
@@ -1342,6 +1353,26 @@ mod tests {
         let failed = dropped();
         let filed = run(&failed, &["failed", "--run", "900"]).unwrap();
         assert_eq!(filed, "filed #70: PR #51 failed in the merge queue (run 900)\n");
+    }
+
+    // Goal: a run or a list of open issues that cannot be read is an error, and nothing is
+    // filed or posted.
+    #[test]
+    fn unreadable_answers_file_nothing() {
+        let no_run = Fake { run: "{}".to_owned(), ..dropped() };
+        let run_error = run(&no_run, &["failed", "--run", "900"]).expect_err("no run");
+        assert_eq!(run_error, "GitHub sent no string at `created_at`");
+        assert_eq!(no_run.issue_reads.get(), 0, "the open issues are not read");
+        let no_issues = Fake { issues: "not json\n".to_owned(), ..dropped() };
+        let issues_error = run(&no_issues, &["failed", "--run", "900"]).expect_err("no issues");
+        assert_eq!(
+            issues_error,
+            "gh printed invalid JSON on line 1: invalid literal; expected `null`"
+        );
+        for fake in [&no_run, &no_issues] {
+            assert!(fake.filed.borrow().is_empty(), "nothing is filed");
+            assert!(fake.posted.borrow().is_empty(), "nothing is posted");
+        }
     }
 
     // Goal: a re-run finds the bot's open issue by its title and files nothing; runs that are

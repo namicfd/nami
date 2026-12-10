@@ -396,14 +396,15 @@ mod tests {
     }
 
     // Goal: two ADRs of one PR that both clash are sent to two different free minutes, an ID that
-    // clashes twice gets one destination, and a clash the PR does not move gets none.
+    // clashes twice gets one destination, and a clash the PR does not move gets none, even one
+    // held by the next PR number.
     #[test]
     fn each_moved_adr_gets_its_own_minute() {
         let found: BTreeSet<Clash> = [
             Clash { identifier: stamp(1856), holder: Holder::Main },
             Clash { identifier: stamp(1856), holder: Holder::Pull(45) },
             Clash { identifier: stamp(1857), holder: Holder::Main },
-            Clash { identifier: stamp(1900), holder: Holder::Pull(60) },
+            Clash { identifier: stamp(1900), holder: Holder::Pull(52) },
         ]
         .into();
         let taken = BTreeSet::from([stamp(1856), stamp(1857), stamp(1900)]);
@@ -413,7 +414,7 @@ mod tests {
             (stamp(1856), target(stamp(1858))),
             (stamp(1857), target(stamp(1859))),
         ]);
-        assert_eq!(moves, expected, "#60 is newer and moves its own ADR");
+        assert_eq!(moves, expected, "#52 is newer and moves its own ADR");
     }
 
     // Goal: the comment starts with the marker, names each ID with its holder and says who moves

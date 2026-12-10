@@ -80,20 +80,21 @@ impl Vocabulary {
                 .map_err(|error| format!("cannot read {path} on {reference}: {error}"))?;
             workflows.push(workflow);
         }
-        Self::from_workflow(&workflows.join("\n"), root)
+        Self::from_workflows(&workflows, root)
     }
 
-    /// The vocabulary of the workflow text `workflow`, this binary's tidy rules, and the lints
-    /// declared in `root`'s `lints/`.
+    /// The vocabulary of the workflow texts `workflows`, this binary's tidy rules, and the
+    /// lints declared in `root`'s `lints/`. Each text is read on its own, so a file without a
+    /// final newline never joins its last line to the next file's first.
     ///
     /// # Errors
     ///
     /// When the lint sources cannot be read.
-    pub fn from_workflow(workflow: &str, root: &Path) -> Result<Self, String> {
+    pub fn from_workflows(workflows: &[String], root: &Path) -> Result<Self, String> {
         let lints = lints::declared(root)
             .map_err(|error| format!("cannot read the dylint lints: {error}"))?;
         let vocabulary = Self {
-            names: workflow_names(workflow),
+            names: workflows.iter().flat_map(|workflow| workflow_names(workflow)).collect(),
             rules: registry::rule_ids().map(str::to_owned).collect(),
             lints: lints.into_iter().map(|lint| lint.name).collect(),
         };
@@ -523,8 +524,7 @@ mod tests {
             .iter()
             .map(|path| fs::read_to_string(root.join(path)).unwrap())
             .collect();
-        let vocabulary =
-            Vocabulary::from_workflow(&texts.join("\n"), &root).expect("lints are readable");
+        let vocabulary = Vocabulary::from_workflows(&texts, &root).expect("lints are readable");
         assert!(vocabulary.names.contains("gate"), "the required gate job and a step of ci.yml");
         assert!(
             vocabulary.names.contains("just test"),
