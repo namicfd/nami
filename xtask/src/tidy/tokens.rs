@@ -584,8 +584,11 @@ impl<'ast> Visit<'ast> for AliasFinder<'ast> {
         visit::visit_item_trait(self, node);
     }
 
-    fn visit_item_macro(&mut self, _node: &'ast syn::ItemMacro) {
-        _ = self.aliases.macro_modules.insert(self.module.clone());
+    fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
+        // A `macro_rules!` definition declares only its macro; an invocation may declare items.
+        if !node.mac.path.is_ident("macro_rules") {
+            _ = self.aliases.macro_modules.insert(self.module.clone());
+        }
     }
 
     fn visit_attribute(&mut self, node: &'ast syn::Attribute) {
@@ -2678,7 +2681,8 @@ mod tests {
     // declared twice, another item of its name, a macro or a derive in its module or in one
     // around it, or a `use` of its name or of a module on its path, with a leading `::` too,
     // makes it read no alias. Each is pinned alone, but a `cfg_attr`, which is also an
-    // attribute that may declare an item.
+    // attribute that may declare an item. A `macro_rules!` definition, which declares no item
+    // where it stands, still lets an alias be read.
     #[test]
     fn callbacks_last_rule_reads_only_an_alias_nothing_else_can_take() {
         let walk = "fn walk(visit: fn(), item: Visit) {}";
@@ -2711,6 +2715,9 @@ mod tests {
         assert_eq!(fires(&item), reported(3), "another item of its name in its module");
         let plain = format!("#[derive(Clone)]\nstruct Kind;\ntype Visit = fn();\n{walk}");
         assert_eq!(fires(&plain), [], "an alias that nothing else can take is read");
+        let defined = "type Visit = fn();\nmacro_rules! make { () => {} }\n\
+                       fn walk(visit: Visit, depth: u32) {}";
+        assert_eq!(fires(defined), reported(3), "beside a macro's definition, which declares none");
     }
 
     // Goal: `callbacks-last` reads no alias in a file that holds, anywhere outside function
