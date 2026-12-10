@@ -1993,8 +1993,8 @@ pub(super) fn passed_names(arms: &[ArrowArm], call: &TokenStream) -> Option<Vec<
     Some(Vec::new())
 }
 
-/// `tokens` read flat, or `None` past [`MACRO_TOKENS_MAX`] steps. Walks the nested groups with a
-/// stack.
+/// `tokens` read flat, or `None` when that takes [`MACRO_TOKENS_MAX`] steps or more. Walks the
+/// nested groups with a stack.
 fn flatten(tokens: &TokenStream) -> Option<Vec<Flat>> {
     let mut flat = Vec::new();
     let mut stack = vec![tokens.clone().into_iter()];
@@ -2488,7 +2488,7 @@ const VISIBILITY_FRAGMENT_TOKENS: usize = 4;
 
 /// The names of the metavariables that the matcher `tokens` declares as visibilities,
 /// `$vis:vis`: in a body, `$vis` stands for a visibility, which declares no name. Walks the
-/// nested groups with a stack, bounded by [`MACRO_TOKENS_MAX`]: `None` past the bound.
+/// nested groups with a stack, bounded by [`MACRO_TOKENS_MAX`]: `None` at the bound or past it.
 pub(super) fn visibility_fragments(tokens: &TokenStream) -> Option<Vec<String>> {
     let mut found = Vec::new();
     let mut stack = vec![tokens.clone().into_iter()];
