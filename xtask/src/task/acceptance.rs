@@ -378,12 +378,17 @@ mod tests {
     #[test]
     fn lints_are_listed_only_for_a_name_the_root_lacks() {
         let root = listed();
-        let in_lints = Listed { name: "lints::case".to_owned(), ..root[1].clone() };
+        let in_lints = Listed {
+            workspace: "lints".to_owned(),
+            binary_id: "nami_lints".to_owned(),
+            test: "recursion::case".to_owned(),
+            name: "nami_lints::recursion::case".to_owned(),
+        };
         let lister = |broken| fake_lister(broken, &root, &in_lints);
         let found = naming(&["xtask::tidy::fixtures::fires"]);
         let in_root = list_workspaces(&[&found], lister("lints")).expect("the root has it");
         assert_eq!(in_root, root, "only the root is listed");
-        let both = naming(&["xtask::tidy::fixtures::fires", "lints::case"]);
+        let both = naming(&["xtask::tidy::fixtures::fires", "nami_lints::recursion::case"]);
         let with_lints = list_workspaces(&[&both], lister("none")).expect("lints/ has it");
         assert_eq!(with_lints, [root.clone(), vec![in_lints.clone()]].concat(), "root first");
         let lints_error = list_workspaces(&[&both], lister("lints")).expect_err("lints/ fails");
