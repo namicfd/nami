@@ -100,8 +100,12 @@ pub const RULES: &[Rule] = &[
                  (`mut tmp`). A call of a macro defined elsewhere, or called through a path, \
                  passes no names, and neither does a call that tidy's reading of the arms \
                  does not match: an arm with a nested \
-                 repetition, or a fragment such as `ty` that a group or another fragment \
-                 follows in the matcher. An acronym in \
+                 repetition, a fragment such as `ty` that a group or another fragment \
+                 follows in the matcher, or an `expr` that holds the next literal of the \
+                 matcher in a turbofish or a closure's parameters (a `ty`, `path` or `pat` \
+                 reads past it inside `<` .. `>`), or a repetition of literal tokens before \
+                 the same literal (`$(a)* a`), since a repetition gives no repeat back. An \
+                 acronym in \
                  capitals before an \
                  abbreviation stays one segment (`IOCtx`), which `upper_case_acronyms` reports \
                  in type names, and so does a name in capitals without `_` (`TMPDIR`).",

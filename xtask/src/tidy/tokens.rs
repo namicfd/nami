@@ -31,7 +31,12 @@
 //! repetition in a repetition, after which no later arm is tried. A fragment other than
 //! `ident`, `tt`, `lifetime`, `literal`, `vis` and `block` is read up to the token that the
 //! matcher's next literal names, or to its group's end if a group or another fragment comes
-//! next, so a call that matches the arm only otherwise reads nothing. A fragment binds a name
+//! next, so a call that matches the arm only otherwise reads nothing. A `ty`, `path` or `pat`
+//! reads past that token inside `<` .. `>`, but an `expr` does not: one that holds it in a
+//! turbofish or a closure's parameters, such as `|a, b| a + b` before a literal `,`, ends
+//! early, and its call reads nothing. A repetition takes every repeat that matches and gives
+//! none back, so a repeat of literal tokens before the same literal, `$(a)* a`, matches no
+//! call. A fragment binds a name
 //! only when it holds one identifier alone, so `mut tmp` for a `$name:pat` binds none. A body
 //! declares a name with `$name` only at the sites that [`site_at`] lists; any other, such as a
 //! closure parameter, a `match` binding, a larger pattern, a type or lifetime generic
@@ -1249,7 +1254,9 @@ struct Repetition {
 type Binding = (String, Ident);
 
 /// The identifiers that `call` passes to the first arm of `arms` that it matches, for its body
-/// to declare a name with, each with where it is declared; `None` if the tokens are too many.
+/// to declare a name with, each with where it is declared; `None` if the call or the matched
+/// arm's body has too many tokens to read. A matcher too large to read passes nothing: its
+/// definition is reported.
 pub(super) fn passed_names(arms: &[ArrowArm], call: &TokenStream) -> Option<Vec<(Ident, Site)>> {
     let call_tokens = flatten(call)?;
     for arm in arms {
@@ -1260,7 +1267,8 @@ pub(super) fn passed_names(arms: &[ArrowArm], call: &TokenStream) -> Option<Vec<
         let Some(group) = last_group else {
             return Some(Vec::new());
         };
-        let Some(parts) = matcher_parts(&flatten(&group.stream())?) else {
+        // A matcher too large to read is reported at the definition, not here.
+        let Some(parts) = flatten(&group.stream()).and_then(|flat| matcher_parts(&flat)) else {
             return Some(Vec::new());
         };
         let Some(bindings) = match_matcher(&parts, &call_tokens) else {
@@ -1271,12 +1279,7 @@ pub(super) fn passed_names(arms: &[ArrowArm], call: &TokenStream) -> Option<Vec<
             bindings.iter().filter(move |(bound, _)| bound == name).map(|(_, ident)| (ident, *site))
         });
         let names: Vec<(Ident, Site)> = passed.map(|(ident, site)| (ident.clone(), site)).collect();
-        let from_call = |ident: &Ident| {
-            call_tokens
-                .iter()
-                .any(|item| matches!(item, Flat::Token(TokenTree::Ident(token)) if token == ident))
-        };
-        assert!(names.iter().all(|(ident, _)| from_call(ident)), "a passed name is the call's");
+        assert!(bindings.len() <= call_tokens.len(), "each binding takes a token of the call");
         return Some(names);
     }
     Some(Vec::new())
@@ -1463,7 +1466,7 @@ fn next_element_literals(elements: &[Element], index: usize, after: &[String]) -
 /// The index after a `fragment` that starts at `start` of `call`, and the identifier that it
 /// binds if it is one identifier alone, for any fragment but `vis` and `lifetime`; a fragment
 /// other than `ident`, `tt`, `literal`, `lifetime`, `block` and `vis` ends before the first of
-/// `stops` or the group's end.
+/// `stops` or the group's end, a `ty`, `path` or `pat` only outside `<` .. `>`.
 fn fragment_end(
     call: &[Flat],
     start: usize,
@@ -1481,11 +1484,16 @@ fn fragment_end(
         }
         "vis" => visibility_end(call, start),
         _ => {
-            let mut end = start;
+            let generic = matches!(fragment, "ty" | "path" | "pat");
+            let (mut end, mut depth) = (start, 0_u32);
             for _ in 0..call.len() {
-                let stop = text(call.get(end)).is_some_and(|word| stops.contains(&word));
+                let stop =
+                    depth == 0 && text(call.get(end)).is_some_and(|word| stops.contains(&word));
                 if stop || matches!(call.get(end), None | Some(Flat::Close)) {
                     break;
+                }
+                if generic {
+                    depth = angle_depth(call, end, depth);
                 }
                 end = tree_end(call, end);
             }
@@ -1502,6 +1510,23 @@ fn fragment_end(
         None
     };
     Some((end, lone))
+}
+
+/// The depth of `<` .. `>` in a type, a path or a pattern after the token at `index` of
+/// `call`, from `depth` before it: a `<` opens one, a `>` closes one, but not the `>` of `->`.
+fn angle_depth(call: &[Flat], index: usize, depth: u32) -> u32 {
+    let item = call.get(index);
+    let arrow = index.checked_sub(1).and_then(|previous| call.get(previous)).is_some_and(|flat| {
+        matches!(flat, Flat::Token(TokenTree::Punct(minus))
+            if minus.as_char() == '-' && minus.spacing() == Spacing::Joint)
+    });
+    if is_flat_punct(item, '<') {
+        depth + 1
+    } else if is_flat_punct(item, '>') && !arrow {
+        depth.saturating_sub(1)
+    } else {
+        depth
+    }
 }
 
 /// The index after a visibility that starts at `start` of `call`, `pub` with its group if it
@@ -2353,8 +2378,8 @@ mod tests {
     }
 
     // Goal: a repetition is matched as often as the call holds it, with its separator and
-    // operator, and binds each repeat's identifier; a nested repetition, or a matcher that is
-    // no group, stops the reading.
+    // operator, and binds each repeat's identifier, also past a `ty` whose generics hold the
+    // separator; a nested repetition, or a matcher that is no group, stops the reading.
     #[test]
     fn repetitions_bind_each_repeat() {
         let list = "($($x:ident),*) => { $( fn $x() {} )* };";
@@ -2369,6 +2394,12 @@ mod tests {
         let optional = "($($x:ident)? ; $y:ident) => { fn $y() {} };";
         assert_eq!(passed(optional, "a ; tmp"), sited(Site::Function, &["tmp"]), "`?` once");
         assert_eq!(passed(optional, "a b ; tmp"), [], "`?` at most once");
+        let generic = "($($f:ident : $t:ty),*) => { struct S { $($f: $t),* } };";
+        let typed = "a: HashMap<String, Vec<u32>>, tmp: u8";
+        assert_eq!(passed(generic, typed), sited(Site::Field, &["a", "tmp"]), "`,` in `<..>`");
+        let arrow = "($t:ty, $n:ident) => { let $n: $t = f; };";
+        let pointer = "fn(u8) -> Vec<u8>, buf";
+        assert_eq!(passed(arrow, pointer), sited(Site::Binding, &["buf"]), "`->` closes nothing");
         let pairs = "($($k:ident = $v:expr),*) => { $( let $k = $v; )* };";
         assert_eq!(passed(pairs, "tmp = 1, buf = f(2, 3)"), sited(Site::Binding, &["tmp", "buf"]));
         let fields = "($($f:ident: $t:ty),*) => { struct S { $( $f: $t, )* } };";
