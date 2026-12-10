@@ -507,8 +507,9 @@ jobs:
       - name: cargo xtask determinism
         run: cargo xtask determinism
 
-  # A pull request that changes output bits must change `crates/solver/determinism.txt` (the
-  # determinism hash in `gate (tests)` fails until it does). This job labels every pull
+  # A pull request that changes the canonical problem set's output bits must change
+  # `crates/solver/determinism.txt` (the determinism hash in `gate (tests)` fails until it
+  # does). This job labels every pull
   # request that changes that file `changes-results`, whether or not its bits moved (a new
   # problem or an edited comment changes the file too), so that the reviewer app never
   # approves it and it waits for a human
