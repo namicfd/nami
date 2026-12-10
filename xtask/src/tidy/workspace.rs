@@ -34,7 +34,7 @@ pub(crate) const EXPECT_BUDGET_FILE: &str = "xtask/expect-budget.txt";
 const EXPECT: &str = "expect";
 
 /// Upper bound on the rounds of [`sequences`], so the walk is bounded: one round per token
-/// sequence (the file and each group in it) and one that finds none left.
+/// sequence (the stream and each group in it) and one that finds none left.
 const TOKEN_GROUPS_MAX: u32 = 4_000_000;
 
 /// One suppression of a file: its line and its kind ([`expect_kind`]).
