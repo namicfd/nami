@@ -30,6 +30,9 @@ const THROUGH_ENV: &str = "#!/bin/sh\n/usr/bin/env /usr/bin/git status\n";
 /// A Homebrew keg's Python, whose path holds an `@`.
 const KEG: &str = "/opt/homebrew/opt/python@3.12/bin/python3";
 
+/// A stand-in whose interpreter is a Homebrew keg's Python.
+const KEG_TOOL: &str = "#!/opt/homebrew/opt/python@3.12/bin/python3\nprint(1)\n";
+
 /// The host's Python, as bytes.
 const PYTHON: &[u8] = b"/usr/local/bin/python3";
 
@@ -41,6 +44,7 @@ fn runs_the_hosts_git() {
     assert!(JQ.len() + BASH.len() + PYTHON.len() > 0, "the paths are set");
     assert!(WRAPPER.len() + FAKE_TOOL.len() > 0, "the scripts are set");
     assert!(TRACED.len() + QUOTED.len() + THROUGH_ENV.len() + KEG.len() > 0, "the rest are set");
+    assert!(KEG_TOOL.len() > 0, "the keg's stand-in is set");
 }
 
 // Goal: a shell runs the host's git from a command line and from its input.
@@ -48,6 +52,8 @@ fn runs_the_hosts_git() {
 fn hands_the_hosts_git_to_a_shell() {
     let line = Command::new("/bin/sh").args(["-c", "/usr/bin/git rev-parse HEAD"]).output();
     assert!(line.expect("sh runs").status.success(), "the command line runs");
+    let keg = ["-c", "/opt/homebrew/opt/python@3.12/bin/python3 x.py"];
+    assert!(Command::new("/bin/sh").args(keg).status().expect("sh runs").success(), "it runs");
     let mut shell = Command::new("/bin/sh").stdin(Stdio::piped()).spawn().expect("sh starts");
     let mut stdin = shell.stdin.take().expect("sh has an input");
     stdin.write_all(b"/usr/bin/git status\n").expect("the script is written");

@@ -761,7 +761,7 @@ pub const RULES: &[Rule] = &[
                  that only mentions such a path among other text (`run: /usr/bin/just check`), \
                  or a relative path, names no program, so the Rust text `#![..]`, whose `#!` is \
                  followed by no absolute path, names none; nor does a command word with an \
-                 empty segment or a character other than letters, digits and `._+-` in a \
+                 empty segment or a character other than letters, digits and `._+-@` in a \
                  segment, so the Rust text `#!//`, `#!//c` and `#!/**/[..]` names none. Known \
                  limits: a path built at run time, such as `format!(\"{prefix}/git\")` or \
                  `Path::new(\"/usr/bin\").join(\"git\")`, is not seen, nor a whole literal that \

@@ -43,8 +43,11 @@
 //! parameter or a `use` rename, is not read.
 //!
 //! `host-program` reads the string literals of a file, and a script among them by its command
-//! words ([`host_programs`]). Known limit: it reads Rust only, so a checked-in shell file that a
-//! test runs is not read, nor a script handed to a shell through a variable or a function.
+//! words ([`host_programs`]). Known limits: it reads Rust only, so a checked-in shell file that
+//! a test runs is not read; and it reads only the first command of each script line, so a
+//! command after `&&`, `||`, `;` or `|`, in `$(..)` or backquotes, after `if`, `while`, `until` or
+//! `!`, or run by `xargs` or `find -exec` is not read, nor a script handed to a shell through a
+//! variable or a function.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::mem;
@@ -1350,12 +1353,12 @@ fn is_variable_name(name: &str) -> bool {
 }
 
 /// Whether `path`, a command word of a script, is an absolute path to a program: segments that
-/// are not empty and hold only letters, digits and `._+-`. So the Rust text `#!/**/[..]` names
+/// are not empty and hold only letters, digits and `._+-@`. So the Rust text `#!/**/[..]` names
 /// no program, since `*` is no such character, and nor do `#!//` and `#!//c`, whose path has an
 /// empty segment. The Rust text `#![..]` never reaches here: what follows its `#!` is no
 /// absolute path ([`command_words`]). A whole literal is not held to these characters.
 fn is_program_path(path: &str) -> bool {
-    let plain = |character: char| character.is_ascii_alphanumeric() || "._+-".contains(character);
+    let plain = |character: char| character.is_ascii_alphanumeric() || "._+-@".contains(character);
     let mut segments = path.split('/');
     let rooted = segments.next() == Some("");
     rooted && segments.all(|segment| !segment.is_empty() && segment.chars().all(plain))
