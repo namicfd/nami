@@ -35,7 +35,7 @@ fn walk(visit: Visit, names: &[&str]) {
     }
 }
 
-// Before a parameter whose alias another item may replace, a callback is reported too.
+// A callback before an alias that the rule does not read is reported too.
 mod several {
     mod first {
         pub type Count = fn();

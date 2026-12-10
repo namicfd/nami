@@ -4,8 +4,8 @@
 //! so a syntax rule sees neither `assert!(libm::sqrt(x) > 0.0)` nor
 //! `#[cfg_attr(all(), expect(..))]`. The rules here read those tokens directly. `kernel-shape`,
 //! which `rust_source` checks, keeps its readers here: of a macro's tokens, and of an output's
-//! type through the file's type aliases, by path. So does `callbacks-last`: of a parameter's
-//! type through the same reader, with test modules included.
+//! type through the file's type aliases, by path. `callbacks-last` reads a parameter's type
+//! through the aliases that the same collector finds, test modules included, by its own walk.
 //!
 //! Token trees nest. Every walk over tokens here uses an explicit work list with a bound and no
 //! recursion, because the no-recursion lint also checks `xtask` (ADR-0006). The walks over a
@@ -2349,9 +2349,10 @@ mod tests {
     // Goal: where Rust's reading of a name is not certain, `callbacks-last` reads no alias, so
     // it reports a callback before a parameter that Rust may read as something else: a struct,
     // enum, union, trait or module, or what a macro, a derive or an attribute may declare,
-    // beside a glob; a `use` of the name or a glob; a name that two aliases share; an item
-    // beside an alias; a generic of the function, also at the start of a path; a block's own
-    // item; a macro's body; and a `crate::` path, written or imported.
+    // beside a glob; a `use` of the name or a glob; an item beside an alias; a generic of the
+    // function, also at the start of a path; a block's own item; a macro's body; and a
+    // `crate::` path, written or imported. Nor does it read a name that two aliases of the
+    // file share, which it does not tell apart.
     #[test]
     fn callbacks_last_rule_reads_no_alias_rust_may_shadow() {
         let second = [("callbacks-last", 2)];
@@ -2410,11 +2411,11 @@ mod tests {
         assert_eq!(fires(imported), [("callbacks-last", 3)], "or a `use` of one");
     }
 
-    // Goal: `callbacks-last` reads no alias that another configuration or another module may
-    // replace, since Rust may read another item there: a gated alias beside a macro's item or a
-    // gated `use`, a `use` with a leading `::` beside a glob, a module under two `cfg`s, a gated
-    // module beside a `use` of its name, two gated `use` items of a name, a gated `use` beside
-    // a gated glob, and a name aliased in two modules.
+    // Goal: `callbacks-last` reads no alias that another configuration or a `use` may replace,
+    // since Rust may read another item there: a gated alias beside a macro's item or a gated
+    // `use`, a `use` with a leading `::` beside a glob, a module under two `cfg`s, a gated
+    // module beside a `use` of its name, two gated `use` items of a name, and a gated `use`
+    // beside a gated glob; nor a name aliased in two modules, which it does not tell apart.
     #[test]
     fn callbacks_last_rule_reads_no_alias_another_item_may_replace() {
         let walk = "fn walk(visit: fn(), item: Visit) {}";
@@ -2461,7 +2462,8 @@ mod tests {
     // brings in, Rust may read another item there: a `cfg` or `cfg_attr` on the alias or on a
     // module around it, its path declared twice, another item of its name, a macro or a derive
     // in its module, a `use` of its name or of a module on its path, with a leading `::` too,
-    // or a glob `use` around it or around the function, each alone, makes it read no alias.
+    // or a glob `use` around it or around the function makes it read no alias. Each is pinned
+    // alone, but a `cfg_attr`, which is also an attribute that may declare an item.
     #[test]
     fn callbacks_last_rule_reads_only_an_alias_nothing_else_can_take() {
         let walk = "fn walk(visit: fn(), item: Visit) {}";
@@ -2486,6 +2488,9 @@ mod tests {
         let caller_glob = "type Visit = fn();\nmod m {\nuse ::x::*;\n\
                            fn walk(visit: fn(), item: super::Visit) {}\n}";
         assert_eq!(fires(caller_glob), reported(4), "a glob around the function");
+        let alias_glob = "mod m {\nuse ::x::*;\npub type Visit = fn();\n}\n\
+                          fn walk(visit: fn(), item: m::Visit) {}";
+        assert_eq!(fires(alias_glob), reported(5), "a glob around the alias");
         let twice = format!("type Visit = fn();\ntype Visit = u32;\n{walk}");
         assert_eq!(fires(&twice), reported(3), "its path declared twice");
         let item = format!("struct Visit;\ntype Visit = fn();\n{walk}");
