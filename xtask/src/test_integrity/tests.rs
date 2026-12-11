@@ -499,6 +499,35 @@ fn new_tests_under_other_file_gates_need_the_label() {
     );
 }
 
+// Goal: a kept test that a moved module declaration puts under a gate that the base holds
+// elsewhere needs the label: `mod common;` moved from an ungated `tests/a.rs` into a
+// `tests/unix.rs` under `#![cfg(unix)]`. Kept tests whose gates are unchanged pass, beside a new
+// test under that unchanged file gate (ADR-20261202-1021, point 4).
+#[test]
+fn kept_tests_under_a_moved_gate_need_the_label() {
+    let (plain, unix) = ("crates/a/tests/a.rs", "crates/a/tests/unix.rs");
+    let common = ("crates/a/tests/common/mod.rs", "#[test]\nfn shared() {}\n");
+    let gated = "#![cfg(unix)]\n#[test]\nfn only_unix() {}\n";
+    let declaring = format!("{gated}mod common;\n");
+    let base = [(plain, "mod common;\n"), (unix, gated), common];
+    let head = [(plain, ""), (unix, declaring.as_str()), common];
+    needs_label_in("`mod common;` moved under a file gate", &base, &head);
+    let found = compared_trees(&base, &head);
+    let [moved] = found.as_slice() else {
+        panic!("one finding, for the moved gate: {found:#?}");
+    };
+    assert_eq!(moved.path, common.0, "the finding stands at the kept test: {moved:#?}");
+    let message =
+        "the test `crates/a/tests/common/mod.rs::shared` now stands under the gate `unix`";
+    assert!(moved.message.starts_with(message), "it names the gate: {moved:#?}");
+    let grown = format!("{declaring}#[test]\nfn also_unix() {{}}\n");
+    let unchanged = compared_trees(
+        &[(plain, ""), (unix, &declaring), common],
+        &[(plain, ""), (unix, &grown), common],
+    );
+    assert!(unchanged.is_empty(), "kept tests under unchanged gates: {unchanged:#?}");
+}
+
 // Goal: only a Cargo `tests/` directory, the one beside a package's manifest on the base,
 // exempts the first test under an unchanged file gate: one in a `tests` directory inside `src/`
 // or below `benches/`, in the sources of a package named `tests`, below a root manifest with only

@@ -4,8 +4,8 @@
 //! depth, identified by its file, module path and name, so that a renamed or moved test counts
 //! as removed. For each the model keeps the assertion macros its body invokes, the float
 //! literals in it, its `ignore` and `should_panic` attributes by predicate, whether its body
-//! names a way to catch a panic, and the predicates of the modules that enclose it, except its
-//! file's own inner attributes (ADR-20261206-1321). It also keeps
+//! names a way to catch a panic, and the gates of the modules that enclose it, by place and
+//! predicate, with its file's own inner attributes' apart (ADR-20261206-1321). It also keeps
 //! every constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between underscores,
 //! anywhere: `MASS_TOLERANCE`, and `PRESSURE_TOLERANCE_RELATIVE` in the qualifier-last form
 //! that the naming rules ask for (ADR-0033); and the `cfg` gates of test code.
@@ -96,8 +96,8 @@ pub(crate) struct Test {
     pub file_gates: Vec<(String, String)>,
     /// The gates of the modules that enclose it, except its file's own (ADR-20261206-1321):
     /// those of the modules inside its file, and those of the files and module declarations
-    /// above it.
-    pub enclosing_gates: Vec<String>,
+    /// above it, as (place, predicate), the keys under which [`Model::gates`] holds them.
+    pub enclosing_gates: Vec<(String, String)>,
 }
 
 /// A constant whose name holds `TOLERANCE` or `THRESHOLD` as a word.
@@ -187,7 +187,7 @@ fn read_all(
         let Some(gates) = inherited.get(&test.spot.path) else {
             continue;
         };
-        test.enclosing_gates.extend(gates.keys().map(|(_, predicate)| predicate.clone()));
+        test.enclosing_gates.extend(gates.keys().cloned());
         model.gates.extend(gates.iter().map(|(gate, spot)| (gate.clone(), spot.clone())));
     }
     assert!(model.gates.values().all(|spot| spot.line > 0), "lines count from 1");
@@ -483,7 +483,7 @@ impl Reader<'_> {
         let file_gates = file.gates.iter().map(|(gate, _)| gate.clone()).collect();
         let enclosing_gates = inner
             .iter()
-            .flat_map(|module| module.gates.iter().map(|((_, predicate), _)| predicate.clone()))
+            .flat_map(|module| module.gates.iter().map(|(gate, _)| gate.clone()))
             .collect();
         let test = Test {
             spot: Spot { path: self.path.to_owned(), line: line_of(node.sig.ident.span()) },

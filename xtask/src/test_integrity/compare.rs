@@ -18,7 +18,10 @@
 //!   test's own file, such as `#![cfg(unix)]`, that the base has at the same place (one whose file
 //!   holds the same inner attributes' predicates) over tests: the file is in a Cargo `tests/`
 //!   directory, the `tests/` of the package nearest above it on the base (by its manifest with
-//!   `[package]`), or it held a test on the base (ADR-20261206-1321).
+//!   `[package]`), or it held a test on the base (ADR-20261206-1321);
+//! - a gate that the base holds but that was not around a test both have, of its file or of a
+//!   module around it, inherited ones included: a gate or a module declaration moved onto the test,
+//!   such as `mod common;` moved into a file under `#![cfg(unix)]` (ADR-20261202-1021, point 4).
 //!
 //! Removing a predicate, an `ignore` or a `should_panic` otherwise, and changing only the
 //! reason of `ignore = ".."`, is never a finding.
@@ -42,7 +45,10 @@ pub(crate) fn compare(base: &Model, head: &Model, packages: &BTreeSet<String>) -
                      needs the `changes-tests` label (ADR-0033, point 7)"
                 ),
             )),
-            Some(after) => found.extend(kept_test(identity, before, after)),
+            Some(after) => {
+                found.extend(kept_test(identity, before, after));
+                found.extend(moved_gates(identity, before, after, &base.gates));
+            }
         }
     }
     let tested: BTreeSet<&str> = base.tests.values().map(|test| test.spot.path.as_str()).collect();
@@ -99,7 +105,7 @@ fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
     for predicate in after.ignores.iter().filter(|predicate| names(predicate, "miri")) {
         found.push(finding(&after.spot, added("ignore", identity, predicate)));
     }
-    for predicate in &after.enclosing_gates {
+    for (_, predicate) in &after.enclosing_gates {
         found.push(finding(&after.spot, gained(predicate)));
     }
     assert!(found.len() >= after.enclosing_gates.len(), "a finding per gate around the test");
@@ -232,6 +238,41 @@ fn kept_test(identity: &str, before: &Test, after: &Test) -> Vec<Finding> {
         found.push(finding(&after.spot, message));
     }
     found
+}
+
+/// The findings for the gates around the test `identity`, which is `before` in the base and
+/// `after` in the head: each gate of its file or of a module around it, inherited ones included,
+/// that is around `after` but was not around `before`, though `held`, the base's gates, holds it.
+/// Such a gate moved onto the test, as where `mod common;` moves from an ungated `tests/a.rs`
+/// into a `tests/unix.rs` under `#![cfg(unix)]` and the tests of `tests/common/mod.rs` become
+/// Unix-only (ADR-20261202-1021, point 4). A gate that `held` lacks is `compare`'s to report as
+/// gained, once for all the tests under it.
+fn moved_gates(
+    identity: &str,
+    before: &Test,
+    after: &Test,
+    held: &BTreeMap<(String, String), Spot>,
+) -> Vec<Finding> {
+    let around = |test: &Test| -> BTreeSet<(String, String)> {
+        test.file_gates.iter().chain(&test.enclosing_gates).cloned().collect()
+    };
+    let (was, now) = (around(before), around(after));
+    let moved: Vec<&(String, String)> =
+        now.difference(&was).filter(|gate| held.contains_key(*gate)).collect();
+    assert!(moved.iter().all(|gate| now.contains(*gate)), "a moved gate is around it now");
+    assert!(moved.iter().all(|gate| !was.contains(*gate)), "a moved gate was not around it");
+    moved
+        .iter()
+        .map(|(_, predicate)| {
+            let message = format!(
+                "the test `{identity}` now stands under the gate `{predicate}`, which was not \
+                 around it on the base: a gate or a module declaration moved onto it, and a skip \
+                 under a `cfg` predicate needs the `changes-tests` label (ADR-20261202-1021, \
+                 point 4)"
+            );
+            finding(&after.spot, message)
+        })
+        .collect()
 }
 
 /// True if `outer` holds each of `inner`'s items at least as often; both are sorted.

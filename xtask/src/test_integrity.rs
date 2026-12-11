@@ -6,12 +6,13 @@
 //! a test or a file under a `tests/` directory, has fewer assertions in a test, adds or re-gates
 //! an `ignore` or `should_panic` on a test of the base (a new test may carry either,
 //! ADR-20261205-1811), weakens a `should_panic`'s `expected`, gains a `cfg` gate in
-//! test code, or changes a float literal in a test or a tolerance or threshold constant
-//! ([`compare`]). A `changes-tests` label lifts these only if a code owner added it last, by the
-//! trust rule of [`crate::issue::trust`]; with `--pr <number>`, the check reads the pull
-//! request's labels from GitHub. Independently of the base, it reads the head for the forms no
-//! label lifts ([`forbidden`], [`cargo`]): Miri outside the one allowed skip, `include!`, a
-//! `path` attribute, a Cargo path that leaves the walked tree, and every symbolic link.
+//! test code or moves one onto a test of the base, or changes a float literal in a test or a
+//! tolerance or threshold constant ([`compare`]). A `changes-tests` label lifts these only if a
+//! code owner added it last, by the trust rule of [`crate::issue::trust`]; with `--pr <number>`,
+//! the check reads the pull request's labels from GitHub. Independently of the base, it reads the
+//! head for the forms no label lifts ([`forbidden`], [`cargo`]): Miri outside the one allowed skip,
+//! `include!`, a `path` attribute, a Cargo path that leaves the walked tree, and every symbolic
+//! link.
 //!
 //! CI runs the base branch's `xtask` on the pull request's tree, as `guardrails`' base gate does
 //! for tidy (ADR-0020), so that a pull request cannot weaken the check and a test in one change.
