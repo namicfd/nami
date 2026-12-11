@@ -697,6 +697,16 @@ mod tests {
         assert_eq!(run(&["--fast"]), ExitCode::from(2), "an unknown option");
     }
 
+    /// Copies this checkout's fixture directory, snapshots included, into `scratch`.
+    fn copy_fixtures(scratch: &Scratch) {
+        let source = crate::workspace_root().join(FIXTURE_DIRECTORY);
+        for entry in fs::read_dir(&source).expect("the fixtures list") {
+            let name = entry.expect("an entry").file_name().to_string_lossy().into_owned();
+            let text = fs::read_to_string(source.join(&name)).expect("a fixture reads");
+            scratch.write(&format!("{FIXTURE_DIRECTORY}/{name}"), &text);
+        }
+    }
+
     // Goal: a wrong command line, or a tree whose fixtures cannot be read, exits 2; a check of a
     // stale tree exits 1, and so does an update that refuses a loosening; `--loosen` in either
     // order writes it and exits 0, as does an update that only tightens; a current tree exits 0.
@@ -706,12 +716,7 @@ mod tests {
         assert_eq!(status(&["--loosen"], scratch.root()), 2, "`--loosen` without `--update`");
         assert_eq!(status(&["--update", "--fast"], scratch.root()), 2, "an unknown option");
         assert_eq!(status(&[], scratch.root()), 2, "no fixtures to read");
-        let source = crate::workspace_root().join(FIXTURE_DIRECTORY);
-        for entry in fs::read_dir(&source).expect("the fixtures list") {
-            let name = entry.expect("an entry").file_name().to_string_lossy().into_owned();
-            let text = fs::read_to_string(source.join(&name)).expect("a fixture reads");
-            scratch.write(&format!("{FIXTURE_DIRECTORY}/{name}"), &text);
-        }
+        copy_fixtures(&scratch);
         assert_eq!(status(&[], scratch.root()), 0, "a current tree");
         let file = scratch.root().join(FIXTURE_DIRECTORY).join(format!("unbounded-loop{SUFFIX}"));
         let current = fs::read_to_string(&file).expect("the snapshot reads");
@@ -857,12 +862,7 @@ mod tests {
     #[test]
     fn an_update_refuses_a_loosening() {
         let scratch = Scratch::new("snapshot-update");
-        let source = crate::workspace_root().join(FIXTURE_DIRECTORY);
-        for entry in fs::read_dir(&source).expect("the fixtures list") {
-            let name = entry.expect("an entry").file_name().to_string_lossy().into_owned();
-            let text = fs::read_to_string(source.join(&name)).expect("a fixture reads");
-            scratch.write(&format!("{FIXTURE_DIRECTORY}/{name}"), &text);
-        }
+        copy_fixtures(&scratch);
         let file = scratch.root().join(FIXTURE_DIRECTORY).join(format!("unbounded-loop{SUFFIX}"));
         let current = fs::read_to_string(&file).expect("the snapshot reads");
         let claimed = format!("{current}fires home claimed 9\n");
