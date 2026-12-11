@@ -3,10 +3,10 @@
 - Date: 2026-12-11
 - Deciders: maintainer
 - Amends: ADR-0043 (Consequences, what backs per-face checks)
-- Summary: Per-face checks are `debug_assert!`. In the `release` profile, only their
-  finiteness checks are backed, by the kernels' per-row finiteness assertions, not by the
-  per-block backstop; the ordering, bound and positivity checks run only in `dev`, `test` and
-  `release-checked` builds (#832). The rules are unchanged.
+- Summary: Per-face checks are `debug_assert!`, so none runs in the `release` profile. There,
+  their finiteness checks are backed by the kernels' per-row finiteness assertions, not by the
+  per-block backstop, and the checks of the fan's ordering and speed bound have no counterpart
+  (#832). The rules are unchanged.
 
 ## Context
 
@@ -30,9 +30,15 @@ per-block backstop" (#827). The code does otherwise.
   finiteness: in `LocalLaxFriedrichs::flux` (`crates/kernels/src/riemann.rs`), that the fan's
   bounds are ordered and that the LLF speed bounds each state's signal speed; and in
   `crates/kernels/src/coordinates.rs`, that each cell's face areas and Δt/V are positive (the
-  default `Coordinates::flux_change`) and that Δt/Δx is positive (`Cartesian`'s). A reversed or
-  understated wave-speed bound therefore gives a finite, wrong flux that every check in
-  `release` passes. It is latent in M0, whose advection bounds are exact; #832 tracks it.
+  default `Coordinates::flux_change`) and that Δt/Δx is positive (`Cartesian`'s). The fan's
+  ordering and the speed bound have no counterpart in `release`: a reversed or understated
+  wave-speed bound gives a finite, wrong flux that every check in `release` passes. It is
+  latent in M0, whose advection bounds are exact; #832 tracks it. The positivity checks are
+  covered in `release` for `Cartesian`, the only coordinates outside tests: its face area is 1
+  and its volume the same in every cell, so `update_row`'s assertions on Δt and the row's first
+  cell, with `Cartesian::new`'s on the spacing, leave out only a Δt/Δx that underflows to zero.
+  Coordinates whose areas or volumes vary from cell to cell would have only the first cell of
+  each row checked in `release`.
 - **The per-block backstop** in `crates/solver/src/time_loop.rs` checks only the state that
   comes from outside a step: the initial conditions in `Solver::init`, the checkpoint that
   `Solver::restore` sets, and before each step's stages the state that a restart or a test may
@@ -46,9 +52,10 @@ per-block backstop" (#827). The code does otherwise.
    finiteness checks are backed by the kernels' per-row assertions: each kernel that writes a
    row of face states or state asserts, once it has written the row, that the row is finite,
    and a flux that is not finite is caught by the update's assertion on the state it makes.
-   The ordering, bound and positivity checks have no counterpart in `release` (#832). The
-   per-block backstop checks only the state that comes from outside a step". The rest of
-   ADR-0043 stands.
+   The checks of the fan's ordering and speed bound have no counterpart in `release` (#832),
+   and the per-cell positivity checks have only `update_row`'s once-per-row assertions on Δt
+   and the row's first cell. The per-block backstop checks only the state that comes from
+   outside a step". The rest of ADR-0043 stands.
 
 ## Enforcement
 
@@ -71,8 +78,9 @@ per-block backstop" (#827). The code does otherwise.
 
 ## Alternatives considered
 
-- **Leave ADR-0043 as it is.** It would point readers at a backstop that never sees a step's
-  own output, and imply that every per-face check is backed in `release`.
+- **Leave ADR-0043 as it is.** It would point readers at a backstop that never checks a
+  step's output within that step, after its stages, and imply that every per-face check is
+  backed in `release`.
 
 ## Evidence
 
