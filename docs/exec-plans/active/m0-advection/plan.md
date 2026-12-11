@@ -63,7 +63,7 @@ benchmark. M0 sets no speed target; the Athena++ comparison starts with Euler (M
   stencils, named state structs and typed gathers; no raw indexing.
 - ADR-0004, and ADR-0043 as amended by ADR-20261211-1421: assertions. Per-face and per-cell
   checks inside hot loops are `debug_assert!`. The release-build guarantee is the kernels' per-row
-  backstop: each kernel that writes a row of face states or state asserts, after its loop over the
+  backstop: each kernel that writes a row of face states or state asserts, once it has written the
   row, that the row is finite. The per-block backstop checks the state that comes from outside a
   step (the `m0-time-loop` task below). The layout prototype (`docs/research/layout-prototype.md`)
   measured checks that stay on in release, deferred per row; if an ADR adopts them, the task that
