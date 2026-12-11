@@ -164,6 +164,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     visitor.violations.extend(miscounted_indirection_exceptions(&visitor));
     visitor.violations.extend(compile_time_paths(&visitor, text));
     visitor.violations.extend(kernel_shape(&visitor, &file));
+    visitor.violations.extend(extern_crate_std(&visitor, &file));
     visitor.violations.extend(tokens::assertion_shapes(path, &file));
     visitor.violations.extend(tokens::platform_conditions(path, text));
     visitor.violations.extend(tokens::host_programs(path, text));
@@ -2398,6 +2399,48 @@ impl<'ast> Visit<'ast> for StatementScan {
     }
 }
 
+/// Reports each `extern crate std` in a file of `crates/kernels` or `crates/base`
+/// (`extern-crate-std`), in nested modules and test code too.
+fn extern_crate_std(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
+    let path = visitor.path;
+    let is_std_free = ["crates/kernels", "crates/base"].iter().any(|crate_root| {
+        assert!(!crate_root.is_empty(), "a crate root is a path");
+        path.starts_with(crate_root)
+    });
+    if !is_std_free {
+        return Vec::new();
+    }
+    let mut finder = StdDeclarations { lines: Vec::new() };
+    finder.visit_file(file);
+    let mut violations = Vec::new();
+    for line in finder.lines {
+        assert!(line > 0, "a report lies on a line of the file");
+        let message = "`extern crate std` in `kernels` or `base`, which are `no_std`: on the \
+                       host it builds, and then `std::vec::Vec` allocates in the library; \
+                       remove it, write `core::` paths, take a slice or a fixed-size array \
+                       from the caller, and allocate in `Solver::init` (ADR-0003, point 1; \
+                       the crate doc of `base`)";
+        violations.push(Violation::new(path, line, "extern-crate-std", message));
+    }
+    violations
+}
+
+/// The lines of the `extern crate std` items of a file, at any depth (`extern-crate-std`).
+struct StdDeclarations {
+    /// The line of each declaration's crate name, in the order of the file.
+    lines: Vec<u32>,
+}
+
+impl<'ast> Visit<'ast> for StdDeclarations {
+    fn visit_item_extern_crate(&mut self, node: &'ast syn::ItemExternCrate) {
+        // A raw identifier compares equal only to its text with the `r#`.
+        if node.ident == "std" || node.ident == "r#std" {
+            self.lines.push(line_of(node.ident.span()));
+        }
+        visit::visit_item_extern_crate(self, node);
+    }
+}
+
 /// Reports the functions of `crates/kernels`, outside test code, that break the template of
 /// `crates/kernels/src/update.rs` (`kernel-shape`). `syn` does not parse macro arguments, so an
 /// assertion written inside another macro's arguments is not seen; a loop there is read from the
@@ -2760,6 +2803,28 @@ mod tests {
         let annotated = "fn a() { let x: f64 = 1.0_f64; }";
         assert_eq!(tooling(annotated), NONE, "a suffix is no concern of the rule");
         assert_eq!(rules_in_crate("const A: f64 = 1.5;"), NONE, "no exponent");
+    }
+
+    // Goal: `extern crate std` is reported in `kernels` and `base` at any depth, renamed or raw,
+    // but not in another crate, and a `std::` path or another crate's declaration is not.
+    #[test]
+    fn extern_crate_std_fires_in_kernels_and_base() {
+        let rule = ["extern-crate-std"];
+        let kernels = |text: &str| rules_at("crates/kernels/src/example.rs", text);
+        assert_eq!(kernels("extern crate std;"), rule);
+        assert_eq!(rules_at("crates/base/src/lib.rs", "extern crate std;"), rule, "in base");
+        assert_eq!(rules_at("crates/kernels/tests/a.rs", "extern crate std;"), rule, "tests");
+        assert_eq!(kernels("extern crate std as other;"), rule, "renamed");
+        assert_eq!(kernels("extern crate r#std;"), rule, "a raw identifier");
+        let nested = "#[cfg(test)]\nmod tests {\n    extern crate std;\n}\n";
+        let report = check(Path::new("crates/base/src/lib.rs"), nested, Scope::Crate);
+        let lines: Vec<u32> = report.violations.iter().map(|violation| violation.line).collect();
+        assert_eq!(lines, [3], "in a nested test module, at the declaration's line");
+        assert_eq!(rules_in_crate("extern crate std;"), NONE, "another crate may declare it");
+        assert_eq!(rules_at("xtask/src/a.rs", "extern crate std;"), NONE, "tooling");
+        assert_eq!(kernels("extern crate core;"), NONE, "another crate's declaration");
+        let path = "#[cfg(test)]\nmod tests { fn a() -> u32 { std::cmp::max(1, 2) } }";
+        assert_eq!(rules_at("crates/kernels/src/example.rs", path), NONE, "a `std::` path");
     }
 
     /// How many lines a test function's body has, and how many of them are assertions.

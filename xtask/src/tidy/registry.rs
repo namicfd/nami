@@ -680,6 +680,22 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0006, ADR-20261204-1926",
     },
     Rule {
+        identifier: "extern-crate-std",
+        kind: RuleKind::Source,
+        summary: "No `extern crate std` in `crates/kernels` or `crates/base`, which are \
+                  `no_std`.",
+        detail: "On the host a `#![no_std]` crate still builds `extern crate std;`, and then \
+                 `std::vec::Vec` allocates in the library; only CI's bare-metal build \
+                 (`just bare-metal`) rejects it there. Reads every `extern crate` item of a \
+                 file under either crate, in nested modules and test code too, and reports \
+                 a crate name of `std` or `r#std`, so `extern crate std as other;` and \
+                 `extern crate r#std;` are reported. A `std::` path is not: test builds link \
+                 `std` without the declaration, and the library cannot name `std` without it. \
+                 It misses a declaration that a macro writes out, which only a macro's \
+                 expansion shows. `alloc-free-crate` covers `alloc` in the same crates.",
+        reference: "ADR-0003",
+    },
+    Rule {
         identifier: "file-kind",
         kind: RuleKind::Workspace,
         summary: "Every file of the tree has an extension or a name that \

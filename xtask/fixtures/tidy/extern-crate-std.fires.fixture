@@ -1,0 +1,11 @@
+// path: crates/base/src/example.rs
+//! `extern crate std` in `base`, which the kernels depend on: at the top, renamed, and in a
+//! nested module.
+
+extern crate std;
+
+extern crate std as host;
+
+mod widths {
+    extern crate r#std;
+}

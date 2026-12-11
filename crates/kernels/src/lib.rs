@@ -1,8 +1,10 @@
 //! Numerical kernels for nami.
 //!
-//! This crate is `no_std` and does not link `alloc`, so it never allocates (ADR-0003). The
-//! compiler rejects only `std` here: tidy's `alloc-free-crate` ban rejects `extern crate alloc`
-//! and `alloc::` paths. Every kernel is bitwise deterministic across platforms (ADR-0005).
+//! This crate is `no_std` and links neither `std` nor `alloc` outside its tests, so that it does
+//! not allocate (ADR-0003). CI's bare-metal build (`just bare-metal`) rejects `std` in the
+//! library; tidy's `extern-crate-std` rule and `alloc-free-crate` ban reject
+//! `extern crate std`, `extern crate alloc` and `alloc::` paths, on the host too. Every kernel is
+//! bitwise deterministic across platforms (ADR-0005).
 #![cfg_attr(not(test), no_std)]
 
 pub mod advection;
