@@ -1372,6 +1372,11 @@ pub struct MacroBan {
 
 /// Banned leading path segments. Keep the rows sorted by id.
 pub const PATH_BANS: &[PathBan] = &[
+    // Known limits of `alloc-free-crate`, which checks only the leading segment of a path:
+    // - it misses `extern crate alloc;` written out by a macro, whose tokens hold `alloc` with no
+    //   `::` after it, and the raw identifier `r#alloc`; both need a deliberate act;
+    // - it flags `alloc::Layout` after `use core::alloc;`, though that path is into `core`:
+    //   stricter than the rule, so write `core::alloc::Layout` in full instead.
     PathBan {
         identifier: "alloc-free-crate",
         segment: "alloc",
