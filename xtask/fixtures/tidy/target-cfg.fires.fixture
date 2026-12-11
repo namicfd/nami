@@ -13,3 +13,11 @@ const LIST_SEPARATOR: char = cfg_select! {
     windows => { ';' }
     _ => { ':' }
 };
+
+/// The separator between the parts of a path, as a doctest picks it:
+///
+/// ```
+/// # #[cfg(windows)]
+/// const SEPARATOR: char = ';';
+/// ```
+const PART_SEPARATOR: char = '/';

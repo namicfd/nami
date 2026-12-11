@@ -744,11 +744,18 @@ pub const RULES: &[Rule] = &[
                   `1e-12`.",
         detail: "Every Rust file that tidy walks. The rule reads every token of the file, macro \
                  bodies included, and reports a decimal float literal with an exponent and no \
-                 digit after a decimal point before it, such as `1e-12` or `1_000E3`. Code in a \
-                 doc comment is a string to the tokenizer, so a doctest's `1e-3` is not seen \
-                 (#574). `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which \
-                 the compiler rejects. The plan's second half, no suffix where an annotation \
-                 already fixes the type, was dropped: it needs types in general, for a function \
+                 digit after a decimal point before it, such as `1e-12` or `1_000E3`. It reads \
+                 the code of each doctest too, hidden lines included: a fenced block in a doc \
+                 comment whose tags rustdoc compiles, by the rule of its `LangString::parse` on \
+                 the stable toolchain (`tokens::compiles_block`). Not seen there, although \
+                 rustdoc compiles it (#840): an indented code block; a fence after a `>` or a \
+                 list marker; and a doc attribute inside a `cfg_attr` or whose value is not a \
+                 string literal. A fence whose tags hold an attribute block `{..}` or a comment \
+                 `(..)` may be misread either way, since their words are taken as tags: such \
+                 a block may be skipped, and one that rustdoc does not compile may be read. \
+                 `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which the \
+                 compiler rejects. The plan's second half, no suffix where an annotation already \
+                 fixes the type, was dropped: it needs types in general, for a function \
                  argument, a field or an operand, and ADR-0033, point 10, does not ask for it.",
         reference: "ADR-0033",
     },
@@ -1117,13 +1124,14 @@ pub const RULES: &[Rule] = &[
                  amends it. A name that starts with `target_`, or is `unix` or `windows`, is \
                  reported anywhere inside the parentheses of a `cfg(..)` or `cfg_attr(..)` that \
                  starts a token sequence or follows a comma, as in an attribute, of a `cfg!(..)`, \
-                 and in the condition of each arm of a `cfg_select!`, macro bodies included. A \
-                 function named `cfg` called with an argument named so is a false positive. Not \
-                 seen: a manifest's `[target.'cfg(..)']` tables, a build script's \
-                 `CARGO_CFG_TARGET_*` variables, branches at run time on `std::env::consts` or \
+                 and in the condition of each arm of a `cfg_select!`, macro bodies and the code \
+                 of doctests included, as `float-literal-form` reads them. A function named \
+                 `cfg` called with an argument named so is a false positive. Not seen: a \
+                 manifest's `[target.'cfg(..)']` tables, a build script's `CARGO_CFG_TARGET_*` \
+                 variables, branches at run time on `std::env::consts` or \
                  `is_*_feature_detected!`, a function compiled with `#[target_feature(enable = \
-                 ..)]`, calls into `core::arch` or `std::arch`, and code in doc comments, which \
-                 the tokenizer reads as a string (#574).",
+                 ..)]`, calls into `core::arch` or `std::arch`, and the code in doc comments \
+                 that `float-literal-form` does not see either.",
         reference: "ADR-20261206-0045",
     },
     Rule {
