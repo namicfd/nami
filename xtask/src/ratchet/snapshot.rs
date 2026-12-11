@@ -521,28 +521,42 @@ fn write(
 /// Exits 0 when they are current or were written, 1 when they are stale or an update would
 /// loosen them, and 2 when the command line is wrong or something cannot be read or written.
 pub fn run(options: &[&str]) -> ExitCode {
+    ExitCode::from(status(options, &crate::workspace_root()))
+}
+
+/// What [`run`] does on the tree at `root`, which tests choose: prints its messages and returns
+/// its exit code.
+fn status(options: &[&str], root: &Path) -> u8 {
     let mode = match options {
         [] => Mode::Check,
         ["--update"] => Mode::Update,
         ["--update", "--loosen"] | ["--loosen", "--update"] => Mode::UpdateLoosening,
         _ => {
             eprintln!("{USAGE}");
-            return ExitCode::from(2);
+            return 2;
         }
     };
-    match sync(&crate::workspace_root(), mode) {
+    match sync(root, mode) {
         Ok(report) => {
             let lines = messages(mode, &report);
             for line in &lines {
                 eprintln!("{line}");
             }
-            if lines.is_empty() || report.written { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+            exit_code(&lines, &report)
         }
         Err(problem) => {
             eprintln!("ratchet snapshot: {problem}");
-            ExitCode::from(2)
+            2
         }
     }
+}
+
+/// The exit code of [`run`] after a sync that printed `lines` about `report`: 0 when there is
+/// nothing to say or the fresh snapshots were written, else 1.
+fn exit_code(lines: &[String], report: &SyncReport) -> u8 {
+    assert_eq!(lines.is_empty(), report.stale.is_empty(), "only a stale snapshot is reported");
+    assert!(!report.written || !report.stale.is_empty(), "only a stale snapshot is written");
+    u8::from(!lines.is_empty() && !report.written)
 }
 
 /// What to print about `report`: for a check, one line per stale file; in every mode, one line
@@ -593,9 +607,11 @@ fn messages(mode: Mode, report: &SyncReport) -> Vec<String> {
 mod tests {
     use std::fs;
     use std::path::Path;
+    use std::process::ExitCode;
 
     use super::{
-        Mode, Outcome, Pairs, SUFFIX, Snapshots, generate, loosenings, parse, render, sync,
+        Mode, Outcome, Pairs, SUFFIX, Snapshots, SyncReport, exit_code, generate, is_word,
+        loosenings, messages, parse, render, run, status, sync,
     };
     use crate::ratchet::corpus::FIXTURE_DIRECTORY;
     use crate::tidy;
@@ -619,6 +635,100 @@ mod tests {
             report.stale,
             report.loosenings
         );
+    }
+
+    // Goal: a word is a non-empty text without whitespace.
+    #[test]
+    fn a_word_is_non_empty_without_whitespace() {
+        assert!(is_word("a"), "one letter is a word");
+        assert!(!is_word(""), "the empty text is no word");
+        assert!(!is_word("a b"), "a text with a space is no word");
+    }
+
+    /// A report on one stale file, `a.snapshot`, with `loosenings`, not written.
+    fn stale(loosenings: &[&str]) -> SyncReport {
+        SyncReport {
+            stale: vec![format!("a{SUFFIX}")],
+            loosenings: loosenings.iter().map(|loosening| (*loosening).to_owned()).collect(),
+            written: false,
+        }
+    }
+
+    // Goal: nothing stale says nothing; a check names each stale file; a loosening is an error
+    // unless `--loosen` wrote it, when it is a warning; an update says what it wrote, or that it
+    // wrote nothing.
+    #[test]
+    fn messages_say_what_is_stale_and_what_was_written() {
+        assert_eq!(messages(Mode::Check, &SyncReport::default()), Vec::<String>::new());
+        let line = format!(
+            "{FIXTURE_DIRECTORY}/a{SUFFIX}: error[snapshot]: does not match what tidy reports; \
+             run `cargo xtask ratchet snapshot --update` (ADR-20261204-1253)"
+        );
+        assert_eq!(messages(Mode::Check, &stale(&[])), [line]);
+        let written =
+            messages(Mode::UpdateLoosening, &SyncReport { written: true, ..stale(&["x"]) });
+        assert_eq!(written.len(), 2, "{written:?}");
+        assert_eq!(written[0], "warning[snapshot]: x; written with `--loosen`", "{written:?}");
+        assert_eq!(written[1], "ratchet snapshot: wrote 1 file(s)", "{written:?}");
+        let refused = messages(Mode::UpdateLoosening, &stale(&["x"]));
+        assert_eq!(refused.len(), 2, "{refused:?}");
+        assert!(refused[0].starts_with("error[snapshot]: x; an update refuses it"), "{refused:?}");
+        assert_eq!(
+            refused[1], "ratchet snapshot: the update loosens the snapshots; it wrote nothing",
+            "{refused:?}"
+        );
+    }
+
+    // Goal: the snapshot command exits 0 when it has nothing to say or wrote the fresh
+    // snapshots, and 1 when it reports what it did not write.
+    #[test]
+    fn the_exit_code_is_1_only_for_what_was_not_written() {
+        assert_eq!(exit_code(&[], &SyncReport::default()), 0, "nothing stale");
+        let lines = ["a line".to_owned()];
+        assert_eq!(exit_code(&lines, &SyncReport { written: true, ..stale(&[]) }), 0, "written");
+        assert_eq!(exit_code(&lines, &stale(&[])), 1, "not written");
+    }
+
+    // Goal: the command checks this checkout's snapshots, which are current, and rejects an
+    // option it does not know.
+    #[test]
+    fn the_command_checks_this_checkout() {
+        assert_eq!(run(&[]), ExitCode::SUCCESS, "the committed snapshots are current");
+        assert_eq!(run(&["--fast"]), ExitCode::from(2), "an unknown option");
+    }
+
+    // Goal: a wrong command line, or a tree whose fixtures cannot be read, exits 2; a check of a
+    // stale tree exits 1, and so does an update that refuses a loosening; `--loosen` in either
+    // order writes it and exits 0, as does an update that only tightens; a current tree exits 0.
+    #[test]
+    fn the_exit_status_follows_the_options_and_the_tree() {
+        let scratch = Scratch::new("snapshot-status");
+        assert_eq!(status(&["--loosen"], scratch.root()), 2, "`--loosen` without `--update`");
+        assert_eq!(status(&["--update", "--fast"], scratch.root()), 2, "an unknown option");
+        assert_eq!(status(&[], scratch.root()), 2, "no fixtures to read");
+        let source = crate::workspace_root().join(FIXTURE_DIRECTORY);
+        for entry in fs::read_dir(&source).expect("the fixtures list") {
+            let name = entry.expect("an entry").file_name().to_string_lossy().into_owned();
+            let text = fs::read_to_string(source.join(&name)).expect("a fixture reads");
+            scratch.write(&format!("{FIXTURE_DIRECTORY}/{name}"), &text);
+        }
+        assert_eq!(status(&[], scratch.root()), 0, "a current tree");
+        let file = scratch.root().join(FIXTURE_DIRECTORY).join(format!("unbounded-loop{SUFFIX}"));
+        let current = fs::read_to_string(&file).expect("the snapshot reads");
+        let claimed = format!("{current}fires home claimed 9\n");
+        for loosen in [["--update", "--loosen"], ["--loosen", "--update"]] {
+            fs::write(&file, &claimed).expect("the scratch tree is writable");
+            assert_eq!(status(&[], scratch.root()), 1, "a check of a stale tree");
+            assert_eq!(status(&["--update"], scratch.root()), 1, "a refused loosening");
+            assert_eq!(fs::read_to_string(&file).unwrap_or_default(), claimed, "not written");
+            assert_eq!(status(&loosen, scratch.root()), 0, "{loosen:?} writes the loosening");
+            assert_eq!(fs::read_to_string(&file).unwrap_or_default(), current, "written");
+        }
+        let pair = "fires home unbounded-loop 6\n";
+        assert!(current.contains(pair), "{current}");
+        fs::write(&file, current.replacen(pair, "", 1)).expect("the scratch tree is writable");
+        assert_eq!(status(&["--update"], scratch.root()), 0, "a tightening is written");
+        assert_eq!(fs::read_to_string(&file).unwrap_or_default(), current, "written");
     }
 
     // Goal: a snapshot file reads back as what it was written from, for every rule.
