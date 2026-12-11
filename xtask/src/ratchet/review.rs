@@ -1200,7 +1200,8 @@ mod tests {
     }
 
     // Goal: reviews are read from the REST answer with their id, state and account type,
-    // skipping deleted accounts; a login whose type disagrees with its `[bot]` is an error.
+    // skipping deleted accounts; a login whose type disagrees with its `[bot]`, a missing login
+    // or id, or a line that is not JSON is an error that says which.
     #[test]
     fn reviews_are_read() {
         // The deleted account comes first, so that the reviews after it must still be read.
@@ -1216,7 +1217,11 @@ mod tests {
                 Review { identifier: 2, ..review(Actor::user("nami-reviewer"), "abc", "APPROVED") }
             ]
         );
-        assert!(reviews_from("{\"user\":{\"login\":3}}\n").is_err(), "a login is a string");
+        let nameless = reviews_from("{\"user\":{\"login\":3}}\n").unwrap_err();
+        assert!(nameless.contains("whose user has no login"), "a login is a string: {nameless}");
+        let unnumbered = "{\"user\":{\"login\":\"a\",\"type\":\"User\"}}\n";
+        assert!(reviews_from(unnumbered).unwrap_err().contains("without an id"));
+        assert!(reviews_from("not a review\n").unwrap_err().contains("invalid JSON"));
         let disagree = "{\"user\":{\"login\":\"x[bot]\",\"type\":\"User\"}}\n";
         assert!(reviews_from(disagree).unwrap_err().contains("type disagrees"));
     }
@@ -1263,22 +1268,26 @@ mod tests {
         assert!(threads_from(&json::parse("{\"data\":null}").unwrap()).is_err());
     }
 
-    /// A stand-in for `gh api` that answers for pull request 7, or fails for any other.
+    /// A stand-in for `gh api` that answers for pull request 7, or fails for any other. It
+    /// answers the events only for the filter that selects dismissals, and the threads query
+    /// only with every argument in its place.
     const FAKE_GH: &str = r#"#!/bin/sh
 case "$*" in
     *pulls/7\ --jq*) echo "0123456789abcdef0123456789abcdef01234567 nami-agent[bot] Bot" ;;
     *pulls/7/reviews*)
         user='"user":{"login":"nami-reviewer[bot]","type":"Bot"}'
         echo "{\"id\":3,$user,\"commit_id\":\"abc\",\"state\":\"COMMENTED\"}" ;;
-    *issues/7/events*) echo "3 changes_requested" ;;
-    *-F\ n=7\ -f\ c=UDI*)
+    *issues/7/events*\"review_dismissed\"*dismissed_review.state*)
+        echo "3 changes_requested" ;;
+    api\ graphql\ -f\ query=*\ -F\ o=\{owner\}\ -F\ r=\{repo\}\ -F\ n=7\ -f\ c=UDI)
         thread='{"isResolved":false,"path":"b.rs","resolvedBy":null,"comments":{"nodes":[]}}'
         threads="{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[$thread]}"
         echo "{\"data\":{\"repository\":{\"pullRequest\":{\"reviewThreads\":$threads}}}}" ;;
-    *-F\ n=7)
+    api\ graphql\ -f\ query=*\ -F\ o=\{owner\}\ -F\ r=\{repo\}\ -F\ n=7)
         thread='{"isResolved":false,"path":"a.rs","resolvedBy":null,"comments":{"nodes":[]}}'
         threads="{\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"UDI\"},\"nodes\":[$thread]}"
         echo "{\"data\":{\"repository\":{\"pullRequest\":{\"reviewThreads\":$threads}}}}" ;;
+    *-F\ n=8) echo "not JSON" ;;
     *pulls/8\ --jq*) echo "not-a-commit someone User" ;;
     *pulls/9\ --jq*) echo "0123456789abcdef0123456789abcdef01234567 nami-agent[bot] User" ;;
     *) echo "HTTP 404: Not Found" >&2; exit 1 ;;
@@ -1286,8 +1295,8 @@ esac
 "#;
 
     // Goal: `gh api` answers are read into the pull request, reviews and threads, and a failing
-    // `gh`, an answer that is not a commit, or a type that disagrees with the login is an error,
-    // never an empty list.
+    // `gh`, an answer that is not a commit or not JSON, or a type that disagrees with the login
+    // is an error, never an empty list.
     #[test]
     fn gh_answers_are_read() {
         use std::os::unix::fs::PermissionsExt;
@@ -1320,6 +1329,8 @@ esac
         assert!(failed.contains("HTTP 404"), "{failed}");
         assert!(failed.contains("GH_TOKEN"), "{failed}");
         assert!(github.threads(9, None).is_err(), "a failed query");
+        let garbled = github.threads(8, None).unwrap_err();
+        assert!(garbled.contains("invalid JSON"), "{garbled}");
         assert!(github.dismissed(9).is_err(), "failed events are an error, not no dismissals");
     }
 
