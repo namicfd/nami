@@ -396,8 +396,8 @@ The generic checks:
 - the maximum principle;
 - the wave-speed bound.
 
-Boundary checks compare with an exact solution, so the periodic check and the mapping from
-declared boundary types to boundary checks are both in `m0-reference-advection`, which also owns
+The periodic check compares with an exact solution, so the boundary checks and the mapping from
+declared boundary types to boundary checks are all in `m0-reference-advection`, which also owns
 `crates/reference/src/checks` after this task.
 
 Prove the suite with the bad schemes of "How the references plug in", written inside
@@ -428,8 +428,9 @@ advection checks:
 reversed direction and double diffusion fail; the wrong-wrap scheme fails, and the test asserts
 that the failure comes from the periodic check (the scheme also breaks conservation and order);
 the off-by-one wrap fails translation invariance; the checks selected for properties that
-declare periodic boundaries include both periodic-boundary checks, and those for the same properties without it do not, asserted on the selected set rather than
-on a run, since M0 has no other boundary type; the known-order scheme passes the order check
+declare periodic boundaries include both periodic-boundary checks, and those for the same
+properties without periodic boundaries do not, asserted on the selected set rather than on a
+run, since M0 has no other boundary type; the known-order scheme passes the order check
 with q = ½ and fails it with q = 0.6; the exact scheme passes every check except its two
 exemptions. Written by a reference session.
 
