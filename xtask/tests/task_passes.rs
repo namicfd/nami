@@ -387,6 +387,10 @@ fn check_pr_judges_each_queue_entry_on_its_own_commit() {
     let later = check(&clone, &github, &tests, &["check-pr", &group_base, &queue(8), ""]);
     assert_eq!(later, "ok: ", "the flip ahead of #8 is not #8's");
     assert_eq!(*github.asked.borrow(), [8], "an entry that sets no passes names its branch too");
+    // `HEAD` is the later PR's own commit, not a's, so a's entry is judged from the group base,
+    // which sees the flip; `HEAD^1`, a's own commit, would see none.
+    let behind = check(&clone, &github, &tests, &["check-pr", &group_base, &queue(7), ""]);
+    assert!(behind.starts_with("ok: `a` sets its own"), "judged from the group: {behind}");
 
     fs::create_dir_all(clone.join("src/b")).expect("writable");
     fs::write(clone.join("src/b/lib.rs"), "// b\n").expect("written");
@@ -399,6 +403,32 @@ fn check_pr_judges_each_queue_entry_on_its_own_commit() {
     assert!(lost.contains("cannot read pull request #11"), "sets no passes, still fails: {lost}");
     let error = check(&clone, &github, &tests, &["check-pr", &group_base, "task/a", "x"]);
     assert!(error.contains("`x` is not a pull request number"), "{error}");
+}
+
+// Goal: a queue entry whose own commit cannot be read is an error, never the group base:
+// `HEAD` missing, and a `HEAD` that names the entry but has no parent.
+#[test]
+fn own_base_fails_when_head_or_its_parent_is_unreadable() {
+    let root = env::temp_dir().join(format!("nami-passes-unreadable-{}", process::id()));
+    if root.exists() {
+        fs::remove_dir_all(&root).expect("a stale temporary directory is removable");
+    }
+    let _cleanup = Cleanup(root.clone());
+    fs::create_dir_all(&root).expect("writable");
+    let _: String = git(&root, &["init", "--quiet"]);
+    for (key, value) in [("user.name", "tester"), ("user.email", "t@example.invalid")] {
+        let _: String = git(&root, &["config", key, value]);
+    }
+    let _: String = git(&root, &["config", "commit.gpgsign", "false"]);
+    let group_base = "0".repeat(40);
+    let queue = format!("gh-readonly-queue/main/pr-7-{group_base}");
+    let unborn = passes::own_base(&root, &group_base, &queue);
+    let no_head = unborn.expect_err("no commit, so no HEAD");
+    assert!(no_head.starts_with("cannot read HEAD: git failed: git log"), "{no_head}");
+    let _: String = commit(&root, "Do a (#7)");
+    let orphan = passes::own_base(&root, &group_base, &queue);
+    let no_parent = orphan.expect_err("a root commit has no parent");
+    assert!(no_parent.starts_with("cannot read HEAD: git failed: git rev-parse"), "{no_parent}");
 }
 
 // Goal: on `pull_request` events the head comes from the event, so nothing asks GitHub: the

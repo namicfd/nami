@@ -149,14 +149,99 @@ fn racing_claims_have_one_winner() {
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
+/// Writes `script` to `path` as an executable shell script.
+fn write_script(path: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, format!("#!/bin/sh\n{script}\n")).expect("the script is written");
+    let executable = Permissions::from_mode(0o755);
+    fs::set_permissions(path, executable).expect("the script is executable");
+    assert!(path.is_file(), "the script exists");
+}
+
 /// Installs `script` as the remote's hook `name`.
 fn install_hook(root: &Path, name: &str, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    let path = root.join("remote.git/hooks").join(name);
-    fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("the hook is written");
-    let executable = Permissions::from_mode(0o755);
-    fs::set_permissions(&path, executable).expect("the hook is executable");
-    assert!(path.is_file(), "the hook exists");
+    write_script(&root.join("remote.git/hooks").join(name), script);
+}
+
+/// The message of a git error, or a panic that names what came instead.
+fn git_error(result: &Result<String, ClaimError>) -> &str {
+    match result {
+        Err(ClaimError::Git(message)) => message,
+        other => panic!("a git error: {other:?}"),
+    }
+}
+
+/// The remote's claim branches, as `for-each-ref` lists them.
+fn remote_claims(root: &Path) -> String {
+    git(
+        root,
+        &["--git-dir", "remote.git", "for-each-ref", "--format=%(refname)", "refs/heads/task"],
+    )
+}
+
+// Goal: a claim whose commit cannot be built, or whose push cannot start, is a git error that
+// claims nothing. Method: a parent that does not exist; then a remote name too long for the
+// operating system to pass to git (`E2BIG`): git push is the first step of `claim` that takes it.
+#[test]
+fn a_claim_that_cannot_build_or_push_is_an_error() {
+    let (root, clones, main) = setup("unbuilt", 1);
+    let missing = "0".repeat(40);
+    let unbuilt = claim(&clones[0], "t1", "agent: bot", &missing);
+    assert!(git_error(&unbuilt).starts_with("git commit-tree"), "{unbuilt:?}");
+    let remote = "x".repeat(1 << 22);
+    let planned = ClaimCommit { task: "t1", holder: "agent: bot", parent: &main, environment: BOT };
+    let unpushed = claims::claim(&clones[0], &remote, &planned);
+    assert!(git_error(&unpushed).starts_with("cannot run git push"), "{unpushed:?}");
+    assert_eq!(remote_claims(&root), "", "neither claim reached the remote");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+// Goal: when another claim holds the branch, a failure to read that claim is a git error,
+// never a verdict either way, and a claim whose read back finds its own commit fetches nothing.
+// Method: the second clone reads the remote through an upload-pack that serves `claim`'s read
+// back but fails its fetch; then one that moves the branch before the fetch, so the rival's
+// tip never arrives; then a date format that `git log` refuses.
+#[test]
+fn a_rival_claim_that_cannot_be_read_is_an_error() {
+    let (root, clones, main) = setup("rival", 2);
+    let (first, second) = (&clones[0], &clones[1]);
+    let rival = claim(first, "t1", "agent: one", &main).expect("the first claim succeeds");
+    let (served, wrapper) = (root.join("served"), root.join("upload-pack"));
+    let remote = root.join("remote.git");
+    let uploadpack = wrapper.to_str().expect("a UTF-8 path");
+    let _: String = git(second, &["config", "remote.origin.uploadpack", uploadpack]);
+    // The first upload-pack serves the read back; the second, the fetch, does `fetch_step`.
+    let serve = |fetch_step: &str| {
+        let marker = served.display();
+        let body = format!(
+            "if [ -e '{marker}' ]; then {fetch_step}; fi\ntouch '{marker}'\n\
+             exec git upload-pack \"$@\""
+        );
+        write_script(&wrapper, &body);
+        if served.exists() {
+            fs::remove_file(&served).expect("the marker is removable");
+        }
+    };
+    serve("exit 1");
+    // A claim that reads back its own commit needs no fetch, so the failing one never runs.
+    let free = claim(second, "t2", "agent: two", &main);
+    assert!(free.is_ok(), "a claim the read back confirms fetches nothing: {free:?}");
+    serve("exit 1");
+    let unfetched = claim(second, "t1", "agent: two", &main);
+    assert!(git_error(&unfetched).starts_with("git fetch"), "{unfetched:?}");
+    let moved =
+        format!("git --git-dir='{}' update-ref refs/heads/task/t1 {main}", remote.display());
+    serve(&moved);
+    let unread = claim(second, "t1", "agent: two", &main);
+    assert!(git_error(&unread).starts_with("git merge-base --is-ancestor"), "{unread:?}");
+    let restore = ["--git-dir", "remote.git", "update-ref", "refs/heads/task/t1", &rival];
+    let _: String = git(&root, &restore);
+    let _: String = git(second, &["config", "--unset", "remote.origin.uploadpack"]);
+    let _: String = git(second, &["config", "log.date", "unknown-format"]);
+    let unlogged = claim(second, "t1", "agent: two", &main);
+    assert!(git_error(&unlogged).starts_with("git log"), "{unlogged:?}");
+    assert_eq!(claimed(first), ["t1=agent: one", "t2=agent: two"], "the first claim still holds");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: a claim the remote accepted is held, even when git push then fails: the remote's tip
