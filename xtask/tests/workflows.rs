@@ -130,6 +130,10 @@ const SAVE_CONDITION: &str = "vars.NAMI_BAZEL_RUNNER != '' && github.event_name 
 /// The column of the key `name` in `line`, as `Job` keeps it, and its value, when the line is
 /// that key after an optional `-` and any spaces: bare or quoted, with any spaces before its
 /// colon.
+///
+/// Known limit: YAML spells a key in more ways than these, which `main`'s workflows do not use
+/// and which are not read: an anchor or a tag before the key (`&a if:`, `!!str if:`), an explicit
+/// key (`? if`), and a quoted key with an escape in it (`"i\x66":`).
 fn key_of<'line>(line: &'line str, name: &str) -> Option<(usize, &'line str)> {
     assert!(!name.is_empty(), "a key has a name");
     assert!(!name.ends_with(':'), "a key's name, without its colon: {name}");
@@ -145,23 +149,23 @@ fn if_key(line: &str) -> Option<(usize, &str)> {
     key_of(line, "if")
 }
 
-/// Whether `line` opens a step written as a flow mapping (`- {...}`), whose keys no reader here
-/// reads.
-fn flow_step(line: &str) -> bool {
-    line.strip_prefix('-').is_some_and(|step| step.trim_start().starts_with('{'))
+/// Whether `line` opens a list item written as a flow mapping (`- {...}`): a step, whose keys no
+/// reader here reads, or another item, such as a matrix's `include:` entry.
+fn flow_item(line: &str) -> bool {
+    line.strip_prefix('-').is_some_and(|item| item.trim_start().starts_with('{'))
 }
 
 /// Every `if:` of `job`'s steps, with its line's index. The value is the text after the key,
 /// unless that is a block's indicator (`>-`, `|`), and the lines below it that are deeper than
 /// the key, which continue it, joined by spaces, which GitHub's expressions read the same as
 /// the newlines of a `|` block. Fails on an `if:` of the job itself, at the job's level of
-/// four, which skips every step at once, on an `if:` without a value, and on a step written as
-/// a flow mapping (`- {...}`), whose keys it cannot read.
+/// four, which skips every step at once, on an `if:` without a value, and on any list item
+/// written as a flow mapping (`- {...}`), a step or not, whose keys it cannot read.
 fn conditions(job: &Job) -> Result<Vec<(usize, String)>, String> {
     let mut found = Vec::new();
     for (index, (line, depth)) in job.lines.iter().zip(&job.indents).enumerate() {
-        if flow_step(line) {
-            return Err(format!("job `{}` writes a step as a flow mapping: {line}", job.key));
+        if flow_item(line) {
+            return Err(format!("job `{}` writes a list item as a flow mapping: {line}", job.key));
         }
         let Some((column, value)) = if_key(line) else { continue };
         if *depth == 4 {
@@ -470,11 +474,7 @@ fn a_macos_gate_dispatch_runs_no_nightly_job() {
     }
     let matrix = all.iter().find(|job| job.key == "mutants-full").expect("the shards' matrix");
     assert_eq!(matrix.value("needs"), Some("mutants-full-shards"), "it needs the shards' job");
-    let own = matrix
-        .indents
-        .iter()
-        .zip(&matrix.lines)
-        .any(|(&indent, line)| indent == 4 && line.starts_with("if:"));
+    let own = at_job_level(matrix, "if");
     assert!(!own, "the matrix job runs only when the shards' job ran and passed");
 }
 
@@ -490,7 +490,7 @@ fn ci_gate_runs_test_integrity() {
     let job = job_named(&read(".github/workflows/ci.yml"), "test integrity");
     let on_both = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
     assert_eq!(job.value("if"), Some(on_both), "the job runs on both events");
-    let conditions = job.lines.iter().filter(|line| line.starts_with("if:")).count();
+    let conditions = job.lines.iter().filter(|line| if_key(line).is_some()).count();
     assert_eq!(conditions, 1, "only the job's own `if:`: {:?}", job.lines);
     assert_unconditional(&job, &["continue-on-error"]);
     let first_parent = job.position("base=\"$(git rev-parse HEAD^1)\"");
@@ -1640,9 +1640,10 @@ fn mutants_run_only_from_workflow_jobs() {
 // cargo path's `if:` (ADR-20261204-1907), and rejects the same job with another `if:` at the
 // job's level, the cargo path's `if:` on a step, an `if:` on the install step or on the test
 // step after its `run:`, or with `continue-on-error:` on any step or on the job: each would
-// let the tests be skipped or fail while the job passes. Each key is rejected in every spelling
-// of it: after `-` and any spaces, quoted, or with spaces before its colon. A step written as a
-// flow mapping, whose keys the check does not read, is rejected too.
+// let the tests be skipped or fail while the job passes. Both keys are rejected also after `-`
+// and more than one space, quoted with either quote, and with a space before the colon. A step
+// written as a flow mapping, whose keys the check does not read, is rejected too, but a matrix's
+// `include:` entry written so is not.
 #[test]
 fn a_skipped_or_failing_test_step_is_rejected() {
     let job = |head: &str, install: &str, test: &str| {
@@ -1652,6 +1653,8 @@ fn a_skipped_or_failing_test_step_is_rejected() {
         check_test_job(&found.remove(0))
     };
     assert_eq!(job("", "", ""), Ok(()), "a job that installs first and skips nothing passes");
+    let matrix = "    strategy:\n      matrix:\n        include:\n          - {os: a}\n";
+    assert_eq!(job(matrix, "", ""), Ok(()), "a job with a flow-mapping matrix entry passes");
     let cargo_path = format!("    {CARGO_PATH_IF}\n");
     assert_eq!(job(&cargo_path, "", ""), Ok(()), "a job on the cargo path passes");
     let fork_only = cargo_path.replace("vars.NAMI_BAZEL_RUNNER == '' || ", "");
@@ -1675,6 +1678,12 @@ fn a_skipped_or_failing_test_step_is_rejected() {
         ("", "", "      - {if: false, run: just test}\n", "flow mapping"),
         ("", "", "        \"continue-on-error\": true\n", "continue-on-error"),
         ("    'continue-on-error' : true\n", "", "", "continue-on-error"),
+        (
+            "",
+            "",
+            "      -   continue-on-error: true\n          run: just test\n",
+            "continue-on-error",
+        ),
     ];
     for (head, install, test, reason) in skipped {
         let Err(error) = job(head, install, test) else {
@@ -2099,7 +2108,9 @@ fn check_test_job(job: &Job) -> Result<(), String> {
 fn check_vulkan(job: &Job, running: &[bool]) -> Result<(), String> {
     let key = &job.key;
     assert_eq!(running.len(), job.lines.len(), "job `{key}`: one mark for each line");
-    if let Some(line) = job.lines.iter().find(|line| flow_step(line)) {
+    let starts = steps_of(job).into_iter().map(|step| step.start);
+    let mut openings = starts.map(|start| job.lines.get(start).expect("a step's line"));
+    if let Some(line) = openings.find(|line| flow_item(line)) {
         return Err(format!("job `{key}` writes no step as a flow mapping: `{line}`"));
     }
     let line_of = |line: &str| job.lines.iter().position(|candidate| candidate == line);
