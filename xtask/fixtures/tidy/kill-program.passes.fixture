@@ -17,7 +17,7 @@ fn ends_a_child_by_a_call() {
     let mut child = Command::new("/bin/sleep").arg("60").spawn().expect("sleep starts");
     child.kill().expect("the child is killed");
     assert!(!child.wait().expect("sleep ends").success(), "the child was killed");
-    let skill = Command::new("skill").arg("--version").status();
+    let skill = Command::new(String::from("skill")).arg("--version").status();
     assert!(skill.is_ok() || skill.is_err(), "the program is looked up");
     let mut stopped = Command::new("/bin/sh").args(["-c", "kill -STOP $$"]).spawn().expect("sh");
     stopped.kill().expect("the stopped shell is killed");

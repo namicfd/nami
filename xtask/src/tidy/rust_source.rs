@@ -2659,11 +2659,13 @@ fn first_string(arguments: &proc_macro2::Group) -> String {
 }
 
 /// Reports each run of the `kill` program in `text`, the file that `visitor` checks, at its
-/// line: a call `Command::new("kill")` ([`kill_calls`]). A process group is killed by
-/// `rustix::process::kill_process_group`, never by a `kill` program, which the hermetic Bazel
-/// plan would have to pin (ADR-20261206-1448, point 3). A path such as `/bin/kill` is
-/// `host-program`'s. The shell's built-in `kill` in a script runs no program, so it is not read.
-/// Text that does not tokenise yields nothing: the `parse` rule reports it.
+/// line: a call `Command::new` whose argument holds the string literal `kill` ([`kill_calls`]).
+/// A process group is killed by `rustix::process::kill_process_group`, never by a `kill`
+/// program, which the hermetic Bazel plan would have to pin (ADR-20261206-1448, point 3). A path
+/// such as `/bin/kill` is `host-program`'s. The shell's built-in `kill` in a script runs no
+/// program, so it is not read; a group killed by it (`sh -c 'kill -KILL -<pgid>'`), which the ADR
+/// rejects too, is left to review. Text that does not tokenise yields nothing: the `parse` rule
+/// reports it.
 #[must_use]
 fn kill_programs(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
     let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
@@ -2672,7 +2674,9 @@ fn kill_programs(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
     let mut lines: Vec<usize> =
         tokens::sequences(stream).iter().flat_map(|sequence| kill_calls(sequence)).collect();
     lines.sort_unstable();
-    let count = lines.len();
+    let line_count = text.lines().count();
+    assert!(lines.iter().all(|line| *line <= line_count), "each call lies within the file");
+    assert!(lines.len() <= text.matches("Command").count(), "each call names `Command`");
     let violations: Vec<Violation> = lines
         .into_iter()
         .map(|start| {
@@ -2685,15 +2689,21 @@ fn kill_programs(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
             Violation::new(visitor.path, line, "kill-program", message)
         })
         .collect();
-    assert_eq!(violations.len(), count, "each run is reported once");
-    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
     violations
 }
 
-/// The lines of the calls `Command::new("kill")` in `sequence`, a token sequence, a path that
-/// ends in them included (`std::process::Command::new("kill")`), at the line of `new`. The
-/// program is a string literal, raw or not ([`first_string`]).
+/// The lines of the calls `Command::new(..)` in `sequence`, a token sequence, whose argument
+/// holds the string literal `kill`, raw or not, at any depth: on its own
+/// (`Command::new("kill")`), or wrapped in a call or a macro (`OsStr::new("kill")`,
+/// `format!("kill")`). A path that ends in `Command::new` counts
+/// (`std::process::Command::new("kill")`). Each call is reported at the line of `new`.
 fn kill_calls(sequence: &[TokenTree]) -> Vec<usize> {
+    let is_kill = |tree: &TokenTree| {
+        let TokenTree::Literal(literal) = tree else {
+            return false;
+        };
+        matches!(syn::Lit::new(literal.clone()), syn::Lit::Str(value) if value.value() == "kill")
+    };
     let mut found = Vec::new();
     for window in sequence.windows(5) {
         if let [
@@ -2708,12 +2718,13 @@ fn kill_calls(sequence: &[TokenTree]) -> Vec<usize> {
             && second.as_char() == ':'
             && new == "new"
             && arguments.delimiter() == proc_macro2::Delimiter::Parenthesis
-            && first_string(arguments) == "kill"
+            && tokens::sequences(arguments.stream()).iter().flatten().any(is_kill)
         {
             found.push(new.span().start().line);
         }
     }
-    assert!(found.len() <= sequence.len(), "each call is a window of the sequence");
+    // A call is five tokens that begin with `Command`, so no two calls share a token.
+    assert!(found.len() * 5 <= sequence.len(), "the calls do not overlap");
     assert!(found.iter().all(|line| *line > 0), "lines count from 1");
     found
 }

@@ -913,13 +913,17 @@ pub const RULES: &[Rule] = &[
                   `rustix::process::kill_process_group`, which the hermetic Bazel build need \
                   not pin.",
         detail: "Reads the tokens of every Rust file that tidy walks, test code and macro \
-                 bodies included. Reported: a call `Command::new(\"kill\")`, whatever path \
-                 leads to `Command` (`std::process::Command::new(\"kill\")`), with the \
-                 program as a string literal, raw ones included. A path to `kill` \
+                 bodies included. Reported: a call `Command::new(..)`, whatever path leads to \
+                 `Command` (`std::process::Command::new(\"kill\")`), whose argument holds the \
+                 string literal `kill`, raw ones included, at any depth: on its own or wrapped \
+                 in a call or a macro (`String::from(\"kill\")`, `OsStr::new(\"kill\")`, \
+                 `Path::new(\"kill\")`, `format!(\"kill\")`). A path to `kill` \
                  (`Command::new(\"/bin/kill\")`) is not read here: `host-program` reports one \
                  into a `bin` or `sbin` directory. Not read: the shell's built-in `kill` in a \
                  script, which runs no program and is how a test stops a stand-in for a hung \
-                 tool (`sh -c \"kill -STOP $$\"`). Known limits: a program given through a \
+                 tool (`sh -c \"kill -STOP $$\"`). That does not make the built-in fine for a \
+                 process group: ADR-20261206-1448 rejects `sh -c 'kill -KILL -<pgid>'` too, \
+                 and that form is left to review. Known limits: a program given through a \
                  constant or a variable (`Command::new(KILL)`), a `Command` imported under \
                  another name, and a `kill` program run by another program \
                  (`Command::new(\"env\").arg(\"kill\")`, `sh -c \"exec kill 1\"`) are not \

@@ -1,9 +1,12 @@
 // path: xtask/tests/example.rs
 //! A test that kills processes by running the `kill` program.
 
+use std::ffi::{OsStr, OsString};
+use std::path::Path;
 use std::process::Command;
 
-// Goal: each way of naming the `kill` program to `Command::new` is reported.
+// Goal: `Command::new` with the literal `kill` is reported: plain, raw, through the full path
+// to `Command`, split across lines, and wrapped in a call or a macro.
 #[test]
 fn kills_by_program() {
     let status = Command::new("kill").arg("-0").arg("1").status().expect("kill runs");
@@ -14,4 +17,14 @@ fn kills_by_program() {
         "kill",
     );
     assert!(group.args(["-KILL", "-1"]).status().is_ok(), "the program ran");
+    let owned = Command::new(String::from("kill")).arg("-0").arg("1").status();
+    assert!(owned.is_ok(), "the owned program ran");
+    let os = Command::new(OsStr::new("kill")).arg("-0").arg("1").status();
+    assert!(os.is_ok(), "the OS string program ran");
+    let os_owned = Command::new(OsString::from("kill")).arg("-0").arg("1").status();
+    assert!(os_owned.is_ok(), "the owned OS string program ran");
+    let path = Command::new(Path::new("kill")).arg("-0").arg("1").status();
+    assert!(path.is_ok(), "the path program ran");
+    let formatted = Command::new(format!("kill")).arg("-0").arg("1").status();
+    assert!(formatted.is_ok(), "the formatted program ran");
 }
