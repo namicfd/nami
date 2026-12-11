@@ -390,6 +390,17 @@ pub(crate) mod tests {
         assert!(!is_finding(&draft.title, &draft.body, &ci_only, "namicfd/nami"));
     }
 
+    // Goal: a step list is read step by step, an unquoted name as an empty one; an empty list,
+    // a name neither quoted nor `another step`, and a list with a bad separator are refused.
+    #[test]
+    fn step_lists_are_read_or_refused() {
+        let read = super::steps_of_list("`build`, another step, `a, b`");
+        assert_eq!(read, Some(vec!["build".to_owned(), String::new(), "a, b".to_owned()]));
+        for refused in ["", "build", "`build`; `test`", "`build"] {
+            assert_eq!(super::steps_of_list(refused), None, "{refused:?}");
+        }
+    }
+
     // Goal: a hostile body is refused, never a panic; only ASCII whitespace at the end is
     // ignored.
     #[test]

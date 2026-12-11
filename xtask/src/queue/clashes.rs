@@ -186,8 +186,8 @@ pub fn destinations(
     clashes: &BTreeSet<Clash>,
     taken: &BTreeSet<AdrId>,
 ) -> BTreeMap<AdrId, String> {
+    // `taken`, and every destination handed out so far.
     let mut handed = taken.clone();
-    let mut chosen: Vec<AdrId> = Vec::new();
     let mut found = BTreeMap::new();
     for clash in clashes.iter().filter(|clash| clash.moves(pull)) {
         if found.contains_key(&clash.identifier) {
@@ -195,24 +195,14 @@ pub fn destinations(
         }
         let text = match free_after(clash.identifier, &handed) {
             Some(free) => {
-                let _: bool = handed.insert(free);
-                chosen.push(free);
+                let is_free = handed.insert(free);
+                assert!(is_free, "every destination is a free minute, and no two ADRs share one");
                 format!("ADR-{free}, the next free minute")
             }
             None => "a new ID from `cargo xtask adr new <slug>`".to_owned(),
         };
         let _: Option<String> = found.insert(clash.identifier, text);
     }
-    let distinct: BTreeSet<&AdrId> = chosen.iter().collect();
-    assert_eq!(
-        distinct.len(),
-        chosen.len(),
-        "every destination is a free minute, and no two ADRs share one"
-    );
-    assert!(
-        chosen.iter().all(|free| !taken.contains(free)),
-        "every destination is a free minute, and no two ADRs share one"
-    );
     found
 }
 
@@ -396,14 +386,15 @@ mod tests {
     }
 
     // Goal: two ADRs of one PR that both clash are sent to two different free minutes, an ID that
-    // clashes twice gets one destination, and a clash the PR does not move gets none, even one
-    // held by the next PR number.
+    // clashes twice or three times gets one destination, and a clash the PR does not move gets
+    // none. The PRs numbered one below and one above the PR hold clashes too.
     #[test]
     fn each_moved_adr_gets_its_own_minute() {
         let found: BTreeSet<Clash> = [
             Clash { identifier: stamp(1856), holder: Holder::Main },
             Clash { identifier: stamp(1856), holder: Holder::Pull(45) },
             Clash { identifier: stamp(1857), holder: Holder::Main },
+            Clash { identifier: stamp(1857), holder: Holder::Pull(50) },
             Clash { identifier: stamp(1900), holder: Holder::Pull(52) },
         ]
         .into();

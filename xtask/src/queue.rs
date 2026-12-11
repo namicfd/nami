@@ -179,7 +179,8 @@ fn parse_pull(text: &str) -> Result<u32, String> {
 /// Parses a positive workflow run ID, written without a sign or leading zeros.
 fn parse_run(text: &str) -> Result<u64, String> {
     // Every text that parses to 0 (`0`, `00`, `+0`) starts with `0` or `+`.
-    let run_id = text.parse::<u64>().ok().filter(|_| !text.starts_with(['0', '+']));
+    let is_padded = text.starts_with('0') || text.starts_with('+');
+    let run_id = text.parse::<u64>().ok().filter(|_| !is_padded);
     run_id.ok_or_else(|| format!("`{text}` is not a workflow run ID; {USAGE}"))
 }
 
@@ -201,7 +202,8 @@ fn check_clashes(
             }
         }
     }
-    let found = clashes::clashes(&own, &main, &clashes::removed_adrs(&files)?, &others);
+    let removed = clashes::removed_adrs(&files).expect("`added_adrs` checked the same paths");
+    let found = clashes::clashes(&own, &main, &removed, &others);
     let taken = clashes::ids_of(
         main.iter().chain(own.iter()).chain(others.iter().flat_map(|(_, names)| names.iter())),
     );
@@ -321,7 +323,8 @@ fn file_failure(wiring: &Wiring<'_>, run: u64) -> Result<String, String> {
         author: state.author,
         earlier: failures_of_pull.iter().map(|(_, number)| *number).collect(),
     };
-    let draft = Draft::parse(&failure::finding(&report, &vocabulary))?;
+    let draft = Draft::parse(&failure::finding(&report, &vocabulary))
+        .expect("`failure::finding` writes every part of a finding");
     assert_eq!(draft.title, title, "the issue carries the title that re-runs look for");
     let by_bot = report.author == BOT_LOGIN;
     let options = FileOptions { kind: "bug", needs_decision: !by_bot, new: true, path: "-" };
@@ -552,6 +555,11 @@ mod tests {
 {"name": "README.md", "type": "file"}
 "#;
 
+    /// `gh --jq '.[]'` output that is not JSON, and the error it gives.
+    const BROKEN: &str = "not json\n";
+    const BROKEN_ERROR: &str =
+        "gh printed invalid JSON on line 1: invalid literal; expected `null`";
+
     /// `gh api repos/o/r/actions/runs/<id>` for a failed merge-queue run of PR 51.
     const RUN: &str = r#"{"id": 900, "workflow_id": 42, "event": "merge_group",
         "conclusion": "failure",
@@ -700,6 +708,8 @@ mod tests {
         pulls: &'static str,
         main: &'static str,
         files: BTreeMap<u32, String>,
+        /// The PRs whose files were read, in order.
+        file_reads: RefCell<Vec<u32>>,
         comments: String,
         run: String,
         /// Other runs by ID, such as those that open issues record; any other ID gets `run`.
@@ -720,12 +730,20 @@ mod tests {
         posted: RefCell<Vec<(u32, String)>>,
         edited: RefCell<Vec<(u64, String)>>,
         filed: RefCell<Vec<(String, String, Vec<String>)>>,
+        /// Why creating an issue fails, or empty when it succeeds.
+        filing_error: &'static str,
         /// The run's jobs, when not [`JOBS`].
         jobs: &'static str,
+        /// The runs whose jobs were read, in order.
+        job_reads: RefCell<Vec<u64>>,
+        /// `gh repo view`'s answer, when not `namicfd/nami`.
+        repository: &'static str,
     }
 
-    fn lines<T>(text: &str, read: fn(&Value) -> Result<T, String>) -> Vec<T> {
-        parse_lines(text).unwrap().iter().map(|value| read(value).unwrap()).collect()
+    /// The values of `gh --jq '.[]'` output `text`, each read by `read`; the first error, like
+    /// the real client's.
+    fn lines<T>(text: &str, read: fn(&Value) -> Result<T, String>) -> Result<Vec<T>, String> {
+        parse_lines(text)?.iter().map(read).collect()
     }
 
     fn name_of(entry: &Value) -> Result<String, String> {
@@ -747,22 +765,23 @@ mod tests {
         fn adr_names_on(&self, branch: &str) -> Result<Vec<String>, String> {
             self.serve(Serves::WorkflowToken);
             assert_eq!(branch, "main");
-            Ok(lines(self.main, name_of))
+            lines(self.main, name_of)
         }
 
         fn open_pulls(&self) -> Result<Vec<Pull>, String> {
             self.serve(Serves::WorkflowToken);
-            Ok(lines(self.pulls, pull_from_json))
+            lines(self.pulls, pull_from_json)
         }
 
         fn pull_files(&self, number: u32) -> Result<Vec<PullFile>, String> {
             self.serve(Serves::WorkflowToken);
-            Ok(lines(self.files.get(&number).map_or("", String::as_str), pull_file_from_json))
+            self.file_reads.borrow_mut().push(number);
+            lines(self.files.get(&number).map_or("", String::as_str), pull_file_from_json)
         }
 
         fn pull_comments(&self, _number: u32) -> Result<Vec<PullComment>, String> {
             self.serve(Serves::WorkflowToken);
-            Ok(lines(&self.comments, pull_comment_from_json))
+            lines(&self.comments, pull_comment_from_json)
         }
 
         fn post_comment(&self, number: u32, body: &str) -> Result<(), String> {
@@ -784,8 +803,9 @@ mod tests {
             run_from_json(&parse(text).unwrap())
         }
 
-        fn jobs(&self, _id: u64) -> Result<Vec<Job>, String> {
+        fn jobs(&self, run_id: u64) -> Result<Vec<Job>, String> {
             self.serve(Serves::WorkflowToken);
+            self.job_reads.borrow_mut().push(run_id);
             let jobs = if self.jobs.is_empty() { JOBS } else { self.jobs };
             jobs_from_json(&parse(jobs).unwrap())
         }
@@ -810,12 +830,13 @@ mod tests {
         fn queue_runs_since(&self, created_at: &str) -> Result<Vec<Run>, String> {
             self.serve(Serves::WorkflowToken);
             assert_eq!(created_at, "2026-11-26T08:24:28Z");
-            Ok(lines(&self.queue_runs, run_from_json))
+            lines(&self.queue_runs, run_from_json)
         }
 
         fn repository(&self) -> Result<String, String> {
             self.serve(Serves::WorkflowToken);
-            repository_from_text("namicfd/nami\n")
+            let text = if self.repository.is_empty() { "namicfd/nami\n" } else { self.repository };
+            repository_from_text(text)
         }
     }
 
@@ -828,7 +849,7 @@ mod tests {
         fn open_issues(&self) -> Result<Vec<Issue>, String> {
             self.serve(Serves::WorkflowToken);
             self.issue_reads.set(self.issue_reads.get() + 1);
-            parse_lines(&self.issues)?.iter().map(issue_from_json).collect()
+            lines(&self.issues, issue_from_json)
         }
 
         fn comments(&self, number: u32) -> Result<Vec<Comment>, String> {
@@ -850,6 +871,9 @@ mod tests {
 
         fn create(&self, title: &str, body: &str, labels: &[&str]) -> Result<u32, String> {
             self.serve(Serves::Filing);
+            if !self.filing_error.is_empty() {
+                return Err(self.filing_error.to_owned());
+            }
             let owned = labels.iter().map(|label| (*label).to_owned()).collect();
             self.filed.borrow_mut().push((title.to_owned(), body.to_owned(), owned));
             Ok(70)
@@ -966,6 +990,7 @@ mod tests {
              (ADR-20261128-1856)"
         );
         assert!(fake.posted.borrow().is_empty(), "no comment without --comment");
+        assert_eq!(*fake.file_reads.borrow(), [51, 45, 61], "not the PR again, nor an outsider's");
         let older = run(&fake, &["clashes", "--pr", "45"]).expect("#45 is older and keeps its ID");
         assert_eq!(
             older,
@@ -979,17 +1004,60 @@ mod tests {
         assert_eq!(quiet_output, "#51 adds no ADR ID that is in use elsewhere\n");
         assert!(quiet.posted.borrow().is_empty());
         assert!(quiet.edited.borrow().is_empty());
+        assert_eq!(*quiet.file_reads.borrow(), [51], "a PR without ADRs reads no other PR");
     }
 
-    // Goal: an absolute path among the PR's files is an error, and nothing is posted.
+    // Goal: an answer about the PR, main, the open PRs, another PR's files or the comments
+    // that cannot be read, or an absolute path among the PR's or another PR's files, is an
+    // error, and nothing is posted.
     #[test]
-    fn an_absolute_file_path_is_an_error() {
+    fn unreadable_clash_answers_are_errors() {
         let absolute = "{\"filename\": \"/docs/design/0022-x.md\", \"status\": \"added\"}\n";
-        let fake = Fake { files: BTreeMap::from([(51, absolute.to_owned())]), ..clash_fake() };
-        let error = run(&fake, &["clashes", "--pr", "51", "--comment"]).expect_err("absolute");
-        assert_eq!(error, "GitHub sent the absolute path `/docs/design/0022-x.md` for a PR's file");
-        assert!(fake.posted.borrow().is_empty(), "nothing is posted");
-        assert!(fake.edited.borrow().is_empty(), "nothing is edited");
+        let absolute_error = "GitHub sent the absolute path `/docs/design/0022-x.md` for a PR's \
+                              file";
+        let with_files = |number: u32, text: &str| {
+            let mut fake = clash_fake();
+            let _: Option<String> = fake.files.insert(number, text.to_owned());
+            fake
+        };
+        let cases = [
+            (with_files(51, BROKEN), BROKEN_ERROR),
+            (with_files(51, absolute), absolute_error),
+            (Fake { main: BROKEN, ..clash_fake() }, BROKEN_ERROR),
+            (Fake { pulls: BROKEN, ..clash_fake() }, BROKEN_ERROR),
+            (with_files(45, BROKEN), BROKEN_ERROR),
+            (with_files(45, absolute), absolute_error),
+            (Fake { comments: BROKEN.to_owned(), ..clash_fake() }, BROKEN_ERROR),
+        ];
+        for (fake, expected) in cases {
+            let error = run(&fake, &["clashes", "--pr", "51", "--comment"]).expect_err("unread");
+            assert_eq!(error, expected);
+            assert!(fake.posted.borrow().is_empty(), "nothing is posted");
+            assert!(fake.edited.borrow().is_empty(), "nothing is edited");
+        }
+    }
+
+    // Goal: a clash held by the PR numbered one below fails the PR, and one held by the PR one
+    // above is a note; neither is taken for the PR itself.
+    #[test]
+    fn the_pull_requests_next_to_it_are_others() {
+        let pulls = r#"{"number": 50, "user": {"login": "nami-agent[bot]"}, "title": "t"}
+{"number": 51, "user": {"login": "nami-agent[bot]"}, "title": "t"}
+{"number": 52, "user": {"login": "nami-agent[bot]"}, "title": "t"}
+"#;
+        let files = BTreeMap::from([
+            (50, files(&[("0022-below.md", "added")])),
+            (51, files(&[("0022-ratchet.md", "added")])),
+            (52, files(&[("0022-above.md", "added")])),
+        ]);
+        let fake = Fake { pulls, main: MAIN, files, ..Fake::default() };
+        let error = run(&fake, &["clashes", "--pr", "51"]).expect_err("#50 is older");
+        assert_eq!(
+            error,
+            "error: ADR-0022 is also added by #50; move this PR's ADR to a new ID from `cargo \
+             xtask adr new <slug>`\nnote: ADR-0022 is also added by #52, which is newer and \
+             moves its ADR\n#51 must move its ADR to a free UTC minute (ADR-20261128-1856)"
+        );
     }
 
     // Goal: a stamp that main already has moves to the first minute after it that nobody has.
@@ -1076,6 +1144,7 @@ mod tests {
             output, "filed #70: PR #51 failed in the merge queue (run 900)\n",
             "no PR to list it in"
         );
+        assert_eq!(*fake.job_reads.borrow(), [900], "the jobs of the failed run");
         let filed = fake.filed.borrow();
         assert_eq!(filed.len(), 1);
         let (title, body, labels) = &filed[0];
@@ -1355,24 +1424,48 @@ mod tests {
         assert_eq!(filed, "filed #70: PR #51 failed in the merge queue (run 900)\n");
     }
 
-    // Goal: a run or a list of open issues that cannot be read is an error, and nothing is
-    // filed or posted.
+    // Goal: an answer about the run, the PR, the later runs, the open issues, the merge group,
+    // the repository or the jobs that cannot be read is an error, and so is a refused filing;
+    // nothing is filed or posted.
     #[test]
     fn unreadable_answers_file_nothing() {
-        let no_run = Fake { run: "{}".to_owned(), ..dropped() };
-        let run_error = run(&no_run, &["failed", "--run", "900"]).expect_err("no run");
-        assert_eq!(run_error, "GitHub sent no string at `created_at`");
-        assert_eq!(no_run.issue_reads.get(), 0, "the open issues are not read");
-        let no_issues = Fake { issues: "not json\n".to_owned(), ..dropped() };
-        let issues_error = run(&no_issues, &["failed", "--run", "900"]).expect_err("no issues");
-        assert_eq!(
-            issues_error,
-            "gh printed invalid JSON on line 1: invalid literal; expected `null`"
-        );
-        for fake in [&no_run, &no_issues] {
+        let cases = [
+            (Fake { run: "{}".to_owned(), ..dropped() }, "GitHub sent no string at `created_at`"),
+            (
+                Fake { state: ("{}".to_owned(), "{}".to_owned()), ..dropped() },
+                "GitHub sent no string at `state`",
+            ),
+            (Fake { queue_runs: BROKEN.to_owned(), ..dropped() }, BROKEN_ERROR),
+            (Fake { issues: BROKEN.to_owned(), ..dropped() }, BROKEN_ERROR),
+            (Fake { messages: "{}", ..dropped() }, "expected an array, not an object"),
+            (
+                Fake { repository: "nami\n", ..dropped() },
+                "`nami` is not a repository's `owner/name`",
+            ),
+            (Fake { jobs: "{}", ..dropped() }, "GitHub sent no `jobs` array"),
+            (
+                Fake { filing_error: "GitHub refused the issue", ..dropped() },
+                "GitHub refused the issue",
+            ),
+        ];
+        for (fake, expected) in &cases {
+            let error = run(fake, &["failed", "--run", "900"]).expect_err("unread");
+            assert_eq!(error, *expected);
             assert!(fake.filed.borrow().is_empty(), "nothing is filed");
             assert!(fake.posted.borrow().is_empty(), "nothing is posted");
         }
+        assert_eq!(cases[0].0.issue_reads.get(), 0, "without the run, the issues are not read");
+        let fake = dropped();
+        let trusted = trust();
+        let wiring = Wiring {
+            forge: &fake,
+            issues: &fake,
+            filer: &fake,
+            trust: &trusted,
+            vocabulary: &|| Err("no vocabulary".to_owned()),
+        };
+        assert_eq!(execute(&wiring, &["failed", "--run", "900"]), Err("no vocabulary".to_owned()));
+        assert!(fake.filed.borrow().is_empty(), "nothing is filed without the vocabulary");
     }
 
     // Goal: a re-run finds the bot's open issue by its title and files nothing; runs that are
