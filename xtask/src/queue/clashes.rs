@@ -386,8 +386,8 @@ mod tests {
     }
 
     // Goal: two ADRs of one PR that both clash are sent to two different free minutes, an ID that
-    // clashes twice or three times gets one destination, and a clash the PR does not move gets
-    // none. The PRs numbered one below and one above the PR hold clashes too.
+    // clashes twice gets one destination, and a clash the PR does not move gets none. The PRs
+    // numbered one below and one above the PR hold clashes too.
     #[test]
     fn each_moved_adr_gets_its_own_minute() {
         let found: BTreeSet<Clash> = [
