@@ -923,15 +923,16 @@ pub const RULES: &[Rule] = &[
                  (`Cmd::new(\"kill\")`), or as an argument of another program \
                  (`Command::new(\"env\").arg(\"kill\")`). A path to `kill` \
                  (`Command::new(\"/bin/kill\")`) is not read here: `host-program` reports one \
-                 into a `bin` or `sbin` directory. Not read: a doc comment, whose text is the \
-                 literal of an attribute `#[doc = \"..\"]`, nor such an attribute written out; \
-                 and a literal that holds `kill` among other text. So the shell's built-in \
+                 into a `bin` or `sbin` directory. Doc attributes are read too, so a doc \
+                 comment whose whole text is `kill`, which the lexer writes as \
+                 `#[doc = \"kill\"]` (`///kill`), is reported; `/// kill` is not. Not read: a \
+                 literal that holds `kill` among other text. So the shell's built-in \
                  `kill` in a script, which runs no program and is how a test stops a stand-in \
                  for a hung tool (`sh -c \"kill -STOP $$\"`), passes. That does not make the \
                  built-in fine for a process group: ADR-20261206-1448 rejects \
                  `sh -c 'kill -KILL -<pgid>'` too, and that form, like a script that runs the \
                  program (`sh -c \"exec kill 1\"`), is left to review. Known limits, each a \
-                 deliberate act: a name built at run time from parts \
+                 deliberate act: a name built from parts, as the code compiles or as it runs \
                  (`concat!(\"ki\", \"ll\")`, `[\"ki\", \"ll\"].concat()`), which is also how \
                  this rule's own source spells it.",
         reference: "ADR-20261206-1448",

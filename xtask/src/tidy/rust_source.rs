@@ -2667,11 +2667,10 @@ fn first_string(arguments: &proc_macro2::Group) -> String {
 /// plan would have to pin (ADR-20261206-1448, point 3). A path such as `/bin/kill` is
 /// `host-program`'s. A literal that holds the name among other text, such as a script that
 /// runs the shell's built-in, is not reported: the built-in runs no program, and a group killed
-/// by it (`sh -c 'kill -KILL -<pgid>'`), which the ADR rejects too, is left to review. Doc
-/// comments are not read: the lexer turns one into `#[doc = "..."]`, whose literal is the whole
-/// of its bracket group with `doc` and `=`, so neither is such an attribute written out
-/// ([`doc_attribute_texts`]). Text that does not tokenise yields nothing: the `parse` rule
-/// reports it.
+/// by it (`sh -c 'kill -KILL -<pgid>'`), which the ADR rejects too, is left to review. Every
+/// literal is read, those of doc attributes included: the lexer writes a doc comment as one
+/// (`///kill` is `#[doc = "kill"]`), so a doc comment whose whole text is the name is reported
+/// too. Text that does not tokenise yields nothing: the `parse` rule reports it.
 #[must_use]
 fn kill_programs(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
     // Put together here, so that this file holds no such literal itself.
@@ -2679,17 +2678,11 @@ fn kill_programs(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
     let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
         return Vec::new();
     };
-    let sequences = tokens::sequences(stream);
-    let docs = doc_attribute_texts(&sequences);
     let mut lines: Vec<usize> = Vec::new();
-    for tree in sequences.iter().flatten() {
+    for tree in tokens::sequences(stream).iter().flatten() {
         let TokenTree::Literal(literal) = tree else {
             continue;
         };
-        let start = literal.span().start();
-        if docs.contains(&(start.line, start.column)) {
-            continue;
-        }
         let parsed = syn::Lit::new(literal.clone());
         let names_program = if let syn::Lit::Str(value) = &parsed {
             value.value() == program
@@ -2699,13 +2692,18 @@ fn kill_programs(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
             false
         };
         if names_program {
-            lines.push(start.line);
+            lines.push(literal.span().start().line);
         }
     }
     lines.sort_unstable();
     let line_count = text.lines().count();
     assert!(lines.iter().all(|line| (1..=line_count).contains(line)), "lines lie in the file");
-    assert!(lines.len() * 2 <= text.matches('"').count(), "each literal read has two quotes");
+    // A literal starts at its quote, or at the comment that the lexer writes as a doc attribute.
+    let starts_literal = |line: &usize| {
+        let found = line.checked_sub(1).and_then(|index| text.lines().nth(index));
+        found.is_some_and(|row| row.contains('"') || row.contains("//") || row.contains("/*"))
+    };
+    assert!(lines.iter().all(starts_literal), "each line holds a quote or a doc comment");
     lines
         .into_iter()
         .map(|start| {
@@ -2718,49 +2716,6 @@ fn kill_programs(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
             Violation::new(visitor.path, line, "kill-program", message)
         })
         .collect()
-}
-
-/// The starts, as line and column, of the texts of the doc attributes in `sequences`, every
-/// token sequence of a file: the literal of a bracket group that follows `#` or `#!` and holds
-/// `doc`, `=` and that literal and nothing else. The lexer writes a doc comment so
-/// (`///text` is `#[doc = "text"]`). A group of that content anywhere else, such as
-/// `f(doc = "..")`, is no attribute, and its literal is read.
-fn doc_attribute_texts(sequences: &[Vec<TokenTree>]) -> Vec<(usize, usize)> {
-    let is_mark = |tree: Option<&TokenTree>, mark: char| {
-        let Some(TokenTree::Punct(punct)) = tree else {
-            return false;
-        };
-        punct.as_char() == mark
-    };
-    let mut found = Vec::new();
-    for sequence in sequences {
-        for (index, tree) in sequence.iter().enumerate() {
-            let TokenTree::Group(group) = tree else {
-                continue;
-            };
-            let before =
-                |back: usize| index.checked_sub(back).and_then(|position| sequence.get(position));
-            let after_hash =
-                is_mark(before(1), '#') || (is_mark(before(1), '!') && is_mark(before(2), '#'));
-            let trees: Vec<TokenTree> = group.stream().into_iter().collect();
-            let [TokenTree::Ident(name), TokenTree::Punct(equals), TokenTree::Literal(text)] =
-                trees.as_slice()
-            else {
-                continue;
-            };
-            if group.delimiter() == proc_macro2::Delimiter::Bracket
-                && after_hash
-                && name == "doc"
-                && equals.as_char() == '='
-            {
-                let start = text.span().start();
-                found.push((start.line, start.column));
-            }
-        }
-    }
-    assert!(found.iter().all(|(line, _)| *line > 0), "lines count from 1");
-    assert!(found.len() <= sequences.len(), "each doc text is a group's whole content");
-    found
 }
 
 /// The start, as line and column, of each `env!("OUT_DIR")` or `option_env!("OUT_DIR")` in

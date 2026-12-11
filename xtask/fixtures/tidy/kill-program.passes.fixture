@@ -10,11 +10,6 @@ const STEP: &str = "run: kill -0 1";
 /// A stand-in for a hung tool, which stops itself with the shell's built-in.
 const HUNG: &str = "#!/bin/sh\nkill -STOP $$\n";
 
-/// The signal that ends a stand-in. Its documentation ends in an attribute whose whole text is
-/// the program's name, as the lexer writes a doc comment line `///kill`, which runs nothing.
-#[doc = "kill"]
-const SIGNAL: &str = "-KILL";
-
 // Goal: a child is ended with `Child::kill`, the shell's built-in stops a stand-in, and a
 // program whose name only holds `kill` is no `kill`.
 #[test]
@@ -26,5 +21,5 @@ fn ends_a_child_by_a_call() {
     assert!(skill.is_ok() || skill.is_err(), "the program is looked up");
     let mut stopped = Command::new("/bin/sh").args(["-c", "kill -STOP $$"]).spawn().expect("sh");
     stopped.kill().expect("the stopped shell is killed");
-    assert!(STEP.len() + HUNG.len() + SIGNAL.len() > 0, "the texts are set");
+    assert!(STEP.len() + HUNG.len() > 0, "the texts are set");
 }

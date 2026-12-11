@@ -11,6 +11,11 @@ use std::process::Command as Cmd;
 /// The program, held in a constant.
 const KILL: &str = "kill";
 
+/// The signal that ends a stand-in. Its documentation ends in an attribute whose whole text is
+/// the program's name, as the lexer writes a doc comment line `///kill`.
+#[doc = "kill"]
+const SIGNAL: &str = "-KILL";
+
 /// Runs `program` with `arguments`: a helper that hides which program it runs.
 fn run(program: &str, arguments: &[&str]) -> io::Result<ExitStatus> {
     assert!(!program.is_empty(), "a program is named");
@@ -21,7 +26,7 @@ fn run(program: &str, arguments: &[&str]) -> io::Result<ExitStatus> {
 // Goal: the literal `kill` is reported wherever it stands: given to `Command::new` plain, raw,
 // through the full path to `Command`, split across lines, or wrapped in a call or a macro;
 // given to a helper, held in a constant, given to an alias of `Command`, given to another
-// program, as bytes, and as a macro argument that looks like a doc attribute but is none.
+// program, as bytes, in a doc attribute, and in a macro's argument with or without `#[..]`.
 #[test]
 fn kills_by_program() {
     let status = Command::new("kill").arg("-0").arg("1").status().expect("kill runs");
@@ -51,4 +56,7 @@ fn kills_by_program() {
     assert!(bytes.is_ok(), "the program named by bytes ran");
     let named = launch!(doc = "kill");
     assert!(named.is_ok(), "a macro's argument that looks like a doc attribute names it");
+    let documented = launch!(#[doc = "kill"]);
+    assert!(documented.is_ok(), "a macro's doc attribute names it");
+    assert!(!SIGNAL.is_empty(), "the signal is set");
 }
