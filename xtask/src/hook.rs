@@ -1819,21 +1819,31 @@ mod tests {
     }
 
     // Goal: git output that is not UTF-8 is no answer, not a panic. Method: git accepts a
-    // branch name with a byte that is not UTF-8, and `symbolic-ref` prints it as it is.
+    // branch name with a byte that is not UTF-8, and `symbolic-ref` prints it as it is. The
+    // test's own git runs with a cleared environment, a scratch `HOME` and no system config,
+    // so it writes only in the scratch repository; `super::git` inherits the environment, so
+    // the test first checks that it reads that repository too.
     #[test]
     fn git_output_that_is_not_utf8_is_no_answer() {
         use std::os::unix::ffi::OsStrExt;
         let scratch = Scratch::new("hook-git-bytes");
         let root = scratch.root();
         let git = |arguments: &[&OsStr]| {
-            let status = Command::new("git").args(arguments).current_dir(root).status();
-            assert!(status.expect("git starts").success(), "git {arguments:?} fails");
+            let mut command = Command::new("git");
+            let _cleared = command.env_clear().current_dir(root).args(arguments);
+            let _path = command.env("PATH", env::var_os("PATH").unwrap_or_default());
+            let _home = command.env("HOME", root).env("GIT_CONFIG_NOSYSTEM", "1");
+            assert!(command.status().expect("git starts").success(), "git {arguments:?} fails");
         };
         let head = |branch: &[u8]| {
             git(&[OsStr::new("symbolic-ref"), OsStr::new("HEAD"), OsStr::from_bytes(branch)]);
             super::git(root, None, &["symbolic-ref", "--quiet", "HEAD"])
         };
         git(&[OsStr::new("init"), OsStr::new("--quiet")]);
+        let own = fs::canonicalize(root).expect("the scratch root exists").join(".git");
+        let read = super::git(root, None, &["rev-parse", "--absolute-git-dir"]);
+        let read_dir = read.as_deref().map(Path::new);
+        assert_eq!(read_dir, Some(own.as_path()), "`git` reads the scratch repository");
         let named = head(b"refs/heads/a");
         assert_eq!(named.as_deref(), Some("refs/heads/a"), "a UTF-8 name is read");
         assert_eq!(head(b"refs/heads/\xff"), None, "a name that is not UTF-8 is not");
