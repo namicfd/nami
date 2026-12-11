@@ -181,7 +181,7 @@ fn remote_claims(root: &Path) -> String {
 
 // Goal: a claim whose commit cannot be built, or whose push cannot start, is a git error that
 // claims nothing. Method: a parent that does not exist; then a remote name too long for the
-// operating system to pass to git push (`E2BIG`), which only the push takes.
+// operating system to pass to git (`E2BIG`): git push is the first step of `claim` that takes it.
 #[test]
 fn a_claim_that_cannot_build_or_push_is_an_error() {
     let (root, clones, main) = setup("unbuilt", 1);
