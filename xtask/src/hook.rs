@@ -1718,6 +1718,27 @@ mod tests {
         assert_eq!(ExitStatusExt::signal(&ended_by), Some(9), "it was killed: {ended_by}");
     }
 
+    // Goal: a child that another waiter has reaped is reported as one that cannot be waited
+    // for, and the reap stops at that error. Method: no clock: the test reaps `true` itself and
+    // gives the run no deadline, so every poll fails at once. The kill then signals a reaped
+    // PID, which only a wrap-around of the PIDs within the test could give to another process.
+    #[test]
+    fn a_child_reaped_elsewhere_cannot_be_waited_for() {
+        use std::time::Duration;
+
+        use rustix::process::{Pid, WaitOptions, waitpid};
+
+        use super::{Budget, wait_within};
+        let mut child = Command::new("true").spawn().expect("`true` starts");
+        let reaped = waitpid(Some(Pid::from_child(&child)), WaitOptions::empty());
+        assert!(matches!(reaped, Ok(Some(_))), "the test reaps the child: {reaped:?}");
+        let mut budget = Budget { polls_left: 3 };
+        let waited = wait_within(&mut child, &mut budget, 0, Duration::ZERO);
+        let error = waited.expect_err("the child has no status left to give");
+        assert!(error.contains("was killed (cannot be waited for: "), "{error}");
+        assert_eq!(budget.polls_left, 2, "the reap stops at the first error: {budget:?}");
+    }
+
     // Goal: a child that leads no process group of its own is still killed, and the failed
     // group kill is reported, not passed over.
     #[test]
