@@ -9,3 +9,17 @@ const AVOGADRO: f64 = 6.022_140_76e23_f64;
 
 /// The ghost layers on each side of a block: an integer, so its literal has no exponent.
 const GHOST_LAYERS: u32 = 2_u32;
+
+/// The relative tolerance of a comparison, which a doctest writes with a fractional mantissa:
+///
+/// ```
+/// # let tolerance = 1.0e-12;
+/// assert!(tolerance > 0.0);
+/// ```
+///
+/// A fence that rustdoc does not compile may hold any text:
+///
+/// ```text
+/// 1e-12
+/// ```
+const TOLERANCE: f64 = 1.0e-12;

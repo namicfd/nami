@@ -6,3 +6,11 @@ const LIGHT_SPEED: f64 = 3e8;
 
 /// The Avogadro constant, per mole.
 const AVOGADRO: f64 = 6_022E20;
+
+/// The relative tolerance of a comparison, which a doctest writes with a bare exponent:
+///
+/// ```
+/// # let tolerance = 1e-12;
+/// assert!(tolerance > 0.0);
+/// ```
+const TOLERANCE: f64 = 1.0e-12;

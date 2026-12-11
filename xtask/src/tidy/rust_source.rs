@@ -2761,13 +2761,17 @@ fn out_dir_reads_in(arguments: &proc_macro2::Group) -> Vec<(usize, usize)> {
 
 /// Reports the float literals that `float-literal-form` rejects, in the file that `visitor`
 /// checks: each one with an exponent whose mantissa has no fractional digits, such as `1e-12`,
-/// anywhere in the tokens of `text`, macro bodies included. Text that does not tokenise yields
-/// nothing: the `parse` rule reports it.
+/// anywhere in the tokens of `text`, macro bodies and the code of doctests
+/// ([`tokens::doctests`]) included. Text that does not tokenise yields nothing: the `parse` rule
+/// reports it.
 #[must_use]
 fn float_literal_forms(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
     let path = visitor.path;
     let mut violations = Vec::new();
-    for (line, written) in bare_exponents(text) {
+    let mut found = bare_exponents(text);
+    found.extend(doctest_bare_exponents(text));
+    found.sort();
+    for (line, written) in found {
         let message = format!(
             "`{written}` has no digit after a decimal point before its exponent; write the \
              mantissa with a fractional part, as in `1.0e-12` (ADR-0033, point 10)"
@@ -2784,6 +2788,33 @@ fn bare_exponents(text: &str) -> Vec<(u32, String)> {
     let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
         return Vec::new();
     };
+    let found = bare_exponents_in(stream);
+    found.into_iter().map(|(line, _, written)| (line, written)).collect()
+}
+
+/// [`bare_exponents`] in the code of each doctest of `text` ([`tokens::doctests`]), each at the
+/// line of the doc comment that holds it.
+fn doctest_bare_exponents(text: &str) -> Vec<(u32, String)> {
+    let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for doctest in tokens::doctests(stream) {
+        for (line, _, written) in bare_exponents_in(doctest.stream.clone()) {
+            let code_line = usize::try_from(line).expect("a u32 line fits a usize");
+            let file_line = doctest.file_line(code_line);
+            let reported =
+                u32::try_from(file_line).expect("source files have fewer than 2^32 lines");
+            found.push((reported, written));
+        }
+    }
+    assert!(found.iter().all(|(line, _)| *line > 0), "lines count from 1");
+    found
+}
+
+/// The line, column and text of each float literal in `stream` that [`bare_exponents`] reports,
+/// in the order of the stream's text.
+fn bare_exponents_in(stream: proc_macro2::TokenStream) -> Vec<(u32, usize, String)> {
     let mut found: Vec<(u32, usize, String)> = tokens::sequences(stream)
         .iter()
         .flat_map(|sequence| {
@@ -2798,7 +2829,8 @@ fn bare_exponents(text: &str) -> Vec<(u32, String)> {
         .collect();
     found.sort();
     assert!(found.iter().all(|(line, _, _)| *line > 0), "lines count from 1");
-    found.into_iter().map(|(line, _, written)| (line, written)).collect()
+    assert!(found.is_sorted(), "the literals follow the text");
+    found
 }
 
 /// True if `literal` is a float with an exponent whose mantissa has no digit after a decimal
@@ -2864,6 +2896,29 @@ mod tests {
         let annotated = "fn a() { let x: f64 = 1.0_f64; }";
         assert_eq!(tooling(annotated), NONE, "a suffix is no concern of the rule");
         assert_eq!(rules_in_crate("const A: f64 = 1.5;"), NONE, "no exponent");
+    }
+
+    // Goal: a bare exponent in a doctest's code is reported at its line of the doc comment, on a
+    // hidden line too, but not in a fence that rustdoc does not compile, nor in prose.
+    #[test]
+    fn float_literal_form_reads_doctests() {
+        let lines = |text: &str| -> Vec<u32> {
+            let report = check(Path::new("xtask/src/a.rs"), text, Scope::Tooling);
+            let found = report.violations.iter().filter(|found| found.rule == "float-literal-form");
+            found.map(|violation| violation.line).collect()
+        };
+        let none: [u32; 0] = [];
+        let doctest = "/// Text.\n///\n/// ```\n/// let a = 1e-12;\n/// ```\nfn f() {}\n";
+        assert_eq!(lines(doctest), [4]);
+        let hidden = "//! ```no_run\n//! # let a = 2E3_f64;\n//! ```\n";
+        assert_eq!(lines(hidden), [2], "a hidden line of an inner doc comment");
+        let both = "/// ```\n/// let a = 1e3;\n/// ```\nfn f() -> f64 { 5e2 }\n";
+        assert_eq!(lines(both), [2, 4], "the doctest and the code, in order");
+        let text = "/// ```text\n/// 1e-12\n/// ```\nfn f() {}\n";
+        assert_eq!(lines(text), none, "a text fence");
+        assert_eq!(lines("/// Within `1e-12` of it.\nfn f() {}\n"), none, "inline code");
+        let fractional = "/// ```\n/// let a = 1.0e-12;\n/// ```\nfn f() {}\n";
+        assert_eq!(lines(fractional), none, "a fractional mantissa");
     }
 
     // Goal: `extern crate std` is reported in `kernels` and `base` at any depth, renamed or raw,
