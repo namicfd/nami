@@ -179,8 +179,8 @@ fn parse_pull(text: &str) -> Result<u32, String> {
 /// Parses a positive workflow run ID, written without a sign or leading zeros.
 fn parse_run(text: &str) -> Result<u64, String> {
     // Every text that parses to 0 (`0`, `00`, `+0`) starts with `0` or `+`.
-    let is_padded = text.starts_with('0') || text.starts_with('+');
-    let run_id = text.parse::<u64>().ok().filter(|_| !is_padded);
+    let starts_with_sign_or_zero = text.starts_with('0') || text.starts_with('+');
+    let run_id = text.parse::<u64>().ok().filter(|_| !starts_with_sign_or_zero);
     run_id.ok_or_else(|| format!("`{text}` is not a workflow run ID; {USAGE}"))
 }
 
@@ -736,7 +736,7 @@ mod tests {
         jobs: &'static str,
         /// The runs whose jobs were read, in order.
         job_reads: RefCell<Vec<u64>>,
-        /// `gh repo view`'s answer, when not `namicfd/nami`.
+        /// `gh api repos/{owner}/{repo} --jq .full_name`'s answer, when not `namicfd/nami`.
         repository: &'static str,
     }
 
