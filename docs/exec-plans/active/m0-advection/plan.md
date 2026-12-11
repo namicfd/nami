@@ -61,11 +61,15 @@ benchmark. M0 sets no speed target; the Athena++ comparison starts with Euler (M
 - ADR-0002: indices and counts are `u32` newtypes.
 - ADR-0003, as amended by ADR-0043: `kernels` is `no_std` without `alloc`; data access through row
   stencils, named state structs and typed gathers; no raw indexing.
-- ADR-0004 and ADR-0043: assertions. Per-face and per-cell checks inside hot loops are
-  `debug_assert!`, and the per-block backstop is the release-build guarantee. The layout prototype
-  (`docs/research/layout-prototype.md`) measured checks that stay on in release, deferred per row;
-  if an ADR adopts them, the task that implements that ADR changes the M0 kernels. Until then the
-  kernel tasks follow the accepted rule.
+- ADR-0004, and ADR-0043 as amended by ADR-20261211-1515: assertions. Per-face and per-cell
+  checks inside hot loops are `debug_assert!`, so they do not run in the `release` profile. There,
+  their finiteness checks are backed by the kernels' per-row assertions: each kernel that writes a
+  row of face states or state asserts, once it has written the row, that the row is finite. The
+  ordering, bound and positivity checks have no counterpart in `release` (#832). The per-block
+  backstop checks the state that comes from outside a step (the `m0-time-loop` task below). The
+  layout prototype (`docs/research/layout-prototype.md`) measured checks that stay on in release,
+  deferred per row; if an ADR adopts them, the task that implements that ADR changes the M0
+  kernels. Until then the kernel tasks follow the accepted rule.
 - ADR-0005: determinism.
 - ADR-0007 and ADR-0042: references.
 - ADR-0037: extension points; ADR-0038: blocks, pools, phases; ADR-0041: configuration, output,
