@@ -367,19 +367,38 @@ mod tests {
         assert_eq!(check_head(&root), Ok(()));
     }
 
-    // Goal: a head whose registry is outside the dialect gives no verdict, and the reason names
-    // the registry.
+    // Goal: a head gives no verdict, with a reason that names the file, when its registry or a
+    // rule module is outside the dialect or is not a file, or when its lint library is outside
+    // the dialect.
     #[test]
     fn a_head_outside_the_dialect_gives_no_verdict() {
         let registry_path = super::super::source::REGISTRY;
-        let scratch = Scratch::new("ratchet-dialect-head");
+        let marked_registry = Scratch::new("ratchet-dialect-head");
         let table = "pub const PATH_BANS: &[PathBan] = &[PathBan {";
         let marked = "pub const PATH_BANS: &[PathBan] = &[#[cfg(test)] PathBan {";
-        scratch.write(registry_path, &replaced(&real(registry_path), table, marked));
-        let Err(refused) = check_head(scratch.root()) else {
-            panic!("a registry outside the dialect gives no verdict");
-        };
-        assert!(refused.starts_with(registry_path), "{refused}");
+        marked_registry.write(registry_path, &replaced(&real(registry_path), table, marked));
+        let registry_directory = Scratch::new("ratchet-dialect-head");
+        registry_directory.write(&format!("{registry_path}/inside.rs"), "");
+        let stray_lint = Scratch::new("ratchet-dialect-head");
+        stray_lint.write("lints/src/stray.rs", "");
+        let module_path = "xtask/src/tidy/docs.rs";
+        let binding_module = Scratch::new("ratchet-dialect-head");
+        binding_module.write(module_path, "fn a() { let PATH_BANS = 1; }\n");
+        let module_directory = Scratch::new("ratchet-dialect-head");
+        module_directory.write(&format!("{module_path}/inside.rs"), "");
+        let heads = [
+            (&marked_registry, registry_path),
+            (&registry_directory, registry_path),
+            (&stray_lint, "lints/src/"),
+            (&binding_module, module_path),
+            (&module_directory, module_path),
+        ];
+        for (head, named) in heads {
+            let Err(refused) = check_head(head.root()) else {
+                panic!("the head {} gives no verdict", head.root().display());
+            };
+            assert!(refused.starts_with(named), "{refused}");
+        }
     }
 
     // Goal: each of these ways to hide a loosening in the registry's tables, and its neighbours,
@@ -433,14 +452,40 @@ mod tests {
             let verdict = registry::check(probe);
             assert!(verdict.is_err(), "probe {index} must give no verdict");
         }
-        let computed =
-            replaced(&base, "    segment: \"libm\",", "    segment: concat!(\"li\", \"bm\"),");
-        let Err(refused) = registry::check(&computed) else {
-            panic!("a computed value gives no verdict");
-        };
-        let reason =
-            "a value that is not a plain string literal, a list of them or an enum variant";
-        assert!(refused.contains(reason), "{refused}");
+    }
+
+    // Goal: each value outside the registry's dialect gives no verdict with its own reason: a
+    // computed value, a list with an element that is not a string literal, and a reference to
+    // something other than a list.
+    #[test]
+    fn registry_values_outside_the_dialect_give_their_reason() {
+        let base = real(super::super::source::REGISTRY);
+        let segment = "    segment: \"libm\",";
+        let allowed = "    allowed: &[\"crates/kernels/src/math.rs\"],";
+        let probes = [
+            (
+                segment,
+                "    segment: concat!(\"li\", \"bm\"),",
+                "a value that is not a plain string literal, a list of them or an enum variant",
+            ),
+            (
+                allowed,
+                "    allowed: &[\"crates/kernels/src/math.rs\", concat!(\"a\", \"b\")],",
+                "a list element that is not a string literal",
+            ),
+            (allowed, "    allowed: &ALLOWED,", "not written as `&[..]`"),
+            (
+                "    scope: BanScope::Everywhere,\n    message: \"direct use of `libm`",
+                "    scope: Everywhere,\n    message: \"direct use of `libm`",
+                "a name that is not `Enum::Variant` of a known enum",
+            ),
+        ];
+        for (from, target, reason) in probes {
+            let Err(refused) = registry::check(&replaced(&base, from, target)) else {
+                panic!("`{target}` gives no verdict");
+            };
+            assert!(refused.contains(reason), "{target}: {refused}");
+        }
     }
 
     // Goal: a registry that starts with a byte order mark, a shebang line or both reads with no
@@ -733,6 +778,39 @@ mod tests {
         assert!(uncompiled.contains("does not declare"), "{uncompiled}");
     }
 
+    // Goal: each lint declaration outside the literal form gives no verdict with its reason: an
+    // attribute on the declaring macro, an attribute other than a doc comment inside it, a `#`
+    // that starts no attribute, no `pub`, a missing comma after the name or the level, a level
+    // that is not a name, and an unknown level.
+    #[test]
+    fn lint_declaration_forms_give_their_reason() {
+        let first = "dylint_linting::dylint_library!();\n\ndylint_linting::declare_lint! {";
+        let name = "    pub NAMI_RECURSION,\n    Deny,";
+        let not_literal = "a lint declaration not in the form `pub NAME, Level, \"description\"`";
+        let probes = [
+            (
+                first,
+                "dylint_linting::dylint_library!();\n\n#[cfg(any())]\n\
+                 dylint_linting::declare_lint! {",
+                "an attribute on a lint declaration",
+            ),
+            (name, "    #[cfg(any())]\n    pub NAMI_RECURSION,\n    Deny,", not_literal),
+            (name, "    # pub NAMI_RECURSION,\n    Deny,", not_literal),
+            (name, "    NAMI_RECURSION,\n    Deny,", not_literal),
+            (name, "    pub NAMI_RECURSION\n    Deny,", not_literal),
+            (name, "    pub NAMI_RECURSION,\n    \"Deny\",", not_literal),
+            (name, "    pub NAMI_RECURSION,\n    Deny", not_literal),
+            (name, "    pub NAMI_RECURSION,\n    Denied,", not_literal),
+        ];
+        for (old, new, reason) in probes {
+            let probe = library_with("ratchet-lints-reason", &[], |text| replaced(text, old, new));
+            let Err(refused) = probe else {
+                panic!("`{new}` gives no verdict");
+            };
+            assert!(refused.contains(reason), "{new}: {refused}");
+        }
+    }
+
     // Goal: in a module file of the lint library, each form outside the dialect gives no
     // verdict with its own reason: a `#[cfg(test)]` that is not on `mod tests`, a declaration
     // below the top, a file module outside `lib.rs`, an `include` inside a macro, and a binding
@@ -798,5 +876,27 @@ mod tests {
         let found = super::identifiers(stream);
         let names: Vec<String> = found.iter().map(ToString::to_string).collect();
         assert_eq!(names, ["last"], "the walk reaches the last tree");
+    }
+
+    // Goal: a file of as many token trees as the bound is refused: its walk needs one pass more
+    // than the bound allows.
+    #[test]
+    #[should_panic(expected = "a file has more than 2000000 token trees")]
+    fn identifiers_refuses_a_file_at_the_bound() {
+        let filler = proc_macro2::TokenTree::Punct(proc_macro2::Punct::new(
+            ';',
+            proc_macro2::Spacing::Alone,
+        ));
+        let trees = usize::try_from(super::TOKENS_MAX).expect("the bound fits a usize");
+        let _found = super::identifiers(iter::repeat_n(filler, trees).collect());
+    }
+
+    // Goal: identifiers come in the order they are written, those inside a group in their place.
+    #[test]
+    fn identifiers_come_in_written_order() {
+        let stream: proc_macro2::TokenStream = "a (b, [c d]) e".parse().expect("the text lexes");
+        let names: Vec<String> =
+            super::identifiers(stream).iter().map(ToString::to_string).collect();
+        assert_eq!(names, ["a", "b", "c", "d", "e"]);
     }
 }
