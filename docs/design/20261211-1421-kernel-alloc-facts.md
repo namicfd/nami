@@ -59,8 +59,8 @@ the compiler with a check that it does not make (#826):
    without `alloc`" as "`kernels` and `base` are `no_std` without `alloc`, as ADR-0003's
    Enforcement reads under point 2 above". The rest of point 4 stands.
 5. **ADR-0013, Alternatives considered, "Keep the `Vec` bans with per-crate `clippy.toml`
-   files".** Read "The `no_std` crates already make the ban a compile error" as "In the
-   `no_std` crates, `Vec` does not exist unless the crate declares `extern crate alloc` or
+   files".** Read "The `no_std` crates already make the ban a compile error" as "Outside
+   their tests, in the `no_std` crates, `Vec` does not exist unless the crate declares `extern crate alloc` or
    `extern crate std`, which tidy's `alloc-free-crate` ban and `extern-crate-std` rule reject,
    so the crates already have the ban". The rest of the alternative stands.
 6. **ADR-0001, Context.** Read "so the compiler itself rules out heap allocation there" as "so
