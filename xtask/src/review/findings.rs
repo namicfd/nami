@@ -340,6 +340,8 @@ mod tests {
         let read = read_result(&result(CLEAN));
         assert_eq!(read.cost, "0.4125");
         let Outcome::Reviewed(findings) = read.outcome else { panic!("reviewed: {read:?}") };
+        assert_eq!(findings.summary, "Reviewed the diff.");
+        assert_eq!(findings.suggestions, ["Name it `x`."]);
         assert_eq!(findings.reviewers_run, ["tigerstyle-reviewer"]);
         assert_eq!(findings.blocking, []);
         assert_eq!(findings.fixed_threads, ["PRRT_kwDO1"]);
