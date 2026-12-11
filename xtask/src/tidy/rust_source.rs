@@ -168,6 +168,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     visitor.violations.extend(tokens::assertion_shapes(path, &file));
     visitor.violations.extend(tokens::platform_conditions(path, text));
     visitor.violations.extend(tokens::host_programs(path, text));
+    visitor.violations.extend(kill_programs(&visitor, text));
     visitor.violations.extend(float_literal_forms(&visitor, text));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
@@ -2655,6 +2656,66 @@ fn first_string(arguments: &proc_macro2::Group) -> String {
     } else {
         String::new()
     }
+}
+
+/// Reports each run of the `kill` program in `text`, the file that `visitor` checks, at its
+/// line: a call `Command::new("kill")` ([`kill_calls`]). A process group is killed by
+/// `rustix::process::kill_process_group`, never by a `kill` program, which the hermetic Bazel
+/// plan would have to pin (ADR-20261206-1448, point 3). A path such as `/bin/kill` is
+/// `host-program`'s. The shell's built-in `kill` in a script runs no program, so it is not read.
+/// Text that does not tokenise yields nothing: the `parse` rule reports it.
+#[must_use]
+fn kill_programs(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
+    let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
+        return Vec::new();
+    };
+    let mut lines: Vec<usize> =
+        tokens::sequences(stream).iter().flat_map(|sequence| kill_calls(sequence)).collect();
+    lines.sort_unstable();
+    let count = lines.len();
+    let violations: Vec<Violation> = lines
+        .into_iter()
+        .map(|start| {
+            let line = u32::try_from(start).expect("source files have fewer than 2^32 lines");
+            let message = "this runs a `kill` program, which the hermetic Bazel build would \
+                           have to pin; kill a process group with \
+                           `rustix::process::kill_process_group`, as `hook::kill_process_group` \
+                           in `xtask/src/hook.rs` does, and one child with `Child::kill` \
+                           (ADR-20261206-1448, point 3)";
+            Violation::new(visitor.path, line, "kill-program", message)
+        })
+        .collect();
+    assert_eq!(violations.len(), count, "each run is reported once");
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
+    violations
+}
+
+/// The lines of the calls `Command::new("kill")` in `sequence`, a token sequence, a path that
+/// ends in them included (`std::process::Command::new("kill")`), at the line of `new`. The
+/// program is a string literal, raw or not ([`first_string`]).
+fn kill_calls(sequence: &[TokenTree]) -> Vec<usize> {
+    let mut found = Vec::new();
+    for window in sequence.windows(5) {
+        if let [
+            TokenTree::Ident(command),
+            TokenTree::Punct(first),
+            TokenTree::Punct(second),
+            TokenTree::Ident(new),
+            TokenTree::Group(arguments),
+        ] = window
+            && command == "Command"
+            && first.as_char() == ':'
+            && second.as_char() == ':'
+            && new == "new"
+            && arguments.delimiter() == proc_macro2::Delimiter::Parenthesis
+            && first_string(arguments) == "kill"
+        {
+            found.push(new.span().start().line);
+        }
+    }
+    assert!(found.len() <= sequence.len(), "each call is a window of the sequence");
+    assert!(found.iter().all(|line| *line > 0), "lines count from 1");
+    found
 }
 
 /// The start, as line and column, of each `env!("OUT_DIR")` or `option_env!("OUT_DIR")` in

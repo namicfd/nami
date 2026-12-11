@@ -907,6 +907,26 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Numerical code",
     },
     Rule {
+        identifier: "kill-program",
+        kind: RuleKind::Source,
+        summary: "No Rust source runs a `kill` program: a process group is killed with \
+                  `rustix::process::kill_process_group`, which the hermetic Bazel build need \
+                  not pin.",
+        detail: "Reads the tokens of every Rust file that tidy walks, test code and macro \
+                 bodies included. Reported: a call `Command::new(\"kill\")`, whatever path \
+                 leads to `Command` (`std::process::Command::new(\"kill\")`), with the \
+                 program as a string literal, raw ones included. A path to `kill` \
+                 (`Command::new(\"/bin/kill\")`) is not read here: `host-program` reports one \
+                 into a `bin` or `sbin` directory. Not read: the shell's built-in `kill` in a \
+                 script, which runs no program and is how a test stops a stand-in for a hung \
+                 tool (`sh -c \"kill -STOP $$\"`). Known limits: a program given through a \
+                 constant or a variable (`Command::new(KILL)`), a `Command` imported under \
+                 another name, and a `kill` program run by another program \
+                 (`Command::new(\"env\").arg(\"kill\")`, `sh -c \"exec kill 1\"`) are not \
+                 seen.",
+        reference: "ADR-20261206-1448",
+    },
+    Rule {
         identifier: "line-length",
         kind: RuleKind::Source,
         summary: "Lines in Rust sources are at most 100 columns.",

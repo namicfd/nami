@@ -1,0 +1,17 @@
+// path: xtask/tests/example.rs
+//! A test that kills processes by running the `kill` program.
+
+use std::process::Command;
+
+// Goal: each way of naming the `kill` program to `Command::new` is reported.
+#[test]
+fn kills_by_program() {
+    let status = Command::new("kill").arg("-0").arg("1").status().expect("kill runs");
+    assert!(status.success(), "the program succeeds");
+    let full = std::process::Command::new(r"kill").arg("-0").arg("1").status().expect("it runs");
+    assert!(full.success(), "the program succeeds");
+    let mut group = Command::new(
+        "kill",
+    );
+    assert!(group.args(["-KILL", "-1"]).status().is_ok(), "the program ran");
+}

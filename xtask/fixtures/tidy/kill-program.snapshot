@@ -1,0 +1,42 @@
+# What tidy reports on the cases of `kill-program`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires xtask/tests/example.rs
+home passes xtask/tests/example.rs
+fires crates/alloc-guard/src/snapshot.rs kill-program 9
+fires crates/alloc-guard/src/snapshot.rs kill-program 11
+fires crates/alloc-guard/src/snapshot.rs kill-program 13
+fires crates/alloc-guard/tests/snapshot.rs kill-program 9
+fires crates/alloc-guard/tests/snapshot.rs kill-program 11
+fires crates/alloc-guard/tests/snapshot.rs kill-program 13
+fires crates/base/src/snapshot.rs kill-program 9
+fires crates/base/src/snapshot.rs kill-program 11
+fires crates/base/src/snapshot.rs kill-program 13
+fires crates/kernels/src/snapshot.rs kill-program 9
+fires crates/kernels/src/snapshot.rs kill-program 11
+fires crates/kernels/src/snapshot.rs kill-program 13
+fires crates/kernels/tests/snapshot.rs kill-program 9
+fires crates/kernels/tests/snapshot.rs kill-program 11
+fires crates/kernels/tests/snapshot.rs kill-program 13
+fires crates/reference/src/snapshot.rs kill-program 9
+fires crates/reference/src/snapshot.rs kill-program 11
+fires crates/reference/src/snapshot.rs kill-program 13
+fires crates/solver/src/snapshot.rs kill-program 9
+fires crates/solver/src/snapshot.rs kill-program 11
+fires crates/solver/src/snapshot.rs kill-program 13
+fires home kill-program 9
+fires home kill-program 11
+fires home kill-program 13
+fires lints/src/snapshot.rs kill-program 9
+fires lints/src/snapshot.rs kill-program 11
+fires lints/src/snapshot.rs kill-program 13
+fires task-model/src/snapshot.rs kill-program 9
+fires task-model/src/snapshot.rs kill-program 11
+fires task-model/src/snapshot.rs kill-program 13
+fires xtask/src/snapshot.rs kill-program 9
+fires xtask/src/snapshot.rs kill-program 11
+fires xtask/src/snapshot.rs kill-program 13
+fires xtask/tests/snapshot.rs kill-program 9
+fires xtask/tests/snapshot.rs kill-program 11
+fires xtask/tests/snapshot.rs kill-program 13
+passes home -
