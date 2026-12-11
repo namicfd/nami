@@ -64,6 +64,7 @@ pub fn refuse_blank(shot: Shot) -> Result<Shot, &'static str> {
     if is_one_colour(&shot.image) {
         return Err("the board rendered as one colour: nothing was drawn");
     }
+    assert!(!is_one_colour(&shot.image), "a drawn shot has at least two colours");
     Ok(shot)
 }
 

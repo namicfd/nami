@@ -24,6 +24,7 @@ where
     if output.is_empty() {
         return Err("usage: taskui <png>: the PNG path is empty".to_owned());
     }
+    assert!(!output.is_empty(), "the PNG path is not empty");
     Ok(output)
 }
 

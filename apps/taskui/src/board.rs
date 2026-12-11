@@ -193,9 +193,9 @@ mod tests {
 
     use super::{Board, Card, Rect, fixed};
 
-    // Goal: the binary draws the same board on every run, so that one run's PNG compares with
-    // another's: the lanes in their order, and the claimed card with its claim, which the board
-    // does not draw but carries for the views to come. Method: pin them.
+    // Goal: the fixed board, a fixture that the binary and the tests share, changes only on
+    // purpose: its lanes in their order, and its claimed card with its claim, which the board
+    // does not draw. Method: pin them, so that a change to them must change this test too.
     #[test]
     fn the_fixed_board_stays_fixed() {
         let board = fixed();
@@ -225,7 +225,6 @@ mod tests {
     #[test]
     fn labels_sit_at_their_places() {
         let heading = Rect { left: 16, top: 16, width: 260, height: 28 };
-        assert_eq!(Board::heading(0), heading, "lane 0's heading");
         for (lane, left) in [(0, 16), (1, 292), (2, 568)] {
             assert_eq!(Board::heading(lane), Rect { left, ..heading }, "lane {lane}'s heading");
             for (row, top) in [(0, 52), (1, 108), (2, 164)] {
