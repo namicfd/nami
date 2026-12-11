@@ -1,0 +1,18 @@
+# What tidy reports on the cases of `kernel-alloc`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+ban PATH_BANS NamiCrates banned=alloc allowed=crates/alloc-guard,crates/base,crates/mesh,crates/reference,crates/solver
+home fires crates/kernels/src/example.rs
+home passes crates/kernels/src/example.rs
+fires crates/kernels/src/snapshot.rs kernel-alloc 5
+fires crates/kernels/src/snapshot.rs kernel-alloc 7
+fires crates/kernels/src/snapshot.rs kernel-alloc 9
+fires crates/kernels/src/snapshot.rs kernel-alloc 16
+fires crates/kernels/tests/snapshot.rs kernel-alloc 5
+fires crates/kernels/tests/snapshot.rs kernel-alloc 7
+fires crates/kernels/tests/snapshot.rs kernel-alloc 9
+fires crates/kernels/tests/snapshot.rs kernel-alloc 16
+fires home kernel-alloc 5
+fires home kernel-alloc 7
+fires home kernel-alloc 9
+fires home kernel-alloc 16
+passes home -

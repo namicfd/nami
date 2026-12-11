@@ -1371,14 +1371,32 @@ pub struct MacroBan {
 }
 
 /// Banned leading path segments. Keep the rows sorted by id.
-pub const PATH_BANS: &[PathBan] = &[PathBan {
-    identifier: "direct-libm",
-    segment: "libm",
-    allowed: &["crates/kernels/src/math.rs"],
-    scope: BanScope::Everywhere,
-    message: "direct use of `libm`; call a wrapper in `kernels::math`, or add one there: the \
-              wrapper asserts the domain, so an invalid argument fails loudly (ADR-0005)",
-}];
+pub const PATH_BANS: &[PathBan] = &[
+    PathBan {
+        identifier: "direct-libm",
+        segment: "libm",
+        allowed: &["crates/kernels/src/math.rs"],
+        scope: BanScope::Everywhere,
+        message: "direct use of `libm`; call a wrapper in `kernels::math`, or add one there: the \
+                  wrapper asserts the domain, so an invalid argument fails loudly (ADR-0005)",
+    },
+    PathBan {
+        identifier: "kernel-alloc",
+        segment: "alloc",
+        allowed: &[
+            "crates/alloc-guard",
+            "crates/base",
+            "crates/mesh",
+            "crates/reference",
+            "crates/solver",
+        ],
+        scope: BanScope::NamiCrates,
+        message: "`alloc` in `kernels`, which is `no_std` without `alloc`; take a slice or a \
+                  fixed-size array from the caller, and allocate in `Solver::init`. Every other \
+                  crate under `crates/` is in this ban's `allowed`, so a new crate that may \
+                  allocate goes there too (ADR-0003, point 1)",
+    },
+];
 
 /// Banned macros. Keep the rows sorted by id.
 pub const MACRO_BANS: &[MacroBan] = &[

@@ -1,0 +1,17 @@
+// path: crates/kernels/src/example.rs
+//! `alloc` in `kernels`: the crate declaration, an import, a type, and a call inside the
+//! arguments of a macro.
+
+extern crate alloc;
+
+use alloc::vec::Vec;
+
+fn widths(count: u32) -> alloc::boxed::Box<[f64]> {
+    assert!(count > 0, "at least one width");
+    let widths: Vec<f64> = Vec::new();
+    widths.into_boxed_slice()
+}
+
+fn check_empty() {
+    assert!(::alloc::vec::Vec::<f64>::new().is_empty(), "a new vector is empty");
+}
