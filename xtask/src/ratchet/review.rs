@@ -1268,7 +1268,8 @@ mod tests {
         assert!(threads_from(&json::parse("{\"data\":null}").unwrap()).is_err());
     }
 
-    /// A stand-in for `gh api` that answers for pull request 7, or fails for any other. It
+    /// A stand-in for `gh api` that answers for pull request 7, gives answers that cannot be read
+    /// for some requests about 8 and 9, and fails for anything else. For pull request 7 it
     /// answers the events only for the filter that selects dismissals, and the threads query
     /// only with every argument in its place.
     const FAKE_GH: &str = r#"#!/bin/sh
