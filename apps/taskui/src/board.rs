@@ -185,3 +185,52 @@ pub fn state_name(state: &State) -> &'static str {
         State::Blocked(_) => "blocked",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use task_model::State;
+    use task_model::claims::Claim;
+
+    use super::{Board, Card, Rect, fixed};
+
+    // Goal: the fixed board, a fixture that the binary and the tests share, changes only on
+    // purpose: its lanes in their order, and its claimed card with its claim, which the board
+    // does not draw. Method: pin them, so that a change to them must change this test too.
+    #[test]
+    fn the_fixed_board_stays_fixed() {
+        let board = fixed();
+        let plans: Vec<&str> = board.lanes.iter().map(|lane| lane.plan.as_str()).collect();
+        assert_eq!(plans, ["strict-rust", "tracking-view", "m0-advection"], "the lanes in order");
+        let claimed: Vec<&Card> = board
+            .lanes
+            .iter()
+            .flat_map(|lane| &lane.cards)
+            .filter(|card| matches!(card.state, State::Claimed(_)))
+            .collect();
+        let claim = Claim {
+            task: "taskui-scaffold".to_owned(),
+            holder: "an agent".to_owned(),
+            claimed_at: "2026-12-03T08:20:00Z".to_owned(),
+            age: "now".to_owned(),
+            tip: "0".repeat(40),
+        };
+        let card = Card { task: "taskui-scaffold".to_owned(), state: State::Claimed(claim) };
+        assert_eq!(claimed, [&card], "one claimed card, with its claim");
+    }
+
+    // Goal: each label sits at its place. The lanes stand 16 pixels in from the window's left
+    // and top edges and 16 apart, each 260 wide under a heading 28 high; a lane's cards follow
+    // 8 below its heading, 48 high and 8 apart. Method: pin the numbers of the first three
+    // lanes and rows, which the other tests read from these same functions.
+    #[test]
+    fn labels_sit_at_their_places() {
+        let heading = Rect { left: 16, top: 16, width: 260, height: 28 };
+        for (lane, left) in [(0, 16), (1, 292), (2, 568)] {
+            assert_eq!(Board::heading(lane), Rect { left, ..heading }, "lane {lane}'s heading");
+            for (row, top) in [(0, 52), (1, 108), (2, 164)] {
+                let card = Rect { left, top, width: 260, height: 48 };
+                assert_eq!(Board::card(lane, row), card, "lane {lane}'s card {row}");
+            }
+        }
+    }
+}

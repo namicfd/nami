@@ -88,6 +88,37 @@ fn state_colour(state: &State) -> u32 {
     }
 }
 
+/// The tests that do not render, so that they run on macOS too.
+#[cfg(test)]
+mod colours {
+    use task_model::State;
+
+    use super::{CARD, state_colour};
+    use crate::board;
+
+    // Goal: each state has its own edge colour, and none is the card's background, so that a
+    // card shows its state. Method: read the colour of each card of the fixed board, which has
+    // a card in every state, without rendering.
+    #[test]
+    fn each_state_has_its_colour() {
+        let mut edges = Vec::new();
+        for card in board::fixed().lanes.iter().flat_map(|lane| &lane.cards) {
+            let edge = match card.state {
+                State::Done => 0x002F_7D4F,
+                State::Claimed(_) => 0x00B7_791F,
+                State::Ready => 0x002B_6CB0,
+                State::Blocked(_) => 0x004A_5568,
+            };
+            assert_eq!(state_colour(&card.state), edge, "{}'s edge", card.task);
+            assert_ne!(edge, CARD, "{}'s edge is not the card's background", card.task);
+            edges.push(edge);
+        }
+        edges.sort_unstable();
+        edges.dedup();
+        assert_eq!(edges.len(), 4, "four states, four edge colours");
+    }
+}
+
 /// The tests that render; on macOS only the main thread renders, so they are not compiled there.
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests {
