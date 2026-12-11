@@ -39,12 +39,13 @@ fact what the code does not do:
   `Reconstruction::faces_along_row` and `faces_across_rows` (`crates/kernels/src/reconstruct.rs`)
   assert that the face states they write are finite, `combine_registers`
   (`crates/kernels/src/integrator.rs`) that S1 and S2 are, and `update_row`
-  (`crates/kernels/src/update.rs`) that the new state is, each with `assert!` after the loop
-  over the row. The fluxes are not asserted: the update reads every flux, so a flux that is not
+  (`crates/kernels/src/update.rs`) that the new state is, each with `assert!` once it has
+  written the row. The fluxes are not asserted: the update reads every flux, so a flux that is not
   finite makes the new state not finite, and the update's assertion stops the run. The
   per-block backstop in `crates/solver/src/time_loop.rs` checks only the state that comes from
-  outside a step: the initial conditions in `Solver::init`, and before each step's stages the
-  state that a restart or a test may have set; there is none after the stages, and the module
+  outside a step: the initial conditions in `Solver::init`, the checkpoint that
+  `Solver::restore` sets, and before each step's stages the state that a restart or a test may
+  have set; there is none after the stages, and the module
   doc says why. These per-row assertions are ADR-0004's per-pencil backstop on the rows of
   ADR-0043, which `TIGER_STYLE.md` calls the per-row backstop.
 
@@ -64,18 +65,21 @@ fact what the code does not do:
 3. **ADR-0003, Alternatives considered, "Clippy `disallowed_types` only, with kernels in a std
    crate".** Read "Bans by name are easy to get around; `no_std` without `alloc` cannot be" as
    "Bans by name are easy to get around. `no_std` takes `std`'s allocating types out of the
-   crate, and leaves open only `alloc`, which the crate must name, by `extern crate alloc` or
-   an `alloc::` path, to allocate; the `alloc-free-crate` ban covers that".
+   crate's scope, and leaves open two ways to allocate, both of which the crate must write
+   out: `alloc`, by `extern crate alloc` or an `alloc::` path, which the `alloc-free-crate` ban
+   covers, and `extern crate std`, which the `extern-crate-std` rule and CI's `bare-metal` job
+   cover".
 4. **ADR-0013, point 4.** Read the item "the compiler: `kernels` and `base` are `no_std`
    without `alloc`" as "`kernels` and `base` are `no_std` without `alloc`, as ADR-0003's
    Enforcement reads under point 2 above". The rest of point 4 stands.
 5. **ADR-0001, Context.** Read "so the compiler itself rules out heap allocation there" as "so
-   heap allocation there needs `alloc`, which tidy's `alloc-free-crate` ban rejects", and "the
+   heap allocation there needs `extern crate alloc` or `extern crate std`, which tidy's
+   `alloc-free-crate` ban and `extern-crate-std` rule reject", and "the
    compile-time no-allocation guarantee" as "that no-allocation guarantee".
 6. **ADR-0043, Consequences.** Read "Per-face checks must be `debug_assert!` (ADR-0004), backed
    by the per-block backstop" as "Per-face checks must be `debug_assert!` (ADR-0004), backed in
    release builds by the per-row backstop: each kernel that writes a row of face states or
-   state asserts, after its loop over the row, that the row is finite, and a flux that is not
+   state asserts, once it has written the row, that the row is finite, and a flux that is not
    finite is caught by the update's assertion on the state it makes. The per-block backstop
    checks only the state that comes from outside a step".
 
@@ -85,9 +89,9 @@ fact what the code does not do:
   `xtask/src/tidy/registry.rs`, which `just check` and CI run, and CI's `bare-metal` job in
   `.github/workflows/ci.yml`. The known limits of `alloc-free-crate` are written beside its
   row.
-- Point 6: the `assert!(all_finite(..))` calls after the row loops of `reconstruct.rs`,
-  `integrator.rs` and `update.rs` in `crates/kernels/src/`, and the tests that pin each of
-  them; tidy's `debug-assert-placement` rule keeps `debug_assert!` inside `kernels`.
+- Point 6: the `assert!(all_finite(..))` calls at the end of the row kernels of
+  `reconstruct.rs`, `integrator.rs` and `update.rs` in `crates/kernels/src/`, and the tests
+  that pin each of them; tidy's `debug-assert-placement` rule keeps `debug_assert!` inside `kernels`.
 
 ## Consequences
 
