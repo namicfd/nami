@@ -132,8 +132,8 @@ impl Doctest {
 /// block; a fence after a `>` or a list marker, inside a block quote or a list item; a fence in
 /// a `/** */` or `/*! */` comment whose lines start with a column of `*`, which rustdoc strips;
 /// and a doc attribute inside a `cfg_attr` or whose value is not a string literal. A fence
-/// whose tags hold an attribute block `{..}` or a comment `(..)` may not be read: their words
-/// are taken as tags, so `rust (a comment)` is read but `(a comment) no_run` is not.
+/// whose tags hold an attribute block `{..}` or a comment `(..)` may be misread either way:
+/// their words are taken as tags, so `(a comment) no_run` is not read and `text ( rust )` is.
 #[must_use]
 pub(crate) fn doctests(stream: TokenStream) -> Vec<Doctest> {
     let mut found = Vec::new();
@@ -3580,6 +3580,7 @@ mod tests {
         assert_eq!(fence("```rustfuture"), Some(true), "the future edition");
         assert_eq!(fence("```rust (a comment)"), Some(true), "a comment's words after `rust`");
         assert_eq!(fence("```(a comment) no_run"), Some(false), "a comment first: a known limit");
+        assert_eq!(fence("```text ( rust )"), Some(true), "a comment read as tags: a known limit");
         assert_eq!(fence("```text"), Some(false));
         assert_eq!(fence("```text,edition2021"), Some(false), "an edition is no Rust tag");
         assert_eq!(fence("```E0277,compile_fail"), Some(false), "an unknown tag first");

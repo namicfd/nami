@@ -752,8 +752,10 @@ pub const RULES: &[Rule] = &[
                  marker; a fence in a `/** */` or `/*! */` comment whose lines start with a \
                  column of `*`; and a doc attribute inside a `cfg_attr` or whose value is not a \
                  string literal. A fence whose tags hold an attribute block `{..}` or a comment \
-                 `(..)` may not be read, since their words are taken as tags. `1.e-12` needs no \
-                 rule: Rust reads it as `1`, `.` and a field `e`, which the compiler rejects. \
+                 `(..)` may be misread either way, since their words are taken as tags: such \
+                 a block may be skipped, and one that rustdoc does not compile may be read. \
+                 `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which the \
+                 compiler rejects. \
                  The plan's second half, no suffix where an annotation already fixes the type, \
                  was dropped: it needs types in general, for a function argument, a field or an \
                  operand, and ADR-0033, point 10, does not ask for it.",
