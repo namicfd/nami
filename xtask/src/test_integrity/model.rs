@@ -99,7 +99,7 @@ pub(crate) struct Test {
     /// those of the modules inside its file, and those of the files and module declarations
     /// above it, as (place, predicate), the keys under which [`Model::gates`] holds them.
     pub enclosing_gates: Vec<(String, String)>,
-    /// The gates that stand around it on every route by which it compiles, as (place,
+    /// The gates that stand around it on every route of module declarations, as (place,
     /// predicate): its file's own, those of the modules inside its file, and those of the files
     /// and module declarations above it that every route of declarations down to its file
     /// carries ([`required_gates`]).
@@ -243,7 +243,8 @@ fn inherit_once(
 /// The gates that every route of the module declarations `declared` down to each file carries,
 /// as (place, predicate): for a file that declarations reach, the gates that each of them holds,
 /// a declaration's own and those around it in its file joined to those that its declaring file
-/// requires. A file that no declaration reaches, such as a crate root, requires none. It starts
+/// requires. A file that no declaration reaches requires none; a crate root that one reaches
+/// gets no ungated route of its own, since the check cannot tell it from another file. It starts
 /// from `inherited`, the gates of any route ([`inherited_gates`]), which holds what each round
 /// keeps, and narrows it until a round changes nothing; a round that changes something removes
 /// a gate, so there are at most as many rounds as gates, plus one. A file that only a cycle of

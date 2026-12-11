@@ -19,13 +19,17 @@
 //!   holds the same inner attributes' predicates) over tests: the file is in a Cargo `tests/`
 //!   directory, the `tests/` of the package nearest above it on the base (by its manifest with
 //!   `[package]`), or it held a test on the base (ADR-20261206-1321);
-//! - a gate that the base holds and that now stands around a test both have on every route by which
-//!   it compiles, of its file, of a module around it or of the files and module declarations above
-//!   it, where on the base some route lacked it: a gate or a module declaration moved onto the
-//!   test, such as `mod common;` moved into a file under `#![cfg(unix)]`, or the last ungated `mod
-//!   common;` removed (ADR-20261202-1021, point 4). A declaration counts as a route to each file
-//!   that it may stand in, in either form that the check cannot tell apart, so a declaration that
-//!   only seems to reach the file without the gate hides the change.
+//! - a gate that the base holds and that now stands around a test both have on every route of
+//!   module declarations down to its file, of its file, of a module around it or of the files and
+//!   module declarations above it, where on the base some route lacked it: a gate or a module
+//!   declaration moved onto the test, such as `mod common;` moved into a file under
+//!   `#![cfg(unix)]`, or the last ungated `mod common;` removed (ADR-20261202-1021, point 4). A
+//!   declaration counts as a route to each file that it may stand in, in either form that the check
+//!   cannot tell apart, so a declaration that only seems to reach the file without the gate hides
+//!   the change. A file that may be a crate root has no route of its own, since the check cannot
+//!   tell a crate root from another file: a gated declaration that newly reaches a crate root, such
+//!   as `mod a;` in a `tests/unix.rs` under `#![cfg(unix)]` beside `tests/a.rs`, reports the root's
+//!   kept tests though Cargo still builds them ungated (when in doubt, it counts).
 //!
 //! Removing a predicate, an `ignore` or a `should_panic` otherwise, and changing only the
 //! reason of `ignore = ".."`, is never a finding.
@@ -245,8 +249,9 @@ fn kept_test(identity: &str, before: &Test, after: &Test) -> Vec<Finding> {
 }
 
 /// The findings for the gates around the test `identity`, which is `before` in the base and
-/// `after` in the head: each gate that stands around `after` on every route by which it compiles
-/// ([`Test::required_gates`]: its file's own, those of the modules inside its file, and those
+/// `after` in the head: each gate that stands around `after` on every route of module
+/// declarations ([`Test::required_gates`]: its file's own, those of the modules inside its file,
+/// and those
 /// that every route of module declarations down to its file carries), but did not around
 /// `before` on some route, though `held`, the base's gates, holds it. Such a gate moved onto the
 /// test: `mod common;` moves from an ungated `tests/a.rs` into a `tests/unix.rs` under
@@ -270,10 +275,11 @@ fn moved_gates(
         .filter(|gate| held.contains_key(*gate))
         .map(|(_, predicate)| {
             let message = format!(
-                "the test `{identity}` now stands under the gate `{predicate}`, which was not \
-                 around it on the base: a gate moved onto it, or a module declaration that \
-                 reached it without the gate moved or is gone, and a skip under a `cfg` predicate \
-                 needs the `changes-tests` label (ADR-20261202-1021, point 4)"
+                "the test `{identity}` now stands under the gate `{predicate}`, which did not \
+                 stand around it on every route of module declarations on the base: a gate moved \
+                 onto it, or a module declaration that reached it without the gate moved or is \
+                 gone, and a skip under a `cfg` predicate needs the `changes-tests` label \
+                 (ADR-20261202-1021, point 4)"
             );
             finding(&after.spot, message)
         })
