@@ -248,6 +248,7 @@ mod tests {
     use std::path::Path;
 
     use super::{Observations, Run, Step, corpus_fingerprint};
+    use crate::dylint::{self, FNV_OFFSET};
     use crate::tidy::scratch::Scratch;
 
     fn run(exit: Option<i32>) -> Run {
@@ -330,9 +331,9 @@ mod tests {
     }
 
     // Goal: corpora that differ have different fingerprints, even where their names and bytes,
-    // run together, read the same: a file's name counts as well as its text, and a separator
-    // ends each name. The order in which a directory lists its files does not count, and the
-    // workspace cases count. A corpus file or a case directory that cannot be read is an error.
+    // run together, read the same: a file's name counts as well as its text, a separator ends
+    // each name, and the workspace cases count. A corpus file that cannot be read is an error,
+    // and so is a file where the case directory belongs.
     #[test]
     fn the_corpus_fingerprint_tells_corpora_apart() {
         use std::fs::{self, Permissions};
@@ -341,9 +342,6 @@ mod tests {
         assert_ne!(named, fingerprint_of(&[("b.fires.fixture", "x")]), "the name counts");
         let joined = fingerprint_of(&[("a", "bc")]);
         assert_ne!(joined, fingerprint_of(&[("ab", "c")]), "a separator ends each name");
-        let both = [("a", "x"), ("b", "y")];
-        let swapped = fingerprint_of(&[both[1], both[0]]);
-        assert_eq!(fingerprint_of(&both), swapped, "the listing order does not count");
         let base = Scratch::new("ratchet-fingerprint-cases");
         base.write("lints/ui/main.rs", "fn main() {}");
         base.write("xtask/fixtures/tidy/a", "x");
@@ -362,5 +360,32 @@ mod tests {
         base.write("xtask/fixtures/workspace", "a file where the directory belongs\n");
         let cases = corpus_fingerprint(base.root()).expect_err("the cases cannot be listed");
         assert_eq!(cases, "the base's xtask/fixtures/workspace is not a directory");
+    }
+
+    // Goal: the corpus fingerprint hashes the tidy fixtures, then the lint UI files, each
+    // directory's files sorted by name, whatever order the directory lists them in. The fixtures
+    // are written in a scrambled order, so that the listing is not sorted where it follows the
+    // order of creation, newest first (tmpfs) or oldest first, nor where it follows a hash of
+    // the name (ext4). Method: compute the expected fingerprint from the sorted files.
+    #[test]
+    fn the_corpus_fingerprint_hashes_the_files_in_sorted_order() {
+        let scratch = Scratch::new("ratchet-fingerprint-sorted");
+        let fixture = |index: u32| format!("xtask/fixtures/tidy/f{index:02}.fires.fixture");
+        for index in [7, 2, 11, 0, 9, 4, 1, 10, 5, 8, 3, 6] {
+            scratch.write(&fixture(index), &format!("text {index}"));
+        }
+        scratch.write("lints/ui/main.rs", "fn main() {}");
+        let mut sorted: Vec<(String, String)> =
+            (0..12).map(|index| (fixture(index), format!("text {index}"))).collect();
+        sorted.push(("lints/ui/main.rs".to_owned(), "fn main() {}".to_owned()));
+        let mut hash = FNV_OFFSET;
+        for (relative, text) in &sorted {
+            hash = dylint::fnv1a(hash, relative.as_bytes());
+            hash = dylint::fnv1a(hash, &[0]);
+            hash = dylint::fnv1a(hash, text.as_bytes());
+        }
+        let (fingerprint, files) = corpus_fingerprint(scratch.root()).unwrap();
+        assert_eq!(files, 13, "every file counts");
+        assert_eq!(fingerprint, format!("{hash:016x}"), "sorted, the fixtures first");
     }
 }
