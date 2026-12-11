@@ -76,7 +76,7 @@ pub(crate) fn identifiers(stream: TokenStream) -> Vec<proc_macro2::Ident> {
             TokenTree::Punct(_) | TokenTree::Literal(_) => {}
         }
     }
-    panic!("a file has more than {TOKENS_MAX} token trees");
+    panic!("a file has {TOKENS_MAX} or more token trees");
 }
 
 /// Every string literal in `stream`, macro bodies included, by value, and the value of every
@@ -367,9 +367,9 @@ mod tests {
         assert_eq!(check_head(&root), Ok(()));
     }
 
-    // Goal: a head gives no verdict, with a reason that names the file, when its registry or a
-    // rule module is outside the dialect or is not a file, and one that names the library's
-    // directory when its lint library is outside the dialect.
+    // Goal: a head gives no verdict, with a reason that names the file and what is wrong with it,
+    // when its registry or a rule module is outside the dialect or is not a file, and one that
+    // names the library's directory when its lint library is outside the dialect.
     #[test]
     fn a_head_outside_the_dialect_gives_no_verdict() {
         let registry_path = super::super::source::REGISTRY;
@@ -386,18 +386,20 @@ mod tests {
         binding_module.write(module_path, "fn a() { let PATH_BANS = 1; }\n");
         let module_directory = Scratch::new("ratchet-dialect-head");
         module_directory.write(&format!("{module_path}/inside.rs"), "");
+        let not_a_file = "is not a regular file";
         let heads = [
-            (&marked_registry, registry_path),
-            (&registry_directory, registry_path),
-            (&stray_lint, "lints/src/"),
-            (&binding_module, module_path),
-            (&module_directory, module_path),
+            (&marked_registry, registry_path, "a row of `PATH_BANS` that is not a plain"),
+            (&registry_directory, registry_path, not_a_file),
+            (&stray_lint, "lints/src/", "Rust files without `lib.rs`"),
+            (&binding_module, module_path, "a binding named `PATH_BANS`"),
+            (&module_directory, module_path, not_a_file),
         ];
-        for (head, named) in heads {
+        for (head, named, reason) in heads {
             let Err(refused) = check_head(head.root()) else {
                 panic!("the head {} gives no verdict", head.root().display());
             };
             assert!(refused.starts_with(named), "{refused}");
+            assert!(refused.contains(reason), "{refused}");
         }
     }
 
@@ -881,7 +883,7 @@ mod tests {
     // Goal: a file of as many token trees as the bound is refused: its walk needs one pass more
     // than the bound allows.
     #[test]
-    #[should_panic(expected = "a file has more than 2000000 token trees")]
+    #[should_panic(expected = "a file has 2000000 or more token trees")]
     fn identifiers_refuses_a_file_at_the_bound() {
         let filler = proc_macro2::TokenTree::Punct(proc_macro2::Punct::new(
             ';',
