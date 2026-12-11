@@ -1,6 +1,6 @@
-// path: crates/kernels/src/example.rs
-//! `alloc` in `kernels`: the crate declaration, an import, a type, and a call inside the
-//! arguments of a macro.
+// path: crates/base/src/example.rs
+//! `alloc` in `base`, which the kernels depend on: the crate declaration, an import, a type,
+//! and a call inside the arguments of a macro.
 
 extern crate alloc;
 
