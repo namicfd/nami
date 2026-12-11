@@ -1,14 +1,28 @@
 //! Numerical references for nami (ADR-0007).
 //!
-//! The modules hold no references yet. Exact Riemann solvers, manufactured solutions, the
-//! convergence-order harness, invariant checkers and reference data are planned to live here,
-//! starting with `docs/exec-plans/active/m0-advection/plan.md`. This crate is code-owned: every
-//! change needs a human review (ADR-0008). A reference lands before the feature it tests, and is
-//! written by a different agent session from the one implementing that feature.
+//! This crate is code-owned: every change needs a human review (ADR-0008). A reference lands
+//! before the feature it tests, and is written by a different agent session from the one
+//! implementing that feature. The modules hold the references of milestone M0
+//! (`docs/exec-plans/active/m0-advection/plan.md`):
 //!
-//! Every reference is to be anchored to something outside the agent swarm: published tables
-//! (Toro), generated source terms (from a planned generator, `tools/reference-gen/`, with
-//! `SymPy`), or independent reference data (`PyClaw`) with a provenance file.
+//! - [`thresholds`]: every test tolerance, as a documented constant;
+//! - [`contract`]: the [`contract::Scheme`] trait that a scheme implements, the
+//!   [`contract::Problem`] that a check sets up for it, and the [`contract::Properties`] that a
+//!   combination declares (ADR-0042);
+//! - [`combinations`]: the table of the combinations that the configuration can select, one row
+//!   each with its properties;
+//! - [`checks`]: the generic checks that the declared properties select, from the invariants and
+//!   the symmetry and determinism tiers of ADR-0007, which compare a scheme's runs with each other
+//!   and with the problem's data;
+//! - [`advection`]: the exact cell averages of linear advection, and its checks: moved correctly,
+//!   the observed order, the error ceiling and the periodic check compare with the exact averages,
+//!   and translation invariance compares two runs.
+//!
+//! Exact Riemann solvers, manufactured solutions and reference data are planned to live here
+//! too. Every reference is to be anchored to something outside the agent swarm, such as
+//! published tables (Toro), generated source terms (from a planned generator,
+//! `tools/reference-gen/`, with `SymPy`), or independent reference data (`PyClaw`) with a
+//! provenance file.
 //!
 //! It depends on nothing but `base`, so that it shares no code with what it checks beyond `base`
 //! (`xtask/tests/crate_graph.rs` checks it).
