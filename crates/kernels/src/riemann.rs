@@ -3,9 +3,8 @@
 //! A Riemann solver gives the numerical flux at one face from the states on its two sides. It
 //! works in the face frame (`crate::system`), so one implementation serves faces in every
 //! direction, and it is called in a loop over a row (ADR-0043). Its checks run once per face, so
-//! they are `debug_assert!` (ADR-0004, ADR-0043). In release builds, a flux that is not finite
-//! is caught by the update's per-row assertion on the state it makes (`crate::update::update_row`;
-//! ADR-0043, as ADR-20261211-1421 reads it).
+//! they are `debug_assert!` (ADR-0004, ADR-0043). The per-block backstop that stays on in
+//! release builds comes with the time loop (task `m0-time-loop`).
 //!
 //! The local Lax-Friedrichs (LLF, or Rusanov) flux is implemented once, for every system with
 //! wave-speed bounds (ADR-0037, point 2).
