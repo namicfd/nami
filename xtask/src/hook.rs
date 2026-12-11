@@ -1666,6 +1666,9 @@ mod tests {
         assert!(error.starts_with("did not finish within 1 seconds and was killed"), "{error}");
         assert!(error.ends_with("(signal: 9 (SIGKILL))"), "by SIGKILL, group and all: {error}");
         assert_eq!(budget.deadline(), 0, "the deadline is spent");
+        assert!(budget.polls_left > 0, "the reap stops at the first status: {budget:?}");
+        let reap = super::polls_in(super::REAP_SECONDS_MAX);
+        assert!(budget.polls_left < reap, "the reap takes its polls from the budget: {budget:?}");
         let member_status = member.wait().unwrap();
         let signal = ExitStatusExt::signal(&member_status);
         assert_eq!(signal, Some(9), "the group kill reached the member: {member_status}");
@@ -1673,6 +1676,67 @@ mod tests {
         let mut ample = super::Budget::of_seconds(super::GATE_SECONDS_MAX);
         let status = wait_until(&mut quick, &mut ample).expect("`true` ends by itself");
         assert!(status.success(), "its status is kept: {status}");
+    }
+
+    // Goal: a run waits its deadline in polls, exactly, a child that ended by then is not
+    // killed, the reap polls while the budget has polls left, a kill with none left to reap the
+    // child says so, and the message's seconds count the deadline's polls. Method: no clock: a
+    // child that has already ended answers the first poll, and a blocked one gets no polls
+    // beyond its budget, polled with no sleep between.
+    #[test]
+    fn the_deadline_is_counted_in_polls() {
+        use std::time::Duration;
+
+        use super::{Budget, in_own_process_group, wait_within};
+        let milliseconds = u64::from(super::POLL_INTERVAL_MILLISECONDS);
+        let interval = Duration::from_millis(milliseconds);
+        let mut ended = Command::new("true").spawn().expect("`true` starts");
+        let status = ended.wait().expect("`true` ends");
+        for (deadline, polls) in [(0, 0), (1, 1), (3, 1)] {
+            let mut budget = Budget { polls_left: 3 };
+            let waited = wait_within(&mut ended, &mut budget, deadline, interval);
+            assert_eq!(waited, Ok(status), "an ended child is not killed: deadline {deadline}");
+            assert_eq!(budget.polls_left, 3 - polls, "the polls of deadline {deadline}");
+        }
+        // The seconds in the message count the deadline's polls of 20 ms, whatever the interval:
+        // 999 polls are 19.98 seconds, which the message rounds down to 19.
+        let mut leader = blocked_read(in_own_process_group(&mut Command::new("sh")));
+        let mut budget = Budget { polls_left: 999 };
+        let waited = wait_within(&mut leader, &mut budget, 999, Duration::ZERO);
+        let error = waited.expect_err("only a kill ends the child");
+        assert!(error.starts_with("did not finish within 19 seconds and was killed"), "{error}");
+        assert!(error.ends_with("(it did not end after the kill)"), "no reap is left: {error}");
+        assert_eq!(budget.polls_left, 0, "the deadline took the whole budget");
+        let killed = leader.wait().expect("the killed child is reaped");
+        assert_eq!(ExitStatusExt::signal(&killed), Some(9), "it was killed: {killed}");
+        let mut other = blocked_read(in_own_process_group(&mut Command::new("sh")));
+        let mut one_reap = Budget { polls_left: 3 };
+        let reaped = wait_within(&mut other, &mut one_reap, 2, Duration::ZERO);
+        assert!(reaped.is_err(), "only a kill ends the child: {reaped:?}");
+        assert_eq!(one_reap.polls_left, 0, "the reap took the one poll left: {one_reap:?}");
+        let ended_by = other.wait().expect("the killed child is reaped");
+        assert_eq!(ExitStatusExt::signal(&ended_by), Some(9), "it was killed: {ended_by}");
+    }
+
+    // Goal: a child that another waiter has reaped is reported as one that cannot be waited
+    // for, and the reap stops at that error. Method: no clock: the test reaps `true` itself and
+    // gives the run no deadline, so every poll fails at once. The kill then signals a reaped
+    // PID, which only a wrap-around of the PIDs within the test could give to another process.
+    #[test]
+    fn a_child_reaped_elsewhere_cannot_be_waited_for() {
+        use std::time::Duration;
+
+        use rustix::process::{Pid, WaitOptions, waitpid};
+
+        use super::{Budget, wait_within};
+        let mut child = Command::new("true").spawn().expect("`true` starts");
+        let reaped = waitpid(Some(Pid::from_child(&child)), WaitOptions::empty());
+        assert!(matches!(reaped, Ok(Some(_))), "the test reaps the child: {reaped:?}");
+        let mut budget = Budget { polls_left: 3 };
+        let waited = wait_within(&mut child, &mut budget, 0, Duration::ZERO);
+        let error = waited.expect_err("the child has no status left to give");
+        assert!(error.contains("was killed (cannot be waited for: "), "{error}");
+        assert_eq!(budget.polls_left, 2, "the reap stops at the first error: {budget:?}");
     }
 
     // Goal: a child that leads no process group of its own is still killed, and the failed
@@ -1686,9 +1750,10 @@ mod tests {
         assert!(!status.success(), "the child was killed: {status}");
     }
 
-    // Goal: a bounded run reads its input from a file, reports the exit code with stdout and
-    // stderr apart, and a check that cannot start, is ended by a signal or outlives its deadline
-    // as one that could not run, never as an exit code. Method: no case depends on the clock.
+    // Goal: a bounded run reads its input from a file, keeps its logs beside `log`, reports the
+    // exit code with stdout and stderr apart, and a check that cannot start, is ended by a
+    // signal or outlives its deadline, or whose logs cannot be created, as one that could not
+    // run, never as an exit code. Method: no case depends on the clock.
     // A case that ends by itself gets the gate's whole budget; the one that must be killed
     // stops itself with the shell's built-in `kill -STOP $$`, so it cannot end by itself.
     #[test]
@@ -1717,6 +1782,8 @@ mod tests {
             panic!("the copy of the input fails: {piped:?}")
         };
         assert_eq!(read.stdout, "from the file\n", "stdin comes from the input file");
+        let beside = shell("test -f run.out && test -f run.err", None, &mut ample());
+        assert!(matches!(beside, Outcome::Exited(0, _)), "the logs sit by `log`: {beside:?}");
         let unpiped = shell(copy, None, &mut ample());
         let Outcome::Exited(0, empty) = unpiped else {
             panic!("the copy of nothing fails: {unpiped:?}")
@@ -1733,6 +1800,55 @@ mod tests {
         let blocked = shell("kill -STOP $$", None, &mut budget_with_deadline(5));
         let Outcome::CouldNotRun(killed) = blocked else { panic!("it ended: {blocked:?}") };
         assert!(killed.starts_with("did not finish within 0 seconds and was killed"), "{killed}");
+        fs::create_dir(log.with_extension("err")).expect("a directory where stderr would go");
+        let uncreated = run_bounded(&mut Command::new("true"), None, &log, &mut ample());
+        let Outcome::CouldNotRun(unlogged) = uncreated else { panic!("it ran: {uncreated:?}") };
+        assert!(unlogged.starts_with("cannot create "), "no log for stderr: {unlogged}");
+    }
+
+    // Goal: a Bazel gate that cannot start says which gate it was. Method: a scratch root has
+    // no `bazel/check.sh`, so the gate's program cannot start, and the error starts with the
+    // gate's name.
+    #[test]
+    fn a_bazel_gate_that_cannot_start_names_itself() {
+        let scratch = Scratch::new("hook-bazel-gate");
+        let gate = super::run_gate(scratch.root(), &GateRun::Bazel);
+        let error = gate.expect_err("the scratch root has no `bazel/check.sh`");
+        let named = "`bazel/check.sh` (Bazel's `just check dylint`) cannot start: ";
+        assert!(error.starts_with(named), "{error}");
+    }
+
+    // Goal: git output that is not UTF-8 is no answer, not a panic. Method: git accepts a
+    // branch name with a byte that is not UTF-8, and `symbolic-ref` prints it as it is. The
+    // test's own git runs with a cleared environment, a scratch `HOME` and no system config,
+    // so it writes only in the scratch repository; `super::git` inherits the environment, so
+    // the test first checks that it reads that repository too.
+    #[test]
+    fn git_output_that_is_not_utf8_is_no_answer() {
+        use std::os::unix::ffi::OsStrExt;
+        let scratch = Scratch::new("hook-git-bytes");
+        let root = scratch.root();
+        let git = |arguments: &[&OsStr]| {
+            let mut command = Command::new("git");
+            let _cleared = command.env_clear().current_dir(root).args(arguments);
+            let _path = command.env("PATH", env::var_os("PATH").unwrap_or_default());
+            let _home = command.env("HOME", root).env("GIT_CONFIG_NOSYSTEM", "1");
+            assert!(command.status().expect("git starts").success(), "git {arguments:?} fails");
+        };
+        let head = |branch: &[u8]| {
+            git(&[OsStr::new("symbolic-ref"), OsStr::new("HEAD"), OsStr::from_bytes(branch)]);
+            super::git(root, None, &["symbolic-ref", "--quiet", "HEAD"])
+        };
+        git(&[OsStr::new("init"), OsStr::new("--quiet")]);
+        let own = fs::canonicalize(root).expect("the scratch root exists").join(".git");
+        let read = super::git(root, None, &["rev-parse", "--absolute-git-dir"]);
+        let read_dir = read.as_deref().map(Path::new);
+        assert_eq!(read_dir, Some(own.as_path()), "`git` reads the scratch repository");
+        let named = head(b"refs/heads/a");
+        assert_eq!(named.as_deref(), Some("refs/heads/a"), "a UTF-8 name is read");
+        assert_eq!(head(b"refs/heads/\xff"), None, "a name that is not UTF-8 is not");
+        let absent = root.join("absent");
+        assert_eq!(super::git(&absent, None, &["status"]), None, "git cannot start there");
     }
 
     // Goal: after an edit, the worktree's formatting and its check share one budget: a rustfmt
