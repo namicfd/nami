@@ -1,17 +1,23 @@
-// path: crates/kernels/src/math.rs
-//! The one place where a platform difference may be handled.
+// path: crates/solver/src/example.rs
+//! Conditions that do not depend on the platform.
 
-/// Whether the build has hardware fused multiply-add.
-const HAS_FMA: bool = cfg!(target_feature = "fma");
+/// Whether the build checks its invariants with the expensive assertions.
+const CHECKED: bool = cfg!(feature = "checked");
 
-/// The width of a vector register in doubles, on x86-64.
-#[cfg(target_arch = "x86_64")]
-const VECTOR_WIDTH: u32 = 4;
+/// The cells of a block in a test build.
+#[cfg(test)]
+const TEST_CELLS: u32 = 16;
 
-/// The number of doubles in a vector register, as a doctest checks it:
+/// The cells of a block, as a doctest checks them under a condition that names no platform:
 ///
 /// ```
-/// # #[cfg(target_arch = "x86_64")]
-/// assert_eq!(4_u32, 4_u32);
+/// # #[cfg(not(feature = "checked"))]
+/// assert_eq!(64_u32, 64_u32);
 /// ```
-const DOUBLES_PER_REGISTER: u32 = 4;
+///
+/// A fence that rustdoc does not compile may name a platform:
+///
+/// ```text
+/// #[cfg(target_arch = "x86_64")]
+/// ```
+const CELLS: u32 = 64;

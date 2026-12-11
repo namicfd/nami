@@ -748,17 +748,15 @@ pub const RULES: &[Rule] = &[
                  the code of each doctest too, hidden lines included: a fenced block in a doc \
                  comment whose tags rustdoc compiles, by the rule of its `LangString::parse` on \
                  the stable toolchain (`tokens::compiles_block`). Not seen there, although \
-                 rustdoc compiles it: an indented code block; a fence after a `>` or a list \
-                 marker; a fence in a `/** */` or `/*! */` comment whose lines start with a \
-                 column of `*`; and a doc attribute inside a `cfg_attr` or whose value is not a \
+                 rustdoc compiles it (#840): an indented code block; a fence after a `>` or a \
+                 list marker; and a doc attribute inside a `cfg_attr` or whose value is not a \
                  string literal. A fence whose tags hold an attribute block `{..}` or a comment \
                  `(..)` may be misread either way, since their words are taken as tags: such \
                  a block may be skipped, and one that rustdoc does not compile may be read. \
                  `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which the \
-                 compiler rejects. \
-                 The plan's second half, no suffix where an annotation already fixes the type, \
-                 was dropped: it needs types in general, for a function argument, a field or an \
-                 operand, and ADR-0033, point 10, does not ask for it.",
+                 compiler rejects. The plan's second half, no suffix where an annotation already \
+                 fixes the type, was dropped: it needs types in general, for a function \
+                 argument, a field or an operand, and ADR-0033, point 10, does not ask for it.",
         reference: "ADR-0033",
     },
     Rule {

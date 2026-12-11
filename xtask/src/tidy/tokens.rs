@@ -128,12 +128,11 @@ impl Doctest {
 /// item's doc attributes in the same way. A fence that is never closed runs to the end of its
 /// comment, and code that does not tokenise yields nothing: it does not compile either.
 ///
-/// Known limits, each a block that rustdoc compiles but that is not read: an indented code
-/// block; a fence after a `>` or a list marker, inside a block quote or a list item; a fence in
-/// a `/** */` or `/*! */` comment whose lines start with a column of `*`, which rustdoc strips;
-/// and a doc attribute inside a `cfg_attr` or whose value is not a string literal. A fence
-/// whose tags hold an attribute block `{..}` or a comment `(..)` may be misread either way:
-/// their words are taken as tags, so `(a comment) no_run` is not read and `text ( rust )` is.
+/// Known limits, each a block that rustdoc compiles but that is not read: an indented code block; a
+/// fence after a `>` or a list marker, inside a block quote or a list item; and a doc attribute
+/// inside a `cfg_attr` or whose value is not a string literal. A fence whose tags hold an attribute
+/// block `{..}` or a comment `(..)` may be misread either way: their words are taken as tags, so
+/// `(a comment) no_run` is not read and `text ( rust )` is.
 #[must_use]
 pub(crate) fn doctests(stream: TokenStream) -> Vec<Doctest> {
     let mut found = Vec::new();
@@ -196,7 +195,9 @@ fn doc_comments(sequence: &[TokenTree]) -> Vec<Vec<(usize, String)>> {
 /// The lines of the text of the `[doc = ".."]` attribute group `group`, each with the line of
 /// the file that holds it; `None` for any other group. A comment's lines, and those of a string
 /// that spans as many lines of the file, lie on consecutive lines; when a string's escaped line
-/// breaks make more lines than it spans, all of them are given its first line.
+/// breaks make more lines than it spans, all of them are given its first line. The column of `*`
+/// of a `/** */` or `/*! */` comment is removed as rustc removes it ([`without_star_column`]),
+/// and nothing from the text of a `#[doc = ".."]` attribute written out.
 fn doc_attribute_lines(group: &Group) -> Option<Vec<(usize, String)>> {
     let inner: Vec<TokenTree> = group.stream().into_iter().collect();
     let [TokenTree::Ident(name), equals, TokenTree::Literal(literal)] = inner.as_slice() else {
@@ -212,7 +213,13 @@ fn doc_attribute_lines(group: &Group) -> Option<Vec<(usize, String)>> {
     assert!(start > 0, "lines count from 1");
     assert!(end >= start, "a literal ends on or after the line it starts on");
     let value = text.value();
-    let parts: Vec<&str> = value.split('\n').collect();
+    let split: Vec<&str> = value.split('\n').collect();
+    // The tokenizer gives a doc comment's attribute group and its text the comment's span, while
+    // the text of an attribute written out starts after `doc = `. rustc strips a column of `*`
+    // only from a comment's text of more than one line, which only `/** */` and `/*! */` give.
+    let comment = group.span().start() == literal.span().start();
+    let block = comment && split.len() > 1;
+    let parts = if block { without_star_column(split) } else { split };
     let spanned = end.checked_sub(start).and_then(|extra| extra.checked_add(1));
     let consecutive = spanned == Some(parts.len());
     let enumerated = parts.into_iter().enumerate();
@@ -221,6 +228,76 @@ fn doc_attribute_lines(group: &Group) -> Option<Vec<(usize, String)>> {
         (line, part.to_owned())
     });
     Some(lines.collect())
+}
+
+/// The lines `parts` of a block comment's text without the column of `*` that rustc's
+/// `beautify_doc_string` removes from a `/** */` or `/*! */` comment ([`star_column`]): each
+/// line that starts with the column's prefix loses it, and then its `*` too when the `*` is
+/// alone or followed by a space or another `*`. Without such a column, the lines are left as
+/// they are.
+fn without_star_column(parts: Vec<&str>) -> Vec<&str> {
+    let Some(prefix) = star_column(&parts) else {
+        return parts;
+    };
+    let stripped: Vec<&str> = parts
+        .iter()
+        .map(|part| {
+            let rest = part.strip_prefix(prefix).unwrap_or(part);
+            let star = rest == "*" || rest.starts_with("* ") || rest.starts_with("**");
+            if star { rest.strip_prefix('*').unwrap_or(rest) } else { rest }
+        })
+        .collect();
+    let suffixes = stripped.iter().zip(&parts).all(|(after, before)| before.ends_with(after));
+    assert!(suffixes, "each line loses at most a prefix");
+    assert!(prefix.chars().all(|found| found == ' ' || found == '\t'), "the prefix is blank");
+    stripped
+}
+
+/// The spaces and tabs before the column of `*` of a block comment whose lines are `parts`, by
+/// the rule of rustc's `get_horizontal_trim`: a first line of `*` alone, or empty, and a last
+/// line of `*` alone are dropped; then the first line, unless its first character that is not
+/// whitespace is a `*`, and blank lines at both ends. Each line left must pass [`star_on`] at
+/// the column that the first one gives. `None` when no line is left or one fails.
+fn star_column<'a>(parts: &[&'a str]) -> Option<&'a str> {
+    let only_stars = |line: &&str| line.chars().all(|found| found == '*');
+    let mut start = usize::from(parts.first().is_some_and(only_stars));
+    let mut end = parts.len();
+    if parts.last().is_some_and(|line| !line.is_empty() && only_stars(line)) && end > start {
+        end -= 1;
+    }
+    let starred = |line: &&str| line.trim_start().starts_with('*');
+    if parts.get(start).is_some_and(|line| !starred(line)) {
+        start += 1;
+    }
+    let blank = |index: usize| parts.get(index).is_some_and(|line| line.trim().is_empty());
+    let leading = (start..end).take_while(|index| blank(*index)).count();
+    let trailing = (start..end).rev().take_while(|index| blank(*index)).count();
+    let lines = parts.get(start + leading..end.saturating_sub(trailing).max(start + leading))?;
+    let mut column: Option<usize> = None;
+    for line in lines {
+        column = Some(star_on(line, column)?);
+    }
+    let prefix = lines.first().and_then(|line| line.get(..column?))?;
+    assert!(column.is_some(), "a column was found on the lines left");
+    Some(prefix)
+}
+
+/// The column of the `*` on `line`, given `column`, the one of the lines before it, as rustc's
+/// `get_horizontal_trim` checks each line: only spaces and tabs may come before the `*`, which
+/// must sit at `column` when that is known. A line without a `*` passes, keeping `column`, only
+/// when it is blank and exactly one longer than `column`. `None` when the line fails.
+fn star_on(line: &str, column: Option<usize>) -> Option<usize> {
+    for (index, character) in line.char_indices() {
+        let past = column.is_some_and(|star| index > star);
+        if past || !matches!(character, '*' | ' ' | '\t') {
+            return None;
+        }
+        if character == '*' {
+            return column.is_none_or(|star| star == index).then_some(index);
+        }
+    }
+    assert!(line.trim().is_empty(), "a line without a `*` that passed so far is blank");
+    column.filter(|star| *star < line.len())
 }
 
 /// The doctests among the fenced blocks of one doc comment, given as its lines of text with the
@@ -3503,6 +3580,9 @@ mod tests {
         assert_eq!(platform_lines(solver, inner), [2], "an inner doc comment");
         let block = "/**\n```\nconst A: bool = cfg!(unix);\n```\n*/\nfn f() {}\n";
         assert_eq!(platform_lines(solver, block), [3], "a block doc comment");
+        let starred =
+            "/**\n * Text.\n *\n * ```\n * #[cfg(unix)]\n * fn a() {}\n * ```\n */\nfn f() {}\n";
+        assert_eq!(platform_lines(solver, starred), [5], "a block comment's column of `*`");
         let nested = "impl A {\n    /// ```\n    /// #[cfg(unix)]\n    /// fn a() {}\n    /// ```\n\
                       \x20   fn f() {}\n}\n";
         assert_eq!(platform_lines(solver, nested), [3], "in an `impl` block");
@@ -3554,6 +3634,37 @@ mod tests {
         assert_eq!(super::shown_line(" #"), "");
         assert_eq!(super::shown_line(" ##[derive(Debug)]"), "#[derive(Debug)]");
         assert_eq!(super::shown_line(" #[cfg(test)]"), " #[cfg(test)]", "an attribute is shown");
+    }
+
+    // Goal: a block comment loses its column of `*` as rustc's `beautify_doc_string` strips it:
+    // only when every line left after the first and blank ends has spaces or tabs and then a
+    // `*` at one column, or is blank and one longer than that column, and the `*` only when it
+    // stands alone or before a space or a `*`. A comment of one line, as `///` and `//!` give,
+    // and an attribute written out keep their text.
+    #[test]
+    fn block_comments_lose_their_column_of_stars() {
+        let strip = |parts: Vec<&'static str>| super::without_star_column(parts);
+        let column = strip(vec!["", " * a", " *", " * b", " "]);
+        assert_eq!(column, ["", " a", "", " b", ""], "the column of `*` goes");
+        assert_eq!(strip(vec!["", " * a", "  ", " * b"]), ["", " a", " ", " b"], "a blank line");
+        assert_eq!(strip(vec!["", " *```", " *x"]), ["", "*```", "*x"], "a `*` before text");
+        assert_eq!(strip(vec!["", " ** a", " * b"]), ["", "* a", " b"], "a `*` before a `*`");
+        let unchanged = [
+            vec!["", " * a", "", " * b"],
+            vec!["", " * a", "   ", " * b"],
+            vec!["", " * a", "  * b"],
+            vec!["", " * a", " b"],
+        ];
+        for parts in unchanged {
+            assert_eq!(strip(parts.clone()), parts, "a line breaks the column: {parts:?}");
+        }
+        let comment = "/**\n * ```\n * let a = 1;\n * ```\n */\nfn f() {}\n";
+        assert_eq!(doctest_lines(comment), [vec![3]], "a comment");
+        let none = Vec::<Vec<usize>>::new();
+        let lines = "/// * ```\n/// let a = 1;\n/// ```\nfn f() {}\n";
+        assert_eq!(doctest_lines(lines), none, "`///` lines keep their `*`");
+        let written = "#[doc = \"\n * ```\n * let a = 1;\n * ```\n\"]\nfn f() {}\n";
+        assert_eq!(doctest_lines(written), none, "an attribute written out");
     }
 
     // Goal: a fence's tags decide whether rustdoc compiles its block as `LangString::parse`
