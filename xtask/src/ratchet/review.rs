@@ -1336,7 +1336,7 @@ esac
     }
 
     // Goal: a gate prints its pull request, judged commit and reviewer, and leaves out the
-    // reviews, which have no `Debug`.
+    // reviews, which have no `Debug`, and the code owners.
     #[test]
     fn gates_are_printed() {
         let fixed = fixed(vec![], vec![]);
