@@ -699,18 +699,21 @@ mod tests {
         Reply, conversation_from_json, file_from_json, pull_from_json, review_request,
         settled_replies_from_json, threads_from_json,
     };
-    use crate::json::parse;
+    use crate::json::{Value, parse};
+
+    /// A pull request as `GET /repos/{owner}/{repo}/pulls/{number}` answers.
+    const PULL: &str = r#"{"user": {"login": "nami-ci[bot]", "type": "Bot"}, "state": "open",
+        "draft": false, "title": "t", "body": null,
+        "labels": [{"name": "changes-results", "color": "d93f0b"}, {"name": "docs"}],
+        "head": {"sha": "abc", "ref": "bot/passes", "repo": {"full_name": "o/n"}},
+        "base": {"ref": "main", "sha": "def", "repo": {"full_name": "o/n"}}}"#;
 
     // Goal: a pull request is read with its author's kind, its draft state, both repositories
     // and its labels' names; a deleted head repository is `None`; a missing field, a missing
     // `labels` array or a label without a name is an error, never "no labels".
     #[test]
     fn pulls_are_read() {
-        let pull = r#"{"user": {"login": "nami-ci[bot]", "type": "Bot"}, "state": "open",
-            "draft": false, "title": "t", "body": null,
-            "labels": [{"name": "changes-results", "color": "d93f0b"}, {"name": "docs"}],
-            "head": {"sha": "abc", "ref": "bot/passes", "repo": {"full_name": "o/n"}},
-            "base": {"ref": "main", "sha": "def", "repo": {"full_name": "o/n"}}}"#;
+        let pull = PULL;
         let facts = pull_from_json(&parse(pull).unwrap()).unwrap();
         assert!(facts.author_is_app);
         assert!(facts.is_open);
@@ -723,13 +726,45 @@ mod tests {
         let none: [&str; 0] = [];
         assert_eq!(pull_from_json(&parse(&unlabelled).unwrap()).unwrap().labels, none);
         let no_labels = pull.replace(r#""labels": ["#, r#""tags": ["#);
-        assert!(pull_from_json(&parse(&no_labels).unwrap()).is_err());
+        let refused = pull_from_json(&parse(&no_labels).unwrap());
+        assert_eq!(refused, Err("GitHub sent no `labels` array".to_owned()));
         let nameless = pull.replace(r#"{"name": "docs"}"#, r#"{"color": "fff"}"#);
         assert!(pull_from_json(&parse(&nameless).unwrap()).is_err());
         let gone = pull.replace(r#""repo": {"full_name": "o/n"}},"#, r#""repo": null},"#);
         assert_eq!(pull_from_json(&parse(&gone).unwrap()).unwrap().head_repository, None);
         let no_draft = pull.replace(r#""draft": false,"#, "");
         assert!(pull_from_json(&parse(&no_draft).unwrap()).is_err());
+    }
+
+    // Goal: a pull request's body is read when it has one, and each field the commands need is
+    // an error when it is missing or has another type: the author's login and kind, the
+    // state, the title, the body, the head's and the base's commit, branch and repository.
+    #[test]
+    fn a_pull_without_a_field_is_an_error() {
+        let read = |answer: &str| pull_from_json(&parse(answer).unwrap());
+        let with_body = PULL.replace(r#""body": null"#, r#""body": "Why""#);
+        assert_eq!(read(&with_body).unwrap().body, "Why");
+        let head_repo = r#""ref": "bot/passes", "repo": {"full_name": "o/n"}"#;
+        let no_head_repo = PULL.replace(head_repo, r#""ref": "bot/passes""#);
+        assert_eq!(read(&no_head_repo), Err("GitHub sent no `head.repo`".to_owned()));
+        let wrong = [
+            (r#""login": "nami-ci[bot]", "#, ""),
+            (r#", "type": "Bot""#, ""),
+            (r#""state": "open","#, ""),
+            (r#""title": "t","#, ""),
+            (r#""body": null"#, r#""body": 1"#),
+            (r#""sha": "abc", "#, ""),
+            (r#""ref": "bot/passes", "#, ""),
+            (head_repo, r#""ref": "bot/passes", "repo": {}"#),
+            (r#""ref": "main", "#, ""),
+            (r#""sha": "def", "#, ""),
+            (r#""sha": "def", "repo": {"full_name": "o/n"}"#, r#""sha": "def", "repo": {}"#),
+        ];
+        for (field, replacement) in wrong {
+            let changed = PULL.replace(field, replacement);
+            assert_ne!(changed, PULL, "{field} is in the pull request");
+            assert!(read(&changed).is_err(), "without {field}");
+        }
     }
 
     // Goal: a file's patch is read when GitHub sends one, and is `None` when it does not.
@@ -811,6 +846,101 @@ mod tests {
         assert!(settled[0].place.ends_with("resolved thread on `a.rs`"), "{settled:?}");
     }
 
+    /// An open thread's fields, before its comments.
+    const THREAD: &str =
+        r#""id": "T1", "isResolved": false, "resolvedBy": null, "path": "a.rs", "line": 3"#;
+
+    /// The first comment of a thread that the reviewer app opened, never edited.
+    const FIRST: &str = r#"{"author": {"__typename": "Bot", "login": "nami-reviewer"},
+        "editor": null, "body": "**Blocking** x", "createdAt": "2026-11-29T00:00:00Z"}"#;
+
+    /// The answer to the threads query with one thread: its fields `thread`, and `comments`.
+    fn one_thread(thread: &str, comments: &str) -> Value {
+        parse(&format!(
+            r#"{{"data": {{"repository": {{"pullRequest": {{"reviewThreads": {{"pageInfo":
+            {{"hasNextPage": false}}, "nodes": [{{{thread}, "comments": {{"pageInfo":
+            {{"hasNextPage": false}}, "nodes": [{comments}]}}}}]}}}}}}}}}}"#
+        ))
+        .unwrap()
+    }
+
+    // Goal: a thread's first comment counts as edited by another only when someone other
+    // than the reviewer app edited it, who is named; with no editor, it does not.
+    #[test]
+    fn a_first_comment_edited_by_another_is_marked() {
+        let read = |editor: &str| {
+            let first = FIRST.replace(r#""editor": null"#, &format!(r#""editor": {editor}"#));
+            threads_from_json(&one_thread(THREAD, &first), "nami-reviewer[bot]").unwrap()
+        };
+        let unedited = read("null");
+        assert!(!unedited[0].body_edited_by_other, "its first comment has no editor");
+        assert_eq!(unedited[0].body_editor, None);
+        let edited = read(r#"{"__typename": "User", "login": "owner"}"#);
+        assert!(edited[0].body_edited_by_other, "the owner edited its first comment");
+        assert_eq!(edited[0].body_editor.as_deref(), Some("owner"));
+    }
+
+    // Goal: a thread is read whole or is an error: its first comment's body is read; a thread
+    // without comments is nobody's; no `isResolved` is an error that says so; no `id`, no
+    // `path`, or a body of the first comment or of a reply that is not a string is an error.
+    // An app that resolved it is named with one `[bot]`, also when GraphQL already adds it.
+    #[test]
+    fn threads_are_read_whole_or_not_at_all() {
+        let read = |thread: &str, comments: &str| {
+            threads_from_json(&one_thread(thread, comments), "nami-reviewer[bot]")
+        };
+        let reply = r#"{"author": {"__typename": "User", "login": "owner"}, "body": "Fixed.",
+            "createdAt": "2026-11-29T00:01:00Z"}"#;
+        let found = read(THREAD, &format!("{FIRST}, {reply}")).unwrap();
+        assert_eq!(
+            (found[0].body.as_str(), found[0].replies[0].body.as_str()),
+            ("**Blocking** x", "Fixed.")
+        );
+        assert_eq!(read(THREAD, ""), Ok(vec![]), "a thread without comments is nobody's");
+        let unflagged = read(&THREAD.replace(r#""isResolved": false, "#, ""), FIRST);
+        assert_eq!(unflagged, Err("GitHub sent a thread without `isResolved`".to_owned()));
+        let wrong = [
+            read(&THREAD.replace(r#""id": "T1", "#, ""), FIRST),
+            read(&THREAD.replace(r#""path": "a.rs", "#, ""), FIRST),
+            read(THREAD, &FIRST.replace(r#""**Blocking** x""#, "1")),
+            read(THREAD, &format!("{FIRST}, {}", reply.replace(r#""Fixed.""#, "1"))),
+        ];
+        for (index, answer) in wrong.iter().enumerate() {
+            assert!(answer.is_err(), "case {index}: {answer:?}");
+        }
+        let by_app = THREAD.replace(
+            r#""isResolved": false, "resolvedBy": null"#,
+            r#""isResolved": true, "resolvedBy": {"__typename": "Bot", "login": "owner[bot]"}"#,
+        );
+        let resolved = read(&by_app, FIRST).unwrap();
+        assert_eq!(resolved[0].resolver.as_deref(), Some("owner[bot]"));
+    }
+
+    // Goal: a conversation of another shape is an error: no comments or reviews listing, a
+    // review whose state is not a string, a comment or review without `createdAt`.
+    #[test]
+    fn a_conversation_of_another_shape_is_an_error() {
+        let comment = r#"{"author": null, "body": "x", "createdAt": "2026-11-29T01:00:00Z"}"#;
+        let review = r#"{"author": null, "body": "y", "state": "COMMENTED", "createdAt": "t"}"#;
+        let answer = |comments: &str, reviews: &str| {
+            let listing = |key: &str, node: &str| format!(r#""{key}": {{"nodes": [{node}]}}"#);
+            let both = [listing("comments", comments), listing("reviews", reviews)].join(", ");
+            format!(r#"{{"data": {{"repository": {{"pullRequest": {{{both}}}}}}}}}"#)
+        };
+        let read = |text: &str| conversation_from_json(&parse(text).unwrap());
+        assert_eq!(read(&answer(comment, review)).unwrap().len(), 2);
+        let wrong = [
+            answer(comment, review).replace(r#""comments""#, r#""notes""#),
+            answer(comment, review).replace(r#""reviews""#, r#""notes""#),
+            answer(comment, &review.replace(r#""COMMENTED""#, "1")),
+            answer(&comment.replace("createdAt", "created"), review),
+            answer(comment, &review.replace("createdAt", "created")),
+        ];
+        for (index, text) in wrong.iter().enumerate() {
+            assert!(read(text).is_err(), "case {index}: {text}");
+        }
+    }
+
     // Goal: the conversation's comments and the reviews' bodies are read with their authors,
     // an app's with `[bot]`, and who last edited them; a review without a body is no comment.
     #[test]
@@ -833,6 +963,7 @@ mod tests {
         assert_eq!(found.len(), 3, "the empty review is no comment: {found:?}");
         assert_eq!(found[2].editor.as_deref(), Some("ghost"), "an unnamed editor is untrusted");
         assert_eq!(found[0].editor.as_deref(), Some("nami-agent[bot]"));
+        assert_eq!(found[0].place, "a comment on the pull request's conversation");
         assert_eq!(found[1].place, "the body of a review (changes requested)");
         assert_eq!((found[1].body.as_str(), found[1].editor.as_deref()), ("Keep it.", None));
         assert!(super::conversation_query().contains("comments(last:100)"));
