@@ -2,11 +2,26 @@
 //! A test that kills processes by running the `kill` program.
 
 use std::ffi::{OsStr, OsString};
+use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, ExitStatus};
+use std::process::Command as Cmd;
 
-// Goal: `Command::new` with the literal `kill` is reported: plain, raw, through the full path
-// to `Command`, split across lines, and wrapped in a call or a macro.
+/// The program, held in a constant.
+const KILL: &str = "kill";
+
+/// Runs `program` with `arguments`: a helper that hides which program it runs.
+fn run(program: &str, arguments: &[&str]) -> io::Result<ExitStatus> {
+    assert!(!program.is_empty(), "a program is named");
+    assert!(arguments.len() < 8, "a few arguments");
+    Command::new(program).args(arguments).status()
+}
+
+// Goal: the literal `kill` is reported wherever it stands: given to `Command::new` plain, raw,
+// through the full path to `Command`, split across lines, or wrapped in a call or a macro;
+// given to a helper, held in a constant, given to an alias of `Command`, given to another
+// program, as bytes, and as a macro argument that looks like a doc attribute but is none.
 #[test]
 fn kills_by_program() {
     let status = Command::new("kill").arg("-0").arg("1").status().expect("kill runs");
@@ -27,4 +42,13 @@ fn kills_by_program() {
     assert!(path.is_ok(), "the path program ran");
     let formatted = Command::new(format!("kill")).arg("-0").arg("1").status();
     assert!(formatted.is_ok(), "the formatted program ran");
+    assert!(run("kill", &["-0", "1"]).is_ok(), "the helper ran the program");
+    assert!(Command::new(KILL).arg("-0").arg("1").status().is_ok(), "the constant ran");
+    assert!(Cmd::new("kill").arg("-0").arg("1").status().is_ok(), "the alias ran");
+    let through_env = Command::new("/usr/bin/env").arg("kill").arg("-0").arg("1").status();
+    assert!(through_env.is_ok(), "env ran the program");
+    let bytes = Command::new(OsStr::from_bytes(b"kill")).arg("-0").arg("1").status();
+    assert!(bytes.is_ok(), "the program named by bytes ran");
+    let named = launch!(doc = "kill");
+    assert!(named.is_ok(), "a macro's argument that looks like a doc attribute names it");
 }

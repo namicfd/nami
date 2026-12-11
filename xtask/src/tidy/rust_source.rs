@@ -2658,74 +2658,108 @@ fn first_string(arguments: &proc_macro2::Group) -> String {
     }
 }
 
-/// Reports each run of the `kill` program in `text`, the file that `visitor` checks, at its
-/// line: a call `Command::new` whose argument holds the string literal `kill` ([`kill_calls`]).
-/// A process group is killed by `rustix::process::kill_process_group`, never by a `kill`
-/// program, which the hermetic Bazel plan would have to pin (ADR-20261206-1448, point 3). A path
-/// such as `/bin/kill` is `host-program`'s. The shell's built-in `kill` in a script runs no
-/// program, so it is not read; a group killed by it (`sh -c 'kill -KILL -<pgid>'`), which the ADR
-/// rejects too, is left to review. Text that does not tokenise yields nothing: the `parse` rule
+/// Reports each string or byte string literal in `text`, the file that `visitor` checks, whose
+/// value is exactly the name of the `kill` program, plain or raw, at its line, wherever it
+/// stands: an argument of `Command::new`, of a helper that runs the program it is given, of
+/// `.arg`, or a constant's value. So neither a helper in another file, a constant nor an alias
+/// of `Command` hides the program. A process group is killed by
+/// `rustix::process::kill_process_group`, never by a `kill` program, which the hermetic Bazel
+/// plan would have to pin (ADR-20261206-1448, point 3). A path such as `/bin/kill` is
+/// `host-program`'s. A literal that holds the name among other text, such as a script that
+/// runs the shell's built-in, is not reported: the built-in runs no program, and a group killed
+/// by it (`sh -c 'kill -KILL -<pgid>'`), which the ADR rejects too, is left to review. Doc
+/// comments are not read: the lexer turns one into `#[doc = "..."]`, whose literal is the whole
+/// of its bracket group with `doc` and `=`, so neither is such an attribute written out
+/// ([`doc_attribute_texts`]). Text that does not tokenise yields nothing: the `parse` rule
 /// reports it.
 #[must_use]
 fn kill_programs(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
+    // Put together here, so that this file holds no such literal itself.
+    let program = concat!("ki", "ll");
     let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
         return Vec::new();
     };
-    let mut lines: Vec<usize> =
-        tokens::sequences(stream).iter().flat_map(|sequence| kill_calls(sequence)).collect();
+    let sequences = tokens::sequences(stream);
+    let docs = doc_attribute_texts(&sequences);
+    let mut lines: Vec<usize> = Vec::new();
+    for tree in sequences.iter().flatten() {
+        let TokenTree::Literal(literal) = tree else {
+            continue;
+        };
+        let start = literal.span().start();
+        if docs.contains(&(start.line, start.column)) {
+            continue;
+        }
+        let parsed = syn::Lit::new(literal.clone());
+        let names_program = if let syn::Lit::Str(value) = &parsed {
+            value.value() == program
+        } else if let syn::Lit::ByteStr(value) = &parsed {
+            value.value() == program.as_bytes()
+        } else {
+            false
+        };
+        if names_program {
+            lines.push(start.line);
+        }
+    }
     lines.sort_unstable();
     let line_count = text.lines().count();
-    assert!(lines.iter().all(|line| *line <= line_count), "each call lies within the file");
-    assert!(lines.len() <= text.matches("Command").count(), "each call names `Command`");
-    let violations: Vec<Violation> = lines
+    assert!(lines.iter().all(|line| (1..=line_count).contains(line)), "lines lie in the file");
+    assert!(lines.len() * 2 <= text.matches('"').count(), "each literal read has two quotes");
+    lines
         .into_iter()
         .map(|start| {
             let line = u32::try_from(start).expect("source files have fewer than 2^32 lines");
-            let message = "this runs a `kill` program, which the hermetic Bazel build would \
-                           have to pin; kill a process group with \
+            let message = "this string names the `kill` program, which the hermetic Bazel build \
+                           would have to pin; kill a process group with \
                            `rustix::process::kill_process_group`, as `hook::kill_process_group` \
                            in `xtask/src/hook.rs` does, and one child with `Child::kill` \
                            (ADR-20261206-1448, point 3)";
             Violation::new(visitor.path, line, "kill-program", message)
         })
-        .collect();
-    violations
+        .collect()
 }
 
-/// The lines of the calls `Command::new(..)` in `sequence`, a token sequence, whose argument
-/// holds the string literal `kill`, raw or not, at any depth: on its own
-/// (`Command::new("kill")`), or wrapped in a call or a macro (`OsStr::new("kill")`,
-/// `format!("kill")`). A path that ends in `Command::new` counts
-/// (`std::process::Command::new("kill")`). Each call is reported at the line of `new`.
-fn kill_calls(sequence: &[TokenTree]) -> Vec<usize> {
-    let is_kill = |tree: &TokenTree| {
-        let TokenTree::Literal(literal) = tree else {
+/// The starts, as line and column, of the texts of the doc attributes in `sequences`, every
+/// token sequence of a file: the literal of a bracket group that follows `#` or `#!` and holds
+/// `doc`, `=` and that literal and nothing else. The lexer writes a doc comment so
+/// (`///text` is `#[doc = "text"]`). A group of that content anywhere else, such as
+/// `f(doc = "..")`, is no attribute, and its literal is read.
+fn doc_attribute_texts(sequences: &[Vec<TokenTree>]) -> Vec<(usize, usize)> {
+    let is_mark = |tree: Option<&TokenTree>, mark: char| {
+        let Some(TokenTree::Punct(punct)) = tree else {
             return false;
         };
-        matches!(syn::Lit::new(literal.clone()), syn::Lit::Str(value) if value.value() == "kill")
+        punct.as_char() == mark
     };
     let mut found = Vec::new();
-    for window in sequence.windows(5) {
-        if let [
-            TokenTree::Ident(command),
-            TokenTree::Punct(first),
-            TokenTree::Punct(second),
-            TokenTree::Ident(new),
-            TokenTree::Group(arguments),
-        ] = window
-            && command == "Command"
-            && first.as_char() == ':'
-            && second.as_char() == ':'
-            && new == "new"
-            && arguments.delimiter() == proc_macro2::Delimiter::Parenthesis
-            && tokens::sequences(arguments.stream()).iter().flatten().any(is_kill)
-        {
-            found.push(new.span().start().line);
+    for sequence in sequences {
+        for (index, tree) in sequence.iter().enumerate() {
+            let TokenTree::Group(group) = tree else {
+                continue;
+            };
+            let before =
+                |back: usize| index.checked_sub(back).and_then(|position| sequence.get(position));
+            let after_hash =
+                is_mark(before(1), '#') || (is_mark(before(1), '!') && is_mark(before(2), '#'));
+            let trees: Vec<TokenTree> = group.stream().into_iter().collect();
+            let [TokenTree::Ident(name), TokenTree::Punct(equals), TokenTree::Literal(text)] =
+                trees.as_slice()
+            else {
+                continue;
+            };
+            if group.delimiter() == proc_macro2::Delimiter::Bracket
+                && after_hash
+                && name == "doc"
+                && equals.as_char() == '='
+            {
+                let start = text.span().start();
+                found.push((start.line, start.column));
+            }
         }
     }
-    // A call is five tokens that begin with `Command`, so no two calls share a token.
-    assert!(found.len() * 5 <= sequence.len(), "the calls do not overlap");
-    assert!(found.iter().all(|line| *line > 0), "lines count from 1");
+    assert!(found.iter().all(|(line, _)| *line > 0), "lines count from 1");
+    assert!(found.len() <= sequences.len(), "each doc text is a group's whole content");
     found
 }
 

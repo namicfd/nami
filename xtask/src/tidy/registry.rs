@@ -909,25 +909,31 @@ pub const RULES: &[Rule] = &[
     Rule {
         identifier: "kill-program",
         kind: RuleKind::Source,
-        summary: "No Rust source runs a `kill` program: a process group is killed with \
-                  `rustix::process::kill_process_group`, which the hermetic Bazel build need \
-                  not pin.",
-        detail: "Reads the tokens of every Rust file that tidy walks, test code and macro \
-                 bodies included. Reported: a call `Command::new(..)`, whatever path leads to \
-                 `Command` (`std::process::Command::new(\"kill\")`), whose argument holds the \
-                 string literal `kill`, raw ones included, at any depth: on its own or wrapped \
-                 in a call or a macro (`String::from(\"kill\")`, `OsStr::new(\"kill\")`, \
-                 `Path::new(\"kill\")`, `format!(\"kill\")`). A path to `kill` \
+        summary: "No Rust source names the `kill` program in a string, so none runs it: a \
+                  process group is killed with `rustix::process::kill_process_group`, which \
+                  the hermetic Bazel build need not pin.",
+        detail: "Reads every string and byte string literal of every Rust file that tidy walks, \
+                 test code and macro bodies included. Reported: a literal, plain or raw, whose \
+                 value is exactly `kill`, wherever it stands, since a literal that names the \
+                 program reaches `Command` however it is passed: directly \
+                 (`Command::new(\"kill\")`), wrapped (`OsStr::new(\"kill\")`, \
+                 `format!(\"kill\")`), through a helper that runs the program it is given, in \
+                 this file or another (`run(\"kill\", ..)`), through a constant \
+                 (`const KILL: &str = \"kill\";`), under an alias of `Command` \
+                 (`Cmd::new(\"kill\")`), or as an argument of another program \
+                 (`Command::new(\"env\").arg(\"kill\")`). A path to `kill` \
                  (`Command::new(\"/bin/kill\")`) is not read here: `host-program` reports one \
-                 into a `bin` or `sbin` directory. Not read: the shell's built-in `kill` in a \
-                 script, which runs no program and is how a test stops a stand-in for a hung \
-                 tool (`sh -c \"kill -STOP $$\"`). That does not make the built-in fine for a \
-                 process group: ADR-20261206-1448 rejects `sh -c 'kill -KILL -<pgid>'` too, \
-                 and that form is left to review. Known limits: a program given through a \
-                 constant or a variable (`Command::new(KILL)`), a `Command` imported under \
-                 another name, and a `kill` program run by another program \
-                 (`Command::new(\"env\").arg(\"kill\")`, `sh -c \"exec kill 1\"`) are not \
-                 seen.",
+                 into a `bin` or `sbin` directory. Not read: a doc comment, whose text is the \
+                 literal of an attribute `#[doc = \"..\"]`, nor such an attribute written out; \
+                 and a literal that holds `kill` among other text. So the shell's built-in \
+                 `kill` in a script, which runs no program and is how a test stops a stand-in \
+                 for a hung tool (`sh -c \"kill -STOP $$\"`), passes. That does not make the \
+                 built-in fine for a process group: ADR-20261206-1448 rejects \
+                 `sh -c 'kill -KILL -<pgid>'` too, and that form, like a script that runs the \
+                 program (`sh -c \"exec kill 1\"`), is left to review. Known limits, each a \
+                 deliberate act: a name built at run time from parts \
+                 (`concat!(\"ki\", \"ll\")`, `[\"ki\", \"ll\"].concat()`), which is also how \
+                 this rule's own source spells it.",
         reference: "ADR-20261206-1448",
     },
     Rule {
