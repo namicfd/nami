@@ -100,7 +100,7 @@ fn string_literals(stream: TokenStream) -> Vec<String> {
             pending.push(inner);
         }
     }
-    panic!("a file has more than {TOKENS_MAX} token sequences");
+    panic!("a file has {TOKENS_MAX} or more token sequences");
 }
 
 /// True if the group at `index` of `sequence` is the body of `concat!`.
