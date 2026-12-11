@@ -745,11 +745,14 @@ pub const RULES: &[Rule] = &[
         detail: "Every Rust file that tidy walks. The rule reads every token of the file, macro \
                  bodies included, and reports a decimal float literal with an exponent and no \
                  digit after a decimal point before it, such as `1e-12` or `1_000E3`. It reads \
-                 the code of each doctest too, hidden lines included: a fence in a doc comment \
-                 that is untagged or has only tags that rustdoc compiles: `rust`, `no_run`, \
-                 `should_panic`, `compile_fail`, `test_harness` and the editions. Not seen \
-                 there: an indented code block, and a doc attribute inside a `cfg_attr` or whose \
-                 value is not a string literal. `1.e-12` needs no rule: Rust reads it as `1`, \
+                 the code of each doctest too, hidden lines included: a fenced block in a doc \
+                 comment whose tags rustdoc compiles, by the rule of its `LangString::parse` on \
+                 the stable toolchain (`tokens::compiles_block`). Not seen there, although \
+                 rustdoc compiles it: an indented code block; a fence after a `>` or a list \
+                 marker; a fence in a `/** */` or `/*! */` comment whose lines start with a \
+                 column of `*`; a fence whose tags hold an attribute block `{..}` or a comment \
+                 `(..)`; and a doc attribute inside a `cfg_attr` or whose value is not a string \
+                 literal. `1.e-12` needs no rule: Rust reads it as `1`, \
                  `.` and a field `e`, which the compiler rejects. The plan's second half, no \
                  suffix where an annotation already fixes the type, was dropped: it needs types \
                  in general, for a function argument, a field or an operand, and ADR-0033, point \

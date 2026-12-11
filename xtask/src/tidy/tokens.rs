@@ -120,15 +120,19 @@ impl Doctest {
     }
 }
 
-/// Every doctest in the doc comments of `stream`, at any depth: the code of each fence that is
-/// untagged or whose tags are all ones that rustdoc compiles ([`COMPILED_TAGS`] and the
-/// `edition` tags), with the leading `# ` of
-/// each hidden line removed, as rustdoc compiles it. A doc comment is a run of `#[doc = ".."]`
-/// or `#![doc = ".."]` attributes that are neighbours in a token sequence, which is how the
-/// tokenizer writes `///`, `//!`, `/** */` and `/*! */` comments. A fence that is never closed
-/// runs to the end of its comment, and code that does not tokenise yields nothing: it does not
-/// compile either. Known limits: an indented code block, which rustdoc compiles too, is not
-/// read, nor a doc attribute written in a `cfg_attr` or whose value is not a string literal.
+/// Every doctest in the doc comments of `stream`, at any depth: the code of each fenced block
+/// that rustdoc compiles ([`compiles_block`]), with the leading `# ` of each hidden line
+/// removed, as rustdoc compiles it. A doc comment is a run of `#[doc = ".."]` attributes, or of
+/// `#![doc = ".."]` ones, in a token sequence, with only other attributes between them: that is
+/// how the tokenizer writes `///`, `//!`, `/** */` and `/*! */` comments, and rustdoc joins an
+/// item's doc attributes in the same way. A fence that is never closed runs to the end of its
+/// comment, and code that does not tokenise yields nothing: it does not compile either.
+///
+/// Known limits, each a block that rustdoc compiles but that is not read: an indented code
+/// block; a fence after a `>` or a list marker, inside a block quote or a list item; a fence in
+/// a `/** */` or `/*! */` comment whose lines start with a column of `*`, which rustdoc strips;
+/// a fence whose tags hold an attribute block `{..}` or a comment `(..)`; and a doc attribute
+/// inside a `cfg_attr` or whose value is not a string literal.
 #[must_use]
 pub(crate) fn doctests(stream: TokenStream) -> Vec<Doctest> {
     let mut found = Vec::new();
@@ -142,33 +146,44 @@ pub(crate) fn doctests(stream: TokenStream) -> Vec<Doctest> {
     found
 }
 
-/// The doc comments of one token sequence, each as its lines of text with the line of the file
-/// that holds each one: the text of a `#[doc = ".."]` attribute, split at its line breaks.
+/// The doc comments of one token sequence ([`doctests`]), each as its lines of text with the
+/// line of the file that holds each one ([`doc_attribute_lines`]).
 fn doc_comments(sequence: &[TokenTree]) -> Vec<Vec<(usize, String)>> {
     let mut comments = Vec::new();
     let mut current: Vec<(usize, String)> = Vec::new();
-    let mut previous: Option<&TokenTree> = None;
+    // Whether the current comment is an inner one, `//!` or `#![doc = ".."]`.
+    let mut current_inner = false;
+    let is_hash = |token: Option<&TokenTree>| token.is_some_and(|found| is_punct(found, '#'));
+    let (mut earlier, mut previous): (Option<&TokenTree>, Option<&TokenTree>) = (None, None);
     for tree in sequence {
-        let after_hash =
-            previous.is_some_and(|before| is_punct(before, '#') || is_punct(before, '!'));
-        let text = if let TokenTree::Group(group) = tree
-            && group.delimiter() == Delimiter::Bracket
-            && after_hash
-        {
-            doc_attribute_text(group)
-        } else {
-            None
-        };
-        // The `#` and `!` of the next attribute keep a comment going; any other token ends it.
-        let joins = is_punct(tree, '#') || is_punct(tree, '!');
-        match text {
-            Some((first, value)) => {
-                current.extend((first..).zip(value.split('\n').map(str::to_owned)));
+        let inner = is_hash(earlier) && previous.is_some_and(|found| is_punct(found, '!'));
+        let attribute = match tree {
+            TokenTree::Group(group)
+                if group.delimiter() == Delimiter::Bracket && (inner || is_hash(previous)) =>
+            {
+                Some(group)
             }
-            None if !joins && !current.is_empty() => comments.push(mem::take(&mut current)),
-            None => {}
+            TokenTree::Group(_)
+            | TokenTree::Ident(_)
+            | TokenTree::Punct(_)
+            | TokenTree::Literal(_) => None,
+        };
+        let text = attribute.and_then(doc_attribute_lines);
+        // An attribute and the `#` and `!` before one keep a comment going; any other token
+        // ends it, and so does a doc attribute of the other kind, inner or outer.
+        let ends = if text.is_some() {
+            inner != current_inner
+        } else {
+            attribute.is_none() && !is_punct(tree, '#') && !is_punct(tree, '!')
+        };
+        if ends && !current.is_empty() {
+            comments.push(mem::take(&mut current));
         }
-        previous = Some(tree);
+        if let Some(lines) = text {
+            current_inner = inner;
+            current.extend(lines);
+        }
+        earlier = previous.replace(tree);
     }
     if !current.is_empty() {
         comments.push(current);
@@ -177,9 +192,11 @@ fn doc_comments(sequence: &[TokenTree]) -> Vec<Vec<(usize, String)>> {
     comments
 }
 
-/// The line on which the text of the `[doc = ".."]` attribute group `group` starts, and the
-/// text. `None` for any other group.
-fn doc_attribute_text(group: &Group) -> Option<(usize, String)> {
+/// The lines of the text of the `[doc = ".."]` attribute group `group`, each with the line of
+/// the file that holds it; `None` for any other group. A comment's lines, and those of a string
+/// that spans as many lines of the file, lie on consecutive lines; when a string's escaped line
+/// breaks make more lines than it spans, all of them are given its first line.
+fn doc_attribute_lines(group: &Group) -> Option<Vec<(usize, String)>> {
     let inner: Vec<TokenTree> = group.stream().into_iter().collect();
     let [TokenTree::Ident(name), equals, TokenTree::Literal(literal)] = inner.as_slice() else {
         return None;
@@ -187,9 +204,22 @@ fn doc_attribute_text(group: &Group) -> Option<(usize, String)> {
     let Lit::Str(text) = Lit::new(literal.clone()) else {
         return None;
     };
-    let line = literal.span().start().line;
-    assert!(line > 0, "lines count from 1");
-    (name == "doc" && is_punct(equals, '=')).then(|| (line, text.value()))
+    if name != "doc" || !is_punct(equals, '=') {
+        return None;
+    }
+    let (start, end) = (literal.span().start().line, literal.span().end().line);
+    assert!(start > 0, "lines count from 1");
+    assert!(end >= start, "a literal ends on or after the line it starts on");
+    let value = text.value();
+    let parts: Vec<&str> = value.split('\n').collect();
+    let spanned = end.checked_sub(start).and_then(|extra| extra.checked_add(1));
+    let consecutive = spanned == Some(parts.len());
+    let enumerated = parts.into_iter().enumerate();
+    let lines = enumerated.map(|(index, part)| {
+        let line = if consecutive { start + index } else { start };
+        (line, part.to_owned())
+    });
+    Some(lines.collect())
 }
 
 /// The doctests among the fenced blocks of one doc comment, given as its lines of text with the
@@ -213,7 +243,11 @@ fn fenced_code(comment: &[(usize, String)]) -> Vec<Doctest> {
     if let Some(fence) = open.filter(|fence| fence.compiled) {
         found.extend(tokenised(&fence.code));
     }
-    assert!(found.iter().all(|doctest| !doctest.lines.is_empty()), "a doctest has code");
+    let (first, last) = (comment.first(), comment.last());
+    let span = first.zip(last).map(|((start, _), (end, _))| *start..=*end);
+    let within = |line: &usize| span.as_ref().is_some_and(|lines| lines.contains(line));
+    let inside = found.iter().all(|doctest| doctest.lines.iter().all(within));
+    assert!(inside, "each doctest's lines lie within its comment's lines");
     found
 }
 
@@ -223,7 +257,7 @@ struct OpenFence<'a> {
     mark: char,
     /// How many of them open the fence; a closing fence has at least as many.
     length: usize,
-    /// Whether rustdoc compiles the block, which its tags decide.
+    /// Whether rustdoc compiles the block ([`compiles_block`]).
     compiled: bool,
     /// Each line of code so far, as rustdoc compiles it, with the line of the file that holds it.
     code: Vec<(usize, &'a str)>,
@@ -239,23 +273,52 @@ impl OpenFence<'_> {
     }
 }
 
-/// The tags of a fence that rustdoc still compiles, besides `edition2015` and the other
-/// editions: a fence whose tags are all of these, or that has none, is a doctest.
-const COMPILED_TAGS: [&str; 5] = ["rust", "no_run", "should_panic", "compile_fail", "test_harness"];
-
 /// The fence that the trimmed line `trimmed` opens, if any: three or more backticks or tildes,
-/// then the tags, which decide whether rustdoc compiles the block.
+/// then the tags, which decide whether rustdoc compiles the block ([`compiles_block`]). As in
+/// `CommonMark`, a run of backticks followed by text that holds another backtick opens no
+/// fence: it starts inline code.
 fn opening_fence<'a>(trimmed: &str) -> Option<OpenFence<'a>> {
     let mark = trimmed.chars().next().filter(|first| *first == '`' || *first == '~')?;
     let tags = trimmed.trim_start_matches(mark);
     let length = trimmed.len().checked_sub(tags.len()).expect("the tags end the line");
-    if length < 3 {
+    if length < 3 || (mark == '`' && tags.contains('`')) {
         return None;
     }
-    let mut names = tags.split([',', ' ', '\t']).filter(|tag| !tag.is_empty());
-    let compiled = names.all(|tag| COMPILED_TAGS.contains(&tag) || tag.starts_with("edition"));
     assert!(length < trimmed.len() || tags.is_empty(), "the tags follow the fence");
-    Some(OpenFence { mark, length, compiled, code: Vec::new() })
+    Some(OpenFence { mark, length, compiled: compiles_block(tags), code: Vec::new() })
+}
+
+/// True if rustdoc compiles a fenced block whose tags are `tags`, separated by commas, spaces
+/// and tabs. This is the rule of rustdoc's `LangString::parse` on the stable toolchain, where an
+/// error code such as `E0277` is an unknown tag. A block is Rust unless it has `custom`, or it
+/// has an unknown tag and the mark of a Rust tag is unset after its last tag. `rust` sets the
+/// mark; `compile_fail`, `test_harness` and `standalone_crate` set it unless an unknown tag
+/// came before them, and keep it if it was set; `should_panic`, `no_run`, `ignore` and
+/// `ignore-<target>` set it if no unknown tag came before them and unset it otherwise, so
+/// `rust,foo,no_run` is not Rust; `edition<year>` changes nothing. A Rust block is compiled
+/// unless it has `ignore` and no `ignore-<target>`, which overrides it.
+fn compiles_block(tags: &str) -> bool {
+    let (mut seen_rust, mut seen_other, mut seen_custom) = (false, false, false);
+    let (mut ignored, mut ignored_on_targets) = (false, false);
+    for tag in tags.split([',', ' ', '\t']).filter(|tag| !tag.is_empty()) {
+        match tag {
+            "rust" => seen_rust = true,
+            "custom" => seen_custom = true,
+            "compile_fail" | "test_harness" | "standalone_crate" => {
+                seen_rust = !seen_other || seen_rust;
+            }
+            "should_panic" | "no_run" => seen_rust = !seen_other,
+            "ignore" => (ignored, seen_rust) = (true, !seen_other),
+            _ if tag.starts_with("ignore-") => {
+                (ignored_on_targets, seen_rust) = (true, !seen_other);
+            }
+            _ if tag.starts_with("edition") => {}
+            _ => seen_other = true,
+        }
+    }
+    let rust = !seen_custom && (!seen_other || seen_rust);
+    assert!(rust || seen_custom || seen_other, "a block without unknown tags is Rust");
+    rust && (!ignored || ignored_on_targets)
 }
 
 /// The line `text` of a doctest as rustdoc compiles it: a hidden line, `#` alone or `#` and a
@@ -280,7 +343,7 @@ fn shown_line(text: &str) -> &str {
 fn tokenised(code: &[(usize, &str)]) -> Option<Doctest> {
     let text: Vec<&str> = code.iter().map(|(_, line)| *line).collect();
     let lines: Vec<usize> = code.iter().map(|(line, _)| *line).collect();
-    assert_eq!(text.len(), lines.len(), "each line of code has its line in the file");
+    assert!(lines.is_sorted(), "the code's lines follow the file");
     let stream = text.join("\n").parse::<TokenStream>().ok()?;
     (!lines.is_empty()).then_some(Doctest { stream, lines })
 }
@@ -3453,29 +3516,28 @@ mod tests {
         found.into_iter().map(|doctest| doctest.lines).collect()
     }
 
-    // Goal: a doc comment is a run of neighbouring doc attributes, so a fence never closed runs
-    // to the end of its comment and no further; code that does not tokenise is no doctest; a
-    // fence opens with three or more backticks or tildes, closes with at least as many of the
-    // same, and its tags decide whether it is compiled; hidden lines lose their `# ` mark.
+    // Goal: a doc comment is a run of doc attributes of one kind, inner or outer, with only
+    // other attributes between them, so a fence never closed runs to the end of its comment and
+    // no further; escaped line breaks lie on their string's line; code that does not tokenise
+    // is no doctest; a backtick fence closes with at least as many backticks, and a line that
+    // starts with inline code opens none; hidden lines lose their `# ` mark.
     #[test]
-    fn doctests_are_the_compiled_fences() {
+    fn doctests_are_the_fenced_code_of_doc_comments() {
         let unclosed =
             "/// ```\n/// let a = 1;\nfn f() {}\n/// ```\n/// let b = 2;\n/// ```\nfn g() {}\n";
         assert_eq!(doctest_lines(unclosed), [vec![2], vec![5]], "each comment on its own");
+        let split = "/// ```\n#[inline]\n/// let a = 1;\n/// ```\nfn f() {}\n";
+        assert_eq!(doctest_lines(split), [vec![3]], "another attribute between doc lines");
+        let kinds = "//! ```\n//! let a = 1;\n/// let b = 2;\n/// ```\nfn f() {}\n";
+        assert_eq!(doctest_lines(kinds), [vec![2]], "an inner comment ends at an outer one");
         let explicit = "#[doc = \"```\"]\n#[doc = \"let a = 1;\"]\n#[doc = \"```\"]\nfn f() {}\n";
         assert_eq!(doctest_lines(explicit), [vec![2]], "attributes written out");
+        let escaped = "#[doc = \"```\\nlet a = 1;\\nlet b = 2;\\n```\"]\nfn f() {}\n";
+        assert_eq!(doctest_lines(escaped), [vec![1, 1]], "escaped line breaks");
         let broken = "/// ```\n/// let a = \"open;\n/// ```\nfn f() {}\n";
         assert_eq!(doctest_lines(broken), Vec::<Vec<usize>>::new(), "code that does not tokenise");
-        let fence = |line: &str| super::opening_fence(line).map(|open| open.compiled);
-        assert_eq!(fence("```"), Some(true));
-        assert_eq!(fence("~~~~ rust, no_run"), Some(true), "tildes and several tags");
-        assert_eq!(fence("```should_panic"), Some(true));
-        assert_eq!(fence("```compile_fail,edition2021"), Some(true), "compiled to fail");
-        assert_eq!(fence("```test_harness"), Some(true));
-        assert_eq!(fence("```text"), Some(false));
-        assert_eq!(fence("```rust,ignore"), Some(false), "one tag that is not compiled");
-        assert_eq!(fence("``"), None, "two marks");
-        assert_eq!(fence("let a = 1;"), None);
+        let inline = "/// ```a`b``` is inline.\n///\n/// ```\n/// let a = 1;\n/// ```\nfn f() {}\n";
+        assert_eq!(doctest_lines(inline), [vec![4]], "a line that starts with inline code");
         let open = super::opening_fence("````").expect("four backticks open a fence");
         assert!(!open.closes_at("```"), "a shorter fence is code");
         assert!(open.closes_at("`````"), "a longer fence closes it");
@@ -3485,6 +3547,36 @@ mod tests {
         assert_eq!(super::shown_line(" #"), "");
         assert_eq!(super::shown_line(" ##[derive(Debug)]"), "#[derive(Debug)]");
         assert_eq!(super::shown_line(" #[cfg(test)]"), " #[cfg(test)]", "an attribute is shown");
+    }
+
+    // Goal: a fence's tags decide whether rustdoc compiles its block as `LangString::parse`
+    // does on the stable toolchain ([`super::compiles_block`]): `custom`, or an unknown tag
+    // without the mark of a Rust tag at the end, makes it not Rust, and `ignore` without
+    // `ignore-<target>` skips it.
+    #[test]
+    fn doctests_are_the_fences_that_rustdoc_compiles() {
+        let fence = |line: &str| super::opening_fence(line).map(|open| open.compiled);
+        assert_eq!(fence("```"), Some(true));
+        assert_eq!(fence("~~~~ rust, no_run"), Some(true), "tildes and several tags");
+        assert_eq!(fence("```should_panic"), Some(true));
+        assert_eq!(fence("```compile_fail,edition2021"), Some(true), "compiled to fail");
+        assert_eq!(fence("```test_harness"), Some(true));
+        assert_eq!(fence("```standalone_crate"), Some(true));
+        assert_eq!(fence("```rust,standalone_crate"), Some(true));
+        assert_eq!(fence("```compile_fail,E0277"), Some(true), "an error code after a Rust tag");
+        assert_eq!(fence("```rust,unknown"), Some(true), "an unknown tag after `rust`");
+        assert_eq!(fence("```ignore-windows"), Some(true), "ignored on one target only");
+        assert_eq!(fence("```ignore,ignore-windows"), Some(true), "`ignore-<target>` overrides");
+        assert_eq!(fence("```edition2024"), Some(true), "an edition alone");
+        assert_eq!(fence("```text"), Some(false));
+        assert_eq!(fence("```text,edition2021"), Some(false), "an edition is no Rust tag");
+        assert_eq!(fence("```E0277,compile_fail"), Some(false), "an unknown tag first");
+        assert_eq!(fence("```unknown,no_run"), Some(false), "`no_run` after an unknown tag");
+        assert_eq!(fence("```rust,unknown,no_run"), Some(false), "`no_run` unsets `rust`");
+        assert_eq!(fence("```rust,ignore"), Some(false), "ignored");
+        assert_eq!(fence("```rust,custom"), Some(false), "custom");
+        assert_eq!(fence("``"), None, "two marks");
+        assert_eq!(fence("let a = 1;"), None);
     }
 
     // Goal: in `crates/solver/src/build_fields.rs`, `target_feature` passes only in a `cfg!` that

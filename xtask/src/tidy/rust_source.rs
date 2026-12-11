@@ -2829,7 +2829,6 @@ fn bare_exponents_in(stream: proc_macro2::TokenStream) -> Vec<(u32, usize, Strin
         .collect();
     found.sort();
     assert!(found.iter().all(|(line, _, _)| *line > 0), "lines count from 1");
-    assert!(found.is_sorted(), "the literals follow the text");
     found
 }
 
