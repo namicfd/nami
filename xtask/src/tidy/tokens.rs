@@ -121,7 +121,8 @@ impl Doctest {
 }
 
 /// Every doctest in the doc comments of `stream`, at any depth: the code of each fence that is
-/// untagged or whose tags are all `rust`, `no_run` or `should_panic`, with the leading `# ` of
+/// untagged or whose tags are all ones that rustdoc compiles ([`COMPILED_TAGS`] and the
+/// `edition` tags), with the leading `# ` of
 /// each hidden line removed, as rustdoc compiles it. A doc comment is a run of `#[doc = ".."]`
 /// or `#![doc = ".."]` attributes that are neighbours in a token sequence, which is how the
 /// tokenizer writes `///`, `//!`, `/** */` and `/*! */` comments. A fence that is never closed
@@ -238,6 +239,10 @@ impl OpenFence<'_> {
     }
 }
 
+/// The tags of a fence that rustdoc still compiles, besides `edition2015` and the other
+/// editions: a fence whose tags are all of these, or that has none, is a doctest.
+const COMPILED_TAGS: [&str; 5] = ["rust", "no_run", "should_panic", "compile_fail", "test_harness"];
+
 /// The fence that the trimmed line `trimmed` opens, if any: three or more backticks or tildes,
 /// then the tags, which decide whether rustdoc compiles the block.
 fn opening_fence<'a>(trimmed: &str) -> Option<OpenFence<'a>> {
@@ -248,7 +253,7 @@ fn opening_fence<'a>(trimmed: &str) -> Option<OpenFence<'a>> {
         return None;
     }
     let mut names = tags.split([',', ' ', '\t']).filter(|tag| !tag.is_empty());
-    let compiled = names.all(|tag| matches!(tag, "rust" | "no_run" | "should_panic"));
+    let compiled = names.all(|tag| COMPILED_TAGS.contains(&tag) || tag.starts_with("edition"));
     assert!(length < trimmed.len() || tags.is_empty(), "the tags follow the fence");
     Some(OpenFence { mark, length, compiled, code: Vec::new() })
 }
@@ -3465,6 +3470,8 @@ mod tests {
         assert_eq!(fence("```"), Some(true));
         assert_eq!(fence("~~~~ rust, no_run"), Some(true), "tildes and several tags");
         assert_eq!(fence("```should_panic"), Some(true));
+        assert_eq!(fence("```compile_fail,edition2021"), Some(true), "compiled to fail");
+        assert_eq!(fence("```test_harness"), Some(true));
         assert_eq!(fence("```text"), Some(false));
         assert_eq!(fence("```rust,ignore"), Some(false), "one tag that is not compiled");
         assert_eq!(fence("``"), None, "two marks");

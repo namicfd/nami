@@ -746,7 +746,8 @@ pub const RULES: &[Rule] = &[
                  bodies included, and reports a decimal float literal with an exponent and no \
                  digit after a decimal point before it, such as `1e-12` or `1_000E3`. It reads \
                  the code of each doctest too, hidden lines included: a fence in a doc comment \
-                 that is untagged or tagged only `rust`, `no_run` or `should_panic`. Not seen \
+                 that is untagged or has only tags that rustdoc compiles: `rust`, `no_run`, \
+                 `should_panic`, `compile_fail`, `test_harness` and the editions. Not seen \
                  there: an indented code block, and a doc attribute inside a `cfg_attr` or whose \
                  value is not a string literal. `1.e-12` needs no rule: Rust reads it as `1`, \
                  `.` and a field `e`, which the compiler rejects. The plan's second half, no \
