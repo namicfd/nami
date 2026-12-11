@@ -40,6 +40,8 @@ If the PR does pass those checks, the checks are not where the risk is.
    - thresholds or reference data;
    - the expect budget, or a test's expected values.
 
+   Also check each `# Symmetric` section that the diff adds or changes in a doc comment: it opts the function out of the `Deny` lint `nami_same_type_params`, which checks only that some text is under the heading. Read the function's body and confirm that swapping the two arguments of its one reported pair gives the same result, for the reason the section gives. A reason that does not hold, or does not say why, silences the lint and is blocking.
+
    For each such change, ask whether it makes a check weaker, narrower or easier to pass. If it does, the change needs a new policy ADR in the PR (the PR is its proposal, ADR-20261129-1613) and an explanation in the PR description. Without both, it is blocking. A test edited to match new output, a loosened tolerance or an added clamp is blocking unless the PR proves the old value was wrong.
 2. **Assertions that guard nothing.** Look for:
    - tautologies;
