@@ -747,8 +747,9 @@ mod tests {
     }
 
     // Goal: a row of `NAME_BANS` is read with its names, and each of its compared fields loosens
-    // as a path ban's does: a removed id, a dropped name, a wider allowed list and a narrowed
-    // scope are findings; a new name and a narrower allowed entry are not.
+    // as a path ban's does: a removed id, a dropped name, a wider allowed list, a narrowed scope
+    // and a move to or from `MACRO_BANS` are findings; a new name and a narrower allowed entry
+    // are not.
     #[test]
     fn loosened_name_bans_are_found() {
         let base = real_registry();
@@ -778,6 +779,20 @@ mod tests {
         let everywhere = replaced(cell_scope, &cell_scope.replace("NamiCrates", "Everywhere"));
         let narrowed = messages(&everywhere, &base);
         assert!(narrowed[0].contains("narrows its scope from Everywhere to NamiCrates"));
+        let macros = "pub const MACRO_BANS: &[MacroBan] = &[";
+        let as_macro = format!(
+            "{macros}MacroBan {{ identifier: \"shared-state-cell\", names: &[\"Cell\"], allowed: \
+             &[\"crates/alloc-guard\"], scope: BanScope::NamiCrates, message: \"m\" }}, "
+        );
+        let moved = removed.replacen(macros, &as_macro, 1);
+        assert_ne!(moved, removed, "the probe's anchor `{macros}`");
+        for (before, after, message) in [
+            (&base, &moved, "moved from NAME_BANS to MACRO_BANS"),
+            (&moved, &base, "moved from MACRO_BANS to NAME_BANS"),
+        ] {
+            let reported = messages(before, after);
+            assert!(reported.iter().any(|text| text.contains(message)), "{reported:?}");
+        }
         let more = replaced("names: &[\"Cell\"]", "names: &[\"Cell\", \"UnsafeCell\"]");
         let tighter = replaced(allowed, "allowed: &[\"crates/alloc-guard/src/lib.rs\"]");
         for probe in [&more, &tighter] {
