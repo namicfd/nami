@@ -499,31 +499,74 @@ fn new_tests_under_other_file_gates_need_the_label() {
     );
 }
 
-// Goal: a kept test that a moved module declaration puts under a gate that the base holds
-// elsewhere needs the label: `mod common;` moved from an ungated `tests/a.rs` into a
-// `tests/unix.rs` under `#![cfg(unix)]`. Kept tests whose gates are unchanged pass, beside a new
-// test under that unchanged file gate (ADR-20261202-1021, point 4).
+/// Fails unless `found` is one finding, at `path`, whose message starts with `message`.
+fn one_finding(case: &str, found: &[Finding], path: &str, message: &str) {
+    let [only] = found else {
+        panic!("{case}: one finding: {found:#?}");
+    };
+    assert_eq!(only.path, path, "{case}: the finding's file");
+    assert!(only.message.starts_with(message), "{case}: the finding's message: {only:#?}");
+}
+
+/// `tests/unix.rs` of the module-declaration cases, under `#![cfg(unix)]`, without `mod common;`.
+const UNIX: &str = "#![cfg(unix)]\n#[test]\nfn only_unix() {}\n";
+
+/// `tests/unix.rs` of the module-declaration cases, declaring `mod common;`.
+const UNIX_DECLARING: &str = "#![cfg(unix)]\n#[test]\nfn only_unix() {}\nmod common;\n";
+
+/// The files of the module-declaration cases: `tests/a.rs` as `plain`, `tests/unix.rs` as
+/// `unix`, [`UNIX`] or [`UNIX_DECLARING`], and `tests/common/mod.rs` with one test.
+fn routes(plain: &'static str, unix: &'static str) -> [(&'static str, &'static str); 3] {
+    assert!(plain.is_empty() || plain.contains("mod common;"), "`a.rs` declares or is empty");
+    assert!(unix.starts_with("#![cfg(unix)]"), "`unix.rs` is gated");
+    [
+        ("crates/a/tests/a.rs", plain),
+        ("crates/a/tests/unix.rs", unix),
+        ("crates/a/tests/common/mod.rs", "#[test]\nfn shared() {}\n"),
+    ]
+}
+
+// Goal: a kept test that now stands under a gate the base holds elsewhere, on every route of
+// module declarations down to it, needs the label: `mod common;` moved from an ungated
+// `tests/a.rs` into a `tests/unix.rs` under `#![cfg(unix)]`, and the ungated `mod common;`
+// removed while the gated one stays. A gate new to the base is reported once, at the gate
+// (ADR-20261202-1021, point 4).
 #[test]
 fn kept_tests_under_a_moved_gate_need_the_label() {
-    let (plain, unix) = ("crates/a/tests/a.rs", "crates/a/tests/unix.rs");
-    let common = ("crates/a/tests/common/mod.rs", "#[test]\nfn shared() {}\n");
-    let gated = "#![cfg(unix)]\n#[test]\nfn only_unix() {}\n";
-    let declaring = format!("{gated}mod common;\n");
-    let base = [(plain, "mod common;\n"), (unix, gated), common];
-    let head = [(plain, ""), (unix, declaring.as_str()), common];
+    let (common, shared) = ("crates/a/tests/common/mod.rs", "the test `crates/a/tests/common/");
+    let moved = format!("{shared}mod.rs::shared` now stands under the gate `unix`");
+    let (base, head) = (routes("mod common;\n", UNIX), routes("", UNIX_DECLARING));
     needs_label_in("`mod common;` moved under a file gate", &base, &head);
-    let found = compared_trees(&base, &head);
-    let [moved] = found.as_slice() else {
-        panic!("one finding, for the moved gate: {found:#?}");
-    };
-    assert_eq!(moved.path, common.0, "the finding stands at the kept test: {moved:#?}");
-    let message =
-        "the test `crates/a/tests/common/mod.rs::shared` now stands under the gate `unix`";
-    assert!(moved.message.starts_with(message), "it names the gate: {moved:#?}");
-    let grown = format!("{declaring}#[test]\nfn also_unix() {{}}\n");
+    one_finding("moved", &compared_trees(&base, &head), common, &moved);
+    let both = routes("mod common;\n", UNIX_DECLARING);
+    needs_label_in("the ungated `mod common;` removed", &both, &head);
+    one_finding("removed", &compared_trees(&both, &head), common, &moved);
+    let gated_declaration = routes("#[cfg(unix)]\nmod common;\n", UNIX);
+    one_finding(
+        "a gate new to the base",
+        &compared_trees(&base, &gated_declaration),
+        "crates/a/tests/a.rs",
+        "test code gains the gate `unix`",
+    );
+}
+
+// Goal: kept tests pass where some route of module declarations down to them still lacks the
+// gate, or their gates are unchanged: one of two ungated `mod common;` removed, a gated one added
+// beside an ungated one, and a new test beside them under an unchanged file gate
+// (ADR-20261202-1021, point 4).
+#[test]
+fn kept_tests_under_unchanged_gates_pass() {
+    let other = ("crates/a/tests/b.rs", "mod common;\n");
+    let [plain, unix, common] = routes("mod common;\n", UNIX);
+    let [_, gated_unix, _] = routes("", UNIX_DECLARING);
+    let one_of_two = compared_trees(&[plain, other, common], &[(plain.0, ""), other, common]);
+    assert!(one_of_two.is_empty(), "one of two ungated routes removed: {one_of_two:#?}");
+    let added = compared_trees(&[plain, unix, common], &[plain, gated_unix, common]);
+    assert!(added.is_empty(), "a gated route added beside an ungated one: {added:#?}");
+    let grown = format!("{}#[test]\nfn also_unix() {{}}\n", gated_unix.1);
     let unchanged = compared_trees(
-        &[(plain, ""), (unix, &declaring), common],
-        &[(plain, ""), (unix, &grown), common],
+        &[(plain.0, ""), gated_unix, common],
+        &[(plain.0, ""), (gated_unix.0, &grown), common],
     );
     assert!(unchanged.is_empty(), "kept tests under unchanged gates: {unchanged:#?}");
 }

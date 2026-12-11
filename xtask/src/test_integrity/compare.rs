@@ -19,9 +19,13 @@
 //!   holds the same inner attributes' predicates) over tests: the file is in a Cargo `tests/`
 //!   directory, the `tests/` of the package nearest above it on the base (by its manifest with
 //!   `[package]`), or it held a test on the base (ADR-20261206-1321);
-//! - a gate that the base holds but that was not around a test both have, of its file or of a
-//!   module around it, inherited ones included: a gate or a module declaration moved onto the test,
-//!   such as `mod common;` moved into a file under `#![cfg(unix)]` (ADR-20261202-1021, point 4).
+//! - a gate that the base holds and that now stands around a test both have on every route by which
+//!   it compiles, of its file, of a module around it or of the files and module declarations above
+//!   it, where on the base some route lacked it: a gate or a module declaration moved onto the
+//!   test, such as `mod common;` moved into a file under `#![cfg(unix)]`, or the last ungated `mod
+//!   common;` removed (ADR-20261202-1021, point 4). A declaration counts as a route to each file
+//!   that it may stand in, in either form that the check cannot tell apart, so a declaration that
+//!   only seems to reach the file without the gate hides the change.
 //!
 //! Removing a predicate, an `ignore` or a `should_panic` otherwise, and changing only the
 //! reason of `ignore = ".."`, is never a finding.
@@ -241,34 +245,35 @@ fn kept_test(identity: &str, before: &Test, after: &Test) -> Vec<Finding> {
 }
 
 /// The findings for the gates around the test `identity`, which is `before` in the base and
-/// `after` in the head: each gate of its file or of a module around it, inherited ones included,
-/// that is around `after` but was not around `before`, though `held`, the base's gates, holds it.
-/// Such a gate moved onto the test, as where `mod common;` moves from an ungated `tests/a.rs`
-/// into a `tests/unix.rs` under `#![cfg(unix)]` and the tests of `tests/common/mod.rs` become
-/// Unix-only (ADR-20261202-1021, point 4). A gate that `held` lacks is `compare`'s to report as
-/// gained, once for all the tests under it.
+/// `after` in the head: each gate that stands around `after` on every route by which it compiles
+/// ([`Test::required_gates`]: its file's own, those of the modules inside its file, and those
+/// that every route of module declarations down to its file carries), but did not around
+/// `before` on some route, though `held`, the base's gates, holds it. Such a gate moved onto the
+/// test: `mod common;` moves from an ungated `tests/a.rs` into a `tests/unix.rs` under
+/// `#![cfg(unix)]`, or the ungated `tests/a.rs` drops its `mod common;` while the gated
+/// `tests/unix.rs` keeps one, and the tests of `tests/common/mod.rs` become Unix-only
+/// (ADR-20261202-1021, point 4). A gate that `held` lacks is `compare`'s to report as gained,
+/// once for all the tests under it.
 fn moved_gates(
     identity: &str,
     before: &Test,
     after: &Test,
     held: &BTreeMap<(String, String), Spot>,
 ) -> Vec<Finding> {
-    let around = |test: &Test| -> BTreeSet<(String, String)> {
-        test.file_gates.iter().chain(&test.enclosing_gates).cloned().collect()
-    };
-    let (was, now) = (around(before), around(after));
-    let moved: Vec<&(String, String)> =
-        now.difference(&was).filter(|gate| held.contains_key(*gate)).collect();
-    assert!(moved.iter().all(|gate| now.contains(*gate)), "a moved gate is around it now");
-    assert!(moved.iter().all(|gate| !was.contains(*gate)), "a moved gate was not around it");
+    assert_eq!(before.spot.path, after.spot.path, "a kept test stands in the same file");
+    assert!(
+        after.file_gates.iter().all(|gate| after.required_gates.contains(gate)),
+        "a test's own file gates stand around it on every route"
+    );
+    let moved = after.required_gates.difference(&before.required_gates);
     moved
-        .iter()
+        .filter(|gate| held.contains_key(*gate))
         .map(|(_, predicate)| {
             let message = format!(
                 "the test `{identity}` now stands under the gate `{predicate}`, which was not \
-                 around it on the base: a gate or a module declaration moved onto it, and a skip \
-                 under a `cfg` predicate needs the `changes-tests` label (ADR-20261202-1021, \
-                 point 4)"
+                 around it on the base: a gate moved onto it, or a module declaration that \
+                 reached it without the gate moved or is gone, and a skip under a `cfg` predicate \
+                 needs the `changes-tests` label (ADR-20261202-1021, point 4)"
             );
             finding(&after.spot, message)
         })
