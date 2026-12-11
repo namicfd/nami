@@ -519,8 +519,9 @@ are allocated at init, and writing a step does not allocate.
   - `Solver::init`, which validates, allocates every pool and register, sets the initial
     conditions and runs the per-block backstop on them;
   - `step`, which first runs the per-block backstop on the state it reads, takes the CFL time
-    step from it, then runs the integrator table over the phases of ADR-0038: per stage and
-    block, ghost fill, fluxes per active direction, then the register combination and update;
+    step from it, then runs the integrator table over the phases of ADR-0038: per stage, ghost
+    fill, fluxes per active direction, then the register combination and update, each phase
+    over every block before the next phase starts;
   - the CFL time step, with the last step shortened to end exactly.
 - The kernels assert, in release builds too, that every row they write is finite: the
   reconstruction, the register combination and the update. So a value that a step makes
