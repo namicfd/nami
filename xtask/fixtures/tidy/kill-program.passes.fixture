@@ -1,0 +1,25 @@
+// path: xtask/tests/example.rs
+//! A test that ends processes by a call or the shell's built-in, and only mentions `kill` in
+//! text that runs no `kill` program.
+
+use std::process::Command;
+
+/// A workflow step that mentions `kill` among other text, which runs nothing here.
+const STEP: &str = "run: kill -0 1";
+
+/// A stand-in for a hung tool, which stops itself with the shell's built-in.
+const HUNG: &str = "#!/bin/sh\nkill -STOP $$\n";
+
+// Goal: a child is ended with `Child::kill`, the shell's built-in stops a stand-in, and a
+// program whose name only holds `kill` is no `kill`.
+#[test]
+fn ends_a_child_by_a_call() {
+    let mut child = Command::new("/bin/sleep").arg("60").spawn().expect("sleep starts");
+    child.kill().expect("the child is killed");
+    assert!(!child.wait().expect("sleep ends").success(), "the child was killed");
+    let skill = Command::new(String::from("skill")).arg("--version").status();
+    assert!(skill.is_ok() || skill.is_err(), "the program is looked up");
+    let mut stopped = Command::new("/bin/sh").args(["-c", "kill -STOP $$"]).spawn().expect("sh");
+    stopped.kill().expect("the stopped shell is killed");
+    assert!(STEP.len() + HUNG.len() > 0, "the texts are set");
+}

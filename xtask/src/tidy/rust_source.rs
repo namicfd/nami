@@ -168,6 +168,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     visitor.violations.extend(tokens::assertion_shapes(path, &file));
     visitor.violations.extend(tokens::platform_conditions(path, text));
     visitor.violations.extend(tokens::host_programs(path, text));
+    visitor.violations.extend(kill_programs(&visitor, text));
     visitor.violations.extend(float_literal_forms(&visitor, text));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
@@ -2655,6 +2656,66 @@ fn first_string(arguments: &proc_macro2::Group) -> String {
     } else {
         String::new()
     }
+}
+
+/// Reports each string or byte string literal in `text`, the file that `visitor` checks, whose
+/// value is exactly the name of the `kill` program, plain or raw, at its line, wherever it
+/// stands: an argument of `Command::new`, of a helper that runs the program it is given, of
+/// `.arg`, or a constant's value. So neither a helper in another file, a constant nor an alias
+/// of `Command` hides the program. A process group is killed by
+/// `rustix::process::kill_process_group`, never by a `kill` program, which the hermetic Bazel
+/// plan would have to pin (ADR-20261206-1448, point 3). A path such as `/bin/kill` is
+/// `host-program`'s. A literal that holds the name among other text, such as a script that
+/// runs the shell's built-in, is not reported: the built-in runs no program, and a group killed
+/// by it (`sh -c 'kill -KILL -<pgid>'`), which the ADR rejects too, is left to review. Every
+/// literal is read, those of doc attributes included: the lexer writes a doc comment as one
+/// (`///kill` is `#[doc = "kill"]`), so a doc comment whose whole text is the name is reported
+/// too. Text that does not tokenise yields nothing: the `parse` rule reports it.
+#[must_use]
+fn kill_programs(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
+    // Put together here, so that this file holds no such literal itself.
+    let program = concat!("ki", "ll");
+    let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
+        return Vec::new();
+    };
+    let mut lines: Vec<usize> = Vec::new();
+    for tree in tokens::sequences(stream).iter().flatten() {
+        let TokenTree::Literal(literal) = tree else {
+            continue;
+        };
+        let parsed = syn::Lit::new(literal.clone());
+        let names_program = if let syn::Lit::Str(value) = &parsed {
+            value.value() == program
+        } else if let syn::Lit::ByteStr(value) = &parsed {
+            value.value() == program.as_bytes()
+        } else {
+            false
+        };
+        if names_program {
+            lines.push(literal.span().start().line);
+        }
+    }
+    lines.sort_unstable();
+    let line_count = text.lines().count();
+    assert!(lines.iter().all(|line| (1..=line_count).contains(line)), "lines lie in the file");
+    // A literal starts at its quote, or at the comment that the lexer writes as a doc attribute.
+    let starts_literal = |line: &usize| {
+        let found = line.checked_sub(1).and_then(|index| text.lines().nth(index));
+        found.is_some_and(|row| row.contains('"') || row.contains("//") || row.contains("/*"))
+    };
+    assert!(lines.iter().all(starts_literal), "each line holds a quote or a doc comment");
+    lines
+        .into_iter()
+        .map(|start| {
+            let line = u32::try_from(start).expect("source files have fewer than 2^32 lines");
+            let message = "this string names the `kill` program, which the hermetic Bazel build \
+                           would have to pin; kill a process group with \
+                           `rustix::process::kill_process_group`, as `hook::kill_process_group` \
+                           in `xtask/src/hook.rs` does, and one child with `Child::kill` \
+                           (ADR-20261206-1448, point 3)";
+            Violation::new(visitor.path, line, "kill-program", message)
+        })
+        .collect()
 }
 
 /// The start, as line and column, of each `env!("OUT_DIR")` or `option_env!("OUT_DIR")` in
