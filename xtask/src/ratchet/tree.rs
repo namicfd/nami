@@ -933,6 +933,81 @@ mod tests {
         assert_eq!(content, b"othervalid", "both entries' bytes, the smaller first");
     }
 
+    /// The fingerprint of a fresh scratch tree that holds `files` and `links` at its root, each
+    /// a name with its text or target.
+    fn fingerprint_of(files: &[(&str, &str)], links: &[(&str, &str)]) -> String {
+        let tree = Temporary::new("ratchet-fingerprint");
+        for (name, text) in files {
+            tree.write(name, text);
+        }
+        for (name, target) in links {
+            unix::fs::symlink(target, tree.root().join(name)).unwrap();
+        }
+        let (fingerprint, linked) = super::fingerprint(tree.root()).unwrap();
+        assert_eq!(linked.len(), links.len(), "the fingerprint lists every link");
+        fingerprint
+    }
+
+    // Goal: trees that differ have different fingerprints, even where their names and bytes, run
+    // together, read the same: a file's name counts as well as its text, a link's target counts,
+    // a kind byte ends each name, and a terminator ends each entry. A directory that cannot be
+    // read is an error, never an empty directory.
+    #[test]
+    fn the_fingerprint_tells_trees_apart() {
+        use std::io::ErrorKind;
+        use std::os::unix::fs::PermissionsExt;
+        let named = fingerprint_of(&[("a.rs", "x")], &[]);
+        assert_ne!(named, fingerprint_of(&[("b.rs", "x")], &[]), "the name counts");
+        assert_ne!(named, fingerprint_of(&[("a.rs", "y")], &[]), "the text counts");
+        let joined = fingerprint_of(&[("a", "bc")], &[]);
+        assert_ne!(joined, fingerprint_of(&[("ab", "c")], &[]), "a file's kind ends its name");
+        let linked = fingerprint_of(&[], &[("a", "bc")]);
+        assert_ne!(linked, fingerprint_of(&[], &[("ab", "c")]), "a link's kind ends its name");
+        assert_ne!(linked, fingerprint_of(&[], &[("a", "bd")]), "the target counts");
+        let two = fingerprint_of(&[("a", "x"), ("b", "y")], &[]);
+        assert_ne!(two, fingerprint_of(&[("a", "xb\0y")], &[]), "a terminator ends each entry");
+        let tree = Temporary::new("ratchet-fingerprint-unreadable");
+        tree.write("sealed/a.rs", "x");
+        let sealed = tree.root().join("sealed");
+        fs::set_permissions(&sealed, Permissions::from_mode(0o000)).unwrap();
+        let read = super::fingerprint(tree.root());
+        fs::set_permissions(&sealed, Permissions::from_mode(0o755)).unwrap();
+        let error = read.expect_err("an unreadable directory is an error");
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{error}");
+    }
+
+    // Goal: a refused path's reason counts in the fingerprint, and a kind byte ends its name: a
+    // name that is not valid UTF-8 and the valid rule path that spells its escape, refused with
+    // one key and the same bytes, differ; so do a refused name and a file whose name runs on
+    // with that reason and whose text is the rest of the refused file's. Where the file system
+    // refuses the name (macOS), no tree holds one, and the fingerprint has nothing to tell apart.
+    #[test]
+    fn a_refused_path_s_reason_counts_in_the_fingerprint() {
+        use std::os::unix::ffi::OsStrExt;
+        let odd = Temporary::new("ratchet-fingerprint-odd");
+        odd.write("lints/src/lib.rs", "kept");
+        let named = odd.root().join("lints/src").join(OsStr::from_bytes(b"\xff.rs"));
+        if !write_odd(&named, "t") {
+            return;
+        }
+        let spelled = Temporary::new("ratchet-fingerprint-spelled");
+        spelled.write("lints/src/lib.rs", "kept");
+        spelled.write("lints/src/\\xff.rs", "t");
+        let refusals =
+            [super::refused(odd.root()).unwrap(), super::refused(spelled.root()).unwrap()];
+        assert_eq!(refusals[0][0].0, refusals[1][0].0, "one key: {refusals:?}");
+        assert_eq!(refusals[0][0].1, "is not valid UTF-8", "{refusals:?}");
+        assert_ne!(refusals[0][0].1, refusals[1][0].1, "two reasons: {refusals:?}");
+        let fingerprints =
+            [odd.root(), spelled.root()].map(|root| super::fingerprint(root).unwrap().0);
+        assert_ne!(fingerprints[0], fingerprints[1], "the reason counts");
+        let at_root = Temporary::new("ratchet-fingerprint-odd-root");
+        assert!(write_odd(&at_root.root().join(OsStr::from_bytes(b"\xff.rs")), "\0z"), "held");
+        let refused = super::fingerprint(at_root.root()).unwrap().0;
+        let run_on = fingerprint_of(&[("\\xff.rsis not valid UTF-8", "z")], &[]);
+        assert_ne!(refused, run_on, "a refused path's kind ends its name");
+    }
+
     // Goal: a path counts as changed when its content differs, when it exists on one side
     // only, or when a file became a link; equal files do not count.
     #[test]

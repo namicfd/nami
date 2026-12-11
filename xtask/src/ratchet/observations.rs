@@ -315,4 +315,52 @@ mod tests {
         let empty = Scratch::new("ratchet-fingerprint-none");
         assert!(corpus_fingerprint(empty.root()).is_err());
     }
+
+    /// The corpus fingerprint of a fresh base that holds one lint UI file and the tidy fixtures
+    /// `fixtures`, each a name with its text, written in that order.
+    fn fingerprint_of(fixtures: &[(&str, &str)]) -> String {
+        let scratch = Scratch::new("ratchet-fingerprint-of");
+        scratch.write("lints/ui/main.rs", "fn main() {}");
+        for (name, text) in fixtures {
+            scratch.write(&format!("xtask/fixtures/tidy/{name}"), text);
+        }
+        let (fingerprint, files) = corpus_fingerprint(scratch.root()).unwrap();
+        assert_eq!(files, u32::try_from(fixtures.len()).unwrap() + 1, "every file counts");
+        fingerprint
+    }
+
+    // Goal: corpora that differ have different fingerprints, even where their names and bytes,
+    // run together, read the same: a file's name counts as well as its text, and a separator
+    // ends each name. The order in which a directory lists its files does not count, and the
+    // workspace cases count. A corpus file or a case directory that cannot be read is an error.
+    #[test]
+    fn the_corpus_fingerprint_tells_corpora_apart() {
+        use std::fs::{self, Permissions};
+        use std::os::unix::fs::PermissionsExt;
+        let named = fingerprint_of(&[("a.fires.fixture", "x")]);
+        assert_ne!(named, fingerprint_of(&[("b.fires.fixture", "x")]), "the name counts");
+        let joined = fingerprint_of(&[("a", "bc")]);
+        assert_ne!(joined, fingerprint_of(&[("ab", "c")]), "a separator ends each name");
+        let both = [("a", "x"), ("b", "y")];
+        let swapped = fingerprint_of(&[both[1], both[0]]);
+        assert_eq!(fingerprint_of(&both), swapped, "the listing order does not count");
+        let base = Scratch::new("ratchet-fingerprint-cases");
+        base.write("lints/ui/main.rs", "fn main() {}");
+        base.write("xtask/fixtures/tidy/a", "x");
+        let (without, files) = corpus_fingerprint(base.root()).unwrap();
+        base.write("xtask/fixtures/workspace/rules-doc/a.fires.fixture", "==> x <==\n");
+        let (with, more) = corpus_fingerprint(base.root()).unwrap();
+        assert_ne!(with, without, "the workspace cases count");
+        assert_eq!(more, files + 1, "a case is a file of the corpus");
+        let sealed = base.root().join("xtask/fixtures/tidy/a");
+        fs::set_permissions(&sealed, Permissions::from_mode(0o000)).unwrap();
+        let read = corpus_fingerprint(base.root());
+        fs::set_permissions(&sealed, Permissions::from_mode(0o644)).unwrap();
+        let error = read.expect_err("an unreadable fixture is an error");
+        assert!(error.starts_with("cannot read xtask/fixtures/tidy/a: "), "{error}");
+        fs::remove_dir_all(base.root().join("xtask/fixtures/workspace")).unwrap();
+        base.write("xtask/fixtures/workspace", "a file where the directory belongs\n");
+        let cases = corpus_fingerprint(base.root()).expect_err("the cases cannot be listed");
+        assert_eq!(cases, "the base's xtask/fixtures/workspace is not a directory");
+    }
 }
