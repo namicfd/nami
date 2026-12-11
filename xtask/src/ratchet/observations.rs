@@ -363,10 +363,11 @@ mod tests {
     }
 
     // Goal: the corpus fingerprint hashes the tidy fixtures, then the lint UI files, each
-    // directory's files sorted by name, whatever order the directory lists them in. The fixtures
-    // are written in a scrambled order, so that the listing is not sorted where it follows the
-    // order of creation, newest first (tmpfs) or oldest first, nor where it follows a hash of
-    // the name (ext4). Method: compute the expected fingerprint from the sorted files.
+    // directory's files sorted by name, whatever order the directory lists them in. Twelve
+    // fixtures are written in a scrambled order, so that the listing is unsorted where it
+    // follows the order of creation, newest first (tmpfs) or oldest first, and, but for a 1 in
+    // 12! chance, where it follows a seeded hash of the name (ext4). Method: compute the
+    // expected fingerprint from the sorted files.
     #[test]
     fn the_corpus_fingerprint_hashes_the_files_in_sorted_order() {
         let scratch = Scratch::new("ratchet-fingerprint-sorted");
