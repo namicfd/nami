@@ -1679,9 +1679,10 @@ mod tests {
     }
 
     // Goal: a run waits its deadline in polls, exactly, a child that ended by then is not
-    // killed, and a kill with no polls left to reap the child says so. Method: no clock: a
+    // killed, the reap polls while the budget has polls left, a kill with none left to reap the
+    // child says so, and the message's seconds count the deadline's polls. Method: no clock: a
     // child that has already ended answers the first poll, and a blocked one gets no polls
-    // beyond its deadline.
+    // beyond its budget, polled with no sleep between.
     #[test]
     fn the_deadline_is_counted_in_polls() {
         use std::time::Duration;
@@ -1697,14 +1698,24 @@ mod tests {
             assert_eq!(waited, Ok(status), "an ended child is not killed: deadline {deadline}");
             assert_eq!(budget.polls_left, 3 - polls, "the polls of deadline {deadline}");
         }
+        // The seconds in the message count the deadline's polls of 20 ms, whatever the interval:
+        // 999 polls are 19.98 seconds, which the message rounds down to 19.
         let mut leader = blocked_read(in_own_process_group(&mut Command::new("sh")));
-        let mut budget = Budget { polls_left: 2 };
-        let waited = wait_within(&mut leader, &mut budget, 2, interval);
+        let mut budget = Budget { polls_left: 999 };
+        let waited = wait_within(&mut leader, &mut budget, 999, Duration::ZERO);
         let error = waited.expect_err("only a kill ends the child");
+        assert!(error.starts_with("did not finish within 19 seconds and was killed"), "{error}");
         assert!(error.ends_with("(it did not end after the kill)"), "no reap is left: {error}");
         assert_eq!(budget.polls_left, 0, "the deadline took the whole budget");
         let killed = leader.wait().expect("the killed child is reaped");
         assert_eq!(ExitStatusExt::signal(&killed), Some(9), "it was killed: {killed}");
+        let mut other = blocked_read(in_own_process_group(&mut Command::new("sh")));
+        let mut one_reap = Budget { polls_left: 3 };
+        let reaped = wait_within(&mut other, &mut one_reap, 2, Duration::ZERO);
+        assert!(reaped.is_err(), "only a kill ends the child: {reaped:?}");
+        assert_eq!(one_reap.polls_left, 0, "the reap took the one poll left: {one_reap:?}");
+        let ended_by = other.wait().expect("the killed child is reaped");
+        assert_eq!(ExitStatusExt::signal(&ended_by), Some(9), "it was killed: {ended_by}");
     }
 
     // Goal: a child that leads no process group of its own is still killed, and the failed
