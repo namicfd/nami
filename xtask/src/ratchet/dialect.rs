@@ -76,7 +76,7 @@ pub(crate) fn identifiers(stream: TokenStream) -> Vec<proc_macro2::Ident> {
             TokenTree::Punct(_) | TokenTree::Literal(_) => {}
         }
     }
-    panic!("a file has more than {TOKENS_MAX} token trees");
+    panic!("a file has {TOKENS_MAX} or more token trees");
 }
 
 /// Every string literal in `stream`, macro bodies included, by value, and the value of every
@@ -100,7 +100,7 @@ fn string_literals(stream: TokenStream) -> Vec<String> {
             pending.push(inner);
         }
     }
-    panic!("a file has more than {TOKENS_MAX} token sequences");
+    panic!("a file has {TOKENS_MAX} or more token sequences");
 }
 
 /// True if the group at `index` of `sequence` is the body of `concat!`.
@@ -241,6 +241,7 @@ fn without_tests(relative: &str, text: &str) -> Result<TokenStream, String> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::iter;
 
     use super::{check_head, lints, registry, rules};
     use crate::ratchet;
@@ -366,6 +367,42 @@ mod tests {
         assert_eq!(check_head(&root), Ok(()));
     }
 
+    // Goal: a head gives no verdict, with a reason that names the file and what is wrong with it,
+    // when its registry or a rule module is outside the dialect or is not a file, and one that
+    // names the library's directory when its lint library is outside the dialect.
+    #[test]
+    fn a_head_outside_the_dialect_gives_no_verdict() {
+        let registry_path = super::super::source::REGISTRY;
+        let marked_registry = Scratch::new("ratchet-dialect-head");
+        let table = "pub const PATH_BANS: &[PathBan] = &[PathBan {";
+        let marked = "pub const PATH_BANS: &[PathBan] = &[#[cfg(test)] PathBan {";
+        marked_registry.write(registry_path, &replaced(&real(registry_path), table, marked));
+        let registry_directory = Scratch::new("ratchet-dialect-head");
+        registry_directory.write(&format!("{registry_path}/inside.rs"), "");
+        let stray_lint = Scratch::new("ratchet-dialect-head");
+        stray_lint.write("lints/src/stray.rs", "");
+        let module_path = "xtask/src/tidy/docs.rs";
+        let binding_module = Scratch::new("ratchet-dialect-head");
+        binding_module.write(module_path, "fn a() { let PATH_BANS = 1; }\n");
+        let module_directory = Scratch::new("ratchet-dialect-head");
+        module_directory.write(&format!("{module_path}/inside.rs"), "");
+        let not_a_file = "is not a regular file";
+        let heads = [
+            (&marked_registry, registry_path, "a row of `PATH_BANS` that is not a plain"),
+            (&registry_directory, registry_path, not_a_file),
+            (&stray_lint, "lints/src/", "Rust files without `lib.rs`"),
+            (&binding_module, module_path, "a binding named `PATH_BANS`"),
+            (&module_directory, module_path, not_a_file),
+        ];
+        for (head, named, reason) in heads {
+            let Err(refused) = check_head(head.root()) else {
+                panic!("the head {} gives no verdict", head.root().display());
+            };
+            assert!(refused.starts_with(named), "{refused}");
+            assert!(refused.contains(reason), "{refused}");
+        }
+    }
+
     // Goal: each of these ways to hide a loosening in the registry's tables, and its neighbours,
     // gives no verdict: an attribute inside a table, a variant path that is not `Enum::Variant`, a
     // computed value. A change outside the tables is in the dialect: it makes the diff an edit
@@ -416,6 +453,40 @@ mod tests {
         for (index, probe) in probes.iter().enumerate() {
             let verdict = registry::check(probe);
             assert!(verdict.is_err(), "probe {index} must give no verdict");
+        }
+    }
+
+    // Goal: each value outside the registry's dialect gives no verdict with its own reason: a
+    // computed value, a list with an element that is not a string literal, a reference to
+    // something other than a list, and a name that is not `Enum::Variant`.
+    #[test]
+    fn registry_values_outside_the_dialect_give_their_reason() {
+        let base = real(super::super::source::REGISTRY);
+        let segment = "    segment: \"libm\",";
+        let allowed = "    allowed: &[\"crates/kernels/src/math.rs\"],";
+        let probes = [
+            (
+                segment,
+                "    segment: concat!(\"li\", \"bm\"),",
+                "a value that is not a plain string literal, a list of them or an enum variant",
+            ),
+            (
+                allowed,
+                "    allowed: &[\"crates/kernels/src/math.rs\", concat!(\"a\", \"b\")],",
+                "a list element that is not a string literal",
+            ),
+            (allowed, "    allowed: &ALLOWED,", "not written as `&[..]`"),
+            (
+                "    scope: BanScope::Everywhere,\n    message: \"direct use of `libm`",
+                "    scope: Everywhere,\n    message: \"direct use of `libm`",
+                "a name that is not `Enum::Variant` of a known enum",
+            ),
+        ];
+        for (from, target, reason) in probes {
+            let Err(refused) = registry::check(&replaced(&base, from, target)) else {
+                panic!("`{target}` gives no verdict");
+            };
+            assert!(refused.contains(reason), "{target}: {refused}");
         }
     }
 
@@ -709,6 +780,39 @@ mod tests {
         assert!(uncompiled.contains("does not declare"), "{uncompiled}");
     }
 
+    // Goal: each lint declaration outside the literal form gives no verdict with its reason: an
+    // attribute on the declaring macro, an attribute other than a doc comment inside it, a `#`
+    // that starts no attribute, no `pub`, a missing comma after the name or the level, a level
+    // that is not a name, and an unknown level.
+    #[test]
+    fn lint_declaration_forms_give_their_reason() {
+        let first = "dylint_linting::dylint_library!();\n\ndylint_linting::declare_lint! {";
+        let name = "    pub NAMI_RECURSION,\n    Deny,";
+        let not_literal = "a lint declaration not in the form `pub NAME, Level, \"description\"`";
+        let probes = [
+            (
+                first,
+                "dylint_linting::dylint_library!();\n\n#[cfg(any())]\n\
+                 dylint_linting::declare_lint! {",
+                "an attribute on a lint declaration",
+            ),
+            (name, "    #[cfg(any())]\n    pub NAMI_RECURSION,\n    Deny,", not_literal),
+            (name, "    # pub NAMI_RECURSION,\n    Deny,", not_literal),
+            (name, "    NAMI_RECURSION,\n    Deny,", not_literal),
+            (name, "    pub NAMI_RECURSION\n    Deny,", not_literal),
+            (name, "    pub NAMI_RECURSION,\n    \"Deny\",", not_literal),
+            (name, "    pub NAMI_RECURSION,\n    Deny", not_literal),
+            (name, "    pub NAMI_RECURSION,\n    Denied,", not_literal),
+        ];
+        for (old, new, reason) in probes {
+            let probe = library_with("ratchet-lints-reason", &[], |text| replaced(text, old, new));
+            let Err(refused) = probe else {
+                panic!("`{new}` gives no verdict");
+            };
+            assert!(refused.contains(reason), "{new}: {refused}");
+        }
+    }
+
     // Goal: in a module file of the lint library, each form outside the dialect gives no
     // verdict with its own reason: a `#[cfg(test)]` that is not on `mod tests`, a declaration
     // below the top, a file module outside `lib.rs`, an `include` inside a macro, and a binding
@@ -748,5 +852,53 @@ mod tests {
         };
         assert!(refused.starts_with("lints/src/deep.rs does not parse: "), "{refused}");
         assert!(refused.contains("levels deep, more than the 512"), "{refused}");
+    }
+
+    // Goal: a path is written back with its leading `::`, which makes it another path.
+    #[test]
+    fn a_path_keeps_its_leading_colons() {
+        let absolute: syn::Path = syn::parse_quote!(::syn::visit::Visit);
+        let relative: syn::Path = syn::parse_quote!(syn::visit::Visit);
+        assert_eq!(super::path_text(&absolute), "::syn::visit::Visit");
+        assert_eq!(super::path_text(&relative), "syn::visit::Visit");
+    }
+
+    // Goal: a file of one token tree fewer than the bound is read whole: the walk needs one pass
+    // per tree and one more to find the stack empty, and has exactly that many.
+    #[test]
+    fn identifiers_reads_a_file_just_within_the_bound() {
+        let last = proc_macro2::Ident::new("last", proc_macro2::Span::call_site());
+        let filler = proc_macro2::TokenTree::Punct(proc_macro2::Punct::new(
+            ';',
+            proc_macro2::Spacing::Alone,
+        ));
+        let fillers = usize::try_from(super::TOKENS_MAX - 2).expect("the bound fits a usize");
+        let stream: proc_macro2::TokenStream =
+            iter::repeat_n(filler, fillers).chain([proc_macro2::TokenTree::Ident(last)]).collect();
+        let found = super::identifiers(stream);
+        let names: Vec<String> = found.iter().map(ToString::to_string).collect();
+        assert_eq!(names, ["last"], "the walk reaches the last tree");
+    }
+
+    // Goal: a file of as many token trees as the bound is refused: its walk needs one pass more
+    // than the bound allows.
+    #[test]
+    #[should_panic(expected = "a file has 2000000 or more token trees")]
+    fn identifiers_refuses_a_file_at_the_bound() {
+        let filler = proc_macro2::TokenTree::Punct(proc_macro2::Punct::new(
+            ';',
+            proc_macro2::Spacing::Alone,
+        ));
+        let trees = usize::try_from(super::TOKENS_MAX).expect("the bound fits a usize");
+        let _found = super::identifiers(iter::repeat_n(filler, trees).collect());
+    }
+
+    // Goal: identifiers come in the order they are written, those inside a group in their place.
+    #[test]
+    fn identifiers_come_in_written_order() {
+        let stream: proc_macro2::TokenStream = "a (b, [c d]) e".parse().expect("the text lexes");
+        let names: Vec<String> =
+            super::identifiers(stream).iter().map(ToString::to_string).collect();
+        assert_eq!(names, ["a", "b", "c", "d", "e"]);
     }
 }
