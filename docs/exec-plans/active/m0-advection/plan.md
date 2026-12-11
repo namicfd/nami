@@ -64,8 +64,9 @@ benchmark. M0 sets no speed target; the Athena++ comparison starts with Euler (M
 - ADR-0004 and ADR-0043, as amended by ADR-20261211-1515: assertions. Per-face and per-cell
   checks inside hot loops are `debug_assert!`, so they do not run in the `release` profile. There,
   their finiteness checks are backed by the kernels' per-row assertions: each kernel that writes a
-  row of face states or state asserts, once it has written the row, that the row is finite; the
-  LLF flux also asserts per face, through `math::max`, that the fan's bounds are finite. The
+  row of face states or state asserts, once it has written the row, that the row is finite. The
+  exception is `math::max`, which the LLF flux calls per face and which asserts with `assert!`
+  that the fan's bounds are finite. The
   checks of the fan's ordering and speed bound have no counterpart in `release` (#832), and the
   per-cell positivity checks have only the update's once-per-row assertions on Δt and the row's
   first cell. The per-block backstop checks the state that comes from outside a step (the
