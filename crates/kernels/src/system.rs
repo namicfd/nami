@@ -14,7 +14,9 @@
 //! `docs/ARCHITECTURE.md`, § 4(b) and § 7.4).
 //!
 //! The functions of a system are called once per face or per cell in loops over a row, so their
-//! checks are `debug_assert!`, backed by the per-block backstop (ADR-0004, ADR-0043).
+//! checks are `debug_assert!`. In release builds the row kernels' per-row finiteness assertions
+//! back them, with the per-block backstop on the state from outside a step (ADR-0004; ADR-0043,
+//! as ADR-20261211-1421 reads it).
 
 use core::ops::{Add, Mul, Sub};
 
