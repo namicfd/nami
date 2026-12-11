@@ -549,9 +549,9 @@ checkpoint and restarts gives the same bits as one that does not stop.
 
 This task owns `crates/solver/src/output.rs` and `crates/solver/src/time_loop.rs` as well:
 recording `--allow-different-build` needs a header field, and restoring a checkpoint sets the
-solver's time, step count and state. It also fixed #553, which `m0-output` left open: each
-`block` line of the output header gives the global index of the block's first interior cell along
-x, y and z, so `FORMAT_VERSION` is 2. Whether `determinism-hash` hashes the interior cells in
+solver's time, step count and state. Issue #553, which `m0-output` left open, was done in this
+task: each `block` line of the output header gives the global index of the block's first
+interior cell along x, y and z, so `FORMAT_VERSION` is 2. Whether `determinism-hash` hashes the interior cells in
 global order or the raw bits is left to that task.
 
 ### m0-wire-references
