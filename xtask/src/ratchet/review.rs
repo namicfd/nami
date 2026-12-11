@@ -1203,11 +1203,12 @@ mod tests {
     // skipping deleted accounts; a login whose type disagrees with its `[bot]` is an error.
     #[test]
     fn reviews_are_read() {
-        let text = "{\"id\":1,\"user\":{\"login\":\"nami-reviewer[bot]\",\"type\":\"Bot\"},\
+        // The deleted account comes first, so that the reviews after it must still be read.
+        let text = "{\"user\":null,\"commit_id\":\"def\"}\n\
+                    {\"id\":1,\"user\":{\"login\":\"nami-reviewer[bot]\",\"type\":\"Bot\"},\
                     \"commit_id\":\"abc\",\"state\":\"COMMENTED\"}\n\
                     {\"id\":2,\"user\":{\"login\":\"nami-reviewer\",\"type\":\"User\"},\
-                    \"commit_id\":\"abc\",\"state\":\"APPROVED\"}\n\
-                    {\"user\":null,\"commit_id\":\"def\"}\n";
+                    \"commit_id\":\"abc\",\"state\":\"APPROVED\"}\n";
         assert_eq!(
             reviews_from(text).unwrap(),
             [
@@ -1270,11 +1271,11 @@ case "$*" in
         user='"user":{"login":"nami-reviewer[bot]","type":"Bot"}'
         echo "{\"id\":3,$user,\"commit_id\":\"abc\",\"state\":\"COMMENTED\"}" ;;
     *issues/7/events*) echo "3 changes_requested" ;;
-    *n=7\ -f\ c=UDI*)
+    *-F\ n=7\ -f\ c=UDI*)
         thread='{"isResolved":false,"path":"b.rs","resolvedBy":null,"comments":{"nodes":[]}}'
         threads="{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[$thread]}"
         echo "{\"data\":{\"repository\":{\"pullRequest\":{\"reviewThreads\":$threads}}}}" ;;
-    *n=7)
+    *-F\ n=7)
         thread='{"isResolved":false,"path":"a.rs","resolvedBy":null,"comments":{"nodes":[]}}'
         threads="{\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"UDI\"},\"nodes\":[$thread]}"
         echo "{\"data\":{\"repository\":{\"pullRequest\":{\"reviewThreads\":$threads}}}}" ;;
@@ -1319,6 +1320,21 @@ esac
         assert!(failed.contains("HTTP 404"), "{failed}");
         assert!(failed.contains("GH_TOKEN"), "{failed}");
         assert!(github.threads(9, None).is_err(), "a failed query");
+        assert!(github.dismissed(9).is_err(), "failed events are an error, not no dismissals");
+    }
+
+    // Goal: a gate prints its pull request, judged commit and reviewer, and leaves out the
+    // reviews, which have no `Debug`.
+    #[test]
+    fn gates_are_printed() {
+        let fixed = fixed(vec![], vec![]);
+        let owners = Trust::from_codeowners(CODEOWNERS);
+        let gate =
+            Gate { reviews: &fixed, pull: 7, judged: "b", reviewer: REVIEWER_APP, owners: &owners };
+        assert_eq!(
+            format!("{gate:?}"),
+            format!("Gate {{ pull: 7, judged: \"b\", reviewer: \"{REVIEWER_APP}\", .. }}")
+        );
     }
 
     // Goal: only a code owner's approval of the head counts, by each owner's latest decision: not
