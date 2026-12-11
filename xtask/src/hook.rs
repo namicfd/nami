@@ -1750,9 +1750,10 @@ mod tests {
         assert!(!status.success(), "the child was killed: {status}");
     }
 
-    // Goal: a bounded run reads its input from a file, reports the exit code with stdout and
-    // stderr apart, and a check that cannot start, is ended by a signal or outlives its deadline
-    // as one that could not run, never as an exit code. Method: no case depends on the clock.
+    // Goal: a bounded run reads its input from a file, keeps its logs beside `log`, reports the
+    // exit code with stdout and stderr apart, and a check that cannot start, is ended by a
+    // signal or outlives its deadline, or whose logs cannot be created, as one that could not
+    // run, never as an exit code. Method: no case depends on the clock.
     // A case that ends by itself gets the gate's whole budget; the one that must be killed
     // stops itself with the shell's built-in `kill -STOP $$`, so it cannot end by itself.
     #[test]
@@ -1805,7 +1806,9 @@ mod tests {
         assert!(unlogged.starts_with("cannot create "), "no log for stderr: {unlogged}");
     }
 
-    // Goal: a Bazel gate that cannot start says which gate it was.
+    // Goal: a Bazel gate that cannot start says which gate it was. Method: a scratch root has
+    // no `bazel/check.sh`, so the gate's program cannot start, and the error starts with the
+    // gate's name.
     #[test]
     fn a_bazel_gate_that_cannot_start_names_itself() {
         let scratch = Scratch::new("hook-bazel-gate");
