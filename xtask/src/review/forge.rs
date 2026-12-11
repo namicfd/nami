@@ -736,9 +736,10 @@ mod tests {
         assert!(pull_from_json(&parse(&no_draft).unwrap()).is_err());
     }
 
-    // Goal: a pull request's body is read when it has one, and each field the commands need is
-    // an error when it is missing or has another type: the author's login and kind, the
-    // state, the title, the body, the head's and the base's commit, branch and repository.
+    // Goal: a pull request's body is read when it has one, and a body that is not a string is
+    // an error, as is each other field the commands need when it is missing: the author's
+    // login and kind, the state, the title, the head's and the base's commit, branch and
+    // repository.
     #[test]
     fn a_pull_without_a_field_is_an_error() {
         let read = |answer: &str| pull_from_json(&parse(answer).unwrap());
@@ -865,7 +866,8 @@ mod tests {
     }
 
     // Goal: a thread's first comment counts as edited by another only when someone other
-    // than the reviewer app edited it, who is named; with no editor, it does not.
+    // than the reviewer app edited it, who is named; with no editor, or the app itself as the
+    // editor, it does not.
     #[test]
     fn a_first_comment_edited_by_another_is_marked() {
         let read = |editor: &str| {
@@ -875,6 +877,8 @@ mod tests {
         let unedited = read("null");
         assert!(!unedited[0].body_edited_by_other, "its first comment has no editor");
         assert_eq!(unedited[0].body_editor, None);
+        let by_itself = read(r#"{"__typename": "Bot", "login": "nami-reviewer"}"#);
+        assert!(!by_itself[0].body_edited_by_other, "the reviewer app edited it itself");
         let edited = read(r#"{"__typename": "User", "login": "owner"}"#);
         assert!(edited[0].body_edited_by_other, "the owner edited its first comment");
         assert_eq!(edited[0].body_editor.as_deref(), Some("owner"));
