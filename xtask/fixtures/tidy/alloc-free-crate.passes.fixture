@@ -1,0 +1,14 @@
+// path: crates/kernels/src/example.rs
+//! `alloc` that is no path into the `alloc` crate: this comment (`alloc::vec::Vec`), a
+//! string, a lone identifier, and `core::alloc`, whose leading segment is `core`.
+
+use core::alloc::Layout;
+
+/// The layout of one cell, which allocates nothing: `alloc::boxed::Box` is not used here.
+fn cell_layout() -> Layout {
+    Layout::new::<f64>()
+}
+
+fn check_count(alloc: u32) {
+    assert!(alloc > 0, "alloc::vec::Vec is not used: the count is positive");
+}

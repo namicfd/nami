@@ -680,6 +680,22 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0006, ADR-20261204-1926",
     },
     Rule {
+        identifier: "extern-crate-std",
+        kind: RuleKind::Source,
+        summary: "No `extern crate std` in `crates/kernels` or `crates/base`, which are \
+                  `no_std`.",
+        detail: "On the host a `#![no_std]` crate still builds `extern crate std;`, and then \
+                 `std::vec::Vec` allocates in the library; only CI's bare-metal build \
+                 (`just bare-metal`) rejects it there. Reads every `extern crate` item of a \
+                 file under either crate, in nested modules and test code too, and reports \
+                 a crate name of `std` or `r#std`, so `extern crate std as other;` and \
+                 `extern crate r#std;` are reported. A `std::` path is not: test builds link \
+                 `std` without the declaration, and the library cannot name `std` without it. \
+                 It misses a declaration that a macro writes out, which only a macro's \
+                 expansion shows. `alloc-free-crate` covers `alloc` in the same crates.",
+        reference: "ADR-0003",
+    },
+    Rule {
         identifier: "file-kind",
         kind: RuleKind::Workspace,
         summary: "Every file of the tree has an extension or a name that \
@@ -1371,14 +1387,32 @@ pub struct MacroBan {
 }
 
 /// Banned leading path segments. Keep the rows sorted by id.
-pub const PATH_BANS: &[PathBan] = &[PathBan {
-    identifier: "direct-libm",
-    segment: "libm",
-    allowed: &["crates/kernels/src/math.rs"],
-    scope: BanScope::Everywhere,
-    message: "direct use of `libm`; call a wrapper in `kernels::math`, or add one there: the \
-              wrapper asserts the domain, so an invalid argument fails loudly (ADR-0005)",
-}];
+pub const PATH_BANS: &[PathBan] = &[
+    // Known limits of `alloc-free-crate`, which checks only the leading segment of a path:
+    // - it misses `extern crate alloc;` written out by a macro, whose tokens hold `alloc` with no
+    //   `::` after it, and the raw identifier `r#alloc`; both need a deliberate act;
+    // - it flags `alloc::Layout` after `use core::alloc;`, though that path is into `core`:
+    //   stricter than the rule, so write `core::alloc::Layout` in full instead.
+    PathBan {
+        identifier: "alloc-free-crate",
+        segment: "alloc",
+        allowed: &["crates/alloc-guard", "crates/mesh", "crates/reference", "crates/solver"],
+        scope: BanScope::NamiCrates,
+        message: "`alloc` in `kernels` or `base`, which are `no_std` without `alloc` so that the \
+                  kernels never allocate; take a slice or a fixed-size array from the caller, \
+                  and allocate in `Solver::init`. Every other crate under `crates/` is in this \
+                  ban's `allowed`, so a new crate that may allocate goes there too (ADR-0003, \
+                  point 1; the crate doc of `base`)",
+    },
+    PathBan {
+        identifier: "direct-libm",
+        segment: "libm",
+        allowed: &["crates/kernels/src/math.rs"],
+        scope: BanScope::Everywhere,
+        message: "direct use of `libm`; call a wrapper in `kernels::math`, or add one there: the \
+                  wrapper asserts the domain, so an invalid argument fails loudly (ADR-0005)",
+    },
+];
 
 /// Banned macros. Keep the rows sorted by id.
 pub const MACRO_BANS: &[MacroBan] = &[

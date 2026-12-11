@@ -1,0 +1,16 @@
+// path: crates/kernels/src/example.rs
+//! `std` with no `extern crate std`: this comment, a string, and a `std::` path in test code,
+//! whose build links `std` without the declaration.
+
+extern crate core;
+
+fn check_spread(spread: f64) {
+    assert!(spread > 0.0, "extern crate std is not declared: the spread is positive");
+}
+
+#[cfg(test)]
+mod tests {
+    fn largest(left: u32, right: u32) -> u32 {
+        std::cmp::max(left, right)
+    }
+}
