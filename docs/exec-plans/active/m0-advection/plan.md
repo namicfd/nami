@@ -516,15 +516,21 @@ are allocated at init, and writing a step does not allocate.
 - `solver::problem`: the `Problem` trait (initial conditions; user boundaries and sources later),
   and the combination type that names the extension points (ADR-0037).
 - `solver::time_loop`:
-  - `Solver::init`, which validates, allocates every pool and register and sets the initial
-    conditions;
-  - `step`, which runs the integrator table over the phases of ADR-0038: ghost fill, fluxes per
-    active direction, update, then the per-block backstop;
+  - `Solver::init`, which validates, allocates every pool and register, sets the initial
+    conditions and runs the per-block backstop on them;
+  - `step`, which first runs the per-block backstop on the state it reads, takes the CFL time
+    step from it, then runs the integrator table over the phases of ADR-0038: per stage and
+    block, ghost fill, fluxes per active direction, then the register combination and update;
   - the CFL time step, with the last step shortened to end exactly.
-- The per-block backstop is the only check on the state that stays on in release builds
-  (ADR-0004), so it has its own test: a block with one non-finite cell makes the step fail with
-  a message that names the block. The test also runs in the `release-checked` profile, which
-  `just check-full` uses.
+- The kernels assert, in release builds too, that every row they write is finite: the
+  reconstruction, the register combination and the update. So a value that a step makes
+  non-finite stops the run with a panic, and no backstop runs after the stages. The per-block
+  backstop checks the state that comes from outside a step: the initial conditions, and before
+  each step the state that a restart or a test may have set. It turns a value that is not finite
+  into an `InitError` or a `StepError` that names the block. It has its own test: a block with
+  one non-finite cell makes the step fail with a message that names the block, and initial
+  conditions with one make init fail. The test also runs in the `release-checked` profile, which
+  `just check-full` uses. The module doc of `crates/solver/src/time_loop.rs` gives the details.
 
 ### m0-cli
 
@@ -539,6 +545,13 @@ that drive the commands in process.
 build fields with the running build and refuses on any difference that affects bits.
 `--allow-different-build` overrides, and the output records it. Test: a run that stops at a
 checkpoint and restarts gives the same bits as one that does not stop.
+
+This task owns `crates/solver/src/output.rs` and `crates/solver/src/time_loop.rs` as well:
+recording `--allow-different-build` needs a header field, and restoring a checkpoint sets the
+solver's time, step count and state. It also fixed #553, which `m0-output` left open: each
+`block` line of the output header gives the global index of the block's first interior cell along
+x, y and z, so `FORMAT_VERSION` is 2. Whether `determinism-hash` hashes the interior cells in
+global order or the raw bits is left to that task.
 
 ### m0-wire-references
 
