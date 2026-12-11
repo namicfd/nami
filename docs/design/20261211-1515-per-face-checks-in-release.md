@@ -4,10 +4,11 @@
 - Deciders: maintainer
 - Amends: ADR-0043 (Consequences, what backs per-face checks), ADR-0004 (Consequences, what
   covers the per-cell checks in production)
-- Summary: Per-face checks are `debug_assert!`, so they do not run in the `release` profile.
-  There, their finiteness checks are backed by the kernels' per-row finiteness assertions and
-  `math::max`'s per-face ones, not by the per-block backstop, and the checks of the fan's
-  ordering and speed bound have no counterpart (#832). The rules are unchanged.
+- Summary: The Riemann solver's, systems' and coordinates' own per-face checks are
+  `debug_assert!`, so they do not run in the `release` profile. There, their finiteness checks
+  are backed by the kernels' per-row finiteness assertions, and the fan's bounds by the
+  `assert!`s of `math::max`, not by the per-block backstop; the checks of the fan's ordering
+  and speed bound have no counterpart (#832). The rules are unchanged.
 
 ## Context
 
