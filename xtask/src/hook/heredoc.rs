@@ -456,6 +456,8 @@ mod tests {
             ("echo $(( $(cat <<EOF\n1\nEOF\n) + 1 ))", true),
             ("x=\"$(echo $((1)) <<EOF\nx\nEOF\n)\"", true),
             ("echo $((cd a) ; cat <<EOF\nx\nEOF", true),
+            ("echo $(( ($(cat <<EOF\n1\nEOF\n)) + 1 ))", true),
+            ("x=$((cd a)<<EOF\nx\nEOF\n)", true),
             ("echo $'a' && cat <<EOF\nx\nEOF", true),
             ("echo $'a\\'b' && cat <<EOF\nx\nEOF", true),
             ("cat $'ab'<<EOF\nx\nEOF", true),

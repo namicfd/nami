@@ -1666,6 +1666,7 @@ mod tests {
         assert!(error.starts_with("did not finish within 1 seconds and was killed"), "{error}");
         assert!(error.ends_with("(signal: 9 (SIGKILL))"), "by SIGKILL, group and all: {error}");
         assert_eq!(budget.deadline(), 0, "the deadline is spent");
+        assert!(budget.polls_left > 0, "the reap stops at the first status: {budget:?}");
         let member_status = member.wait().unwrap();
         let signal = ExitStatusExt::signal(&member_status);
         assert_eq!(signal, Some(9), "the group kill reached the member: {member_status}");
@@ -1733,6 +1734,41 @@ mod tests {
         let blocked = shell("kill -STOP $$", None, &mut budget_with_deadline(5));
         let Outcome::CouldNotRun(killed) = blocked else { panic!("it ended: {blocked:?}") };
         assert!(killed.starts_with("did not finish within 0 seconds and was killed"), "{killed}");
+        fs::create_dir(log.with_extension("err")).expect("a directory where stderr would go");
+        let uncreated = run_bounded(&mut Command::new("true"), None, &log, &mut ample());
+        let Outcome::CouldNotRun(unlogged) = uncreated else { panic!("it ran: {uncreated:?}") };
+        assert!(unlogged.starts_with("cannot create "), "no log for stderr: {unlogged}");
+    }
+
+    // Goal: a Bazel gate that cannot start says which gate it was.
+    #[test]
+    fn a_bazel_gate_that_cannot_start_names_itself() {
+        let scratch = Scratch::new("hook-bazel-gate");
+        let gate = super::run_gate(scratch.root(), &GateRun::Bazel);
+        let error = gate.expect_err("the scratch root has no `bazel/check.sh`");
+        let named = "`bazel/check.sh` (Bazel's `just check dylint`) cannot start: ";
+        assert!(error.starts_with(named), "{error}");
+    }
+
+    // Goal: git output that is not UTF-8 is no answer, not a panic. Method: git accepts a
+    // branch name with a byte that is not UTF-8, and `symbolic-ref` prints it as it is.
+    #[test]
+    fn git_output_that_is_not_utf8_is_no_answer() {
+        use std::os::unix::ffi::OsStrExt;
+        let scratch = Scratch::new("hook-git-bytes");
+        let root = scratch.root();
+        let git = |arguments: &[&OsStr]| {
+            let status = Command::new("git").args(arguments).current_dir(root).status();
+            assert!(status.expect("git starts").success(), "git {arguments:?} fails");
+        };
+        let head = |branch: &[u8]| {
+            git(&[OsStr::new("symbolic-ref"), OsStr::new("HEAD"), OsStr::from_bytes(branch)]);
+            super::git(root, None, &["symbolic-ref", "--quiet", "HEAD"])
+        };
+        git(&[OsStr::new("init"), OsStr::new("--quiet")]);
+        let named = head(b"refs/heads/a");
+        assert_eq!(named.as_deref(), Some("refs/heads/a"), "a UTF-8 name is read");
+        assert_eq!(head(b"refs/heads/\xff"), None, "a name that is not UTF-8 is not");
     }
 
     // Goal: after an edit, the worktree's formatting and its check share one budget: a rustfmt
