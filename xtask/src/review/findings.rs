@@ -333,16 +333,22 @@ mod tests {
         ["tigerstyle-reviewer"], "blocking": [], "suggestions": ["Name it `x`."],
         "fixed_threads": ["PRRT_kwDO1"], "dropped": 2}"#;
 
-    // Goal: a clean answer is read with every field, and its cost is kept as printed.
+    // Goal: a clean answer is read with every field, and its cost is kept as printed; a fixed
+    // thread ID may hold a dash.
     #[test]
     fn a_clean_answer_is_read() {
         let read = read_result(&result(CLEAN));
         assert_eq!(read.cost, "0.4125");
         let Outcome::Reviewed(findings) = read.outcome else { panic!("reviewed: {read:?}") };
+        assert_eq!(findings.summary, "Reviewed the diff.");
+        assert_eq!(findings.suggestions, ["Name it `x`."]);
         assert_eq!(findings.reviewers_run, ["tigerstyle-reviewer"]);
         assert_eq!(findings.blocking, []);
         assert_eq!(findings.fixed_threads, ["PRRT_kwDO1"]);
         assert_eq!(findings.dropped, 2);
+        let dashed = read_result(&result(&CLEAN.replace("PRRT_kwDO1", "PRRT_kw-DO1"))).outcome;
+        let Outcome::Reviewed(with_dash) = dashed else { panic!("reviewed: {dashed:?}") };
+        assert_eq!(with_dash.fixed_threads, ["PRRT_kw-DO1"]);
     }
 
     // Goal: a blocking finding is read with its place and reviewer, and its mentions broken.
@@ -369,8 +375,9 @@ mod tests {
 
     // Goal: every way the result can be wrong is no verdict, never a review: over budget,
     // stopped, not JSON, no structured output, a missing or unknown field, an unknown
-    // reviewer, a path out of the repository, line 0, an empty body, too many findings, a
-    // thread ID with other characters, and a review without `tigerstyle-reviewer`.
+    // reviewer, a path out of the repository or with a `.` segment, a backtick, `@` or a
+    // control character, line 0, an empty body, too many findings, a thread ID that is empty
+    // or has other characters, and a review without `tigerstyle-reviewer`.
     #[test]
     fn a_wrong_result_is_no_verdict() {
         let finding = |path: &str, line: &str, body: &str| {
@@ -401,10 +408,16 @@ mod tests {
             result(&finding("/abs", "1", "x")),
             result(&finding("a`b.rs", "1", "x")),
             result(&finding("a@b.rs", "1", "x")),
+            result(&finding("a\\tb.rs", "1", "x")),
             result(&finding("a.rs", "0", "x")),
             result(&finding("a.rs", "1", " ")),
             result(&CLEAN.replace(r#""blocking": []"#, &many)),
             result(&CLEAN.replace("PRRT_kwDO1", "PRRT kw/DO1")),
+            result(&CLEAN.replace(r#""fixed_threads": ["PRRT_kwDO1"], "#, "")),
+            result(&CLEAN.replace(r#""summary": "Reviewed the diff.", "#, "")),
+            result(&CLEAN.replace(r#""suggestions": ["Name it `x`."],"#, "")),
+            result(&finding("./a.rs", "1", "x")),
+            result(&CLEAN.replace("PRRT_kwDO1", "")),
         ];
         for case in cases {
             let read = read_result(&case);
@@ -447,6 +460,65 @@ mod tests {
         let key = result(&CLEAN.replace(r#""dropped""#, r#""@x""#));
         let Outcome::NoVerdict(field) = read_result(&key).outcome else { panic!("no verdict") };
         assert_eq!(field, "the review's answer has an unknown field `other`");
+    }
+
+    // Goal: the reason for no verdict names what is wrong with the answer: not an object, a
+    // suggestion or a fixed thread that is not a string, no `dropped` count, a thread ID that
+    // GitHub would not give.
+    #[test]
+    fn a_reason_names_what_is_wrong() {
+        let cases = [
+            ("[]".to_owned(), "is not an object"),
+            (CLEAN.replace("[\"Name it `x`.\"]", "[1]"), "has a suggestion that is not a string"),
+            (CLEAN.replace(r#"["PRRT_kwDO1"]"#, "[1]"), "has a fixed thread that is not a string"),
+            (CLEAN.replace(r#", "dropped": 2"#, ""), "has no `dropped` count"),
+            (
+                CLEAN.replace("PRRT_kwDO1", "PRRT kw/DO1"),
+                "has a fixed thread whose ID GitHub would not give",
+            ),
+        ];
+        for (answer, wrong) in cases {
+            let Outcome::NoVerdict(reason) = read_result(&result(&answer)).outcome else {
+                panic!("no verdict: {answer}")
+            };
+            assert_eq!(reason, format!("the review's answer {wrong}"));
+        }
+    }
+
+    // Goal: each cap on the answer is exact: at the cap the answer is read, one over it is no
+    // verdict: the summary's and a suggestion's characters, the blocking findings, the
+    // suggestions, the fixed threads, a path's length and a thread ID's length.
+    #[test]
+    fn the_answer_s_caps_are_exact() {
+        let listed = |item: &str, count: usize| format!("[{}]", vec![item; count].join(","));
+        let finding = r#"{"reviewer": "tigerstyle-reviewer", "path": "a", "line": 1, "body": "b"}"#;
+        let blocking = |count| {
+            CLEAN.replace("\"blocking\": []", &format!("\"blocking\": {}", listed(finding, count)))
+        };
+        let path = |chars: usize| {
+            let long = format!(r#""path": "{}""#, "a".repeat(chars));
+            blocking(1).replace(r#""path": "a""#, &long)
+        };
+        let summary = |chars: usize| CLEAN.replace("Reviewed the diff.", &"s".repeat(chars));
+        let suggestion = |chars: usize| CLEAN.replace("Name it `x`.", &"s".repeat(chars));
+        let suggestions = |count| CLEAN.replace("[\"Name it `x`.\"]", &listed("\"s\"", count));
+        let fixed = |count| CLEAN.replace(r#"["PRRT_kwDO1"]"#, &listed("\"T\"", count));
+        let thread = |chars: usize| CLEAN.replace("PRRT_kwDO1", &"T".repeat(chars));
+        let caps = [
+            (summary(super::SUMMARY_CHARS_MAX), summary(super::SUMMARY_CHARS_MAX + 1)),
+            (suggestion(super::TEXT_CHARS_MAX), suggestion(super::TEXT_CHARS_MAX + 1)),
+            (blocking(super::BLOCKING_MAX), blocking(super::BLOCKING_MAX + 1)),
+            (suggestions(super::SUGGESTIONS_MAX), suggestions(super::SUGGESTIONS_MAX + 1)),
+            (fixed(super::FIXED_MAX), fixed(super::FIXED_MAX + 1)),
+            (path(400), path(401)),
+            (thread(100), thread(101)),
+        ];
+        for (index, (at_cap, over)) in caps.iter().enumerate() {
+            let read = read_result(&result(at_cap)).outcome;
+            assert!(matches!(read, Outcome::Reviewed(_)), "cap {index}: {read:?}");
+            let refused = read_result(&result(over)).outcome;
+            assert!(matches!(refused, Outcome::NoVerdict(_)), "cap {index}: {refused:?}");
+        }
     }
 
     // Goal: every mention is broken, also after an unmatched backtick, inside a

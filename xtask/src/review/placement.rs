@@ -93,7 +93,9 @@ mod tests {
     use super::{Commentable, Placed, head_lines, place};
 
     // Goal: head-side lines are counted from each hunk's start, over added and context lines,
-    // and not over removed lines or the no-newline marker.
+    // empty ones included, and not over removed lines or the no-newline marker; nothing before
+    // the first hunk counts, a broken header ends the reading, and the lines come sorted and
+    // each once.
     #[test]
     fn head_lines_follow_the_hunks() {
         let patch = "@@ -1,3 +1,4 @@\n a\n-b\n+c\n+d\n e\n@@ -20,2 +21,2 @@ fn x()\n f\n-g\n+h\n\
@@ -101,6 +103,23 @@ mod tests {
         assert_eq!(head_lines(patch), [1, 2, 3, 4, 21, 22]);
         assert_eq!(head_lines("@@ -1,2 +0,0 @@\n-a\n-b"), Vec::<u32>::new());
         assert_eq!(head_lines("@@ broken\n+a"), Vec::<u32>::new());
+        assert_eq!(head_lines("@@ -1 +1 @@\n+a\n@@ broken\n+b\n@@ -9 +9 @@\n+c"), [1]);
+        assert_eq!(head_lines("+a\n@@ -1 +1 @@\n+b"), [1], "lines before a hunk are no lines");
+        assert_eq!(head_lines("@@ -1,3 +1,3 @@\n a\n\n c"), [1, 2, 3], "an empty context line");
+        assert_eq!(head_lines("@@ -9 +9 @@\n+a\n@@ -1 +1 @@\n+b"), [1, 9], "sorted");
+        assert_eq!(head_lines("@@ -1 +1 @@\n+a\n@@ -1 +1 @@\n+b"), [1], "each line once");
+    }
+
+    // Goal: a patch is read up to `PATCH_LINES_MAX` lines, the hunk header included, and no
+    // further.
+    #[test]
+    fn head_lines_stop_at_the_cap() {
+        let header = "@@ -1 +1 @@\n";
+        let at_cap = format!("{header}{}", "+\n".repeat(super::PATCH_LINES_MAX - 1));
+        let read = head_lines(&at_cap);
+        assert_eq!(read.len(), super::PATCH_LINES_MAX - 1, "every line up to the cap");
+        let over = format!("{at_cap}+\n");
+        assert_eq!(head_lines(&over), read, "the line over the cap is not read");
     }
 
     // Goal: a finding on a diff line stays; one elsewhere in a changed file moves to the
