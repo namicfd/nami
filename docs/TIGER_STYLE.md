@@ -260,8 +260,10 @@ multiply the bug-finding power of fuzzing and seeded simulation.
 
 - **All memory is allocated during initialisation. Nothing is allocated, freed or reallocated
   afterwards** (ADR-0003).
-  - `kernels` is `#![no_std]` without `alloc`, so allocation there is a compile error.
-    `[compiler]`
+  - `kernels` is `#![no_std]` without `alloc`, so `Vec`, `Box` and `String` do not exist there,
+    and `extern crate alloc`, an `alloc::` path or `extern crate std`, which would bring them
+    back, is rejected (ADR-20261211-1421). `[compiler]` `[tidy:alloc-free-crate]`
+    `[tidy:extern-crate-std]`
   - Elsewhere, `Solver::init()` sizes every field, ghost layer, scratch row and output buffer
     once. `[review]`
   - The time loop allocates nothing. `[planned:alloc-after-init]`
