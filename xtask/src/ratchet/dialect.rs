@@ -241,6 +241,7 @@ fn without_tests(relative: &str, text: &str) -> Result<TokenStream, String> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::iter;
 
     use super::{check_head, lints, registry, rules};
     use crate::ratchet;
@@ -366,6 +367,21 @@ mod tests {
         assert_eq!(check_head(&root), Ok(()));
     }
 
+    // Goal: a head whose registry is outside the dialect gives no verdict, and the reason names
+    // the registry.
+    #[test]
+    fn a_head_outside_the_dialect_gives_no_verdict() {
+        let registry_path = super::super::source::REGISTRY;
+        let scratch = Scratch::new("ratchet-dialect-head");
+        let table = "pub const PATH_BANS: &[PathBan] = &[PathBan {";
+        let marked = "pub const PATH_BANS: &[PathBan] = &[#[cfg(test)] PathBan {";
+        scratch.write(registry_path, &replaced(&real(registry_path), table, marked));
+        let Err(refused) = check_head(scratch.root()) else {
+            panic!("a registry outside the dialect gives no verdict");
+        };
+        assert!(refused.starts_with(registry_path), "{refused}");
+    }
+
     // Goal: each of these ways to hide a loosening in the registry's tables, and its neighbours,
     // gives no verdict: an attribute inside a table, a variant path that is not `Enum::Variant`, a
     // computed value. A change outside the tables is in the dialect: it makes the diff an edit
@@ -417,6 +433,14 @@ mod tests {
             let verdict = registry::check(probe);
             assert!(verdict.is_err(), "probe {index} must give no verdict");
         }
+        let computed =
+            replaced(&base, "    segment: \"libm\",", "    segment: concat!(\"li\", \"bm\"),");
+        let Err(refused) = registry::check(&computed) else {
+            panic!("a computed value gives no verdict");
+        };
+        let reason =
+            "a value that is not a plain string literal, a list of them or an enum variant";
+        assert!(refused.contains(reason), "{refused}");
     }
 
     // Goal: a registry that starts with a byte order mark, a shebang line or both reads with no
@@ -748,5 +772,31 @@ mod tests {
         };
         assert!(refused.starts_with("lints/src/deep.rs does not parse: "), "{refused}");
         assert!(refused.contains("levels deep, more than the 512"), "{refused}");
+    }
+
+    // Goal: a path is written back with its leading `::`, which makes it another path.
+    #[test]
+    fn a_path_keeps_its_leading_colons() {
+        let absolute: syn::Path = syn::parse_quote!(::syn::visit::Visit);
+        let relative: syn::Path = syn::parse_quote!(syn::visit::Visit);
+        assert_eq!(super::path_text(&absolute), "::syn::visit::Visit");
+        assert_eq!(super::path_text(&relative), "syn::visit::Visit");
+    }
+
+    // Goal: a file of one token tree fewer than the bound is read whole: the walk needs one pass
+    // per tree and one more to find the stack empty, and has exactly that many.
+    #[test]
+    fn identifiers_reads_a_file_just_within_the_bound() {
+        let last = proc_macro2::Ident::new("last", proc_macro2::Span::call_site());
+        let filler = proc_macro2::TokenTree::Punct(proc_macro2::Punct::new(
+            ';',
+            proc_macro2::Spacing::Alone,
+        ));
+        let fillers = usize::try_from(super::TOKENS_MAX - 2).expect("the bound fits a usize");
+        let stream: proc_macro2::TokenStream =
+            iter::repeat_n(filler, fillers).chain([proc_macro2::TokenTree::Ident(last)]).collect();
+        let found = super::identifiers(stream);
+        let names: Vec<String> = found.iter().map(ToString::to_string).collect();
+        assert_eq!(names, ["last"], "the walk reaches the last tree");
     }
 }
