@@ -97,8 +97,11 @@ production, just more coarsely". The code does otherwise.
   release backing that those ADRs state:
   - the LLF fan-ordering check (`lower <= upper`, `crates/kernels/src/riemann.rs`);
   - the LLF speed-bound checks (the LLF speed bounds each state's signal speed);
-  - the per-cell positivity checks of face areas and Δt/V, for coordinates other than
-    `Cartesian`, in every cell of a row but the first.
+  - the per-cell positivity checks of face areas and Δt/V in the default `flux_change`
+    (`crates/kernels/src/coordinates.rs`), in every cell of a row, except the first cell's
+    volume and low-face area;
+  - `Cartesian::flux_change`'s check that Δt/Δx is positive, which nothing in `release`
+    replaces when Δt/Δx underflows to zero.
 
   And ADR-0004's example of a paired assertion, a Riemann solver's outputs and the update
   kernel's inputs, is not met (#834). It records what the code already does: no code changes.
