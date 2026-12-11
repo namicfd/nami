@@ -2010,8 +2010,11 @@ mod tests {
         }
     }
 
-    // Goal: the rule-set check judges `NAME_BANS` row by row, as it does `PATH_BANS`: a new row
-    // there, and a new name in a row, are additive, while a field no check compares is an edit.
+    // Goal: the rule-set check judges `NAME_BANS` row by row, as it does `PATH_BANS`. In the
+    // registry file alone, a new row and a new name in a row leave nothing unproven, while a
+    // field no check compares is an edit. A real change to an existing row also changes that
+    // row's snapshot, an existing rule-path file, which makes the diff an edit; this test
+    // classes the registry file alone.
     #[test]
     fn name_ban_rows_are_judged_by_the_rule_set_check() {
         let registry = super::super::source::REGISTRY;
