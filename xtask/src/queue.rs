@@ -1038,7 +1038,7 @@ mod tests {
     }
 
     // Goal: a clash held by the PR numbered one below fails the PR, and one held by the PR one
-    // above is a note; neither is taken for the PR itself.
+    // above is a note, also when it is the only clash; neither is taken for the PR itself.
     #[test]
     fn the_pull_requests_next_to_it_are_others() {
         let pulls = r#"{"number": 50, "user": {"login": "nami-agent[bot]"}, "title": "t"}
@@ -1050,13 +1050,20 @@ mod tests {
             (51, files(&[("0022-ratchet.md", "added")])),
             (52, files(&[("0022-above.md", "added")])),
         ]);
+        let note = "note: ADR-0022 is also added by #52, which is newer and moves its ADR\n";
+        let mut above = files.clone();
+        let _: Option<String> = above.remove(&50);
+        let only_above = Fake { pulls, main: MAIN, files: above, ..Fake::default() };
+        assert_eq!(run(&only_above, &["clashes", "--pr", "51"]), Ok(note.to_owned()));
         let fake = Fake { pulls, main: MAIN, files, ..Fake::default() };
         let error = run(&fake, &["clashes", "--pr", "51"]).expect_err("#50 is older");
         assert_eq!(
             error,
-            "error: ADR-0022 is also added by #50; move this PR's ADR to a new ID from `cargo \
-             xtask adr new <slug>`\nnote: ADR-0022 is also added by #52, which is newer and \
-             moves its ADR\n#51 must move its ADR to a free UTC minute (ADR-20261128-1856)"
+            format!(
+                "error: ADR-0022 is also added by #50; move this PR's ADR to a new ID from \
+                 `cargo xtask adr new <slug>`\n{note}#51 must move its ADR to a free UTC minute \
+                 (ADR-20261128-1856)"
+            )
         );
     }
 
