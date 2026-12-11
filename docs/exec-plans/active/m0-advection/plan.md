@@ -179,6 +179,18 @@ New in M0:
   unwritten ghost cell is NaN in checked builds (`m0-block`), so a scheme that reads one fails
   "finite first". Together these replace the old invariant test
   `ghost_cells_are_written_before_they_are_read`.
+- **Translation invariance, bitwise:** the second periodic-boundary check. The pulse on
+  [−0.075, 0.075), run across x = 0, and the same data rotated by N/2 cells into the middle of
+  the period must end bitwise N/2 cells apart, for N = 32, 64, 128 and both signs of a. It
+  catches a wrong wrap too small for the periodic check: one shared flux at x = 0 that reads
+  the upwind cell one too far conserves mass, and as measured passes the periodic check's
+  ratio ½ (0.48, 0.31 and 0.21 of the initial distance) and its moved-correctly ceiling (it
+  fails the smooth profile's error ceiling, which is not a boundary check). Periodic
+  boundaries select both checks (`reference::checks::boundary_checks`). The check puts a
+  requirement on the solver: every cell's update is the same arithmetic on the same values,
+  wherever the cell lies, so a cyclic shift of the data shifts the result bitwise. M0 has one
+  uniform block; a later plan with several blocks or refinement revisits the requirement, as
+  M5's plan revisits rotation for constrained transport (ADR-0042, point 4).
 - **Self-tests in `reference`.** Each check has a bad scheme that fails it and a scheme that
   passes it, so a check that does nothing or always fails is caught:
 
@@ -193,6 +205,7 @@ New in M0:
   | large-step (half the required steps) | step count | |
   | non-monotone (overshoots at the pulse) | maximum principle | |
   | wrong wrap (zero-gradient ghosts) | periodic boundaries | |
+  | off-by-one wrap (the shared flux at x = 0 reads one cell too far) | translation invariance | |
   | underestimated speed (reports \|a\|/2) | wave-speed bound | |
   | half speed, reversed | moved correctly | |
   | twice the diffusion | error ceiling | |
@@ -383,8 +396,8 @@ The generic checks:
 - the maximum principle;
 - the wave-speed bound.
 
-Boundary checks compare with an exact solution, so the periodic check and the mapping from
-declared boundary types to boundary checks are both in `m0-reference-advection`, which also owns
+The periodic check compares with an exact solution, so the boundary checks and the mapping from
+declared boundary types to boundary checks are all in `m0-reference-advection`, which also owns
 `crates/reference/src/checks` after this task.
 
 Prove the suite with the bad schemes of "How the references plug in", written inside
@@ -403,18 +416,21 @@ advection checks:
   1.5 × t D ‖u₀″‖₁;
 - periodic boundaries: the pulse on [−0.075, 0.075) advanced by t = 0.3, against its exact
   periodic shift, by the moved-correctly ratio;
+- translation invariance: the same pulse, and the same data rotated by N/2 cells, end bitwise
+  N/2 cells apart;
 - the mapping from declared boundary types to boundary checks, in `reference::checks`: an
   exhaustive `match` over `Boundary`, so a new variant does not compile without a check, and
-  periodic boundaries select the periodic check;
+  periodic boundaries select the periodic check and translation invariance;
 - `check_advection(properties)`, which runs everything the properties imply.
 
 `reference` uses arithmetic and the derived constants of `thresholds.rs` only, with neither
 `libm` nor `kernels::math` (see "How the references plug in"). The self-tests: half speed,
 reversed direction and double diffusion fail; the wrong-wrap scheme fails, and the test asserts
 that the failure comes from the periodic check (the scheme also breaks conservation and order);
-the checks selected for properties that declare periodic boundaries include the periodic check,
-and those for the same properties without it do not, asserted on the selected set rather than
-on a run, since M0 has no other boundary type; the known-order scheme passes the order check
+the off-by-one wrap fails translation invariance; the checks selected for properties that
+declare periodic boundaries include both periodic-boundary checks, and those for the same
+properties without periodic boundaries do not, asserted on the selected set rather than on a
+run, since M0 has no other boundary type; the known-order scheme passes the order check
 with q = ½ and fails it with q = 0.6; the exact scheme passes every check except its two
 exemptions. Written by a reference session.
 
