@@ -131,8 +131,9 @@ impl Doctest {
 /// Known limits, each a block that rustdoc compiles but that is not read: an indented code
 /// block; a fence after a `>` or a list marker, inside a block quote or a list item; a fence in
 /// a `/** */` or `/*! */` comment whose lines start with a column of `*`, which rustdoc strips;
-/// a fence whose tags hold an attribute block `{..}` or a comment `(..)`; and a doc attribute
-/// inside a `cfg_attr` or whose value is not a string literal.
+/// and a doc attribute inside a `cfg_attr` or whose value is not a string literal. A fence
+/// whose tags hold an attribute block `{..}` or a comment `(..)` may not be read: their words
+/// are taken as tags, so `rust (a comment)` is read but `(a comment) no_run` is not.
 #[must_use]
 pub(crate) fn doctests(stream: TokenStream) -> Vec<Doctest> {
     let mut found = Vec::new();
@@ -288,6 +289,10 @@ fn opening_fence<'a>(trimmed: &str) -> Option<OpenFence<'a>> {
     Some(OpenFence { mark, length, compiled: compiles_block(tags), code: Vec::new() })
 }
 
+/// The tags `rust<edition>` for each edition that rustdoc parses, `future` included. rustdoc warns
+/// that each is an unknown attribute but still compiles the block, as if the tag were absent.
+const EDITION_TAGS: [&str; 5] = ["rust2015", "rust2018", "rust2021", "rust2024", "rustfuture"];
+
 /// True if rustdoc compiles a fenced block whose tags are `tags`, separated by commas, spaces
 /// and tabs. This is the rule of rustdoc's `LangString::parse` on the stable toolchain, where an
 /// error code such as `E0277` is an unknown tag. A block is Rust unless it has `custom`, or it
@@ -295,8 +300,10 @@ fn opening_fence<'a>(trimmed: &str) -> Option<OpenFence<'a>> {
 /// mark; `compile_fail`, `test_harness` and `standalone_crate` set it unless an unknown tag
 /// came before them, and keep it if it was set; `should_panic`, `no_run`, `ignore` and
 /// `ignore-<target>` set it if no unknown tag came before them and unset it otherwise, so
-/// `rust,foo,no_run` is not Rust; `edition<year>` changes nothing. A Rust block is compiled
-/// unless it has `ignore` and no `ignore-<target>`, which overrides it.
+/// `rust,foo,no_run` is not Rust; `edition<year>`, and `rust<edition>`
+/// ([`EDITION_TAGS`]), of which rustdoc only warns, change nothing. A Rust block is compiled
+/// unless it has `ignore` and no `ignore-<target>`, which overrides it. Words in an attribute
+/// block `{..}` or a comment `(..)`, which rustdoc reads apart, are taken as tags here.
 fn compiles_block(tags: &str) -> bool {
     let (mut seen_rust, mut seen_other, mut seen_custom) = (false, false, false);
     let (mut ignored, mut ignored_on_targets) = (false, false);
@@ -312,7 +319,7 @@ fn compiles_block(tags: &str) -> bool {
             _ if tag.starts_with("ignore-") => {
                 (ignored_on_targets, seen_rust) = (true, !seen_other);
             }
-            _ if tag.starts_with("edition") => {}
+            _ if tag.starts_with("edition") || EDITION_TAGS.contains(&tag) => {}
             _ => seen_other = true,
         }
     }
@@ -3568,6 +3575,11 @@ mod tests {
         assert_eq!(fence("```ignore-windows"), Some(true), "ignored on one target only");
         assert_eq!(fence("```ignore,ignore-windows"), Some(true), "`ignore-<target>` overrides");
         assert_eq!(fence("```edition2024"), Some(true), "an edition alone");
+        assert_eq!(fence("```rust2021"), Some(true), "rustdoc only warns of `rust<edition>`");
+        assert_eq!(fence("```text,rust2021"), Some(false), "`rust<edition>` is no Rust tag");
+        assert_eq!(fence("```rustfuture"), Some(true), "the future edition");
+        assert_eq!(fence("```rust (a comment)"), Some(true), "a comment's words after `rust`");
+        assert_eq!(fence("```(a comment) no_run"), Some(false), "a comment first: a known limit");
         assert_eq!(fence("```text"), Some(false));
         assert_eq!(fence("```text,edition2021"), Some(false), "an edition is no Rust tag");
         assert_eq!(fence("```E0277,compile_fail"), Some(false), "an unknown tag first");

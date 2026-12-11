@@ -750,13 +750,13 @@ pub const RULES: &[Rule] = &[
                  the stable toolchain (`tokens::compiles_block`). Not seen there, although \
                  rustdoc compiles it: an indented code block; a fence after a `>` or a list \
                  marker; a fence in a `/** */` or `/*! */` comment whose lines start with a \
-                 column of `*`; a fence whose tags hold an attribute block `{..}` or a comment \
-                 `(..)`; and a doc attribute inside a `cfg_attr` or whose value is not a string \
-                 literal. `1.e-12` needs no rule: Rust reads it as `1`, \
-                 `.` and a field `e`, which the compiler rejects. The plan's second half, no \
-                 suffix where an annotation already fixes the type, was dropped: it needs types \
-                 in general, for a function argument, a field or an operand, and ADR-0033, point \
-                 10, does not ask for it.",
+                 column of `*`; and a doc attribute inside a `cfg_attr` or whose value is not a \
+                 string literal. A fence whose tags hold an attribute block `{..}` or a comment \
+                 `(..)` may not be read, since their words are taken as tags. `1.e-12` needs no \
+                 rule: Rust reads it as `1`, `.` and a field `e`, which the compiler rejects. \
+                 The plan's second half, no suffix where an annotation already fixes the type, \
+                 was dropped: it needs types in general, for a function argument, a field or an \
+                 operand, and ADR-0033, point 10, does not ask for it.",
         reference: "ADR-0033",
     },
     Rule {
