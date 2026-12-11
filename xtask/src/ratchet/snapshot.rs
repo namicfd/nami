@@ -708,8 +708,9 @@ mod tests {
     }
 
     // Goal: a wrong command line, or a tree whose fixtures cannot be read, exits 2; a check of a
-    // stale tree exits 1, and so does an update that refuses a loosening; `--loosen` in either
-    // order writes it and exits 0, as does an update that only tightens; a current tree exits 0.
+    // stale tree, loosened or tightened, writes nothing and exits 1, and so does an update that
+    // refuses a loosening; `--loosen` in either order writes it and exits 0, as does an update
+    // that only tightens; a current tree exits 0.
     #[test]
     fn the_exit_status_follows_the_options_and_the_tree() {
         let scratch = Scratch::new("snapshot-status");
@@ -731,7 +732,10 @@ mod tests {
         }
         let pair = "fires home unbounded-loop 6\n";
         assert!(current.contains(pair), "{current}");
-        fs::write(&file, current.replacen(pair, "", 1)).expect("the scratch tree is writable");
+        let short = current.replacen(pair, "", 1);
+        fs::write(&file, &short).expect("the scratch tree is writable");
+        assert_eq!(status(&[], scratch.root()), 1, "a check of a tree that an update tightens");
+        assert_eq!(fs::read_to_string(&file).unwrap_or_default(), short, "a check writes nothing");
         assert_eq!(status(&["--update"], scratch.root()), 0, "a tightening is written");
         assert_eq!(fs::read_to_string(&file).unwrap_or_default(), current, "written");
     }
