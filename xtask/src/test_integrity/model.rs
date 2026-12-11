@@ -4,8 +4,9 @@
 //! depth, identified by its file, module path and name, so that a renamed or moved test counts
 //! as removed. For each the model keeps the assertion macros its body invokes, the float
 //! literals in it, its `ignore` and `should_panic` attributes by predicate, whether its body
-//! names a way to catch a panic, and the predicates of the modules that enclose it, except its
-//! file's own inner attributes (ADR-20261206-1321). It also keeps
+//! names a way to catch a panic, and the gates of the modules that enclose it, by place and
+//! predicate, with its file's own gates kept apart (ADR-20261206-1321), and those that stand
+//! around it on every route of module declarations down to its file. It also keeps
 //! every constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between underscores,
 //! anywhere: `MASS_TOLERANCE`, and `PRESSURE_TOLERANCE_RELATIVE` in the qualifier-last form
 //! that the naming rules ask for (ADR-0033); and the `cfg` gates of test code.
@@ -96,8 +97,13 @@ pub(crate) struct Test {
     pub file_gates: Vec<(String, String)>,
     /// The gates of the modules that enclose it, except its file's own (ADR-20261206-1321):
     /// those of the modules inside its file, and those of the files and module declarations
-    /// above it.
-    pub enclosing_gates: Vec<String>,
+    /// above it, as (place, predicate), the keys under which [`Model::gates`] holds them.
+    pub enclosing_gates: Vec<(String, String)>,
+    /// The gates that stand around it on every route of module declarations, as (place,
+    /// predicate): its file's own, those of the modules inside its file, and those of the files
+    /// and module declarations above it that every route of declarations down to its file
+    /// carries ([`required_gates`]).
+    pub required_gates: BTreeSet<(String, String)>,
 }
 
 /// A constant whose name holds `TOLERANCE` or `THRESHOLD` as a word.
@@ -183,11 +189,15 @@ fn read_all(
         }
     }
     let inherited = inherited_gates(&declared);
+    let required = required_gates(&declared, &inherited);
     for test in model.tests.values_mut() {
+        let own = test.file_gates.iter().chain(&test.enclosing_gates).cloned();
+        test.required_gates = own.collect();
+        test.required_gates.extend(required.get(&test.spot.path).into_iter().flatten().cloned());
         let Some(gates) = inherited.get(&test.spot.path) else {
             continue;
         };
-        test.enclosing_gates.extend(gates.keys().map(|(_, predicate)| predicate.clone()));
+        test.enclosing_gates.extend(gates.keys().cloned());
         model.gates.extend(gates.iter().map(|(gate, spot)| (gate.clone(), spot.clone())));
     }
     assert!(model.gates.values().all(|spot| spot.line > 0), "lines count from 1");
@@ -228,6 +238,62 @@ fn inherit_once(
         }
     }
     grew
+}
+
+/// The gates that every route of the module declarations `declared` down to each file carries,
+/// as (place, predicate): for a file that declarations reach, the gates that each of them holds,
+/// a declaration's own and those around it in its file joined to those that its declaring file
+/// requires. A file that no declaration reaches requires none; a crate root that one reaches
+/// gets no ungated route of its own, since the check cannot tell it from another file. It starts
+/// from `inherited`, the gates of any route ([`inherited_gates`]), which holds what each round
+/// keeps, and narrows it until a round changes nothing; a round that changes something removes
+/// a gate, so there are at most as many rounds as gates, plus one. A file that only a cycle of
+/// declarations reaches keeps the gates of the cycle.
+fn required_gates(
+    declared: &[Declared],
+    inherited: &BTreeMap<String, BTreeMap<(String, String), Spot>>,
+) -> BTreeMap<String, BTreeSet<(String, String)>> {
+    let mut required: BTreeMap<String, BTreeSet<(String, String)>> = inherited
+        .iter()
+        .map(|(file, gates)| (file.clone(), gates.keys().cloned().collect()))
+        .collect();
+    let gates: usize = required.values().map(BTreeSet::len).sum();
+    for _ in 0..=gates {
+        let narrowed = narrow_once(declared, &required);
+        if narrowed == required {
+            return required;
+        }
+        required = narrowed;
+    }
+    panic!("{gates} gates narrowed in more rounds than there are gates");
+}
+
+/// One round of [`required_gates`]: for each file that `declared` reaches, the gates that every
+/// declaration of it holds, given `required` for the declaring files.
+fn narrow_once(
+    declared: &[Declared],
+    required: &BTreeMap<String, BTreeSet<(String, String)>>,
+) -> BTreeMap<String, BTreeSet<(String, String)>> {
+    let mut met: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+    for declaration in declared {
+        let mut route: BTreeSet<(String, String)> =
+            declaration.gates.iter().map(|(gate, _)| gate.clone()).collect();
+        route.extend(required.get(&declaration.from).into_iter().flatten().cloned());
+        for file in &declaration.files {
+            match met.get_mut(file) {
+                Some(held) => held.retain(|gate| route.contains(gate)),
+                None => {
+                    let _: Option<BTreeSet<(String, String)>> =
+                        met.insert(file.clone(), route.clone());
+                }
+            }
+        }
+    }
+    assert!(
+        met.iter().all(|(file, gates)| required.get(file).is_some_and(|was| gates.is_subset(was))),
+        "a round only narrows the gates of a file that declarations reach"
+    );
+    met
 }
 
 /// One gate of a module: its place and predicate, and where it stands.
@@ -483,7 +549,7 @@ impl Reader<'_> {
         let file_gates = file.gates.iter().map(|(gate, _)| gate.clone()).collect();
         let enclosing_gates = inner
             .iter()
-            .flat_map(|module| module.gates.iter().map(|((_, predicate), _)| predicate.clone()))
+            .flat_map(|module| module.gates.iter().map(|(gate, _)| gate.clone()))
             .collect();
         let test = Test {
             spot: Spot { path: self.path.to_owned(), line: line_of(node.sig.ident.span()) },
@@ -494,6 +560,7 @@ impl Reader<'_> {
             catches_panics: catches_panics(body),
             file_gates,
             enclosing_gates,
+            required_gates: BTreeSet::new(),
         };
         let key =
             (1..=self.model.tests.len() + 1)

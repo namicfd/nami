@@ -18,7 +18,18 @@
 //!   test's own file, such as `#![cfg(unix)]`, that the base has at the same place (one whose file
 //!   holds the same inner attributes' predicates) over tests: the file is in a Cargo `tests/`
 //!   directory, the `tests/` of the package nearest above it on the base (by its manifest with
-//!   `[package]`), or it held a test on the base (ADR-20261206-1321).
+//!   `[package]`), or it held a test on the base (ADR-20261206-1321);
+//! - a gate that the base holds and that now stands around a test both have on every route of
+//!   module declarations down to its file, of its file, of a module around it or of the files and
+//!   module declarations above it, where on the base some route lacked it: a gate or a module
+//!   declaration moved onto the test, such as `mod common;` moved into a file under
+//!   `#![cfg(unix)]`, or the last ungated `mod common;` removed (ADR-20261202-1021, point 4). A
+//!   declaration counts as a route to each file that it may stand in, in either form that the check
+//!   cannot tell apart, so a declaration that only seems to reach the file without the gate hides
+//!   the change. A file that may be a crate root has no route of its own, since the check cannot
+//!   tell a crate root from another file: a gated declaration that newly reaches a crate root, such
+//!   as `mod a;` in a `tests/unix.rs` under `#![cfg(unix)]` beside `tests/a.rs`, reports the root's
+//!   kept tests though Cargo still builds them ungated (when in doubt, it counts).
 //!
 //! Removing a predicate, an `ignore` or a `should_panic` otherwise, and changing only the
 //! reason of `ignore = ".."`, is never a finding.
@@ -42,7 +53,10 @@ pub(crate) fn compare(base: &Model, head: &Model, packages: &BTreeSet<String>) -
                      needs the `changes-tests` label (ADR-0033, point 7)"
                 ),
             )),
-            Some(after) => found.extend(kept_test(identity, before, after)),
+            Some(after) => {
+                found.extend(kept_test(identity, before, after));
+                found.extend(moved_gates(identity, before, after, &base.gates));
+            }
         }
     }
     let tested: BTreeSet<&str> = base.tests.values().map(|test| test.spot.path.as_str()).collect();
@@ -99,7 +113,7 @@ fn new_test(identity: &str, after: &Test) -> Vec<Finding> {
     for predicate in after.ignores.iter().filter(|predicate| names(predicate, "miri")) {
         found.push(finding(&after.spot, added("ignore", identity, predicate)));
     }
-    for predicate in &after.enclosing_gates {
+    for (_, predicate) in &after.enclosing_gates {
         found.push(finding(&after.spot, gained(predicate)));
     }
     assert!(found.len() >= after.enclosing_gates.len(), "a finding per gate around the test");
@@ -232,6 +246,44 @@ fn kept_test(identity: &str, before: &Test, after: &Test) -> Vec<Finding> {
         found.push(finding(&after.spot, message));
     }
     found
+}
+
+/// The findings for the gates around the test `identity`, which is `before` in the base and
+/// `after` in the head: each gate that stands around `after` on every route of module
+/// declarations ([`Test::required_gates`]: its file's own, those of the modules inside its file,
+/// and those
+/// that every route of module declarations down to its file carries), but did not around
+/// `before` on some route, though `held`, the base's gates, holds it. Such a gate moved onto the
+/// test: `mod common;` moves from an ungated `tests/a.rs` into a `tests/unix.rs` under
+/// `#![cfg(unix)]`, or the ungated `tests/a.rs` drops its `mod common;` while the gated
+/// `tests/unix.rs` keeps one, and the tests of `tests/common/mod.rs` become Unix-only
+/// (ADR-20261202-1021, point 4). A gate that `held` lacks is `compare`'s to report as gained,
+/// once for all the tests under it.
+fn moved_gates(
+    identity: &str,
+    before: &Test,
+    after: &Test,
+    held: &BTreeMap<(String, String), Spot>,
+) -> Vec<Finding> {
+    assert_eq!(before.spot.path, after.spot.path, "a kept test stands in the same file");
+    assert!(
+        after.file_gates.iter().all(|gate| after.required_gates.contains(gate)),
+        "a test's own file gates stand around it on every route"
+    );
+    let moved = after.required_gates.difference(&before.required_gates);
+    moved
+        .filter(|gate| held.contains_key(*gate))
+        .map(|(_, predicate)| {
+            let message = format!(
+                "the test `{identity}` now stands under the gate `{predicate}`, which did not \
+                 stand around it on every route of module declarations on the base: a gate moved \
+                 onto it, or a module declaration that reached it without the gate moved or is \
+                 gone, and a skip under a `cfg` predicate needs the `changes-tests` label \
+                 (ADR-20261202-1021, point 4)"
+            );
+            finding(&after.spot, message)
+        })
+        .collect()
 }
 
 /// True if `outer` holds each of `inner`'s items at least as often; both are sorted.
