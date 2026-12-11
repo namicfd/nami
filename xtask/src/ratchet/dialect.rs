@@ -368,8 +368,8 @@ mod tests {
     }
 
     // Goal: a head gives no verdict, with a reason that names the file, when its registry or a
-    // rule module is outside the dialect or is not a file, or when its lint library is outside
-    // the dialect.
+    // rule module is outside the dialect or is not a file, and one that names the library's
+    // directory when its lint library is outside the dialect.
     #[test]
     fn a_head_outside_the_dialect_gives_no_verdict() {
         let registry_path = super::super::source::REGISTRY;
@@ -455,8 +455,8 @@ mod tests {
     }
 
     // Goal: each value outside the registry's dialect gives no verdict with its own reason: a
-    // computed value, a list with an element that is not a string literal, and a reference to
-    // something other than a list.
+    // computed value, a list with an element that is not a string literal, a reference to
+    // something other than a list, and a name that is not `Enum::Variant`.
     #[test]
     fn registry_values_outside_the_dialect_give_their_reason() {
         let base = real(super::super::source::REGISTRY);
