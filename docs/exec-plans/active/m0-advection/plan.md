@@ -183,13 +183,14 @@ New in M0:
   [−0.075, 0.075), run across x = 0, and the same data rotated by N/2 cells into the middle of
   the period must end bitwise N/2 cells apart, for N = 32, 64, 128 and both signs of a. It
   catches a wrong wrap too small for the periodic check: one shared flux at x = 0 that reads
-  the upwind cell one too far conserves mass, and as measured passes the ratio ½ (0.48, 0.31
-  and 0.21 of the initial distance) and the ceiling. Periodic boundaries select both checks
-  (`reference::checks::boundary_checks`). The check puts a requirement on the solver: every
-  cell's update is the same arithmetic on the same values, wherever the cell lies, so a cyclic
-  shift of the data shifts the result bitwise. M0 has one uniform block; a later plan with
-  several blocks or refinement revisits the requirement, as M5's plan revisits rotation for
-  constrained transport (ADR-0042, point 4).
+  the upwind cell one too far conserves mass, and as measured passes the periodic check's
+  ratio ½ (0.48, 0.31 and 0.21 of the initial distance) and its moved-correctly ceiling (it
+  fails the smooth profile's error ceiling, which is not a boundary check). Periodic
+  boundaries select both checks (`reference::checks::boundary_checks`). The check puts a
+  requirement on the solver: every cell's update is the same arithmetic on the same values,
+  wherever the cell lies, so a cyclic shift of the data shifts the result bitwise. M0 has one
+  uniform block; a later plan with several blocks or refinement revisits the requirement, as
+  M5's plan revisits rotation for constrained transport (ADR-0042, point 4).
 - **Self-tests in `reference`.** Each check has a bad scheme that fails it and a scheme that
   passes it, so a check that does nothing or always fails is caught:
 
