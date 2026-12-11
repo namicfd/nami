@@ -47,8 +47,9 @@ fact what the code does not do:
   per-block backstop in `crates/solver/src/time_loop.rs` checks only the state that comes from
   outside a step: the initial conditions in `Solver::init`, the checkpoint that
   `Solver::restore` sets, and before each step's stages the state that a restart or a test may
-  have set; there is none after the stages, and the module doc says why. These per-row assertions are ADR-0004's per-pencil backstop on the rows of
-  ADR-0043, which `TIGER_STYLE.md` calls the per-row backstop.
+  have set; there is none after the stages, and the module doc says why. These per-row
+  assertions are ADR-0004's per-pencil backstop on the rows of ADR-0043, which
+  `TIGER_STYLE.md` calls the per-row backstop.
 
 ## Decision
 
