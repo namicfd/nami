@@ -4,7 +4,8 @@
 //! works in the face frame (`crate::system`), so one implementation serves faces in every
 //! direction, and it is called in a loop over a row (ADR-0043). Its checks run once per face, so
 //! they are `debug_assert!` and do not run in the `release` profile (ADR-0004, ADR-0043). There,
-//! a flux that is not finite is caught by the update's per-row assertion on the state it makes
+//! `math::max` still asserts per face that the bounds' magnitudes are finite, and a flux that is
+//! not finite is caught by the update's per-row assertion on the state it makes
 //! (`crate::update::update_row`), but the checks that the fan's bounds are ordered and bound
 //! each state's signal speed have no counterpart (ADR-20261211-1515).
 //!
