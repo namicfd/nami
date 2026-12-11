@@ -449,7 +449,7 @@ pub(crate) fn initial(profile: Profile, cells: u32) -> Initial {
     Initial::new(exact_cell_averages(profile, CellCount::new(cells), 0.0))
 }
 
-/// The cases of the generic checks: each setup at every resolution of [`RESOLUTIONS`].
+/// The cases of the generic checks: each setup at N = 32, 64 and 128 cells (`RESOLUTIONS`).
 #[must_use]
 pub fn cases() -> Box<[Case]> {
     let cases: Box<[Case]> = SETUPS
