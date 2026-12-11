@@ -15,9 +15,11 @@
 //!
 //! A symmetric function, whose result is the same when its two arguments trade places, opts out
 //! with a `# Symmetric` section in its doc comment that says why, in at least one line of text
-//! before the next heading. A heading with no text under it opts nothing out. The section names
-//! no pair, so it is honoured only when the function has exactly one reported pair: in a function
-//! with two or more, every pair is reported, whatever its doc says.
+//! before the next heading. A heading with no text under it opts nothing out. The lint checks
+//! only that a non-blank line is there, not what it says: review judges the reason against the
+//! function's body (`.claude/agents/tigerstyle-reviewer.md`). The section names no pair, so it is
+//! honoured only when the function has exactly one reported pair: in a function with two or more,
+//! every pair is reported, whatever its doc says.
 //!
 //! # Not checked, and why
 //!
