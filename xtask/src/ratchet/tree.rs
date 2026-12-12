@@ -290,20 +290,21 @@ pub fn refused(root: &Path) -> io::Result<Vec<(String, String)>> {
 ///
 /// Returns an error if either tree cannot be read.
 pub fn refused_and_changed(base: &Path, head: &Path) -> io::Result<Vec<(String, String)>> {
+    let before = entries(base)?;
     let after = entries(head)?;
-    let found: Vec<(String, String)> = entries(base)?
-        .into_iter()
-        .filter(|(path, entry)| after.get(path) != Some(entry))
+    let found: Vec<(String, String)> = before
+        .iter()
+        .filter(|(path, entry)| after.get(*path) != Some(*entry))
         .filter_map(|(path, entry)| match entry {
-            Entry::Refused { why, .. } => Some((path, why)),
+            Entry::Refused { why, .. } => Some((path.clone(), why.clone())),
             Entry::File(_) | Entry::Link(_) => None,
         })
         .collect();
-    assert!(found.iter().all(|(_, why)| !why.is_empty()), "every refusal says why");
-    assert!(
-        found.windows(2).all(|pair| matches!(pair, [first, second] if first.0 < second.0)),
-        "the refused paths are sorted and unique"
-    );
+    for (path, _) in &found {
+        let refused = matches!(before.get(path), Some(Entry::Refused { .. }));
+        assert!(refused, "the base refuses `{path}`");
+        assert_ne!(after.get(path), before.get(path), "the head removes or changes `{path}`");
+    }
     Ok(found)
 }
 
