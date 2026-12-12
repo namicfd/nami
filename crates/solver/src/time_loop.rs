@@ -862,8 +862,9 @@ pub(crate) fn all_rows(layout: BlockLayout) -> impl Iterator<Item = (VariableInd
     let extents = layout.shape().extents();
     assert!(layout.values().value() > 0, "a block holds values");
     variables(layout).flat_map(move |variable| {
-        rows_of(cells_span(extents.along_y), cells_span(extents.along_z))
-            .map(move |row| (variable, row))
+        let spans =
+            RowSpans { along_y: cells_span(extents.along_y), along_z: cells_span(extents.along_z) };
+        rows_of(spans).map(move |row| (variable, row))
     })
 }
 
@@ -888,9 +889,21 @@ fn variables(layout: BlockLayout) -> impl Iterator<Item = VariableIndex> + Clone
     (0..layout.variables().value()).map(VariableIndex::new)
 }
 
-/// The rows at the positions `along_y` and `along_z`, k slowest.
-fn rows_of(along_y: Range<u32>, along_z: Range<u32>) -> impl Iterator<Item = RowPosition> {
+/// The positions of a set of rows along y and along z, named at the call site so that the two
+/// cannot be swapped.
+#[derive(Clone, Debug)]
+struct RowSpans {
+    /// The positions along y (j).
+    along_y: Range<u32>,
+    /// The positions along z (k).
+    along_z: Range<u32>,
+}
+
+/// The rows at the positions of `spans`, k slowest.
+fn rows_of(spans: RowSpans) -> impl Iterator<Item = RowPosition> {
+    let RowSpans { along_y, along_z } = spans;
     assert!(!along_y.is_empty(), "the rows have a position along y");
+    assert!(!along_z.is_empty(), "the rows have a position along z");
     along_z.flat_map(move |plane| {
         along_y.clone().map(move |column| RowPosition {
             along_y: CellIndex::new(column),
@@ -902,7 +915,10 @@ fn rows_of(along_y: Range<u32>, along_z: Range<u32>) -> impl Iterator<Item = Row
 /// The interior rows of a block with `extents`.
 fn interior_positions(extents: Extents) -> impl Iterator<Item = RowPosition> {
     assert!(extents.row.interior.value() > 0, "a block has interior cells along x");
-    rows_of(interior_span(extents.along_y), interior_span(extents.along_z))
+    rows_of(RowSpans {
+        along_y: interior_span(extents.along_y),
+        along_z: interior_span(extents.along_z),
+    })
 }
 
 /// Every variable and every interior row of a block of `layout`.
@@ -922,7 +938,7 @@ fn face_rows(extents: Extents, direction: Direction) -> impl Iterator<Item = Row
         Direction::AlongZ => (interior_span(extents.along_y), faces_span(extents.along_z)),
         Direction::AlongX => panic!("the faces normal to x lie within the rows"),
     };
-    rows_of(along_y, along_z)
+    rows_of(RowSpans { along_y, along_z })
 }
 
 /// The position of `position` along `direction`, y or z.
@@ -1110,7 +1126,7 @@ fn primitives_compute<C: Combination>(
     let extents = state.shape().extents();
     assert_eq!(primitive.shape(), state.shape(), "the primitive variables have the state's shape");
     let all = |extent: AxisExtent| 0..extent.interior.value() + 2 * extent.ghosts.value();
-    for row in rows_of(all(extents.along_y), all(extents.along_z)) {
+    for row in rows_of(RowSpans { along_y: all(extents.along_y), along_z: all(extents.along_z) }) {
         for along_x in all(extents.row).map(CellIndex::new) {
             let cell = CellPosition { row, along_x };
             let conserved = SystemOf::<C>::conserved_load(|index| gather(state, index, cell));
