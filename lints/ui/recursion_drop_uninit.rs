@@ -8,8 +8,8 @@ use std::mem::{ManuallyDrop, MaybeUninit};
 // Recursive: `Guard::drop` drops an iterator that still holds a `Guard`, whose `drop` runs
 // again. The iterator is the only owner: `guards` moves the array into it. `guards` is reported
 // too, an over-approximation: `into_iter`, a function of another crate, takes the
-// `[Guard; 1]` by value, and that type does not occur in the `IntoIter<Guard, 1>` it returns,
-// so the lint counts the array as dropped there.
+// `[Guard; 1]` by value and is not on the list of functions that keep what they take, so the
+// lint counts the array as dropped there.
 struct Guard(u32);
 
 impl Drop for Guard {
