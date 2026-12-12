@@ -1,7 +1,7 @@
 // UI test for `nami_recursion`: drops inside functions of another crate, whose bodies the lint
 // does not see. A value passed by value to such a function counts as dropped there, and
-// so does the place behind a `&mut` passed to one. `mem::forget` drops nothing, and neither does
-// a call that takes one value by value whose type occurs in what it returns, such as `Box::new`.
+// so does the place behind a `&mut` passed to one. Only a fixed list of functions keeps what it
+// takes: `mem::forget`, `Box::new`, `ManuallyDrop::new` and `MaybeUninit::new`.
 
 use std::mem::ManuallyDrop;
 
@@ -73,6 +73,20 @@ impl Drop for Stack {
     }
 }
 
+// Reported: `convert::identity` takes one value and returns it, but it is not on the list of
+// functions that keep what they take, so the value counts as dropped there. A function of
+// another crate such as `fn checked<T>(x: T) -> Result<T, Invalid>`, which may drop `x` on its
+// error path, has the same shape, and the lint cannot tell the two apart.
+struct Passed(u32);
+
+impl Drop for Passed {
+    fn drop(&mut self) {
+        if self.0 > 0 {
+            std::mem::forget(std::convert::identity(Passed(self.0 - 1)));
+        }
+    }
+}
+
 // Not recursive: `mem::forget` never drops what it takes.
 struct Kept(u32);
 
@@ -104,7 +118,7 @@ impl Drop for Shown {
     fn drop(&mut self) {
         if self.0 > 0 {
             let kept = ManuallyDrop::new(Shown(self.0 - 1));
-            std::hint::black_box(&kept);
+            std::hint::black_box(&*kept);
         }
     }
 }
@@ -115,6 +129,7 @@ fn main() {
     let _token = Token(1);
     let _rank = Rank(1);
     let _stack = Stack(1);
+    let _passed = Passed(1);
     let _kept = Kept(1);
     let _boxed = Boxed(1);
     let _shown = Shown(1);

@@ -36,11 +36,17 @@ error: `<Stack as std::ops::Drop>::drop` is recursive: <Stack as std::ops::Drop>
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
+error: `<Passed as std::ops::Drop>::drop` is recursive: <Passed as std::ops::Drop>::drop -> <Passed as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:83:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
 error: `Guard` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006, ADR-20261202-0649)
   --> $DIR/recursion_drop_foreign.rs:10:1
    |
 LL | struct Guard {
    | ^^^^^^^^^^^^
 
-error: aborting due to 7 previous errors
+error: aborting due to 8 previous errors
 
