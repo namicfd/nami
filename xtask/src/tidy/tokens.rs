@@ -788,9 +788,9 @@ enum Start<'a> {
 }
 
 /// The block that the line `rest` starts after its open containers, if any, when `leaf` is the
-/// open leaf block: a block quote, a thematic break, a heading, a fence, a
-/// footnote definition or a list item, indented by three columns at most. An indented line or
-/// a blank one starts none of them.
+/// open leaf block: a block quote, a thematic break, a heading, a fence, an HTML block
+/// ([`html_start`]), a footnote definition or a list item, indented by three columns at most.
+/// An indented line or a blank one starts none of them.
 fn block_start<'a>(rest: &'a str, leaf: &Leaf<'_>) -> Option<Start<'a>> {
     let trimmed = rest.trim_start_matches(' ');
     if indentation(rest) >= 4 || trimmed.trim().is_empty() {
@@ -4680,8 +4680,9 @@ mod tests {
     }
 
     // Goal: an HTML block holds raw text, so no fence opens inside it, as the pinned rustdoc
-    // reads one: a comment, a processing instruction, a declaration or a `pre` tag runs to the
-    // line that holds its end, matched in its case; a block tag, in any case, or a whole tag
+    // reads one: a comment, a processing instruction, a declaration, a `CDATA` section or a
+    // `pre`, `script`, `style` or `textarea` tag runs to the line that holds its end, matched in
+    // its case; a block tag, in any case, or a whole tag
     // alone on its line runs to a blank line; and only that last kind cannot interrupt a
     // paragraph. A block in a container ends with it, as no HTML line is lazy.
     #[test]
@@ -4707,6 +4708,12 @@ mod tests {
         assert_eq!(fenced(instruction), [6], "a processing instruction, to `?>`");
         assert_eq!(fenced(" <!X\n ```\n a\n ```\n >\n ```\n b\n ```"), [6], "a declaration");
         assert_eq!(fenced(" <pre>\n ```\n a\n ```\n </pre>"), none, "a `pre` tag");
+        for tag in ["script", "style", "textarea"] {
+            let raw = format!(" <{tag}>\n ```\n a\n ```\n </{tag}>\n ```\n b\n ```");
+            assert_eq!(fenced(&raw), [6], "a `{tag}` tag, to its closing tag");
+        }
+        let cdata = " <![CDATA[\n ```\n a\n ```\n ]]>\n ```\n b\n ```";
+        assert_eq!(fenced(cdata), [6], "a `CDATA` section, to `]]>`");
         let upper = " <PRE>\n x\n </PRE>\n ```\n a\n ```";
         assert_eq!(fenced(upper), none, "its end is matched in its case");
         let tag = " <a href=\"x\" title='y' data-z=w/>\n ```\n a\n ```";
