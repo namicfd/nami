@@ -54,6 +54,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::mem;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use proc_macro2::{
@@ -463,7 +464,7 @@ fn expanded(text: &str) -> String {
 /// `CommonMark` reads them, in the subset that decides where code blocks are ([`Blocks`]). A
 /// code block that is never closed runs to the end of the container that holds it.
 fn code_blocks(comment: &[(usize, String)]) -> Vec<Doctest> {
-    let mut blocks = Blocks { containers: Vec::new(), leaf: Leaf::Closed, found: Vec::new() };
+    let mut blocks = Blocks::new();
     for (line, text) in comment {
         blocks.read(*line, text);
     }
@@ -476,6 +477,30 @@ fn code_blocks(comment: &[(usize, String)]) -> Vec<Doctest> {
     assert!(inside, "each doctest's lines lie within its comment's lines");
     assert!(found.iter().all(|doctest| !doctest.lines.is_empty()), "a doctest has a line");
     found
+}
+
+/// The lines of the fenced code blocks of one `///` or `//!` comment, given as the text of each
+/// line after its marker with the line of the file that holds it: for each block, the lines
+/// from its opening fence to its closing one, both included, whether rustdoc compiles it or
+/// not. The comment is unindented and its blocks are found as for [`doctests`], so a fence in
+/// a block quote, a list item or a footnote definition counts. A fenced block counts only when
+/// a fence closes it: one that runs to the end of its container or of the comment does not,
+/// and neither does an indented code block.
+#[must_use]
+pub(crate) fn fenced_code_lines(comment: &[(usize, String)]) -> Vec<RangeInclusive<usize>> {
+    let unindented = unindented(&[Fragment { kind: DocKind::Sugared, lines: comment.to_vec() }]);
+    let mut blocks = Blocks::new();
+    for (line, text) in &unindented {
+        blocks.read(*line, text);
+    }
+    blocks.close();
+    let fenced = blocks.fenced;
+    let within = |line: &usize| comment.iter().any(|(held, _)| held == line);
+    let inside = fenced.iter().all(|block| within(block.start()) && within(block.end()));
+    assert!(inside, "each fenced block's fences are lines of its comment");
+    let ordered = fenced.is_sorted_by(|above, below| above.end() < below.start());
+    assert!(ordered, "the fenced blocks follow one another and do not overlap");
+    fenced
 }
 
 /// The blocks of a doc comment open after its lines so far ([`code_blocks`]): the container
@@ -495,9 +520,28 @@ struct Blocks<'a> {
     leaf: Leaf<'a>,
     /// The doctests of the code blocks closed so far.
     found: Vec<Doctest>,
+    /// The line of the file that holds the fence of the open fenced block, if one is open.
+    opened: usize,
+    /// The lines of the file from the opening fence to the closing one of each fenced block
+    /// that a fence closed so far, compiled or not ([`fenced_code_lines`]).
+    fenced: Vec<RangeInclusive<usize>>,
 }
 
 impl<'a> Blocks<'a> {
+    /// The blocks of a doc comment before its first line: none open, none found.
+    fn new() -> Self {
+        let blocks = Self {
+            containers: Vec::new(),
+            leaf: Leaf::Closed,
+            found: Vec::new(),
+            opened: 0,
+            fenced: Vec::new(),
+        };
+        assert!(blocks.containers.is_empty(), "no container is open");
+        assert!(matches!(blocks.leaf, Leaf::Closed), "no leaf is open");
+        blocks
+    }
+
     /// Reads the line `text`, the line `line` of the file.
     fn read(&mut self, line: usize, text: &'a str) {
         let depth = self.containers.len();
@@ -543,6 +587,11 @@ impl<'a> Blocks<'a> {
         };
         let fenced = matches!(self.leaf, Leaf::Fence(_));
         if closes {
+            if fenced {
+                // A `#[doc = ".."]` on one line holds both fences on that line.
+                assert!(self.opened <= line, "a fence closes no line above its opening one");
+                self.fenced.push(self.opened..=line);
+            }
             self.close();
             return fenced;
         }
@@ -599,6 +648,9 @@ impl<'a> Blocks<'a> {
         };
         if !matches!(leaf, Leaf::Paragraph) {
             self.close();
+        }
+        if matches!(leaf, Leaf::Fence(_)) {
+            self.opened = line;
         }
         self.leaf = leaf;
         assert!(!trimmed.is_empty() || matches!(self.leaf, Leaf::Closed), "a blank line ends");
@@ -4356,6 +4408,28 @@ mod tests {
         for text in broken {
             assert_eq!(tags(text), None, "an error: {text}");
         }
+    }
+
+    // Goal: the fenced blocks of a comment are found as its doctests are, in list items and
+    // block quotes too, each from its opening fence to its closing one, compiled or not; a
+    // fence that nothing closes, or that its container's end leaves open, and an indented
+    // block, are none.
+    #[test]
+    fn fenced_code_lines_are_the_closed_fenced_blocks() {
+        let fenced = |text: &str| {
+            let lines = text.lines().enumerate().map(|(index, line)| (index + 1, line.to_owned()));
+            let found = super::fenced_code_lines(&lines.collect::<Vec<_>>());
+            found.iter().map(|block| (*block.start(), *block.end())).collect::<Vec<_>>()
+        };
+        assert_eq!(fenced(" Text:\n ```\n a\n ```\n Text."), [(2, 4)], "at the start of a line");
+        assert_eq!(fenced(" - ```\n   a\n   ```"), [(1, 3)], "in a list item");
+        assert_eq!(fenced(" > ~~~text\n > a\n > ~~~\n >\n > ```\n > ```"), [(1, 3), (5, 6)]);
+        assert_eq!(fenced(" 1. Text\n\n    ```\n    a\n    ```"), [(3, 5)], "an item's paragraph");
+        let none = Vec::<(usize, usize)>::new();
+        assert_eq!(fenced(" ```\n a"), none, "a fence that nothing closes");
+        assert_eq!(fenced(" > ```\n > a\n\n ```"), none, "nor the quote's end");
+        assert_eq!(fenced(" - ```\n a\n ```"), none, "nor the item's end");
+        assert_eq!(fenced(" Text:\n\n     ```\n     a\n     ```"), none, "an indented block");
     }
 
     // Goal: code blocks are found as `CommonMark` finds them, which the pinned rustdoc was seen
