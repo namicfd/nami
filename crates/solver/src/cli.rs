@@ -117,8 +117,11 @@ pub const OUTPUT_SUFFIX: &str = ".nami";
 /// The longest file name of an output: the one with the largest number.
 pub const OUTPUT_NAME_LONGEST: &str = "output-4294967295.nami";
 
-/// The bytes of the buffer that holds a file's path: the longest directory that init accepts,
-/// one byte under [`OUTPUT_DIRECTORY_BYTES_LIMIT`], a separator and the longest name, 383 bytes.
+/// The bytes of the buffer that holds a file's path, 383.
+///
+/// That is the longest directory that init accepts, one byte under
+/// [`OUTPUT_DIRECTORY_BYTES_LIMIT`], a separator and a name of at most
+/// [`OUTPUT_NAME_BYTES_MAX`] bytes.
 pub const PATH_BYTES: u32 = OUTPUT_DIRECTORY_BYTES_LIMIT + OUTPUT_NAME_BYTES_MAX;
 const _: () = assert!(
     PATH_BYTES < output::PATH_BYTES_LIMIT,
