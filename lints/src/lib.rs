@@ -123,11 +123,12 @@ dylint_linting::declare_lint! {
     /// a type whose fields hold too many types, or whose fields hold a type that does not
     /// normalize, is reported whatever its doc says. It misses, among others, types that hold
     /// themselves only through an associated type or a `dyn Trait`, calls through `dyn Trait`
-    /// into impls, calls through stored function pointers, and drops inside functions of other
-    /// crates (`Vec::clear`, `drop`); the module doc of `lints/src/recursion.rs` lists every known
-    /// gap. Drops are read from optimized MIR, so its verdict holds for the dev profile that
-    /// `just dylint` uses: the MIR inliner (opt-level 2 or more) makes some drops inside other
-    /// crates visible.
+    /// into impls, calls through stored function pointers, and some drops inside functions of
+    /// other crates, which it reads only from what a call passes by value or behind a `&mut`
+    /// (`drop(value)` and `Vec::clear` are seen); the module doc of `lints/src/recursion.rs` lists
+    /// every known gap. Drops are read from optimized MIR, so its verdict holds for the dev profile
+    /// that `just dylint` uses: the MIR inliner (opt-level 2 or more) puts the bodies of some
+    /// functions of other crates into the MIR, and their drops are read from there.
     ///
     /// ### Why is this bad?
     ///
