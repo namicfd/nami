@@ -159,6 +159,7 @@ dylint_linting::declare_lint! {
     /// compared. A function with exactly one such pair opts out if it is symmetric, with a
     /// `# Symmetric` section in its doc comment that says, in at least one line, why swapping
     /// the arguments gives the same result; with two or more pairs, every pair is reported.
+    /// The lint checks only that the section holds a non-blank line; review judges the reason.
     /// Not seen, and for review: references, slices (`&[f64]`), arrays, tuples, generics,
     /// parameters that are not neighbours, closures, and pairs whose types a macro from another
     /// crate writes.
