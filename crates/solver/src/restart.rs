@@ -6,7 +6,8 @@
 //! build with the running one, reads its configuration with the command line's `--set`s, sets
 //! the solver's state, time and steps from it (`Solver::restore` in `crate::time_loop`), and
 //! runs on to the end time. It stops at and writes each output time of the schedule more than one
-//! float after the checkpoint's time, under the number that a run from time 0 gives it, and
+//! float after the checkpoint's time, and the end time's output, which comes first when the end
+//! time is one float after the checkpoint's, under the number that a run from time 0 gives it, and
 //! refuses a restart whose first output would replace the checkpoint's file. In the diagnostics
 //! file of its output directory, it keeps the lines of the steps before the checkpoint's, and
 //! that step's own line only when the step falls on the diagnostics interval, cuts the rest, and
@@ -22,7 +23,8 @@
 //! intervals in `f64`. A run stopped at another time took a last step shortened to it, which
 //! the uninterrupted run does not take, so it is another run, and the restart goes on from its
 //! state as a run from that state does. Its first output is the schedule's first more than one
-//! float after the checkpoint's time: 0.4 after a stop at 0.3, whose output 3 is at
+//! float after the checkpoint's time, or the end time's when the end time is one float after
+//! it: 0.4 after a stop at 0.3, whose output 3 is at
 //! `3 × 0.1 = 0.30000000000000004`, one float later, and `3 × 0.1` after a stop at 0.25. Its
 //! outputs are at the uninterrupted run's times, and their step counts and values may differ
 //! from that run's: the values by rounding after a stop one float before an output time, and by

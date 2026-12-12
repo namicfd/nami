@@ -426,7 +426,9 @@ fn an_interrupted_run_matches_an_uninterrupted_one_bitwise() {
 // goes on from its own last output. The restart leaves the checkpoint as it is, writes from the
 // output after it, and reaches each later output at the uninterrupted run's time and with its
 // step count, and two restarts from it agree bit for bit. The values are not compared with the
-// uninterrupted run's: that run never stops at 0.3, and the two differ by rounding.
+// uninterrupted run's: that run never stops at 0.3, and the two differ by rounding. A restart
+// into another directory whose end time is the output time one float later writes the end
+// time's output there, under the checkpoint's own number, and stops.
 #[test]
 fn a_run_stopped_off_the_output_times_goes_on_from_its_own_output() {
     let directory = scratch("off-times");
@@ -455,6 +457,16 @@ fn a_run_stopped_off_the_output_times_goes_on_from_its_own_output() {
         succeeds(&["restart", checkpoint_path, "--set", "time.end=1.0", "--set", &again_set]);
         assert!(!output_path(&again, number).exists(), "{stop}: the checkpoint is not written");
         outputs_match(&stopped, &again, number + 1..11);
+        let next = output_read(&whole, number).header.time;
+        let stopped_at: f64 = stop.parse().expect("the stop is a time");
+        assert_eq!(next.to_bits(), stopped_at.next_up().to_bits(), "{stop}: one float later");
+        let edge = directory.join(format!("edge-{stop}"));
+        let edge_set = format!("output.directory=\"{}\"", edge.display());
+        let next_set = format!("time.end={next}");
+        succeeds(&["restart", checkpoint_path, "--set", &next_set, "--set", &edge_set]);
+        let reached = output_read(&edge, number).header.time;
+        assert_eq!(reached.to_bits(), next.to_bits(), "{stop}: the end one float later");
+        assert!(!output_path(&edge, number + 1).exists(), "{stop}: the end time's output is last");
     }
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }

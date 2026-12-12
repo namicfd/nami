@@ -20,13 +20,14 @@
 //!   time on to a later one, and `--set output.directory=<directory>` writes somewhere else. It
 //!   refuses a checkpoint whose build differs in a field that affects bits, unless given
 //!   `--allow-different-build`, which cannot override another format version. It writes each output
-//!   of the schedule more than one float after the checkpoint's time, under the number a run from
-//!   time 0 gives it, and refuses a restart whose first output would replace the checkpoint's file.
-//!   In the diagnostics file of its output directory it keeps the lines of the steps before the
-//!   checkpoint's, and that step's own line only when the step falls on the diagnostics interval,
-//!   cuts the rest, and appends its own (`crate::restart::diagnostics_kept`). The file is then the
-//!   uninterrupted run's when the checkpoint is a state that run passes through, and the restart
-//!   writes into the directory of the run that wrote it with that run's
+//!   of the schedule more than one float after the checkpoint's time, and the end time's output,
+//!   which comes first when the end time is one float after the checkpoint's, under the number a
+//!   run from time 0 gives it, and refuses a restart whose first output would replace the
+//!   checkpoint's file. In the diagnostics file of its output directory it keeps the lines of the
+//!   steps before the checkpoint's, and that step's own line only when the step falls on the
+//!   diagnostics interval, cuts the rest, and appends its own (`crate::restart::diagnostics_kept`).
+//!   The file is then the uninterrupted run's when the checkpoint is a state that run passes
+//!   through, and the restart writes into the directory of the run that wrote it with that run's
 //!   `diagnostics.step_interval`; `diagnostics_kept` names the cases where it is not.
 //!
 //! An output holds each block with its ghost cells (`crate::output`). The solver fills them only
@@ -1323,10 +1324,12 @@ fn diagnostics_reopen<Store: Disk>(
 
 /// The number of a restart's first output, for `solver` restored to `checkpoint`, which is
 /// numbered `number` among its run's outputs: the first that the schedule of `config` puts
-/// more than one float after the checkpoint's time (`Intervals::output_after`). That is the
-/// number after the checkpoint's, or the checkpoint's own when the checkpoint is the end
-/// time's output of a run stopped between output times, which takes the number of the next
-/// output time.
+/// more than one float after the checkpoint's time, or the end time's when the end time is one
+/// float after it (`Intervals::output_after`). That is the number after the checkpoint's, or
+/// the checkpoint's own when the checkpoint is the end time's output of a run stopped off the
+/// output times, which takes the number of the next output time, and the restart stops first
+/// at that number: always after a stop between output times, and after a stop one float before
+/// an output time when the restart's end time is at most two floats after the checkpoint's.
 ///
 /// # Errors
 ///
@@ -1572,7 +1575,8 @@ mod tests {
     // checkpoint's time: the next output of the run that wrote it when the checkpoint is an
     // output, the one after it when the checkpoint is one float before an output time, as a
     // stop at 0.3 is before `3 × 0.1`, and the next multiple of the interval, or the end time,
-    // when the checkpoint is between output times.
+    // when the checkpoint is between output times. An end time one float after the
+    // checkpoint's is the exception: its output comes first.
     #[test]
     fn a_restart_writes_first_the_output_after_the_checkpoint() {
         let intervals = Intervals { output_time_interval: 0.1, diagnostics_step_interval: 1 };
@@ -1587,6 +1591,8 @@ mod tests {
         assert_eq!(after(0.5), 6, "after the last multiple, the end");
         assert_eq!(intervals.output_time(6, end).to_bits(), end.to_bits(), "output 6 is the end");
         assert_eq!(after(end.next_down()), 6, "just below the end time, the end time's output");
+        let tight = Times { reached: 0.3, end: third };
+        assert_eq!(intervals.output_after(tight), 3, "an end one float later: its output");
     }
 
     /// The keys of the solver and of the command line.
