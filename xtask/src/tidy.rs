@@ -704,13 +704,13 @@ pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>>
 /// `.bazel/`, `.bazelrc.local`, `.claude/worktrees/` and `tools-local/`, and `.DS_Store`
 /// anywhere. Every file that git tracks is listed all the same ([`tracked_files`]), so the
 /// skips only keep out what git does not track: a file that `git add -f` commits below them is
-/// judged, and a tracked entry that tidy cannot judge is an error.
+/// judged, and a tracked entry that tidy refuses to judge is an error.
 ///
 /// # Errors
 ///
 /// Returns an error if a directory cannot be read, if git cannot list the tracked files, or if
-/// it tracks an entry that tidy cannot judge: a name that is not UTF-8, or a symbolic link that
-/// leads to no file.
+/// it tracks an entry that tidy refuses to judge, or cannot read ([`tracked_file`]): a name
+/// that is not UTF-8, or a symbolic link that leads to no file.
 pub(crate) fn tree_files(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = walk(root, Path::new(""), is_skipped_in_tree)?;
     files.retain(|file| !is_local_file(file));
@@ -729,7 +729,7 @@ pub(crate) fn tree_files(root: &Path) -> io::Result<Vec<PathBuf>> {
 /// # Errors
 ///
 /// Returns an error if git cannot list the tracked files, or for the first tracked entry that
-/// tidy cannot judge ([`tracked_file`]).
+/// tidy refuses to judge or cannot read ([`tracked_file`]).
 fn tracked_files(root: &Path) -> io::Result<Vec<PathBuf>> {
     if !root.join(GIT_DIRECTORY).exists() {
         return Ok(Vec::new());
