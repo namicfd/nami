@@ -1,6 +1,6 @@
-//! `nami_same_type_params`: no two adjacent parameters of the same scalar type or newtype, which
-//! a caller can swap without a compiler error (TIGER_STYLE.md, Naming, "Make arguments impossible
-//! to mix up").
+//! `nami_same_type_params`: no two adjacent parameters of the same scalar type, newtype or
+//! struct of scalars, which a caller can swap without a compiler error (TIGER_STYLE.md, Naming,
+//! "Make arguments impossible to mix up").
 //!
 //! The lint reads the signature of every function and method that has a name: free functions,
 //! inherent methods, and the methods of a trait's definition, required or provided. For each pair
@@ -11,7 +11,11 @@
 //!
 //! - a scalar: `f32`, `f64`, an integer type or `bool`;
 //! - a newtype: a struct with exactly one field, such as `CellIndex(u32)`, also from another crate
-//!   (`Wrapping<u32>`).
+//!   (`Wrapping<u32>`);
+//! - a struct of scalars: a struct with two or more fields that are all scalars once its generic
+//!   arguments are put in, such as `Interval { start: f64, end: f64 }` or `Range<u32>`. Passing two
+//!   such values does not make two numbers impossible to mix up: it moves the swap from the numbers
+//!   to the structs, so the message says that one struct passed twice is no fix.
 //!
 //! A symmetric function, whose result is the same when its two arguments trade places, opts out
 //! with a `# Symmetric` section in its doc comment that says why, in at least one line of text
@@ -23,10 +27,12 @@
 //!
 //! # Not checked, and why
 //!
-//! - Every type outside the two kinds above, by the plan's scope, which names scalars and newtypes
-//!   only, such as slices (`&[f64]`, `&mut [f64]`, which the plan leaves out by name), references,
-//!   arrays, tuples, enums, structs with no field or with two or more, and `char`. Neighbours of
-//!   such a type can be swapped just the same; that is a known gap, below.
+//! - Every type outside the three kinds above, such as slices (`&[f64]`, `&mut [f64]`, which the
+//!   plan leaves out by name), references, arrays, tuples, enums, structs with no field, structs of
+//!   two or more fields of which one is not a scalar, and `char`. The plan's scope names scalars
+//!   and newtypes only; structs of scalars are in too, because two of them are what a reader of
+//!   "pass a struct" may write, and they leave the swap in place. Neighbours of a type outside the
+//!   three kinds can be swapped just the same; that is a known gap, below.
 //! - Generics (`T` beside `T`): the type is not known where the function is defined, and a caller
 //!   may choose one that is out of scope, such as a slice.
 //! - The methods of a trait's `impl`: their signature is the trait's, so the `impl` cannot change
@@ -44,11 +50,11 @@
 //!
 //! - Closures are not checked, nor are functions in `extern` blocks.
 //! - Parameters that are not neighbours (`fn f(a: f64, n: u32, b: f64)`) are not reported.
-//! - Neighbours of the same type outside scalars and newtypes are not reported. Among them are
-//!   slices of the same length, which pass every length assertion when swapped, such as `low` and
-//!   `high` of `FaceFluxes::across_rows` and `left` and `right` of
-//!   `Reconstruction::faces_along_row`; and `&CellIndex` beside `&CellIndex`, `[u32; 2]` beside
-//!   `[u32; 2]`, and `Direction` beside `Direction`.
+//! - Neighbours of the same type outside the three kinds are not reported. Among them are slices of
+//!   the same length, which pass every length assertion when swapped, such as `low` and `high` of
+//!   `FaceFluxes::across_rows` and `left` and `right` of `Reconstruction::faces_along_row`; and
+//!   `&CellIndex` beside `&CellIndex`, `[u32; 2]` beside `[u32; 2]`, `Direction` beside
+//!   `Direction`, and a struct of two newtypes, such as `Range<CellIndex>`, beside another.
 //! - A known limit, the other way: a symmetric function with two or more reported pairs, such as
 //!   `fn sum(first: f64, second: f64, third: f64)`, cannot opt out, because the `# Symmetric`
 //!   section names no pair.
@@ -88,8 +94,9 @@ pub fn check_trait_item(context: &LateContext<'_>, lint: &'static Lint, item: &T
     }
 }
 
-/// Reports each pair of neighbouring parameters of `function` that share a scalar type or a
-/// newtype, unless it has exactly one such pair and its doc comment has a `# Symmetric` section.
+/// Reports each pair of neighbouring parameters of `function` that share a scalar type, a
+/// newtype or a struct of scalars, unless it has exactly one such pair and its doc comment has a
+/// `# Symmetric` section.
 fn check_signature(
     context: &LateContext<'_>,
     lint: &'static Lint,
@@ -109,7 +116,7 @@ fn check_signature(
     let mut pairs = Vec::new();
     for index in 1..types.len() {
         let second_type = types[index];
-        if types[index - 1] == second_type && is_swappable(second_type) {
+        if types[index - 1] == second_type && is_swappable(context.tcx, second_type) {
             pairs.push(index);
         }
     }
@@ -118,11 +125,12 @@ fn check_signature(
         return;
     }
     let way_out = if pairs.len() == 1 {
-        "; give them distinct newtypes or pass a struct whose fields name them, or, if swapping \
-         them gives the same result, say why in a `# Symmetric` section of the function's doc"
+        "; give them distinct types or pass one struct whose fields name them (one struct passed \
+         twice is no fix), or, if swapping them gives the same result, say why in a \
+         `# Symmetric` section of the function's doc"
     } else {
-        "; give them distinct newtypes or pass a struct whose fields name them: a `# Symmetric` \
-         section covers a function with one such pair only"
+        "; give them distinct types or pass one struct whose fields name them (one struct passed \
+         twice is no fix): a `# Symmetric` section covers a function with one such pair only"
     };
     for index in pairs {
         let first = name(names, index - 1);
@@ -142,15 +150,29 @@ fn check_signature(
 }
 
 /// True for the types whose values a caller can pass in the wrong order without an error: a
-/// float, an integer or `bool`, or a struct with exactly one field.
-fn is_swappable(candidate: Ty<'_>) -> bool {
-    match candidate.kind() {
-        ty::Bool | ty::Int(_) | ty::Uint(_) | ty::Float(_) => true,
-        ty::Adt(definition, _) => {
-            definition.is_struct() && definition.non_enum_variant().fields.len() == 1
-        }
-        _ => false,
+/// float, an integer or `bool`, a struct with exactly one field, or a struct with two or more
+/// fields that are all scalars, with the struct's generic arguments put in (`Range<u32>`).
+fn is_swappable<'tcx>(tcx: ty::TyCtxt<'tcx>, candidate: Ty<'tcx>) -> bool {
+    if is_scalar(candidate) {
+        return true;
     }
+    let ty::Adt(definition, arguments) = candidate.kind() else {
+        return false;
+    };
+    if !definition.is_struct() {
+        return false;
+    }
+    let fields = &definition.non_enum_variant().fields;
+    match fields.len() {
+        0 => false,
+        1 => true,
+        _ => fields.iter().all(|field| is_scalar(field.ty(tcx, arguments).skip_norm_wip())),
+    }
+}
+
+/// True for a float, an integer or `bool`.
+fn is_scalar(candidate: Ty<'_>) -> bool {
+    matches!(candidate.kind(), ty::Bool | ty::Int(_) | ty::Uint(_) | ty::Float(_))
 }
 
 /// The name of parameter `index`, or `_` for a pattern without one.

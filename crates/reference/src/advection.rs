@@ -159,6 +159,26 @@ struct Interval {
     end: f64,
 }
 
+/// A cell [`left`, `right`) of the line, in cell units. Its own type, not an [`Interval`], so
+/// that `overlap` cannot be called with the cell and the pulse swapped.
+#[derive(Clone, Copy, Debug)]
+struct CellEdges {
+    /// The left edge.
+    left: f64,
+    /// The right edge.
+    right: f64,
+}
+
+/// A copy of the pulse [`start`, `end`), in cell units. Its own type, not an [`Interval`], so
+/// that `overlap` cannot be called with the cell and the pulse swapped.
+#[derive(Clone, Copy, Debug)]
+struct PulseEdges {
+    /// The lower end.
+    start: f64,
+    /// The upper end.
+    end: f64,
+}
+
 /// The average over the cell [k − φ, k + 1 − φ) of `shape`, in cell units of 1/N, with
 /// k = `source` and φ = `fraction`.
 ///
@@ -183,10 +203,10 @@ fn cell_average(shape: Shape, source: u32, fraction: f64, count: u32) -> f64 {
             // The copies of the pulse one period before, in and after [0, 1). They are a period
             // apart and the cell is narrower, so at most two meet it and the sum rounds once.
             let (low, high) = (start * cells, end * cells);
-            let cell = Interval { start: left, end: right };
-            let before = overlap(cell, Interval { start: low - cells, end: high - cells });
-            let inside = overlap(cell, Interval { start: low, end: high });
-            let after = overlap(cell, Interval { start: low + cells, end: high + cells });
+            let cell = CellEdges { left, right };
+            let before = overlap(cell, PulseEdges { start: low - cells, end: high - cells });
+            let inside = overlap(cell, PulseEdges { start: low, end: high });
+            let after = overlap(cell, PulseEdges { start: low + cells, end: high + cells });
             before + inside + after
         }
     };
@@ -222,9 +242,9 @@ fn smooth_mean(interval: Interval) -> f64 {
 ///
 /// Written as 1 minus the parts of the cell outside the pulse, so a cell inside the pulse gets
 /// exactly 1.
-fn overlap(cell: Interval, pulse: Interval) -> f64 {
-    let Interval { start: left, end: right } = cell;
-    let Interval { start, end } = pulse;
+fn overlap(cell: CellEdges, pulse: PulseEdges) -> f64 {
+    let CellEdges { left, right } = cell;
+    let PulseEdges { start, end } = pulse;
     assert!(start < end, "the pulse [{start}, {end}) must not be empty");
     assert!(left < right, "the cell [{left}, {right}) must not be empty");
     if right <= start || left >= end {
