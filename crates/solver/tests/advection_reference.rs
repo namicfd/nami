@@ -272,6 +272,16 @@ impl<C: Combination<System = Advection>> Scheme for Adapter<C> {
         &self.averages
     }
 
+    fn cells_along(&self, axis: Axis) -> CellCount {
+        let mut blocks = self.solver.blocks();
+        let (_, block) = blocks.next().expect("the run has a block");
+        assert!(blocks.next().is_none(), "the run is one block");
+        let cells = cells_along(block.layout().shape().extents(), axis);
+        let row = CellCount::from_usize(self.averages.len());
+        assert!(cells == row || cells.value() == 1, "a 1D run has {row:?} or 1 cell along {axis}");
+        cells
+    }
+
     fn steps(&self) -> u32 {
         self.solver.steps().value()
     }
