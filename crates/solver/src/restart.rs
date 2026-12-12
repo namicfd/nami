@@ -25,8 +25,8 @@
 //! `3 × 0.1 = 0.30000000000000004`, one float later, and `3 × 0.1` after a stop at 0.25. Its
 //! outputs are at the uninterrupted run's times, and their step counts and values may differ
 //! from that run's: the values by rounding after a stop one float before an output time, and by
-//! the scheme's truncation error after a stop between output times. The diagnostics file is the
-//! uninterrupted run's in the cases that [`diagnostics_kept`] names.
+//! the scheme's truncation error after a stop between output times. [`diagnostics_kept`] says
+//! when the diagnostics file is the uninterrupted run's, and names the cases where it is not.
 //!
 //! **What refuses a restart.** A difference in a field that affects bits ([`COMPARED`]): the
 //! results version, the `rustc` version, the `Cargo.lock` hash and the compiled combination.
@@ -187,8 +187,10 @@ pub fn open(
 ///
 /// It keeps the lines of the steps before the checkpoint's, and the line of that step itself
 /// when the step falls on the diagnostics interval, `interval` steps. The lines after them are
-/// those of steps after the checkpoint's, or of the end of a run stopped at the checkpoint. A
-/// last line without its line break, which a run cut short leaves, is dropped too.
+/// those of steps after the checkpoint's, of the end of a run stopped at the checkpoint, or of
+/// the checkpoint's step when it does not fall on `interval`, which another interval than the
+/// earlier run's gives. A last line without its line break, which a run cut short leaves, is
+/// dropped too.
 ///
 /// The kept lines are those that the uninterrupted run writes up to the checkpoint, so that the
 /// restarted run's lines, appended to them, make that run's file, when the checkpoint is a state
