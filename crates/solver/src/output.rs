@@ -50,7 +50,9 @@
 //! not part of the result. A determinism hash of the data (ADR-0041, point 8) should therefore
 //! cover the interior cells only, in global order, so that it does not depend on how the domain
 //! is cut into blocks. Each block's first interior cell in the domain, on its `block` line, gives
-//! that order from the file alone.
+//! that order from the file alone. While a run has one block, as every run of M0 does (an
+//! assertion in `crate::cli` holds it to one), that cell is (0, 0, 0): the field orders blocks
+//! only once the domain is cut into several.
 
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -119,7 +121,8 @@ const FIX_FORMAT_VERSION: &str = "read it with the build that wrote it";
 /// variables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BlockLayout {
-    /// The global index, in the domain, of the block's first interior cell along x, y and z.
+    /// The global index, in the domain, of the block's first interior cell along x, y and z:
+    /// (0, 0, 0) for the one block of a run that is not cut into several.
     pub first: [CellIndex; 3],
     /// The interior and ghost cells along each axis.
     pub extents: Extents,

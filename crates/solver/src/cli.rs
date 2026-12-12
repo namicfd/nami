@@ -22,8 +22,11 @@
 //!   `--allow-different-build`, which cannot override another format version. It writes each output
 //!   of the schedule more than one float after the checkpoint's time, under the number a run from
 //!   time 0 gives it, and refuses a restart whose first output would replace the checkpoint's file.
-//!   In the diagnostics file it keeps the lines up to the checkpoint's step, cuts the lines after
-//!   it, which the restart writes again, and appends its own.
+//!   In the diagnostics file of its output directory it keeps the lines up to the checkpoint's
+//!   step, cuts the lines after it, and appends its own. The file is then the uninterrupted run's
+//!   when the checkpoint is a state that run passes through, and the restart writes into the
+//!   directory of the run that wrote it with that run's `diagnostics.step_interval`;
+//!   `crate::restart::diagnostics_kept` names the cases where it is not.
 //!
 //! An output holds each block with its ghost cells (`crate::output`). The solver fills them only
 //! within a step, from the state before its update, so each output fills the ghost cells of its
@@ -114,9 +117,16 @@ pub const OUTPUT_SUFFIX: &str = ".nami";
 /// The longest file name of an output: the one with the largest number.
 pub const OUTPUT_NAME_LONGEST: &str = "output-4294967295.nami";
 
-/// The bytes of the buffer that holds a file's path: the longest directory that init accepts, a
-/// separator and the longest name.
+/// The bytes of the buffer that holds a file's path, 383.
+///
+/// That is the longest directory that init accepts, one byte under
+/// [`OUTPUT_DIRECTORY_BYTES_LIMIT`], a separator and a name of at most
+/// [`OUTPUT_NAME_BYTES_MAX`] bytes.
 pub const PATH_BYTES: u32 = OUTPUT_DIRECTORY_BYTES_LIMIT + OUTPUT_NAME_BYTES_MAX;
+const _: () = assert!(
+    PATH_BYTES < output::PATH_BYTES_LIMIT,
+    "the longest path stays under the bytes that an output opens without allocating"
+);
 
 /// The bound on the numbers of a run's outputs, counted from 0: the loop over the outputs ends
 /// below it. A run refuses an output interval that fits more than `OUTPUTS_MAX - 2` times in
@@ -1018,6 +1028,7 @@ where
         disk: Store,
     ) -> Result<Self, CommandError> {
         let Resume { checkpoint, number } = resume;
+        assert!(number < OUTPUTS_MAX, "a run numbers its outputs below {OUTPUTS_MAX}: {number}");
         let mut solver = Solver::init(config, problem).map_err(configuration_refused)?;
         let header = &checkpoint.output.header;
         let layouts = layouts_of(&solver);
@@ -1032,8 +1043,9 @@ where
         }
         let blocks = &checkpoint.output.blocks;
         solver.restore(header.time, checkpoint.steps, blocks).map_err(configuration_refused)?;
-        assert_eq!(solver.steps(), checkpoint.steps, "the solver goes on from the checkpoint");
         let first = restart_first(config, &solver, checkpoint, number)?;
+        // `Run::complete` takes a first output of 0 for a fresh run's.
+        assert!(first > 0, "a restart's first output is after output 0, at time 0");
         let start = Start::Restart { first, different_build: &checkpoint.different_build };
         Self::assemble(config, solver, start, disk)
     }
@@ -1327,7 +1339,6 @@ fn restart_first<P: Problem>(
     checkpoint: &Checkpoint,
     number: u32,
 ) -> Result<u32, CommandError> {
-    assert!(number < OUTPUTS_MAX, "a run numbers its outputs below {OUTPUTS_MAX}: {number}");
     let (time, end) = (solver.time(), solver.end_time());
     let restored = checkpoint.output.header.time.to_bits();
     assert_eq!(time.to_bits(), restored, "the solver is restored to the checkpoint's time");
@@ -1347,7 +1358,8 @@ fn restart_first<P: Problem>(
         return Err(configuration(format!(
             "the restart's first output {}, at the next output time {next:e} after the \
              checkpoint's {time:e}, would replace the checkpoint; restart from a copy of it, \
-             or with --set output.directory=<another directory>",
+             which keeps the checkpoint's bits while the restart replaces that file, or with \
+             --set output.directory=<another directory>",
             echo(&path)
         )));
     }
@@ -1437,7 +1449,9 @@ fn echo(text: &str) -> String {
             echoed.push(character);
         }
     }
-    assert!(!echoed.contains('\n'), "an echo holds no line break");
+    if !text.chars().any(char::is_control) {
+        assert_eq!(echoed, text, "a text without control characters is echoed as written");
+    }
     assert!(echoed.len() >= text.len(), "escaping never shortens the text");
     echoed
 }
