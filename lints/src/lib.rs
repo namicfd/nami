@@ -162,8 +162,9 @@ dylint_linting::declare_lint! {
     /// swapping the arguments gives the same result; with two or more pairs, every pair is
     /// reported. The lint checks only that the section holds a non-blank line; review judges
     /// the reason. Not seen, and for review: references, slices (`&[f64]`), arrays, tuples,
-    /// generics, parameters that are not neighbours, closures, and pairs whose types a macro
-    /// from another crate writes.
+    /// enums, `char`, structs with no field, structs of two or more fields of which one is not
+    /// a scalar (such as `Range<CellIndex>`), generics, parameters that are not neighbours,
+    /// closures, and pairs whose types a macro from another crate writes.
     ///
     /// ### Why is this bad?
     ///
