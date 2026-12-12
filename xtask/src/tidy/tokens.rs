@@ -99,7 +99,7 @@ fn sequences_within(stream: TokenStream, rounds_max: u32) -> Vec<Vec<TokenTree>>
     panic!("{rounds_max} or more token sequences in one stream, the stream and its groups");
 }
 
-/// The code of one doctest: a fenced block in a doc comment that rustdoc compiles.
+/// The code of one doctest: a code block in a doc comment that rustdoc compiles.
 pub(crate) struct Doctest {
     /// The tokens of the code, hidden lines included, with lines counted from 1 in the code.
     pub stream: TokenStream,
@@ -4342,6 +4342,8 @@ mod tests {
         assert_eq!(doctest_lines(quoted), [vec![2]], "a fence in a block quote");
         let lazy = "/// > ```\n/// let a = 1;\n/// ```\n/// let b = 2;\nfn f() {}\n";
         assert_eq!(doctest_lines(lazy), [vec![4]], "a line without `>` closes the quote");
+        let paragraph = "/// - Text\n/// continued\n///\n///     let a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(paragraph), none, "a lazy line keeps the item open");
         let items = "/// - ```\n///   let a = 1;\n///\n///   let b = 2;\n///   ```\n\
                      /// 1. ```\n///    let c = 3;\n///    ```\n/// 2) ~~~\n///    let d = 4;\n\
                      ///    ~~~\nfn f() {}\n";
