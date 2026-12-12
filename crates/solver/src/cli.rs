@@ -22,11 +22,12 @@
 //!   `--allow-different-build`, which cannot override another format version. It writes each output
 //!   of the schedule more than one float after the checkpoint's time, under the number a run from
 //!   time 0 gives it, and refuses a restart whose first output would replace the checkpoint's file.
-//!   In the diagnostics file of its output directory it keeps the lines up to the checkpoint's
-//!   step, cuts the lines after it, and appends its own. The file is then the uninterrupted run's
-//!   when the checkpoint is a state that run passes through, and the restart writes into the
-//!   directory of the run that wrote it with that run's `diagnostics.step_interval`;
-//!   `crate::restart::diagnostics_kept` names the cases where it is not.
+//!   In the diagnostics file of its output directory it keeps the lines of the steps before the
+//!   checkpoint's, and that step's own line only when the step falls on the diagnostics interval,
+//!   cuts the rest, and appends its own (`crate::restart::diagnostics_kept`). The file is then the
+//!   uninterrupted run's when the checkpoint is a state that run passes through, and the restart
+//!   writes into the directory of the run that wrote it with that run's
+//!   `diagnostics.step_interval`; `diagnostics_kept` names the cases where it is not.
 //!
 //! An output holds each block with its ghost cells (`crate::output`). The solver fills them only
 //! within a step, from the state before its update, so each output fills the ghost cells of its
@@ -1044,8 +1045,6 @@ where
         let blocks = &checkpoint.output.blocks;
         solver.restore(header.time, checkpoint.steps, blocks).map_err(configuration_refused)?;
         let first = restart_first(config, &solver, checkpoint, number)?;
-        // `Run::complete` takes a first output of 0 for a fresh run's.
-        assert!(first > 0, "a restart's first output is after output 0, at time 0");
         let start = Start::Restart { first, different_build: &checkpoint.different_build };
         Self::assemble(config, solver, start, disk)
     }

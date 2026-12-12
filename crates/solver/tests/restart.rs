@@ -831,3 +831,29 @@ fn a_run_stops_at_the_most_steps() {
     assert_eq!(reached.time.to_bits(), third.time.to_bits(), "the output at 0.3 is written");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
+
+// Goal: a restart from the output at time 0 with `time.end` the least positive float, where
+// output 0 folds into the end time, writes output 0 at the end time in one step, as a fresh run
+// to that end time does, bit for bit; a restart that panicked or refused on a first output
+// numbered 0 fails.
+#[test]
+fn a_restart_to_the_least_end_time_writes_output_0_at_it() {
+    let directory = scratch("least-end");
+    let (outputs, fresh, resumed) =
+        (directory.join("outputs"), directory.join("fresh"), directory.join("resumed"));
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path]);
+    let fresh_set = format!("output.directory=\"{}\"", fresh.display());
+    succeeds(&["run", &path, "--set", &fresh_set, "--set", "time.end=5e-324"]);
+    let checkpoint = output_path(&outputs, 0);
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let resumed_set = format!("output.directory=\"{}\"", resumed.display());
+    let arguments = ["restart", checkpoint_path, "--set", "time.end=5e-324", "--set", &resumed_set];
+    let report = reported(&arguments);
+    assert!(report.contains(": restarted at time 0e0 after 0 steps"), "{report}");
+    assert!(report.contains("reached time 5e-324 in 1 steps"), "{report}");
+    assert_eq!(output_read(&resumed, 0).header.time.to_bits(), 1, "output 0 is at the end time");
+    assert!(!output_path(&resumed, 1).exists(), "no output follows the end time's");
+    outputs_match(&fresh, &resumed, 0..1);
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
