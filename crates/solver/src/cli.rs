@@ -231,7 +231,8 @@ enum Start<'build> {
     Fresh,
     /// From a checkpoint: the first output is the one numbered `first`, the first of the
     /// schedule after the checkpoint's time (`Intervals::output_after`), and the diagnostics
-    /// file keeps the lines up to its step (`crate::restart::diagnostics_kept`).
+    /// file keeps the lines of the steps before its step, and that step's own line only when
+    /// the step falls on the diagnostics interval (`crate::restart::diagnostics_kept`).
     Restart {
         /// The number of the restart's first output.
         first: u32,
@@ -1006,7 +1007,8 @@ where
     /// the checkpoint of `resume` (`crate::restart`), so that the run goes on where the
     /// checkpoint's run was. The outputs record the checkpoint's `different_build` and are those of
     /// the schedule after the checkpoint (`restart_first`), and the diagnostics file keeps the
-    /// lines up to its step.
+    /// lines of the steps before the checkpoint's, and that step's own line only when the step
+    /// falls on the diagnostics interval (`crate::restart::diagnostics_kept`).
     ///
     /// # Errors
     ///
@@ -1282,7 +1284,8 @@ fn diagnostics_create<Store: Disk>(
 }
 
 /// Opens the diagnostics file at `path` on `disk` for a restart from a checkpoint after `steps`
-/// steps, with a line every `interval` steps: it keeps the lines up to the checkpoint's step
+/// steps, with a line every `interval` steps: it keeps the lines of the steps before the
+/// checkpoint's, and that step's own line only when the step falls on `interval`
 /// (`crate::restart::diagnostics_kept`), cuts the rest, and writes after them.
 fn diagnostics_reopen<Store: Disk>(
     disk: &mut Store,

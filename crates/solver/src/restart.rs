@@ -8,8 +8,9 @@
 //! runs on to the end time. It stops at and writes each output time of the schedule more than one
 //! float after the checkpoint's time, under the number that a run from time 0 gives it, and
 //! refuses a restart whose first output would replace the checkpoint's file. In the diagnostics
-//! file of its output directory, it keeps the lines up to the checkpoint's step and appends its
-//! own ([`diagnostics_kept`]).
+//! file of its output directory, it keeps the lines of the steps before the checkpoint's, and
+//! that step's own line only when the step falls on the diagnostics interval, cuts the rest, and
+//! appends its own ([`diagnostics_kept`]).
 //!
 //! **Bit for bit.** A `--set` on restart may change only what cannot change bits: the end
 //! time, the output directory, the diagnostics interval and the memory budget
