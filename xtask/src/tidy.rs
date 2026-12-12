@@ -754,13 +754,21 @@ fn tracked_files(root: &Path) -> io::Result<Vec<PathBuf>> {
 /// The tracked entry `name`, as `git ls-files -z` spells it, as a file for the file-tree rules
 /// to judge: a file, or a symbolic link to one, which the rules judge through the link, as they
 /// do in the walk. `None` for an entry that is not in the tree: one deleted without `git rm` is
-/// in no tree to judge, and a submodule's entry is a directory.
+/// in no tree to judge, nor is one whose directory a file has replaced, and a submodule's entry
+/// is a directory.
 ///
 /// # Errors
 ///
-/// Returns an error for an entry that tidy cannot judge, which no rule would otherwise see: a
-/// name that is not UTF-8, or a symbolic link that leads to no file (one that dangles, or one to
-/// a directory). Also for a file system error other than a missing entry.
+/// Returns an error, naming the entry, for one that tidy refuses to judge:
+///
+/// - a name that is not UTF-8, which no rule can read;
+/// - a symbolic link that dangles, which no rule can read;
+/// - a symbolic link to a directory, wherever it is. The walk follows such a link outside the
+///   skipped paths and judges what is below it, but below a skipped path nothing would, so tidy
+///   refuses every one: whether the tree passes never depends on whether a skipped path holds the
+///   link.
+///
+/// Also for any file system error other than a missing entry.
 fn tracked_file(root: &Path, name: &[u8]) -> io::Result<Option<PathBuf>> {
     assert!(!name.is_empty(), "git names every entry it tracks");
     let Ok(text) = str::from_utf8(name) else {
@@ -776,21 +784,40 @@ fn tracked_file(root: &Path, name: &[u8]) -> io::Result<Option<PathBuf>> {
     let path = root.join(&file);
     let metadata = match path.symlink_metadata() {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+        Err(error) if is_missing(&error) => return Ok(None),
+        Err(error) => {
+            return Err(io::Error::new(
+                error.kind(),
+                format!(
+                    "cannot read {}, which git tracks: {error}; make it readable, or remove it \
+                     with `git rm`",
+                    path.display()
+                ),
+            ));
+        }
     };
     if metadata.is_dir() {
         return Ok(None);
     }
     if !path.is_file() {
         return Err(io::Error::other(format!(
-            "git tracks {}, a symbolic link that leads to no file (it dangles, or leads to a \
-             directory), which tidy cannot judge; point it at a file, or remove it with \
-             `git rm`",
+            "git tracks {}, a symbolic link that leads to no file: it dangles, which no rule \
+             can read, or it leads to a directory, which tidy refuses wherever the link is, so \
+             that whether the tree passes never depends on whether a skipped path holds it; \
+             point it at a file, or remove it with `git rm`",
             path.display()
         )));
     }
     Ok(Some(file))
+}
+
+/// True if `error` says that an entry is not on disk: it is gone, or a file has replaced a
+/// directory above it.
+fn is_missing(error: &io::Error) -> bool {
+    let kind = error.kind();
+    let is_missing = kind == io::ErrorKind::NotFound || kind == io::ErrorKind::NotADirectory;
+    assert!(!is_missing || error.raw_os_error().is_some(), "the file system said so: {error}");
+    is_missing
 }
 
 /// True if the tree walk skips the directory at `relative` below `root` ([`tree_files`]).
@@ -1622,18 +1649,28 @@ mod tests {
     }
 
     // Goal: a tracked symbolic link that leads to no file, one that dangles or one to a
-    // directory, is an error that names it, below a path that the walk skips too; a tracked
-    // file deleted without `git rm` is not, and is not judged.
+    // directory, is an error that names it, below a path that the walk skips or not; a tracked
+    // file deleted without `git rm`, or whose directory a file has replaced, is not, and is not
+    // judged.
     #[test]
     fn tracked_links_to_no_file_fail() {
         let scratch = Scratch::new("tree-tracked-links");
         git(scratch.root(), &["init", "-q"]);
         scratch.write("target/deleted.bin", "x\n");
+        scratch.write("target/replaced/c.bin", "x\n");
         scratch.write("docs/a/b.md", "x\n");
-        git(scratch.root(), &["add", "-f", "--", "target/deleted.bin"]);
+        git(scratch.root(), &["add", "-f", "--", "target/deleted.bin", "target/replaced/c.bin"]);
         fs::remove_file(scratch.root().join("target/deleted.bin")).unwrap();
+        fs::remove_dir_all(scratch.root().join("target/replaced")).unwrap();
+        scratch.write("target/replaced", "x\n");
         assert!(tree_paths(scratch.root(), "file-kind").is_empty(), "nothing to judge");
-        for (link, target) in [("target/gone.bin", "missing.bin"), ("target/docs", "../docs/a")] {
+        let links = [
+            ("target/gone.bin", "missing.bin"),
+            ("target/docs", "../docs/a"),
+            ("crates/docs", "../docs/a"),
+        ];
+        for (link, target) in links {
+            fs::create_dir_all(scratch.root().join(link).parent().unwrap()).unwrap();
             symlink(target, scratch.root().join(link)).unwrap();
             git(scratch.root(), &["add", "-f", "--", link]);
             let error = super::check_tree_files(scratch.root()).unwrap_err().to_string();
