@@ -1326,10 +1326,11 @@ fn diagnostics_reopen<Store: Disk>(
 /// numbered `number` among its run's outputs: the first that the schedule of `config` puts
 /// more than one float after the checkpoint's time, or the end time's when the end time is one
 /// float after it (`Intervals::output_after`). That is the number after the checkpoint's, or
-/// the checkpoint's own when the checkpoint is the end time's output of a run stopped off the
-/// output times, which takes the number of the next output time, and the restart stops first
-/// at that number: always after a stop between output times, and after a stop one float before
-/// an output time when the restart's end time is at most two floats after the checkpoint's.
+/// the checkpoint's own in three cases: when the restart's end time is one float after the
+/// checkpoint's time, which folds the output under that number into the end time's; when the
+/// checkpoint is the end time's output of a run stopped between output times, which takes the
+/// number of the next output time; and when it is that of a run stopped one float before an
+/// output time and the restart's end time is two floats after the checkpoint's.
 ///
 /// # Errors
 ///
