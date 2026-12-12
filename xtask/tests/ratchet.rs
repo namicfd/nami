@@ -1511,6 +1511,46 @@ fn a_clash_against_the_base_is_refused() {
     }
 }
 
+// Goal: the base holds the UI case `lints/ui/café.rs` with its `.stderr`, a rule path whose
+// name the ratchet refuses, which a code owner's approval let in, and the head deletes both.
+// The deletion is no changed path, yet it is judged: without the code owner's approval
+// it is no verdict that names the base's path, and the approval settles it into a pass that
+// names it, as it settled the addition.
+#[test]
+fn deleting_a_refused_rule_path_needs_the_owner() {
+    let case = Case::new("refused-deleted");
+    write(&case.base(), "lints/ui/caf\u{e9}.rs", "fn main() {\n    loop {}\n}\n// The end.\n");
+    write(
+        &case.base(),
+        "lints/ui/caf\u{e9}.stderr",
+        "error: a fake lint\n  --> $DIR/caf\u{e9}.rs:2:5\n\nerror: aborting due to 1 previous \
+         error\n",
+    );
+    let refusals = ["rs", "stderr"].map(|extension| {
+        format!("scope: the base's path `lints/ui/caf\u{e9}.{extension}` is a rule path whose")
+    });
+    let unapproved = case.tools(&HONEST, &REVIEWED);
+    let unsettled = check_all(&case.base(), &case.head(), &unapproved);
+    for refusal in &refusals {
+        assert!(
+            unsettled.failed.iter().any(|why| why.starts_with(refusal)),
+            "{:?}",
+            unsettled.failed
+        );
+    }
+    let reasons = settled(&case.base(), &unapproved, unsettled).expect_err("no verdict");
+    for refusal in &refusals {
+        assert!(reasons.contains(refusal), "{reasons}");
+    }
+    let approved = case.tools(&HONEST, &OWNER_APPROVED);
+    let raw = check_all(&case.base(), &case.head(), &approved);
+    let passed = settled(&case.base(), &approved, raw).expect("the approval settles it");
+    assert!(passed.line().starts_with("ratchet: pass"), "{}", passed.summary());
+    for refusal in &refusals {
+        assert!(passed.notes.iter().any(|note| note.contains(refusal)), "{}", passed.summary());
+    }
+}
+
 // Goal: `observe` records the commits it was given, and marks a head without a tooling change
 // as skipped, having run nothing.
 #[test]

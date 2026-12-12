@@ -64,8 +64,9 @@ pub enum Entry {
         /// Why the path is refused, which [`refused`] reports with the path.
         why: String,
         /// The file's bytes; empty for a directory or a link, which is not entered. For a key
-        /// that two names map to, the bytes of both, the smaller first, so that the
-        /// fingerprint counts every byte whatever order the directory lists them in.
+        /// that two names map to, the bytes of both, the smaller first, each after its length,
+        /// so that the fingerprint counts every byte whatever order the directory lists them
+        /// in, and no other pair gives the same content.
         content: Vec<u8>,
     },
 }
@@ -211,8 +212,9 @@ pub fn remedy(path: &str) -> String {
 /// the rule paths are left as they are: no reader opens them by their key, and a clash there is
 /// refused in the head and dropped by [`changed_paths`].
 fn refused_rule_name(key: &str) -> Option<String> {
+    assert!(!key.is_empty(), "a key names a path below the root");
+    assert!(!key.starts_with('/'), "a key is relative to the root: {key}");
     let plain = key.chars().all(|character| matches!(character, ' '..='~') && character != '\\');
-    assert!(!plain || key.is_ascii(), "a plain name is ASCII");
     if plain || !super::scope::is_rule_path(key) {
         return None;
     }
@@ -223,24 +225,31 @@ fn refused_rule_name(key: &str) -> Option<String> {
     )
 }
 
+/// Why a key that two names map to is refused, before the key.
+const CLASH: &str = "is the key of two names";
+
 /// Records `entry` at `key`; a key that is already taken is refused, whichever came first,
-/// with the bytes of both entries. At most two names share a key, one that is valid UTF-8
-/// and one that is not, since the escape is one to one and a valid name is its own key.
+/// with the bytes of both entries, each after its length as 8 bytes, little-endian, so that no
+/// other pair of contents gives the same bytes. At most two names share a key, one that is
+/// valid UTF-8 and one that is not, since the escape is one to one and a valid name is its own
+/// key.
 fn insert(found: &mut BTreeMap<String, Entry>, key: String, entry: Entry) {
     match found.entry(key) {
         btree_map::Entry::Vacant(vacant) => {
             let _inserted = vacant.insert(entry);
         }
         btree_map::Entry::Occupied(mut taken) => {
-            let why = format!("is the key of two names, `{}`", taken.key());
+            let third = matches!(taken.get(), Entry::Refused { why, .. } if why.starts_with(CLASH));
+            assert!(!third, "at most two names share the key `{}`", taken.key());
+            let why = format!("{CLASH}, `{}`", taken.key());
             let mut both = [bytes_of(taken.get()), bytes_of(&entry)];
             both.sort();
-            let content = both.concat();
-            assert_eq!(
-                content.len(),
-                both[0].len() + both[1].len(),
-                "the content keeps both entries' bytes"
-            );
+            let mut content = Vec::new();
+            for part in both {
+                let length = u64::try_from(part.len()).expect("a file's length fits in 64 bits");
+                content.extend_from_slice(&length.to_le_bytes());
+                content.extend_from_slice(&part);
+            }
             let _replaced = taken.insert(Entry::Refused { why, content });
         }
     }
@@ -270,6 +279,34 @@ pub fn refused(root: &Path) -> io::Result<Vec<(String, String)>> {
     Ok(found)
 }
 
+/// The paths that `base` refuses ([`Entry::Refused`]) and `head` does not hold with the same
+/// entry, with why the base refuses them. Sorted.
+///
+/// [`changed_paths`] drops every refused key, so a refused path that the head deletes or
+/// changes is no changed path; this lists it instead, so that its removal is judged like its
+/// addition was.
+///
+/// # Errors
+///
+/// Returns an error if either tree cannot be read.
+pub fn refused_and_changed(base: &Path, head: &Path) -> io::Result<Vec<(String, String)>> {
+    let after = entries(head)?;
+    let found: Vec<(String, String)> = entries(base)?
+        .into_iter()
+        .filter(|(path, entry)| after.get(path) != Some(entry))
+        .filter_map(|(path, entry)| match entry {
+            Entry::Refused { why, .. } => Some((path, why)),
+            Entry::File(_) | Entry::Link(_) => None,
+        })
+        .collect();
+    assert!(found.iter().all(|(_, why)| !why.is_empty()), "every refusal says why");
+    assert!(
+        found.windows(2).all(|pair| matches!(pair, [first, second] if first.0 < second.0)),
+        "the refused paths are sorted and unique"
+    );
+    Ok(found)
+}
+
 /// The paths whose entry differs between the two trees: changed, added or removed.
 ///
 /// They are sorted. Refused paths are never among them: no reader can open them by their key. A key
@@ -291,9 +328,12 @@ pub fn changed_paths(base: &Path, head: &Path) -> io::Result<Vec<String>> {
     before.retain(|key, _| !refused.contains(key));
     after.retain(|key, _| !refused.contains(key));
     let paths: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
-    assert!(paths.iter().all(|path| !refused.contains(*path)), "no refused key is compared");
     let changed: Vec<String> =
         paths.into_iter().filter(|path| before.get(*path) != after.get(*path)).cloned().collect();
+    assert!(
+        changed.iter().all(|path| !path.is_empty() && !path.starts_with('/')),
+        "every changed path is relative to the root"
+    );
     assert!(
         changed.windows(2).all(|pair| matches!(pair, [first, second] if first < second)),
         "the changed paths are sorted and unique"
@@ -930,7 +970,26 @@ mod tests {
             panic!("a clash is refused: {found:?}");
         };
         assert_eq!(why, "is the key of two names, `k`");
-        assert_eq!(content, b"othervalid", "both entries' bytes, the smaller first");
+        let expected = [&5_u64.to_le_bytes()[..], b"other", &5_u64.to_le_bytes(), b"valid"];
+        assert_eq!(*content, expected.concat(), "both entries' bytes, the smaller first");
+    }
+
+    // Goal: two clashes whose parts concatenate to the same bytes keep different contents, so
+    // that they give different fingerprints.
+    #[test]
+    fn a_clash_s_content_tells_its_parts_apart() {
+        let clash = |first: &[u8], second: &[u8]| {
+            let mut found = BTreeMap::new();
+            super::insert(&mut found, "k".to_owned(), Entry::File(first.to_vec()));
+            super::insert(&mut found, "k".to_owned(), Entry::File(second.to_vec()));
+            found.remove("k").expect("the key is held")
+        };
+        assert_ne!(clash(b"ab", b"c"), clash(b"a", b"bc"), "the parts are length-prefixed");
+        assert_eq!(
+            clash(b"ab", b"c"),
+            clash(b"c", b"ab"),
+            "the order of the listing does not count"
+        );
     }
 
     /// The fingerprint of a fresh scratch tree that holds `files` and `links` at its root, each
