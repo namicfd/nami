@@ -80,20 +80,21 @@ impl Vocabulary {
                 .map_err(|error| format!("cannot read {path} on {reference}: {error}"))?;
             workflows.push(workflow);
         }
-        Self::from_workflow(&workflows.join("\n"), root)
+        Self::from_workflows(&workflows, root)
     }
 
-    /// The vocabulary of the workflow text `workflow`, this binary's tidy rules, and the lints
-    /// declared in `root`'s `lints/`.
+    /// The vocabulary of the workflow texts `workflows`, this binary's tidy rules, and the
+    /// lints declared in `root`'s `lints/`. Each text is read on its own, so a file without a
+    /// final newline never joins its last line to the next file's first.
     ///
     /// # Errors
     ///
     /// When the lint sources cannot be read.
-    pub fn from_workflow(workflow: &str, root: &Path) -> Result<Self, String> {
+    pub fn from_workflows(workflows: &[String], root: &Path) -> Result<Self, String> {
         let lints = lints::declared(root)
             .map_err(|error| format!("cannot read the dylint lints: {error}"))?;
         let vocabulary = Self {
-            names: workflow_names(workflow),
+            names: workflows.iter().flat_map(|workflow| workflow_names(workflow)).collect(),
             rules: registry::rule_ids().map(str::to_owned).collect(),
             lints: lints.into_iter().map(|lint| lint.name).collect(),
         };
@@ -375,6 +376,8 @@ mod tests {
     };
     use crate::issue::Draft;
     use crate::queue::forge::Job;
+    use crate::task::claims;
+    use crate::tidy::scratch::Scratch;
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -523,8 +526,7 @@ mod tests {
             .iter()
             .map(|path| fs::read_to_string(root.join(path)).unwrap())
             .collect();
-        let vocabulary =
-            Vocabulary::from_workflow(&texts.join("\n"), &root).expect("lints are readable");
+        let vocabulary = Vocabulary::from_workflows(&texts, &root).expect("lints are readable");
         assert!(vocabulary.names.contains("gate"), "the required gate job and a step of ci.yml");
         assert!(
             vocabulary.names.contains("just test"),
@@ -535,6 +537,29 @@ mod tests {
         assert!(vocabulary.lints.contains("nami_recursion"));
         let error = Vocabulary::load(&root, "no-such-ref").expect_err("no such reference");
         assert!(error.contains("cannot read .github/workflows/ci.yml on no-such-ref"), "{error}");
+    }
+
+    // Goal: `load` reads both queue workflows at the reference given, each on its own, so one
+    // without a final newline joins no line to the next; lint sources that cannot be read are
+    // an error.
+    #[test]
+    fn the_vocabulary_is_loaded_at_a_reference() {
+        let scratch = Scratch::new("queue-vocabulary");
+        let git = |arguments: &[&str]| {
+            claims::git(scratch.root(), arguments, &[], None).expect("git runs")
+        };
+        let _: String = git(&["init", "--quiet"]);
+        scratch.write(super::QUEUE_WORKFLOWS[0], "name: ci\njobs:\n  gate:\n    name: gate");
+        scratch.write(super::QUEUE_WORKFLOWS[1], "name: guardrails\n");
+        let _: String = git(&["add", "--all"]);
+        let tree = git(&["write-tree"]);
+        let vocabulary = Vocabulary::load(scratch.root(), tree.trim()).expect("both are there");
+        assert_eq!(vocabulary.names, set(&["ci", "gate", "guardrails"]), "from both workflows");
+        assert!(vocabulary.lints.is_empty(), "no lints/ declares no lint");
+        scratch.write("lints/src/lib.rs", "");
+        fs::write(scratch.root().join("lints/src/broken.rs"), b"\xff").expect("written");
+        let error = Vocabulary::from_workflows(&[], scratch.root()).expect_err("not UTF-8");
+        assert!(error.starts_with("cannot read the dylint lints: "), "{error}");
     }
 
     // Goal: a log yields only the rule IDs and lint names of the vocabulary: `error[<id>]` for
