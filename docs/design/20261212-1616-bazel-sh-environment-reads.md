@@ -1,0 +1,80 @@
+# ADR-20261212-1616: ADR-20261204-1907 names every variable that `bazel/bazel.sh` reads
+
+- Date: 2026-12-12
+- Deciders: maintainer
+- Amends: ADR-20261204-1907 (point 6, the bullet on `bazel/bazel.sh`, as ADR-20261208-1041
+  point 1 left it)
+- Summary: Facts only, no rule changes: `bazel/bazel.sh` also reads `HOME`,
+  `NAMI_AGENT_SANDBOX` and `PATH`, and none of the variables it reads reaches an action's or a
+  test's key.
+
+## Context
+
+ADR-20261204-1907, point 6, lists what reads the environment, so that the cache builder and
+the jobs keep it equal. Since ADR-20261208-1041 dropped mold, its bullet on `bazel/bazel.sh`
+names `NAMI_BAZEL_CACHE`, `NAMI_BAZEL_JOBS` and `XDG_CACHE_HOME`. The script on `main` also
+reads:
+
+- `HOME`, for the cache's directory when `XDG_CACHE_HOME` is unset
+  (`base="${XDG_CACHE_HOME:-$HOME/.cache}"`);
+- `NAMI_AGENT_SANDBOX`, which makes it refuse a cache on a tmpfs or ramfs (since #491);
+- `PATH`, where it looks for `bazelisk` (`command -v bazelisk`) before `tools-local/`, and
+  for `sha256sum`, else `shasum`, the program that checks bazelisk's sha256.
+
+Issue #683 found the gap. The list is incomplete, not looser: no rule rests on it. An ADR on
+`main` is not edited (ADR-0000, point 4; ADR-20261129-1613, point 3), so this one amends it.
+
+## Decision
+
+This ADR changes no rule. In ADR-20261204-1907, point 6, the bullet on `bazel/bazel.sh` now
+reads:
+
+- **`bazel/bazel.sh`** reads:
+  - `NAMI_BAZEL_CACHE`, for the cache's directory. When it is empty or unset and the checkout
+    is not below the main checkout's `.claude/worktrees/`, `XDG_CACHE_HOME`, and `HOME` when
+    that is unset. The directory goes into `--output_user_root`, `--disk_cache`,
+    `--repository_cache` and `BAZELISK_HOME`, which say where Bazel and bazelisk keep their
+    files.
+  - `NAMI_BAZEL_JOBS`, for `--jobs`, `--local_resources=cpu` and `--local_test_jobs`, which say
+    how many cores Bazel uses.
+  - `NAMI_AGENT_SANDBOX`: set to `1`, the script refuses a cache on a tmpfs or ramfs. It adds
+    no flag. The job's `env -i` does not pass it, so it is unset there.
+  - `PATH`, for `bazelisk`, which runs only with the pinned sha256, and for `sha256sum`, else
+    `shasum`, which computes that sha256. Bazelisk then runs the Bazel of `.bazelversion`,
+    checked against `.bazeliskrc`'s sha256. Neither lookup adds a flag.
+
+  None of these reaches an action's or a test's key: they choose where Bazel keeps its files,
+  how many cores it uses, whether the script refuses to run, and a bazelisk checked by sha256,
+  not what an action runs or reads.
+
+The rest of point 6 stands, among it the job's `env -i` list, which passes `PATH` and `HOME` to
+Bazel, and the sentence that a change which makes an action or a repository rule read another
+variable changes the list.
+
+## Enforcement
+
+None new: this ADR changes no rule. Review holds point 6's list against the files it names.
+
+## Consequences
+
+- An agent or reviewer who reads ADR-20261204-1907 through `cargo xtask adr index` sees this
+  amendment beside it, and finds every variable that `bazel/bazel.sh` reads.
+- Nothing in the build, the checks or the caches changes.
+
+## Alternatives considered
+
+- **Editing ADR-20261204-1907 in place.** Rejected: an ADR on `main` is not edited beyond a
+  `Superseded by` line, links and a mechanical change applied to every ADR
+  (ADR-20261129-1613, point 3).
+- **Leaving the list incomplete.** Rejected: point 6 is the list that the builder and the jobs
+  keep equal, and an agent who reads it would not know that the script reads these three.
+
+## Evidence
+
+- `bazel/bazel.sh` on `main` (c77533e5): `base="${XDG_CACHE_HOME:-$HOME/.cache}"`, the
+  `NAMI_AGENT_SANDBOX` check before the `stat -f` of the cache, `command -v bazelisk`,
+  `command -v sha256sum`, and the flags written to `.bazelrc.local`.
+- `.github/workflows/ci.yml`, `gate (bazel)`: `env -i` with `PATH`, `HOME`, `LANG`,
+  `NAMI_BAZEL_CACHE`, `NAMI_BAZEL_JOBS` and `CARGO_TARGET_DIR` only.
+- #491 (96f5212e), which added the `NAMI_AGENT_SANDBOX` refusal.
+- #683, which found the gap.
