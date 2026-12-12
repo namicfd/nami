@@ -485,7 +485,8 @@ fn a_run_stopped_between_output_times_stops_at_each_later_one() {
     assert_eq!(status, Status::Failure, "a restart that would replace its checkpoint");
     assert!(errors.starts_with(&format!("ERROR {checkpoint_path}: ")), "{errors}");
     let refusal = "at the next output time 3.0000000000000004e-1 after the checkpoint's 2.5e-1, \
-                   would replace the checkpoint; restart from a copy of it";
+                   would replace the checkpoint; restart from a copy of it, which keeps the \
+                   checkpoint's bits while the restart replaces that file";
     assert!(errors.contains(refusal), "{errors}");
     assert_eq!(listing(&stopped), before, "nothing is written");
     let after = fs::read(&checkpoint).expect("the checkpoint can be read");
