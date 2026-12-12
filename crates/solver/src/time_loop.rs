@@ -116,7 +116,7 @@ pub const OUTPUT_NAME_BYTES_MAX: u32 = 63;
 ///
 /// With a separator and a file name of at most [`OUTPUT_NAME_BYTES_MAX`] bytes, every output's
 /// path then stays under [`PATH_BYTES_LIMIT`], the bytes that `crate::output` opens without
-/// allocating.
+/// allocating: a directory of at most 319 bytes, a separator and 63 bytes make at most 383.
 pub const OUTPUT_DIRECTORY_BYTES_LIMIT: u32 = PATH_BYTES_LIMIT - 1 - OUTPUT_NAME_BYTES_MAX;
 
 /// The bytes of one value of a block.

@@ -7,8 +7,9 @@
 //! the solver's state, time and steps from it (`Solver::restore` in `crate::time_loop`), and
 //! runs on to the end time. It stops at and writes each output time of the schedule more than one
 //! float after the checkpoint's time, under the number that a run from time 0 gives it, and
-//! refuses a restart whose first output would replace the checkpoint's file. It keeps the
-//! diagnostics up to the checkpoint's step and appends its own ([`diagnostics_kept`]).
+//! refuses a restart whose first output would replace the checkpoint's file. In the diagnostics
+//! file of its output directory, it keeps the lines up to the checkpoint's step and appends its
+//! own ([`diagnostics_kept`]).
 //!
 //! **Bit for bit.** A `--set` on restart may change only what cannot change bits: the end
 //! time, the output directory, the diagnostics interval and the memory budget
@@ -21,10 +22,11 @@
 //! the uninterrupted run does not take, so it is another run, and the restart goes on from its
 //! state as a run from that state does. Its first output is the schedule's first more than one
 //! float after the checkpoint's time: 0.4 after a stop at 0.3, whose output 3 is at
-//! `3 × 0.1 = 0.30000000000000004`, one float later, and 0.3 after a stop at 0.25. Its outputs
-//! are at the uninterrupted run's times, and their step counts and values may differ from that
-//! run's: the values by rounding after a stop one float before an output time, and by the
-//! scheme's truncation error after a stop between output times.
+//! `3 × 0.1 = 0.30000000000000004`, one float later, and `3 × 0.1` after a stop at 0.25. Its
+//! outputs are at the uninterrupted run's times, and their step counts and values may differ
+//! from that run's: the values by rounding after a stop one float before an output time, and by
+//! the scheme's truncation error after a stop between output times. The diagnostics file is the
+//! uninterrupted run's in the cases that [`diagnostics_kept`] names.
 //!
 //! **What refuses a restart.** A difference in a field that affects bits ([`COMPARED`]): the
 //! results version, the `rustc` version, the `Cargo.lock` hash and the compiled combination.
@@ -184,11 +186,25 @@ pub fn open(
 /// keeps.
 ///
 /// It keeps the lines of the steps before the checkpoint's, and the line of that step itself
-/// when the step falls on the diagnostics interval, `interval` steps. Up to the checkpoint, the
-/// uninterrupted run writes exactly those lines, so the restarted run's lines, appended to them,
-/// make the file that the uninterrupted run writes. The lines after them are those of steps
-/// that the restart takes again, or of the end of a run stopped at the checkpoint. A last line
-/// without its line break, which a run cut short leaves, is dropped too.
+/// when the step falls on the diagnostics interval, `interval` steps. The lines after them are
+/// those of steps after the checkpoint's, or of the end of a run stopped at the checkpoint. A
+/// last line without its line break, which a run cut short leaves, is dropped too.
+///
+/// The kept lines are those that the uninterrupted run writes up to the checkpoint, so that the
+/// restarted run's lines, appended to them, make that run's file, when the checkpoint is a state
+/// that run passes through (the module's **Bit for bit**), the restart writes into the directory
+/// of the run that wrote the checkpoint, and `interval` is that run's. In the following cases, not:
+///
+/// - From the end of a run stopped at a time that is not a whole number of output intervals in
+///   `f64`, such as 0.25 or 0.3 with an interval of 0.1, the kept line of the checkpoint's step,
+///   when it falls on the interval, is the stopped run's line of its shortened last step, and the
+///   restart's lines go on from that run's state.
+/// - In another directory, the restart keeps the lines of the diagnostics file there, if any: in a
+///   directory without one, nothing, so the file holds only the restart's lines.
+/// - With another interval, the kept lines follow the earlier one and the restart's the new one,
+///   and the new one decides whether the checkpoint's own line stays: from 3 to 2 at a checkpoint
+///   after 9 steps, the file holds the lines of steps 3 and 6, then 10, 12 and on; the line of step
+///   9 is cut, and the restart does not write it again.
 ///
 /// # Errors
 ///
