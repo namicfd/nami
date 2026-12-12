@@ -418,7 +418,8 @@ fn block_prose(block: &[LineComment<'_>]) -> (String, Vec<(usize, u32)>) {
 
 /// For each line of a doc comment `block`, whether it belongs to a fenced code block, its two
 /// fence lines included, as rustdoc reads the block's Markdown (`tokens::fenced_code_lines`): a
-/// fence in a block quote, a list item or a footnote definition counts too. A fence closes at a
+/// fence in a block quote, a list item or a footnote definition counts too, and one in an HTML
+/// block does not: its lines are raw HTML, which is prose here. A fence closes at a
 /// line of the same character, at least as long, with nothing after it. A fence that nothing
 /// closes is plain text, as an unpaired backtick is, so it hides no line after it. A `//`
 /// comment is no Markdown, so none of its lines is fenced.
@@ -2264,7 +2265,8 @@ mod tests {
 
     // Goal: a fence after a list item's marker or a block quote's `>` opens a code block as one
     // at the start of a line does, so a comment that ends with one ends with code, and the code
-    // is no prose; a fence that the end of its item or quote leaves open is plain text.
+    // is no prose; a fence that the end of its item or quote leaves open is plain text, and so
+    // is one in an HTML block, until the block ends.
     #[test]
     fn comment_sentence_reads_fences_in_lists_and_quotes() {
         let none: [u32; 0] = [];
@@ -2283,6 +2285,18 @@ mod tests {
         assert_eq!(sentence_lines(unclosed), [4], "a fence that nothing closes");
         assert_eq!(history_lines("/// A list:\n/// - ```\n///   f(#1);\n///   ```\n"), none);
         assert_eq!(history_lines("/// A list:\n/// - ```\n///   f(#1);\n"), [3], "unclosed");
+        // An HTML block holds raw text up to its end, so a fence in it opens no code block. The
+        // fences are tildes, which open no code span in the prose.
+        let details = "/// <details>\n/// <summary>Sum</summary>\n/// > ~~~\n/// > f(#1);\n\
+                       /// > ~~~\n/// </details>\n";
+        assert_eq!(history_lines(details), [4], "an HTML block that a blank line ends");
+        let after_blank = details.replacen("</summary>\n", "</summary>\n///\n", 1);
+        assert_eq!(history_lines(&after_blank), none, "after the blank line that ends it");
+        let comment = "/// <!--\n/// - ~~~\n///   f(#1);\n///   ~~~\n/// -->\n";
+        assert_eq!(history_lines(comment), [3], "an HTML comment, which `-->` ends");
+        let html =
+            "/// Text:\n///\n/// <details>\n/// > ```\n/// > let a = f()\n/// > ```\nfn a() {}\n";
+        assert_eq!(sentence_lines(html), [6], "a fence in an HTML block ends no comment");
     }
 
     // Goal: the comment lexer counts no closing quote of a string as code, so a comment after a

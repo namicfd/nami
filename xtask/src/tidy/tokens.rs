@@ -128,15 +128,15 @@ impl Doctest {
 /// `///`, `//!`, `/** */` and `/*! */` comments, and rustdoc joins an item's doc attributes in
 /// the same way. A doc attribute inside a `cfg_attr` counts too ([`conditional_fragments`]).
 /// rustdoc unindents the comment ([`unindented`]) and reads it as Markdown: its code blocks are
-/// found as `CommonMark` finds them, in block quotes, list items and footnote definitions too
-/// ([`code_blocks`]). A fenced block is compiled when its tags say so ([`compiles_block`]), an
-/// indented one always. Code that does not tokenise yields nothing: it does not compile either.
+/// found as `CommonMark` finds them, in block quotes, list items and footnote definitions too,
+/// but not inside an HTML block, which holds raw text ([`code_blocks`]). A fenced block is
+/// compiled when its tags say so ([`compiles_block`]), an indented one always. Code that does
+/// not tokenise yields nothing: it does not compile either.
 ///
 /// Known limits. Not read, although rustdoc compiles it: a doc attribute whose value is not a
 /// string literal, such as `include_str!(..)`, which only macro expansion reads. Read,
 /// although rustdoc does not compile it: a doc attribute in a `cfg_attr` whose condition fails
-/// in doctests, such as `not(doctest)`; and a code block inside an HTML block, which is read as
-/// a paragraph. Escapes and entities in a fence's tags are not decoded.
+/// in doctests, such as `not(doctest)`. Escapes and entities in a fence's tags are not decoded.
 #[must_use]
 pub(crate) fn doctests(stream: TokenStream) -> Vec<Doctest> {
     let mut found = Vec::new();
@@ -483,7 +483,8 @@ fn code_blocks(comment: &[(usize, String)]) -> Vec<Doctest> {
 /// line after its marker with the line of the file that holds it: for each block, the lines
 /// from its opening fence to its closing one, both included, whether rustdoc compiles it or
 /// not. The comment is unindented and its blocks are found as for [`doctests`], so a fence in
-/// a block quote, a list item or a footnote definition counts. A fenced block counts only when
+/// a block quote, a list item or a footnote definition counts, and one in an HTML block, which
+/// holds raw text, does not. A fenced block counts only when
 /// a fence closes it: one that runs to the end of its container or of the comment does not,
 /// and neither does an indented code block.
 #[must_use]
@@ -509,10 +510,11 @@ pub(crate) fn fenced_code_lines(comment: &[(usize, String)]) -> Vec<RangeInclusi
 /// still continues an open paragraph lazily when it starts no other block, as in `CommonMark`,
 /// where any list item counts as one: pulldown-cmark limits the items that interrupt a
 /// paragraph only on a line that continues all its containers. Otherwise the containers it does
-/// not continue close. Then a code block takes the line,
-/// or it opens new containers and a new leaf ([`block_start`]). HTML blocks, tables and link
-/// reference definitions are read as paragraphs, and so is a definition `: ..`, as rustdoc reads
-/// one when it collects doctests.
+/// not continue close. Then a code block or an HTML block takes the line,
+/// or it opens new containers and a new leaf ([`block_start`]). An HTML block holds raw text,
+/// so no code block starts inside it ([`html_start`]). Tables and link reference definitions
+/// are read as paragraphs, and so is a definition `: ..`, as rustdoc reads one when it
+/// collects doctests.
 struct Blocks<'a> {
     /// The containers open, outermost first.
     containers: Vec<Container>,
@@ -521,7 +523,7 @@ struct Blocks<'a> {
     /// The doctests of the code blocks closed so far.
     found: Vec<Doctest>,
     /// The line of the file that holds the fence of the open fenced block, if one is open.
-    opened: usize,
+    opened: Option<usize>,
     /// The lines of the file from the opening fence to the closing one of each fenced block
     /// that a fence closed so far, compiled or not ([`fenced_code_lines`]).
     fenced: Vec<RangeInclusive<usize>>,
@@ -534,11 +536,11 @@ impl<'a> Blocks<'a> {
             containers: Vec::new(),
             leaf: Leaf::Closed,
             found: Vec::new(),
-            opened: 0,
+            opened: None,
             fenced: Vec::new(),
         };
         assert!(blocks.containers.is_empty(), "no container is open");
-        assert!(matches!(blocks.leaf, Leaf::Closed), "no leaf is open");
+        assert!(blocks.opened.is_none(), "no fence is open");
         blocks
     }
 
@@ -556,7 +558,10 @@ impl<'a> Blocks<'a> {
         if continued < depth {
             let paragraph = matches!(self.leaf, Leaf::Paragraph);
             let blank = rest.trim().is_empty();
-            if paragraph && !blank && block_start(rest, &Leaf::Closed).is_none() {
+            // An HTML block that cannot interrupt a paragraph starts no block here either.
+            let starts = block_start(rest, &Leaf::Closed)
+                .is_some_and(|start| !matches!(start, Start::Html { interrupts: false, .. }));
+            if paragraph && !blank && !starts {
                 return;
             }
             self.containers.truncate(continued);
@@ -569,7 +574,7 @@ impl<'a> Blocks<'a> {
             }
         }
         assert!(self.containers.len() <= depth, "no container opened yet");
-        if self.continue_code(line, rest) {
+        if self.continue_code(line, rest) || self.continue_html(rest) {
             return;
         }
         let (content, start) = self.open_containers(rest);
@@ -583,14 +588,15 @@ impl<'a> Blocks<'a> {
         let closes = match &self.leaf {
             Leaf::Fence(fence) => indentation(rest) < 4 && fence.closes_at(rest.trim()),
             Leaf::Indented(_) => !rest.trim().is_empty() && indentation(rest) < 4,
-            Leaf::Closed | Leaf::Paragraph => return false,
+            Leaf::Closed | Leaf::Paragraph | Leaf::Html(_) => return false,
         };
         let fenced = matches!(self.leaf, Leaf::Fence(_));
         if closes {
             if fenced {
+                let opened = self.opened.take().expect("an open fence has its line");
                 // A `#[doc = ".."]` on one line holds both fences on that line.
-                assert!(self.opened <= line, "a fence closes no line above its opening one");
-                self.fenced.push(self.opened..=line);
+                assert!(opened <= line, "a fence closes no line above its opening one");
+                self.fenced.push(opened..=line);
             }
             self.close();
             return fenced;
@@ -601,9 +607,27 @@ impl<'a> Blocks<'a> {
                 assert!(follows, "the code's lines follow the file");
                 code.push((line, shown_line(rest)));
             }
-            Leaf::Closed | Leaf::Paragraph => unreachable!("a code block is open"),
+            Leaf::Closed | Leaf::Paragraph | Leaf::Html(_) => unreachable!("a code block is open"),
         }
         true
+    }
+
+    /// True if the open HTML block takes `rest`, the rest of a line after its containers, as
+    /// raw text. A block that a blank line ends ([`HtmlEnd::Blank`]) closes at one and leaves
+    /// it to the other blocks; one that a text ends takes the line that holds it, and closes.
+    fn continue_html(&mut self, rest: &str) -> bool {
+        let Leaf::Html(end) = self.leaf else {
+            return false;
+        };
+        let ends = match end {
+            HtmlEnd::Blank => rest.trim().is_empty(),
+            HtmlEnd::Holds(text) => rest.contains(text),
+        };
+        if ends {
+            self.close();
+        }
+        assert!(!ends || matches!(self.leaf, Leaf::Closed), "an HTML block that ends closes");
+        !ends || end != HtmlEnd::Blank
     }
 
     /// Opens each container that starts `rest`, one inside the other, and returns the rest of
@@ -638,6 +662,11 @@ impl<'a> Blocks<'a> {
         let leaf = match start {
             Some(Start::Fence(fence)) => Leaf::Fence(fence),
             Some(Start::Line) => Leaf::Closed,
+            // An HTML block whose end its first line holds is that line alone.
+            Some(Start::Html { end: HtmlEnd::Holds(text), .. }) if rest.contains(text) => {
+                Leaf::Closed
+            }
+            Some(Start::Html { end, .. }) => Leaf::Html(end),
             Some(Start::Container(..)) => unreachable!("the containers are open"),
             None if trimmed.is_empty() => Leaf::Closed,
             None if indentation(rest) >= 4 && !paragraph => {
@@ -650,7 +679,7 @@ impl<'a> Blocks<'a> {
             self.close();
         }
         if matches!(leaf, Leaf::Fence(_)) {
-            self.opened = line;
+            self.opened = Some(line);
         }
         self.leaf = leaf;
         assert!(!trimmed.is_empty() || matches!(self.leaf, Leaf::Closed), "a blank line ends");
@@ -663,8 +692,9 @@ impl<'a> Blocks<'a> {
         match mem::replace(&mut self.leaf, Leaf::Closed) {
             Leaf::Fence(fence) if fence.compiled => self.found.extend(tokenised(&fence.code)),
             Leaf::Indented(code) => self.found.extend(tokenised(&code)),
-            Leaf::Fence(_) | Leaf::Paragraph | Leaf::Closed => {}
+            Leaf::Fence(_) | Leaf::Paragraph | Leaf::Closed | Leaf::Html(_) => {}
         }
+        self.opened = None;
         assert!(self.found.len() <= before + 1, "a block is at most one doctest");
         assert!(matches!(self.leaf, Leaf::Closed), "the leaf is closed");
     }
@@ -727,6 +757,17 @@ enum Leaf<'a> {
     /// An indented code block, with each line of code so far, as rustdoc compiles it, and the
     /// line of the file that holds it.
     Indented(Vec<(usize, &'a str)>),
+    /// An HTML block, raw text up to its end ([`html_start`]).
+    Html(HtmlEnd),
+}
+
+/// What ends an HTML block ([`html_start`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HtmlEnd {
+    /// The line that holds this text, which is part of the block.
+    Holds(&'static str),
+    /// A blank line, which is not.
+    Blank,
 }
 
 /// A block that starts a line ([`block_start`]).
@@ -737,6 +778,13 @@ enum Start<'a> {
     Fence(OpenFence<'a>),
     /// A leaf block of one line: a heading or a thematic break.
     Line,
+    /// An HTML block ([`html_start`]).
+    Html {
+        /// What ends it.
+        end: HtmlEnd,
+        /// Whether it may interrupt a paragraph.
+        interrupts: bool,
+    },
 }
 
 /// The block that the line `rest` starts after its open containers, if any, when `leaf` is the
@@ -757,6 +805,10 @@ fn block_start<'a>(rest: &'a str, leaf: &Leaf<'_>) -> Option<Start<'a>> {
     if let Some(fence) = opening_fence(trimmed.trim_end()) {
         return Some(Start::Fence(fence));
     }
+    if let Some((end, interrupts)) = html_start(trimmed) {
+        let paragraph = matches!(leaf, Leaf::Paragraph);
+        return (interrupts || !paragraph).then_some(Start::Html { end, interrupts });
+    }
     if let Some(after) = footnote_content(trimmed) {
         return Some(Start::Container(Container::Footnote, after));
     }
@@ -768,6 +820,199 @@ fn block_start<'a>(rest: &'a str, leaf: &Leaf<'_>) -> Option<Start<'a>> {
             if empty { Container::EmptyItem { width } } else { Container::Item { width } };
         Start::Container(container, after)
     })
+}
+
+/// The tags whose HTML block runs to the line that closes the tag, with that closing tag, as
+/// pulldown-cmark 0.13 reads them (`get_html_end_tag` in its `firstpass.rs`).
+const HTML_RAW_TAGS: [(&str, &str); 4] = [
+    ("pre", "</pre>"),
+    ("style", "</style>"),
+    ("script", "</script>"),
+    ("textarea", "</textarea>"),
+];
+
+/// The starts of the other HTML blocks that run to a line holding their end, with that end,
+/// as pulldown-cmark 0.13 reads them (`get_html_end_tag`): a comment, a processing
+/// instruction and a `CDATA` section. A declaration, `<!` and a letter, ends at `>`.
+const HTML_MARKUP_STARTS: [(&str, &str); 3] = [("<!--", "-->"), ("<?", "?>"), ("<![CDATA[", "]]>")];
+
+/// The tags that start an HTML block which a blank line ends, as pulldown-cmark 0.13 lists
+/// them (`HTML_TAGS` in its `scanners.rs`).
+const HTML_BLOCK_TAGS: [&str; 62] = [
+    "address",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "blockquote",
+    "body",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hr",
+    "html",
+    "iframe",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "menuitem",
+    "nav",
+    "noframes",
+    "ol",
+    "optgroup",
+    "option",
+    "p",
+    "param",
+    "search",
+    "section",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "track",
+    "ul",
+];
+
+/// The white space that may separate the parts of an HTML tag on one line.
+const HTML_SPACE: [char; 4] = [' ', '\t', '\u{b}', '\u{c}'];
+
+/// The HTML block that the line `trimmed`, without its indentation, starts, if any: what ends
+/// it, and whether it may interrupt a paragraph. These are `CommonMark`'s seven kinds, as
+/// pulldown-cmark 0.13 reads them. A tag of [`HTML_RAW_TAGS`], or one of
+/// [`HTML_MARKUP_STARTS`], or a declaration, ends at a line holding its end, matched in its
+/// case. A tag of [`HTML_BLOCK_TAGS`], opening or closing, in any case, and then white space,
+/// `>`, `/>` or the end of the line, ends at a blank line. So does any other whole tag alone on
+/// its line ([`html_tag_end`]), but that one does not interrupt a paragraph.
+fn html_start(trimmed: &str) -> Option<(HtmlEnd, bool)> {
+    let after = trimmed.strip_prefix('<')?;
+    for (tag, end) in HTML_RAW_TAGS {
+        let named = after.get(..tag.len()).is_some_and(|name| name.eq_ignore_ascii_case(tag));
+        let following = after.get(tag.len()..).filter(|_| named).map(|rest| rest.chars().next());
+        if following.is_some_and(|next| {
+            next.is_none_or(|found| found.is_ascii_whitespace() || found == '>')
+        }) {
+            return Some((HtmlEnd::Holds(end), true));
+        }
+    }
+    let markup = HTML_MARKUP_STARTS.iter().find(|(start, _)| trimmed.starts_with(start));
+    if let Some((_, end)) = markup {
+        return Some((HtmlEnd::Holds(end), true));
+    }
+    let declaration = after.strip_prefix('!').and_then(|rest| rest.chars().next());
+    if declaration.is_some_and(|first| first.is_ascii_alphabetic()) {
+        return Some((HtmlEnd::Holds(">"), true));
+    }
+    let tag = after.strip_prefix('/').unwrap_or(after);
+    let rest = tag.trim_start_matches(|found: char| found.is_ascii_alphanumeric());
+    let name = tag.strip_suffix(rest).unwrap_or("");
+    let block_tag = HTML_BLOCK_TAGS.iter().any(|known| known.eq_ignore_ascii_case(name));
+    let name_ends = rest.is_empty() || rest.starts_with([' ', '\t', '>']) || rest.starts_with("/>");
+    if block_tag && name_ends {
+        return Some((HtmlEnd::Blank, true));
+    }
+    let tag_end = html_tag_end(after);
+    let alone =
+        tag_end.is_some_and(|after_tag| after_tag.trim_start_matches(HTML_SPACE).is_empty());
+    assert!(trimmed.starts_with('<'), "an HTML block starts with `<`");
+    alone.then_some((HtmlEnd::Blank, false))
+}
+
+/// The rest of the line after the whole HTML tag whose text after its `<` starts `text`, if
+/// one does, as pulldown-cmark 0.13 reads one on a line (`scan_html_block_inner`): a closing
+/// tag `</name>`, or an opening tag `<name>` with attributes, each after white space, and an
+/// optional `/` before its `>`. A name is an ASCII letter, then letters, digits and `-`.
+fn html_tag_end(text: &str) -> Option<&str> {
+    let closing = text.strip_prefix('/');
+    let tag = closing.unwrap_or(text);
+    if !tag.starts_with(|first: char| first.is_ascii_alphabetic()) {
+        return None;
+    }
+    let mut rest =
+        tag.trim_start_matches(|found: char| found.is_ascii_alphanumeric() || found == '-');
+    if closing.is_none() {
+        rest = html_attributes_end(rest)?;
+    }
+    let spaced = rest.trim_start_matches(HTML_SPACE);
+    let slashed =
+        if closing.is_none() { spaced.strip_prefix('/').unwrap_or(spaced) } else { spaced };
+    let end = slashed.strip_prefix('>');
+    assert!(end.is_none_or(|after| text.ends_with(after)), "the tag is a prefix of the text");
+    end
+}
+
+/// The rest of an opening HTML tag after its attributes, which `text` starts after the tag's
+/// name ([`html_tag_end`]): at the `/` or `>` that follows them, past any white space. Each
+/// attribute needs white space before it. `None` if the attributes do not end so on the line.
+fn html_attributes_end(text: &str) -> Option<&str> {
+    let mut rest = text;
+    for _ in 0..=text.len() {
+        let spaced = rest.trim_start_matches(HTML_SPACE);
+        if spaced.starts_with(['/', '>']) {
+            return Some(spaced);
+        }
+        if spaced.len() == rest.len() {
+            return None;
+        }
+        rest = html_attribute_end(spaced)?;
+        assert!(rest.len() < spaced.len(), "an attribute reads at least its name");
+    }
+    panic!("each attribute reads at least one character of the line");
+}
+
+/// The rest of the line after the HTML attribute that starts `text`, as pulldown-cmark 0.13
+/// reads one (`scan_attribute`): a name, a letter, `_` or `:` and then also digits, `.` and
+/// `-`; and optionally `=` and a value, quoted with `"` or `'`, or unquoted, which holds no
+/// space, quote, `=`, `<`, `>` or backtick. White space may surround the `=`.
+fn html_attribute_end(text: &str) -> Option<&str> {
+    let first = text
+        .chars()
+        .next()
+        .filter(|found| found.is_ascii_alphabetic() || ['_', ':'].contains(found))?;
+    let named = text.get(first.len_utf8()..)?.trim_start_matches(|found: char| {
+        found.is_ascii_alphanumeric() || ['_', '.', ':', '-'].contains(&found)
+    });
+    let Some(assigned) = named.trim_start_matches(HTML_SPACE).strip_prefix('=') else {
+        return Some(named);
+    };
+    let value = assigned.trim_start_matches(HTML_SPACE);
+    let unquoted = |found: char| !['\'', '"', ' ', '=', '>', '<', '`'].contains(&found);
+    let end = match value.chars().next()? {
+        quote @ ('"' | '\'') => value.get(1..)?.split_once(quote).map(|(_, after)| after),
+        ' ' | '=' | '>' | '<' | '`' => None,
+        _ => Some(value.trim_start_matches(unquoted)),
+    };
+    assert!(end.is_none_or(|after| after.len() < text.len()), "the attribute is read");
+    end
 }
 
 /// The columns of the spaces that start `text`.
@@ -4430,6 +4675,48 @@ mod tests {
         assert_eq!(fenced(" > ```\n > a\n\n ```"), none, "nor the quote's end");
         assert_eq!(fenced(" - ```\n a\n ```"), none, "nor the item's end");
         assert_eq!(fenced(" Text:\n\n     ```\n     a\n     ```"), none, "an indented block");
+        let footnote = " Text[^n].\n\n [^n]: Note.\n\n     ```\n     a\n     ```";
+        assert_eq!(fenced(footnote), [(5, 7)], "in a footnote definition");
+    }
+
+    // Goal: an HTML block holds raw text, so no fence opens inside it, as the pinned rustdoc
+    // reads one: a comment, a processing instruction, a declaration or a `pre` tag runs to the
+    // line that holds its end, matched in its case; a block tag, in any case, or a whole tag
+    // alone on its line runs to a blank line; and only that last kind cannot interrupt a
+    // paragraph. A block in a container ends with it, as no HTML line is lazy.
+    #[test]
+    fn html_blocks_hold_no_code() {
+        let fenced = |text: &str| {
+            let lines = text.lines().enumerate().map(|(index, line)| (index + 1, line.to_owned()));
+            let found = super::fenced_code_lines(&lines.collect::<Vec<_>>());
+            found.iter().map(|block| *block.start()).collect::<Vec<_>>()
+        };
+        let none = Vec::<usize>::new();
+        let details = " <details>\n <summary>Sum</summary>\n > ```\n > a\n > ```\n </details>";
+        assert_eq!(fenced(details), none, "a block tag, to a blank line");
+        assert_eq!(fenced(" <details>\n\n > ```\n > a\n > ```"), [3], "after the blank line");
+        assert_eq!(fenced(" <DIV class=\"a\"\n ```\n a\n ```"), none, "in any case, unclosed");
+        assert_eq!(fenced(" - <div>\n   ```\n   a\n   ```"), none, "in a list item");
+        assert_eq!(fenced(" > <div>\n > a\n ```\n b\n ```"), [3], "it ends with its quote");
+        assert_eq!(fenced(" > Text\n <div>\n ```\n a\n ```"), none, "it interrupts lazily");
+        let comment = " <!--\n - ```\n   a\n   ```\n -->\n ```\n b\n ```";
+        assert_eq!(fenced(comment), [6], "a comment, to `-->`");
+        assert_eq!(fenced(" Text\n <!-- c\n ```\n a\n ```\n -->"), none, "it interrupts");
+        assert_eq!(fenced(" <!-- c -->\n ```\n a\n ```"), [2], "a comment on its line alone");
+        let instruction = " <?php\n ```\n a\n ```\n ?>\n ```\n b\n ```";
+        assert_eq!(fenced(instruction), [6], "a processing instruction, to `?>`");
+        assert_eq!(fenced(" <!X\n ```\n a\n ```\n >\n ```\n b\n ```"), [6], "a declaration");
+        assert_eq!(fenced(" <pre>\n ```\n a\n ```\n </pre>"), none, "a `pre` tag");
+        let upper = " <PRE>\n x\n </PRE>\n ```\n a\n ```";
+        assert_eq!(fenced(upper), none, "its end is matched in its case");
+        let tag = " <a href=\"x\" title='y' data-z=w/>\n ```\n a\n ```";
+        assert_eq!(fenced(tag), none, "a whole tag alone");
+        assert_eq!(fenced(" </pre>\n ```\n a\n ```"), none, "a closing tag alone");
+        assert_eq!(fenced(" Text\n <span>\n ```\n a\n ```"), [3], "it does not interrupt");
+        assert_eq!(fenced(" > Text\n <span>\n ```\n a\n ```"), [3], "nor lazily");
+        assert_eq!(fenced(" <a href=>\n ```\n a\n ```"), [2], "a value is needed after `=`");
+        assert_eq!(fenced(" <a\n ```\n a\n ```"), [2], "a tag closes on its line");
+        assert_eq!(fenced(" <custom-tag>\n\n ```\n a\n ```"), [3], "to a blank line");
     }
 
     // Goal: code blocks are found as `CommonMark` finds them, which the pinned rustdoc was seen
@@ -4484,6 +4771,8 @@ mod tests {
         assert_eq!(doctest_lines(footnote), [vec![7]], "a footnote's text is four columns in");
         let definition = "/// Term\n/// : Its definition.\n///\n///     let a = 1;\nfn f() {}\n";
         assert_eq!(doctest_lines(definition), [vec![4]], "rustdoc's doctests know no `: ` lists");
+        let html = "/// <div>\n/// ```\n/// let a = 1;\n/// ```\n/// </div>\nfn f() {}\n";
+        assert_eq!(doctest_lines(html), none, "an HTML block holds raw text");
     }
 
     // Goal: a doc comment is unindented as rustdoc unindents it before it reads the Markdown:

@@ -444,8 +444,12 @@ pub const RULES: &[Rule] = &[
         detail: "It reads every `//`, `///` and `//!` comment, not block comments, and matches \
                  each block of one kind on consecutive lines as one text, so a reference that \
                  is wrapped over two lines is found. Code is not read: in a doc comment, the \
-                 lines of a ``` or ~~~ fence that a matching fence closes (one that nothing \
-                 closes is plain text, and `//` comments have no fences), and each code span, \
+                 lines of each ``` or ~~~ fenced block that a fence closes, found as rustdoc \
+                 finds them (`tokens::fenced_code_lines`): in block quotes, list items and \
+                 footnote definitions too, but not inside an HTML block, and not a fence \
+                 indented as code (a fence that nothing closes, or that the end of its list \
+                 item or quote leaves open, is plain text, and `//` comments have no fences); \
+                 and each code span, \
                  which opens at a run of backticks and closes at the next run of the same \
                  length in its paragraph, as in Markdown; a backtick that \
                  nothing closes is plain text, so a number after it is reported. \
@@ -475,9 +479,10 @@ pub const RULES: &[Rule] = &[
                  may start in lower case or end without a stop. A block may also start with a \
                  numeral, an intra-doc link to code such as ``[`check`]``, or, in a doc \
                  comment, a Markdown heading, and a sentence in parentheses may end the block \
-                 as `.)`. A block ends with a code block when its last line closes a ``` or \
-                 ~~~ fence of a doc comment. A lower-case name such as `gh` or `cargo-mutants` \
-                 cannot start a block: write `The gh program ..` or put it in a code span. \
+                 as `.)`. A block ends with a code block when its last line closes a fenced \
+                 block of a doc comment, found as `comment-history` finds them. A lower-case \
+                 name such as `gh` or `cargo-mutants` cannot start a block: write \
+                 `The gh program ..` or put it in a code span. \
                  Exempt: \
                  end-of-line comments, which can be phrases, `lints/ui/`, whose files are \
                  compiler test input, and two headers on a file's first line: a fixture's \
@@ -749,14 +754,14 @@ pub const RULES: &[Rule] = &[
                  code block of a doc comment, the doc attributes in a `cfg_attr` included, that \
                  rustdoc compiles. The comment is unindented as rustdoc does it, and its blocks \
                  are found as `CommonMark` finds them, in block quotes, list items and footnote \
-                 definitions too. An indented block is compiled; a fenced one by its tags, read \
-                 as rustdoc's `TagIterator` reads them, without comments `(..)` and attribute \
+                 definitions too, but not inside an HTML block. An indented block is \
+                 compiled; a fenced one by its tags, read as rustdoc's `TagIterator` reads \
+                 them, without comments `(..)` and attribute \
                  blocks `{..}`, and by the rule of its `LangString::parse` on the stable \
                  toolchain (`tokens::compiles_block`). Not seen there, although rustdoc compiles \
                  it (#847): a doc attribute whose value is not a string literal, such as \
                  `include_str!(..)`. Read, although rustdoc does not compile it: a doc attribute \
-                 in a `cfg_attr` whose condition fails in doctests, such as `not(doctest)`, and \
-                 a code block inside an HTML block, which is read as a paragraph. \
+                 in a `cfg_attr` whose condition fails in doctests, such as `not(doctest)`. \
                  `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which the \
                  compiler rejects. The plan's second half, no suffix where an annotation already \
                  fixes the type, was dropped: it needs types in general, for a function \
