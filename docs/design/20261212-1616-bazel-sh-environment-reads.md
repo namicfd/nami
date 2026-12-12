@@ -1,4 +1,4 @@
-# ADR-20261212-1616: ADR-20261204-1907 names every variable that `bazel/bazel.sh` reads
+# ADR-20261212-1616: ADR-20261204-1907 completes its list of what `bazel/bazel.sh` reads
 
 - Date: 2026-12-12
 - Deciders: maintainer
@@ -6,7 +6,7 @@
   point 1 left it)
 - Summary: Facts only, no rule changes: `bazel/bazel.sh` also reads `HOME`,
   `NAMI_AGENT_SANDBOX` and `PATH`, and none of the variables it reads reaches an action's or a
-  test's key.
+  test's key through the script.
 
 ## Context
 
@@ -15,7 +15,7 @@ the jobs keep it equal. Since ADR-20261208-1041 dropped mold, its bullet on `baz
 names `NAMI_BAZEL_CACHE`, `NAMI_BAZEL_JOBS` and `XDG_CACHE_HOME`. The script on `main` also
 reads:
 
-- `HOME`, for the cache's directory when `XDG_CACHE_HOME` is unset
+- `HOME`, for the cache's directory when `XDG_CACHE_HOME` is empty or unset
   (`base="${XDG_CACHE_HOME:-$HOME/.cache}"`);
 - `NAMI_AGENT_SANDBOX`, which makes it refuse a cache on a tmpfs or ramfs (since #491);
 - `PATH`, where it looks for `bazelisk` (`command -v bazelisk`) before `tools-local/`, and
@@ -32,7 +32,7 @@ reads:
 - **`bazel/bazel.sh`** reads:
   - `NAMI_BAZEL_CACHE`, for the cache's directory. When it is empty or unset and the checkout
     is not below the main checkout's `.claude/worktrees/`, `XDG_CACHE_HOME`, and `HOME` when
-    that is unset. The directory goes into `--output_user_root`, `--disk_cache`,
+    that is empty or unset. The directory goes into `--output_user_root`, `--disk_cache`,
     `--repository_cache` and `BAZELISK_HOME`, which say where Bazel and bazelisk keep their
     files.
   - `NAMI_BAZEL_JOBS`, for `--jobs`, `--local_resources=cpu` and `--local_test_jobs`, which say
@@ -41,15 +41,21 @@ reads:
     no flag. The job's `env -i` does not pass it, so it is unset there.
   - `PATH`, for `bazelisk`, which runs only with the pinned sha256, and for `sha256sum`, else
     `shasum`, which computes that sha256. Bazelisk then runs the Bazel of `.bazelversion`,
-    checked against `.bazeliskrc`'s sha256. Neither lookup adds a flag.
+    checked against `.bazeliskrc`'s sha256 on linux-amd64, and on darwin-arm64 against the one
+    the script exports as `BAZELISK_VERIFY_SHA256`. Neither lookup adds a flag. The script also
+    runs the `git`, `stat`, `uname` and other programs that `PATH` finds. `git rev-parse
+    --git-common-dir` finds the main checkout, which decides whether a worktree gets the shared
+    cache below its `.claude/worktrees/`, and git reads its own variables, such as `GIT_DIR`,
+    which the job's `env -i` does not pass.
 
-  None of these reaches an action's or a test's key: they choose where Bazel keeps its files,
-  how many cores it uses, whether the script refuses to run, and a bazelisk checked by sha256,
-  not what an action runs or reads.
+  None of these reaches an action's or a test's key through the script: they choose where
+  Bazel keeps its files, how many cores it uses, whether the script refuses to run, and a
+  bazelisk checked by sha256, not what an action runs or reads. Bazel itself also gets `PATH`
+  and `HOME`, from the job's `env -i` list: through them it finds programs such as the `git`
+  that the deny repository rule runs, and reads `~/.bazelrc`, Bazel's user rc file.
 
-The rest of point 6 stands, among it the job's `env -i` list, which passes `PATH` and `HOME` to
-Bazel, and the sentence that a change which makes an action or a repository rule read another
-variable changes the list.
+The rest of point 6 stands, among it the job's `env -i` list and the sentence that a change
+which makes an action or a repository rule read another variable changes the list.
 
 ## Enforcement
 
@@ -58,7 +64,7 @@ None new: this ADR changes no rule. Review holds point 6's list against the file
 ## Consequences
 
 - An agent or reviewer who reads ADR-20261204-1907 through `cargo xtask adr index` sees this
-  amendment beside it, and finds every variable that `bazel/bazel.sh` reads.
+  amendment beside it, and finds the three variables that point 6 left out.
 - Nothing in the build, the checks or the caches changes.
 
 ## Alternatives considered
