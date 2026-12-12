@@ -21,3 +21,15 @@ const LIST_SEPARATOR: char = cfg_select! {
 /// const SEPARATOR: char = ';';
 /// ```
 const PART_SEPARATOR: char = '/';
+
+/// The separator on Windows, in an indented code block, and a condition in a list item:
+///
+///     #[cfg(windows)]
+///     const SEPARATOR: char = ';';
+///
+/// - ```
+///   let on_unix = cfg!(unix);
+///   ```
+///
+/// Both blocks are Rust, which rustdoc compiles.
+const LIST_SEPARATOR_WINDOWS: char = ';';

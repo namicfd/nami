@@ -14,3 +14,26 @@ const AVOGADRO: f64 = 6_022E20;
 /// assert!(tolerance > 0.0);
 /// ```
 const TOLERANCE: f64 = 1.0e-12;
+
+/// The tolerance of a test, in an indented code block, which rustdoc compiles as Rust:
+///
+///     let tolerance = 1e-9;
+///
+/// Fences in a block quote and in a list item, and one whose tags hold a comment:
+///
+/// > ```
+/// > let quoted = 1e-9;
+/// > ```
+///
+/// - ```
+///   let listed = 1e-9;
+///   ```
+///
+/// ```(a comment) no_run
+/// let commented = 1e-9;
+/// ```
+const TEST_TOLERANCE: f64 = 1.0e-9;
+
+/// A doc attribute under a condition, which rustdoc reads in doctests:
+#[cfg_attr(doctest, doc = "```\nlet conditional = 1e-9;\n```")]
+const CONDITIONAL_TOLERANCE: f64 = 1.0e-9;

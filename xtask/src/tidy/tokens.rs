@@ -99,7 +99,7 @@ fn sequences_within(stream: TokenStream, rounds_max: u32) -> Vec<Vec<TokenTree>>
     panic!("{rounds_max} or more token sequences in one stream, the stream and its groups");
 }
 
-/// The code of one doctest: a fenced block in a doc comment that rustdoc compiles.
+/// The code of one doctest: a code block in a doc comment that rustdoc compiles.
 pub(crate) struct Doctest {
     /// The tokens of the code, hidden lines included, with lines counted from 1 in the code.
     pub stream: TokenStream,
@@ -120,25 +120,28 @@ impl Doctest {
     }
 }
 
-/// Every doctest in the doc comments of `stream`, at any depth: the code of each fenced block
-/// that rustdoc compiles ([`compiles_block`]), with the leading `# ` of each hidden line
-/// removed, as rustdoc compiles it. A doc comment is a run of `#[doc = ".."]` attributes, or of
-/// `#![doc = ".."]` ones, in a token sequence, with only other attributes between them: that is
-/// how the tokenizer writes `///`, `//!`, `/** */` and `/*! */` comments, and rustdoc joins an
-/// item's doc attributes in the same way. A fence that is never closed runs to the end of its
-/// comment, and code that does not tokenise yields nothing: it does not compile either.
+/// Every doctest in the doc comments of `stream`, at any depth: the code of each code block that
+/// rustdoc compiles, with the leading `# ` of each hidden line removed, as rustdoc compiles it.
+/// A doc comment is a run of doc attributes in a token sequence, all `#[doc = ".."]` or all
+/// `#![doc = ".."]`, with only other attributes between them: that is how the tokenizer writes
+/// `///`, `//!`, `/** */` and `/*! */` comments, and rustdoc joins an item's doc attributes in
+/// the same way. A doc attribute inside a `cfg_attr` counts too ([`conditional_fragments`]).
+/// rustdoc unindents the comment ([`unindented`]) and reads it as Markdown: its code blocks are
+/// found as `CommonMark` finds them, in block quotes, list items and footnote definitions too
+/// ([`code_blocks`]). A fenced block is compiled when its tags say so ([`compiles_block`]), an
+/// indented one always. Code that does not tokenise yields nothing: it does not compile either.
 ///
-/// Known limits, each a block that rustdoc compiles but that is not read: an indented code block; a
-/// fence after a `>` or a list marker, inside a block quote or a list item; and a doc attribute
-/// inside a `cfg_attr` or whose value is not a string literal. A fence whose tags hold an attribute
-/// block `{..}` or a comment `(..)` may be misread either way: their words are taken as tags, so
-/// `(a comment) no_run` is not read and `text ( rust )` is.
+/// Known limits. Not read, although rustdoc compiles it: a doc attribute whose value is not a
+/// string literal, such as `include_str!(..)`, which only macro expansion reads. Read,
+/// although rustdoc does not compile it: a doc attribute in a `cfg_attr` whose condition fails
+/// in doctests, such as `not(doctest)`; and a code block inside an HTML block, which is read as
+/// a paragraph. Escapes and entities in a fence's tags are not decoded.
 #[must_use]
 pub(crate) fn doctests(stream: TokenStream) -> Vec<Doctest> {
     let mut found = Vec::new();
     for sequence in sequences(stream) {
         for comment in doc_comments(&sequence) {
-            found.extend(fenced_code(&comment));
+            found.extend(code_blocks(&unindented(&comment)));
         }
     }
     let ordered = found.iter().all(|doctest| doctest.lines.is_sorted());
@@ -146,11 +149,29 @@ pub(crate) fn doctests(stream: TokenStream) -> Vec<Doctest> {
     found
 }
 
-/// The doc comments of one token sequence ([`doctests`]), each as its lines of text with the
-/// line of the file that holds each one ([`doc_attribute_lines`]).
-fn doc_comments(sequence: &[TokenTree]) -> Vec<Vec<(usize, String)>> {
+/// The text of one doc attribute ([`doc_comments`]).
+struct Fragment {
+    /// Who wrote the text.
+    kind: DocKind,
+    /// The lines of the text, each with the line of the file that holds it.
+    lines: Vec<(usize, String)>,
+}
+
+/// Who wrote the text of a doc attribute, as rustdoc's `DocFragmentKind` tells them apart:
+/// rustdoc unindents the two kinds apart ([`unindented`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DocKind {
+    /// A doc comment, `///`, `//!`, `/** */` or `/*! */`.
+    Sugared,
+    /// An attribute written out, `#[doc = ".."]`.
+    Raw,
+}
+
+/// The doc comments of one token sequence ([`doctests`]), each as the text of its doc
+/// attributes ([`doc_fragments`]).
+fn doc_comments(sequence: &[TokenTree]) -> Vec<Vec<Fragment>> {
     let mut comments = Vec::new();
-    let mut current: Vec<(usize, String)> = Vec::new();
+    let mut current: Vec<Fragment> = Vec::new();
     // Whether the current comment is an inner one, `//!` or `#![doc = ".."]`.
     let mut current_inner = false;
     let is_hash = |token: Option<&TokenTree>| token.is_some_and(|found| is_punct(found, '#'));
@@ -168,41 +189,75 @@ fn doc_comments(sequence: &[TokenTree]) -> Vec<Vec<(usize, String)>> {
             | TokenTree::Punct(_)
             | TokenTree::Literal(_) => None,
         };
-        let text = attribute.and_then(doc_attribute_lines);
+        let fragments = attribute.map_or_else(Vec::new, doc_fragments);
         // An attribute and the `#` and `!` before one keep a comment going; any other token
         // ends it, and so does a doc attribute of the other kind, inner or outer.
-        let ends = if text.is_some() {
-            inner != current_inner
-        } else {
+        let ends = if fragments.is_empty() {
             attribute.is_none() && !is_punct(tree, '#') && !is_punct(tree, '!')
+        } else {
+            inner != current_inner
         };
         if ends && !current.is_empty() {
             comments.push(mem::take(&mut current));
         }
-        if let Some(lines) = text {
+        if !fragments.is_empty() {
             current_inner = inner;
-            current.extend(lines);
+            current.extend(fragments);
         }
         earlier = previous.replace(tree);
     }
     if !current.is_empty() {
         comments.push(current);
     }
-    assert!(comments.iter().all(|comment| !comment.is_empty()), "a comment has a line");
+    assert!(comments.iter().all(|comment| !comment.is_empty()), "a comment has a fragment");
     comments
 }
 
-/// The lines of the text of the `[doc = ".."]` attribute group `group`, each with the line of
-/// the file that holds it; `None` for any other group. A comment's lines, and those of a string
-/// that spans as many lines of the file, lie on consecutive lines; when a string's escaped line
-/// breaks make more lines than it spans, all of them are given its first line. The column of `*`
-/// of a `/** */` or `/*! */` comment is removed as rustc removes it ([`without_star_column`]),
-/// and nothing from the text of a `#[doc = ".."]` attribute written out.
-fn doc_attribute_lines(group: &Group) -> Option<Vec<(usize, String)>> {
+/// The text of the doc attributes in the attribute group `group`: its own, if it is
+/// `[doc = ".."]` ([`doc_attribute_lines`]), and those inside it if it is a `cfg_attr`
+/// ([`conditional_fragments`]). Empty for any other group.
+fn doc_fragments(group: &Group) -> Vec<Fragment> {
+    let own = doc_attribute_lines(group);
+    let written = own.is_some();
+    let fragments: Vec<Fragment> = own.into_iter().chain(conditional_fragments(group)).collect();
+    assert!(!written || fragments.len() == 1, "a doc attribute is no `cfg_attr`");
+    assert!(fragments.iter().all(|fragment| !fragment.lines.is_empty()), "text has a line");
+    fragments
+}
+
+/// The text of the `[doc = ".."]` attribute group `group` ([`doc_text`]); `None` for any other
+/// group. The tokenizer gives a doc comment's attribute group and its text the comment's span,
+/// while the text of an attribute written out starts after `doc = `: so the two spans start
+/// together only for a doc comment's text ([`DocKind::Sugared`]).
+fn doc_attribute_lines(group: &Group) -> Option<Fragment> {
     let inner: Vec<TokenTree> = group.stream().into_iter().collect();
     let [TokenTree::Ident(name), equals, TokenTree::Literal(literal)] = inner.as_slice() else {
         return None;
     };
+    let comment = group.span().start() == literal.span().start();
+    let kind = if comment { DocKind::Sugared } else { DocKind::Raw };
+    let fragment = doc_text(name, equals, literal, kind)?;
+    let (first, last) = (group.span().start().line, group.span().end().line);
+    let inside = fragment.lines.iter().all(|(line, _)| (first..=last).contains(line));
+    assert!(inside, "the text lies on the attribute's lines");
+    assert!(!fragment.lines.is_empty(), "a text has a line");
+    Some(fragment)
+}
+
+/// The text of the doc attribute `name equals literal`, `doc = ".."`, as a fragment of the kind
+/// `kind` ([`Fragment`]); `None` for any other attribute. Each line of the text comes with
+/// the line of the file that holds it. A comment's lines, and those of a string that spans as
+/// many lines of the file, lie on consecutive lines; when a string's escaped line breaks make
+/// more lines than it spans, all of them are given its first line. The column of `*` of a
+/// `/** */` or `/*! */` comment is removed as rustc removes it ([`without_star_column`]), and
+/// nothing from the text of a `#[doc = ".."]` attribute written out. A line break that ends the
+/// text starts no line, as in rustdoc, which splits the text with `str::lines`.
+fn doc_text(
+    name: &Ident,
+    equals: &TokenTree,
+    literal: &Literal,
+    kind: DocKind,
+) -> Option<Fragment> {
     let Lit::Str(text) = Lit::new(literal.clone()) else {
         return None;
     };
@@ -214,20 +269,63 @@ fn doc_attribute_lines(group: &Group) -> Option<Vec<(usize, String)>> {
     assert!(end >= start, "a literal ends on or after the line it starts on");
     let value = text.value();
     let split: Vec<&str> = value.split('\n').collect();
-    // The tokenizer gives a doc comment's attribute group and its text the comment's span, while
-    // the text of an attribute written out starts after `doc = `. rustc strips a column of `*`
-    // only from a comment's text of more than one line, which only `/** */` and `/*! */` give.
-    let comment = group.span().start() == literal.span().start();
-    let block = comment && split.len() > 1;
+    // `rustc` strips a column of `*` only from a comment's text of more than one line, which
+    // only `/** */` and `/*! */` give.
+    let block = kind == DocKind::Sugared && split.len() > 1;
     let parts = if block { without_star_column(split) } else { split };
     let spanned = end.checked_sub(start).and_then(|extra| extra.checked_add(1));
     let consecutive = spanned == Some(parts.len());
     let enumerated = parts.into_iter().enumerate();
-    let lines = enumerated.map(|(index, part)| {
-        let line = if consecutive { start + index } else { start };
-        (line, part.to_owned())
-    });
-    Some(lines.collect())
+    let mut lines: Vec<(usize, String)> = enumerated
+        .map(|(index, part)| {
+            let line = if consecutive { start + index } else { start };
+            (line, part.to_owned())
+        })
+        .collect();
+    if value.ends_with('\n') && lines.len() > 1 {
+        lines.truncate(lines.len() - 1);
+    }
+    Some(Fragment { kind, lines })
+}
+
+/// The text of the doc attributes inside the `[cfg_attr(..)]` attribute group `group`, nested
+/// `cfg_attr` included, in the order of the file; empty for any other group. Each is read
+/// whatever its condition, since it holds in some build: rustdoc compiles the doctests of
+/// `#[cfg_attr(doctest, doc = "..")]`. Each is raw ([`DocKind::Raw`]).
+fn conditional_fragments(group: &Group) -> Vec<Fragment> {
+    let mut pending: Vec<TokenStream> = vec![group.stream()];
+    let mut found: Vec<((usize, usize), Fragment)> = Vec::new();
+    for _ in 0..TOKEN_GROUPS_MAX {
+        let Some(stream) = pending.pop() else {
+            found.sort_by_key(|(start, _)| *start);
+            let fragments: Vec<Fragment> = found.into_iter().map(|(_, text)| text).collect();
+            let (first, last) = (group.span().start().line, group.span().end().line);
+            let within = |(line, _): &(usize, String)| (first..=last).contains(line);
+            let inside = fragments.iter().all(|fragment| fragment.lines.iter().all(within));
+            assert!(inside, "each text lies on the attribute's lines");
+            return fragments;
+        };
+        let trees: Vec<TokenTree> = stream.into_iter().collect();
+        let [TokenTree::Ident(name), TokenTree::Group(arguments)] = trees.as_slice() else {
+            continue;
+        };
+        if name != "cfg_attr" || arguments.delimiter() != Delimiter::Parenthesis {
+            continue;
+        }
+        let inside: Vec<TokenTree> = arguments.stream().into_iter().collect();
+        // The condition comes first; each attribute after it is a doc attribute, another
+        // `cfg_attr`, read in a later round, or neither.
+        for attribute in inside.split(|tree| is_punct(tree, ',')).skip(1) {
+            if let [TokenTree::Ident(key), equals, TokenTree::Literal(literal)] = attribute {
+                let start = literal.span().start();
+                let text = doc_text(key, equals, literal, DocKind::Raw);
+                found.extend(text.map(|fragment| ((start.line, start.column), fragment)));
+            } else {
+                pending.push(attribute.iter().cloned().collect());
+            }
+        }
+    }
+    panic!("{TOKEN_GROUPS_MAX} or more `cfg_attr` in one attribute");
 }
 
 /// The lines `parts` of a block comment's text without the column of `*` that rustc's
@@ -300,33 +398,415 @@ fn star_on(line: &str, column: Option<usize>) -> Option<usize> {
     column.filter(|star| *star < line.len())
 }
 
-/// The doctests among the fenced blocks of one doc comment, given as its lines of text with the
-/// line of the file that holds each one ([`doctests`]).
-fn fenced_code(comment: &[(usize, String)]) -> Vec<Doctest> {
-    let mut found = Vec::new();
-    let mut open: Option<OpenFence<'_>> = None;
-    for (line, text) in comment {
-        let trimmed = text.trim();
-        match open.take() {
-            None => open = opening_fence(trimmed),
-            Some(fence) if fence.closes_at(trimmed) => {
-                found.extend(fence.compiled.then(|| tokenised(&fence.code)).flatten());
-            }
-            Some(mut fence) => {
-                fence.code.push((*line, shown_line(text)));
-                open = Some(fence);
-            }
+/// The lines of the doc comment `comment` as rustdoc reads them, each with the line of the file
+/// that holds it. They are unindented as rustdoc's `unindent_doc_fragments` does: each line that
+/// is not blank loses as many leading spaces and tabs, each one counted alike, as the fewest
+/// that start such a line. When sugared fragments and raw ones mix ([`DocKind`]), one more is
+/// counted for each line of the others, and then taken back from what they lose, so that the
+/// space after `///` does not count. Tabs then become spaces to the next column that is a
+/// multiple of four ([`expanded`]), as `CommonMark` reads them.
+fn unindented(comment: &[Fragment]) -> Vec<(usize, String)> {
+    let mixed = comment.windows(2).any(|pair| {
+        let [first, second] = pair else { return false };
+        first.kind != second.kind
+    });
+    let added =
+        usize::from(mixed && comment.iter().any(|fragment| fragment.kind == DocKind::Sugared));
+    let blank = |text: &str| text.chars().all(char::is_whitespace);
+    let leading = |text: &str| text.chars().take_while(|found| [' ', '\t'].contains(found)).count();
+    let fewest = comment
+        .iter()
+        .flat_map(|fragment| {
+            let extra = if fragment.kind == DocKind::Sugared { 0 } else { added };
+            let texts = fragment.lines.iter().map(|(_, text)| text.as_str());
+            texts.filter(|text| !blank(text)).map(move |text| leading(text) + extra)
+        })
+        .min()
+        .unwrap_or(0);
+    let mut lines = Vec::new();
+    for fragment in comment {
+        let sugared = fragment.kind == DocKind::Sugared;
+        let cut = if sugared || fewest == 0 { fewest } else { fewest - added };
+        for (line, text) in &fragment.lines {
+            let kept = if blank(text) { Some(text.as_str()) } else { text.get(cut..) };
+            lines.push((*line, expanded(kept.expect("a line has the indentation it loses"))));
         }
     }
-    if let Some(fence) = open.filter(|fence| fence.compiled) {
-        found.extend(tokenised(&fence.code));
+    let count: usize = comment.iter().map(|fragment| fragment.lines.len()).sum();
+    assert_eq!(lines.len(), count, "each line is kept");
+    assert!(lines.iter().all(|(line, _)| *line > 0), "lines count from 1");
+    lines
+}
+
+/// `text` with each tab replaced by the spaces up to the next column that is a multiple of four,
+/// as `CommonMark` reads a tab in the structure of its blocks.
+fn expanded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut column = 0_usize;
+    for character in text.chars() {
+        if character == '\t' {
+            let next = (column + 1).next_multiple_of(4);
+            out.push_str(&" ".repeat(next - column));
+            column = next;
+        } else {
+            out.push(character);
+            column += 1;
+        }
     }
+    assert!(!out.contains('\t'), "no tab is left");
+    assert_eq!(column, out.chars().count(), "each character is one column");
+    out
+}
+
+/// The doctests among the code blocks of one doc comment, given as its lines of text with the
+/// line of the file that holds each one ([`doctests`], [`unindented`]). The lines are read as
+/// `CommonMark` reads them, in the subset that decides where code blocks are ([`Blocks`]). A
+/// code block that is never closed runs to the end of the container that holds it.
+fn code_blocks(comment: &[(usize, String)]) -> Vec<Doctest> {
+    let mut blocks = Blocks { containers: Vec::new(), leaf: Leaf::Closed, found: Vec::new() };
+    for (line, text) in comment {
+        blocks.read(*line, text);
+    }
+    blocks.close();
+    let found = blocks.found;
     let (first, last) = (comment.first(), comment.last());
     let span = first.zip(last).map(|((start, _), (end, _))| *start..=*end);
     let within = |line: &usize| span.as_ref().is_some_and(|lines| lines.contains(line));
     let inside = found.iter().all(|doctest| doctest.lines.iter().all(within));
     assert!(inside, "each doctest's lines lie within its comment's lines");
+    assert!(found.iter().all(|doctest| !doctest.lines.is_empty()), "a doctest has a line");
     found
+}
+
+/// The blocks of a doc comment open after its lines so far ([`code_blocks`]): the container
+/// blocks, outermost first, and the leaf block open in the innermost one. A line continues the
+/// containers that it can ([`Container::continued_by`]); if it cannot continue them all, it
+/// still continues an open paragraph lazily when it starts no other block, as in `CommonMark`,
+/// where any list item counts as one: pulldown-cmark limits the items that interrupt a
+/// paragraph only on a line that continues all its containers. Otherwise the containers it does
+/// not continue close. Then a code block takes the line,
+/// or it opens new containers and a new leaf ([`block_start`]). HTML blocks, tables and link
+/// reference definitions are read as paragraphs, and so is a definition `: ..`, as rustdoc reads
+/// one when it collects doctests.
+struct Blocks<'a> {
+    /// The containers open, outermost first.
+    containers: Vec<Container>,
+    /// The leaf block open in the innermost container.
+    leaf: Leaf<'a>,
+    /// The doctests of the code blocks closed so far.
+    found: Vec<Doctest>,
+}
+
+impl<'a> Blocks<'a> {
+    /// Reads the line `text`, the line `line` of the file.
+    fn read(&mut self, line: usize, text: &'a str) {
+        let depth = self.containers.len();
+        let mut rest = text;
+        let mut continued = 0;
+        for container in &self.containers {
+            let Some(after) = container.continued_by(rest) else {
+                break;
+            };
+            (rest, continued) = (after, continued + 1);
+        }
+        if continued < depth {
+            let paragraph = matches!(self.leaf, Leaf::Paragraph);
+            let blank = rest.trim().is_empty();
+            if paragraph && !blank && block_start(rest, &Leaf::Closed).is_none() {
+                return;
+            }
+            self.containers.truncate(continued);
+            self.close();
+        }
+        // An item whose first line was blank holds content once a line continues it.
+        for container in self.containers.iter_mut().take(continued) {
+            if let Container::EmptyItem { width } = *container {
+                *container = Container::Item { width };
+            }
+        }
+        assert!(self.containers.len() <= depth, "no container opened yet");
+        if self.continue_code(line, rest) {
+            return;
+        }
+        let (content, start) = self.open_containers(rest);
+        self.open_leaf(line, content, start);
+    }
+
+    /// True if the open code block takes `rest`, the rest of the line `line` of the file after
+    /// its containers, as a line of code or as the fence that closes it. An indented code block
+    /// takes a blank line or one indented by four columns, and closes at any other.
+    fn continue_code(&mut self, line: usize, rest: &'a str) -> bool {
+        let closes = match &self.leaf {
+            Leaf::Fence(fence) => indentation(rest) < 4 && fence.closes_at(rest.trim()),
+            Leaf::Indented(_) => !rest.trim().is_empty() && indentation(rest) < 4,
+            Leaf::Closed | Leaf::Paragraph => return false,
+        };
+        let fenced = matches!(self.leaf, Leaf::Fence(_));
+        if closes {
+            self.close();
+            return fenced;
+        }
+        match &mut self.leaf {
+            Leaf::Fence(OpenFence { code, .. }) | Leaf::Indented(code) => {
+                let follows = code.last().is_none_or(|(previous, _)| *previous <= line);
+                assert!(follows, "the code's lines follow the file");
+                code.push((line, shown_line(rest)));
+            }
+            Leaf::Closed | Leaf::Paragraph => unreachable!("a code block is open"),
+        }
+        true
+    }
+
+    /// Opens each container that starts `rest`, one inside the other, and returns the rest of
+    /// the line after their markers, with the leaf block that starts it, if any.
+    fn open_containers(&mut self, text: &'a str) -> (&'a str, Option<Start<'a>>) {
+        let mut rest = text;
+        for _ in 0..=text.len() {
+            match block_start(rest, &self.leaf) {
+                Some(Start::Container(container, after)) => {
+                    assert!(after.len() < rest.len(), "a container's marker is read");
+                    self.close();
+                    self.containers.push(container);
+                    rest = after;
+                }
+                start => return (rest, start),
+            }
+        }
+        panic!("each container reads at least one character of its line");
+    }
+
+    /// Opens the leaf block that `rest`, the rest of the line `line` of the file after its
+    /// containers, starts or continues: `start`, the leaf that [`block_start`] finds there, if
+    /// any; else an indented code block, unless a paragraph is open, which takes the line, or
+    /// no block if the line is blank; else a paragraph, which a line of `=` or `-` alone ends, as
+    /// heading's underline.
+    fn open_leaf(&mut self, line: usize, rest: &'a str, start: Option<Start<'a>>) {
+        let paragraph = matches!(self.leaf, Leaf::Paragraph);
+        let trimmed = rest.trim();
+        let underline = ['=', '-']
+            .iter()
+            .any(|mark| !trimmed.is_empty() && trimmed.chars().all(|found| found == *mark));
+        let leaf = match start {
+            Some(Start::Fence(fence)) => Leaf::Fence(fence),
+            Some(Start::Line) => Leaf::Closed,
+            Some(Start::Container(..)) => unreachable!("the containers are open"),
+            None if trimmed.is_empty() => Leaf::Closed,
+            None if indentation(rest) >= 4 && !paragraph => {
+                Leaf::Indented(vec![(line, shown_line(rest))])
+            }
+            None if paragraph && underline && indentation(rest) < 4 => Leaf::Closed,
+            None => Leaf::Paragraph,
+        };
+        if !matches!(leaf, Leaf::Paragraph) {
+            self.close();
+        }
+        self.leaf = leaf;
+        assert!(!trimmed.is_empty() || matches!(self.leaf, Leaf::Closed), "a blank line ends");
+    }
+
+    /// Closes the open leaf block, and keeps its code if it is a code block that rustdoc
+    /// compiles and that tokenises.
+    fn close(&mut self) {
+        let before = self.found.len();
+        match mem::replace(&mut self.leaf, Leaf::Closed) {
+            Leaf::Fence(fence) if fence.compiled => self.found.extend(tokenised(&fence.code)),
+            Leaf::Indented(code) => self.found.extend(tokenised(&code)),
+            Leaf::Fence(_) | Leaf::Paragraph | Leaf::Closed => {}
+        }
+        assert!(self.found.len() <= before + 1, "a block is at most one doctest");
+        assert!(matches!(self.leaf, Leaf::Closed), "the leaf is closed");
+    }
+}
+
+/// A container block of `CommonMark` in a doc comment ([`Blocks`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Container {
+    /// A block quote, `> ..`.
+    Quote,
+    /// A list item, `- ..` or `1. ..`, whose content starts `width` columns in.
+    Item {
+        /// The columns of the item's indentation, its marker and the spaces after it, before
+        /// the content.
+        width: usize,
+    },
+    /// A list item whose first line holds only its marker, `-` or `1.`, until a line continues
+    /// it. As in `CommonMark`, a blank line ends it, since an item starts with one blank line at
+    /// most.
+    EmptyItem {
+        /// The columns of the item's indentation, its marker and the one space after it,
+        /// before the content.
+        width: usize,
+    },
+    /// A footnote definition, `[^label]: ..`.
+    Footnote,
+}
+
+impl Container {
+    /// The rest of `rest` after the container's mark, if the line `rest` continues it: a block
+    /// quote's `>` ([`quote_marker`]); or the columns of a list item's width, or four for a
+    /// footnote definition, as pulldown-cmark reads one, when `rest` is indented by as many or
+    /// blank. A blank line does not continue an item whose first line was blank.
+    fn continued_by(self, rest: &str) -> Option<&str> {
+        let blank = rest.trim().is_empty();
+        let width = match self {
+            Self::Quote => return quote_marker(rest),
+            Self::EmptyItem { .. } if blank => return None,
+            Self::Item { width } | Self::EmptyItem { width } => width,
+            Self::Footnote => 4,
+        };
+        assert!(width > 0, "a container has a width");
+        if blank {
+            return Some("");
+        }
+        let after = (indentation(rest) >= width).then(|| rest.get(width..)).flatten();
+        assert!(after.is_none_or(|text| rest.ends_with(text)), "a prefix is removed");
+        after
+    }
+}
+
+/// The leaf block open in the innermost container of a doc comment ([`Blocks`]).
+enum Leaf<'a> {
+    /// No leaf block, or one that no line continues, such as a heading.
+    Closed,
+    /// A paragraph, which a line may continue lazily ([`Blocks::read`]).
+    Paragraph,
+    /// A fenced code block.
+    Fence(OpenFence<'a>),
+    /// An indented code block, with each line of code so far, as rustdoc compiles it, and the
+    /// line of the file that holds it.
+    Indented(Vec<(usize, &'a str)>),
+}
+
+/// A block that starts a line ([`block_start`]).
+enum Start<'a> {
+    /// A container, and the rest of the line after its marker.
+    Container(Container, &'a str),
+    /// A fence that opens a fenced code block ([`opening_fence`]).
+    Fence(OpenFence<'a>),
+    /// A leaf block of one line: a heading or a thematic break.
+    Line,
+}
+
+/// The block that the line `rest` starts after its open containers, if any, when `leaf` is the
+/// open leaf block: a block quote, a thematic break, a heading, a fence, a
+/// footnote definition or a list item, indented by three columns at most. An indented line or
+/// a blank one starts none of them.
+fn block_start<'a>(rest: &'a str, leaf: &Leaf<'_>) -> Option<Start<'a>> {
+    let trimmed = rest.trim_start_matches(' ');
+    if indentation(rest) >= 4 || trimmed.trim().is_empty() {
+        return None;
+    }
+    if let Some(after) = quote_marker(rest) {
+        return Some(Start::Container(Container::Quote, after));
+    }
+    if is_thematic_break(trimmed) || is_heading(trimmed) {
+        return Some(Start::Line);
+    }
+    if let Some(fence) = opening_fence(trimmed.trim_end()) {
+        return Some(Start::Fence(fence));
+    }
+    if let Some(after) = footnote_content(trimmed) {
+        return Some(Start::Container(Container::Footnote, after));
+    }
+    let item = list_item(rest, leaf);
+    assert!(rest.ends_with(trimmed), "only spaces are trimmed");
+    item.map(|(width, after)| {
+        let empty = after.trim().is_empty();
+        let container =
+            if empty { Container::EmptyItem { width } } else { Container::Item { width } };
+        Start::Container(container, after)
+    })
+}
+
+/// The columns of the spaces that start `text`.
+fn indentation(text: &str) -> usize {
+    let columns = text.len() - text.trim_start_matches(' ').len();
+    let ends = text.get(columns..).is_some_and(|after| !after.starts_with(' '));
+    assert!(ends, "the indentation ends before a character that is no space");
+    columns
+}
+
+/// The rest of `rest` after a block quote's marker: up to three spaces, a `>`, and a space
+/// after it if there is one. `None` without that marker.
+fn quote_marker(rest: &str) -> Option<&str> {
+    let trimmed = rest.trim_start_matches(' ');
+    let after = trimmed.strip_prefix('>').filter(|_| indentation(rest) < 4)?;
+    let content = after.strip_prefix(' ').unwrap_or(after);
+    assert!(content.len() < rest.len(), "the marker is removed");
+    Some(content)
+}
+
+/// True if the line `trimmed`, without its indentation, is a thematic break: three or more `-`,
+/// `*` or `_`, all the same, with only spaces between them.
+fn is_thematic_break(trimmed: &str) -> bool {
+    let Some(mark) = trimmed.chars().next().filter(|first| ['-', '*', '_'].contains(first)) else {
+        return false;
+    };
+    let marks = trimmed.chars().filter(|found| *found == mark).count();
+    let spaces = trimmed.chars().filter(|found| *found == ' ').count();
+    let only = marks + spaces == trimmed.chars().count();
+    let alone = trimmed.chars().all(|found| found == mark || found == ' ');
+    assert_eq!(only, alone, "a break holds its marks and spaces alone");
+    marks >= 3 && only
+}
+
+/// True if the line `trimmed`, without its indentation, is an ATX heading: one to six `#`,
+/// then a space or the end of the line.
+fn is_heading(trimmed: &str) -> bool {
+    let marks = trimmed.chars().take_while(|found| *found == '#').count();
+    let after = trimmed.get(marks..).unwrap_or("");
+    assert!(marks <= trimmed.len(), "the marks lie in the line");
+    (1..=6).contains(&marks) && (after.is_empty() || after.starts_with(' '))
+}
+
+/// The content of a footnote definition that the line `trimmed`, without its indentation,
+/// starts: the text after `[^label]:` and the spaces after it, for a label that is not empty.
+fn footnote_content(trimmed: &str) -> Option<&str> {
+    let (label, after) = trimmed.strip_prefix("[^")?.split_once("]:")?;
+    if label.is_empty() || label.contains(']') {
+        return None;
+    }
+    let content = after.trim_start_matches(' ');
+    assert!(trimmed.ends_with(content), "the content ends the line");
+    Some(content)
+}
+
+/// The width of the list item that the line `rest` starts, and the rest of the line after its
+/// marker and the spaces that follow it, when `leaf` is the open leaf block. A
+/// marker is a `-`, `*` or `+`, or one to nine digits and a `.` or `)`, after up to three
+/// spaces and before a space or the end of the line. The width runs to the content: past one
+/// space if none or more than four follow the marker, else past them all. While a paragraph is
+/// open, only an item that holds text and is unordered or numbered 1 starts; [`Blocks::read`]
+/// passes no paragraph for a line that does not continue all its containers, where any item
+/// starts.
+fn list_item<'a>(rest: &'a str, leaf: &Leaf<'_>) -> Option<(usize, &'a str)> {
+    let trimmed = rest.trim_start_matches(' ');
+    let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
+    let number = trimmed.get(..digits).and_then(|text| text.parse::<u32>().ok());
+    let marker = if trimmed.starts_with(['-', '*', '+']) {
+        1
+    } else if (1..=9).contains(&digits) && trimmed.get(digits..)?.starts_with(['.', ')']) {
+        digits + 1
+    } else {
+        return None;
+    };
+    let after = trimmed.get(marker..)?;
+    let content = after.trim_start_matches(' ');
+    let spaces = after.len() - content.len();
+    if spaces == 0 && !content.is_empty() {
+        return None;
+    }
+    if matches!(leaf, Leaf::Paragraph)
+        && (content.is_empty() || number.is_some_and(|start| start != 1))
+    {
+        return None;
+    }
+    let gap = if content.is_empty() || spaces > 4 { 1 } else { spaces };
+    let width = indentation(rest) + marker + gap;
+    let inside = rest.get(width..).unwrap_or("");
+    assert!(width > marker, "the width passes the marker");
+    assert!(rest.ends_with(inside), "the item's content ends the line");
+    Some((width, inside))
 }
 
 /// A fence in a doc comment whose block has not closed yet, and the code read in it so far.
@@ -352,9 +832,9 @@ impl OpenFence<'_> {
 }
 
 /// The fence that the trimmed line `trimmed` opens, if any: three or more backticks or tildes,
-/// then the tags, which decide whether rustdoc compiles the block ([`compiles_block`]). As in
-/// `CommonMark`, a run of backticks followed by text that holds another backtick opens no
-/// fence: it starts inline code.
+/// then the tags, which decide whether rustdoc compiles the block ([`fence_tags`],
+/// [`compiles_block`]). As in `CommonMark`, a run of backticks followed by text that holds
+/// another backtick opens no fence: it starts inline code.
 fn opening_fence<'a>(trimmed: &str) -> Option<OpenFence<'a>> {
     let mark = trimmed.chars().next().filter(|first| *first == '`' || *first == '~')?;
     let tags = trimmed.trim_start_matches(mark);
@@ -363,29 +843,159 @@ fn opening_fence<'a>(trimmed: &str) -> Option<OpenFence<'a>> {
         return None;
     }
     assert!(length < trimmed.len() || tags.is_empty(), "the tags follow the fence");
-    Some(OpenFence { mark, length, compiled: compiles_block(tags), code: Vec::new() })
+    let compiled = fence_tags(tags).is_some_and(|found| compiles_block(&found));
+    Some(OpenFence { mark, length, compiled, code: Vec::new() })
 }
 
 /// The tags `rust<edition>` for each edition that rustdoc parses, `future` included. rustdoc warns
 /// that each is an unknown attribute but still compiles the block, as if the tag were absent.
 const EDITION_TAGS: [&str; 5] = ["rust2015", "rust2018", "rust2021", "rust2024", "rustfuture"];
 
-/// True if rustdoc compiles a fenced block whose tags are `tags`, separated by commas, spaces
-/// and tabs. This is the rule of rustdoc's `LangString::parse` on the stable toolchain, where an
-/// error code such as `E0277` is an unknown tag. A block is Rust unless it has `custom`, or it
-/// has an unknown tag and the mark of a Rust tag is unset after its last tag. `rust` sets the
-/// mark; `compile_fail`, `test_harness` and `standalone_crate` set it unless an unknown tag
-/// came before them, and keep it if it was set; `should_panic`, `no_run`, `ignore` and
+/// The tags of a fence whose text after its marks is `text`, as rustdoc's `TagIterator` reads
+/// them; `None` when it reports an error, after which rustdoc compiles no block. Tags are
+/// separated by commas, spaces and tabs. A tag is a word that starts with an ASCII letter or
+/// digit, `_`, `-` or `:` ([`starts_tag`], [`continues_tag`]), or the text of a `".."` string;
+/// a comment `(..)` runs to the first `)`, and an attribute block `{..}` holds attributes and is
+/// skipped ([`attribute_block_end`]). A word directly before a `{` is dropped, as rustdoc drops
+/// it. Any other character is an error, and so is a word or a string directly before one that
+/// is not a separator, `(` or `{`, and a comment, block or string never closed.
+fn fence_tags(text: &str) -> Option<Vec<&str>> {
+    let mut tags = Vec::new();
+    let mut rest = text;
+    for _ in 0..=text.len() {
+        let Some(first) = rest.chars().next() else {
+            assert!(tags.iter().all(|tag| text.contains(tag)), "each tag is in the text");
+            return Some(tags);
+        };
+        rest = if is_separator(first) {
+            rest.get(1..)?
+        } else if first == '(' {
+            rest.split_once(')')?.1
+        } else if first == '{' {
+            attribute_block_end(rest.get(1..)?)?
+        } else if first == '"' {
+            let (tag, after) = rest.get(1..)?.split_once('"')?;
+            let next = after.chars().next();
+            if !next.is_none_or(|found| is_separator(found) || found == '(' || found == '{') {
+                return None;
+            }
+            tags.push(tag);
+            after
+        } else if starts_tag(first) {
+            let end = rest.find(|found| !continues_tag(found)).unwrap_or(rest.len());
+            let (tag, after) = rest.split_at_checked(end)?;
+            match after.chars().next() {
+                None | Some(' ' | ',' | '\t' | '(') => tags.push(tag),
+                Some('{') => {}
+                Some(_) => return None,
+            }
+            after
+        } else {
+            return None;
+        };
+    }
+    panic!("each round of `fence_tags` reads at least one character");
+}
+
+/// True if `character` separates the tags of a fence: a comma, a space or a tab.
+fn is_separator(character: char) -> bool {
+    matches!(character, ',' | ' ' | '\t')
+}
+
+/// True if `character` may start a tag or an attribute's key in a fence's tags ([`fence_tags`]):
+/// an ASCII letter or digit, `_`, `-` or `:`.
+fn starts_tag(character: char) -> bool {
+    character.is_ascii_alphanumeric() || "_-:".contains(character)
+}
+
+/// True if `character` may continue a tag, a class or an attribute's key or value in a fence's
+/// tags ([`fence_tags`]): one that may start a tag, or one of `.!#$%&*+/;<>?@^|~`.
+fn continues_tag(character: char) -> bool {
+    starts_tag(character) || ".!#$%&*+/;<>?@^|~".contains(character)
+}
+
+/// The rest of a fence's tags after the attribute block whose text after its `{` is `block`, as
+/// rustdoc reads it ([`fence_tags`]); `None` when it reports an error. The block holds, apart
+/// from separators, classes `.name` and attributes `key=value`, whose key and value are a word
+/// or a string ([`key_value_end`]), each directly before a separator, a `(` or the `}` that
+/// closes the block. A `(` inside the block is an error.
+fn attribute_block_end(block: &str) -> Option<&str> {
+    let mut rest = block;
+    for _ in 0..=block.len() {
+        let first = rest.chars().next()?;
+        rest = if is_separator(first) {
+            rest.get(1..)?
+        } else if first == '}' {
+            let after = rest.get(1..)?;
+            assert!(after.len() < block.len(), "the block is read");
+            return Some(after);
+        } else if first == '.' {
+            let class = rest.get(1..)?;
+            let end = class.find(|found| !continues_tag(found)).unwrap_or(class.len());
+            let after = class.get(end..).filter(|_| end > 0)?;
+            ends_attribute(after)?
+        } else if first == '"' || starts_tag(first) {
+            key_value_end(rest)?
+        } else {
+            return None;
+        };
+    }
+    panic!("each round of `attribute_block_end` reads at least one character");
+}
+
+/// The rest of an attribute block after the attribute `key=value` that starts `text`
+/// ([`attribute_block_end`]); `None` when rustdoc reports an error: an empty key or value, a
+/// key not directly before `=`, or a value that is neither a string nor a word.
+fn key_value_end(text: &str) -> Option<&str> {
+    let (key, rest) = attribute_word(text)?;
+    let value_text = rest.strip_prefix('=').filter(|_| !key.is_empty())?;
+    let first = value_text.chars().next()?;
+    if first != '"' && !continues_tag(first) {
+        return None;
+    }
+    let (value, after) = attribute_word(value_text)?;
+    assert!(after.len() < text.len(), "the attribute is read");
+    if value.is_empty() {
+        return None;
+    }
+    ends_attribute(after)
+}
+
+/// The word or the text of the string that starts `text`, and the rest of `text` after it;
+/// `None` for a string never closed.
+fn attribute_word(text: &str) -> Option<(&str, &str)> {
+    if let Some(quoted) = text.strip_prefix('"') {
+        return quoted.split_once('"');
+    }
+    let end = text.find(|found| !continues_tag(found)).unwrap_or(text.len());
+    let (word, after) = text.split_at_checked(end)?;
+    assert!(word.chars().all(continues_tag), "a word is made of tag characters");
+    Some((word, after))
+}
+
+/// `after`, the rest of an attribute block after a class or an attribute, if it starts with a
+/// separator, a `(` or a `}`, or is empty, as rustdoc's `check_after_token` allows.
+fn ends_attribute(after: &str) -> Option<&str> {
+    let next = after.chars().next();
+    let allowed = next.is_none_or(|found| is_separator(found) || found == '(' || found == '}');
+    allowed.then_some(after)
+}
+
+/// True if rustdoc compiles a fenced block whose tags are `tags` ([`fence_tags`]). This is the
+/// rule of rustdoc's `LangString::parse` on the stable toolchain, where an error code such as
+/// `E0277` is an unknown tag. A block is Rust unless it has `custom`, or it has an unknown tag
+/// and the mark of a Rust tag is unset after its last tag. `rust` sets the mark;
+/// `compile_fail`, `test_harness` and `standalone_crate` set it unless an unknown tag came
+/// before them, and keep it if it was set; `should_panic`, `no_run`, `ignore` and
 /// `ignore-<target>` set it if no unknown tag came before them and unset it otherwise, so
-/// `rust,foo,no_run` is not Rust; `edition<year>`, and `rust<edition>`
-/// ([`EDITION_TAGS`]), of which rustdoc only warns, change nothing. A Rust block is compiled
-/// unless it has `ignore` and no `ignore-<target>`, which overrides it. Words in an attribute
-/// block `{..}` or a comment `(..)`, which rustdoc reads apart, are taken as tags here.
-fn compiles_block(tags: &str) -> bool {
+/// `rust,foo,no_run` is not Rust; `edition<year>`, and `rust<edition>` ([`EDITION_TAGS`]), of
+/// which rustdoc only warns, change nothing. A Rust block is compiled unless it has `ignore`
+/// and no `ignore-<target>`, which overrides it.
+fn compiles_block(tags: &[&str]) -> bool {
     let (mut seen_rust, mut seen_other, mut seen_custom) = (false, false, false);
     let (mut ignored, mut ignored_on_targets) = (false, false);
-    for tag in tags.split([',', ' ', '\t']).filter(|tag| !tag.is_empty()) {
-        match tag {
+    for tag in tags {
+        match *tag {
             "rust" => seen_rust = true,
             "custom" => seen_custom = true,
             "compile_fail" | "test_harness" | "standalone_crate" => {
@@ -396,7 +1006,7 @@ fn compiles_block(tags: &str) -> bool {
             _ if tag.starts_with("ignore-") => {
                 (ignored_on_targets, seen_rust) = (true, !seen_other);
             }
-            _ if tag.starts_with("edition") || EDITION_TAGS.contains(&tag) => {}
+            _ if tag.starts_with("edition") || EDITION_TAGS.contains(tag) => {}
             _ => seen_other = true,
         }
     }
@@ -3689,9 +4299,12 @@ mod tests {
         assert_eq!(fence("```rust2021"), Some(true), "rustdoc only warns of `rust<edition>`");
         assert_eq!(fence("```text,rust2021"), Some(false), "`rust<edition>` is no Rust tag");
         assert_eq!(fence("```rustfuture"), Some(true), "the future edition");
-        assert_eq!(fence("```rust (a comment)"), Some(true), "a comment's words after `rust`");
-        assert_eq!(fence("```(a comment) no_run"), Some(false), "a comment first: a known limit");
-        assert_eq!(fence("```text ( rust )"), Some(true), "a comment read as tags: a known limit");
+        assert_eq!(fence("```rust (a comment)"), Some(true), "a comment after `rust`");
+        assert_eq!(fence("```(a comment) no_run"), Some(true), "a comment holds no tags");
+        assert_eq!(fence("```text ( rust )"), Some(false), "nor does it make a block Rust");
+        assert_eq!(fence("```{.class} ignore"), Some(false), "an attribute block holds no tags");
+        assert_eq!(fence("```text{.class}"), Some(true), "a word before a block is dropped");
+        assert_eq!(fence("```rust text)"), Some(false), "an error makes no block Rust");
         assert_eq!(fence("```text"), Some(false));
         assert_eq!(fence("```text,edition2021"), Some(false), "an edition is no Rust tag");
         assert_eq!(fence("```E0277,compile_fail"), Some(false), "an unknown tag first");
@@ -3701,6 +4314,137 @@ mod tests {
         assert_eq!(fence("```rust,custom"), Some(false), "custom");
         assert_eq!(fence("``"), None, "two marks");
         assert_eq!(fence("let a = 1;"), None);
+    }
+
+    // Goal: a fence's tags are read as rustdoc's `TagIterator` reads them, as the pinned rustdoc
+    // was seen to: a comment `(..)` and an attribute block `{..}` hold no tags, a string is one
+    // tag, a word directly before a `{` is dropped, and an error, such as a stray character or a
+    // comment, block or string never closed, gives no tags at all.
+    #[test]
+    fn fence_tags_are_read_as_rustdoc_reads_them() {
+        let tags = super::fence_tags;
+        assert_eq!(tags("rust, no_run\tignore"), Some(vec!["rust", "no_run", "ignore"]));
+        assert_eq!(tags("(a comment) no_run"), Some(vec!["no_run"]), "a comment");
+        assert_eq!(tags("text ( rust )"), Some(vec!["text"]), "a comment's words");
+        assert_eq!(tags("text(c)rust"), Some(vec!["text", "rust"]), "a comment between words");
+        assert_eq!(tags("{.class} no_run"), Some(vec!["no_run"]), "an attribute block");
+        let attributes = "{a=b c=\"d e\" .f} text";
+        assert_eq!(tags(attributes), Some(vec!["text"]), "attributes and a class");
+        assert_eq!(tags("text{.x}"), Some(vec![]), "a word before a block is dropped");
+        assert_eq!(tags("\"text\"{.x}"), Some(vec!["text"]), "a string before a block is kept");
+        assert_eq!(tags("text \"a,b\""), Some(vec!["text", "a,b"]), "a string is one tag");
+        assert_eq!(tags("text$ a;b"), Some(vec!["text$", "a;b"]), "characters inside a word");
+        let broken = [
+            "$ text",
+            "text \"",
+            "rust (",
+            "rust {",
+            "rust text)",
+            "(a (b) c) rust",
+            "rust \u{e9}",
+            "text=rust",
+            "text\"rust\"",
+            "\"rust\"text",
+            "text {rust}",
+            "{.} text",
+            "{.x(c)} text",
+            "{a==b} text",
+            "{\"\"=b} text",
+            "{a=\"\"} text",
+            "{ a = b } text",
+        ];
+        for text in broken {
+            assert_eq!(tags(text), None, "an error: {text}");
+        }
+    }
+
+    // Goal: code blocks are found as `CommonMark` finds them, which the pinned rustdoc was seen
+    // to follow: an indented code block, unless its line would continue a paragraph; fences in
+    // block quotes, list items and footnote definitions; and a line that does not continue its
+    // containers closes them, unless it continues a paragraph lazily.
+    #[test]
+    fn doctests_are_the_code_blocks_of_markdown() {
+        let none = Vec::<Vec<usize>>::new();
+        let indented = "/// Text:\n///\n///     let a = 1;\n///\n///     let b = 2;\nfn f() {}\n";
+        assert_eq!(doctest_lines(indented), [vec![3, 4, 5]], "an indented code block");
+        let continued = "/// Text\n///     let a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(continued), none, "an indented line continues a paragraph");
+        let headings = "/// # Heading\n///     let a = 1;\n///\n/// Title\n/// =====\n\
+                        ///     let b = 2;\nfn f() {}\n";
+        assert_eq!(doctest_lines(headings), [vec![2, 3], vec![6]], "after headings");
+        let quoted = "/// > ```\n/// > let a = 1;\n/// > ```\nfn f() {}\n";
+        assert_eq!(doctest_lines(quoted), [vec![2]], "a fence in a block quote");
+        let lazy = "/// > ```\n/// let a = 1;\n/// ```\n/// let b = 2;\nfn f() {}\n";
+        assert_eq!(doctest_lines(lazy), [vec![4]], "a line without `>` closes the quote");
+        let paragraph = "/// - Text\n/// continued\n///\n///     let a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(paragraph), none, "a lazy line keeps the item open");
+        let items = "/// - ```\n///   let a = 1;\n///\n///   let b = 2;\n///   ```\n\
+                     /// 1. ```\n///    let c = 3;\n///    ```\n/// 2) ~~~\n///    let d = 4;\n\
+                     ///    ~~~\nfn f() {}\n";
+        assert_eq!(doctest_lines(items), [vec![2, 3, 4], vec![7], vec![10]], "list items");
+        let outdented = "/// - ```\n/// let a = 1;\n/// ```\nfn f() {}\n";
+        assert_eq!(doctest_lines(outdented), none, "a line less indented closes the item");
+        let nested = "/// > - ```\n/// >   let a = 1;\n/// >   ```\n///\n/// -     let b = 2;\n\
+                      fn f() {}\n";
+        assert_eq!(doctest_lines(nested), [vec![2], vec![5]], "a quote's item; an item's code");
+        let item_text = "/// - a\n///\n///     let a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(item_text), none, "four columns are two inside the item");
+        let numbered = "/// Text\n/// 2. ```\n///    let a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(numbered), none, "only a 1 interrupts a paragraph");
+        let sibling =
+            "/// 1. Text.\n/// 2. ```\n///    let a = 1;\n///    ```\n///\n/// Prose.\nfn f() {}\n";
+        assert_eq!(doctest_lines(sibling), [vec![3]], "any number starts a sibling item");
+        let indented_sibling = "/// 1. Text.\n/// 3.     let a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(indented_sibling), [vec![2]], "a sibling's indented code");
+        let quoted_sibling = "/// > 1. a\n/// > 2. ```\n/// >    let a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(quoted_sibling), [vec![3]], "a sibling item in a quote");
+        let empty =
+            "/// -\n///\n///      let a = 1;\n///\n/// -\n///   ```\n///   let b = 2;\nfn f() {}\n";
+        assert_eq!(
+            doctest_lines(empty),
+            [vec![3, 4], vec![7]],
+            "an empty item ends at a blank line"
+        );
+        let footnote = "/// Text[^n].\n///\n/// [^n]: Note.\n///\n///     Its text.\n///\n\
+                        ///         let a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(footnote), [vec![7]], "a footnote's text is four columns in");
+        let definition = "/// Term\n/// : Its definition.\n///\n///     let a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(definition), [vec![4]], "rustdoc's doctests know no `: ` lists");
+    }
+
+    // Goal: a doc comment is unindented as rustdoc unindents it before it reads the Markdown:
+    // each line loses the indentation of the least indented one, where a line written out
+    // counts one column more than a doc comment's when the two kinds mix, and a final line
+    // break of a fragment starts no line.
+    #[test]
+    fn doc_comments_are_unindented_as_rustdoc_does() {
+        let none = Vec::<Vec<usize>>::new();
+        let shared = "///   Text:\n///\n///       let a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(shared), [vec![3]], "four columns past the shared three");
+        let tab = "/// Text:\n///\n/// \tlet a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(tab), [vec![3]], "a tab reaches the fourth column");
+        let written = "#[doc = \"Text\"]\n#[doc = \"\"]\n#[doc = \"    let a = 1;\"]\nfn f() {}\n";
+        assert_eq!(doctest_lines(written), [vec![3]], "attributes written out");
+        let mixed = "/// Text:\n///\n#[doc = \"    let a = 1;\"]\nfn f() {}\n";
+        assert_eq!(doctest_lines(mixed), [vec![3]], "the space after `///` does not count");
+        let deeper = "///  Text:\n///\n#[doc = \"    let a = 1;\"]\nfn f() {}\n";
+        assert_eq!(doctest_lines(deeper), none, "a line written out loses one column less");
+        let ending = "#[doc = \"Text\\n\"]\n#[doc = \"    let a = 1;\"]\nfn f() {}\n";
+        assert_eq!(doctest_lines(ending), none, "a final line break starts no blank line");
+    }
+
+    // Goal: a doc attribute inside a `cfg_attr`, nested ones included, is read whatever its
+    // condition, in the order of the file.
+    #[test]
+    fn doc_attributes_under_conditions_are_read() {
+        let conditional = "#[cfg_attr(doctest, doc = \"```\")]\n#[cfg_attr(all(), \
+                           cfg_attr(any(), doc = \"let a = 1;\"), doc = \"```\")]\nfn f() {}\n";
+        assert_eq!(doctest_lines(conditional), [vec![2]], "conditional doc attributes");
+        let ordered = "#[cfg_attr(all(), doc = \"```\", cfg_attr(all(), doc = \"let a = 1;\"), \
+                       doc = \"```\")]\nfn f() {}\n";
+        assert_eq!(doctest_lines(ordered), [vec![1]], "a nested one in its place");
+        let other = "#[cfg_attr(all(), inline)]\n/// ```\n/// let a = 1;\n/// ```\nfn f() {}\n";
+        assert_eq!(doctest_lines(other), [vec![3]], "another attribute under a condition");
     }
 
     // Goal: in `crates/solver/src/build_fields.rs`, `target_feature` passes only in a `cfg!` that
