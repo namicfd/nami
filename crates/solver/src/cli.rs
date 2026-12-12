@@ -20,10 +20,15 @@
 //!   time on to a later one, and `--set output.directory=<directory>` writes somewhere else. It
 //!   refuses a checkpoint whose build differs in a field that affects bits, unless given
 //!   `--allow-different-build`, which cannot override another format version. It writes each output
-//!   of the schedule more than one float after the checkpoint's time, under the number a run from
-//!   time 0 gives it, and refuses a restart whose first output would replace the checkpoint's file.
-//!   In the diagnostics file it keeps the lines up to the checkpoint's step, cuts the lines after
-//!   it, which the restart writes again, and appends its own.
+//!   of the schedule from the one that `Intervals::output_after` gives for the checkpoint's time,
+//!   under the number a run from time 0 gives it, and refuses a restart whose first output would
+//!   replace the checkpoint's file. In the diagnostics file of its output directory it keeps the
+//!   lines of the steps before the checkpoint's, and that step's own line only when the step falls
+//!   on the diagnostics interval, cuts the rest, and appends its own
+//!   (`crate::restart::diagnostics_kept`). The file is then the uninterrupted run's when the
+//!   checkpoint is a state that run passes through, and the restart writes into the directory of
+//!   the run that wrote it with that run's `diagnostics.step_interval`; `diagnostics_kept` names
+//!   the cases where it is not.
 //!
 //! An output holds each block with its ghost cells (`crate::output`). The solver fills them only
 //! within a step, from the state before its update, so each output fills the ghost cells of its
@@ -114,9 +119,16 @@ pub const OUTPUT_SUFFIX: &str = ".nami";
 /// The longest file name of an output: the one with the largest number.
 pub const OUTPUT_NAME_LONGEST: &str = "output-4294967295.nami";
 
-/// The bytes of the buffer that holds a file's path: the longest directory that init accepts, a
-/// separator and the longest name.
+/// The bytes of the buffer that holds a file's path, 383.
+///
+/// That is the longest directory that init accepts, one byte under
+/// [`OUTPUT_DIRECTORY_BYTES_LIMIT`], a separator and a name of at most
+/// [`OUTPUT_NAME_BYTES_MAX`] bytes.
 pub const PATH_BYTES: u32 = OUTPUT_DIRECTORY_BYTES_LIMIT + OUTPUT_NAME_BYTES_MAX;
+const _: () = assert!(
+    PATH_BYTES < output::PATH_BYTES_LIMIT,
+    "the longest path stays under the bytes that an output opens without allocating"
+);
 
 /// The bound on the numbers of a run's outputs, counted from 0: the loop over the outputs ends
 /// below it. A run refuses an output interval that fits more than `OUTPUTS_MAX - 2` times in
@@ -220,7 +232,8 @@ enum Start<'build> {
     Fresh,
     /// From a checkpoint: the first output is the one numbered `first`, the first of the
     /// schedule after the checkpoint's time (`Intervals::output_after`), and the diagnostics
-    /// file keeps the lines up to its step (`crate::restart::diagnostics_kept`).
+    /// file keeps the lines of the steps before its step, and that step's own line only when
+    /// the step falls on the diagnostics interval (`crate::restart::diagnostics_kept`).
     Restart {
         /// The number of the restart's first output.
         first: u32,
@@ -995,7 +1008,8 @@ where
     /// the checkpoint of `resume` (`crate::restart`), so that the run goes on where the
     /// checkpoint's run was. The outputs record the checkpoint's `different_build` and are those of
     /// the schedule after the checkpoint (`restart_first`), and the diagnostics file keeps the
-    /// lines up to its step.
+    /// lines of the steps before the checkpoint's, and that step's own line only when the step
+    /// falls on the diagnostics interval (`crate::restart::diagnostics_kept`).
     ///
     /// # Errors
     ///
@@ -1018,6 +1032,7 @@ where
         disk: Store,
     ) -> Result<Self, CommandError> {
         let Resume { checkpoint, number } = resume;
+        assert!(number < OUTPUTS_MAX, "a run numbers its outputs below {OUTPUTS_MAX}: {number}");
         let mut solver = Solver::init(config, problem).map_err(configuration_refused)?;
         let header = &checkpoint.output.header;
         let layouts = layouts_of(&solver);
@@ -1032,7 +1047,6 @@ where
         }
         let blocks = &checkpoint.output.blocks;
         solver.restore(header.time, checkpoint.steps, blocks).map_err(configuration_refused)?;
-        assert_eq!(solver.steps(), checkpoint.steps, "the solver goes on from the checkpoint");
         let first = restart_first(config, &solver, checkpoint, number)?;
         let start = Start::Restart { first, different_build: &checkpoint.different_build };
         Self::assemble(config, solver, start, disk)
@@ -1271,7 +1285,8 @@ fn diagnostics_create<Store: Disk>(
 }
 
 /// Opens the diagnostics file at `path` on `disk` for a restart from a checkpoint after `steps`
-/// steps, with a line every `interval` steps: it keeps the lines up to the checkpoint's step
+/// steps, with a line every `interval` steps: it keeps the lines of the steps before the
+/// checkpoint's, and that step's own line only when the step falls on `interval`
 /// (`crate::restart::diagnostics_kept`), cuts the rest, and writes after them.
 fn diagnostics_reopen<Store: Disk>(
     disk: &mut Store,
@@ -1308,11 +1323,12 @@ fn diagnostics_reopen<Store: Disk>(
 }
 
 /// The number of a restart's first output, for `solver` restored to `checkpoint`, which is
-/// numbered `number` among its run's outputs: the first that the schedule of `config` puts
-/// more than one float after the checkpoint's time (`Intervals::output_after`). That is the
-/// number after the checkpoint's, or the checkpoint's own when the checkpoint is the end
-/// time's output of a run stopped between output times, which takes the number of the next
-/// output time.
+/// numbered `number` among its run's outputs: `Intervals::output_after` of the checkpoint's time
+/// and the end time of `config`, whose doc states the rule in floats. It is `number` or the one
+/// after it, as asserted. It refuses the restart as one that would replace its checkpoint
+/// exactly when that output's path resolves to the checkpoint's file: a run stopped at 0.25 with an
+/// interval of 0.1 writes its checkpoint as output 3, and its restart with `--set time.end=1.0`
+/// into the same directory would write output 3 at `3 × 0.1`.
 ///
 /// # Errors
 ///
@@ -1327,7 +1343,6 @@ fn restart_first<P: Problem>(
     checkpoint: &Checkpoint,
     number: u32,
 ) -> Result<u32, CommandError> {
-    assert!(number < OUTPUTS_MAX, "a run numbers its outputs below {OUTPUTS_MAX}: {number}");
     let (time, end) = (solver.time(), solver.end_time());
     let restored = checkpoint.output.header.time.to_bits();
     assert_eq!(time.to_bits(), restored, "the solver is restored to the checkpoint's time");
@@ -1347,7 +1362,8 @@ fn restart_first<P: Problem>(
         return Err(configuration(format!(
             "the restart's first output {}, at the next output time {next:e} after the \
              checkpoint's {time:e}, would replace the checkpoint; restart from a copy of it, \
-             or with --set output.directory=<another directory>",
+             which keeps the checkpoint's bits while the restart replaces that file, or with \
+             --set output.directory=<another directory>",
             echo(&path)
         )));
     }
@@ -1554,11 +1570,13 @@ mod tests {
         }
     }
 
-    // Goal: a restart writes first the first output more than one float later than the
-    // checkpoint's time: the next output of the run that wrote it when the checkpoint is an
-    // output, the one after it when the checkpoint is one float before an output time, as a
-    // stop at 0.3 is before `3 × 0.1`, and the next multiple of the interval, or the end time,
-    // when the checkpoint is between output times.
+    // Goal: `output_after` gives the first output more than one float later than the time
+    // reached, or the end time's, with the output times as `output_time` folds them. With an
+    // interval of 0.1 and an end time of 0.55: output 1 after time 0, output 3 after 0.2 and
+    // 0.25, output 4 after 0.3, one float before `3 × 0.1`, and after one float past it, and
+    // output 6, the end time's, after 0.5 and just below the end time. With the end time one
+    // float after the time reached, the end time's output: output 3 after 0.3, and output 4
+    // after one float past `3 × 0.1`.
     #[test]
     fn a_restart_writes_first_the_output_after_the_checkpoint() {
         let intervals = Intervals { output_time_interval: 0.1, diagnostics_step_interval: 1 };
@@ -1573,6 +1591,12 @@ mod tests {
         assert_eq!(after(0.5), 6, "after the last multiple, the end");
         assert_eq!(intervals.output_time(6, end).to_bits(), end.to_bits(), "output 6 is the end");
         assert_eq!(after(end.next_down()), 6, "just below the end time, the end time's output");
+        assert_eq!(after(third.next_up()), 4, "one float after output 3, the output after it");
+        let tight = Times { reached: 0.3, end: third };
+        assert_eq!(intervals.output_after(tight), 3, "an end one float later: its output");
+        let past = third.next_up();
+        let tight_past = Times { reached: past, end: past.next_up() };
+        assert_eq!(intervals.output_after(tight_past), 4, "output 3 is before the time reached");
     }
 
     /// The keys of the solver and of the command line.

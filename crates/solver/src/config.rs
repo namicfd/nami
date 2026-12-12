@@ -545,7 +545,10 @@ pub(crate) fn echo(text: &str) -> String {
             echoed.push(character);
         }
     }
-    assert!(!echoed.contains('\n'), "an echo holds no line break");
+    assert!(!echoed.chars().any(char::is_control), "an echo holds no control character");
+    if !text.chars().any(char::is_control) {
+        assert_eq!(echoed, text, "a text without control characters is echoed as written");
+    }
     assert!(echoed.len() >= text.len(), "escaping never shortens the text");
     echoed
 }
