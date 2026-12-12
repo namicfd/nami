@@ -417,52 +417,30 @@ fn block_prose(block: &[LineComment<'_>]) -> (String, Vec<(usize, u32)>) {
 }
 
 /// For each line of a doc comment `block`, whether it belongs to a fenced code block, its two
-/// fence lines included. A fence closes at a line of the same character, at least as long, with
-/// nothing after it. A fence that nothing closes is plain text, as an unpaired backtick is, so it
-/// hides no line after it. A `//` comment is no Markdown, so none of its lines is fenced.
+/// fence lines included, as rustdoc reads the block's Markdown (`tokens::fenced_code_lines`): a
+/// fence in a block quote, a list item or a footnote definition counts too, and one in an HTML
+/// block does not: its lines are raw HTML, which is prose here. A fence closes at a
+/// line of the same character, at least as long, with nothing after it. A fence that nothing
+/// closes is plain text, as an unpaired backtick is, so it hides no line after it. A `//`
+/// comment is no Markdown, so none of its lines is fenced.
 fn fenced_lines(block: &[LineComment<'_>]) -> Vec<bool> {
-    let mut fenced = vec![false; block.len()];
     if block.first().is_none_or(|comment| comment.marker == "//") {
-        return fenced;
+        return vec![false; block.len()];
     }
-    let mut resume = 0;
-    for (index, comment) in block.iter().enumerate() {
-        let Some((open, length)) = fence_run(comment.content.trim()).filter(|_| index >= resume)
-        else {
-            continue;
-        };
-        let mut later = block.iter().enumerate().skip(index + 1);
-        let closer = later.find(|(_, below)| {
-            let content = below.content.trim();
-            fence_run(content).is_some_and(|(close, count)| {
-                close == open && count >= length && content[count..].trim().is_empty()
-            })
-        });
-        if let Some((close, _)) = closer {
-            fenced.get_mut(index..=close).expect("the fence lies in the block").fill(true);
-            resume = close + 1;
-        }
-    }
-    let previous = [false].iter().chain(&fenced);
-    let mut lines = block.iter().zip(&fenced).zip(previous);
-    let opened = lines.all(|((comment, &opens), &before)| {
-        !opens || before || fence_run(comment.content.trim()).is_some()
-    });
-    assert!(opened, "every fenced run starts at a fence line");
+    let file_line = |comment: &LineComment<'_>| {
+        usize::try_from(comment.line).expect("a line number fits in usize")
+    };
+    let comment: Vec<(usize, String)> =
+        block.iter().map(|line| (file_line(line), line.content.to_owned())).collect();
+    let blocks = super::tokens::fenced_code_lines(&comment);
+    let fenced: Vec<bool> = block
+        .iter()
+        .map(|line| blocks.iter().any(|lines| lines.contains(&file_line(line))))
+        .collect();
+    let fence_lines = blocks.iter().map(|lines| lines.end() - lines.start() + 1).sum::<usize>();
+    let count = fenced.iter().filter(|&&is_code| is_code).count();
+    assert_eq!(count, fence_lines, "each fenced line is a line of the block, fenced once");
     fenced
-}
-
-/// The fence that `content` opens or closes, as its character and length: a run of at least
-/// three backticks with no backtick after it, or of at least three tildes, as in Markdown.
-fn fence_run(content: &str) -> Option<(char, usize)> {
-    let fence = content.chars().next().filter(|&first| first == '`' || first == '~')?;
-    let count = content.len() - content.trim_start_matches(fence).len();
-    if count < 3 {
-        return None;
-    }
-    assert!(content.is_char_boundary(count), "a fence's run ends at a character");
-    let is_fence = fence == '~' || !content[count..].contains('`');
-    is_fence.then_some((fence, count))
 }
 
 /// `prose` with every code span, its backticks included, turned into one space per byte, so
@@ -2283,6 +2261,42 @@ mod tests {
         assert_eq!(sentence_lines(attribute), [3], "only cargo-gamma's markers");
         let prose = "fn a() {}\n// Glue.\n// #[gamma::skip] and then prose\nfn b() {}\n";
         assert_eq!(sentence_lines(prose), [3], "a marker ends with its bracket");
+    }
+
+    // Goal: a fence after a list item's marker or a block quote's `>` opens a code block as one
+    // at the start of a line does, so a comment that ends with one ends with code, and the code
+    // is no prose; a fence that the end of its item or quote leaves open is plain text, and so
+    // is one in an HTML block, until the block ends.
+    #[test]
+    fn comment_sentence_reads_fences_in_lists_and_quotes() {
+        let none: [u32; 0] = [];
+        let item = "/// A condition in a list item:\n///\n/// - ```\n\
+                    ///   let on_unix = cfg!(unix);\n///   ```\nconst A: u32 = 1;\n";
+        assert_eq!(sentence_lines(item), none, "a list item");
+        let quote = "/// A quote:\n///\n/// > ```\n/// > let a = f()\n/// > ```\nfn a() {}\n";
+        assert_eq!(sentence_lines(quote), none, "a block quote");
+        let nested =
+            "/// Nested:\n///\n/// > 1. ~~~\n/// >    let a = f()\n/// >    ~~~\nfn a() {}\n";
+        assert_eq!(sentence_lines(nested), none, "an item in a quote");
+        let outdented = "/// Text:\n///\n/// - ```\n/// let a = f()\n/// ```\nfn a() {}\n";
+        // Its code line is prose, and the lone ``` below it is a ruler.
+        assert_eq!(sentence_lines(outdented), [4], "a line less indented closes the item");
+        let unclosed = "/// Text:\n///\n/// > ```\n/// > let a = f()\nfn a() {}\n";
+        assert_eq!(sentence_lines(unclosed), [4], "a fence that nothing closes");
+        assert_eq!(history_lines("/// A list:\n/// - ```\n///   f(#1);\n///   ```\n"), none);
+        assert_eq!(history_lines("/// A list:\n/// - ```\n///   f(#1);\n"), [3], "unclosed");
+        // An HTML block holds raw text up to its end, so a fence in it opens no code block. The
+        // fences are tildes, which open no code span in the prose.
+        let details = "/// <details>\n/// <summary>Sum</summary>\n/// > ~~~\n/// > f(#1);\n\
+                       /// > ~~~\n/// </details>\n";
+        assert_eq!(history_lines(details), [4], "an HTML block that a blank line ends");
+        let after_blank = details.replacen("</summary>\n", "</summary>\n///\n", 1);
+        assert_eq!(history_lines(&after_blank), none, "after the blank line that ends it");
+        let comment = "/// <!--\n/// - ~~~\n///   f(#1);\n///   ~~~\n/// -->\n";
+        assert_eq!(history_lines(comment), [3], "an HTML comment, which `-->` ends");
+        let html =
+            "/// Text:\n///\n/// <details>\n/// > ```\n/// > let a = f()\n/// > ```\nfn a() {}\n";
+        assert_eq!(sentence_lines(html), [6], "a fence in an HTML block ends no comment");
     }
 
     // Goal: the comment lexer counts no closing quote of a string as code, so a comment after a

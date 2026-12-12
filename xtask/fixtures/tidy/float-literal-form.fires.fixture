@@ -37,3 +37,14 @@ const TEST_TOLERANCE: f64 = 1.0e-9;
 /// A doc attribute under a condition, which rustdoc reads in doctests:
 #[cfg_attr(doctest, doc = "```\nlet conditional = 1e-9;\n```")]
 const CONDITIONAL_TOLERANCE: f64 = 1.0e-9;
+
+/// A code block inside an HTML block, which this rule reads although rustdoc does not compile it:
+///
+/// <details>
+/// ```
+/// let detailed = 1e-9;
+/// ```
+/// </details>
+///
+/// The blank line above ends the HTML block.
+const DETAILED_TOLERANCE: f64 = 1.0e-9;

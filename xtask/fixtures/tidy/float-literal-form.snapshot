@@ -11,6 +11,7 @@ fires crates/alloc-guard/src/snapshot.rs float-literal-form 25
 fires crates/alloc-guard/src/snapshot.rs float-literal-form 29
 fires crates/alloc-guard/src/snapshot.rs float-literal-form 33
 fires crates/alloc-guard/src/snapshot.rs float-literal-form 38
+fires crates/alloc-guard/src/snapshot.rs float-literal-form 45
 fires crates/alloc-guard/tests/snapshot.rs float-literal-form 5
 fires crates/alloc-guard/tests/snapshot.rs float-literal-form 8
 fires crates/alloc-guard/tests/snapshot.rs float-literal-form 13
@@ -19,6 +20,7 @@ fires crates/alloc-guard/tests/snapshot.rs float-literal-form 25
 fires crates/alloc-guard/tests/snapshot.rs float-literal-form 29
 fires crates/alloc-guard/tests/snapshot.rs float-literal-form 33
 fires crates/alloc-guard/tests/snapshot.rs float-literal-form 38
+fires crates/alloc-guard/tests/snapshot.rs float-literal-form 45
 fires crates/base/src/snapshot.rs float-literal-form 5
 fires crates/base/src/snapshot.rs float-literal-form 8
 fires crates/base/src/snapshot.rs float-literal-form 13
@@ -27,6 +29,7 @@ fires crates/base/src/snapshot.rs float-literal-form 25
 fires crates/base/src/snapshot.rs float-literal-form 29
 fires crates/base/src/snapshot.rs float-literal-form 33
 fires crates/base/src/snapshot.rs float-literal-form 38
+fires crates/base/src/snapshot.rs float-literal-form 45
 fires crates/kernels/src/snapshot.rs float-literal-form 5
 fires crates/kernels/src/snapshot.rs float-literal-form 8
 fires crates/kernels/src/snapshot.rs float-literal-form 13
@@ -35,6 +38,7 @@ fires crates/kernels/src/snapshot.rs float-literal-form 25
 fires crates/kernels/src/snapshot.rs float-literal-form 29
 fires crates/kernels/src/snapshot.rs float-literal-form 33
 fires crates/kernels/src/snapshot.rs float-literal-form 38
+fires crates/kernels/src/snapshot.rs float-literal-form 45
 fires crates/kernels/tests/snapshot.rs float-literal-form 5
 fires crates/kernels/tests/snapshot.rs float-literal-form 8
 fires crates/kernels/tests/snapshot.rs float-literal-form 13
@@ -43,6 +47,7 @@ fires crates/kernels/tests/snapshot.rs float-literal-form 25
 fires crates/kernels/tests/snapshot.rs float-literal-form 29
 fires crates/kernels/tests/snapshot.rs float-literal-form 33
 fires crates/kernels/tests/snapshot.rs float-literal-form 38
+fires crates/kernels/tests/snapshot.rs float-literal-form 45
 fires crates/reference/src/snapshot.rs float-literal-form 5
 fires crates/reference/src/snapshot.rs float-literal-form 8
 fires crates/reference/src/snapshot.rs float-literal-form 13
@@ -51,6 +56,7 @@ fires crates/reference/src/snapshot.rs float-literal-form 25
 fires crates/reference/src/snapshot.rs float-literal-form 29
 fires crates/reference/src/snapshot.rs float-literal-form 33
 fires crates/reference/src/snapshot.rs float-literal-form 38
+fires crates/reference/src/snapshot.rs float-literal-form 45
 fires crates/solver/src/snapshot.rs float-literal-form 5
 fires crates/solver/src/snapshot.rs float-literal-form 8
 fires crates/solver/src/snapshot.rs float-literal-form 13
@@ -59,6 +65,7 @@ fires crates/solver/src/snapshot.rs float-literal-form 25
 fires crates/solver/src/snapshot.rs float-literal-form 29
 fires crates/solver/src/snapshot.rs float-literal-form 33
 fires crates/solver/src/snapshot.rs float-literal-form 38
+fires crates/solver/src/snapshot.rs float-literal-form 45
 fires home float-literal-form 5
 fires home float-literal-form 8
 fires home float-literal-form 13
@@ -67,6 +74,7 @@ fires home float-literal-form 25
 fires home float-literal-form 29
 fires home float-literal-form 33
 fires home float-literal-form 38
+fires home float-literal-form 45
 fires lints/src/snapshot.rs float-literal-form 5
 fires lints/src/snapshot.rs float-literal-form 8
 fires lints/src/snapshot.rs float-literal-form 13
@@ -75,6 +83,7 @@ fires lints/src/snapshot.rs float-literal-form 25
 fires lints/src/snapshot.rs float-literal-form 29
 fires lints/src/snapshot.rs float-literal-form 33
 fires lints/src/snapshot.rs float-literal-form 38
+fires lints/src/snapshot.rs float-literal-form 45
 fires task-model/src/snapshot.rs float-literal-form 5
 fires task-model/src/snapshot.rs float-literal-form 8
 fires task-model/src/snapshot.rs float-literal-form 13
@@ -83,6 +92,7 @@ fires task-model/src/snapshot.rs float-literal-form 25
 fires task-model/src/snapshot.rs float-literal-form 29
 fires task-model/src/snapshot.rs float-literal-form 33
 fires task-model/src/snapshot.rs float-literal-form 38
+fires task-model/src/snapshot.rs float-literal-form 45
 fires xtask/src/snapshot.rs float-literal-form 5
 fires xtask/src/snapshot.rs float-literal-form 8
 fires xtask/src/snapshot.rs float-literal-form 13
@@ -91,6 +101,7 @@ fires xtask/src/snapshot.rs float-literal-form 25
 fires xtask/src/snapshot.rs float-literal-form 29
 fires xtask/src/snapshot.rs float-literal-form 33
 fires xtask/src/snapshot.rs float-literal-form 38
+fires xtask/src/snapshot.rs float-literal-form 45
 fires xtask/tests/snapshot.rs float-literal-form 5
 fires xtask/tests/snapshot.rs float-literal-form 8
 fires xtask/tests/snapshot.rs float-literal-form 13
@@ -99,4 +110,5 @@ fires xtask/tests/snapshot.rs float-literal-form 25
 fires xtask/tests/snapshot.rs float-literal-form 29
 fires xtask/tests/snapshot.rs float-literal-form 33
 fires xtask/tests/snapshot.rs float-literal-form 38
+fires xtask/tests/snapshot.rs float-literal-form 45
 passes home -
