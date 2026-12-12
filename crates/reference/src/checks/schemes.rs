@@ -55,6 +55,12 @@ pub(crate) enum Defect {
     MirrorAsymmetric,
     /// Along z, writes the update as ū − λ F₊ + λ F₋, elsewhere as ū − λ (F₊ − F₋).
     AxisDependent,
+    /// Ignores the problem's axis and runs along x whatever it is: its runs along y and z are
+    /// its run along x, so only the cells it reports along each axis betray it.
+    IgnoresAxis,
+    /// Runs along y whatever the problem's axis: its run along x is its run along y, so only the
+    /// cells it reports along each axis betray it, on the run along x.
+    AlwaysAlongY,
     /// Adds k · 2⁻⁶⁰ to the first average, k the number of such schemes made before.
     Nondeterministic,
     /// Steps at twice the problem's Courant number, so it takes half the required steps.
@@ -155,6 +161,22 @@ pub(crate) struct AxisDependent;
 
 impl Flaw for AxisDependent {
     const DEFECT: Defect = Defect::AxisDependent;
+}
+
+/// Marks [`Defect::IgnoresAxis`].
+#[derive(Debug)]
+pub(crate) struct IgnoresAxis;
+
+impl Flaw for IgnoresAxis {
+    const DEFECT: Defect = Defect::IgnoresAxis;
+}
+
+/// Marks [`Defect::AlwaysAlongY`].
+#[derive(Debug)]
+pub(crate) struct AlwaysAlongY;
+
+impl Flaw for AlwaysAlongY {
+    const DEFECT: Defect = Defect::AlwaysAlongY;
 }
 
 /// Marks [`Defect::Nondeterministic`].
@@ -268,7 +290,8 @@ pub(crate) struct Upwind<F: Flaw> {
     speed: f64,
     /// The Courant number the scheme steps at.
     courant: f64,
-    /// The axis the problem lies along.
+    /// The axis the scheme runs along: the problem's, but x for [`Defect::IgnoresAxis`] and y
+    /// for [`Defect::AlwaysAlongY`].
     axis: Axis,
     /// The time reached.
     time: f64,
@@ -299,7 +322,14 @@ impl<F: Flaw> Scheme for Upwind<F> {
         assert!(courant <= 1.0, "upwind is stable for ν ≤ 1");
         let fluxes = vec![0.0; averages.len()].into_boxed_slice();
         assert_eq!(fluxes.len(), averages.len(), "a periodic row has one face per cell");
-        let (speed, axis) = (problem.speed(), problem.axis());
+        let speed = problem.speed();
+        let axis = if F::DEFECT == Defect::IgnoresAxis {
+            Axis::AlongX
+        } else if F::DEFECT == Defect::AlwaysAlongY {
+            Axis::AlongY
+        } else {
+            problem.axis()
+        };
         Self {
             averages,
             fluxes,
@@ -339,6 +369,10 @@ impl<F: Flaw> Scheme for Upwind<F> {
 
     fn cell_averages(&self) -> &[f64] {
         &self.averages
+    }
+
+    fn cells_along(&self, axis: Axis) -> CellCount {
+        cells_along(&self.averages, self.axis, axis)
     }
 
     fn steps(&self) -> u32 {
@@ -446,6 +480,14 @@ impl<F: Flaw> Upwind<F> {
     }
 }
 
+/// The cells along `axis` of a row of `averages` that lies along `along`: one per average along
+/// it, one along each other axis.
+fn cells_along(averages: &[f64], along: Axis, axis: Axis) -> CellCount {
+    let cells = CellCount::from_usize(averages.len());
+    assert!(cells.value() > 0, "a row has at least one cell");
+    if axis == along { cells } else { CellCount::new(1) }
+}
+
 /// The error the known-order scheme adds: none, or c q^k g at the k-th resolution of
 /// [`RESOLUTIONS`] (the plan's known-order scheme).
 pub(crate) trait Perturbation {
@@ -492,6 +534,8 @@ pub(crate) struct Exact<P: Perturbation> {
     speed: f64,
     /// The Courant number of the clock's steps.
     courant: f64,
+    /// The axis the problem lies along.
+    axis: Axis,
     /// The time reached.
     time: f64,
     /// The steps taken.
@@ -520,6 +564,7 @@ impl<P: Perturbation> Scheme for Exact<P> {
             averages,
             speed: problem.speed(),
             courant: problem.courant(),
+            axis: problem.axis(),
             time: 0.0,
             steps: 0,
             perturbation: PhantomData,
@@ -547,6 +592,10 @@ impl<P: Perturbation> Scheme for Exact<P> {
 
     fn cell_averages(&self) -> &[f64] {
         &self.averages
+    }
+
+    fn cells_along(&self, axis: Axis) -> CellCount {
+        cells_along(&self.averages, self.axis, axis)
     }
 
     fn steps(&self) -> u32 {

@@ -222,7 +222,7 @@ fn cells_along(extents: Extents, axis: Axis) -> CellCount {
 fn configuration(run: &Run<'_>) -> String {
     let cells = run.cells().value();
     assert!(cells > 1, "a run has an active axis");
-    let active = [Axis::AlongX, Axis::AlongY, Axis::AlongZ].map(|axis| axis == run.axis());
+    let active = Axis::ALL.map(|axis| axis == run.axis());
     let [cells_x, cells_y, cells_z] = active.map(|is_active| if is_active { cells } else { 1 });
     let [speed_x, speed_y, speed_z] =
         active.map(|is_active| if is_active { run.speed() } else { 0.0 });
@@ -270,6 +270,16 @@ impl<C: Combination<System = Advection>> Scheme for Adapter<C> {
 
     fn cell_averages(&self) -> &[f64] {
         &self.averages
+    }
+
+    fn cells_along(&self, axis: Axis) -> CellCount {
+        let mut blocks = self.solver.blocks();
+        let (_, block) = blocks.next().expect("the run has a block");
+        assert!(blocks.next().is_none(), "the run is one block");
+        let cells = cells_along(block.layout().shape().extents(), axis);
+        let row = CellCount::from_usize(self.averages.len());
+        assert!(cells == row || cells.value() == 1, "a 1D run has {row:?} or 1 cell along {axis}");
+        cells
     }
 
     fn steps(&self) -> u32 {

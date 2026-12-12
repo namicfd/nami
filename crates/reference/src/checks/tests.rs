@@ -9,8 +9,9 @@
 //! themselves are proved in `crate::advection`.
 
 use super::schemes::{
-    AxisDependent, CountsStages, Flaw, LargeStep, Leaks, MirrorAsymmetric, NoOp, NonMonotone,
-    Nondeterministic, ProducesNan, Shift, ShortStep, Sound, SpeedUnderestimated, Upwind,
+    AlwaysAlongY, AxisDependent, CountsStages, Flaw, IgnoresAxis, LargeStep, Leaks,
+    MirrorAsymmetric, NoOp, NonMonotone, Nondeterministic, ProducesNan, Shift, ShortStep, Sound,
+    SpeedUnderestimated, Upwind,
 };
 use super::{Case, Check, Report, boundary_checks, run_check, run_checks, select};
 use crate::combinations::TABLE;
@@ -137,6 +138,30 @@ fn a_mirror_asymmetric_scheme_fails() {
 #[test]
 fn an_axis_dependent_scheme_fails() {
     assert_failed(&report::<AxisDependent>(), &[Check::Rotation]);
+}
+
+// Goal: a scheme that ignores the problem's axis and always runs along x fails rotation, though
+// its runs along y and z are bitwise its run along x (ADR-0042 point 4). Method: upwind that
+// runs and reports its cells along x whatever the axis; rotation must fail on the cells it
+// reports along y, and no other check may fail.
+#[test]
+fn a_scheme_that_ignores_the_axis_fails_rotation() {
+    let failed = report::<IgnoresAxis>();
+    assert_failed(&failed, &[Check::Rotation]);
+    let message = &failed.failures()[0].message;
+    assert!(message.contains("does not run along y"), "rotation names the axis: {message}");
+}
+
+// Goal: rotation also checks the run along x, which the runs along y and z are compared with,
+// so a scheme that runs along another axis when asked for x fails (ADR-0042 point 4). Method:
+// upwind that runs and reports its cells along y whatever the axis; rotation must fail on the
+// run along x, and no other check may fail.
+#[test]
+fn a_scheme_that_runs_along_y_for_x_fails_rotation() {
+    let failed = report::<AlwaysAlongY>();
+    assert_failed(&failed, &[Check::Rotation]);
+    let message = &failed.failures()[0].message;
+    assert!(message.contains("does not run along x"), "rotation names the axis: {message}");
 }
 
 // Goal: a scheme whose result depends on the run fails determinism (determinism tier). Method:
