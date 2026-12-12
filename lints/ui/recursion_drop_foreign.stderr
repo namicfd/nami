@@ -25,13 +25,13 @@ LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `<Rank as std::ops::Drop>::drop` is recursive: <Rank as std::ops::Drop>::drop -> <Rank as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop_foreign.rs:54:5
+  --> $DIR/recursion_drop_foreign.rs:55:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `<Stack as std::ops::Drop>::drop` is recursive: <Stack as std::ops::Drop>::drop -> <Stack as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop_foreign.rs:66:5
+  --> $DIR/recursion_drop_foreign.rs:68:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^

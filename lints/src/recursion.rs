@@ -61,18 +61,20 @@
 //!   boxed closure counts as the closure it holds. `Box` is the only owning pointer that implements
 //!   `FnOnce`. A box with an allocator other than the global one counts as dropped, because the
 //!   call drops the allocator with the box;
-//! - a call to a function of another crate, or through a function pointer, whose body the lint does
-//!   not see. It counts as a drop of each value passed to it by value, as `drop(value)` drops its
-//!   argument inside `core`, and of the place behind each `&mut` or `*mut` passed to it, as
-//!   `Vec::clear(&mut held)` drops the elements of `held` inside `alloc`. A shared reference counts
-//!   as nothing. Two kinds of call are taken to keep what they take by value: `mem::forget`, and a
-//!   call that takes one value by value whose type occurs in its result, as `Box::new(value)`,
-//!   `ManuallyDrop::new(value)` and `Option::insert(&mut slot, value)` do. The caller drops that
-//!   result, or passes it on, where the lint sees it. A call that takes two values by value, such
-//!   as `cmp::max(a, b)`, which drops one of them, counts both. This over-approximates:
-//!   `Vec::push(&mut held, value)` counts as dropping the elements of `held` and `value`, and
-//!   `vec.into_boxed_slice()` as dropping the vector, whose type does not occur in the `Box<[T]>`
-//!   it returns.
+//! - a call to a function of another crate, or through a function pointer. A call to a method of a
+//!   trait of another crate counts too, even where it resolves to an impl of this crate, such as
+//!   `Iterator::next` or `Clone::clone` on a type of this crate, whose body the search also
+//!   follows: the MIR names the trait's method. It counts as a drop of each value passed to it by
+//!   value, as `drop(value)` drops its argument inside `core`, and of the place behind each `&mut`
+//!   or `*mut` passed to it, as `Vec::clear(&mut held)` drops the elements of `held` inside
+//!   `alloc`. A shared reference counts as nothing. Two kinds of call are taken to keep what they
+//!   take by value: `mem::forget`, and a call that takes one value by value whose type occurs in
+//!   its result, as `Box::new(value)`, `ManuallyDrop::new(value)` and `Option::insert(&mut slot,
+//!   value)` do. The caller drops that result, or passes it on, where the lint sees it. A call that
+//!   takes two values by value, such as `cmp::max(a, b)`, which drops one of them, counts both.
+//!   This over-approximates: `Vec::push(&mut held, value)` counts as dropping the elements of
+//!   `held` and `value`, and `vec.into_boxed_slice()` as dropping the vector, whose type does not
+//!   occur in the `Box<[T]>` it returns.
 //!
 //! A function used as a value is taken to be called by the function that names it. That
 //! over-approximates: the function may be stored and never called, and it may be called later
@@ -144,10 +146,10 @@
 //!   mutability, unless an argument has its type; a value behind a `&mut` inside an argument passed
 //!   by value, such as a struct that holds a `&mut Vec<T>`, since a reference holds nothing; the
 //!   `T` of a `ManuallyDrop<T>` or a `MaybeUninit<T>` behind a `&mut`, which the `unsafe`
-//!   `ManuallyDrop::drop`, `ManuallyDrop::take` and `MaybeUninit::assume_init_drop` drop, since
-//!   such a `T` counts as held only below a `Drop` impl of another crate; and the value of a call
-//!   taken to keep it whose function drops it after all, such as a function that takes one `T` by
-//!   value and returns a clone of another, taken through a shared reference.
+//!   `ManuallyDrop::drop` and `MaybeUninit::assume_init_drop` drop, since such a `T` counts as held
+//!   only below a `Drop` impl of another crate; and the value of a call taken to keep it whose
+//!   function drops it after all, such as a function that takes one `T` by value and returns a
+//!   clone of another, taken through a shared reference.
 //! - A type of another crate with a `Drop` impl that drops values it reaches through a pointer,
 //!   without a `PhantomData` of them among its fields, is not followed into those values. A raw
 //!   pointer cannot stand for them: `Weak<T>` holds one to an `RcInner<T>` whose `T` it never
@@ -574,16 +576,19 @@ fn body_drops<'tcx>(
     dropped
 }
 
-/// The types of the values that `func`, a function of another crate whose body the lint does not
-/// see, may drop when it is called with arguments of the types `passed` and returns a `result`:
+/// The types of the values that `func`, a function of another crate or a method of a trait of
+/// another crate, may drop when it is called with arguments of the types `passed` and returns a
+/// `result`. The lint does not see the function's body, or, for a method that resolves to an impl
+/// of this crate, reads it as well, so there this over-approximates:
 ///
 /// - the place behind a `&mut` or a `*mut`, as `Vec::clear(&mut held)` drops the elements of
 ///   `held`. That counts every `&mut` call, `push` as well as `clear`, so it over-approximates;
 /// - a value passed by value, as `drop(value)` drops it. Not so the argument of `mem::forget`,
 ///   which never drops it, nor the only value of a call that takes one value by value, whose type
-///   occurs in `result`: `Box::new(value)`, `ManuallyDrop::new(value)` and `[value].into_iter()`
-///   move it into the result, which the caller drops or passes on where the lint sees it. A call
-///   that takes two values by value, such as `cmp::max(a, b)`, still counts both.
+///   occurs in `result`: `Box::new(value)`, `ManuallyDrop::new(value)` and
+///   `MaybeUninit::new(value)` move it into the result, which the caller drops or passes on where
+///   the lint sees it. A call that takes two values by value, such as `cmp::max(a, b)`, still
+///   counts both.
 ///
 /// A shared reference or a `*const` gives nothing.
 fn foreign_drops<'tcx>(

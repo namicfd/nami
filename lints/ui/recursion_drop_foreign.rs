@@ -1,5 +1,5 @@
 // UI test for `nami_recursion`: drops inside functions of another crate, whose bodies the lint
-// does not see (#157). A value passed by value to such a function counts as dropped there, and
+// does not see. A value passed by value to such a function counts as dropped there, and
 // so does the place behind a `&mut` passed to one. `mem::forget` drops nothing, and neither does
 // a call that takes one value by value whose type occurs in what it returns, such as `Box::new`.
 
@@ -46,14 +46,16 @@ impl Drop for Token {
 }
 
 // Recursive: `cmp::max` takes two values and drops the one it does not return, so both count
-// as dropped.
+// as dropped. The rank is computed first, so that no overflow check between the two values
+// drops the first one on its unwind path.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Rank(u32);
 
 impl Drop for Rank {
     fn drop(&mut self) {
         if self.0 > 0 {
-            std::mem::forget(std::cmp::max(Rank(self.0 - 1), Rank(self.0 - 1)));
+            let lower = self.0 - 1;
+            std::mem::forget(std::cmp::max(Rank(lower), Rank(lower)));
         }
     }
 }

@@ -175,9 +175,9 @@ fn row(n: u32) -> [Brick; 1] {
 }
 
 // Recursive: dropping a `Box<[Slab]>` drops the slice, and so its elements. `slabs` is reported
-// too, an over-approximation: `into_vec` and `into_boxed_slice`, functions of another crate,
-// take a `Box<[Slab]>` and a `Vec<Slab>` by value, and neither type occurs in what they return,
-// so the lint counts them as dropped there.
+// too, an over-approximation: `into_boxed_slice`, a function of another crate, takes the
+// `Vec<Slab>` by value, and that type does not occur in the `Box<[Slab]>` it returns, so the
+// lint counts the vector as dropped there.
 struct Slab(u32);
 
 impl Drop for Slab {
