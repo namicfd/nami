@@ -222,7 +222,7 @@ fn cells_along(extents: Extents, axis: Axis) -> CellCount {
 fn configuration(run: &Run<'_>) -> String {
     let cells = run.cells().value();
     assert!(cells > 1, "a run has an active axis");
-    let active = [Axis::AlongX, Axis::AlongY, Axis::AlongZ].map(|axis| axis == run.axis());
+    let active = Axis::ALL.map(|axis| axis == run.axis());
     let [cells_x, cells_y, cells_z] = active.map(|is_active| if is_active { cells } else { 1 });
     let [speed_x, speed_y, speed_z] =
         active.map(|is_active| if is_active { run.speed() } else { 0.0 });
