@@ -532,9 +532,11 @@ impl fmt::Display for ConfigError {
 
 impl Error for ConfigError {}
 
-/// The user's `text` as an error quotes it: control characters escaped, so that the error stays
-/// one line, and everything else as written.
-fn echo(text: &str) -> String {
+/// The user's `text` as a message quotes it: control characters escaped, so that the message
+/// stays one line, and everything else as written. The configuration's text, the command
+/// line's arguments, paths and the output directory are the user's, and may hold a line break;
+/// `config` and `cli` both quote them through this one function, so that they escape alike.
+pub(crate) fn echo(text: &str) -> String {
     let mut echoed = String::with_capacity(text.len());
     for character in text.chars() {
         if character.is_control() {
@@ -1223,7 +1225,7 @@ fn table_relative<'name>(outer: Table<'_>, name: &'name str) -> &'name str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, ConfigError, Input, Key, Kind, Reason};
+    use super::{Config, ConfigError, Input, Key, Kind, Reason, echo};
 
     /// A problem's schema with a key of every kind.
     const SCHEMA: &[Key] = &[
@@ -1810,5 +1812,12 @@ mod tests {
             Key { name: "mesh", kind: Kind::Text, meaning: "the mesh's name" },
         ];
         schema_refused(TABLE_LAST);
+    }
+
+    // Goal: an echo escapes control characters only, and leaves quotes, backslashes and other
+    // characters as they are.
+    #[test]
+    fn an_echo_escapes_only_control_characters() {
+        assert_eq!(echo("a\"b\\c\nd\u{7}é"), "a\"b\\c\\nd\\u{7}é");
     }
 }

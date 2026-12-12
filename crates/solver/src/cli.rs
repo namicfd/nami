@@ -64,7 +64,7 @@ use mesh::block::{Block, BlockMut};
 use mesh::ghost::PeriodicFill;
 
 use crate::build_fields::BuildFields;
-use crate::config::{Config, ConfigError, Input, Key, Kind};
+use crate::config::{Config, ConfigError, Input, Key, Kind, echo};
 use crate::diagnostics::{ErrorWriter, StepRecord, StepWriter, conservation_total};
 use crate::output::{
     self, BlockNumber, Moment, OutputError, Provenance, RESULTS_VERSION, Sink, Writer,
@@ -1425,23 +1425,6 @@ fn blocks_text(blocks: &[output::BlockLayout]) -> String {
     text
 }
 
-/// The user's `text` as a message quotes it: control characters escaped, so that the message
-/// stays one line, and everything else as written. Arguments, paths and the output directory
-/// are the user's, and may hold a line break.
-fn echo(text: &str) -> String {
-    let mut echoed = String::with_capacity(text.len());
-    for character in text.chars() {
-        if character.is_control() {
-            echoed.extend(character.escape_debug());
-        } else {
-            echoed.push(character);
-        }
-    }
-    assert!(!echoed.contains('\n'), "an echo holds no line break");
-    assert!(echoed.len() >= text.len(), "escaping never shortens the text");
-    echoed
-}
-
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
@@ -1453,9 +1436,8 @@ mod tests {
     use super::{
         Command, CommandReason, DIAGNOSTICS_NAME, Intervals, KEY_DIAGNOSTICS_INTERVAL,
         KEY_OUTPUT_INTERVAL, OUTPUT_NAME_LONGEST, OUTPUTS_MAX, PATH_BYTES, Times,
-        arguments_after_program, arguments_parse, blocks_text, checkpoint_number, echo,
-        interior_span, intervals_read, key_changed, output_path_set, path_set, same_file,
-        schema_holds_cli_keys,
+        arguments_after_program, arguments_parse, blocks_text, checkpoint_number, interior_span,
+        intervals_read, key_changed, output_path_set, path_set, same_file, schema_holds_cli_keys,
     };
     use crate::config::{Config, Input, Key, Kind};
     use crate::output::BlockLayout;
@@ -1841,13 +1823,6 @@ mod tests {
         let expected = "8×3×1 cells of 2 variables from (0, 0, 0), \
                         4×3×1 cells of 2 variables from (8, 1, 2)";
         assert_eq!(text, expected);
-    }
-
-    // Goal: an echo escapes control characters only, and leaves quotes, backslashes and other
-    // characters as they are.
-    #[test]
-    fn an_echo_escapes_only_control_characters() {
-        assert_eq!(echo("a\"b\\c\nd\u{7}é"), "a\"b\\c\\nd\\u{7}é");
     }
 
     // Goal: a checkpoint whose path cannot be resolved is refused as a read error that shows
