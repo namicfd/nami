@@ -128,15 +128,15 @@ impl Doctest {
 /// `///`, `//!`, `/** */` and `/*! */` comments, and rustdoc joins an item's doc attributes in
 /// the same way. A doc attribute inside a `cfg_attr` counts too ([`conditional_fragments`]).
 /// rustdoc unindents the comment ([`unindented`]) and reads it as Markdown: its code blocks are
-/// found as `CommonMark` finds them, in block quotes, list items and footnote definitions too,
-/// but not inside an HTML block, which holds raw text ([`code_blocks`]). A fenced block is
-/// compiled when its tags say so ([`compiles_block`]), an indented one always. Code that does
-/// not tokenise yields nothing: it does not compile either.
+/// found as `CommonMark` finds them, in block quotes, list items and footnote definitions too
+/// ([`code_blocks`]). A fenced block is compiled when its tags say so ([`compiles_block`]), an
+/// indented one always. Code that does not tokenise yields nothing: it does not compile either.
 ///
 /// Known limits. Not read, although rustdoc compiles it: a doc attribute whose value is not a
 /// string literal, such as `include_str!(..)`, which only macro expansion reads. Read,
 /// although rustdoc does not compile it: a doc attribute in a `cfg_attr` whose condition fails
-/// in doctests, such as `not(doctest)`. Escapes and entities in a fence's tags are not decoded.
+/// in doctests, such as `not(doctest)`; and a code block inside an HTML block, which is read as
+/// a paragraph. Escapes and entities in a fence's tags are not decoded.
 #[must_use]
 pub(crate) fn doctests(stream: TokenStream) -> Vec<Doctest> {
     let mut found = Vec::new();
@@ -461,10 +461,11 @@ fn expanded(text: &str) -> String {
 
 /// The doctests among the code blocks of one doc comment, given as its lines of text with the
 /// line of the file that holds each one ([`doctests`], [`unindented`]). The lines are read as
-/// `CommonMark` reads them, in the subset that decides where code blocks are ([`Blocks`]). A
-/// code block that is never closed runs to the end of the container that holds it.
+/// `CommonMark` reads them, in the subset that decides where code blocks are ([`Blocks`]),
+/// with HTML blocks read as paragraphs, so a code block inside one is read too. A code block
+/// that is never closed runs to the end of the container that holds it.
 fn code_blocks(comment: &[(usize, String)]) -> Vec<Doctest> {
-    let mut blocks = Blocks::new();
+    let mut blocks = Blocks::new(false);
     for (line, text) in comment {
         blocks.read(*line, text);
     }
@@ -483,14 +484,14 @@ fn code_blocks(comment: &[(usize, String)]) -> Vec<Doctest> {
 /// line after its marker with the line of the file that holds it: for each block, the lines
 /// from its opening fence to its closing one, both included, whether rustdoc compiles it or
 /// not. The comment is unindented and its blocks are found as for [`doctests`], so a fence in
-/// a block quote, a list item or a footnote definition counts, and one in an HTML block, which
-/// holds raw text, does not. A fenced block counts only when
+/// a block quote, a list item or a footnote definition counts, but HTML blocks are read too,
+/// as raw text: a fence inside one does not count. A fenced block counts only when
 /// a fence closes it: one that runs to the end of its container or of the comment does not,
 /// and neither does an indented code block.
 #[must_use]
 pub(crate) fn fenced_code_lines(comment: &[(usize, String)]) -> Vec<RangeInclusive<usize>> {
     let unindented = unindented(&[Fragment { kind: DocKind::Sugared, lines: comment.to_vec() }]);
-    let mut blocks = Blocks::new();
+    let mut blocks = Blocks::new(true);
     for (line, text) in &unindented {
         blocks.read(*line, text);
     }
@@ -511,11 +512,14 @@ pub(crate) fn fenced_code_lines(comment: &[(usize, String)]) -> Vec<RangeInclusi
 /// where any list item counts as one: pulldown-cmark limits the items that interrupt a
 /// paragraph only on a line that continues all its containers. Otherwise the containers it does
 /// not continue close. Then a code block or an HTML block takes the line,
-/// or it opens new containers and a new leaf ([`block_start`]). An HTML block holds raw text,
-/// so no code block starts inside it ([`html_start`]). Tables and link reference definitions
-/// are read as paragraphs, and so is a definition `: ..`, as rustdoc reads one when it
-/// collects doctests.
+/// or it opens new containers and a new leaf ([`Blocks::block_start`]). When the blocks read
+/// HTML ([`fenced_code_lines`]), an HTML block holds raw text, so no code block starts inside
+/// it ([`html_start`]); otherwise ([`code_blocks`]) it is read as a paragraph, so a code block
+/// inside it is read. Tables and link reference definitions are read as paragraphs, and so is
+/// a definition `: ..`, as rustdoc reads one when it collects doctests.
 struct Blocks<'a> {
+    /// Whether HTML blocks are read as `CommonMark` reads them, else as paragraphs.
+    reads_html: bool,
     /// The containers open, outermost first.
     containers: Vec<Container>,
     /// The leaf block open in the innermost container.
@@ -530,9 +534,11 @@ struct Blocks<'a> {
 }
 
 impl<'a> Blocks<'a> {
-    /// The blocks of a doc comment before its first line: none open, none found.
-    fn new() -> Self {
+    /// The blocks of a doc comment before its first line: none open, none found. They read
+    /// HTML blocks as `CommonMark` does if `reads_html` holds, else as paragraphs ([`Blocks`]).
+    fn new(reads_html: bool) -> Self {
         let blocks = Self {
+            reads_html,
             containers: Vec::new(),
             leaf: Leaf::Closed,
             found: Vec::new(),
@@ -542,6 +548,16 @@ impl<'a> Blocks<'a> {
         assert!(blocks.containers.is_empty(), "no container is open");
         assert!(blocks.opened.is_none(), "no fence is open");
         blocks
+    }
+
+    /// The block that the line `rest` starts after its open containers when `leaf` is the open
+    /// leaf block ([`block_start`]), but no HTML block unless the blocks read HTML: then the line
+    /// starts no block, as on a line of a paragraph.
+    fn block_start<'line>(&self, rest: &'line str, leaf: &Leaf<'_>) -> Option<Start<'line>> {
+        let start = block_start(rest, leaf);
+        let html = matches!(start, Some(Start::Html { .. }));
+        assert!(!html || rest.trim_start().starts_with('<'), "an HTML block starts with `<`");
+        start.filter(|_| self.reads_html || !html)
     }
 
     /// Reads the line `text`, the line `line` of the file.
@@ -559,7 +575,8 @@ impl<'a> Blocks<'a> {
             let paragraph = matches!(self.leaf, Leaf::Paragraph);
             let blank = rest.trim().is_empty();
             // An HTML block that cannot interrupt a paragraph starts no block here either.
-            let starts = block_start(rest, &Leaf::Closed)
+            let starts = self
+                .block_start(rest, &Leaf::Closed)
                 .is_some_and(|start| !matches!(start, Start::Html { interrupts: false, .. }));
             if paragraph && !blank && !starts {
                 return;
@@ -635,7 +652,7 @@ impl<'a> Blocks<'a> {
     fn open_containers(&mut self, text: &'a str) -> (&'a str, Option<Start<'a>>) {
         let mut rest = text;
         for _ in 0..=text.len() {
-            match block_start(rest, &self.leaf) {
+            match self.block_start(rest, &self.leaf) {
                 Some(Start::Container(container, after)) => {
                     assert!(after.len() < rest.len(), "a container's marker is read");
                     self.close();
@@ -4779,7 +4796,7 @@ mod tests {
         let definition = "/// Term\n/// : Its definition.\n///\n///     let a = 1;\nfn f() {}\n";
         assert_eq!(doctest_lines(definition), [vec![4]], "rustdoc's doctests know no `: ` lists");
         let html = "/// <div>\n/// ```\n/// let a = 1;\n/// ```\n/// </div>\nfn f() {}\n";
-        assert_eq!(doctest_lines(html), none, "an HTML block holds raw text");
+        assert_eq!(doctest_lines(html), [vec![3]], "an HTML block is read as a paragraph");
     }
 
     // Goal: a doc comment is unindented as rustdoc unindents it before it reads the Markdown:

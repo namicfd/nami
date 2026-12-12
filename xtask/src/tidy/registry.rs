@@ -754,14 +754,14 @@ pub const RULES: &[Rule] = &[
                  code block of a doc comment, the doc attributes in a `cfg_attr` included, that \
                  rustdoc compiles. The comment is unindented as rustdoc does it, and its blocks \
                  are found as `CommonMark` finds them, in block quotes, list items and footnote \
-                 definitions too, but not inside an HTML block. An indented block is \
-                 compiled; a fenced one by its tags, read as rustdoc's `TagIterator` reads \
-                 them, without comments `(..)` and attribute \
+                 definitions too. An indented block is compiled; a fenced one by its tags, read \
+                 as rustdoc's `TagIterator` reads them, without comments `(..)` and attribute \
                  blocks `{..}`, and by the rule of its `LangString::parse` on the stable \
                  toolchain (`tokens::compiles_block`). Not seen there, although rustdoc compiles \
                  it (#847): a doc attribute whose value is not a string literal, such as \
                  `include_str!(..)`. Read, although rustdoc does not compile it: a doc attribute \
-                 in a `cfg_attr` whose condition fails in doctests, such as `not(doctest)`. \
+                 in a `cfg_attr` whose condition fails in doctests, such as `not(doctest)`, and \
+                 a code block inside an HTML block, which is read as a paragraph. \
                  `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which the \
                  compiler rejects. The plan's second half, no suffix where an annotation already \
                  fixes the type, was dropped: it needs types in general, for a function \
