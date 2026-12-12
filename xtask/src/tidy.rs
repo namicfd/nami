@@ -1644,8 +1644,8 @@ mod tests {
         }
     }
 
-    // Goal: a tracked name that is not UTF-8 is an error that spells its bytes, whether or not
-    // the entry is on disk; the names that git spells in UTF-8 are not.
+    // Goal: a tracked name that is not UTF-8 is an error that spells its bytes, raised before
+    // tidy reads the disk, so no such name is written; the names in UTF-8 are not errors.
     #[test]
     fn tracked_names_not_utf8_fail() {
         let scratch = Scratch::new("tree-tracked-names");
