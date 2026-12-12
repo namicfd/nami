@@ -185,7 +185,7 @@ impl Drop for Slab {
 }
 
 fn slabs(n: u32) -> Box<[Slab]> {
-    vec![Slab(n)].into_boxed_slice()
+    Box::new([Slab(n)])
 }
 
 // Recursive: dropping a closure drops what it captured by value, here the whole `ticket`.
