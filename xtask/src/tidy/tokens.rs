@@ -465,7 +465,7 @@ fn expanded(text: &str) -> String {
 /// with HTML blocks read as paragraphs, so a code block inside one is read too. A code block
 /// that is never closed runs to the end of the container that holds it.
 fn code_blocks(comment: &[(usize, String)]) -> Vec<Doctest> {
-    let mut blocks = Blocks::new(false);
+    let mut blocks = Blocks::new(HtmlBlocks::Paragraphs);
     for (line, text) in comment {
         blocks.read(*line, text);
     }
@@ -491,7 +491,7 @@ fn code_blocks(comment: &[(usize, String)]) -> Vec<Doctest> {
 #[must_use]
 pub(crate) fn fenced_code_lines(comment: &[(usize, String)]) -> Vec<RangeInclusive<usize>> {
     let unindented = unindented(&[Fragment { kind: DocKind::Sugared, lines: comment.to_vec() }]);
-    let mut blocks = Blocks::new(true);
+    let mut blocks = Blocks::new(HtmlBlocks::Raw);
     for (line, text) in &unindented {
         blocks.read(*line, text);
     }
@@ -512,14 +512,12 @@ pub(crate) fn fenced_code_lines(comment: &[(usize, String)]) -> Vec<RangeInclusi
 /// where any list item counts as one: pulldown-cmark limits the items that interrupt a
 /// paragraph only on a line that continues all its containers. Otherwise the containers it does
 /// not continue close. Then a code block or an HTML block takes the line,
-/// or it opens new containers and a new leaf ([`Blocks::block_start`]). When the blocks read
-/// HTML ([`fenced_code_lines`]), an HTML block holds raw text, so no code block starts inside
-/// it ([`html_start`]); otherwise ([`code_blocks`]) it is read as a paragraph, so a code block
-/// inside it is read. Tables and link reference definitions are read as paragraphs, and so is
-/// a definition `: ..`, as rustdoc reads one when it collects doctests.
+/// or it opens new containers and a new leaf ([`Blocks::block_start`]). An HTML block is read
+/// as [`HtmlBlocks`] says. Tables and link reference definitions are read as paragraphs, and
+/// so is a definition `: ..`, as rustdoc reads one when it collects doctests.
 struct Blocks<'a> {
-    /// Whether HTML blocks are read as `CommonMark` reads them, else as paragraphs.
-    reads_html: bool,
+    /// How HTML blocks are read.
+    html: HtmlBlocks,
     /// The containers open, outermost first.
     containers: Vec<Container>,
     /// The leaf block open in the innermost container.
@@ -533,12 +531,23 @@ struct Blocks<'a> {
     fenced: Vec<RangeInclusive<usize>>,
 }
 
+/// How [`Blocks`] reads an HTML block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HtmlBlocks {
+    /// As `CommonMark` reads it, as raw text up to its end, in which no code block starts
+    /// ([`html_start`]), as rustdoc renders it ([`fenced_code_lines`]).
+    Raw,
+    /// As a paragraph, so a code block inside it is read ([`code_blocks`]): a known limit of
+    /// [`doctests`], which reads it although rustdoc does not compile it.
+    Paragraphs,
+}
+
 impl<'a> Blocks<'a> {
     /// The blocks of a doc comment before its first line: none open, none found. They read
-    /// HTML blocks as `CommonMark` does if `reads_html` holds, else as paragraphs ([`Blocks`]).
-    fn new(reads_html: bool) -> Self {
+    /// HTML blocks as `html` says ([`HtmlBlocks`]).
+    fn new(html: HtmlBlocks) -> Self {
         let blocks = Self {
-            reads_html,
+            html,
             containers: Vec::new(),
             leaf: Leaf::Closed,
             found: Vec::new(),
@@ -551,13 +560,13 @@ impl<'a> Blocks<'a> {
     }
 
     /// The block that the line `rest` starts after its open containers when `leaf` is the open
-    /// leaf block ([`block_start`]), but no HTML block unless the blocks read HTML: then the line
-    /// starts no block, as on a line of a paragraph.
+    /// leaf block ([`block_start`]), but no HTML block when the blocks read HTML blocks as
+    /// paragraphs ([`HtmlBlocks::Paragraphs`]): then the line starts no block.
     fn block_start<'line>(&self, rest: &'line str, leaf: &Leaf<'_>) -> Option<Start<'line>> {
         let start = block_start(rest, leaf);
         let html = matches!(start, Some(Start::Html { .. }));
         assert!(!html || rest.trim_start().starts_with('<'), "an HTML block starts with `<`");
-        start.filter(|_| self.reads_html || !html)
+        start.filter(|_| self.html == HtmlBlocks::Raw || !html)
     }
 
     /// Reads the line `text`, the line `line` of the file.
@@ -4746,7 +4755,9 @@ mod tests {
     // Goal: code blocks are found as `CommonMark` finds them, which the pinned rustdoc was seen
     // to follow: an indented code block, unless its line would continue a paragraph; fences in
     // block quotes, list items and footnote definitions; and a line that does not continue its
-    // containers closes them, unless it continues a paragraph lazily.
+    // containers closes them, unless it continues a paragraph lazily. The last case pins a known
+    // limit of `doctests`: an HTML block is read as a paragraph, so a code block inside it is
+    // read, although rustdoc does not compile it.
     #[test]
     fn doctests_are_the_code_blocks_of_markdown() {
         let none = Vec::<Vec<usize>>::new();
