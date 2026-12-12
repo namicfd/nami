@@ -839,6 +839,33 @@ mod tests {
         }
     }
 
+    // Goal: a path the base refuses is listed when the head removes it or holds another entry
+    // at its key, here the valid name that spells the escape, and not when the head keeps it
+    // unchanged; two identical trees list nothing. Where the file system refuses the name
+    // (macOS), the base holds nothing refused, and nothing is listed.
+    #[test]
+    fn a_refused_path_of_the_base_is_listed_when_the_head_drops_it() {
+        use std::os::unix::ffi::OsStrExt;
+        let (base, head) =
+            (Temporary::new("ratchet-gone-base"), Temporary::new("ratchet-gone-head"));
+        for tree in [&base, &head] {
+            tree.write("crates/a/lib.rs", "kept");
+        }
+        let odd = Path::new("crates/a").join(OsStr::from_bytes(b"\xff.rs"));
+        let held = write_odd(&base.root().join(&odd), "hidden");
+        let listed = || super::refused_and_changed(base.root(), head.root()).unwrap();
+        let gone = ("crates/a/\\xff.rs".to_owned(), "is not valid UTF-8".to_owned());
+        let expected = if held { vec![gone] } else { Vec::new() };
+        assert_eq!(listed(), expected, "removed; held: {held}");
+        head.write("crates/a/\\xff.rs", "spelled like the escape");
+        assert_eq!(listed(), expected, "replaced by the valid name; held: {held}");
+        fs::remove_file(head.root().join("crates/a/\\xff.rs")).unwrap();
+        assert_eq!(write_odd(&head.root().join(&odd), "hidden"), held, "the same file system");
+        assert_eq!(listed(), Vec::new(), "kept unchanged");
+        let same = super::refused_and_changed(base.root(), base.root()).unwrap();
+        assert_eq!(same, Vec::new(), "two identical trees");
+    }
+
     // Goal: a name that is not valid UTF-8 is keyed by its escaped bytes and refused, never
     // turned into lossy text; a valid name that spells the same key is refused with it, whichever
     // the directory lists first. Refused paths are no changed paths, no copied files, and still

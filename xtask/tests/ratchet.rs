@@ -1559,6 +1559,40 @@ fn deleting_a_refused_rule_path_needs_the_owner() {
     }
 }
 
+// Goal: the base holds `crates/solver/src/\xff.rs`, whose name is not valid UTF-8, and the head
+// replaces it with the valid name that spells the escape, its only change. The key is no changed
+// path and the valid name outside the rule paths is not refused, yet the replacement is judged:
+// without the code owner's approval it is no verdict that names the base's path, and the
+// approval settles it into a pass that names it. Where the file system refuses the name (macOS),
+// the base holds nothing refused, and the head's new file passes like any other.
+#[test]
+fn replacing_a_refused_path_of_the_base_needs_the_owner() {
+    use std::os::unix::ffi::OsStrExt;
+    let case = Case::new("refused-replaced");
+    fs::remove_file(case.head().join("docs/RULES.md")).expect("the head's rule list");
+    let odd = OsStr::from_bytes(b"\xff.rs");
+    let held = write_odd(&case.base().join("crates/solver/src").join(odd), "fn hidden() {}\n");
+    write(&case.head(), "crates/solver/src/\\xff.rs", "fn spelled() {}\n");
+    let refusal = "scope: the base's path `crates/solver/src/\\xff.rs` is not valid UTF-8";
+    let unapproved = case.tools(&HONEST, &REVIEWED);
+    let unsettled = check_all(&case.base(), &case.head(), &unapproved);
+    let refused = unsettled.failed.iter().any(|why| why.starts_with(refusal));
+    assert_eq!(refused, held, "{:?}", unsettled.failed);
+    let settled_unapproved = settled(&case.base(), &unapproved, unsettled);
+    if !held {
+        let passed = settled_unapproved.expect("a new file outside the rule paths");
+        assert!(passed.line().starts_with("ratchet: pass"), "{}", passed.summary());
+        return;
+    }
+    let reasons = settled_unapproved.expect_err("no verdict");
+    assert!(reasons.contains(refusal), "{reasons}");
+    let approved = case.tools(&HONEST, &OWNER_APPROVED);
+    let raw = check_all(&case.base(), &case.head(), &approved);
+    let passed = settled(&case.base(), &approved, raw).expect("the approval settles it");
+    assert!(passed.line().starts_with("ratchet: pass"), "{}", passed.summary());
+    assert!(passed.notes.iter().any(|note| note.contains(refusal)), "{}", passed.summary());
+}
+
 // Goal: `observe` records the commits it was given, and marks a head without a tooling change
 // as skipped, having run nothing.
 #[test]
