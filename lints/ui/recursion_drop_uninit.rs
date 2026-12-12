@@ -6,22 +6,19 @@
 use std::mem::{ManuallyDrop, MaybeUninit};
 
 // Recursive: `Guard::drop` drops an iterator that still holds a `Guard`, whose `drop` runs
-// again. The iterator is the only owner: `guards` moves the array into it. `guards` is reported
-// too, an over-approximation: `into_iter`, a function of another crate, takes the
-// `[Guard; 1]` by value and is not on the list of functions that keep what they take, so the
-// lint counts the array as dropped there.
+// again. The iterator is the only owner: `guards` moves the array into it.
 struct Guard(u32);
 
 impl Drop for Guard {
     fn drop(&mut self) {
         if self.0 > 0 {
-            let rest = guards(self.0 - 1);
+            let rest = guards(Guard(self.0 - 1));
         }
     }
 }
 
-fn guards(n: u32) -> std::array::IntoIter<Guard, 1> {
-    [Guard(n)].into_iter()
+fn guards<T>(value: T) -> std::array::IntoIter<T, 1> {
+    [value].into_iter()
 }
 
 // Not recursive: a `ManuallyDrop` of a `Lone` never drops it, and neither does a

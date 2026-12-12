@@ -1,5 +1,5 @@
 error: `<Link as std::ops::Drop>::drop` is recursive: <Link as std::ops::Drop>::drop -> <Link as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:18:5
+  --> $DIR/recursion_drop.rs:17:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
@@ -7,88 +7,82 @@ LL |     fn drop(&mut self) {
    = note: `#[deny(nami_recursion)]` on by default
 
 error: `<Guard as std::ops::Drop>::drop` is recursive: <Guard as std::ops::Drop>::drop -> <Guard as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:74:5
+  --> $DIR/recursion_drop.rs:73:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `<Spark as std::ops::Drop>::drop` is recursive: <Spark as std::ops::Drop>::drop -> relay -> <Spark as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:85:5
+  --> $DIR/recursion_drop.rs:84:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `relay` is recursive: relay -> <Spark as std::ops::Drop>::drop -> relay. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:92:1
+  --> $DIR/recursion_drop.rs:91:1
    |
 LL | fn relay(spark: Spark) -> u32 {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: `<Ember as std::ops::Drop>::drop` is recursive: <Ember as std::ops::Drop>::drop -> sink -> <Ember as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:100:5
+  --> $DIR/recursion_drop.rs:99:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `sink` is recursive: sink -> <Ember as std::ops::Drop>::drop -> sink. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:107:1
+  --> $DIR/recursion_drop.rs:106:1
    |
 LL | fn sink(_: Ember) {}
    | ^^^^^^^^^^^^^^^^^
 
 error: `<Log as std::ops::Drop>::drop` is recursive: <Log as std::ops::Drop>::drop -> flush -> <Log as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:113:5
+  --> $DIR/recursion_drop.rs:112:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `flush` is recursive: flush -> <Log as std::ops::Drop>::drop -> flush. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:118:1
+  --> $DIR/recursion_drop.rs:117:1
    |
 LL | fn flush(n: u32) {
    | ^^^^^^^^^^^^^^^^
 
 error: `<Inner as std::ops::Drop>::drop` is recursive: <Inner as std::ops::Drop>::drop -> <Inner as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:136:5
+  --> $DIR/recursion_drop.rs:135:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `<Knot as std::ops::Drop>::drop` is recursive: <Knot as std::ops::Drop>::drop -> <Knot as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:151:5
+  --> $DIR/recursion_drop.rs:150:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `<Brick as std::ops::Drop>::drop` is recursive: <Brick as std::ops::Drop>::drop -> <Brick as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:166:5
+  --> $DIR/recursion_drop.rs:165:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `<Slab as std::ops::Drop>::drop` is recursive: <Slab as std::ops::Drop>::drop -> <Slab as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:184:5
+  --> $DIR/recursion_drop.rs:180:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
-error: `slabs` is recursive: slabs -> <Slab as std::ops::Drop>::drop -> slabs. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:191:1
-   |
-LL | fn slabs(n: u32) -> Box<[Slab]> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 error: `<Ticket as std::ops::Drop>::drop` is recursive: <Ticket as std::ops::Drop>::drop -> <Ticket as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop.rs:199:5
+  --> $DIR/recursion_drop.rs:195:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `Link` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006, ADR-20261202-0649)
-  --> $DIR/recursion_drop.rs:13:1
+  --> $DIR/recursion_drop.rs:12:1
    |
 LL | struct Link {
    | ^^^^^^^^^^^
 
-error: aborting due to 15 previous errors
+error: aborting due to 14 previous errors
 

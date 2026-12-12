@@ -36,8 +36,26 @@ error: `<Stack as std::ops::Drop>::drop` is recursive: <Stack as std::ops::Drop>
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
+error: `<Wick as std::ops::Drop>::drop` is recursive: <Wick as std::ops::Drop>::drop -> wicks -> <Wick as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:82:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `wicks` is recursive: wicks -> <Wick as std::ops::Drop>::drop -> wicks. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:89:1
+   |
+LL | fn wicks(n: u32) -> std::array::IntoIter<Wick, 1> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Lamp as std::ops::Drop>::drop` is recursive: <Lamp as std::ops::Drop>::drop -> apply::<Lamp, fn(Lamp) {std::mem::drop::<Lamp>}> -> <Lamp as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:98:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
 error: `<Passed as std::ops::Drop>::drop` is recursive: <Passed as std::ops::Drop>::drop -> <Passed as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop_foreign.rs:83:5
+  --> $DIR/recursion_drop_foreign.rs:116:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
@@ -48,5 +66,5 @@ error: `Guard` holds values of its own type, so dropping one recurses through th
 LL | struct Guard {
    | ^^^^^^^^^^^^
 
-error: aborting due to 8 previous errors
+error: aborting due to 11 previous errors
 

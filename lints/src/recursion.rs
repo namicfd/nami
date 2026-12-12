@@ -60,7 +60,9 @@
 //!   captures, whatever its kind. A `Box<F>` is called by moving the `F` out and calling it, so a
 //!   boxed closure counts as the closure it holds. `Box` is the only owning pointer that implements
 //!   `FnOnce`. A box with an allocator other than the global one counts as dropped, because the
-//!   call drops the allocator with the box;
+//!   call drops the allocator with the box. The arguments, which `call_once` takes as one tuple by
+//!   value, count as dropped too, as for a call to a function of another crate (below): so `fn
+//!   apply<T, F: FnOnce(T)>(t: T, f: F) { f(t) }` called as `apply(value, drop)` drops `value`;
 //! - a call to a function of another crate, or through a function pointer. A call to a method of a
 //!   trait of another crate counts too, even where it resolves to an impl of this crate, such as
 //!   `Iterator::next` on a type of this crate, whose body the search also follows: the MIR names
@@ -144,14 +146,10 @@
 //! - A drop inside a function of another crate is read only from the arguments of the call, so some
 //!   are missed: a value that a function reaches through a shared reference, by interior
 //!   mutability, unless an argument has its type; a value behind a `&mut` inside an argument passed
-//!   by value, such as a struct that holds a `&mut Vec<T>`, since a reference holds nothing; the
-//!   `T` of a `ManuallyDrop<T>` or a `MaybeUninit<T>` behind a `&mut`, which the `unsafe`
+//!   by value, such as a struct that holds a `&mut Vec<T>`, since a reference holds nothing; and
+//!   the `T` of a `ManuallyDrop<T>` or a `MaybeUninit<T>` behind a `&mut`, which the `unsafe`
 //!   `ManuallyDrop::drop` and `MaybeUninit::assume_init_drop` drop, since such a `T` counts as held
-//!   only below a `Drop` impl of another crate; and the arguments of a call through
-//!   `FnOnce::call_once`, which counts only as a drop of the value it calls. So `fn apply<F:
-//!   FnOnce(T), T>(f: F, t: T) { f(t) }` called as `apply(drop, value)` drops `value` inside `core`
-//!   unseen. With `F: Fn(T)` the drop is seen, because `Fn::call` is a method of a trait of another
-//!   crate, which takes the arguments by value.
+//!   only below a `Drop` impl of another crate.
 //! - A type of another crate with a `Drop` impl that drops values it reaches through a pointer,
 //!   without a `PhantomData` of them among its fields, is not followed into those values. A raw
 //!   pointer cannot stand for them: `Weak<T>` holds one to an `RcInner<T>` whose `T` it never
@@ -527,7 +525,8 @@ fn graph(tcx: TyCtxt<'_>) -> Graph<'_> {
 /// one. When that value is a closure of kind `Fn` or `FnMut`, the compiler runs it in a shim
 /// that drops its captures after the call, and the shim has no MIR in this crate. A closure of
 /// kind `FnOnce` handles its captures in its own body, which may move them out instead, so
-/// `instance_callees` skips the marked drop once it knows the value is such a closure.
+/// `instance_callees` skips the marked drop once it knows the value is such a closure. The
+/// tuple of arguments that `call_once` takes counts as a drop too, unmarked.
 ///
 /// A call to a function of another crate counts as a drop of what `foreign_drops` says it may
 /// drop, unmarked.
@@ -545,6 +544,10 @@ fn body_drops<'tcx>(
             TerminatorKind::Call { func, args, .. } if is_call_once(tcx, func) => {
                 let called = args.first().expect("`call_once` takes the value it calls");
                 found.push((called.node.ty(body, tcx), true));
+                // `call_once` takes its arguments as one tuple, by value, and the callee may drop
+                // them, as `drop` does: a by-value argument of a call of another crate.
+                let passed = args.get(1).expect("`call_once` takes the tuple of its arguments");
+                found.push((passed.node.ty(body, tcx), false));
             }
             // A function of another crate, or one called through a pointer, which names none.
             TerminatorKind::Call { func, args, destination, .. }

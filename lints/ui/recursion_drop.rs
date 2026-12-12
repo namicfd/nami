@@ -2,8 +2,7 @@
 // value runs the `Drop` impls of the types it holds. Most cases build the dropped value in a
 // helper, so that the shortest cycle, which the message prints, runs through the part of the
 // drop walk that the case is about. A helper that only builds and returns a value drops
-// nothing, and is not reported, unless it passes the value by value to a function of another
-// crate that it cannot show keeps it, as `slabs` does.
+// nothing, and is not reported.
 
 use std::marker::PhantomData;
 use std::mem::ManuallyDrop;
@@ -174,10 +173,7 @@ fn row(n: u32) -> [Brick; 1] {
     [Brick(n)]
 }
 
-// Recursive: dropping a `Box<[Slab]>` drops the slice, and so its elements. `slabs` is reported
-// too, an over-approximation: `into_boxed_slice`, a function of another crate, takes the
-// `Vec<Slab>` by value and is not on the list of functions that keep what they take, so the
-// lint counts the vector as dropped there.
+// Recursive: dropping a `Box<[Slab]>` drops the slice, and so its elements.
 struct Slab(u32);
 
 impl Drop for Slab {
@@ -189,7 +185,7 @@ impl Drop for Slab {
 }
 
 fn slabs(n: u32) -> Box<[Slab]> {
-    vec![Slab(n)].into_boxed_slice()
+    Box::new([Slab(n)])
 }
 
 // Recursive: dropping a closure drops what it captured by value, here the whole `ticket`.
