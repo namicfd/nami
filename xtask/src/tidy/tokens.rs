@@ -237,7 +237,9 @@ fn doc_attribute_lines(group: &Group) -> Option<Fragment> {
     let comment = group.span().start() == literal.span().start();
     let kind = if comment { DocKind::Sugared } else { DocKind::Raw };
     let fragment = doc_text(name, equals, literal, kind)?;
-    assert_eq!(fragment.kind, kind, "the fragment keeps its kind");
+    let (first, last) = (group.span().start().line, group.span().end().line);
+    let inside = fragment.lines.iter().all(|(line, _)| (first..=last).contains(line));
+    assert!(inside, "the text lies on the attribute's lines");
     assert!(!fragment.lines.is_empty(), "a text has a line");
     Some(fragment)
 }
@@ -297,8 +299,10 @@ fn conditional_fragments(group: &Group) -> Vec<Fragment> {
         let Some(stream) = pending.pop() else {
             found.sort_by_key(|(start, _)| *start);
             let fragments: Vec<Fragment> = found.into_iter().map(|(_, text)| text).collect();
-            let raw = fragments.iter().all(|fragment| fragment.kind == DocKind::Raw);
-            assert!(raw, "none is a comment");
+            let (first, last) = (group.span().start().line, group.span().end().line);
+            let within = |(line, _): &(usize, String)| (first..=last).contains(line);
+            let inside = fragments.iter().all(|fragment| fragment.lines.iter().all(within));
+            assert!(inside, "each text lies on the attribute's lines");
             return fragments;
         };
         let trees: Vec<TokenTree> = stream.into_iter().collect();
@@ -478,9 +482,12 @@ fn code_blocks(comment: &[(usize, String)]) -> Vec<Doctest> {
 /// blocks, outermost first, and the leaf block open in the innermost one. A line continues the
 /// containers that it can ([`Container::continued_by`]); if it cannot continue them all, it
 /// still continues an open paragraph lazily when it starts no other block, as in `CommonMark`,
-/// and otherwise the containers it does not continue close. Then a code block takes the line,
+/// where any list item counts as one: pulldown-cmark limits the items that interrupt a
+/// paragraph only on a line that continues all its containers. Otherwise the containers it does
+/// not continue close. Then a code block takes the line,
 /// or it opens new containers and a new leaf ([`block_start`]). HTML blocks, tables and link
-/// reference definitions are read as paragraphs.
+/// reference definitions are read as paragraphs, and so is a definition `: ..`, as rustdoc reads
+/// one when it collects doctests.
 struct Blocks<'a> {
     /// The containers open, outermost first.
     containers: Vec<Container>,
@@ -505,11 +512,17 @@ impl<'a> Blocks<'a> {
         if continued < depth {
             let paragraph = matches!(self.leaf, Leaf::Paragraph);
             let blank = rest.trim().is_empty();
-            if paragraph && !blank && block_start(rest, &Leaf::Paragraph).is_none() {
+            if paragraph && !blank && block_start(rest, &Leaf::Closed).is_none() {
                 return;
             }
             self.containers.truncate(continued);
             self.close();
+        }
+        // An item whose first line was blank holds content once a line continues it.
+        for container in self.containers.iter_mut().take(continued) {
+            if let Container::EmptyItem { width } = *container {
+                *container = Container::Item { width };
+            }
         }
         assert!(self.containers.len() <= depth, "no container opened yet");
         if self.continue_code(line, rest) {
@@ -535,11 +548,12 @@ impl<'a> Blocks<'a> {
         }
         match &mut self.leaf {
             Leaf::Fence(OpenFence { code, .. }) | Leaf::Indented(code) => {
+                let follows = code.last().is_none_or(|(previous, _)| *previous <= line);
+                assert!(follows, "the code's lines follow the file");
                 code.push((line, shown_line(rest)));
             }
             Leaf::Closed | Leaf::Paragraph => unreachable!("a code block is open"),
         }
-        assert!(!matches!(self.leaf, Leaf::Closed), "the code block stays open");
         true
     }
 
@@ -611,7 +625,16 @@ enum Container {
     Quote,
     /// A list item, `- ..` or `1. ..`, whose content starts `width` columns in.
     Item {
-        /// The columns of the marker and the spaces after it, before the content.
+        /// The columns of the item's indentation, its marker and the spaces after it, before
+        /// the content.
+        width: usize,
+    },
+    /// A list item whose first line holds only its marker, `-` or `1.`, until a line continues
+    /// it. As in `CommonMark`, a blank line ends it, since an item starts with one blank line at
+    /// most.
+    EmptyItem {
+        /// The columns of the item's indentation, its marker and the one space after it,
+        /// before the content.
         width: usize,
     },
     /// A footnote definition, `[^label]: ..`.
@@ -622,12 +645,13 @@ impl Container {
     /// The rest of `rest` after the container's mark, if the line `rest` continues it: a block
     /// quote's `>` ([`quote_marker`]); or the columns of a list item's width, or four for a
     /// footnote definition, as pulldown-cmark reads one, when `rest` is indented by as many or
-    /// blank.
+    /// blank. A blank line does not continue an item whose first line was blank.
     fn continued_by(self, rest: &str) -> Option<&str> {
         let blank = rest.trim().is_empty();
         let width = match self {
             Self::Quote => return quote_marker(rest),
-            Self::Item { width } => width,
+            Self::EmptyItem { .. } if blank => return None,
+            Self::Item { width } | Self::EmptyItem { width } => width,
             Self::Footnote => 4,
         };
         assert!(width > 0, "a container has a width");
@@ -686,13 +710,19 @@ fn block_start<'a>(rest: &'a str, leaf: &Leaf<'_>) -> Option<Start<'a>> {
     }
     let item = list_item(rest, leaf);
     assert!(rest.ends_with(trimmed), "only spaces are trimmed");
-    item.map(|(width, after)| Start::Container(Container::Item { width }, after))
+    item.map(|(width, after)| {
+        let empty = after.trim().is_empty();
+        let container =
+            if empty { Container::EmptyItem { width } } else { Container::Item { width } };
+        Start::Container(container, after)
+    })
 }
 
 /// The columns of the spaces that start `text`.
 fn indentation(text: &str) -> usize {
     let columns = text.len() - text.trim_start_matches(' ').len();
-    assert!(columns <= text.len(), "the spaces lie in the text");
+    let ends = text.get(columns..).is_some_and(|after| !after.starts_with(' '));
+    assert!(ends, "the indentation ends before a character that is no space");
     columns
 }
 
@@ -713,8 +743,10 @@ fn is_thematic_break(trimmed: &str) -> bool {
         return false;
     };
     let marks = trimmed.chars().filter(|found| *found == mark).count();
-    let only = trimmed.chars().all(|found| found == mark || found == ' ');
-    assert!(marks > 0, "the first character is a mark");
+    let spaces = trimmed.chars().filter(|found| *found == ' ').count();
+    let only = marks + spaces == trimmed.chars().count();
+    let alone = trimmed.chars().all(|found| found == mark || found == ' ');
+    assert_eq!(only, alone, "a break holds its marks and spaces alone");
     marks >= 3 && only
 }
 
@@ -744,7 +776,9 @@ fn footnote_content(trimmed: &str) -> Option<&str> {
 /// marker is a `-`, `*` or `+`, or one to nine digits and a `.` or `)`, after up to three
 /// spaces and before a space or the end of the line. The width runs to the content: past one
 /// space if none or more than four follow the marker, else past them all. While a paragraph is
-/// open, only an item that holds text and is unordered or numbered 1 starts.
+/// open, only an item that holds text and is unordered or numbered 1 starts; [`Blocks::read`]
+/// passes no paragraph for a line that does not continue all its containers, where any item
+/// starts.
 fn list_item<'a>(rest: &'a str, leaf: &Leaf<'_>) -> Option<(usize, &'a str)> {
     let trimmed = rest.trim_start_matches(' ');
     let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
@@ -4357,9 +4391,25 @@ mod tests {
         assert_eq!(doctest_lines(item_text), none, "four columns are two inside the item");
         let numbered = "/// Text\n/// 2. ```\n///    let a = 1;\nfn f() {}\n";
         assert_eq!(doctest_lines(numbered), none, "only a 1 interrupts a paragraph");
+        let sibling =
+            "/// 1. Text.\n/// 2. ```\n///    let a = 1;\n///    ```\n///\n/// Prose.\nfn f() {}\n";
+        assert_eq!(doctest_lines(sibling), [vec![3]], "any number starts a sibling item");
+        let indented_sibling = "/// 1. Text.\n/// 3.     let a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(indented_sibling), [vec![2]], "a sibling's indented code");
+        let quoted_sibling = "/// > 1. a\n/// > 2. ```\n/// >    let a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(quoted_sibling), [vec![3]], "a sibling item in a quote");
+        let empty =
+            "/// -\n///\n///      let a = 1;\n///\n/// -\n///   ```\n///   let b = 2;\nfn f() {}\n";
+        assert_eq!(
+            doctest_lines(empty),
+            [vec![3, 4], vec![7]],
+            "an empty item ends at a blank line"
+        );
         let footnote = "/// Text[^n].\n///\n/// [^n]: Note.\n///\n///     Its text.\n///\n\
                         ///         let a = 1;\nfn f() {}\n";
         assert_eq!(doctest_lines(footnote), [vec![7]], "a footnote's text is four columns in");
+        let definition = "/// Term\n/// : Its definition.\n///\n///     let a = 1;\nfn f() {}\n";
+        assert_eq!(doctest_lines(definition), [vec![4]], "rustdoc's doctests know no `: ` lists");
     }
 
     // Goal: a doc comment is unindented as rustdoc unindents it before it reads the Markdown:

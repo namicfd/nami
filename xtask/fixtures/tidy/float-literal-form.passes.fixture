@@ -26,7 +26,7 @@ const TOLERANCE: f64 = 1.0e-12;
 
 /// A comment in a fence's tags holds no tags, so this block is text:
 ///
-/// ```text (not rust)
+/// ```text ( rust )
 /// 1e-12
 /// ```
 ///
