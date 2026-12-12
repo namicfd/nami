@@ -1301,6 +1301,7 @@ fn time_step_refusal_of(factors: CflFactors) -> String {
     let CflFactors { speed, courant, spacing } = factors;
     assert!(courant > 0.0, "the Courant number is positive");
     assert!(spacing > 0.0, "the spacing is positive");
+    assert!(speed >= 0.0, "the largest signal speed is a number, not negative: {speed}");
     if speed <= 0.0 {
         return format!(
             "the largest signal speed is zero, so the time step ν Δx / s at time.courant = \
@@ -1326,7 +1327,7 @@ fn time_step_refusal_of(factors: CflFactors) -> String {
         assert!(time_step <= 0.0, "a finite positive time step is not refused");
         format!(
             "the time step ν Δx / s = {courant:e} × {spacing:e} / {speed:e} rounds to zero; \
-             raise time.courant = {courant:e}"
+             raise time.courant above {courant:e}, up to 1"
         )
     }
 }
@@ -1931,6 +1932,32 @@ mod tests {
                      time.courant = 4.5e-1 and at any other";
         assert!(message.starts_with(start), "{message}");
         assert!(!message.contains("raise time.courant"), "{message}");
+    }
+
+    // Goal: a time step that rounds to zero asks for a Courant number above the one refused,
+    // not for that one again.
+    #[test]
+    fn a_time_step_that_rounds_to_zero_asks_for_a_larger_courant_number() {
+        let factors = super::CflFactors { speed: 1.0, courant: 5.0e-324, spacing: 0.25 };
+        let message = super::time_step_refusal_of(factors);
+        assert!(message.ends_with("raise time.courant above 5e-324, up to 1"), "{message}");
+        assert!(!message.contains("time.courant = "), "{message}");
+    }
+
+    // Goal: a negative largest signal speed is a programmer error, not a speed of zero.
+    #[test]
+    #[should_panic(expected = "the largest signal speed is a number, not negative: -1")]
+    fn a_negative_signal_speed_is_a_programmer_error() {
+        let factors = super::CflFactors { speed: -1.0, courant: 0.45, spacing: 0.25 };
+        drop(super::time_step_refusal_of(factors));
+    }
+
+    // Goal: a largest signal speed that is NaN is a programmer error named as such.
+    #[test]
+    #[should_panic(expected = "the largest signal speed is a number, not negative: NaN")]
+    fn a_signal_speed_that_is_nan_is_a_programmer_error() {
+        let factors = super::CflFactors { speed: f64::NAN, courant: 0.45, spacing: 0.25 };
+        drop(super::time_step_refusal_of(factors));
     }
 
     // Goal: the check on a problem's schema finds every solver key, and misses one that lacks.
