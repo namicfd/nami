@@ -23,3 +23,13 @@ const GHOST_LAYERS: u32 = 2_u32;
 /// 1e-12
 /// ```
 const TOLERANCE: f64 = 1.0e-12;
+
+/// A comment in a fence's tags holds no tags, so this block is text:
+///
+/// ```text (not rust)
+/// 1e-12
+/// ```
+///
+/// An indented line that continues a paragraph is no code: the tolerance is
+///     1e-12 relative.
+const RELATIVE_TOLERANCE: f64 = 1.0e-12;

@@ -21,3 +21,10 @@ const TEST_CELLS: u32 = 16;
 /// #[cfg(target_arch = "x86_64")]
 /// ```
 const CELLS: u32 = 64;
+
+/// A comment in a fence's tags holds no tags, so this block is text:
+///
+/// ```text (rust)
+/// #[cfg(unix)]
+/// ```
+const TEXT_CELLS: u32 = 64;
