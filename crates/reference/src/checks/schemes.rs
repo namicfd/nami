@@ -58,6 +58,9 @@ pub(crate) enum Defect {
     /// Ignores the problem's axis and runs along x whatever it is: its runs along y and z are
     /// its run along x, so only the cells it reports along each axis betray it.
     IgnoresAxis,
+    /// Runs along y whatever the problem's axis: its run along x is its run along y, so only the
+    /// cells it reports along each axis betray it, on the run along x.
+    AlwaysAlongY,
     /// Adds k · 2⁻⁶⁰ to the first average, k the number of such schemes made before.
     Nondeterministic,
     /// Steps at twice the problem's Courant number, so it takes half the required steps.
@@ -166,6 +169,14 @@ pub(crate) struct IgnoresAxis;
 
 impl Flaw for IgnoresAxis {
     const DEFECT: Defect = Defect::IgnoresAxis;
+}
+
+/// Marks [`Defect::AlwaysAlongY`].
+#[derive(Debug)]
+pub(crate) struct AlwaysAlongY;
+
+impl Flaw for AlwaysAlongY {
+    const DEFECT: Defect = Defect::AlwaysAlongY;
 }
 
 /// Marks [`Defect::Nondeterministic`].
@@ -279,7 +290,8 @@ pub(crate) struct Upwind<F: Flaw> {
     speed: f64,
     /// The Courant number the scheme steps at.
     courant: f64,
-    /// The axis the scheme runs along: the problem's, but x for [`Defect::IgnoresAxis`].
+    /// The axis the scheme runs along: the problem's, but x for [`Defect::IgnoresAxis`] and y
+    /// for [`Defect::AlwaysAlongY`].
     axis: Axis,
     /// The time reached.
     time: f64,
@@ -311,7 +323,13 @@ impl<F: Flaw> Scheme for Upwind<F> {
         let fluxes = vec![0.0; averages.len()].into_boxed_slice();
         assert_eq!(fluxes.len(), averages.len(), "a periodic row has one face per cell");
         let speed = problem.speed();
-        let axis = if F::DEFECT == Defect::IgnoresAxis { Axis::AlongX } else { problem.axis() };
+        let axis = if F::DEFECT == Defect::IgnoresAxis {
+            Axis::AlongX
+        } else if F::DEFECT == Defect::AlwaysAlongY {
+            Axis::AlongY
+        } else {
+            problem.axis()
+        };
         Self {
             averages,
             fluxes,
@@ -467,9 +485,7 @@ impl<F: Flaw> Upwind<F> {
 fn cells_along(averages: &[f64], along: Axis, axis: Axis) -> CellCount {
     let cells = CellCount::from_usize(averages.len());
     assert!(cells.value() > 0, "a row has at least one cell");
-    let reported = if axis == along { cells } else { CellCount::new(1) };
-    assert!(reported.value() >= 1, "every axis has at least one cell");
-    reported
+    if axis == along { cells } else { CellCount::new(1) }
 }
 
 /// The error the known-order scheme adds: none, or c q^k g at the k-th resolution of

@@ -195,6 +195,10 @@ pub trait Scheme {
     /// The number of cells along `axis` of the 3D data model that the scheme runs on: the
     /// problem's N along [`Problem::axis`] and 1 along the other two. The rotation check holds
     /// a scheme to this, so that one that ignores the axis and always runs along x fails it.
+    ///
+    /// The answer must come from the state the scheme runs on, such as its block's extents,
+    /// never from the problem: a scheme that echoes [`Problem::axis`] passes whatever it runs
+    /// along, which is the check's known limit.
     fn cells_along(&self, axis: Axis) -> CellCount;
 
     /// The number of time steps taken so far.
