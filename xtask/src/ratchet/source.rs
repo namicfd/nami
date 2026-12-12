@@ -54,18 +54,18 @@ const SCOPE_EVERYWHERE: &str = "Everywhere";
 /// The scopes the judge knows. A ban in any other scope gives no verdict.
 const SCOPES: [&str; 2] = [SCOPE_EVERYWHERE, "NamiCrates"];
 
-/// One row of `PATH_BANS` or `MACRO_BANS`.
+/// One row of `PATH_BANS`, `MACRO_BANS` or `NAME_BANS`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ban {
     /// The id of the rule that reports a use of what is banned.
     pub identifier: String,
-    /// What is banned: the path segment, or the macro names.
+    /// What is banned: the path segment, the macro names, or the identifiers.
     pub banned: Vec<String>,
     /// The files or directories, relative to the root, where it is allowed.
     pub allowed: Vec<String>,
     /// The name of its `BanScope` variant; the judge knows only those in `SCOPES`.
     pub scope: String,
-    /// The table it is a row of: `PATH_BANS` or `MACRO_BANS`.
+    /// The table it is a row of: `PATH_BANS`, `MACRO_BANS` or `NAME_BANS`.
     pub table: String,
 }
 
@@ -75,7 +75,7 @@ pub struct Ban {
 pub struct Registry {
     /// `(id, kind)` of every row of `RULES`.
     pub rules: Vec<(String, String)>,
-    /// The rows of `PATH_BANS` and `MACRO_BANS`.
+    /// The rows of `PATH_BANS`, `MACRO_BANS` and `NAME_BANS`.
     pub bans: Vec<Ban>,
 }
 
@@ -110,7 +110,7 @@ pub fn parse_registry(text: &str) -> Result<Registry, String> {
                 .map(rule_row)
                 .collect::<Result<Vec<_>, _>>()
                 .map(|rules| registry.rules = rules),
-            "PATH_BANS" | "MACRO_BANS" => {
+            "PATH_BANS" | "MACRO_BANS" | "NAME_BANS" => {
                 let bans = rows(&constant.expr)?
                     .into_iter()
                     .map(|row| ban_row(row, &name))
@@ -123,8 +123,10 @@ pub fn parse_registry(text: &str) -> Result<Registry, String> {
         parsed?;
         tables += 1;
     }
-    if tables != 3 {
-        return Err(format!("{REGISTRY} must hold RULES, PATH_BANS and MACRO_BANS once each"));
+    if tables != 4 {
+        return Err(format!(
+            "{REGISTRY} must hold RULES, PATH_BANS, MACRO_BANS and NAME_BANS once each"
+        ));
     }
     Ok(registry)
 }
@@ -201,7 +203,7 @@ fn field<'a>(fields: &BTreeMap<String, &'a Expr>, name: &str) -> Result<&'a Expr
 }
 
 /// The expression of a row's identifier field, `id` or `identifier`, which every row of
-/// `RULES`, `PATH_BANS` and `MACRO_BANS` has once
+/// `RULES`, `PATH_BANS`, `MACRO_BANS` and `NAME_BANS` has once
 /// ([`dialect::registry::IDENTIFIER_FIELDS`]).
 fn identifier<'a>(fields: &BTreeMap<String, &'a Expr>) -> Result<&'a Expr, String> {
     let what = format!("a row in {REGISTRY}");
@@ -245,7 +247,8 @@ fn rule_row(row: &Expr) -> Result<(String, String), String> {
     Ok((string(rule_id)?, variant(field(&fields, "kind")?, "RuleKind")?))
 }
 
-/// Reads a row of the ban table `table`, `PATH_BANS` or `MACRO_BANS`.
+/// Reads a row of the ban table `table`, `PATH_BANS`, `MACRO_BANS` or `NAME_BANS`: a path ban
+/// bans its `segment`, the others their `names`.
 fn ban_row(row: &Expr, table: &str) -> Result<Ban, String> {
     let fields = fields(row)?;
     let rule_id = string(identifier(&fields)?)?;
@@ -743,6 +746,60 @@ mod tests {
         assert_eq!(messages(&gone, &base).len(), 1, "an exception added back is a loosening");
     }
 
+    // Goal: a row of `NAME_BANS` is read with its names, and each of its compared fields loosens
+    // as a path ban's does: a removed id, a dropped name, a wider allowed list, a narrowed scope
+    // and a move to or from `MACRO_BANS` are findings; a new name and a narrower allowed entry
+    // are not.
+    #[test]
+    fn loosened_name_bans_are_found() {
+        let base = real_registry();
+        let registry = parse_registry(&base).unwrap();
+        let cell = registry.bans.iter().find(|ban| ban.identifier == "shared-state-cell").unwrap();
+        let ban = Ban {
+            identifier: "shared-state-cell".to_owned(),
+            banned: vec!["Cell".to_owned()],
+            allowed: vec!["crates/alloc-guard".to_owned()],
+            scope: "NamiCrates".to_owned(),
+            table: "NAME_BANS".to_owned(),
+        };
+        assert_eq!(*cell, ban);
+        let replaced = |from: &str, target: &str| {
+            assert_eq!(base.matches(from).count(), 1, "the probe's anchor `{from}`");
+            base.replacen(from, target, 1)
+        };
+        let removed = replaced("identifier: \"shared-state-cell\"", "identifier: \"cell-ban\"");
+        let found = messages(&base, &removed);
+        assert!(found[0].contains("ban `shared-state-cell` is in the base and not"), "{found:?}");
+        let fewer = replaced("names: &[\"Arc\", ", "names: &[");
+        assert!(messages(&base, &fewer)[0].contains("no longer bans [\"Arc\"]"));
+        let allowed = "allowed: &[\"crates/alloc-guard\"]";
+        let wider = replaced(allowed, "allowed: &[\"crates/alloc-guard\", \"crates/solver\"]");
+        assert!(messages(&base, &wider)[0].contains("is allowed in [\"crates/solver\"] as well"));
+        let cell_scope = "\"crates/alloc-guard\"],\n        scope: BanScope::NamiCrates,";
+        let everywhere = replaced(cell_scope, &cell_scope.replace("NamiCrates", "Everywhere"));
+        let narrowed = messages(&everywhere, &base);
+        assert!(narrowed[0].contains("narrows its scope from Everywhere to NamiCrates"));
+        let macros = "pub const MACRO_BANS: &[MacroBan] = &[";
+        let as_macro = format!(
+            "{macros}MacroBan {{ identifier: \"shared-state-cell\", names: &[\"Cell\"], allowed: \
+             &[\"crates/alloc-guard\"], scope: BanScope::NamiCrates, message: \"m\" }}, "
+        );
+        let moved = removed.replacen(macros, &as_macro, 1);
+        assert_ne!(moved, removed, "the probe's anchor `{macros}`");
+        for (before, after, message) in [
+            (&base, &moved, "moved from NAME_BANS to MACRO_BANS"),
+            (&moved, &base, "moved from MACRO_BANS to NAME_BANS"),
+        ] {
+            let reported = messages(before, after);
+            assert!(reported.iter().any(|text| text.contains(message)), "{reported:?}");
+        }
+        let more = replaced("names: &[\"Cell\"]", "names: &[\"Cell\", \"UnsafeCell\"]");
+        let tighter = replaced(allowed, "allowed: &[\"crates/alloc-guard/src/lib.rs\"]");
+        for probe in [&more, &tighter] {
+            assert_eq!(messages(&base, probe), Vec::<String>::new(), "a tightened name ban");
+        }
+    }
+
     // Goal: a field names a variant of its own enum, and the rule-set check holds the head's
     // registry to the dialect: an attribute inside a table is no verdict. A change outside the
     // tables reads the same tables, so the rule-set check finds nothing, and the diff is an
@@ -782,6 +839,10 @@ mod tests {
     fn unreadable_registries_are_errors() {
         assert!(parse_registry("fn a( {").is_err(), "does not parse");
         assert!(parse_registry("const RULES: &[Rule] = &[];").unwrap_err().contains("once each"));
+        let without_names = "const RULES: &[Rule] = &[];\nconst PATH_BANS: &[PathBan] = &[];\n\
+                             const MACRO_BANS: &[MacroBan] = &[];";
+        let missing = parse_registry(without_names).unwrap_err();
+        assert!(missing.contains("NAME_BANS once each"), "{missing}");
         let call = "const RULES: &[Rule] = &[source(\"a\", \"b\", \"c\")];\nconst PATH_BANS: \
                     &[PathBan] = &[];\nconst MACRO_BANS: &[MacroBan] = &[];";
         assert!(parse_registry(call).unwrap_err().contains("not a struct literal"));
