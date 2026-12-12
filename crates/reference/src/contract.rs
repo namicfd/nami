@@ -1,10 +1,10 @@
 //! The contract a scheme implements, and the properties it declares (ADR-0042).
 //!
 //! A scheme for a 1D conservation law implements [`Scheme`]. The checks set up each run as a
-//! [`Problem`] and read back the cell averages, the step count and the wave-speed bound. What a
-//! combination claims is its [`Properties`], which the table of combinations
-//! (`crate::combinations`) holds and the checks follow from (`crate::checks`); the implementer
-//! does not pick them.
+//! [`Problem`] and read back the cell averages, the cells along each axis, the step count and
+//! the wave-speed bound. What a combination claims is its [`Properties`], which the table of
+//! combinations (`crate::combinations`) holds and the checks follow from (`crate::checks`); the
+//! implementer does not pick them.
 //!
 //! The initial data reaches a scheme only as cell averages ([`Initial`]). The profile they came
 //! from stays private to `reference`, so a scheme cannot evaluate the exact solution.
@@ -22,6 +22,11 @@ pub enum Axis {
     AlongY,
     /// The problem varies along z, with one cell along x and y.
     AlongZ,
+}
+
+impl Axis {
+    /// The three axes, in the order x, y, z.
+    pub const ALL: [Self; 3] = [Self::AlongX, Self::AlongY, Self::AlongZ];
 }
 
 impl fmt::Display for Axis {
@@ -187,6 +192,11 @@ pub trait Scheme {
     /// The current cell averages along the axis, `cells` values, cell i at position i.
     fn cell_averages(&self) -> &[f64];
 
+    /// The number of cells along `axis` of the 3D data model that the scheme runs on: the
+    /// problem's N along [`Problem::axis`] and 1 along the other two. The rotation check holds
+    /// a scheme to this, so that one that ignores the axis and always runs along x fails it.
+    fn cells_along(&self, axis: Axis) -> CellCount;
+
     /// The number of time steps taken so far.
     fn steps(&self) -> u32;
 
@@ -234,7 +244,7 @@ mod tests {
     // Goal: each axis prints as its letter, which a reference's messages name it by.
     #[test]
     fn axes_print_as_their_letters() {
-        let names = [Axis::AlongX, Axis::AlongY, Axis::AlongZ].map(|axis| axis.to_string());
+        let names = Axis::ALL.map(|axis| axis.to_string());
         assert_eq!(names, ["x", "y", "z"], "the axes' names");
     }
 }
