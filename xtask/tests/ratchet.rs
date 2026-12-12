@@ -1511,6 +1511,88 @@ fn a_clash_against_the_base_is_refused() {
     }
 }
 
+// Goal: the base holds the UI case `lints/ui/café.rs` with its `.stderr`, a rule path whose
+// name the ratchet refuses, which a code owner's approval let in, and the head deletes both.
+// The deletion is no changed path, yet it is judged: without the code owner's approval
+// it is no verdict that names the base's path, and the approval settles it into a pass that
+// names it, as it settled the addition. That holds beside another rule-path change and when
+// the deletion is the head's only change.
+#[test]
+fn deleting_a_refused_rule_path_needs_the_owner() {
+    // Without the rule list's change, the deletion is the head's only change.
+    for alone in [false, true] {
+        let case = Case::new(&format!("refused-deleted-{alone}"));
+        if alone {
+            fs::remove_file(case.head().join("docs/RULES.md")).expect("the head's rule list");
+        }
+        write(&case.base(), "lints/ui/caf\u{e9}.rs", "fn main() {\n    loop {}\n}\n// The end.\n");
+        write(
+            &case.base(),
+            "lints/ui/caf\u{e9}.stderr",
+            "error: a fake lint\n  --> $DIR/caf\u{e9}.rs:2:5\n\nerror: aborting due to 1 previous \
+             error\n",
+        );
+        let refusals = ["rs", "stderr"].map(|extension| {
+            format!("scope: the base's path `lints/ui/caf\u{e9}.{extension}` is a rule path whose")
+        });
+        let unapproved = case.tools(&HONEST, &REVIEWED);
+        let unsettled = check_all(&case.base(), &case.head(), &unapproved);
+        assert_eq!(unsettled.rule_paths.is_empty(), alone, "{:?}", unsettled.rule_paths);
+        for refusal in &refusals {
+            assert!(
+                unsettled.failed.iter().any(|why| why.starts_with(refusal)),
+                "{:?}",
+                unsettled.failed
+            );
+        }
+        let reasons = settled(&case.base(), &unapproved, unsettled).expect_err("no verdict");
+        for refusal in &refusals {
+            assert!(reasons.contains(refusal), "{reasons}");
+        }
+        let approved = case.tools(&HONEST, &OWNER_APPROVED);
+        let raw = check_all(&case.base(), &case.head(), &approved);
+        let passed = settled(&case.base(), &approved, raw).expect("the approval settles it");
+        assert!(passed.line().starts_with("ratchet: pass"), "{}", passed.summary());
+        for refusal in &refusals {
+            assert!(passed.notes.iter().any(|note| note.contains(refusal)), "{}", passed.summary());
+        }
+    }
+}
+
+// Goal: the base holds `crates/solver/src/\xff.rs`, whose name is not valid UTF-8, and the head
+// replaces it with the valid name that spells the escape, its only change. The key is no changed
+// path and the valid name outside the rule paths is not refused, yet the replacement is judged:
+// without the code owner's approval it is no verdict that names the base's path, and the
+// approval settles it into a pass that names it. Where the file system refuses the name (macOS),
+// the base holds nothing refused, and the head's new file passes like any other.
+#[test]
+fn replacing_a_refused_path_of_the_base_needs_the_owner() {
+    use std::os::unix::ffi::OsStrExt;
+    let case = Case::new("refused-replaced");
+    fs::remove_file(case.head().join("docs/RULES.md")).expect("the head's rule list");
+    let odd = OsStr::from_bytes(b"\xff.rs");
+    let held = write_odd(&case.base().join("crates/solver/src").join(odd), "fn hidden() {}\n");
+    write(&case.head(), "crates/solver/src/\\xff.rs", "fn spelled() {}\n");
+    let refusal = "scope: the base's path `crates/solver/src/\\xff.rs` is not valid UTF-8";
+    let unapproved = case.tools(&HONEST, &REVIEWED);
+    let unsettled = check_all(&case.base(), &case.head(), &unapproved);
+    let refused = unsettled.failed.iter().any(|why| why.starts_with(refusal));
+    assert_eq!(refused, held, "{:?}", unsettled.failed);
+    let settled_unapproved = settled(&case.base(), &unapproved, unsettled);
+    if !held {
+        let passed = settled_unapproved.expect("a new file outside the rule paths");
+        assert!(passed.line().starts_with("ratchet: pass"), "{}", passed.summary());
+        return;
+    }
+    let reasons = settled_unapproved.expect_err("no verdict");
+    assert!(reasons.contains(refusal), "{reasons}");
+    let approved = case.tools(&HONEST, &OWNER_APPROVED);
+    let raw = check_all(&case.base(), &case.head(), &approved);
+    let passed = settled(&case.base(), &approved, raw).expect("the approval settles it");
+    assert!(passed.line().starts_with("ratchet: pass"), "{}", passed.summary());
+    assert!(passed.notes.iter().any(|note| note.contains(refusal)), "{}", passed.summary());
+}
+
 // Goal: `observe` records the commits it was given, and marks a head without a tooling change
 // as skipped, having run nothing.
 #[test]

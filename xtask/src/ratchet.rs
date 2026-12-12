@@ -721,7 +721,8 @@ impl Verdict {
 /// the base's CODEOWNERS owns any of them, and the fingerprint of the head tree. A part that
 /// cannot be read fails the step and leaves the others to be read. A head with a symbolic link
 /// is a form the ratchet refuses ([`Reason::Refused`]); its fingerprint still counts, so that
-/// what was observed of it is judged, and its findings fail it.
+/// what was observed of it is judged, and its findings fail it. So is a path the base refuses
+/// and the head removes or changes, which is no changed path.
 fn scope_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
     verdict.enter(Step::Scope);
     verdict.reach(Step::Scope, tools);
@@ -764,6 +765,20 @@ fn scope_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict
             }
         }
         Err(error) => verdict.fail(Step::Scope, format!("cannot read the head tree: {error}")),
+    }
+    // A refused path is no changed path, so its removal is judged here: a code owner settled
+    // its addition, and settles its removal or change.
+    match tree::refused_and_changed(base, head) {
+        Ok(refused) => {
+            for (path, why) in refused {
+                let reason = format!(
+                    "the base's path `{path}` {why}, and the head removes or changes it; no \
+                     check judges that, so a code owner's approval settles it"
+                );
+                verdict.fail_for(Step::Scope, Reason::Refused, reason);
+            }
+        }
+        Err(error) => verdict.fail(Step::Scope, format!("cannot compare the trees: {error}")),
     }
     assert_eq!(
         verdict.rule_paths.len() + verdict.outside.len(),
