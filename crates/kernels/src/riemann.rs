@@ -3,24 +3,47 @@
 //! A Riemann solver gives the numerical flux at one face from the states on its two sides. It
 //! works in the face frame (`crate::system`), so one implementation serves faces in every
 //! direction, and it is called in a loop over a row (ADR-0043). Its checks run once per face, so
-//! they are `debug_assert!` (ADR-0004, ADR-0043). A solver asserts that its flux is finite, and
-//! the update asserts it again, in every build, on the rows of fluxes it reads
-//! (`crate::update`): the pair that ADR-0004 asks for across the boundary. In release builds,
-//! where the solver's checks are off, the update's check still stops a flux that is not
-//! finite.
+//! they are `debug_assert!` (ADR-0004, ADR-0043), and its checks on the fan are also folded
+//! without a branch into the flag it returns with the flux, [`CheckedFlux::checks_pass`]. The
+//! loop over the row asserts the flags once per row, in every build (ADR-20261215-1518). A
+//! solver asserts that its flux is finite, and the update asserts it again, in every build, on
+//! the rows of fluxes it reads (`crate::update`): the pair that ADR-0004 asks for across the
+//! boundary. In release builds, where the solver's `debug_assert!`s are off, the row's assertion
+//! of the flags and the update's check of the fluxes still stop the run.
 //!
 //! The local Lax-Friedrichs (LLF, or Rusanov) flux is implemented once, for every system with
 //! wave-speed bounds (ADR-0037, point 2).
 
 use crate::math;
-use crate::system::{EquationSystem, Finite, WaveSpeedBounds};
+use crate::system::{EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds};
 
 /// The numerical flux at a face for the equation system `E`.
 pub trait RiemannSolver<E: EquationSystem> {
     /// The numerical flux along the face normal between the primitive states `left` and
-    /// `right`. The states and parameters are in the face frame, `left` on the side the normal
-    /// points away from.
-    fn flux(left: E::Primitive, right: E::Primitive, parameters: &E::Parameters) -> E::Conserved;
+    /// `right`, with the flag of the solver's checks at the face. The states and parameters are
+    /// in the face frame, `left` on the side the normal points away from.
+    fn flux(
+        left: E::Primitive,
+        right: E::Primitive,
+        parameters: &E::Parameters,
+    ) -> CheckedFlux<E::Conserved>;
+}
+
+/// The flux at one face and whether the solver's checks on the Riemann fan held there.
+///
+/// The flag is computed without a branch, so the loop over a row's faces can still vectorise.
+/// The caller folds the flags of a row's faces with `&` and asserts the result once per row, in
+/// every build (ADR-20261215-1518).
+#[derive(Clone, Copy, Debug)]
+#[must_use = "the flag must be asserted for the row (ADR-20261215-1518)"]
+pub struct CheckedFlux<Conserved> {
+    /// The numerical flux along the face normal.
+    pub flux: Conserved,
+    /// True when the solver's checks on the Riemann fan held at the face. For LLF: both bounds
+    /// finite and ordered, and the LLF speed at least each side's `signal_speed_max`. The
+    /// flux's own finiteness is not in it: the update asserts that once per row
+    /// (`crate::update`).
+    pub checks_pass: bool,
 }
 
 /// The local Lax-Friedrichs flux.
@@ -36,7 +59,11 @@ pub trait RiemannSolver<E: EquationSystem> {
 pub struct LocalLaxFriedrichs;
 
 impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
-    fn flux(left: E::Primitive, right: E::Primitive, parameters: &E::Parameters) -> E::Conserved {
+    fn flux(
+        left: E::Primitive,
+        right: E::Primitive,
+        parameters: &E::Parameters,
+    ) -> CheckedFlux<E::Conserved> {
         let speeds = E::signal_speeds(left, right, parameters);
         debug_assert!(speeds.lower.is_finite(), "the fan's lower bound must be finite");
         debug_assert!(speeds.upper.is_finite(), "the fan's upper bound must be finite");
@@ -50,23 +77,57 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
             speed >= E::signal_speed_max(right, parameters),
             "the LLF speed must bound the right state's signal speed",
         );
-
-        let flux_left = E::flux_physical(left, parameters);
-        let flux_right = E::flux_physical(right, parameters);
-        let state_left = E::conserved_from_primitive(left, parameters);
-        let state_right = E::conserved_from_primitive(right, parameters);
-        let flux = (flux_left + flux_right) * 0.5 - (state_right - state_left) * (0.5 * speed);
+        let face = flux_flagged::<E>(speeds, speed, Sides { left, right }, parameters);
         debug_assert!(
-            flux.is_finite(),
+            face.flux.is_finite(),
             "the LLF flux must be finite; NaN is always a bug (ADR-0005)"
         );
-        flux
+        face
     }
+}
+
+/// The states on the two sides of a face, named at the call site.
+#[derive(Clone, Copy)]
+struct Sides<P> {
+    /// The state on the side the normal points away from.
+    left: P,
+    /// The state on the side the normal points to.
+    right: P,
+}
+
+/// The LLF flux at the speed `speed` between the states on both `sides`, and the flag that
+/// [`LocalLaxFriedrichs::flux`] returns with it: the checks of its `debug_assert!`s on the fan,
+/// that the bounds `speeds` are finite and ordered and that `speed` bounds the signal speed of
+/// both states.
+///
+/// It has no `debug_assert!` on the fan, so that a test can see the flag false; `flux` asserts
+/// those checks first, per face, in checked builds. The flag uses `&` on `bool`s, not `&&`, so
+/// it has no branch (ADR-20261215-1518). The flux's own finiteness is not in it: the update
+/// asserts that once per row (`crate::update`).
+fn flux_flagged<E: WaveSpeedBounds>(
+    speeds: SignalSpeeds,
+    speed: f64,
+    sides: Sides<E::Primitive>,
+    parameters: &E::Parameters,
+) -> CheckedFlux<E::Conserved> {
+    debug_assert!(speed.is_finite(), "the LLF speed is finite: `math::max` asserts its arguments");
+    debug_assert!(speed >= 0.0, "the LLF speed is a magnitude, so it is not negative");
+    let Sides { left, right } = sides;
+    let flux_left = E::flux_physical(left, parameters);
+    let flux_right = E::flux_physical(right, parameters);
+    let state_left = E::conserved_from_primitive(left, parameters);
+    let state_right = E::conserved_from_primitive(right, parameters);
+    let flux = (flux_left + flux_right) * 0.5 - (state_right - state_left) * (0.5 * speed);
+    let finite = speeds.lower.is_finite() & speeds.upper.is_finite();
+    let ordered = speeds.lower <= speeds.upper;
+    let bounds_left = speed >= E::signal_speed_max(left, parameters);
+    let bounds_right = speed >= E::signal_speed_max(right, parameters);
+    CheckedFlux { flux, checks_pass: finite & ordered & bounds_left & bounds_right }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LocalLaxFriedrichs, RiemannSolver};
+    use super::{LocalLaxFriedrichs, RiemannSolver, Sides, flux_flagged};
     use crate::advection::{Advection, AdvectionParameters, Scalar};
     use crate::system::{Direction, EquationSystem, FaceFrame, SignalSpeeds, WaveSpeedBounds};
 
@@ -155,7 +216,8 @@ mod tests {
             Scalar { value: face.right },
             &parameters,
         );
-        flux.value
+        assert!(flux.checks_pass, "advection's exact bounds pass LLF's checks");
+        flux.flux.value
     }
 
     // Goal: consistency. With equal states on both sides, LLF gives the physical flux bitwise,
@@ -175,7 +237,7 @@ mod tests {
                 );
                 let physical = Advection::flux_physical(state, &parameters);
                 assert_eq!(
-                    flux.value.to_bits(),
+                    flux.flux.value.to_bits(),
                     physical.value.to_bits(),
                     "{direction:?}, {value}"
                 );
@@ -224,7 +286,7 @@ mod tests {
             Scalar { value: face.right },
             &parameters,
         );
-        flux.value
+        flux.flux.value
     }
 
     // Goal: s is the larger magnitude of the two bounds, whichever of them it is, on one-sided
@@ -288,6 +350,68 @@ mod tests {
         );
         assert_eq!(exact.to_bits(), 2.0_f64.to_bits(), "bounds equal to the speed");
         assert_eq!(wider.to_bits(), 2.0_f64.to_bits(), "bounds wider than the speed");
+    }
+
+    /// The flag of `flux_flagged` for [`Misreported`] at velocity 2 along x, between the states
+    /// of `face`, with the bounds `speeds` and the speed `speed`. `LocalLaxFriedrichs::flux`
+    /// returns that result as it is when `speed` is its own, the larger magnitude of finite
+    /// bounds. For a bound that is not finite it returns nothing: in a checked build its
+    /// `debug_assert!` on the bound stops it first, and in every build `math::max` does.
+    fn checks_pass(face: Face, speeds: SignalSpeeds, speed: f64) -> bool {
+        let parameters = MisreportedParameters { advection: along_x(2.0), speeds };
+        let sides =
+            Sides { left: Scalar { value: face.left }, right: Scalar { value: face.right } };
+        flux_flagged::<Misreported>(speeds, speed, sides, &parameters).checks_pass
+    }
+
+    // Goal: the flag that the row asserts in every build (ADR-20261215-1518) is false for each
+    // wrong bound that the `debug_assert!`s above reject, with the same data: a speed below the
+    // left or the right state's signal speed, bounds in the wrong order, and a bound that is
+    // not finite. It comes from `flux_flagged`, which LLF calls after its `debug_assert!`s,
+    // since those fire first in a checked build. The speed passed with a bound that is not
+    // finite is any finite one, as `math::max` would refuse to compute it.
+    #[test]
+    fn the_flag_is_false_for_each_wrong_bound() {
+        let symmetric = SignalSpeeds { lower: -4.0, upper: 4.0 };
+        let level = Face { left: 1.0, right: 1.0 };
+        let cases = [
+            (Face { left: 3.0, right: 1.0 }, symmetric, 4.0, "below the left state's bound"),
+            (Face { left: 1.0, right: 3.0 }, symmetric, 4.0, "below the right state's bound"),
+            (level, SignalSpeeds { lower: 3.0, upper: 2.0 }, 3.0, "bounds in the wrong order"),
+            (level, SignalSpeeds { lower: -2.0, upper: f64::INFINITY }, 2.0, "an infinite upper"),
+            (level, SignalSpeeds { lower: f64::NEG_INFINITY, upper: 3.0 }, 3.0, "infinite lower"),
+            (level, SignalSpeeds { lower: f64::NAN, upper: 3.0 }, 3.0, "a NaN lower bound"),
+            (level, SignalSpeeds { lower: -2.0, upper: f64::NAN }, 2.0, "a NaN upper bound"),
+        ];
+        for (face, speeds, speed, case) in cases {
+            assert!(!checks_pass(face, speeds, speed), "the flag must be false: {case}");
+        }
+    }
+
+    // Goal: the positive space of the flag. Bounds that reach both states' signal speeds
+    // exactly, or exceed them, give true, and so does LLF's own flag on advection's exact
+    // bounds and on the wider bounds of `a_speed_at_or_above_the_bound_is_accepted`. There LLF
+    // returns the flux and the flag of `flux_flagged` at its speed, 3, bit for bit.
+    #[test]
+    fn the_flag_is_true_for_right_bounds() {
+        let level = Face { left: 1.0, right: 1.0 };
+        assert!(checks_pass(level, SignalSpeeds { lower: 2.0, upper: 2.0 }, 2.0), "exact");
+        let wider = SignalSpeeds { lower: -3.0, upper: 2.0 };
+        assert!(checks_pass(level, wider, 3.0), "wider than the speed");
+        let both = Face { left: 3.0, right: -2.0 };
+        assert!(checks_pass(both, SignalSpeeds { lower: -6.0, upper: 6.0 }, 6.0), "the larger");
+        let parameters = MisreportedParameters { advection: along_x(2.0), speeds: wider };
+        let state = Scalar { value: 1.0 };
+        let face =
+            <LocalLaxFriedrichs as RiemannSolver<Misreported>>::flux(state, state, &parameters);
+        assert!(face.checks_pass, "LLF's flag on bounds wider than the speed");
+        let sides = Sides { left: state, right: state };
+        let flagged = flux_flagged::<Misreported>(wider, 3.0, sides, &parameters);
+        assert_eq!(face.flux.value.to_bits(), flagged.flux.value.to_bits(), "LLF's flux");
+        assert_eq!(face.checks_pass, flagged.checks_pass, "LLF's flag is `flux_flagged`'s");
+        let exact =
+            <LocalLaxFriedrichs as RiemannSolver<Advection>>::flux(state, state, &along_x(-2.0));
+        assert!(exact.checks_pass, "LLF's flag on advection's exact bounds");
     }
 
     // Goal: bounds in the wrong order are rejected, as `SignalSpeeds` asks of a solver

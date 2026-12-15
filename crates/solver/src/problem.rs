@@ -11,8 +11,9 @@
 //! - [`Variables`] maps an equation system's named state structs onto the variables of a block's
 //!   rows, one accessor per system (ADR-0043). The solver reads a cell's state through it, one
 //!   variable at a time, with typed gathers. It runs once per face or per cell, so it checks no
-//!   value: per-face checks belong in `kernels`, as `debug_assert!` (ADR-0043), and the kernels'
-//!   assertions on every row they write and the solver's per-block backstop cover finiteness.
+//!   value: per-face checks belong in `kernels`, as `debug_assert!` and a flag that the face loop
+//!   asserts once per row (ADR-0043, ADR-20261215-1518), and the kernels' assertions on every row
+//!   they write and the solver's per-block backstop cover finiteness.
 //! - [`BlockCoordinates`] builds a coordinate system from a block's geometry.
 //!
 //! [`AdvectionDonorCellLlf`] is M0's one combination: linear advection, donor cell, LLF, forward
