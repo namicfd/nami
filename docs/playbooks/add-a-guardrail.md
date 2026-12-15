@@ -16,7 +16,7 @@ Use the first rung that can catch the problem.
 | Can a type make the mistake impossible to write? | A type, or the compiler | the code itself |
 | Is it "never call this function, never use this type or macro", for a path that clippy can resolve? | clippy ban | `clippy.toml` |
 | Does clippy already have a lint for it? | clippy lint | `[workspace.lints.clippy]` in `Cargo.toml` |
-| Is it "this path or this macro only in that file or directory"? | tidy ban | `PATH_BANS` or `MACRO_BANS` in `xtask/src/tidy/registry.rs` |
+| Is it "this path, this macro or this name only in that file or directory"? | tidy ban | `PATH_BANS`, `MACRO_BANS` or `NAME_BANS` in `xtask/src/tidy/registry.rs` |
 | Is it about the shape of the source: length, attributes, literals, signatures, file names? | tidy rule | `xtask/src/tidy/` |
 | Does it need types, trait resolution or the call graph? | dylint lint | `lints/src/` |
 | Is it about the numbers the code produces? | reference or invariant test | `crates/reference`, by another session (ADR-0007) |
@@ -43,8 +43,24 @@ The `reason` is the error message, so it names the replacement:
 
 ### A tidy ban
 
-Add one row to `PATH_BANS` or `MACRO_BANS` in `xtask/src/tidy/registry.rs`, sorted by id. There
-is no other code to write. Then add the two fixtures (below).
+Add one row, sorted by id, to the table in `xtask/src/tidy/registry.rs` that bans what you ban:
+
+- `PATH_BANS`: every path that starts with one segment, such as `libm` in `libm::sqrt(x)`;
+- `MACRO_BANS`: invoking a macro by name, such as `debug_assert!`;
+- `NAME_BANS`: an identifier anywhere in a path, a type or an import, such as `Rc` in
+  `std::rc::Rc<T>` and `use std::rc::Rc;`. Use it for a name that can stand at any segment of a
+  path, where a ban on the leading segment would miss it.
+
+Each ban also applies inside macro invocations. A row gives the rule id, what it bans (`segment`,
+or `names` without the `!`), the files or directories where it is allowed (`allowed`, relative to
+the root, matched as path prefixes), which files it applies to (`scope`: `BanScope::Everywhere`
+or `BanScope::NamiCrates`) and its `message` (step 4). The doc comments of `PathBan`, `MacroBan`
+and `NameBan` define each field. There is no other code to write. Then add the two fixtures
+(below).
+
+The ratchet reads the rows of `PATH_BANS` and `MACRO_BANS` as data, so a new row there is
+additive. It does not read `NAME_BANS` that way: that table is rule code to it, so a new row
+there makes the PR an edit (step 7; `ROW_TYPES` in `xtask/src/ratchet/dialect/registry.rs`).
 
 ### A tidy rule
 
@@ -75,7 +91,8 @@ counts something, a passing tree at its line as `<case>.passes.fixture` (format 
 `xtask/src/ratchet/workspace_cases.rs`, ADR-20261204-0428).
 
 Then run `cargo xtask ratchet snapshot --update`. It writes `xtask/fixtures/tidy/<id>.snapshot`
-(ADR-20261204-1253): the rule's table rows and what tidy reports on its fixtures. A change to an
+(ADR-20261204-1253): the rule's rows in `RULES`, `PATH_BANS` or `MACRO_BANS` (none of
+`NAME_BANS`) and what tidy reports on its fixtures. A change to an
 existing rule updates that rule's snapshot, and those of other rules whose fixtures it touches;
 commit them. If the update refuses because it loosens a snapshot, fix the rule: a pair that a
 firing fixture no longer reports, or a passing fixture that reports anything other than before,
@@ -156,7 +173,7 @@ bot. What else the PR needs depends on its class, which the summary names (`pass
 `no verdict (edit)`):
 
 - **Additive** (ADR-0022, point 2): new functions and types, one dispatch call per new item, new
-  rule and ban rows (not `PLANNED` rows), new fixtures and UI cases, reworded docs. It merges on
+  rows of `RULES`, `PATH_BANS` and `MACRO_BANS` (not of `PLANNED` or `NAME_BANS`), new fixtures and UI cases, reworded docs. It merges on
   the ratchet's proof alone, with no approval needed (the AI review of AGENTS.md's "Done means"
   still runs); an open request for changes or thread by the reviewer app still blocks it. Write
   a new rule this way when you can: add its code beside the old, leave existing functions,
@@ -182,7 +199,7 @@ bot. What else the PR needs depends on its class, which the summary names (`pass
   in `docs/TIGER_STYLE.md` (step 5), which is core, waits for the owner. A rule may also merge
   untagged: `cargo xtask rules` lists it.
 - **Edit:** any change to an existing function, constant, `impl`, test, fixture or UI case; a new
-  constant or static; a new `PLANNED` row; a `use` added to an existing file; a new top-level
+  constant or static; a new `PLANNED` or `NAME_BANS` row; a `use` added to an existing file; a new top-level
   `macro_rules!` or inline module; a new lint below `Deny`; a manifest or build file in a rule
   path; a new member of an existing `impl`; an `impl` in another file than its type, with type
   or const parameters, or with a `where` clause. It waits for the reviewer app's approval of its
