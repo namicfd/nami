@@ -13,8 +13,9 @@
 ADR-0043's Consequences say: "Per-face checks must be `debug_assert!` (ADR-0004), backed by the
 per-block backstop." That backstop checks only that values are finite. Issue #832 found that a
 wrong wave-speed bound is a finite wrong flux: in `release`, where `debug_assert!` is off, LLF's
-checks that the bounds are finite and ordered and that its speed bounds each state's signal
-speed do not run, and the run goes on with too little dissipation. The code owner ruled on
+checks that the bounds are ordered and that its speed bounds each state's signal speed do not
+run, and the run goes on with too little dissipation. (A bound that is not finite already
+stops the run in `math::max`, which asserts its arguments in every build.) The code owner ruled on
 issue #832, 2026-12-15, for the first option it proposed: keep these checks on in `release`,
 deferred per row, as configuration E of `docs/research/layout-prototype.md` measured. Since
 ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
@@ -22,15 +23,17 @@ ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
 ## Decision
 
 1. **ADR-0043, Consequences, the item on vectorising the face loop.** Read its last sentence
-   as: "Per-face checks are `debug_assert!` (ADR-0004). Each is also folded without a branch
-   (`&` on `bool`s, not `&&` or an early exit) into a flag per face, and the loop over a row's
-   faces folds the flags with `&` and asserts the result once per row with `assert!`, in every
-   build, naming the sweep and the row (configuration E of the layout prototype). The
-   per-block backstop stays." The rest of the item stands.
+   as: "Per-face checks are `debug_assert!` (ADR-0004). Each is also asserted once per row with
+   `assert!`, in every build: by a check of the row's values that covers it, such as the
+   update's check that the fluxes are finite, or else through a flag per face into which the
+   face folds it without a branch (`&` on `bool`s, not `&&` or an early exit), and which the
+   loop over the row's faces folds with `&` and asserts after the loop, naming the sweep and
+   the row (configuration E of the layout prototype). The per-block backstop stays." The rest
+   of the item stands.
 2. **The Riemann solvers' checks on the fan are such checks.** `LocalLaxFriedrichs` folds into
    its flag that both bounds are finite, that they are ordered, and that its speed is at least
    each side's `signal_speed_max`. Its `debug_assert!`s stay, so a checked build still names
-   the check and the face.
+   the check.
 
 ## Enforcement
 
@@ -47,7 +50,7 @@ ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
 
 - A wrong wave-speed bound stops a `release` run at the row that has it, with a message that
   names the sweep and the row, not the face or the check. A checked build (`release-checked`)
-  names both.
+  names the check that failed, but not the face.
 - The face loop does the checks' arithmetic in `release` too: each side's `signal_speed_max` and
   the comparisons. On M0's advection the step took about 4% longer along x and no measurable
   time longer along z (Evidence).
@@ -70,5 +73,5 @@ ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
   `main` (06c816b1) and from the pull request, interleaved and pinned to one core on a shared
   host: 65,536 cells, 410 steps. Along x, one row of 65,537 faces, the per-repetition ratio
   had a median of 1.039 over 15 repetitions and 1.040 over 25 more, and the fastest runs a
-  ratio of 1.040 in both. Along z, 65,536 rows of one face, it had a median of 0.995 over 15
+  ratio of 1.040 in both. Along z, 65,537 rows of one face, it had a median of 0.995 over 15
   repetitions: no cost above the noise. The output bits were the same.
