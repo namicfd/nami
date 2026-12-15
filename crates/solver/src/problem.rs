@@ -153,13 +153,15 @@ impl BlockCoordinates for Cartesian {
     }
 }
 
-/// The name of each type that implements [`Combination`] in this crate, one entry per type.
+/// The name of each type that implements [`Combination`] in this crate outside test code, one
+/// entry per type.
 ///
 /// Every selectable combination is verified (ADR-0042, point 1), and this is the list that a new
 /// one cannot avoid: tidy's `combination-listed` rule fails an `impl Combination` in
-/// `crates/solver/src` whose type is not declared in this file and named here, and
-/// `tests/advection_reference.rs` fails an entry that it does not run, or that has no row in
-/// `reference::combinations::TABLE`, and a row that no entry has.
+/// `crates/solver/src`, outside test code, that is not in this file or whose type is not named
+/// here, and `tests/advection_reference.rs` fails an entry that has no line in its list of the
+/// combinations it runs, or no row in `reference::combinations::TABLE`, and a row that no entry
+/// has.
 pub const COMBINATIONS: [&str; 1] = ["AdvectionDonorCellLlf"];
 
 /// M0's combination: linear advection, donor cell, LLF, forward Euler and Cartesian coordinates,

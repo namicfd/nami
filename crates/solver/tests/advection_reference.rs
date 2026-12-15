@@ -10,10 +10,10 @@
 //!
 //! [`combinations_listed`] lists every combination that a test here runs, and a test fails
 //! unless that list is `solver::problem::COMBINATIONS` and `reference::combinations::TABLE`
-//! both ways: a combination of the solver that nothing runs, and a row that no combination has,
-//! fail it (ADR-0042, point 1). A test that runs a combination fails if the list does not have
-//! it. A line of the list that no test runs is not caught: the failure that asks for the line
-//! asks for its test too.
+//! both ways: an entry of `COMBINATIONS` that has no line in the list, and a row that no line
+//! has, fail it (ADR-0042, point 1). A test that runs a combination fails if the list does not
+//! have it. A line of the list that no test runs is not caught: the failure that asks for a
+//! missing line asks for its test too.
 
 use core::any;
 use core::marker::PhantomData;
@@ -393,7 +393,11 @@ fn combinations_listed() -> [Listed; 1] {
         boundaries: "periodic",
     };
     let entries = [listed::<AdvectionDonorCellLlf>(donor_cell_llf)];
-    assert_eq!(entries.len(), COMBINATIONS.len(), "one line per combination of the solver");
+    for (index, entry) in entries.iter().enumerate() {
+        let repeated =
+            entries.iter().take(index).any(|earlier| earlier.type_name == entry.type_name);
+        assert!(!repeated, "`{}` has one line in the list", entry.type_name);
+    }
     entries
 }
 
