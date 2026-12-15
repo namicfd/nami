@@ -205,7 +205,8 @@ struct Sequence {
     too_deep: Option<(Span, u32)>,
     /// The last token tree was a brace group, which ends the run unless what follows goes on.
     after_brace: bool,
-    /// The last token tree was a `#`, whose attribute a `!` and a bracket group continue.
+    /// The last token tree was a `#`, or the `!` after a `#` that starts the run, so that a
+    /// bracket group continues the attribute.
     after_hash: bool,
     /// The last token tree was a punctuation mark joined to the next one, as `-` is in `->`.
     joint: Option<char>,
