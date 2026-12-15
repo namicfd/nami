@@ -1,117 +1,117 @@
-# ADR-20261211-1515: What backs per-face checks in release builds
+# ADR-20261211-1515: The coordinates' per-cell checks have a per-row backstop in every build
 
 - Date: 2026-12-11
 - Deciders: maintainer
-- Amends: ADR-0004 (Consequences, what covers the per-cell checks in production)
-- Summary: The per-face and per-cell checks of the kernels are `debug_assert!`, so they do not
-  run in the `release` profile. There, their finiteness checks and the Riemann solver's checks
-  on the wave-speed bounds are backed by assertions once per row (ADR-20261215-1518), not by
-  the per-block backstop. The coordinates' per-cell positivity checks are not: in `release`,
-  only the first cell of each row is asserted to have a positive volume and low-face area. No
-  code changes, but this narrows what ADR-0004 promised for `release` (Consequences).
+- Applies: ADR-20261215-1518 (point 1) to the coordinates' per-cell checks
+- Summary: The coordinates' per-cell checks in the update's loop, that each cell's face areas
+  and Δt/V (or Cartesian's Δt/Δx) are positive and finite, stay `debug_assert!` and are also
+  folded without a branch into a flag that the update asserts once per row in every build, as
+  ADR-20261215-1518 asks of every per-face check and as LLF does for its checks on the
+  wave-speed bounds. So every per-face and per-cell check of the kernels has a per-row
+  backstop in `release`, and ADR-0004's per-pencil backstop holds as written.
 
 ## Context
 
-Since ADR-20261129-1613, an ADR on `main` changes only through a new ADR. Issue #827 found two
-sentences that say the per-block backstop backs the per-face and per-cell checks in release
-builds. ADR-0043, under Consequences, said: "Per-face checks must be `debug_assert!`
-(ADR-0004), backed by the per-block backstop". ADR-20261215-1518 has since replaced that
-sentence: each per-face check is also asserted once per row in every build, by a check of the
-row's values that covers it or through a flag per face, and the per-block backstop stays. So
-ADR-0043 needs nothing more here. ADR-0004, under Consequences, still says the same of the
-per-cell checks in other words: they are "the per-cell checks, which the per-pencil backstop
-still covers in production, just more coarsely". The code does otherwise.
+Issue #827 found that ADR-0043 and the m0-advection plan said that the per-block backstop backs
+the per-face and per-cell checks in release builds. The per-block backstop in
+`crates/solver/src/time_loop.rs` checks the state at the start of each step: the initial
+conditions in `Solver::init`, the checkpoint that `Solver::restore` sets, and at the start of
+every step (`Solver::step`) the state it reads, which from the second step on is the previous
+step's output. It checks only that values are finite, and never what a step writes before the
+next step reads it.
 
-- **The profiles.** `Cargo.toml` sets `debug-assertions = false` in `[profile.release]` and
-  `debug-assertions = true` in `[profile.release-checked]`, which inherits from `release`
-  (ADR-0004). So every `debug_assert!` runs in `dev`, `test` and `release-checked` builds, and
-  none runs in `release`.
-- **What runs in `release`, per row.** `DonorCell::faces_along_row` and `faces_across_rows`
-  (`crates/kernels/src/reconstruct.rs`) assert that the face states they write are finite,
-  `combine_registers` (`crates/kernels/src/integrator.rs`) that S1 and S2 are, and `update_row`
-  (`crates/kernels/src/update.rs`) that the new state is, each with `assert!` once it has
-  written the row. The update's flux constructors, `FaceFluxes::along_row` and `across_rows`,
-  assert that the fluxes they read are finite (#834). The face loops of
-  `crates/solver/src/time_loop.rs` assert, once per row, the flag into which LLF folds its
-  checks on the fan's bounds: finite, ordered, and bounding each state's signal speed
-  (ADR-20261215-1518). `update_row` also asserts, once per row, that Δt is positive and finite
-  and that the row's first cell has a positive volume and a positive area on its low face.
-- **What has no per-row counterpart in `release`.** The per-cell positivity checks of
-  `crates/kernels/src/coordinates.rs`: that each cell's face areas and Δt/V are positive (the
-  default `Coordinates::flux_change`), and that Δt/Δx is positive (`Cartesian`'s). They are
-  covered in `release` for `Cartesian`, the only coordinates outside tests: its face area is 1
-  and its volume the same in every cell, so `update_row`'s assertions on Δt and the row's first
-  cell, with `Cartesian::new`'s on the spacing, leave out only a Δt/Δx that underflows to zero.
-  Coordinates whose areas or volumes vary from cell to cell would have only the first cell of
-  each row checked in `release`, and only that its volume and its low face's area are positive.
-- **The per-block backstop** in `crates/solver/src/time_loop.rs` checks the state at the
-  start of each step and nowhere else: the initial conditions in `Solver::init`, the checkpoint
-  that `Solver::restore` sets, and at the start of every step (`Solver::step`) the state it
-  reads, which from the second step on is the previous step's output. The state that a
-  run ends with, after its last step, is checked by no backstop. The kernels' per-row assertions
-  cover every value a step writes, so there is no backstop after the stages; the module doc says
-  why.
+ADR-20261215-1518 has since replaced ADR-0043's sentence: each per-face check is also asserted
+once per row in every build, by a check of the row's values that covers it or through a flag
+per face, folded without a branch. LLF folds its checks on the fan into such a flag (#832).
+
+That left the coordinates' per-cell checks, in `crates/kernels/src/coordinates.rs`. The default
+`Coordinates::flux_change` checks that each cell's two face areas and Δt/V are positive and
+finite, and `Cartesian`'s that Δt/Δx is. They were `debug_assert!` only. In `release`,
+`update_row` asserted only that Δt is positive and finite and that the row's first cell has a
+positive volume and a positive area on its low face. The finiteness of a step's values was
+covered by the kernels' per-row assertions, but their positivity was not: a Δt/V or a Δt/Δx
+that underflows to zero, or coordinates whose areas or volumes vary from cell to cell, passed
+every check in `release`. ADR-0004 says the per-pencil backstop covers the per-cell checks in
+production. Its table gives "all finite and density > 0" over the pencil as the example; the
+coordinates' positivity had no such backstop. An earlier draft of this ADR proposed to narrow
+ADR-0004 to match. The code owner ruled on this pull request, 2026-12-16, to keep the checks on
+in every build instead, folded into a flag asserted once per row, as ADR-20261215-1518 requires.
 
 ## Decision
 
-1. **ADR-0004, Consequences, first item.** Read "except for the per-cell checks, which the
-   per-pencil backstop still covers in production, just more coarsely" as "except for the
-   per-cell checks. In production, their finiteness checks are covered more coarsely, by the
-   kernels' assertions once per row that every row they write is finite. The per-cell
-   positivity checks of the coordinates are not covered: of each row, only the first cell's
-   volume and low-face area are asserted positive, with Δt. The per-block backstop checks the
-   state at the start of each step, not what a step writes". The rest of ADR-0004 stands.
+1. **The coordinates' per-cell checks are such checks** (ADR-20261215-1518, point 1).
+   `Coordinates::flux_change` returns a `CheckedChange`: the change, and a flag computed
+   without a branch (`&` on `bool`s) that holds when each value it checks is positive and
+   finite. For the default form these are both face areas and Δt/V; for `Cartesian`'s, Δt/Δx.
+   Its `debug_assert!`s stay, so a checked build still names the check that failed.
+2. **The update asserts the flags once per row.** `update_row` folds the cells' flags with `&`
+   and asserts the result after its loop, in every build, with a message that names the sweep
+   and the row's first cell, and says that `release-checked` names the check.
+3. **ADR-0004 stands as written.** With point 2, the per-cell checks of the kernels are covered
+   in production by assertions once per row, the per-pencil backstop of ADR-0004: the kernels'
+   per-row finiteness assertions (`reduce::all_finite`), and the flags of ADR-20261215-1518 and
+   of this ADR.
 
 ## Enforcement
 
-- The profiles: `[profile.release]` and `[profile.release-checked]` in `Cargo.toml`.
-- The per-row assertions: the `assert!(all_finite(..))` calls of `reconstruct.rs`,
-  `integrator.rs` and `update.rs` in `crates/kernels/src/`, and the tests that pin each of them.
-  Tidy's `kernel-shape` rule requires a function in `crates/kernels` with a float output
-  (`&mut [f64]` and the like) to assert `all_finite` on it after its last loop, within the
-  known limits written in its row of `xtask/src/tidy/registry.rs`, so a new row kernel gets its
-  assertion there and in review.
-- The flags: as ADR-20261215-1518's Enforcement says.
-- Tidy's `debug-assert-placement` rule keeps `debug_assert!` inside `kernels`.
+- The type: `Coordinates::flux_change` returns a `CheckedChange`, the change with its flag, so
+  the update cannot get the change without it. The `#[must_use]` on `CheckedChange` warns only
+  when the whole value is dropped, not when a caller reads the change and ignores the flag:
+  that a new caller asserts the flag is a review item, as in ADR-20261215-1518.
+- Tests: `crates/kernels/src/coordinates.rs` shows that the flag is false for each value the
+  `debug_assert!`s reject (zero, negative, NaN, infinite) and true for good values, and that
+  both forms of `flux_change` return a true flag and the expected change. The false cases call
+  the flag's function, `all_positive_and_finite`, directly, since in the builds that tests run
+  in the `debug_assert!`s fire first. `crates/kernels/src/update.rs` shows that a false flag in
+  any cell of a row stops the row at the update's assertion, and that true flags update as
+  Cartesian's coordinates do, bit for bit.
+- Review: that a new per-cell check of the coordinates is folded into the flag, and the fold
+  has no branch. No mechanical check reads that.
 
 ## Consequences
 
-- This narrows what ADR-0004 promised for `release`. These checks lose the release backing
-  that it states:
-  - the per-cell positivity checks of face areas and Δt/V in the default `flux_change`
-    (`crates/kernels/src/coordinates.rs`), in every cell of a row, except the first cell's
-    volume and low-face area;
-  - `Cartesian::flux_change`'s check that Δt/Δx is positive, which nothing in `release`
-    replaces when Δt/Δx underflows to zero.
-
-  So in `release` the positivity of the areas and volumes is asserted only for the first cell
-  of each row. It records what the code already does: no code changes. It is proposed to the
-  maintainer as policy, who decides it by approving this ADR.
-- The same pull request corrects the same claim in the m0-advection plan and in the module docs
-  of `crates/kernels/src/system.rs` and `crates/solver/src/time_loop.rs`.
+- A cell whose area, volume or time step fails its checks stops a `release` run at the row
+  that has it, with a message that names the sweep and the row, not the cell or the check. A
+  checked build (`release-checked`) names the check.
+- The update does the checks' comparisons in `release` too. On M0's advection the step took
+  about 1.6% longer along x, and no longer along y or z (Evidence).
+- The flag changes no arithmetic of the change, so no output bit changes.
+- The same pull request corrects the claim of #827 in the m0-advection plan and in the module
+  docs of `crates/kernels/src/system.rs` and `crates/solver/src/time_loop.rs`.
 
 ## Alternatives considered
 
-- **Leave ADR-0004 as it is.** It would point readers at a backstop that never checks a step's
-  output within that step, after its stages, and imply that every per-cell check is backed in
-  `release`.
-- **Keep the coordinates' positivity checks on in `release`, asserted once per row,** as
-  ADR-20261215-1518 does for LLF's bound checks on the code owner's ruling on #832: fold each
-  cell's checks into a flag with `&`, without a branch, and assert it after the update's loop.
-  The layout prototype measured that form, configuration E, on the per-face square-root
-  checks of an HLLC solver on 3D Euler: 3.6 to 5% of a step for structure of arrays
-  (`docs/research/layout-prototype.md`). On M0's advection, ADR-20261215-1518's flag cost
-  about 4% of a step along x. For the coordinates it is not measured; it would be a few
-  comparisons per cell in the update's loop. It is not chosen here because
-  in M0 it would buy almost nothing: for `Cartesian`, the only coordinates outside tests, the
-  per-row assertions above already cover every cell, except a Δt/Δx that underflows to zero.
-  It is a code change that the coordinates whose areas or volumes vary from cell to cell can
-  make when they are added. The maintainer may choose it instead.
+- **Narrow ADR-0004 to record that the coordinates' positivity is checked only for the first
+  cell of each row in `release`.** This was the earlier draft of this ADR. The code owner
+  rejected it, as for the wave-speed bounds in #832.
+- **`assert!` per cell.** Rejected for the reason ADR-20261215-1518 gives: an early exit in the
+  update's loop stops vectorisation, which ADR-0043 rests on.
+- **Check the areas and volumes once per row, outside the loop.** It would cover only
+  coordinates whose areas and volumes are the same in every cell, and the per-cell values
+  would be computed twice.
 
 ## Evidence
 
-- Issue #827, and the module doc of `crates/solver/src/time_loop.rs`, "What catches a value
-  that is not finite".
-- The CI review of pull request #830, thread r4889609926, which found the checks that had no
-  counterpart in `release`; #832 (ADR-20261215-1518) and #834 have since given the wave-speed
-  bounds and the fluxes theirs.
+- Issue #827, and the code owner's ruling on this pull request, 2026-12-16.
+- ADR-20261215-1518, and its Evidence: on M0's advection its flag cost about 4% of a step along
+  x and nothing measurable along z.
+- This pull request timed the `advection` example in `release`, built from `main` (39dc260c)
+  and from the pull request, as ADR-20261215-1518's pull request did: 65,536 cells along one
+  axis, `courant = 0.8`, `end = 0.005`, output only at the start and the end, and diagnostics
+  only after the last step; each repetition runs both binaries, alternating which goes first, pinned to one core
+  with `taskset -c 2`, under `nice -n 19` and the host's heavy-build lock; user CPU time. The
+  host is shared (load average 1 to 6 on 32 cores), so this gives the median and range of the
+  per-repetition ratios, branch over main, and the ratio of the fastest runs, over 15
+  repetitions per sweep:
+  - x, one row of 65,536 cells: median 1.016 (1.010 to 1.198), fastest 1.018;
+  - y, 65,536 rows of one cell: median 0.988 (0.978 to 0.991), fastest 0.984;
+  - z, 65,536 rows of one cell: median 0.997 (0.904 to 1.168), fastest 0.988.
+
+  Along x, where the flag's comparisons run per cell in one long row, the cost is about 1.6%.
+  Along y and z, where the update's loop runs over one cell per row and the assertion once per
+  cell, it is not measurable. The branch was about 1% faster along y in every repetition, which
+  the change does not explain; code layout is the likelier cause.
+
+  The outputs of `main` and of the pull request are the same from byte 813 on. Before it, the
+  header differs only in the commit, the tree state and the output directory path, and in the
+  length of the configuration that holds the path.
