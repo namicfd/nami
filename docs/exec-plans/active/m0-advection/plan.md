@@ -61,11 +61,15 @@ benchmark. M0 sets no speed target; the Athena++ comparison starts with Euler (M
 - ADR-0002: indices and counts are `u32` newtypes.
 - ADR-0003, as amended by ADR-0043: `kernels` is `no_std` without `alloc`; data access through row
   stencils, named state structs and typed gathers; no raw indexing.
-- ADR-0004 and ADR-0043: assertions. Per-face and per-cell checks inside hot loops are
-  `debug_assert!`, and the per-block backstop is the release-build guarantee. The layout prototype
-  (`docs/research/layout-prototype.md`) measured checks that stay on in release, deferred per row;
-  if an ADR adopts them, the task that implements that ADR changes the M0 kernels. Until then the
-  kernel tasks follow the accepted rule.
+- ADR-0004, as amended by ADR-20261211-1515, and ADR-0043, as amended by ADR-20261215-1518:
+  assertions. Per-face and per-cell checks inside hot loops are `debug_assert!`, so they do not
+  run in the `release` profile. There, they are backed by assertions once per row, in every
+  build: each kernel that writes a row of face states or state asserts that the row is finite,
+  the update asserts that the rows of fluxes it reads are finite, and the LLF flux folds its
+  checks on the fan's bounds (finite, ordered, and bounding each state's signal speed) into a
+  flag that the face loop asserts once per row (ADR-20261215-1518). The per-cell positivity checks of the coordinates have only the update's
+  once-per-row assertions on Δt and the row's first cell. The per-block backstop checks the
+  state that comes from outside a step (the `m0-time-loop` task below).
 - ADR-0005: determinism.
 - ADR-0007 and ADR-0042: references.
 - ADR-0037: extension points; ADR-0038: blocks, pools, phases; ADR-0041: configuration, output,
