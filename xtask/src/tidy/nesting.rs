@@ -93,7 +93,8 @@ pub(crate) fn parse_tokens(tokens: TokenStream) -> syn::Result<syn::File> {
 fn bounded(stream: TokenStream, text: &str) -> syn::Result<()> {
     // The length of the text bounds the steps of the walk, not the depth, which
     // [`NESTING_MAX`] bounds: the walk ends within `3 * bytes + 1` steps ([`nesting`]), so a
-    // larger bound is never reached.
+    // larger bound is never reached. So gamma's `expr.increment` mutant of the line below, which
+    // passes `text.len() + 1` for `text.len()`, cannot be killed:
     // #[gamma::skip(expr.increment, reason = "`text.len() + 1` only raises the walk's bound")]
     let (depth, too_deep) = nesting(stream, text.len());
     if let Some((start, run)) = too_deep {
