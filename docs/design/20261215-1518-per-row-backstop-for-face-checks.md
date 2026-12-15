@@ -37,9 +37,11 @@ ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
 
 ## Enforcement
 
-- The type: `RiemannSolver::flux` returns a `CheckedFlux`, the flux with its flag, marked
-  `#[must_use]`, and the solver's face loops assert the folded flag after each row
-  (`crates/solver/src/time_loop.rs`).
+- The type: `RiemannSolver::flux` returns a `CheckedFlux`, the flux with its flag, so a caller
+  cannot get the flux without it. The solver's face loops assert the folded flag after each row
+  (`crates/solver/src/time_loop.rs`). The `#[must_use]` on `CheckedFlux` warns only when the
+  whole value is dropped, not when a caller reads the flux and ignores the flag: that a new
+  caller asserts the flag is a review item.
 - Tests: `crates/kernels/src/riemann.rs` shows that LLF's flag is false for each wrong bound and
   true for right ones, and `crates/solver/src/time_loop.rs` that a false flag stops the run at
   the row's assertion, along a row and across rows, and that true flags step as LLF does.
