@@ -444,9 +444,12 @@ pub const RULES: &[Rule] = &[
                   `COMBINATIONS` names `T`, so that the advection reference test checks every \
                   combination of the solver against `reference::combinations::TABLE`.",
         detail: "Reads the `impl` blocks of the files under `crates/<crate>/src` at any depth, \
-                 but those of a `#[cfg(test)]` module or with a `#[cfg(test)]` of their own, \
-                 and takes as one of `Combination` an `impl` whose trait path ends in \
-                 `Combination`, however it is written (`problem::Combination`). It reads \
+                 but those of a `#[cfg(test)]` module written in the same file or with a \
+                 `#[cfg(test)]` of their own; a test module in a file of its own \
+                 (`#[cfg(test)] mod tests;`) holds no such attribute, so its file is read and an \
+                 `impl` there is reported. It takes as one of `Combination` an `impl` whose \
+                 trait path ends in `Combination`, however it is written \
+                 (`problem::Combination`). It reads \
                  `COMBINATIONS` as the string literals of the array, or of the reference to an \
                  array, of a top-level constant of that name in `problem.rs` without a \
                  `#[cfg(test)]`, and compares each with the last segment of the `impl`'s type; \
