@@ -11,8 +11,19 @@
 //! boundary. In release builds, where the solver's `debug_assert!`s are off, the row's assertion
 //! of the flags and the update's check of the fluxes still stop the run.
 //!
-//! The local Lax-Friedrichs (LLF, or Rusanov) flux is implemented once, for every system with
-//! wave-speed bounds (ADR-0037, point 2).
+//! The local Lax-Friedrichs (LLF, or Rusanov) flux and the HLLE flux are each implemented once,
+//! for every system with wave-speed bounds (ADR-0037, point 2).
+//!
+//! # Known limit of the checks on the fan
+//!
+//! Both solvers check the system's bounds on the fan against each side's `signal_speed_max`,
+//! and that is a magnitude per state: they check that max(|lower|, |upper|) is at least it. LLF
+//! uses only that magnitude, so the check covers what it uses. HLLE uses each signed bound, and
+//! the check cannot see a bound that is too narrow on one side only: a fan of [−3, 5] reported
+//! as [−1, 5] passes, though HLLE then uses b⁻ = −1 and adds too little dissipation. M0b's only
+//! system, linear advection, reports exact bounds, so the limit is not reachable there. M1's
+//! plan, with the first estimated bounds, adds a signed range per state to `WaveSpeedBounds` and
+//! checks the bounds against it (the M0b plan, Rules that bite).
 
 use crate::math;
 use crate::system::{EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds};
@@ -39,8 +50,9 @@ pub trait RiemannSolver<E: EquationSystem> {
 pub struct CheckedFlux<Conserved> {
     /// The numerical flux along the face normal.
     pub flux: Conserved,
-    /// True when the solver's checks on the Riemann fan held at the face. For LLF: both bounds
-    /// finite and ordered, and the LLF speed at least each side's `signal_speed_max`. The
+    /// True when the solver's checks on the Riemann fan held at the face. For LLF and HLLE:
+    /// both bounds finite and ordered, and the larger magnitude of the bounds at least each
+    /// side's `signal_speed_max`. The
     /// flux's own finiteness is not in it: the update asserts that once per row
     /// (`crate::update`).
     pub checks_pass: bool,
@@ -118,16 +130,112 @@ fn flux_flagged<E: WaveSpeedBounds>(
     let state_left = E::conserved_from_primitive(left, parameters);
     let state_right = E::conserved_from_primitive(right, parameters);
     let flux = (flux_left + flux_right) * 0.5 - (state_right - state_left) * (0.5 * speed);
+    CheckedFlux { flux, checks_pass: fan_checks::<E>(speeds, speed, sides, parameters) }
+}
+
+/// The checks on the fan that LLF and HLLE fold into their flag, without a branch
+/// (ADR-20261215-1518): the bounds `speeds` are finite and ordered, and `speed`, the larger
+/// magnitude of the bounds, is at least the signal speed of the state on each of the `sides`.
+fn fan_checks<E: WaveSpeedBounds>(
+    speeds: SignalSpeeds,
+    speed: f64,
+    sides: Sides<E::Primitive>,
+    parameters: &E::Parameters,
+) -> bool {
+    debug_assert!(speed.is_finite(), "the speed checked is finite: `math::max` asserts it");
+    debug_assert!(speed >= 0.0, "the speed checked is a magnitude, so it is not negative");
     let finite = speeds.lower.is_finite() & speeds.upper.is_finite();
     let ordered = speeds.lower <= speeds.upper;
-    let bounds_left = speed >= E::signal_speed_max(left, parameters);
-    let bounds_right = speed >= E::signal_speed_max(right, parameters);
-    CheckedFlux { flux, checks_pass: finite & ordered & bounds_left & bounds_right }
+    let bounds_left = speed >= E::signal_speed_max(sides.left, parameters);
+    let bounds_right = speed >= E::signal_speed_max(sides.right, parameters);
+    finite & ordered & bounds_left & bounds_right
+}
+
+/// The HLLE flux (Einfeldt 1988; Toro, *Riemann Solvers and Numerical Methods for Fluid
+/// Dynamics*, § 10.3).
+///
+/// With b⁺ = max(upper, 0) and b⁻ = min(lower, 0), where upper and lower are the system's
+/// bounds on the fan, it is
+/// `F = (b⁺ f(U_l) − b⁻ f(U_r) + b⁺ b⁻ (U_r − U_l)) / (b⁺ − b⁻)`, where f is the physical flux
+/// along the face normal. It is computed as `f(U_l) w_l + f(U_r) w_r + (U_r − U_l) w_j`, with
+/// the weights `w_l = b⁺ / (b⁺ − b⁻)`, `w_r = −b⁻ / (b⁺ − b⁻)` and `w_j = b⁺ b⁻ / (b⁺ − b⁻)`,
+/// since a conserved state can be scaled but not divided.
+///
+/// b⁺ ≥ 0 ≥ b⁻, so b⁺ − b⁻ is 0 only when both are 0, a fan that does not move, such as
+/// Burgers at rest. The flux is then `½ (f(U_l) + f(U_r))`, the weights ½, ½ and 0, not 0/0.
+///
+/// The flux is consistent, F(U, U) = f(U) up to round-off, and antisymmetric under mirroring
+/// bit for bit: mirroring maps b⁺ to −b⁻ and b⁻ to −b⁺, so it swaps `w_l` and `w_r` and keeps
+/// `w_j`. For linear advection, where both bounds are a·n, one of `w_l` and `w_r` is 1, the
+/// other and `w_j` are 0, and the flux is the upwind flux exactly.
+#[derive(Clone, Copy, Debug)]
+pub struct Hlle;
+
+impl<E: WaveSpeedBounds> RiemannSolver<E> for Hlle {
+    fn flux(
+        left: E::Primitive,
+        right: E::Primitive,
+        parameters: &E::Parameters,
+    ) -> CheckedFlux<E::Conserved> {
+        let speeds = E::signal_speeds(left, right, parameters);
+        debug_assert!(speeds.lower.is_finite(), "the fan's lower bound must be finite");
+        debug_assert!(speeds.upper.is_finite(), "the fan's upper bound must be finite");
+        debug_assert!(speeds.lower <= speeds.upper, "the fan's bounds must be ordered");
+        let speed = math::max(speeds.lower.abs(), speeds.upper.abs());
+        debug_assert!(
+            speed >= E::signal_speed_max(left, parameters),
+            "the HLLE bounds must bound the left state's signal speed",
+        );
+        debug_assert!(
+            speed >= E::signal_speed_max(right, parameters),
+            "the HLLE bounds must bound the right state's signal speed",
+        );
+        let face = hlle_flagged::<E>(speeds, Sides { left, right }, parameters);
+        debug_assert!(
+            face.flux.is_finite(),
+            "the HLLE flux must be finite; NaN is always a bug (ADR-0005)"
+        );
+        face
+    }
+}
+
+/// The HLLE flux between the states on both `sides` for the bounds `speeds`, and the flag that
+/// [`Hlle::flux`] returns with it, from [`fan_checks`].
+///
+/// It has no `debug_assert!` on the fan, so that a test can see the flag false; `flux` asserts
+/// those checks first, per face, in checked builds. A bound that is not finite stops it in every
+/// build, in `math::max` or `math::min`. The choice of the weights for a fan that does not move
+/// is a select between two values, not an exit from the face loop.
+fn hlle_flagged<E: WaveSpeedBounds>(
+    speeds: SignalSpeeds,
+    sides: Sides<E::Primitive>,
+    parameters: &E::Parameters,
+) -> CheckedFlux<E::Conserved> {
+    let upper = math::max(speeds.upper, 0.0);
+    let lower = math::min(speeds.lower, 0.0);
+    let width = upper - lower;
+    debug_assert!(width >= 0.0, "b⁺ ≥ 0 ≥ b⁻, so the width of the fan is not negative");
+    let moving = width > 0.0;
+    let weight_left = if moving { upper / width } else { 0.5 };
+    let weight_right = if moving { -lower / width } else { 0.5 };
+    let weight_jump = if moving { upper * lower / width } else { 0.0 };
+    debug_assert!(weight_jump <= 0.0, "b⁺ b⁻ ≤ 0, so the jump's weight adds dissipation");
+    let Sides { left, right } = sides;
+    let flux_left = E::flux_physical(left, parameters);
+    let flux_right = E::flux_physical(right, parameters);
+    let state_left = E::conserved_from_primitive(left, parameters);
+    let state_right = E::conserved_from_primitive(right, parameters);
+    let flux = (flux_left * weight_left + flux_right * weight_right)
+        + (state_right - state_left) * weight_jump;
+    let speed = math::max(speeds.lower.abs(), speeds.upper.abs());
+    CheckedFlux { flux, checks_pass: fan_checks::<E>(speeds, speed, sides, parameters) }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LocalLaxFriedrichs, RiemannSolver, Sides, flux_flagged};
+    use super::{
+        CheckedFlux, Hlle, LocalLaxFriedrichs, RiemannSolver, Sides, flux_flagged, hlle_flagged,
+    };
     use crate::advection::{Advection, AdvectionParameters, Scalar};
     use crate::system::{Direction, EquationSystem, FaceFrame, SignalSpeeds, WaveSpeedBounds};
 
@@ -480,5 +588,220 @@ mod tests {
     fn an_overflowing_flux_is_rejected() {
         let flux = llf(Face { left: f64::MAX, right: f64::MAX }, 1.0);
         unreachable!("LLF must panic, not return {flux}");
+    }
+
+    /// The HLLE flux of advection along x at `speed` between the states of `face`.
+    fn hlle(face: Face, speed: f64) -> f64 {
+        let flux = <Hlle as RiemannSolver<Advection>>::flux(
+            Scalar { value: face.left },
+            Scalar { value: face.right },
+            &along_x(speed),
+        );
+        assert!(flux.checks_pass, "advection's exact bounds pass HLLE's checks");
+        flux.flux.value
+    }
+
+    /// The HLLE flux and flag of [`Misreported`] between the states of `face`, with velocity
+    /// `speed` along the normal and the fan's bounds reported as `speeds`.
+    fn misreported_hlle(face: Face, speed: f64, speeds: SignalSpeeds) -> CheckedFlux<Scalar> {
+        let parameters = MisreportedParameters { advection: along_x(speed), speeds };
+        <Hlle as RiemannSolver<Misreported>>::flux(
+            Scalar { value: face.left },
+            Scalar { value: face.right },
+            &parameters,
+        )
+    }
+
+    /// What `hlle_flagged`, which has no `debug_assert!` on the fan, returns for the same data as
+    /// [`misreported_hlle`]: `Hlle::flux` returns it as it is when its `debug_assert!`s pass.
+    fn misreported_hlle_flagged(
+        face: Face,
+        speed: f64,
+        speeds: SignalSpeeds,
+    ) -> CheckedFlux<Scalar> {
+        let parameters = MisreportedParameters { advection: along_x(speed), speeds };
+        let sides =
+            Sides { left: Scalar { value: face.left }, right: Scalar { value: face.right } };
+        hlle_flagged::<Misreported>(speeds, sides, &parameters)
+    }
+
+    // Goal: consistency. With equal states on both sides, HLLE gives the physical flux bitwise:
+    // for advection in every direction and for both signs of the speed, where one weight is 1
+    // and the other 0, and for the distinct bounds [−1, 3] of `Misreported`, where the weights
+    // ¾ and ¼ and the products below are dyadic and so exact. The jump's term is a zero there.
+    #[test]
+    fn hlle_is_consistent_with_the_physical_flux() {
+        let velocity = [0.3, -1.7, 2.9];
+        for direction in Direction::ALL {
+            let parameters = AdvectionParameters { velocity }.to_face_frame(direction);
+            for value in [0.1, -2.5, 1.0e10] {
+                let state = Scalar { value };
+                let flux = <Hlle as RiemannSolver<Advection>>::flux(state, state, &parameters);
+                let physical = Advection::flux_physical(state, &parameters);
+                assert!(flux.checks_pass, "{direction:?}, {value}: advection's exact bounds");
+                assert_eq!(
+                    flux.flux.value.to_bits(),
+                    physical.value.to_bits(),
+                    "{direction:?}, {value}"
+                );
+            }
+        }
+        let distinct = SignalSpeeds { lower: -1.0, upper: 3.0 };
+        for (value, speed) in [(2.0, 0.5), (1.5, 0.5), (-3.0, -0.75)] {
+            let face = misreported_hlle(Face { left: value, right: value }, speed, distinct);
+            assert!(face.checks_pass, "{value}, {speed}: the bounds reach the signal speed");
+            let physical = (speed * value).to_bits();
+            assert_eq!(face.flux.value.to_bits(), physical, "{value}, {speed}: [−1, 3]");
+        }
+    }
+
+    // Goal: for linear advection HLLE is the upwind flux, a·n times the state on the side the
+    // wave comes from. Its weights are then exactly 1 and 0, so the identity is bitwise even
+    // on data that round, such as the last pair.
+    #[test]
+    fn hlle_for_advection_is_upwind_to_round_off() {
+        let pairs = [(0.375, 1.25), (-3.0, 5.5), (2.0, 2.0), (0.0, -0.625), (0.1, 0.7)];
+        for (left, right) in pairs {
+            for speed in [0.75, 2.0, 0.45] {
+                let rightward = hlle(Face { left, right }, speed);
+                let leftward = hlle(Face { left, right }, -speed);
+                assert_eq!(rightward.to_bits(), (speed * left).to_bits(), "a > 0 takes the left");
+                assert_eq!(leftward.to_bits(), (-speed * right).to_bits(), "a < 0 takes the right");
+            }
+        }
+    }
+
+    // Goal: mirror symmetry, bit for bit: F(u_l, u_r; a, [l, u]) = −F(u_r, u_l; −a, [−u, −l]).
+    // Mirroring swaps the weights w_l and w_r and keeps w_j and the width of the fan, so every
+    // term changes sign exactly. The data round, and the bounds of `Misreported` are distinct,
+    // one-sided or straddling zero, so the b⁺ b⁻ term is exercised. A flux of exactly zero would
+    // be the one exception, +0 against −0, and no case here gives one.
+    #[test]
+    fn hlle_is_antisymmetric_under_mirroring() {
+        let pairs = [(0.1, 0.7), (-0.3, 0.2), (0.3, 0.3), (-0.65, -0.15)];
+        for (left, right) in pairs {
+            for speed in [0.45, -1.1] {
+                let flux = hlle(Face { left, right }, speed);
+                let mirrored = hlle(Face { left: right, right: left }, -speed);
+                assert_eq!(flux.to_bits(), (-mirrored).to_bits(), "{left}, {right}, {speed}");
+                assert_hlle_mirrors(Face { left, right }, speed);
+            }
+        }
+    }
+
+    /// Asserts that HLLE on [`Misreported`] between the states of `face`, at velocity `speed`,
+    /// is minus its flux on the mirrored problem, bit for bit, for each of a few fans: distinct,
+    /// straddling zero or one-sided.
+    fn assert_hlle_mirrors(face: Face, speed: f64) {
+        let fans = [(-0.7, 1.3), (-2.9, 0.45), (0.3, 1.1), (-1.9, -0.2)];
+        let mirror = Face { left: face.right, right: face.left };
+        for (lower, upper) in fans {
+            let speeds = SignalSpeeds { lower, upper };
+            let reflected = SignalSpeeds { lower: -upper, upper: -lower };
+            let direct = misreported_hlle(face, speed, speeds);
+            let image = misreported_hlle(mirror, -speed, reflected);
+            assert!(direct.checks_pass & image.checks_pass, "{speeds:?}: the bounds hold");
+            let (flux, mirrored) = (direct.flux.value, image.flux.value);
+            assert_eq!(flux.to_bits(), (-mirrored).to_bits(), "{speed}, {speeds:?}");
+        }
+    }
+
+    // Goal: the formula, by hand, on distinct bounds, where the b⁺ b⁻ term is not zero, and on
+    // one-sided fans, where HLLE takes one side's physical flux. States 0.5 and 1: at a = 2 the
+    // physical fluxes are 1 and 2, at a = −2 they are −1 and −2. The data are dyadic, so the
+    // expected fluxes are exact:
+    // - [−1, 3], a = 2: (3 · 1 + 1 · 2 − 3 · 0.5) / 4 = 0.875;
+    // - [−3, 1], a = −2: (1 · (−1) − 3 · 2 − 3 · 0.5) / 4 = −2.125;
+    // - [2, 5], a = 2: b⁻ = 0, so F = f(U_l) = 1;
+    // - [−5, −2], a = −2: b⁺ = 0, so F = f(U_r) = −2.
+    #[test]
+    fn hlle_matches_hand_computed_values_for_distinct_bounds() {
+        let face = Face { left: 0.5, right: 1.0 };
+        let cases = [
+            (SignalSpeeds { lower: -1.0, upper: 3.0 }, 2.0, 0.875),
+            (SignalSpeeds { lower: -3.0, upper: 1.0 }, -2.0, -2.125),
+            (SignalSpeeds { lower: 2.0, upper: 5.0 }, 2.0, 1.0),
+            (SignalSpeeds { lower: -5.0, upper: -2.0 }, -2.0, -2.0),
+        ];
+        for (speeds, speed, expected) in cases {
+            let flux = misreported_hlle(face, speed, speeds);
+            assert!(flux.checks_pass, "{speeds:?}: the bounds reach both signal speeds");
+            assert_eq!(flux.flux.value.to_bits(), f64::to_bits(expected), "{speeds:?}");
+        }
+    }
+
+    // Goal: the flag that the row asserts in every build (ADR-20261215-1518) is false for each
+    // wrong bound that HLLE's `debug_assert!`s reject: bounds whose larger magnitude is below
+    // the left or the right state's signal speed, and bounds in the wrong order. It comes from
+    // `hlle_flagged`, since in a checked build the `debug_assert!`s fire first. For right bounds
+    // the flag is true, and there `Hlle::flux` returns `hlle_flagged`'s flux and flag bit for
+    // bit. A bound that is not finite stops HLLE in every build, in `math::max`.
+    #[test]
+    fn understated_hlle_bounds_trip_the_row_backstop() {
+        let symmetric = SignalSpeeds { lower: -4.0, upper: 4.0 };
+        let level = Face { left: 1.0, right: 1.0 };
+        let wrong = [
+            (Face { left: 3.0, right: 1.0 }, symmetric, "below the left state's bound"),
+            (Face { left: 1.0, right: 3.0 }, symmetric, "below the right state's bound"),
+            (level, SignalSpeeds { lower: 3.0, upper: 2.0 }, "bounds in the wrong order"),
+            (level, SignalSpeeds { lower: -1.0, upper: 1.5 }, "both magnitudes too small"),
+        ];
+        for (face, speeds, case) in wrong {
+            let flagged = misreported_hlle_flagged(face, 2.0, speeds);
+            assert!(!flagged.checks_pass, "the flag must be false: {case}");
+        }
+        let right = [
+            (Face { left: 0.5, right: 1.0 }, SignalSpeeds { lower: -1.0, upper: 3.0 }),
+            (Face { left: 3.0, right: -2.0 }, SignalSpeeds { lower: -6.0, upper: 1.0 }),
+            (level, SignalSpeeds { lower: 2.0, upper: 2.0 }),
+        ];
+        for (face, speeds) in right {
+            let flagged = misreported_hlle_flagged(face, 2.0, speeds);
+            let returned = misreported_hlle(face, 2.0, speeds);
+            assert!(flagged.checks_pass, "{speeds:?}: the flag must be true");
+            assert_eq!(returned.checks_pass, flagged.checks_pass, "{speeds:?}: HLLE's flag");
+            let (flux, expected) = (returned.flux.value, flagged.flux.value);
+            assert_eq!(flux.to_bits(), expected.to_bits(), "{speeds:?}: HLLE's flux");
+        }
+    }
+
+    // Goal: the per-face check on the left state names it (checked builds), with the data of
+    // the first wrong case above.
+    #[test]
+    #[should_panic(expected = "the HLLE bounds must bound the left state's signal speed")]
+    fn understated_hlle_bounds_on_the_left_are_rejected() {
+        let speeds = SignalSpeeds { lower: -4.0, upper: 4.0 };
+        let flux = misreported_hlle(Face { left: 3.0, right: 1.0 }, 2.0, speeds);
+        unreachable!("HLLE must panic, not return {}", flux.flux.value);
+    }
+
+    // Goal: the same check on the right state (checked builds).
+    #[test]
+    #[should_panic(expected = "the HLLE bounds must bound the right state's signal speed")]
+    fn understated_hlle_bounds_on_the_right_are_rejected() {
+        let speeds = SignalSpeeds { lower: -4.0, upper: 4.0 };
+        let flux = misreported_hlle(Face { left: 1.0, right: 3.0 }, 2.0, speeds);
+        unreachable!("HLLE must panic, not return {}", flux.flux.value);
+    }
+
+    // Goal: the degenerate fan b⁺ = b⁻ = 0 gives ½ (f(U_l) + f(U_r)), not 0/0. Through
+    // `Hlle::flux`, advection at rest gives 0 with its exact bounds. A fan of [0, 0] with a
+    // nonzero physical flux understates `Misreported`'s signal speed, so `hlle_flagged` shows
+    // the flux, with its flag false: states 1 and 3 at a = 2 give ½ (2 + 6) = 4, also when the
+    // lower bound is −0, and the mirrored problem gives −4 bit for bit.
+    #[test]
+    fn hlle_with_a_stationary_fan_averages_the_physical_fluxes() {
+        assert_eq!(hlle(Face { left: 0.3, right: 0.7 }, 0.0).to_bits(), 0, "advection at rest");
+        let face = Face { left: 1.0, right: 3.0 };
+        let mirror = Face { left: 3.0, right: 1.0 };
+        for lower in [0.0, -0.0] {
+            let speeds = SignalSpeeds { lower, upper: 0.0 };
+            let flux = misreported_hlle_flagged(face, 2.0, speeds);
+            assert!(!flux.checks_pass, "[{lower}, 0] understates the signal speeds");
+            assert_eq!(flux.flux.value.to_bits(), 4.0_f64.to_bits(), "[{lower}, 0]");
+            let reflected = SignalSpeeds { lower: -0.0, upper: -lower };
+            let image = misreported_hlle_flagged(mirror, -2.0, reflected);
+            assert_eq!(image.flux.value.to_bits(), (-4.0_f64).to_bits(), "the mirror image");
+        }
     }
 }

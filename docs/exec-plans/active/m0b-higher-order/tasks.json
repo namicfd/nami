@@ -69,7 +69,7 @@
         "kernels::riemann::tests::understated_hlle_bounds_trip_the_row_backstop",
         "kernels::riemann::tests::hlle_with_a_stationary_fan_averages_the_physical_fluxes"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0b-ssp-rk",
