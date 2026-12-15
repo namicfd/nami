@@ -8,8 +8,9 @@
 //! of a jobs count, such as `HOST_CPUS*.5`, which Bazel checks itself.
 //!
 //! This runs a copy of the script in a scratch git checkout, with the caller's environment but
-//! [`SCRIPT_VARIABLES`], which the test sets. A `bazelisk` that is not the pinned one comes first
-//! on its `PATH`, so a run that gets past the checks finds no bazelisk and stops.
+//! [`SCRIPT_VARIABLES`], which the test sets, and [`GIT_VARIABLES`]. A `bazelisk` that is not the
+//! pinned one comes first on its `PATH`, so a run that gets past the checks finds no bazelisk and
+//! stops.
 #![cfg(unix)]
 
 use std::ffi::OsString;
@@ -47,9 +48,8 @@ const REFUSED_JOBS: &[&str] = &[
     "8\\",
 ];
 
-/// The variables that choose the script's cache, jobs count, sandbox check and locale, and
-/// those that git reads to find the checkout and the main checkout, which a run takes only
-/// from the test.
+/// The variables that choose the script's cache, jobs count, sandbox check and locale, which a
+/// run takes only from the test.
 const SCRIPT_VARIABLES: &[&str] = &[
     "NAMI_BAZEL_CACHE",
     "NAMI_BAZEL_JOBS",
@@ -58,10 +58,11 @@ const SCRIPT_VARIABLES: &[&str] = &[
     "LC_ALL",
     "LC_CTYPE",
     "LANG",
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
 ];
+
+/// The variables that git reads to find the checkout and the main checkout, which neither the
+/// setup's `git init` nor a run takes from the caller.
+const GIT_VARIABLES: &[&str] = &["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"];
 
 /// What both refusals say after the value.
 const REFUSAL: &str = "holds ASCII whitespace or control characters, or one of # ' \" \\,\n\
@@ -87,11 +88,14 @@ impl Scratch {
         fs::create_dir_all(scratch.0.join("path")).expect("the temporary directory is writable");
         fs::write(&fake, "#!/bin/sh\nexit 0\n").expect("the fake bazelisk is written");
         fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).expect("its mode is set");
-        let status = Command::new("git")
-            .args(["-c", "init.defaultBranch=main", "init", "-q"])
-            .arg(scratch.checkout())
-            .status()
-            .expect("git starts");
+        let mut git = Command::new("git");
+        let _: &mut Command =
+            git.args(["-c", "init.defaultBranch=main", "init", "-q"]).arg(scratch.checkout());
+        // Not the caller's repository, as from a git hook: the runs remove these too.
+        for variable in GIT_VARIABLES {
+            let _: &mut Command = git.env_remove(variable);
+        }
+        let status = git.status().expect("git starts");
         assert!(status.success(), "git init of the scratch checkout failed: {status}");
         scratch
     }
@@ -101,8 +105,8 @@ impl Scratch {
     }
 
     /// Runs the copy of the script with the caller's environment, but `variables` in place of
-    /// [`SCRIPT_VARIABLES`], `HOME` in the scratch directory, and the caller's `PATH` behind the
-    /// fake bazelisk's directory.
+    /// [`SCRIPT_VARIABLES`], without [`GIT_VARIABLES`], with `HOME` in the scratch directory, and
+    /// with the caller's `PATH` behind the fake bazelisk's directory.
     fn run(&self, variables: &[(&str, &Path)]) -> Output {
         let caller = env::var_os("PATH").expect("the test runs with a PATH");
         let fake = self.0.join("path");
@@ -112,7 +116,7 @@ impl Scratch {
         assert!(script.is_file(), "the copy of the script exists");
         let mut command = Command::new("bash");
         let _: &mut Command = command.arg(&script).arg("version").current_dir(&self.0);
-        for name in SCRIPT_VARIABLES {
+        for name in SCRIPT_VARIABLES.iter().chain(GIT_VARIABLES) {
             let _: &mut Command = command.env_remove(name);
         }
         let _: &mut Command =
