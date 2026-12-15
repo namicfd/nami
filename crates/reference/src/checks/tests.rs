@@ -8,6 +8,7 @@
 //! conditions, and that every boundary type has a check of its own; the boundary checks
 //! themselves are proved in `crate::advection`.
 
+use super::plm::{Central, Fromm, Plm, Rk3};
 use super::schemes::{
     AlwaysAlongY, AxisDependent, CountsStages, Flaw, IgnoresAxis, LargeStep, Leaks,
     MirrorAsymmetric, NoOp, NonMonotone, Nondeterministic, ProducesNan, Shift, ShortStep, Sound,
@@ -15,7 +16,23 @@ use super::schemes::{
 };
 use super::{Case, Check, Report, boundary_checks, run_check, run_checks, select};
 use crate::combinations::TABLE;
-use crate::contract::{Boundary, Initial, Properties};
+use crate::contract::{Boundary, Initial, Limiter, Method, Properties, SspRungeKutta};
+
+/// The method of the M0 row, donor cell with forward Euler.
+const M0_METHOD: Method = Method::DonorCellForwardEuler;
+
+/// Conservation, with the M0 row's round-off.
+const CONSERVATION: Check = Check::Conservation { method: M0_METHOD };
+
+/// The maximum principle, with the M0 row's round-off.
+const RANGE_CHECK: Check = Check::MaximumPrinciple { method: M0_METHOD };
+
+/// The total-variation check, with the M0 row's round-off.
+const VARIATION_CHECK: Check = Check::TotalVariation { method: M0_METHOD };
+
+/// PLM with MC and SSP-RK3, a TVD method of order 2.
+const PLM_MC_SSP_RK3: Method =
+    Method::Plm { limiter: Limiter::MonotonizedCentral, integrator: SspRungeKutta::Three };
 
 /// The ends of the unit square pulse, as in the plan's moved-correctly check: by
 /// [`END_TIME`] it moves twice its width.
@@ -84,11 +101,11 @@ fn the_shift_scheme_passes_its_checks() {
     let cases = cases();
     let controlled = [
         Check::Finite,
-        Check::Conservation,
+        CONSERVATION,
         Check::Determinism,
         Check::MirrorSymmetry,
         Check::Rotation,
-        Check::MaximumPrinciple,
+        RANGE_CHECK,
         Check::WaveSpeedBound,
     ];
     for check in controlled {
@@ -122,7 +139,7 @@ fn a_scheme_that_produces_nan_fails() {
 // loses 10⁻⁶ of every average per step, far above C_mass ε scale per step.
 #[test]
 fn a_non_conservative_scheme_fails() {
-    assert_failed(&report::<Leaks>(), &[Check::Conservation]);
+    assert_failed(&report::<Leaks>(), &[CONSERVATION]);
 }
 
 // Goal: a scheme that rounds differently for a < 0 than for a > 0 fails mirror symmetry,
@@ -199,11 +216,12 @@ fn a_short_step_scheme_fails_the_step_count() {
 }
 
 // Goal: a scheme that overshoots fails the maximum principle (invariants tier, TVD / maximum
-// principle). Method: Lax–Wendroff, conservative and symmetric but not monotone, which
-// oscillates at the pulse's jumps far beyond the round-off margin.
+// principle). Method: Lax–Wendroff, conservative and symmetric but neither monotone nor TVD,
+// which oscillates at the pulse's jumps far beyond the round-off margin, so the total variation
+// fails too.
 #[test]
 fn a_non_monotone_scheme_fails_the_maximum_principle() {
-    assert_failed(&report::<NonMonotone>(), &[Check::MaximumPrinciple]);
+    assert_failed(&report::<NonMonotone>(), &[RANGE_CHECK, VARIATION_CHECK]);
 }
 
 // Goal: a wave-speed bound below the true speed fails (invariants tier, CFL ≥ true maximum
@@ -213,20 +231,47 @@ fn an_underestimated_speed_fails_the_wave_speed_bound() {
     assert_failed(&report::<SpeedUnderestimated>(), &[Check::WaveSpeedBound]);
 }
 
-// Goal: the properties, not the implementer, choose the checks: monotone adds the maximum
-// principle and the rest always run. Method: select for the M0 row and for the same row
-// declared not monotone, and compare the sets.
+// Goal: the properties, not the implementer, choose the checks: TVD adds the maximum principle
+// and the total-variation check, and the rest always run. Method: select for the M0 row, which
+// is monotone and TVD, and for the same row declared neither, and compare the sets.
 #[test]
 fn properties_choose_the_checks() {
     let monotone = TABLE[0].properties;
     assert!(monotone.monotone, "the M0 row is monotone");
-    assert_eq!(&*select(&monotone), Check::GENERIC, "a monotone scheme gets every generic check");
-    let oscillating = Properties { monotone: false, ..monotone };
-    let expected: Box<[Check]> =
-        Check::GENERIC.into_iter().filter(|check| *check != Check::MaximumPrinciple).collect();
-    assert_eq!(select(&oscillating), expected, "without monotone, no maximum principle");
-    let second_order = Properties { formal_order: 2, monotone: false, ..monotone };
+    assert!(monotone.tvd, "the M0 row is TVD");
+    let generic = Check::generic(monotone.method);
+    assert_eq!(&*select(&monotone), generic, "a TVD scheme gets every generic check");
+    let oscillating = Properties { monotone: false, tvd: false, ..monotone };
+    let expected: Box<[Check]> = generic
+        .into_iter()
+        .filter(|check| *check != RANGE_CHECK && *check != VARIATION_CHECK)
+        .collect();
+    assert_eq!(select(&oscillating), expected, "without TVD, neither of its two checks");
+    let second_order = Properties { formal_order: 2, monotone: false, tvd: false, ..monotone };
     assert_eq!(select(&second_order), expected, "the order adds no generic check");
+}
+
+// Goal: a TVD claim selects both checks that TVD implies, the maximum principle and the total
+// variation, with the round-off of the row's method, for a monotone first-order row and for a
+// second-order row that is TVD and not monotone. Method: select for the M0 row and for a PLM
+// row with MC and SSP-RK3.
+#[test]
+fn a_tvd_claim_selects_the_total_variation_check_and_the_maximum_principle() {
+    let monotone = TABLE[0].properties;
+    let tvd = Properties {
+        formal_order: 2,
+        monotone: false,
+        tvd: true,
+        method: PLM_MC_SSP_RK3,
+        ..monotone
+    };
+    for (properties, method) in [(monotone, M0_METHOD), (tvd, PLM_MC_SSP_RK3)] {
+        let selected = select(&properties);
+        for check in [Check::MaximumPrinciple { method }, Check::TotalVariation { method }] {
+            assert!(selected.contains(&check), "a TVD claim selects {check} for {method}");
+        }
+        assert_eq!(&*selected, Check::generic(method), "and every other generic check");
+    }
 }
 
 // Goal: a monotone claim of second order is refused, since no monotone scheme exceeds first
@@ -234,9 +279,40 @@ fn properties_choose_the_checks() {
 #[test]
 #[should_panic(expected = "a monotone scheme is at most first order")]
 fn a_monotone_second_order_claim_is_refused() {
-    let claim = Properties { formal_order: 2, monotone: true, boundaries: &[Boundary::Periodic] };
+    let claim = Properties {
+        formal_order: 2,
+        monotone: true,
+        tvd: true,
+        method: PLM_MC_SSP_RK3,
+        boundaries: &[Boundary::Periodic],
+    };
     let selected = select(&claim);
     assert!(selected.is_empty(), "unreachable: the claim must be refused");
+}
+
+// Goal: a monotone claim without TVD is refused, since a monotone scheme is TVD (Harten 1983),
+// so the claim would skip the checks that monotone implies. Method: the M0 row with tvd
+// false; the assertion fires.
+#[test]
+#[should_panic(expected = "a monotone scheme is TVD")]
+fn a_monotone_claim_without_tvd_is_refused() {
+    let claim = Properties { tvd: false, ..TABLE[0].properties };
+    assert!(claim.monotone, "the claim is monotone");
+    let selected = select(&claim);
+    assert!(selected.is_empty(), "unreachable: the claim must be refused");
+}
+
+// Goal: the total-variation check fails a scheme that is second order and conservative but not
+// TVD, so the check does more than the maximum principle's range (invariants tier, TVD). Method:
+// Fromm, PLM with the unlimited central slope (Δ⁻ + Δ⁺)/2, with SSP-RK3, whose oscillations at
+// the pulse's jumps raise its total variation far above round-off; the control with MC passes.
+#[test]
+fn an_unlimited_central_slope_scheme_fails_the_total_variation_check() {
+    let check = Check::TotalVariation { method: PLM_MC_SSP_RK3 };
+    let failure = run_check::<Plm<Fromm, Rk3>>(check, &cases()).expect_err("Fromm is not TVD");
+    assert_eq!(failure.check, check, "Fromm fails the check itself: {failure}");
+    assert!(failure.to_string().contains("total variation"), "the line says so: {failure}");
+    assert_eq!(run_check::<Plm<Central, Rk3>>(check, &cases()), Ok(()), "MC is TVD");
 }
 
 // Goal: a failure is one greppable line that starts with `ERROR` and names its check (ADR-0007,

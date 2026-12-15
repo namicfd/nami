@@ -206,6 +206,189 @@ pub const STEP_COUNT_ROUNDING: f64 = 4.0 * f64::EPSILON;
 /// averages themselves.
 pub const EXACT_AVERAGE_ROUNDING: f64 = 4.0;
 
+/// The allowed shortfall δ of the observed order of PLM with the minmod limiter: on the finest
+/// pair, `p ≥ 2 − δ`.
+///
+/// Not derived: a new threshold for a new check, which the code owner approved in the ruling on
+/// the M0b plan's open question 3,
+/// <https://github.com/namicfd/nami/pull/884#issuecomment-7749732693>, for the minmod rows
+/// only, on N = 64, 128 and 256; MC and van Leer keep [`ORDER_SHORTFALL`]. Minmod's slope is
+/// one of the one-sided differences over the whole profile, and its observed order approaches
+/// 2 slowly: the plan measured finest-pair ratios of 3.646 (SSP-RK2) and 3.660 (SSP-RK3) at
+/// 128/256, below 2^1.9 = 3.732 and above 2^1.8 = 3.482, and `reference`'s own controls give
+/// the same (`crate::checks::plm`). It enters the checks only through
+/// [`ERROR_RATIO_SECOND_ORDER_MINMOD`].
+pub const ORDER_SHORTFALL_MINMOD: f64 = 0.2;
+
+/// The least error ratio `e_coarse / e_fine` of formal order 2 with δ = [`ORDER_SHORTFALL`], on
+/// resolutions N and 2N.
+///
+/// p ≥ 2 − δ is `e_coarse / e_fine ≥ 2^1.9`. 2^1.9 = 2 · 2^0.9, and doubling is exact, so the
+/// value is 2 · [`ERROR_RATIO_FIRST_ORDER`], m · 2⁻⁵¹ with the same m = 8 404 014 066 019 090:
+/// the one m for which (2m − 1)¹⁰ < 2⁵³⁹ < (2m + 1)¹⁰, as (c · 2⁵²)¹⁰ = 2⁵³⁹ for c = 2^1.9 too.
+/// The test checks that exactly, and through the residual c¹⁰ − 2¹⁹ against
+/// [`ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE`], which both neighbouring `f64` values fail.
+pub const ERROR_RATIO_SECOND_ORDER: f64 = 3.732_131_966_147_229_6;
+
+/// The tolerance on the residual c¹⁰ − 2¹⁹ that tests [`ERROR_RATIO_SECOND_ORDER`].
+///
+/// Chosen as [`ERROR_RATIO_RESIDUAL_TOLERANCE`] is: half of a lower bound on the change that one
+/// ulp of c makes in c¹⁰ near the root. On [2, 4) the ulp is 2ε, and where c¹⁰ ≈ 2¹⁹ it moves
+/// c¹⁰ by about 10 c⁹ · 2ε = 20 · 2¹⁹ ε / c, more than 5 · 2¹⁹ ε because c < 4. Half of that is
+/// 5 · 2¹⁸ ε = 1 310 720 ε, which is 2¹⁰ times [`ERROR_RATIO_RESIDUAL_TOLERANCE`]: c is twice the
+/// first-order ratio, so c¹⁰ and its computed residual are exactly 2¹⁰ times theirs. Like that
+/// one, it does not prove correct rounding, which the exact test does; it asserts that c passes
+/// and that both neighbours fail.
+pub const ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE: f64 = 1_310_720.0 * f64::EPSILON;
+
+/// The least error ratio `e_coarse / e_fine` of formal order 2 with δ =
+/// [`ORDER_SHORTFALL_MINMOD`], on resolutions N and 2N: PLM with minmod.
+///
+/// p ≥ 2 − 0.2 is `e_coarse / e_fine ≥ 2^1.8 = 2^(9/5)`. The value is 2^1.8 correctly rounded,
+/// m · 2⁻⁵¹ with m = 7 841 222 384 935 200: the one m for which (2m − 1)⁵ < 2²⁶⁹ < (2m + 1)⁵,
+/// as (c · 2⁵²)⁵ = 2⁹ · 2²⁶⁰. The test checks that exactly, in 576-bit integers, and through the
+/// residual c⁵ − 2⁹ against [`ERROR_RATIO_MINMOD_RESIDUAL_TOLERANCE`].
+pub const ERROR_RATIO_SECOND_ORDER_MINMOD: f64 = 3.482_202_253_184_496_5;
+
+/// The tolerance on the residual c⁵ − 2⁹ that tests [`ERROR_RATIO_SECOND_ORDER_MINMOD`].
+///
+/// Half of a lower bound on the change that one ulp of c makes in c⁵ near the root: on [2, 4)
+/// the ulp is 2ε, and where c⁵ ≈ 2⁹ it moves c⁵ by about 5 c⁴ · 2ε = 10 · 2⁹ ε / c, more than
+/// 5 · 2⁸ ε = 1280 ε because c < 4. Half of that is 640 ε. The computed c⁵ = (c²)² · c errs by up
+/// to about 4u relative, 1024 ε at c⁵ ≈ 2⁹, so this does not prove correct rounding either: the
+/// exact test does, and this one asserts that c passes and that both neighbours fail.
+pub const ERROR_RATIO_MINMOD_RESIDUAL_TOLERANCE: f64 = 640.0 * f64::EPSILON;
+
+/// The L1 norm ‖u₀‴‖₁ over [0, 1) of the third derivative of the smooth profile.
+///
+/// From u₀″ = 32 (6x² − 6x + 1) of [`SMOOTH_CURVATURE_L1_NORM`], u₀‴ = 192 (2x − 1), which is
+/// odd about ½ and linear, so ‖u₀‴‖₁ = 2 ∫₀^½ 192 (1 − 2x) dx = 2 · 192 · ¼ = 96.
+pub const SMOOTH_THIRD_DERIVATIVE_L1_NORM: f64 = 96.0;
+
+/// The leading term of Fromm's L1 error with SSP-RK2 on the smooth profile at t = 1/4, as the
+/// coefficient of Δx²: the error is about this · Δx².
+///
+/// Fromm is PLM with the unlimited central slope (Δ⁻ + Δ⁺)/2. Its semi-discrete modified
+/// equation is `u_t + a u_x = −(a Δx² / 12) u_xxx + O(Δx³)` (FVM §8.6, for the slope of Fromm's
+/// method in the method of lines). SSP-RK2 is exact to z²/2 in z = Δt λ, so its leading time
+/// error is the z³/6 term, which for advection adds the dispersion `a ν² Δx² u_xxx / 6` with the
+/// same sign. So the leading error at time t is t |a| Δx² (1/12 + ν²/6) u₀‴, shifted by a t,
+/// with L1 norm t |a| (1/12 + ν²/6) ‖u₀‴‖₁ Δx². At |a| = 1, t = 1/4, ν = 9/20
+/// ([`COURANT_NUMBER`]) and ‖u₀‴‖₁ = 96 ([`SMOOTH_THIRD_DERIVATIVE_L1_NORM`]) that is
+/// 24 (1/12 + 81/2400) = 281/100. The plan measured 2.76 at N = 256. No row runs Fromm, which
+/// is not TVD: the self-tests hold `reference`'s own control to this term
+/// ([`ERROR_CEILING_FACTOR`] on either side), which anchors the controls that the measured
+/// ceilings come from.
+pub const FROMM_ERROR_COEFFICIENT_SSP_RK2: f64 = 2.81;
+
+/// The leading term of Fromm's L1 error with SSP-RK3 on the smooth profile at t = 1/4, as the
+/// coefficient of Δx².
+///
+/// As [`FROMM_ERROR_COEFFICIENT_SSP_RK2`], but SSP-RK3 is exact to z³/6, so its time error is
+/// O(Δx³) and the leading term is the spatial one, t |a| ‖u₀‴‖₁ Δx² / 12 = 24/12 = 2. The plan
+/// measured 1.97 at N = 256.
+pub const FROMM_ERROR_COEFFICIENT_SSP_RK3: f64 = 2.0;
+
+/// The error ceiling of PLM with minmod and SSP-RK2 on the smooth profile at t = 1/4, with
+/// |a| = 1, as the coefficient of Δx²: every L1 error on N = 64, 128 and 256 is at most
+/// this · Δx².
+///
+/// Measured, as ADR-20261215-2128 allows for an order-2 ceiling where no derivation exists. The
+/// limited schemes have no closed-form error: minmod's slope is one of the one-sided
+/// differences over the whole profile, and MC and van Leer clip near the extrema. One ceiling
+/// cannot serve the three limiters, since one that admits minmod admits a scheme with twice
+/// Fromm's dispersion ([`FROMM_ERROR_COEFFICIENT_SSP_RK2`]). The value is
+/// [`ERROR_CEILING_FACTOR`] times the largest error · N² of `reference`'s own PLM control
+/// (`crate::checks::plm`, written independently of `kernels` and held to Fromm's derived
+/// error by the same code) over those resolutions and both signs of a, rounded up to two
+/// decimals. So it fails the control with twice its error, as the first-order ceiling fails
+/// twice the diffusion. Provenance: measured on 2026-12-15, and re-measured on every run by
+/// `measured_ceilings_match_their_controls`, which fails if the control's error moves the
+/// rounded value. The control's largest error · N² was 15.600846, at N = 256; 1.5 times that
+/// is 23.401269.
+pub const ERROR_CEILING_PLM_MINMOD_SSP_RK2: f64 = 23.41;
+
+/// The error ceiling of PLM with minmod and SSP-RK3, measured as
+/// [`ERROR_CEILING_PLM_MINMOD_SSP_RK2`] is. The control's largest error · N² was 14.861759;
+/// 1.5 times that is 22.292638.
+pub const ERROR_CEILING_PLM_MINMOD_SSP_RK3: f64 = 22.30;
+
+/// The error ceiling of PLM with van Leer and SSP-RK2, measured as
+/// [`ERROR_CEILING_PLM_MINMOD_SSP_RK2`] is. The control's largest error · N² was 6.976813;
+/// 1.5 times that is 10.465219.
+pub const ERROR_CEILING_PLM_VAN_LEER_SSP_RK2: f64 = 10.47;
+
+/// The error ceiling of PLM with van Leer and SSP-RK3, measured as
+/// [`ERROR_CEILING_PLM_MINMOD_SSP_RK2`] is. The control's largest error · N² was 5.855443;
+/// 1.5 times that is 8.783164.
+pub const ERROR_CEILING_PLM_VAN_LEER_SSP_RK3: f64 = 8.79;
+
+/// The error ceiling of PLM with MC and SSP-RK2, measured as
+/// [`ERROR_CEILING_PLM_MINMOD_SSP_RK2`] is. The control's largest error · N² was 5.400029;
+/// 1.5 times that is 8.100043.
+pub const ERROR_CEILING_PLM_MC_SSP_RK2: f64 = 8.11;
+
+/// The error ceiling of PLM with MC and SSP-RK3, measured as
+/// [`ERROR_CEILING_PLM_MINMOD_SSP_RK2`] is. The control's largest error · N² was 4.027542;
+/// 1.5 times that is 6.041313.
+pub const ERROR_CEILING_PLM_MC_SSP_RK3: f64 = 6.05;
+
+/// The conservation constant of one stage of PLM with an SSP Runge–Kutta integrator: a step
+/// of s stages changes the mass by at most s · this · ε · scale, as [`CONSERVATION_CONSTANT`]
+/// bounds one upwind step.
+///
+/// Derived like [`CONSERVATION_CONSTANT`], at ν ≤ ½, the largest Courant number at which PLM is
+/// TVD. A stage computes the combination γ₁ S₁ + γ₂ S₂ + γ₃ S₃ of the low-storage registers
+/// (Shu–Osher's convex combination of u⁰ and the last stage), with non-negative weights that sum
+/// to 1, and then subtracts the increment δᵢ = β (Δt / V)(A F(i + ½) − A F(i − ½)), β ≤ 1. Per
+/// stage, in units of u · scale:
+///
+/// - the combination: each weight rounds once (SSP-RK3's ⅓ and ⅔ are not dyadic), at most 1 in all
+///   since the weights sum to 1; the products, at most 1; and the two additions, at most 2;
+/// - the rounding of the new average, 1;
+/// - the k = 4 roundings of δᵢ, at most k u |δᵢ|. The fluxes and their roundings cancel in Σ δᵢ as
+///   in one upwind step. In Harten's form δᵢ = Cᵢ Δ⁻ᵢ (for a > 0) with Cᵢ ≤ 2ν
+///   ([`OVERSHOOT_CONSTANT_PLM_STAGE`]), so Σ |δᵢ| ≤ 2ν Σ |Δ⁻ᵢ| ≤ 4ν Σ |ūᵢ|: 4kν;
+/// - the two compensated sums of the check, 4, counted in every stage rather than once.
+///
+/// In all, (9 + 4kν)/2 · ε · scale per stage, which is 8.5 at ν = ½ and k = 4. 10 allows one
+/// rounding more than counted in δᵢ (k = 5 gives 9.5), or the two more of a combination that
+/// also accumulates into S₂ (9.5), not two more in δᵢ (k = 6 gives 10.5). The S₂
+/// accumulation S₂ + δ S₁ is the 3S* form's second register (`kernels::integrator`); SSP-RK2
+/// and SSP-RK3 in Shu–Osher form need only S₁ and S₃.
+pub const CONSERVATION_CONSTANT_PLM_STAGE: f64 = 10.0;
+
+/// The maximum principle's round-off margin per stage of PLM with an SSP Runge–Kutta
+/// integrator, as [`OVERSHOOT_CONSTANT`] is of one upwind step.
+///
+/// A step of s stages lets every average leave [min ū⁰, max ū⁰] by at most
+/// s · this · ε · max |ū⁰| more. The total-variation check uses the same per-cell bound
+/// (`crate::checks::invariants`).
+///
+/// Derived like [`OVERSHOOT_CONSTANT`], at ν ≤ ½. In exact arithmetic, with the slopes as
+/// computed, one stage's Euler step is ūᵢ − Cᵢ Δ⁻ᵢ for a > 0 (mirrored for a < 0), with
+/// Cᵢ = ν (1 + σᵢ / (2Δ⁻ᵢ) − σᵢ₋₁ / (2Δ⁺ᵢ₋₁)) and Δ⁺ᵢ₋₁ = Δ⁻ᵢ. In Sweby's region σ / Δ lies in
+/// [0, 2], so Cᵢ lies in [0, 2ν] ⊂ [0, 1] and the step is a convex combination of ūᵢ and ūᵢ₋₁
+/// (Harten 1983; Sweby 1984). The stage is a convex combination of such steps and earlier
+/// stages, so it does not amplify an earlier excursion, and the excursions of the stages add.
+/// What one stage adds, in units of u M with M = max |ū|:
+///
+/// - the combination of the registers, 4, and the rounding of the new average, 1, as counted in
+///   [`CONSERVATION_CONSTANT_PLM_STAGE`];
+/// - the k = 4 roundings of δᵢ, with |δᵢ| = Cᵢ |Δ⁻ᵢ| ≤ 2ν · 2M: 4kν;
+/// - the two fluxes: each errs by j u |a| M with j = 5 for the LLF flux, as counted in
+///   [`OVERSHOOT_CONSTANT`], and HLLE, which for advection rounds three times, and by u |a| M from
+///   the rounding of its face state ūᵢ ± σᵢ/2, which lies between the neighbouring averages up to
+///   round-off. Δt / Δx times the two adds 2(j + 1)ν;
+/// - the slope: computed from rounded differences and, for van Leer, with three roundings of its
+///   own, σ / Δ can exceed 2 by r = 4 relative roundings, so Cᵢ can fall to −rνu and the step
+///   leaves the convex hull by at most rνu |Δ⁻ᵢ| ≤ 2rνu M; minmod and MC have r = 1.
+///
+/// In all, (5 + (4k + 2(j + 1) + 2r)ν)/2 = (5 + 36ν)/2 · ε · M per stage, which is 11.5 at
+/// ν = ½ (10.6 at [`COURANT_NUMBER`]). 12 allows one rounding more in each flux (38ν: 12), not
+/// two (40ν: 12.5).
+pub const OVERSHOOT_CONSTANT_PLM_STAGE: f64 = 12.0;
+
 const _: () = assert!(COURANT_NUMBER < 1.0, "upwind at ν = 1 is an exact shift (COURANT_NUMBER)");
 const _: () = assert!(ORDER_SHORTFALL < 1.0, "a first-order scheme must still have to converge");
 const _: () = assert!(ERROR_RATIO_FIRST_ORDER < 2.0, "2^(1 − δ) must be below first order's 2");
@@ -219,15 +402,25 @@ mod tests {
     use std::cmp::Ordering;
 
     use super::{
-        CONSERVATION_CONSTANT, COURANT_NUMBER, ERROR_CEILING_FACTOR, ERROR_RATIO_FIRST_ORDER,
-        ERROR_RATIO_RESIDUAL_TOLERANCE, EXACT_AVERAGE_ROUNDING,
+        CONSERVATION_CONSTANT, CONSERVATION_CONSTANT_PLM_STAGE, COURANT_NUMBER,
+        ERROR_CEILING_FACTOR, ERROR_CEILING_PLM_MC_SSP_RK2, ERROR_CEILING_PLM_MC_SSP_RK3,
+        ERROR_CEILING_PLM_MINMOD_SSP_RK2, ERROR_CEILING_PLM_MINMOD_SSP_RK3,
+        ERROR_CEILING_PLM_VAN_LEER_SSP_RK2, ERROR_CEILING_PLM_VAN_LEER_SSP_RK3,
+        ERROR_RATIO_FIRST_ORDER, ERROR_RATIO_MINMOD_RESIDUAL_TOLERANCE,
+        ERROR_RATIO_RESIDUAL_TOLERANCE, ERROR_RATIO_SECOND_ORDER, ERROR_RATIO_SECOND_ORDER_MINMOD,
+        ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE, EXACT_AVERAGE_ROUNDING,
+        FROMM_ERROR_COEFFICIENT_SSP_RK2, FROMM_ERROR_COEFFICIENT_SSP_RK3,
         MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO, ORDER_SHORTFALL,
-        OVERSHOOT_CONSTANT, SMOOTH_CURVATURE_L1_NORM, STEP_COUNT_ROUNDING,
+        ORDER_SHORTFALL_MINMOD, OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_PLM_STAGE,
+        SMOOTH_CURVATURE_L1_NORM, SMOOTH_THIRD_DERIVATIVE_L1_NORM, STEP_COUNT_ROUNDING,
     };
+    use crate::advection::{RESOLUTIONS_ORDER_TWO, smooth_errors};
+    use crate::checks::plm::{Central, Fromm, Minmod, Plm, Rk2, Rk3, Slope, Stages, VanLeer};
+    use crate::checks::{Check, SPEEDS};
 
     /// Every threshold with its name, for the checks that apply to all of them. Every `pub const`
     /// of this file belongs in this list.
-    const THRESHOLDS: [(&str, f64); 12] = [
+    const THRESHOLDS: [(&str, f64); 28] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("ORDER_SHORTFALL", ORDER_SHORTFALL),
         ("ERROR_RATIO_FIRST_ORDER", ERROR_RATIO_FIRST_ORDER),
@@ -240,6 +433,25 @@ mod tests {
         ("OVERSHOOT_CONSTANT", OVERSHOOT_CONSTANT),
         ("STEP_COUNT_ROUNDING", STEP_COUNT_ROUNDING),
         ("EXACT_AVERAGE_ROUNDING", EXACT_AVERAGE_ROUNDING),
+        ("ORDER_SHORTFALL_MINMOD", ORDER_SHORTFALL_MINMOD),
+        ("ERROR_RATIO_SECOND_ORDER", ERROR_RATIO_SECOND_ORDER),
+        (
+            "ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE",
+            ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE,
+        ),
+        ("ERROR_RATIO_SECOND_ORDER_MINMOD", ERROR_RATIO_SECOND_ORDER_MINMOD),
+        ("ERROR_RATIO_MINMOD_RESIDUAL_TOLERANCE", ERROR_RATIO_MINMOD_RESIDUAL_TOLERANCE),
+        ("SMOOTH_THIRD_DERIVATIVE_L1_NORM", SMOOTH_THIRD_DERIVATIVE_L1_NORM),
+        ("FROMM_ERROR_COEFFICIENT_SSP_RK2", FROMM_ERROR_COEFFICIENT_SSP_RK2),
+        ("FROMM_ERROR_COEFFICIENT_SSP_RK3", FROMM_ERROR_COEFFICIENT_SSP_RK3),
+        ("ERROR_CEILING_PLM_MINMOD_SSP_RK2", ERROR_CEILING_PLM_MINMOD_SSP_RK2),
+        ("ERROR_CEILING_PLM_MINMOD_SSP_RK3", ERROR_CEILING_PLM_MINMOD_SSP_RK3),
+        ("ERROR_CEILING_PLM_VAN_LEER_SSP_RK2", ERROR_CEILING_PLM_VAN_LEER_SSP_RK2),
+        ("ERROR_CEILING_PLM_VAN_LEER_SSP_RK3", ERROR_CEILING_PLM_VAN_LEER_SSP_RK3),
+        ("ERROR_CEILING_PLM_MC_SSP_RK2", ERROR_CEILING_PLM_MC_SSP_RK2),
+        ("ERROR_CEILING_PLM_MC_SSP_RK3", ERROR_CEILING_PLM_MC_SSP_RK3),
+        ("CONSERVATION_CONSTANT_PLM_STAGE", CONSERVATION_CONSTANT_PLM_STAGE),
+        ("OVERSHOOT_CONSTANT_PLM_STAGE", OVERSHOOT_CONSTANT_PLM_STAGE),
     ];
 
     /// The end times of the reference runs, as fractions: t = 1/4 (order) and t = 3/10 (pulse).
@@ -322,6 +534,184 @@ mod tests {
                  {neighbour_residual}",
             );
         }
+    }
+
+    // Goal: each constant that M0b adds and derives has the value its doc comment derives, and
+    // each irrational one is correctly rounded with both neighbours failing, so an edited value
+    // fails. Method: redo each derivation in integers or exact dyadic arithmetic; the ratios
+    // 2^1.9 and 2^1.8 exactly in 576-bit integers and through their residuals.
+    #[test]
+    fn m0b_constants_match_their_derivations() {
+        m0b_constants_order();
+        m0b_constants_ratios();
+        m0b_constants_fromm();
+        m0b_constants_rounding();
+    }
+
+    // Goal: each measured order-2 ceiling is what ADR-20261215-2128 records: 1.5 times the largest
+    // error · N² of `reference`'s own control on the smooth profile at N = 64, 128 and 256 and
+    // both signs of a, rounded up to two decimals, so a change to the control or the constant
+    // fails. Method: re-measure each control and recompute the rounded value bitwise.
+    #[test]
+    fn measured_ceilings_match_their_controls() {
+        let ceilings = [
+            (measured_ceiling::<Minmod, Rk2>(), ERROR_CEILING_PLM_MINMOD_SSP_RK2),
+            (measured_ceiling::<Minmod, Rk3>(), ERROR_CEILING_PLM_MINMOD_SSP_RK3),
+            (measured_ceiling::<VanLeer, Rk2>(), ERROR_CEILING_PLM_VAN_LEER_SSP_RK2),
+            (measured_ceiling::<VanLeer, Rk3>(), ERROR_CEILING_PLM_VAN_LEER_SSP_RK3),
+            (measured_ceiling::<Central, Rk2>(), ERROR_CEILING_PLM_MC_SSP_RK2),
+            (measured_ceiling::<Central, Rk3>(), ERROR_CEILING_PLM_MC_SSP_RK3),
+        ];
+        for (measured, recorded) in ceilings {
+            assert_eq!(measured.to_bits(), recorded.to_bits(), "{recorded} is {measured}");
+            let fromm = FROMM_ERROR_COEFFICIENT_SSP_RK2;
+            assert!(recorded > fromm, "a limiter's ceiling is above Fromm's leading error");
+        }
+    }
+
+    // Goal: `reference`'s PLM control, from which the measured ceilings come, is anchored to
+    // theory: with the unlimited central slope it is Fromm's scheme, whose leading error term is
+    // derived. Method: its largest error · N² on N = 64, 128 and 256 lies within a factor 1.5 of
+    // Fromm's derived coefficient, with SSP-RK2 and with SSP-RK3, and SSP-RK2's is the larger,
+    // as its time error predicts.
+    #[test]
+    fn the_fromm_controls_match_their_leading_terms() {
+        let coefficients = [
+            (largest_scaled_error::<Fromm, Rk2>(), FROMM_ERROR_COEFFICIENT_SSP_RK2),
+            (largest_scaled_error::<Fromm, Rk3>(), FROMM_ERROR_COEFFICIENT_SSP_RK3),
+        ];
+        for (measured, derived) in coefficients {
+            assert!(measured <= ERROR_CEILING_FACTOR * derived, "{measured} under 1.5 · {derived}");
+            assert!(derived <= ERROR_CEILING_FACTOR * measured, "{measured} over {derived} / 1.5");
+        }
+        let [(second, _), (third, _)] = coefficients;
+        assert!(second > third, "SSP-RK2's time error adds to Fromm's: {second} > {third}");
+    }
+
+    /// The largest error · N² of the control PLM with `L` and `I` on the smooth profile at
+    /// N = 64, 128 and 256, with both signs of a.
+    fn largest_scaled_error<L: Slope, I: Stages>() -> f64 {
+        let scaled: Vec<f64> = SPEEDS
+            .iter()
+            .flat_map(|&speed| {
+                smooth_errors::<Plm<L, I>>(speed, Check::Finite, RESOLUTIONS_ORDER_TWO)
+                    .expect("the control's runs are finite")
+            })
+            .map(|(cells, error)| error * f64::from(cells) * f64::from(cells))
+            .collect();
+        assert_eq!(scaled.len(), 2 * RESOLUTIONS_ORDER_TWO.len(), "two speeds, three resolutions");
+        let largest = scaled
+            .iter()
+            .fold(0.0, |largest, &value| if value > largest { value } else { largest });
+        assert!(largest > 0.0, "the control errs");
+        largest
+    }
+
+    /// 1.5 times [`largest_scaled_error`], rounded up to two decimals.
+    fn measured_ceiling<L: Slope, I: Stages>() -> f64 {
+        let hundredths = (ERROR_CEILING_FACTOR * largest_scaled_error::<L, I>() * 100.0).ceil();
+        assert!(hundredths > 0.0, "the ceiling is positive");
+        hundredths / 100.0
+    }
+
+    /// The shortfall δ for minmod is 1/5, 2^1.9 is twice 2^0.9, and the residual tolerances are
+    /// as derived.
+    fn m0b_constants_order() {
+        assert_eq!(ORDER_SHORTFALL_MINMOD.to_bits(), (1.0_f64 / 5.0).to_bits(), "δ must be 1/5");
+        assert_eq!(
+            ERROR_RATIO_SECOND_ORDER.to_bits(),
+            (2.0 * ERROR_RATIO_FIRST_ORDER).to_bits(),
+            "2^1.9 is twice 2^0.9",
+        );
+        // On [2, 4), one ulp of c moves c¹⁰ ≈ 2¹⁹ by more than 20 · 2¹⁹ ε / 4 and c⁵ ≈ 2⁹ by
+        // more than 10 · 2⁹ ε / 4; each tolerance is half of that bound. Exact dyadic values.
+        let tenth_power_bound = 20.0 * 524_288.0 * f64::EPSILON / 4.0;
+        let fifth_power_bound = 10.0 * 512.0 * f64::EPSILON / 4.0;
+        assert_eq!(
+            ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE.to_bits(),
+            (tenth_power_bound / 2.0).to_bits(),
+            "the tolerance is half the one-ulp change of c¹⁰ near 2^1.9",
+        );
+        assert_eq!(
+            ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE.to_bits(),
+            (1024.0 * ERROR_RATIO_RESIDUAL_TOLERANCE).to_bits(),
+            "and 2¹⁰ times the first-order tolerance",
+        );
+        assert_eq!(
+            ERROR_RATIO_MINMOD_RESIDUAL_TOLERANCE.to_bits(),
+            (fifth_power_bound / 2.0).to_bits(),
+            "the tolerance is half the one-ulp change of c⁵ near 2^1.8",
+        );
+    }
+
+    /// 2^1.9 and 2^1.8 are correctly rounded, pass their residual tests, and their neighbours
+    /// fail both.
+    fn m0b_constants_ratios() {
+        // 2^1.9 is the c with (c · 2⁵²)¹⁰ = 2⁵³⁹, and 2^1.8 the c with (c · 2⁵²)⁵ = 2²⁶⁹.
+        let ratios = [
+            (ERROR_RATIO_SECOND_ORDER, 10, 539, ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE),
+            (ERROR_RATIO_SECOND_ORDER_MINMOD, 5, 269, ERROR_RATIO_MINMOD_RESIDUAL_TOLERANCE),
+        ];
+        for (ratio, exponent, target, tolerance) in ratios {
+            let power = Power { exponent, target };
+            assert!(is_root_of_two_rounded(ratio, power), "{ratio} is correctly rounded");
+            let residual = second_order_residual(ratio, exponent);
+            assert!(residual.abs() <= tolerance, "{ratio} passes, residual {residual}");
+            for neighbour in [ratio.next_down(), ratio.next_up()] {
+                assert!(!is_root_of_two_rounded(neighbour, power), "{neighbour} is not rounded");
+                let off = second_order_residual(neighbour, exponent);
+                assert!(off.abs() > tolerance, "the neighbour {neighbour} fails, residual {off}");
+            }
+        }
+    }
+
+    /// The norm ‖u₀‴‖₁ = 96 and Fromm's coefficients 281/100 and 2, from their derivations at
+    /// ν = 9/20.
+    fn m0b_constants_fromm() {
+        // With u₀‴ = 192 (2x − 1), ‖u₀‴‖₁ = 2 · 192 · ∫₀^½ (1 − 2x) dx = 2 · 192 · ¼.
+        let norm = Fraction { numerator: 2 * 192, denominator: 4 };
+        assert_eq!(norm.numerator, 96 * norm.denominator, "‖u₀‴‖₁ must be 96");
+        assert_eq!(SMOOTH_THIRD_DERIVATIVE_L1_NORM.to_bits(), 96.0_f64.to_bits(), "it is 96");
+        // At t = 1/4 and ν = 9/20, t ‖u₀‴‖₁ (1/12 + ν²/6) = 24 (1/12 + 81/2400) = 2 + 81/100.
+        let courant = Fraction { numerator: 9, denominator: 20 };
+        let squared = courant.numerator * courant.numerator;
+        let time_term = Fraction {
+            numerator: 24 * squared,
+            denominator: 6 * courant.denominator * courant.denominator,
+        };
+        assert_eq!(time_term.numerator * 100, 81 * time_term.denominator, "24 ν²/6 = 81/100");
+        assert_eq!(
+            FROMM_ERROR_COEFFICIENT_SSP_RK2.to_bits(),
+            (281.0_f64 / 100.0).to_bits(),
+            "Fromm with SSP-RK2 is 24/12 + 81/100 = 281/100",
+        );
+        assert_eq!(FROMM_ERROR_COEFFICIENT_SSP_RK3.to_bits(), (24.0_f64 / 12.0).to_bits(), "24/12");
+    }
+
+    /// The PLM stage constants bound the roundings they count at ν = ½, and no more.
+    fn m0b_constants_rounding() {
+        let courant_limit = 0.5;
+        // Conservation per stage: (9 + 4kν)/2 with k roundings in the increment.
+        let mass_bound = |roundings: f64| 4.5 + 2.0 * roundings * courant_limit;
+        let mass = CONSERVATION_CONSTANT_PLM_STAGE;
+        assert_eq!(mass.to_bits(), 10.0_f64.to_bits(), "the PLM stage C_mass must be 10");
+        assert!(mass_bound(4.0) <= mass, "it must allow the k = 4 counted");
+        assert!(mass_bound(5.0) <= mass, "and one more");
+        assert!(mass < mass_bound(6.0), "not two more");
+        // The overshoot per stage: (5 + wν)/2, with w = 4k + 2(j + 1) + 2r = 16 + 12 + 8 = 36.
+        let overshoot_bound = |weighted: f64, courant: f64| 2.5 + 0.5 * weighted * courant;
+        let overshoot = OVERSHOOT_CONSTANT_PLM_STAGE;
+        assert_eq!(overshoot.to_bits(), 12.0_f64.to_bits(), "the PLM stage margin must be 12");
+        let counted = 4.0_f64 * 4.0 + 2.0 * (5.0 + 1.0) + 2.0 * 4.0;
+        assert_eq!(counted.to_bits(), 36.0_f64.to_bits(), "w counts 36");
+        assert!(overshoot_bound(counted, courant_limit) <= overshoot, "it must allow w = 36");
+        assert!(overshoot_bound(38.0, courant_limit) <= overshoot, "and one more per flux");
+        assert!(overshoot < overshoot_bound(40.0, courant_limit), "not two more");
+        let at_reference = overshoot_bound(counted, COURANT_NUMBER);
+        assert!(at_reference < overshoot, "{at_reference} at the reference runs' ν");
+        // A PLM stage rounds at least as often as an upwind step.
+        assert!(CONSERVATION_CONSTANT <= mass, "no PLM stage rounds less than upwind");
+        assert!(OVERSHOOT_CONSTANT <= overshoot, "no PLM stage rounds less than upwind");
     }
 
     /// The Courant number is 9/20, below 1, and no reference run has a whole step count.
@@ -516,6 +906,50 @@ mod tests {
         tenth - 512.0
     }
 
+    /// A power of two that a ratio c is a root of: (c · 2⁵²)^`exponent` = 2^`target`.
+    #[derive(Clone, Copy)]
+    struct Power {
+        /// The exponent of c.
+        exponent: u32,
+        /// The exponent of two that (c · 2⁵²)^`exponent` equals.
+        target: u32,
+    }
+
+    /// The residual of an order-2 ratio c: c¹⁰ − 2¹⁹ as ((c²)²)² · c², or c⁵ − 2⁹ as
+    /// (c²)² · c. The subtraction is exact near the root.
+    fn second_order_residual(ratio: f64, exponent: u32) -> f64 {
+        assert!(ratio > 2.0, "an order-2 ratio is above 2");
+        assert!(ratio < 4.0, "an order-2 ratio is below 4");
+        let square = ratio * ratio;
+        let fourth = square * square;
+        let residual = match exponent {
+            10 => fourth * fourth * square - 524_288.0,
+            5 => fourth * ratio - 512.0,
+            other => unreachable!("no order-2 ratio solves a power {other}"),
+        };
+        assert!(residual.is_finite(), "the residual is finite");
+        residual
+    }
+
+    /// Whether `value` in [2, 4) is the root c of (c · 2⁵²)^e = 2^target, e and target from
+    /// `power`, correctly rounded. There `value` = m · 2⁻⁵¹, and it is exactly when
+    /// (2m − 1)^e < 2^target < (2m + 1)^e, compared in 576-bit integers.
+    fn is_root_of_two_rounded(value: f64, power: Power) -> bool {
+        let Power { exponent, target } = power;
+        let bits = value.to_bits();
+        assert_eq!(bits >> 52, 1024, "the value must be positive and in [2, 4)");
+        assert!(target < 576, "2^target must fit in 576 bits");
+        let significand = (bits & ((1_u64 << 52) - 1)) | (1_u64 << 52);
+        let mut wide_target: Wide = [0; 9];
+        let limb = usize::try_from(target.div_euclid(64)).expect("a limb index fits in usize");
+        wide_target[limb] = 1 << target.rem_euclid(64);
+        let lower = wide_power(2 * significand - 1, exponent);
+        let upper = wide_power(2 * significand + 1, exponent);
+        let below = lower.iter().rev().cmp(wide_target.iter().rev()) == Ordering::Less;
+        let above = upper.iter().rev().cmp(wide_target.iter().rev()) == Ordering::Greater;
+        below && above
+    }
+
     /// Whether `value` in [1, 2) is 2^0.9 correctly rounded. There `value` = m · 2⁻⁵², and it
     /// is exactly when (2m − 1)¹⁰ < 2⁵³⁹ < (2m + 1)¹⁰, compared in 576-bit integers.
     fn is_ratio_correctly_rounded(value: f64) -> bool {
@@ -536,9 +970,17 @@ mod tests {
     fn wide_power_ten(base: u64) -> Wide {
         assert!(base < 1 << 54, "base¹⁰ must fit in 576 bits");
         assert!(base > 0, "the base of the power must be positive");
+        wide_power(base, 10)
+    }
+
+    /// `base`^`exponent` as a 576-bit integer; `base` < 2⁵⁴ and `exponent` ≤ 10, so the power
+    /// stays below 2⁵⁴⁰.
+    fn wide_power(base: u64, exponent: u32) -> Wide {
+        assert!(base < 1 << 54, "base^exponent must fit in 576 bits");
+        assert!(exponent <= 10, "base^exponent must fit in 576 bits");
         let mut power: Wide = [0; 9];
         power[0] = 1;
-        for _ in 0..10 {
+        for _ in 0..exponent {
             power = wide_times(power, base);
         }
         power

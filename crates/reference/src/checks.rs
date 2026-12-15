@@ -10,8 +10,9 @@
 //!
 //! - **finite first:** every value a run produces is finite, so that no comparison passes on a NaN
 //!   (`invariants`);
-//! - **conservation,** **step count,** **maximum principle** and **wave-speed bound**: the
-//!   invariants tier of ADR-0007 (`invariants`);
+//! - **conservation,** **step count,** **maximum principle,** **total variation** and **wave-speed
+//!   bound**: the invariants tier of ADR-0007 (`invariants`), the round-off margins of the first,
+//!   third and fourth set by the scheme's method;
 //! - **determinism,** **mirror symmetry** and **rotation:** the symmetry and determinism tier, all
 //!   bitwise (`symmetry`).
 //!
@@ -26,6 +27,8 @@
 
 pub(crate) mod invariants;
 #[cfg(test)]
+pub(crate) mod plm;
+#[cfg(test)]
 pub(crate) mod schemes;
 mod symmetry;
 
@@ -34,7 +37,7 @@ use core::fmt;
 use base::index::CellCount;
 
 use crate::advection;
-use crate::contract::{Axis, Boundary, Courant, Initial, Problem, Properties, Scheme};
+use crate::contract::{Axis, Boundary, Courant, Initial, Method, Problem, Properties, Scheme};
 use crate::thresholds::COURANT_NUMBER;
 
 /// The speeds of every run: |a| = 1, both signs, as the thresholds assume (`crate::thresholds`).
@@ -48,8 +51,12 @@ pub const CELLS_COARSEST: u32 = 32;
 pub enum Check {
     /// Every cell average and the wave-speed bound of every run are finite.
     Finite,
-    /// The total mass Σ ū Δx changes by no more than the round-off of the steps taken.
-    Conservation,
+    /// The total mass Σ ū Δx changes by no more than the round-off of the steps taken, which
+    /// the method's stages set.
+    Conservation {
+        /// The scheme's family, which sets the round-off per step.
+        method: Method,
+    },
     /// The scheme takes the steps of length ν Δx / |a| that reach the end time: not fewer, and
     /// up to round-off not more.
     StepCount,
@@ -62,7 +69,16 @@ pub enum Check {
     /// its N cells along the problem's axis and one along each other axis.
     Rotation,
     /// No average leaves the range of the initial data by more than round-off.
-    MaximumPrinciple,
+    MaximumPrinciple {
+        /// The scheme's family, which sets the round-off per step.
+        method: Method,
+    },
+    /// The total variation of the averages, at the end and at each intermediate time the check
+    /// advances to, exceeds the initial one by no more than round-off.
+    TotalVariation {
+        /// The scheme's family, which sets the round-off per step.
+        method: Method,
+    },
     /// The scheme's wave-speed bound is at least the true largest wave speed |a|.
     WaveSpeedBound,
     /// A pulse moved by twice its width is near its exact shift (`crate::advection`).
@@ -72,12 +88,16 @@ pub enum Check {
     Order {
         /// The formal order the combination claims.
         formal_order: u8,
+        /// The scheme's family, which sets the shortfall δ.
+        method: Method,
     },
-    /// On the smooth profile, the error is under the ceiling that the formal order's leading
-    /// error term sets (`crate::advection`).
+    /// On the smooth profile, the error is under the ceiling of the method: the leading error
+    /// term of the formal order where it is derived, else a measured one (`crate::advection`).
     ErrorCeiling {
         /// The formal order the combination claims.
         formal_order: u8,
+        /// The scheme's family, which sets the ceiling.
+        method: Method,
     },
     /// A pulse moved across x = 0 is near its exact periodic shift (`crate::advection`).
     Periodic,
@@ -87,29 +107,38 @@ pub enum Check {
 }
 
 impl Check {
-    /// Every generic check, in the order a report lists them.
-    pub const GENERIC: [Self; 8] = [
-        Self::Finite,
-        Self::Conservation,
-        Self::StepCount,
-        Self::Determinism,
-        Self::MirrorSymmetry,
-        Self::Rotation,
-        Self::MaximumPrinciple,
-        Self::WaveSpeedBound,
-    ];
+    /// Every generic check for a scheme of the family `method`, in the order a report lists
+    /// them.
+    #[must_use]
+    pub fn generic(method: Method) -> [Self; 9] {
+        assert!(method.stages() >= 1, "a method takes at least one stage per step");
+        let checks = [
+            Self::Finite,
+            Self::Conservation { method },
+            Self::StepCount,
+            Self::Determinism,
+            Self::MirrorSymmetry,
+            Self::Rotation,
+            Self::MaximumPrinciple { method },
+            Self::TotalVariation { method },
+            Self::WaveSpeedBound,
+        ];
+        assert_eq!(checks.first(), Some(&Self::Finite), "finite values are checked first");
+        checks
+    }
 
     /// The name of the check in an `ERROR` line.
     #[must_use]
     pub fn name(self) -> &'static str {
         let name = match self {
             Self::Finite => "finite-first",
-            Self::Conservation => "conservation",
+            Self::Conservation { .. } => "conservation",
             Self::StepCount => "step-count",
             Self::Determinism => "determinism",
             Self::MirrorSymmetry => "mirror-symmetry",
             Self::Rotation => "rotation",
-            Self::MaximumPrinciple => "maximum-principle",
+            Self::MaximumPrinciple { .. } => "maximum-principle",
+            Self::TotalVariation { .. } => "total-variation",
             Self::WaveSpeedBound => "wave-speed-bound",
             Self::MovedCorrectly => "moved-correctly",
             Self::Order { .. } => "order",
@@ -200,27 +229,40 @@ impl Case {
     }
 }
 
-/// The checks that `properties` select, in the order of [`Check::GENERIC`].
+/// The checks that `properties` select, in the order of [`Check::generic`].
 ///
 /// A correct scheme of a conservation law in flux-difference form takes its steps, conserves,
 /// is deterministic, mirror- and rotation-symmetric, and bounds its wave speed, so those checks
-/// always run: they show whether a given scheme does. A correct monotone scheme also obeys the
-/// maximum principle. The observed order and the boundary checks set up their own runs and
-/// come with the system's references.
+/// always run: they show whether a given scheme does. A correct TVD scheme also keeps its total
+/// variation and obeys the maximum principle: each TVD method of `crate::contract::Method` is,
+/// per stage, in Harten's incremental form ūᵢ + Cᵢ (ūᵢ₊₁ − ūᵢ) − Dᵢ (ūᵢ − ūᵢ₋₁) with Cᵢ, Dᵢ ≥ 0
+/// and Cᵢ + Dᵢ ≤ 1 (Harten, J. Comput. Phys. 49, 1983), a convex combination of each average
+/// and its neighbours, and SSP Runge–Kutta stages are convex combinations of such steps. The
+/// observed order and the boundary checks set up their own runs and come with the system's
+/// references.
 ///
-/// A monotone scheme is at most first order (Harten, Hyman and Lax, Comm. Pure Appl. Math. 29,
-/// 1976), so properties that claim both are refused.
+/// Two claims are refused. A monotone scheme is TVD (Harten 1983), so a monotone claim without
+/// TVD is inconsistent. A monotone scheme is at most first order (Harten, Hyman and Lax, Comm.
+/// Pure Appl. Math. 29, 1976), so properties that claim both are refused.
 #[must_use]
 pub fn select(properties: &Properties) -> Box<[Check]> {
     assert!(properties.formal_order >= 1, "a consistent scheme is at least first order");
+    assert!(
+        !properties.monotone || properties.tvd,
+        "a monotone scheme is TVD (Harten 1983), so a monotone claim must also claim tvd",
+    );
     assert!(
         !properties.monotone || properties.formal_order == 1,
         "a monotone scheme is at most first order, so it cannot claim order {}",
         properties.formal_order,
     );
-    let selected: Box<[Check]> = Check::GENERIC
+    let selected: Box<[Check]> = Check::generic(properties.method)
         .into_iter()
-        .filter(|check| *check != Check::MaximumPrinciple || properties.monotone)
+        .filter(|check| {
+            let bounds_variation =
+                matches!(check, Check::MaximumPrinciple { .. } | Check::TotalVariation { .. });
+            !bounds_variation || properties.tvd
+        })
         .collect();
     assert!(selected.contains(&Check::Finite), "every selection checks finite values first");
     selected
@@ -243,7 +285,10 @@ pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
         })
         .collect();
     for check in &selected {
-        assert!(!Check::GENERIC.contains(check), "{check} is a boundary check, not a generic one");
+        assert!(
+            !Check::generic(properties.method).contains(check),
+            "{check} is a boundary check, not a generic one",
+        );
     }
     selected
 }
@@ -268,9 +313,10 @@ pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure>
         | Check::Periodic
         | Check::TranslationInvariance => advection::run_advection_check::<S>(check),
         Check::Finite => invariants::finite::<S>(cases),
-        Check::Conservation => invariants::conservation::<S>(cases),
+        Check::Conservation { method } => invariants::conservation::<S>(cases, method),
         Check::StepCount => invariants::step_count::<S>(cases),
-        Check::MaximumPrinciple => invariants::range_preserved::<S>(cases),
+        Check::MaximumPrinciple { method } => invariants::range_preserved::<S>(cases, method),
+        Check::TotalVariation { method } => invariants::variation_bounded::<S>(cases, method),
         Check::WaveSpeedBound => invariants::wave_speed_bound::<S>(cases),
         Check::Determinism => symmetry::determinism::<S>(cases),
         Check::MirrorSymmetry => symmetry::mirror_symmetry::<S>(cases),

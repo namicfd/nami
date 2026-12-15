@@ -12,15 +12,18 @@
 //! check, relies on.
 //!
 //! The advection checks set up their own runs, with both signs of a, |a| = 1, at N = 32, 64 and
-//! 128, at the Courant number `crate::thresholds::COURANT_NUMBER`, and each fails with one
-//! `ERROR` line. Moved correctly, the order, the error ceiling and the periodic check compare with
-//! the exact solution; translation invariance compares two runs of the scheme:
+//! 128 (64, 128 and 256 for the order and the ceiling of order 2), at the Courant number
+//! `crate::thresholds::COURANT_NUMBER`, and each fails with one `ERROR` line. Moved correctly, the
+//! order, the error ceiling and the periodic check compare with the exact solution; translation
+//! invariance compares two runs of the scheme:
 //!
 //! - **moved correctly:** the pulse on [0.3, 0.45), moved by 0.3, is near its exact shift, by the
 //!   ratio and the ceiling of `crate::thresholds::MOVED_CORRECTLY_RATIO` and
 //!   `crate::thresholds::MOVED_CORRECTLY_CEILING_COEFFICIENT`;
 //! - **observed order** and **error ceiling:** on the smooth profile at t = 1/4, the error ratio of
-//!   the finest pair is at least 2^(p − δ), and each error is under 1.5 t D ‖u₀″‖₁;
+//!   the finest pair is at least 2^(p − δ), and each error is under the ceiling of the row's
+//!   method: 1.5 t D ‖u₀″‖₁ for order 1, on N = 32, 64 and 128, and the measured coefficient of Δx²
+//!   that `crate::thresholds` records for each PLM method of order 2, on N = 64, 128 and 256;
 //! - **periodic:** the pulse on [−0.075, 0.075), across x = 0, moved by 0.3, is near its exact
 //!   periodic shift, by the same ratio and ceiling;
 //! - **translation invariance:** the run from the same pulse moved by N/2 cells gives the first
@@ -37,10 +40,16 @@ use crate::checks::{
     CELLS_COARSEST, Case, Check, Failure, Report, Run, SPEEDS, boundary_checks, describe, run,
     run_checks, select,
 };
-use crate::contract::{Axis, Boundary, Courant, Initial, Problem, Properties, Scheme};
+use crate::contract::{
+    Axis, Boundary, Courant, Initial, Limiter, Method, Problem, Properties, Scheme, SspRungeKutta,
+};
 use crate::thresholds::{
-    COURANT_NUMBER, ERROR_CEILING_FACTOR, ERROR_RATIO_FIRST_ORDER,
-    MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO, SMOOTH_CURVATURE_L1_NORM,
+    COURANT_NUMBER, ERROR_CEILING_FACTOR, ERROR_CEILING_PLM_MC_SSP_RK2,
+    ERROR_CEILING_PLM_MC_SSP_RK3, ERROR_CEILING_PLM_MINMOD_SSP_RK2,
+    ERROR_CEILING_PLM_MINMOD_SSP_RK3, ERROR_CEILING_PLM_VAN_LEER_SSP_RK2,
+    ERROR_CEILING_PLM_VAN_LEER_SSP_RK3, ERROR_RATIO_FIRST_ORDER, ERROR_RATIO_SECOND_ORDER,
+    ERROR_RATIO_SECOND_ORDER_MINMOD, MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO,
+    SMOOTH_CURVATURE_L1_NORM,
 };
 
 /// The most cells an exact average is computed for: the whole part of a shift in cells fits in
@@ -359,14 +368,21 @@ fn assert_doubling(errors: &[(u32, f64)]) {
 
 /// The verdict of the observed order on the smooth profile's L1 errors at resolutions that
 /// double (ADR-0007): on the finest pair, `e_coarse ≥ 2^(p − δ) e_fine`, which says that the
-/// observed order is at least p − δ, without a logarithm.
-fn order_verdict(errors: &[(u32, f64)], formal_order: u8) -> Result<(), String> {
+/// observed order is at least p − δ, without a logarithm. δ is 0.1, but 0.2 for PLM with minmod
+/// (`crate::thresholds::ORDER_SHORTFALL_MINMOD`).
+fn order_verdict(errors: &[(u32, f64)], formal_order: u8, method: Method) -> Result<(), String> {
     assert_doubling(errors);
     assert!(formal_order >= 1, "a consistent scheme is at least first order");
-    // An exhaustive match: a formal order with no ratio here has no check, and fails.
-    let least_ratio = match formal_order {
-        1 => ERROR_RATIO_FIRST_ORDER,
-        other => return Err(format!("no observed-order reference for formal order {other}")),
+    // An exhaustive match: a formal order and method with no ratio here have no check, and fail.
+    let least_ratio = match (formal_order, method) {
+        (1, Method::DonorCellForwardEuler) => ERROR_RATIO_FIRST_ORDER,
+        (2, Method::Plm { limiter: Limiter::Minmod, .. }) => ERROR_RATIO_SECOND_ORDER_MINMOD,
+        (2, Method::Plm { .. }) => ERROR_RATIO_SECOND_ORDER,
+        (other, _) => {
+            return Err(format!(
+                "no observed-order reference for formal order {other} with {method}"
+            ));
+        }
     };
     let &[.., (coarse_cells, coarse), (fine_cells, fine)] = errors else {
         unreachable!("at least two resolutions are asserted above");
@@ -382,22 +398,56 @@ fn order_verdict(errors: &[(u32, f64)], formal_order: u8) -> Result<(), String> 
     }
 }
 
+/// The error ceiling of PLM with `limiter` and `integrator` on `cells` cells, for a run of the
+/// smooth profile with |a| = 1 that ends at t = 1/4: the coefficient that
+/// `crate::thresholds` records for it, times Δx².
+fn error_ceiling_order_two(cells: u32, motion: Motion, method: Method) -> Option<f64> {
+    let Motion { speed, time } = motion;
+    assert!(cells > 0, "the ceiling needs at least one cell");
+    assert_eq!(speed.abs().to_bits(), 1.0_f64.to_bits(), "the ceilings are recorded at |a| = 1");
+    assert_eq!(time.to_bits(), SMOOTH.time.to_bits(), "the ceilings are recorded at t = 1/4");
+    let Method::Plm { limiter, integrator } = method else {
+        return None;
+    };
+    let coefficient = match (limiter, integrator) {
+        (Limiter::Minmod, SspRungeKutta::Two) => ERROR_CEILING_PLM_MINMOD_SSP_RK2,
+        (Limiter::Minmod, SspRungeKutta::Three) => ERROR_CEILING_PLM_MINMOD_SSP_RK3,
+        (Limiter::VanLeer, SspRungeKutta::Two) => ERROR_CEILING_PLM_VAN_LEER_SSP_RK2,
+        (Limiter::VanLeer, SspRungeKutta::Three) => ERROR_CEILING_PLM_VAN_LEER_SSP_RK3,
+        (Limiter::MonotonizedCentral, SspRungeKutta::Two) => ERROR_CEILING_PLM_MC_SSP_RK2,
+        (Limiter::MonotonizedCentral, SspRungeKutta::Three) => ERROR_CEILING_PLM_MC_SSP_RK3,
+    };
+    let spacing = 1.0 / f64::from(cells);
+    let ceiling = coefficient * spacing * spacing;
+    assert!(ceiling > 0.0, "the ceiling must be positive, got {ceiling}");
+    Some(ceiling)
+}
+
 /// The verdict of the error ceiling on the smooth profile's L1 errors of runs that move it by
-/// `motion`: every error is under the ceiling of formal order p.
-fn ceiling_verdict(errors: &[(u32, f64)], motion: Motion, formal_order: u8) -> Result<(), String> {
+/// `motion`: every error is under the ceiling of the formal order p and the method.
+fn ceiling_verdict(
+    errors: &[(u32, f64)],
+    motion: Motion,
+    formal_order: u8,
+    method: Method,
+) -> Result<(), String> {
     let Motion { time, .. } = motion;
     assert_doubling(errors);
     assert!(time > 0.0, "the runs must end after time 0, at {time}");
     for &(cells, error) in errors {
-        // An exhaustive match: a formal order with no leading error term here has no ceiling.
-        let ceiling = match formal_order {
-            1 => error_ceiling_order_one(cells, motion),
-            other => return Err(format!("no error ceiling for formal order {other}")),
+        // An exhaustive match: a formal order and method with no ceiling here fail.
+        let ceiling = match (formal_order, method) {
+            (1, Method::DonorCellForwardEuler) => Some(error_ceiling_order_one(cells, motion)),
+            (2, _) => error_ceiling_order_two(cells, motion, method),
+            _ => None,
         };
-        let within_ceiling = error <= ceiling;
+        let Some(bound) = ceiling else {
+            return Err(format!("no error ceiling for formal order {formal_order} with {method}"));
+        };
+        let within_ceiling = error <= bound;
         if !within_ceiling {
             return Err(format!(
-                "L1 error {error:.3e} on {cells} cells, above the ceiling {ceiling:.3e}",
+                "L1 error {error:.3e} on {cells} cells, above the ceiling {bound:.3e}",
             ));
         }
     }
@@ -458,7 +508,22 @@ pub(crate) const SETUPS: [Setup; 3] = [SMOOTH, PULSE, PULSE_ACROSS];
 /// The resolutions of every run: N = 32, 64 and 128, none coarser than [`CELLS_COARSEST`].
 pub(crate) const RESOLUTIONS: [u32; 3] = [32, 64, 128];
 
+/// The resolutions of the observed order and the error ceiling of formal order 2: N = 64, 128
+/// and 256, the ones the maintainer's ruling on δ names
+/// (`crate::thresholds::ORDER_SHORTFALL_MINMOD`).
+pub(crate) const RESOLUTIONS_ORDER_TWO: [u32; 3] = [64, 128, 256];
+
 const _: () = assert!(RESOLUTIONS[0] >= CELLS_COARSEST, "no run is coarser than N = 32");
+const _: () = assert!(RESOLUTIONS_ORDER_TWO[0] >= CELLS_COARSEST, "no run is coarser than 32");
+
+/// The resolutions of the smooth runs of the observed order and the error ceiling of
+/// `formal_order`: [`RESOLUTIONS_ORDER_TWO`] for order 2, else [`RESOLUTIONS`].
+fn smooth_resolutions(formal_order: u8) -> [u32; 3] {
+    assert!(formal_order >= 1, "a consistent scheme is at least first order");
+    let resolutions = if formal_order == 2 { RESOLUTIONS_ORDER_TWO } else { RESOLUTIONS };
+    assert!(resolutions[0] >= CELLS_COARSEST, "no run is coarser than N = 32");
+    resolutions
+}
 
 /// The initial averages of `profile`, its shape moved by its rotation in cells, on `cells`
 /// cells.
@@ -493,11 +558,11 @@ pub fn cases() -> Box<[Case]> {
 /// ceiling of the formal order, and the checks of each boundary type ([`boundary_checks`]).
 #[must_use]
 pub fn checks(properties: &Properties) -> Box<[Check]> {
-    let formal_order = properties.formal_order;
+    let (formal_order, method) = (properties.formal_order, properties.method);
     let exact = [
         Check::MovedCorrectly,
-        Check::Order { formal_order },
-        Check::ErrorCeiling { formal_order },
+        Check::Order { formal_order, method },
+        Check::ErrorCeiling { formal_order, method },
     ];
     let generic = select(properties);
     let boundaries = boundary_checks(properties);
@@ -515,8 +580,8 @@ pub fn checks(properties: &Properties) -> Box<[Check]> {
 /// # Panics
 ///
 /// If `properties` do not declare [`Boundary::Periodic`] exactly once (the runs and their exact
-/// solution are periodic), or if [`select`] refuses them: an order below 1, or a monotone
-/// scheme that claims more than first order.
+/// solution are periodic), or if [`select`] refuses them: an order below 1, a monotone scheme
+/// that does not claim TVD, or a monotone scheme that claims more than first order.
 #[must_use]
 pub fn check_advection<S: Scheme>(properties: &Properties) -> Report {
     assert!(
@@ -532,17 +597,18 @@ pub fn check_advection<S: Scheme>(properties: &Properties) -> Report {
 pub(crate) fn run_advection_check<S: Scheme>(check: Check) -> Result<(), Failure> {
     let outcome = match check {
         Check::MovedCorrectly => moved::<S>(PULSE, check),
-        Check::Order { formal_order } => order::<S>(formal_order),
-        Check::ErrorCeiling { formal_order } => error_ceiling::<S>(formal_order),
+        Check::Order { formal_order, method } => order::<S>(formal_order, method),
+        Check::ErrorCeiling { formal_order, method } => error_ceiling::<S>(formal_order, method),
         Check::Periodic => moved::<S>(PULSE_ACROSS, check),
         Check::TranslationInvariance => translation_invariance::<S>(),
         Check::Finite
-        | Check::Conservation
+        | Check::Conservation { .. }
         | Check::StepCount
         | Check::Determinism
         | Check::MirrorSymmetry
         | Check::Rotation
-        | Check::MaximumPrinciple
+        | Check::MaximumPrinciple { .. }
+        | Check::TotalVariation { .. }
         | Check::WaveSpeedBound => {
             unreachable!("{check} runs on the cases it is given, not on the advection setups")
         }
@@ -605,12 +671,16 @@ fn moved<S: Scheme>(setup: Setup, check: Check) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The smooth profile's L1 errors against the exact solution at every resolution, with speed
-/// `speed`.
-fn smooth_errors<S: Scheme>(speed: f64, check: Check) -> Result<Box<[(u32, f64)]>, Failure> {
+/// The smooth profile's L1 errors against the exact solution at each of `resolutions`, with
+/// speed `speed`.
+pub(crate) fn smooth_errors<S: Scheme>(
+    speed: f64,
+    check: Check,
+    resolutions: [u32; 3],
+) -> Result<Box<[(u32, f64)]>, Failure> {
     assert!(speed.abs() > 0.0, "the smooth runs must move the profile");
-    let mut errors = Vec::with_capacity(RESOLUTIONS.len());
-    for cells in RESOLUTIONS {
+    let mut errors = Vec::with_capacity(resolutions.len());
+    for cells in resolutions {
         let finished = run_setup::<S>(
             SMOOTH,
             &initial(Profile { shape: SMOOTH.shape, rotation: 0 }, cells),
@@ -625,12 +695,12 @@ fn smooth_errors<S: Scheme>(speed: f64, check: Check) -> Result<Box<[(u32, f64)]
 }
 
 /// The observed order on the smooth profile, with both signs of the speed.
-fn order<S: Scheme>(formal_order: u8) -> Result<(), Failure> {
+fn order<S: Scheme>(formal_order: u8, method: Method) -> Result<(), Failure> {
     assert!(formal_order >= 1, "a consistent scheme is at least first order");
-    let check = Check::Order { formal_order };
+    let check = Check::Order { formal_order, method };
     for speed in SPEEDS {
-        let errors = smooth_errors::<S>(speed, check)?;
-        order_verdict(&errors, formal_order).map_err(|message| Failure {
+        let errors = smooth_errors::<S>(speed, check, smooth_resolutions(formal_order))?;
+        order_verdict(&errors, formal_order, method).map_err(|message| Failure {
             check,
             message: format!("{}, a = {speed}, along x: {message}", SMOOTH.label),
         })?;
@@ -639,17 +709,16 @@ fn order<S: Scheme>(formal_order: u8) -> Result<(), Failure> {
 }
 
 /// The error ceiling on the smooth profile, with both signs of the speed.
-fn error_ceiling<S: Scheme>(formal_order: u8) -> Result<(), Failure> {
+fn error_ceiling<S: Scheme>(formal_order: u8, method: Method) -> Result<(), Failure> {
     assert!(formal_order >= 1, "a consistent scheme is at least first order");
-    let check = Check::ErrorCeiling { formal_order };
+    let check = Check::ErrorCeiling { formal_order, method };
     for speed in SPEEDS {
-        let errors = smooth_errors::<S>(speed, check)?;
-        ceiling_verdict(&errors, Motion { speed, time: SMOOTH.time }, formal_order).map_err(
-            |message| Failure {
-                check,
-                message: format!("{}, a = {speed}, along x: {message}", SMOOTH.label),
-            },
-        )?;
+        let errors = smooth_errors::<S>(speed, check, smooth_resolutions(formal_order))?;
+        let motion = Motion { speed, time: SMOOTH.time };
+        ceiling_verdict(&errors, motion, formal_order, method).map_err(|message| Failure {
+            check,
+            message: format!("{}, a = {speed}, along x: {message}", SMOOTH.label),
+        })?;
     }
     Ok(())
 }
@@ -697,14 +766,27 @@ mod tests {
         whole_and_fraction,
     };
     use crate::checks::invariants::sum_compensated;
+    use crate::checks::plm::{
+        Central, Doubled, Minmod, Plm, Rk2, Rk3, Slope, Stages, VanLeer, method_of,
+    };
     use crate::checks::schemes::{
         CountingNoOp, DoubleDiffusion, Exact, HalfSpeed, HalvingError, NoOp, OffByOneWrap,
-        ProducesNan, Reversed, SlowError, Sound, Unperturbed, Upwind, ZeroGradientWrap,
+        ProducesNan, QuarteringError, Reversed, SlowError, Sound, ThreeTenthsError, Unperturbed,
+        Upwind, ZeroGradientWrap,
     };
     use crate::checks::{Check, Report, boundary_checks, run_check, run_checks, select};
     use crate::combinations::TABLE;
-    use crate::contract::{Properties, Scheme};
+    use crate::contract::{Boundary, Limiter, Method, Properties, Scheme, SspRungeKutta};
     use crate::thresholds::EXACT_AVERAGE_ROUNDING;
+
+    /// The method of the M0 row, donor cell with forward Euler.
+    const M0_METHOD: Method = Method::DonorCellForwardEuler;
+
+    /// The observed order of formal order 1 for the M0 row's method.
+    const ORDER_ONE: Check = Check::Order { formal_order: 1, method: M0_METHOD };
+
+    /// The error ceiling of formal order 1 for the M0 row's method.
+    const CEILING_ONE: Check = Check::ErrorCeiling { formal_order: 1, method: M0_METHOD };
 
     /// The properties of the M0 row: formal order 1, monotone, periodic boundaries.
     fn m0_properties() -> Properties {
@@ -747,7 +829,7 @@ mod tests {
     #[test]
     fn the_exact_scheme_passes_every_check_but_its_two_exemptions() {
         let properties = m0_properties();
-        let exempt = [Check::MirrorSymmetry, Check::Order { formal_order: 1 }];
+        let exempt = [Check::MirrorSymmetry, ORDER_ONE];
         let all = checks(&properties);
         let selected: Box<[Check]> =
             all.iter().copied().filter(|check| !exempt.contains(check)).collect();
@@ -779,12 +861,8 @@ mod tests {
     /// What a scheme that moves the solution at the wrong speed or the wrong way, or a no-op that
     /// counts its steps, fails: moved correctly, the order, the ceiling and the periodic check,
     /// and nothing that compares a scheme with its own runs.
-    const WRONG_MOTION: [Check; 4] = [
-        Check::MovedCorrectly,
-        Check::Order { formal_order: 1 },
-        Check::ErrorCeiling { formal_order: 1 },
-        Check::Periodic,
-    ];
+    const WRONG_MOTION: [Check; 4] =
+        [Check::MovedCorrectly, ORDER_ONE, CEILING_ONE, Check::Periodic];
 
     // Goal: a scheme that moves the solution at half the speed fails moved correctly
     // (exact-solution tier). Method: upwind with the speed a/2 in its fluxes, stepping as
@@ -822,7 +900,7 @@ mod tests {
     #[test]
     fn double_diffusion_fails_the_error_ceiling() {
         let report = check_advection::<Upwind<DoubleDiffusion>>(&m0_properties());
-        assert_failed(&report, &[Check::ErrorCeiling { formal_order: 1 }]);
+        assert_failed(&report, &[CEILING_ONE]);
     }
 
     // Goal: the order check separates first order from less (convergence tier). Method: the
@@ -831,13 +909,98 @@ mod tests {
     // ceiling, so the ratio alone decides.
     #[test]
     fn known_order_passes_with_one_half_and_fails_with_six_tenths() {
-        let order = Check::Order { formal_order: 1 };
-        let ceiling = Check::ErrorCeiling { formal_order: 1 };
+        let order = ORDER_ONE;
+        let ceiling = CEILING_ONE;
         let cases = cases();
         assert_eq!(run_check::<Exact<HalvingError>>(order, &cases), Ok(()), "q = ½ passes");
         assert_eq!(run_check::<Exact<HalvingError>>(ceiling, &cases), Ok(()), "under 1/1.5");
         assert_fails::<Exact<SlowError>>(order);
         assert_eq!(run_check::<Exact<SlowError>>(ceiling, &cases), Ok(()), "q = 0.6 is under");
+    }
+
+    // Goal: the order check separates second order from less, for both shortfalls of order 2,
+    // δ = 0.1 (MC) and δ = 0.2 (minmod), on N = 64, 128 and 256 (convergence tier). Method: the
+    // exact averages plus c q^k g at the k-th resolution: with q = ¼ the error quarters, order
+    // 2, and passes; with q = 0.3, order 1.74, below 2 − δ for both, it fails. Both stay under
+    // the error ceiling, so the ratio alone decides.
+    #[test]
+    fn known_order_two_passes_with_one_quarter_and_fails_with_three_tenths() {
+        let cases = cases();
+        let methods = [
+            Method::Plm { limiter: Limiter::MonotonizedCentral, integrator: SspRungeKutta::Three },
+            Method::Plm { limiter: Limiter::Minmod, integrator: SspRungeKutta::Two },
+        ];
+        for method in methods {
+            let order = Check::Order { formal_order: 2, method };
+            let ceiling = Check::ErrorCeiling { formal_order: 2, method };
+            let quartering = run_check::<Exact<QuarteringError>>(order, &cases);
+            assert_eq!(quartering, Ok(()), "q = ¼ passes order 2 for {method}");
+            let under = run_check::<Exact<QuarteringError>>(ceiling, &cases);
+            assert_eq!(under, Ok(()), "q = ¼ is under the ceiling of {method}");
+            assert_fails::<Exact<ThreeTenthsError>>(order);
+            let slow = run_check::<Exact<ThreeTenthsError>>(ceiling, &cases);
+            assert_eq!(slow, Ok(()), "q = 0.3 is under the ceiling of {method}");
+        }
+    }
+
+    // Goal: each limiter's error ceiling catches the right order with the wrong constant
+    // (ADR-0007: error ceilings catch "right order, wrong constant" bugs), with either
+    // integrator. Method: `reference`'s PLM control passes its ceiling, and the same control with
+    // its error against the exact solution doubled fails it, as itself, and passes the order.
+    #[test]
+    fn twice_each_limiters_error_fails_its_ceiling() {
+        twice_the_error_fails_the_ceiling::<Minmod, Rk2>();
+        twice_the_error_fails_the_ceiling::<Minmod, Rk3>();
+        twice_the_error_fails_the_ceiling::<VanLeer, Rk2>();
+        twice_the_error_fails_the_ceiling::<VanLeer, Rk3>();
+        twice_the_error_fails_the_ceiling::<Central, Rk2>();
+        twice_the_error_fails_the_ceiling::<Central, Rk3>();
+    }
+
+    /// Asserts that PLM with `L` and `I` passes its error ceiling and its order, and that the
+    /// same scheme with twice its error fails the ceiling and passes the order.
+    fn twice_the_error_fails_the_ceiling<L: Slope, I: Stages>() {
+        let method = method_of::<L, I>();
+        let ceiling = Check::ErrorCeiling { formal_order: 2, method };
+        let order = Check::Order { formal_order: 2, method };
+        let cases = cases();
+        assert_eq!(run_check::<Plm<L, I>>(ceiling, &cases), Ok(()), "{method} is under");
+        assert_eq!(run_check::<Plm<L, I>>(order, &cases), Ok(()), "{method} has order 2");
+        assert_fails::<Doubled<Plm<L, I>>>(ceiling);
+        let doubled = run_check::<Doubled<Plm<L, I>>>(order, &cases);
+        assert_eq!(doubled, Ok(()), "twice the error of {method} keeps its order");
+    }
+
+    // Goal: `reference`'s own PLM, with each limiter and each integrator, passes every check that
+    // the properties of its row would select: formal order 2, TVD, not monotone, periodic, its
+    // method's thresholds (the plan's positive controls), and a no-op does not. Method: run
+    // `check_advection` on each control, and on the no-op that counts its steps.
+    #[test]
+    fn plm_with_each_limiter_passes_every_check_of_its_properties() {
+        plm_passes_and_a_no_op_does_not::<Minmod, Rk2>();
+        plm_passes_and_a_no_op_does_not::<Minmod, Rk3>();
+        plm_passes_and_a_no_op_does_not::<VanLeer, Rk2>();
+        plm_passes_and_a_no_op_does_not::<VanLeer, Rk3>();
+        plm_passes_and_a_no_op_does_not::<Central, Rk2>();
+        plm_passes_and_a_no_op_does_not::<Central, Rk3>();
+    }
+
+    /// Asserts that PLM with `L` and `I` passes every check of its properties, and that a no-op
+    /// that counts its steps fails some.
+    fn plm_passes_and_a_no_op_does_not<L: Slope, I: Stages>() {
+        let properties = Properties {
+            formal_order: 2,
+            monotone: false,
+            tvd: true,
+            method: method_of::<L, I>(),
+            boundaries: &[Boundary::Periodic],
+        };
+        let selected = checks(&properties);
+        assert!(selected.contains(&Check::TotalVariation { method: properties.method }), "TVD");
+        let report = check_advection::<Plm<L, I>>(&properties);
+        assert_failed(&report, &[]);
+        let no_op = check_advection::<Upwind<CountingNoOp>>(&properties);
+        assert!(!no_op.failures().is_empty(), "a no-op fails the checks of {}", properties.method);
     }
 
     // Goal: a wrong periodic wrap fails the periodic check (ADR-0007: each boundary type gets
@@ -848,9 +1011,9 @@ mod tests {
     fn a_wrong_wrap_scheme_fails_the_periodic_check() {
         assert_fails::<Upwind<ZeroGradientWrap>>(Check::Periodic);
         let expected = [
-            Check::Conservation,
-            Check::Order { formal_order: 1 },
-            Check::ErrorCeiling { formal_order: 1 },
+            Check::Conservation { method: M0_METHOD },
+            ORDER_ONE,
+            CEILING_ONE,
             Check::Periodic,
             Check::TranslationInvariance,
         ];
@@ -862,7 +1025,8 @@ mod tests {
     // far. Method: translation invariance fails it, and so does the smooth profile's
     // error ceiling, by a factor of 1.55 to 1.57, which is not a boundary check. Today the
     // periodic check passes it (ratios 0.48, 0.31 and 0.21 of the initial distance); the test
-    // allows a tighter periodic check to fail it too, and every other check must pass.
+    // allows a tighter periodic check to fail it too, and the total-variation check, since the
+    // wrong wrap is not TVD, and every other check must pass.
     #[test]
     fn an_off_by_one_shared_flux_wrap_fails_translation_invariance() {
         assert_fails::<Upwind<OffByOneWrap>>(Check::TranslationInvariance);
@@ -871,11 +1035,12 @@ mod tests {
             eprintln!("{failure}");
         }
         let failed = report.failed_checks();
-        let ceiling = Check::ErrorCeiling { formal_order: 1 };
+        let ceiling = CEILING_ONE;
         for check in [ceiling, Check::TranslationInvariance] {
             assert!(failed.contains(&check), "the off-by-one wrap fails {check}");
         }
-        let allowed = [ceiling, Check::Periodic, Check::TranslationInvariance];
+        let variation = Check::TotalVariation { method: M0_METHOD };
+        let allowed = [ceiling, Check::Periodic, Check::TranslationInvariance, variation];
         for check in &failed {
             assert!(allowed.contains(check), "the off-by-one wrap passes {check}");
         }
@@ -896,24 +1061,22 @@ mod tests {
             assert!(with.contains(&check), "periodic boundaries select {check}");
             assert!(!without.contains(&check), "no boundaries do not select {check}");
         }
-        let exact = [
-            Check::MovedCorrectly,
-            Check::Order { formal_order: 1 },
-            Check::ErrorCeiling { formal_order: 1 },
-        ];
+        let exact = [Check::MovedCorrectly, ORDER_ONE, CEILING_ONE];
         for check in exact {
             assert!(without.contains(&check), "{check} is selected whatever the boundaries");
         }
     }
 
     // Goal: a formal order with no reference fails, rather than passing unchecked. Method: the
-    // order check and the error ceiling for a claim of order 2, which M0 has no reference for.
+    // order check and the error ceiling for a claim of order 3, which has no reference.
     #[test]
     fn an_order_without_a_reference_fails() {
-        for check in [Check::Order { formal_order: 2 }, Check::ErrorCeiling { formal_order: 2 }] {
+        let order = Check::Order { formal_order: 3, method: M0_METHOD };
+        let ceiling = Check::ErrorCeiling { formal_order: 3, method: M0_METHOD };
+        for check in [order, ceiling] {
             let failure = run_check::<Upwind<Sound>>(check, &cases()).expect_err("no reference");
             let line = failure.to_string();
-            assert!(line.contains("formal order 2"), "the line names the order: {line}");
+            assert!(line.contains("formal order 3"), "the line names the order: {line}");
         }
     }
 
@@ -1086,21 +1249,21 @@ mod tests {
     #[test]
     fn the_verdicts_fail_unsupported_orders_single_bits_and_nan() {
         let errors = [(32, 4.0e-3), (64, 2.0e-3), (128, 1.0e-3)];
-        assert_eq!(order_verdict(&errors, 1), Ok(()), "halving errors pass order 1");
-        assert!(order_verdict(&errors, 2).is_err(), "order 2 has no observed-order reference");
+        assert_eq!(order_verdict(&errors, 1, M0_METHOD), Ok(()), "halving errors pass order 1");
+        assert!(order_verdict(&errors, 3, M0_METHOD).is_err(), "order 3 has no reference");
         assert_eq!(
-            ceiling_verdict(&errors, Motion { speed: 1.0, time: 0.25 }, 1),
+            ceiling_verdict(&errors, Motion { speed: 1.0, time: 0.25 }, 1, M0_METHOD),
             Ok(()),
             "small errors pass"
         );
         assert!(
-            ceiling_verdict(&errors, Motion { speed: 1.0, time: 0.25 }, 2).is_err(),
-            "order 2 has no ceiling"
+            ceiling_verdict(&errors, Motion { speed: 1.0, time: 0.25 }, 3, M0_METHOD).is_err(),
+            "order 3 has no ceiling"
         );
         let nan_errors = [(32, 4.0e-3), (64, 2.0e-3), (128, f64::NAN)];
-        assert!(order_verdict(&nan_errors, 1).is_err(), "a NaN error fails the order");
+        assert!(order_verdict(&nan_errors, 1, M0_METHOD).is_err(), "a NaN error fails the order");
         assert!(
-            ceiling_verdict(&nan_errors, Motion { speed: 1.0, time: 0.25 }, 1).is_err(),
+            ceiling_verdict(&nan_errors, Motion { speed: 1.0, time: 0.25 }, 1, M0_METHOD).is_err(),
             "and the ceiling"
         );
 
@@ -1271,8 +1434,8 @@ mod tests {
         let cases = cases();
         let advection = [
             Check::MovedCorrectly,
-            Check::Order { formal_order: 1 },
-            Check::ErrorCeiling { formal_order: 1 },
+            ORDER_ONE,
+            CEILING_ONE,
             Check::Periodic,
             Check::TranslationInvariance,
         ];

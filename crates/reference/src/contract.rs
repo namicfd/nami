@@ -53,15 +53,114 @@ pub enum Boundary {
     Periodic,
 }
 
+/// The slope limiter of a PLM reconstruction (van Leer 1979; Sweby 1984).
+///
+/// σᵢ = L(Δ⁻, Δ⁺), with Δ⁻ = ūᵢ − ūᵢ₋₁ and Δ⁺ = ūᵢ₊₁ − ūᵢ. Each lies in Sweby's TVD region:
+/// σ Δ⁻ ≥ 0, σ Δ⁺ ≥ 0 and |σ| ≤ 2 min(|Δ⁻|, |Δ⁺|).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Limiter {
+    /// The argument of minmod(Δ⁻, Δ⁺) of smallest magnitude if both have the same sign, else 0.
+    Minmod,
+    /// 2 Δ⁻ Δ⁺ / (Δ⁻ + Δ⁺) where Δ⁻ Δ⁺ > 0, else 0.
+    VanLeer,
+    /// The monotonized central limiter minmod(2Δ⁻, 2Δ⁺, (Δ⁻ + Δ⁺)/2).
+    MonotonizedCentral,
+}
+
+/// A strong-stability-preserving Runge–Kutta integrator (Shu and Osher 1988; Gottlieb and Shu
+/// 1998), each with SSP coefficient 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SspRungeKutta {
+    /// SSP-RK2, two stages: u⁽¹⁾ = u⁰ + Δt L(u⁰), u¹ = ½ u⁰ + ½ (u⁽¹⁾ + Δt L(u⁽¹⁾)).
+    Two,
+    /// SSP-RK3, three stages: u⁽¹⁾ = u⁰ + Δt L(u⁰), u⁽²⁾ = ¾ u⁰ + ¼ (u⁽¹⁾ + Δt L(u⁽¹⁾)),
+    /// u¹ = ⅓ u⁰ + ⅔ (u⁽²⁾ + Δt L(u⁽²⁾)).
+    Three,
+}
+
+impl SspRungeKutta {
+    /// The number of stages, each a forward-Euler step of L in a convex combination.
+    #[must_use]
+    pub const fn stages(self) -> u8 {
+        let stages = match self {
+            Self::Two => 2,
+            Self::Three => 3,
+        };
+        assert!(stages >= 2, "an SSP Runge–Kutta method has at least two stages");
+        stages
+    }
+}
+
+/// The family of the scheme, from which the row's thresholds follow (`crate::thresholds`).
+///
+/// They are the round-off margins of conservation, the maximum principle and the total
+/// variation, the order shortfall δ and the error ceiling.
+///
+/// The Riemann solver does not enter: for linear advection LLF and HLLE are both the upwind flux
+/// in exact arithmetic, and the margins count the roundings of either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Method {
+    /// Donor-cell reconstruction with forward Euler: upwind, one stage per step.
+    DonorCellForwardEuler,
+    /// PLM reconstruction with a limiter, advanced by an SSP Runge–Kutta integrator.
+    Plm {
+        /// The slope limiter.
+        limiter: Limiter,
+        /// The integrator.
+        integrator: SspRungeKutta,
+    },
+}
+
+impl Method {
+    /// The stages per step: the evaluations of L, each followed by its update.
+    #[must_use]
+    pub const fn stages(self) -> u8 {
+        let stages = match self {
+            Self::DonorCellForwardEuler => 1,
+            Self::Plm { integrator, .. } => integrator.stages(),
+        };
+        assert!(stages >= 1, "a method takes at least one stage per step");
+        stages
+    }
+}
+
+impl fmt::Display for Method {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (reconstruction, integrator) = match self {
+            Self::DonorCellForwardEuler => ("donor cell", "forward Euler"),
+            Self::Plm { limiter, integrator } => (
+                match limiter {
+                    Limiter::Minmod => "PLM minmod",
+                    Limiter::VanLeer => "PLM van Leer",
+                    Limiter::MonotonizedCentral => "PLM MC",
+                },
+                match integrator {
+                    SspRungeKutta::Two => "SSP-RK2",
+                    SspRungeKutta::Three => "SSP-RK3",
+                },
+            ),
+        };
+        assert!(!reconstruction.is_empty(), "a method names its reconstruction");
+        assert!(!integrator.is_empty(), "a method names its integrator");
+        write!(f, "{reconstruction} with {integrator}")
+    }
+}
+
 /// What a combination claims. The checks follow from the claims (ADR-0042, point 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Properties {
     /// The formal order of accuracy p on smooth data, at least 1: the observed order on the
     /// finest pair must be at least p − δ (ADR-0007).
     pub formal_order: u8,
-    /// Whether the scheme is monotone, so that no cell average leaves the range of the initial
-    /// data (the maximum principle).
+    /// Whether the scheme is monotone: each new average is a non-decreasing function of the
+    /// old ones. A monotone scheme is TVD (Harten 1983), so it must claim [`Self::tvd`] too.
     pub monotone: bool,
+    /// Whether the scheme is total-variation diminishing (ADR-0042, point 1): the total
+    /// variation of the averages never grows, and no average leaves the range of the initial
+    /// data (the maximum principle).
+    pub tvd: bool,
+    /// The scheme's family, which picks its thresholds.
+    pub method: Method,
     /// The boundary types the combination supports. The boundary checks they select come with
     /// `m0-reference-advection`; the generic checks of `crate::checks` do not read them.
     pub boundaries: &'static [Boundary],

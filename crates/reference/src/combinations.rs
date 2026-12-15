@@ -8,7 +8,7 @@
 
 use core::fmt;
 
-use crate::contract::{Boundary, Properties};
+use crate::contract::{Boundary, Method, Properties};
 
 /// The name of a combination: one choice of each component, as the implementer names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +55,9 @@ pub struct Row {
 /// with periodic boundaries. It is first order: donor cell with the upwind flux is upwind, whose
 /// modified equation has the leading error term `D u_xx` with D = |a| Δx (1 − ν)/2, O(Δx) (FVM
 /// §8.6). It is monotone for ν ≤ 1: each new average is the convex combination
-/// (1 − ν) ūᵢ + ν ūᵢ₋₁ for a > 0 (FVM §4.4).
+/// (1 − ν) ūᵢ + ν ūᵢ₋₁ for a > 0 (FVM §4.4). So it is TVD too (Harten 1983): in Harten's
+/// incremental form its coefficients are ν and 0, in [0, 1]. Its method, donor cell with forward
+/// Euler, gives it the derived error ceiling of order 1, 1.5 t D ‖u₀″‖₁.
 pub const TABLE: [Row; 1] = [Row {
     combination: Combination {
         system: "advection",
@@ -65,7 +67,13 @@ pub const TABLE: [Row; 1] = [Row {
         coordinates: "Cartesian",
         boundaries: "periodic",
     },
-    properties: Properties { formal_order: 1, monotone: true, boundaries: &[Boundary::Periodic] },
+    properties: Properties {
+        formal_order: 1,
+        monotone: true,
+        tvd: true,
+        method: Method::DonorCellForwardEuler,
+        boundaries: &[Boundary::Periodic],
+    },
 }];
 
 /// A combination that has no row in [`TABLE`]. Its `Display` is the `ERROR` line.
@@ -107,7 +115,7 @@ pub fn lookup<'name>(combination: &Combination<'name>) -> Result<Properties, Mis
 #[cfg(test)]
 mod tests {
     use super::{Combination, TABLE, lookup};
-    use crate::contract::Boundary;
+    use crate::contract::{Boundary, Method};
 
     /// The M0 combination, as the plan names it.
     const M0_COMBINATION: Combination<'static> = Combination {
@@ -152,6 +160,8 @@ mod tests {
         let properties = lookup(&M0_COMBINATION).expect("the M0 combination has a row");
         assert_eq!(properties.formal_order, 1, "donor cell with LLF is first order");
         assert!(properties.monotone, "upwind is monotone for ν ≤ 1");
+        assert!(properties.tvd, "upwind is TVD for ν ≤ 1, as a monotone scheme");
+        assert_eq!(properties.method, Method::DonorCellForwardEuler, "donor cell, forward Euler");
         assert_eq!(properties.boundaries, [Boundary::Periodic], "M0 has periodic boundaries only");
     }
 }
