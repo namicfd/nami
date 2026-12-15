@@ -378,7 +378,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # The target is added here, not listed in rust-toolchain.toml: listed there, every
-      # checkout would download it, and the Bazel gate's parallel rustup tests race to.
+      # `rustup toolchain install` of the pinned toolchain would download it, the one in
+      # .github/actions/setup included, though only this job and `just bare-metal` build for it.
       - name: Install the toolchain of rust-toolchain.toml and the target
         run: |
           rustup toolchain install
