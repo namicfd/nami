@@ -1142,13 +1142,15 @@ fn primitives_compute<C: Combination>(
 }
 
 /// The flux at the face at `cell` from its left and right states, written to `flux` at `cell`:
-/// the Riemann solver in the frame of the face.
+/// the Riemann solver in the frame of the face. Returns the solver's flag of its checks at the
+/// face, which the caller folds over the row and asserts once (ADR-20261215-1518).
+#[must_use = "the flag must be asserted for the row (ADR-20261215-1518)"]
 fn face_flux<C: Combination>(
     faces: &FaceStates<'_>,
     flux: &mut RowsMut<'_, f64>,
     cell: CellPosition,
     frame: &Frame<C>,
-) {
+) -> bool {
     let (left_rows, right_rows) = (faces.left.as_rows(), faces.right.as_rows());
     assert_eq!(left_rows.shape(), flux.shape(), "the face states have the fluxes' shape");
     assert_eq!(right_rows.shape(), flux.shape(), "the face states have the fluxes' shape");
@@ -1159,10 +1161,34 @@ fn face_flux<C: Combination>(
         right.to_face_frame(frame.direction),
         &frame.face,
     );
-    SystemOf::<C>::conserved_store(normal.to_global_frame(frame.direction), |index, value| {
+    SystemOf::<C>::conserved_store(normal.flux.to_global_frame(frame.direction), |index, value| {
         // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
         scatter(flux, index, cell, value);
     });
+    normal.checks_pass
+}
+
+/// The message of the assertion, once per row and in every build, that every face of a row
+/// passed the Riemann solver's checks, so that a wrong wave-speed bound stops a release run too
+/// (ADR-20261215-1518). The face loops fold the faces' flags with `&` and assert the result.
+#[derive(Clone, Copy, Debug)]
+struct RowChecksFailed {
+    /// The direction of the sweep.
+    direction: Direction,
+    /// The row whose faces were computed.
+    row: RowPosition,
+}
+
+impl fmt::Display for RowChecksFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { direction, row } = self;
+        write!(
+            f,
+            "a face failed the Riemann solver's checks in the {direction:?} sweep, row {row:?}, \
+             such as a wave-speed bound below a state's signal speed; a checked build \
+             (`release-checked`) names the check and the face",
+        )
+    }
 }
 
 /// The fluxes at the faces along x of every interior row: the reconstruction within each row,
@@ -1186,9 +1212,11 @@ fn fluxes_along_row<C: Combination>(
             let right = faces_of_mut(faces.right.row_mut(variable, row), extent);
             C::Reconstruction::faces_along_row(values, left, right);
         }
+        let mut checks_pass = true;
         for along_x in faces_span(extent).map(CellIndex::new) {
-            face_flux::<C>(faces, flux, CellPosition { row, along_x }, frame);
+            checks_pass &= face_flux::<C>(faces, flux, CellPosition { row, along_x }, frame);
         }
+        assert!(checks_pass, "{}", RowChecksFailed { direction: frame.direction, row });
     }
 }
 
@@ -1224,9 +1252,11 @@ fn fluxes_across_rows<C: Combination>(
             let right = faces.right.row_mut(variable, row);
             C::Reconstruction::faces_across_rows(rows, left, right);
         }
+        let mut checks_pass = true;
         for along_x in interior(extents.row) {
-            face_flux::<C>(faces, flux, CellPosition { row, along_x }, frame);
+            checks_pass &= face_flux::<C>(faces, flux, CellPosition { row, along_x }, frame);
         }
+        assert!(checks_pass, "{}", RowChecksFailed { direction: frame.direction, row });
     }
 }
 
@@ -1339,11 +1369,11 @@ mod tests {
 
     use base::index::{CellCount, CellIndex};
     use base::rows::{AxisExtent, RowPosition, VariableIndex};
-    use kernels::advection::{Advection, AdvectionParameters};
+    use kernels::advection::{Advection, AdvectionParameters, Scalar};
     use kernels::coordinates::{Cartesian, CellPosition};
     use kernels::integrator::{FORWARD_EULER, Stage, Table};
     use kernels::reconstruct::{DonorCell, Reconstruction};
-    use kernels::riemann::LocalLaxFriedrichs;
+    use kernels::riemann::{CheckedFlux, LocalLaxFriedrichs, RiemannSolver};
     use kernels::system::Direction;
     use mesh::block::BlockMut;
 
@@ -1765,6 +1795,86 @@ mod tests {
         let mut solver = init(run, &[f64::MAX, f64::MAX, 1.0, 1.0]);
         let result = solver.step(1.0);
         unreachable!("the step must panic, not return {result:?}");
+    }
+
+    /// The largest left state at which [`FlagsLargeStates`] keeps LLF's flag.
+    const FLAGGED_ABOVE: f64 = 5.0;
+
+    /// LLF, with its flag of checks cleared at each face whose left state is above
+    /// [`FLAGGED_ABOVE`]. It stands in for a wrong wave-speed bound at that face: a system with
+    /// one would fail LLF's `debug_assert!`s at the face first, in the builds that tests run in,
+    /// so the row's assertion would not be reached. The flux is LLF's, bit for bit.
+    #[derive(Debug)]
+    struct FlagsLargeStates;
+
+    impl RiemannSolver<Advection> for FlagsLargeStates {
+        fn flux(
+            left: Scalar,
+            right: Scalar,
+            parameters: &AdvectionParameters,
+        ) -> CheckedFlux<Scalar> {
+            let face =
+                <LocalLaxFriedrichs as RiemannSolver<Advection>>::flux(left, right, parameters);
+            let small = left.value <= FLAGGED_ABOVE;
+            CheckedFlux { flux: face.flux, checks_pass: face.checks_pass & small }
+        }
+    }
+
+    /// M0's combination with [`FlagsLargeStates`] as its Riemann solver.
+    #[derive(Debug)]
+    struct Flagged;
+
+    impl Combination for Flagged {
+        type Coordinates = Cartesian;
+        type Reconstruction = DonorCell;
+        type Riemann = FlagsLargeStates;
+        type System = Advection;
+
+        const INTEGRATOR: Table = FORWARD_EULER;
+    }
+
+    /// One step at a = 1 along `direction` of four cells whose third holds `third`, with
+    /// [`Flagged`]. With donor cell the left state of the face after the third cell is `third`.
+    fn flagged_step(direction: Direction, third: f64) -> Vec<f64> {
+        let run = Run { direction, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let initialised = init_with::<Flagged>(run, &[1.0, 2.0, third, 1.0], &[]);
+        let mut solver = initialised.expect("the run initialises");
+        let step = solver.step(1.0).expect("the step is taken");
+        assert_eq!(step.to_bits(), 0.125_f64.to_bits(), "Δt = ν Δx / |a| = 1/8");
+        averages(&solver)
+    }
+
+    // Goal: one face whose flag is false stops the run at the row's assertion, which runs in
+    // every build (ADR-20261215-1518), in a sweep along the row. The flag of the face after
+    // the third cell, whose state is 8, is false.
+    #[test]
+    #[should_panic(expected = "a face failed the Riemann solver's checks in the AlongX sweep")]
+    fn a_face_that_fails_its_checks_stops_the_row_along_x() {
+        let averages = flagged_step(Direction::AlongX, 8.0);
+        unreachable!("the step must panic, not give {averages:?}");
+    }
+
+    // Goal: the same in a sweep across rows, where each row of faces between two rows of cells
+    // is asserted on its own.
+    #[test]
+    #[should_panic(expected = "a face failed the Riemann solver's checks in the AlongZ sweep")]
+    fn a_face_that_fails_its_checks_stops_the_row_across_rows() {
+        let averages = flagged_step(Direction::AlongZ, 8.0);
+        unreachable!("the step must panic, not give {averages:?}");
+    }
+
+    // Goal: the positive space. When every face's flag holds, the row's assertion passes, and
+    // the step gives LLF's bits: the flag is only read, so it changes no arithmetic.
+    #[test]
+    fn faces_that_pass_their_checks_step_as_llf_does() {
+        for direction in Direction::ALL {
+            let run = Run { direction, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+            let mut solver = init(run, &[1.0, 2.0, 4.0, 1.0]);
+            let step = solver.step(1.0).expect("the step is taken");
+            assert_eq!(step.to_bits(), 0.125_f64.to_bits(), "Δt = ν Δx / |a| = 1/8");
+            let flagged = flagged_step(direction, 4.0);
+            assert_eq!(bits(&flagged), bits(&averages(&solver)), "{direction:?}");
+        }
     }
 
     // Goal: the steps after init allocate nothing (ADR-0003).
