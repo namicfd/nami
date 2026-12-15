@@ -74,8 +74,8 @@ Notation follows the M0 plan: ūᵢ is the average of cell i, Δx = 1/N, and ν 
   a per-face check could see get the deferred per-row flag of #832's ruling: a branch-free flag
   per face, asserted once per row in every build. Two kernels need it:
   - PLM: each face state lies between the averages of the two cells beside its face;
-  - HLLE: the bounds are finite and ordered, b⁺ − b⁻ > 0, and the bounds contain each side's
-    `signal_speed_max`.
+  - HLLE: the bounds are finite and ordered, b⁺ − b⁻ > 0, and max(|lower|, |upper|) is at
+    least each side's `signal_speed_max`, as LLF checks.
 - **No allocation after init (ADR-0003).** `kernels` stays `no_std` without `alloc`. The new
   stages reuse M0's three registers and flux pools, so `Solver::init` allocates no more pools. PLM's
   wider ghost zone comes from `GHOST_WIDTH`. `m0b-no-alloc` asserts it for every combination.
@@ -111,8 +111,8 @@ m0b-ssp-rk ───────────────────────
 m0b-select, m0b-no-alloc ── rustdoc-gate (strict-rust)
 ```
 
-- Five tasks are ready at once: both reference tasks can be claimed now (the rows stack on the
-  checks), and the three kernel tasks are ready.
+- Four tasks can start now: both reference tasks (the rows stack on the checks), `m0b-plm` and
+  `m0b-ssp-rk`. `m0b-hlle` follows once #832's fix (PR #881) merges.
 - **`rustdoc-gate` waits for M0b.** That task owns all of `crates`, so it cannot run beside any
   task of M0b. Since 2026-12-05 the milestone goes first where plans share a path (the
   m0-advection and strict-rust plans), so this plan adds `m0b-select` and `m0b-no-alloc` to
@@ -143,7 +143,7 @@ The checks for second-order, TVD schemes, in `reference`. This task adds no rows
   to the maximum principle and a new **total-variation check**: on the square pulse, the total
   variation of the averages at the end, and at each intermediate time the check advances to, is
   at most that of the initial data plus a round-off margin derived like `OVERSHOOT_CONSTANT`.
-  `select` still refuses a monotone claim above first order (Godunov), and now also refuses a
+  `select` still refuses a monotone claim above first order (Harten, Hyman and Lax 1976), and now also refuses a
   TVD claim together with a monotone one. M0's row gets `tvd: false`.
 - **Order 2.** `order_verdict` gets a ratio for p = 2: 2^1.9, correctly rounded, in
   `thresholds.rs`. It is tested through the residual c¹⁰ − 2¹⁹ against a named tolerance that
@@ -161,8 +161,14 @@ The checks for second-order, TVD schemes, in `reference`. This task adds no rows
   - a scheme with twice the dispersion fails the p = 2 ceiling;
   - an unlimited central-slope scheme (Fromm) fails the total-variation check;
   - a TVD claim selects both TVD checks.
-- **Test edits.** `an_order_without_a_reference_fails` moves from order 2 to order 3. That edits
-  an existing test, so the PR asks the code owner for `changes-tests` (ADR-20261202-2046).
+- **Test edits.** Three existing tests change:
+  - `an_order_without_a_reference_fails` and
+    `the_verdicts_fail_unsupported_orders_single_bits_and_nan` (`advection.rs`) move from order 2
+    to order 3;
+  - `a_monotone_second_order_claim_is_refused` (`checks/tests.rs`) gains the `tvd` field in its
+    `Properties` literal.
+
+  So the PR asks the code owner for `changes-tests` (ADR-0033, point 7).
 
 ### m0b-reference-rows
 
@@ -191,7 +197,8 @@ check fails. Donor cell's code does not change.
 `kernels::riemann`: `Hlle`, generic over `WaveSpeedBounds`, with the per-face `debug_assert!`s
 and the per-row release flag of "Rules that bite". Test the formula with distinct bounds
 through a test system like the existing `Misreported`. Antisymmetry under mirroring is exact,
-since b⁺ − b⁻ and the numerator's terms change sign exactly, so test it bit for bit. Start only
+since mirroring maps b⁺ to −b⁻ and b⁻ to −b⁺: the denominator b⁺ − b⁻ keeps its value and
+the numerator's terms change sign exactly. So test it bit for bit. Start only
 after #832's fix has merged (see Order).
 
 ### m0b-ssp-rk
