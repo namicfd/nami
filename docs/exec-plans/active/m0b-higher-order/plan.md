@@ -250,7 +250,10 @@ contract of `Reconstruction::faces_across_rows` ("the face in the middle of `row
 caller in `crates/solver/src/time_loop.rs`, which writes one face row per call. That file is
 outside this task. Update the module doc to say so. The
 across-rows form must give the same bits as `faces_along_row`, or the reference's rotation
-check fails. Donor cell's code does not change.
+check fails. Donor cell's code does not change. Van Leer's rounding allowance assumes no
+underflow: in the subnormal range (Δ⁻ = 1e-200 and Δ⁺ = 1e-120 give a product near 1e-320)
+the product loses relative precision. Record this as a known limit in `kernels::limiter`'s
+module doc.
 
 ### m0b-hlle
 
