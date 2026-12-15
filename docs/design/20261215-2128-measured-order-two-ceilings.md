@@ -61,14 +61,15 @@ for minmod only, on N = 64, 128 and 256 for every order-2 row, with MC and van L
 5. **A derived ceiling wins.** Where a derivation exists or is found later, the ceiling is
    derived, and the measured one is removed in the same change.
 6. **Minmod's order shortfall is set, not derived.** Point 7 also admits one threshold that
-   is neither derived nor measured: the observed order of PLM with the minmod limiter may fall
-   short of 2 by δ = 0.2 on the finest pair (`ORDER_SHORTFALL_MINMOD`), the override per test
-   that ADR-0007 allows. Its doc comment records the reason, minmod's measured finest-pair
-   ratios of 3.646 and 3.660 at 128/256, between 2^1.8 = 3.482 and 2^1.9 = 3.732. Every other
-   order-2 row keeps δ = 0.1, and every order-2 row runs its order and its ceiling on N = 64,
-   128 and 256.
-7. **The rest of point 7 stands.** No other threshold may be measured or set without a
-   derivation, and no ceiling may be taken from the output of the code under test.
+   is neither derived, measured nor taken from a source: the observed order of PLM with the
+   minmod limiter may fall short of 2 by δ = 0.2 on the finest pair
+   (`ORDER_SHORTFALL_MINMOD`), the override per test that ADR-0007 allows of its default
+   δ = 0.1, which `ORDER_SHORTFALL` cites as its source. Its doc comment records the reason,
+   minmod's measured finest-pair ratios of 3.646 and 3.660 at 128/256, between 2^1.8 = 3.482
+   and 2^1.9 = 3.732. Every other order-2 row keeps δ = 0.1, and every order-2 row runs its
+   order and its ceiling on N = 64, 128 and 256.
+7. **The rest of point 7 stands.** Every other threshold is derived or cites its source, none
+   other may be measured, and no ceiling may be taken from the output of the code under test.
 
 ## Enforcement
 
@@ -78,10 +79,9 @@ for minmod only, on N = 64, 128 and 256 for every order-2 row, with MC and van L
   every measured ceiling (rule 4). `reference::thresholds::tests::the_fromm_controls_match_their_leading_terms`
   holds the PLM control within a factor of 1.5 of Fromm's derived error (rule 3).
 - `xtask/tests/crate_graph.rs` checks that `reference` depends on nothing but `base` (rule 2).
-- `reference::advection::tests::known_order_two_passes_with_one_quarter_and_fails_with_three_tenths`
-  and the minmod rows of `plm_with_each_limiter_passes_every_check_of_its_properties` exercise
-  rule 6's δ; `reference::thresholds::tests::m0b_constants_match_their_derivations` proves
-  2^1.8 and 2^1.9 correctly rounded.
+- The minmod rows of `reference::advection::tests::plm_with_each_limiter_passes_every_check_of_its_properties`
+  pass only with rule 6's δ, and `reference::thresholds::tests::m0b_constants_match_their_derivations`
+  pins δ = 1/5 and proves 2^1.8 and 2^1.9 correctly rounded.
 - Rules 5 and 7 are left to the code owner's review: no check recognises a derivation.
 
 ## Consequences
