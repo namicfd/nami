@@ -5,10 +5,10 @@
 - Amends: ADR-20261204-1907 (point 6, the bullet on `bazel/bazel.sh`, as ADR-20261208-1041
   point 1 left it)
 - Summary: Facts only, no rule changes: `bazel/bazel.sh` also reads `HOME`,
-  `NAMI_AGENT_SANDBOX` and `PATH`, none of which reaches an action's or a test's key through
-  the script; the bazelisk it starts reads `USE_BAZEL_VERSION` and its `BAZELISK_*` variables,
-  which CI's `env -i` does not pass, and `~/.bazeliskrc` through `HOME`, and those choose the
-  Bazel and so reach every key.
+  `NAMI_AGENT_SANDBOX` and `PATH`; the cache's directory and `NAMI_BAZEL_JOBS` reach every key
+  through `.bazelrc.local` only when they hold whitespace or a newline; the bazelisk it starts
+  reads `USE_BAZEL_VERSION` and its `BAZELISK_*` variables, which CI's `env -i` does not pass,
+  and `~/.bazeliskrc` through `HOME`, and those choose the Bazel and so reach every key.
 
 ## Context
 
@@ -51,9 +51,16 @@ reads:
     cache below its `.claude/worktrees/`, and git reads its own variables, such as `GIT_DIR`,
     which the job's `env -i` does not pass.
 
-  None of these reaches an action's or a test's key through the script: they choose where
-  Bazel keeps its files, how many cores it uses, whether the script refuses to run, and a
-  bazelisk checked by sha256, not what an action runs or reads.
+  The script writes the cache's directory and `NAMI_BAZEL_JOBS` into `.bazelrc.local`
+  (`bazel/bazel.sh`, the `wanted` lines and the `printf` that writes them), which `.bazelrc`
+  imports into every run (`try-import %workspace%/.bazelrc.local`). None of its checks of the
+  directory looks for whitespace or a newline, and it does not check `NAMI_BAZEL_JOBS` at all.
+  So a value with whitespace or a newline can add words to that file, and reaches every
+  action's or test's key when they are flags that change one, such as `--action_env` or
+  `--test_env`. A value without whitespace or a newline reaches no key through the script: it
+  chooses where Bazel keeps its files or how many cores it uses. `NAMI_AGENT_SANDBOX` and the
+  `PATH` lookups add no flag: they choose whether the script refuses to run and a bazelisk
+  checked by sha256.
 
   The script ends with `exec "$bazelisk" "$@"`, so bazelisk gets its whole environment, with
   the `BAZELISK_HOME` and `BAZEL` that the script exports, and on darwin-arm64
@@ -83,6 +90,8 @@ None new: this ADR changes no rule. Review holds point 6's list against the file
 - An agent or reviewer who reads ADR-20261204-1907 through `cargo xtask adr index` sees this
   amendment beside it, and finds the variables that point 6 left out.
 - Nothing in the build, the checks or the caches changes.
+- `bazel/bazel.sh` still writes a cache path or a `NAMI_BAZEL_JOBS` with whitespace or a
+  newline into `.bazelrc.local` without an error; #862 records that gap.
 
 ## Alternatives considered
 
