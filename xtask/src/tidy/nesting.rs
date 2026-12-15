@@ -16,10 +16,11 @@
 //! - a group counts as one token of its run, and one level over what its deepest run counts;
 //! - a run, the tokens between two separators, counts its tokens, plus what the deepest group in it
 //!   counts. A `:` counts nothing: a path or a type annotation nests no deeper for it;
-//! - a separator is a `;`; a `,`, unless a `<` of the run is open, or a closure's `|`, since the
-//!   generic arguments or parameters that it lists can nest (`V<u8, V<u8, …>>`); and a `#` that
-//!   starts an attribute of an item, a statement or a field, at the start of a run or after the
-//!   attributes that start it. A `#` within an expression counts as a token, its attribute too;
+//! - a separator is a `;`; a `,`, unless a `<` of the run is open or the run has read a `|`, since
+//!   the generic arguments or closure parameters that it lists can nest (`V<u8, V<u8, …>>`); and a
+//!   `#` that starts an attribute of an item, a statement or a field, at the start of a run or
+//!   after the attributes that start it. A `#` within an expression counts as a token, its
+//!   attribute too;
 //! - a brace group ends the run, unless a punctuation mark other than `#` follows it, which
 //!   continues the expression (`{ a } + b`), or `else`. An `else` counts one level for the link of
 //!   its chain, and starts the next arm, so an `if … else if …` chain counts its links and its
@@ -28,10 +29,12 @@
 //! So a long expression counts by its length, even where it nests less: a sum of 100 terms
 //! counts about 200. The tokens tell a `<` that opens generic arguments from one that compares,
 //! and a closure's `|` from an or, only in the parser, so the measure takes each for the first:
-//! a `>` closes a `<` (but not as the end of `->` or `=>`, nor does `<=` open one), a `|` opens or
-//! closes the parameters, and a `=>` closes both, since a pattern ends there. A comparison or an
-//! or leaves its run open across `,` until the run or its group ends, so a list after it counts
-//! longer than it nests; no honest file lists hundreds of tokens so.
+//! a `>` closes a `<` (but not as the end of `->` or `=>`, nor does `<=` open one), and a `|`
+//! opens parameters that no later `|` closes, since an or's `|` before a closure would shift
+//! which `|` closes (`a | |c, d| …`). A `=>` closes both, since a pattern ends there. A
+//! comparison or an or leaves its run open across `,` until a `=>`, or until the run or its group
+//! ends, so a list after it counts longer than it nests; no honest file lists hundreds of tokens
+//! so.
 
 use std::vec::IntoIter;
 use std::{cmp, mem};
@@ -149,7 +152,9 @@ struct Run {
     /// The `<` of the run that no `>` has closed yet: while one is open, a `,` lists generic
     /// arguments, which can nest, and does not end the run.
     angles: u32,
-    /// A closure's `|` is open: its `,` lists parameters, and does not end the run.
+    /// The run has read a `|` since its last `=>`: the `|` may open a closure, whose `,` lists
+    /// parameters, so a `,` does not end the run. A later `|` leaves it set, since one that
+    /// closes the parameters is told from one that opens the next closure only in the parser.
     bars: bool,
     /// Every token of the run so far belongs to an attribute, which a `#` starts: such a run is
     /// the start of an item, a statement or a field, and the next `#` ends it.
@@ -309,10 +314,10 @@ impl Sequence {
             (Some('-'), '>') => {}
             (Some('<'), '=') | (_, '>') => self.run.angles = self.run.angles.saturating_sub(1),
             (_, '<') => self.run.angles += 1,
-            (_, '|') => self.run.bars = !self.run.bars,
+            (_, '|') => self.run.bars = true,
             _ => {}
         }
-        assert!(self.run.tokens > 0, "the mark counts in the run");
+        assert!(self.run.angles <= self.run.tokens, "each open `<` is a token of the run");
         assert!(
             !self.run.lead || (self.run.angles == 0 && !self.run.bars),
             "the attributes that start a run open no list"
@@ -393,7 +398,9 @@ mod tests {
         assert_eq!(depth("a < b, c"), 5, "a comparison's `<` is taken for a list's");
         assert_eq!(depth("x if a < b => c, d"), 8, "`=>` closes the pattern's `<`");
         assert_eq!(depth("|a, b| x"), 6, "a closure's parameters do not end the run");
-        assert_eq!(depth("|| a, b"), 3, "`||` opens and closes, so its `,` ends the run");
+        assert_eq!(depth("|| a, b"), 5, "`||` may open a closure, so its run goes on across `,`");
+        assert_eq!(depth("a | |c, d| x"), 8, "an or's `|` does not close the closure's `|`");
+        assert_eq!(depth("a | b => c, d"), 6, "`=>` ends the pattern, and its `|`");
         assert_eq!(depth("#[a] #[b] x"), 4, "attributes that start a run end the one before");
         assert_eq!(depth("#![a] x"), 5, "an inner attribute starts a run too");
         assert_eq!(depth("- #[a] - x"), 7, "an attribute within an expression counts its tokens");
@@ -453,18 +460,23 @@ mod tests {
         })
     }
 
-    // Goal: generic arguments nested between two `,`, `V<u8, V<u8, u8, u8>, u8>`, are refused
-    // before `syn` parses them. 600 such levels overflow its parser on a test thread's stack, so
-    // tidy aborted, while every `,` ended a run and the measure counted them 6 levels deep.
+    // Goal: a `,` within open generic arguments, or after a `|`, does not end its run, so 600
+    // levels of `V<u8, V<u8, u8, u8>, u8>`, or of closures after an or, `a | |c, d| …`, which
+    // nest one level per `,`-separated piece and would overflow `syn`'s parser on a test thread's
+    // stack, count every token and are refused before `syn` parses them, on such a stack.
     #[test]
     fn listed_generics_are_refused_on_a_test_thread() {
         let listed = format!("type T = {}u8{};\n", "V<u8, ".repeat(600), ", u8>".repeat(600));
-        assert!(depth(&listed) > 4_000, "every level counts its tokens");
+        let closures = format!("fn f() {{ {}x }}\n", "a | |c, d| ".repeat(600));
+        assert!(depth(&listed) > 4_000, "every level of the generics counts its tokens");
+        assert!(depth(&closures) > 4_000, "every level of the closures counts its tokens");
         let read = || {
-            assert!(refused(&listed), "tidy reports the file as one that does not parse");
-            assert_eq!(refused_at(&listed), Some(1), "at the type");
+            for text in [&listed, &closures] {
+                assert!(refused(text), "tidy reports the file as one that does not parse");
+                assert_eq!(refused_at(text), Some(1), "at the type or the body");
+            }
         };
-        assert!(on_test_stack(read), "tidy reads it on a test thread's stack");
+        assert!(on_test_stack(read), "tidy reads them on a test thread's stack");
     }
 
     // Goal: a shebang line is left out, as `syn` leaves it out, and the bracket group of an
@@ -520,7 +532,7 @@ mod tests {
 
     /// The shapes that nest, each `levels` deep: the forms that take the most stack per level in
     /// `syn`'s parser, its walk and its drop, and tidy's own walk of a macro's tokens.
-    fn shapes(levels: usize) -> [(&'static str, String); 14] {
+    fn shapes(levels: usize) -> [(&'static str, String); 15] {
         [
             ("calls", format!("fn f() {{ x{} }}", "()".repeat(levels))),
             ("sum", format!("fn f() {{ 1{} }}", " + 1".repeat(levels))),
@@ -538,6 +550,7 @@ mod tests {
                 format!("type T = {}u8{};", "V<u8, ".repeat(levels), ", u8>".repeat(levels)),
             ),
             ("closures", format!("fn f() {{ {}x }}", "|a, b| ".repeat(levels))),
+            ("closures after an or", format!("fn f() {{ {}x }}", "a | |c, d| ".repeat(levels))),
             ("attributes", format!("fn f() {{ {}x }}", "- #[a] ".repeat(levels))),
         ]
     }
