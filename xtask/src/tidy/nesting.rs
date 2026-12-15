@@ -31,10 +31,10 @@
 //! and a closure's `|` from an or, only in the parser, so the measure takes each for the first:
 //! a `>` closes a `<` (but not as the end of `->` or `=>`, nor does `<=` open one), and a `|`
 //! opens parameters that no later `|` closes, since an or's `|` before a closure would shift
-//! which `|` closes (`a | |c, d| …`). A `=>` closes both, since a pattern ends there. A
-//! comparison or an or leaves its run open across `,` until a `=>`, or until the run or its group
-//! ends, so a list after it counts longer than it nests; no honest file lists hundreds of tokens
-//! so.
+//! which `|` closes (`a | |c, d| …`). A `=>` closes both, since a pattern ends there, and so does
+//! the `else` of a chain, since its arm starts an expression. A comparison or an or leaves its
+//! run open across `,` until a `=>` or such an `else`, or until the run or its group ends, so a
+//! list after it counts longer than it nests; no honest file lists hundreds of tokens so.
 
 use std::vec::IntoIter;
 use std::{cmp, mem};
@@ -149,12 +149,13 @@ struct Run {
     deepest_arm: u32,
     /// Where the run starts: at its first token, once it has one.
     start: Span,
-    /// The `<` of the run that no `>` has closed yet: while one is open, a `,` lists generic
-    /// arguments, which can nest, and does not end the run.
+    /// The `<` of the run that no `>`, `=>` or `else` of a chain has closed yet: while one is
+    /// open, a `,` lists generic arguments, which can nest, and does not end the run.
     angles: u32,
-    /// The run has read a `|` since its last `=>`: the `|` may open a closure, whose `,` lists
-    /// parameters, so a `,` does not end the run. A later `|` leaves it set, since one that
-    /// closes the parameters is told from one that opens the next closure only in the parser.
+    /// The run has read a `|` since its last `=>` or `else` of a chain: the `|` may open a
+    /// closure, whose `,` lists parameters, so a `,` does not end the run. A later `|` leaves it
+    /// set, since one that closes the parameters is told from one that opens the next closure
+    /// only in the parser.
     bars: bool,
     /// Every token of the run so far belongs to an attribute, which a `#` starts: such a run is
     /// the start of an item, a statement or a field, and the next `#` ends it.
@@ -186,12 +187,15 @@ impl Run {
         self.links + cmp::max(self.deepest_arm, self.tokens + self.deepest_group)
     }
 
-    /// Passes an `else`: the arm read so far is done, and the chain gains a link.
+    /// Passes an `else`: the arm read so far is done, and the chain gains a link. The next arm
+    /// starts an expression, so no `<` or `|` of the arm before stays open in it.
     fn link(&mut self) {
         let before = self.depth();
         self.deepest_arm = cmp::max(self.deepest_arm, self.tokens + self.deepest_group);
         self.tokens = 0;
         self.deepest_group = 0;
+        self.angles = 0;
+        self.bars = false;
         self.links += 1;
         assert_eq!(self.depth(), before + 1, "a link adds one level to the run's depth");
     }
@@ -405,6 +409,12 @@ mod tests {
         assert_eq!(depth("#![a] x"), 5, "an inner attribute starts a run too");
         assert_eq!(depth("- #[a] - x"), 7, "an attribute within an expression counts its tokens");
         assert_eq!(depth("{} #[a] x"), 4, "an attribute after a brace group starts a run");
+        let shifts = "if a << b << c == 0 {} else if -x > 0 {}";
+        assert_eq!(
+            depth(shifts),
+            14,
+            "an `else` closes its arm's `<`: the link, and the first arm"
+        );
     }
 
     // Goal: the walk's bound holds for the text that takes the most steps per byte: `//!`
