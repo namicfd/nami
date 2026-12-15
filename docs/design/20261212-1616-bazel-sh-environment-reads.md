@@ -7,7 +7,8 @@
 - Summary: Facts only, no rule changes: `bazel/bazel.sh` also reads `HOME`,
   `NAMI_AGENT_SANDBOX` and `PATH`, none of which reaches an action's or a test's key through
   the script; the bazelisk it starts reads `USE_BAZEL_VERSION` and its `BAZELISK_*` variables,
-  which choose the Bazel and so reach every key, and which CI's `env -i` does not pass.
+  which CI's `env -i` does not pass, and `~/.bazeliskrc` through `HOME`, and those choose the
+  Bazel and so reach every key.
 
 ## Context
 
@@ -23,7 +24,9 @@ reads:
   for `sha256sum`, else `shasum`, the program that checks bazelisk's sha256.
 
 It starts bazelisk with `exec`, which passes it the script's whole environment, and bazelisk
-reads its own variables before its files. Issue #683 found the gap. The list is incomplete, not looser: no rule rests on it. An ADR on
+reads its own variables before its files, among them `~/.bazeliskrc`.
+
+Issue #683 found the gap. The list is incomplete, not looser: no rule rests on it. An ADR on
 `main` is not edited (ADR-0000, point 4; ADR-20261129-1613, point 3), so this one amends it.
 
 ## Decision
@@ -56,10 +59,13 @@ reads:
   the `BAZELISK_HOME` and `BAZEL` that the script exports, and on darwin-arm64
   `BAZELISK_VERIFY_SHA256`. Bazelisk reads `USE_BAZEL_VERSION` before `.bazelversion`, and its
   `BAZELISK_*` variables, such as `BAZELISK_VERIFY_SHA256` and `BAZELISK_BASE_URL`, before
-  `.bazeliskrc`. They choose which Bazel runs, and so reach every action's key. The job's
-  `env -i` passes none of them. While those the script does not export are unset, bazelisk
-  runs the Bazel of `.bazelversion`, checked against `.bazeliskrc`'s sha256 on linux-amd64,
-  and on darwin-arm64 against the one the script exports.
+  `.bazeliskrc`. Through `HOME` it also reads `~/.bazeliskrc`, below the variables and the
+  workspace's `.bazeliskrc`; a `USE_BAZEL_VERSION` there wins over `.bazelversion`. These
+  choose which Bazel runs, and so reach every action's key. The job's `env -i` passes none of
+  the variables; it passes `HOME`. While neither the environment nor `~/.bazeliskrc` sets
+  `USE_BAZEL_VERSION` or a `BAZELISK_*` setting that the script does not export, bazelisk runs
+  the Bazel of `.bazelversion`, checked against `.bazeliskrc`'s sha256 on linux-amd64, and on
+  darwin-arm64 against the one the script exports.
 
   Bazel itself also gets `PATH` and `HOME`, from the job's `env -i` list: through them it
   finds programs such as the `git` that the deny repository rule runs, and reads
@@ -96,6 +102,7 @@ None new: this ADR changes no rule. Review holds point 6's list against the file
   `NAMI_BAZEL_CACHE`, `NAMI_BAZEL_JOBS` and `CARGO_TARGET_DIR` only.
 - `bazel/bazel.sh`'s `exec "$bazelisk" "$@"`, and its comment on `BAZELISK_VERIFY_SHA256`:
   "bazelisk reads this variable before that file". Bazelisk's README (v1.31.0) documents
-  `USE_BAZEL_VERSION` before `.bazelversion`, and its variables before `.bazeliskrc`.
+  `USE_BAZEL_VERSION` before `.bazelversion`, and its variables before the workspace's
+  `.bazeliskrc` and that before `~/.bazeliskrc`.
 - #491 (96f5212e), which added the `NAMI_AGENT_SANDBOX` refusal.
 - #683, which found the gap.
