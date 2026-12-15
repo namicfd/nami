@@ -390,7 +390,9 @@
         "m0-restart",
         "m0-wire-references",
         "taskui-task-model",
-        "alloc-after-init"
+        "alloc-after-init",
+        "m0b-select",
+        "m0b-no-alloc"
       ],
       "owner_paths": [
         "justfile",

@@ -1,0 +1,134 @@
+{
+  "tasks": [
+    {
+      "id": "m0b-reference-checks",
+      "title": "Reference checks for second-order TVD schemes: the TVD property, the total-variation check, order 2 and its error ceiling",
+      "depends_on": [],
+      "owner_paths": [
+        "crates/reference/src/contract.rs",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/advection.rs",
+        "crates/reference/src/thresholds.rs",
+        "crates/reference/src/combinations.rs"
+      ],
+      "acceptance": [
+        "reference::thresholds::tests::m0b_constants_match_their_derivations",
+        "reference::checks::tests::a_tvd_claim_selects_the_total_variation_check_and_the_maximum_principle",
+        "reference::checks::tests::a_monotone_claim_without_tvd_is_refused",
+        "reference::checks::tests::an_unlimited_central_slope_scheme_fails_the_total_variation_check",
+        "reference::advection::tests::known_order_two_passes_with_one_quarter_and_fails_with_three_tenths",
+        "reference::advection::tests::twice_each_limiters_error_fails_its_ceiling",
+        "reference::advection::tests::plm_with_each_limiter_passes_every_check_of_its_properties"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m0b-reference-rows",
+      "title": "The rows of reference::combinations::TABLE for M0b's PLM, HLLE and SSP-RK combinations",
+      "depends_on": ["m0b-reference-checks"],
+      "owner_paths": ["crates/reference/src/combinations.rs"],
+      "acceptance": [
+        "reference::combinations::tests::the_plm_rows_declare_order_two_and_tvd",
+        "reference::combinations::tests::the_hlle_forward_euler_row_declares_order_one_monotone",
+        "reference::combinations::tests::every_m0b_component_has_a_row"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m0b-plm",
+      "title": "PLM reconstruction with the minmod, van Leer and MC limiters, with a per-row bound backstop",
+      "depends_on": [],
+      "owner_paths": [
+        "crates/kernels/src/limiter.rs",
+        "crates/kernels/src/reconstruct.rs",
+        "crates/kernels/src/lib.rs",
+        "crates/kernels/src/math.rs"
+      ],
+      "acceptance": [
+        "kernels::limiter::tests::every_limiter_lies_in_the_tvd_region",
+        "kernels::limiter::tests::limiters_are_symmetric_and_odd_bitwise",
+        "kernels::limiter::tests::limiters_vanish_at_extrema",
+        "kernels::reconstruct::tests::plm_ghost_width_is_two",
+        "kernels::reconstruct::tests::plm_is_exact_on_linear_data",
+        "kernels::reconstruct::tests::plm_along_and_across_rows_agree_bitwise",
+        "kernels::reconstruct::tests::a_slope_outside_the_tvd_region_trips_the_row_backstop"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m0b-hlle",
+      "title": "The HLLE Riemann solver for every system with wave-speed bounds, with a per-row bound backstop",
+      "depends_on": [],
+      "owner_paths": ["crates/kernels/src/riemann.rs"],
+      "acceptance": [
+        "kernels::riemann::tests::hlle_is_consistent_with_the_physical_flux",
+        "kernels::riemann::tests::hlle_for_advection_is_upwind_to_round_off",
+        "kernels::riemann::tests::hlle_is_antisymmetric_under_mirroring",
+        "kernels::riemann::tests::hlle_matches_hand_computed_values_for_distinct_bounds",
+        "kernels::riemann::tests::understated_hlle_bounds_trip_the_row_backstop",
+        "kernels::riemann::tests::hlle_with_a_stationary_fan_averages_the_physical_fluxes"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m0b-ssp-rk",
+      "title": "SSP-RK2 and SSP-RK3 as 3S* tables",
+      "depends_on": [],
+      "owner_paths": ["crates/kernels/src/integrator.rs"],
+      "acceptance": [
+        "kernels::integrator::tests::ssp_tables_have_the_shu_osher_coefficients",
+        "kernels::integrator::tests::ssp_tables_reproduce_their_stability_polynomials",
+        "kernels::integrator::tests::tables_lists_forward_euler_ssp_rk2_and_ssp_rk3"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m0b-combinations",
+      "title": "The solver's M0b combinations, each run against its reference row, and each combination's Courant limit",
+      "depends_on": ["m0b-reference-rows", "m0b-plm", "m0b-hlle", "m0b-ssp-rk"],
+      "owner_paths": [
+        "crates/solver/src/problem.rs",
+        "crates/solver/src/time_loop.rs",
+        "crates/solver/tests/advection_reference.rs",
+        "crates/solver/tests/restart.rs"
+      ],
+      "acceptance": [
+        "solver::advection_reference::every_m0b_combination_passes_the_checks_of_its_row",
+        "solver::time_loop::tests::a_courant_number_above_the_combinations_limit_is_refused"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m0b-select",
+      "title": "The configuration selects a compiled combination at init, and the determinism hash covers every new component",
+      "depends_on": ["m0b-combinations", "determinism-hash"],
+      "owner_paths": [
+        "crates/solver/src/cli.rs",
+        "crates/solver/src/problem.rs",
+        "crates/solver/src/restart.rs",
+        "crates/solver/src/output.rs",
+        "crates/solver/examples/advection.rs",
+        "crates/solver/tests/commands.rs",
+        "crates/solver/tests/restart.rs",
+        "crates/solver/determinism.txt",
+        "xtask/src/determinism.rs"
+      ],
+      "acceptance": [
+        "solver::commands::run_selects_the_combination_from_the_configuration",
+        "solver::commands::a_combination_that_is_not_compiled_is_refused_with_the_allowed_values",
+        "solver::restart::a_restart_runs_the_checkpoints_combination",
+        "xtask::determinism::tests::the_canonical_set_covers_every_m0b_component"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m0b-no-alloc",
+      "title": "Every combination steps without allocating after init",
+      "depends_on": ["m0b-combinations", "alloc-after-init"],
+      "owner_paths": ["crates/solver/tests/no_alloc_after_init.rs"],
+      "acceptance": ["solver::no_alloc_after_init::every_combination_steps_without_allocating"],
+      "passes": false
+    }
+  ]
+}
