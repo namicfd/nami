@@ -60,11 +60,14 @@ in every build instead, folded into a flag asserted once per row, as ADR-2026121
   that a new caller asserts the flag is a review item, as in ADR-20261215-1518.
 - Tests: `crates/kernels/src/coordinates.rs` shows that the flag is false for each value the
   `debug_assert!`s reject (zero, negative, NaN, infinite) and true for good values, and that
-  both forms of `flux_change` return a true flag and the expected change. The false cases call
-  the flag's function, `all_positive_and_finite`, directly, since in the builds that tests run
-  in the `debug_assert!`s fire first. `crates/kernels/src/update.rs` shows that a false flag in
-  any cell of a row stops the row at the update's assertion, and that true flags update as
-  Cartesian's coordinates do, bit for bit.
+  both forms of `flux_change` return a true flag and the expected change. Each `flux_change`
+  computes its change and flag in a function with no `debug_assert!` on the checked values,
+  `change_by_areas` or `change_by_length`, as LLF's `flux_flagged` does, since in the builds
+  that tests run in the `debug_assert!`s fire first. The tests give those functions, and the
+  flag's own `all_positive_and_finite`, a bad value in each place they check, so a flag that
+  leaves out a value or is always true fails. `crates/kernels/src/update.rs` shows that a false
+  flag in any cell of a row stops the row at the update's assertion, and that true flags update
+  as Cartesian's coordinates do, bit for bit.
 - Review: that a new per-cell check of the coordinates is folded into the flag, and the fold
   has no branch. No mechanical check reads that.
 
@@ -98,11 +101,11 @@ in every build instead, folded into a flag asserted once per row, as ADR-2026121
 - This pull request timed the `advection` example in `release`, built from `main` (39dc260c)
   and from the pull request, as ADR-20261215-1518's pull request did: 65,536 cells along one
   axis, `courant = 0.8`, `end = 0.005`, output only at the start and the end, and diagnostics
-  only after the last step; each repetition runs both binaries, alternating which goes first, pinned to one core
-  with `taskset -c 2`, under `nice -n 19` and the host's heavy-build lock; user CPU time. The
-  host is shared (load average 1 to 6 on 32 cores), so this gives the median and range of the
-  per-repetition ratios, branch over main, and the ratio of the fastest runs, over 15
-  repetitions per sweep:
+  only after the last step; each repetition runs both binaries, alternating which goes first,
+  pinned to one core with `taskset -c 2`, under `nice -n 19` and the host's heavy-build lock;
+  user CPU time. The host is shared (load average 1 to 6 on 32 cores), so this gives the median
+  and range of the per-repetition ratios, branch over main, and the ratio of the fastest runs,
+  over 15 repetitions per sweep:
   - x, one row of 65,536 cells: median 1.016 (1.010 to 1.198), fastest 1.018;
   - y, 65,536 rows of one cell: median 0.988 (0.978 to 0.991), fastest 0.984;
   - z, 65,536 rows of one cell: median 0.997 (0.904 to 1.168), fastest 0.988.
