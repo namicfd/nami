@@ -5,8 +5,9 @@
 - Amends: ADR-20261204-1907 (point 6, the bullet on `bazel/bazel.sh`, as ADR-20261208-1041
   point 1 left it)
 - Summary: Facts only, no rule changes: `bazel/bazel.sh` also reads `HOME`,
-  `NAMI_AGENT_SANDBOX` and `PATH`, and none of the variables it reads reaches an action's or a
-  test's key through the script.
+  `NAMI_AGENT_SANDBOX` and `PATH`, none of which reaches an action's or a test's key through
+  the script; the bazelisk it starts reads `USE_BAZEL_VERSION` and its `BAZELISK_*` variables,
+  which choose the Bazel and so reach every key, and which CI's `env -i` does not pass.
 
 ## Context
 
@@ -21,7 +22,8 @@ reads:
 - `PATH`, where it looks for `bazelisk` (`command -v bazelisk`) before `tools-local/`, and
   for `sha256sum`, else `shasum`, the program that checks bazelisk's sha256.
 
-Issue #683 found the gap. The list is incomplete, not looser: no rule rests on it. An ADR on
+It starts bazelisk with `exec`, which passes it the script's whole environment, and bazelisk
+reads its own variables before its files. Issue #683 found the gap. The list is incomplete, not looser: no rule rests on it. An ADR on
 `main` is not edited (ADR-0000, point 4; ADR-20261129-1613, point 3), so this one amends it.
 
 ## Decision
@@ -40,19 +42,28 @@ reads:
   - `NAMI_AGENT_SANDBOX`: set to `1`, the script refuses a cache on a tmpfs or ramfs. It adds
     no flag. The job's `env -i` does not pass it, so it is unset there.
   - `PATH`, for `bazelisk`, which runs only with the pinned sha256, and for `sha256sum`, else
-    `shasum`, which computes that sha256. Bazelisk then runs the Bazel of `.bazelversion`,
-    checked against `.bazeliskrc`'s sha256 on linux-amd64, and on darwin-arm64 against the one
-    the script exports as `BAZELISK_VERIFY_SHA256`. Neither lookup adds a flag. The script also
-    runs the `git`, `stat`, `uname` and other programs that `PATH` finds. `git rev-parse
+    `shasum`, which computes that sha256. Neither lookup adds a flag. The script also runs the
+    `git`, `stat`, `uname` and other programs that `PATH` finds. `git rev-parse
     --git-common-dir` finds the main checkout, which decides whether a worktree gets the shared
     cache below its `.claude/worktrees/`, and git reads its own variables, such as `GIT_DIR`,
     which the job's `env -i` does not pass.
 
   None of these reaches an action's or a test's key through the script: they choose where
   Bazel keeps its files, how many cores it uses, whether the script refuses to run, and a
-  bazelisk checked by sha256, not what an action runs or reads. Bazel itself also gets `PATH`
-  and `HOME`, from the job's `env -i` list: through them it finds programs such as the `git`
-  that the deny repository rule runs, and reads `~/.bazelrc`, Bazel's user rc file.
+  bazelisk checked by sha256, not what an action runs or reads.
+
+  The script ends with `exec "$bazelisk" "$@"`, so bazelisk gets its whole environment, with
+  the `BAZELISK_HOME` and `BAZEL` that the script exports, and on darwin-arm64
+  `BAZELISK_VERIFY_SHA256`. Bazelisk reads `USE_BAZEL_VERSION` before `.bazelversion`, and its
+  `BAZELISK_*` variables, such as `BAZELISK_VERIFY_SHA256` and `BAZELISK_BASE_URL`, before
+  `.bazeliskrc`. They choose which Bazel runs, and so reach every action's key. The job's
+  `env -i` passes none of them. While those the script does not export are unset, bazelisk
+  runs the Bazel of `.bazelversion`, checked against `.bazeliskrc`'s sha256 on linux-amd64,
+  and on darwin-arm64 against the one the script exports.
+
+  Bazel itself also gets `PATH` and `HOME`, from the job's `env -i` list: through them it
+  finds programs such as the `git` that the deny repository rule runs, and reads
+  `~/.bazelrc`, Bazel's user rc file.
 
 The rest of point 6 stands, among it the job's `env -i` list and the sentence that a change
 which makes an action or a repository rule read another variable changes the list.
@@ -64,7 +75,7 @@ None new: this ADR changes no rule. Review holds point 6's list against the file
 ## Consequences
 
 - An agent or reviewer who reads ADR-20261204-1907 through `cargo xtask adr index` sees this
-  amendment beside it, and finds the three variables that point 6 left out.
+  amendment beside it, and finds the variables that point 6 left out.
 - Nothing in the build, the checks or the caches changes.
 
 ## Alternatives considered
@@ -73,7 +84,8 @@ None new: this ADR changes no rule. Review holds point 6's list against the file
   `Superseded by` line, links and a mechanical change applied to every ADR
   (ADR-20261129-1613, point 3).
 - **Leaving the list incomplete.** Rejected: point 6 is the list that the builder and the jobs
-  keep equal, and an agent who reads it would not know that the script reads these three.
+  keep equal, and an agent who reads it would not know that the script and bazelisk read
+  these.
 
 ## Evidence
 
@@ -82,5 +94,8 @@ None new: this ADR changes no rule. Review holds point 6's list against the file
   `command -v sha256sum`, and the flags written to `.bazelrc.local`.
 - `.github/workflows/ci.yml`, `gate (bazel)`: `env -i` with `PATH`, `HOME`, `LANG`,
   `NAMI_BAZEL_CACHE`, `NAMI_BAZEL_JOBS` and `CARGO_TARGET_DIR` only.
+- `bazel/bazel.sh`'s `exec "$bazelisk" "$@"`, and its comment on `BAZELISK_VERIFY_SHA256`:
+  "bazelisk reads this variable before that file". Bazelisk's README (v1.31.0) documents
+  `USE_BAZEL_VERSION` before `.bazelversion`, and its variables before `.bazeliskrc`.
 - #491 (96f5212e), which added the `NAMI_AGENT_SANDBOX` refusal.
 - #683, which found the gap.
