@@ -538,8 +538,9 @@ fn assert_runs_the_determinism_hash(job: &Job) -> usize {
 // condition is the job's own, every pull request from this repository, and it holds a token
 // that may write to pull requests. So it has exactly two steps: `actions/checkout` of the test
 // merge, two commits deep and with no `ref:` or `repository:`, and the label step, which has
-// no condition in any spelling, uses no action, and runs no cargo or `just`. That step checks
-// that the checkout is the test merge, then labels from a diff against its first parent.
+// no condition in any spelling that `key_of` reads, uses no action, and runs no cargo or
+// `just`. That step checks that the checkout is the test merge, then labels from a diff
+// against its first parent.
 #[test]
 fn ci_gate_reruns_the_determinism_hash() {
     let workflow = read(".github/workflows/ci.yml");
@@ -555,7 +556,8 @@ fn ci_gate_reruns_the_determinism_hash() {
     assert_eq!(label.value("if"), Some(from_here), "every pull request from this repository");
     let keyed = label.lines.iter().zip(&label.indents).filter(|(line, _)| if_key(line).is_some());
     let depths: Vec<usize> = keyed.map(|(_, &depth)| depth).collect();
-    assert_eq!(depths, [4], "only the job's own `if:`, in any spelling: {:?}", label.lines);
+    let own = "only the job's own `if:`, in any spelling that `key_of` reads";
+    assert_eq!(depths, [4], "{own}: {:?}", label.lines);
     assert_unconditional(&label, &["continue-on-error"]);
     let steps = steps_of(&label);
     let [checkout, step] = &steps[..] else { panic!("two steps: {:?}", label.lines) };
