@@ -61,11 +61,17 @@ benchmark. M0 sets no speed target; the Athena++ comparison starts with Euler (M
 - ADR-0002: indices and counts are `u32` newtypes.
 - ADR-0003, as amended by ADR-0043: `kernels` is `no_std` without `alloc`; data access through row
   stencils, named state structs and typed gathers; no raw indexing.
-- ADR-0004 and ADR-0043: assertions. Per-face and per-cell checks inside hot loops are
-  `debug_assert!`, and the per-block backstop is the release-build guarantee. The layout prototype
-  (`docs/research/layout-prototype.md`) measured checks that stay on in release, deferred per row;
-  if an ADR adopts them, the task that implements that ADR changes the M0 kernels. Until then the
-  kernel tasks follow the accepted rule.
+- ADR-0004, and ADR-0043 as amended by ADR-20261215-1518: assertions. Per-face and per-cell
+  checks inside hot loops are `debug_assert!`, and each is also asserted once per row in every
+  build, so they are backed in the `release` profile, where `debug_assert!` is off: each kernel
+  that writes a row of face states or state asserts that the row is finite, the update asserts
+  that the rows of fluxes it reads are finite, and two flags are folded without a branch and
+  asserted once per row. LLF folds its checks on the fan's bounds (finite, ordered, and bounding
+  each state's signal speed) into a flag that the face loop asserts (ADR-20261215-1518); the
+  coordinates fold theirs, that each cell's face areas and Δt/V, or Cartesian's Δt/Δx, are
+  positive and finite, into a flag that the update asserts (ADR-20261211-1515). The per-block
+  backstop checks the state at the start of each step, not what a step writes (the
+  `m0-time-loop` task below).
 - ADR-0005: determinism.
 - ADR-0007 and ADR-0042: references.
 - ADR-0037: extension points; ADR-0038: blocks, pools, phases; ADR-0041: configuration, output,
@@ -542,8 +548,9 @@ are allocated at init, and writing a step does not allocate.
 - The kernels assert, in release builds too, that every row they write is finite: the
   reconstruction, the register combination and the update. So a value that a step makes
   non-finite stops the run with a panic, and no backstop runs after the stages. The per-block
-  backstop checks the state that comes from outside a step: the initial conditions, and before
-  each step the state that a restart or a test may have set. It turns a value that is not finite
+  backstop checks the state at the start of each step: the initial conditions, and before each
+  step the state it reads, the previous step's output or what a restart or a test has set; the
+  state a run ends with is checked by no backstop. It turns a value that is not finite
   into an `InitError` or a `StepError` that names the block. It has its own test: a block with
   one non-finite cell makes the step fail with a message that names the block, and initial
   conditions with one make init fail. The test also runs in the `release-checked` profile, which

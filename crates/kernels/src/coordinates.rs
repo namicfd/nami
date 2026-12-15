@@ -46,10 +46,17 @@ pub trait Coordinates {
     /// `(Δt/V_i) (A_{i+½} F_{i+½} − A_{i−½} F_{i−½})`, from [`Coordinates::face_area`] and
     /// [`Coordinates::cell_volume`].
     ///
-    /// Called once per cell in the update's loop, so its checks are `debug_assert!` (ADR-0043).
-    /// Coordinates whose update has a form of its own write it here: Cartesian's is
-    /// `(Δt/Δxₐ) (F_{i+½} − F_{i−½})` (ADR-0042, point 4).
-    fn flux_change(&self, direction: Direction, cell: CellPosition, fluxes: CellFluxes) -> f64 {
+    /// Called once per cell in the update's loop, so its checks are `debug_assert!` (ADR-0043),
+    /// and are also folded without a branch into the flag it returns with the change,
+    /// [`CheckedChange::checks_pass`], which the update asserts once per row in every build
+    /// (ADR-20261215-1518). Coordinates whose update has a form of its own write it here:
+    /// Cartesian's is `(Δt/Δxₐ) (F_{i+½} − F_{i−½})` (ADR-0042, point 4).
+    fn flux_change(
+        &self,
+        direction: Direction,
+        cell: CellPosition,
+        fluxes: CellFluxes,
+    ) -> CheckedChange {
         let area_low = self.face_area(direction, cell);
         let area_high = self.face_area(direction, cell.next(direction));
         let time_step_over_volume = fluxes.time_step / self.cell_volume(direction, cell);
@@ -59,7 +66,7 @@ pub trait Coordinates {
         debug_assert!(area_high.is_finite(), "a face area must be finite: {cell:?}");
         debug_assert!(time_step_over_volume > 0.0, "Δt/V must be positive: {cell:?}");
         debug_assert!(time_step_over_volume.is_finite(), "Δt/V must be finite: {cell:?}");
-        time_step_over_volume * (area_high * fluxes.flux_high - area_low * fluxes.flux_low)
+        change_by_areas([area_low, area_high], time_step_over_volume, fluxes)
     }
 
     /// The geometric source term `S_geom` of the system `E` in `cell`, for the state `primitive`
@@ -75,6 +82,66 @@ pub trait Coordinates {
         primitive: E::Primitive,
         parameters: &E::Parameters,
     ) -> Option<E::Conserved>;
+}
+
+/// The change that the fluxes make to one cell's average, and whether the coordinates' checks
+/// held in that cell.
+///
+/// The flag is computed without a branch, so the update's loop over a row can still vectorise.
+/// The update folds the flags of a row's cells with `&` and asserts the result once per row, in
+/// every build (ADR-20261215-1518).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[must_use = "the flag must be asserted for the row (ADR-20261215-1518)"]
+pub struct CheckedChange {
+    /// The change that the update subtracts from the cell's average.
+    pub change: f64,
+    /// True when the coordinates' checks held in the cell. For the default
+    /// [`Coordinates::flux_change`]: both face areas and Δt/V positive and finite; for
+    /// Cartesian's: Δt/Δx positive and finite.
+    pub checks_pass: bool,
+}
+
+/// True when every value of `values` is positive and finite: the flag of the checks of
+/// [`Coordinates::flux_change`]. It uses `&` on `bool`s, not `&&`, so it has no branch
+/// (ADR-20261215-1518). NaN fails both checks.
+fn all_positive_and_finite<const N: usize>(values: [f64; N]) -> bool {
+    const { assert!(N > 0, "the flag checks at least one value") };
+    let mut checks_pass = true;
+    for value in values {
+        checks_pass &= (value > 0.0) & value.is_finite();
+    }
+    checks_pass
+}
+
+/// The change of the default [`Coordinates::flux_change`], from the areas of the cell's low and
+/// high faces, `[A_{i−½}, A_{i+½}]`, and Δt/V, with the flag of its checks: that each of the
+/// three is positive and finite.
+///
+/// It has no `debug_assert!` on those values, so that a test can see the flag false;
+/// `flux_change` asserts them first, per cell, in checked builds (ADR-20261215-1518).
+fn change_by_areas(
+    [area_low, area_high]: [f64; 2],
+    time_step_over_volume: f64,
+    fluxes: CellFluxes,
+) -> CheckedChange {
+    debug_assert!(fluxes.flux_low.is_finite(), "the update asserts the fluxes finite first");
+    debug_assert!(fluxes.flux_high.is_finite(), "the update asserts the fluxes finite first");
+    let change =
+        time_step_over_volume * (area_high * fluxes.flux_high - area_low * fluxes.flux_low);
+    let checks_pass = all_positive_and_finite([area_low, area_high, time_step_over_volume]);
+    CheckedChange { change, checks_pass }
+}
+
+/// The change of Cartesian's [`Coordinates::flux_change`], `(Δt/Δxₐ) (F_{i+½} − F_{i−½})`, from
+/// Δt/Δxₐ, with the flag of its check: that Δt/Δxₐ is positive and finite.
+///
+/// It has no `debug_assert!` on Δt/Δxₐ, so that a test can see the flag false; `flux_change`
+/// asserts it first, per cell, in checked builds (ADR-20261215-1518).
+fn change_by_length(time_step_over_length: f64, fluxes: CellFluxes) -> CheckedChange {
+    debug_assert!(fluxes.flux_low.is_finite(), "the update asserts the fluxes finite first");
+    debug_assert!(fluxes.flux_high.is_finite(), "the update asserts the fluxes finite first");
+    let change = time_step_over_length * (fluxes.flux_high - fluxes.flux_low);
+    CheckedChange { change, checks_pass: all_positive_and_finite([time_step_over_length]) }
 }
 
 /// The fluxes at a cell's two faces normal to a sweep, and the time step they act over.
@@ -160,12 +227,17 @@ impl Coordinates for Cartesian {
     }
 
     /// `(Δt/Δxₐ) (F_{i+½} − F_{i−½})`, with `Δxₐ` the spacing along `direction`.
-    fn flux_change(&self, direction: Direction, _cell: CellPosition, fluxes: CellFluxes) -> f64 {
+    fn flux_change(
+        &self,
+        direction: Direction,
+        _cell: CellPosition,
+        fluxes: CellFluxes,
+    ) -> CheckedChange {
         let [length_normal, _, _] = direction.to_face_frame(self.spacing);
         let time_step_over_length = fluxes.time_step / length_normal;
         debug_assert!(time_step_over_length > 0.0, "Δt/Δx must be positive: {direction:?}");
         debug_assert!(time_step_over_length.is_finite(), "Δt/Δx must be finite: {direction:?}");
-        time_step_over_length * (fluxes.flux_high - fluxes.flux_low)
+        change_by_length(time_step_over_length, fluxes)
     }
 
     /// None: Cartesian coordinates add no geometric source term.
@@ -184,9 +256,12 @@ mod tests {
     use base::index::CellIndex;
     use base::rows::RowPosition;
 
-    use super::{Cartesian, CellPosition, Coordinates};
+    use super::{
+        Cartesian, CellFluxes, CellPosition, Coordinates, all_positive_and_finite, change_by_areas,
+        change_by_length,
+    };
     use crate::advection::{Advection, AdvectionParameters, Scalar};
-    use crate::system::Direction;
+    use crate::system::{Direction, EquationSystem};
 
     fn position([along_x, along_y, along_z]: [u32; 3]) -> CellPosition {
         let row =
@@ -218,6 +293,94 @@ mod tests {
                 assert_eq!(volume.to_bits(), length.to_bits(), "volume along {direction:?}");
             }
         }
+    }
+
+    /// Coordinates that keep the default `flux_change`, with Cartesian's areas and volumes.
+    struct DefaultForm(Cartesian);
+
+    impl Coordinates for DefaultForm {
+        fn face_area(&self, direction: Direction, cell: CellPosition) -> f64 {
+            self.0.face_area(direction, cell)
+        }
+
+        fn cell_volume(&self, direction: Direction, cell: CellPosition) -> f64 {
+            self.0.cell_volume(direction, cell)
+        }
+
+        fn geometric_source<E: EquationSystem>(
+            &self,
+            cell: CellPosition,
+            primitive: E::Primitive,
+            parameters: &E::Parameters,
+        ) -> Option<E::Conserved> {
+            self.0.geometric_source::<E>(cell, primitive, parameters)
+        }
+    }
+
+    // Goal: the flag that the update asserts once per row in every build (ADR-20261215-1518) is
+    // false for each value that the `debug_assert!`s of `flux_change` reject: zero, negative,
+    // NaN and infinite, in each place of the values checked. It comes from
+    // `all_positive_and_finite`, which `flux_change` calls after its `debug_assert!`s, since
+    // those fire first in a checked build.
+    #[test]
+    fn the_flag_is_false_for_each_failed_check() {
+        let wrong = [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.0];
+        for value in wrong {
+            assert!(!all_positive_and_finite([value]), "one value: {value}");
+            let places = [[value, 0.5, 2.0], [1.0, value, 2.0], [1.0, 0.5, value]];
+            for values in places {
+                assert!(!all_positive_and_finite(values), "{value} in {values:?}");
+            }
+        }
+    }
+
+    // Goal: the positive space of the flag. Positive finite values give true, the extremes
+    // included, and so do both `flux_change`s on good values, which return the change of the
+    // 1D form bit for bit: Cartesian's own and the default.
+    #[test]
+    fn the_flag_is_true_for_good_values() {
+        assert!(all_positive_and_finite([f64::MIN_POSITIVE, 1.0, f64::MAX]), "the extremes");
+        assert!(all_positive_and_finite([5.0e-324]), "the smallest subnormal");
+        let cartesian = Cartesian::new([0.1, 0.3, 0.7]);
+        let fluxes = CellFluxes { flux_low: 0.25, flux_high: 1.5, time_step: 0.05 };
+        let expected = (0.05_f64 / 0.3) * (1.5 - 0.25);
+        let cell = position([2, 3, 4]);
+        let own = cartesian.flux_change(Direction::AlongY, cell, fluxes);
+        let default = DefaultForm(cartesian).flux_change(Direction::AlongY, cell, fluxes);
+        for (change, form) in [(own, "Cartesian's"), (default, "the default")] {
+            assert!(change.checks_pass, "{form} flag on good values");
+            assert_eq!(change.change.to_bits(), expected.to_bits(), "{form} change");
+        }
+    }
+
+    // Goal: the flags that both `flux_change`s return are false for a bad value in each place
+    // that they check, and true with the expected change otherwise: the default's two face
+    // areas and Δt/V, and Cartesian's Δt/Δx. They come from `change_by_areas` and
+    // `change_by_length`, which each `flux_change` calls after its `debug_assert!`s, since
+    // those fire first in a checked build. A flag that leaves out a value, or is always true,
+    // fails here.
+    #[test]
+    fn each_checked_value_reaches_the_flag() {
+        let fluxes = CellFluxes { flux_low: 0.25, flux_high: 1.5, time_step: 0.05 };
+        let wrong = [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+        for value in wrong {
+            let cases = [([value, 2.0], 0.5), ([1.0, value], 0.5), ([1.0, 2.0], value)];
+            for (areas, time_step_over_volume) in cases {
+                let change = change_by_areas(areas, time_step_over_volume, fluxes);
+                let case = format!("areas {areas:?}, Δt/V {time_step_over_volume}");
+                assert!(!change.checks_pass, "the default's flag must be false: {case}");
+            }
+            let change = change_by_length(value, fluxes);
+            assert!(!change.checks_pass, "Cartesian's flag must be false: Δt/Δx {value}");
+        }
+        let areas = change_by_areas([1.0, 2.0], 0.5, fluxes);
+        assert!(areas.checks_pass, "the default's flag on good values");
+        let expected_areas = 0.5_f64 * (2.0 * 1.5 - 1.0 * 0.25);
+        assert_eq!(areas.change.to_bits(), expected_areas.to_bits(), "the default's change");
+        let length = change_by_length(0.5, fluxes);
+        assert!(length.checks_pass, "Cartesian's flag on good values");
+        let expected_length = 0.5_f64 * (1.5 - 0.25);
+        assert_eq!(length.change.to_bits(), expected_length.to_bits(), "Cartesian's change");
     }
 
     // Goal: Cartesian coordinates add no geometric source term.
