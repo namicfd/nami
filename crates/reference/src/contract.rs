@@ -82,12 +82,10 @@ impl SspRungeKutta {
     /// The number of stages, each a forward-Euler step of L in a convex combination.
     #[must_use]
     pub const fn stages(self) -> u8 {
-        let stages = match self {
+        match self {
             Self::Two => 2,
             Self::Three => 3,
-        };
-        assert!(stages >= 2, "an SSP Runge–Kutta method has at least two stages");
-        stages
+        }
     }
 }
 
@@ -140,7 +138,6 @@ impl fmt::Display for Method {
                 },
             ),
         };
-        assert!(!reconstruction.is_empty(), "a method names its reconstruction");
         assert!(!integrator.is_empty(), "a method names its integrator");
         write!(f, "{reconstruction} with {integrator}")
     }

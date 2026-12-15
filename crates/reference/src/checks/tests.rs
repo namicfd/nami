@@ -224,6 +224,21 @@ fn a_non_monotone_scheme_fails_the_maximum_principle() {
     assert_failed(&report::<NonMonotone>(), &[RANGE_CHECK, VARIATION_CHECK]);
 }
 
+// Goal: the round-off margins of a PLM method still fail the schemes that break their checks,
+// so a PLM margin wired far too wide is caught (invariants tier). Method: run conservation on
+// the leaking scheme, and the maximum principle and the total-variation check on Lax–Wendroff,
+// each with PLM MC and SSP-RK3, whose margins are the widest of the PLM methods.
+#[test]
+fn the_plm_margins_fail_the_flawed_schemes() {
+    let method = PLM_MC_SSP_RK3;
+    let leaking = run_check::<Upwind<Leaks>>(Check::Conservation { method }, &cases());
+    assert!(leaking.is_err(), "the leaking scheme fails conservation with {method}");
+    for check in [Check::MaximumPrinciple { method }, Check::TotalVariation { method }] {
+        let failure = run_check::<Upwind<NonMonotone>>(check, &cases()).expect_err("overshoots");
+        assert_eq!(failure.check, check, "Lax–Wendroff fails {check} itself: {failure}");
+    }
+}
+
 // Goal: a wave-speed bound below the true speed fails (invariants tier, CFL ≥ true maximum
 // eigenvalue). Method: upwind that reports |a| / 2 and otherwise steps correctly.
 #[test]
@@ -303,9 +318,9 @@ fn a_monotone_claim_without_tvd_is_refused() {
 }
 
 // Goal: the total-variation check fails a scheme that is second order and conservative but not
-// TVD, so the check does more than the maximum principle's range (invariants tier, TVD). Method:
-// Fromm, PLM with the unlimited central slope (Δ⁻ + Δ⁺)/2, with SSP-RK3, whose oscillations at
-// the pulse's jumps raise its total variation far above round-off; the control with MC passes.
+// TVD (invariants tier, TVD). Method: Fromm, PLM with the unlimited central slope (Δ⁻ + Δ⁺)/2, with
+// SSP-RK3, whose oscillations at the pulse's jumps raise its total variation far above round-off;
+// the control with MC passes.
 #[test]
 fn an_unlimited_central_slope_scheme_fails_the_total_variation_check() {
     let check = Check::TotalVariation { method: PLM_MC_SSP_RK3 };

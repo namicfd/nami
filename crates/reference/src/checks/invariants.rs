@@ -178,6 +178,9 @@ pub(super) fn range_preserved<S: Scheme>(cases: &[Case], method: Method) -> Resu
 /// more covers the comparison's own roundings: each difference and the compensated sum err by
 /// at most 3u TV, and TV ≤ 2N M, so each total errs by at most 6u N M and the two by
 /// 12u N M = 6ε N M, at most 2N K ε M for K ≥ 6.
+///
+/// Known limit: every flawed scheme of the self-tests that fails this check fails it at the
+/// end too, so no self-test shows that the stops before the end are checked.
 pub(super) fn variation_bounded<S: Scheme>(cases: &[Case], method: Method) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the total-variation check runs at least one case");
     let check = Check::TotalVariation { method };

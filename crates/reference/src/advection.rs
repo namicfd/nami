@@ -986,7 +986,7 @@ mod tests {
     }
 
     /// Asserts that PLM with `L` and `I` passes every check of its properties, and that a no-op
-    /// that counts its steps fails some.
+    /// that counts its steps fails the checks of a wrong motion, at order 2.
     fn plm_passes_and_a_no_op_does_not<L: Slope, I: Stages>() {
         let properties = Properties {
             formal_order: 2,
@@ -1000,7 +1000,14 @@ mod tests {
         let report = check_advection::<Plm<L, I>>(&properties);
         assert_failed(&report, &[]);
         let no_op = check_advection::<Upwind<CountingNoOp>>(&properties);
-        assert!(!no_op.failures().is_empty(), "a no-op fails the checks of {}", properties.method);
+        let method = properties.method;
+        let expected = [
+            Check::MovedCorrectly,
+            Check::Order { formal_order: 2, method },
+            Check::ErrorCeiling { formal_order: 2, method },
+            Check::Periodic,
+        ];
+        assert_failed(&no_op, &expected);
     }
 
     // Goal: a wrong periodic wrap fails the periodic check (ADR-0007: each boundary type gets

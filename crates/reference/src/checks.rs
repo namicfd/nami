@@ -111,7 +111,6 @@ impl Check {
     /// them.
     #[must_use]
     pub fn generic(method: Method) -> [Self; 9] {
-        assert!(method.stages() >= 1, "a method takes at least one stage per step");
         let checks = [
             Self::Finite,
             Self::Conservation { method },
@@ -123,7 +122,11 @@ impl Check {
             Self::TotalVariation { method },
             Self::WaveSpeedBound,
         ];
-        assert_eq!(checks.first(), Some(&Self::Finite), "finite values are checked first");
+        let distinct = checks
+            .iter()
+            .enumerate()
+            .all(|(position, check)| checks.iter().take(position).all(|earlier| earlier != check));
+        assert!(distinct, "each generic check is listed once");
         checks
     }
 

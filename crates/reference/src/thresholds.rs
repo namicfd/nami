@@ -1,9 +1,13 @@
 //! Every test tolerance, as a documented constant (ADR-0007, ADR-0042).
 //!
 //! Tolerances live here and nowhere else. Each constant's doc comment derives its value from
-//! theory, never from a solver's output, or cites its source. The tests below pin each value
-//! and recompute the derivations that have one. The values serve the reference runs of
-//! milestone M0 (ADR-0035) and its plan's "How the references plug in": linear advection on
+//! theory or cites its source, and never takes it from the output of the code under test. The
+//! one exception is the order-2 error ceilings `ERROR_CEILING_PLM_*`, which have no
+//! derivation: they are measured from `reference`'s own independent PLM control, as
+//! ADR-20261215-2128 allows. The tests below pin each value, recompute the derivations that
+//! have one and re-measure the measured ones. The values serve the reference runs of
+//! milestones M0 (ADR-0035) and M0b, and M0's plan's "How the references plug in": linear
+//! advection on
 //! [0, 1) with N cells, Δx = 1/N, speed |a| = 1 of either sign, the smooth profile
 //! u₀(x) = 16 x² (1 − x)² and square pulses.
 //!
@@ -56,6 +60,11 @@ pub const ERROR_RATIO_RESIDUAL_TOLERANCE: f64 = 1280.0 * f64::EPSILON;
 
 /// The factor on the first-order error ceiling: the L1 error at time t is at most this times
 /// t D ‖u₀″‖₁.
+///
+/// It has two more uses. It is the margin of the measured order-2 ceilings
+/// `ERROR_CEILING_PLM_*` over their control's largest error, and the tolerance on either side
+/// within which the self-tests hold the Fromm control to [`FROMM_ERROR_COEFFICIENT_SSP_RK2`]
+/// and [`FROMM_ERROR_COEFFICIENT_SSP_RK3`].
 ///
 /// The modified equation of upwind is `u_t + a u_x = D u_xx + O(Δx²)`, with the numerical
 /// diffusion D = |a| Δx (1 − ν) / 2 (FVM §8.6). So the leading error at time t is t D u₀″
@@ -269,12 +278,14 @@ pub const SMOOTH_THIRD_DERIVATIVE_L1_NORM: f64 = 96.0;
 /// coefficient of Δx²: the error is about this · Δx².
 ///
 /// Fromm is PLM with the unlimited central slope (Δ⁻ + Δ⁺)/2. Its semi-discrete modified
-/// equation is `u_t + a u_x = −(a Δx² / 12) u_xxx + O(Δx³)` (FVM §8.6, for the slope of Fromm's
-/// method in the method of lines). SSP-RK2 is exact to z²/2 in z = Δt λ, so its leading time
-/// error is the z³/6 term, which for advection adds the dispersion `a ν² Δx² u_xxx / 6` with the
-/// same sign. So the leading error at time t is t |a| Δx² (1/12 + ν²/6) u₀‴, shifted by a t,
-/// with L1 norm t |a| (1/12 + ν²/6) ‖u₀‴‖₁ Δx². At |a| = 1, t = 1/4, ν = 9/20
-/// ([`COURANT_NUMBER`]) and ‖u₀‴‖₁ = 96 ([`SMOOTH_THIRD_DERIVATIVE_L1_NORM`]) that is
+/// equation is `u_t + a u_x = +(a Δx² / 12) u_xxx + O(Δx³)`, a phase lead: it averages the
+/// semi-discrete Lax–Wendroff term `−(a Δx² / 6) u_xxx` and the Beam–Warming term
+/// `+(a Δx² / 3) u_xxx`, and its symbol gives the phase speed 1 + θ²/12. SSP-RK2 is exact to
+/// z²/2 in z = Δt λ, so its leading time error is the z³/6 term, which for advection adds the
+/// dispersion `a ν² Δx² u_xxx / 6` with the same sign. So the leading error at time t is
+/// t |a| Δx² (1/12 + ν²/6) u₀‴, shifted by a t, with L1 norm t |a| (1/12 + ν²/6) ‖u₀‴‖₁ Δx².
+/// At |a| = 1, t = 1/4, ν = 9/20 ([`COURANT_NUMBER`]) and ‖u₀‴‖₁ = 96
+/// ([`SMOOTH_THIRD_DERIVATIVE_L1_NORM`]) that is
 /// 24 (1/12 + 81/2400) = 281/100. The plan measured 2.76 at N = 256. No row runs Fromm, which
 /// is not TVD: the self-tests hold `reference`'s own control to this term
 /// ([`ERROR_CEILING_FACTOR`] on either side), which anchors the controls that the measured

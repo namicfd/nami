@@ -107,7 +107,10 @@ fn minmod(values: &[f64]) -> f64 {
             }
         }
     }
-    assert!(chosen.abs() <= values[0].abs(), "minmod is at most each argument in magnitude");
+    assert!(
+        values.iter().all(|value| chosen.abs() <= value.abs()),
+        "minmod is at most each argument in magnitude"
+    );
     chosen
 }
 
