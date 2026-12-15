@@ -220,9 +220,10 @@ pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
 /// The package names of the apps, sorted.
 ///
 /// One for each directory under `apps/` that holds a `Cargo.toml`, read from its `[package]`
-/// table ([`package_name`]). A hidden directory is skipped, as the shell's `apps/*/Cargo.toml`
-/// in `just deny` skips it: `just deny` checks no hidden app with `apps/deny.toml`, so
-/// `deny.toml` must not exclude one, and its root check then reads that app's crates. The test
+/// table ([`package_name`]). A hidden directory that holds a `Cargo.toml` is an error that
+/// names the file: the shell's `apps/*/Cargo.toml` in `just deny` skips it, so no `cargo deny`
+/// run would check that app with `apps/deny.toml`. A hidden directory without one is no app.
+/// The test
 /// `deny_excludes_exactly_the_apps` reads the apps with this function too, so `deny.toml`'s
 /// exclude list and this rule name the same apps. cargo-deny's check of the nami crates' graph
 /// with `deny.toml` excludes the apps, so it sees none of the crates that an app brings in: only
@@ -233,8 +234,8 @@ pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
 ///
 /// # Errors
 ///
-/// Returns an error if `apps/` or an app's manifest cannot be read, or if a manifest names no
-/// package that tidy can read.
+/// Returns an error if `apps/` or an app's manifest cannot be read, if a manifest names no
+/// package that tidy can read, or if a hidden directory under `apps/` holds a manifest.
 pub fn app_crates(root: &Path) -> io::Result<Vec<String>> {
     let mut names: Vec<String> = Vec::new();
     let entries = match fs::read_dir(root.join("apps")) {
@@ -246,8 +247,17 @@ pub fn app_crates(root: &Path) -> io::Result<Vec<String>> {
         let manifest = directory.join("Cargo.toml");
         let hidden =
             directory.file_name().is_some_and(|name| name.as_encoded_bytes().starts_with(b"."));
-        if hidden || !manifest.is_file() {
+        if !manifest.is_file() {
             continue;
+        }
+        if hidden {
+            let message = format!(
+                "{}: an app in a hidden directory, which `just deny`'s `apps/*/Cargo.toml` skips, \
+                 so no `cargo deny` run checks it with `apps/deny.toml`; rename the directory so \
+                 that it does not start with `.`, or remove it",
+                manifest.display()
+            );
+            return Err(io::Error::new(io::ErrorKind::InvalidData, message));
         }
         let text = fs::read_to_string(&manifest)?;
         let Some(name) = package_name(&text).filter(|name| !name.is_empty()) else {
@@ -1764,9 +1774,10 @@ mod tests {
     }
 
     // Goal: the apps are the package names of the directories under `apps/` that hold a
-    // manifest, sorted; a file there, such as `apps/deny.toml`, and a hidden directory are no app,
-    // and a manifest that names no package, or an empty one, is an error that names the file. A
-    // tree without `apps/` has no apps.
+    // manifest, sorted; a file there, such as `apps/deny.toml`, and a hidden directory without a
+    // manifest are no app. A manifest that names no package, or an empty one, and a manifest in
+    // a hidden directory are each an error that names the file. A tree without `apps/` has no
+    // apps.
     #[test]
     fn app_crates_are_the_apps_packages() {
         let empty = Scratch::new("app-crates-none");
@@ -1780,13 +1791,16 @@ mod tests {
         scratch.write("apps/b/Cargo.toml", "[package]\nname = \"b-view\"\n");
         scratch.write("apps/a/Cargo.toml", "[package]\nname = \"a-view\"\n");
         scratch.write("apps/deny.toml", "[graph]\n");
-        scratch.write("apps/.hidden/Cargo.toml", "[package]\nname = \"hidden\"\n");
+        scratch.write("apps/.cache/notes.txt", "not an app\n");
         let read = app_crates(scratch.root()).expect("the scratch apps are readable");
-        assert_eq!(
-            read,
-            ["a-view", "b-view"],
-            "the package names, not the directories, none hidden"
-        );
+        assert_eq!(read, ["a-view", "b-view"], "the package names, not the directories");
+        let hidden = Scratch::new("app-crates-hidden");
+        hidden.write("apps/a/Cargo.toml", "[package]\nname = \"a-view\"\n");
+        hidden.write("apps/.hidden/Cargo.toml", "[package]\nname = \"hidden\"\n");
+        let refused = app_crates(hidden.root()).expect_err("a hidden app is an error");
+        let skipped = "apps/.hidden/Cargo.toml: an app in a hidden directory, which `just deny`";
+        assert!(refused.to_string().contains(skipped), "the error names the file: {refused}");
+        assert!(refused.to_string().contains("rename the directory"), "the fix: {refused}");
         scratch.write("apps/c/Cargo.toml", "[package]\nversion = \"1\"\n");
         let error = app_crates(scratch.root()).expect_err("an app without a name is an error");
         let named = "apps/c/Cargo.toml: no `name` in its `[package]` table that tidy can read";
