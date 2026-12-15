@@ -60,7 +60,7 @@ provenance recorded." This is that ADR.
   change only with the code owner's approval, like every threshold.
 - The test `reference::thresholds::tests::measured_ceilings_match_their_controls` re-measures
   every measured ceiling (rule 4). `reference::thresholds::tests::the_fromm_controls_match_their_leading_terms`
-  holds the PLM control to Fromm's derived error (rule 3).
+  holds the PLM control within a factor of 1.5 of Fromm's derived error (rule 3).
 - `xtask/tests/crate_graph.rs` checks that `reference` depends on nothing but `base` (rule 2).
 - Rules 5 and 6 are left to the code owner's review: no check recognises a derivation.
 
@@ -71,8 +71,9 @@ provenance recorded." This is that ADR.
 - A measured ceiling states what `reference`'s implementation does, not what the method must
   do. A bug common to the control and the implementation under test, such as a misread of the
   limiter's formula in the plan, passes both. Rule 3 catches only the bugs in code that the
-  control shares with its derived relative; the limiter functions themselves are checked by
-  the control's unit tests and by the review.
+  control shares with its derived relative, and of those only the ones that take Fromm's
+  error outside a factor of 1.5 of its derived term; the limiter functions themselves are
+  checked by the control's unit tests and by the review.
 - A ceiling depends on the reference's run protocol (profile, end time, resolutions, Courant
   number). A change to the protocol re-measures it, and the pinning test says so.
 
