@@ -21,7 +21,7 @@
         "reference::advection::tests::twice_each_limiters_error_fails_its_ceiling",
         "reference::advection::tests::plm_with_each_limiter_passes_every_check_of_its_properties"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0b-reference-rows",
