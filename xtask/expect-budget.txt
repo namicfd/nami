@@ -1,4 +1,4 @@
-98
+100
 crates/alloc-guard/src/lib.rs gamma 2
 crates/alloc-guard/src/lib.rs unsafe_code 1
 crates/mesh/src/ghost.rs gamma 1
@@ -25,6 +25,7 @@ xtask/src/queue.rs gamma 1
 xtask/src/queue/forge.rs gamma 1
 xtask/src/ratchet.rs gamma 1
 xtask/src/ratchet/cli.rs gamma 2
+xtask/src/ratchet/observations.rs gamma 2
 xtask/src/review/forge.rs gamma 3
 xtask/src/task.rs gamma 1
 xtask/src/task/pulls.rs gamma 1
