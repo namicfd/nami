@@ -160,7 +160,8 @@ impl BlockCoordinates for Cartesian {
 /// one cannot avoid: tidy's `combination-listed` rule fails an `impl Combination` in the `src`
 /// of any crate under `crates/`, outside test code, that is not in this file or whose type is
 /// not named here, and `tests/advection_reference.rs` fails an entry that has no line in its list
-/// of the combinations it runs, or no row in `reference::combinations::TABLE`. A row with no entry
+/// of the combinations it runs, no row in `reference::combinations::TABLE`, or no line of the
+/// test file that starts with `passes_the_checks_of_its_row::<T>(`. A row with no entry
 /// does not fail, since a reference lands before the combination it tests.
 pub const COMBINATIONS: [&str; 1] = ["AdvectionDonorCellLlf"];
 

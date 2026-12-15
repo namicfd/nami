@@ -9,12 +9,13 @@
 //! combination cannot run under another's row.
 //!
 //! [`combinations_listed`] lists every combination that a test here runs, and a test fails
-//! unless that list is `solver::problem::COMBINATIONS`, both ways, and each of its lines has a
-//! row in `reference::combinations::TABLE` (ADR-0042, point 1). A row with no combination does
-//! not fail: a reference lands before the feature it tests, so a row may wait for its
-//! combination. A test that runs a combination fails if the list does not have it. A line of the
-//! list that no test runs is not caught: the failure that asks for a missing line asks for its
-//! test too.
+//! unless that list is `solver::problem::COMBINATIONS`, both ways, each of its lines has a row
+//! in `reference::combinations::TABLE`, and a line of this file starts with
+//! `passes_the_checks_of_its_row::<T>(` for each entry `T`, after its indentation
+//! (ADR-0042, point 1). That reads text, not code: a line of a `/* .. */` comment or of a string
+//! that starts so passes too. A row with no combination does not fail: a reference lands before the
+//! feature it tests, so a row may wait for its combination. A test that runs a combination fails
+//! if the list does not have it.
 
 use core::any;
 use core::marker::PhantomData;
@@ -401,15 +402,17 @@ fn combinations_listed() -> [Listed; 1] {
     entries
 }
 
-// Goal: the combinations that the tests here run are exactly the solver's, and each has a row
-// in the table, so that a new combination of the solver cannot go unverified (ADR-0042, point
-// 1). A row may wait for its combination, since a reference lands first. Method: find each
-// entry of `solver::problem::COMBINATIONS` once among the type names of `combinations_listed`,
-// and each of those among the entries; and look each listed name up in
-// `reference::combinations`.
+// Goal: every combination of the solver is listed here, has a row in the table, and is run
+// against it, so that a new combination of the solver cannot go unverified (ADR-0042, point 1).
+// A row may wait for its combination, since a reference lands first. Method: find each entry
+// of `solver::problem::COMBINATIONS` once among the type names of `combinations_listed`, and
+// each of those among the entries; look each listed name up in `reference::combinations`; and
+// find, for each entry `T`, a line of this file's own text that starts with
+// `passes_the_checks_of_its_row::<T>(` after its indentation, which a `//` comment cannot.
 #[test]
-fn every_combination_of_the_solver_is_listed_with_a_row() {
+fn every_combination_of_the_solver_is_run_against_its_row() {
     let entries = combinations_listed();
+    let source = include_str!("advection_reference.rs");
     for type_name in COMBINATIONS {
         let found = entries.iter().filter(|entry| entry.type_name == type_name).count();
         assert_eq!(
@@ -417,6 +420,13 @@ fn every_combination_of_the_solver_is_listed_with_a_row() {
             "`solver::problem::COMBINATIONS` lists `{type_name}`: give it one line in \
              `combinations_listed` and a test that runs it, as \
              `donor_cell_llf_forward_euler_passes_the_checks_of_its_row` does"
+        );
+        let call = format!("passes_the_checks_of_its_row::<{type_name}>(");
+        let is_run = source.lines().any(|line| line.trim_start().starts_with(&call));
+        assert!(
+            is_run,
+            "no test here runs `{type_name}`: give it a test whose line starts with `{call}`, as \
+             `donor_cell_llf_forward_euler_passes_the_checks_of_its_row` does (ADR-0042, point 1)"
         );
     }
     for entry in &entries {
