@@ -552,6 +552,36 @@ fn a_path_with_a_line_break_is_refused_on_one_line() {
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
+// Goal: a checkpoint whose own path holds a line break and a carriage return is refused, when
+// its build differs, as one `ERROR` line that shows both escaped, as the command line shows a
+// path; a file at such a path that is not an output is refused the same way.
+#[test]
+fn a_checkpoint_path_with_control_characters_is_shown_escaped() {
+    let directory = scratch("control-characters");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path, "--set", "time.end=0.2"]);
+    let checkpoint = directory.join("a\n\rb.nami");
+    let copied = fs::copy(output_path(&outputs, 2), &checkpoint).expect("the checkpoint is copied");
+    assert!(copied > 0, "the checkpoint is not empty");
+    header_edit(&checkpoint, "rustc");
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let shown = format!("ERROR {}/a\\n\\rb.nami: ", directory.display());
+    let refused = |named: &str| {
+        let (status, report, errors) =
+            command(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+        assert_eq!((status, report.as_str()), (Status::Failure, ""), "{named}: refused");
+        assert!(errors.starts_with(&shown), "{named}: the path is escaped: {errors}");
+        assert!(errors.contains(named), "{named}: the refusal says why: {errors}");
+        assert_eq!(errors.lines().count(), 1, "{named}: one line: {errors}");
+        assert!(!errors.contains('\r'), "{named}: no carriage return: {errors}");
+    };
+    refused(" rustc is \"");
+    fs::write(&checkpoint, "not an output").expect("the file is written");
+    refused("NAMIDATA");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
 // Goal: a checkpoint whose build differs in a field that affects bits (the results version,
 // the rustc version, the Cargo.lock hash or the combination) is refused, as one `ERROR` line
 // that names the field and the option, before anything is written; one that differs only in
