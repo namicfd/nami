@@ -51,12 +51,12 @@ Add one row, sorted by id, to the table in `xtask/src/tidy/registry.rs` that ban
   `std::rc::Rc<T>` and `use std::rc::Rc;`. Use it for a name that can stand at any segment of a
   path, where a ban on the leading segment would miss it.
 
-Each ban also applies inside macro invocations. A row gives the rule id, what it bans (`segment`,
-or `names` without the `!`), the files or directories where it is allowed (`allowed`, relative to
-the root, matched as path prefixes), which files it applies to (`scope`: `BanScope::Everywhere`
-or `BanScope::NamiCrates`) and its `message` (step 4). The doc comments of `PathBan`, `MacroBan`
-and `NameBan` define each field. There is no other code to write. Then add the two fixtures
-(below).
+Each ban also applies inside macro invocations. A row gives the rule id, what it bans (`segment`
+in `PATH_BANS`, `names` in the other two, a macro's name without the `!`), the files or
+directories where it is allowed (`allowed`, relative to the root, matched as path prefixes),
+which files it applies to (`scope`: `BanScope::Everywhere` or `BanScope::NamiCrates`) and its
+`message` (step 4). The doc comments of `PathBan`, `MacroBan` and `NameBan` define each field.
+There is no other code to write. Then add the two fixtures (below).
 
 The ratchet reads the rows of `PATH_BANS` and `MACRO_BANS` as data, so a new row there is
 additive. It does not read `NAME_BANS` that way: that table is rule code to it, so a new row
@@ -92,11 +92,11 @@ counts something, a passing tree at its line as `<case>.passes.fixture` (format 
 
 Then run `cargo xtask ratchet snapshot --update`. It writes `xtask/fixtures/tidy/<id>.snapshot`
 (ADR-20261204-1253): the rule's rows in `RULES`, `PATH_BANS` or `MACRO_BANS` (none of
-`NAME_BANS`) and what tidy reports on its fixtures. A change to an
-existing rule updates that rule's snapshot, and those of other rules whose fixtures it touches;
-commit them. If the update refuses because it loosens a snapshot, fix the rule: a pair that a
-firing fixture no longer reports, or a passing fixture that reports anything other than before,
-is a loosening. The ratchet fails it in CI too, wherever its placements meet it.
+`NAME_BANS`) and what tidy reports on its fixtures. A change to an existing rule updates that
+rule's snapshot, and those of other rules whose fixtures it touches; commit them. If the update
+refuses because it loosens a snapshot, fix the rule: a pair that a firing fixture no longer
+reports, or a passing fixture that reports anything other than before, is a loosening. The
+ratchet fails it in CI too, wherever its placements meet it.
 
 ### A dylint lint
 
@@ -173,16 +173,16 @@ bot. What else the PR needs depends on its class, which the summary names (`pass
 `no verdict (edit)`):
 
 - **Additive** (ADR-0022, point 2): new functions and types, one dispatch call per new item, new
-  rows of `RULES`, `PATH_BANS` and `MACRO_BANS` (not of `PLANNED` or `NAME_BANS`), new fixtures and UI cases, reworded docs. It merges on
-  the ratchet's proof alone, with no approval needed (the AI review of AGENTS.md's "Done means"
-  still runs); an open request for changes or thread by the reviewer app still blocks it. Write
-  a new rule this way when you can: add its code beside the old, leave existing functions,
-  constants and tests as they are, and give a new type only plain `impl`s in its own file, of
-  any trait, with lifetime parameters used only in the trait path and the method signatures
-  (`impl<'tcx> LateLintPass<'tcx> for NewPass` is fine). Hand
-  the new rule's reports to the existing ones as `violations.extend(new_rule(&..))`, where
-  `new_rule` returns `Vec<Violation>` and `violations` is the list the function returns or
-  reports into. Pass literals, `&place`, or a `&T` parameter of the function as it is
+  rows of `RULES`, `PATH_BANS` and `MACRO_BANS` (not of `PLANNED` or `NAME_BANS`), new
+  fixtures and UI cases, reworded docs. It merges on the ratchet's proof alone, with no approval
+  needed (the AI review of AGENTS.md's "Done means" still runs); an open request for changes or
+  thread by the reviewer app still blocks it. Write a new rule this way when you can: add its
+  code beside the old, leave existing functions, constants and tests as they are, and give a
+  new type only plain `impl`s in its own file, of any trait, with lifetime parameters used only
+  in the trait path and the method signatures (`impl<'tcx> LateLintPass<'tcx> for NewPass` is
+  fine). Hand the new rule's reports to the existing ones as `violations.extend(new_rule(&..))`,
+  where `new_rule` returns `Vec<Violation>` and `violations` is the list the function returns
+  or reports into. Pass literals, `&place`, or a `&T` parameter of the function as it is
   (`new_rule(path, &lines)` in `text::check`). Declare a new lint at `Deny`. Give a new tidy
   rule its firing fixture in the same PR. Don't add a constant or static, not even beside the
   rule: put the value in the function. Add no `use` to an existing file: write full paths. Add
@@ -199,14 +199,14 @@ bot. What else the PR needs depends on its class, which the summary names (`pass
   in `docs/TIGER_STYLE.md` (step 5), which is core, waits for the owner. A rule may also merge
   untagged: `cargo xtask rules` lists it.
 - **Edit:** any change to an existing function, constant, `impl`, test, fixture or UI case; a new
-  constant or static; a new `PLANNED` or `NAME_BANS` row; a `use` added to an existing file; a new top-level
-  `macro_rules!` or inline module; a new lint below `Deny`; a manifest or build file in a rule
-  path; a new member of an existing `impl`; an `impl` in another file than its type, with type
-  or const parameters, or with a `where` clause. It waits for the reviewer app's approval of its
-  head commit (#59) or a code owner's approval of it. Until that app exists, only a code owner's
-  approval counts, and for a manifest or build file it always is the only one. Findings fail the
-  PR even with an approval: fix them. The rule paths have no owner, so GitHub does not ask for
-  that review: once the summary says `(edit)`, request it with
+  constant or static; a new `PLANNED` or `NAME_BANS` row; a `use` added to an existing file; a
+  new top-level `macro_rules!` or inline module; a new lint below `Deny`; a manifest or build
+  file in a rule path; a new member of an existing `impl`; an `impl` in another file than its
+  type, with type or const parameters, or with a `where` clause. It waits for the reviewer
+  app's approval of its head commit (#59) or a code owner's approval of it. Until that app
+  exists, only a code owner's approval counts, and for a manifest or build file it always is
+  the only one. Findings fail the PR even with an approval: fix them. The rule paths have no
+  owner, so GitHub does not ask for that review: once the summary says `(edit)`, request it with
   `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer cxkoda`
   (the login in `.github/CODEOWNERS`). Say in the PR description why the edit does not
   loosen the rule.
