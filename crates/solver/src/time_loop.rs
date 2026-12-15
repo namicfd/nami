@@ -26,7 +26,10 @@
 //! assertions, and the update asserts, in every build, that the rows of fluxes it reads are
 //! finite. A value that a step makes non-finite from finite data, such as a flux that
 //! overflows, therefore stops the run with a panic in the first of those assertions that sees
-//! it; NaN is always a bug (ADR-0005). The per-block backstop checks
+//! it; NaN is always a bug (ADR-0005). A wrong wave-speed bound gives a finite wrong flux,
+//! which those checks pass, so the face loops also assert once per row, in every build, the
+//! flag into which the Riemann solver folds its checks on the bounds at each face
+//! (ADR-20261215-1518). The per-block backstop checks
 //! the state that comes from outside a step: the initial conditions in init, and before every
 //! step's stages the state that a restart or a test may have set. It turns a value that is not
 //! finite into an [`InitError`] or a [`StepError`] that names the block, before a kernel reads

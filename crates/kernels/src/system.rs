@@ -14,7 +14,11 @@
 //! `docs/ARCHITECTURE.md`, § 4(b) and § 7.4).
 //!
 //! The functions of a system are called once per face or per cell in loops over a row, so their
-//! checks are `debug_assert!`, backed by the per-block backstop (ADR-0004, ADR-0043).
+//! checks are `debug_assert!` (ADR-0004, ADR-0043). In every build they are backed by
+//! assertions once per row and by the per-block backstop: the Riemann solver folds its checks
+//! on the bounds that [`WaveSpeedBounds`] returns into a flag that the face loop asserts once
+//! per row (`crate::riemann`, ADR-20261215-1518), and the kernels assert that each row they
+//! write is finite.
 
 use core::ops::{Add, Mul, Sub};
 
