@@ -1,11 +1,12 @@
-# ADR-20261215-2128: Measured order-2 error ceilings
+# ADR-20261215-2128: Measured order-2 error ceilings and minmod's order shortfall
 
 - Date: 2026-12-15
 - Deciders: maintainer
 - Amends: ADR-0042 (point 7)
 - Summary: An order-2 error ceiling with no derivation may be 1.5 times the error of
   `reference`'s own independent implementation of the row's scheme, recorded in `thresholds.rs`
-  with its provenance and re-measured by a test.
+  with its provenance and re-measured by a test. PLM with minmod may fall short of order 2 by
+  δ = 0.2, where every other row keeps ADR-0007's δ = 0.1.
 
 ## Context
 
@@ -27,6 +28,14 @@ ruling on the M0b plan, <https://github.com/namicfd/nami/pull/884#issuecomment-7
 "A policy ADR in `m0b-reference-checks`'s PR amending ADR-0042 point 7: an order-2 ceiling of
 1.5× the error of `reference`'s own independent implementation of that row's scheme, with its
 provenance recorded." This is that ADR.
+
+The plan's open question 3 is the other threshold of M0b that theory does not give. ADR-0007
+sets the observed order's default shortfall to δ = 0.1 on the finest pair, overridable per
+test, and with δ = 0.1 order 2 needs a finest-pair error ratio of 2^1.9 = 3.732. Minmod stays
+below that on every grid a test can afford: the plan measured 3.646 (SSP-RK2) and 3.660
+(SSP-RK3) at 128/256. The code owner took the question's option (a) in the same ruling: δ = 0.2
+for minmod only, on N = 64, 128 and 256 for every order-2 row, with MC and van Leer keeping
+δ = 0.1. This ADR records that too.
 
 ## Decision
 
@@ -51,8 +60,15 @@ provenance recorded." This is that ADR.
    move the rounded ceiling, or a new value of the constant, fails it.
 5. **A derived ceiling wins.** Where a derivation exists or is found later, the ceiling is
    derived, and the measured one is removed in the same change.
-6. **The rest of point 7 stands.** No other threshold may be measured, and no ceiling may be
-   taken from the output of the code under test.
+6. **Minmod's order shortfall is set, not derived.** Point 7 also admits one threshold that
+   is neither derived nor measured: the observed order of PLM with the minmod limiter may fall
+   short of 2 by δ = 0.2 on the finest pair (`ORDER_SHORTFALL_MINMOD`), the override per test
+   that ADR-0007 allows. Its doc comment records the reason, minmod's measured finest-pair
+   ratios of 3.646 and 3.660 at 128/256, between 2^1.8 = 3.482 and 2^1.9 = 3.732. Every other
+   order-2 row keeps δ = 0.1, and every order-2 row runs its order and its ceiling on N = 64,
+   128 and 256.
+7. **The rest of point 7 stands.** No other threshold may be measured or set without a
+   derivation, and no ceiling may be taken from the output of the code under test.
 
 ## Enforcement
 
@@ -62,7 +78,11 @@ provenance recorded." This is that ADR.
   every measured ceiling (rule 4). `reference::thresholds::tests::the_fromm_controls_match_their_leading_terms`
   holds the PLM control within a factor of 1.5 of Fromm's derived error (rule 3).
 - `xtask/tests/crate_graph.rs` checks that `reference` depends on nothing but `base` (rule 2).
-- Rules 5 and 6 are left to the code owner's review: no check recognises a derivation.
+- `reference::advection::tests::known_order_two_passes_with_one_quarter_and_fails_with_three_tenths`
+  and the minmod rows of `plm_with_each_limiter_passes_every_check_of_its_properties` exercise
+  rule 6's δ; `reference::thresholds::tests::m0b_constants_match_their_derivations` proves
+  2^1.8 and 2^1.9 correctly rounded.
+- Rules 5 and 7 are left to the code owner's review: no check recognises a derivation.
 
 ## Consequences
 
@@ -97,4 +117,6 @@ provenance recorded." This is that ADR.
   which the ceilings use, is at N = 256 but for van Leer, at N = 128.
 - Fromm's derived leading terms, 2.81 and 2.0 at t = 1/4 (`FROMM_ERROR_COEFFICIENT_SSP_RK2`,
   `FROMM_ERROR_COEFFICIENT_SSP_RK3` in `thresholds.rs`).
+- The plan's finest-pair ratios for minmod (open question 3), which `reference`'s control
+  reproduces: 3.646 with SSP-RK2 and 3.660 with SSP-RK3 at 128/256.
 - The code owner's ruling on the M0b plan's open questions, linked above.
