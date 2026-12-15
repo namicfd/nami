@@ -6,8 +6,8 @@
   on `.bazelrc.local` and #862; Consequences, the last bullet)
 - Summary: Facts only, no rule changes: `bazel/bazel.sh` refuses a cache directory with
   whitespace, a control character or one of `#`, `'`, `"` and `\`, and a `NAMI_BAZEL_JOBS`
-  that is not a positive whole number, before it writes `.bazelrc.local`, so neither value can
-  add or change a flag there; the gap that ADR-20261212-1616 records under #862 is closed.
+  that is not a positive whole number without a leading zero, before it writes
+  `.bazelrc.local`, so neither value can add or change a flag there; the gap that ADR-20261212-1616 records under #862 is closed.
 
 ## Context
 
@@ -32,7 +32,8 @@ This ADR changes no rule.
    reads with this fact in place of the gap: `bazel/bazel.sh` refuses, with exit code 1 and
    before it creates the cache or writes `.bazelrc.local`, a cache directory that holds
    whitespace, a control character or one of `#`, `'`, `"` and `\`, wherever the directory
-   comes from, and a `NAMI_BAZEL_JOBS` that is not a positive whole number. So each value it
+   comes from, and a `NAMI_BAZEL_JOBS` that is not a positive whole number without a leading
+   zero. So each value it
    writes there stays one word of its line, and neither adds a flag or reaches a key: the
    cache's directory chooses where Bazel keeps its files, and `NAMI_BAZEL_JOBS` how many cores
    it uses. Point 4's known gap of ADR-20261207-0215 is gone, and point 3's passthrough that

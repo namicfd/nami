@@ -14,8 +14,8 @@
 #   `.claude/worktrees/bazel-cache`, and so is one that holds whitespace, a control character
 #   or one of # ' " \. In the agents' sandbox (NAMI_AGENT_SANDBOX=1), where $HOME and /tmp
 #   are RAM disks, a cache on a tmpfs or ramfs is refused.
-# - At most NAMI_BAZEL_JOBS cores (8 unless set or empty), a positive whole number: the machine
-#   is shared.
+# - At most NAMI_BAZEL_JOBS cores, a positive whole number without a leading zero (8 when unset
+#   or empty): the machine is shared.
 # - A Bazel server that exits after 15 minutes without a command, not Bazel's three hours: the
 #   machine runs many checkouts, and each idle server holds gigabytes of memory.
 # - On Linux, no linker of the machine's: the build links with the pinned C toolchain's gcc and
@@ -112,7 +112,8 @@ esac
 jobs="${NAMI_BAZEL_JOBS:-8}"
 case "$jobs" in
   0* | *[!0123456789]*)
-    printf 'bazel.sh: NAMI_BAZEL_JOBS is %q, not a positive whole number.\n' "$jobs" >&2
+    printf 'bazel.sh: NAMI_BAZEL_JOBS is %q, not a positive whole number\n' "$jobs" >&2
+    echo "without a leading zero." >&2
     echo "Set it to the number of cores Bazel may use, such as 8, or unset it for 8." >&2
     exit 1
     ;;

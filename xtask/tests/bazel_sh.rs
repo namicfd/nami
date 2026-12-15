@@ -1,9 +1,9 @@
 //! `bazel/bazel.sh` writes the cache's directory and `NAMI_BAZEL_JOBS` into `.bazelrc.local`,
 //! which `.bazelrc` imports into every Bazel run. Bazel splits a line of that file into words at
 //! whitespace, ends it at a `#`, and reads `'` and `"` as quotes and `\` as an escape, so a value
-//! with one of those, or with a newline, could add or change a flag of every run. The
-//! script refuses such a cache, and a `NAMI_BAZEL_JOBS` that is not a positive whole number,
-//! before it creates the cache or writes the file.
+//! with one of those, or with a newline, could add or change a flag of every run. The script
+//! refuses such a cache, and a `NAMI_BAZEL_JOBS` that is not a positive whole number without a
+//! leading zero, before it creates the cache or writes the file.
 //!
 //! This runs a copy of the script in a scratch git checkout. A `bazelisk` that is not the pinned
 //! one comes first on its `PATH`, so a run that gets past the checks finds no bazelisk and stops.
@@ -29,7 +29,8 @@ const REFUSED_CACHES: &[&str] = &[
     "cache\\escaped",
 ];
 
-/// Values of `NAMI_BAZEL_JOBS` that the script must refuse: none is a positive whole number.
+/// Values of `NAMI_BAZEL_JOBS` that the script must refuse: none is a positive whole number
+/// without a leading zero.
 const REFUSED_JOBS: &[&str] =
     &["0", "08", "-1", "x", "8 --action_env=X", "8\n--test_env=X", " 8", "8\t"];
 
@@ -128,8 +129,8 @@ fn a_cache_that_would_split_its_rc_line_is_refused() {
     scratch.assert_refused(&output, "bazel.sh: the cache ", &base.join("nami-bazel"));
 }
 
-// Goal: a NAMI_BAZEL_JOBS that is not a positive whole number, such as one with a flag after it,
-// is refused before anything is written.
+// Goal: a NAMI_BAZEL_JOBS that is not a positive whole number without a leading zero, such as
+// one with a flag after it, is refused before anything is written.
 #[test]
 fn jobs_that_are_not_a_positive_whole_number_are_refused() {
     let scratch = Scratch::new("jobs");

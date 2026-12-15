@@ -23,7 +23,8 @@ build step and test result by its declared inputs, so it reruns only what an edi
   checkouts, moves them; in the agents' sandbox, `NAMI_AGENT_SANDBOX=1`, a cache in RAM
   is refused, and anywhere a cache path with whitespace, a control character or one of
   `#`, `'`, `"` and `\`, which would split its line of `.bazelrc.local`); at most
-  `NAMI_BAZEL_JOBS` cores (8; a positive whole number), a server that exits after 15 minutes idle
+  `NAMI_BAZEL_JOBS` cores (a positive whole number without a leading zero; 8 when unset or
+  empty), a server that exits after 15 minutes idle
   (`--max_idle_secs=900`). It sets no linker: the build links with the pinned C toolchain
   (`@c_toolchain`), whatever the machine's cargo uses. Plain `bazel` works too, with your own `~/.bazelrc`.
 - **`bazel/sweep.sh [--delete] <cache>...`** lists, and with `--delete` removes, the output
