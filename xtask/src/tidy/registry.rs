@@ -439,10 +439,10 @@ pub const RULES: &[Rule] = &[
     Rule {
         identifier: "combination-listed",
         kind: RuleKind::Source,
-        summary: "Every `impl Combination for T` of `crates/solver/src` is in \
-                  `crates/solver/src/problem.rs`, whose `COMBINATIONS` names `T`, so that the \
-                  advection reference test runs every combination of the solver against its \
-                  row of `reference::combinations::TABLE`.",
+        summary: "Every `impl Combination for T` of `crates/solver/src`, outside test code, is \
+                  in `crates/solver/src/problem.rs`, whose `COMBINATIONS` names `T`, so that \
+                  the advection reference test checks every combination of the solver against \
+                  `reference::combinations::TABLE`.",
         detail: "Reads the `impl` blocks of the files under `crates/solver/src` at any depth, \
                  but those of a `#[cfg(test)]` module or with a `#[cfg(test)]` of their own, \
                  and takes as one of `Combination` an `impl` whose trait path ends in \

@@ -2473,8 +2473,8 @@ fn combination_listed(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation>
             format!(
                 "{shown} implements `Combination` outside `crates/solver/src/problem.rs`, so \
                  `COMBINATIONS` there cannot name it and no test runs it against a row of \
-                 `reference::combinations::TABLE`; declare it in that file and add the name \
-                 of its type to `COMBINATIONS` (ADR-0042, point 1)"
+                 `reference::combinations::TABLE`; move the `impl` into that file and add the \
+                 name of its type to `COMBINATIONS` (ADR-0042, point 1)"
             )
         };
         violations.push(Violation::new(path, line, "combination-listed", message));
