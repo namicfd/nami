@@ -44,8 +44,8 @@ provenance recorded." This is that ADR.
    held to the derived term by a test. A bug in the control's shared code then fails that
    test.
 4. **The value is pinned.** A test re-measures each recorded ceiling from its control and
-   compares it bitwise with the constant. A change that moves the control's error, or a new
-   value of the constant, fails it.
+   compares it bitwise with the constant. A change that moves the control's error enough to
+   move the rounded ceiling, or a new value of the constant, fails it.
 5. **A derived ceiling wins.** Where a derivation exists or is found later, the ceiling is
    derived, and the measured one is removed in the same change.
 6. **The rest of point 7 stands.** No other threshold may be measured, and no ceiling may be
@@ -85,11 +85,12 @@ provenance recorded." This is that ADR.
 
 ## Evidence
 
-- The plan's measurements of error · N² at N = 256 (`docs/exec-plans/active/m0b-higher-order/plan.md`,
-  `m0b-reference-checks`), which `reference`'s control reproduces to within 0.01: 15.60 and
-  14.86 for minmod, 6.91 and 5.72 for van Leer (the plan: 6.92 and 5.72), 5.40 and 4.03 for MC,
-  2.76 and 1.97 for Fromm, with SSP-RK2 and SSP-RK3. The control's largest error · N² over
-  N = 64, 128 and 256, which the ceilings use, is at N = 256 but for van Leer, at N = 128.
+- The plan's measurements of error · N² at N = 256
+  (`docs/exec-plans/active/m0b-higher-order/plan.md`, `m0b-reference-checks`), which
+  `reference`'s control reproduces: 15.60 and 14.86 for minmod (the plan: 15.6 and 14.9), 6.915
+  and 5.72 for van Leer (the plan: 6.92 and 5.72), 5.40 and 4.03 for MC, 2.76 and 1.97 for
+  Fromm, with SSP-RK2 and SSP-RK3. The control's largest error · N² over N = 64, 128 and 256,
+  which the ceilings use, is at N = 256 but for van Leer, at N = 128.
 - Fromm's derived leading terms, 2.81 and 2.0 at t = 1/4 (`FROMM_ERROR_COEFFICIENT_SSP_RK2`,
   `FROMM_ERROR_COEFFICIENT_SSP_RK3` in `thresholds.rs`).
 - The code owner's ruling on the M0b plan's open questions, linked above.

@@ -176,8 +176,8 @@ pub(super) fn range_preserved<S: Scheme>(cases: &[Case], method: Method) -> Resu
 /// (`crate::thresholds::OVERSHOOT_CONSTANT`, `crate::thresholds::OVERSHOOT_CONSTANT_PLM_STAGE`),
 /// so TV(T(ū) + e) ≤ TV(ū) + 2 Σ |eᵢ| ≤ TV(ū) + 2N max |eᵢ|, and the steps add. The one step
 /// more covers the comparison's own roundings: each difference and the compensated sum err by
-/// at most 3u TV, and TV ≤ 2N M, so the two totals err by at most 6u N M = 3ε N M, below
-/// 2N K ε M for K ≥ 6.
+/// at most 3u TV, and TV ≤ 2N M, so each total errs by at most 6u N M and the two by
+/// 12u N M = 6ε N M, at most 2N K ε M for K ≥ 6.
 pub(super) fn variation_bounded<S: Scheme>(cases: &[Case], method: Method) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the total-variation check runs at least one case");
     let check = Check::TotalVariation { method };
