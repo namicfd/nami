@@ -9,13 +9,13 @@
 //! combination cannot run under another's row.
 //!
 //! [`combinations_listed`] lists every combination that a test here runs, and a test fails
-//! unless that list is `solver::problem::COMBINATIONS`, both ways, each of its lines has a row
-//! in `reference::combinations::TABLE`, and a line of this file starts with
-//! `passes_the_checks_of_its_row::<T>(` for each entry `T`, after its indentation
-//! (ADR-0042, point 1). That reads text, not code: a line of a `/* .. */` comment or of a string
-//! that starts so passes too. A row with no combination does not fail: a reference lands before the
-//! feature it tests, so a row may wait for its combination. A test that runs a combination fails
-//! if the list does not have it.
+//! unless that list is `solver::problem::COMBINATIONS`, both ways, and each of its lines has a
+//! row in `reference::combinations::TABLE` (ADR-0042, point 1). That test,
+//! [`every_combination_of_the_solver_is_run_against_its_row`], also runs the checks of every
+//! line itself, through one `match` arm per type name, so a combination is verified
+//! even if the test of its own is ignored; a line with no arm fails. A row with no combination
+//! does not fail: a reference lands before the feature it tests, so a row may wait for its
+//! combination. A test that runs a combination fails if the list does not have it.
 
 use core::any;
 use core::marker::PhantomData;
@@ -382,8 +382,8 @@ where
 }
 
 /// Every combination that a test here runs, one line per entry of
-/// `solver::problem::COMBINATIONS`. A new line needs a test of its own that runs it, as
-/// [`donor_cell_llf_forward_euler_passes_the_checks_of_its_row`] does.
+/// `solver::problem::COMBINATIONS`. A new line needs an arm in the `match` of
+/// [`every_combination_of_the_solver_is_run_against_its_row`], which runs it.
 fn combinations_listed() -> [Listed; 1] {
     let donor_cell_llf = CombinationName {
         system: "advection",
@@ -403,30 +403,21 @@ fn combinations_listed() -> [Listed; 1] {
 }
 
 // Goal: every combination of the solver is listed here, has a row in the table, and is run
-// against it, so that a new combination of the solver cannot go unverified (ADR-0042, point 1).
-// A row may wait for its combination, since a reference lands first. Method: find each entry
-// of `solver::problem::COMBINATIONS` once among the type names of `combinations_listed`, and
-// each of those among the entries; look each listed name up in `reference::combinations`; and
-// find, for each entry `T`, a line of this file's own text that starts with
-// `passes_the_checks_of_its_row::<T>(` after its indentation, which a `//` comment cannot.
+// against it by this test, whatever attributes the other tests carry, so that a new combination
+// of the solver cannot go unverified (ADR-0042, point 1). A row may wait for its combination,
+// since a reference lands first. Method: find each entry of `solver::problem::COMBINATIONS`
+// once among the type names of `combinations_listed`, and each of those among the entries; look
+// each listed name up in `reference::combinations`; and run the checks of each listed
+// combination through the arm of its type's name, failing a name that no arm has.
 #[test]
 fn every_combination_of_the_solver_is_run_against_its_row() {
     let entries = combinations_listed();
-    let source = include_str!("advection_reference.rs");
     for type_name in COMBINATIONS {
         let found = entries.iter().filter(|entry| entry.type_name == type_name).count();
         assert_eq!(
             found, 1,
             "`solver::problem::COMBINATIONS` lists `{type_name}`: give it one line in \
-             `combinations_listed` and a test that runs it, as \
-             `donor_cell_llf_forward_euler_passes_the_checks_of_its_row` does"
-        );
-        let call = format!("passes_the_checks_of_its_row::<{type_name}>(");
-        let is_run = source.lines().any(|line| line.trim_start().starts_with(&call));
-        assert!(
-            is_run,
-            "no test here runs `{type_name}`: give it a test whose line starts with `{call}`, as \
-             `donor_cell_llf_forward_euler_passes_the_checks_of_its_row` does (ADR-0042, point 1)"
+             `combinations_listed` and an arm in this test's `match` that runs it"
         );
     }
     for entry in &entries {
@@ -438,6 +429,15 @@ fn every_combination_of_the_solver_is_run_against_its_row() {
         );
         if let Err(missing) = combinations::lookup(&entry.name) {
             panic!("{missing}");
+        }
+        match type_name {
+            "AdvectionDonorCellLlf" => {
+                passes_the_checks_of_its_row::<AdvectionDonorCellLlf>(&entry.name);
+            }
+            unmatched => panic!(
+                "no arm of this test's `match` runs `{unmatched}`: add one that calls \
+                 `passes_the_checks_of_its_row::<{unmatched}>` (ADR-0042, point 1)"
+            ),
         }
     }
 }
