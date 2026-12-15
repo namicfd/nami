@@ -16,7 +16,8 @@
 //! - [`BlockCoordinates`] builds a coordinate system from a block's geometry.
 //!
 //! [`AdvectionDonorCellLlf`] is M0's one combination: linear advection, donor cell, LLF, forward
-//! Euler, Cartesian coordinates, periodic boundaries.
+//! Euler, Cartesian coordinates, periodic boundaries. [`COMBINATIONS`] lists it, as it lists
+//! every combination declared here.
 
 use base::rows::{VariableCount, VariableIndex};
 use kernels::advection::{Advection, Scalar};
@@ -151,6 +152,15 @@ impl BlockCoordinates for Cartesian {
         Self::new([geometry.row.spacing, geometry.along_y.spacing, geometry.along_z.spacing])
     }
 }
+
+/// The name of each type that implements [`Combination`] in this crate, one entry per type.
+///
+/// Every selectable combination is verified (ADR-0042, point 1), and this is the list that a new
+/// one cannot avoid: tidy's `combination-listed` rule fails an `impl Combination` in
+/// `crates/solver/src` whose type is not declared in this file and named here, and
+/// `tests/advection_reference.rs` fails an entry that it does not run, or that has no row in
+/// `reference::combinations::TABLE`, and a row that no entry has.
+pub const COMBINATIONS: [&str; 1] = ["AdvectionDonorCellLlf"];
 
 /// M0's combination: linear advection, donor cell, LLF, forward Euler and Cartesian coordinates,
 /// with periodic boundaries (the M0 plan, `docs/exec-plans/active/m0-advection/plan.md`).

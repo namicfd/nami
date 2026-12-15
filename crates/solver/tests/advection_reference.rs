@@ -7,7 +7,15 @@
 //! that row, and this file declares nothing. A combination with no row fails with the lookup's
 //! `ERROR` line. The name a test gives must be the name of the types it runs ([`name_of`]), so a
 //! combination cannot run under another's row.
+//!
+//! [`combinations_listed`] lists every combination that a test here runs, and a test fails
+//! unless that list is `solver::problem::COMBINATIONS` and `reference::combinations::TABLE`
+//! both ways: a combination of the solver that nothing runs, and a row that no combination has,
+//! fail it (ADR-0042, point 1). A test that runs a combination fails if the list does not have
+//! it. A line of the list that no test runs is not caught: the failure that asks for the line
+//! asks for its test too.
 
+use core::any;
 use core::marker::PhantomData;
 
 use base::index::{CellCount, CellIndex, CellSlice, CellSliceMut};
@@ -21,7 +29,7 @@ use reference::advection::check_advection;
 use reference::combinations::{self, Combination as CombinationName};
 use reference::contract::{Axis, Problem as Run, Scheme};
 use solver::config::{Config, Input, Key, Kind};
-use solver::problem::{AdvectionDonorCellLlf, Combination, Problem};
+use solver::problem::{AdvectionDonorCellLlf, COMBINATIONS, Combination, Problem};
 use solver::time_loop::{
     InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
     KEY_OUTPUT_DIRECTORY, SOLVER_KEYS, Solver,
@@ -302,6 +310,10 @@ where
 {
     let running = name_of::<C>();
     assert_eq!(*name, running, "the test names {name} but runs {running}");
+    let last = type_name_of::<C>();
+    let is_listed =
+        combinations_listed().iter().any(|entry| entry.type_name == last && entry.name == *name);
+    assert!(is_listed, "`{last}` runs as {name}, but `combinations_listed` does not list it");
     let properties = match combinations::lookup(name) {
         Ok(properties) => properties,
         Err(missing) => panic!("{missing}"),
@@ -332,4 +344,96 @@ fn donor_cell_llf_forward_euler_passes_the_checks_of_its_row() {
         boundaries: "periodic",
     };
     passes_the_checks_of_its_row::<AdvectionDonorCellLlf>(&name);
+}
+
+/// A combination that a test here runs: the name of its type, as
+/// `solver::problem::COMBINATIONS` spells it, and its name in the table of combinations.
+#[derive(Clone, Copy, Debug)]
+struct Listed {
+    /// The last segment of the type's path, such as `AdvectionDonorCellLlf`.
+    type_name: &'static str,
+    /// The combination's name in `reference::combinations::TABLE`.
+    name: CombinationName<'static>,
+}
+
+/// The last segment of the path of the type `C`, as `solver::problem::COMBINATIONS` spells it.
+fn type_name_of<C>() -> &'static str {
+    let path = any::type_name::<C>();
+    let last = path.rsplit("::").next().expect("a type's path has a last segment");
+    assert!(!last.is_empty(), "the type {path} has a name");
+    assert!(!last.contains('<'), "a combination has no type parameters: {path}");
+    last
+}
+
+/// The combination `C` under `name`, which must be the name of the types it runs.
+fn listed<C>(name: CombinationName<'static>) -> Listed
+where
+    C: Combination<System = Advection>,
+    C::Reconstruction: Named,
+    C::Riemann: Named,
+    C::Coordinates: Named,
+{
+    let running = name_of::<C>();
+    assert_eq!(name, running, "the list names {name} but runs {running}");
+    let type_name = type_name_of::<C>();
+    assert!(!type_name.is_empty(), "the combination {name} has a type name");
+    Listed { type_name, name }
+}
+
+/// Every combination that a test here runs, one line per entry of
+/// `solver::problem::COMBINATIONS`. A new line needs a test of its own that runs it, as
+/// [`donor_cell_llf_forward_euler_passes_the_checks_of_its_row`] does.
+fn combinations_listed() -> [Listed; 1] {
+    let donor_cell_llf = CombinationName {
+        system: "advection",
+        reconstruction: "donor cell",
+        riemann_solver: "LLF",
+        integrator: "forward Euler",
+        coordinates: "Cartesian",
+        boundaries: "periodic",
+    };
+    let entries = [listed::<AdvectionDonorCellLlf>(donor_cell_llf)];
+    assert_eq!(entries.len(), COMBINATIONS.len(), "one line per combination of the solver");
+    entries
+}
+
+// Goal: the combinations that the tests here run are exactly the solver's and exactly the
+// table's, so that a new combination of the solver cannot go unverified and a row cannot claim
+// a combination that nothing runs (ADR-0042, point 1). Method: find each entry of
+// `solver::problem::COMBINATIONS` once among the type names of `combinations_listed`, and each
+// of those among the entries; look each listed name up in `reference::combinations`; and find
+// each row's combination once among the listed names.
+#[test]
+fn the_listed_combinations_are_the_solvers_and_the_tables() {
+    let entries = combinations_listed();
+    for type_name in COMBINATIONS {
+        let found = entries.iter().filter(|entry| entry.type_name == type_name).count();
+        assert_eq!(
+            found, 1,
+            "`solver::problem::COMBINATIONS` lists `{type_name}`: give it one line in \
+             `combinations_listed` and a test that runs it, as \
+             `donor_cell_llf_forward_euler_passes_the_checks_of_its_row` does"
+        );
+    }
+    for entry in &entries {
+        let type_name = entry.type_name;
+        let is_solvers = COMBINATIONS.contains(&type_name);
+        assert!(
+            is_solvers,
+            "`{type_name}` is listed, but `solver::problem::COMBINATIONS` does not list it"
+        );
+        if let Err(missing) = combinations::lookup(&entry.name) {
+            panic!("{missing}");
+        }
+    }
+    for row in &combinations::TABLE {
+        let found = entries.iter().filter(|entry| entry.name == row.combination).count();
+        assert_eq!(
+            found, 1,
+            "the row of {} is the name of no combination that a test here runs: add the \
+             combination to `solver::problem::COMBINATIONS` and `combinations_listed`, or ask \
+             a reference session to remove the row (ADR-0042, point 1)",
+            row.combination
+        );
+    }
 }
