@@ -170,6 +170,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     visitor.violations.extend(tokens::host_programs(path, text));
     visitor.violations.extend(kill_programs(&visitor, text));
     visitor.violations.extend(float_literal_forms(&visitor, text));
+    visitor.violations.extend(combination_listed(&visitor, &file));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
     assert!(visitor.function.is_none(), "every function that was entered was left");
@@ -2442,6 +2443,107 @@ impl<'ast> Visit<'ast> for StdDeclarations {
     }
 }
 
+/// Reports each `impl Combination for T` of a crate's `src` under `crates/`, outside test code,
+/// unless the file is `crates/solver/src/problem.rs` and its `COMBINATIONS` names `T`
+/// (`combination-listed`).
+fn combination_listed(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
+    let path = visitor.path;
+    let parts: Vec<&str> = path.iter().take(3).filter_map(|part| part.to_str()).collect();
+    if !matches!(parts.as_slice(), ["crates", _, "src"]) {
+        return Vec::new();
+    }
+    let is_list_file = path == Path::new("crates/solver/src/problem.rs");
+    let listed = if is_list_file { combinations_named(file) } else { Vec::new() };
+    let mut finder = CombinationImplementations { found: Vec::new() };
+    finder.visit_file(file);
+    let mut violations = Vec::new();
+    for (name, line) in finder.found {
+        assert!(line > 0, "a report lies on a line of the file");
+        if !name.is_empty() && listed.contains(&name) {
+            continue;
+        }
+        let shown = if name.is_empty() { "this type".to_owned() } else { format!("`{name}`") };
+        let message = if is_list_file {
+            format!(
+                "{shown} implements `Combination`, but `COMBINATIONS` does not name it, so no \
+                 test runs it against a row of `reference::combinations::TABLE`; add the name \
+                 of its type to `COMBINATIONS`, and a line and a test for it to \
+                 `crates/solver/tests/advection_reference.rs` (ADR-0042, point 1)"
+            )
+        } else {
+            format!(
+                "{shown} implements `Combination` outside `crates/solver/src/problem.rs`, so \
+                 `COMBINATIONS` there cannot name it and no test runs it against a row of \
+                 `reference::combinations::TABLE`; move the `impl` into that file and add the \
+                 name of its type to `COMBINATIONS` (ADR-0042, point 1)"
+            )
+        };
+        violations.push(Violation::new(path, line, "combination-listed", message));
+    }
+    assert!(violations.iter().all(|violation| violation.line > 0), "each report has a line");
+    violations
+}
+
+/// The string literals of the array of the file's top-level `const COMBINATIONS`, or none if
+/// it has no such constant (`combination-listed`).
+fn combinations_named(file: &syn::File) -> Vec<String> {
+    let mut names = Vec::new();
+    for item in &file.items {
+        let syn::Item::Const(constant) = item else {
+            continue;
+        };
+        if constant.ident != "COMBINATIONS" || is_test_only(&constant.attrs) {
+            continue;
+        }
+        let mut value = &*constant.expr;
+        if let Expr::Reference(reference) = value {
+            value = &reference.expr;
+        }
+        let Expr::Array(array) = value else {
+            continue;
+        };
+        for element in &array.elems {
+            if let Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(literal), .. }) = element {
+                names.push(literal.value());
+            }
+        }
+    }
+    names
+}
+
+/// The `impl Combination for ..` blocks of a file outside test code, at any depth
+/// (`combination-listed`).
+struct CombinationImplementations {
+    /// The last segment of each block's type, empty if the type is not a path, with the line of
+    /// its `impl`, in the order of the file.
+    found: Vec<(String, u32)>,
+}
+
+impl<'ast> Visit<'ast> for CombinationImplementations {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if !is_test_only(&node.attrs) {
+            visit::visit_item_mod(self, node);
+        }
+    }
+
+    fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+        let implements = node
+            .trait_
+            .as_ref()
+            .is_some_and(|(trait_path, _)| last_segment_is(trait_path, "Combination"));
+        if implements && !is_test_only(&node.attrs) {
+            let segment = if let Type::Path(written) = &*node.self_ty {
+                written.path.segments.last()
+            } else {
+                None
+            };
+            let name = segment.map_or_else(String::new, |last| last.ident.to_string());
+            self.found.push((name, line_of(node.impl_token.span)));
+        }
+        visit::visit_item_impl(self, node);
+    }
+}
+
 /// Reports the functions of `crates/kernels`, outside test code, that break the template of
 /// `crates/kernels/src/update.rs` (`kernel-shape`). `syn` does not parse macro arguments, so an
 /// assertion written inside another macro's arguments is not seen; a loop there is read from the
@@ -2940,6 +3042,43 @@ mod tests {
         assert_eq!(kernels("extern crate core;"), NONE, "another crate's declaration");
         let path = "#[cfg(test)]\nmod tests { fn a() -> u32 { std::cmp::max(1, 2) } }";
         assert_eq!(rules_at("crates/kernels/src/example.rs", path), NONE, "a `std::` path");
+    }
+
+    // Goal: an `impl Combination` of a crate's `src` is reported unless it is in the solver's
+    // `problem.rs` and its `COMBINATIONS` names the type, so that no combination escapes the
+    // advection reference test; test code, a test-only list and tooling are not read. Method:
+    // the same `impl` in `problem.rs`, listed and not, listed only under `cfg(test)`, in another
+    // file of the solver and in another crate, with a type that is no path, in a test module,
+    // and in the solver's tests and in xtask.
+    #[test]
+    fn combination_listed_fires_on_an_unlisted_combination() {
+        let rule = ["combination-listed"];
+        let problem = |text: &str| rules_at("crates/solver/src/problem.rs", text);
+        let block = "impl Combination for Plm {}";
+        let listed = format!("const COMBINATIONS: [&str; 1] = [\"Plm\"];\n{block}");
+        assert_eq!(problem(&listed), NONE, "a listed combination");
+        let other = format!("const COMBINATIONS: [&str; 1] = [\"Other\"];\n{block}");
+        assert_eq!(problem(&other), rule, "a list without it");
+        assert_eq!(problem(block), rule, "no list");
+        let report = check(Path::new("crates/solver/src/problem.rs"), &other, Scope::Crate);
+        let lines: Vec<u32> = report.violations.iter().map(|violation| violation.line).collect();
+        assert_eq!(lines, [2], "at the line of the `impl`");
+        assert_eq!(rules_at("crates/solver/src/time_loop.rs", &listed), rule, "another file");
+        let reference = "const COMBINATIONS: [&str; 1] = [\"Plm\"];\n\
+                         impl Combination for &'static Plm {}";
+        assert_eq!(problem(reference), rule, "a type that is no path");
+        let nested = format!("fn wire() {{ {block} }}");
+        assert_eq!(rules_at("crates/solver/src/cli.rs", &nested), rule, "inside a function");
+        let tests = format!("#[cfg(test)]\nmod tests {{ {block} }}");
+        assert_eq!(problem(&tests), NONE, "a test module");
+        assert_eq!(problem(&format!("#[cfg(test)]\n{block}")), NONE, "a test-only `impl`");
+        assert_eq!(rules_at("crates/solver/tests/restart.rs", block), NONE, "the solver's tests");
+        assert_eq!(rules_at("crates/reference/src/a.rs", block), rule, "another crate");
+        assert_eq!(rules_at("xtask/src/a.rs", block), NONE, "tooling");
+        let test_list =
+            format!("#[cfg(test)]\nconst COMBINATIONS: [&str; 1] = [\"Plm\"];\n{block}");
+        assert_eq!(problem(&test_list), rule, "a list in test code");
+        assert_eq!(problem("impl Clone for Plm {}"), NONE, "another trait");
     }
 
     /// How many lines a test function's body has, and how many of them are assertions.

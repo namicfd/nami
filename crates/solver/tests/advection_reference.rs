@@ -7,7 +7,17 @@
 //! that row, and this file declares nothing. A combination with no row fails with the lookup's
 //! `ERROR` line. The name a test gives must be the name of the types it runs ([`name_of`]), so a
 //! combination cannot run under another's row.
+//!
+//! [`combinations_listed`] lists every combination that a test here runs, and a test fails
+//! unless that list is `solver::problem::COMBINATIONS`, both ways, and each of its lines has a
+//! row in `reference::combinations::TABLE` (ADR-0042, point 1). That test,
+//! [`every_combination_of_the_solver_is_run_against_its_row`], also runs the checks of every
+//! line itself, through one `match` arm per type name, so a combination is verified
+//! even if the test of its own is ignored; a line with no arm fails. A row with no combination
+//! does not fail: a reference lands before the feature it tests, so a row may wait for its
+//! combination. A test that runs a combination fails if the list does not have it.
 
+use core::any;
 use core::marker::PhantomData;
 
 use base::index::{CellCount, CellIndex, CellSlice, CellSliceMut};
@@ -21,7 +31,7 @@ use reference::advection::check_advection;
 use reference::combinations::{self, Combination as CombinationName};
 use reference::contract::{Axis, Problem as Run, Scheme};
 use solver::config::{Config, Input, Key, Kind};
-use solver::problem::{AdvectionDonorCellLlf, Combination, Problem};
+use solver::problem::{AdvectionDonorCellLlf, COMBINATIONS, Combination, Problem};
 use solver::time_loop::{
     InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
     KEY_OUTPUT_DIRECTORY, SOLVER_KEYS, Solver,
@@ -302,6 +312,11 @@ where
 {
     let running = name_of::<C>();
     assert_eq!(*name, running, "the test names {name} but runs {running}");
+    let type_name = type_name_of::<C>();
+    let is_listed = combinations_listed()
+        .iter()
+        .any(|entry| entry.type_name == type_name && entry.name == *name);
+    assert!(is_listed, "`{type_name}` runs as {name}, but `combinations_listed` does not list it");
     let properties = match combinations::lookup(name) {
         Ok(properties) => properties,
         Err(missing) => panic!("{missing}"),
@@ -332,4 +347,97 @@ fn donor_cell_llf_forward_euler_passes_the_checks_of_its_row() {
         boundaries: "periodic",
     };
     passes_the_checks_of_its_row::<AdvectionDonorCellLlf>(&name);
+}
+
+/// A combination that a test here runs: the name of its type, as
+/// `solver::problem::COMBINATIONS` spells it, and its name in the table of combinations.
+#[derive(Clone, Copy, Debug)]
+struct Listed {
+    /// The last segment of the type's path, such as `AdvectionDonorCellLlf`.
+    type_name: &'static str,
+    /// The combination's name in `reference::combinations::TABLE`.
+    name: CombinationName<'static>,
+}
+
+/// The last segment of the path of the type `C`, as `solver::problem::COMBINATIONS` spells it.
+fn type_name_of<C>() -> &'static str {
+    let path = any::type_name::<C>();
+    assert!(!path.contains('<'), "a combination has no type parameters: {path}");
+    let last = path.rsplit("::").next().expect("a type's path has a last segment");
+    assert!(!last.is_empty(), "the type {path} has a name");
+    last
+}
+
+/// The combination `C` under `name`, which must be the name of the types it runs.
+fn listed<C>(name: CombinationName<'static>) -> Listed
+where
+    C: Combination<System = Advection>,
+    C::Reconstruction: Named,
+    C::Riemann: Named,
+    C::Coordinates: Named,
+{
+    let running = name_of::<C>();
+    assert_eq!(name, running, "the list names {name} but runs {running}");
+    Listed { type_name: type_name_of::<C>(), name }
+}
+
+/// Every combination that a test here runs, one line per entry of
+/// `solver::problem::COMBINATIONS`. A new line needs an arm in the `match` of
+/// [`every_combination_of_the_solver_is_run_against_its_row`], which runs it.
+fn combinations_listed() -> [Listed; 1] {
+    let donor_cell_llf = CombinationName {
+        system: "advection",
+        reconstruction: "donor cell",
+        riemann_solver: "LLF",
+        integrator: "forward Euler",
+        coordinates: "Cartesian",
+        boundaries: "periodic",
+    };
+    let entries = [listed::<AdvectionDonorCellLlf>(donor_cell_llf)];
+    for (index, entry) in entries.iter().enumerate() {
+        let repeated =
+            entries.iter().take(index).any(|earlier| earlier.type_name == entry.type_name);
+        assert!(!repeated, "`{}` has one line in the list", entry.type_name);
+    }
+    entries
+}
+
+// Goal: every combination of the solver is listed here, has a row in the table, and is run
+// against it by this test, whatever attributes the other tests carry, so that a new combination
+// of the solver cannot go unverified (ADR-0042, point 1). A row may wait for its combination,
+// since a reference lands first. Method: find each entry of `solver::problem::COMBINATIONS`
+// once among the type names of `combinations_listed`, and each of those among the entries; look
+// each listed name up in `reference::combinations`; and run the checks of each listed
+// combination through the arm of its type's name, failing a name that no arm has.
+#[test]
+fn every_combination_of_the_solver_is_run_against_its_row() {
+    let entries = combinations_listed();
+    for type_name in COMBINATIONS {
+        let found = entries.iter().filter(|entry| entry.type_name == type_name).count();
+        assert_eq!(
+            found, 1,
+            "`solver::problem::COMBINATIONS` lists `{type_name}`: give it one line in \
+             `combinations_listed` and an arm in this test's `match` that runs it"
+        );
+    }
+    for entry in &entries {
+        let type_name = entry.type_name;
+        let is_solvers = COMBINATIONS.contains(&type_name);
+        assert!(
+            is_solvers,
+            "`{type_name}` is listed, but `solver::problem::COMBINATIONS` does not list it"
+        );
+        if let Err(missing) = combinations::lookup(&entry.name) {
+            panic!("{missing}");
+        }
+        match type_name {
+            "AdvectionDonorCellLlf" => {
+                passes_the_checks_of_its_row::<AdvectionDonorCellLlf>(&entry.name);
+            }
+            unmatched => panic!(
+                "no arm of this test's `match` runs `{unmatched}`: add one that calls \
+                 `passes_the_checks_of_its_row::<{unmatched}>` (ADR-0042, point 1)"
+            ),
+        }
+    }
 }

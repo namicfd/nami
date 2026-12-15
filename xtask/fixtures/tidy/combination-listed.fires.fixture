@@ -1,0 +1,20 @@
+// path: crates/solver/src/problem.rs
+//! A combination that `COMBINATIONS` does not name, written with the trait's path, beside one
+//! that it names.
+
+/// The combinations of the crate.
+pub const COMBINATIONS: [&str; 1] = ["Listed"];
+
+/// A combination that the list names.
+pub struct Listed;
+
+impl Combination for Listed {
+    type System = Advection;
+}
+
+/// A combination that the list does not name.
+pub struct Unlisted;
+
+impl crate::problem::Combination for Unlisted {
+    type System = Advection;
+}
