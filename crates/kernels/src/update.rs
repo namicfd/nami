@@ -36,6 +36,9 @@ pub struct Sweep {
 
 /// The fluxes at the two faces of each cell of a row, normal to the sweep direction: one value
 /// per cell on each side.
+///
+/// The constructors assert that every flux is finite, once per row and in every build: the
+/// update's side of the pair with the Riemann solver's check on its flux (ADR-0004).
 #[derive(Clone, Copy, Debug)]
 pub struct FaceFluxes<'a> {
     /// The direction of the face normals: x for the faces within a row, y or z for the faces
@@ -58,6 +61,7 @@ impl<'a> FaceFluxes<'a> {
         // Neither split can fail: `flux` holds at least two faces, as just asserted.
         let (_, high) = flux.split_first().expect("a flux row of two or more has a first face");
         let (_, low) = flux.split_last().expect("a flux row of two or more has a last face");
+        assert!(all_finite(flux), "the face fluxes must be finite; NaN is always a bug (ADR-0005)");
         Self { direction: Direction::AlongX, low, high }
     }
 
@@ -72,6 +76,14 @@ impl<'a> FaceFluxes<'a> {
         assert_ne!(direction, Direction::AlongX, "a sweep across rows is along y or z");
         assert!(!low.is_empty(), "a row has at least one cell, so one face on each side");
         assert_eq!(low.len(), high.len(), "each cell has a low and a high face");
+        assert!(
+            all_finite(low),
+            "the face fluxes must be finite: a low face is not; NaN is always a bug (ADR-0005)"
+        );
+        assert!(
+            all_finite(high),
+            "the face fluxes must be finite: a high face is not; NaN is always a bug (ADR-0005)"
+        );
         Self { direction, low, high }
     }
 }
@@ -573,12 +585,60 @@ mod tests {
         unreachable!("update_row must panic, not return {swept:?}");
     }
 
-    // Goal: the per-row backstop. A NaN flux fails in this kernel, not three kernels later.
+    // Goal: the per-row backstop on the fluxes. A NaN flux fails when the update takes it in,
+    // before the loop reads it, not three kernels later: the update's side of the pair with the
+    // Riemann solver's check on its flux (ADR-0004).
     #[test]
-    #[should_panic(expected = "updated state must be finite")]
+    #[should_panic(expected = "the face fluxes must be finite")]
     fn row_nan_flux_trips_the_backstop() {
         let flux = [0.0, f64::NAN, 0.0];
         let swept = along_x(&Cartesian::new([1.0; 3]), from_origin(0.5), &flux, &[1.0, 2.0]);
+        unreachable!("update_row must panic, not return {swept:?}");
+    }
+
+    // Goal: the check on the fluxes reads the low faces: an infinite flux at the row's first
+    // face, which is only a low face, is refused.
+    #[test]
+    #[should_panic(expected = "the face fluxes must be finite")]
+    fn an_infinite_first_face_flux_is_rejected() {
+        let flux = [f64::INFINITY, 0.0, 0.0];
+        let swept = along_x(&Cartesian::new([1.0; 3]), from_origin(0.5), &flux, &[1.0, 2.0]);
+        unreachable!("update_row must panic, not return {swept:?}");
+    }
+
+    // Goal: the check on the fluxes reads the high faces: an infinite flux at the row's last
+    // face, which is only a high face, is refused.
+    #[test]
+    #[should_panic(expected = "the face fluxes must be finite")]
+    fn an_infinite_last_face_flux_is_rejected() {
+        let flux = [0.0, 0.0, f64::NEG_INFINITY];
+        let swept = along_x(&Cartesian::new([1.0; 3]), from_origin(0.5), &flux, &[1.0, 2.0]);
+        unreachable!("update_row must panic, not return {swept:?}");
+    }
+
+    // Goal: the same check across rows reads the low faces.
+    #[test]
+    #[should_panic(expected = "the face fluxes must be finite: a low face is not")]
+    fn a_nan_low_flux_across_rows_is_rejected() {
+        let fluxes = FaceFluxes::across_rows(Direction::AlongY, &[0.0, f64::NAN], &[0.0, 0.0]);
+        unreachable!("FaceFluxes::across_rows must panic, not return {fluxes:?}");
+    }
+
+    // Goal: the same check across rows reads the high faces.
+    #[test]
+    #[should_panic(expected = "the face fluxes must be finite: a high face is not")]
+    fn an_infinite_high_flux_across_rows_is_rejected() {
+        let fluxes = FaceFluxes::across_rows(Direction::AlongZ, &[0.0, 0.0], &[f64::INFINITY, 0.0]);
+        unreachable!("FaceFluxes::across_rows must panic, not return {fluxes:?}");
+    }
+
+    // Goal: the per-row backstop. Finite fluxes whose change overflows the state fail in this
+    // kernel, not three kernels later: the cell at −MAX changes by −½ MAX, to −∞.
+    #[test]
+    #[should_panic(expected = "updated state must be finite")]
+    fn row_overflow_trips_the_backstop() {
+        let flux = [-f64::MAX, 0.0];
+        let swept = along_x(&Cartesian::new([1.0; 3]), from_origin(0.5), &flux, &[-f64::MAX]);
         unreachable!("update_row must panic, not return {swept:?}");
     }
 }

@@ -3,14 +3,17 @@
 //! A Riemann solver gives the numerical flux at one face from the states on its two sides. It
 //! works in the face frame (`crate::system`), so one implementation serves faces in every
 //! direction, and it is called in a loop over a row (ADR-0043). Its checks run once per face, so
-//! they are `debug_assert!` (ADR-0004, ADR-0043). The per-block backstop that stays on in
-//! release builds comes with the time loop (task `m0-time-loop`).
+//! they are `debug_assert!` (ADR-0004, ADR-0043). A solver asserts that its flux is finite, and
+//! the update asserts it again, in every build, on the rows of fluxes it reads
+//! (`crate::update`): the pair that ADR-0004 asks for across the boundary. In release builds,
+//! where the solver's checks are off, the update's check still stops a flux that is not
+//! finite.
 //!
 //! The local Lax-Friedrichs (LLF, or Rusanov) flux is implemented once, for every system with
 //! wave-speed bounds (ADR-0037, point 2).
 
 use crate::math;
-use crate::system::{EquationSystem, WaveSpeedBounds};
+use crate::system::{EquationSystem, Finite, WaveSpeedBounds};
 
 /// The numerical flux at a face for the equation system `E`.
 pub trait RiemannSolver<E: EquationSystem> {
@@ -52,7 +55,12 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
         let flux_right = E::flux_physical(right, parameters);
         let state_left = E::conserved_from_primitive(left, parameters);
         let state_right = E::conserved_from_primitive(right, parameters);
-        (flux_left + flux_right) * 0.5 - (state_right - state_left) * (0.5 * speed)
+        let flux = (flux_left + flux_right) * 0.5 - (state_right - state_left) * (0.5 * speed);
+        debug_assert!(
+            flux.is_finite(),
+            "the LLF flux must be finite; NaN is always a bug (ADR-0005)"
+        );
+        flux
     }
 }
 
@@ -337,6 +345,16 @@ mod tests {
     fn a_nan_upper_bound_is_rejected() {
         let speeds = SignalSpeeds { lower: -2.0, upper: f64::NAN };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
+        unreachable!("LLF must panic, not return {flux}");
+    }
+
+    // Goal: a flux that overflows from finite states is rejected where it is produced, the
+    // solver's side of the pair with the update's check on the fluxes it reads (checked builds).
+    // Both states are `f64::MAX` at speed 1, so each physical flux is finite and their sum is ∞.
+    #[test]
+    #[should_panic(expected = "the LLF flux must be finite")]
+    fn an_overflowing_flux_is_rejected() {
+        let flux = llf(Face { left: f64::MAX, right: f64::MAX }, 1.0);
         unreachable!("LLF must panic, not return {flux}");
     }
 }
