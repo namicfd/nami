@@ -15,16 +15,24 @@
 //!   of that face at every i.
 //!
 //! Across rows, the stencil is centred on a face, so it has an even number of rows, which the
-//! caller gathers with `base::rows::Rows::row`. That is a choice. A kernel centred on cell j could
-//! instead write only the states inside that cell: the right state of the face between j − 1 and
-//! j, and the left state of the face between j and j + 1. It would read the `2 * GHOST_WIDTH − 1`
-//! rows around j with `base::rows::Rows::stencil`. The choice costs nothing for donor cell. For a
-//! limited scheme such as PLM, a stencil centred on a face computes each cell's slope twice, once
-//! for each of the cell's faces, where the kernel centred on a cell computes it once. Whoever adds
-//! PLM in M0b decides which form to keep.
+//! caller gathers with `base::rows::Rows::row`. A kernel centred on cell j could instead write
+//! only the states inside that cell: the right state of the face between j − 1 and j, and the
+//! left state of the face between j and j + 1, from the `2 * GHOST_WIDTH − 1` rows around j. For
+//! a limited scheme such as [`Plm`], the face-centred form computes each cell's slope twice, once
+//! for each of the cell's faces, where the cell-centred form computes it once. nami keeps the
+//! face-centred form, for PLM too: the cell-centred one would change the contract of
+//! [`Reconstruction::faces_across_rows`], one face per call, and its caller in the solver, which
+//! writes one row of face states per call. PLM reads 4 rows for each face.
+//!
+//! [`Plm`] computes each face's states along a row and across rows with the same function, on
+//! the same four cell averages in the same order, so the two give the same bits. The reference's
+//! rotation check needs that.
+
+use core::marker::PhantomData;
 
 use base::index::CellCount;
 
+use crate::limiter::{Limiter, in_tvd_region};
 use crate::reduce::all_finite;
 
 /// A reconstruction of face states from cell averages, per variable over rows (ADR-0037).
@@ -88,11 +96,136 @@ impl Reconstruction for DonorCell {
     }
 }
 
+/// Piecewise linear reconstruction (PLM) with the slope limiter `L` (van Leer 1979;
+/// *Finite Volume Methods for Hyperbolic Problems*, 2002, § 6.8–6.12).
+///
+/// Cell i's profile is linear with the slope σᵢ = L(ūᵢ − ūᵢ₋₁, ūᵢ₊₁ − ūᵢ), so its face states
+/// are ūᵢ − σᵢ/2 at its lower face and ūᵢ + σᵢ/2 at its upper face. Second order where the data
+/// is smooth and away from extrema; at an extremum the limiter gives σᵢ = 0 and the face states
+/// are donor cell's. A face's two states read the two cells on each side of it, so the ghost
+/// width is 2.
+///
+/// The slopes are checked against Sweby's TVD region (`crate::limiter::in_tvd_region`) without
+/// a branch, per face, and the flags of a row asserted once per row in every build
+/// (ADR-20261215-1518), like the Riemann solvers' checks; checked builds also assert each face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plm<L: Limiter> {
+    /// The limiter, which is a type with no data.
+    limiter: PhantomData<L>,
+}
+
+/// The message of the per-row assertion of [`Plm`]'s slope flags.
+const SLOPE_OUTSIDE_REGION: &str = "a PLM slope in the row lies outside Sweby's TVD region; a \
+                                    checked build (`release-checked`) names the face";
+
+impl<L: Limiter> Reconstruction for Plm<L> {
+    const GHOST_WIDTH: CellCount = CellCount::new(2);
+
+    fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64]) {
+        let cell_count = CellCount::from_usize(cells.len());
+        let ghosts = 2 * Self::GHOST_WIDTH.value();
+        assert!(cell_count.value() > ghosts, "a row holds an interior cell and its ghost cells");
+        let faces = CellCount::from_usize(left.len());
+        let interior_faces = cell_count.value() - ghosts + 1;
+        assert_eq!(faces.value(), interior_faces, "one face state per interior face");
+        assert_eq!(right.len(), left.len(), "as many right states as left states");
+        assert!(all_finite(cells), "cell averages must be finite; an unfilled ghost is NaN");
+
+        let mut checks_pass = true;
+        let face_states = left.iter_mut().zip(right.iter_mut());
+        for ((left_state, right_state), &window) in face_states.zip(cells.array_windows()) {
+            let face = plm_face::<L>(window);
+            debug_assert!(face.checks_pass, "a slope outside Sweby's TVD region at {window:?}");
+            *left_state = face.left;
+            *right_state = face.right;
+            checks_pass &= face.checks_pass;
+        }
+
+        assert!(checks_pass, "{SLOPE_OUTSIDE_REGION}");
+        assert!(all_finite(left), "left face states must be finite; NaN is always a bug");
+        assert!(all_finite(right), "right face states must be finite; NaN is always a bug");
+    }
+
+    fn faces_across_rows(rows: &[&[f64]], left: &mut [f64], right: &mut [f64]) {
+        let &[far_below, below, above, far_above] = rows else {
+            panic!("PLM reads two rows on each side of a face, not {} rows", rows.len());
+        };
+        let length = below.len();
+        let same = (far_below.len() == length) & (above.len() == length);
+        assert!(same & (far_above.len() == length), "the rows around a face have the same length");
+        assert_eq!(left.len(), length, "one left state per cell along x");
+        assert_eq!(right.len(), length, "one right state per cell along x");
+        let finite = all_finite(far_below) & all_finite(below);
+        let finite_above = all_finite(above) & all_finite(far_above);
+        assert!(finite & finite_above, "cell averages must be finite; an unfilled ghost is NaN");
+
+        let mut checks_pass = true;
+        let face_states = left.iter_mut().zip(right.iter_mut());
+        let below_pairs = far_below.iter().zip(below);
+        let cells = below_pairs.zip(above.iter().zip(far_above));
+        for (
+            (left_state, right_state),
+            ((&cell_far_below, &cell_below), (&cell_above, &cell_far_above)),
+        ) in face_states.zip(cells)
+        {
+            let window = [cell_far_below, cell_below, cell_above, cell_far_above];
+            let face = plm_face::<L>(window);
+            debug_assert!(face.checks_pass, "a slope outside Sweby's TVD region at {window:?}");
+            *left_state = face.left;
+            *right_state = face.right;
+            checks_pass &= face.checks_pass;
+        }
+
+        assert!(checks_pass, "{SLOPE_OUTSIDE_REGION}");
+        assert!(all_finite(left), "left face states must be finite; NaN is always a bug");
+        assert!(all_finite(right), "right face states must be finite; NaN is always a bug");
+    }
+}
+
+/// The two states of one face of [`Plm`], and whether both slopes they use passed the TVD check.
+#[derive(Clone, Copy, Debug)]
+struct PlmFace {
+    /// The state on the side of lower i, j or k: the upper face state of the cell below.
+    left: f64,
+    /// The state on the side of higher i, j or k: the lower face state of the cell above.
+    right: f64,
+    /// True when the slopes of both cells beside the face lie in Sweby's TVD region.
+    checks_pass: bool,
+}
+
+/// The states of the face between the middle two of `cells`, four consecutive averages along the
+/// face normal, with the limiter `L`.
+///
+/// Both of [`Plm`]'s kernels call it, with the same four values in the same order, so they give
+/// the same bits. The difference across the face is computed once and serves both slopes.
+fn plm_face<L: Limiter>(cells: [f64; 4]) -> PlmFace {
+    let [far_below, below, above, far_above] = cells;
+    let backward = below - far_below;
+    let across = above - below;
+    let forward = far_above - above;
+    debug_assert!(
+        backward.is_finite() & across.is_finite() & forward.is_finite(),
+        "the differences of finite averages must not overflow: {cells:?}",
+    );
+    let slope_below = L::slope(backward, across);
+    let slope_above = L::slope(across, forward);
+    let checks_pass =
+        in_tvd_region(slope_below, backward, across) & in_tvd_region(slope_above, across, forward);
+    let face =
+        PlmFace { left: below + slope_below * 0.5, right: above - slope_above * 0.5, checks_pass };
+    debug_assert!(
+        face.left.is_finite() & face.right.is_finite(),
+        "PLM's face states must be finite; NaN is always a bug: {cells:?}",
+    );
+    face
+}
+
 #[cfg(test)]
 mod tests {
     use base::index::CellCount;
 
-    use super::{DonorCell, Reconstruction};
+    use super::{DonorCell, Plm, Reconstruction};
+    use crate::limiter::{Limiter, Minmod, MonotonizedCentral, VanLeer};
 
     /// The bits of `values`, so that comparisons are exact.
     fn bits(values: &[f64]) -> Vec<u64> {
@@ -232,5 +365,196 @@ mod tests {
         let row = [1.0, 2.0];
         let (mut left, mut right) = ([0.0; 2], [0.0]);
         DonorCell::faces_across_rows(&[&row, &row], &mut left, &mut right);
+    }
+
+    /// A limiter outside Sweby's TVD region: three times the forward difference, whatever the
+    /// backward one.
+    #[derive(Debug)]
+    struct Steep;
+
+    impl Limiter for Steep {
+        fn slope(_backward: f64, forward: f64) -> f64 {
+            3.0 * forward
+        }
+    }
+
+    /// The face states of `cells` along a row with PLM and the limiter `L`.
+    fn plm_along<L: Limiter>(cells: &[f64]) -> (Vec<f64>, Vec<f64>) {
+        let faces = cells.len() - 3;
+        let (mut left, mut right) = (vec![f64::NAN; faces], vec![f64::NAN; faces]);
+        Plm::<L>::faces_along_row(cells, &mut left, &mut right);
+        (left, right)
+    }
+
+    /// The face states with PLM and the limiter `L` across four rows, each of which holds, at
+    /// position i, the cell `offset + i` of `cells` for its offset 0 to 3, so that position i
+    /// holds the stencil of face i along the row.
+    fn plm_across<L: Limiter>(cells: &[f64]) -> (Vec<f64>, Vec<f64>) {
+        let faces = cells.len() - 3;
+        let rows: Vec<&[f64]> =
+            (0..4).map(|offset| cells.get(offset..offset + faces).expect("in range")).collect();
+        let (mut left, mut right) = (vec![f64::NAN; faces], vec![f64::NAN; faces]);
+        Plm::<L>::faces_across_rows(&rows, &mut left, &mut right);
+        (left, right)
+    }
+
+    // Goal: PLM asks for two ghost cells on each side, since the states of a face read two
+    // cells on each side of it, and its across-rows kernel takes four rows.
+    #[test]
+    fn plm_ghost_width_is_two() {
+        assert_eq!(Plm::<Minmod>::GHOST_WIDTH, CellCount::new(2));
+        assert_eq!(Plm::<VanLeer>::GHOST_WIDTH, CellCount::new(2));
+        assert_eq!(Plm::<MonotonizedCentral>::GHOST_WIDTH, CellCount::new(2));
+        let (left, right) = plm_across::<Minmod>(&[1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(bits(&left), bits(&[2.5]), "four rows give the state of one face");
+        assert_eq!(bits(&right), bits(&[2.5]), "four rows give the state of one face");
+    }
+
+    // Goal: on linear data every limiter returns the common difference, so PLM reproduces the
+    // linear profile and both states of each face are its value there, bit for bit. Method:
+    // dyadic averages ūᵢ = 0.75 + 0.125 i, where every operation is exact; face k lies between
+    // cells k + 1 and k + 2, at 0.75 + 0.125 (k + 1.5). Rising and falling data, along a row
+    // and across rows.
+    #[test]
+    fn plm_is_exact_on_linear_profiles() {
+        for step in [0.125, -0.125] {
+            let cells: Vec<f64> = (0..9).map(|cell| 0.75 + step * f64::from(cell)).collect();
+            let faces: Vec<f64> =
+                (0..6).map(|face| 0.75 + step * (f64::from(face) + 1.5)).collect();
+            for (name, (left, right)) in [
+                ("minmod", plm_along::<Minmod>(&cells)),
+                ("van Leer", plm_along::<VanLeer>(&cells)),
+                ("MC", plm_along::<MonotonizedCentral>(&cells)),
+                ("minmod across", plm_across::<Minmod>(&cells)),
+                ("van Leer across", plm_across::<VanLeer>(&cells)),
+                ("MC across", plm_across::<MonotonizedCentral>(&cells)),
+            ] {
+                assert_eq!(bits(&left), bits(&faces), "{name}: left states, step {step}");
+                assert_eq!(bits(&right), bits(&faces), "{name}: right states, step {step}");
+            }
+        }
+    }
+
+    // Goal: PLM's states at an extremum and beside it, by hand. Method: averages 0, 1, 3, 2, 0
+    // with one interior cell, 3, a maximum, whose slope is 0 so both its face states are 3. The
+    // other states: below face 0, the slope L(1, 2) is 1 (minmod) or 1.5 (MC), so the left state
+    // is 1.5 or 1.75; above face 1, L(−1, −2) is −1 or −1.5, so the right state is 2.5 or 2.75.
+    #[test]
+    fn plm_matches_hand_computed_states() {
+        let cells = [0.0, 1.0, 3.0, 2.0, 0.0];
+        let (left, right) = plm_along::<Minmod>(&cells);
+        assert_eq!(bits(&left), bits(&[1.5, 3.0]), "minmod: left states");
+        assert_eq!(bits(&right), bits(&[3.0, 2.5]), "minmod: right states");
+        let (left_mc, right_mc) = plm_along::<MonotonizedCentral>(&cells);
+        assert_eq!(bits(&left_mc), bits(&[1.75, 3.0]), "MC: left states");
+        assert_eq!(bits(&right_mc), bits(&[3.0, 2.75]), "MC: right states");
+    }
+
+    // Goal: the across-rows kernel gives the bits of the along-row kernel for the same stencil,
+    // as the reference's rotation check needs. Method: non-dyadic averages with extrema, flat
+    // stretches and steep jumps; position i of the four rows holds the stencil of face i along
+    // the row. Every limiter.
+    #[test]
+    fn plm_along_and_across_rows_agree_bitwise() {
+        let cells = [
+            0.1,
+            0.35,
+            1.0 / 3.0,
+            0.9,
+            1.7,
+            1.69,
+            0.2,
+            -0.4,
+            -0.4,
+            -0.41,
+            0.05,
+            2.0 / 7.0,
+            0.3,
+            1.0e-3,
+            0.7,
+        ];
+        let pairs = [
+            ("minmod", plm_along::<Minmod>(&cells), plm_across::<Minmod>(&cells)),
+            ("van Leer", plm_along::<VanLeer>(&cells), plm_across::<VanLeer>(&cells)),
+            (
+                "MC",
+                plm_along::<MonotonizedCentral>(&cells),
+                plm_across::<MonotonizedCentral>(&cells),
+            ),
+        ];
+        for (name, (left, right), (left_across, right_across)) in pairs {
+            assert_eq!(bits(&left), bits(&left_across), "{name}: left states");
+            assert_eq!(bits(&right), bits(&right_across), "{name}: right states");
+        }
+    }
+
+    // Goal: a slope outside Sweby's TVD region stops the row, in every build: checked builds at
+    // the face, the others at the row's assertion of the folded flags. Method: the `Steep`
+    // limiter, three times the forward difference, on linear data, where |σ| = 3|Δ| > 2|Δ|.
+    #[test]
+    #[should_panic(expected = "outside Sweby's TVD region")]
+    fn a_slope_outside_the_tvd_region_trips_the_row_backstop() {
+        let _states = plm_along::<Steep>(&[0.0, 1.0, 2.0, 3.0, 4.0]);
+    }
+
+    // Goal: as `a_slope_outside_the_tvd_region_trips_the_row_backstop`, across rows.
+    #[test]
+    #[should_panic(expected = "outside Sweby's TVD region")]
+    fn a_slope_outside_the_tvd_region_trips_the_backstop_across_rows() {
+        let _states = plm_across::<Steep>(&[0.0, 1.0, 2.0, 3.0, 4.0]);
+    }
+
+    // Goal: a NaN in an unfilled ghost cell fails before the limiter, whose comparisons would
+    // turn it into a zero slope and hide it. Method: a NaN in the outer ghost, which reaches
+    // only a slope, never a face state directly.
+    #[test]
+    #[should_panic(expected = "cell averages must be finite")]
+    fn plm_rejects_an_unfilled_ghost() {
+        let _states = plm_along::<Minmod>(&[f64::NAN, 1.0, 2.0, 3.0, 4.0]);
+    }
+
+    // Goal: as `plm_rejects_an_unfilled_ghost`, across rows, in the outer row above the face.
+    #[test]
+    #[should_panic(expected = "cell averages must be finite")]
+    fn plm_rejects_an_unfilled_ghost_row() {
+        let rows: [&[f64]; 4] = [&[1.0], &[2.0], &[3.0], &[f64::NAN]];
+        let (mut left, mut right) = ([0.0], [0.0]);
+        Plm::<VanLeer>::faces_across_rows(&rows, &mut left, &mut right);
+    }
+
+    // Goal: across rows, a stencil of other than four rows is refused.
+    #[test]
+    #[should_panic(expected = "PLM reads two rows on each side of a face, not 2 rows")]
+    fn plm_rejects_a_stencil_of_two_rows() {
+        let row = [1.0];
+        let (mut left, mut right) = ([0.0], [0.0]);
+        Plm::<Minmod>::faces_across_rows(&[&row, &row], &mut left, &mut right);
+    }
+
+    // Goal: across rows, rows of different lengths are refused before anything is written.
+    #[test]
+    #[should_panic(expected = "the rows around a face have the same length")]
+    fn plm_rejects_rows_of_different_lengths() {
+        let (short, long) = ([1.0], [1.0, 2.0]);
+        let (mut left, mut right) = ([0.0], [0.0]);
+        Plm::<Minmod>::faces_across_rows(&[&short, &short, &short, &long], &mut left, &mut right);
+    }
+
+    // Goal: along a row, face-state rows that do not hold one state per interior face are
+    // refused, with PLM's ghost width of 2.
+    #[test]
+    #[should_panic(expected = "one face state per interior face")]
+    fn plm_row_lengths_are_asserted() {
+        let cells = [1.0, 2.0, 3.0, 4.0, 5.0];
+        let (mut left, mut right) = ([0.0; 3], [0.0; 3]);
+        Plm::<Minmod>::faces_along_row(&cells, &mut left, &mut right);
+    }
+
+    // Goal: along a row, four cells, the ghosts alone, are refused.
+    #[test]
+    #[should_panic(expected = "a row holds an interior cell and its ghost cells")]
+    fn plm_rejects_a_row_without_interior() {
+        let (mut left, mut right) = ([0.0], [0.0]);
+        Plm::<Minmod>::faces_along_row(&[1.0, 2.0, 3.0, 4.0], &mut left, &mut right);
     }
 }
