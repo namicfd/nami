@@ -218,10 +218,12 @@ pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
 
 /// The package names of the apps, sorted: one for each directory under `apps/` that holds a
 /// `Cargo.toml`, read from its first `name = "..."` line, as the test
-/// `deny_excludes_exactly_the_apps` reads them. cargo-deny's graph excludes the apps
-/// (`deny.toml`), so it sees none of the crates that an app brings in. A manifest with no such
-/// line is an error, so that an app cannot go unnamed. A tree without `apps/`, such as a test's
-/// scratch workspace, has no apps, as the workspace's `apps/*` member glob matches none there.
+/// `deny_excludes_exactly_the_apps` reads them, though hidden directories are read too.
+/// cargo-deny's check of the nami crates' graph with `deny.toml` excludes the apps, so it sees
+/// none of the crates that an app brings in: only `apps/deny.toml`, the apps' looser policy,
+/// checks those (ADR-20261201-2115, point 3). A manifest with no such line is an error, so that
+/// an app cannot go unnamed. A tree without `apps/`, such as a test's scratch workspace, has no
+/// apps, as the workspace's `apps/*` member glob matches none there.
 pub(crate) fn app_crates(root: &Path) -> io::Result<Vec<String>> {
     let mut names: Vec<String> = Vec::new();
     let entries = match fs::read_dir(root.join("apps")) {
@@ -305,8 +307,8 @@ pub(crate) fn check_manifest(
 /// Checks the dev-dependencies of one crate manifest: none is a tooling crate
 /// ([`TOOLING_CRATES`]) or one of `apps` ([`app_crates`]), which no nami crate depends on
 /// (ADR-20261201-2115, point 1), under its own name or renamed to one with `package = "..."`.
-/// Any other crate is left to cargo-deny's allow-list, which does not see an app's dependencies.
-/// A `package` key is read on every line of a
+/// Any other crate is left to `deny.toml`'s allow-list, whose check excludes the apps and so
+/// does not see an app's dependencies. A `package` key is read on every line of a
 /// dev-dependency, continuation lines included, so a rename inside a value that spans lines is
 /// seen too. A name or a `package` value that tidy cannot read, such as one with an escape, is
 /// reported, so that an unusual spelling cannot hide a tooling crate. A dev-dependency table
@@ -571,8 +573,9 @@ fn tooling(name: &str) -> String {
 fn app(name: &str) -> String {
     format!(
         "dev-dependency `{name}` is an app, which no nami crate depends on, not even in its \
-         tests: cargo-deny's graph excludes the apps (`deny.toml`), so no check reads the crates \
-         that it brings in. Write the test without it (ADR-20261201-2115, ADR-0001)"
+         tests: `deny.toml`'s check of the nami crates excludes the apps, so the crates that it \
+         brings in would reach a nami crate under only the apps' policy (`apps/deny.toml`). \
+         Write the test without it (ADR-20261201-2115, ADR-0001)"
     )
 }
 
