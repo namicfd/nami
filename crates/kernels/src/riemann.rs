@@ -352,9 +352,10 @@ mod tests {
         assert_eq!(wider.to_bits(), 2.0_f64.to_bits(), "bounds wider than the speed");
     }
 
-    /// The flag that LLF returns for [`Misreported`] at velocity 2 along x, between the states of
-    /// `face`, with the bounds `speeds` and the LLF speed `speed`: the flag of `flux_flagged`,
-    /// whose result `LocalLaxFriedrichs::flux` returns as it is.
+    /// The flag of `flux_flagged` for [`Misreported`] at velocity 2 along x, between the states
+    /// of `face`, with the bounds `speeds` and the speed `speed`. `LocalLaxFriedrichs::flux`
+    /// returns that result as it is when `speed` is its own, the larger magnitude of finite
+    /// bounds; for a bound that is not finite it stops in `math::max` first, in every build.
     fn checks_pass(face: Face, speeds: SignalSpeeds, speed: f64) -> bool {
         let parameters = MisreportedParameters { advection: along_x(2.0), speeds };
         let sides =
