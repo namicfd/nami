@@ -618,7 +618,8 @@ fn check_file(
         }
         FileKind::CrateManifest => {
             let crates = manifest::workspace_crates(root)?;
-            report.violations = manifest::check_manifest(relative, text, &crates);
+            let apps = manifest::app_crates(root)?;
+            report.violations = manifest::check_manifest(relative, text, &crates, &apps);
             report.violations.extend(manifest::check_target_tables(relative, text));
         }
         FileKind::PackageManifest => {
