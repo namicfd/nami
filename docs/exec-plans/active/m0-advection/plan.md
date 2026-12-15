@@ -69,7 +69,7 @@ benchmark. M0 sets no speed target; the Athena++ comparison starts with Euler (M
   checks on the fan's bounds (finite, ordered, and bounding each state's signal speed) into a
   flag that the face loop asserts once per row (ADR-20261215-1518). The per-cell positivity checks of the coordinates have only the update's
   once-per-row assertions on Δt and the row's first cell. The per-block backstop checks the
-  state that comes from outside a step (the `m0-time-loop` task below).
+  state at the start of each step, not what a step writes (the `m0-time-loop` task below).
 - ADR-0005: determinism.
 - ADR-0007 and ADR-0042: references.
 - ADR-0037: extension points; ADR-0038: blocks, pools, phases; ADR-0041: configuration, output,
@@ -546,8 +546,9 @@ are allocated at init, and writing a step does not allocate.
 - The kernels assert, in release builds too, that every row they write is finite: the
   reconstruction, the register combination and the update. So a value that a step makes
   non-finite stops the run with a panic, and no backstop runs after the stages. The per-block
-  backstop checks the state that comes from outside a step: the initial conditions, and before
-  each step the state that a restart or a test may have set. It turns a value that is not finite
+  backstop checks the state at the start of each step: the initial conditions, and before each
+  step the state it reads, the previous step's output or what a restart or a test has set; the
+  state a run ends with is checked by no backstop. It turns a value that is not finite
   into an `InitError` or a `StepError` that names the block. It has its own test: a block with
   one non-finite cell makes the step fail with a message that names the block, and initial
   conditions with one make init fail. The test also runs in the `release-checked` profile, which

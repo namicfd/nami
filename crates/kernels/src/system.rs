@@ -18,8 +18,8 @@
 //! assertions once per row: the Riemann solver folds its checks on the bounds that
 //! [`WaveSpeedBounds`] returns into a flag that the face loop asserts once per row
 //! (`crate::riemann`, ADR-20261215-1518), and the kernels assert that each row they write is
-//! finite. The per-block backstop checks only the state that comes from outside a step
-//! (ADR-20261211-1515).
+//! finite. The per-block backstop checks the state at the start of each step, not what a step
+//! writes (`solver::time_loop`'s module doc).
 
 use core::ops::{Add, Mul, Sub};
 
