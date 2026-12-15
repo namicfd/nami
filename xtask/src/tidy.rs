@@ -1338,6 +1338,26 @@ mod tests {
         assert_eq!(rules("README.md", "loop {}"), Vec::<&str>::new());
     }
 
+    // Goal: the single-file entry point reads the tree's apps and passes them to the manifest
+    // check, so a nami crate's dev-dependency on an app under `apps/` is reported there; an app
+    // manifest that names no package makes the check fail rather than pass.
+    #[test]
+    fn single_file_check_reports_a_dev_dependency_on_an_app() {
+        let scratch = Scratch::new("single-file-app");
+        scratch.write("crates/demo/Cargo.toml", "[package]\nname = \"demo\"\n");
+        scratch.write("apps/taskui/Cargo.toml", "[package]\nname = \"taskui\"\n");
+        let relative = Path::new("crates/demo/Cargo.toml");
+        let manifest = "[dev-dependencies]\ntaskui = { path = \"../../apps/taskui\" }\n";
+        let violations = check_single_file(scratch.root(), relative, manifest).unwrap();
+        let found: Vec<(&str, u32)> =
+            violations.iter().map(|violation| (violation.rule, violation.line)).collect();
+        assert_eq!(found, [("runtime-dependency", 2)], "the app is reported: {violations:?}");
+        assert!(violations[0].message.starts_with("dev-dependency `taskui` is an app"));
+        scratch.write("apps/c/Cargo.toml", "[package]\nversion = \"1\"\n");
+        let unnamed = check_single_file(scratch.root(), relative, manifest);
+        assert!(unnamed.is_err(), "an app without a name fails the check: {unnamed:?}");
+    }
+
     // Goal: a violation prints as `path:line: error[rule]: message`.
     #[test]
     fn violations_print_in_compiler_style() {
