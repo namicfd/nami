@@ -80,8 +80,8 @@ Notation follows the M0 plan: ūᵢ is the average of cell i, Δx = 1/N, and ν 
     - 2Δ is exact;
     - rounding (Δ⁻ + Δ⁺)/2 keeps its sign.
 
-    Van Leer's 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) is below 2 min(|Δ⁻|, |Δ⁺|) in exact arithmetic, and its four
-    roundings can take it at most a few ulp above. c is derived from that operation count, as
+    Van Leer's 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) is below 2 min(|Δ⁻|, |Δ⁺|) in exact arithmetic, and its three
+    roundings (product, sum, division; the factor 2 is exact) can take it at most a few ulp above. c is derived from that operation count, as
     `OVERSHOOT_CONSTANT` is, and named in `kernels::limiter`. The stronger statement "each face
     state lies between its two neighbouring averages" is **not** asserted. With σ = 2Δ, the face
     fl(ūᵢ ± fl(ū_nbr − ūᵢ)) can round one ulp past ū_nbr. The review measured thousands of such
@@ -184,14 +184,23 @@ The checks for second-order, TVD schemes, in `reference`. The only row it edits 
   | van Leer | 6.92 | 5.72 |
   | minmod | 15.6 | 14.9 |
 
-  The excess is not clipping at the extrema: minmod and MC take one-sided slopes over most of
-  the profile. So a ceiling that admits minmod also admits a scheme with twice Fromm's
-  dispersion. Each order-2 row therefore names its own ceiling coefficient in `thresholds.rs`,
-  one per limiter and integrator, and `ErrorCeiling` reads it from the row's properties.
-  - Fromm's leading term, t(1/12 + ν²/6)‖u₀‴‖₁ Δx² with ‖u₀‴‖₁ = 96, is derived.
-  - A limited scheme has no closed form, so its coefficient is 1.5 times the error of the
-    reference's own independent implementation of that limiter, the factor M0 used. The doc
-    comment records this as measured, not derived.
+  The limiters' errors have different causes:
+  - minmod's slope is always one of Δ⁻ and Δ⁺, a one-sided difference over the whole profile;
+  - MC takes the central slope wherever Δ⁺/Δ⁻ lies in [1/3, 3], which is everywhere but
+    within O(Δx) of the two extrema, so its excess over Fromm comes from clipping there.
+
+  Either way, a ceiling that admits minmod also admits a scheme with twice Fromm's dispersion.
+  Each order-2 row therefore names its own ceiling coefficient in `thresholds.rs`, one per
+  limiter and integrator, and `ErrorCeiling` reads it from the row's properties.
+  - **Fromm's leading term is derived, and it depends on the integrator,** with
+    ‖u₀‴‖₁ = 96 (u₀‴ = 192(2x − 1)). With SSP-RK2 it is t(1/12 + ν²/6)‖u₀‴‖₁ Δx², where ν²/6
+    comes from SSP-RK2's z³/6 term. With SSP-RK3 the time error is O(Δx³), so the leading term
+    is t/12 · ‖u₀‴‖₁ Δx². At t = ¼ these are 2.81 and 2.0, against the 2.76 and 1.97 measured.
+  - **The limited schemes** have no closed-form error that the review found. thresholds.rs's
+    module doc and ADR-0042, point 7, require each threshold to be derived from theory, never
+    from a solver's output. So a ceiling taken from a measured error is open question 4, which
+    the maintainer decides. Until then, this task derives what it can and proposes nothing
+    measured.
 - **Positive controls.** Inside `reference`'s tests, write PLM with each of the three limiters,
   with SSP-RK2 and SSP-RK3, independently of `kernels`. Each must pass every check its
   properties select, minmod included, and a no-op must not.
@@ -200,7 +209,10 @@ The checks for second-order, TVD schemes, in `reference`. The only row it edits 
   - for each limiter, the control with twice its error fails that limiter's ceiling;
   - an unlimited central-slope scheme (Fromm) fails the total-variation check;
   - a TVD claim selects both TVD checks, and a monotone claim without `tvd` is refused.
-- **Test edits.** Three existing tests change:
+- **Test edits.** Four existing tests change:
+  - `properties_choose_the_checks` (`checks/tests.rs`): it asserts that M0's row selects
+    exactly `Check::GENERIC` and that the row declared not monotone selects no maximum
+    principle. With `tvd: true` on that row, both change;
   - `an_order_without_a_reference_fails` and
     `the_verdicts_fail_unsupported_orders_single_bits_and_nan` (`advection.rs`) move from order 2
     to order 3;
@@ -234,8 +246,9 @@ row. Both change, so this PR also asks the code owner for `changes-tests`.
 `Minmod`, `VanLeer` and `MonotonizedCentral`. `kernels::reconstruct`: `Plm<L: Limiter>`, with
 `GHOST_WIDTH` 2, along rows and across rows. The module doc leaves the across-rows stencil to
 this task. Keep the face-centred form, with 4 rows: the cell-centred form would change the
-signature of `Reconstruction::faces_across_rows`, whose callers and test impls are in
-`crates/solver/src/time_loop.rs`, outside this task. Update the module doc to say so. The
+contract of `Reconstruction::faces_across_rows` ("the face in the middle of `rows`") and its
+caller in `crates/solver/src/time_loop.rs`, which writes one face row per call. That file is
+outside this task. Update the module doc to say so. The
 across-rows form must give the same bits as `faces_along_row`, or the reference's rotation
 check fails. Donor cell's code does not change.
 
@@ -336,3 +349,21 @@ of `COMBINATIONS` through `Solver::init` and wrap several steps in `assert_no_al
    both well above 3.482. MC and van Leer stay as strict as M0. The new δ is a new threshold for
    a new check, which needs your approval in `thresholds.rs`, not a loosened one. The reference
    session confirms every row on its own controls before the rows land.
+4. **Error ceilings for limited PLM.** One ceiling cannot serve minmod, van Leer and MC (see
+   `m0b-reference-checks`). Fromm's term is derived, but no closed form was found for a limited
+   scheme's error. thresholds.rs's module doc and ADR-0042, point 7, allow only derived
+   thresholds.
+   - (a) A policy ADR, in `m0b-reference-checks`'s PR, that amends ADR-0042, point 7. It would
+     allow an order-2 ceiling of 1.5 times the error of `reference`'s own independent
+     implementation of that row's scheme, recorded with its provenance, like the reference
+     regression tier of ADR-0007.
+   - (b) Derived ceilings only. Each limiter gets one where a derivation exists; minmod's
+     one-sided modified equation looks tractable. A row without one runs no ceiling, so a
+     "right order, wrong constant" bug in it goes uncaught.
+   - (c) One derived ceiling for every limiter, from the least accurate one. The
+     twice-the-dispersion self-test is then built on that limiter, so the ceiling catches only
+     gross errors in MC and van Leer.
+
+   Recommendation: (a). It keeps a tight ceiling per row, and the reference stays independent
+   of `kernels`. The acceptance test `twice_each_limiters_error_fails_its_ceiling` assumes (a)
+   or (b). Under (c) it becomes a test on that one limiter.
