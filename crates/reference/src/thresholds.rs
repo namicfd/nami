@@ -1,13 +1,13 @@
 //! Every test tolerance, as a documented constant (ADR-0007, ADR-0042).
 //!
 //! Tolerances live here and nowhere else. Each constant's doc comment derives its value from
-//! theory or cites its source, and never takes it from the output of the code under test. The
-//! one exception is the order-2 error ceilings `ERROR_CEILING_PLM_*`, which have no
-//! derivation: they are measured from `reference`'s own independent PLM control, as
-//! ADR-20261215-2128 allows. The tests below pin each value, recompute the derivations that
-//! have one and re-measure the measured ones. The values serve the reference runs of
-//! milestones M0 (ADR-0035) and M0b, and M0's plan's "How the references plug in": linear
-//! advection on
+//! theory or cites its source, and never takes it from the output of the code under test.
+//! ADR-20261215-2128 allows two exceptions: the order-2 error ceilings `ERROR_CEILING_PLM_*`,
+//! which have no derivation and are measured from `reference`'s own independent PLM control,
+//! and minmod's order shortfall [`ORDER_SHORTFALL_MINMOD`], which is set from minmod's
+//! measured ratios. The tests below pin each value, recompute the derivations that have one
+//! and re-measure the measured ones. The values serve the reference runs of milestones M0
+//! (ADR-0035) and M0b, and M0's plan's "How the references plug in": linear advection on
 //! [0, 1) with N cells, Δx = 1/N, speed |a| = 1 of either sign, the smooth profile
 //! u₀(x) = 16 x² (1 − x)² and square pulses.
 //!
@@ -218,15 +218,13 @@ pub const EXACT_AVERAGE_ROUNDING: f64 = 4.0;
 /// The allowed shortfall δ of the observed order of PLM with the minmod limiter: on the finest
 /// pair, `p ≥ 2 − δ`.
 ///
-/// Not derived: a new threshold for a new check, which the code owner approved in the ruling on
-/// the M0b plan's open question 3,
-/// <https://github.com/namicfd/nami/pull/884#issuecomment-7749732693>, for the minmod rows
-/// only, on N = 64, 128 and 256; MC and van Leer keep [`ORDER_SHORTFALL`]. Minmod's slope is
-/// one of the one-sided differences over the whole profile, and its observed order approaches
-/// 2 slowly: the plan measured finest-pair ratios of 3.646 (SSP-RK2) and 3.660 (SSP-RK3) at
-/// 128/256, below 2^1.9 = 3.732 and above 2^1.8 = 3.482, and `reference`'s own controls give
-/// the same (`crate::checks::plm`). It enters the checks only through
-/// [`ERROR_RATIO_SECOND_ORDER_MINMOD`].
+/// Set, not derived, as ADR-20261215-2128 (rule 6) allows: the override per test of ADR-0007's
+/// default that minmod's rows need, on N = 64, 128 and 256; MC and van Leer keep
+/// [`ORDER_SHORTFALL`]. Minmod's slope is one of the one-sided differences over the whole
+/// profile, and its observed order approaches 2 slowly: the plan measured finest-pair ratios
+/// of 3.646 (SSP-RK2) and 3.660 (SSP-RK3) at 128/256, below 2^1.9 = 3.732 and above
+/// 2^1.8 = 3.482, and `reference`'s own controls give the same (`crate::checks::plm`). It
+/// enters the checks only through [`ERROR_RATIO_SECOND_ORDER_MINMOD`].
 pub const ORDER_SHORTFALL_MINMOD: f64 = 0.2;
 
 /// The least error ratio `e_coarse / e_fine` of formal order 2 with δ = [`ORDER_SHORTFALL`], on

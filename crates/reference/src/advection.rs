@@ -509,8 +509,8 @@ pub(crate) const SETUPS: [Setup; 3] = [SMOOTH, PULSE, PULSE_ACROSS];
 pub(crate) const RESOLUTIONS: [u32; 3] = [32, 64, 128];
 
 /// The resolutions of the observed order and the error ceiling of formal order 2: N = 64, 128
-/// and 256, the ones the maintainer's ruling on δ names
-/// (`crate::thresholds::ORDER_SHORTFALL_MINMOD`).
+/// and 256, on which minmod meets its shortfall `crate::thresholds::ORDER_SHORTFALL_MINMOD`
+/// and the measured ceilings were taken (ADR-20261215-2128, rules 1 and 6).
 pub(crate) const RESOLUTIONS_ORDER_TWO: [u32; 3] = [64, 128, 256];
 
 const _: () = assert!(RESOLUTIONS[0] >= CELLS_COARSEST, "no run is coarser than N = 32");
