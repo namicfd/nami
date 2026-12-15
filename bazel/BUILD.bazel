@@ -3,6 +3,7 @@
 load("//bazel:cargo_package.bzl", "all_files")
 
 exports_files([
+    "bazel.sh",
     "build_info_stamped.env",
     "build_info_unstamped.env",
     "cargo_package.bzl",
