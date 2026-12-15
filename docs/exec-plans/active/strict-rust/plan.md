@@ -68,6 +68,7 @@ assertion-comment-shape ─┬─ literal-and-cfg-forms* ──┐
 same-type-params* ── test-cheat-lints* (beside the bans and rustdoc-gate)
 m0-riemann, m0-reconstruct, m0-update, m0-integrator (m0-advection) ── miri
 m0-restart, m0-wire-references (m0-advection) ── rustdoc-gate
+m0b-select, m0b-no-alloc (m0b-higher-order) ── rustdoc-gate
 m0-style-guide (m0-advection) ── determinism-hash ── alloc-after-init (guardrails) ── rustdoc-gate
 miri ── hermetic-guard (hermetic-bazel)
 bans-and-file-rules, hermetic-guard ── taskui-task-model (hermetic-bazel) ── rustdoc-gate
@@ -123,7 +124,9 @@ determinism-hash (guardrails), rustdoc-gate ── determinism-matrix
   `rustdoc-gate` and everything after it, guardrails' `usize-alias` and
   tracking-view's `taskui-model` included, wait for that code. The cost: a rule of this plan
   that lands after M0 code fires on it, and its PR fixes that code in the same PR, never
-  narrowing the rule.
+  narrowing the rule. Since 2026-12-15 `rustdoc-gate` also waits for M0b
+  (`docs/exec-plans/active/m0b-higher-order/plan.md`), through `m0b-select` and
+  `m0b-no-alloc`, for the same reason.
   - **Which rules, and where their fixes land.** The rules of `literal-and-cfg-forms`,
     `same-type-params`, `test-cheat-lints` and `bans-and-file-rules` here, and of guardrails'
     `usize-alias` and `recursion-cross-crate`, check `crates/` and can land after M0 code. None
