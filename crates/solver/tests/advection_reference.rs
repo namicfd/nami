@@ -9,11 +9,12 @@
 //! combination cannot run under another's row.
 //!
 //! [`combinations_listed`] lists every combination that a test here runs, and a test fails
-//! unless that list is `solver::problem::COMBINATIONS` and `reference::combinations::TABLE`
-//! both ways: an entry of `COMBINATIONS` that has no line in the list, and a row that no line
-//! has, fail it (ADR-0042, point 1). A test that runs a combination fails if the list does not
-//! have it. A line of the list that no test runs is not caught: the failure that asks for a
-//! missing line asks for its test too.
+//! unless that list is `solver::problem::COMBINATIONS`, both ways, and each of its lines has a
+//! row in `reference::combinations::TABLE` (ADR-0042, point 1). A row with no combination does
+//! not fail: a reference lands before the feature it tests, so a row may wait for its
+//! combination. A test that runs a combination fails if the list does not have it. A line of the
+//! list that no test runs is not caught: the failure that asks for a missing line asks for its
+//! test too.
 
 use core::any;
 use core::marker::PhantomData;
@@ -310,10 +311,11 @@ where
 {
     let running = name_of::<C>();
     assert_eq!(*name, running, "the test names {name} but runs {running}");
-    let last = type_name_of::<C>();
-    let is_listed =
-        combinations_listed().iter().any(|entry| entry.type_name == last && entry.name == *name);
-    assert!(is_listed, "`{last}` runs as {name}, but `combinations_listed` does not list it");
+    let type_name = type_name_of::<C>();
+    let is_listed = combinations_listed()
+        .iter()
+        .any(|entry| entry.type_name == type_name && entry.name == *name);
+    assert!(is_listed, "`{type_name}` runs as {name}, but `combinations_listed` does not list it");
     let properties = match combinations::lookup(name) {
         Ok(properties) => properties,
         Err(missing) => panic!("{missing}"),
@@ -359,9 +361,9 @@ struct Listed {
 /// The last segment of the path of the type `C`, as `solver::problem::COMBINATIONS` spells it.
 fn type_name_of<C>() -> &'static str {
     let path = any::type_name::<C>();
+    assert!(!path.contains('<'), "a combination has no type parameters: {path}");
     let last = path.rsplit("::").next().expect("a type's path has a last segment");
     assert!(!last.is_empty(), "the type {path} has a name");
-    assert!(!last.contains('<'), "a combination has no type parameters: {path}");
     last
 }
 
@@ -375,9 +377,7 @@ where
 {
     let running = name_of::<C>();
     assert_eq!(name, running, "the list names {name} but runs {running}");
-    let type_name = type_name_of::<C>();
-    assert!(!type_name.is_empty(), "the combination {name} has a type name");
-    Listed { type_name, name }
+    Listed { type_name: type_name_of::<C>(), name }
 }
 
 /// Every combination that a test here runs, one line per entry of
@@ -401,14 +401,14 @@ fn combinations_listed() -> [Listed; 1] {
     entries
 }
 
-// Goal: the combinations that the tests here run are exactly the solver's and exactly the
-// table's, so that a new combination of the solver cannot go unverified and a row cannot claim
-// a combination that nothing runs (ADR-0042, point 1). Method: find each entry of
-// `solver::problem::COMBINATIONS` once among the type names of `combinations_listed`, and each
-// of those among the entries; look each listed name up in `reference::combinations`; and find
-// each row's combination once among the listed names.
+// Goal: the combinations that the tests here run are exactly the solver's, and each has a row
+// in the table, so that a new combination of the solver cannot go unverified (ADR-0042, point
+// 1). A row may wait for its combination, since a reference lands first. Method: find each
+// entry of `solver::problem::COMBINATIONS` once among the type names of `combinations_listed`,
+// and each of those among the entries; and look each listed name up in
+// `reference::combinations`.
 #[test]
-fn the_listed_combinations_are_the_solvers_and_the_tables() {
+fn every_combination_of_the_solver_is_listed_with_a_row() {
     let entries = combinations_listed();
     for type_name in COMBINATIONS {
         let found = entries.iter().filter(|entry| entry.type_name == type_name).count();
@@ -429,15 +429,5 @@ fn the_listed_combinations_are_the_solvers_and_the_tables() {
         if let Err(missing) = combinations::lookup(&entry.name) {
             panic!("{missing}");
         }
-    }
-    for row in &combinations::TABLE {
-        let found = entries.iter().filter(|entry| entry.name == row.combination).count();
-        assert_eq!(
-            found, 1,
-            "the row of {} is the name of no combination that a test here runs: add the \
-             combination to `solver::problem::COMBINATIONS` and `combinations_listed`, or ask \
-             a reference session to remove the row (ADR-0042, point 1)",
-            row.combination
-        );
     }
 }
