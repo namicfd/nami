@@ -61,15 +61,17 @@ benchmark. M0 sets no speed target; the Athena++ comparison starts with Euler (M
 - ADR-0002: indices and counts are `u32` newtypes.
 - ADR-0003, as amended by ADR-0043: `kernels` is `no_std` without `alloc`; data access through row
   stencils, named state structs and typed gathers; no raw indexing.
-- ADR-0004, as amended by ADR-20261211-1515, and ADR-0043, as amended by ADR-20261215-1518:
-  assertions. Per-face and per-cell checks inside hot loops are `debug_assert!`, so they do not
-  run in the `release` profile. There, they are backed by assertions once per row, in every
-  build: each kernel that writes a row of face states or state asserts that the row is finite,
-  the update asserts that the rows of fluxes it reads are finite, and the LLF flux folds its
-  checks on the fan's bounds (finite, ordered, and bounding each state's signal speed) into a
-  flag that the face loop asserts once per row (ADR-20261215-1518). The per-cell positivity checks of the coordinates have only the update's
-  once-per-row assertions on Δt and the row's first cell. The per-block backstop checks the
-  state at the start of each step, not what a step writes (the `m0-time-loop` task below).
+- ADR-0004, and ADR-0043 as amended by ADR-20261215-1518: assertions. Per-face and per-cell
+  checks inside hot loops are `debug_assert!`, and each is also asserted once per row in every
+  build, so they are backed in the `release` profile, where `debug_assert!` is off: each kernel
+  that writes a row of face states or state asserts that the row is finite, the update asserts
+  that the rows of fluxes it reads are finite, and two flags are folded without a branch and
+  asserted once per row. LLF folds its checks on the fan's bounds (finite, ordered, and bounding
+  each state's signal speed) into a flag that the face loop asserts (ADR-20261215-1518); the
+  coordinates fold theirs, that each cell's face areas and Δt/V, or Cartesian's Δt/Δx, are
+  positive and finite, into a flag that the update asserts (ADR-20261211-1515). The per-block
+  backstop checks the state at the start of each step, not what a step writes (the
+  `m0-time-loop` task below).
 - ADR-0005: determinism.
 - ADR-0007 and ADR-0042: references.
 - ADR-0037: extension points; ADR-0038: blocks, pools, phases; ADR-0041: configuration, output,
