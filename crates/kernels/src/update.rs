@@ -76,8 +76,14 @@ impl<'a> FaceFluxes<'a> {
         assert_ne!(direction, Direction::AlongX, "a sweep across rows is along y or z");
         assert!(!low.is_empty(), "a row has at least one cell, so one face on each side");
         assert_eq!(low.len(), high.len(), "each cell has a low and a high face");
-        let finite = all_finite(low) & all_finite(high);
-        assert!(finite, "the face fluxes must be finite; NaN is always a bug (ADR-0005)");
+        assert!(
+            all_finite(low),
+            "the face fluxes must be finite: a low face is not; NaN is always a bug (ADR-0005)"
+        );
+        assert!(
+            all_finite(high),
+            "the face fluxes must be finite: a high face is not; NaN is always a bug (ADR-0005)"
+        );
         Self { direction, low, high }
     }
 }
@@ -612,7 +618,7 @@ mod tests {
 
     // Goal: the same check across rows reads the low faces.
     #[test]
-    #[should_panic(expected = "the face fluxes must be finite")]
+    #[should_panic(expected = "the face fluxes must be finite: a low face is not")]
     fn a_nan_low_flux_across_rows_is_rejected() {
         let fluxes = FaceFluxes::across_rows(Direction::AlongY, &[0.0, f64::NAN], &[0.0, 0.0]);
         unreachable!("FaceFluxes::across_rows must panic, not return {fluxes:?}");
@@ -620,7 +626,7 @@ mod tests {
 
     // Goal: the same check across rows reads the high faces.
     #[test]
-    #[should_panic(expected = "the face fluxes must be finite")]
+    #[should_panic(expected = "the face fluxes must be finite: a high face is not")]
     fn an_infinite_high_flux_across_rows_is_rejected() {
         let fluxes = FaceFluxes::across_rows(Direction::AlongZ, &[0.0, 0.0], &[f64::INFINITY, 0.0]);
         unreachable!("FaceFluxes::across_rows must panic, not return {fluxes:?}");
