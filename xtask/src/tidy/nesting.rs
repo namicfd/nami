@@ -14,24 +14,29 @@
 //! The measure counts what can nest in the syntax tree, since each level of the tree takes at
 //! least one token or one group:
 //! - a group counts as one token of its run, and one level over what its deepest run counts;
-//! - a run, the tokens between two of `;`, `,` and `#`, counts its tokens, plus what the deepest
-//!   group in it counts. A `:` counts nothing: a path or a type annotation nests no deeper for it;
-//! - a brace group ends the run, unless a punctuation mark follows it, which continues the
-//!   expression (`{ a } + b`), or `else`. An `else` counts one level for the link of its chain, and
-//!   starts the next arm, so an `if … else if …` chain counts its links and its deepest arm.
+//! - a run, the tokens between two separators, counts its tokens, plus what the deepest group in it
+//!   counts. A `:` counts nothing: a path or a type annotation nests no deeper for it;
+//! - a separator is a `;`; a `,`, unless a `<` of the run is open, or a closure's `|`, since the
+//!   generic arguments or parameters that it lists can nest (`V<u8, V<u8, …>>`); and a `#` that
+//!   starts an attribute of an item, a statement or a field, at the start of a run or after the
+//!   attributes that start it. A `#` within an expression counts as a token, its attribute too;
+//! - a brace group ends the run, unless a punctuation mark other than `#` follows it, which
+//!   continues the expression (`{ a } + b`), or `else`. An `else` counts one level for the link of
+//!   its chain, and starts the next arm, so an `if … else if …` chain counts its links and its
+//!   deepest arm.
 //!
 //! So a long expression counts by its length, even where it nests less: a sum of 100 terms
-//! counts about 200.
-//!
-//! Known limit: a `,` or `#` that does not end the nesting splits a run all the same, so generic
-//! arguments nested after a comma (`V<u8, V<u8, …>>`), closures with more than one parameter in
-//! a chain, and expressions with attributes in a chain count less than they nest. No honest file
-//! nests any of them hundreds deep.
+//! counts about 200. The tokens tell a `<` that opens generic arguments from one that compares,
+//! and a closure's `|` from an or, only in the parser, so the measure takes each for the first:
+//! a `>` closes a `<` (but not as the end of `->` or `=>`, nor does `<=` open one), a `|` opens or
+//! closes the parameters, and a `=>` closes both, since a pattern ends there. A comparison or an
+//! or leaves its run open across `,` until the run or its group ends, so a list after it counts
+//! longer than it nests; no honest file lists hundreds of tokens so.
 
-use std::cmp;
 use std::vec::IntoIter;
+use std::{cmp, mem};
 
-use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Spacing, Span, TokenStream, TokenTree};
 
 /// The deepest nesting that tidy parses. It is as high as the stack allows with a margin, since a
 /// long expression counts by its length: on a 2 MiB thread, a test thread's stack, tidy reads
@@ -81,20 +86,22 @@ pub(crate) fn parse_tokens(tokens: TokenStream) -> syn::Result<syn::File> {
 }
 
 /// Refuses `stream`, the tokens of `text`, if it nests deeper than [`NESTING_MAX`]: then the
-/// error names the depth, at the start of the innermost run that is too deep.
+/// error names the depth of the first innermost run that is too deep, at its start.
 fn bounded(stream: TokenStream, text: &str) -> syn::Result<()> {
     // The length of the text bounds the steps of the walk, not the depth, which
     // [`NESTING_MAX`] bounds: the walk ends within `3 * bytes + 1` steps ([`nesting`]), so a
     // larger bound is never reached.
-    // #[gamma::skip(expr.increment, reason = "the walk ends before the bound on its steps")]
+    // #[gamma::skip(expr.increment, reason = "`text.len() + 1` only raises the walk's bound")]
     let (depth, too_deep) = nesting(stream, text.len());
-    if let Some(start) = too_deep {
-        assert!(depth > NESTING_MAX, "a run is too deep only in a file that is");
+    if let Some((start, run)) = too_deep {
+        assert!(run > NESTING_MAX, "a run is too deep only if it nests deeper than the bound");
+        assert!(depth >= run, "the file nests as deep as its deepest run");
         return Err(syn::Error::new(
             start,
             format!(
-                "it nests {depth} levels deep, more than the {NESTING_MAX} that xtask parses \
-                 (`syn` would overflow its stack); split this expression, type or chain"
+                "this run measures {run} levels deep, more than the {NESTING_MAX} that xtask \
+                 parses (`syn` would overflow its stack; each token of a run counts a level, \
+                 since the next may nest in it); split this expression, type or chain"
             ),
         ));
     }
@@ -139,12 +146,29 @@ struct Run {
     deepest_arm: u32,
     /// Where the run starts: at its first token, once it has one.
     start: Span,
+    /// The `<` of the run that no `>` has closed yet: while one is open, a `,` lists generic
+    /// arguments, which can nest, and does not end the run.
+    angles: u32,
+    /// A closure's `|` is open: its `,` lists parameters, and does not end the run.
+    bars: bool,
+    /// Every token of the run so far belongs to an attribute, which a `#` starts: such a run is
+    /// the start of an item, a statement or a field, and the next `#` ends it.
+    lead: bool,
 }
 
 impl Run {
     /// A run with no token yet.
     fn new() -> Self {
-        Self { tokens: 0, deepest_group: 0, links: 0, deepest_arm: 0, start: Span::call_site() }
+        Self {
+            tokens: 0,
+            deepest_group: 0,
+            links: 0,
+            deepest_arm: 0,
+            start: Span::call_site(),
+            angles: 0,
+            bars: false,
+            lead: true,
+        }
     }
 
     /// Whether the run has no token yet, and so no start.
@@ -177,10 +201,14 @@ struct Sequence {
     /// The deepest run that ended.
     deepest: u32,
     /// Where the first innermost run deeper than [`NESTING_MAX`] starts, in this sequence or a
-    /// group in it.
-    too_deep: Option<Span>,
+    /// group in it, and how deep that run nests.
+    too_deep: Option<(Span, u32)>,
     /// The last token tree was a brace group, which ends the run unless what follows goes on.
     after_brace: bool,
+    /// The last token tree was a `#`, whose attribute a `!` and a bracket group continue.
+    after_hash: bool,
+    /// The last token tree was a punctuation mark joined to the next one, as `-` is in `->`.
+    joint: Option<char>,
 }
 
 impl Sequence {
@@ -193,6 +221,8 @@ impl Sequence {
             deepest: 0,
             too_deep: None,
             after_brace: false,
+            after_hash: false,
+            joint: None,
         }
     }
 
@@ -202,7 +232,7 @@ impl Sequence {
         assert!(!self.run.is_empty() || depth == 0, "a run without a token holds no group");
         self.deepest = cmp::max(self.deepest, depth);
         if depth > NESTING_MAX && self.too_deep.is_none() {
-            self.too_deep = Some(self.run.start);
+            self.too_deep = Some((self.run.start, depth));
         }
         self.run = Run::new();
     }
@@ -213,6 +243,8 @@ impl Sequence {
             self.after_brace = false;
             match tree {
                 TokenTree::Ident(ident) if ident == "else" => self.run.link(),
+                // An attribute starts the next item or statement.
+                TokenTree::Punct(punct) if punct.as_char() == '#' => self.end_run(),
                 // A separator ends the run below; any other mark goes on with the expression.
                 TokenTree::Punct(_) => {}
                 TokenTree::Ident(_) | TokenTree::Group(_) | TokenTree::Literal(_) => {
@@ -223,29 +255,74 @@ impl Sequence {
         if self.run.is_empty() {
             self.run.start = tree.span();
         }
+        let joint = self.joint.take();
         match tree {
-            TokenTree::Punct(punct) if is_separator(punct.as_char()) => self.end_run(),
-            TokenTree::Punct(punct) if punct.as_char() == ':' => {}
+            TokenTree::Punct(punct) => {
+                self.read_mark(punct.as_char(), joint);
+                if punct.spacing() == Spacing::Joint {
+                    self.joint = Some(punct.as_char());
+                }
+            }
             TokenTree::Group(group) => {
                 self.run.tokens += 1;
+                let attribute = mem::take(&mut self.after_hash);
+                self.run.lead &= attribute && group.delimiter() == Delimiter::Bracket;
                 self.after_brace = group.delimiter() == Delimiter::Brace;
             }
-            TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => {
+            TokenTree::Ident(_) | TokenTree::Literal(_) => {
                 self.run.tokens += 1;
+                self.run.lead = false;
+                self.after_hash = false;
             }
         }
     }
-}
 
-/// A token that ends a run: the end of a statement, an item of a list, or an attribute's `#`.
-fn is_separator(character: char) -> bool {
-    matches!(character, ';' | ',' | '#')
+    /// Reads the punctuation mark `character`, which follows `joint` if that is joined to it.
+    /// A `;` ends the run, and so does a `,` unless it lists generic arguments or a closure's
+    /// parameters, and a `#` that starts the run's attributes. A `:` counts nothing; any other
+    /// mark counts as a token.
+    fn read_mark(&mut self, character: char, joint: Option<char>) {
+        let after_hash = mem::take(&mut self.after_hash);
+        let listing = self.run.angles > 0 || self.run.bars;
+        match character {
+            ';' => return self.end_run(),
+            ',' if !listing => return self.end_run(),
+            '#' if self.run.lead => {
+                self.end_run();
+                self.after_hash = true;
+                return;
+            }
+            ':' => return,
+            _ => {}
+        }
+        self.run.tokens += 1;
+        self.run.lead &= after_hash && character == '!';
+        self.after_hash = character == '#' || self.run.lead;
+        match (joint, character) {
+            // `=>` ends a pattern, which no generic argument list or closure's parameters span.
+            (Some('='), '>') => {
+                self.run.angles = 0;
+                self.run.bars = false;
+            }
+            // `->` closes no `<`; `<=` opens none.
+            (Some('-'), '>') => {}
+            (Some('<'), '=') | (_, '>') => self.run.angles = self.run.angles.saturating_sub(1),
+            (_, '<') => self.run.angles += 1,
+            (_, '|') => self.run.bars = !self.run.bars,
+            _ => {}
+        }
+        assert!(self.run.tokens > 0, "the mark counts in the run");
+        assert!(
+            !self.run.lead || (self.run.angles == 0 && !self.run.bars),
+            "the attributes that start a run open no list"
+        );
+    }
 }
 
 /// How deep `stream` nests, by the measure of the module doc, and where the first innermost run
-/// deeper than [`NESTING_MAX`] starts, if one is. `bytes`, the length of the text, bounds the
-/// walk.
-fn nesting(stream: TokenStream, bytes: usize) -> (u32, Option<Span>) {
+/// deeper than [`NESTING_MAX`] starts and how deep it nests, if one is. `bytes`, the length of
+/// the text, bounds the walk.
+fn nesting(stream: TokenStream, bytes: usize) -> (u32, Option<(Span, u32)>) {
     let mut sequences = vec![Sequence::new(stream)];
     // Each step reads one token tree or leaves one sequence. A token takes at least one byte and
     // one step, a group at least two bytes and two steps, and a doc comment, at least three bytes,
@@ -303,6 +380,25 @@ mod tests {
         assert_eq!(depth(arms), 10, "the link, and the second arm alone: `else` and 8 names");
     }
 
+    // Goal: the measure's exact counts across a `,` that lists generic arguments or a closure's
+    // parameters, and across an attribute within an expression; a `,` that lists nothing and the
+    // `#` of an attribute that starts a run still end the run.
+    #[test]
+    fn lists_and_attributes_count_exact_levels() {
+        assert_eq!(depth("V<a, V<b, c>>"), 11, "each token of the nested arguments, `,` too");
+        assert_eq!(depth("a<b>, c"), 4, "a `,` after the `>` ends the run");
+        assert_eq!(depth("a -> b, c"), 4, "`->` closes no `<`, and opens none");
+        assert_eq!(depth("a <= b, c"), 4, "`<=` opens no list");
+        assert_eq!(depth("a < b, c"), 5, "a comparison's `<` is taken for a list's");
+        assert_eq!(depth("x if a < b => c, d"), 8, "`=>` closes the pattern's `<`");
+        assert_eq!(depth("|a, b| x"), 6, "a closure's parameters do not end the run");
+        assert_eq!(depth("|| a, b"), 3, "`||` opens and closes, so its `,` ends the run");
+        assert_eq!(depth("#[a] #[b] x"), 4, "attributes that start a run end the one before");
+        assert_eq!(depth("#![a] x"), 5, "an inner attribute starts a run too");
+        assert_eq!(depth("- #[a] - x"), 7, "an attribute within an expression counts its tokens");
+        assert_eq!(depth("{} #[a] x"), 4, "an attribute after a brace group starts a run");
+    }
+
     // Goal: the walk's bound holds for the text that takes the most steps per byte: `//!`
     // becomes `# ! [doc = ""]`, eight steps for three bytes.
     #[test]
@@ -327,6 +423,47 @@ mod tests {
         assert_eq!(refused_at(&format!("a;\n{chain}{chain}")), Some(2), "the first `if`");
         let body = format!("fn f() {{\n    x{};\n}}\nfn g() {{}}\n", "()".repeat(600));
         assert_eq!(refused_at(&body), Some(2), "the chain, not `f`, which holds it");
+    }
+
+    /// The message with which `parse_file` refuses `text`, if it does.
+    fn refusal(text: &str) -> Option<String> {
+        parse_file(text).err().map(|error| error.to_string())
+    }
+
+    // Goal: the refusal names the depth of the run at which it points, not the file's deepest,
+    // and says that a run counts its tokens.
+    #[test]
+    fn refusal_names_the_depth_of_its_run() {
+        let text = format!("a;\nx{};\nx{};\n", "()".repeat(600), "()".repeat(1_000));
+        assert_eq!(refused_at(&text), Some(2), "the first run that is too deep");
+        let message = refusal(&text).expect("the text is refused");
+        assert!(message.contains("this run measures 602 levels deep"), "its depth: {message}");
+        let flat = refusal(&format!("const C: u8 = {}1;", "x ".repeat(600)));
+        let counted = "each token of a run counts a level";
+        assert!(flat.is_some_and(|said| said.contains(counted)), "a flat run is long, not deep");
+    }
+
+    /// Whether `read` returns on a thread with a test thread's stack: a stack overflow aborts
+    /// the process instead.
+    fn on_test_stack(read: impl FnOnce() + Send) -> bool {
+        thread::scope(|scope| {
+            let reader = Builder::new().stack_size(TEST_STACK_BYTES);
+            reader.spawn_scoped(scope, read).expect("the thread starts").join().is_ok()
+        })
+    }
+
+    // Goal: generic arguments nested between two `,`, `V<u8, V<u8, u8, u8>, u8>`, are refused
+    // before `syn` parses them. 600 such levels overflow its parser on a test thread's stack, so
+    // tidy aborted, while every `,` ended a run and the measure counted them 6 levels deep.
+    #[test]
+    fn listed_generics_are_refused_on_a_test_thread() {
+        let listed = format!("type T = {}u8{};\n", "V<u8, ".repeat(600), ", u8>".repeat(600));
+        assert!(depth(&listed) > 4_000, "every level counts its tokens");
+        let read = || {
+            assert!(refused(&listed), "tidy reports the file as one that does not parse");
+            assert_eq!(refused_at(&listed), Some(1), "at the type");
+        };
+        assert!(on_test_stack(read), "tidy reads it on a test thread's stack");
     }
 
     // Goal: a shebang line is left out, as `syn` leaves it out, and the bracket group of an
@@ -382,7 +519,7 @@ mod tests {
 
     /// The shapes that nest, each `levels` deep: the forms that take the most stack per level in
     /// `syn`'s parser, its walk and its drop, and tidy's own walk of a macro's tokens.
-    fn shapes(levels: usize) -> [(&'static str, String); 9] {
+    fn shapes(levels: usize) -> [(&'static str, String); 14] {
         [
             ("calls", format!("fn f() {{ x{} }}", "()".repeat(levels))),
             ("sum", format!("fn f() {{ 1{} }}", " + 1".repeat(levels))),
@@ -393,6 +530,14 @@ mod tests {
             ("negations", format!("fn f() {{ {}x }}", "! ".repeat(levels))),
             ("macro", format!("ignore! {{ x{} }}", "()".repeat(levels))),
             ("else if", format!("fn f() {{ if a {{}}{} }}", " else if a {}".repeat(levels))),
+            ("tries", format!("fn f() {{ x{} }}", "?".repeat(levels))),
+            ("dereferences", format!("fn f() {{ {}x }}", "* ".repeat(levels))),
+            (
+                "listed generics",
+                format!("type T = {}u8{};", "V<u8, ".repeat(levels), ", u8>".repeat(levels)),
+            ),
+            ("closures", format!("fn f() {{ {}x }}", "|a, b| ".repeat(levels))),
+            ("attributes", format!("fn f() {{ {}x }}", "- #[a] ".repeat(levels))),
         ]
     }
 
