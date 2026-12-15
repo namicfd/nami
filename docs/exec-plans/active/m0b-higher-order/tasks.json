@@ -81,7 +81,7 @@
         "kernels::integrator::tests::ssp_tables_reproduce_their_stability_polynomials",
         "kernels::integrator::tests::tables_lists_forward_euler_ssp_rk2_and_ssp_rk3"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0b-combinations",
