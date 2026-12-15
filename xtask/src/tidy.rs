@@ -42,6 +42,7 @@ use std::path::{Path, PathBuf};
 use std::{fmt, fs, io, process, slice};
 
 pub use assertions::AssertionStats;
+pub use manifest::app_crates;
 
 /// Upper bound on directories visited, so the walk is bounded (`TIGER_STYLE.md`, Put a limit on
 /// everything).
@@ -618,7 +619,7 @@ fn check_file(
         }
         FileKind::CrateManifest => {
             let crates = manifest::workspace_crates(root)?;
-            let apps = manifest::app_crates(root)?;
+            let apps = app_crates(root)?;
             report.violations = manifest::check_manifest(relative, text, &crates, &apps);
             report.violations.extend(manifest::check_target_tables(relative, text));
         }
