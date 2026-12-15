@@ -648,8 +648,8 @@ fn parse_header(text: &str) -> Result<Header, Problem> {
     let commit = lines.quoted("commit")?;
     let tree_text = lines.value("tree")?;
     let named = TreeState::from_text(tree_text).filter(|state| state.text() == tree_text);
-    let tree =
-        named.ok_or_else(|| format!("tree must be clean, dirty or unstamped: `{tree_text}`"))?;
+    let tree = named
+        .ok_or_else(|| format!("tree must be clean, dirty or unstamped: `{}`", echo(tree_text)))?;
     let build = BuildFields {
         commit,
         tree,
@@ -709,7 +709,7 @@ impl<'text> Lines<'text> {
         let (line, rest) =
             self.rest.split_once('\n').ok_or_else(|| format!("the header ends before `{key}`"))?;
         let found = line.strip_prefix(key).and_then(|after| after.strip_prefix(" = "));
-        let value = found.ok_or_else(|| format!("expected `{key} = …`, found `{line}`"))?;
+        let value = found.ok_or_else(|| format!("expected `{key} = …`, found `{}`", echo(line)))?;
         assert!(rest.len() < self.rest.len(), "each line moves the reader forward");
         self.rest = rest;
         Ok(value)
@@ -719,7 +719,8 @@ impl<'text> Lines<'text> {
     fn number(&mut self, key: &str) -> Result<u64, String> {
         assert!(!key.is_empty(), "a number has a key");
         let value = self.value(key)?;
-        decimal(value).ok_or_else(|| format!("{key} must be a decimal number, not `{value}`"))
+        decimal(value)
+            .ok_or_else(|| format!("{key} must be a decimal number, not `{}`", echo(value)))
     }
 
     /// Reads the next line, `time = <the time>`, refusing a time that is not finite, is
@@ -728,7 +729,9 @@ impl<'text> Lines<'text> {
         let value = self.value("time")?;
         let parsed = value.parse::<f64>().ok().filter(|time| format!("{time:e}") == value);
         let time = parsed.filter(|time| time.is_finite() && *time >= 0.0);
-        time.ok_or_else(|| format!("time must be a finite time, not negative, not `{value}`"))
+        time.ok_or_else(|| {
+            format!("time must be a finite time, not negative, not `{}`", echo(value))
+        })
     }
 
     /// Reads the next line, `key = "<text>"`, and returns the text.
@@ -737,8 +740,8 @@ impl<'text> Lines<'text> {
         let value = self.value(key)?;
         let inner = value.strip_prefix('"').and_then(|after| after.strip_suffix('"'));
         let checked = inner.filter(|unquoted| quotable(unquoted));
-        let text =
-            checked.ok_or_else(|| format!("{key} must be one quoted line, not `{value}`"))?;
+        let text = checked
+            .ok_or_else(|| format!("{key} must be one quoted line, not `{}`", echo(value)))?;
         Ok(text.into())
     }
 
@@ -756,7 +759,8 @@ impl<'text> Lines<'text> {
             complete &= parsed.is_some();
             *number = parsed.unwrap_or(0);
         }
-        let shape = || format!("a block line holds an offset and ten numbers, not `{value}`");
+        let shape =
+            || format!("a block line holds an offset and ten numbers, not `{}`", echo(value));
         let offset = leading.filter(|_| complete && fields.next().is_none()).ok_or_else(shape)?;
         let [
             variables,
@@ -1228,6 +1232,58 @@ mod tests {
         });
         assert_eq!(error.reason, Reason::Malformed);
         assert!(error.message.contains("must be a decimal number, not `02`"), "{}", error.message);
+    }
+
+    // Goal: a damaged header line that holds a carriage return and an escape is refused with
+    // both escaped, by every check that quotes the line or its value, so that the file's text
+    // cannot rewrite the terminal that shows the one-line error.
+    #[test]
+    fn a_header_line_with_control_characters_is_shown_escaped() {
+        let tree = header().build.tree.text();
+        let cases: [(&str, String, String, &str); 6] = [
+            (
+                "control-key",
+                "\nresults_version = ".to_owned(),
+                "\nresults\r\x1b_version = ".to_owned(),
+                "expected `results_version = …`, found `results\\r\\u{1b}_version = ",
+            ),
+            (
+                "control-number",
+                "\nresults_version = ".to_owned(),
+                "\nresults_version = \r\x1b".to_owned(),
+                "results_version must be a decimal number, not `\\r\\u{1b}",
+            ),
+            (
+                "control-quoted",
+                "\ncommit = \"".to_owned(),
+                "\ncommit = \"\r\x1b".to_owned(),
+                "commit must be one quoted line, not `\"\\r\\u{1b}",
+            ),
+            (
+                "control-tree",
+                format!("\ntree = {tree}\n"),
+                "\ntree = \r\x1b\n".to_owned(),
+                "tree must be clean, dirty or unstamped: `\\r\\u{1b}`",
+            ),
+            (
+                "control-time",
+                "\ntime = ".to_owned(),
+                "\ntime = \r\x1b".to_owned(),
+                "time must be a finite time, not negative, not `\\r\\u{1b}",
+            ),
+            (
+                "control-block",
+                "\nblock = ".to_owned(),
+                "\nblock = \r\x1b".to_owned(),
+                "a block line holds an offset and ten numbers, not `\\r\\u{1b}",
+            ),
+        ];
+        for (test, from, into, problem) in cases {
+            let error = refused(test, |text| text.replacen(&from, &into, 1));
+            assert_eq!(error.reason, Reason::Malformed, "{test}: {}", error.message);
+            assert!(error.message.contains(problem), "{test}: {}", error.message);
+            assert!(!error.message.contains(['\r', '\x1b']), "{test}: {}", error.message);
+        }
     }
 
     // Goal: a line with another key than the header's order calls for is refused.

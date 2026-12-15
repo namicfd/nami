@@ -6,8 +6,8 @@ use std::env;
 use std::process::ExitCode;
 
 use xtask::{
-    adr, deny, doctor, dylint, fmt, hook, issue, pull_request, queue, ratchet, review, task,
-    test_integrity, test_run, tidy,
+    adr, deny, determinism, doctor, dylint, fmt, hook, issue, pull_request, queue, ratchet, review,
+    task, test_integrity, test_run, tidy,
 };
 
 fn main() -> ExitCode {
@@ -25,6 +25,7 @@ fn main() -> ExitCode {
         ["ratchet", "snapshot", options @ ..] => ratchet::snapshot::run(options),
         ["ratchet", options @ ..] => ratchet::cli::run(options),
         ["deny"] => deny::run(&xtask::workspace_root(), &deny::cargo_program()),
+        ["determinism", options @ ..] => determinism::run(options),
         ["doctor"] => doctor::run(),
         ["fmt", options @ ..] => fmt::run(options),
         ["dylint"] => dylint::run(&xtask::workspace_root()),
@@ -45,7 +46,8 @@ fn main() -> ExitCode {
             eprintln!("       | --root <dir> [--policy <dir>]]");
             eprintln!("       | rules | adr <new <--policy|--technical> <slug> | index>");
             eprintln!("       | ratchet <options> | fmt [--check]");
-            eprintln!("       | deny | doctor | dylint | protected [--base <ref>]");
+            eprintln!("       | deny | determinism [--write] | doctor | dylint");
+            eprintln!("       | protected [--base <ref>]");
             eprintln!("       | pr-body [--base <ref>]");
             eprintln!("       | hook <post-edit|stop|session-start|pre-bash> | task <command>");
             eprintln!("       | issue <command> | queue <command> | review <command>");

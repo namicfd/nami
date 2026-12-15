@@ -176,7 +176,7 @@
         "xtask::workflows::ci_gate_reruns_the_determinism_hash",
         "xtask::workflows::post_merge_compares_the_macos_hash"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "floor-activation-count",
