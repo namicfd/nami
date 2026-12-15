@@ -5,8 +5,9 @@
 //! direction, and it is called in a loop over a row (ADR-0043). Its checks run once per face, so
 //! they are `debug_assert!` (ADR-0004, ADR-0043). A solver asserts that its flux is finite, and
 //! the update asserts it again, in every build, on the rows of fluxes it reads
-//! (`crate::update`): the pair that ADR-0004 asks for across the boundary. The per-block
-//! backstop that stays on in release builds comes with the time loop (task `m0-time-loop`).
+//! (`crate::update`): the pair that ADR-0004 asks for across the boundary. In release builds,
+//! where the solver's checks are off, the update's check still stops a flux that is not
+//! finite.
 //!
 //! The local Lax-Friedrichs (LLF, or Rusanov) flux is implemented once, for every system with
 //! wave-speed bounds (ADR-0037, point 2).

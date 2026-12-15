@@ -58,10 +58,10 @@ impl<'a> FaceFluxes<'a> {
     #[must_use]
     pub fn along_row(flux: &'a [f64]) -> Self {
         assert!(flux.len() >= 2, "a row of at least one cell has at least two faces");
-        assert!(all_finite(flux), "the face fluxes must be finite; NaN is always a bug (ADR-0005)");
         // Neither split can fail: `flux` holds at least two faces, as just asserted.
         let (_, high) = flux.split_first().expect("a flux row of two or more has a first face");
         let (_, low) = flux.split_last().expect("a flux row of two or more has a last face");
+        assert!(all_finite(flux), "the face fluxes must be finite; NaN is always a bug (ADR-0005)");
         Self { direction: Direction::AlongX, low, high }
     }
 
@@ -579,12 +579,12 @@ mod tests {
         unreachable!("update_row must panic, not return {swept:?}");
     }
 
-    // Goal: a NaN flux fails when the update takes it in, before the loop reads it, not three
-    // kernels later: the update's side of the pair with the Riemann solver's check on its flux
-    // (ADR-0004).
+    // Goal: the per-row backstop on the fluxes. A NaN flux fails when the update takes it in,
+    // before the loop reads it, not three kernels later: the update's side of the pair with the
+    // Riemann solver's check on its flux (ADR-0004).
     #[test]
     #[should_panic(expected = "the face fluxes must be finite")]
-    fn row_nan_flux_is_rejected() {
+    fn row_nan_flux_trips_the_backstop() {
         let flux = [0.0, f64::NAN, 0.0];
         let swept = along_x(&Cartesian::new([1.0; 3]), from_origin(0.5), &flux, &[1.0, 2.0]);
         unreachable!("update_row must panic, not return {swept:?}");
