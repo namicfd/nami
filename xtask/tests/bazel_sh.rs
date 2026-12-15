@@ -11,10 +11,8 @@
 //! [`SCRIPT_VARIABLES`], which the test sets, and [`GIT_VARIABLES`]. A `bazelisk` that is not the
 //! pinned one comes first on its `PATH`, so a run that gets past the checks finds no bazelisk and
 //! stops.
-#![cfg(unix)]
 
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::{env, fs, process};
@@ -87,7 +85,9 @@ impl Scratch {
         let fake = scratch.0.join("path/bazelisk");
         fs::create_dir_all(scratch.0.join("path")).expect("the temporary directory is writable");
         fs::write(&fake, "#!/bin/sh\nexit 0\n").expect("the fake bazelisk is written");
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).expect("its mode is set");
+        // The script finds it only when it is executable: `command -v` and `-x` look for that.
+        let chmod = Command::new("chmod").arg("755").arg(&fake).status().expect("chmod starts");
+        assert!(chmod.success(), "the fake bazelisk is made executable: {chmod}");
         let mut git = Command::new("git");
         let _: &mut Command =
             git.args(["-c", "init.defaultBranch=main", "init", "-q"]).arg(scratch.checkout());
