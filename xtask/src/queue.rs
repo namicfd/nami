@@ -202,8 +202,8 @@ fn check_clashes(
             }
         }
     }
-    let removed = clashes::removed_adrs(&files).expect("`added_adrs` checked the same paths");
-    let found = clashes::clashes(&own, &main, &removed, &others);
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "`added_adrs` checked the same paths")]
+    let found = clashes::clashes(&own, &main, &clashes::removed_adrs(&files)?, &others);
     let taken = clashes::ids_of(
         main.iter().chain(own.iter()).chain(others.iter().flat_map(|(_, names)| names.iter())),
     );
@@ -323,8 +323,8 @@ fn file_failure(wiring: &Wiring<'_>, run: u64) -> Result<String, String> {
         author: state.author,
         earlier: failures_of_pull.iter().map(|(_, number)| *number).collect(),
     };
-    let draft = Draft::parse(&failure::finding(&report, &vocabulary))
-        .expect("`failure::finding` writes every part of a finding");
+    // #[gamma::skip(try.propagate_to_unwrap, reason = "`failure::finding` writes every part")]
+    let draft = Draft::parse(&failure::finding(&report, &vocabulary))?;
     assert_eq!(draft.title, title, "the issue carries the title that re-runs look for");
     let by_bot = report.author == BOT_LOGIN;
     let options = FileOptions { kind: "bug", needs_decision: !by_bot, new: true, path: "-" };
