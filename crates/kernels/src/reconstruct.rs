@@ -105,18 +105,15 @@ impl Reconstruction for DonorCell {
 /// are donor cell's. A face's two states read the two cells on each side of it, so the ghost
 /// width is 2.
 ///
-/// The slopes are checked against Sweby's TVD region (`crate::limiter::in_tvd_region`) without
-/// a branch, per face, and the flags of a row asserted once per row in every build
-/// (ADR-20261215-1518), like the Riemann solvers' checks; checked builds also assert each face.
+/// The slopes are checked against Sweby's TVD region (`crate::limiter::in_tvd_region`) per
+/// face, and the flags folded with `&` and asserted once per row in every build
+/// (ADR-20261215-1518), like the Riemann solvers' checks. The row's assertion message names the
+/// four cell averages of the first face that failed, which it finds again only on failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Plm<L: Limiter> {
     /// The limiter, which is a type with no data.
     limiter: PhantomData<L>,
 }
-
-/// The message of the per-row assertion of [`Plm`]'s slope flags.
-const SLOPE_OUTSIDE_REGION: &str = "a PLM slope in the row lies outside Sweby's TVD region; a \
-                                    checked build (`release-checked`) names the face";
 
 impl<L: Limiter> Reconstruction for Plm<L> {
     const GHOST_WIDTH: CellCount = CellCount::new(2);
@@ -131,17 +128,8 @@ impl<L: Limiter> Reconstruction for Plm<L> {
         assert_eq!(right.len(), left.len(), "as many right states as left states");
         assert!(all_finite(cells), "cell averages must be finite; an unfilled ghost is NaN");
 
-        let mut checks_pass = true;
-        let face_states = left.iter_mut().zip(right.iter_mut());
-        for ((left_state, right_state), &window) in face_states.zip(cells.array_windows()) {
-            let face = plm_face::<L>(window);
-            debug_assert!(face.checks_pass, "a slope outside Sweby's TVD region at {window:?}");
-            *left_state = face.left;
-            *right_state = face.right;
-            checks_pass &= face.checks_pass;
-        }
-
-        assert!(checks_pass, "{SLOPE_OUTSIDE_REGION}");
+        let states = FaceStatesMut { left: &mut *left, right: &mut *right };
+        plm_faces::<L>(cells.array_windows().copied(), states);
         assert!(all_finite(left), "left face states must be finite; NaN is always a bug");
         assert!(all_finite(right), "right face states must be finite; NaN is always a bug");
     }
@@ -159,27 +147,53 @@ impl<L: Limiter> Reconstruction for Plm<L> {
         let finite_above = all_finite(above) & all_finite(far_above);
         assert!(finite & finite_above, "cell averages must be finite; an unfilled ghost is NaN");
 
-        let mut checks_pass = true;
-        let face_states = left.iter_mut().zip(right.iter_mut());
         let below_pairs = far_below.iter().zip(below);
-        let cells = below_pairs.zip(above.iter().zip(far_above));
-        for (
-            (left_state, right_state),
-            ((&cell_far_below, &cell_below), (&cell_above, &cell_far_above)),
-        ) in face_states.zip(cells)
-        {
-            let window = [cell_far_below, cell_below, cell_above, cell_far_above];
-            let face = plm_face::<L>(window);
-            debug_assert!(face.checks_pass, "a slope outside Sweby's TVD region at {window:?}");
-            *left_state = face.left;
-            *right_state = face.right;
-            checks_pass &= face.checks_pass;
-        }
-
-        assert!(checks_pass, "{SLOPE_OUTSIDE_REGION}");
+        let windows = below_pairs.zip(above.iter().zip(far_above)).map(
+            |((&cell_far_below, &cell_below), (&cell_above, &cell_far_above))| {
+                [cell_far_below, cell_below, cell_above, cell_far_above]
+            },
+        );
+        plm_faces::<L>(windows, FaceStatesMut { left: &mut *left, right: &mut *right });
         assert!(all_finite(left), "left face states must be finite; NaN is always a bug");
         assert!(all_finite(right), "right face states must be finite; NaN is always a bug");
     }
+}
+
+/// The rows of face states that [`plm_faces`] writes, one value per face on each side.
+struct FaceStatesMut<'a> {
+    /// The states on the side of lower i, j or k.
+    left: &'a mut [f64],
+    /// The states on the side of higher i, j or k.
+    right: &'a mut [f64],
+}
+
+/// Writes the states of one face per window of `windows`, four consecutive averages along the
+/// face normal each, with the limiter `L`, and asserts the row's TVD flags.
+///
+/// Both of [`Plm`]'s kernels call it, so they share the loop and its checks. The flags are
+/// folded with `&`, so no face stops the loop, and asserted once after it, in every build
+/// (ADR-20261215-1518). Only when the assertion fails are `windows` walked again, to name the
+/// first face that failed.
+fn plm_faces<L: Limiter>(
+    windows: impl Iterator<Item = [f64; 4]> + Clone,
+    states: FaceStatesMut<'_>,
+) {
+    let FaceStatesMut { left, right } = states;
+    assert_eq!(right.len(), left.len(), "as many right states as left states");
+    let mut checks_pass = true;
+    let face_states = left.iter_mut().zip(right.iter_mut());
+    for ((left_state, right_state), window) in face_states.zip(windows.clone()) {
+        let face = plm_face::<L>(window);
+        *left_state = face.left;
+        *right_state = face.right;
+        checks_pass &= face.checks_pass;
+    }
+
+    assert!(
+        checks_pass,
+        "a PLM slope lies outside Sweby's TVD region, first at the averages {:?}",
+        windows.into_iter().find(|&window| !plm_face::<L>(window).checks_pass),
+    );
 }
 
 /// The two states of one face of [`Plm`], and whether both slopes they use passed the TVD check.
@@ -488,18 +502,19 @@ mod tests {
         }
     }
 
-    // Goal: a slope outside Sweby's TVD region stops the row, in every build: checked builds at
-    // the face, the others at the row's assertion of the folded flags. Method: the `Steep`
-    // limiter, three times the forward difference, on linear data, where |σ| = 3|Δ| > 2|Δ|.
+    // Goal: a slope outside Sweby's TVD region stops the row at its assertion of the folded
+    // flags, the same in every build, and the message names the first face that failed. Method:
+    // the `Steep` limiter, three times the forward difference, on linear averages, where
+    // |σ| = 3|Δ| > 2|Δ| at both faces; the first face reads the averages 0 to 3.
     #[test]
-    #[should_panic(expected = "outside Sweby's TVD region")]
+    #[should_panic(expected = "TVD region, first at the averages Some([0.0, 1.0, 2.0, 3.0])")]
     fn a_slope_outside_the_tvd_region_trips_the_row_backstop() {
         let _states = plm_along::<Steep>(&[0.0, 1.0, 2.0, 3.0, 4.0]);
     }
 
     // Goal: as `a_slope_outside_the_tvd_region_trips_the_row_backstop`, across rows.
     #[test]
-    #[should_panic(expected = "outside Sweby's TVD region")]
+    #[should_panic(expected = "TVD region, first at the averages Some([0.0, 1.0, 2.0, 3.0])")]
     fn a_slope_outside_the_tvd_region_trips_the_backstop_across_rows() {
         let _states = plm_across::<Steep>(&[0.0, 1.0, 2.0, 3.0, 4.0]);
     }
@@ -556,5 +571,31 @@ mod tests {
     fn plm_rejects_a_row_without_interior() {
         let (mut left, mut right) = ([0.0], [0.0]);
         Plm::<Minmod>::faces_along_row(&[1.0, 2.0, 3.0, 4.0], &mut left, &mut right);
+    }
+
+    // Goal: along a row, right states of another length than the left states are refused.
+    #[test]
+    #[should_panic(expected = "as many right states as left states")]
+    fn plm_right_row_length_is_asserted() {
+        let (mut left, mut right) = ([0.0; 2], [0.0; 1]);
+        Plm::<Minmod>::faces_along_row(&[1.0, 2.0, 3.0, 4.0, 5.0], &mut left, &mut right);
+    }
+
+    // Goal: across rows, left states of another length than the cell rows are refused.
+    #[test]
+    #[should_panic(expected = "one left state per cell along x")]
+    fn plm_across_rows_left_length_is_asserted() {
+        let row = [1.0, 2.0];
+        let (mut left, mut right) = ([0.0], [0.0; 2]);
+        Plm::<Minmod>::faces_across_rows(&[&row, &row, &row, &row], &mut left, &mut right);
+    }
+
+    // Goal: across rows, right states of another length than the cell rows are refused.
+    #[test]
+    #[should_panic(expected = "one right state per cell along x")]
+    fn plm_across_rows_right_length_is_asserted() {
+        let row = [1.0, 2.0];
+        let (mut left, mut right) = ([0.0; 2], [0.0]);
+        Plm::<Minmod>::faces_across_rows(&[&row, &row, &row, &row], &mut left, &mut right);
     }
 }

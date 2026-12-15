@@ -66,7 +66,8 @@ pub trait Limiter {
 }
 
 /// The minmod limiter: the difference of smaller magnitude, or 0 at an extremum. The most
-/// dissipative of the three, on the lower edge of Sweby's region.
+/// dissipative of the three, on the lower edge of Sweby's second-order region (φ(r) = min(r, 1)
+/// for r > 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Minmod;
 
@@ -100,7 +101,10 @@ impl Limiter for VanLeer {
 }
 
 /// The monotonized central (MC) limiter: minmod of twice each difference and of their mean, or 0
-/// at an extremum. The least dissipative of the three, on the upper edge of Sweby's region.
+/// at an extremum, the least dissipative of the three.
+///
+/// With σ = φ(r) Δ⁻ and r = Δ⁺/Δ⁻ > 0, φ(r) = min(2r, (1 + r)/2, 2), which meets the upper edge
+/// of Sweby's region, min(2r, 2), for r ≤ 1/3 and r ≥ 3.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MonotonizedCentral;
 
@@ -127,9 +131,10 @@ impl Limiter for MonotonizedCentral {
 /// |σ| ≤ 2 min(|Δ⁻|, |Δ⁺|) (1 + c ε), with c = [`TVD_ROUNDING_CONSTANT`].
 ///
 /// The signs are compared, not the products, which could underflow to a zero of either sign. A
-/// zero slope always passes. A non-finite slope or difference fails, so the flag also stops a NaN
-/// that a limiter's comparisons would turn into a zero slope. It uses `&` and `|` on `bool`s, not
-/// `&&` and `||`, so that a row's loop has no branch (ADR-20261215-1518).
+/// zero slope passes for finite differences. A non-finite slope or difference fails, so the flag
+/// also stops a NaN that a limiter's comparisons would turn into a zero slope. It uses `&` and `|`
+/// on `bool`s, not `&&` and `||`, so that a row folds its flags without short-circuiting
+/// (ADR-20261215-1518).
 #[must_use]
 pub fn in_tvd_region(slope: f64, backward: f64, forward: f64) -> bool {
     let finite = slope.is_finite() & backward.is_finite() & forward.is_finite();
@@ -197,7 +202,7 @@ mod tests {
         magnitudes.iter().flat_map(|&magnitude| [magnitude, -magnitude]).collect()
     }
 
-    /// A deterministic sequence of `count` differences in (−1, 1), from a linear congruential
+    /// A deterministic sequence of `count` differences in [−1, 1), from a linear congruential
     /// generator, so that van Leer's roundings meet many different mantissas.
     fn scattered_differences(count: u32) -> Vec<f64> {
         let mut state: u64 = 0x2545_F491_4F6C_DD1D;
