@@ -1,12 +1,15 @@
 //! `bazel/bazel.sh` writes the cache's directory and `NAMI_BAZEL_JOBS` into `.bazelrc.local`,
-//! which `.bazelrc` imports into every Bazel run. Bazel splits a line of that file into words at
-//! whitespace, ends it at a `#`, and reads `'` and `"` as quotes and `\` as an escape, so a value
-//! with one of those, or with a newline, could add or change a flag of every run. The script
-//! refuses such a cache, and a `NAMI_BAZEL_JOBS` that is not a positive whole number without a
-//! leading zero, before it creates the cache or writes the file.
+//! which `.bazelrc` imports into every Bazel run. Bazel reads that file as bytes: it splits a line
+//! into words at a space, tab, CR or LF, ends it at a `#`, and reads `'` and `"` as quotes and `\`
+//! as an escape, so a value with one of those could add or change a flag of every run. The script
+//! refuses a cache or a `NAMI_BAZEL_JOBS` that holds one, or an ASCII control character, in
+//! every locale, before it creates the cache or writes the file. Any other value reaches the
+//! file as one word: a UTF-8 character, a space outside ASCII among them, and Bazel's own forms
+//! of a jobs count, such as `HOST_CPUS*.5`, which Bazel checks itself.
 //!
-//! This runs a copy of the script in a scratch git checkout. A `bazelisk` that is not the pinned
-//! one comes first on its `PATH`, so a run that gets past the checks finds no bazelisk and stops.
+//! This runs a copy of the script in a scratch git checkout, with the caller's environment but
+//! [`SCRIPT_VARIABLES`], which the test sets. A `bazelisk` that is not the pinned one comes first
+//! on its `PATH`, so a run that gets past the checks finds no bazelisk and stops.
 #![cfg(unix)]
 
 use std::ffi::OsString;
@@ -16,23 +19,53 @@ use std::process::{Command, Output};
 use std::{env, fs, process};
 
 /// Names of cache directories, below the scratch directory, that the script must refuse: each
-/// holds a character that splits or ends a line of `.bazelrc.local`, or a control character.
+/// holds ASCII whitespace or a control character, or one of `#`, `'`, `"` and `\`, which would
+/// split, end or change a word of its line in `.bazelrc.local`.
 const REFUSED_CACHES: &[&str] = &[
     "a cache",
     "cache\n--test_env=X",
     "cache\t--test_env=X",
     "cache\r--test_env=X",
     "cache\x01",
+    "cache\x7f",
     "cache#comment",
     "cache'quoted'",
     "cache\"quoted\"",
     "cache\\escaped",
 ];
 
-/// Values of `NAMI_BAZEL_JOBS` that the script must refuse: none is a positive whole number
-/// without a leading zero.
-const REFUSED_JOBS: &[&str] =
-    &["0", "08", "-1", "x", "8 --action_env=X", "8\n--test_env=X", " 8", "8\t"];
+/// Values of `NAMI_BAZEL_JOBS` that the script must refuse, for the same bytes.
+const REFUSED_JOBS: &[&str] = &[
+    "8 --action_env=X",
+    "8\n--test_env=X",
+    " 8",
+    "8\t",
+    "8\r",
+    "8\x01",
+    "8#comment",
+    "HOST_CPUS*'.5'",
+    "8\\",
+];
+
+/// The variables that choose the script's cache, jobs count, sandbox check and locale, and
+/// those that git reads to find the checkout and the main checkout, which a run takes only
+/// from the test.
+const SCRIPT_VARIABLES: &[&str] = &[
+    "NAMI_BAZEL_CACHE",
+    "NAMI_BAZEL_JOBS",
+    "XDG_CACHE_HOME",
+    "NAMI_AGENT_SANDBOX",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LANG",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+];
+
+/// What both refusals say after the value.
+const REFUSAL: &str = "holds ASCII whitespace or control characters, or one of # ' \" \\,\n\
+                       which would split, end or change a word of its line in .bazelrc.local.\n";
 
 /// A scratch directory with a git checkout that holds a copy of `bazel/bazel.sh`, removed on
 /// drop, also when a step panics first.
@@ -67,8 +100,9 @@ impl Scratch {
         self.0.join("checkout")
     }
 
-    /// Runs the copy of the script with `variables` and the caller's `PATH` behind the fake
-    /// bazelisk's directory, and nothing else in its environment.
+    /// Runs the copy of the script with the caller's environment, but `variables` in place of
+    /// [`SCRIPT_VARIABLES`], `HOME` in the scratch directory, and the caller's `PATH` behind the
+    /// fake bazelisk's directory.
     fn run(&self, variables: &[(&str, &Path)]) -> Output {
         let caller = env::var_os("PATH").expect("the test runs with a PATH");
         let fake = self.0.join("path");
@@ -76,30 +110,46 @@ impl Scratch {
         let path: OsString = env::join_paths(directories).expect("the PATH can be joined");
         let script = self.checkout().join("bazel/bazel.sh");
         assert!(script.is_file(), "the copy of the script exists");
-        let output = Command::new("bash")
-            .arg(&script)
-            .arg("version")
-            .env_clear()
-            .env("PATH", path)
-            .env("HOME", &self.0)
-            .envs(variables.iter().copied())
-            .current_dir(&self.0)
-            .output()
-            .expect("bash starts");
+        let mut command = Command::new("bash");
+        let _: &mut Command = command.arg(&script).arg("version").current_dir(&self.0);
+        for name in SCRIPT_VARIABLES {
+            let _: &mut Command = command.env_remove(name);
+        }
+        let _: &mut Command =
+            command.env("PATH", path).env("HOME", &self.0).envs(variables.iter().copied());
+        let output = command.output().expect("bash starts");
         assert!(output.stdout.is_empty(), "the script prints nothing to stdout here");
         output
     }
 
-    /// Asserts that `output` is a refusal whose message starts with `message`, and that the
-    /// script wrote no `.bazelrc.local` and created no `cache`.
+    /// Asserts that `output` is a refusal that starts with `message` and says [`REFUSAL`], and
+    /// that the script wrote no `.bazelrc.local` and created no `cache`.
     fn assert_refused(&self, output: &Output, message: &str, cache: &Path) {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "refused with exit code 1: {stderr}");
         assert!(stderr.starts_with(message), "the refusal starts with {message:?}: {stderr}");
-        assert!(stderr.contains("Set "), "the refusal says how to fix it: {stderr}");
+        assert!(stderr.contains(REFUSAL), "the refusal says why: {stderr}");
+        assert!(stderr.contains("\nSet "), "the refusal says how to fix it: {stderr}");
         let local = self.checkout().join(".bazelrc.local");
         assert!(!local.exists(), "nothing is written to .bazelrc.local: {stderr}");
         assert!(!cache.exists(), "the cache {} is not created", cache.display());
+    }
+
+    /// Asserts that the run passed the checks and wrote `cache` and `jobs` into
+    /// `.bazelrc.local`, each as a whole word, and then found no pinned bazelisk.
+    fn assert_written(&self, output: &Output, cache: &Path, jobs: &str) {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("not the pinned bazelisk"), "the fake is skipped: {stderr}");
+        assert!(!output.status.success(), "no pinned bazelisk is found: {stderr}");
+        let local = fs::read_to_string(self.checkout().join(".bazelrc.local"))
+            .unwrap_or_else(|error| panic!(".bazelrc.local is written: {error}: {stderr}"));
+        let disk = format!("common --disk_cache={}/disk\n", cache.display());
+        assert!(local.contains(&disk), "the cache is written: {local}");
+        for flag in ["--jobs=", "--local_resources=cpu=", "--local_test_jobs="] {
+            let line = format!("common {flag}{jobs}\n");
+            assert!(local.contains(&line), "{line:?} is written: {local}");
+        }
+        assert!(cache.join("disk").is_dir(), "the cache is created");
     }
 }
 
@@ -113,10 +163,10 @@ impl Drop for Scratch {
     }
 }
 
-// Goal: a cache directory with whitespace, a newline, a control character or one of # ' " \,
-// set directly or reached through XDG_CACHE_HOME, is refused before anything is written.
+// Goal: a cache directory with ASCII whitespace or a control character, or one of # ' " \, set
+// directly or reached through XDG_CACHE_HOME, is refused before anything is written.
 #[test]
-fn a_cache_that_would_split_its_rc_line_is_refused() {
+fn a_cache_that_would_change_its_rc_line_is_refused() {
     let scratch = Scratch::new("cache");
     let jobs = Path::new("4");
     for name in REFUSED_CACHES {
@@ -129,10 +179,10 @@ fn a_cache_that_would_split_its_rc_line_is_refused() {
     scratch.assert_refused(&output, "bazel.sh: the cache ", &base.join("nami-bazel"));
 }
 
-// Goal: a NAMI_BAZEL_JOBS that is not a positive whole number without a leading zero, such as
-// one with a flag after it, is refused before anything is written.
+// Goal: a NAMI_BAZEL_JOBS with the same bytes, such as one with a flag after it, is refused
+// before anything is written.
 #[test]
-fn jobs_that_are_not_a_positive_whole_number_are_refused() {
+fn jobs_that_would_change_their_rc_lines_are_refused() {
     let scratch = Scratch::new("jobs");
     let cache = scratch.0.join("cache");
     for jobs in REFUSED_JOBS {
@@ -142,24 +192,29 @@ fn jobs_that_are_not_a_positive_whole_number_are_refused() {
     }
 }
 
-// Goal: a plain cache and jobs count pass the checks and reach .bazelrc.local as whole words,
-// and an empty NAMI_BAZEL_JOBS means 8; the run then stops, as no pinned bazelisk is found.
+// Goal: a plain cache and a jobs count, a whole number or Bazel's own HOST_CPUS*.5, pass the
+// checks and reach .bazelrc.local as whole words, and an empty NAMI_BAZEL_JOBS means 8.
 #[test]
 fn plain_values_are_written() {
     let scratch = Scratch::new("plain");
     let cache = scratch.0.join("cache-1.a_b+c@d");
-    for (jobs, written) in [("16", "16"), ("", "8")] {
+    for (jobs, written) in [("16", "16"), ("HOST_CPUS*.5", "HOST_CPUS*.5"), ("", "8")] {
         let variables = [("NAMI_BAZEL_CACHE", cache.as_path()), ("NAMI_BAZEL_JOBS", jobs.as_ref())];
         let output = scratch.run(&variables);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("not the pinned bazelisk"), "the fake is skipped: {stderr}");
-        assert!(!output.status.success(), "no pinned bazelisk is found: {stderr}");
-        let local = fs::read_to_string(scratch.checkout().join(".bazelrc.local"))
-            .unwrap_or_else(|error| panic!(".bazelrc.local is written: {error}: {stderr}"));
-        let disk = format!("common --disk_cache={}/disk\n", cache.display());
-        assert!(local.contains(&disk), "the cache is written: {local}");
-        let line = format!("common --jobs={written}\n");
-        assert!(local.contains(&line), "{line:?} is written: {local}");
-        assert!(cache.join("disk").is_dir(), "the cache is created");
+        scratch.assert_written(&output, &cache, written);
     }
+}
+
+// Goal: in a UTF-8 locale, a cache whose name holds a space outside ASCII, U+3000, which Bazel
+// reads as part of the word, passes the checks and is written.
+#[test]
+fn a_space_outside_ascii_is_written_in_a_utf8_locale() {
+    let scratch = Scratch::new("utf8");
+    let space = char::from_u32(0x3000).expect("U+3000 is a char");
+    let cache = scratch.0.join(format!("cache{space}one"));
+    let locale = Path::new("C.UTF-8");
+    let jobs = Path::new("4");
+    let output =
+        scratch.run(&[("NAMI_BAZEL_CACHE", &cache), ("NAMI_BAZEL_JOBS", jobs), ("LC_ALL", locale)]);
+    scratch.assert_written(&output, &cache, "4");
 }

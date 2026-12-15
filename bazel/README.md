@@ -21,12 +21,12 @@ build step and test result by its declared inputs, so it reruns only what an edi
   worktree below `.claude/worktrees/` (nested ones too), else in
   `${XDG_CACHE_HOME:-~/.cache}/nami-bazel` (`NAMI_BAZEL_CACHE`, an absolute path outside the
   checkouts, moves them; in the agents' sandbox, `NAMI_AGENT_SANDBOX=1`, a cache in RAM
-  is refused, and anywhere a cache path with whitespace, a control character or one of
-  `#`, `'`, `"` and `\`, which would split its line of `.bazelrc.local`); at most
-  `NAMI_BAZEL_JOBS` cores (a positive whole number without a leading zero; 8 when unset or
-  empty), a server that exits after 15 minutes idle
+  is refused); at most `NAMI_BAZEL_JOBS` cores (8 when unset or empty; Bazel's forms such as
+  `HOST_CPUS*.5` work too), a server that exits after 15 minutes idle
   (`--max_idle_secs=900`). It sets no linker: the build links with the pinned C toolchain
-  (`@c_toolchain`), whatever the machine's cargo uses. Plain `bazel` works too, with your own `~/.bazelrc`.
+  (`@c_toolchain`), whatever the machine's cargo uses. A cache path or a `NAMI_BAZEL_JOBS`
+  that holds ASCII whitespace or control characters, or one of `#`, `'`, `"` and `\`, is
+  refused: it would split, end or change a word of its line in `.bazelrc.local`. Plain `bazel` works too, with your own `~/.bazelrc`.
 - **`bazel/sweep.sh [--delete] <cache>...`** lists, and with `--delete` removes, the output
   bases under `<cache>/out` whose checkout no longer exists; `--delete` runs outside the sandbox.
 - Nothing else: Bazel downloads the Rust toolchains, every crate and the tools, each pinned by

@@ -11,11 +11,11 @@
 #   otherwise in `${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel`. Set NAMI_BAZEL_CACHE, an
 #   absolute path without empty, `.` or `..` parts, to put them elsewhere. A cache inside this
 #   checkout or the main checkout is refused, except in or below the main checkout's
-#   `.claude/worktrees/bazel-cache`, and so is one that holds whitespace, a control character
-#   or one of # ' " \. In the agents' sandbox (NAMI_AGENT_SANDBOX=1), where $HOME and /tmp
-#   are RAM disks, a cache on a tmpfs or ramfs is refused.
-# - At most NAMI_BAZEL_JOBS cores, a positive whole number without a leading zero (8 when unset
-#   or empty): the machine is shared.
+#   `.claude/worktrees/bazel-cache`. In the agents' sandbox (NAMI_AGENT_SANDBOX=1), where
+#   $HOME and /tmp are RAM disks, a cache on a tmpfs or ramfs is refused.
+# - At most NAMI_BAZEL_JOBS cores (8 when unset or empty): the machine is shared.
+# - A cache or a NAMI_BAZEL_JOBS that holds ASCII whitespace or control characters, or one of
+#   # ' " \, is refused: it would split, end or change a word of its line in .bazelrc.local.
 # - A Bazel server that exits after 15 minutes without a command, not Bazel's three hours: the
 #   machine runs many checkouts, and each idle server holds gigabytes of memory.
 # - On Linux, no linker of the machine's: the build links with the pinned C toolchain's gcc and
@@ -98,26 +98,37 @@ if [[ -n "$refused" ]]; then
   echo "Set NAMI_BAZEL_CACHE to an absolute path outside the checkouts, or unset it." >&2
   exit 1
 fi
-# Both values go into .bazelrc.local's lines, which Bazel splits into words at whitespace,
-# reads up to a #, and where it takes ' and " as quotes and \ as an escape: such a character
-# would add a flag to every run, or change one, so it is refused, not written.
-case "$cache" in
-  *[[:space:][:cntrl:]\#\'\"\\]*)
-    printf 'bazel.sh: the cache %q holds whitespace, a control character or one of\n' "$cache" >&2
-    echo "# ' \" \\, which would split or end its line in .bazelrc.local." >&2
-    echo "Set NAMI_BAZEL_CACHE to an absolute path outside the checkouts without them." >&2
-    exit 1
-    ;;
-esac
+# Both values go into .bazelrc.local's lines. Bazel reads them as bytes: it splits a line into
+# words at a space, tab, CR or LF, ends it at a #, and takes ' and " as quotes and \ as an
+# escape. Such
+# a byte would add a flag to every run, or change one, so a value that holds one, or an ASCII
+# control character, is refused, not written. The C locale makes the classes those bytes in
+# every locale; other bytes, such as a UTF-8 character's, stay part of the word.
+rc_unsafe() {
+  local LC_ALL=C
+  case "$1" in
+    *[[:space:][:cntrl:]\#\'\"\\]*) return 0 ;;
+  esac
+  return 1
+}
+unsafe_bytes="ASCII whitespace or control characters, or one of # ' \" \\"
+if rc_unsafe "$cache"; then
+  printf 'bazel.sh: the cache %q holds %s,\n' "$cache" "$unsafe_bytes" >&2
+  echo "which would split, end or change a word of its line in .bazelrc.local." >&2
+  echo "Set NAMI_BAZEL_CACHE to an absolute path outside the checkouts without them." >&2
+  exit 1
+fi
+# Any other value is Bazel's to read: --jobs, --local_resources=cpu= and --local_test_jobs all
+# take a whole number or HOST_CPUS with an optional [-|*]<float>, such as HOST_CPUS*.5, and
+# Bazel refuses a value that one of them does not take, such as 0, or auto, which only --jobs
+# takes.
 jobs="${NAMI_BAZEL_JOBS:-8}"
-case "$jobs" in
-  0* | *[!0123456789]*)
-    printf 'bazel.sh: NAMI_BAZEL_JOBS is %q, not a positive whole number\n' "$jobs" >&2
-    echo "without a leading zero." >&2
-    echo "Set it to the number of cores Bazel may use, such as 8, or unset it for 8." >&2
-    exit 1
-    ;;
-esac
+if rc_unsafe "$jobs"; then
+  printf 'bazel.sh: NAMI_BAZEL_JOBS is %q, which holds %s,\n' "$jobs" "$unsafe_bytes" >&2
+  echo "which would split, end or change a word of its line in .bazelrc.local." >&2
+  echo "Set it to the number of cores Bazel may use, such as 8, or unset it for 8." >&2
+  exit 1
+fi
 mkdir -p "$cache/bazelisk" "$cache/out" "$cache/disk" "$cache/repo"
 # In the agents' sandbox $HOME and /tmp are RAM disks: a cache there builds cold every session
 # and fills memory, so it is refused, not used. The sandbox binds a directory on disk instead.
