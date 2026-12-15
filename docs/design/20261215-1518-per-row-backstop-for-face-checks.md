@@ -42,9 +42,14 @@ ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
   (`crates/solver/src/time_loop.rs`). The `#[must_use]` on `CheckedFlux` warns only when the
   whole value is dropped, not when a caller reads the flux and ignores the flag: that a new
   caller asserts the flag is a review item.
-- Tests: `crates/kernels/src/riemann.rs` shows that LLF's flag is false for each wrong bound and
-  true for right ones, and `crates/solver/src/time_loop.rs` that a false flag stops the run at
-  the row's assertion, along a row and across rows, and that true flags step as LLF does.
+- Tests: `crates/kernels/src/riemann.rs` shows that the flag that LLF returns is false for each
+  wrong bound and true for right ones. LLF returns the result of `flux_flagged`, which has no
+  `debug_assert!` on the fan, so the tests call it directly with the wrong bounds, and check on
+  right ones that LLF returns its flux and flag bit for bit. A wrong bound never reaches LLF's
+  flag in the builds that tests run in, since a `debug_assert!` fires first, so no test sees
+  `LocalLaxFriedrichs::flux` itself return false. `crates/solver/src/time_loop.rs` shows that a
+  false flag stops the run at the row's assertion, along a row and across rows, and that true
+  flags step as LLF does.
 - Review: that a new per-face check is folded into the flag, and the fold has no branch. No
   mechanical check reads that.
 
