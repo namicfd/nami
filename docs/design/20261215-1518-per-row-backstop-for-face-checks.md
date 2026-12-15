@@ -14,7 +14,7 @@ ADR-0043's Consequences say: "Per-face checks must be `debug_assert!` (ADR-0004)
 per-block backstop." That backstop checks only that values are finite. Issue #832 found that a
 wrong wave-speed bound is a finite wrong flux: in `release`, where `debug_assert!` is off, LLF's
 checks that the bounds are ordered and that its speed bounds each state's signal speed do not
-run, and the run goes on with too little dissipation. (A bound that is not finite already
+run, and the run goes on with too little dissipation. (There a bound that is not finite already
 stops the run in `math::max`, which asserts its arguments in every build.) The code owner ruled on
 issue #832, 2026-12-15, for the first option it proposed: keep these checks on in `release`,
 deferred per row, as configuration E of `docs/research/layout-prototype.md` measured. Since
@@ -45,7 +45,8 @@ ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
 - Tests: `crates/kernels/src/riemann.rs` shows that the flag of `flux_flagged`, whose result
   LLF returns, is false for each wrong bound and true for right ones. It has no `debug_assert!`
   on the fan, so the tests call it directly with the wrong bounds (with a finite speed for a
-  bound that is not finite, on which LLF stops in `math::max` first, in every build), and check
+  bound that is not finite, on which LLF returns nothing: in a checked build its
+  `debug_assert!` on the bound stops it first, and in every build `math::max` does), and check
   on one right case that LLF returns its flux and flag bit for bit. A wrong bound never reaches
   LLF's flag in the builds that tests run in, since a `debug_assert!` fires first, so no test
   sees `LocalLaxFriedrichs::flux` itself return false. `crates/solver/src/time_loop.rs` shows
