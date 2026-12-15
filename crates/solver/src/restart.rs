@@ -50,6 +50,7 @@ use std::error::Error;
 use std::path::Path;
 
 use crate::build_fields::BuildFields;
+use crate::config::echo;
 use crate::output::{self, Header, Output, OutputError};
 use crate::time_loop::StepCount;
 
@@ -160,7 +161,9 @@ pub fn open(
     let output = output::read(path)?;
     let header = &output.header;
     let refused = |reason: Reason, problem: &str, fix: &str| {
-        let message = format!("{}: {problem}; {fix}", path.display()).replace('\n', " ");
+        let shown = echo(&path.to_string_lossy());
+        let message = format!("{shown}: {problem}; {fix}");
+        assert!(!message.contains('\n'), "a restart error is one line (ADR-0041): {message}");
         RestartError { reason, message: message.into_boxed_str() }
     };
     let Ok(steps) = u32::try_from(header.steps) else {
