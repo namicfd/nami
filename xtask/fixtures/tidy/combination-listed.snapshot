@@ -1,0 +1,9 @@
+# What tidy reports on the cases of `combination-listed`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires crates/solver/src/problem.rs
+home passes crates/solver/src/problem.rs
+fires crates/solver/src/snapshot.rs combination-listed 11
+fires crates/solver/src/snapshot.rs combination-listed 18
+fires home combination-listed 18
+passes home -

@@ -437,6 +437,26 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1031",
     },
     Rule {
+        identifier: "combination-listed",
+        kind: RuleKind::Source,
+        summary: "Every `impl Combination for T` of `crates/solver/src` is in \
+                  `crates/solver/src/problem.rs`, whose `COMBINATIONS` names `T`, so that the \
+                  advection reference test runs every combination of the solver against its \
+                  row of `reference::combinations::TABLE`.",
+        detail: "Reads the `impl` blocks of the files under `crates/solver/src` at any depth, \
+                 but those of a `#[cfg(test)]` module or with a `#[cfg(test)]` of their own, \
+                 and takes as one of `Combination` an `impl` whose trait path ends in \
+                 `Combination`, however it is written (`problem::Combination`). It reads \
+                 `COMBINATIONS` as the string literals of the array, or of the reference to an \
+                 array, of a top-level constant of that name in `problem.rs`, and compares each \
+                 with the last segment of the `impl`'s type; a type that is no path is never \
+                 named. A trait renamed by `use .. as`, an `impl` that a macro generates and a \
+                 combination declared in another crate are not seen. The other direction, an \
+                 entry of `COMBINATIONS` with no type or no row, is the test's: \
+                 `crates/solver/tests/advection_reference.rs` fails it.",
+        reference: "ADR-0042, point 1",
+    },
+    Rule {
         identifier: "comment-history",
         kind: RuleKind::Source,
         summary: "No Rust comment names an issue or pull request number (`#<n>`) or a review \

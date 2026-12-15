@@ -1,0 +1,36 @@
+// path: crates/solver/src/problem.rs
+//! Every combination named in `COMBINATIONS`, a combination in test code, and an `impl` of
+//! another trait.
+
+/// The combinations of the crate.
+pub const COMBINATIONS: &[&str; 2] = &["First", "Second"];
+
+/// The first combination.
+pub struct First;
+
+impl Combination for First {
+    type System = Advection;
+}
+
+/// The second combination.
+pub struct Second;
+
+impl problem::Combination for Second {
+    type System = Advection;
+}
+
+impl Clone for Second {
+    fn clone(&self) -> Self {
+        Self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A combination that only the tests run.
+    struct Scaled;
+
+    impl super::Combination for Scaled {
+        type System = super::Advection;
+    }
+}
