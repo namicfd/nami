@@ -1186,7 +1186,7 @@ impl fmt::Display for RowChecksFailed {
             f,
             "a face failed the Riemann solver's checks in the {direction:?} sweep, row {row:?}, \
              such as a wave-speed bound below a state's signal speed; a checked build \
-             (`release-checked`) names the check and the face",
+             (`release-checked`) names the check",
         )
     }
 }

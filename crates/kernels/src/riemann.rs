@@ -3,13 +3,13 @@
 //! A Riemann solver gives the numerical flux at one face from the states on its two sides. It
 //! works in the face frame (`crate::system`), so one implementation serves faces in every
 //! direction, and it is called in a loop over a row (ADR-0043). Its checks run once per face, so
-//! they are `debug_assert!` (ADR-0004, ADR-0043), and each is also folded without a branch into
-//! the flag it returns with the flux, [`CheckedFlux::checks_pass`]. The loop over the row
-//! asserts the flags once per row, in every build (ADR-20261215-1518). A solver asserts that its
-//! flux is finite, and the update asserts it again, in every build, on the rows of fluxes it
-//! reads (`crate::update`): the pair that ADR-0004 asks for across the boundary. In release
-//! builds, where the solver's `debug_assert!`s are off, the row's assertion of the flags and the
-//! update's check of the fluxes still stop the run.
+//! they are `debug_assert!` (ADR-0004, ADR-0043), and its checks on the fan are also folded
+//! without a branch into the flag it returns with the flux, [`CheckedFlux::checks_pass`]. The
+//! loop over the row asserts the flags once per row, in every build (ADR-20261215-1518). A
+//! solver asserts that its flux is finite, and the update asserts it again, in every build, on
+//! the rows of fluxes it reads (`crate::update`): the pair that ADR-0004 asks for across the
+//! boundary. In release builds, where the solver's `debug_assert!`s are off, the row's assertion
+//! of the flags and the update's check of the fluxes still stop the run.
 //!
 //! The local Lax-Friedrichs (LLF, or Rusanov) flux is implemented once, for every system with
 //! wave-speed bounds (ADR-0037, point 2).
@@ -381,7 +381,7 @@ mod tests {
 
     // Goal: the positive space of the flag. Bounds that reach both states' signal speeds
     // exactly, or exceed them, give true, and so does LLF's own flag on advection's exact
-    // bounds and on the bounds of `a_speed_at_or_above_the_bound_is_accepted`.
+    // bounds and on the wider bounds of `a_speed_at_or_above_the_bound_is_accepted`.
     #[test]
     fn the_flag_is_true_for_right_bounds() {
         let level = Face { left: 1.0, right: 1.0 };
