@@ -1435,9 +1435,10 @@ fn assert_tests_get_the_pinned_tools(source: &str) {
         ("    pinned = _pinned_test_tools(name)\n", 1),
         ("    test_env = pinned.env or test_env\n", 1),
         ("env = test_env,\n", 2),
-        ("env = pinned.env or {},\n", 1),
+        ("env = (pinned.env or {}) | binary,\n", 1),
         ("needs = pinned.needs,\n", 3),
-        ("data = pinned.data,\n", 3),
+        ("data = pinned.data,\n", 2),
+        ("data = pinned.data + ([\":\" + name] if has_bin else []),\n", 1),
         ("toolchains = pinned.toolchains,\n", 3),
         ("args = [\"--path\", path] + needs + [\"--\", ", 1),
     ];

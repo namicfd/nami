@@ -732,38 +732,51 @@ fn numerical_changes_need_numerics_verifier() {
 }
 
 // Goal: the model reviews only an open, non-draft PR at the run's head, from this repository,
-// by the agents' app or a code owner; everything else is `none`: another app or user, a
-// look-alike user named like an app, the CI app on any branch, a draft, a fork, a closed PR, a
-// head that moved on and a base that is not main.
+// by the agents' app or a code owner; everything else is `none`, with its own reason: another
+// app or user, a look-alike user named like an app, an app named like a code owner, the CI app
+// on any branch, a draft, a fork, a closed PR, a head that moved on and a base that is not
+// main. A pull request that GitHub cannot read is an error.
 #[test]
 fn only_trusted_authors_are_reviewed() {
     let selected = |pull: PullFacts| select(&fake(pull, vec![]), &owners(), 1, HEAD).unwrap();
     assert_eq!(selected(pull("nami-agent[bot]", Account::App, "task/x")), Selection::Model);
     assert_eq!(selected(pull("owner", Account::User, "fix")), Selection::Model);
+    let untrusted = "only pull requests by nami-agent[bot] or a code owner are reviewed";
     let mut cases = vec![
-        pull("nami-ci[bot]", Account::App, "bot/passes"),
-        pull("someone", Account::User, "fix"),
-        pull("nami-agent[bot]", Account::User, "fix"),
-        pull("other[bot]", Account::App, "fix"),
-        pull("nami-ci[bot]", Account::App, "other"),
-        pull("nami-ci[bot]", Account::User, "bot/passes"),
+        (pull("nami-ci[bot]", Account::App, "bot/passes"), untrusted),
+        (pull("someone", Account::User, "fix"), untrusted),
+        (pull("nami-agent[bot]", Account::User, "fix"), untrusted),
+        (pull("other[bot]", Account::App, "fix"), untrusted),
+        (pull("nami-ci[bot]", Account::App, "other"), untrusted),
+        (pull("nami-ci[bot]", Account::User, "bot/passes"), untrusted),
+        // An app whose login is a code owner's is not that code owner.
+        (pull("owner", Account::App, "fix"), untrusted),
     ];
-    let mut draft = pull("nami-agent[bot]", Account::App, "fix");
+    let agents = || pull("nami-agent[bot]", Account::App, "fix");
+    let mut draft = agents();
     draft.is_draft = true;
-    let mut fork = pull("nami-agent[bot]", Account::App, "fix");
+    let mut fork = agents();
     fork.head_repository = Some("fork/n".to_owned());
-    let mut closed = pull("nami-agent[bot]", Account::App, "fix");
+    let mut closed = agents();
     closed.is_open = false;
-    let mut moved = pull("nami-agent[bot]", Account::App, "fix");
+    let mut moved = agents();
     moved.head_sha = "1".repeat(40);
-    let mut other_base = pull("nami-agent[bot]", Account::App, "fix");
+    let mut other_base = agents();
     other_base.base_ref = "release".to_owned();
-    cases.extend([draft, fork, closed, moved, other_base]);
-    for case in cases {
+    cases.extend([
+        (draft, "drafts are not reviewed"),
+        (fork, "the branch is not in this repository"),
+        (closed, "the pull request is closed"),
+        (moved, "the head moved on; the newer head's run reviews it"),
+        (other_base, "only pull requests into main are reviewed"),
+    ]);
+    for (case, reason) in cases {
         let author = case.author.clone();
-        assert!(matches!(selected(case), Selection::None(_)), "{author}");
+        assert_eq!(selected(case), Selection::None(reason.to_owned()), "{author}");
     }
     assert!(Selection::Model.output().starts_with("kind=ai\nreason="));
+    let unknown = Fake { number: Some(2), ..fake(agents(), vec![]) };
+    assert!(select(&unknown, &owners(), 1, HEAD).is_err(), "a pull GitHub cannot read is an error");
 }
 
 // Goal: nothing blocking and no open thread approves; a blocking finding comments with a

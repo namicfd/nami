@@ -8,9 +8,10 @@
 //! branch on the remote, with its holder and time from its claim commit.
 //!
 //! Each git command's arguments, and the reading of what it prints, are functions of their own
-//! that run no program, tested here: this package's own tests run with an empty `PATH`. What
-//! runs git, `git` and the functions that call it, is tested through xtask's tests
-//! (`xtask/tests/task_claims.rs`), which get the pinned git under Bazel.
+//! that run no program. What runs git takes the git program in a [`Checkout`]: xtask passes
+//! the `git` on `PATH`, and is tested with it (`xtask/tests/task_claims.rs`), which gets the
+//! pinned git under Bazel; this package's own tests, which run with an empty `PATH`, pass a
+//! stand-in for git by its path (`tests/claims_git.rs`).
 
 use std::fmt;
 use std::path::Path;
@@ -27,6 +28,15 @@ pub const MAIN_REF: &str = "refs/nami/main";
 
 /// How many commits below a branch's tip the claim commit is looked for.
 const SEARCH_DEPTH: u32 = 1000;
+
+/// A checkout, and the git program that runs there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Checkout<'path> {
+    /// The git program: a name that `PATH` finds, such as `git`, or a path.
+    pub git: &'path Path,
+    /// The checkout's root, where git runs.
+    pub root: &'path Path,
+}
 
 /// The subject of the claim commit of `task`.
 #[must_use]
@@ -119,9 +129,9 @@ fn heads_listed(listing: &str) -> Heads {
 
 /// The task IDs and tips of the remote's claim branches, and the tip of its `main`, from one
 /// `git ls-remote`.
-fn remote_heads(root: &Path, remote: &str) -> Result<Heads, ClaimError> {
+fn remote_heads(checkout: Checkout<'_>, remote: &str) -> Result<Heads, ClaimError> {
     let arguments = heads_arguments(remote);
-    let listing = git(root, &arguments)?;
+    let listing = git(checkout, &arguments)?;
     Ok(heads_listed(&listing))
 }
 
@@ -146,9 +156,9 @@ fn fetch_arguments(remote: &str, refs: Refs) -> Vec<String> {
 /// # Errors
 ///
 /// Returns the git error if the remote cannot be reached.
-pub fn fetch(root: &Path, remote: &str, refs: Refs) -> Result<(), ClaimError> {
+pub fn fetch(checkout: Checkout<'_>, remote: &str, refs: Refs) -> Result<(), ClaimError> {
     let arguments = fetch_arguments(remote, refs);
-    let _: String = git(root, &arguments)?;
+    let _: String = git(checkout, &arguments)?;
     Ok(())
 }
 
@@ -172,12 +182,12 @@ fn by_task(mut claims: Vec<Claim>) -> Vec<Claim> {
 /// # Errors
 ///
 /// Returns the git error if the remote cannot be reached or a commit cannot be read.
-pub fn list(root: &Path, remote: &str) -> Result<Claims, ClaimError> {
-    let (tips, main) = remote_heads(root, remote)?;
-    fetch(root, remote, refs_for(main.as_deref()))?;
+pub fn list(checkout: Checkout<'_>, remote: &str) -> Result<Claims, ClaimError> {
+    let (tips, main) = remote_heads(checkout, remote)?;
+    fetch(checkout, remote, refs_for(main.as_deref()))?;
     let mut claims = Vec::with_capacity(tips.len());
     for (task, tip) in tips {
-        claims.push(read_claim(root, &task, &tip, main.as_deref())?);
+        claims.push(read_claim(checkout, &task, &tip, main.as_deref())?);
     }
     Ok(Claims { claims: by_task(claims), main })
 }
@@ -236,16 +246,16 @@ fn unclaimed(line: &str) -> (String, String, String) {
 ///
 /// Returns the git error if a commit cannot be read.
 pub fn read_claim(
-    root: &Path,
+    checkout: Checkout<'_>,
     task: &str,
     tip: &str,
     main: Option<&str>,
 ) -> Result<Claim, ClaimError> {
-    let log = git(root, &log_arguments(tip, main))?;
+    let log = git(checkout, &log_arguments(tip, main))?;
     let (claimed_at, age, holder) = if let Some(record) = claim_in_log(&log, task) {
         record
     } else {
-        unclaimed(&git(root, &tip_arguments(tip))?)
+        unclaimed(&git(checkout, &tip_arguments(tip))?)
     };
     assert!(!claimed_at.is_empty(), "every commit has a committer time");
     Ok(Claim { task: task.to_owned(), holder, claimed_at, age, tip: tip.to_owned() })
@@ -265,13 +275,13 @@ fn utf8(stdout: Vec<u8>) -> Result<String, ClaimError> {
     String::from_utf8(stdout).map_err(|_| ClaimError::Git("git printed invalid UTF-8".to_owned()))
 }
 
-/// Runs `git <arguments>` in `root`, with no input, and returns its stdout, or its stderr as
-/// the error.
-fn git(root: &Path, arguments: &[String]) -> Result<String, ClaimError> {
+/// Runs `checkout`'s git with `arguments` in its root, with no input, and returns its stdout, or
+/// its stderr as the error.
+fn git(checkout: Checkout<'_>, arguments: &[String]) -> Result<String, ClaimError> {
     assert!(!arguments.is_empty(), "git runs a subcommand");
-    let output = Command::new("git")
+    let output = Command::new(checkout.git)
         .args(arguments)
-        .current_dir(root)
+        .current_dir(checkout.root)
         .stdin(Stdio::null())
         .output()
         .map_err(|error| ClaimError::Git(error.to_string()))?;

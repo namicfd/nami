@@ -4,6 +4,8 @@
 //! The comparisons are of bits, never of values within a tolerance: a scheme whose answer
 //! depends on the run, the direction or the axis by even one rounding fails.
 
+use base::index::CellCount;
+
 use super::{Case, Check, Failure, Run, describe, each_run, run};
 use crate::contract::{Axis, Courant, Problem, Scheme};
 
@@ -62,15 +64,21 @@ pub(super) fn mirror_symmetry<S: Scheme>(cases: &[Case]) -> Result<(), Failure> 
 }
 
 /// The problem along y and along z gives the averages and steps of the problem along x, bitwise.
+///
+/// Each of the three runs must also lie along its problem's axis, N cells along it and one along
+/// each other axis, as the scheme reports them: else a scheme that ignored the axis and always
+/// ran along x would pass, its three runs being one run.
 pub(super) fn rotation<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the rotation check runs at least one case");
     each_run(cases, |case, problem| {
         let along_x = run::<S>(&problem, case.end_time(), Check::Rotation, case.label())?;
+        lies_along(&along_x, &problem, &describe(&problem, case.label()))?;
         for axis in [Axis::AlongY, Axis::AlongZ] {
             let rotated =
                 Problem::new(axis, problem.speed(), Courant(problem.courant()), problem.initial());
             let along = run::<S>(&rotated, case.end_time(), Check::Rotation, case.label())?;
             let context = describe(&rotated, case.label());
+            lies_along(&along, &rotated, &context)?;
             compare(&along_x, &along.averages, Comparison::Same).map_err(|difference| Failure {
                 check: Check::Rotation,
                 message: format!("{context}: differs from the run along x, {difference}"),
@@ -79,6 +87,28 @@ pub(super) fn rotation<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
         }
         Ok(())
     })
+}
+
+/// The scheme of `run` reported the cells of `problem`: N along its axis, one along each other.
+fn lies_along(run: &Run, problem: &Problem<'_>, context: &str) -> Result<(), Failure> {
+    assert!(!context.is_empty(), "a failure names its run");
+    let kept = CellCount::from_usize(run.averages.len());
+    assert_eq!(kept, problem.cells(), "the run keeps its cells");
+    let mismatch = Axis::ALL.into_iter().zip(run.cells).find(|(axis, cells)| {
+        let expected = if *axis == problem.axis() { problem.cells() } else { CellCount::new(1) };
+        *cells != expected
+    });
+    match mismatch {
+        None => Ok(()),
+        Some((axis, cells)) => Err(Failure {
+            check: Check::Rotation,
+            message: format!(
+                "{context}: the scheme reports {} cells along {axis}, so it does not run along {}",
+                cells.value(),
+                problem.axis(),
+            ),
+        }),
+    }
 }
 
 /// How a run's averages map onto another's.

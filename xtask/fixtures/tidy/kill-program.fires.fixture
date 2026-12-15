@@ -1,0 +1,62 @@
+// path: xtask/tests/example.rs
+//! A test that kills processes by running the `kill` program.
+
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::process::{Command, ExitStatus};
+use std::process::Command as Cmd;
+
+/// The program, held in a constant.
+const KILL: &str = "kill";
+
+/// The signal that ends a stand-in. Its documentation ends in an attribute whose whole text is
+/// the program's name, as the lexer writes a doc comment line `///kill`.
+#[doc = "kill"]
+const SIGNAL: &str = "-KILL";
+
+/// Runs `program` with `arguments`: a helper that hides which program it runs.
+fn run(program: &str, arguments: &[&str]) -> io::Result<ExitStatus> {
+    assert!(!program.is_empty(), "a program is named");
+    assert!(arguments.len() < 8, "a few arguments");
+    Command::new(program).args(arguments).status()
+}
+
+// Goal: the literal `kill` is reported wherever it stands: given to `Command::new` plain, raw,
+// through the full path to `Command`, split across lines, or wrapped in a call or a macro;
+// given to a helper, held in a constant, given to an alias of `Command`, given to another
+// program, as bytes, in a doc attribute, and in a macro's argument with or without `#[..]`.
+#[test]
+fn kills_by_program() {
+    let status = Command::new("kill").arg("-0").arg("1").status().expect("kill runs");
+    assert!(status.success(), "the program succeeds");
+    let full = std::process::Command::new(r"kill").arg("-0").arg("1").status().expect("it runs");
+    assert!(full.success(), "the program succeeds");
+    let mut group = Command::new(
+        "kill",
+    );
+    assert!(group.args(["-KILL", "-1"]).status().is_ok(), "the program ran");
+    let owned = Command::new(String::from("kill")).arg("-0").arg("1").status();
+    assert!(owned.is_ok(), "the owned program ran");
+    let os = Command::new(OsStr::new("kill")).arg("-0").arg("1").status();
+    assert!(os.is_ok(), "the OS string program ran");
+    let os_owned = Command::new(OsString::from("kill")).arg("-0").arg("1").status();
+    assert!(os_owned.is_ok(), "the owned OS string program ran");
+    let path = Command::new(Path::new("kill")).arg("-0").arg("1").status();
+    assert!(path.is_ok(), "the path program ran");
+    let formatted = Command::new(format!("kill")).arg("-0").arg("1").status();
+    assert!(formatted.is_ok(), "the formatted program ran");
+    assert!(run("kill", &["-0", "1"]).is_ok(), "the helper ran the program");
+    assert!(Command::new(KILL).arg("-0").arg("1").status().is_ok(), "the constant ran");
+    assert!(Cmd::new("kill").arg("-0").arg("1").status().is_ok(), "the alias ran");
+    let through_env = Command::new("/usr/bin/env").arg("kill").arg("-0").arg("1").status();
+    assert!(through_env.is_ok(), "env ran the program");
+    let bytes = Command::new(OsStr::from_bytes(b"kill")).arg("-0").arg("1").status();
+    assert!(bytes.is_ok(), "the program named by bytes ran");
+    let named = launch!(doc = "kill");
+    assert!(named.is_ok(), "a macro's argument that looks like a doc attribute names it");
+    let documented = launch!(#[doc = "kill"]);
+    assert!(documented.is_ok(), "a macro's doc attribute names it");
+    assert!(!SIGNAL.is_empty(), "the signal is set");
+}

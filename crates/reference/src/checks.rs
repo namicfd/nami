@@ -31,6 +31,8 @@ mod symmetry;
 
 use core::fmt;
 
+use base::index::CellCount;
+
 use crate::advection;
 use crate::contract::{Axis, Boundary, Courant, Initial, Problem, Properties, Scheme};
 use crate::thresholds::COURANT_NUMBER;
@@ -56,7 +58,8 @@ pub enum Check {
     /// The problem reflected about x = ½, with the speed reversed, gives the reflected averages,
     /// bitwise.
     MirrorSymmetry,
-    /// The problem along x, y and z gives the same averages, bitwise.
+    /// The problem along x, y and z gives the same averages, bitwise, on a scheme that reports
+    /// its N cells along the problem's axis and one along each other axis.
     Rotation,
     /// No average leaves the range of the initial data by more than round-off.
     MaximumPrinciple,
@@ -334,6 +337,8 @@ pub fn run_checks<S: Scheme>(checks: &[Check], cases: &[Case]) -> Report {
 pub(crate) struct Run {
     /// The cell averages at the end time, cell i at position i.
     pub(crate) averages: Box<[f64]>,
+    /// The cells along x, y and z that the scheme reported, in the order of [`Axis::ALL`].
+    pub(crate) cells: [CellCount; 3],
     /// The number of steps the scheme took.
     pub(crate) steps: u32,
     /// The scheme's wave-speed bound in its last step.
@@ -375,7 +380,8 @@ pub(crate) fn run<S: Scheme>(
             message: format!("{context}, in {check}: the wave-speed bound is {wave_speed}"),
         });
     }
-    Ok(Run { averages, steps: scheme.steps(), wave_speed })
+    let cells = Axis::ALL.map(|axis| scheme.cells_along(axis));
+    Ok(Run { averages, cells, steps: scheme.steps(), wave_speed })
 }
 
 /// The run in an `ERROR` line: the case, the resolution, the speed and the axis.

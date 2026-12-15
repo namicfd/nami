@@ -179,6 +179,18 @@ New in M0:
   unwritten ghost cell is NaN in checked builds (`m0-block`), so a scheme that reads one fails
   "finite first". Together these replace the old invariant test
   `ghost_cells_are_written_before_they_are_read`.
+- **Translation invariance, bitwise:** the second periodic-boundary check. The pulse on
+  [−0.075, 0.075), run across x = 0, and the same data rotated by N/2 cells into the middle of
+  the period must end bitwise N/2 cells apart, for N = 32, 64, 128 and both signs of a. It
+  catches a wrong wrap too small for the periodic check: one shared flux at x = 0 that reads
+  the upwind cell one too far conserves mass, and as measured passes the periodic check's
+  ratio ½ (0.48, 0.31 and 0.21 of the initial distance) and its moved-correctly ceiling (it
+  fails the smooth profile's error ceiling, which is not a boundary check). Periodic
+  boundaries select both checks (`reference::checks::boundary_checks`). The check puts a
+  requirement on the solver: every cell's update is the same arithmetic on the same values,
+  wherever the cell lies, so a cyclic shift of the data shifts the result bitwise. M0 has one
+  uniform block; a later plan with several blocks or refinement revisits the requirement, as
+  M5's plan revisits rotation for constrained transport (ADR-0042, point 4).
 - **Self-tests in `reference`.** Each check has a bad scheme that fails it and a scheme that
   passes it, so a check that does nothing or always fails is caught:
 
@@ -193,6 +205,7 @@ New in M0:
   | large-step (half the required steps) | step count | |
   | non-monotone (overshoots at the pulse) | maximum principle | |
   | wrong wrap (zero-gradient ghosts) | periodic boundaries | |
+  | off-by-one wrap (the shared flux at x = 0 reads one cell too far) | translation invariance | |
   | underestimated speed (reports \|a\|/2) | wave-speed bound | |
   | half speed, reversed | moved correctly | |
   | twice the diffusion | error ceiling | |
@@ -383,8 +396,8 @@ The generic checks:
 - the maximum principle;
 - the wave-speed bound.
 
-Boundary checks compare with an exact solution, so the periodic check and the mapping from
-declared boundary types to boundary checks are both in `m0-reference-advection`, which also owns
+The periodic check compares with an exact solution, so the boundary checks and the mapping from
+declared boundary types to boundary checks are all in `m0-reference-advection`, which also owns
 `crates/reference/src/checks` after this task.
 
 Prove the suite with the bad schemes of "How the references plug in", written inside
@@ -403,18 +416,21 @@ advection checks:
   1.5 × t D ‖u₀″‖₁;
 - periodic boundaries: the pulse on [−0.075, 0.075) advanced by t = 0.3, against its exact
   periodic shift, by the moved-correctly ratio;
+- translation invariance: the same pulse, and the same data rotated by N/2 cells, end bitwise
+  N/2 cells apart;
 - the mapping from declared boundary types to boundary checks, in `reference::checks`: an
   exhaustive `match` over `Boundary`, so a new variant does not compile without a check, and
-  periodic boundaries select the periodic check;
+  periodic boundaries select the periodic check and translation invariance;
 - `check_advection(properties)`, which runs everything the properties imply.
 
 `reference` uses arithmetic and the derived constants of `thresholds.rs` only, with neither
 `libm` nor `kernels::math` (see "How the references plug in"). The self-tests: half speed,
 reversed direction and double diffusion fail; the wrong-wrap scheme fails, and the test asserts
 that the failure comes from the periodic check (the scheme also breaks conservation and order);
-the checks selected for properties that declare periodic boundaries include the periodic check,
-and those for the same properties without it do not, asserted on the selected set rather than
-on a run, since M0 has no other boundary type; the known-order scheme passes the order check
+the off-by-one wrap fails translation invariance; the checks selected for properties that
+declare periodic boundaries include both periodic-boundary checks, and those for the same
+properties without periodic boundaries do not, asserted on the selected set rather than on a
+run, since M0 has no other boundary type; the known-order scheme passes the order check
 with q = ½ and fails it with q = 0.6; the exact scheme passes every check except its two
 exemptions. Written by a reference session.
 
@@ -516,15 +532,22 @@ are allocated at init, and writing a step does not allocate.
 - `solver::problem`: the `Problem` trait (initial conditions; user boundaries and sources later),
   and the combination type that names the extension points (ADR-0037).
 - `solver::time_loop`:
-  - `Solver::init`, which validates, allocates every pool and register and sets the initial
-    conditions;
-  - `step`, which runs the integrator table over the phases of ADR-0038: ghost fill, fluxes per
-    active direction, update, then the per-block backstop;
+  - `Solver::init`, which validates, allocates every pool and register, sets the initial
+    conditions and runs the per-block backstop on them;
+  - `step`, which first runs the per-block backstop on the state it reads, takes the CFL time
+    step from it, then runs the integrator table over the phases of ADR-0038: per stage, ghost
+    fill, fluxes per active direction, then the register combination and update, each phase
+    over every block before the next phase starts;
   - the CFL time step, with the last step shortened to end exactly.
-- The per-block backstop is the only check on the state that stays on in release builds
-  (ADR-0004), so it has its own test: a block with one non-finite cell makes the step fail with
-  a message that names the block. The test also runs in the `release-checked` profile, which
-  `just check-full` uses.
+- The kernels assert, in release builds too, that every row they write is finite: the
+  reconstruction, the register combination and the update. So a value that a step makes
+  non-finite stops the run with a panic, and no backstop runs after the stages. The per-block
+  backstop checks the state that comes from outside a step: the initial conditions, and before
+  each step the state that a restart or a test may have set. It turns a value that is not finite
+  into an `InitError` or a `StepError` that names the block. It has its own test: a block with
+  one non-finite cell makes the step fail with a message that names the block, and initial
+  conditions with one make init fail. The test also runs in the `release-checked` profile, which
+  `just check-full` uses. The module doc of `crates/solver/src/time_loop.rs` gives the details.
 
 ### m0-cli
 
@@ -539,6 +562,13 @@ that drive the commands in process.
 build fields with the running build and refuses on any difference that affects bits.
 `--allow-different-build` overrides, and the output records it. Test: a run that stops at a
 checkpoint and restarts gives the same bits as one that does not stop.
+
+This task owns `crates/solver/src/output.rs` and `crates/solver/src/time_loop.rs` as well:
+recording `--allow-different-build` needs a header field, and restoring a checkpoint sets the
+solver's time, step count and state. Issue #553, which `m0-output` left open, was done in this
+task: each `block` line of the output header gives the global index of the block's first
+interior cell along x, y and z, so `FORMAT_VERSION` is 2. Whether `determinism-hash` hashes the interior cells in
+global order or the raw bits is left to that task.
 
 ### m0-wire-references
 

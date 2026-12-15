@@ -252,7 +252,8 @@ fn line_comments(text: &str) -> Vec<LineComment<'_>> {
     let mut comments = Vec::new();
     let (mut state, mut line, mut line_has_code, mut resume) = (Lexer::Code, 1, false, 0);
     for (index, &byte) in bytes.iter().enumerate() {
-        if index.checked_sub(1).and_then(|previous| bytes.get(previous)) == Some(&b'\n') {
+        // A newline ends its line: no comment starts at it, and it is no code.
+        if byte == b'\n' {
             (line, line_has_code) = (line + 1, false);
         }
         // No delimiter is inside a multi-byte character, so only character starts are read.
@@ -325,7 +326,9 @@ fn code_step(text: &str, index: usize) -> (Lexer, usize) {
     if rest.starts_with('"') {
         return (Lexer::Quoted(false), index);
     }
-    let raw_start = text[..index].strip_suffix(['b', 'c']).map_or(!follows_word, |before| {
+    let before_raw = &text[..index];
+    let prefixed = before_raw.strip_suffix('b').or_else(|| before_raw.strip_suffix('c'));
+    let raw_start = prefixed.map_or(!follows_word, |before| {
         !before.ends_with(|previous: char| previous.is_alphanumeric() || previous == '_')
     });
     if let Some(after) = rest.strip_prefix('r')
@@ -414,50 +417,30 @@ fn block_prose(block: &[LineComment<'_>]) -> (String, Vec<(usize, u32)>) {
 }
 
 /// For each line of a doc comment `block`, whether it belongs to a fenced code block, its two
-/// fence lines included. A fence closes at a line of the same character, at least as long, with
-/// nothing after it. A fence that nothing closes is plain text, as an unpaired backtick is, so it
-/// hides no line after it. A `//` comment is no Markdown, so none of its lines is fenced.
+/// fence lines included, as rustdoc reads the block's Markdown (`tokens::fenced_code_lines`): a
+/// fence in a block quote, a list item or a footnote definition counts too, and one in an HTML
+/// block does not: its lines are raw HTML, which is prose here. A fence closes at a
+/// line of the same character, at least as long, with nothing after it. A fence that nothing
+/// closes is plain text, as an unpaired backtick is, so it hides no line after it. A `//`
+/// comment is no Markdown, so none of its lines is fenced.
 fn fenced_lines(block: &[LineComment<'_>]) -> Vec<bool> {
-    let mut fenced = vec![false; block.len()];
     if block.first().is_none_or(|comment| comment.marker == "//") {
-        return fenced;
+        return vec![false; block.len()];
     }
-    let mut resume = 0;
-    for (index, comment) in block.iter().enumerate() {
-        let Some((open, length)) = fence_run(comment.content.trim()).filter(|_| index >= resume)
-        else {
-            continue;
-        };
-        let mut later = block.iter().enumerate().skip(index + 1);
-        let closer = later.find(|(_, below)| {
-            let content = below.content.trim();
-            fence_run(content).is_some_and(|(close, count)| {
-                close == open && count >= length && content[count..].trim().is_empty()
-            })
-        });
-        if let Some((close, _)) = closer {
-            fenced.get_mut(index..=close).expect("the fence lies in the block").fill(true);
-            resume = close + 1;
-        }
-    }
-    let previous = [false].iter().chain(&fenced);
-    let mut lines = block.iter().zip(&fenced).zip(previous);
-    let opened = lines.all(|((comment, &opens), &before)| {
-        !opens || before || fence_run(comment.content.trim()).is_some()
-    });
-    assert!(opened, "every fenced run starts at a fence line");
+    let file_line = |comment: &LineComment<'_>| {
+        usize::try_from(comment.line).expect("a line number fits in usize")
+    };
+    let comment: Vec<(usize, String)> =
+        block.iter().map(|line| (file_line(line), line.content.to_owned())).collect();
+    let blocks = super::tokens::fenced_code_lines(&comment);
+    let fenced: Vec<bool> = block
+        .iter()
+        .map(|line| blocks.iter().any(|lines| lines.contains(&file_line(line))))
+        .collect();
+    let fence_lines = blocks.iter().map(|lines| lines.end() - lines.start() + 1).sum::<usize>();
+    let count = fenced.iter().filter(|&&is_code| is_code).count();
+    assert_eq!(count, fence_lines, "each fenced line is a line of the block, fenced once");
     fenced
-}
-
-/// The fence that `content` opens or closes, as its character and length: a run of at least
-/// three backticks with no backtick after it, or of at least three tildes, as in Markdown.
-fn fence_run(content: &str) -> Option<(char, usize)> {
-    let opening = ["```", "~~~"].into_iter().find(|&opening| content.starts_with(opening))?;
-    let fence = opening.chars().next().expect("a fence has a character");
-    let count = content.len() - content.trim_start_matches(fence).len();
-    assert!(count >= 3, "a fence is at least three characters long");
-    let is_fence = fence == '~' || !content[count..].contains('`');
-    is_fence.then_some((fence, count))
 }
 
 /// `prose` with every code span, its backticks included, turned into one space per byte, so
@@ -517,7 +500,7 @@ fn history_offsets(prose: &str) -> Vec<usize> {
 fn starts_with_round(text: &str) -> bool {
     let Some(tail) = text.get(..5).filter(|head| head.eq_ignore_ascii_case("round")).map(|_| {
         let tail = &text[5..];
-        tail.strip_prefix(['s', 'S']).unwrap_or(tail)
+        tail.strip_prefix(|letter: char| letter.eq_ignore_ascii_case(&'s')).unwrap_or(tail)
     }) else {
         return false;
     };
@@ -1029,8 +1012,7 @@ fn yaml_code(text: &str) -> &str {
     let mut end = text.len();
     for (position, character) in text.char_indices() {
         let before = text.get(..position).unwrap_or_default().trim_end();
-        // #[gamma::skip(collection.reverse_array, reason = "a set of characters has no order")]
-        let opens = before.is_empty() || before.ends_with([':', '-', '[', '{', ',']);
+        let opens = before.is_empty() || before.ends_with(|last: char| ":-[{,".contains(last));
         let doubled = text.get(position + 1..).is_some_and(|rest| rest.starts_with('\''));
         match quote {
             Some(_) if escaped => {
@@ -1411,6 +1393,7 @@ fn pr_head_read(code: &str) -> Option<String> {
     if let Some(head) = heads.iter().find(|&&head| lower.contains(head)) {
         return Some((*head).to_owned());
     }
+    // In order, so that a binary search finds a field.
     let run_fields = [
         "conclusion",
         "event",
@@ -1422,6 +1405,7 @@ fn pr_head_read(code: &str) -> Option<String> {
         "status",
         "workflow_id",
     ];
+    assert!(run_fields.is_sorted(), "the run's metadata fields are in order");
     let name = |text: &str| {
         let end = text
             .find(|character: char| !character.is_ascii_alphanumeric() && character != '_')
@@ -1436,7 +1420,7 @@ fn pr_head_read(code: &str) -> Option<String> {
         }
         let rest = after.get(object.len() + 1..).unwrap_or_default();
         let field = rest.strip_prefix('.').map_or_else(String::new, name);
-        if object == "workflow_run" && !run_fields.contains(&field.as_str()) {
+        if object == "workflow_run" && run_fields.binary_search(&field.as_str()).is_err() {
             return Some(
                 format!("github.event.workflow_run.{field}").trim_end_matches('.').to_owned(),
             );
@@ -1676,44 +1660,65 @@ fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<
 /// What is wrong with a step that mints the CI app's token, from its `script` and the keys of
 /// its `env:`, or `None`. The step sets `NAMI_AGENT_APP: ci`, runs one allowed `cargo xtask`
 /// command with the permissions allowed for it, and runs no program but the mint, `rm`,
-/// `export`, `trap` and `echo`.
+/// `export`, `trap` and `echo`. The allowed command is read from all of the step's words, and
+/// must be the only `cargo xtask` command named there; besides, the step must run one `cargo`
+/// program, as [`script_commands`] finds them, also inside `$(..)` and backticks, and the
+/// commands of its `cargo xtask` programs, read from the words that follow each, must be the
+/// allowed one alone. So the step's one cargo program has `xtask` as its second word and runs the
+/// allowed command, not a program that names it only in an `echo` beside it or in its own
+/// arguments.
 fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<String> {
     let allowed = [("queue failed", r#"{"issues":"write"}"#)];
     let value = |key: &str| vars.iter().find(|entry| entry.key == key).map(|entry| entry.value);
     let words: Vec<&str> = script.iter().flat_map(|line| line.split_whitespace()).collect();
     let commands = xtask_commands(&words);
-    let permissions = value("NAMI_AGENT_PERMISSIONS");
-    let is_allowed = allowed
+    let run = script_commands(script);
+    let programs: Vec<&String> = run.iter().map(|(program, _)| program).collect();
+    let cargo: Vec<&Vec<String>> =
+        run.iter().filter(|(program, _)| program == "cargo").map(|(_, rest)| rest).collect();
+    let run_commands: Vec<String> = cargo
         .iter()
-        .any(|&(command, narrowed)| commands == [command] && permissions == Some(narrowed));
-    let programs = script_programs(script);
+        .filter_map(|rest| rest.split_first().filter(|(first, _)| first.as_str() == "xtask"))
+        .map(|(_, arguments)| xtask_command(arguments.iter().map(String::as_str)))
+        .collect();
+    let permissions = value("NAMI_AGENT_PERMISSIONS");
+    // One command, named once and run once, with the permissions allowed for it.
+    let is_allowed = match (commands.as_slice(), permissions) {
+        ([command], Some(narrowed)) => {
+            run_commands == commands && allowed.contains(&(command.as_str(), narrowed))
+        }
+        _ => false,
+    };
     // `xtask/agent-token.sh` is accepted beside the mint: no file has that path, so a step that
     // runs it fails at run time (ADR-20261206-1451, point 5).
     let harmless =
         ["target/debug/agent-token", "xtask/agent-token.sh", "rm", "export", "trap", "echo"];
-    let others: Vec<&String> = programs
+    let others: Vec<&&String> = programs
         .iter()
         .filter(|program| !harmless.contains(&program.as_str()))
         .filter(|program| program.as_str() != "cargo")
         .collect();
     let cargo_runs = programs.iter().filter(|program| program.as_str() == "cargo").count();
-    let clients = ["gh", "curl", "wget"];
+    // A word that is a client's name, or names one after its last `(`, `=`, backtick, `;`, `|`,
+    // `&` or `/`, even where no command starts, as in a comment or an argument.
     let calls_client = words.iter().any(|word| {
-        let last = word.rsplit(['(', '=', '`', ';', '|', '&', '/']).next();
-        last.is_some_and(|name| clients.contains(&name))
+        let last = word.rsplit(|character: char| "(=`;|&/".contains(character)).next();
+        last.is_some_and(|name| name == "gh" || name == "curl" || name == "wget")
     });
     let lines = token_line_problems(script);
     let fine = value("NAMI_AGENT_APP") == Some("ci") && is_allowed && others.is_empty();
     assert!(commands.len() <= words.len(), "each command takes words");
     assert!(others.len() <= programs.len(), "the others are programs");
+    assert!(run_commands.len() <= cargo_runs, "the `cargo xtask` commands are cargo programs");
     (!fine || cargo_runs != 1 || calls_client || !lines.is_empty()).then(|| {
         format!(
             "the CI app's token goes to one allowed command only: set `NAMI_AGENT_APP: ci` in \
              this step's `env:`, run one of {allowed:?} as `cargo xtask <command>` with \
              `NAMI_AGENT_PERMISSIONS` set to its value, and no program but {harmless:?} beside \
              it, with no redirect, `trap` only as `trap 'rm -f <file>' <signals>` and `export` \
-             only of the token; found the commands {commands:?} with {permissions:?}, the \
-             programs {others:?}, and {lines:?} (ADR-0023, one app per role)"
+             only of the token; found the commands {commands:?}, run as {run_commands:?} by \
+             {cargo_runs} cargo programs, with {permissions:?}, the programs {others:?}, and \
+             {lines:?} (ADR-0023, one app per role)"
         )
     })
 }
@@ -1730,19 +1735,19 @@ fn token_line_problems(script: &[&str]) -> Vec<String> {
         value.starts_with("$(").then_some(name)
     });
     let mut problems = Vec::new();
-    let mut commands = 0_usize;
     for &line in &lines {
-        if line.contains(['>', '<']) {
+        let before = problems.len();
+        if line.contains('>') || line.contains('<') {
             problems.push(format!("a redirect in `{line}`"));
         }
-        for command in command_segments(line) {
-            commands += 1;
-            if let Some(problem) = builtin_problem(&command, token) {
+        let commands = command_segments(line);
+        for command in &commands {
+            if let Some(problem) = builtin_problem(command, token) {
                 problems.push(format!("{problem} in `{command}`"));
             }
         }
+        assert!(problems.len() <= before + 1 + commands.len(), "a redirect, a problem per command");
     }
-    assert!(problems.len() <= lines.len() + commands, "a redirect per line, a problem per command");
     assert!(lines.len() <= script.len(), "the lines are the script's");
     problems
 }
@@ -1813,17 +1818,30 @@ fn builtin_problem(command: &str, token: Option<&str>) -> Option<&'static str> {
     found
 }
 
-/// The programs that the shell `script` runs: the first word of each command that is not a
-/// variable assignment, also inside `$(..)` and backticks. A command starts a line, follows
-/// `|`, `||`, `&&`, `;` or `&`, glued to a word or not, or follows assignments; a trailing `\`
-/// joins two lines, and a word that starts with `#` ends the line.
+/// The programs that the shell `script` runs, as [`script_commands`] finds them.
 fn script_programs(script: &[&str]) -> Vec<String> {
+    script_commands(script).into_iter().map(|(program, _)| program).collect()
+}
+
+/// The programs that the shell `script` runs, each with the words that follow it in its
+/// command: when the program ends its own word, the words after it up to the end of the
+/// command, its line, or a word that ends in `)`, a backtick or `"`, which is the last, each
+/// without the `)`, backticks and `"` that end it; none otherwise. A program is the first
+/// word of each command that is not a variable assignment, also inside `$(..)` and backticks,
+/// inside double quotes too. A command starts a line, follows `|`, `||`, `&&`, `;` or `&`, glued
+/// to a word or not, or follows assignments; a trailing `\` joins two lines, and a word that
+/// starts with `#` ends the line.
+fn script_commands(script: &[&str]) -> Vec<(String, Vec<String>)> {
     let mut programs = Vec::new();
+    let mut rests: Vec<Vec<String>> = Vec::new();
+    // The program whose command the next word continues, if any.
+    let mut pending: Option<usize> = None;
     let mut expect = true;
-    let mut depth = 0_usize;
-    // The depth outside the substitution of an assignment `X=$(..)`, after which a command may
-    // follow, while that substitution is open.
+    // While the substitution of an assignment `X=$(..)` is open, the number of its `(` not yet
+    // closed; once they all are, a command may follow.
     let mut assigned: Option<usize> = None;
+    // A `;` never ends a word: each is spaced into a word of its own.
+    let closer = |character: char| ")`\"".contains(character);
     for line in script {
         let code = line.trim();
         let joined = code.strip_suffix('\\');
@@ -1840,39 +1858,63 @@ fn script_programs(script: &[&str]) -> Vec<String> {
                 break;
             }
             if matches!(word, "|" | "||" | "&&" | ";" | "&") {
-                expect = true;
+                (expect, pending) = (true, None);
                 continue;
             }
+            assert!(pending.is_none_or(|index| index < rests.len()), "a pending program is found");
+            if let Some(rest) = pending.and_then(|index| rests.get_mut(index)) {
+                rest.push(word.trim_end_matches(closer).to_owned());
+            }
+            // A word that closes a substitution or a quote ends the command it continues.
+            pending = pending.filter(|_| !word.ends_with(closer));
             let opens = shell_assignment(word).and_then(substituted).is_some();
             if expect && opens && assigned.is_none() {
-                assigned = Some(depth);
+                assigned = Some(0);
             }
+            let before = programs.len();
+            // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
             word_programs(word, &mut expect, &mut programs);
-            depth = (depth + word.matches('(').count()).saturating_sub(word.matches(')').count());
-            if assigned.is_some_and(|outer| depth <= outer) {
-                assigned = None;
-                expect = true;
+            rests.resize(programs.len(), Vec::new());
+            let last = programs.last().filter(|_| programs.len() > before);
+            if last.is_some_and(|program| word.ends_with(program.as_str())) {
+                pending = Some(programs.len() - 1);
             }
-            expect = expect || word.ends_with(';');
+            if let Some(open) = assigned.map(|open| open + word.matches('(').count()) {
+                assigned = open.checked_sub(word.matches(')').count()).filter(|&left| left > 0);
+                expect = expect || assigned.is_none();
+            }
         }
         if joined.is_none() {
-            (expect, depth, assigned) = (true, 0, None);
+            (expect, assigned, pending) = (true, None, None);
         }
     }
     assert!(programs.iter().all(|program| !program.is_empty()), "a program has a name");
     let bytes: usize = script.iter().map(|line| line.len()).sum();
     assert!(programs.len() <= bytes, "at most one program per byte");
-    programs
+    assert_eq!(rests.len(), programs.len(), "the words that follow, or none, per program");
+    programs.into_iter().zip(rests).collect()
 }
 
-/// Adds to `programs` what the shell `word` runs, given whether a command is `expecting` at
-/// its start: its first part, unless it is an assignment, and the start of each `$(..)` or
-/// backtick substitution in it. Sets `expecting` to whether a command may follow the word.
+/// Adds to `programs` the program that the shell `word` runs, if any, given whether a command
+/// is `expecting` at its start: one at most. Where none is expected, a program can start only
+/// inside the word's first `$(..)` or backtick substitution; an assignment `NAME=value` runs
+/// only what starts the substitution in its value. The openers at the start, `$(`, `(`, a
+/// backtick and `"`, are stripped, and the program is what is left, cut at its trailing `)`,
+/// backticks and `"`, so a substitution glued after a program stays part of it, as in
+/// `a$(b)`. Sets `expecting` to whether a command may follow the word.
 fn word_programs(word: &str, expecting: &mut bool, programs: &mut Vec<String>) {
     let count = programs.len();
     let mut rest = word;
-    for _ in 0..=word.len() {
-        let opened = ["$(", "(", "`", "\""].iter().find_map(|open| rest.strip_prefix(open));
+    // A `;` never ends a word: `script_commands` spaces each into a word of its own.
+    let closer = |character: char| ")`\"".contains(character);
+    // Each turn that does not return makes `rest` shorter by a character at least, and a turn
+    // on an empty `rest` returns at once.
+    for _ in word.chars() {
+        let opened = rest
+            .strip_prefix("$(")
+            .or_else(|| rest.strip_prefix('('))
+            .or_else(|| rest.strip_prefix('`'))
+            .or_else(|| rest.strip_prefix('"'));
         match (*expecting, opened, shell_assignment(rest)) {
             (true, Some(inner), _) => rest = inner,
             // `NAME=value`: a substitution in the value runs, and a command may follow.
@@ -1881,13 +1923,17 @@ fn word_programs(word: &str, expecting: &mut bool, programs: &mut Vec<String>) {
                 None => return,
             },
             (true, None, None) => {
-                let program = rest.trim_end_matches([')', ';', '`', '"']);
+                let program = rest.trim_end_matches(closer);
                 if program.is_empty() {
                     return;
                 }
                 programs.push(program.to_owned());
-                *expecting = false;
-                rest = rest.get(program.len()..).unwrap_or_default();
+                // Only closers follow the program, and of them only a backtick may open a
+                // substitution, after which a command may follow.
+                *expecting = rest.strip_prefix(program).is_some_and(|after| after.contains('`'));
+                assert_eq!(programs.len(), count + 1, "the turn adds one program");
+                assert!(word.contains(program), "the program is part of the word");
+                return;
             }
             (false, _, _) => match substituted(rest) {
                 Some(inner) => {
@@ -1898,8 +1944,8 @@ fn word_programs(word: &str, expecting: &mut bool, programs: &mut Vec<String>) {
             },
         }
     }
-    assert!(programs.len() >= count, "programs are only added");
-    assert!(programs.len() <= count + word.len(), "at most one program per byte");
+    assert_eq!(programs.len(), count, "a turn that adds a program returns");
+    assert!(word.ends_with(rest), "the rest is the end of the word");
 }
 
 /// The text inside the first `$(..)` or backtick substitution that `text` opens, from its start,
@@ -1933,19 +1979,28 @@ fn xtask_commands(words: &[&str]) -> Vec<String> {
         let after = words.get(position + 1..).unwrap_or_default();
         let is_cargo = word.trim_start_matches(['$', '(']) == "cargo";
         if let Some((&"xtask", arguments)) = after.split_first().filter(|_| is_cargo) {
-            let command = arguments.iter().take_while(|argument| {
-                !argument.is_empty()
-                    && argument
-                        .chars()
-                        .all(|character| character.is_ascii_lowercase() || character == '-')
-                    && !argument.starts_with('-')
-            });
-            commands.push(command.copied().collect::<Vec<&str>>().join(" "));
+            commands.push(xtask_command(arguments.iter().copied()));
         }
     }
     assert!(commands.len() <= words.len(), "each command takes words");
     assert!(commands.iter().all(|command| !command.starts_with('-')), "no option is a command");
     commands
+}
+
+/// The `cargo xtask` command that `arguments`, the words after `cargo xtask`, run: the
+/// lower-case words up to the first option or argument, joined by spaces.
+fn xtask_command<'word>(arguments: impl Iterator<Item = &'word str>) -> String {
+    let command: Vec<&str> = arguments
+        .take_while(|argument| {
+            !argument.is_empty()
+                && argument
+                    .chars()
+                    .all(|character| character.is_ascii_lowercase() || character == '-')
+                && !argument.starts_with('-')
+        })
+        .collect();
+    assert!(command.iter().all(|word| !word.is_empty()), "a command has no empty word");
+    command.join(" ")
 }
 
 #[cfg(test)]
@@ -2005,6 +2060,7 @@ mod tests {
         assert_eq!(history_lines("// The bound (#98's review) holds.\n"), [1]);
         assert_eq!(history_lines("/// Kept, as asked in\n/// round\n/// 14.\nfn a() {}\n"), [2]);
         assert_eq!(history_lines("// Asked in Rounds 2 and 3.\n"), [1]);
+        assert_eq!(history_lines("// ROUNDS 2 and 3.\n"), [1]);
         assert_eq!(history_lines("fn a() {} // see #12\n"), [1]);
         assert_eq!(history_lines("// One.\n// Two, #5.\n// Three, #6.\n"), [2, 3]);
         let message = &check(Path::new("a.rs"), "// #1\n")[0].message;
@@ -2029,6 +2085,9 @@ mod tests {
         assert_eq!(history_lines("/// ~~~\n/// f(#1);\n/// ~~~\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// ````\n/// ```\n/// f(#1);\n/// ````\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// ```x``` is code.\n/// Fixed in #12.\nfn a() {}\n"), [2]);
+        assert_eq!(history_lines("/// ```a```\n/// f(#1);\n/// ```\nfn a() {}\n"), [2]);
+        assert_eq!(history_lines("/// ~~~ `a`\n/// f(#1);\n/// ~~~\nfn a() {}\n"), none);
+        assert_eq!(history_lines("/// ~~ a\n/// f(#1);\n/// ~~\nfn a() {}\n"), [2]);
         assert_eq!(history_lines("// f64::round rounds 2.5 away from zero; Round 0.5 up.\n"), none);
     }
 
@@ -2049,6 +2108,30 @@ mod tests {
         assert_eq!(history_lines("/* /*/ */ // #1 */\n"), none);
         assert_eq!(history_lines("fn a() {} /* x /* y */ z */ // #1\n"), [1]);
         assert_eq!(history_lines("// round14 and rounds2.\n"), none);
+        assert_eq!(history_lines("/*/ // #1 */\n"), none, "`/*` is read whole");
+        assert_eq!(history_lines("/**/ // #1\n"), [1], "and no byte after it");
+        assert_eq!(history_lines("/* x */// #1\n"), [1], "nor after `*/`");
+        assert_eq!(history_lines("const A: &str = r\"\"; // #1\n"), [1], "nor after `r\"`");
+    }
+
+    // Goal: a raw string starts at `r`, `br` or `cr` that ends no word, and its backslash
+    // escapes nothing, unlike a plain string's; a character literal is skipped whole, an escaped
+    // one too, and no byte after it. Each case tells a lexer that reads one of these wrong from
+    // one that reads it right; most are token sequences that no compiler accepts.
+    #[test]
+    fn comment_history_lexer_reads_literals_exactly() {
+        let none = Vec::<u32>::new();
+        assert_eq!(history_lines("x_r\"\\\" // #1 \";\n"), none, "`r` after `_`");
+        assert_eq!(history_lines("xr\"\\\" // #1 \";\n"), none, "`r` after a letter");
+        assert_eq!(history_lines("const A: &[u8] = br\"\\\"; // #1\n"), [1], "`br`");
+        assert_eq!(history_lines("const A: &CStr = cr\"\\\"; // #1\n"), [1], "`cr`");
+        assert_eq!(history_lines("xbr\"\\\" // #1 \";\n"), none, "`br` after a letter");
+        assert_eq!(history_lines("x_br\"\\\" // #1 \";\n"), none, "`br` after `_`");
+        assert_eq!(history_lines("'\\'' '\"' // #1\n"), [1], "an escaped quote");
+        assert_eq!(history_lines("'\\\"' '\"' // #1\n"), [1], "an escaped double quote");
+        assert_eq!(history_lines("const Q: char = '\\\"'; // #1\n"), [1]);
+        assert_eq!(history_lines("'\\\"'\"// #1\"\n"), none, "a string right after one");
+        assert_eq!(history_lines("'\\n'\"x\" // #1\n"), [1], "an escaped letter");
     }
 
     // Goal: a fence closes once, and its closer opens no new fence; a code span closes once,
@@ -2058,6 +2141,9 @@ mod tests {
     fn comment_history_closers_open_nothing() {
         let fences = "/// ```\n/// a\n/// ```\n/// Fixed in #12.\n/// ```\nfn a() {}\n";
         assert_eq!(history_lines(fences), [4]);
+        // A closer right below its opener: the fence holds no line, and line 4 opens none.
+        let empty = "/// ```\n/// ```\n/// Fixed in #12.\n/// ```\nfn a() {}\n";
+        assert_eq!(history_lines(empty), [3]);
         assert_eq!(history_lines("/// `a` #1 `b`.\nfn a() {}\n"), [1]);
     }
 
@@ -2075,6 +2161,15 @@ mod tests {
         assert_eq!(history_lines(doc), Vec::<u32>::new());
     }
 
+    // Goal: each code span is blanked whole, its backticks included, one space per byte, and
+    // nothing else: a run of backticks that nothing closes stays.
+    #[test]
+    fn code_spans_are_blanked_exactly() {
+        assert_eq!(super::without_code_spans("a ``b`` c"), "a       c");
+        assert_eq!(super::without_code_spans("`a` b"), "    b");
+        assert_eq!(super::without_code_spans("a ` b"), "a ` b");
+    }
+
     // Goal: a code span stays inside its paragraph, as in Markdown, so a stray backtick does not
     // hide history after a blank comment line or a fence; within a paragraph it does.
     #[test]
@@ -2084,6 +2179,15 @@ mod tests {
         let fenced = "/// A ` tick.\n/// ```\n/// f();\n/// ```\n/// Fixed in #12, see `b`.\n";
         assert_eq!(history_lines(fenced), [5]);
         assert_eq!(history_lines("// The ` key.\n// Fixed in #12, see `b`.\n"), Vec::<u32>::new());
+    }
+
+    // Goal: a comment trails code exactly when code comes before it on its own line: not on the
+    // first line, not after white space alone, and not on the line after code.
+    #[test]
+    fn line_comments_trail_only_code_on_their_line() {
+        let comments = super::line_comments("// a\nb // c\n  // d\n");
+        let trailing: Vec<bool> = comments.iter().map(|comment| comment.trailing).collect();
+        assert_eq!(trailing, [false, true, false]);
     }
 
     // Goal: `//` inside string, raw string and character literals and block comments opens no
@@ -2157,6 +2261,55 @@ mod tests {
         assert_eq!(sentence_lines(attribute), [3], "only cargo-gamma's markers");
         let prose = "fn a() {}\n// Glue.\n// #[gamma::skip] and then prose\nfn b() {}\n";
         assert_eq!(sentence_lines(prose), [3], "a marker ends with its bracket");
+    }
+
+    // Goal: a fence after a list item's marker or a block quote's `>` opens a code block as one
+    // at the start of a line does, so a comment that ends with one ends with code, and the code
+    // is no prose; a fence that the end of its item or quote leaves open is plain text, and so
+    // is one in an HTML block, until the block ends.
+    #[test]
+    fn comment_sentence_reads_fences_in_lists_and_quotes() {
+        let none: [u32; 0] = [];
+        let item = "/// A condition in a list item:\n///\n/// - ```\n\
+                    ///   let on_unix = cfg!(unix);\n///   ```\nconst A: u32 = 1;\n";
+        assert_eq!(sentence_lines(item), none, "a list item");
+        let quote = "/// A quote:\n///\n/// > ```\n/// > let a = f()\n/// > ```\nfn a() {}\n";
+        assert_eq!(sentence_lines(quote), none, "a block quote");
+        let nested =
+            "/// Nested:\n///\n/// > 1. ~~~\n/// >    let a = f()\n/// >    ~~~\nfn a() {}\n";
+        assert_eq!(sentence_lines(nested), none, "an item in a quote");
+        let outdented = "/// Text:\n///\n/// - ```\n/// let a = f()\n/// ```\nfn a() {}\n";
+        // Its code line is prose, and the lone ``` below it is a ruler.
+        assert_eq!(sentence_lines(outdented), [4], "a line less indented closes the item");
+        let unclosed = "/// Text:\n///\n/// > ```\n/// > let a = f()\nfn a() {}\n";
+        assert_eq!(sentence_lines(unclosed), [4], "a fence that nothing closes");
+        assert_eq!(history_lines("/// A list:\n/// - ```\n///   f(#1);\n///   ```\n"), none);
+        assert_eq!(history_lines("/// A list:\n/// - ```\n///   f(#1);\n"), [3], "unclosed");
+        // An HTML block holds raw text up to its end, so a fence in it opens no code block. The
+        // fences are tildes, which open no code span in the prose.
+        let details = "/// <details>\n/// <summary>Sum</summary>\n/// > ~~~\n/// > f(#1);\n\
+                       /// > ~~~\n/// </details>\n";
+        assert_eq!(history_lines(details), [4], "an HTML block that a blank line ends");
+        let after_blank = details.replacen("</summary>\n", "</summary>\n///\n", 1);
+        assert_eq!(history_lines(&after_blank), none, "after the blank line that ends it");
+        let comment = "/// <!--\n/// - ~~~\n///   f(#1);\n///   ~~~\n/// -->\n";
+        assert_eq!(history_lines(comment), [3], "an HTML comment, which `-->` ends");
+        let html =
+            "/// Text:\n///\n/// <details>\n/// > ```\n/// > let a = f()\n/// > ```\nfn a() {}\n";
+        assert_eq!(sentence_lines(html), [6], "a fence in an HTML block ends no comment");
+    }
+
+    // Goal: the comment lexer counts no closing quote of a string as code, so a comment after a
+    // multi-line string's closing quote reads as a comment on a line of its own; and it resumes
+    // right after a raw string's closing `#`s, so a `//` there starts a comment.
+    #[test]
+    fn comment_sentence_reads_a_comment_after_a_closing_quote_alone() {
+        let alone = [2, 2];
+        assert_eq!(sentence_lines("f(\"a\nb\" // a phrase\n);\n"), alone, "after a string");
+        assert_eq!(sentence_lines("f(r\"a\nb\" // a phrase\n);\n"), alone, "a raw one");
+        assert_eq!(sentence_lines("f(r#\"a\nb\"# // a phrase\n);\n"), alone, "with a `#`");
+        assert_eq!(sentence_lines("f(r##\"a\nb\"## // a phrase\n);\n"), alone, "with two");
+        assert_eq!(sentence_lines("f(r#\"a\nb\"#// a phrase\n);\n"), alone, "right after it");
     }
 
     // Goal: end-of-line comments, `lints/ui/` and the two `//` headers on a file's first line,
@@ -2896,6 +3049,8 @@ mod tests {
         assert_eq!(programs(&["a \\", "b", "c # d e", "f"]), ["a", "c", "f"]);
         assert_eq!(programs(&["X=$(Y=1 z) w", "X=`a` b c"]), ["z", "w", "a", "b"]);
         assert_eq!(programs(&["a 1;b|c&&d"]), ["a", "b", "c", "d"]);
+        assert_eq!(programs(&["$(a) b"]), ["a"]);
+        assert_eq!(programs(&["`a`", "\"b\""]), ["a", "b"]);
     }
 
     // Goal: the step that mints the CI app's token hands it to nothing else: no program glued
@@ -2911,6 +3066,7 @@ mod tests {
         assert_eq!(with("--run 1;curl x"), [10]);
         assert_eq!(with("--run 1\n          echo \"$T\"| curl -d x"), [10]);
         assert_eq!(with("--run 1 && cargo run --locked"), [10]);
+        assert_eq!(with("--run 1 < a"), [10]);
         assert_eq!(with("--run 1\n          echo \"A=${T}\" >> \"$GITHUB_ENV\""), [10]);
         assert_eq!(with("--run 1\n          trap 'curl x' EXIT"), [10]);
         assert_eq!(with("--run 1\n          trap 'rm -f a; curl x' EXIT"), [10]);
@@ -3021,5 +3177,144 @@ mod tests {
         assert_eq!(problems("trap 'rm -f `b`' EXIT").len(), 1);
         let segments = super::command_segments("A=1 a 'x;y' | b \"c&d\"; $(e) `f`");
         assert_eq!(segments, ["a 'x;y'", "b \"c&d\"", "e", "f"]);
+    }
+
+    // Goal: in the step that mints the CI app's token, its one cargo program must be the allowed
+    // `cargo xtask` command: another `cargo` program, also one in a quoted `$(..)` or backtick
+    // beside the allowed command, is reported, and so is another `cargo xtask` command in a
+    // quoted `$(..)`, even when an `echo` beside it, its own arguments or a comment after it
+    // names the allowed command; and the allowed command must be named once among the step's
+    // words, so an `echo` of it beside running it is reported too.
+    #[test]
+    fn token_step_reads_the_command_only_from_cargo_xtask() {
+        let call = "cargo xtask queue failed --run 1";
+        let with = |lines: &str| key_job_lines(&ci_key_workflow().replace(call, lines));
+        let evil = "cargo run --locked --quiet --package evil";
+        assert_eq!(with(&format!("echo {call}\n          {evil}")), [10], "the issue's case");
+        assert_eq!(with(&format!("{evil} # then {call}")), [10], "a comment after it");
+        assert_eq!(with(&format!("{evil} -- {call}")), [10], "another program's arguments");
+        let quoted = format!("{call}\n          echo \"$({evil})\"");
+        assert_eq!(with(&quoted), [10], "a quoted substitution");
+        let ticked = format!("{call}\n          echo \"`{evil}`\"");
+        assert_eq!(with(&ticked), [10], "a quoted backtick");
+        let other = "cargo xtask other --run 1";
+        let hidden = format!("echo {call}\n          echo \"$({other})\"");
+        assert_eq!(with(&hidden), [10], "another xtask command, quoted");
+        let none = Vec::<u32>::new();
+        assert_eq!(with(&format!("echo {call}\n          {call}")), [10], "an echo beside it");
+        assert_eq!(with(call), none, "the allowed command alone");
+    }
+
+    // Goal: in the step that mints the CI app's token, a word that names `gh`, `curl` or `wget`
+    // after its last `(`, `=`, backtick, `;`, `|`, `&` or `/` is reported even where no command
+    // starts, in an argument or a comment, and only a whole name counts; the programs allowed
+    // beside the mint pass, and the report lists them in order; only a cargo program runs an
+    // xtask command, and the command and its permissions must be allowed.
+    #[test]
+    fn token_step_reports_any_client_and_only_allowed_commands() {
+        let none = Vec::<u32>::new();
+        let with = |lines: &str| {
+            key_job_lines(&ci_key_workflow().replace("--run 1", &format!("--run 1\n{lines}")))
+        };
+        let clients = [
+            "echo a(gh",
+            "echo a=curl",
+            "echo a/wget",
+            "# gh",
+            "# a`gh",
+            "# a;gh",
+            "# a|curl",
+            "# a&wget",
+        ];
+        for client in clients {
+            assert_eq!(with(&format!("          {client}")), [10], "{client}");
+        }
+        assert_eq!(with("          echo a=ghx a(curly # wgets"), none, "not a client");
+        let harmless = "          rm -f a\n          echo xtask a\n          xtask/agent-token.sh";
+        assert_eq!(with(harmless), none, "the harmless programs, and an echo of `xtask`");
+        let listed = "[\"target/debug/agent-token\", \"xtask/agent-token.sh\", \"rm\", \"export\", \
+                      \"trap\", \"echo\"]";
+        let reports = key_job_reports(&ci_key_workflow().replace("--run 1", "--run 1; ls"));
+        assert!(reports[0].1.contains(listed), "{reports:?}");
+        let other = ci_key_workflow().replace("xtask queue failed", "xtask other");
+        assert_eq!(key_job_lines(&other), [10], "a command that is not allowed");
+        let wide = ci_key_workflow().replace("{\"issues\":\"write\"}", "{\"issues\":\"read\"}");
+        assert_eq!(key_job_lines(&wide), [10], "permissions that are not allowed");
+    }
+
+    // Goal: GitHub's metadata of a `workflow_run` is no read of a PR's head, field by field, and a
+    // line that names two heads reports the first one in `pr_head_read`'s list.
+    #[test]
+    fn pr_head_reads_skip_run_metadata_and_report_the_first_head() {
+        let read = |code: &str| super::pr_head_read(code);
+        let fields = [
+            "conclusion",
+            "event",
+            "id",
+            "name",
+            "path",
+            "run_attempt",
+            "run_number",
+            "status",
+            "workflow_id",
+        ];
+        for field in fields {
+            assert_eq!(read(&format!("${{{{ github.event.workflow_run.{field} }}}}")), None);
+        }
+        // The line names them in the opposite order to the list's: the list's order decides.
+        let both = "gh pr checkout 1; git fetch \"${{ github.head_ref }}\"";
+        assert_eq!(read(both).as_deref(), Some("github.head_ref"));
+    }
+
+    // Goal: the words after a program that ends its own word are its command's, up to a
+    // separator, the line's end, a word that starts with `#`, or a word that ends in `)`, a
+    // backtick or `"`, which is the last and loses them; a word that ends in `#` is a word;
+    // a command may follow an assignment's substitution once all its `(` are closed, where the
+    // assignment starts a command, and a second one inside it changes nothing.
+    #[test]
+    fn script_commands_read_the_words_after_a_program() {
+        let commands = |lines: &[&str]| super::script_commands(lines);
+        let command = |program: &str, rest: &[&str]| {
+            (program.to_owned(), rest.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>())
+        };
+        let dollar = [command("echo", &["$(a"]), command("a", &["b"])];
+        assert_eq!(commands(&["echo $(a b) c"]), dollar);
+        // `X=1` after the closing backtick is not `a`'s. A word such as `c` would be a program
+        // there, as a backtick that closes also reads as one that opens.
+        let ticked = [command("echo", &["`a"]), command("a", &["b"])];
+        assert_eq!(commands(&["echo `a b` X=1"]), ticked);
+        assert_eq!(commands(&["a b; c"]), [command("a", &["b"]), command("c", &[])]);
+        assert_eq!(commands(&["a b #c d"]), [command("a", &["b"])]);
+        assert_eq!(commands(&["echo \"a b\" c"]), [command("echo", &["\"a", "b"])]);
+        assert_eq!(commands(&["a b# c", "d"]), [command("a", &["b#", "c"]), command("d", &[])]);
+        assert_eq!(commands(&["#a b", "c"]), [command("c", &[])]);
+        // Only a program that the word itself adds is continued, not one it only ends with.
+        assert_eq!(commands(&["a \"b\" a c"]), [command("a", &["\"b"])]);
+        let programs = |lines: &[&str]| super::script_programs(lines);
+        assert_eq!(programs(&["X=$(a \"$(b)\" c) d"]), ["a", "b", "d"]);
+        // An assignment opens a substitution only where a command starts, and the first one
+        // open decides when a command may follow.
+        assert_eq!(programs(&["echo X=$(a) b"]), ["echo", "a"]);
+        assert_eq!(programs(&["X=$(Y=1 Z=$(a) b) c"]), ["a", "c"]);
+    }
+
+    // Goal: a program glued to a substitution, as in `a$(b)`, is one program, cut at its
+    // trailing closers; a backtick among those closers, right after the program or after
+    // another closer, lets a command follow, also after a program that ends in a character of
+    // more than one byte, and closers without a backtick do not; and in the step that mints the
+    // CI app's token, a comment line is no redirect, but a `#` after a command hides no redirect
+    // from the rest of its line.
+    #[test]
+    fn word_programs_read_glued_substitutions_and_comments_hold_no_redirect() {
+        let programs = |lines: &[&str]| super::script_programs(lines);
+        assert_eq!(programs(&["a$(b) c"]), ["a$(b"]);
+        assert_eq!(programs(&["a` b"]), ["a", "b"]);
+        assert_eq!(programs(&["a)` b"]), ["a", "b"]);
+        assert_eq!(programs(&["é` b"]), ["é", "b"]);
+        assert_eq!(programs(&["a\") b"]), ["a"]);
+        let problems = |line: &str| super::token_line_problems(&[line]);
+        assert_eq!(problems("# a > b < c"), Vec::<String>::new());
+        assert_eq!(problems("  # a > b"), Vec::<String>::new(), "a comment after spaces");
+        assert_eq!(problems("a # > b").len(), 1, "a comment after a command");
     }
 }

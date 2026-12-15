@@ -71,20 +71,53 @@ pub const RULES: &[Rule] = &[
                  crate and in tests, `lints/ui/` included. Names the code only uses, such as \
                  `cfg_attr` or an \
                  imported `BufReader`, are not its to choose and are not read, nor are the \
-                 names of an `impl Trait for Type` block's methods, their parameters, constants \
-                 and types, which the trait dictates (ADR-20261202-2241). The parameters of an \
-                 implementation of `Visit`, `From`, `TryFrom` or `FromStr` are read: those \
-                 traits leave their names to the code. A pattern name that \
+                 names of an `impl Trait for Type` block's methods, constants and types, which \
+                 the trait dictates (ADR-20261202-2241). Its methods' parameters are read, \
+                 except a name that a trait outside the tree dictates and that this rule would \
+                 report: `ptr` in `std::alloc::GlobalAlloc` (or `core::`), `dst` in \
+                 `rand_core::TryRng` (or `rsa::rand_core::`) and `buf` in `std::io::Write`. Such a \
+                 name is spared only where the `impl` writes the trait's full path, or names it \
+                 by a name that a `use` of exactly that path in the `impl`'s own module (not a \
+                 parent or sibling, nor a block) brings in, renamed or not, where that module \
+                 holds no glob `use` and the file declares no item of that name; a trait \
+                 reached through `crate::`, `super::`, `self::`, a module or a glob dictates \
+                 nothing. A trait in the tree has its own \
+                 parameters read, and a parameter that a trait declares as `_` or `_name` is the \
+                 code's to name. A \
+                 pattern name that \
                  starts with an upper-case letter is taken for a constant or variant, not a \
                  binding. Reads the bindings of a `matches!` pattern and its guard. Reads \
                  another macro call's tokens as items, comma-separated expressions or \
                  statements, else each group after a `=>`, as in a `macro_rules!` rule's body, \
                  where `$name` reads as `name`, a `$name` that the same arm's matcher declares \
-                 `:vis` goes, and `$( .. )*` reads as what it repeats, once; tokens that parse \
-                 as none of these are not read. A `macro_rules!` arm whose reading takes more \
-                 than 100,000 steps, about one per token, is reported as too large to read. A \
-                 name that a call passes to a macro for its body to declare (`make_fn!(tmp)` \
-                 with `fn $name() {}`) is read as a use, not as a declaration. An acronym in \
+                 `:vis` goes, and `$( .. )*` reads as what it repeats, once; such a body that \
+                 parses as none of these is read as named fields, match arms or parameters, \
+                 and tokens that parse as none of these either are not read. An arm, of a \
+                 `macro_rules!` or of another call read by its arms, whose matcher takes \
+                 100,000 steps or more to read, or whose body takes more than 100,000, about \
+                 one per token, is reported as too large to read, and so is a call, by its bare \
+                 name, of a `macro_rules!` macro defined before it in the file whose tokens, or \
+                 the body of the arm they match, take 100,000 steps or more to read flat. A \
+                 name that a call passes to \
+                 a `macro_rules!` macro defined before it in the file, for its body to declare \
+                 (`make_fn!(tmp)` with `fn $name() {}`), is read as a declaration: the call is \
+                 matched against the arms, and an identifier that a fragment holds alone and \
+                 binds to a `$name` counts where the body declares a name with it, after `fn`, \
+                 `let`, `struct`, `enum`, `union`, `trait`, `type` or `mod`, after `const` or \
+                 `static` with a `:` after the name (not in `*const $t` or `&'static $t`), \
+                 between `for` and `in`, or as a field (a struct's, a union's or a variant's), \
+                 a parameter or a variant. It is read at no other site, such as a \
+                 closure's parameters, a `match` arm, a larger pattern, a type or lifetime \
+                 generic parameter or a `use` rename, nor when its fragment holds more tokens \
+                 (`mut tmp`). A call of a macro defined elsewhere, or called through a path, \
+                 passes no names, and neither does a call that tidy's reading of the arms \
+                 does not match: an arm with a nested \
+                 repetition, a fragment such as `ty` that a group or another fragment \
+                 follows in the matcher, or an `expr` that holds the next literal of the \
+                 matcher in a turbofish or a closure's parameters (a `ty`, `path` or `pat` \
+                 reads past it inside `<` .. `>`), or a repetition of literal tokens before \
+                 the same literal (`$(a)* a`), since a repetition gives no repeat back. An \
+                 acronym in \
                  capitals before an \
                  abbreviation stays one segment (`IOCtx`), which `upper_case_acronyms` reports \
                  in type names, and so does a name in capitals without `_` (`TMPDIR`).",
@@ -284,15 +317,40 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "A parameter that is a callback comes after every parameter that is not.",
         detail: "A callback is a parameter whose type is a function pointer, an `impl` or `dyn` \
-                 `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function, of its \
-                 `impl` block or of its trait that one of those bounds inline or in a `where` \
-                 clause, behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`. \
-                 Reads free functions, inherent methods and a trait's own methods, in every \
-                 crate and in tests, `lints/ui/` included, but not the methods of an \
-                 `impl Trait for Type` block, whose trait chose the order. Reports the first \
-                 callback that a later parameter that is not a callback follows; several \
-                 callbacks at the end are fine. Does not see a callback inside another type \
-                 (`Vec<fn()>`), or behind a type alias or a trait other than the three.",
+                 `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function, of its `impl` \
+                 block or of its trait that one of those bounds inline or in a `where` clause, \
+                 behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`, and through the \
+                 type aliases that the file declares outside function bodies, seven wrappers and \
+                 aliases deep at most. A path to an alias is read as Rust reads it, from the \
+                 function's module or the alias's, through `self` and `super`, so an alias of \
+                 another module applies only through a path; a `use` is not followed, since \
+                 another under another `cfg` may lead elsewhere. A type parameter shadows an alias \
+                 or a module of its name, so a path that starts at one names no alias: the \
+                 function's, in a parameter's type, and the alias's own, in an alias's type, which \
+                 names no parameter of the function. An alias is read only where nothing else can \
+                 take its name, as far as the file shows. Outside function bodies and its test \
+                 modules, those whose attributes are exactly `#[cfg(test)]` and doc comments, the \
+                 file holds no glob `use`, no `mod` item with an attribute other than a doc \
+                 comment, and no `use` of the alias's name or of a module's on its path, with a \
+                 leading `::` or without. There, the alias is the file's only alias of its name, \
+                 declared once, with no `cfg` or `cfg_attr`; no other item is at its path; and no \
+                 macro is invoked as an item, and no attribute other than the compiler's or derive \
+                 other than the standard library's is, in its module or in one around it. No alias \
+                 is read in a test module or through a path into one, either. No alias is read \
+                 either for a `crate::` path, which the file may not be the root of, or in a \
+                 function inside a block, such as a function body or a constant's, or in a macro's \
+                 tokens. Anywhere else, the parameter is read as without aliases. Reads free \
+                 functions, inherent methods and a trait's own methods, in every crate and in \
+                 tests, `lints/ui/` included, but not the methods of an `impl Trait for Type` \
+                 block, whose trait chose the order. Reports the first callback that a later \
+                 parameter that is not a callback follows; several callbacks at the end are fine. \
+                 Does not see a callback inside another type (`Vec<fn()>`), or behind a trait \
+                 other than the three. Known limits, each of which reads the parameter as without \
+                 aliases, so it misses only a callback that an alias hides: a type alias declared \
+                 in another file, or imported from one, is not resolved, because the rule reads \
+                 one file; nor is an alias that is not read above; and a callback passed as an \
+                 alias's type argument, such as `Hold<fn()>` with `type Hold<T> = Box<T>;`, is not \
+                 seen.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
@@ -379,6 +437,31 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1031",
     },
     Rule {
+        identifier: "combination-listed",
+        kind: RuleKind::Source,
+        summary: "Every `impl Combination for T` in the `src` of a crate under `crates/`, \
+                  outside test code, is in `crates/solver/src/problem.rs`, whose \
+                  `COMBINATIONS` names `T`, so that the advection reference test checks every \
+                  combination of the solver against `reference::combinations::TABLE`.",
+        detail: "Reads the `impl` blocks of the files under `crates/<crate>/src` at any depth, \
+                 but those of a `#[cfg(test)]` module written in the same file or with a \
+                 `#[cfg(test)]` of their own; a test module in a file of its own \
+                 (`#[cfg(test)] mod tests;`) holds no such attribute, so its file is read and an \
+                 `impl` there is reported. It takes as one of `Combination` an `impl` whose \
+                 trait path ends in `Combination`, however it is written \
+                 (`problem::Combination`). It reads \
+                 `COMBINATIONS` as the string literals of the array, or of the reference to an \
+                 array, of a top-level constant of that name in `problem.rs` without a \
+                 `#[cfg(test)]`, and compares each with the last segment of the `impl`'s type; \
+                 a type that is no path is never named, and a generic type is read by its name \
+                 alone (`Foo` for `Foo<T>`), which the reference test then refuses. A trait \
+                 renamed by `use .. as`, an `impl` that a macro generates and one outside \
+                 `crates/`, such as in `apps/`, are not seen. The other direction, an entry of \
+                 `COMBINATIONS` with no type or no row, is the test's: \
+                 `crates/solver/tests/advection_reference.rs` fails it.",
+        reference: "ADR-0042, point 1",
+    },
+    Rule {
         identifier: "comment-history",
         kind: RuleKind::Source,
         summary: "No Rust comment names an issue or pull request number (`#<n>`) or a review \
@@ -386,8 +469,12 @@ pub const RULES: &[Rule] = &[
         detail: "It reads every `//`, `///` and `//!` comment, not block comments, and matches \
                  each block of one kind on consecutive lines as one text, so a reference that \
                  is wrapped over two lines is found. Code is not read: in a doc comment, the \
-                 lines of a ``` or ~~~ fence that a matching fence closes (one that nothing \
-                 closes is plain text, and `//` comments have no fences), and each code span, \
+                 lines of each ``` or ~~~ fenced block that a fence closes, found as rustdoc \
+                 finds them (`tokens::fenced_code_lines`): in block quotes, list items and \
+                 footnote definitions too, but not inside an HTML block, and not a fence \
+                 indented as code (a fence that nothing closes, or that the end of its list \
+                 item or quote leaves open, is plain text, and `//` comments have no fences); \
+                 and each code span, \
                  which opens at a run of backticks and closes at the next run of the same \
                  length in its paragraph, as in Markdown; a backtick that \
                  nothing closes is plain text, so a number after it is reported. \
@@ -417,9 +504,10 @@ pub const RULES: &[Rule] = &[
                  may start in lower case or end without a stop. A block may also start with a \
                  numeral, an intra-doc link to code such as ``[`check`]``, or, in a doc \
                  comment, a Markdown heading, and a sentence in parentheses may end the block \
-                 as `.)`. A block ends with a code block when its last line closes a ``` or \
-                 ~~~ fence of a doc comment. A lower-case name such as `gh` or `cargo-mutants` \
-                 cannot start a block: write `The gh program ..` or put it in a code span. \
+                 as `.)`. A block ends with a code block when its last line closes a fenced \
+                 block of a doc comment, found as `comment-history` finds them. A lower-case \
+                 name such as `gh` or `cargo-mutants` cannot start a block: write \
+                 `The gh program ..` or put it in a code span. \
                  Exempt: \
                  end-of-line comments, which can be phrases, `lints/ui/`, whose files are \
                  compiler test input, and two headers on a file's first line: a fixture's \
@@ -588,7 +676,7 @@ pub const RULES: &[Rule] = &[
         identifier: "expect-budget",
         kind: RuleKind::Workspace,
         summary: "The number of suppressions, `expect(...)` lint suppressions and cargo-gamma \
-                  directives, equals `xtask/expect-budget.txt`.",
+                  directives, equals the first line of `xtask/expect-budget.txt`.",
         detail: "Counted on tokens, so that `cfg_attr` and macro bodies are included. A \
                  cargo-gamma directive is a path that starts with `gamma`, or `::gamma`, in an \
                  attribute, at any depth, or an attribute of a `//` comment that cargo-gamma \
@@ -602,6 +690,40 @@ pub const RULES: &[Rule] = &[
                  such as `#[cfg(gamma)]` and `gamma::value(..)`. Not read: doc comments, `///` \
                  and `//!`, and block comments, which cargo-gamma does not read either.",
         reference: "ADR-0006, ADR-20261204-1926",
+    },
+    Rule {
+        identifier: "expect-listed",
+        kind: RuleKind::Workspace,
+        summary: "Each file's suppressions of each kind equal a row of \
+                  `xtask/expect-budget.txt`, `<path> <kind> <count>`, below its total.",
+        detail: "Counts what `expect-budget` counts, by file and kind. An `expect(..)`'s kind \
+                 is the lints it names, written without spaces and joined by `,`, such as \
+                 `clippy::min_ident_chars` or `dead_code,unused`, or `expect` if it names \
+                 none; a cargo-gamma directive's is `gamma`. A suppression that no row lists \
+                 is reported at its own file and line. On the budget file, at the row's line: \
+                 a count above or below its row, a row whose file and kind hold none, a line \
+                 that is no row, and a row that repeats another, of which the first is read. \
+                 So a suppression that takes the place \
+                 of another, in another file or of another lint, keeps the total but fails \
+                 here. Two of one file and kind are one row, so a swap between two places of \
+                 the same lint in the same file is not seen.",
+        reference: "ADR-0006, ADR-20261204-1926",
+    },
+    Rule {
+        identifier: "extern-crate-std",
+        kind: RuleKind::Source,
+        summary: "No `extern crate std` in `crates/kernels` or `crates/base`, which are \
+                  `no_std`.",
+        detail: "On the host a `#![no_std]` crate still builds `extern crate std;`, and then \
+                 `std::vec::Vec` allocates in the library; only CI's bare-metal build \
+                 (`just bare-metal`) rejects it there. Reads every `extern crate` item of a \
+                 file under either crate, in nested modules and test code too, and reports \
+                 a crate name of `std` or `r#std`, so `extern crate std as other;` and \
+                 `extern crate r#std;` are reported. A `std::` path is not: test builds link \
+                 `std` without the declaration, and the library cannot name `std` without it. \
+                 It misses a declaration that a macro writes out, which only a macro's \
+                 expansion shows. `alloc-free-crate` covers `alloc` in the same crates.",
+        reference: "ADR-0003",
     },
     Rule {
         identifier: "file-kind",
@@ -652,11 +774,22 @@ pub const RULES: &[Rule] = &[
                   `1e-12`.",
         detail: "Every Rust file that tidy walks. The rule reads every token of the file, macro \
                  bodies included, and reports a decimal float literal with an exponent and no \
-                 digit after a decimal point before it, such as `1e-12` or `1_000E3`. Code in a \
-                 doc comment is a string to the tokenizer, so a doctest's `1e-3` is not seen \
-                 (#574). `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which \
-                 the compiler rejects. The plan's second half, no suffix where an annotation \
-                 already fixes the type, was dropped: it needs types in general, for a function \
+                 digit after a decimal point before it, such as `1e-12` or `1_000E3`. It reads \
+                 the code of each doctest too, hidden lines included (`tokens::doctests`): each \
+                 code block of a doc comment, the doc attributes in a `cfg_attr` included, that \
+                 rustdoc compiles. The comment is unindented as rustdoc does it, and its blocks \
+                 are found as `CommonMark` finds them, in block quotes, list items and footnote \
+                 definitions too. An indented block is compiled; a fenced one by its tags, read \
+                 as rustdoc's `TagIterator` reads them, without comments `(..)` and attribute \
+                 blocks `{..}`, and by the rule of its `LangString::parse` on the stable \
+                 toolchain (`tokens::compiles_block`). Not seen there, although rustdoc compiles \
+                 it (#847): a doc attribute whose value is not a string literal, such as \
+                 `include_str!(..)`. Read, although rustdoc does not compile it: a doc attribute \
+                 in a `cfg_attr` whose condition fails in doctests, such as `not(doctest)`, and \
+                 a code block inside an HTML block, which is read as a paragraph. \
+                 `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which the \
+                 compiler rejects. The plan's second half, no suffix where an annotation already \
+                 fixes the type, was dropped: it needs types in general, for a function \
                  argument, a field or an operand, and ADR-0033, point 10, does not ask for it.",
         reference: "ADR-0033",
     },
@@ -699,6 +832,46 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261204-1926",
     },
     Rule {
+        identifier: "host-program",
+        kind: RuleKind::Source,
+        summary: "No string literal names a program by its path, outside the base of \
+                  `bazel/hermetic.sh`: a crate test under Bazel has an empty `PATH`, which does \
+                  not stop `/usr/bin/git`.",
+        detail: "Reads every string and byte string literal of every Rust file that tidy walks, \
+                 test code included. Reported: a literal that is, as a whole, an absolute path \
+                 into a directory named `bin` or `sbin`, whatever characters its segments hold \
+                 but whitespace, if none is empty \
+                 (`/usr/bin/git`, `/opt/homebrew/opt/python@3.12/bin/python3`); and in a \
+                 script, the command words of each line given by an absolute path. A script is \
+                 a literal that starts with `#!`, follows a literal `\"-c\"` \
+                 (`.args([\"-c\", ..])`), or is the first argument of `write_all` \
+                 (`stdin.write_all(b\"..\")`). Its command words are a `#!` line's \
+                 interpreter (`#!/usr/bin/python3`), and each line's command after any \
+                 `NAME=value` words and an `exec`, without quotes around it \
+                 (`GIT_TRACE=1 /usr/bin/git`, `exec \"/usr/bin/git\"`), with the command that \
+                 an `env` runs (`/usr/bin/env /usr/bin/git`). Allowed: the base programs that \
+                 `HERMETIC_BASE` lists for both systems, in `/bin`, `/usr/bin` or their `sbin` \
+                 (`/bin/sh`, `/usr/bin/env`); `/opt/homebrew/bin/bash` is reported. A literal \
+                 that only mentions such a path among other text (`run: /usr/bin/just check`), \
+                 or a relative path, names no program, so the Rust text `#![..]`, whose `#!` is \
+                 followed by no absolute path, names none; nor does a command word with an \
+                 empty segment or a character other than letters, digits and `._+-@` in a \
+                 segment, so the Rust text `#!//`, `#!//c` and `#!/**/[..]` names none. Known \
+                 limits: a path built at run time, such as `format!(\"{prefix}/git\")` or \
+                 `Path::new(\"/usr/bin\").join(\"git\")`, is not seen, nor a whole literal that \
+                 is a path to a program outside a `bin` or `sbin` directory (`/usr/libexec/x`; \
+                 in a script, the command words are read wherever their directory is), nor in \
+                 a script a command after another on its line (`cd a && /usr/bin/git`, \
+                 `$(/usr/bin/git)`), a command word joined to other characters \
+                 (`/usr/bin/git;`) or a command after an `env` option with an argument \
+                 (`env -u HOME /usr/bin/git`), nor a script handed to a shell through a \
+                 variable or a function (`shell(script)` that runs `sh -c`), nor a checked-in \
+                 shell file that a test runs. The base list is a copy of \
+                 `bazel/hermetic.sh`'s, which nothing compares: a program dropped from \
+                 `HERMETIC_BASE` stays allowed here until the copy drops it.",
+        reference: "ADR-20261207-0215",
+    },
+    Rule {
         identifier: "ignore-reason",
         kind: RuleKind::Source,
         summary: "`#[ignore]` carries a reason.",
@@ -726,28 +899,84 @@ pub const RULES: &[Rule] = &[
                   `self` and asserts on each argument before its first loop, and a function \
                   with a float output (`&mut [f64]`, `&mut [f64; N]` or such arrays nested) \
                   asserts `all_finite` on it after its last loop.",
-        detail: "Public means any visibility written out, so a method of a trait or of an \
-                 `impl Trait for` block, which has none, gets only the backstop check. A loop \
-                 is a `for`, `while` or `loop`, or a method or path call of `for_each` or \
-                 `try_for_each`, anywhere in a top-level statement of the body, closures \
-                 included; another iterator adaptor such as `fold` or `sum`, and a loop-free \
-                 write such as `fill` or `copy_from_slice`, is not one, so a public function \
-                 without a loop may take `self` and needs no argument assertions (#468). An \
-                 argument is asserted when its name appears as any identifier in an `assert!`, \
-                 `assert_eq!` or `assert_ne!` in a statement before the first loop, so a \
-                 field, method or format argument of the same name also counts (#469); the \
-                 `debug_` forms are not credited. A float output is a mutable reference to a \
-                 slice or an array of `f64`, nested up to four deep, written out: a type \
-                 alias is not resolved (#474). Its backstop is one of those assertions that \
-                 calls `all_finite` with the output's name in its arguments, in a statement \
-                 after the last loop, or anywhere in a body without a loop. Not seen: a helper \
-                 that asserts on the caller's behalf is not credited; an assertion or a loop \
-                 written inside another macro's arguments, and a function that a \
-                 `macro_rules!` body defines, are not seen; a parameter bound by a pattern \
-                 other than a plain name, such as `(dt, dx): (f64, f64)`, is not checked. Only \
-                 `crates/kernels` is read, because the template is that of its kernels \
-                 (ADR-0033 names `crates/kernels/src/update.rs`).",
+        detail: "Public means any visibility written out, so a method of a trait or of an `impl \
+                 Trait for` block, which has none, gets only the backstop check. A loop is a \
+                 `for`, `while` or `loop`, a method or path call of `for_each` or `try_for_each`, \
+                 or a method or path call of a slice's mutable iteration (`iter_mut`, \
+                 `chunks_mut`, `chunks_exact_mut`, `rchunks_mut`, `rchunks_exact_mut`, and \
+                 `into_iter`, which on `&mut [f64]` yields each item mutably), which writes every \
+                 item whatever adaptor consumes it, anywhere in a top-level statement of the body, \
+                 closures and other macros' tokens included; an iteration that only reads, such as \
+                 `fold` or `sum` over `iter`, and a loop-free write such as `fill` or \
+                 `copy_from_slice`, is not one, so a public function without a loop may take \
+                 `self` and needs no argument assertions. An argument is asserted when an \
+                 `assert!`, `assert_eq!` or `assert_ne!` in a statement before the first loop \
+                 names it in its condition, the tokens before its first top-level comma (its \
+                 second for the two-operand forms), and not after a single `.` or after `::`: a \
+                 field, a method, a path's later segment such as `Self::dt` or a format argument \
+                 of the same name does not count, a range's bound after `..` does, and a name that \
+                 the condition binds itself, as a closure's parameter or in a `let`, `match` arm \
+                 or `matches!` pattern, and every name in a `match` arm's guard or after a block \
+                 in an arm's body up to the next `=>`, bound there or not, counts nowhere in it; \
+                 the `debug_` forms are not credited. A float output is a mutable reference to a \
+                 slice or an array of `f64`, nested, read through the type aliases that the file \
+                 declares outside function bodies and test modules, eight slices, arrays and \
+                 aliases deep at most. An alias is found by its path from the module that names \
+                 it, as Rust does, through child modules, `self::`, `super::` and the file's own \
+                 `use` items, named, renamed or glob, of the alias or of a module on its path, \
+                 with `crate::` read as the file's root, and a generic alias's type parameters \
+                 stand for the types that the path gives; a path declared twice, as under two \
+                 `cfg`s, is reported, so that no output depends on the order of the declarations. \
+                 Its backstop is one of those assertions that calls `all_finite` with the output's \
+                 name in its arguments, in a statement after the last loop, or anywhere in a body \
+                 without a loop. Known limits: a helper that asserts on the caller's behalf is not \
+                 credited; an assertion inside another macro's arguments, and a function that a \
+                 `macro_rules!` body defines, are not seen; an iteration that writes the output \
+                 another way, such as a closure that writes `field[CellIndex]` over a range of \
+                 indices, is no loop; a type alias declared in another file is not resolved, \
+                 because the rule reads one file, and it does not know the file's place in the \
+                 crate, so outside a crate's root file a `crate::` path is read from the file's \
+                 root, which can name another alias of the same name; a type parameter's default \
+                 is not read; a parameter bound by a pattern other than a plain name, such as \
+                 `(dt, dx): (f64, f64)`, is not checked; a path that `use` items lead to is \
+                 followed only while it is no longer than the path written or than a name in the \
+                 file's deepest module, so a path through a re-export that comes back to an alias \
+                 that way is not resolved. The search expands at most 256 paths, each once, the \
+                 path written included; a search that needs more fails tidy with a panic. Only \
+                 `crates/kernels` is read, because the template is that of its kernels (ADR-0033 \
+                 names `crates/kernels/src/update.rs`).",
         reference: "TIGER_STYLE.md, Numerical code",
+    },
+    Rule {
+        identifier: "kill-program",
+        kind: RuleKind::Source,
+        summary: "No Rust source names the `kill` program in a string, so none runs it: a \
+                  process group is killed with `rustix::process::kill_process_group`, which \
+                  the hermetic Bazel build need not pin.",
+        detail: "Reads every string and byte string literal of every Rust file that tidy walks, \
+                 test code and macro bodies included. Reported: a literal, plain or raw, whose \
+                 value is exactly `kill`, wherever it stands, since a literal that names the \
+                 program reaches `Command` however it is passed: directly \
+                 (`Command::new(\"kill\")`), wrapped (`OsStr::new(\"kill\")`, \
+                 `format!(\"kill\")`), through a helper that runs the program it is given, in \
+                 this file or another (`run(\"kill\", ..)`), through a constant \
+                 (`const KILL: &str = \"kill\";`), under an alias of `Command` \
+                 (`Cmd::new(\"kill\")`), or as an argument of another program \
+                 (`Command::new(\"env\").arg(\"kill\")`). A path to `kill` \
+                 (`Command::new(\"/bin/kill\")`) is not read here: `host-program` reports one \
+                 into a `bin` or `sbin` directory. Doc attributes are read too, so a doc \
+                 comment whose whole text is `kill`, which the lexer writes as \
+                 `#[doc = \"kill\"]` (`///kill`), is reported; `/// kill` is not. Not read: a \
+                 literal that holds `kill` among other text. So the shell's built-in \
+                 `kill` in a script, which runs no program and is how a test stops a stand-in \
+                 for a hung tool (`sh -c \"kill -STOP $$\"`), passes. That does not make the \
+                 built-in fine for a process group: ADR-20261206-1448 rejects \
+                 `sh -c 'kill -KILL -<pgid>'` too, and that form, like a script that runs the \
+                 program (`sh -c \"exec kill 1\"`), is left to review. Known limits, each a \
+                 deliberate act: a name built from parts, as the code compiles or as it runs \
+                 (`concat!(\"ki\", \"ll\")`, `[\"ki\", \"ll\"].concat()`), which is also how \
+                 this rule's own source spells it.",
+        reference: "ADR-20261206-1448",
     },
     Rule {
         identifier: "line-length",
@@ -862,8 +1091,9 @@ pub const RULES: &[Rule] = &[
                  trait's names are not exempt: ADR-20261202-2241 lets only its short and \
                  abbreviated names win. Does not read types, which a qualifier does not start, \
                  nor `apps/`, which is outside the nami crates. Reads the names declared in a \
-                 macro call as `abbreviation` does, and so does not read a name that a call \
-                 passes to a macro for its body to declare.",
+                 macro call as `abbreviation` does, a name that a call passes to a \
+                 `macro_rules!` macro defined before it in the file for its body to declare \
+                 included.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
@@ -928,13 +1158,14 @@ pub const RULES: &[Rule] = &[
                  amends it. A name that starts with `target_`, or is `unix` or `windows`, is \
                  reported anywhere inside the parentheses of a `cfg(..)` or `cfg_attr(..)` that \
                  starts a token sequence or follows a comma, as in an attribute, of a `cfg!(..)`, \
-                 and in the condition of each arm of a `cfg_select!`, macro bodies included. A \
-                 function named `cfg` called with an argument named so is a false positive. Not \
-                 seen: a manifest's `[target.'cfg(..)']` tables, a build script's \
-                 `CARGO_CFG_TARGET_*` variables, branches at run time on `std::env::consts` or \
+                 and in the condition of each arm of a `cfg_select!`, macro bodies and the code \
+                 of doctests included, as `float-literal-form` reads them. A function named \
+                 `cfg` called with an argument named so is a false positive. Not seen: a \
+                 manifest's `[target.'cfg(..)']` tables, a build script's `CARGO_CFG_TARGET_*` \
+                 variables, branches at run time on `std::env::consts` or \
                  `is_*_feature_detected!`, a function compiled with `#[target_feature(enable = \
-                 ..)]`, calls into `core::arch` or `std::arch`, and code in doc comments, which \
-                 the tokenizer reads as a string (#574).",
+                 ..)]`, calls into `core::arch` or `std::arch`, and the code in doc comments \
+                 that `float-literal-form` does not see either.",
         reference: "ADR-20261206-0045",
     },
     Rule {
@@ -999,7 +1230,7 @@ pub const RULES: &[Rule] = &[
                  that ends in `iter::`, and no `take` follows that source. A `zip` is endless only \
                  if both sides are, a `chain` if either side is. A bare `from_fn` imported from \
                  elsewhere, such as `core::array::from_fn`, is reported too: call it by a \
-                 qualified path. An iterable that takes more than 256 steps to walk, counting each \
+                 qualified path. An iterable that takes 256 steps or more to walk, counting each \
                  expression and each combine, is reported. Not \
                  seen, and for review: any other iterator that never ends, such as a custom one, \
                  one held in a variable, or one returned by a function.",
@@ -1139,7 +1370,12 @@ pub const RULES: &[Rule] = &[
                  `NAMI_AGENT_PERMISSIONS` in \
                  its block `env:`; runs exactly one cargo command, a `cargo xtask` command that \
                  with those permissions is on the allow-list (`queue failed` with issues write, \
-                 ADR-20261205-1116); runs no program but the mint (`target/debug/agent-token`, \
+                 ADR-20261205-1116), named once among the step's words, and with `xtask` as \
+                 the second word of every `cargo` program, also inside `$(..)` and \
+                 backticks, whose `cargo xtask` commands are the allowed one alone, so that a \
+                 `cargo xtask` in an `echo`'s words or in another cargo program's arguments \
+                 does not make that program allowed; runs no program \
+                 but the mint (`target/debug/agent-token`, \
                  or `xtask/agent-token.sh`, a path that no file has, ADR-20261206-1451 point 5), \
                  `rm`, `export`, `trap` and `echo`, and no word `gh`, \
                  `curl` or `wget` after a separator or `/`; has no redirect; has a `trap` only \
@@ -1162,6 +1398,8 @@ pub const RULES: &[Rule] = &[
                  `''` outside an index shifts the literal quoting of the whole-`github` check \
                  (as in `github.ref != '' && toJSON(github)`); a `$(` or backtick inside double \
                  quotes is not a command start, so a `trap` or `export` there is not checked; \
+                 a word after a leading `$( )`, as in `$(echo) cargo run`, is read as an \
+                 argument, not a program; \
                  white space after an unclosed `[` is dropped to the end of the line, which \
                  hides `gh pr checkout` there; a `trap` or `export` in the token's step can \
                  still hand the token on through such forms, a quoted first word \
@@ -1222,14 +1460,32 @@ pub struct MacroBan {
 }
 
 /// Banned leading path segments. Keep the rows sorted by id.
-pub const PATH_BANS: &[PathBan] = &[PathBan {
-    identifier: "direct-libm",
-    segment: "libm",
-    allowed: &["crates/kernels/src/math.rs"],
-    scope: BanScope::Everywhere,
-    message: "direct use of `libm`; call a wrapper in `kernels::math`, or add one there: the \
-              wrapper asserts the domain, so an invalid argument fails loudly (ADR-0005)",
-}];
+pub const PATH_BANS: &[PathBan] = &[
+    // Known limits of `alloc-free-crate`, which checks only the leading segment of a path:
+    // - it misses `extern crate alloc;` written out by a macro, whose tokens hold `alloc` with no
+    //   `::` after it, and the raw identifier `r#alloc`; both need a deliberate act;
+    // - it flags `alloc::Layout` after `use core::alloc;`, though that path is into `core`:
+    //   stricter than the rule, so write `core::alloc::Layout` in full instead.
+    PathBan {
+        identifier: "alloc-free-crate",
+        segment: "alloc",
+        allowed: &["crates/alloc-guard", "crates/mesh", "crates/reference", "crates/solver"],
+        scope: BanScope::NamiCrates,
+        message: "`alloc` in `kernels` or `base`, which are `no_std` without `alloc` so that the \
+                  kernels never allocate; take a slice or a fixed-size array from the caller, \
+                  and allocate in `Solver::init`. Every other crate under `crates/` is in this \
+                  ban's `allowed`, so a new crate that may allocate goes there too (ADR-0003, \
+                  point 1; the crate doc of `base`)",
+    },
+    PathBan {
+        identifier: "direct-libm",
+        segment: "libm",
+        allowed: &["crates/kernels/src/math.rs"],
+        scope: BanScope::Everywhere,
+        message: "direct use of `libm`; call a wrapper in `kernels::math`, or add one there: the \
+                  wrapper asserts the domain, so an invalid argument fails loudly (ADR-0005)",
+    },
+];
 
 /// Banned macros. Keep the rows sorted by id.
 pub const MACRO_BANS: &[MacroBan] = &[

@@ -24,11 +24,18 @@ use std::path::Path;
 use std::process::{self, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-pub use task_model::claims::{Claim, ClaimError, Claims, MAIN_REF, PREFIX, list};
+pub use task_model::claims::{Checkout, Claim, ClaimError, Claims, MAIN_REF, PREFIX, list};
 use task_model::claims::{Refs, fetch, read_claim, subject};
 
 /// Unique tokens this process has made, for commit nonces: part of each.
 static TOKENS_MADE: AtomicU32 = AtomicU32::new(0);
+
+/// The checkout at `root`, with the `git` on `PATH`, for [`list`] and the other git commands
+/// of the claims.
+#[must_use]
+pub fn checkout(root: &Path) -> Checkout<'_> {
+    Checkout { git: Path::new("git"), root }
+}
 
 /// The branch of task `task` on the remote.
 #[must_use]
@@ -79,11 +86,16 @@ pub fn claim(root: &Path, remote: &str, planned: &ClaimCommit<'_>) -> Result<Str
             "git push {remote} {refspec} did not create the branch: {stderr}"
         )));
     };
-    if tip == commit || is_ancestor(root, remote, &commit, &tip)? {
+    if tip == commit {
         return Ok(commit);
     }
-    fetch(root, remote, Refs::Claims)?;
-    Err(ClaimError::AlreadyClaimed(read_claim(root, task, &tip, None)?.holder))
+    // Another push moved or made the branch: fetch its tip, then see whether it holds our claim
+    // commit. The nonce makes `commit` unique, so if the tip descends from it, our push landed.
+    fetch(checkout(root), remote, Refs::Claims)?;
+    if is_ancestor_here(root, &commit, &tip)? {
+        return Ok(commit);
+    }
+    Err(ClaimError::AlreadyClaimed(read_claim(checkout(root), task, &tip, None)?.holder))
 }
 
 /// Releases the claim on `task`: deletes its branch on the remote, and maybe the local one.
@@ -149,17 +161,6 @@ fn read_back(
     let tip = exact_tip(&heads, reference).map(str::to_owned);
     assert!(tip.as_deref().is_none_or(|commit| !commit.is_empty()), "a tip is a commit name");
     Ok(tip)
-}
-
-/// Whether `tip`, the remote's tip of a claim branch, is `commit` or descends from it. The
-/// nonce makes `commit` unique, so if the branch holds it, it was our push.
-fn is_ancestor(root: &Path, remote: &str, commit: &str, tip: &str) -> Result<bool, ClaimError> {
-    assert!(!commit.is_empty(), "both commits are named");
-    assert!(!tip.is_empty(), "both commits are named");
-    if git(root, &["cat-file", "-e", &format!("{tip}^{{commit}}")], &[], None).is_err() {
-        fetch(root, remote, Refs::Claims)?;
-    }
-    is_ancestor_here(root, commit, tip)
 }
 
 /// Whether `ancestor` is `commit` or one of its ancestors, in this checkout.

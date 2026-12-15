@@ -141,9 +141,9 @@ struct Identity {
 /// The refusal, which the binary prints on stderr after `agent-token: `.
 pub fn run(
     arguments: &[String],
-    variable: Variable<'_>,
     input: &mut dyn BufRead,
     github: &mut dyn Github,
+    variable: Variable<'_>,
 ) -> Result<String, String> {
     let identity = identity(variable)?;
     let command = arguments.first().map_or("", String::as_str);
@@ -177,15 +177,15 @@ pub fn run(
 }
 
 /// The value of the variable `name`, or `None` when it is unset or empty.
-fn value(variable: Variable<'_>, name: &str) -> Option<OsString> {
+fn value(name: &str, variable: Variable<'_>) -> Option<OsString> {
     let found = variable(name).filter(|value| !value.is_empty());
     assert!(!name.is_empty(), "a variable has a name");
     found
 }
 
 /// The text of the variable `name`, empty when it is unset.
-fn text(variable: Variable<'_>, name: &str) -> String {
-    let found = value(variable, name).map(|value| value.to_string_lossy().into_owned());
+fn text(name: &str, variable: Variable<'_>) -> String {
+    let found = value(name, variable).map(|value| value.to_string_lossy().into_owned());
     found.unwrap_or_default()
 }
 
@@ -193,8 +193,8 @@ fn text(variable: Variable<'_>, name: &str) -> String {
 fn identity(variable: Variable<'_>) -> Result<Identity, String> {
     // Reading a variable changes nothing, so the order of the two reads does not matter:
     // #[gamma::skip(collection.reverse_array, reason = "the reads commute")]
-    let in_ci = ["CI", "GITHUB_ACTIONS"].iter().any(|name| text(variable, name) == "true");
-    let app = match text(variable, "NAMI_AGENT_APP").as_str() {
+    let in_ci = ["CI", "GITHUB_ACTIONS"].iter().any(|name| text(name, variable) == "true");
+    let app = match text("NAMI_AGENT_APP", variable).as_str() {
         "" | "agent" => App::Agent,
         "ci" => App::Integration,
         "reviewer" => App::Reviewer,
@@ -211,18 +211,18 @@ fn identity(variable: Variable<'_>) -> Result<Identity, String> {
     }
     let (key, client_id) = match app {
         App::Agent => agent_settings(variable),
-        App::Integration => ci_settings(variable, ["NAMI_CI_KEY", "NAMI_CI_CLIENT_ID"], "CI", 8)?,
+        App::Integration => ci_settings(["NAMI_CI_KEY", "NAMI_CI_CLIENT_ID"], "CI", 8, variable)?,
         App::Reviewer => {
-            ci_settings(variable, ["NAMI_REVIEWER_KEY", "NAMI_REVIEWER_CLIENT_ID"], "reviewer", 11)?
+            ci_settings(["NAMI_REVIEWER_KEY", "NAMI_REVIEWER_CLIENT_ID"], "reviewer", 11, variable)?
         }
     };
-    let repository = Some(text(variable, "NAMI_AGENT_REPO")).filter(|name| !name.is_empty());
+    let repository = Some(text("NAMI_AGENT_REPO", variable)).filter(|name| !name.is_empty());
     let identity = Identity {
         app,
         key,
         client_id,
         repository: repository.unwrap_or_else(|| REPOSITORY.to_owned()),
-        permissions: text(variable, "NAMI_AGENT_PERMISSIONS"),
+        permissions: text("NAMI_AGENT_PERMISSIONS", variable),
         // Defence in depth: the agents' app is refused in CI above, so only a CI app, which
         // narrows anyway, gets here in CI; `in_ci` still narrows if that refusal ever goes.
         // #[gamma::skip(logical.or_remove_left, reason = "the agents' app is refused in CI")]
@@ -237,10 +237,10 @@ fn identity(variable: Variable<'_>) -> Result<Identity, String> {
 /// `NAMI_AGENT_KEY` nor `HOME` is set: only a command that signs needs it.
 fn agent_settings(variable: Variable<'_>) -> (Option<PathBuf>, String) {
     let default =
-        value(variable, "HOME").map(|home| PathBuf::from(home).join(".config/nami/nami-agent.pem"));
-    let key = value(variable, "NAMI_AGENT_KEY").map(PathBuf::from).or(default);
+        value("HOME", variable).map(|home| PathBuf::from(home).join(".config/nami/nami-agent.pem"));
+    let key = value("NAMI_AGENT_KEY", variable).map(PathBuf::from).or(default);
     let client_id =
-        Some(text(variable, "NAMI_AGENT_CLIENT_ID")).filter(|client| !client.is_empty());
+        Some(text("NAMI_AGENT_CLIENT_ID", variable)).filter(|client| !client.is_empty());
     assert!(key.as_ref().is_none_or(|path| !path.as_os_str().is_empty()), "a key has a path");
     (key, client_id.unwrap_or_else(|| AGENT_CLIENT_ID.to_owned()))
 }
@@ -249,16 +249,16 @@ fn agent_settings(variable: Variable<'_>) -> (Option<PathBuf>, String) {
 /// `label` names the app in the refusal, and `step` the step of
 /// `docs/operations/github-setup.md` that sets the client ID up.
 fn ci_settings(
-    variable: Variable<'_>,
     names: [&str; 2],
     label: &str,
     step: u32,
+    variable: Variable<'_>,
 ) -> Result<(Option<PathBuf>, String), String> {
     let [key_name, client_name] = names;
-    let key = value(variable, key_name).ok_or_else(|| {
+    let key = value(key_name, variable).ok_or_else(|| {
         format!("{key_name} is not set; it names the file with the {label} app's key")
     })?;
-    let client_id = text(variable, client_name);
+    let client_id = text(client_name, variable);
     if client_id.is_empty() {
         return Err(format!(
             "{client_name} is not set; see docs/operations/github-setup.md, step {step}"

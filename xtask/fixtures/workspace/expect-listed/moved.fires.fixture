@@ -1,0 +1,32 @@
+==> xtask/expect-budget.txt <==
+5
+xtask/src/demo.rs dead_code 2
+xtask/src/demo.rs clippy::indexing_slicing 1
+xtask/src/demo.rs unused,dead_code 1
+xtask/src/tool.rs gamma 1
+==> docs/design/README.md <==
+# Policy decisions
+==> xtask/src/demo.rs <==
+//! The cargo-gamma directive moved here from `tool.rs`: the total of five holds, but no
+//! row lists a `gamma` suppression in this file, and the row of `tool.rs` has none left.
+
+#[expect(dead_code, reason = "an outer attribute counts")]
+fn outer() {}
+
+#[cfg_attr(all(), expect(clippy :: indexing_slicing, reason = "a path, without spaces"))]
+fn conditional() {}
+
+#[expect(unused, dead_code, reason = "two lints in one `expect` are one kind")]
+fn twice() {}
+
+macro_rules! hidden {
+    () => {
+        #[expect(dead_code, reason = "inside a macro body")]
+        fn generated() {}
+    };
+}
+
+// #[gamma::skip(reason = "moved from `tool.rs`")]
+fn moved() {}
+==> xtask/src/tool.rs <==
+fn tool() {}

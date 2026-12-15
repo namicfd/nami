@@ -20,3 +20,17 @@ fn fill_ghosts_counted(cells: u32) {
     let ghosts = cells + 2; // one per end
     assert!(ghosts > cells, "the ghost cells are counted");
 }
+
+/// A step in a list item:
+///
+/// - ```
+///   fill_ghosts_counted(4)
+///   ```
+const LISTED: u32 = 1;
+
+/// A step in a block quote:
+///
+/// > ```
+/// > fill_ghosts()
+/// > ```
+const QUOTED: u32 = 2;

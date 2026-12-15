@@ -12,13 +12,13 @@ struct Guard(u32);
 impl Drop for Guard {
     fn drop(&mut self) {
         if self.0 > 0 {
-            let rest = guards(self.0 - 1);
+            let rest = guards(Guard(self.0 - 1));
         }
     }
 }
 
-fn guards(n: u32) -> std::array::IntoIter<Guard, 1> {
-    [Guard(n)].into_iter()
+fn guards<T>(value: T) -> std::array::IntoIter<T, 1> {
+    [value].into_iter()
 }
 
 // Not recursive: a `ManuallyDrop` of a `Lone` never drops it, and neither does a

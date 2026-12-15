@@ -227,20 +227,20 @@ The protected paths are:
   dylint lint reports, their fixtures and UI cases, and `docs/RULES.md`, which is no longer
   committed (`rules-doc` keeps it out, ADR-20261201-1517). A PR that changes only rule paths is either:
   - **additive** (new functions and types beside the old code, a new lint at `Deny`, new
-    fixtures and UI cases, new rule and ban rows): it merges on the required `ratchet` check's
-    proof, with no code owner's approval needed (the AI review of "Done means" still runs,
-    and its approval is what satisfies the ruleset's last-push rule). The check proves
-    that every case `main` writes down still holds and the rule tables only tighten (no
-    mutation testing on a PR: the nightly mutates `xtask` and the lint library after merge,
-    ADR-20261204-2002, ADR-20261204-1926); an open request for changes or thread by the reviewer app
-    (`NAMI_REVIEWER_LOGIN`, not the agents' bot) still blocks it;
+    fixtures and UI cases, new rows of `RULES`, `PATH_BANS` and `MACRO_BANS`): it merges on
+    the required `ratchet` check's proof, with no code owner's approval needed (the AI review
+    of "Done means" still runs, and its approval is what satisfies the ruleset's last-push
+    rule). The check proves that every case `main` writes down still holds and the rule
+    tables only tighten (no mutation testing on a PR: the nightly mutates `xtask` and the
+    lint library after merge, ADR-20261204-2002, ADR-20261204-1926); an open request for changes
+    or thread by the reviewer app (`NAMI_REVIEWER_LOGIN`, not the agents' bot) still blocks it;
   - an **edit** to existing rule code (a changed function, constant, test, fixture or UI case, a
-    new constant or static, a new `PLANNED` row, a `use` added to an existing file (write full
-    paths instead), a new top-level `macro_rules!` or inline module, a new lint below `Deny`, a
-    manifest, or an `impl` that is not a plain `impl` of a type new in its file): it waits for
-    the reviewer app's approval of its head commit (#59), or for a code owner's approval of it;
-    until the app exists, and for a manifest always, only the latter. Findings fail it even with
-    an approval: fix them.
+    new constant or static, a new `PLANNED` or `NAME_BANS` row, a `use` added to an existing
+    file (write full paths instead), a new top-level `macro_rules!` or inline module, a new
+    lint below `Deny`, a manifest, or an `impl` that is not a plain `impl` of a type new in
+    its file): it waits for the reviewer app's approval of its head commit (#59), or for a
+    code owner's approval of it; until the app exists, and for a manifest always, only the
+    latter. Findings fail it even with an approval: fix them.
     GitHub does not ask the owner, because the rule paths have no owner: when the `ratchet`
     summary says `(edit)` and the reviewer app gives no verdict on the head, or the edit is a
     manifest, request the code owner's review yourself, with

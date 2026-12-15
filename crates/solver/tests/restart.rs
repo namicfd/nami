@@ -14,7 +14,10 @@ use kernels::reconstruct::DonorCell;
 use kernels::riemann::LocalLaxFriedrichs;
 use kernels::system::{EquationSystem, SignalSpeeds, WaveSpeedBounds};
 use mesh::block::BlockMut;
-use solver::cli::{KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Status, VariableNames, execute};
+use solver::cli::{
+    FileSystem, KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Outlets, Status, VariableNames,
+    execute,
+};
 use solver::config::{Config, Key, Kind};
 use solver::output::{self, Output};
 use solver::problem::{AdvectionDonorCellLlf, Combination, Problem, SystemOf, Variables};
@@ -261,7 +264,11 @@ where
 {
     let mut report = Vec::new();
     let mut errors = Vec::new();
-    let status = execute(problem, arguments, &mut report, &mut errors);
+    let status = execute(
+        problem,
+        arguments,
+        Outlets { report: &mut report, errors: &mut errors, disk: FileSystem },
+    );
     assert_eq!(
         status == Status::Failure,
         !errors.is_empty(),
@@ -419,7 +426,9 @@ fn an_interrupted_run_matches_an_uninterrupted_one_bitwise() {
 // goes on from its own last output. The restart leaves the checkpoint as it is, writes from the
 // output after it, and reaches each later output at the uninterrupted run's time and with its
 // step count, and two restarts from it agree bit for bit. The values are not compared with the
-// uninterrupted run's: that run never stops at 0.3, and the two differ by rounding.
+// uninterrupted run's: that run never stops at 0.3, and the two differ by rounding. A restart
+// into another directory whose end time is the output time one float later writes the end
+// time's output there, under the checkpoint's own number, and stops.
 #[test]
 fn a_run_stopped_off_the_output_times_goes_on_from_its_own_output() {
     let directory = scratch("off-times");
@@ -448,6 +457,16 @@ fn a_run_stopped_off_the_output_times_goes_on_from_its_own_output() {
         succeeds(&["restart", checkpoint_path, "--set", "time.end=1.0", "--set", &again_set]);
         assert!(!output_path(&again, number).exists(), "{stop}: the checkpoint is not written");
         outputs_match(&stopped, &again, number + 1..11);
+        let next = output_read(&whole, number).header.time;
+        let stopped_at: f64 = stop.parse().expect("the stop is a time");
+        assert_eq!(next.to_bits(), stopped_at.next_up().to_bits(), "{stop}: one float later");
+        let edge = directory.join(format!("edge-{stop}"));
+        let edge_set = format!("output.directory=\"{}\"", edge.display());
+        let next_set = format!("time.end={next}");
+        succeeds(&["restart", checkpoint_path, "--set", &next_set, "--set", &edge_set]);
+        let reached = output_read(&edge, number).header.time;
+        assert_eq!(reached.to_bits(), next.to_bits(), "{stop}: the end one float later");
+        assert!(!output_path(&edge, number + 1).exists(), "{stop}: the end time's output is last");
     }
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
@@ -478,7 +497,8 @@ fn a_run_stopped_between_output_times_stops_at_each_later_one() {
     assert_eq!(status, Status::Failure, "a restart that would replace its checkpoint");
     assert!(errors.starts_with(&format!("ERROR {checkpoint_path}: ")), "{errors}");
     let refusal = "at the next output time 3.0000000000000004e-1 after the checkpoint's 2.5e-1, \
-                   would replace the checkpoint; restart from a copy of it";
+                   would replace the checkpoint; restart from a copy of it, which keeps the \
+                   checkpoint's bits while the restart replaces that file";
     assert!(errors.contains(refusal), "{errors}");
     assert_eq!(listing(&stopped), before, "nothing is written");
     let after = fs::read(&checkpoint).expect("the checkpoint can be read");
@@ -529,6 +549,36 @@ fn a_path_with_a_line_break_is_refused_on_one_line() {
     assert!(errors.contains("a\\nb/output-00003.nami: "), "the line break is escaped: {errors}");
     let kept = fs::read_to_string(&file).expect("the file can be read");
     assert_eq!(kept, "not a directory", "the file is left as it is");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a checkpoint whose own path holds a line break and a carriage return is refused, when
+// its build differs, as one `ERROR` line that shows both escaped, as the command line shows a
+// path; a file at such a path that is not an output is refused the same way.
+#[test]
+fn a_checkpoint_path_with_control_characters_is_shown_escaped() {
+    let directory = scratch("control-characters");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path, "--set", "time.end=0.2"]);
+    let checkpoint = directory.join("a\n\rb.nami");
+    let copied = fs::copy(output_path(&outputs, 2), &checkpoint).expect("the checkpoint is copied");
+    assert!(copied > 0, "the checkpoint is not empty");
+    header_edit(&checkpoint, "rustc");
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let shown = format!("ERROR {}/a\\n\\rb.nami: ", directory.display());
+    let refused = |named: &str| {
+        let (status, report, errors) =
+            command(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+        assert_eq!((status, report.as_str()), (Status::Failure, ""), "{named}: refused");
+        assert!(errors.starts_with(&shown), "{named}: the path is escaped: {errors}");
+        assert!(errors.contains(named), "{named}: the refusal says why: {errors}");
+        assert_eq!(errors.lines().count(), 1, "{named}: one line: {errors}");
+        assert!(!errors.contains('\r'), "{named}: no carriage return: {errors}");
+    };
+    refused(" rustc is \"");
+    fs::write(&checkpoint, "not an output").expect("the file is written");
+    refused("NAMIDATA");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
 
@@ -821,5 +871,31 @@ fn a_run_stops_at_the_most_steps() {
     let reached = output_read(&outputs, 3).header;
     assert_eq!(reached.steps, u64::from(u32::MAX), "the output at 0.3 is at the last step");
     assert_eq!(reached.time.to_bits(), third.time.to_bits(), "the output at 0.3 is written");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a restart from the output at time 0 with `time.end` the least positive float, where
+// output 0 folds into the end time, writes output 0 at the end time in one step, as a fresh run
+// to that end time does, bit for bit; a restart that panicked or refused on a first output
+// numbered 0 fails.
+#[test]
+fn a_restart_to_the_least_end_time_writes_output_0_at_it() {
+    let directory = scratch("least-end");
+    let (outputs, fresh, resumed) =
+        (directory.join("outputs"), directory.join("fresh"), directory.join("resumed"));
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path]);
+    let fresh_set = format!("output.directory=\"{}\"", fresh.display());
+    succeeds(&["run", &path, "--set", &fresh_set, "--set", "time.end=5e-324"]);
+    let checkpoint = output_path(&outputs, 0);
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let resumed_set = format!("output.directory=\"{}\"", resumed.display());
+    let arguments = ["restart", checkpoint_path, "--set", "time.end=5e-324", "--set", &resumed_set];
+    let report = reported(&arguments);
+    assert!(report.contains(": restarted at time 0e0 after 0 steps"), "{report}");
+    assert!(report.contains("reached time 5e-324 in 1 steps"), "{report}");
+    assert_eq!(output_read(&resumed, 0).header.time.to_bits(), 1, "output 0 is at the end time");
+    assert!(!output_path(&resumed, 1).exists(), "no output follows the end time's");
+    outputs_match(&fresh, &resumed, 0..1);
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }

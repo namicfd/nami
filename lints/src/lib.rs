@@ -4,8 +4,8 @@
 //!   (ADR-0033).
 //! - `nami_float_reduction`: no naive float sums outside test code (ADR-0005).
 //! - `nami_recursion`: no function may reach itself through calls (ADR-0006).
-//! - `nami_same_type_params`: no two adjacent parameters of the same scalar type or newtype
-//!   (TIGER_STYLE.md, Naming).
+//! - `nami_same_type_params`: no two adjacent parameters of the same scalar type, newtype or struct
+//!   of scalars (TIGER_STYLE.md, Naming).
 //! - `nami_test_gate_in_body`: no `test` predicate inside a function body or a `const` or `static`
 //!   that is not test code (ADR-0033).
 //! - `nami_unbounded_for`: no `for` over an iterator that never ends (TIGER_STYLE.md, Put a limit
@@ -123,11 +123,12 @@ dylint_linting::declare_lint! {
     /// a type whose fields hold too many types, or whose fields hold a type that does not
     /// normalize, is reported whatever its doc says. It misses, among others, types that hold
     /// themselves only through an associated type or a `dyn Trait`, calls through `dyn Trait`
-    /// into impls, calls through stored function pointers, and drops inside functions of other
-    /// crates (`Vec::clear`, `drop`); the module doc of `lints/src/recursion.rs` lists every known
-    /// gap. Drops are read from optimized MIR, so its verdict holds for the dev profile that
-    /// `just dylint` uses: the MIR inliner (opt-level 2 or more) makes some drops inside other
-    /// crates visible.
+    /// into impls, calls through stored function pointers, and some drops inside functions of
+    /// other crates, which it reads only from what a call passes by value or behind a `&mut`
+    /// (`drop(value)` and `Vec::clear` are seen); the module doc of `lints/src/recursion.rs` lists
+    /// every known gap. Drops are read from optimized MIR, so its verdict holds for the dev profile
+    /// that `just dylint` uses: the MIR inliner (opt-level 2 or more) puts the bodies of some
+    /// functions of other crates into the MIR, and their drops are read from there.
     ///
     /// ### Why is this bad?
     ///
@@ -152,22 +153,26 @@ dylint_linting::declare_lint! {
     /// ### What it does
     ///
     /// Reports two neighbouring parameters of a function, `self` included, that have the same
-    /// type when that type is a scalar (`f32`, `f64`, an integer type, `bool`) or a newtype (a
-    /// struct with exactly one field, such as `CellIndex`). Free functions, inherent methods
-    /// and the methods of a trait's definition are checked; the methods of a trait's `impl`
-    /// keep the trait's signature and are not. Lifetimes are erased before the types are
-    /// compared. A function with exactly one such pair opts out if it is symmetric, with a
-    /// `# Symmetric` section in its doc comment that says, in at least one line, why swapping
-    /// the arguments gives the same result; with two or more pairs, every pair is reported.
-    /// Not seen, and for review: references, slices (`&[f64]`), arrays, tuples, generics,
-    /// parameters that are not neighbours, closures, and pairs whose types a macro from another
-    /// crate writes.
+    /// type when that type is a scalar (`f32`, `f64`, an integer type, `bool`), a newtype (a
+    /// struct with exactly one field, such as `CellIndex`) or a struct of scalars (a struct with
+    /// two or more fields that are all scalars, such as `Range<u32>`). Free functions,
+    /// inherent methods and the methods of a trait's definition are checked; the methods of a
+    /// trait's `impl` keep the trait's signature and are not. Lifetimes are erased before the
+    /// types are compared. A function with exactly one such pair opts out if it is symmetric,
+    /// with a `# Symmetric` section in its doc comment that says, in at least one line, why
+    /// swapping the arguments gives the same result; with two or more pairs, every pair is
+    /// reported. The lint checks only that the section holds a non-blank line; review judges
+    /// the reason. Not seen, and for review: references, slices (`&[f64]`), arrays, tuples,
+    /// enums, `char`, structs with no field, structs of two or more fields of which one is not
+    /// a scalar (such as `Range<CellIndex>`), generics, parameters that are not neighbours,
+    /// closures, and pairs whose types a macro from another crate writes.
     ///
     /// ### Why is this bad?
     ///
     /// A caller can swap two such arguments and the compiler says nothing. Give them distinct
-    /// newtypes, or pass a struct whose fields name them at the call site (TIGER_STYLE.md,
-    /// Naming, "Make arguments impossible to mix up").
+    /// types, or pass one struct whose fields name them at the call site: the same struct
+    /// passed twice can be swapped just the same (TIGER_STYLE.md, Naming, "Make arguments
+    /// impossible to mix up").
     pub NAMI_SAME_TYPE_PARAMS,
     Deny,
     "adjacent parameters of the same type, which a caller can swap (TIGER_STYLE.md, Naming)"

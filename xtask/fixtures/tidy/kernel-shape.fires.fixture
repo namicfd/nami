@@ -37,3 +37,97 @@ pub fn double(input: &[f64], output: &mut [f64]) {
         *next = 2.0 * current;
     }
 }
+
+/// Halves `input` into `output` through `map`, which another adaptor consumes, with the
+/// backstop before it: a mutable iteration is a loop, whatever adaptor ends it.
+pub fn halve(input: &[f64], output: &mut [f64]) {
+    assert_eq!(input.len(), output.len(), "the buffers must match");
+    assert!(all_finite(output), "a check before the iteration is not the backstop");
+    let written = output.iter_mut().zip(input).map(|(next, &current)| *next = 0.5 * current);
+    assert_eq!(written.count(), input.len(), "every cell is written");
+}
+
+/// Fills `output` with `first`, which only the method `first` names before the loop.
+pub fn fill_first(first: f64, output: &mut [f64]) {
+    assert!(output.first().is_some(), "the output has a first cell");
+    for cell in output.iter_mut() {
+        *cell = first;
+    }
+    assert!(all_finite(output), "filled cells must be finite");
+}
+
+/// The cells of a pencil, by an alias.
+type Cells = [f64];
+
+/// Negates `output` in place, an output behind an alias, without the backstop.
+pub fn negate(output: &mut Cells) {
+    assert!(!output.is_empty(), "the output has cells");
+    for cell in output.iter_mut() {
+        *cell = -*cell;
+    }
+}
+
+/// A pencil of any element, by a generic alias.
+type Pencil<T> = [T];
+
+/// Zeroes `output`, behind a generic alias bound to `f64`, without the backstop.
+pub fn zero(output: &mut Pencil<f64>) {
+    assert!(!output.is_empty(), "the output has cells");
+    for cell in output.iter_mut() {
+        *cell = 0.0;
+    }
+}
+
+/// The types of the outputs, in a module of their own.
+mod types {
+    /// The cells of a pencil.
+    pub type Out = [f64];
+}
+
+/// Squares `output`, behind an alias that a module path names, without the backstop.
+pub fn square(output: &mut types::Out) {
+    assert!(!output.is_empty(), "the output has cells");
+    for cell in output.iter_mut() {
+        *cell *= *cell;
+    }
+}
+
+/// Shifts `output` by `offset` through `into_iter`, without asserting on `offset` first.
+pub fn shift(offset: f64, output: &mut [f64]) {
+    assert!(!output.is_empty(), "the output has cells");
+    let shifted = output.into_iter().map(|cell| *cell += offset).count();
+    assert!(shifted > 0, "the output was shifted");
+    assert!(all_finite(output), "shifted cells must be finite");
+}
+
+/// Relaxes `cells` by `dt`, whose name only a closure's parameter takes before the loop.
+pub fn relax(dt: f64, cells: &mut [f64]) {
+    assert!(cells.iter().all(|dt| dt.is_finite()), "the cells are finite");
+    for cell in cells.iter_mut() {
+        *cell *= dt;
+    }
+    assert!(all_finite(cells), "relaxed cells must be finite");
+}
+
+/// Kernels in a module of their own, which bring the file's alias in by `use`.
+mod imported {
+    use super::Cells;
+
+    /// Clears `output`, an output behind an alias that `use` brings in, without the backstop.
+    pub fn clear(output: &mut Cells) {
+        assert!(!output.is_empty(), "the output has cells");
+        for cell in output.iter_mut() {
+            *cell = 0.0;
+        }
+    }
+}
+
+use types::Out;
+
+/// Halves `output`, behind an alias that a `use` at the root brings in, without the backstop.
+pub fn halve_out(output: &mut Out) {
+    assert!(!output.is_empty(), "the output has cells");
+    for cell in output.iter_mut() {
+        *cell *= 0.5;
+    }
+}

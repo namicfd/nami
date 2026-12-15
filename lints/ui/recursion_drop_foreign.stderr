@@ -1,0 +1,70 @@
+error: `<Guard as std::ops::Drop>::drop` is recursive: <Guard as std::ops::Drop>::drop -> <Guard as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:15:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `<Spark as std::ops::Drop>::drop` is recursive: <Spark as std::ops::Drop>::drop -> relight -> <Spark as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:24:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `relight` is recursive: relight -> <Spark as std::ops::Drop>::drop -> relight. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:31:1
+   |
+LL | fn relight(n: u32) {
+   | ^^^^^^^^^^^^^^^^^^
+
+error: `<Token as std::ops::Drop>::drop` is recursive: <Token as std::ops::Drop>::drop -> <Token as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:40:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `<Rank as std::ops::Drop>::drop` is recursive: <Rank as std::ops::Drop>::drop -> <Rank as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:55:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `<Stack as std::ops::Drop>::drop` is recursive: <Stack as std::ops::Drop>::drop -> <Stack as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:68:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `<Wick as std::ops::Drop>::drop` is recursive: <Wick as std::ops::Drop>::drop -> wicks -> <Wick as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:82:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `wicks` is recursive: wicks -> <Wick as std::ops::Drop>::drop -> wicks. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:89:1
+   |
+LL | fn wicks(n: u32) -> std::array::IntoIter<Wick, 1> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Lamp as std::ops::Drop>::drop` is recursive: <Lamp as std::ops::Drop>::drop -> apply::<Lamp, fn(Lamp) {std::mem::drop::<Lamp>}> -> <Lamp as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:98:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `<Passed as std::ops::Drop>::drop` is recursive: <Passed as std::ops::Drop>::drop -> <Passed as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_foreign.rs:116:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `Guard` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006, ADR-20261202-0649)
+  --> $DIR/recursion_drop_foreign.rs:10:1
+   |
+LL | struct Guard {
+   | ^^^^^^^^^^^^
+
+error: aborting due to 11 previous errors
+

@@ -25,6 +25,7 @@ pub(crate) mod docs;
 mod fixtures;
 pub(crate) mod lints;
 pub(crate) mod manifest;
+mod naming;
 pub(crate) mod nesting;
 pub mod registry;
 mod rules_doc;
@@ -360,9 +361,9 @@ struct FileReport {
     violations: Vec<Violation>,
     /// The file's assertion statistics, for the density rule.
     stats: AssertionStats,
-    /// The number of suppressions in the file, `#[expect]` and cargo-gamma directives, for the
-    /// budget.
-    suppression_count: u32,
+    /// The suppressions in the file, `#[expect]` and cargo-gamma directives, each by its kind,
+    /// for the budget.
+    suppressions: Vec<workspace::Suppression>,
 }
 
 /// Checks the whole workspace and returns every violation, sorted by path and line.
@@ -489,8 +490,9 @@ fn is_registry_bound(rule: &str) -> bool {
     registry::REGISTRY_BOUND_RULES.contains(&rule)
 }
 
-/// [`Part::Sources`]: the source rules on every walked file, then the `#[expect]` budget, read
-/// from `policy_root` if given, each crate's assertion density, and `MODULE.bazel.lock`'s digests.
+/// [`Part::Sources`]: the source rules on every walked file, then the `#[expect]` budget and
+/// its rows (`expect-listed`), read from `policy_root` if given, each crate's assertion density,
+/// and `MODULE.bazel.lock`'s digests.
 fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
     let paths = files_below(root, Path::new(""))?;
     let mut tally = workspace::Tally::new();
@@ -498,6 +500,7 @@ fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Viol
     violations.extend(workspace::density_violations(&tally.stats_by_crate));
     let budget_root = policy_root.unwrap_or(root);
     violations.extend(workspace::check_expect_budget(budget_root, tally.suppression_count)?);
+    violations.extend(workspace::check_expect_listed(budget_root, &tally.listed)?);
     violations.extend(workspace::check_bazel_lockfile(root)?);
     Ok(violations)
 }
@@ -569,7 +572,7 @@ fn check_files(
         let judged = report.violations.into_iter();
         violations
             .extend(judged.filter(|violation| !is_foreign || !is_registry_bound(violation.rule)));
-        tally.add(relative, report.suppression_count, report.stats);
+        tally.add(relative, &report.suppressions, report.stats);
     }
     Ok(violations)
 }
@@ -601,14 +604,17 @@ fn check_file(
     tag_scope: style_guide::TagScope,
 ) -> io::Result<FileReport> {
     assert!(relative.is_relative(), "the path must be relative to the workspace root");
-    let mut report =
-        FileReport { violations: Vec::new(), stats: AssertionStats::zero(), suppression_count: 0 };
+    let mut report = FileReport {
+        violations: Vec::new(),
+        stats: AssertionStats::zero(),
+        suppressions: Vec::new(),
+    };
     match FileKind::of_path(relative) {
         FileKind::RustSource => {
             (report.violations, report.stats) = check_rust_source(relative, text);
-            report.violations.extend(workspace::gamma_reason_violations(relative, text));
-            report.violations.extend(workspace::gamma_variable_violations(relative, text));
-            report.suppression_count = workspace::suppression_count(text);
+            let (gamma, suppressions) = workspace::rust_source_rules(relative, text);
+            report.violations.extend(gamma);
+            report.suppressions = suppressions;
         }
         FileKind::CrateManifest => {
             let crates = manifest::workspace_crates(root)?;
@@ -698,11 +704,13 @@ pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>>
 /// `.bazel/`, `.bazelrc.local`, `.claude/worktrees/` and `tools-local/`, and `.DS_Store`
 /// anywhere. Every file that git tracks is listed all the same ([`tracked_files`]), so the
 /// skips only keep out what git does not track: a file that `git add -f` commits below them is
-/// judged.
+/// judged, and a tracked entry that tidy refuses to judge is an error.
 ///
 /// # Errors
 ///
-/// Returns an error if a directory cannot be read, or git cannot list the tracked files.
+/// Returns an error if a directory cannot be read, if git cannot list the tracked files, or if
+/// it tracks an entry that tidy refuses to judge, or cannot read ([`tracked_file`]): a name
+/// that is not UTF-8, or a symbolic link that leads to no file.
 pub(crate) fn tree_files(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = walk(root, Path::new(""), is_skipped_in_tree)?;
     files.retain(|file| !is_local_file(file));
@@ -714,10 +722,14 @@ pub(crate) fn tree_files(root: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 /// Every file that git tracks in the checkout at `root`, wherever the tree walk would skip it
-/// ([`tree_files`]). Relative to `root`, and only those that exist: one deleted without
-/// `git rm` is in no tree to judge, and a submodule's entry is a directory. Where `root` holds
-/// no `.git`, such as Bazel's copy of the checkout, there is no index to ask, and the list is
-/// empty.
+/// ([`tree_files`]), relative to `root`: each entry that [`tracked_file`] keeps. Where `root`
+/// holds no `.git`, such as Bazel's copy of the checkout, there is no index to ask, and the
+/// list is empty.
+///
+/// # Errors
+///
+/// Returns an error if git cannot list the tracked files, or for the first tracked entry that
+/// tidy refuses to judge or cannot read ([`tracked_file`]).
 fn tracked_files(root: &Path) -> io::Result<Vec<PathBuf>> {
     if !root.join(GIT_DIRECTORY).exists() {
         return Ok(Vec::new());
@@ -731,15 +743,81 @@ fn tracked_files(root: &Path) -> io::Result<Vec<PathBuf>> {
             root.display()
         )));
     }
-    let files: Vec<PathBuf> = output
-        .stdout
-        .split(|byte| *byte == 0)
-        .filter(|path| !path.is_empty())
-        .map(|path| PathBuf::from(String::from_utf8_lossy(path).into_owned()))
-        .filter(|file| root.join(file).is_file())
-        .collect();
+    let mut files = Vec::new();
+    for name in output.stdout.split(|byte| *byte == 0).filter(|name| !name.is_empty()) {
+        files.extend(tracked_file(root, name)?);
+    }
     assert!(files.iter().all(|file| file.is_relative()), "git lists paths below the root");
     Ok(files)
+}
+
+/// The tracked entry `name`, as `git ls-files -z` spells it, as a file for the file-tree rules
+/// to judge: a file, or a symbolic link to one, which the rules judge through the link, as they
+/// do in the walk. `None` for an entry that is not in the tree: one deleted without `git rm` is
+/// in no tree to judge, nor is one whose directory a file has replaced, and a submodule's entry
+/// is a directory.
+///
+/// # Errors
+///
+/// Returns an error, naming the entry, for one that tidy refuses to judge:
+///
+/// - a name that is not UTF-8, which no rule can read;
+/// - a symbolic link that dangles, which no rule can read;
+/// - a symbolic link to a directory, wherever it is. The walk follows such a link outside the
+///   skipped paths and judges what is below it, but below a skipped path nothing would, so tidy
+///   refuses every one: whether the tree passes never depends on whether a skipped path holds the
+///   link.
+///
+/// Also for any file system error other than a missing entry.
+fn tracked_file(root: &Path, name: &[u8]) -> io::Result<Option<PathBuf>> {
+    assert!(!name.is_empty(), "git names every entry it tracks");
+    let Ok(text) = str::from_utf8(name) else {
+        return Err(io::Error::other(format!(
+            "git tracks `{}` in {}, a name that is not UTF-8, which tidy cannot judge; rename \
+             it with `git mv`",
+            name.escape_ascii(),
+            root.display()
+        )));
+    };
+    let file = PathBuf::from(text);
+    assert!(file.is_relative(), "git lists paths below the root: {text}");
+    let path = root.join(&file);
+    let metadata = match path.symlink_metadata() {
+        Ok(metadata) => metadata,
+        Err(error) if is_missing(&error) => return Ok(None),
+        Err(error) => {
+            return Err(io::Error::new(
+                error.kind(),
+                format!(
+                    "cannot read {}, which git tracks: {error}; make it readable, or remove it \
+                     with `git rm`",
+                    path.display()
+                ),
+            ));
+        }
+    };
+    if metadata.is_dir() {
+        return Ok(None);
+    }
+    if !path.is_file() {
+        return Err(io::Error::other(format!(
+            "git tracks {}, a symbolic link that leads to no file: it dangles, which no rule \
+             can read, or it leads to a directory, which tidy refuses wherever the link is, so \
+             that whether the tree passes never depends on whether a skipped path holds it; \
+             point it at a file, or remove it with `git rm`",
+            path.display()
+        )));
+    }
+    Ok(Some(file))
+}
+
+/// True if `error` says that an entry is not on disk: it is gone, or a file has replaced a
+/// directory above it.
+fn is_missing(error: &io::Error) -> bool {
+    let kind = error.kind();
+    let is_missing = kind == io::ErrorKind::NotFound || kind == io::ErrorKind::NotADirectory;
+    assert!(!is_missing || error.raw_os_error().is_some(), "the file system said so: {error}");
+    is_missing
 }
 
 /// True if the tree walk skips the directory at `relative` below `root` ([`tree_files`]).
@@ -787,7 +865,11 @@ fn walk(root: &Path, start: &Path, skips: fn(&Path, &Path) -> bool) -> io::Resul
             }
         }
     }
-    panic!("tidy visited more than {DIRECTORIES_MAX} directories under {}", root.display());
+    panic!(
+        "tidy entered {DIRECTORIES_MAX} or more directories under {}, the one it started in \
+         included",
+        root.display()
+    );
 }
 
 /// True if [`check`] reads the file at `relative` below `root`: a document with rules, or a
@@ -883,7 +965,7 @@ fn file_size_violations(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Violat
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::os::unix::fs::PermissionsExt as _;
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
     use std::path::Path;
     use std::{fs, process};
 
@@ -907,7 +989,8 @@ mod tests {
     /// that the rules must spare.
     fn broken_workspace(name: &str) -> Scratch {
         let scratch = Scratch::new(name);
-        scratch.write("xtask/expect-budget.txt", "1\n");
+        // A row for a file that holds no suppression, which `expect-listed` reports.
+        scratch.write("xtask/expect-budget.txt", "1\nxtask/src/gone.rs dead_code 1\n");
         scratch.write("docs/design/README.md", "");
         scratch.write("docs/design/0001-x.md", "- Status: Accepted\n");
         scratch.write("docs/design/notes.md", "Not an ADR, and not the index.\n");
@@ -1023,7 +1106,13 @@ mod tests {
                 .chain(["adr-status", "adr-summary", "adr-in-force", "adr-id"])
                 .chain(planned_tasks)
                 .chain(["plan-files", "tasks-json", "plan-section", "task-graph", "plan-stage"])
-                .chain(["adr-reference", "expect-budget", "file-size", "text-bytes"])
+                .chain([
+                    "adr-reference",
+                    "expect-budget",
+                    "expect-listed",
+                    "file-size",
+                    "text-bytes"
+                ])
                 .chain(["executable", "orphan-module"])
                 .collect::<Vec<_>>()
         );
@@ -1525,7 +1614,8 @@ mod tests {
 
     // Goal: a file below a path that the walk skips, one that `.gitignore` names (machine-local
     // or build output) or a nested checkout, that git tracks all the same, as `git add -f` makes
-    // it, is judged like any other file; one that git does not track is still skipped.
+    // it, is judged like any other file, a symbolic link to a file too; one that git does not
+    // track is still skipped.
     #[test]
     fn tracked_files_are_judged() {
         let scratch = Scratch::new("tree-tracked-local");
@@ -1537,7 +1627,8 @@ mod tests {
             scratch.write(path, "x\n");
         }
         scratch.write(".bazel/e.bin", "x\n");
-        let mut add = vec!["add", "-f", "--", ".bazel/e.bin"];
+        symlink("a.bin", scratch.root().join("target/link.bin")).unwrap();
+        let mut add = vec!["add", "-f", "--", ".bazel/e.bin", "target/link.bin"];
         add.extend(tracked);
         git(scratch.root(), &add);
         scratch.write("docs/x/a.bin", "x\n");
@@ -1551,9 +1642,59 @@ mod tests {
             "docs/x/a.bin",
             "lints/target/b.bin",
             "target/a.bin",
+            "target/link.bin",
             "tools-local/bin/tool",
         ];
         assert_eq!(reported, expected, "the tracked local files, and not the untracked ones");
+    }
+
+    // Goal: a tracked symbolic link that leads to no file, one that dangles or one to a
+    // directory, is an error that names it, below a path that the walk skips or not; a tracked
+    // file deleted without `git rm`, or whose directory a file has replaced, is not, and is not
+    // judged.
+    #[test]
+    fn tracked_links_to_no_file_fail() {
+        let scratch = Scratch::new("tree-tracked-links");
+        git(scratch.root(), &["init", "-q"]);
+        scratch.write("target/deleted.bin", "x\n");
+        scratch.write("target/replaced/c.bin", "x\n");
+        scratch.write("docs/a/b.md", "x\n");
+        git(scratch.root(), &["add", "-f", "--", "target/deleted.bin", "target/replaced/c.bin"]);
+        fs::remove_file(scratch.root().join("target/deleted.bin")).unwrap();
+        fs::remove_dir_all(scratch.root().join("target/replaced")).unwrap();
+        scratch.write("target/replaced", "x\n");
+        assert!(tree_paths(scratch.root(), "file-kind").is_empty(), "nothing to judge");
+        let links = [
+            ("target/gone.bin", "missing.bin"),
+            ("target/docs", "../docs/a"),
+            ("crates/docs", "../docs/a"),
+        ];
+        for (link, target) in links {
+            fs::create_dir_all(scratch.root().join(link).parent().unwrap()).unwrap();
+            symlink(target, scratch.root().join(link)).unwrap();
+            git(scratch.root(), &["add", "-f", "--", link]);
+            let error = super::check_tree_files(scratch.root()).unwrap_err().to_string();
+            assert!(error.contains(&format!("{link}, a symbolic link")), "{error}");
+            assert!(error.contains("leads to no file"), "{error}");
+            git(scratch.root(), &["rm", "-q", "--cached", "--", link]);
+            fs::remove_file(scratch.root().join(link)).unwrap();
+        }
+    }
+
+    // Goal: a tracked name that is not UTF-8 is an error that spells its bytes, raised before
+    // tidy reads the disk, so no such name is written; the names in UTF-8 are not errors.
+    #[test]
+    fn tracked_names_not_utf8_fail() {
+        let scratch = Scratch::new("tree-tracked-names");
+        scratch.write("target/a.bin", "x\n");
+        let error = super::tracked_file(scratch.root(), b"target/\xffa.bin").unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("`target/\\xffa.bin`"), "{message}");
+        assert!(message.contains("not UTF-8"), "{message}");
+        let kept = super::tracked_file(scratch.root(), b"target/a.bin").unwrap();
+        assert_eq!(kept, Some(Path::new("target/a.bin").to_path_buf()), "a UTF-8 name is kept");
+        let missing = super::tracked_file(scratch.root(), "target/é.bin".as_bytes()).unwrap();
+        assert_eq!(missing, None, "a UTF-8 name that is not on disk is skipped");
     }
 
     /// Runs git with `arguments` in `root`, and asserts that it succeeds.

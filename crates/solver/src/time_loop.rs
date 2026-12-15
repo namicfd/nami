@@ -21,11 +21,12 @@
 //!
 //! **What catches a value that is not finite.** The kernels assert, in release builds too, that
 //! every row they write is finite: the reconstruction its face states, the register combination
-//! S1 and S2, and the update the new state. Nothing asserts the fluxes themselves: the update
-//! reads every flux it is given, so a flux that is not finite makes the new state not finite and
-//! is caught by the update's assertion. A value that a step makes non-finite from finite
-//! data, such as a flux that overflows, therefore stops the run with a panic in the first of
-//! those assertions that sees it; NaN is always a bug (ADR-0005). The per-block backstop checks
+//! S1 and S2, and the update the new state. The fluxes are asserted on both sides of the
+//! boundary (ADR-0004): the Riemann solver asserts each flux it returns, in builds with debug
+//! assertions, and the update asserts, in every build, that the rows of fluxes it reads are
+//! finite. A value that a step makes non-finite from finite data, such as a flux that
+//! overflows, therefore stops the run with a panic in the first of those assertions that sees
+//! it; NaN is always a bug (ADR-0005). The per-block backstop checks
 //! the state that comes from outside a step: the initial conditions in init, and before every
 //! step's stages the state that a restart or a test may have set. It turns a value that is not
 //! finite into an [`InitError`] or a [`StepError`] that names the block, before a kernel reads
@@ -116,7 +117,7 @@ pub const OUTPUT_NAME_BYTES_MAX: u32 = 63;
 ///
 /// With a separator and a file name of at most [`OUTPUT_NAME_BYTES_MAX`] bytes, every output's
 /// path then stays under [`PATH_BYTES_LIMIT`], the bytes that `crate::output` opens without
-/// allocating.
+/// allocating: a directory of at most 319 bytes, a separator and 63 bytes make at most 383.
 pub const OUTPUT_DIRECTORY_BYTES_LIMIT: u32 = PATH_BYTES_LIMIT - 1 - OUTPUT_NAME_BYTES_MAX;
 
 /// The bytes of one value of a block.
@@ -862,8 +863,9 @@ pub(crate) fn all_rows(layout: BlockLayout) -> impl Iterator<Item = (VariableInd
     let extents = layout.shape().extents();
     assert!(layout.values().value() > 0, "a block holds values");
     variables(layout).flat_map(move |variable| {
-        rows_of(cells_span(extents.along_y), cells_span(extents.along_z))
-            .map(move |row| (variable, row))
+        let spans =
+            RowSpans { along_y: cells_span(extents.along_y), along_z: cells_span(extents.along_z) };
+        rows_of(spans).map(move |row| (variable, row))
     })
 }
 
@@ -888,9 +890,21 @@ fn variables(layout: BlockLayout) -> impl Iterator<Item = VariableIndex> + Clone
     (0..layout.variables().value()).map(VariableIndex::new)
 }
 
-/// The rows at the positions `along_y` and `along_z`, k slowest.
-fn rows_of(along_y: Range<u32>, along_z: Range<u32>) -> impl Iterator<Item = RowPosition> {
+/// The positions of a set of rows along y and along z, named at the call site so that the two
+/// cannot be swapped.
+#[derive(Clone, Debug)]
+struct RowSpans {
+    /// The positions along y (j).
+    along_y: Range<u32>,
+    /// The positions along z (k).
+    along_z: Range<u32>,
+}
+
+/// The rows at the positions of `spans`, k slowest.
+fn rows_of(spans: RowSpans) -> impl Iterator<Item = RowPosition> {
+    let RowSpans { along_y, along_z } = spans;
     assert!(!along_y.is_empty(), "the rows have a position along y");
+    assert!(!along_z.is_empty(), "the rows have a position along z");
     along_z.flat_map(move |plane| {
         along_y.clone().map(move |column| RowPosition {
             along_y: CellIndex::new(column),
@@ -902,7 +916,10 @@ fn rows_of(along_y: Range<u32>, along_z: Range<u32>) -> impl Iterator<Item = Row
 /// The interior rows of a block with `extents`.
 fn interior_positions(extents: Extents) -> impl Iterator<Item = RowPosition> {
     assert!(extents.row.interior.value() > 0, "a block has interior cells along x");
-    rows_of(interior_span(extents.along_y), interior_span(extents.along_z))
+    rows_of(RowSpans {
+        along_y: interior_span(extents.along_y),
+        along_z: interior_span(extents.along_z),
+    })
 }
 
 /// Every variable and every interior row of a block of `layout`.
@@ -922,7 +939,7 @@ fn face_rows(extents: Extents, direction: Direction) -> impl Iterator<Item = Row
         Direction::AlongZ => (interior_span(extents.along_y), faces_span(extents.along_z)),
         Direction::AlongX => panic!("the faces normal to x lie within the rows"),
     };
-    rows_of(along_y, along_z)
+    rows_of(RowSpans { along_y, along_z })
 }
 
 /// The position of `position` along `direction`, y or z.
@@ -1110,7 +1127,7 @@ fn primitives_compute<C: Combination>(
     let extents = state.shape().extents();
     assert_eq!(primitive.shape(), state.shape(), "the primitive variables have the state's shape");
     let all = |extent: AxisExtent| 0..extent.interior.value() + 2 * extent.ghosts.value();
-    for row in rows_of(all(extents.along_y), all(extents.along_z)) {
+    for row in rows_of(RowSpans { along_y: all(extents.along_y), along_z: all(extents.along_z) }) {
         for along_x in all(extents.row).map(CellIndex::new) {
             let cell = CellPosition { row, along_x };
             let conserved = SystemOf::<C>::conserved_load(|index| gather(state, index, cell));
@@ -1285,6 +1302,7 @@ fn time_step_refusal_of(factors: CflFactors) -> String {
     let CflFactors { speed, courant, spacing } = factors;
     assert!(courant > 0.0, "the Courant number is positive");
     assert!(spacing > 0.0, "the spacing is positive");
+    assert!(speed >= 0.0, "the largest signal speed is a number, not negative: {speed}");
     if speed <= 0.0 {
         return format!(
             "the largest signal speed is zero, so the time step ν Δx / s at time.courant = \
@@ -1310,7 +1328,7 @@ fn time_step_refusal_of(factors: CflFactors) -> String {
         assert!(time_step <= 0.0, "a finite positive time step is not refused");
         format!(
             "the time step ν Δx / s = {courant:e} × {spacing:e} / {speed:e} rounds to zero; \
-             raise time.courant = {courant:e}"
+             raise time.courant above {courant:e}, up to 1"
         )
     }
 }
@@ -1734,11 +1752,13 @@ mod tests {
     }
 
     // Goal: a value that a step makes non-finite from finite data stops the run in the kernels'
-    // assertions on the rows they write, in `release-checked` too: the face between two cells
-    // of `f64::MAX` has the flux ½ (MAX + MAX) = ∞, and the update's assertion that the new
-    // state is finite fires before the step ends. No clamp hides it.
+    // assertions, in `release-checked` too: the face between two cells of `f64::MAX` has the
+    // flux ½ (MAX + MAX) = ∞, and LLF's assertion that its flux is finite fires where the flux
+    // is produced, before the step ends. No clamp hides it. The test needs debug assertions,
+    // which `dev` and `release-checked` have: under plain `release` the update's assertion on
+    // the fluxes it reads fires instead, with another message, and the test fails.
     #[test]
-    #[should_panic(expected = "updated state must be finite")]
+    #[should_panic(expected = "the LLF flux must be finite")]
     fn a_value_that_overflows_in_a_step_stops_the_run() {
         let run =
             Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
@@ -1915,6 +1935,32 @@ mod tests {
                      time.courant = 4.5e-1 and at any other";
         assert!(message.starts_with(start), "{message}");
         assert!(!message.contains("raise time.courant"), "{message}");
+    }
+
+    // Goal: a time step that rounds to zero asks for a Courant number above the one refused,
+    // not for that one again.
+    #[test]
+    fn a_time_step_that_rounds_to_zero_asks_for_a_larger_courant_number() {
+        let factors = super::CflFactors { speed: 1.0, courant: 5.0e-324, spacing: 0.25 };
+        let message = super::time_step_refusal_of(factors);
+        assert!(message.ends_with("raise time.courant above 5e-324, up to 1"), "{message}");
+        assert!(!message.contains("time.courant = "), "{message}");
+    }
+
+    // Goal: a negative largest signal speed is a programmer error, not a speed of zero.
+    #[test]
+    #[should_panic(expected = "the largest signal speed is a number, not negative: -1")]
+    fn a_negative_signal_speed_is_a_programmer_error() {
+        let factors = super::CflFactors { speed: -1.0, courant: 0.45, spacing: 0.25 };
+        drop(super::time_step_refusal_of(factors));
+    }
+
+    // Goal: a largest signal speed that is NaN is a programmer error named as such.
+    #[test]
+    #[should_panic(expected = "the largest signal speed is a number, not negative: NaN")]
+    fn a_signal_speed_that_is_nan_is_a_programmer_error() {
+        let factors = super::CflFactors { speed: f64::NAN, courant: 0.45, spacing: 0.25 };
+        drop(super::time_step_refusal_of(factors));
     }
 
     // Goal: the check on a problem's schema finds every solver key, and misses one that lacks.

@@ -77,6 +77,15 @@ pub trait FaceFrame: Copy {
     fn to_global_frame(self, direction: Direction) -> Self;
 }
 
+/// A state whose components can be checked to be finite.
+///
+/// Every conserved state implements it, and so every flux, so that a generic Riemann solver can
+/// assert that its flux is finite (ADR-0004, Pair assertions across boundaries).
+pub trait Finite {
+    /// Returns true if every component is finite.
+    fn is_finite(&self) -> bool;
+}
+
 /// A system of hyperbolic conservation laws, ∂U/∂t + ∇·F(U) = 0 (ADR-0037, point 2).
 ///
 /// The system is a type with no value: its functions take the state and the `Parameters`, such
@@ -89,6 +98,7 @@ pub trait FaceFrame: Copy {
 pub trait EquationSystem {
     /// The conserved variables U, whose cell averages the update advances.
     type Conserved: FaceFrame
+        + Finite
         + Add<Output = Self::Conserved>
         + Sub<Output = Self::Conserved>
         + Mul<f64, Output = Self::Conserved>;
@@ -124,20 +134,23 @@ pub trait EquationSystem {
 
 /// Guaranteed bounds on the signal speeds of the Riemann fan at one face.
 ///
-/// `slowest` is at most `fastest`. A solver that uses the bounds must assert it.
+/// The bounds are signed speeds along the face normal, not magnitudes: for a fan such as
+/// (−3, −1), `lower` is −3 and `upper` is −1. `lower` is at most `upper`. A solver that uses the
+/// bounds must assert it.
 #[derive(Clone, Copy, Debug)]
 pub struct SignalSpeeds {
-    /// A lower bound on every signal speed along the face normal.
-    pub slowest: f64,
-    /// An upper bound on every signal speed along the face normal.
-    pub fastest: f64,
+    /// A signed lower bound on every signal speed along the face normal.
+    pub lower: f64,
+    /// A signed upper bound on every signal speed along the face normal.
+    pub upper: f64,
 }
 
 /// Bounds on the Riemann fan of a system, for generic solvers such as LLF and HLLE (ADR-0037,
 /// point 2).
 pub trait WaveSpeedBounds: EquationSystem {
     /// Speeds that bound every wave of the Riemann problem between `left` and `right` along the
-    /// face normal: `slowest` is at most, and `fastest` at least, every signal speed of the fan.
+    /// face normal: `lower` is at most, and `upper` at least, every signed signal speed of the
+    /// fan.
     /// The states and parameters are in the face frame.
     fn signal_speeds(
         left: Self::Primitive,

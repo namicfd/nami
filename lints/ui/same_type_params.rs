@@ -1,7 +1,7 @@
-// UI test for `nami_same_type_params`: neighbouring parameters of the same scalar type or newtype
-// fire, in free functions, inherent methods and trait definitions; distinct types, references,
-// slices, generics, non-neighbours, trait impls and documented symmetric functions with one pair
-// do not.
+// UI test for `nami_same_type_params`: neighbouring parameters of the same scalar type, newtype
+// or struct of scalars fire, in free functions, inherent methods and trait definitions; distinct
+// types, references, slices, generics, non-neighbours, trait impls and documented symmetric
+// functions with one pair do not.
 
 use std::ops::Sub;
 
@@ -47,6 +47,10 @@ fn newtypes(interior: Count, ghosts: Count) -> u32 {
 
 fn named_newtypes(start: Length, end: Length) -> f64 {
     end.metres - start.metres
+}
+
+fn wide(low: Pair, high: Pair) -> u32 {
+    high.0 - low.1
 }
 
 fn aliased(elapsed: Seconds, step: f64) -> f64 {
@@ -131,10 +135,6 @@ fn arrays(low: [u32; 2], high: [u32; 2]) -> u32 {
 
 fn tuples(low: (u32, u32), high: (u32, u32)) -> u32 {
     high.0 - low.0
-}
-
-fn wide(low: Pair, high: Pair) -> u32 {
-    high.0 - low.1
 }
 
 fn generic<T: Sub<Output = T>>(minuend: T, subtrahend: T) -> T {

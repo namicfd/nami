@@ -15,10 +15,10 @@
 //! read.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
+use std::{fs, io, mem};
 
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
@@ -33,32 +33,90 @@ pub(crate) const EXPECT_BUDGET_FILE: &str = "xtask/expect-budget.txt";
 /// The attribute argument that suppresses a lint: `expect(lint, reason = "...")`.
 const EXPECT: &str = "expect";
 
-/// Upper bound on the token groups in one file, so the walk is bounded.
+/// Upper bound on the rounds of [`sequences`], so the walk is bounded: one round per token
+/// sequence (the stream and each group in it) and one that finds none left.
 const TOKEN_GROUPS_MAX: u32 = 4_000_000;
 
-/// Counts the suppressions in one file. One is every `expect(...)` inside an attribute, inner
-/// or outer, at any depth. That includes `#[cfg_attr(.., expect(..))]` and attributes inside
-/// macro bodies. Another is every cargo-gamma directive ([`gamma_directives`]), which
-/// ADR-20261204-1926 counts in the same budget. A file that does not lex counts no `expect`;
-/// the `parse` rule reports it.
+/// One suppression of a file: its line and its kind ([`expect_kind`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Suppression {
+    /// The 1-based line of its `expect`, or of its cargo-gamma directive.
+    pub line: u32,
+    /// Its kind, as the budget's rows name it.
+    pub kind: String,
+}
+
+/// The suppressions in one file, `source`, each with its line and kind ([`expect_kind`]). One
+/// is every `expect(...)` inside an attribute, inner or outer, at any depth. That includes
+/// `#[cfg_attr(.., expect(..))]` and attributes inside macro bodies. Another is every
+/// cargo-gamma directive, `directives`, the [`gamma_directives`] of `source`, of the kind
+/// `gamma`, which ADR-20261204-1926 counts in the same budget. A file that does not lex counts
+/// no `expect`; the `parse` rule reports it.
 #[must_use]
-pub(crate) fn suppression_count(text: &str) -> u32 {
-    let directives = gamma_directives(text);
-    let directive_count =
-        u32::try_from(directives.len()).expect("a file has fewer than 2^32 directives");
-    let mut count = directive_count;
-    let Ok(stream) = text.parse::<TokenStream>() else {
-        return count;
-    };
-    for sequence in sequences(stream) {
-        for attribute in attributes(&sequence) {
-            count += expect_calls(attribute.stream());
+pub(crate) fn suppressions(source: &Lexed<'_>, directives: &[GammaDirective]) -> Vec<Suppression> {
+    let written_gammas = source.text.matches(GAMMA).count();
+    assert!(directives.len() <= written_gammas, "the directives are those of the source");
+    let mut found: Vec<Suppression> = directives
+        .iter()
+        .map(|directive| Suppression { line: directive.line, kind: GAMMA.to_owned() })
+        .collect();
+    for sequence in &source.sequences {
+        for attribute in attributes(sequence) {
+            found.extend(expect_kinds(attribute.stream()));
         }
     }
-    let expects = usize::try_from(count - directive_count).expect("a u32 fits a usize");
-    let written = text.matches(EXPECT).count();
+    let expects = found.len() - directives.len();
+    let written = source.text.matches(EXPECT).count();
     assert!(expects <= written, "{expects} `expect`s counted, {written} written in the text");
-    count
+    assert!(found.iter().all(|suppression| suppression.line > 0), "lines count from 1");
+    found
+}
+
+/// One Rust source with its token sequences ([`sequences`]), lexed once for every rule here
+/// that reads its tokens. `tidy --root` lexes every Rust file of the tree, and the ratchet runs
+/// it once for each planting of a firing fixture, so each extra lexing costs minutes there.
+pub(crate) struct Lexed<'text> {
+    /// The source.
+    text: &'text str,
+    /// Every token sequence of the source, the top level first; none if the source does not
+    /// lex, which the `parse` rule reports.
+    sequences: Vec<Vec<TokenTree>>,
+}
+
+impl<'text> Lexed<'text> {
+    /// Lexes `text`, once.
+    #[must_use]
+    pub(crate) fn lex(text: &'text str) -> Self {
+        let sequences = text.parse::<TokenStream>().map_or_else(|_| Vec::new(), sequences);
+        // A group takes at least two bytes of the text: its delimiters, or the `///`, `//!`,
+        // `/**` or `/*!` of a doc comment, which the lexer turns into `#[doc = ..]`, or
+        // `#![doc = ..]` for an inner one.
+        assert!(sequences.len() <= text.len() + 1, "a sequence per group, and the top level");
+        Self { text, sequences }
+    }
+
+    /// The tokens at the top level of the source, outside every group; none if it does not lex.
+    fn top_level(&self) -> &[TokenTree] {
+        let top = self.sequences.first().map_or(&[][..], Vec::as_slice);
+        // A token takes at least one byte of the text, but for those the lexer makes up for a
+        // doc comment: at most three, `#`, `!` and the brackets, for at least three bytes.
+        assert!(top.len() <= self.text.len(), "the text has a byte for each top-level token");
+        top
+    }
+}
+
+/// The workspace rules' reports on the Rust source `text` at `path`, `gamma-reason` and
+/// `gamma-variable`, and its suppressions for the budget ([`suppressions`]), from one lexing of
+/// `text` and one search for its directives.
+pub(crate) fn rust_source_rules(path: &Path, text: &str) -> (Vec<Violation>, Vec<Suppression>) {
+    assert!(path.is_relative(), "the path is relative to the workspace root");
+    let source = Lexed::lex(text);
+    let directives = gamma_directives(&source);
+    let mut violations = gamma_reason_violations(path, &source, &directives);
+    violations.extend(gamma_variable_violations(path, &source));
+    let suppressions = suppressions(&source, &directives);
+    assert!(violations.iter().all(|violation| violation.path == path), "reports on this file");
+    (violations, suppressions)
 }
 
 /// The first segment of the path of cargo-gamma's directives.
@@ -80,19 +138,25 @@ pub(crate) struct GammaDirective {
     pub has_reason: bool,
 }
 
-/// Every cargo-gamma directive of one file, in the order of the text. One is each path that
-/// starts with `gamma` in an attribute, at any depth, such as `#[gamma::skip(..)]` or
+/// Every cargo-gamma directive of one file, `source`, in the order of the text. One is each
+/// path that starts with `gamma` in an attribute, at any depth, such as `#[gamma::skip(..)]` or
 /// `#[cfg_attr(test, gamma::skip(..))]`. Another is each such attribute in a `//` comment that
 /// cargo-gamma reads ([`super::text::gamma_comments`]): a directive comment that holds none, or
 /// does not lex, counts once, with no reason.
 #[must_use]
-pub(crate) fn gamma_directives(text: &str) -> Vec<GammaDirective> {
+pub(crate) fn gamma_directives(source: &Lexed<'_>) -> Vec<GammaDirective> {
+    let text = source.text;
     let mut found = Vec::new();
-    if let Ok(stream) = text.parse::<TokenStream>() {
-        for sequence in sequences(stream) {
-            for attribute in attributes(&sequence) {
-                found.extend(gamma_paths(attribute.stream(), None));
-            }
+    // Each directive spells `gamma` in the text, in its attribute or its comment, as the
+    // assertion below checks; so a text without it holds none, and its comments need not be
+    // scanned, which is the costly part of this search.
+    let written = text.matches(GAMMA).count();
+    if written == 0 {
+        return found;
+    }
+    for sequence in &source.sequences {
+        for attribute in attributes(sequence) {
+            found.extend(gamma_paths(attribute.stream(), None));
         }
     }
     for (line, comment) in super::text::gamma_comments(text) {
@@ -109,7 +173,6 @@ pub(crate) fn gamma_directives(text: &str) -> Vec<GammaDirective> {
         found.extend(in_comment);
     }
     found.sort_by_key(|directive| directive.line);
-    let written = text.matches(GAMMA).count();
     assert!(found.len() <= written, "each directive has its own `gamma`, {written} in the text");
     found
 }
@@ -184,18 +247,22 @@ fn gives_reason(arguments: &TokenTree) -> bool {
     })
 }
 
-/// `gamma-reason`: each cargo-gamma directive of the Rust source `text` at `path` gives a
-/// reason, `reason = "..."` (ADR-20261204-1926), as each `#[expect]` does.
-pub(crate) fn gamma_reason_violations(path: &Path, text: &str) -> Vec<Violation> {
+/// `gamma-reason`: each cargo-gamma directive of the Rust source `source` at `path`,
+/// `directives` ([`gamma_directives`]), gives a reason, `reason = "..."` (ADR-20261204-1926),
+/// as each `#[expect]` does.
+pub(crate) fn gamma_reason_violations(
+    path: &Path,
+    source: &Lexed<'_>,
+    directives: &[GammaDirective],
+) -> Vec<Violation> {
     let message = "a cargo-gamma directive without `reason = \"...\"`; say why the mutants it \
                    skips need no test, as an `#[expect]` says why its lint does not apply \
                    (ADR-20261204-1926)";
-    let directives = gamma_directives(text);
     let unreasoned = directives.iter().filter(|directive| !directive.has_reason);
     let violations: Vec<Violation> = unreasoned
         .map(|directive| Violation::new(path, directive.line, GAMMA_REASON, message))
         .collect();
-    let lines = text.lines().count();
+    let lines = source.text.lines().count();
     let on_a_line = |violation: &Violation| {
         usize::try_from(violation.line).is_ok_and(|line| (1..=lines).contains(&line))
     };
@@ -220,20 +287,42 @@ fn attributes(sequence: &[TokenTree]) -> Vec<&Group> {
     found
 }
 
-/// Counts `expect(...)` in the tokens of one attribute, at any depth.
-fn expect_calls(attribute: TokenStream) -> u32 {
-    let mut count: u32 = 0;
+/// Each `expect(...)` in the tokens of one attribute, at any depth, with its line and kind.
+fn expect_kinds(attribute: TokenStream) -> Vec<Suppression> {
+    let mut kinds = Vec::new();
     for sequence in sequences(attribute) {
         for pair in sequence.windows(2) {
             if let [TokenTree::Ident(ident), TokenTree::Group(group)] = pair
                 && ident == EXPECT
                 && group.delimiter() == Delimiter::Parenthesis
             {
-                count += 1;
+                let line = u32::try_from(ident.span().start().line).expect("a line fits a u32");
+                kinds.push(Suppression { line, kind: expect_kind(group.stream()) });
             }
         }
     }
-    count
+    kinds
+}
+
+/// The kind of one `expect(..)` with `arguments`, as the budget's rows name it: the lints it
+/// names, each written without spaces, joined by `,`, such as `clippy::min_ident_chars` or
+/// `dead_code,unused`; `expect` if it names none. Its `reason = ".."` is no lint.
+fn expect_kind(arguments: TokenStream) -> String {
+    let mut lints = Vec::new();
+    let mut current = String::new();
+    for tree in arguments {
+        if is_punct(&tree, ',') {
+            lints.push(mem::take(&mut current));
+        } else {
+            current.push_str(&tree.to_string());
+        }
+    }
+    lints.push(current);
+    let named: Vec<String> =
+        lints.into_iter().filter(|lint| !lint.is_empty() && !lint.starts_with("reason=")).collect();
+    let kind = if named.is_empty() { EXPECT.to_owned() } else { named.join(",") };
+    assert!(!kind.contains(char::is_whitespace), "a kind is one field of a row: {kind}");
+    kind
 }
 
 /// Every token sequence in `stream`: the stream itself and the content of every group inside
@@ -254,7 +343,7 @@ fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
         }
         found.push(sequence);
     }
-    panic!("more than {TOKEN_GROUPS_MAX} token groups in one stream");
+    panic!("{TOKEN_GROUPS_MAX} or more token sequences in one stream, the stream and its groups");
 }
 
 /// True if `tree` is the punctuation `character`.
@@ -266,6 +355,9 @@ fn is_punct(tree: &TokenTree, character: char) -> bool {
 pub(crate) struct Tally {
     /// Suppressions in the whole tree: `#[expect]` attributes and cargo-gamma directives.
     pub suppression_count: u32,
+    /// The lines of the same suppressions, by file and kind ([`suppressions`]), for
+    /// `expect-listed`.
+    pub listed: BTreeMap<(PathBuf, String), Vec<u32>>,
     /// Assertion statistics per nami crate, keyed by `crates/<name>`.
     pub stats_by_crate: BTreeMap<PathBuf, AssertionStats>,
 }
@@ -273,12 +365,22 @@ pub(crate) struct Tally {
 impl Tally {
     /// The tally before the walk adds its first file: no `#[expect]` and no crate's statistics.
     pub(crate) fn new() -> Self {
-        Self { suppression_count: 0, stats_by_crate: BTreeMap::new() }
+        Self { suppression_count: 0, listed: BTreeMap::new(), stats_by_crate: BTreeMap::new() }
     }
 
-    /// Adds the counts of one Rust source file.
-    pub(crate) fn add(&mut self, relative: &Path, suppression_count: u32, stats: AssertionStats) {
-        self.suppression_count += suppression_count;
+    /// Adds the counts of one Rust source file: its `suppressions`, by kind, and its `stats`.
+    pub(crate) fn add(
+        &mut self,
+        relative: &Path,
+        suppressions: &[Suppression],
+        stats: AssertionStats,
+    ) {
+        let count = u32::try_from(suppressions.len()).expect("a file has fewer than 2^32");
+        self.suppression_count += count;
+        for suppression in suppressions {
+            let key = (relative.to_path_buf(), suppression.kind.clone());
+            self.listed.entry(key).or_default().push(suppression.line);
+        }
         if let Some(crate_root) = crate_root(relative) {
             self.stats_by_crate.entry(crate_root).or_insert_with(AssertionStats::zero).add(stats);
         }
@@ -324,36 +426,35 @@ const GAMMA_VARIABLES_NAME: &str = "GAMMA_VARIABLES";
 /// [`GAMMA_VARIABLES_HOME`] ([`gamma_variables_definition`]): this file's tests build their
 /// texts from that constant. A file that does not lex yields nothing; the `parse` rule
 /// reports it.
-pub(crate) fn gamma_variable_violations(path: &Path, text: &str) -> Vec<Violation> {
+pub(crate) fn gamma_variable_violations(path: &Path, source: &Lexed<'_>) -> Vec<Violation> {
     let mut violations = Vec::new();
-    let Ok(stream) = text.parse::<TokenStream>() else {
-        return violations;
-    };
-    let definition = gamma_variables_definition(path, &stream);
-    let doc_texts = doc_texts(&stream);
+    let definition = gamma_variables_definition(path, source.top_level());
+    let doc_texts = doc_texts(&source.sequences);
     let message = "a Rust source names one of cargo-gamma's variables for the live mutant, \
                    `ACTIVE_VAR` and `REACH_VAR` of cargo-gamma-rt; a test that reads them can \
                    fail every mutant without testing anything, so test the behaviour instead \
                    (ADR-20261204-1926)";
-    for sequence in sequences(stream) {
-        for tree in &sequence {
+    for sequence in &source.sequences {
+        for tree in sequence {
             let (spelled, span) = match tree {
                 TokenTree::Ident(ident) => (ident.to_string(), ident.span()),
                 TokenTree::Literal(literal) => (literal.to_string(), literal.span()),
                 TokenTree::Group(_) | TokenTree::Punct(_) => continue,
             };
+            // Only a token that names a variable is located: looking up a span is the costly part.
+            if !GAMMA_VARIABLES.iter().any(|variable| spelled.contains(variable)) {
+                continue;
+            }
             let start = (span.start().line, span.start().column);
             if definition.contains(&start) || doc_texts.contains(&start) {
                 continue;
             }
-            if GAMMA_VARIABLES.iter().any(|variable| spelled.contains(variable)) {
-                let line = u32::try_from(span.start().line).expect("fewer than 2^32 lines");
-                violations.push(Violation::new(path, line, "gamma-variable", message));
-            }
+            let line = u32::try_from(start.0).expect("fewer than 2^32 lines");
+            violations.push(Violation::new(path, line, "gamma-variable", message));
         }
     }
     violations.sort_by_key(|violation| violation.line);
-    let lines = text.lines().count();
+    let lines = source.text.lines().count();
     let on_a_line = |violation: &Violation| {
         usize::try_from(violation.line).is_ok_and(|line| (1..=lines).contains(&line))
     };
@@ -361,15 +462,16 @@ pub(crate) fn gamma_variable_violations(path: &Path, text: &str) -> Vec<Violatio
     violations
 }
 
-/// The positions, line and column, of the texts of the doc comments in `stream`, at any
-/// depth. The lexer turns a doc comment into the attribute `#[doc = "..."]` or
-/// `#![doc = "..."]`: its text is the literal that makes up the attribute with `doc` and `=`
+/// The positions, line and column, of the texts of the doc comments in `sequences`, every
+/// token sequence of a file. The lexer turns a doc comment into the attribute `#[doc = "..."]`
+/// or `#![doc = "..."]`: its text is the literal that makes up the attribute with `doc` and `=`
 /// and nothing else. So doc comments are not read, as other comments are not, and neither is
 /// such an attribute written out; a `doc = ".."` anywhere else, such as in a `let`, is read.
-fn doc_texts(stream: &TokenStream) -> Vec<(usize, usize)> {
+/// A set, in which each token that names a variable is looked up.
+fn doc_texts(sequences: &[Vec<TokenTree>]) -> BTreeSet<(usize, usize)> {
     let mut found = Vec::new();
-    for sequence in sequences(stream.clone()) {
-        for attribute in attributes(&sequence) {
+    for sequence in sequences {
+        for attribute in attributes(sequence) {
             let trees: Vec<TokenTree> = attribute.stream().into_iter().collect();
             if let [TokenTree::Ident(name), equals, TokenTree::Literal(text)] = trees.as_slice()
                 && name == "doc"
@@ -379,20 +481,19 @@ fn doc_texts(stream: &TokenStream) -> Vec<(usize, usize)> {
             }
         }
     }
-    let distinct: BTreeSet<&(usize, usize)> = found.iter().collect();
+    let distinct: BTreeSet<(usize, usize)> = found.iter().copied().collect();
     assert_eq!(distinct.len(), found.len(), "each doc text is found once");
-    found
+    distinct
 }
 
 /// The positions, line and column, of the literals inside the value of the top-level item
-/// `const GAMMA_VARIABLES: .. = [..];` of `stream`, if `path` is [`GAMMA_VARIABLES_HOME`]: the
-/// one place that may spell cargo-gamma's variables. Any other file has none, even one that
-/// defines a constant of that name.
-fn gamma_variables_definition(path: &Path, stream: &TokenStream) -> Vec<(usize, usize)> {
+/// `const GAMMA_VARIABLES: .. = [..];` of `top`, the top level of a file, if `path` is
+/// [`GAMMA_VARIABLES_HOME`]: the one place that may spell cargo-gamma's variables. Any other
+/// file has none, even one that defines a constant of that name.
+fn gamma_variables_definition(path: &Path, top: &[TokenTree]) -> Vec<(usize, usize)> {
     if path != Path::new(GAMMA_VARIABLES_HOME) {
         return Vec::new();
     }
-    let top: Vec<TokenTree> = stream.clone().into_iter().collect();
     let Some(start) = top.windows(2).position(|pair| {
         matches!(pair, [TokenTree::Ident(keyword), TokenTree::Ident(name)]
             if keyword == "const" && name == GAMMA_VARIABLES_NAME)
@@ -417,8 +518,9 @@ fn gamma_variables_definition(path: &Path, stream: &TokenStream) -> Vec<(usize, 
     positions
 }
 
-/// The count of suppressions, `#[expect]` and cargo-gamma directives, must equal the budget:
-/// higher needs a human, lower ratchets down.
+/// The count of suppressions, `#[expect]` and cargo-gamma directives, must equal the budget,
+/// the first line of the budget file: higher needs a human, lower ratchets down. The rows below
+/// it are `expect-listed`'s ([`check_expect_listed`]).
 /// The budget is read from `policy_root`, which is the tree itself unless tidy checks a tree
 /// against another revision's policy.
 pub(crate) fn check_expect_budget(
@@ -427,8 +529,10 @@ pub(crate) fn check_expect_budget(
 ) -> io::Result<Vec<Violation>> {
     let path = Path::new(EXPECT_BUDGET_FILE);
     let text = fs::read_to_string(policy_root.join(path))?;
-    let Ok(budget) = text.trim().parse::<u32>() else {
-        let message = "the budget file must contain a single non-negative integer";
+    let total = text.lines().next().unwrap_or_default();
+    let Ok(budget) = total.trim().parse::<u32>() else {
+        let message = "the budget file must contain a single non-negative integer on its \
+                       first line, the total";
         return Ok(vec![Violation::new(path, 1, "expect-budget", message)]);
     };
     let message = match suppression_count.cmp(&budget) {
@@ -444,6 +548,110 @@ pub(crate) fn check_expect_budget(
         Ordering::Equal => return Ok(Vec::new()),
     };
     Ok(vec![Violation::new(path, 1, "expect-budget", message)])
+}
+
+/// The rule that names each suppression in a row of the budget file.
+const EXPECT_LISTED: &str = "expect-listed";
+
+/// `expect-listed`: each file's suppressions of each kind, `listed` by [`Tally`] with their
+/// lines, equal a row of the budget file below its first line, `<path> <kind> <count>`, such
+/// as `xtask/src/main.rs clippy::exit 1`. A suppression that no row lists is reported at its
+/// own file and line, and a count above its row, which needs a human as the total does, on the
+/// row; fewer ratchet the row down. So a suppression cannot take the place of another
+/// elsewhere, which keeps the total. Each row is read from `policy_root`, as
+/// [`check_expect_budget`] reads the total.
+pub(crate) fn check_expect_listed(
+    policy_root: &Path,
+    listed: &BTreeMap<(PathBuf, String), Vec<u32>>,
+) -> io::Result<Vec<Violation>> {
+    let path = Path::new(EXPECT_BUDGET_FILE);
+    let text = fs::read_to_string(policy_root.join(path))?;
+    let (rows, mut violations) = budget_rows(&text);
+    for (key, lines) in listed {
+        let (file, kind) = key;
+        let shown = file.display();
+        let count = u32::try_from(lines.len()).expect("a file has fewer than 2^32 suppressions");
+        let Some(&BudgetRow { line, allowed }) = rows.get(key) else {
+            let message = format!(
+                "a `{kind}` suppression that no row of {EXPECT_BUDGET_FILE} lists; fix the code \
+                 instead. Only a human may add the row `{shown} {kind} {count}` (ADR-0006, \
+                 ADR-20261204-1926)"
+            );
+            for &found in lines {
+                violations.push(Violation::new(file, found, EXPECT_LISTED, message.clone()));
+            }
+            continue;
+        };
+        let message = match count.cmp(&allowed) {
+            Ordering::Greater => format!(
+                "{count} `{kind}` suppressions in {shown}, but its row allows {allowed}; fix the \
+                 code instead. Only a human may raise the row (ADR-0006)"
+            ),
+            Ordering::Less => format!(
+                "only {count} `{kind}` suppression(s) in {shown} remain; lower its row from \
+                 {allowed} to match"
+            ),
+            Ordering::Equal => continue,
+        };
+        violations.push(Violation::new(path, line, EXPECT_LISTED, message));
+    }
+    for (key, row) in &rows {
+        if !listed.contains_key(key) {
+            let (file, kind) = key;
+            let message =
+                format!("no `{kind}` suppression in {} remains; delete its row", file.display());
+            violations.push(Violation::new(path, row.line, EXPECT_LISTED, message));
+        }
+    }
+    Ok(violations)
+}
+
+/// One row of the budget file below its first line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BudgetRow {
+    /// The row's 1-based line in the file.
+    line: u32,
+    /// The suppressions of its file and kind that it allows, at least 1.
+    allowed: u32,
+}
+
+/// The rows of the budget file `text` below its first line, by file and kind, and a violation
+/// for each line that is no row or repeats one; of a repeated row, the first is read.
+fn budget_rows(text: &str) -> (BTreeMap<(PathBuf, String), BudgetRow>, Vec<Violation>) {
+    let path = Path::new(EXPECT_BUDGET_FILE);
+    let mut rows = BTreeMap::new();
+    let mut violations = Vec::new();
+    for (index, row) in text.lines().enumerate().skip(1) {
+        let line = u32::try_from(index + 1).expect("the budget file has fewer than 2^32 lines");
+        let mut fields = row.split_whitespace();
+        let parsed = match (fields.next(), fields.next(), fields.next(), fields.next()) {
+            (Some(file), Some(kind), Some(count), None) => count
+                .parse::<u32>()
+                .ok()
+                .filter(|allowed| *allowed > 0)
+                .map(|allowed| ((PathBuf::from(file), kind.to_owned()), allowed)),
+            _ => None,
+        };
+        let message = match parsed {
+            None => {
+                "a row of the budget file reads `<path> <kind> <count>`, with a count of at \
+                     least 1, such as `xtask/src/main.rs clippy::exit 1`"
+            }
+            Some((key, allowed)) => match rows.entry(key) {
+                btree_map::Entry::Vacant(vacant) => {
+                    let inserted = vacant.insert(BudgetRow { line, allowed });
+                    assert_eq!(inserted.line, line, "a new row is read from its own line");
+                    continue;
+                }
+                btree_map::Entry::Occupied(_) => {
+                    "this row repeats an earlier row's path and kind, which is the one read; \
+                     merge them"
+                }
+            },
+        };
+        violations.push(Violation::new(path, line, EXPECT_LISTED, message));
+    }
+    (rows, violations)
 }
 
 /// Bazel's module lockfile, relative to the root (ADR-20261204-1031).
@@ -815,7 +1023,10 @@ fn reached_modules(
             pending.extend(candidates.into_iter().filter(|candidate| files.contains(candidate)));
         }
     }
-    panic!("the crate roots reach more than {MODULE_FILES_MAX} module files");
+    panic!(
+        "the crate roots reach {MODULE_FILES_MAX} or more module files, a file counted once for \
+         each root or `mod` item that leads to it"
+    );
 }
 
 /// The `mod name;` items of a file whose modules live in `directory`, at any depth of inline
@@ -844,19 +1055,35 @@ fn declared_modules(text: &str, directory: &Path) -> Vec<(String, PathBuf)> {
             }
         }
     }
-    panic!("a file nests more than {MODULE_FILES_MAX} inline modules");
+    panic!("a file holds {MODULE_FILES_MAX} or more item lists, its own and one per inline module");
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use super::{
-        Tally, check_expect_budget, crate_root, density_violations, is_snapshot_draft,
-        suppression_count,
+        GammaDirective, Lexed, Suppression, Tally, check_expect_budget, check_expect_listed,
+        crate_root, density_violations, is_snapshot_draft,
     };
     use crate::tidy::AssertionStats;
     use crate::tidy::scratch::Scratch;
+
+    /// The suppressions in the Rust source `text`, lexed once as tidy lexes a file.
+    fn suppressions(text: &str) -> Vec<Suppression> {
+        let source = Lexed::lex(text);
+        super::suppressions(&source, &super::gamma_directives(&source))
+    }
+
+    /// The number of suppressions in `text`.
+    fn suppression_count(text: &str) -> usize {
+        suppressions(text).len()
+    }
+
+    /// The cargo-gamma directives of the Rust source `text`.
+    fn gamma_directives(text: &str) -> Vec<GammaDirective> {
+        super::gamma_directives(&Lexed::lex(text))
+    }
 
     // Goal: suppressions are counted as tokens: plain, inner, inside `cfg_attr`, several in one
     // attribute, and inside a macro body.
@@ -912,7 +1139,7 @@ mod tests {
     #[test]
     fn gamma_directives_are_found_in_attributes_and_comments() {
         let found = |text: &str| -> Vec<(u32, bool)> {
-            let directives = super::gamma_directives(text);
+            let directives = gamma_directives(text);
             directives.iter().map(|directive| (directive.line, directive.has_reason)).collect()
         };
         assert_eq!(found("#[gamma::skip(reason = \"x\")]\nfn a() {}"), [(1, true)], "attribute");
@@ -953,23 +1180,23 @@ mod tests {
             "#[cfg(feature = \"x\")]\nfn gamma() {}",
         ];
         for text in none {
-            assert_eq!(super::gamma_directives(text), [], "no directive in {text}");
+            assert_eq!(gamma_directives(text), [], "no directive in {text}");
         }
         for path_inside in ["#[crate::gamma::skip]\nfn a() {}", "#[a::b(::gamma::skip)]\nfn a() {}"]
         {
-            let found = super::gamma_directives(path_inside);
+            let found = gamma_directives(path_inside);
             assert_eq!(found.len(), usize::from(path_inside.contains("a::b")), "{path_inside}");
         }
-        let no_string = super::gamma_directives("#[gamma::skip(reason = 1)]\nfn a() {}");
+        let no_string = gamma_directives("#[gamma::skip(reason = 1)]\nfn a() {}");
         assert_eq!(no_string.len(), 1, "a directive whose reason is no string");
         assert!(!no_string[0].has_reason, "a reason is a string");
-        let nested = super::gamma_directives("#[gamma::skip(all(reason = \"x\"))]\nfn a() {}");
+        let nested = gamma_directives("#[gamma::skip(all(reason = \"x\"))]\nfn a() {}");
         assert!(!nested[0].has_reason, "the reason sits at the top level of the arguments");
         for empty in ["\"\"", "\"  \"", "r\"\"", "r#\"\"#"] {
             let text = format!("// #[gamma::skip(arith, reason = {empty})]\nfn a() {{}}");
-            assert!(!super::gamma_directives(&text)[0].has_reason, "an empty reason: {empty}");
+            assert!(!gamma_directives(&text)[0].has_reason, "an empty reason: {empty}");
         }
-        let raw = super::gamma_directives("// #[gamma::skip(reason = r#\"x\"#)]\nfn a() {}");
+        let raw = gamma_directives("// #[gamma::skip(reason = r#\"x\"#)]\nfn a() {}");
         assert!(raw[0].has_reason, "a raw string with hashes is a reason");
     }
 
@@ -979,7 +1206,7 @@ mod tests {
     fn gamma_reason_reports_each_directive_without_one() {
         let text = "// #[gamma::skip(reason = \"x\")]\nfn a() {}\n// #[gamma::skip(arith)]\n\
                     fn b() {}\n#[cfg_attr(test, gamma::skip)]\nfn c() {}";
-        let violations = super::gamma_reason_violations(Path::new("crates/demo/src/lib.rs"), text);
+        let (violations, _) = super::rust_source_rules(Path::new("crates/demo/src/lib.rs"), text);
         let lines: Vec<u32> = violations.iter().map(|violation| violation.line).collect();
         assert_eq!(lines, [3, 5], "the two directives without a reason");
         assert!(violations.iter().all(|violation| violation.rule == "gamma-reason"), "the rule");
@@ -1001,7 +1228,7 @@ mod tests {
         );
         let path = Path::new("xtask/tests/example.rs");
         let lines = |file: &Path, source: &str| -> Vec<u32> {
-            let violations = super::gamma_variable_violations(file, source);
+            let violations = super::gamma_variable_violations(file, &Lexed::lex(source));
             violations.iter().map(|violation| violation.line).collect()
         };
         let expected = [2, 3, 4, 9];
@@ -1034,10 +1261,15 @@ mod tests {
     fn tally_sums_per_crate() {
         let mut tally = Tally::new();
         let stats = AssertionStats { functions: 1, assertions: 1 };
-        tally.add(Path::new("crates/a/src/lib.rs"), 1, stats);
-        tally.add(Path::new("crates/a/src/b.rs"), 0, stats);
-        tally.add(Path::new("xtask/src/main.rs"), 2, stats);
-        assert_eq!(tally.suppression_count, 3);
+        let found_at = |line: u32, kind: &str| Suppression { line, kind: kind.to_owned() };
+        tally.add(Path::new("crates/a/src/lib.rs"), &[found_at(1, "dead_code")], stats);
+        tally.add(Path::new("crates/a/src/b.rs"), &[], stats);
+        let main = [found_at(2, "dead_code"), found_at(5, "gamma"), found_at(7, "gamma")];
+        tally.add(Path::new("xtask/src/main.rs"), &main, stats);
+        assert_eq!(tally.suppression_count, 4);
+        assert_eq!(tally.listed.len(), 3, "by file and kind");
+        let gamma = (Path::new("xtask/src/main.rs").to_path_buf(), "gamma".to_owned());
+        assert_eq!(tally.listed.get(&gamma), Some(&vec![5, 7]), "with their lines");
         let expected = AssertionStats { functions: 2, assertions: 2 };
         assert_eq!(tally.stats_by_crate.get(Path::new("crates/a")), Some(&expected));
         assert_eq!(tally.stats_by_crate.len(), 1, "tooling has no density requirement");
@@ -1047,7 +1279,8 @@ mod tests {
     }
 
     // Goal: the count must equal the budget exactly: one above and one below both fail, and a
-    // budget file that is not a number is itself a violation.
+    // budget file that is not a number is itself a violation, and a missing one is an error,
+    // not a panic.
     #[test]
     fn expect_budget_is_an_exact_match() {
         let scratch = Scratch::new("expect-budget");
@@ -1061,6 +1294,74 @@ mod tests {
         assert_eq!(rules(0), ["expect-budget"], "one fewer ratchets the budget down");
         scratch.write(super::EXPECT_BUDGET_FILE, "many\n");
         assert_eq!(rules(1), ["expect-budget"], "the budget must be a number");
+        scratch.write(super::EXPECT_BUDGET_FILE, "1\nxtask/src/main.rs dead_code 1\n");
+        assert_eq!(rules(1), Vec::<&str>::new(), "the total is the first line, rows follow");
+        let error = check_expect_budget(Scratch::new("no-budget").root(), 0).unwrap_err();
+        let kind = error.kind();
+        assert_eq!(kind, super::io::ErrorKind::NotFound, "a missing budget is an error");
+    }
+
+    // Goal: an `expect`'s kind is the lints it names, without spaces and without its reason,
+    // and a cargo-gamma directive's is `gamma`.
+    #[test]
+    fn suppressions_are_named_by_kind() {
+        let kinds = |text: &str| -> Vec<String> {
+            suppressions(text).into_iter().map(|suppression| suppression.kind).collect()
+        };
+        let lint = "#[expect(clippy :: min_ident_chars, reason = \"x\")]\nfn a() {}";
+        assert_eq!(kinds(lint), ["clippy::min_ident_chars"], "a path, without spaces");
+        assert_eq!(kinds("#[expect(dead_code, unused)]"), ["dead_code,unused"], "two lints");
+        assert_eq!(kinds("#[expect(reason = \"x\")]"), ["expect"], "no lint");
+        let gamma = "// #[gamma::skip(reason = \"x\")]\n#[expect(dead_code)]\nfn a() {}";
+        assert_eq!(kinds(gamma), ["gamma", "dead_code"], "directives first, then expects");
+        let lines: Vec<u32> = suppressions(gamma).iter().map(|found| found.line).collect();
+        assert_eq!(lines, [1, 2], "each with its line");
+    }
+
+    // Goal: every file's suppressions of each kind equal its row: a swapped suppression, one
+    // that moves to another file or lint and keeps the total, is reported at its own file and
+    // line, and on the row it left; a count above or below its row, a line that is no row,
+    // and a repeated row are reported on the budget file's lines, and of a repeated row the
+    // first is read.
+    #[test]
+    fn each_suppression_is_listed() {
+        let scratch = Scratch::new("expect-listed");
+        let budget_file = super::EXPECT_BUDGET_FILE;
+        let reported = |budget: &str, found: &[(&str, &str, &[u32])]| -> Vec<String> {
+            scratch.write(budget_file, budget);
+            let listed = found
+                .iter()
+                .map(|(file, kind, lines)| {
+                    ((PathBuf::from(file), (*kind).to_owned()), lines.to_vec())
+                })
+                .collect();
+            let violations = check_expect_listed(scratch.root(), &listed).unwrap();
+            assert!(violations.iter().all(|violation| violation.rule == "expect-listed"));
+            violations
+                .iter()
+                .map(|violation| format!("{}:{}", violation.path.display(), violation.line))
+                .collect()
+        };
+        let row = |line: u32| format!("{budget_file}:{line}");
+        let budget = "2\ncrates/a/src/lib.rs dead_code 1\nxtask/src/main.rs gamma 1\n";
+        let gamma: (&str, &str, &[u32]) = ("xtask/src/main.rs", "gamma", &[4]);
+        let exact = [("crates/a/src/lib.rs", "dead_code", &[3][..]), gamma];
+        assert_eq!(reported(budget, &exact), Vec::<String>::new(), "every row matches");
+        let moved = [("crates/a/src/b.rs", "dead_code", &[7][..]), gamma];
+        assert_eq!(reported(budget, &moved), ["crates/a/src/b.rs:7".to_owned(), row(2)], "moved");
+        let swapped = [("crates/a/src/lib.rs", "unused", &[3, 9][..]), gamma];
+        let at_both = ["crates/a/src/lib.rs:3".to_owned(), "crates/a/src/lib.rs:9".to_owned()];
+        assert_eq!(reported(budget, &swapped), [&at_both[..], &[row(2)]].concat(), "swapped");
+        let more = [("crates/a/src/lib.rs", "dead_code", &[3, 9][..]), gamma];
+        assert_eq!(reported(budget, &more), [row(2)], "more than the row");
+        let fewer = "2\ncrates/a/src/lib.rs dead_code 2\nxtask/src/main.rs gamma 1\n";
+        assert_eq!(reported(fewer, &exact), [row(2)], "fewer than the row");
+        let broken = "2\ncrates/a/src/lib.rs dead_code 1\nxtask/src/main.rs gamma\n\n";
+        assert_eq!(reported(broken, &exact[..1]), [row(3), row(4)], "no count, an empty line");
+        let zero = "2\ncrates/a/src/lib.rs dead_code 0\n";
+        assert_eq!(reported(zero, &[]), [row(2)], "a count of zero is no row");
+        let repeated = "2\ncrates/a/src/lib.rs dead_code 1\ncrates/a/src/lib.rs dead_code 2\n";
+        assert_eq!(reported(repeated, &exact[..1]), [row(3)], "the first copy is read");
     }
 
     // Goal: the lockfile's recorded digests must match the files: no lockfile and a current

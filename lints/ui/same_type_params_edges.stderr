@@ -1,4 +1,4 @@
-error: `_` and `_` are neighbours of the same type `Count`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
+error: `_` and `_` are neighbours of the same type `Count`, so a caller can swap them unnoticed; give them distinct types or pass one struct whose fields name them (one struct passed twice is no fix), or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
   --> $DIR/same_type_params_edges.rs:15:34
    |
 LL | fn destructured(Count(interior): Count, Count(ghosts): Count) -> u32 {
@@ -6,7 +6,7 @@ LL | fn destructured(Count(interior): Count, Count(ghosts): Count) -> u32 {
    |
    = note: `#[deny(nami_same_type_params)]` on by default
 
-error: `left` and `right` are neighbours of the same type `f64`, so a caller can swap them unnoticed; give them distinct newtypes or pass a struct whose fields name them, or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
+error: `left` and `right` are neighbours of the same type `f64`, so a caller can swap them unnoticed; give them distinct types or pass one struct whose fields name them (one struct passed twice is no fix), or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
   --> $DIR/same_type_params_edges.rs:26:24
    |
 LL | fn borrowed_text(left: f64, right: f64) -> f64 {

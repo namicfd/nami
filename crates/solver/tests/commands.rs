@@ -9,7 +9,9 @@ use base::index::CellIndex;
 use base::rows::{AxisExtent, RowPosition, VariableIndex};
 use kernels::advection::AdvectionParameters;
 use mesh::block::BlockMut;
-use solver::cli::{KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Run, Status, execute};
+use solver::cli::{
+    FileSystem, KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Outlets, Run, Status, execute,
+};
 use solver::config::{Config, Input, Key, Kind};
 use solver::output;
 use solver::problem::{AdvectionDonorCellLlf, Problem};
@@ -156,7 +158,11 @@ fn configuration(outputs: &Path, values: Values<'_>) -> String {
 fn command(arguments: &[&str]) -> (Status, String, String) {
     let mut report = Vec::new();
     let mut errors = Vec::new();
-    let status = execute(Step, arguments, &mut report, &mut errors);
+    let status = execute(
+        Step,
+        arguments,
+        Outlets { report: &mut report, errors: &mut errors, disk: FileSystem },
+    );
     assert_eq!(
         status == Status::Failure,
         !errors.is_empty(),
@@ -508,7 +514,11 @@ fn a_run_along_y_or_z_moves_the_step_and_keeps_its_mass() {
         let arguments =
             ["run", path, "--set", "mesh.cells_x=1", "--set", &active, "--set", "time.end=0.25"];
         let (mut report, mut errors) = (Vec::new(), Vec::new());
-        let status = execute(Transverse, &arguments, &mut report, &mut errors);
+        let status = execute(
+            Transverse,
+            &arguments,
+            Outlets { report: &mut report, errors: &mut errors, disk: FileSystem },
+        );
         let shown = String::from_utf8_lossy(&errors);
         assert_eq!((status, shown.as_ref()), (Status::Success, ""), "{active}: the run succeeds");
         assert_ne!(values(0), values(3), "{active}: the step moved by the end time");
@@ -532,7 +542,7 @@ fn a_run_formats_its_solver_intervals_and_path() {
     let text = configuration(&outputs, Values { courant: "0.5", interval: "0.1" });
     let input = Input { file: "step.toml", text: &text, overrides: &[] };
     let config = Config::parse(input, &SCHEMA).expect("the configuration parses");
-    let run = Run::init(&config, Step).expect("the run is set up");
+    let run = Run::init(&config, Step, FileSystem).expect("the run is set up");
     let shown = format!("{run:?}");
     assert!(shown.starts_with("Run { solver: "), "{shown}");
     assert!(shown.contains(", intervals: Intervals { "), "{shown}");

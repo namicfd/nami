@@ -248,6 +248,7 @@ mod tests {
     use std::path::Path;
 
     use super::{Observations, Run, Step, corpus_fingerprint};
+    use crate::dylint::{self, FNV_OFFSET};
     use crate::tidy::scratch::Scratch;
 
     fn run(exit: Option<i32>) -> Run {
@@ -314,5 +315,78 @@ mod tests {
         assert_ne!(corpus_fingerprint(scratch.root()).unwrap().0, first);
         let empty = Scratch::new("ratchet-fingerprint-none");
         assert!(corpus_fingerprint(empty.root()).is_err());
+    }
+
+    /// The corpus fingerprint of a fresh base that holds one lint UI file and the tidy fixtures
+    /// `fixtures`, each a name with its text, written in that order.
+    fn fingerprint_of(fixtures: &[(&str, &str)]) -> String {
+        let scratch = Scratch::new("ratchet-fingerprint-of");
+        scratch.write("lints/ui/main.rs", "fn main() {}");
+        for (name, text) in fixtures {
+            scratch.write(&format!("xtask/fixtures/tidy/{name}"), text);
+        }
+        let (fingerprint, files) = corpus_fingerprint(scratch.root()).unwrap();
+        assert_eq!(files, u32::try_from(fixtures.len()).unwrap() + 1, "every file counts");
+        fingerprint
+    }
+
+    // Goal: corpora that differ have different fingerprints, even where their names and bytes,
+    // run together, read the same: a file's name counts as well as its text, a separator ends
+    // each name, and the workspace cases count. A corpus file that cannot be read is an error,
+    // and so is a file where the case directory belongs.
+    #[test]
+    fn the_corpus_fingerprint_tells_corpora_apart() {
+        use std::fs::{self, Permissions};
+        use std::os::unix::fs::PermissionsExt;
+        let named = fingerprint_of(&[("a.fires.fixture", "x")]);
+        assert_ne!(named, fingerprint_of(&[("b.fires.fixture", "x")]), "the name counts");
+        let joined = fingerprint_of(&[("a", "bc")]);
+        assert_ne!(joined, fingerprint_of(&[("ab", "c")]), "a separator ends each name");
+        let base = Scratch::new("ratchet-fingerprint-cases");
+        base.write("lints/ui/main.rs", "fn main() {}");
+        base.write("xtask/fixtures/tidy/a", "x");
+        let (without, files) = corpus_fingerprint(base.root()).unwrap();
+        base.write("xtask/fixtures/workspace/rules-doc/a.fires.fixture", "==> x <==\n");
+        let (with, more) = corpus_fingerprint(base.root()).unwrap();
+        assert_ne!(with, without, "the workspace cases count");
+        assert_eq!(more, files + 1, "a case is a file of the corpus");
+        let sealed = base.root().join("xtask/fixtures/tidy/a");
+        fs::set_permissions(&sealed, Permissions::from_mode(0o000)).unwrap();
+        let read = corpus_fingerprint(base.root());
+        fs::set_permissions(&sealed, Permissions::from_mode(0o644)).unwrap();
+        let error = read.expect_err("an unreadable fixture is an error");
+        assert!(error.starts_with("cannot read xtask/fixtures/tidy/a: "), "{error}");
+        fs::remove_dir_all(base.root().join("xtask/fixtures/workspace")).unwrap();
+        base.write("xtask/fixtures/workspace", "a file where the directory belongs\n");
+        let cases = corpus_fingerprint(base.root()).expect_err("the cases cannot be listed");
+        assert_eq!(cases, "the base's xtask/fixtures/workspace is not a directory");
+    }
+
+    // Goal: the corpus fingerprint hashes the tidy fixtures, then the lint UI files, each
+    // directory's files sorted by name, whatever order the directory lists them in. Twelve
+    // fixtures are written in a scrambled order, so that the listing is unsorted where it
+    // follows the order of creation, newest first (tmpfs) or oldest first, and, but for a 1 in
+    // 12! chance, where it follows a seeded hash of the name (ext4). Method: compute the
+    // expected fingerprint from the sorted files.
+    #[test]
+    fn the_corpus_fingerprint_hashes_the_files_in_sorted_order() {
+        let scratch = Scratch::new("ratchet-fingerprint-sorted");
+        let fixture = |index: u32| format!("xtask/fixtures/tidy/f{index:02}.fires.fixture");
+        for index in [7, 2, 11, 0, 9, 4, 1, 10, 5, 8, 3, 6] {
+            scratch.write(&fixture(index), &format!("text {index}"));
+        }
+        scratch.write("lints/ui/main.rs", "fn main() {}");
+        let mut sorted: Vec<(String, String)> =
+            (0..12).map(|index| (fixture(index), format!("text {index}"))).collect();
+        sorted.push(("lints/ui/main.rs".to_owned(), "fn main() {}".to_owned()));
+        let mut hash = FNV_OFFSET;
+        for (relative, text) in &sorted {
+            hash = dylint::fnv1a(hash, relative.as_bytes());
+            hash = dylint::fnv1a(hash, &[0]);
+            hash = dylint::fnv1a(hash, text.as_bytes());
+        }
+        let (fingerprint, files) = corpus_fingerprint(scratch.root()).unwrap();
+        assert_eq!(files, 13, "every file counts");
+        assert_eq!(fingerprint, format!("{hash:016x}"), "sorted, the fixtures first");
     }
 }

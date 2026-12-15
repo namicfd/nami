@@ -159,6 +159,26 @@ struct Interval {
     end: f64,
 }
 
+/// A cell [`left`, `right`) of the line, in cell units. Its own type, not an [`Interval`], so
+/// that `overlap` cannot be called with the cell and the pulse swapped.
+#[derive(Clone, Copy, Debug)]
+struct CellEdges {
+    /// The left edge.
+    left: f64,
+    /// The right edge.
+    right: f64,
+}
+
+/// A copy of the pulse [`start`, `end`), in cell units. Its own type, not an [`Interval`], so
+/// that `overlap` cannot be called with the cell and the pulse swapped.
+#[derive(Clone, Copy, Debug)]
+struct PulseEdges {
+    /// The lower end.
+    start: f64,
+    /// The upper end.
+    end: f64,
+}
+
 /// The average over the cell [k − φ, k + 1 − φ) of `shape`, in cell units of 1/N, with
 /// k = `source` and φ = `fraction`.
 ///
@@ -183,10 +203,10 @@ fn cell_average(shape: Shape, source: u32, fraction: f64, count: u32) -> f64 {
             // The copies of the pulse one period before, in and after [0, 1). They are a period
             // apart and the cell is narrower, so at most two meet it and the sum rounds once.
             let (low, high) = (start * cells, end * cells);
-            let cell = Interval { start: left, end: right };
-            let before = overlap(cell, Interval { start: low - cells, end: high - cells });
-            let inside = overlap(cell, Interval { start: low, end: high });
-            let after = overlap(cell, Interval { start: low + cells, end: high + cells });
+            let cell = CellEdges { left, right };
+            let before = overlap(cell, PulseEdges { start: low - cells, end: high - cells });
+            let inside = overlap(cell, PulseEdges { start: low, end: high });
+            let after = overlap(cell, PulseEdges { start: low + cells, end: high + cells });
             before + inside + after
         }
     };
@@ -222,9 +242,9 @@ fn smooth_mean(interval: Interval) -> f64 {
 ///
 /// Written as 1 minus the parts of the cell outside the pulse, so a cell inside the pulse gets
 /// exactly 1.
-fn overlap(cell: Interval, pulse: Interval) -> f64 {
-    let Interval { start: left, end: right } = cell;
-    let Interval { start, end } = pulse;
+fn overlap(cell: CellEdges, pulse: PulseEdges) -> f64 {
+    let CellEdges { left, right } = cell;
+    let PulseEdges { start, end } = pulse;
     assert!(start < end, "the pulse [{start}, {end}) must not be empty");
     assert!(left < right, "the cell [{left}, {right}) must not be empty");
     if right <= start || left >= end {
@@ -449,7 +469,7 @@ pub(crate) fn initial(profile: Profile, cells: u32) -> Initial {
     Initial::new(exact_cell_averages(profile, CellCount::new(cells), 0.0))
 }
 
-/// The cases of the generic checks: each setup at every resolution of [`RESOLUTIONS`].
+/// The cases of the generic checks: each setup at N = 32, 64 and 128 cells (`RESOLUTIONS`).
 #[must_use]
 pub fn cases() -> Box<[Case]> {
     let cases: Box<[Case]> = SETUPS
@@ -1262,10 +1282,12 @@ mod tests {
         }
     }
 
-    /// `value` · `unit`, which must be a whole number: the dyadic ends of the test pulses.
+    /// `value` · `unit`, which must be a whole number: the dyadic ends of the test pulses. The
+    /// ends lie in [−1, 1], so |`value` · `unit`| ≤ `unit`, which bounds the search.
     fn dyadic_units(value: f64, unit: i128) -> i128 {
         let scaled = value * rational_to_f64(Ratio { numerator: unit, denominator: 1 });
-        let (whole, fraction) = whole_and_fraction(scaled, 1 << 20);
+        let bound = u32::try_from(unit).expect("the unit fits in u32");
+        let (whole, fraction) = whole_and_fraction(scaled, bound);
         assert_eq!(fraction.to_bits(), 0.0_f64.to_bits(), "{value} · {unit} must be whole");
         i128::from(whole)
     }

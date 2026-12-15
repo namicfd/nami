@@ -59,6 +59,8 @@ INTEGRATION = {
     # reads (its module doc lists them): the whole checkout, `docs/` and `.claude/` included,
     # where Bazel would load a package too, so that a new file is read without an edit here.
     "bazel_hermetic": ["//:checkout"],
+    # Runs a copy of bazel/bazel.sh in a scratch git checkout.
+    "bazel_sh": ["//bazel:bazel.sh"],
     "checkout": [],
     "ci_gate_recipes": ["//:workflows", "//:justfile", "//bazel:check-full.sh"],
     # Every test runs cargo clippy on the fixtures.

@@ -702,7 +702,10 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
   it counts). A test new in the PR also gains the predicates of the modules that enclose it,
   except a gate of its own file, such as `#![cfg(unix)]`, that the base has unchanged in a
   file in a Cargo `tests/` directory (the `tests/` beside a `Cargo.toml` with `[package]`) or
-  one that held a test on the base (ADR-20261206-1321).
+  one that held a test on the base (ADR-20261206-1321). A test that the base also has gains
+  each gate, held by the base, that now stands around it on every route of module declarations
+  down to its file, where some route on the base lacked it: `mod common;` moved from an ungated
+  file into one under `#![cfg(unix)]`, or the last ungated `mod common;` removed (#586).
 - **When the check cannot decide,** for example an item it cannot identify or a macro it cannot
   read, it reports a gained skip.
 - **Never a finding:** removing a predicate, an `ignore` or a `should_panic`, and changing only

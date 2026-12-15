@@ -50,7 +50,9 @@
 //! not part of the result. A determinism hash of the data (ADR-0041, point 8) should therefore
 //! cover the interior cells only, in global order, so that it does not depend on how the domain
 //! is cut into blocks. Each block's first interior cell in the domain, on its `block` line, gives
-//! that order from the file alone.
+//! that order from the file alone. While a run has one block, as every run of M0 does (an
+//! assertion in `crate::cli` holds it to one), that cell is (0, 0, 0): the field orders blocks
+//! only once the domain is cut into several.
 
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -58,13 +60,14 @@ use core::{fmt, mem};
 use std::error::Error;
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::FileExt as _;
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 use base::index::{CellCount, CellIndex};
 use base::rows::{AxisExtent, BlockShape, Extents, VariableCount};
 
 use crate::build_fields::{BuildFields, TreeState, quotable};
+use crate::config::echo;
 
 /// The layout of the file. A change to it increments this, and a reader refuses other values.
 pub const FORMAT_VERSION: u32 = 2;
@@ -119,7 +122,8 @@ const FIX_FORMAT_VERSION: &str = "read it with the build that wrote it";
 /// variables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BlockLayout {
-    /// The global index, in the domain, of the block's first interior cell along x, y and z.
+    /// The global index, in the domain, of the block's first interior cell along x, y and z:
+    /// (0, 0, 0) for the one block of a run that is not cut into several.
     pub first: [CellIndex; 3],
     /// The interior and ghost cells along each axis.
     pub extents: Extents,
@@ -186,13 +190,61 @@ pub struct Writer {
     written: Box<[AtomicBool]>,
 }
 
+/// The simulation's time and steps that an output's header records.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moment {
+    /// The simulation time.
+    pub time: f64,
+    /// The steps taken.
+    pub steps: u64,
+}
+
+/// What an output is written to, and what a run's diagnostics file is cut and flushed
+/// through: a [`File`], or a stand-in that a test makes refuse.
+pub trait Sink {
+    /// Writes all of `bytes` at `position`, in bytes from the start.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's, when it refuses the write.
+    fn write_all_at(&self, bytes: &[u8], position: u64) -> io::Result<()>;
+
+    /// Makes the sink `length` bytes long.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's, when it refuses the length.
+    fn set_len(&self, length: u64) -> io::Result<()>;
+
+    /// Flushes everything written to the disk.
+    ///
+    /// # Errors
+    ///
+    /// The operating system's, when it cannot flush.
+    fn sync_all(&self) -> io::Result<()>;
+}
+
+impl Sink for File {
+    fn write_all_at(&self, bytes: &[u8], position: u64) -> io::Result<()> {
+        FileExt::write_all_at(self, bytes, position)
+    }
+
+    fn set_len(&self, length: u64) -> io::Result<()> {
+        Self::set_len(self, length)
+    }
+
+    fn sync_all(&self) -> io::Result<()> {
+        Self::sync_all(self)
+    }
+}
+
 /// One output file, whose header is written and whose blocks are not yet all written.
 #[derive(Debug)]
-pub struct OutputFile<'output> {
+pub struct OutputFile<'output, Out = File> {
     /// The run's writer, which holds the blocks' offsets and flags.
     writer: &'output Writer,
     /// The file, sized for every block.
-    file: File,
+    file: Out,
     /// The file's path, which an error names.
     path: &'output Path,
     /// The byte at which the data starts.
@@ -379,6 +431,26 @@ impl Writer {
         time: f64,
         steps: u64,
     ) -> Result<OutputFile<'output>, OutputError> {
+        self.create_with(path, Moment { time, steps }, |target: &Path| File::create(target))
+    }
+
+    /// Does what [`Writer::create`] does at the simulation's moment `when`, in the sink that `open`
+    /// creates at `path` instead of a file, so that a test can hand it a sink that refuses.
+    ///
+    /// # Errors
+    ///
+    /// [`Reason::System`] when `open` or the sink refuses to create, write or size the output.
+    pub fn create_with<'output, Out, Open>(
+        &'output mut self,
+        path: &'output Path,
+        when: Moment,
+        open: Open,
+    ) -> Result<OutputFile<'output, Out>, OutputError>
+    where
+        Out: Sink,
+        Open: FnOnce(&Path) -> io::Result<Out>,
+    {
+        let Moment { time, steps } = when;
         assert!(time.is_finite(), "the time must be finite: {time}");
         assert!(time >= 0.0, "the time must not be negative: {time}");
         let limit = usize::try_from(PATH_BYTES_LIMIT).expect("a u32 fits in usize");
@@ -410,7 +482,7 @@ impl Writer {
 
         let refused =
             |error: io::Error| failure(path, Reason::System, &error.to_string(), FIX_WRITE);
-        let file = File::create(path).map_err(refused)?;
+        let file = open(path).map_err(refused)?;
         let mut position = 0_u64;
         for piece in pieces {
             file.write_all_at(piece, position).map_err(refused)?;
@@ -423,7 +495,7 @@ impl Writer {
     }
 }
 
-impl OutputFile<'_> {
+impl<Out: Sink> OutputFile<'_, Out> {
     /// Writes the values of `block` at its offset, without allocating unless the write fails. The
     /// values are the block's storage, in its own layout, with its ghost cells. Each block is
     /// written once.
@@ -484,7 +556,9 @@ impl OutputFile<'_> {
 fn failure(path: &Path, reason: Reason, problem: &str, fix: &str) -> OutputError {
     assert!(!problem.is_empty(), "an error says what went wrong");
     assert!(!fix.is_empty(), "an error names the fix (ADR-0041)");
-    let message = format!("{}: {problem}: {fix}", path.display()).replace('\n', " ");
+    let shown = echo(&path.to_string_lossy());
+    let message = format!("{shown}: {problem}: {fix}");
+    assert!(!message.contains('\n'), "an output error is one line (ADR-0041): {message}");
     OutputError { reason, message: message.into_boxed_str() }
 }
 
@@ -744,7 +818,7 @@ impl Error for OutputError {}
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::{env, fs, process};
 
     use base::index::{CellCount, CellIndex};
@@ -752,7 +826,7 @@ mod tests {
 
     use super::{
         BlockLayout, BlockNumber, CHUNK_VALUES, FORMAT_VERSION, Header, MAGIC, Output, OutputError,
-        Provenance, RESULTS_VERSION, Reason, Writer, read,
+        Provenance, RESULTS_VERSION, Reason, Writer, failure, read,
     };
     use crate::build_fields::{BuildFields, TreeState};
 
@@ -1088,6 +1162,28 @@ mod tests {
         let shown = path.display().to_string();
         assert!(error.message.starts_with(&shown), "{}", error.message);
         assert!(error.message.contains("check that the directory exists"), "{}", error.message);
+    }
+
+    // Goal: a path that holds a line break and a carriage return is shown escaped, as the
+    // command line shows a path, so that the error stays one line that names the real path.
+    #[test]
+    fn a_path_with_control_characters_is_shown_escaped() {
+        let directory = Scratch::new("control\n\rcharacters");
+        let path = directory.0.join("output.nami");
+        let error = read(&path).expect_err("a file in a missing directory cannot be read");
+        assert_eq!(error.reason, Reason::System);
+        let shown = path.display().to_string().replace('\n', "\\n").replace('\r', "\\r");
+        assert!(error.message.starts_with(&format!("{shown}: ")), "{}", error.message);
+        assert!(!error.message.contains(['\n', '\r']), "one line: {}", error.message);
+        assert!(error.message.contains("control\\n\\rcharacters"), "{}", error.message);
+    }
+
+    // Goal: a problem that holds a line break, such as a sink's error text, is a programmer
+    // error: the path is escaped, but the problem is written as it is, and an error is one line.
+    #[test]
+    #[should_panic(expected = "an output error is one line")]
+    fn a_problem_with_a_line_break_is_rejected() {
+        drop(failure(Path::new("output.nami"), Reason::System, "a\nb", "write it again"));
     }
 
     // Goal: a file that is not an output is refused with its own reason, not misread.

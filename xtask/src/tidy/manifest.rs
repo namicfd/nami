@@ -127,26 +127,35 @@ fn continuation_lines(text: &str) -> Vec<bool> {
     for line in text.lines() {
         continues.push(open.brackets > 0 || open.string.is_some());
         let before = open;
-        lex_line(line, &mut open);
-        // The count can also fall, as a line closes brackets.
-        let opened = open.brackets.saturating_sub(before.brackets);
-        let opening = line.bytes().filter(|byte| *byte == b'[' || *byte == b'{');
-        let brackets = u32::try_from(opening.count()).expect("a manifest line has < 2^32 bytes");
-        assert!(opened <= brackets, "a line opens one value at most per bracket: {line}");
-        if open.string != before.string {
-            assert!(
-                line.contains("\"\"\"") || line.contains("'''"),
-                "a multi-line string opens or closes only at a delimiter: {line}"
-            );
-        }
+        open = assert_lexed(line, before, lex_line(line, before));
     }
     assert_eq!(continues.len(), text.lines().count(), "the callers zip the flags with the lines");
     continues
 }
 
-/// Reads one line of a manifest and updates what it leaves `open`. A single-line string and a
-/// comment end with their line; a multi-line string, an array and an inline table do not.
-fn lex_line(line: &str, open: &mut Open) {
+/// Checks what [`lex_line`] read from `line`, which it found `before` and left `after`, and
+/// returns `after`: it opens one array or inline table at most per bracket, and opens or closes
+/// a multi-line string only at a delimiter.
+fn assert_lexed(line: &str, before: Open, after: Open) -> Open {
+    // The count can also fall, as a line closes brackets.
+    let opened = after.brackets.saturating_sub(before.brackets);
+    let opening = line.bytes().filter(|byte| *byte == b'[' || *byte == b'{');
+    let brackets = u32::try_from(opening.count()).expect("a manifest line has < 2^32 bytes");
+    assert!(opened <= brackets, "a line opens one value at most per bracket: {line}");
+    if after.string != before.string {
+        assert!(
+            line.contains("\"\"\"") || line.contains("'''"),
+            "a multi-line string opens or closes only at a delimiter: {line}"
+        );
+    }
+    after
+}
+
+/// Reads one line of a manifest, which starts with the values that the lines `before` it left
+/// open, and returns what it leaves open. A single-line string and a comment end with their
+/// line; a multi-line string, an array and an inline table do not.
+fn lex_line(line: &str, before: Open) -> Open {
+    let mut open = before;
     let bytes = line.as_bytes();
     // The quotes in a row from `index`. Counting stops at six: an opening delimiter needs three
     // quotes, and a closing run takes at most five, two of content and three of delimiter.
@@ -193,6 +202,7 @@ fn lex_line(line: &str, open: &mut Open) {
     if escaped {
         assert_eq!(single.or(open.string), Some(b'"'), "an escape is only in a basic string");
     }
+    open
 }
 
 /// The names of the crates under `crates/`, sorted. A workspace crate is named after its
@@ -1326,20 +1336,33 @@ fn read_string(tokens: &mut BuildTokens, end: u32) -> Result<(), BuildProblem> {
     }
 }
 
-/// Reads a list of string literals, `[` to `]`, with an optional trailing comma.
+/// Reads a list of string literals, `[` to `]`, with an optional trailing comma: a `]` closes
+/// it anywhere, a string belongs after the `[` or a `,`, and a `,` after a string.
 fn read_string_list(tokens: &mut BuildTokens, end: u32) -> Result<(), BuildProblem> {
+    assert!(end >= 1, "lines count from one");
     expect_token(tokens, &BuildToken::Mark('['), end)?;
-    // Each round reads one string, so the tokens left bound the rounds.
-    for _ in 0..=tokens.len() {
-        if tokens.next_if(|(_, token)| *token == BuildToken::Mark(']')).is_some() {
-            return Ok(());
+    // What a message names as belonging next: `]` after a string, though a `,` belongs there
+    // too, else a string.
+    let wanted = |after_string: bool| {
+        if after_string { describe(&BuildToken::Mark(']')) } else { "a string".to_owned() }
+    };
+    let mut after_string = false;
+    for (line, token) in tokens.by_ref() {
+        match token {
+            BuildToken::Mark(']') => return Ok(()),
+            BuildToken::Text(_) if !after_string => {}
+            BuildToken::Mark(',') if after_string => {}
+            BuildToken::Name(_) | BuildToken::Text(_) | BuildToken::Mark(_) => {
+                assert!(line <= end, "no token lies after the last token's line");
+                return Err((
+                    line,
+                    format!("{} where {} belongs", describe(&token), wanted(after_string)),
+                ));
+            }
         }
-        read_string(tokens, end)?;
-        if tokens.next_if(|(_, token)| *token == BuildToken::Mark(',')).is_none() {
-            return expect_token(tokens, &BuildToken::Mark(']'), end);
-        }
+        after_string = matches!(token, BuildToken::Text(_));
     }
-    Err((end, "the end of the file inside a list".to_owned()))
+    Err((end, format!("the end of the file where {} belongs", wanted(after_string))))
 }
 
 /// Takes the next token if it is `wanted`, else reports what is there instead.
@@ -1371,6 +1394,7 @@ fn describe(token: &BuildToken) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::panic;
     use std::path::Path;
 
     use super::{
@@ -1962,6 +1986,29 @@ mod tests {
         assert_eq!(flags("a = [\"\"\"\n]\n\"\"\"]\nb\n"), [2, 3], "a string in an array");
     }
 
+    // Goal: the lexer's checks fire on a line that it read wrong: one that opens more values
+    // than it has brackets, or a multi-line string without a delimiter; a line read right
+    // passes, also one that opens as many values as it has brackets, and is passed on.
+    #[test]
+    fn lexed_lines_are_checked() {
+        let open = |brackets, string| super::Open { brackets, string };
+        let checked = super::assert_lexed("a = [{", open(0, None), open(2, None));
+        assert_eq!(checked, open(2, None), "a line read right is passed on");
+        _ = super::assert_lexed("a = '''", open(1, None), open(0, Some(b'\'')));
+        let extra = panic::catch_unwind(|| {
+            _ = super::assert_lexed("a = [", open(0, None), open(2, None));
+        });
+        assert!(extra.is_err(), "two values opened by one bracket");
+        let unopened = panic::catch_unwind(|| {
+            _ = super::assert_lexed("a = 1", open(0, None), open(0, Some(b'"')));
+        });
+        assert!(unopened.is_err(), "a string opened without a delimiter");
+        let unclosed = panic::catch_unwind(|| {
+            _ = super::assert_lexed("a = 1", open(0, Some(b'"')), open(0, None));
+        });
+        assert!(unclosed.is_err(), "a string closed without a delimiter");
+    }
+
     // Goal: the workspace crates are the directory names under `crates/`, in sorted order.
     #[test]
     fn workspace_crates_are_the_crate_directories() {
@@ -2031,6 +2078,10 @@ mod tests {
                 5,
             ),
             (format!("{LOAD}cargo_package(name = \"x\"\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\", data = [\"a\"\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\", data =\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\", data = [\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\",\n data = [x])\n"), 3),
             ("cargo_package(name = \"x\")\n".to_owned(), 1),
             (String::new(), 1),
         ];
@@ -2060,6 +2111,34 @@ mod tests {
             (
                 format!("{LOAD}cargo_package(name = x)\n"),
                 "found `x` where a string belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [\n"),
+                "found the end of the file where a string belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [\"a\",\n"),
+                "found the end of the file where a string belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [\"a\"\n"),
+                "found the end of the file where `]` belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [\"a\" \"b\"])\n"),
+                "found the string \"b\" where `]` belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [\"a\", x])\n"),
+                "found `x` where a string belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [,])\n"),
+                "found `,` where a string belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = [\"a\",,])\n"),
+                "found `,` where a string belongs".to_owned(),
             ),
         ];
         for (text, found) in &cases {

@@ -6,7 +6,25 @@ home passes crates/kernels/src/example.rs
 fires crates/kernels/src/snapshot.rs kernel-shape 14
 fires crates/kernels/src/snapshot.rs kernel-shape 24
 fires crates/kernels/src/snapshot.rs kernel-shape 33
+fires crates/kernels/src/snapshot.rs kernel-shape 43
+fires crates/kernels/src/snapshot.rs kernel-shape 51
+fires crates/kernels/src/snapshot.rs kernel-shape 63
+fires crates/kernels/src/snapshot.rs kernel-shape 74
+fires crates/kernels/src/snapshot.rs kernel-shape 88
+fires crates/kernels/src/snapshot.rs kernel-shape 96
+fires crates/kernels/src/snapshot.rs kernel-shape 104
+fires crates/kernels/src/snapshot.rs kernel-shape 117
+fires crates/kernels/src/snapshot.rs kernel-shape 128
 fires home kernel-shape 14
 fires home kernel-shape 24
 fires home kernel-shape 33
+fires home kernel-shape 43
+fires home kernel-shape 51
+fires home kernel-shape 63
+fires home kernel-shape 74
+fires home kernel-shape 88
+fires home kernel-shape 96
+fires home kernel-shape 104
+fires home kernel-shape 117
+fires home kernel-shape 128
 passes home -

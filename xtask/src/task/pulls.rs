@@ -256,6 +256,7 @@ mod tests {
         assert_eq!(printed(&["api", "x"], Ok(b"ok".to_vec())), Ok("ok".to_owned()));
         let failed = printed(&["api", "x"], Err(b" HTTP 404 \n"));
         assert_eq!(failed, Err("`gh api x` failed: HTTP 404".to_owned()));
-        assert!(printed(&["x"], Ok(vec![0xFF])).is_err(), "not UTF-8");
+        let invalid = printed(&["x"], Ok(vec![0xFF]));
+        assert_eq!(invalid, Err("gh printed invalid UTF-8".to_owned()), "not UTF-8");
     }
 }

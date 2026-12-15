@@ -55,6 +55,19 @@ pub fn render(board: &Board, window: WindowSize) -> anyhow::Result<Shot> {
     draw(&mut app(), board, window)
 }
 
+/// `shot`, unless it is one colour, so that nothing was drawn: the binary writes no such shot.
+///
+/// # Errors
+///
+/// The reason to print, when `shot` is one colour.
+pub fn refuse_blank(shot: Shot) -> Result<Shot, &'static str> {
+    if is_one_colour(&shot.image) {
+        return Err("the board rendered as one colour: nothing was drawn");
+    }
+    assert!(!is_one_colour(&shot.image), "a drawn shot has at least two colours");
+    Ok(shot)
+}
+
 /// A headless app with this platform's text system and headless renderer.
 fn app() -> HeadlessAppContext {
     HeadlessAppContext::with_platform(
@@ -141,9 +154,9 @@ mod tests {
     use gpui::{AppContext as _, Bounds, HeadlessAppContext, point, px, size};
     use image::{Rgba, RgbaImage};
 
+    use super::{Shot, WINDOW, is_one_colour, refuse_blank};
     #[cfg(not(target_os = "macos"))]
-    use super::{Shot, app, capture, draw, render, text_system};
-    use super::{WINDOW, is_one_colour};
+    use super::{app, capture, draw, render, text_system};
     use crate::board;
     #[cfg(not(target_os = "macos"))]
     use crate::board::{Board, Rect};
@@ -165,6 +178,21 @@ mod tests {
         image.put_pixel(2, 1, Rgba([13, 16, 23, 254]));
         assert!(!is_one_colour(&image), "one pixel differs, in alpha only");
         assert!(is_one_colour(&RgbaImage::new(0, 0)), "an empty image");
+    }
+
+    // Goal: the binary writes only a shot in which something was drawn: a shot of two colours
+    // passes unchanged, and one of one colour is refused with the reason that the binary
+    // prints. It renders nothing, so it runs on macOS too.
+    #[test]
+    fn a_shot_of_one_colour_is_refused() {
+        let mut image = RgbaImage::from_pixel(3, 2, Rgba([13, 16, 23, 255]));
+        let why = "the board rendered as one colour: nothing was drawn";
+        let blank = refuse_blank(Shot { image: image.clone(), scale: 2.0 });
+        assert_eq!(blank.map(|shot| shot.image), Err(why), "a blank shot is refused");
+        image.put_pixel(2, 1, Rgba([247, 250, 252, 255]));
+        let drawn = refuse_blank(Shot { image: image.clone(), scale: 2.0 }).expect("drawn");
+        assert_eq!(drawn.image, image, "a drawn shot passes unchanged");
+        assert!(drawn.scale.total_cmp(&2.0).is_eq(), "with its scale factor");
     }
 
     // Goal: the board the binary draws has three lanes, each with a heading and a card, cards

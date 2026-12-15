@@ -1,0 +1,22 @@
+error: `cell` and `pulse` are neighbours of the same type `Interval`, so a caller can swap them unnoticed; give them distinct types or pass one struct whose fields name them (one struct passed twice is no fix), or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
+  --> $DIR/same_type_params_structs.rs:45:18
+   |
+LL | fn overlap(cell: Interval, pulse: Interval) -> f64 {
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_same_type_params)]` on by default
+
+error: `along_y` and `along_z` are neighbours of the same type `std::ops::Range<u32>`, so a caller can swap them unnoticed; give them distinct types or pass one struct whose fields name them (one struct passed twice is no fix), or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
+  --> $DIR/same_type_params_structs.rs:49:21
+   |
+LL | fn rows_of(along_y: Range<u32>, along_z: Range<u32>) -> u32 {
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `first` and `second` are neighbours of the same type `Span<i32>`, so a caller can swap them unnoticed; give them distinct types or pass one struct whose fields name them (one struct passed twice is no fix), or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
+  --> $DIR/same_type_params_structs.rs:53:17
+   |
+LL | fn spans(first: Span<i32>, second: Span<i32>) -> i32 {
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 3 previous errors
+

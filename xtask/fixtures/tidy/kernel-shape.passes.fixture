@@ -20,6 +20,32 @@ pub fn magnitude(value: f64) -> f64 {
     value.abs()
 }
 
+/// The cells of a pencil, by an alias.
+type Cells = [f64];
+
+/// Halves `input` into `output`, an output behind an alias, through `map`, with the backstop
+/// after the iteration that writes it.
+pub fn halve(input: &[f64], output: &mut Cells) {
+    assert_eq!(output.len(), input.len(), "the buffers must match");
+    let written = output.iter_mut().zip(input).map(|(next, &current)| *next = 0.5 * current);
+    assert_eq!(written.count(), input.len(), "every cell is written");
+    assert!(all_finite(output), "halved values must be finite");
+}
+
+/// Counters, whose own alias `Cells` is no float output.
+mod counts {
+    /// The cells of a counter.
+    pub type Cells = [u32];
+
+    /// Clears `cells`, which are counts: `Cells` names this module's alias, not the file's.
+    pub fn clear(cells: &mut Cells) {
+        assert!(!cells.is_empty(), "the counter has cells");
+        for cell in cells.iter_mut() {
+            *cell = 0;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// Fills `buffer` with ones. Test code is exempt, so it needs no backstop after its loop.
