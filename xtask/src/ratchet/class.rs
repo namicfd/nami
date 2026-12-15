@@ -2010,6 +2010,32 @@ mod tests {
         }
     }
 
+    // Goal: the rule-set check judges `NAME_BANS` row by row, as it does `PATH_BANS`. In the
+    // registry file alone, a new row and a new name in a row leave nothing unproven, while a
+    // field no check compares is an edit. A real change to an existing row also changes that
+    // row's snapshot, an existing rule-path file, which makes the diff an edit; this test
+    // classes the registry file alone.
+    #[test]
+    fn name_ban_rows_are_judged_by_the_rule_set_check() {
+        let registry = super::super::source::REGISTRY;
+        let base = real(registry);
+        let table = "pub const NAME_BANS: &[NameBan] = &[\n";
+        let row = "    NameBan {\n        identifier: \"shared-state-box\",\n        \
+                   names: &[\"Box\"],\n        allowed: &[],\n        \
+                   scope: BanScope::NamiCrates,\n        message: \"a box\",\n    },\n";
+        let new_row = replaced(&base, table, &format!("{table}{row}"));
+        let new_name = replaced(&base, "names: &[\"Cell\"]", "names: &[\"Cell\", \"UnsafeCell\"]");
+        for (index, head) in [new_row, new_name].iter().enumerate() {
+            let class = edited(&format!("class-name-ban-{index}"), registry, head);
+            assert_eq!(class.edits, Vec::<String>::new(), "probe {index}");
+            assert_eq!(class.name(), "additive");
+        }
+        let unknown =
+            replaced(&base, "names: &[\"Cell\"],", "names: &[\"Cell\"],\n        also: \"x\",");
+        let class = edited("class-name-ban-unknown", registry, &unknown);
+        assert_edit(&class, "to `also` of `shared-state-cell` in `NAME_BANS`");
+    }
+
     // Goal: an additive tidy rule is additive: a new function in a rule module, dispatched once
     // with shared references, beside a changed doc comment and a new unit test; the dispatch
     // call's lines are recorded. A new function that nothing calls is additive too, and so is a

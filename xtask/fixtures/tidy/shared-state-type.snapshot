@@ -1,5 +1,6 @@
 # What tidy reports on the cases of `shared-state-type`, and its table rows. Written by
 # `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+ban NAME_BANS NamiCrates banned=Arc,LazyLock,Mutex,OnceLock,Rc,RefCell,RwLock allowed=-
 home fires crates/solver/src/example.rs
 home passes xtask/src/example.rs
 fires crates/alloc-guard/src/snapshot.rs shared-state-type 4

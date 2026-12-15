@@ -1,10 +1,10 @@
 //! The dialect of the rule registry.
 //!
-//! The rule-set check reads `RULES`, `PATH_BANS` and `MACRO_BANS` row by row. So each table is
-//! a slice of struct literals of its row type, `PLANNED` a slice of `planned(..)` calls, and
-//! every argument a string literal, `&[..]` of string literals, or an enum variant with its
-//! full type path. No attribute sits inside a table, and the tables carry doc comments only.
-//! Everything else in the registry, the row types and enums and their code included, is rule
+//! The rule-set check reads `RULES`, `PATH_BANS`, `MACRO_BANS` and `NAME_BANS` row by row. So
+//! each table is a slice of struct literals of its row type, `PLANNED` a slice of `planned(..)`
+//! calls, and every argument a string literal, `&[..]` of string literals, or an enum variant
+//! with its full type path. No attribute sits inside a table, and the tables carry doc comments
+//! only. Everything else in the registry, the row types and enums and their code included, is rule
 //! code like any other: a change there makes the diff an edit ([`super::super::class`]), which
 //! the reviewer app or a code owner has to approve.
 //!
@@ -24,27 +24,29 @@ use super::{is_doc, outside, parse};
 const REGISTRY: &str = super::super::source::REGISTRY;
 
 /// Each table and the type of its rows; `PLANNED` holds calls of the function `planned`.
-const ROW_TYPES: [(&str, &str); 4] = [
+const ROW_TYPES: [(&str, &str); 5] = [
     ("RULES", "Rule"),
     ("PATH_BANS", "PathBan"),
     ("MACRO_BANS", "MacroBan"),
+    ("NAME_BANS", "NameBan"),
     ("PLANNED", "planned"),
 ];
 
 /// The fields of each table's rows that the rule-set check compares
 /// ([`super::super::source::loosened_rows`]).
-pub const COMPARED: [(&str, &[&str]); 4] = [
+pub const COMPARED: [(&str, &[&str]); 5] = [
     ("RULES", &["id", "identifier", "kind"]),
     ("PATH_BANS", &["id", "identifier", "segment", "allowed", "scope"]),
     ("MACRO_BANS", &["id", "identifier", "names", "allowed", "scope"]),
+    ("NAME_BANS", &["id", "identifier", "names", "allowed", "scope"]),
     ("PLANNED", &[]),
 ];
 
 /// The names a row may give its identifier field, of which it has exactly one.
 ///
-/// Both are read, so that a pull request can rename the field of `RULES`, `PATH_BANS` and
-/// `MACRO_BANS` while the base's ratchet still reads the head's rows. `PLANNED`'s rows name
-/// theirs `id` ([`PLANNED_FIELDS`]).
+/// Both are read, so that a pull request can rename the field of `RULES`, `PATH_BANS`,
+/// `MACRO_BANS` and `NAME_BANS` while the base's ratchet still reads the head's rows.
+/// `PLANNED`'s rows name theirs `id` ([`PLANNED_FIELDS`]).
 pub const IDENTIFIER_FIELDS: [&str; 2] = ["id", "identifier"];
 
 /// The one identifier field of a row's `fields`, by name ([`IDENTIFIER_FIELDS`]).
@@ -109,7 +111,7 @@ pub fn check(head_text: &str) -> Result<(), String> {
     if seen != expected {
         return Err(outside(
             REGISTRY,
-            "tables other than RULES, PATH_BANS, MACRO_BANS and PLANNED, once each",
+            "tables other than RULES, PATH_BANS, MACRO_BANS, NAME_BANS and PLANNED, once each",
         ));
     }
     assert_eq!(seen.len(), ROW_TYPES.len(), "each table was read once");
