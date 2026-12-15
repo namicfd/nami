@@ -4,12 +4,11 @@
 - Deciders: maintainer
 - Amends: ADR-0004 (Consequences, what covers the per-cell checks in production)
 - Summary: The per-face and per-cell checks of the kernels are `debug_assert!`, so they do not
-  run in the `release` profile. There, they are backed by assertions once per row, not by the
-  per-block backstop: the kernels' per-row finiteness assertions, and the per-row flag of the
-  Riemann solver's checks on the wave-speed bounds (ADR-20261215-1518). The coordinates'
-  per-cell positivity checks have only the update's once-per-row assertions on Δt and the row's
-  first cell. No code changes, but this narrows what ADR-0004 promised for `release`
-  (Consequences).
+  run in the `release` profile. There, their finiteness checks and the Riemann solver's checks
+  on the wave-speed bounds are backed by assertions once per row (ADR-20261215-1518), not by
+  the per-block backstop. The coordinates' per-cell positivity checks are not: in `release`,
+  only the first cell of each row is asserted to have a positive volume and low-face area. No
+  code changes, but this narrows what ADR-0004 promised for `release` (Consequences).
 
 ## Context
 
@@ -45,20 +44,23 @@ still covers in production, just more coarsely". The code does otherwise.
   cell, with `Cartesian::new`'s on the spacing, leave out only a Δt/Δx that underflows to zero.
   Coordinates whose areas or volumes vary from cell to cell would have only the first cell of
   each row checked in `release`, and only that its volume and its low face's area are positive.
-- **The per-block backstop** in `crates/solver/src/time_loop.rs` checks only the state that
-  comes from outside a step: the initial conditions in `Solver::init`, the checkpoint that
-  `Solver::restore` sets, and before each step's stages the state that a restart or a test may
-  have set. There is none after the stages, and the module doc says why.
+- **The per-block backstop** in `crates/solver/src/time_loop.rs` checks the state at the
+  start of each step and nowhere else: the initial conditions in `Solver::init`, the checkpoint
+  that `Solver::restore` sets, and at the start of every step (`Solver::step`) the state it
+  reads, which from the second step on is the previous step's output. The state that a
+  run ends with, after its last step, is checked by no backstop. The kernels' per-row assertions
+  cover every value a step writes, so there is no backstop after the stages; the module doc says
+  why.
 
 ## Decision
 
 1. **ADR-0004, Consequences, first item.** Read "except for the per-cell checks, which the
    per-pencil backstop still covers in production, just more coarsely" as "except for the
-   per-cell checks. In production, assertions once per row cover them, more coarsely: the
-   kernels' per-row finiteness assertions, and the flags of ADR-20261215-1518. The per-cell
-   positivity checks of the coordinates have only the update's once-per-row assertions on Δt
-   and the row's first cell. The per-block backstop checks only the state that comes from
-   outside a step". The rest of ADR-0004 stands.
+   per-cell checks. In production, their finiteness checks are covered more coarsely, by the
+   kernels' assertions once per row that every row they write is finite. The per-cell
+   positivity checks of the coordinates are not covered: of each row, only the first cell's
+   volume and low-face area are asserted positive, with Δt. The per-block backstop checks the
+   state at the start of each step, not what a step writes". The rest of ADR-0004 stands.
 
 ## Enforcement
 
@@ -82,16 +84,29 @@ still covers in production, just more coarsely". The code does otherwise.
   - `Cartesian::flux_change`'s check that Δt/Δx is positive, which nothing in `release`
     replaces when Δt/Δx underflows to zero.
 
-  It records what the code already does: no code changes. The maintainer decides it as policy
-  by approving this ADR.
-- The same pull request corrects the same claim in the m0-advection plan's "Rules that apply"
-  and in the module doc of `crates/kernels/src/system.rs`.
+  So in `release` the positivity of the areas and volumes is asserted only for the first cell
+  of each row. It records what the code already does: no code changes. It is proposed to the
+  maintainer as policy, who decides it by approving this ADR.
+- The same pull request corrects the same claim in the m0-advection plan and in the module docs
+  of `crates/kernels/src/system.rs` and `crates/solver/src/time_loop.rs`.
 
 ## Alternatives considered
 
 - **Leave ADR-0004 as it is.** It would point readers at a backstop that never checks a step's
   output within that step, after its stages, and imply that every per-cell check is backed in
   `release`.
+- **Keep the coordinates' positivity checks on in `release`, asserted once per row,** as
+  ADR-20261215-1518 does for LLF's bound checks on the code owner's ruling on #832: fold each
+  cell's checks into a flag with `&`, without a branch, and assert it after the update's loop.
+  The layout prototype measured that form, configuration E, on the per-face square-root
+  checks of an HLLC solver on 3D Euler: 3.6 to 5% of a step for structure of arrays
+  (`docs/research/layout-prototype.md`). On M0's advection, ADR-20261215-1518's flag cost
+  about 4% of a step along x. For the coordinates it is not measured; it would be a few
+  comparisons per cell in the update's loop. It is not chosen here because
+  in M0 it would buy almost nothing: for `Cartesian`, the only coordinates outside tests, the
+  per-row assertions above already cover every cell, except a Δt/Δx that underflows to zero.
+  It is a code change that the coordinates whose areas or volumes vary from cell to cell can
+  make when they are added. The maintainer may choose it instead.
 
 ## Evidence
 
