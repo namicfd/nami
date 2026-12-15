@@ -23,7 +23,7 @@ use std::process::ExitCode;
 use super::corpus::{self, FIXTURE_DIRECTORY, Fixture};
 use super::plant;
 use super::source::{self, Ban, Registry};
-use crate::tidy::registry::{self, MACRO_BANS, PATH_BANS, RULES};
+use crate::tidy::registry::{self, MACRO_BANS, NAME_BANS, PATH_BANS, RULES};
 
 /// The name ending of a snapshot file, whose stem is the rule id.
 const SUFFIX: &str = ".snapshot";
@@ -88,7 +88,7 @@ impl Outcome {
 pub(crate) struct Snapshot {
     /// The variant of the id's `RuleKind` in `RULES`, if it has a row there.
     kind: Option<String>,
-    /// The id's rows in `PATH_BANS` and `MACRO_BANS`.
+    /// The id's rows in `PATH_BANS`, `MACRO_BANS` and `NAME_BANS`.
     bans: Vec<Ban>,
     /// The virtual path of each fixture that does not read the tree.
     homes: BTreeMap<Outcome, String>,
@@ -132,7 +132,14 @@ pub(crate) fn generate(root: &Path) -> Result<Snapshots, String> {
         scope: format!("{:?}", ban.scope),
         table: "MACRO_BANS".to_owned(),
     });
-    for ban in path_bans.chain(macro_bans) {
+    let name_bans = NAME_BANS.iter().map(|ban| Ban {
+        identifier: ban.identifier.to_owned(),
+        banned: ban.names.iter().map(|name| (*name).to_owned()).collect(),
+        allowed: ban.allowed.iter().map(|entry| (*entry).to_owned()).collect(),
+        scope: format!("{:?}", ban.scope),
+        table: "NAME_BANS".to_owned(),
+    });
+    for ban in path_bans.chain(macro_bans).chain(name_bans) {
         snapshots.entry(ban.identifier.clone()).or_default().bans.push(ban);
     }
     let nowhere = absent_root(root);

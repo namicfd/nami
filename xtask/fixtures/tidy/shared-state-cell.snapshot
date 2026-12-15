@@ -1,5 +1,6 @@
 # What tidy reports on the cases of `shared-state-cell`, and its table rows. Written by
 # `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+ban NAME_BANS NamiCrates banned=Cell allowed=crates/alloc-guard
 home fires crates/solver/src/example.rs
 home passes crates/alloc-guard/src/lib.rs
 fires crates/base/src/snapshot.rs shared-state-cell 4

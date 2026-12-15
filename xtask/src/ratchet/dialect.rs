@@ -10,10 +10,10 @@
 //!
 //! In every rule-path Rust file, no raw identifier (`r#name`) appears anywhere. Beyond that:
 //!
-//! - **The registry** ([`registry`]): the tables `RULES`, `PATH_BANS`, `MACRO_BANS` and `PLANNED`,
-//!   written as slices of struct literals or `planned(..)` calls whose arguments are string
-//!   literals, `&[..]` of string literals, or enum variants written with their full type path
-//!   (`BanScope::Everywhere`); doc comments only on the tables and nothing inside them.
+//! - **The registry** ([`registry`]): the tables `RULES`, `PATH_BANS`, `MACRO_BANS`, `NAME_BANS`
+//!   and `PLANNED`, written as slices of struct literals or `planned(..)` calls whose arguments are
+//!   string literals, `&[..]` of string literals, or enum variants written with their full type
+//!   path (`BanScope::Everywhere`); doc comments only on the tables and nothing inside them.
 //! - **A rule module** ([`rules`]): the attributes `doc`, `derive`, `must_use`, `inline` and
 //!   `expect` on items, fields and variants only, and `#[cfg(test)]` only on an inline `mod tests`,
 //!   which the readers skip; no other module; no item macro and no macro but the standard
@@ -43,8 +43,7 @@ use crate::tidy::nesting;
 /// The names of the registry's tables of rules and bans.
 ///
 /// Rule code may not bind these names, nor import or name them from anywhere but the registry
-/// ([`rules`]). The rule-set check reads the rows of all but `NAME_BANS` ([`registry`]); to it, a
-/// change to `NAME_BANS` is rule code.
+/// ([`rules`]). The rule-set check reads the rows of each ([`registry`]).
 pub const TABLES: [&str; 4] = ["RULES", "PATH_BANS", "MACRO_BANS", "NAME_BANS"];
 
 /// Upper bound on the token trees of one file, so that every walk is bounded.

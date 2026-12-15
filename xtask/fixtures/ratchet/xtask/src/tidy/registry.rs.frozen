@@ -417,6 +417,44 @@ pub const MACRO_BANS: &[MacroBan] = &[MacroBan {
               per-cell checks inside hot loops in `kernels` (ADR-0004)",
 }];
 
+/// A ban on an identifier anywhere in a path or a type: `Rc` in `Rc::new`, `std::rc::Rc<T>`
+/// and `use std::rc::Rc;`. It also applies inside macro invocations, to every identifier there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NameBan {
+    /// Rule identifier, as for [`Rule::identifier`].
+    pub identifier: &'static str,
+    /// The banned identifiers.
+    pub names: &'static [&'static str],
+    /// Files or directories, relative to the root, where the identifiers are allowed.
+    pub allowed: &'static [&'static str],
+    /// Which files the ban applies to.
+    pub scope: BanScope,
+    /// The violation message: what is wrong, how to fix it, and where the reason is.
+    pub message: &'static str,
+}
+
+/// Banned identifiers. Keep the rows sorted by id.
+pub const NAME_BANS: &[NameBan] = &[
+    NameBan {
+        identifier: "shared-state-cell",
+        names: &["Cell"],
+        allowed: &["crates/alloc-guard"],
+        scope: BanScope::NamiCrates,
+        message: "`Cell` in a nami crate; give the value one owner and pass `&mut` to the code \
+                  that changes it: shared mutable state hides data flow from the reader \
+                  (ADR-0033)",
+    },
+    NameBan {
+        identifier: "shared-state-type",
+        names: &["Arc", "LazyLock", "Mutex", "OnceLock", "Rc", "RefCell", "RwLock"],
+        allowed: &[],
+        scope: BanScope::NamiCrates,
+        message: "`Rc`, `Arc`, `RefCell`, `Mutex`, `RwLock`, `OnceLock` or `LazyLock` in a nami \
+                  crate; give the value one owner and pass `&` or `&mut`: shared ownership and \
+                  shared mutable state hide data flow from the reader (ADR-0033)",
+    },
+];
+
 /// A mechanism that the documents promise and nobody has built yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Planned {

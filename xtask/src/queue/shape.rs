@@ -136,6 +136,11 @@ fn job_of_line(line: &str, vocabulary: &Vocabulary) -> Option<FailedJob> {
 fn steps_of_list(list: &str) -> Option<Vec<String>> {
     let mut steps = Vec::new();
     let mut rest = list;
+    // A step takes at least 2 bytes and a separator 2 more, so on a list of 2 bytes or more the
+    // loop returns before its last pass, and a shorter list holds no step. One pass fewer or one
+    // more gives the same answer:
+    // #[gamma::skip(literal.int_increment, reason = "the last pass finds no step")]
+    // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "a larger bound")]
     for _ in 0..list.len() {
         let (step, after) = match rest.strip_prefix("another step") {
             Some(after) => ("", after),
@@ -354,7 +359,7 @@ pub(crate) mod tests {
             .iter()
             .map(|path| fs::read_to_string(root.join(path)).expect("a queue workflow"))
             .collect();
-        let both = Vocabulary::from_workflow(&texts.join("\n"), &root).expect("lints are readable");
+        let both = Vocabulary::from_workflows(&texts, &root).expect("lints are readable");
         let steps = [
             "Check out the base next to the PR",
             "The base's ratchet judges",
@@ -384,9 +389,20 @@ pub(crate) mod tests {
         let head = "- Job `ratchet (head)` failed at `Check out the base next to the PR` ([log](";
         assert!(draft.body.contains(head), "{}", draft.body);
         assert!(is_finding(&draft.title, &draft.body, &both, "namicfd/nami"), "{}", draft.body);
-        let ci_only = Vocabulary::from_workflow(&texts[0], &root).expect("lints are readable");
+        let ci_only = Vocabulary::from_workflows(&texts[..1], &root).expect("lints are readable");
         assert!(!ci_only.names.contains("ratchet"), "ci.yml has no ratchet job");
         assert!(!is_finding(&draft.title, &draft.body, &ci_only, "namicfd/nami"));
+    }
+
+    // Goal: a step list is read step by step, an unquoted name as an empty one; an empty list,
+    // a name neither quoted nor `another step`, and a list with a bad separator are refused.
+    #[test]
+    fn step_lists_are_read_or_refused() {
+        let read = super::steps_of_list("`build`, another step, `a, b`");
+        assert_eq!(read, Some(vec!["build".to_owned(), String::new(), "a, b".to_owned()]));
+        for refused in ["", "build", "`build`; `test`", "`build"] {
+            assert_eq!(super::steps_of_list(refused), None, "{refused:?}");
+        }
     }
 
     // Goal: a hostile body is refused, never a panic; only ASCII whitespace at the end is
