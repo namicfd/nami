@@ -261,12 +261,12 @@ fn a_case_coarser_than_32_cells_is_refused() {
     assert!(case.initials().is_empty(), "unreachable: the case must be refused");
 }
 
-// Goal: every boundary type a combination can declare selects a check of its own (ADR-0007:
-// each boundary type gets its own reference). Method: the compile-time guarantee is the
-// exhaustive `match` of `boundary_checks`, which a new variant fails until it selects checks.
-// This test lists the variants by hand, and asserts that each, declared alone, selects at least
-// one check (`boundary_checks` itself asserts that none is generic); its own `match` only
-// reminds whoever adds a variant to list it.
+// Goal: each boundary type this test lists, declared alone, selects a check of its own
+// (ADR-0007: each boundary type gets its own reference). The guarantee for every variant is not
+// this test but the exhaustive `match` of `boundary_checks`, which fails to compile on a new
+// variant until it selects checks. Method: the test lists the variants by hand and asserts that
+// each selects at least one check (`boundary_checks` itself asserts that none is generic); its
+// own `match` only reminds whoever adds a variant to list it.
 #[test]
 fn each_declared_boundary_has_a_check() {
     let every = [Boundary::Periodic];

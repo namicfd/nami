@@ -1282,10 +1282,12 @@ mod tests {
         }
     }
 
-    /// `value` · `unit`, which must be a whole number: the dyadic ends of the test pulses.
+    /// `value` · `unit`, which must be a whole number: the dyadic ends of the test pulses. The
+    /// ends lie in [−1, 1], so |`value` · `unit`| ≤ `unit`, which bounds the search.
     fn dyadic_units(value: f64, unit: i128) -> i128 {
         let scaled = value * rational_to_f64(Ratio { numerator: unit, denominator: 1 });
-        let (whole, fraction) = whole_and_fraction(scaled, 1 << 20);
+        let bound = u32::try_from(unit).expect("the unit fits in u32");
+        let (whole, fraction) = whole_and_fraction(scaled, bound);
         assert_eq!(fraction.to_bits(), 0.0_f64.to_bits(), "{value} · {unit} must be whole");
         i128::from(whole)
     }

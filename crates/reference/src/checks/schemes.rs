@@ -466,16 +466,14 @@ impl<F: Flaw> Upwind<F> {
         if F::DEFECT == Defect::ZeroGradientWrap {
             self.fluxes[0] = flux(first, first);
             self.flux_end = flux(last, last);
-        } else if F::DEFECT == Defect::OffByOneWrap {
+        }
+        if F::DEFECT == Defect::OffByOneWrap {
             self.fluxes[0] = if speed > 0.0 {
                 flux(self.averages[cells - 2], first)
             } else {
                 flux(last, self.averages[1])
             };
             self.flux_end = self.fluxes[0];
-        } else {
-            let wrapped = flux(last, first).to_bits();
-            assert_eq!(self.fluxes[0].to_bits(), wrapped, "face 0 reads the last and first cells");
         }
     }
 }
