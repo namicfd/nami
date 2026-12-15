@@ -2443,12 +2443,13 @@ impl<'ast> Visit<'ast> for StdDeclarations {
     }
 }
 
-/// Reports each `impl Combination for T` of `crates/solver/src`, outside test code, unless the
-/// file is `crates/solver/src/problem.rs` and its `COMBINATIONS` names `T`
+/// Reports each `impl Combination for T` of a crate's `src` under `crates/`, outside test code,
+/// unless the file is `crates/solver/src/problem.rs` and its `COMBINATIONS` names `T`
 /// (`combination-listed`).
 fn combination_listed(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     let path = visitor.path;
-    if !path.starts_with("crates/solver/src") {
+    let parts: Vec<&str> = path.iter().take(3).filter_map(|part| part.to_str()).collect();
+    if !matches!(parts.as_slice(), ["crates", _, "src"]) {
         return Vec::new();
     }
     let is_list_file = path == Path::new("crates/solver/src/problem.rs");
@@ -2491,7 +2492,7 @@ fn combinations_named(file: &syn::File) -> Vec<String> {
         let syn::Item::Const(constant) = item else {
             continue;
         };
-        if constant.ident != "COMBINATIONS" {
+        if constant.ident != "COMBINATIONS" || is_test_only(&constant.attrs) {
             continue;
         }
         let mut value = &*constant.expr;
@@ -3043,13 +3044,14 @@ mod tests {
         assert_eq!(rules_at("crates/kernels/src/example.rs", path), NONE, "a `std::` path");
     }
 
-    // Goal: an `impl Combination` of `crates/solver/src` is reported unless `problem.rs`
-    // declares it and its `COMBINATIONS` names the type, so that no combination of the solver
-    // escapes the advection reference test; test code and other crates are not read. Method:
-    // the same `impl` in `problem.rs`, listed and not, in another file of the solver, with a
-    // type that is no path, in a test module, and in the solver's tests and another crate.
+    // Goal: an `impl Combination` of a crate's `src` is reported unless it is in the solver's
+    // `problem.rs` and its `COMBINATIONS` names the type, so that no combination escapes the
+    // advection reference test; test code, a test-only list and tooling are not read. Method:
+    // the same `impl` in `problem.rs`, listed and not, listed only under `cfg(test)`, in another
+    // file of the solver and in another crate, with a type that is no path, in a test module,
+    // and in the solver's tests and in xtask.
     #[test]
-    fn combination_listed_fires_on_an_unlisted_combination_of_the_solver() {
+    fn combination_listed_fires_on_an_unlisted_combination() {
         let rule = ["combination-listed"];
         let problem = |text: &str| rules_at("crates/solver/src/problem.rs", text);
         let block = "impl Combination for Plm {}";
@@ -3071,7 +3073,11 @@ mod tests {
         assert_eq!(problem(&tests), NONE, "a test module");
         assert_eq!(problem(&format!("#[cfg(test)]\n{block}")), NONE, "a test-only `impl`");
         assert_eq!(rules_at("crates/solver/tests/restart.rs", block), NONE, "the solver's tests");
-        assert_eq!(rules_at("crates/reference/src/a.rs", block), NONE, "another crate");
+        assert_eq!(rules_at("crates/reference/src/a.rs", block), rule, "another crate");
+        assert_eq!(rules_at("xtask/src/a.rs", block), NONE, "tooling");
+        let test_list =
+            format!("#[cfg(test)]\nconst COMBINATIONS: [&str; 1] = [\"Plm\"];\n{block}");
+        assert_eq!(problem(&test_list), rule, "a list in test code");
         assert_eq!(problem("impl Clone for Plm {}"), NONE, "another trait");
     }
 

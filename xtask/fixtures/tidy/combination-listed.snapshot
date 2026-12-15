@@ -3,6 +3,14 @@
 rule Source
 home fires crates/solver/src/problem.rs
 home passes crates/solver/src/problem.rs
+fires crates/alloc-guard/src/snapshot.rs combination-listed 11
+fires crates/alloc-guard/src/snapshot.rs combination-listed 18
+fires crates/base/src/snapshot.rs combination-listed 11
+fires crates/base/src/snapshot.rs combination-listed 18
+fires crates/kernels/src/snapshot.rs combination-listed 11
+fires crates/kernels/src/snapshot.rs combination-listed 18
+fires crates/reference/src/snapshot.rs combination-listed 11
+fires crates/reference/src/snapshot.rs combination-listed 18
 fires crates/solver/src/snapshot.rs combination-listed 11
 fires crates/solver/src/snapshot.rs combination-listed 18
 fires home combination-listed 18
