@@ -73,9 +73,28 @@ Notation follows the M0 plan: ūᵢ is the average of cell i, Δx = 1/N, and ν 
   kernel asserts the rows it writes in every build, as M0's kernels do (#874). Bounds that only
   a per-face check could see get the deferred per-row flag of #832's ruling: a branch-free flag
   per face, asserted once per row in every build. Two kernels need it:
-  - PLM: each face state lies between the averages of the two cells beside its face;
-  - HLLE: the bounds are finite and ordered, b⁺ − b⁻ > 0, and max(|lower|, |upper|) is at
-    least each side's `signal_speed_max`, as LLF checks.
+  - **PLM: the slope lies in Sweby's region**, on the differences as computed. σ·Δ⁻ ≥ 0,
+    σ·Δ⁺ ≥ 0, and |σ| ≤ 2 min(|Δ⁻|, |Δ⁺|) (1 + c ε). This is the condition that the TVD
+    argument above needs. Minmod and MC meet it with c = 0:
+    - their σ is one of their arguments;
+    - 2Δ is exact;
+    - rounding (Δ⁻ + Δ⁺)/2 keeps its sign.
+
+    Van Leer's 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) is below 2 min(|Δ⁻|, |Δ⁺|) in exact arithmetic, and its four
+    roundings can take it at most a few ulp above. c is derived from that operation count, as
+    `OVERSHOOT_CONSTANT` is, and named in `kernels::limiter`. The stronger statement "each face
+    state lies between its two neighbouring averages" is **not** asserted. With σ = 2Δ, the face
+    fl(ūᵢ ± fl(ū_nbr − ūᵢ)) can round one ulp past ū_nbr. The review measured thousands of such
+    faces for MC and van Leer on the reference's pulse runs, so a correct kernel would abort valid
+    runs.
+  - **HLLE:** the bounds are finite and ordered, and max(|lower|, |upper|) is at least each
+    side's `signal_speed_max`, as LLF checks. b⁺ ≥ 0 ≥ b⁻, so b⁺ − b⁻ = 0 only when both bounds
+    are 0. An example is Burgers at rest in M1. The flux is then defined as ½(f(U_L) + f(U_R)),
+    not 0/0, and that keeps the mirror antisymmetry bitwise. **Known limit:** the system interface
+    gives only a magnitude per state. A fan of [−3, 5] reported as [−1, 5] passes the magnitude
+    check, though HLLE uses b⁻ = −1. Advection's bounds are exact, so this limit is not reachable in
+    M0b. `m0b-hlle` writes it in the module doc, and M1's plan, with the first estimated bounds,
+    adds a signed per-state range to `WaveSpeedBounds` and checks it.
 - **No allocation after init (ADR-0003).** `kernels` stays `no_std` without `alloc`. The new
   stages reuse M0's three registers and flux pools, so `Solver::init` allocates no more pools. PLM's
   wider ghost zone comes from `GHOST_WIDTH`. `m0b-no-alloc` asserts it for every combination.
@@ -137,36 +156,59 @@ Acceptance tests are named `<crate>::<module or test file>::<test>`.
 
 ### m0b-reference-checks
 
-The checks for second-order, TVD schemes, in `reference`. This task adds no rows.
+The checks for second-order, TVD schemes, in `reference`. The only row it edits is M0's.
 
-- `Properties` gains `tvd: bool` (ADR-0042, point 1, names TVD as a property). `select` maps it
-  to the maximum principle and a new **total-variation check**: on the square pulse, the total
-  variation of the averages at the end, and at each intermediate time the check advances to, is
-  at most that of the initial data plus a round-off margin derived like `OVERSHOOT_CONSTANT`.
-  `select` still refuses a monotone claim above first order (Harten, Hyman and Lax 1976), and now also refuses a
-  TVD claim together with a monotone one. M0's row gets `tvd: false`.
-- **Order 2.** `order_verdict` gets a ratio for p = 2: 2^1.9, correctly rounded, in
-  `thresholds.rs`. It is tested through the residual c¹⁰ − 2¹⁹ against a named tolerance that
-  both neighbouring `f64` values fail, like M0's 2^0.9. `ceiling_verdict` gets an error ceiling
-  for p = 2. Derive it as M0 derived first order's. A reasonable start is the leading
-  dispersive term of the unlimited scheme on the smooth profile, which needs ‖u₀‴‖₁ as a derived
-  constant. Add a margin for clipping at the profile's two extrema, and show in the doc comment
-  that the margin holds for all three limiters. The δ that the order check uses is open
-  question 3.
-- **Positive control.** Write a second-order scheme inside `reference`'s tests, PLM-MC with
-  SSP-RK2 written independently, that passes every check its properties select. A no-op does
-  not.
+- **The TVD property.** `Properties` gains `tvd: bool` (ADR-0042, point 1, names TVD as a
+  property). `select` maps it to the maximum principle and a new **total-variation check**. On
+  the square pulse, the total variation of the averages at the end, and at each intermediate
+  time the check advances to, is at most that of the initial data plus a round-off margin. That
+  margin is derived like `OVERSHOOT_CONSTANT`.
+- **Monotone implies TVD** (Harten 1983). `select` refuses a monotone claim without `tvd`, and
+  still refuses a monotone claim above first order (Harten, Hyman and Lax 1976). M0's row in
+  `combinations.rs` gets `tvd: true`, since upwind is TVD. That row's combination then also
+  runs the total-variation check.
+- **The maximum principle's margin.** `OVERSHOOT_CONSTANT` counts the roundings of one upwind
+  forward-Euler step. Re-derive the margin for PLM with SSP-RK2 and SSP-RK3, per stage. Either
+  give each its own constant, or derive one constant that covers all of them.
+- **Order 2: the ratio.** `order_verdict` gets ratios for p = 2: 2^(2 − δ) for each δ that open
+  question 3 settles, correctly rounded, in `thresholds.rs`. Each is tested through a residual
+  with plain multiplication, such as c¹⁰ − 2¹⁹ for 2^1.9, against a named tolerance that both
+  neighbouring `f64` values fail, like M0's 2^0.9.
+- **Order 2: the error ceiling, per row.** One ceiling cannot serve all three limiters. The
+  review measured error·N² at N = 256, with SSP-RK2 / SSP-RK3:
+
+  | Scheme | SSP-RK2 | SSP-RK3 |
+  |---|---|---|
+  | Fromm (unlimited) | 2.76 | 1.97 |
+  | MC | 5.40 | 4.03 |
+  | van Leer | 6.92 | 5.72 |
+  | minmod | 15.6 | 14.9 |
+
+  The excess is not clipping at the extrema: minmod and MC take one-sided slopes over most of
+  the profile. So a ceiling that admits minmod also admits a scheme with twice Fromm's
+  dispersion. Each order-2 row therefore names its own ceiling coefficient in `thresholds.rs`,
+  one per limiter and integrator, and `ErrorCeiling` reads it from the row's properties.
+  - Fromm's leading term, t(1/12 + ν²/6)‖u₀‴‖₁ Δx² with ‖u₀‴‖₁ = 96, is derived.
+  - A limited scheme has no closed form, so its coefficient is 1.5 times the error of the
+    reference's own independent implementation of that limiter, the factor M0 used. The doc
+    comment records this as measured, not derived.
+- **Positive controls.** Inside `reference`'s tests, write PLM with each of the three limiters,
+  with SSP-RK2 and SSP-RK3, independently of `kernels`. Each must pass every check its
+  properties select, minmod included, and a no-op must not.
 - **Self-tests:**
   - a known-order scheme passes order 2 with q = ¼ and fails it with q = 0.3;
-  - a scheme with twice the dispersion fails the p = 2 ceiling;
+  - for each limiter, the control with twice its error fails that limiter's ceiling;
   - an unlimited central-slope scheme (Fromm) fails the total-variation check;
-  - a TVD claim selects both TVD checks.
+  - a TVD claim selects both TVD checks, and a monotone claim without `tvd` is refused.
 - **Test edits.** Three existing tests change:
   - `an_order_without_a_reference_fails` and
     `the_verdicts_fail_unsupported_orders_single_bits_and_nan` (`advection.rs`) move from order 2
     to order 3;
-  - `a_monotone_second_order_claim_is_refused` (`checks/tests.rs`) gains the `tvd` field in its
+  - `a_monotone_second_order_claim_is_refused` (`checks/tests.rs`) gains the new fields in its
     `Properties` literal.
+
+  M0's row in `combinations.rs` gains the new fields too: `tvd: true`, and the derived ceiling
+  of order 1 that it has today.
 
   So the PR asks the code owner for `changes-tests` (ADR-0033, point 7).
 
@@ -175,8 +217,11 @@ The checks for second-order, TVD schemes, in `reference`. This task adds no rows
 The rows of `reference::combinations::TABLE` for M0b's combinations, as open question 2 decides
 them. Each row has a doc comment that derives its claims, as M0's row does:
 
-- PLM rows: formal order 2, not monotone, TVD for ν ≤ ½, periodic;
-- donor cell with HLLE and forward Euler: order 1, monotone, as M0's row.
+- PLM rows with SSP-RK2 or SSP-RK3: formal order 2, not monotone, TVD for ν ≤ ½, periodic,
+  with their own ceiling coefficients;
+- PLM rows with forward Euler, if open question 2 picks (a): formal order 1, since the method
+  is first order in time (the review measured a ratio of about 2.0), and TVD;
+- donor cell with HLLE and forward Euler: order 1, monotone and TVD, as M0's row.
 
 The rows fix the component names that the solver must use: `PLM minmod`, `PLM van Leer`,
 `PLM MC`, `HLLE`, `SSP-RK2` and `SSP-RK3`. `the_m0_row_declares_order_one_monotone_periodic`
@@ -188,8 +233,10 @@ row. Both change, so this PR also asks the code owner for `changes-tests`.
 `kernels::limiter` (new): the `Limiter` trait, one function from (Δ⁻, Δ⁺) to a slope, and
 `Minmod`, `VanLeer` and `MonotonizedCentral`. `kernels::reconstruct`: `Plm<L: Limiter>`, with
 `GHOST_WIDTH` 2, along rows and across rows. The module doc leaves the across-rows stencil to
-this task: centred on the face (4 rows) or on the cell (3 rows). Choose one, and record why in
-the doc. Both forms must give the same bits as `faces_along_row`, or the reference's rotation
+this task. Keep the face-centred form, with 4 rows: the cell-centred form would change the
+signature of `Reconstruction::faces_across_rows`, whose callers and test impls are in
+`crates/solver/src/time_loop.rs`, outside this task. Update the module doc to say so. The
+across-rows form must give the same bits as `faces_along_row`, or the reference's rotation
 check fails. Donor cell's code does not change.
 
 ### m0b-hlle
@@ -198,7 +245,9 @@ check fails. Donor cell's code does not change.
 and the per-row release flag of "Rules that bite". Test the formula with distinct bounds
 through a test system like the existing `Misreported`. Antisymmetry under mirroring is exact,
 since mirroring maps b⁺ to −b⁻ and b⁻ to −b⁺: the denominator b⁺ − b⁻ keeps its value and
-the numerator's terms change sign exactly. So test it bit for bit. Start only
+the numerator's terms change sign exactly. So test it bit for bit. Test the degenerate fan
+b⁺ = b⁻ = 0 too, and record the known limit of the magnitude check in the module doc (see
+"Rules that bite"). Start only
 after #832's fix has merged (see Order).
 
 ### m0b-ssp-rk
@@ -214,7 +263,9 @@ du/dt = λu with dyadic λΔt: one step must reproduce the table's stability pol
 - `solver::problem`: one named type per combination of `m0b-reference-rows`, each listed in
   `COMBINATIONS`. `Combination` gains `const COURANT_MAX: f64`. `Solver::init`
   (`time_loop.rs`) refuses a larger Courant number with an `InitError` that names
-  `KEY_COURANT` and the limit.
+  `KEY_COURANT` and the limit. The constant has no default, so every `impl Combination` states
+  it: the test impls in `time_loop.rs`, and `ScaledDonorCellLlf` in
+  `crates/solver/tests/restart.rs`, which is 1 like M0's.
 - `crates/solver/tests/advection_reference.rs`: `Named` for the new components, a line in
   `combinations_listed` and an arm in the `match` for each combination, and a test that runs
   every M0b combination against its row.
@@ -263,11 +314,25 @@ of `COMBINATIONS` through `Solver::init` and wrap several steps in `assert_no_al
 
    Recommendation: (b). It drops the combinations with no use: second order in space with first
    order in time, and first order in space with a multi-stage integrator.
-3. **δ for limited PLM.** TVD limiters clip smooth extrema, and the smooth profile has two. The
-   observed order of minmod at N = 32, 64, 128 may fall a little below 2 − δ = 1.9.
-   - (a) keep δ = 0.1 and, for order 2 only, measure on N = 64, 128, 256;
-   - (b) a δ per limiter in `thresholds.rs`;
-   - (c) keep N and δ, and let a failure show.
+3. **δ for PLM with minmod.** With δ = 0.1, order 2 needs a finest-pair error ratio of at
+   least 2^1.9 = 3.732. Minmod stays below that on every grid a test can afford. The review
+   measured these ratios on the reference's protocol:
 
-   Recommendation: (a). The run costs little in 1D, and no tolerance is loosened. The reference
-   session tries it on its own positive control before the rows land.
+   | Integrator | 64/128 | 128/256 | 256/512 | 512/1024 |
+   |---|---|---|---|---|
+   | SSP-RK2 | 3.511 | 3.646 | | 3.668 |
+   | SSP-RK3 | | 3.660 | 3.729 | 3.786 |
+
+   MC passes: its ratio is 3.908 at 64/128. Van Leer has not been measured yet, and the reference
+   session measures it.
+   - (a) δ = 0.2 for minmod only, which needs a ratio of 2^1.8 = 3.482, on N = 64, 128, 256 for
+     every order-2 row; MC and van Leer keep δ = 0.1;
+   - (b) δ = 0.2 for every order-2 row;
+   - (c) keep δ = 0.1, and drop minmod from the selectable set;
+   - (d) keep δ = 0.1, and declare minmod's rows first order. Minmod is then checked less, and
+     ADR-0042 calls a claim that is too low a review finding.
+
+   Recommendation: (a). Minmod's ratio is 3.646 with SSP-RK2 and 3.660 with SSP-RK3 at 128/256,
+   both well above 3.482. MC and van Leer stay as strict as M0. The new δ is a new threshold for
+   a new check, which needs your approval in `thresholds.rs`, not a loosened one. The reference
+   session confirms every row on its own controls before the rows land.

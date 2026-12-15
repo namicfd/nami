@@ -9,15 +9,17 @@
         "crates/reference/src/checks.rs",
         "crates/reference/src/checks",
         "crates/reference/src/advection.rs",
-        "crates/reference/src/thresholds.rs"
+        "crates/reference/src/thresholds.rs",
+        "crates/reference/src/combinations.rs"
       ],
       "acceptance": [
         "reference::thresholds::tests::m0b_constants_match_their_derivations",
         "reference::checks::tests::a_tvd_claim_selects_the_total_variation_check_and_the_maximum_principle",
+        "reference::checks::tests::a_monotone_claim_without_tvd_is_refused",
         "reference::checks::tests::an_unlimited_central_slope_scheme_fails_the_total_variation_check",
         "reference::advection::tests::known_order_two_passes_with_one_quarter_and_fails_with_three_tenths",
-        "reference::advection::tests::double_dispersion_fails_the_second_order_ceiling",
-        "reference::advection::tests::a_second_order_tvd_scheme_passes_every_check_of_its_properties"
+        "reference::advection::tests::twice_each_limiters_error_fails_its_ceiling",
+        "reference::advection::tests::plm_with_each_limiter_passes_every_check_of_its_properties"
       ],
       "passes": false
     },
@@ -50,7 +52,7 @@
         "kernels::reconstruct::tests::plm_ghost_width_is_two",
         "kernels::reconstruct::tests::plm_is_exact_on_linear_data",
         "kernels::reconstruct::tests::plm_along_and_across_rows_agree_bitwise",
-        "kernels::reconstruct::tests::a_face_state_outside_its_neighbours_trips_the_row_backstop"
+        "kernels::reconstruct::tests::a_slope_outside_the_tvd_region_trips_the_row_backstop"
       ],
       "passes": false
     },
@@ -64,7 +66,8 @@
         "kernels::riemann::tests::hlle_for_advection_is_upwind_to_round_off",
         "kernels::riemann::tests::hlle_is_antisymmetric_under_mirroring",
         "kernels::riemann::tests::hlle_matches_hand_computed_values_for_distinct_bounds",
-        "kernels::riemann::tests::understated_hlle_bounds_trip_the_row_backstop"
+        "kernels::riemann::tests::understated_hlle_bounds_trip_the_row_backstop",
+        "kernels::riemann::tests::hlle_with_a_stationary_fan_averages_the_physical_fluxes"
       ],
       "passes": false
     },
@@ -87,7 +90,8 @@
       "owner_paths": [
         "crates/solver/src/problem.rs",
         "crates/solver/src/time_loop.rs",
-        "crates/solver/tests/advection_reference.rs"
+        "crates/solver/tests/advection_reference.rs",
+        "crates/solver/tests/restart.rs"
       ],
       "acceptance": [
         "solver::advection_reference::every_m0b_combination_passes_the_checks_of_its_row",
