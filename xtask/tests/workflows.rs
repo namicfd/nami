@@ -519,7 +519,7 @@ const DETERMINISM: &str = "run: cargo xtask determinism";
 /// `name:` and `run:`, so that no condition, shell or environment skips or changes it, and
 /// returns the index of its `run:` line.
 fn assert_runs_the_determinism_hash(job: &Job) -> usize {
-    assert_unconditional(job, &["continue-on-error:"]);
+    assert_unconditional(job, &["continue-on-error"]);
     let found: Vec<usize> = (0..job.lines.len())
         .filter(|&index| job.lines.get(index).is_some_and(|line| line == DETERMINISM))
         .collect();
@@ -556,7 +556,7 @@ fn ci_gate_reruns_the_determinism_hash() {
     let keyed = label.lines.iter().zip(&label.indents).filter(|(line, _)| if_key(line).is_some());
     let depths: Vec<usize> = keyed.map(|(_, &depth)| depth).collect();
     assert_eq!(depths, [4], "only the job's own `if:`, in any spelling: {:?}", label.lines);
-    assert_unconditional(&label, &["continue-on-error:"]);
+    assert_unconditional(&label, &["continue-on-error"]);
     let steps = steps_of(&label);
     let [checkout, step] = &steps[..] else { panic!("two steps: {:?}", label.lines) };
     let checkout_lines = label.lines.get(checkout.clone()).expect("the step is in the job");
