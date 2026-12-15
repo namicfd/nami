@@ -38,6 +38,7 @@ use std::path::Path;
 use std::{fs, mem, panic};
 
 use xtask::determinism::HASHES_FILE;
+use xtask::tidy::app_crates;
 
 /// The text of the file at `relative` from the repository root.
 fn read(relative: &str) -> String {
@@ -2713,27 +2714,14 @@ fn command(line: &str) -> Option<&str> {
     Some(step.strip_prefix("run:").map_or(step, str::trim_start))
 }
 
-/// The package names of the apps: the `name` of each `apps/<dir>/Cargo.toml`, sorted.
+/// The package names of the apps, sorted: the `[package]` table's `name` of each
+/// `apps/<dir>/Cargo.toml`. They are read by the function that tidy's `runtime-dependency`
+/// reads them with, so `deny.toml` excludes the apps that tidy knows. An app in a hidden
+/// directory, which the shell's `apps/*/Cargo.toml` in `just deny` skips, fails it.
 fn app_names() -> Vec<String> {
-    let apps = xtask::workspace_root().join("apps");
-    let mut names: Vec<String> = Vec::new();
-    for entry in fs::read_dir(&apps).unwrap_or_else(|error| panic!("{}: {error}", apps.display())) {
-        let directory = entry.expect("a directory entry").path();
-        let manifest = directory.join("Cargo.toml");
-        // The shell's `apps/*/Cargo.toml` in `just deny` skips hidden directories, so this does.
-        let hidden =
-            directory.file_name().is_some_and(|name| name.as_encoded_bytes().starts_with(b"."));
-        if hidden || !manifest.is_file() {
-            continue;
-        }
-        let text = fs::read_to_string(&manifest).expect("an app's manifest reads");
-        let quoted = text.lines().find_map(|line| line.strip_prefix("name = \""));
-        let name = quoted.and_then(|rest| rest.strip_suffix('"'));
-        names.push(
-            name.unwrap_or_else(|| panic!("{} names its package", manifest.display())).into(),
-        );
-    }
-    names.sort();
+    let root = xtask::workspace_root();
+    let names = app_crates(&root).unwrap_or_else(|error| panic!("the apps: {error}"));
+    assert!(names.is_sorted(), "the apps are sorted: {names:?}");
     names
 }
 

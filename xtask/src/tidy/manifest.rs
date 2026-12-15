@@ -26,7 +26,8 @@ const OVERRIDE_RULE: &str = "dependency-override";
 const OVERRIDE_KEYS: [&str; 2] = ["patch", "replace"];
 
 /// Tables whose entries are linked into the crate or its build script. Dev-dependencies are
-/// governed by the cargo-deny allow-list, and by [`TOOLING_CRATES`].
+/// governed by the cargo-deny allow-list, by [`TOOLING_CRATES`] and by the apps
+/// ([`app_crates`], ADR-20261201-2115).
 const RUNTIME_TABLES: [&str; 2] = ["dependencies", "build-dependencies"];
 
 /// Tables whose entries only the crate's tests, examples and benchmarks link.
@@ -216,15 +217,102 @@ pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
+/// The package names of the apps, sorted.
+///
+/// One for each directory under `apps/` that holds a `Cargo.toml`, read from its `[package]`
+/// table ([`package_name`]). A hidden directory that holds a `Cargo.toml` is an error that
+/// names the file: the shell's `apps/*/Cargo.toml` in `just deny` skips it, so no `cargo deny`
+/// run would check that app with `apps/deny.toml`. A hidden directory without one is no app.
+/// The test
+/// `deny_excludes_exactly_the_apps` reads the apps with this function too, so `deny.toml`'s
+/// exclude list and this rule name the same apps. cargo-deny's check of the nami crates' graph
+/// with `deny.toml` excludes the apps, so it sees none of the crates that an app brings in: only
+/// `apps/deny.toml`, the apps' looser policy, checks those (ADR-20261201-2115, point 3). A
+/// manifest whose package name tidy cannot read, or whose name is empty, is an error that names
+/// the file, so that an app cannot go unnamed. A tree without `apps/`, such as a test's scratch
+/// workspace, has no apps, as the workspace's `apps/*` member glob matches none there.
+///
+/// # Errors
+///
+/// Returns an error if `apps/` or an app's manifest cannot be read, if a manifest names no
+/// package that tidy can read, or if a hidden directory under `apps/` holds a manifest.
+pub fn app_crates(root: &Path) -> io::Result<Vec<String>> {
+    let mut names: Vec<String> = Vec::new();
+    let entries = match fs::read_dir(root.join("apps")) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(names),
+        read => read?,
+    };
+    for entry in entries {
+        let directory = entry?.path();
+        let manifest = directory.join("Cargo.toml");
+        let hidden =
+            directory.file_name().is_some_and(|name| name.as_encoded_bytes().starts_with(b"."));
+        if !manifest.is_file() {
+            continue;
+        }
+        if hidden {
+            let message = format!(
+                "{}: an app in a hidden directory, which `just deny`'s `apps/*/Cargo.toml` skips, \
+                 so no `cargo deny` run checks it with `apps/deny.toml`; rename the directory so \
+                 that it does not start with `.`, or remove it",
+                manifest.display()
+            );
+            return Err(io::Error::new(io::ErrorKind::InvalidData, message));
+        }
+        let text = fs::read_to_string(&manifest)?;
+        let Some(name) = package_name(&text).filter(|name| !name.is_empty()) else {
+            let message = format!(
+                "{}: no `name` in its `[package]` table that tidy can read gives the app a name; \
+                 write it as `name = \"...\"` under `[package]`",
+                manifest.display()
+            );
+            return Err(io::Error::new(io::ErrorKind::InvalidData, message));
+        };
+        names.push(name.to_owned());
+    }
+    names.sort();
+    assert!(names.iter().all(|name| !name.is_empty()), "every app's package has a name");
+    Ok(names)
+}
+
+/// The `name` of the `[package]` table of the manifest `text`: a `name` key under the
+/// `[package]` header, or a `package.name` key before any header, spaced or not, whose value is
+/// a string that [`string_value`] reads. A line inside a value that an earlier line opened is
+/// no key ([`continuation_lines`]). `None` when there is no such key, as when the name is
+/// written in an inline table, `package = { name = ".." }`, or with an escape.
+fn package_name(text: &str) -> Option<&str> {
+    let mut header: Vec<String> = Vec::new();
+    for (untrimmed, continues) in text.lines().zip(continuation_lines(text)) {
+        let line = untrimmed.trim();
+        if continues {
+            continue;
+        }
+        if line.starts_with('[') {
+            header = header_segments(line);
+            continue;
+        }
+        let Some((key, value)) = key_and_value(line) else {
+            continue;
+        };
+        let mut path = header.clone();
+        path.extend(key_segments(key));
+        if path == ["package", "name"] {
+            return string_value(value);
+        }
+    }
+    None
+}
+
 /// Checks the dependencies of one crate manifest. The normal and build dependencies are each
-/// `libm` or a workspace crate, and none is renamed; no dev-dependency is a tooling crate
-/// ([`check_dev_dependencies`]). A dependency table written as a dotted key, such as
-/// `dependencies.serde = "1"`, is read too ([`dotted_line`]). A line that starts with a byte
+/// `libm` or a workspace crate, and none is renamed; no dev-dependency is a tooling crate or
+/// one of `apps` ([`check_dev_dependencies`]). A dependency table written as a dotted key, such
+/// as `dependencies.serde = "1"`, is read too ([`dotted_line`]). A line that starts with a byte
 /// order mark is reported, and does not change the section, so it cannot hide a dependency.
 pub(crate) fn check_manifest(
     relative: &Path,
     text: &str,
     workspace_crates: &[String],
+    apps: &[String],
 ) -> Vec<Violation> {
     let is_allowed =
         |name: &str| name == "libm" || workspace_crates.iter().any(|member| member == name);
@@ -266,19 +354,21 @@ pub(crate) fn check_manifest(
             // rename.
         }
     }
-    violations.extend(check_dev_dependencies(relative, text));
+    violations.extend(check_dev_dependencies(relative, text, apps));
     violations.sort_by_key(|violation| violation.line);
     violations
 }
 
 /// Checks the dev-dependencies of one crate manifest: none is a tooling crate
-/// ([`TOOLING_CRATES`]), under its own name or renamed to one with `package = "..."`. Any other
-/// crate is left to cargo-deny's allow-list. A `package` key is read on every line of a
+/// ([`TOOLING_CRATES`]) or one of `apps` ([`app_crates`]), which no nami crate depends on
+/// (ADR-20261201-2115, point 1), under its own name or renamed to one with `package = "..."`.
+/// Any other crate is left to `deny.toml`'s allow-list, whose check excludes the apps and so
+/// does not see an app's dependencies. A `package` key is read on every line of a
 /// dev-dependency, continuation lines included, so a rename inside a value that spans lines is
 /// seen too. A name or a `package` value that tidy cannot read, such as one with an escape, is
 /// reported, so that an unusual spelling cannot hide a tooling crate. A dev-dependency table
 /// written as a dotted key is read too ([`dotted_line`]).
-fn check_dev_dependencies(relative: &Path, text: &str) -> Vec<Violation> {
+fn check_dev_dependencies(relative: &Path, text: &str, apps: &[String]) -> Vec<Violation> {
     let mut violations: Vec<Violation> = Vec::new();
     let mut section = Section::Other;
     let mut header: Vec<String> = Vec::new();
@@ -301,19 +391,19 @@ fn check_dev_dependencies(relative: &Path, text: &str) -> Vec<Violation> {
             // #[gamma::skip(assign_value.default, reason = "the default of a bool is false")]
             in_dotted = false;
             if let Section::Entry(name) = &section {
-                messages = dev_messages(vec![readable_name(name)]);
+                messages = dev_messages(vec![readable_name(name)], apps);
             }
         } else if says_nothing {
             // Nothing to read.
         } else if section == Section::Table && !continues {
-            messages = dev_messages(dev_table_names(line));
+            messages = dev_messages(dev_table_names(line), apps);
         } else if section != Section::Other || (continues && in_dotted) {
-            messages = dev_messages(renamed_to(line));
+            messages = dev_messages(renamed_to(line), apps);
         } else if !continues {
             let dotted = dotted_line(&header, line, &DEV_TABLES);
             in_dotted = dotted != Dotted::Outside;
             messages = match dotted {
-                Dotted::Line(table_line) => dev_messages(dev_table_names(&table_line)),
+                Dotted::Line(table_line) => dev_messages(dev_table_names(&table_line), apps),
                 Dotted::Whole(table) => vec![whole_table(&table)],
                 Dotted::Outside => Vec::new(),
             };
@@ -328,12 +418,15 @@ fn check_dev_dependencies(relative: &Path, text: &str) -> Vec<Violation> {
 }
 
 /// The messages for the crates that a line of a dev-dependency names: one for each tooling
-/// crate, and one for each name or value that tidy cannot read.
-fn dev_messages(named: Vec<Result<&str, &str>>) -> Vec<String> {
+/// crate, one for each of `apps`, and one for each name or value that tidy cannot read.
+fn dev_messages(named: Vec<Result<&str, &str>>, apps: &[String]) -> Vec<String> {
     named
         .into_iter()
         .filter_map(|found| match found {
             Ok(crate_name) if TOOLING_CRATES.contains(&crate_name) => Some(tooling(crate_name)),
+            Ok(crate_name) if apps.iter().any(|app_name| app_name == crate_name) => {
+                Some(app(crate_name))
+            }
             Ok(_) => None,
             Err(unread) => Some(unreadable_dev_name(unread)),
         })
@@ -528,6 +621,16 @@ fn tooling(name: &str) -> String {
         "dev-dependency `{name}` is a tooling crate, which an ADR allows only for xtask or the \
          dylint library, not for nami's crates, not even in their tests. Write the test without \
          it, or allow the crate in an ADR approved by a human (ADR-0001)"
+    )
+}
+
+/// The message for the dev-dependency `name`, which is an app.
+fn app(name: &str) -> String {
+    format!(
+        "dev-dependency `{name}` is an app, which no nami crate depends on, not even in its \
+         tests: `deny.toml`'s check of the nami crates excludes the apps, so the crates that the \
+         app brings in would reach a nami crate under only the apps' policy (`apps/deny.toml`). \
+         Write the test without it (ADR-20261201-2115, ADR-0001)"
     )
 }
 
@@ -1398,19 +1501,23 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        Section, check_build_file, check_manifest, check_target_tables, check_workspace_manifest,
-        enforced_lints, header_segments, inline_key_paths, inline_table_keys,
-        is_package_build_file, is_package_manifest, key_segments, section_of, workspace_crates,
+        Section, app_crates, check_build_file, check_manifest, check_target_tables,
+        check_workspace_manifest, enforced_lints, header_segments, inline_key_paths,
+        inline_table_keys, is_package_build_file, is_package_manifest, key_segments, package_name,
+        section_of, workspace_crates,
     };
+    use crate::tidy::scratch::Scratch;
 
     /// What [`lines`] returns for a manifest that the rule passes.
     const NONE: [u32; 0] = [];
 
     /// The line numbers that the rule reports in a crate manifest. `base` and `kernels` are
-    /// the workspace crates.
+    /// the workspace crates, and `taskui` is the app.
     fn lines(manifest: &str) -> Vec<u32> {
         let workspace = ["base".to_owned(), "kernels".to_owned()];
-        let violations = check_manifest(Path::new("crates/a/Cargo.toml"), manifest, &workspace);
+        let apps = ["taskui".to_owned()];
+        let path = Path::new("crates/a/Cargo.toml");
+        let violations = check_manifest(path, manifest, &workspace, &apps);
         assert!(violations.iter().all(|violation| violation.rule == "runtime-dependency"));
         violations.iter().map(|violation| violation.line).collect()
     }
@@ -1506,13 +1613,14 @@ mod tests {
         let escaped = "target.\"cfg(target_os = \\\"linux\\\")\".dependencies.serde = \"1\"\n";
         assert_eq!(lines(escaped), [1], "an escaped quote in a basic string key");
         let deep = "target = { 'cfg(unix)' = { dependencies = { serde = \"1\" } } }\n";
-        let found = check_manifest(Path::new("crates/a/Cargo.toml"), deep, &[]);
+        let found = check_manifest(Path::new("crates/a/Cargo.toml"), deep, &[], &[]);
         assert_eq!(found.len(), 1, "a dependency table two inline tables deep");
         let named = found.first().map_or("", |violation| violation.message.as_str());
         assert!(named.contains("`[target.\"cfg(unix)\".dependencies]`"), "{named}");
         let quiet = "package.metadata = { a = { b = 1 }, c = [{ d = \"dependencies\" }] }\n";
         assert_eq!(lines(quiet), NONE, "no key of the inline table is a dependency table");
-        let message = check_manifest(Path::new("crates/a/Cargo.toml"), "dependencies = {}\n", &[]);
+        let message =
+            check_manifest(Path::new("crates/a/Cargo.toml"), "dependencies = {}\n", &[], &[]);
         assert!(message[0].message.starts_with("the dependency table `dependencies` is written"));
         // A key segment that is empty or not a bare key keeps its quotes in the line that is
         // read as under the table's header.
@@ -1592,7 +1700,7 @@ mod tests {
     #[test]
     fn messages_name_the_dependency_and_the_fix() {
         let manifest = "[dependencies]\nserde = \"1\"\nlibm = { package = \"cc\" }\n\"arch\",\n";
-        let violations = check_manifest(Path::new("crates/a/Cargo.toml"), manifest, &[]);
+        let violations = check_manifest(Path::new("crates/a/Cargo.toml"), manifest, &[], &[]);
         let messages: Vec<&str> =
             violations.iter().map(|violation| violation.message.as_str()).collect();
         assert_eq!(messages.len(), 3, "a disallowed crate, a rename and an unreadable line");
@@ -1633,9 +1741,98 @@ mod tests {
         assert_eq!(lines("[dev-dependencies]\n# syn = \"2\"\nkernels.workspace = true\n"), NONE);
         assert_eq!(lines("[package]\nname = \"syn\"\n[features]\nsyn = []\n"), NONE);
         let manifest = "[dev-dependencies]\nsyn = \"2\"\n";
-        let violations = check_manifest(Path::new("crates/a/Cargo.toml"), manifest, &[]);
+        let violations = check_manifest(Path::new("crates/a/Cargo.toml"), manifest, &[], &[]);
         assert!(violations[0].message.starts_with("dev-dependency `syn` is a tooling crate"));
         assert!(violations[0].message.ends_with("(ADR-0001)"), "the message cites the ADR");
+    }
+
+    // Goal: an app is reported as a dev-dependency, as a normal dependency already is, in a
+    // table line, its own table, a dotted key, a target table and a rename to it; a crate that
+    // merely looks like an app (`taskui-extra`) is not. The message names the app and the ADR.
+    #[test]
+    fn app_dev_dependencies_are_reported() {
+        let path = "{ path = \"../../apps/taskui\" }";
+        assert_eq!(lines(&format!("[dev-dependencies]\ntaskui = {path}\n")), [2]);
+        assert_eq!(lines(&format!("[dependencies]\ntaskui = {path}\n")), [2]);
+        assert_eq!(lines("[dev-dependencies.taskui]\npath = \"../../apps/taskui\"\n"), [1]);
+        assert_eq!(lines("dev-dependencies.taskui.path = \"../../apps/taskui\"\n"), [1]);
+        assert_eq!(
+            lines(&format!("[target.'cfg(unix)'.dev-dependencies]\ntaskui = {path}\n")),
+            [2]
+        );
+        assert_eq!(lines("[dev-dependencies]\nview = { package = \"taskui\" }\n"), [2]);
+        assert_eq!(lines("[dev-dependencies.view]\npackage = 'taskui'\n"), [2]);
+        assert_eq!(lines("[dev-dependencies]\ntaskui-extra = \"1\"\n"), NONE);
+        let manifest = format!("[dev-dependencies]\ntaskui = {path}\n");
+        let apps = ["taskui".to_owned()];
+        let violations = check_manifest(Path::new("crates/a/Cargo.toml"), &manifest, &[], &apps);
+        assert_eq!(violations.len(), 1, "the app is reported once: {violations:?}");
+        assert!(violations[0].message.starts_with("dev-dependency `taskui` is an app"));
+        assert!(violations[0].message.ends_with("(ADR-20261201-2115, ADR-0001)"), "the ADRs");
+        let unlisted = check_manifest(Path::new("crates/a/Cargo.toml"), &manifest, &[], &[]);
+        assert!(unlisted.is_empty(), "only the apps passed in are apps: {unlisted:?}");
+    }
+
+    // Goal: the apps are the package names of the directories under `apps/` that hold a
+    // manifest, sorted; a file there, such as `apps/deny.toml`, and a hidden directory without a
+    // manifest are no app. A manifest that names no package, or an empty one, and a manifest in
+    // a hidden directory are each an error that names the file. A tree without `apps/` has no
+    // apps.
+    #[test]
+    fn app_crates_are_the_apps_packages() {
+        let empty = Scratch::new("app-crates-none");
+        let none = app_crates(empty.root()).expect("a tree without apps/ reads");
+        assert!(none.is_empty(), "a tree without apps/ has no apps: {none:?}");
+        let names = app_crates(&crate::workspace_root()).expect("the apps are readable");
+        assert!(names.is_sorted(), "names are sorted");
+        assert!(names.iter().any(|name| name == "taskui"), "taskui is an app: {names:?}");
+        assert!(!names.iter().any(|name| name.contains("deny")), "a file is no app: {names:?}");
+        let scratch = Scratch::new("app-crates");
+        scratch.write("apps/b/Cargo.toml", "[package]\nname = \"b-view\"\n");
+        scratch.write("apps/a/Cargo.toml", "[package]\nname = \"a-view\"\n");
+        scratch.write("apps/deny.toml", "[graph]\n");
+        scratch.write("apps/.cache/notes.txt", "not an app\n");
+        let read = app_crates(scratch.root()).expect("the scratch apps are readable");
+        assert_eq!(read, ["a-view", "b-view"], "the package names, not the directories");
+        let hidden = Scratch::new("app-crates-hidden");
+        hidden.write("apps/a/Cargo.toml", "[package]\nname = \"a-view\"\n");
+        hidden.write("apps/.hidden/Cargo.toml", "[package]\nname = \"hidden\"\n");
+        let refused = app_crates(hidden.root()).expect_err("a hidden app is an error");
+        let skipped = "apps/.hidden/Cargo.toml: an app in a hidden directory, which `just deny`";
+        assert!(refused.to_string().contains(skipped), "the error names the file: {refused}");
+        assert!(refused.to_string().contains("rename the directory"), "the fix: {refused}");
+        scratch.write("apps/c/Cargo.toml", "[package]\nversion = \"1\"\n");
+        let error = app_crates(scratch.root()).expect_err("an app without a name is an error");
+        let named = "apps/c/Cargo.toml: no `name` in its `[package]` table that tidy can read";
+        assert!(error.to_string().contains(named), "the error names the file: {error}");
+        scratch.write("apps/c/Cargo.toml", "[package]\nname = \"\"\n");
+        let unnamed = app_crates(scratch.root()).expect_err("an empty name is an error");
+        assert!(unnamed.to_string().contains(named), "the error names the file: {unnamed}");
+    }
+
+    // Goal: the package name is the `[package]` table's `name`, whatever comes before it and
+    // however it is spaced or quoted: not a `[lib]` or `[[bin]]` table's `name` above it, nor a
+    // `name` key in another table, nor a line inside a multi-line string, nor a comment. A
+    // `package.name` key before any header counts. A name that tidy cannot read, in an inline
+    // table or with an escape, is none.
+    #[test]
+    fn the_package_name_is_the_package_tables() {
+        let lib_first = "[lib]\nname = \"taskui_core\"\n[package]\nname = \"taskui\"\n";
+        assert_eq!(package_name(lib_first), Some("taskui"), "not the [lib] table's name");
+        let unspaced = "[package]\nname=\"taskui\"\n[[bin]]\nname = \"other\"\n";
+        assert_eq!(package_name(unspaced), Some("taskui"), "an unspaced name");
+        let bin_first = "[[bin]]\nname = \"other\"\n[package]\n  name = 'taskui' # c\n";
+        assert_eq!(package_name(bin_first), Some("taskui"), "a literal string, indented");
+        assert_eq!(package_name("package.name = \"taskui\"\n"), Some("taskui"), "a dotted key");
+        let quoted = "[\"package\"]\n\"name\" = \"taskui\"\n";
+        assert_eq!(package_name(quoted), Some("taskui"), "quoted keys");
+        let inside = "[package]\ndescription = \"\"\"\nname = \"x\"\n\"\"\"\nname = \"taskui\"\n";
+        assert_eq!(package_name(inside), Some("taskui"), "not a line inside a string");
+        assert_eq!(package_name("[package]\n# name = \"x\"\n"), None, "not a comment");
+        assert_eq!(package_name("[lib]\nname = \"x\"\n"), None, "no [package] table");
+        assert_eq!(package_name("[package.metadata]\nname = \"x\"\n"), None, "another table");
+        assert_eq!(package_name("package = { name = \"x\" }\n"), None, "an inline table");
+        assert_eq!(package_name("[package]\nname = \"a\\u0062\"\n"), None, "an escape");
     }
 
     // Goal: a line is read for a dev-dependency only where it can name one. A comment is not,
@@ -1648,7 +1845,7 @@ mod tests {
     fn dev_dependencies_are_read_only_where_a_line_can_name_one() {
         assert_eq!(lines("[dev-dependencies]\n# a = { package = \"syn\" }\n"), NONE);
         let inline = "[target.unix]\ndev-dependencies = { syn = \"2\" }\n";
-        let violations = check_manifest(Path::new("crates/a/Cargo.toml"), inline, &[]);
+        let violations = check_manifest(Path::new("crates/a/Cargo.toml"), inline, &[], &[]);
         assert_eq!(violations.len(), 1, "the inline table is reported once: {violations:?}");
         let named = "the dependency table `target.unix.dev-dependencies` is written as one inline";
         assert!(violations[0].message.starts_with(named), "{}", violations[0].message);
