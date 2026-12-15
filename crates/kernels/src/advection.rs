@@ -9,7 +9,7 @@
 
 use core::ops::{Add, Mul, Sub};
 
-use crate::system::{Direction, EquationSystem, FaceFrame, SignalSpeeds, WaveSpeedBounds};
+use crate::system::{Direction, EquationSystem, FaceFrame, Finite, SignalSpeeds, WaveSpeedBounds};
 
 /// Linear advection of one scalar at a constant velocity.
 #[derive(Clone, Copy, Debug)]
@@ -59,6 +59,12 @@ impl FaceFrame for AdvectionParameters {
 
     fn to_global_frame(self, direction: Direction) -> Self {
         Self { velocity: direction.to_global_frame(self.velocity) }
+    }
+}
+
+impl Finite for Scalar {
+    fn is_finite(&self) -> bool {
+        self.value.is_finite()
     }
 }
 

@@ -21,11 +21,12 @@
 //!
 //! **What catches a value that is not finite.** The kernels assert, in release builds too, that
 //! every row they write is finite: the reconstruction its face states, the register combination
-//! S1 and S2, and the update the new state. Nothing asserts the fluxes themselves: the update
-//! reads every flux it is given, so a flux that is not finite makes the new state not finite and
-//! is caught by the update's assertion. A value that a step makes non-finite from finite
-//! data, such as a flux that overflows, therefore stops the run with a panic in the first of
-//! those assertions that sees it; NaN is always a bug (ADR-0005). The per-block backstop checks
+//! S1 and S2, and the update the new state. The fluxes are asserted on both sides of the
+//! boundary (ADR-0004): the Riemann solver asserts each flux it returns, in builds with debug
+//! assertions, and the update asserts, in every build, that the rows of fluxes it reads are
+//! finite. A value that a step makes non-finite from finite data, such as a flux that
+//! overflows, therefore stops the run with a panic in the first of those assertions that sees
+//! it; NaN is always a bug (ADR-0005). The per-block backstop checks
 //! the state that comes from outside a step: the initial conditions in init, and before every
 //! step's stages the state that a restart or a test may have set. It turns a value that is not
 //! finite into an [`InitError`] or a [`StepError`] that names the block, before a kernel reads
@@ -1751,11 +1752,12 @@ mod tests {
     }
 
     // Goal: a value that a step makes non-finite from finite data stops the run in the kernels'
-    // assertions on the rows they write, in `release-checked` too: the face between two cells
-    // of `f64::MAX` has the flux ½ (MAX + MAX) = ∞, and the update's assertion that the new
-    // state is finite fires before the step ends. No clamp hides it.
+    // assertions, in `release-checked` too: the face between two cells of `f64::MAX` has the
+    // flux ½ (MAX + MAX) = ∞, and LLF's assertion that its flux is finite fires where the flux
+    // is produced, before the step ends. Without debug assertions the update's assertion on
+    // the fluxes it reads would fire instead. No clamp hides it.
     #[test]
-    #[should_panic(expected = "updated state must be finite")]
+    #[should_panic(expected = "the LLF flux must be finite")]
     fn a_value_that_overflows_in_a_step_stops_the_run() {
         let run =
             Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };

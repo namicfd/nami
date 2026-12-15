@@ -77,6 +77,15 @@ pub trait FaceFrame: Copy {
     fn to_global_frame(self, direction: Direction) -> Self;
 }
 
+/// A state whose components can be checked to be finite.
+///
+/// Every conserved state implements it, and so every flux, so that a generic Riemann solver can
+/// assert that its flux is finite (ADR-0004, Pair assertions across boundaries).
+pub trait Finite {
+    /// Returns true if every component is finite.
+    fn is_finite(&self) -> bool;
+}
+
 /// A system of hyperbolic conservation laws, ∂U/∂t + ∇·F(U) = 0 (ADR-0037, point 2).
 ///
 /// The system is a type with no value: its functions take the state and the `Parameters`, such
@@ -89,6 +98,7 @@ pub trait FaceFrame: Copy {
 pub trait EquationSystem {
     /// The conserved variables U, whose cell averages the update advances.
     type Conserved: FaceFrame
+        + Finite
         + Add<Output = Self::Conserved>
         + Sub<Output = Self::Conserved>
         + Mul<f64, Output = Self::Conserved>;
