@@ -535,7 +535,8 @@ impl Error for ConfigError {}
 /// The user's `text` as a message quotes it: control characters escaped, so that the message
 /// stays one line, and everything else as written. The configuration's text, the command
 /// line's arguments, paths and the output directory are the user's, and may hold a line break;
-/// `config` and `cli` both quote them through this one function, so that they escape alike.
+/// `config`, `cli`, `output` and `restart` all quote them through this one function, so that
+/// they escape alike.
 pub(crate) fn echo(text: &str) -> String {
     let mut echoed = String::with_capacity(text.len());
     for character in text.chars() {

@@ -163,6 +163,7 @@ pub fn open(
     let refused = |reason: Reason, problem: &str, fix: &str| {
         let shown = echo(&path.to_string_lossy());
         let message = format!("{shown}: {problem}; {fix}");
+        assert!(!message.contains('\n'), "a restart error is one line (ADR-0041): {message}");
         RestartError { reason, message: message.into_boxed_str() }
     };
     let Ok(steps) = u32::try_from(header.steps) else {

@@ -558,6 +558,7 @@ fn failure(path: &Path, reason: Reason, problem: &str, fix: &str) -> OutputError
     assert!(!fix.is_empty(), "an error names the fix (ADR-0041)");
     let shown = echo(&path.to_string_lossy());
     let message = format!("{shown}: {problem}: {fix}");
+    assert!(!message.contains('\n'), "an output error is one line (ADR-0041): {message}");
     OutputError { reason, message: message.into_boxed_str() }
 }
 
@@ -817,7 +818,7 @@ impl Error for OutputError {}
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::{env, fs, process};
 
     use base::index::{CellCount, CellIndex};
@@ -825,7 +826,7 @@ mod tests {
 
     use super::{
         BlockLayout, BlockNumber, CHUNK_VALUES, FORMAT_VERSION, Header, MAGIC, Output, OutputError,
-        Provenance, RESULTS_VERSION, Reason, Writer, read,
+        Provenance, RESULTS_VERSION, Reason, Writer, failure, read,
     };
     use crate::build_fields::{BuildFields, TreeState};
 
@@ -1175,6 +1176,14 @@ mod tests {
         assert!(error.message.starts_with(&format!("{shown}: ")), "{}", error.message);
         assert!(!error.message.contains(['\n', '\r']), "one line: {}", error.message);
         assert!(error.message.contains("control\\n\\rcharacters"), "{}", error.message);
+    }
+
+    // Goal: a problem that holds a line break, such as a sink's error text, is a programmer
+    // error: the path is escaped, but the problem is written as it is, and an error is one line.
+    #[test]
+    #[should_panic(expected = "an output error is one line")]
+    fn a_problem_with_a_line_break_is_rejected() {
+        drop(failure(Path::new("output.nami"), Reason::System, "a\nb", "write it again"));
     }
 
     // Goal: a file that is not an output is refused with its own reason, not misread.
