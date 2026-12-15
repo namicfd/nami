@@ -2620,9 +2620,9 @@ fn command(line: &str) -> Option<&str> {
 }
 
 /// The package names of the apps, sorted: the `[package]` table's `name` of each
-/// `apps/<dir>/Cargo.toml` but a hidden one, which the shell's `apps/*/Cargo.toml` in
-/// `just deny` skips. They are read by the function that tidy's `runtime-dependency` reads them
-/// with, so `deny.toml` excludes the apps that tidy knows.
+/// `apps/<dir>/Cargo.toml`. They are read by the function that tidy's `runtime-dependency`
+/// reads them with, so `deny.toml` excludes the apps that tidy knows. An app in a hidden
+/// directory, which the shell's `apps/*/Cargo.toml` in `just deny` skips, fails it.
 fn app_names() -> Vec<String> {
     let root = xtask::workspace_root();
     let names = app_crates(&root).unwrap_or_else(|error| panic!("the apps: {error}"));
