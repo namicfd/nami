@@ -41,8 +41,11 @@ provenance recorded." This is that ADR.
    is not the implementation under test.
 3. **The control is anchored to theory.** Where its scheme has a relative with a derived
    leading error term, as PLM has Fromm, the same control code, with that relative's choice, is
-   held to the derived term by a test. A bug in the control's shared code then fails that
-   test.
+   held to the derived term by a test, within the ceiling factor of 1.5 on either side. A bug
+   in the control's shared code that moves the relative's error by more than that factor then
+   fails that test. A smaller one passes it: if a later change brings it in, rule 4's
+   re-measurement fails when it moves a rounded ceiling, but one present when the ceilings
+   were measured is not caught.
 4. **The value is pinned.** A test re-measures each recorded ceiling from its control and
    compares it bitwise with the constant. A change that moves the control's error enough to
    move the rounded ceiling, or a new value of the constant, fails it.
