@@ -26,7 +26,8 @@ const OVERRIDE_RULE: &str = "dependency-override";
 const OVERRIDE_KEYS: [&str; 2] = ["patch", "replace"];
 
 /// Tables whose entries are linked into the crate or its build script. Dev-dependencies are
-/// governed by the cargo-deny allow-list, and by [`TOOLING_CRATES`].
+/// governed by the cargo-deny allow-list, by [`TOOLING_CRATES`] and by the apps
+/// ([`app_crates`], ADR-20261201-2115).
 const RUNTIME_TABLES: [&str; 2] = ["dependencies", "build-dependencies"];
 
 /// Tables whose entries only the crate's tests, examples and benchmarks link.
@@ -218,12 +219,14 @@ pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
 
 /// The package names of the apps, sorted: one for each directory under `apps/` that holds a
 /// `Cargo.toml`, read from its first `name = "..."` line, as the test
-/// `deny_excludes_exactly_the_apps` reads them, though hidden directories are read too.
+/// `deny_excludes_exactly_the_apps` reads them, though hidden directories are read too and an
+/// empty name is an error.
 /// cargo-deny's check of the nami crates' graph with `deny.toml` excludes the apps, so it sees
 /// none of the crates that an app brings in: only `apps/deny.toml`, the apps' looser policy,
-/// checks those (ADR-20261201-2115, point 3). A manifest with no such line is an error, so that
-/// an app cannot go unnamed. A tree without `apps/`, such as a test's scratch workspace, has no
-/// apps, as the workspace's `apps/*` member glob matches none there.
+/// checks those (ADR-20261201-2115, point 3). A manifest with no such line, or an empty name, is
+/// an error that names the file, so that an app cannot go unnamed. A tree without `apps/`, such
+/// as a test's scratch workspace, has no apps, as the workspace's `apps/*` member glob matches
+/// none there.
 pub(crate) fn app_crates(root: &Path) -> io::Result<Vec<String>> {
     let mut names: Vec<String> = Vec::new();
     let entries = match fs::read_dir(root.join("apps")) {
@@ -237,8 +240,11 @@ pub(crate) fn app_crates(root: &Path) -> io::Result<Vec<String>> {
         }
         let text = fs::read_to_string(&manifest)?;
         let quoted = text.lines().find_map(|line| line.strip_prefix("name = \""));
-        let Some(name) = quoted.and_then(|rest| rest.strip_suffix('"')) else {
-            let message = format!("{}: no `name = \"...\"` line names the app", manifest.display());
+        let Some(name) =
+            quoted.and_then(|rest| rest.strip_suffix('"')).filter(|name| !name.is_empty())
+        else {
+            let message =
+                format!("{}: no `name = \"...\"` line gives the app a name", manifest.display());
             return Err(io::Error::new(io::ErrorKind::InvalidData, message));
         };
         names.push(name.to_owned());
@@ -573,8 +579,8 @@ fn tooling(name: &str) -> String {
 fn app(name: &str) -> String {
     format!(
         "dev-dependency `{name}` is an app, which no nami crate depends on, not even in its \
-         tests: `deny.toml`'s check of the nami crates excludes the apps, so the crates that it \
-         brings in would reach a nami crate under only the apps' policy (`apps/deny.toml`). \
+         tests: `deny.toml`'s check of the nami crates excludes the apps, so the crates that the \
+         app brings in would reach a nami crate under only the apps' policy (`apps/deny.toml`). \
          Write the test without it (ADR-20261201-2115, ADR-0001)"
     )
 }
@@ -1720,7 +1726,8 @@ mod tests {
 
     // Goal: the apps are the package names of the directories under `apps/` that hold a
     // manifest, sorted; a file there, such as `apps/deny.toml`, is no app, and a manifest that
-    // names no package is an error. A tree without `apps/` has no apps.
+    // names no package, or an empty one, is an error that names the file. A tree without
+    // `apps/` has no apps.
     #[test]
     fn app_crates_are_the_apps_packages() {
         let empty = Scratch::new("app-crates-none");
@@ -1738,7 +1745,11 @@ mod tests {
         assert_eq!(read, ["a-view", "b-view"], "the package names, not the directories");
         scratch.write("apps/c/Cargo.toml", "[package]\nversion = \"1\"\n");
         let error = app_crates(scratch.root()).expect_err("an app without a name is an error");
-        assert!(error.to_string().contains("names the app"), "{error}");
+        let named = "apps/c/Cargo.toml: no `name = \"...\"` line gives the app a name";
+        assert!(error.to_string().ends_with(named), "the error names the file: {error}");
+        scratch.write("apps/c/Cargo.toml", "[package]\nname = \"\"\n");
+        let unnamed = app_crates(scratch.root()).expect_err("an empty name is an error");
+        assert!(unnamed.to_string().ends_with(named), "the error names the file: {unnamed}");
     }
 
     // Goal: a line is read for a dev-dependency only where it can name one. A comment is not,

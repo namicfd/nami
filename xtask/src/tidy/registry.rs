@@ -1110,10 +1110,14 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "Runtime and build dependencies of nami crates are `libm` and workspace crates \
                   only, and none is renamed with `package = \"...\"`; no dev-dependency is a \
-                  tooling crate.",
+                  tooling crate or an app.",
         detail: "A tooling crate is one of cargo-deny's allow-list other than `libm`, or one of \
-                 xtask's own packages; a test keeps the table in step with `deny.toml`. Other \
-                 dev-dependencies are left to that allow-list. A dependency table written as a \
+                 xtask's own packages; a test keeps the table in step with `deny.toml`. An app \
+                 is the package of a directory under `apps/` that holds a `Cargo.toml`, which \
+                 no nami crate depends on (ADR-20261201-2115, point 1): `deny.toml`'s check \
+                 excludes the apps, so an app's own dependencies would reach a nami crate under \
+                 only `apps/deny.toml`. Other dev-dependencies are left to `deny.toml`'s \
+                 allow-list. A dependency table written as a \
                  dotted key, `dependencies.serde = \"1\"`, is read like one under its own \
                  header. A whole dependency table written as an inline table, \
                  `dependencies = { .. }`, alone or inside a larger inline table at any depth, \
