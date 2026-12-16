@@ -583,11 +583,15 @@ pub const RULES: &[Rule] = &[
                  metavariable such as `$text` in a macro body, or any other token. It reads \
                  each attribute group after `#` or `#!` that starts `doc =`, outer or inner, \
                  and each attribute inside a `cfg_attr`, nested ones included, whatever the \
-                 condition, in every token sequence of the file, macro bodies included. A raw \
-                 string is a string literal. `#[doc(..)]`, such as `#[doc(hidden)]`, holds no \
-                 text and is not read. Not seen: a doc attribute that a macro builds from \
-                 tokens it is given, such as `#[$meta]`, where the macro's caller writes the \
-                 attribute; the caller's tokens are read where they are written.",
+                 condition, in every token sequence of the file, macro bodies included. It \
+                 reads each comma-separated element of a macro call's arguments too, \
+                 `name!(..)`, `name![..]` or `name! {..}`, so a doc attribute that a macro \
+                 builds from a `$m:meta` fragment, `#[$m]`, is reported where its caller \
+                 writes `doc = ..`. A raw string is a string literal. `#[doc(..)]`, such as \
+                 `#[doc(hidden)]`, holds no text and is not read. Not seen: a `doc = ..` that \
+                 a macro assembles from smaller fragments, such as `#[$name = $value]`, and \
+                 one that a function-like macro's caller writes other than as one element of \
+                 its arguments.",
         reference: "ADR-0033",
     },
     Rule {
@@ -803,9 +807,10 @@ pub const RULES: &[Rule] = &[
                  blocks `{..}`, and by the rule of its `LangString::parse` on the stable \
                  toolchain (`tokens::compiles_block`). Not seen there, although rustdoc compiles \
                  it (#847): a doc attribute whose value is not a string literal, such as \
-                 `include_str!(..)`. Read, although rustdoc does not compile it: a doc attribute \
-                 in a `cfg_attr` whose condition fails in doctests, such as `not(doctest)`, and \
-                 a code block inside an HTML block, which is read as a paragraph. \
+                 `include_str!(..)`, which `doc-attribute-value` reports instead. Read, \
+                 although rustdoc does not compile it: a doc attribute in a `cfg_attr` whose \
+                 condition fails in doctests, such as `not(doctest)`, and a code block inside \
+                 an HTML block, which is read as a paragraph. \
                  `1.e-12` needs no rule: Rust reads it as `1`, `.` and a field `e`, which the \
                  compiler rejects. The plan's second half, no suffix where an annotation already \
                  fixes the type, was dropped: it needs types in general, for a function \
@@ -1188,7 +1193,8 @@ pub const RULES: &[Rule] = &[
                  variables, branches at run time on `std::env::consts` or \
                  `is_*_feature_detected!`, a function compiled with `#[target_feature(enable = \
                  ..)]`, calls into `core::arch` or `std::arch`, and the code in doc comments \
-                 that `float-literal-form` does not see either.",
+                 that `float-literal-form` does not see either, which `doc-attribute-value` \
+                 reports instead.",
         reference: "ADR-20261206-0045",
     },
     Rule {

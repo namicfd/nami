@@ -67,30 +67,12 @@ fn doc_attribute_values(path: &Path, text: &str) -> Vec<Violation> {
 }
 
 /// The line of the `doc` of each doc attribute among the token sequences `all`, the attribute
-/// groups after a `#` or a `#!` and the attributes inside their `cfg_attr`, nested ones
-/// included, whose value is anything but one string literal; sorted ([`doc_attribute_values`]).
+/// groups after a `#` or a `#!`, the elements of a macro call's arguments and the attributes
+/// inside a `cfg_attr` of either, nested ones included, whose value is anything but one string
+/// literal; sorted ([`doc_attribute_values`], [`attribute_candidates`]).
 fn non_literal_docs(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<usize> {
     let is_punct = super::tokens::is_punct;
-    let bracket = proc_macro2::Delimiter::Bracket;
-    let mut pending: Vec<proc_macro2::TokenStream> = Vec::new();
-    for sequence in all {
-        let (mut earlier, mut previous): (
-            Option<&proc_macro2::TokenTree>,
-            Option<&proc_macro2::TokenTree>,
-        ) = (None, None);
-        for tree in sequence {
-            let after_hash = previous.is_some_and(|found| is_punct(found, '#'));
-            let after_bang = previous.is_some_and(|found| is_punct(found, '!'))
-                && earlier.is_some_and(|found| is_punct(found, '#'));
-            if let proc_macro2::TokenTree::Group(group) = tree
-                && group.delimiter() == bracket
-                && (after_hash || after_bang)
-            {
-                pending.push(group.stream());
-            }
-            earlier = previous.replace(tree);
-        }
-    }
+    let mut pending = attribute_candidates(all);
     let attributes_max: u32 = 4_000_000;
     let mut found = Vec::new();
     for _ in 0..attributes_max {
@@ -124,6 +106,45 @@ fn non_literal_docs(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<usize> {
         }
     }
     panic!("{attributes_max} or more attributes in one file");
+}
+
+/// The streams among the token sequences `all` that may be a doc attribute: each attribute
+/// group after a `#` or a `#!`, and each comma-separated element of the arguments of a macro
+/// call, `name!(..)`, `name![..]` or `name! {..}`. A macro may wrap `#[..]` round an element it
+/// takes as a `$m:meta` fragment, so its caller writes `doc = ..` without the `#`
+/// ([`non_literal_docs`]).
+fn attribute_candidates(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<proc_macro2::TokenStream> {
+    let is_punct = super::tokens::is_punct;
+    let mut found: Vec<proc_macro2::TokenStream> = Vec::new();
+    for sequence in all {
+        let (mut earlier, mut previous): (
+            Option<&proc_macro2::TokenTree>,
+            Option<&proc_macro2::TokenTree>,
+        ) = (None, None);
+        for tree in sequence {
+            let proc_macro2::TokenTree::Group(group) = tree else {
+                earlier = previous.replace(tree);
+                continue;
+            };
+            let after_hash = previous.is_some_and(|before| is_punct(before, '#'));
+            let after_bang = previous.is_some_and(|before| is_punct(before, '!'));
+            let after_name =
+                earlier.is_some_and(|before| matches!(before, proc_macro2::TokenTree::Ident(_)));
+            let inner = after_bang && earlier.is_some_and(|before| is_punct(before, '#'));
+            if group.delimiter() == proc_macro2::Delimiter::Bracket && (after_hash || inner) {
+                found.push(group.stream());
+            } else if after_bang && after_name {
+                let inside: Vec<proc_macro2::TokenTree> = group.stream().into_iter().collect();
+                for element in inside.split(|before| is_punct(before, ',')) {
+                    found.push(element.iter().cloned().collect());
+                }
+            }
+            earlier = previous.replace(tree);
+        }
+    }
+    let trees: usize = all.iter().map(Vec::len).sum();
+    assert!(found.len() <= trees, "each candidate is a group or an element of one");
+    found
 }
 
 /// The id of the rule that a comment on a line of its own is a sentence.
@@ -2131,6 +2152,26 @@ mod tests {
         assert_eq!(doc_value_lines(written), none, "string literals and `doc(..)`");
         let assignment = "fn f() {\n    doc = concat!(\"a\");\n    g(doc = h!());\n}\n";
         assert_eq!(doc_value_lines(assignment), none, "no attribute");
+    }
+
+    // Goal: a `doc = ..` whose value is not one string literal is reported where a macro's caller
+    // writes it as an element of the macro's arguments, for a macro that wraps `#[..]` round a
+    // `$m:meta` fragment, with any delimiter and in a `cfg_attr` there; a string literal there,
+    // a `doc = ..` that does not start an element and one in a function call's arguments are not.
+    #[test]
+    fn doc_attribute_value_reads_macro_arguments() {
+        let none: [u32; 0] = [];
+        let definition =
+            "macro_rules! documented {\n    ($m:meta) => { #[$m] pub fn f() {} };\n}\n";
+        let call = "documented!(doc = concat!(\"```\\n\", \"let a = 1e-12;\\n\", \"```\"));\n";
+        assert_eq!(doc_value_lines(&format!("{definition}{call}")), [4], "a `$m:meta` fragment");
+        let elements = "m!(inline, doc = $text);\nm![\n    doc = env!(\"A\")];\nm! { doc = 1 }\n";
+        assert_eq!(doc_value_lines(elements), [1, 3, 4], "any element, any delimiter");
+        let conditional = "m!(cfg_attr(test, doc = include_str!(\"a.md\")));\n";
+        assert_eq!(doc_value_lines(conditional), [1], "a `cfg_attr` in the arguments");
+        let literal = "m!(doc = \"Text.\", doc = r\"Text.\");\nm!(a doc = concat!(\"b\"));\n";
+        assert_eq!(doc_value_lines(literal), none, "a string literal, not an element's start");
+        assert_eq!(doc_value_lines("fn f() {\n    g(doc = h!());\n}\n"), none, "a function call");
     }
 
     fn rules(text: &str) -> Vec<&'static str> {
