@@ -340,7 +340,9 @@ finite-volume codes, and especially in agent-written ones.
   /// and `fluxes` one face flux on each side of each of them. Each cell's change comes from
   /// [`Coordinates::flux_change`]: in the area/volume form above, with `A` and `V` per unit of a
   /// cross-section across the sweep, or in a form of the coordinates' own, as Cartesian's
-  /// `(Δt/Δxₐ) (F_{i+½} − F_{i−½})` (`crate::coordinates`).
+  /// `(Δt/Δxₐ) (F_{i+½} − F_{i−½})` (`crate::coordinates`). The flags that `flux_change` returns
+  /// with each change, the coordinates' checks on the cell's areas, volume and time step, are
+  /// folded with `&` and asserted once after the loop, in every build (ADR-20261211-1515).
   ///
   /// Conservation (`TIGER_STYLE.md`, Conservation and form): in a sweep along the row, each
   /// interior flux is shared by the two cells beside its face, so `Σ V_i ū_i` over the row changes
@@ -369,13 +371,21 @@ finite-volume codes, and especially in agent-written ones.
       assert!(coordinates.cell_volume(direction, first) > 0.0, "a cell volume must be positive");
 
       let cells = state.iter_mut().zip(fluxes.low).zip(fluxes.high).zip(count.indices());
+      let mut checks_pass = true;
       for (((value, &flux_low), &flux_high), offset) in cells {
           let along_x = CellIndex::new(first.along_x.value() + offset.value());
           let cell = CellPosition { along_x, ..first };
           let cell_fluxes = CellFluxes { flux_low, flux_high, time_step: sweep.time_step };
-          *value -= coordinates.flux_change(direction, cell, cell_fluxes);
+          let cell_change = coordinates.flux_change(direction, cell, cell_fluxes);
+          checks_pass &= cell_change.checks_pass;
+          *value -= cell_change.change;
       }
 
+      assert!(
+          checks_pass,
+          "{direction:?} sweep, row from {first:?}: a cell failed the coordinates' checks on its \
+           face areas, volume and time step; a release-checked build names the check",
+      );
       assert!(all_finite(state), "updated state must be finite; NaN is always a bug (ADR-0005)");
   }
   ```

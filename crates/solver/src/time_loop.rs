@@ -29,12 +29,15 @@
 //! it; NaN is always a bug (ADR-0005). A wrong wave-speed bound gives a finite wrong flux,
 //! which those checks pass, so the face loops also assert once per row, in every build, the
 //! flag into which the Riemann solver folds its checks on the bounds at each face
-//! (ADR-20261215-1518). The per-block backstop checks
-//! the state that comes from outside a step: the initial conditions in init, and before every
-//! step's stages the state that a restart or a test may have set. It turns a value that is not
-//! finite into an [`InitError`] or a [`StepError`] that names the block, before a kernel reads
-//! it. A backstop after the stages would find nothing that the kernels' assertions let through,
-//! so there is none.
+//! (ADR-20261215-1518), and the update asserts once per row the flag into which the
+//! coordinates fold their checks on each cell's areas, volume and time step
+//! (ADR-20261211-1515). The per-block backstop checks the state at the start of each step: the
+//! initial conditions in init, the checkpoint that a restore sets, and before every step's
+//! stages the state the step reads, which is the previous step's output or what a restart or a
+//! test has set. It turns a value that is not finite into an [`InitError`] or a [`StepError`]
+//! that names the block, before a kernel reads it. The state that a run ends with, after its
+//! last step, is checked by no backstop: the kernels' assertions cover every value a step writes,
+//! so a backstop after the stages would find nothing that they let through, and there is none.
 //!
 //! **The time step** is Δt = ν Δx / s, where s is the largest signal speed of any interior cell
 //! along the active axis (`EquationSystem::signal_speed_max`), a maximum over blocks that does

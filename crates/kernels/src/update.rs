@@ -7,7 +7,8 @@
 //! 2. lengths and arguments asserted before the loop, which also lets the compiler drop the bounds
 //!    checks;
 //! 3. a branch-free loop over zipped rows, `array_windows` or `chunks_exact`, with no raw indexing;
-//! 4. a per-row backstop after the loop: every value written is finite (ADR-0004).
+//! 4. a per-row backstop after the loop: every value written is finite (ADR-0004), and the flag
+//!    into which the loop folds its per-cell checks without a branch holds (ADR-20261215-1518).
 //!
 //! The tests show the matching pattern: exact expected bits, a check that the solution *moved*
 //! correctly, the conservation identity, and one test per assertion (the negative space).
@@ -95,7 +96,9 @@ impl<'a> FaceFluxes<'a> {
 /// and `fluxes` one face flux on each side of each of them. Each cell's change comes from
 /// [`Coordinates::flux_change`]: in the area/volume form above, with `A` and `V` per unit of a
 /// cross-section across the sweep, or in a form of the coordinates' own, as Cartesian's
-/// `(Δt/Δxₐ) (F_{i+½} − F_{i−½})` (`crate::coordinates`).
+/// `(Δt/Δxₐ) (F_{i+½} − F_{i−½})` (`crate::coordinates`). The flags that `flux_change` returns
+/// with each change, the coordinates' checks on the cell's areas, volume and time step, are
+/// folded with `&` and asserted once after the loop, in every build (ADR-20261211-1515).
 ///
 /// Conservation (`TIGER_STYLE.md`, Conservation and form): in a sweep along the row, each
 /// interior flux is shared by the two cells beside its face, so `Σ V_i ū_i` over the row changes
@@ -124,23 +127,33 @@ pub fn update_row<C: Coordinates>(
     assert!(coordinates.cell_volume(direction, first) > 0.0, "a cell volume must be positive");
 
     let cells = state.iter_mut().zip(fluxes.low).zip(fluxes.high).zip(count.indices());
+    let mut checks_pass = true;
     for (((value, &flux_low), &flux_high), offset) in cells {
         let along_x = CellIndex::new(first.along_x.value() + offset.value());
         let cell = CellPosition { along_x, ..first };
         let cell_fluxes = CellFluxes { flux_low, flux_high, time_step: sweep.time_step };
-        *value -= coordinates.flux_change(direction, cell, cell_fluxes);
+        let cell_change = coordinates.flux_change(direction, cell, cell_fluxes);
+        checks_pass &= cell_change.checks_pass;
+        *value -= cell_change.change;
     }
 
+    assert!(
+        checks_pass,
+        "{direction:?} sweep, row from {first:?}: a cell failed the coordinates' checks on its \
+         face areas, volume and time step; a release-checked build names the check",
+    );
     assert!(all_finite(state), "updated state must be finite; NaN is always a bug (ADR-0005)");
 }
 
 #[cfg(test)]
 mod tests {
+    use std::panic::catch_unwind;
+
     use base::index::CellIndex;
     use base::rows::RowPosition;
 
     use super::{FaceFluxes, Sweep, update_row};
-    use crate::coordinates::{Cartesian, CellPosition, Coordinates};
+    use crate::coordinates::{Cartesian, CellFluxes, CellPosition, CheckedChange, Coordinates};
     use crate::reduce::sum_compensated;
     use crate::system::{Direction, EquationSystem};
 
@@ -640,5 +653,73 @@ mod tests {
         let flux = [-f64::MAX, 0.0];
         let swept = along_x(&Cartesian::new([1.0; 3]), from_origin(0.5), &flux, &[-f64::MAX]);
         unreachable!("update_row must panic, not return {swept:?}");
+    }
+
+    /// Cartesian coordinates whose flag is cleared in the cell at position `failing` along x:
+    /// a stand-in for coordinates that fail their checks there, which the `debug_assert!`s of
+    /// a real `flux_change` would stop first in the builds that tests run in.
+    struct FailsAt {
+        cartesian: Cartesian,
+        failing: u32,
+    }
+
+    impl Coordinates for FailsAt {
+        fn face_area(&self, direction: Direction, cell: CellPosition) -> f64 {
+            self.cartesian.face_area(direction, cell)
+        }
+
+        fn cell_volume(&self, direction: Direction, cell: CellPosition) -> f64 {
+            self.cartesian.cell_volume(direction, cell)
+        }
+
+        fn flux_change(
+            &self,
+            direction: Direction,
+            cell: CellPosition,
+            fluxes: CellFluxes,
+        ) -> CheckedChange {
+            let change = self.cartesian.flux_change(direction, cell, fluxes);
+            let here = cell.along_x.value() == self.failing;
+            CheckedChange { change: change.change, checks_pass: change.checks_pass && !here }
+        }
+
+        fn geometric_source<E: EquationSystem>(
+            &self,
+            cell: CellPosition,
+            primitive: E::Primitive,
+            parameters: &E::Parameters,
+        ) -> Option<E::Conserved> {
+            self.cartesian.geometric_source::<E>(cell, primitive, parameters)
+        }
+    }
+
+    // Goal: a cell whose coordinates fail their checks stops the row at the update's assertion
+    // of the folded flag, in every build (ADR-20261215-1518), wherever the cell lies in the
+    // row: the first, a middle and the last of three.
+    #[test]
+    fn a_cell_that_fails_its_checks_stops_the_row() {
+        for failing in [0, 1, 2] {
+            let coordinates = FailsAt { cartesian: Cartesian::new([1.0; 3]), failing };
+            let result = catch_unwind(|| {
+                along_x(&coordinates, from_origin(0.5), &[0.0; 4], &[1.0, 2.0, 3.0])
+            });
+            let payload = result.expect_err("a false flag must stop the row");
+            let message = payload.downcast_ref::<String>().map_or("", String::as_str);
+            let expected = "a cell failed the coordinates' checks";
+            assert!(message.contains(expected), "cell {failing}: {message}");
+        }
+    }
+
+    // Goal: cells that pass their checks update as Cartesian's coordinates do, bit for bit: the
+    // stand-in that fails nowhere in the row gives Cartesian's bits.
+    #[test]
+    fn cells_that_pass_their_checks_update_as_cartesian_does() {
+        let cartesian = Cartesian::new([0.1, 0.3, 0.7]);
+        let flux = sequence(7, 9);
+        let state = sequence(11, 8);
+        let passing = FailsAt { cartesian, failing: u32::MAX };
+        let expected = along_x(&cartesian, from_origin(0.03), &flux, &state);
+        let flagged = along_x(&passing, from_origin(0.03), &flux, &state);
+        assert_eq!(bits(&flagged), bits(&expected), "passing flags give Cartesian's bits");
     }
 }
