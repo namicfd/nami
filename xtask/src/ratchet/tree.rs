@@ -749,7 +749,7 @@ mod tests {
         // Bazel's convenience links point into its output base, outside the tree.
         tree.write(".bazel/x", "committed");
         unix::fs::symlink("/elsewhere", tree.root().join(".bazel/bin")).unwrap();
-        // The worktrees' shared Bazel cache holds no `.git`, so only the root's name skips it.
+        // An untracked directory there holds no `.git`, so only the root's name skips it.
         tree.write(".claude/worktrees/bazel-cache/x", "committed");
         tree.write(".claude/settings.json", "{}");
         git(tree.root(), &["init", "--quiet"]);
