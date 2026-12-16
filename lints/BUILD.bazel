@@ -68,8 +68,9 @@ rust_clippy(
 )
 
 # The lints of Cargo.toml's `[lints.clippy]` table on the UI cases, which no Rust target here
-# holds, as the last line of `just clippy` runs them (ui_clippy.sh): with the clippy-driver of
-# the toolchain, so on the nightly under --config=dylint (bazel/check.sh, bazel/check-full.sh).
+# holds, as the last line of `just clippy` runs them (`cargo xtask ui-clippy`): with the
+# clippy-driver of the toolchain, so on the nightly under --config=dylint (bazel/check.sh,
+# bazel/check-full.sh).
 filegroup(
     name = "ui_cases",
     srcs = glob(["ui/*.rs"]),
@@ -84,7 +85,7 @@ genrule(
     ],
     outs = ["ui_clippy.ok"],
     cmd = " ".join([
-        "bash $(location ui_clippy.sh)",
+        "$(execpath //xtask:xtask) ui-clippy",
         "$(execpath @rules_rust//rust/toolchain:current_clippy_files)",
         "$(location Cargo.toml)",
         "$(location //:clippy.toml)",
@@ -93,7 +94,7 @@ genrule(
     ]),
     tags = ["manual"],
     tools = [
-        "ui_clippy.sh",
+        "//xtask:xtask",
         "@rules_rust//rust/toolchain:current_clippy_files",
         "@rules_rust//rust/toolchain:current_rust_stdlib_files",
         "@rules_rust//rust/toolchain:current_rustc_lib_files",
