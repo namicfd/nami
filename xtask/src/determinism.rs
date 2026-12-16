@@ -65,7 +65,7 @@ pub struct Problem {
 /// speeds of either sign and several Courant numbers, each with a few outputs.
 ///
 /// The pulse with a negative speed runs along x as well as y, so that a change confined to
-/// one of their branches along x changes a hash too.
+/// the pulse profile or a negative speed along x changes a hash too.
 pub const PROBLEMS: [Problem; 4] = [
     Problem {
         name: "advection-smooth-x",
