@@ -27,7 +27,7 @@ mod outputs {
     pub type Out = [f64];
 }
 
-/// Checks the aliases in a block and in tests, which no other file names.
+/// Checks an alias in a block, which no other file names.
 pub fn local(count: u32) -> u32 {
     assert!(count > 0, "there is a count");
     type Local = [f64; 2];
