@@ -213,8 +213,8 @@ fn reads_the_tree(base: &Path, relative: &Path, text: &str) -> bool {
 /// [`Planting::alone`] gets a copy of its own. Every other goes in the first shared copy of its
 /// kind where no planting [`clashes`] with it, or else in a new one: firing plantings share
 /// copies with firing ones only, and passing plantings with passing ones, so that a passing
-/// planting is never in the tree when `tidy --root` runs, as before the copies were shared. So
-/// there are about as many shared copies of each kind as plantings at its busiest path.
+/// planting is never in the tree when `tidy --root` runs. So there are about as many shared
+/// copies of each kind as plantings at its busiest path.
 fn copies(plantings: &[Planting], fixtures: &[Fixture]) -> Vec<Vec<usize>> {
     let placement = |index: &usize| plantings.get(*index).map(|planting| &planting.placement);
     let fires = |planting: &Planting| {
