@@ -124,8 +124,8 @@ const VALUE_BYTES: usize = 8;
 const BLOCKS_MAX: u64 = 1 << 24;
 
 /// The most values of an output's interior that the command gathers: a canonical problem is
-/// at most 64 cells, and the bound, a few times more than any of them, keeps a damaged header
-/// from making [`gather`] allocate more than 64 MiB, 16 bytes per value, before a check fails.
+/// at most 64 cells, and the bound, far above any of them, keeps a damaged header from making
+/// [`gather`] allocate more than 64 MiB, 16 bytes per value, before a check fails.
 const VALUES_MAX: u64 = 1 << 22;
 
 /// The most outputs of one problem that the command reads: the bound on its loop.
