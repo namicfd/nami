@@ -27,8 +27,8 @@ fn ledger_sum(ledger: &Ledger) -> f64 {
 struct Meters<T>(T);
 
 impl Sum<f64> for Meters<f64> {
-    fn sum<I: Iterator<Item = f64>>(values: I) -> Self {
-        Meters(values.fold(f64::NEG_INFINITY, f64::max))
+    fn sum<I: Iterator<Item = f64>>(iter: I) -> Self {
+        Meters(iter.fold(f64::NEG_INFINITY, f64::max))
     }
 }
 

@@ -114,14 +114,14 @@ impl Drop for Log {
     }
 }
 
-fn flush(n: u32) {
-    if n > 0 {
-        let _pending = logs(n - 1);
+fn flush(depth: u32) {
+    if depth > 0 {
+        let _pending = logs(depth - 1);
     }
 }
 
-fn logs(n: u32) -> Vec<Log> {
-    vec![Log(n)]
+fn logs(depth: u32) -> Vec<Log> {
+    vec![Log(depth)]
 }
 
 // Recursive: dropping an `Outer` drops its field, an `Inner`.
@@ -139,8 +139,8 @@ impl Drop for Inner {
     }
 }
 
-fn outer(n: u32) -> Outer {
-    Outer { _inner: Inner(n) }
+fn outer(depth: u32) -> Outer {
+    Outer { _inner: Inner(depth) }
 }
 
 // Recursive: dropping a tuple drops its elements.
@@ -154,8 +154,8 @@ impl Drop for Knot {
     }
 }
 
-fn pair(n: u32) -> (u32, Knot) {
-    (n, Knot(n))
+fn pair(depth: u32) -> (u32, Knot) {
+    (depth, Knot(depth))
 }
 
 // Recursive: dropping an array drops its elements.
@@ -169,8 +169,8 @@ impl Drop for Brick {
     }
 }
 
-fn row(n: u32) -> [Brick; 1] {
-    [Brick(n)]
+fn row(depth: u32) -> [Brick; 1] {
+    [Brick(depth)]
 }
 
 // Recursive: dropping a `Box<[Slab]>` drops the slice, and so its elements.
@@ -184,8 +184,8 @@ impl Drop for Slab {
     }
 }
 
-fn slabs(n: u32) -> Box<[Slab]> {
-    Box::new([Slab(n)])
+fn slabs(depth: u32) -> Box<[Slab]> {
+    Box::new([Slab(depth)])
 }
 
 // Recursive: dropping a closure drops what it captured by value, here the whole `ticket`.
@@ -199,8 +199,8 @@ impl Drop for Ticket {
     }
 }
 
-fn holder(n: u32) -> impl Fn() -> u32 {
-    let ticket = Ticket(n);
+fn holder(depth: u32) -> impl Fn() -> u32 {
+    let ticket = Ticket(depth);
     move || (&ticket).0
 }
 

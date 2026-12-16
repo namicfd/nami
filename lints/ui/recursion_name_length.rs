@@ -5,20 +5,22 @@
 type Four<T> = Option<Option<Option<Option<T>>>>;
 
 // Recursive, printed in full: 34 `Option`s around `T`.
-fn nest34<T>(k: u32) -> u32 {
-    if k == 0 {
+fn nest34<T>(depth: u32) -> u32 {
+    if depth == 0 {
         0
     } else {
-        nest34::<Option<Option<Four<Four<Four<Four<Four<Four<Four<Four<T>>>>>>>>>>>(k - 1)
+        nest34::<Option<Option<Four<Four<Four<Four<Four<Four<Four<Four<T>>>>>>>>>>>(depth - 1)
     }
 }
 
 // Recursive, printed with the innermost types elided: 35 `Option`s around `T`.
-fn nest35<T>(k: u32) -> u32 {
-    if k == 0 {
+fn nest35<T>(depth: u32) -> u32 {
+    if depth == 0 {
         0
     } else {
-        nest35::<Option<Option<Option<Four<Four<Four<Four<Four<Four<Four<Four<T>>>>>>>>>>>>(k - 1)
+        nest35::<Option<Option<Option<Four<Four<Four<Four<Four<Four<Four<Four<T>>>>>>>>>>>>(
+            depth - 1,
+        )
     }
 }
 
