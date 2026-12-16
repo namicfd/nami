@@ -154,7 +154,6 @@ fn offset_of(extent: AxisExtent, cell: CellIndex) -> u32 {
 /// velocity along the other axes.
 fn configuration(active: Axis) -> Config {
     let is_active = Axis::ALL.map(|axis| axis == active);
-    assert_eq!(is_active.iter().filter(|is_on| **is_on).count(), 1, "one axis is active: {active}");
     let [cells_x, cells_y, cells_z] = is_active.map(|is_on| if is_on { CELLS } else { 1 });
     let [speed_x, speed_y, speed_z] = is_active.map(|is_on| if is_on { 1.0_f64 } else { 0.0 });
     let text = format!(
@@ -165,7 +164,16 @@ fn configuration(active: Axis) -> Config {
     );
     let input = Input { file: "no_alloc_after_init.toml", text: &text, overrides: &[] };
     let config = Config::parse(input, &SCHEMA).expect("the test configuration parses");
-    assert_eq!(config.cells(KEY_CELLS_X.name).value(), cells_x, "the cells along x are read");
+    let cells_keys = [KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z];
+    for (key, cells) in cells_keys.iter().zip([cells_x, cells_y, cells_z]) {
+        let read = config.cells(key.name).value();
+        assert_eq!(read, cells, "{} reads {read}, not the {cells} written", key.name);
+    }
+    let velocity_keys = [KEY_VELOCITY_X, KEY_VELOCITY_Y, KEY_VELOCITY_Z];
+    for (key, speed) in velocity_keys.iter().zip([speed_x, speed_y, speed_z]) {
+        let read = config.float(key.name);
+        assert_eq!(read.to_bits(), speed.to_bits(), "{} reads {read}, not {speed}", key.name);
+    }
     config
 }
 
