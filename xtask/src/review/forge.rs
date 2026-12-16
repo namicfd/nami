@@ -68,6 +68,8 @@ pub struct ChangedFile {
     pub path: String,
     /// The unified diff of its hunks, without file headers.
     pub patch: Option<String>,
+    /// Its path in the base, when GitHub reports it as renamed from there.
+    pub previous_path: Option<String>,
 }
 
 /// A review thread that the reviewer app opened and has not resolved itself.
@@ -457,8 +459,14 @@ pub fn file_from_json(value: &Value) -> Result<ChangedFile, String> {
         Some(Value::String(text)) => Some(text.clone()),
         Some(other) => return Err(format!("GitHub sent {} as a file's patch", other.kind())),
     };
+    let previous_path = match value.get("previous_filename") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(other) => return Err(format!("GitHub sent {} as a file's old name", other.kind())),
+    };
     assert!(!path.is_empty(), "a changed file has a name");
-    Ok(ChangedFile { path, patch })
+    assert_ne!(previous_path.as_deref(), Some(""), "a renamed file had a name");
+    Ok(ChangedFile { path, patch, previous_path })
 }
 
 /// Reads the answer to [`THREADS_QUERY`]: the open threads that the app `reviewer` started.
@@ -780,6 +788,19 @@ mod tests {
         assert_eq!(file_from_json(&file).unwrap().patch.as_deref(), Some("@@ -1 +1 @@\n-a\n+b"));
         let binary = parse(r#"{"filename": "a.bin"}"#).unwrap();
         assert_eq!(file_from_json(&binary).unwrap().patch, None);
+    }
+
+    // Goal: a renamed file keeps its old name, an unrenamed one has none, and an old name that
+    // is not a string is an error, never "not renamed".
+    #[test]
+    fn a_renamed_file_keeps_its_old_name() {
+        let renamed = parse(r#"{"filename": "b.txt", "previous_filename": "a.txt"}"#).unwrap();
+        let read = file_from_json(&renamed).unwrap();
+        assert_eq!((read.path.as_str(), read.previous_path.as_deref()), ("b.txt", Some("a.txt")));
+        let kept = parse(r#"{"filename": "a.rs"}"#).unwrap();
+        assert_eq!(file_from_json(&kept).unwrap().previous_path, None);
+        let odd = parse(r#"{"filename": "b.txt", "previous_filename": 1}"#).unwrap();
+        assert!(file_from_json(&odd).is_err(), "a number is no old name");
     }
 
     // Goal: the open threads are the reviewer app's threads that the app has not resolved: not
