@@ -51,7 +51,7 @@ run() {
 
 run check "check and deny" test //... --config=check "$@"
 # taskui is left out, as `just dylint` leaves it out: gpui does not build on the nightly.
-run dylint "dylint" build --config=dylint "$@" -- //... -//apps/... //lints:clippy
+run dylint "dylint" build --config=dylint "$@" -- //... -//apps/... //lints:clippy //lints:ui_clippy
 run test-checked "test-checked" test //... --config=release-checked "$@"
 
 if [[ ${#failed[@]} -gt 0 ]]; then
