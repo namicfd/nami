@@ -48,9 +48,9 @@ The tests are `a_claim_stacks_on_a_clean_merge_of_main_into_a_dependency` and
 ## Consequences
 
 - A task can stack on a claimed branch that `main` has moved past, by merging `origin/main`
-  into the branch's tip locally, as the Stacking rule in `docs/exec-plans/README.md` already
-  asks when a branch below changes. The merge is pushed with the claim, on the stacked
-  task's branch, and never on the branch below.
+  into the branch's tip locally, the same way the Stacking rule in `docs/exec-plans/README.md`
+  merges a changed branch below in. The merge is pushed with the claim, on the stacked task's
+  branch, and never on the branch below.
 - The check runs one `git merge-tree` per merge commit outside the bases, which is cheap.
 - `git merge-tree --write-tree` needs git 2.38 or later. An older git makes the claim fail with
   git's error.
