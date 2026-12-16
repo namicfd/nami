@@ -1506,10 +1506,10 @@ fn post_holds_the_hashes_after_the_label_is_removed() {
 // renamed from another path is not (ADR-20261216-1622).
 #[test]
 fn a_pull_request_that_renames_the_hashes_away_is_held() {
-    let renamed = |from: &str, to: &str| {
+    let renamed = |from: &str, into: &str| {
         let mut target = changing(&[], &[]);
         let previous_path = Some(from.to_owned());
-        target.files.push(ChangedFile { path: to.to_owned(), patch: None, previous_path });
+        target.files.push(ChangedFile { path: into.to_owned(), patch: None, previous_path });
         target
     };
     let selected = |target: &Fake| select(target, &owners(), 1, HEAD).unwrap();
