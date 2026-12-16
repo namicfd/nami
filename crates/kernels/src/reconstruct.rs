@@ -175,11 +175,12 @@ struct FaceStatesMut<'a> {
 /// (ADR-20261215-1518). Only when the assertion fails are `windows` walked again, to name the
 /// first face that failed.
 fn plm_faces<L: Limiter>(
-    windows: impl Iterator<Item = [f64; 4]> + Clone,
+    windows: impl ExactSizeIterator<Item = [f64; 4]> + Clone,
     states: FaceStatesMut<'_>,
 ) {
     let FaceStatesMut { left, right } = states;
     assert_eq!(right.len(), left.len(), "as many right states as left states");
+    assert_eq!(windows.len(), left.len(), "one window of four averages per face");
     let mut checks_pass = true;
     let face_states = left.iter_mut().zip(right.iter_mut());
     for ((left_state, right_state), window) in face_states.zip(windows.clone()) {

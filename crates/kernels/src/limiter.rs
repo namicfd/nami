@@ -24,10 +24,11 @@
 //!
 //! Each limiter is written so that L(Δ⁻, Δ⁺) and L(Δ⁺, Δ⁻) have the same bits, and so that
 //! L(−Δ⁻, −Δ⁺) has the bits of −L(Δ⁻, Δ⁺) whenever the slope is not 0. The reference's mirror,
-//! rotation and translation checks rely on that. A zero slope from differences of opposite signs
-//! is +0.0 under negation too: no rule can be both symmetric and odd for the sign of that zero,
-//! since L(a, −a) would have to equal both L(−a, a) and −L(−a, a). A zero slope leaves both face
-//! states equal in value to the cell's average.
+//! rotation and translation checks rely on that. A zero slope at an extremum is +0.0 under
+//! negation too: no rule can be both symmetric and odd for the sign of that zero, since L(a, −a)
+//! would have to equal both L(−a, a) and −L(−a, a). Van Leer's zero from a product that
+//! underflows has the sign of the differences, so it is odd like any other slope. A zero slope
+//! leaves both face states equal in value to the cell's average.
 //!
 //! # Known limit: van Leer in the subnormal range
 //!
@@ -36,8 +37,19 @@
 //! product near 10⁻³²⁰, with only about 11 significant bits. The computed slope can then lie
 //! more than the allowance above 2 min(|Δ⁻|, |Δ⁺|), and the row's assertion stops a valid run.
 //! That needs differences whose product is below `f64::MIN_POSITIVE`, about 2.2 · 10⁻³⁰⁸, which
-//! data of order 1 reaches only in the far tail of a profile. Minmod and MC take no product, so
-//! they have no such limit.
+//! data of order 1 reaches only in the far tail of a profile. A product below half the smallest
+//! subnormal, about 2.5 · 10⁻³²⁴, rounds to 0, and so does the slope, which is in the region.
+//! Minmod and MC take no product, so they have no such limit.
+//!
+//! # Known limit: van Leer near overflow
+//!
+//! The doubled product 2Δ⁻Δ⁺ overflows to infinity once it exceeds `f64::MAX`, about
+//! 1.8 · 10³⁰⁸: for two differences of about 9.5 · 10¹⁵³ each, the square root of half of
+//! `f64::MAX`, or for any pair whose product is above half of `f64::MAX`. The slope is then
+//! infinite or NaN, [`in_tvd_region`] fails it, and the row's assertion stops the run, though the
+//! averages and their differences are finite. Minmod only selects a difference, and MC's slope
+//! stays finite: where twice a difference overflows, the midpoint, which halves first, is the
+//! argument of smallest magnitude.
 
 use crate::math;
 
@@ -65,8 +77,10 @@ pub trait Limiter {
     ///
     /// # Symmetric
     ///
-    /// Every limiter is symmetric in Δ⁻ and Δ⁺, bit for bit (the module doc), so swapping them
-    /// gives the same slope; the reference's mirror check relies on that.
+    /// Each limiter of this module is symmetric in Δ⁻ and Δ⁺, bit for bit (the module doc), so
+    /// swapping them gives the same slope. The reference's mirror check relies on that, so a
+    /// limiter that a scheme uses must be symmetric too; the trait does not enforce it, and a
+    /// test-only limiter that is not symmetric exists to trip `crate::reconstruct::Plm`'s check.
     fn slope(backward: f64, forward: f64) -> f64;
 }
 
@@ -120,8 +134,10 @@ impl Limiter for MonotonizedCentral {
         if same_sign(backward, forward) {
             // The mean has the sign of both differences, so all three arguments of minmod share
             // it, and the slope is the one of smallest magnitude. `f64::midpoint` is
-            // (Δ⁻ + Δ⁺)/2 with one rounding, whose operands commute, unless a difference is
-            // above half of `f64::MAX`, where it halves first instead of overflowing.
+            // (Δ⁻ + Δ⁺)/2, whose operands commute. For a sum of at least 2 `f64::MIN_POSITIVE` it
+            // rounds once, in the sum, since halving such a value is exact; for a smaller sum
+            // the halving rounds too, and the result keeps its sign and is not 0. A difference
+            // above half of `f64::MAX` is halved first instead of overflowing.
             let one_sided = smaller_magnitude(2.0 * backward, 2.0 * forward);
             smaller_magnitude(one_sided, f64::midpoint(backward, forward))
         } else {
@@ -193,6 +209,7 @@ mod tests {
         Differences, Limiter, Minmod, MonotonizedCentral, TVD_ROUNDING_CONSTANT, VanLeer,
         in_tvd_region,
     };
+    use crate::math;
 
     /// The slope of each limiter for the differences (`backward`, `forward`), with its name.
     fn slopes((backward, forward): (f64, f64)) -> [(&'static str, f64); 3] {
@@ -203,11 +220,13 @@ mod tests {
         ]
     }
 
-    /// Differences of both signs and many magnitudes, non-dyadic ones among them, from 1e-150
-    /// (whose products stay normal) to 1e150 (whose products stay finite).
+    /// Differences of both signs and many magnitudes, non-dyadic ones among them, from 1e-200 to
+    /// 1e150. Every product of two of them is normal, finite or rounds to 0, and is never
+    /// subnormal (the module doc's known limit): 1e-200 times 1e-150 or less underflows to 0.
     fn differences() -> Vec<f64> {
         let magnitudes = [
             0.0,
+            1.0e-200,
             1.0e-150,
             3.0e-17,
             0.1,
@@ -238,7 +257,13 @@ mod tests {
     }
 
     /// Every pair (Δ⁻, Δ⁺) of [`differences`], then `scattered` pairs of
-    /// [`scattered_differences`].
+    /// [`scattered_differences`], then twice as many of the same sign whose ratio is 2⁶⁰ times
+    /// that of two scattered magnitudes, from about 2⁴⁶ to 2⁶⁹.
+    ///
+    /// For a large ratio R van Leer's exact slope 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) lies a relative 1/(1 + R)
+    /// below the bound 2 min(|Δ⁻|, |Δ⁺|), mostly less than an ulp, so its roundings take it above
+    /// the bound in a few percent of the cases: those use the allowance
+    /// [`TVD_ROUNDING_CONSTANT`].
     fn pairs(scattered: u32) -> Vec<(f64, f64)> {
         let grid = differences();
         let mantissas = scattered_differences(2 * scattered);
@@ -246,31 +271,54 @@ mod tests {
             grid.iter().flat_map(|&backward| grid.iter().map(move |&forward| (backward, forward)));
         let backward = mantissas.iter().copied().step_by(2);
         let forward = mantissas.iter().copied().skip(1).step_by(2);
-        grid_pairs.chain(backward.zip(forward)).collect()
+        let scattered_pairs: Vec<(f64, f64)> = backward.zip(forward).collect();
+        let ratio = 1_073_741_824.0 * 1_073_741_824.0; // 2³⁰ · 2³⁰ = 2⁶⁰, exact.
+        let large = scattered_pairs.iter().flat_map(|&(first, second)| {
+            let (smaller, larger) = (first.abs(), second.abs() * ratio);
+            [(smaller, larger), (-smaller, -larger)]
+        });
+        grid_pairs.chain(scattered_pairs.iter().copied()).chain(large).collect()
     }
 
     // Goal: every limiter's slope lies in Sweby's TVD region with the allowance of
-    // `TVD_ROUNDING_CONSTANT`, on the differences as computed. Method: every pair of a grid of
-    // signed magnitudes, and 4000 pairs of scattered mantissas, through `in_tvd_region`.
+    // `TVD_ROUNDING_CONSTANT`, on the differences as computed, and the allowance is needed.
+    // Method: every pair of a grid of signed magnitudes, 4000 pairs of scattered mantissas and
+    // 8000 pairs of large ratio, through `in_tvd_region`; count the slopes above
+    // 2 min(|Δ⁻|, |Δ⁺|), which would fail without the allowance.
     #[test]
     fn every_limiter_lies_in_the_tvd_region() {
+        let mut above_bound = 0_u32;
         for (backward, forward) in pairs(4000) {
+            let bound = 2.0 * math::min(backward.abs(), forward.abs());
             for (name, slope) in slopes((backward, forward)) {
                 let differences = Differences { backward, forward };
                 assert!(in_tvd_region(slope, differences), "{name}({backward}, {forward})");
+                above_bound += u32::from(slope.abs() > bound);
             }
         }
+        assert!(above_bound > 0, "some slope must use the allowance, or the test cannot see c");
     }
 
-    /// The bits that the slope for the negated differences must have, for the slope `slope`: those
-    /// of −σ, or of +0.0 when σ is 0, the exact sentinel.
-    fn negated_bits(slope: f64) -> u64 {
-        if slope == 0.0 { 0.0_f64.to_bits() } else { (-slope).to_bits() }
+    /// The bits that the slope for the negated `differences` must have, for the slope `slope` at
+    /// `differences`: those of +0.0 for a zero at an extremum, else those of −σ, a zero of the
+    /// other sign included (van Leer's product can underflow to 0).
+    fn negated_bits(slope: f64, differences: (f64, f64)) -> u64 {
+        // The exact sentinel 0.
+        let zero_at_extremum = is_extremum(differences) && slope == 0.0;
+        if zero_at_extremum { 0.0_f64.to_bits() } else { (-slope).to_bits() }
+    }
+
+    /// Whether the differences (`backward`, `forward`) are an extremum: not both positive or both
+    /// negative.
+    fn is_extremum((backward, forward): (f64, f64)) -> bool {
+        !((backward > 0.0 && forward > 0.0) || (backward < 0.0 && forward < 0.0))
     }
 
     // Goal: each limiter is symmetric in its arguments and odd under their negation, bit for bit,
-    // as the reference's mirror check needs; a zero slope is +0.0 either way. Method: every pair
-    // of the grid and of the scattered differences.
+    // as the reference's mirror check needs; a zero slope at an extremum is +0.0 either way, and
+    // van Leer's zero from an underflowed product is odd like any slope. Method: every pair of
+    // the grid, whose 1e-200 makes such zeros, of the scattered differences and of the large
+    // ratios.
     #[test]
     fn limiters_are_symmetric_and_odd_bitwise() {
         for (backward, forward) in pairs(1000) {
@@ -281,8 +329,13 @@ mod tests {
             {
                 let case = format!("{name}({backward}, {forward})");
                 assert_eq!(slope.to_bits(), slope_swapped.to_bits(), "symmetric: {case}");
-                assert_eq!(negated_bits(slope), slope_negated.to_bits(), "odd: {case}");
-                assert_eq!(negated_bits(-slope), slope.to_bits(), "a zero is +0.0: {case}");
+                let pair = (backward, forward);
+                assert_eq!(negated_bits(slope, pair), slope_negated.to_bits(), "odd: {case}");
+                assert_eq!(
+                    negated_bits(-slope, pair),
+                    slope.to_bits(),
+                    "negating twice gives the slope back: {case}"
+                );
             }
         }
     }
