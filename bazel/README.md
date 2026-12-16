@@ -17,9 +17,8 @@ build step and test result by its declared inputs, so it reruns only what an edi
   `.bazeliskrc`, or on macOS the one `bazel/bazel.sh` exports.
 - **`bazel/bazel.sh`** runs bazelisk with the machine-local settings it writes to the
   gitignored `.bazelrc.local`: every cache on one disk, never where tidy or the ratchet walks:
-  in the main checkout's `.claude/worktrees/bazel-cache`, which both skip, shared by every
-  worktree below `.claude/worktrees/` (nested ones too), else in
-  `${XDG_CACHE_HOME:-~/.cache}/nami-bazel` (`NAMI_BAZEL_CACHE`, an absolute path outside the
+  in `${XDG_CACHE_HOME:-~/.cache}/nami-bazel`, shared by every checkout and worktree
+  (`NAMI_BAZEL_CACHE`, an absolute path outside the
   checkouts, moves them; in the agents' sandbox, `NAMI_AGENT_SANDBOX=1`, a cache in RAM
   is refused); at most `NAMI_BAZEL_JOBS` cores (8 when unset or empty; Bazel's forms such as
   `HOST_CPUS*.5` work too), a server that exits after 15 minutes idle

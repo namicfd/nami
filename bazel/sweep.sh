@@ -2,10 +2,9 @@
 # Lists the Bazel output bases whose checkout is gone, and with --delete removes them:
 #   bazel/sweep.sh [--delete] <cache>...
 #
-# <cache> is a directory that bazel/bazel.sh keeps its caches in (NAMI_BAZEL_CACHE, the main
-# checkout's .claude/worktrees/bazel-cache, or ${XDG_CACHE_HOME:-~/.cache}/nami-bazel). Bazel
-# puts a checkout's output base at <cache>/out/<md5 of the checkout's path> and writes that path
-# to the base's DO_NOT_BUILD_HERE. A worktree deleted without `bazel clean --expunge` leaves its
+# <cache> is a directory that bazel/bazel.sh keeps its caches in (NAMI_BAZEL_CACHE, or
+# ${XDG_CACHE_HOME:-~/.cache}/nami-bazel). Bazel puts a checkout's output base at
+# <cache>/out/<md5 of the checkout's path> and writes that path to the base's DO_NOT_BUILD_HERE. A worktree deleted without `bazel clean --expunge` leaves its
 # base behind, up to about 5 GB.
 #
 # A base is removed only when its name is the md5 of the absolute path it records and looking
@@ -28,7 +27,7 @@ if [[ "$delete" == "1" && "${NAMI_AGENT_SANDBOX:-}" == "1" ]]; then
 fi
 if [[ $# -eq 0 ]]; then
   echo "usage: bazel/sweep.sh [--delete] <cache>..." >&2
-  echo "e.g.:  bazel/sweep.sh ~/.cache/nami-bazel .claude/worktrees/bazel-cache" >&2
+  echo "e.g.:  bazel/sweep.sh ~/.cache/nami-bazel" >&2
   exit 2
 fi
 found=0
