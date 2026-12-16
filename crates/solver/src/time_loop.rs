@@ -1792,8 +1792,9 @@ mod tests {
     // flux ½ (MAX + MAX) = ∞, and LLF's assertion that its flux is finite fires where the flux
     // is produced, before the step ends. No clamp hides it. Under plain `release`, which has no
     // debug assertions, LLF's check is off and the update's assertion on the fluxes it reads,
-    // which stays on in every build, fires instead: the time loop has no backstop of its own
-    // after a step's stages, so the run stops only if that assertion is a release `assert!`.
+    // which stays on in every build, fires instead. The time loop has no backstop of its own
+    // after a step's stages, so the test pins, by its message, that this assertion stays a
+    // release `assert!`.
     #[test]
     #[cfg_attr(debug_assertions, should_panic(expected = "the LLF flux must be finite"))]
     #[cfg_attr(not(debug_assertions), should_panic(expected = "the face fluxes must be finite"))]
