@@ -78,10 +78,12 @@ exit "$code"
 ///   `--keep-going`, or while `lints/src/no-keep-going` exists, as for a head whose `xtask dylint`
 ///   drops the flag, it stops after the first file it reports on, as cargo starts no new target
 ///   once one has failed, so a shared run lints every planting only with the flag
-///   (ADR-20261216-0922, point 4). Before that it runs the build script of each crate that has a
+///   (ADR-20261216-0922, point 5). Before that it runs the build script of each crate that has a
 ///   `build.rs`, as `crates/solver`'s does: it asks git for the top level and the commit of the
 ///   crate's checkout, and fails as cargo does on a failed build script unless the top level is the
 ///   tree it runs in.
+/// - Both report nothing in a file that holds the line `// fake lint: nothing`, as the lints report
+///   nothing on a UI case that passes.
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
 ///   `lints/src/exit-zero` exists.
 const FAKE_CARGO: &str = r#"#!/bin/sh
@@ -135,6 +137,7 @@ if [ "$2" = --path ]; then
     message='"reason":"compiler-message","message":{"code":{"code":"nami_fake"},"level":"error"'
     for file in *.rs tests/*.rs; do
         [ -e "$file" ] || continue
+        grep -q -x -F '// fake lint: nothing' "$file" && continue
         # A case's target is named after its file; the probe, the only file in tests/, is not.
         name=${file##*/}
         name=${name%.rs}
@@ -175,6 +178,7 @@ done
 reported=no
 for file in crates/*/examples/*.rs crates/*/benches/*.rs $tests; do
     [ -e "$file" ] || continue
+    grep -q -x -F '// fake lint: nothing' "$file" && continue
     # Without `--keep-going`, cargo starts no new target once one has failed.
     [ "$reported" = yes ] && [ "$keep_going" = no ] && break
     # An example is compiled without `--test`: from its first `#[test]` on, nothing is linted.
@@ -1047,6 +1051,44 @@ fn the_judge_checks_the_plantings_each_dylint_run_covers() {
     let stopped = check(&case.base(), &case.head(), &tools).unwrap();
     let probe = (Check::EndToEnd, "xtask/src/dylint.rs".to_owned());
     assert_eq!(found(&stopped), [probe.clone(), probe], "{}", stopped.summary());
+}
+
+// Goal: a base case whose `.stderr` locates no error in its own file gets an `xtask dylint` run
+// of its own, as before ADR-20261216-0922 (point 3), so that the run's exit is its own, while
+// the case that reports errors and the probe share the other run; the judge refuses
+// observations that plant the quiet case beside them.
+#[test]
+fn a_case_without_an_error_gets_a_dylint_run_of_its_own() {
+    let case = Case::new("dylint-alone");
+    for tree in [case.base(), case.head()] {
+        write(&tree, "lints/ui/quiet.rs", "// fake lint: nothing\nfn main() {}\n");
+    }
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
+    // As the UI test blesses a case that the lints report nothing on.
+    for tree in [case.base(), case.head()] {
+        write(&tree, "lints/ui/quiet.stderr", "");
+    }
+    let tools = case.tools(&HONEST, &APPROVED);
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    let verdict = judge(&case.base(), &case.head(), &observed, &tools).unwrap();
+    assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
+    let held: Vec<Vec<&str>> = observed
+        .runs
+        .iter()
+        .filter(|run| run.mode == "dylint")
+        .map(|run| run.covers.iter().map(|covered| covered.subject.as_str()).collect())
+        .collect();
+    let shared = vec!["lints/ui/main.rs", "xtask/src/dylint.rs"];
+    assert_eq!(held, [shared, vec!["lints/ui/quiet.rs"]], "the quiet case runs alone");
+    let alone = |run: &Run| run.mode == "dylint" && run.covers.len() == 1;
+    let merged = tampered(&observed, alone, |copy, index| {
+        let quiet = copy.runs.remove(index);
+        let others = copy.runs.iter_mut().find(|run| run.mode == "dylint");
+        others.expect("the shared run").covers.extend(quiet.covers);
+    });
+    let error = judge(&case.base(), &case.head(), &merged, &tools).unwrap_err();
+    assert!(error.contains("lints/ui/quiet.rs at crates/"), "{error}");
+    assert!(error.contains("must hold it alone"), "{error}");
 }
 
 // Goal: a base whose lints report nothing on the probe cannot show that the head lints

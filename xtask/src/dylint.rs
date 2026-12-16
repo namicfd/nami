@@ -57,8 +57,9 @@ pub const INCREMENTAL: [&str; 2] = ["--config", "build.incremental=true"];
 /// members that [`SKIPPED`] names, checked incrementally ([`INCREMENTAL`]).
 ///
 /// `--keep-going` checks every target even after one fails: without it cargo starts no new
-/// target then, and the ratchet, which plants every lint UI case at once and runs this command
-/// once, would see only the cases that cargo had started (ADR-20261216-0922, point 4).
+/// target then, and the ratchet, which plants the lint UI cases that report an error together
+/// and runs this command once on them, would see only the cases that cargo had started
+/// (ADR-20261216-0922, point 5).
 #[must_use]
 pub fn arguments() -> Vec<String> {
     let mut arguments: Vec<String> =
