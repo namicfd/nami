@@ -379,6 +379,7 @@ pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &
         Ok((output, other)) => observed.runs.push(Run {
             subject: UI_DIRECTORY.to_owned(),
             placement: String::new(),
+            covers: Vec::new(),
             mode: "library".to_owned(),
             exit: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -431,6 +432,7 @@ fn observe_head_cases(head: &Path, tools: &Tools<'_>, observed: &mut Observation
         Ok(Some((output, other))) => observed.runs.push(Run {
             subject: UI_DIRECTORY.to_owned(),
             placement: String::new(),
+            covers: Vec::new(),
             mode: HEAD_CASES.to_owned(),
             exit: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -526,6 +528,7 @@ impl Dylint<'_> {
         Ok(Run {
             subject: subject.to_owned(),
             placement: placement.to_owned(),
+            covers: Vec::new(),
             mode: "dylint".to_owned(),
             exit: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -1654,6 +1657,7 @@ mod tests {
         let run = |placement: &str, exit: Option<i32>, stderr: &str| Run {
             subject: "lints/ui/main.rs".to_owned(),
             placement: placement.to_owned(),
+            covers: Vec::new(),
             mode: "dylint".to_owned(),
             exit,
             stdout: String::new(),
@@ -1696,6 +1700,7 @@ mod tests {
         let run = |placement: &str, exit: Option<i32>, stderr: &str| Run {
             subject: "xtask/src/dylint.rs".to_owned(),
             placement: placement.to_owned(),
+            covers: Vec::new(),
             mode: "dylint".to_owned(),
             exit,
             stdout: String::new(),
