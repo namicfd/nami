@@ -413,6 +413,54 @@ struct Placement<'a> {
     bases: &'a [&'a str],
 }
 
+/// How many commits of `placement`'s head are other work that a claim would publish: commits on
+/// none of its bases, except a merge whose parents are all on a base or such merges themselves,
+/// and whose tree is the clean merge of its two parents. Such a merge, as of `main` into a
+/// claimed dependency's tip, holds only what its bases hold.
+fn other_work(root: &Path, placement: &Placement<'_>) -> Result<usize, String> {
+    let Placement { head, bases } = *placement;
+    assert!(!bases.is_empty(), "a claim stands on main at least");
+    let git = |arguments: &[&str]| claims::git(root, arguments, &[], None);
+    let mut range = vec!["rev-list", "--reverse", "--topo-order", "--parents", head];
+    let excluded: Vec<String> = bases.iter().map(|commit| format!("^{commit}")).collect();
+    range.extend(excluded.iter().map(String::as_str));
+    let listed = git(&range).map_err(|error| error.to_string())?;
+    // Parents come before their children, so each merge's parents are judged before it.
+    let commits: Vec<Vec<&str>> =
+        listed.lines().map(|line| line.split_whitespace().collect()).collect();
+    let mut rejected: Vec<&str> = Vec::new();
+    for line in &commits {
+        let (commit, parents) = line.split_first().ok_or("rev-list printed an empty line")?;
+        // A parent is on a base, or listed earlier and so judged: only a rejected one is other
+        // work.
+        let parents_allowed = parents.iter().all(|parent| !rejected.contains(parent));
+        let allowed = match parents {
+            [first, second] => parents_allowed && clean_merge(root, commit, first, second)?,
+            _ => false,
+        };
+        if !allowed {
+            rejected.push(commit);
+        }
+    }
+    assert!(rejected.len() <= commits.len(), "only listed commits are rejected");
+    Ok(rejected.len())
+}
+
+/// Whether `commit`'s tree is the merge of `first` and `second` that git makes without conflicts.
+fn clean_merge(root: &Path, commit: &str, first: &str, second: &str) -> Result<bool, String> {
+    assert_ne!(first, second, "a merge has two distinct parents");
+    let git = |arguments: &[&str]| claims::git(root, arguments, &[], None);
+    let tree = git(&["rev-parse", "--verify", &format!("{commit}^{{tree}}")])
+        .map_err(|error| error.to_string())?;
+    // A conflicted merge exits 1, an error: it is no clean merge either.
+    let Ok(merged) = git(&["merge-tree", "--write-tree", "--no-messages", first, second]) else {
+        return Ok(false);
+    };
+    let merged_tree = merged.lines().next().unwrap_or_default().trim();
+    assert!(!tree.trim().is_empty(), "rev-parse --verify names a tree");
+    Ok(merged_tree == tree.trim())
+}
+
 /// Claims `task_id` with a claim commit at `placement`, and points the local branch `task/<id>` at
 /// it.
 fn take(
@@ -424,16 +472,13 @@ fn take(
     let Placement { head, bases } = *placement;
     assert!(!bases.is_empty(), "a claim stands on main at least");
     let git = |arguments: &[&str]| claims::git(root, arguments, &[], None);
-    let mut range = vec!["rev-list", "--count", head];
-    let excluded: Vec<String> = bases.iter().map(|commit| format!("^{commit}")).collect();
-    range.extend(excluded.iter().map(String::as_str));
-    let extra = git(&range).map_err(|error| error.to_string())?;
-    if extra.trim() != "0" {
+    let extra = other_work(root, placement)?;
+    if extra != 0 {
         return Err(format!(
-            "cannot claim `{task_id}`: `HEAD` has {} commit(s) that are neither on {remote}'s \
-             `main` nor on a claimed dependency's branch, and a claim would publish them; claim \
-             from a checkout of `main`, or of the branch you stack on",
-            extra.trim()
+            "cannot claim `{task_id}`: `HEAD` has {extra} commit(s) that are neither on \
+             {remote}'s `main` nor on a claimed dependency's branch, nor a clean merge of such \
+             commits, and a claim would publish them; claim from a checkout of `main`, or of the \
+             branch you stack on, or of a clean merge of the two"
         ));
     }
     let local = format!("refs/heads/{}{task_id}", claims::PREFIX);
