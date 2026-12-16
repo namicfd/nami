@@ -80,9 +80,10 @@ code-owned, so the maintainer approves every change to this file.
   as the AI review, tidy or the ratchet; the Summary names each issue and what they share; and
   no fix may wait there for an approval it would not need alone. A merge-queue failure or an
   issue with `needs-decision` is never bundled.
-- **Requested work (ADR-20261202-0629, ADR-20261202-1217 point 6).** An issue that a request
-  includes stays listed by `task ready` until the request's PR is open: brief no other agent
-  on it.
+- **Requested work and checkouts.** [`delegation.md`](delegation.md) holds the two rules that
+  other texts cite there: brief no other agent on an issue that a request includes until the
+  request's PR is open (ADR-20261202-0629, ADR-20261202-1217 point 6), and never share a
+  checkout between sessions.
 
 ## Review rounds (ADR-20261204-0724)
 
