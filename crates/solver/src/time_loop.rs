@@ -1488,8 +1488,9 @@ mod tests {
     }
 
     /// SSP-RK2 (Heun) in the 3S* form: S2 ← S1 and u1 = S2 + Δt L(u0) in the first stage, then
-    /// u ← ½ u1 + ½ S2 + ½ Δt L(u1). A table of the test's own, so that the driver's path through
-    /// several stages is tested while `kernels::integrator` holds only forward Euler.
+    /// u ← ½ u1 + ½ S2 + ½ Δt L(u1). A table of the test's own: it copies u0 into S2 (δ = 1 in
+    /// the first stage) and reads it back through γ2, where `kernels::integrator::SSP_RK2` reads
+    /// u0 from S3 and leaves S2 unused, so that the driver's path through S2 is tested.
     const SSPRK2: Table = Table::new(
         "SSP-RK2",
         2,
