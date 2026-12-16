@@ -372,7 +372,9 @@ fn run_bounded(
         Err(error) => format!("(cannot read the output in {}: {error})", file.display()),
     };
     let printed = Printed { stdout: read(&out_log), stderr: read(&err_log) };
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     discard(Some(&out_log));
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     discard(Some(&err_log));
     match waited {
         Err(error) => Outcome::CouldNotRun(format!("cannot start: {error}")),
@@ -449,7 +451,12 @@ fn wait_within(
             Ok(None) => thread::sleep(interval),
             Err(error) => {
                 // A child that cannot be waited for is not left running.
+                // On Unix the `Ok(())` arm is unreachable, so gamma's mutants of its text cannot
+                // be killed: `try_wait` on our own child fails only once another waiter has
+                // reaped it, and then the kill fails too, with ESRCH on the reaped PID.
                 let killed = match kill_process_group(child) {
+                    // #[gamma::skip(literal.str_to_empty, reason = "the arm is unreachable")]
+                    // #[gamma::skip(literal.str_to_xyzzy, reason = "the arm is unreachable")]
                     Ok(()) => "its process group was killed".to_owned(),
                     Err(kill_error) => kill_error,
                 };
@@ -463,7 +470,16 @@ fn wait_within(
     let group = kill_process_group(child);
     // The reap is bounded too, so that a child the kill did not reach cannot hang the hook.
     let mut reaped = Err("it did not end after the kill".to_owned());
-    for _ in 0..polls_in(REAP_SECONDS_MAX).min(budget.polls_left) {
+    for _ in 0..polls_in(
+        // Through `wait_until` the budget holds one reap's polls when the reap starts, so the
+        // `min` caps a larger bound. A smaller one differs only for a child that outlives the
+        // kill for 4 seconds, so the `- 1` mutant is untestable, not equivalent: a test that
+        // kills it needs a child that hangs through SIGKILL.
+        // #[gamma::skip(expr.increment, expr.decrement, reason = "-1 untestable: its test hangs")]
+        REAP_SECONDS_MAX,
+    )
+    .min(budget.polls_left)
+    {
         budget.spend();
         match child.try_wait() {
             Ok(Some(status)) => {
