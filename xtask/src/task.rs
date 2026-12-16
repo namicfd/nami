@@ -417,7 +417,7 @@ struct Placement<'a> {
 /// How many commits of `placement`'s head are other work that a claim would publish: commits on
 /// none of its bases, except a merge whose parents are all on a base or such merges themselves,
 /// and whose tree is the clean merge of its two parents. Such a merge, as of `main` into a
-/// claimed dependency's tip, holds only what its bases hold.
+/// claimed dependency's tip, holds only what its bases hold (ADR-20261216-2125).
 fn other_work(root: &Path, placement: &Placement<'_>) -> Result<usize, String> {
     let Placement { head, bases } = *placement;
     assert!(!bases.is_empty(), "a claim stands on main at least");
