@@ -16,7 +16,14 @@ scenario="$2"
 label="$3"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
-logs="$root/../bazel-cache/measure-logs"
+cache="${NAMI_BAZEL_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel}"
+logs="${cache%/}/measure-logs"
+# The logs go where bazel/bazel.sh keeps its caches: an absolute path outside this checkout.
+case "$cache/" in
+  "$root"/*) echo "measure.sh: the cache $cache is inside this checkout" >&2 && exit 1 ;;
+  /*) ;;
+  *) echo "measure.sh: the cache $cache is not an absolute path" >&2 && exit 1 ;;
+esac
 mkdir -p "$logs"
 log="$logs/$tool-$scenario-$label-$(date +%s).log"
 

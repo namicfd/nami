@@ -108,11 +108,17 @@ impl Scratch {
     /// [`SCRIPT_VARIABLES`], without [`GIT_VARIABLES`], with `HOME` in the scratch directory, and
     /// with the caller's `PATH` behind the fake bazelisk's directory.
     fn run(&self, variables: &[(&str, &Path)]) -> Output {
+        self.run_in(&self.checkout(), variables)
+    }
+
+    /// Runs the copy of the script in `checkout` as [`Scratch::run`] runs the scratch
+    /// checkout's.
+    fn run_in(&self, checkout: &Path, variables: &[(&str, &Path)]) -> Output {
         let caller = env::var_os("PATH").expect("the test runs with a PATH");
         let fake = self.0.join("path");
         let directories = [fake].into_iter().chain(env::split_paths(&caller));
         let path: OsString = env::join_paths(directories).expect("the PATH can be joined");
-        let script = self.checkout().join("bazel/bazel.sh");
+        let script = checkout.join("bazel/bazel.sh");
         assert!(script.is_file(), "the copy of the script exists");
         let mut command = Command::new("bash");
         let _: &mut Command = command.arg(&script).arg("version").current_dir(&self.0);
@@ -181,6 +187,91 @@ fn a_cache_that_would_change_its_rc_line_is_refused() {
     let base = scratch.0.join("an xdg cache");
     let output = scratch.run(&[("XDG_CACHE_HOME", &base), ("NAMI_BAZEL_JOBS", jobs)]);
     scratch.assert_refused(&output, "bazel.sh: the cache ", &base.join("nami-bazel"));
+}
+
+// Goal: a worktree below the main checkout's .claude/worktrees/, run without NAMI_BAZEL_CACHE
+// and XDG_CACHE_HOME, keeps its caches in $HOME/.cache/nami-bazel like any checkout, and
+// creates no cache in the main checkout's .claude/worktrees/bazel-cache.
+#[test]
+fn a_worktree_defaults_to_the_home_cache() {
+    let scratch = Scratch::new("worktree");
+    let checkout = scratch.checkout();
+    let worktree = worktree(&scratch);
+    let output = scratch.run_in(&worktree, &[("NAMI_BAZEL_JOBS", Path::new("4"))]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("not the pinned bazelisk"), "the checks pass: {stderr}");
+    let local = fs::read_to_string(worktree.join(".bazelrc.local"))
+        .unwrap_or_else(|error| panic!(".bazelrc.local is written: {error}: {stderr}"));
+    let cache = scratch.0.join(".cache/nami-bazel");
+    let disk = format!("common --disk_cache={}/disk\n", cache.display());
+    assert!(local.contains(&disk), "the home cache is written: {local}");
+    assert!(cache.join("disk").is_dir(), "the home cache is created");
+    let shared = checkout.join(".claude/worktrees/bazel-cache");
+    assert!(!shared.exists(), "no cache is created in {}", shared.display());
+}
+
+// Goal: from a worktree, a NAMI_BAZEL_CACHE in the main checkout's .claude/worktrees/bazel-cache,
+// once the one cache allowed inside a checkout, is refused like any cache in the main checkout,
+// and one inside the worktree itself is refused too, before anything is written.
+#[test]
+fn a_cache_inside_a_checkout_is_refused_from_a_worktree() {
+    let scratch = Scratch::new("inside");
+    let checkout = scratch.checkout();
+    let worktree = worktree(&scratch);
+    // The script compares the cache with the checkouts' resolved paths as text, and the scratch
+    // directory may lie behind a symbolic link, as in Bazel's test sandbox.
+    let real = |path: &Path| fs::canonicalize(path).expect("the scratch checkouts resolve");
+    let shared = real(&checkout).join(".claude/worktrees/bazel-cache");
+    let own = real(&worktree).join("cache");
+    for (cache, reason) in [(&shared, "inside the main checkout "), (&own, "inside this checkout.")]
+    {
+        let variables =
+            [("NAMI_BAZEL_CACHE", cache.as_path()), ("NAMI_BAZEL_JOBS", Path::new("4"))];
+        let output = scratch.run_in(&worktree, &variables);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "refused with exit code 1: {stderr}");
+        let message = format!("bazel.sh: the cache {} is {reason}", cache.display());
+        assert!(stderr.starts_with(&message), "the refusal starts with {message:?}: {stderr}");
+        assert!(stderr.contains("\nSet NAMI_BAZEL_CACHE "), "it says how to fix it: {stderr}");
+        let local = worktree.join(".bazelrc.local");
+        assert!(!local.exists(), "nothing is written to .bazelrc.local: {stderr}");
+        assert!(!cache.exists(), "the cache {} is not created", cache.display());
+    }
+}
+
+/// Makes a worktree of the scratch checkout at `.claude/worktrees/one`, below the main checkout,
+/// with its own copy of the script, and returns its path.
+fn worktree(scratch: &Scratch) -> PathBuf {
+    let checkout = scratch.checkout();
+    let worktree = checkout.join(".claude/worktrees/one");
+    let tree = worktree.to_str().expect("the scratch path is UTF-8");
+    // No signing and no hooks: the caller's git configuration must not reach the scratch commit.
+    let config = [
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ];
+    let commit = ["commit", "-q", "--allow-empty", "-m", "base"];
+    let add = ["worktree", "add", "-q", "--detach", tree];
+    for args in [[&config[..], &commit[..]].concat(), add.to_vec()] {
+        let mut git = Command::new("git");
+        let _: &mut Command = git.arg("-C").arg(&checkout).args(&args);
+        for variable in GIT_VARIABLES {
+            let _: &mut Command = git.env_remove(variable);
+        }
+        let status = git.status().expect("git starts");
+        assert!(status.success(), "git {args:?} in the scratch checkout failed: {status}");
+    }
+    fs::create_dir_all(worktree.join("bazel")).expect("the worktree is writable");
+    let script = checkout.join("bazel/bazel.sh");
+    let _bytes: u64 = fs::copy(&script, worktree.join("bazel/bazel.sh")).expect("it is copied");
+    assert!(worktree.join(".git").is_file(), "the worktree has a .git file");
+    worktree
 }
 
 // Goal: a NAMI_BAZEL_JOBS with the same bytes, such as one with a flag after it, is refused
