@@ -554,10 +554,14 @@ mod tests {
 
     // Goal: an infinite bound is rejected at the face (checked builds). It would pass both
     // checks against the states' bounds, and LLF would then return NaN or an infinite flux.
-    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
-    #[cfg(debug_assertions)]
+    // Without debug assertions the check is off (ADR-0004), and `math::max`'s assertion that
+    // its arguments are finite, which always runs, fires instead.
     #[test]
-    #[should_panic(expected = "the fan's upper bound must be finite")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "the fan's upper bound must be finite"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "max's second argument must be finite")
+    )]
     fn an_infinite_bound_is_rejected() {
         let speeds = SignalSpeeds { lower: -2.0, upper: f64::INFINITY };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
@@ -567,11 +571,13 @@ mod tests {
     // Goal: a NaN bound is rejected at the face with a message that names it (checked builds).
     // Without the check the ordering check would still fire, but with a message about the
     // order. A build without debug checks still panics, in `math::max`, whose assertion that its
-    // arguments are finite always runs.
-    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
-    #[cfg(debug_assertions)]
+    // arguments are finite always runs; the check itself is off there (ADR-0004).
     #[test]
-    #[should_panic(expected = "the fan's lower bound must be finite")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "the fan's lower bound must be finite"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "max's first argument must be finite")
+    )]
     fn a_nan_bound_is_rejected() {
         let speeds = SignalSpeeds { lower: f64::NAN, upper: 3.0 };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
@@ -582,10 +588,14 @@ mod tests {
     // builds). An infinite lower bound passes the ordering check and both checks against the
     // states' bounds, so a check that rejects only NaN would let LLF return NaN or an infinite
     // flux.
-    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
-    #[cfg(debug_assertions)]
+    // Without debug assertions the check is off (ADR-0004), and `math::max`'s assertion that
+    // its arguments are finite, which always runs, fires instead.
     #[test]
-    #[should_panic(expected = "the fan's lower bound must be finite")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "the fan's lower bound must be finite"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "max's first argument must be finite")
+    )]
     fn an_infinite_lower_bound_is_rejected() {
         let speeds = SignalSpeeds { lower: f64::NEG_INFINITY, upper: 3.0 };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
@@ -595,10 +605,14 @@ mod tests {
     // Goal: the upper bound's check rejects NaN too, not only infinity (checked builds). With a
     // check that rejects only infinity, a NaN upper bound would fail the ordering check instead,
     // with a message about the order.
-    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
-    #[cfg(debug_assertions)]
+    // Without debug assertions the check is off (ADR-0004), and `math::max`'s assertion that
+    // its arguments are finite, which always runs, fires instead.
     #[test]
-    #[should_panic(expected = "the fan's upper bound must be finite")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "the fan's upper bound must be finite"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "max's second argument must be finite")
+    )]
     fn a_nan_upper_bound_is_rejected() {
         let speeds = SignalSpeeds { lower: -2.0, upper: f64::NAN };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
