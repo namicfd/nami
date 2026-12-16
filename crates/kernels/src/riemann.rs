@@ -21,9 +21,9 @@
 //! uses only that magnitude, so the check covers what it uses. HLLE uses each signed bound, and
 //! the check cannot see a bound that is too narrow on one side only: a fan of [−3, 5] reported
 //! as [−1, 5] passes, though HLLE then uses b⁻ = −1 and adds too little dissipation. M0b's only
-//! system, linear advection, reports exact bounds, so the limit is not reachable there. M1's
-//! plan, with the first estimated bounds, adds a signed range per state to `WaveSpeedBounds` and
-//! checks the bounds against it (the M0b plan, Rules that bite).
+//! system, linear advection, reports exact bounds, so the limit is not reachable there. The M0b
+//! plan (Rules that bite) asks M1's plan, which brings the first estimated bounds, to add a
+//! signed range per state to `WaveSpeedBounds` and to check the bounds against it.
 
 use crate::math;
 use crate::system::{EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds};
@@ -52,9 +52,8 @@ pub struct CheckedFlux<Conserved> {
     pub flux: Conserved,
     /// True when the solver's checks on the Riemann fan held at the face. For LLF and HLLE:
     /// both bounds finite and ordered, and the larger magnitude of the bounds at least each
-    /// side's `signal_speed_max`. The
-    /// flux's own finiteness is not in it: the update asserts that once per row
-    /// (`crate::update`).
+    /// side's `signal_speed_max`. The flux's own finiteness is not in it: the update asserts
+    /// that once per row (`crate::update`).
     pub checks_pass: bool,
 }
 
@@ -165,9 +164,13 @@ fn fan_checks<E: WaveSpeedBounds>(
 /// Burgers at rest. The flux is then `½ (f(U_l) + f(U_r))`, the weights ½, ½ and 0, not 0/0.
 ///
 /// The flux is consistent, F(U, U) = f(U) up to round-off, and antisymmetric under mirroring
-/// bit for bit: mirroring maps b⁺ to −b⁻ and b⁻ to −b⁺, so it swaps `w_l` and `w_r` and keeps
-/// `w_j`. For linear advection, where both bounds are a·n, one of `w_l` and `w_r` is 1, the
-/// other and `w_j` are 0, and the flux is the upwind flux exactly.
+/// bit for bit, except that a flux of zero may keep the sign of its zero: mirroring maps b⁺ to
+/// −b⁻ and b⁻ to −b⁺, so it swaps `w_l` and `w_r` and keeps `w_j`. For linear advection,
+/// where both bounds are a·n, and a·n ≠ 0, one of `w_l` and `w_r` is 1, the other and `w_j`
+/// are 0, and the flux is the upwind flux exactly. At a·n = 0 the fan does not move.
+///
+/// `w_j` is computed as `−(w_l w_r) (b⁺ − b⁻)`, which equals b⁺ b⁻ / (b⁺ − b⁻) and cannot
+/// overflow where b⁺ b⁻ would: `w_l w_r` is at most ¼.
 #[derive(Clone, Copy, Debug)]
 pub struct Hlle;
 
@@ -214,12 +217,15 @@ fn hlle_flagged<E: WaveSpeedBounds>(
     let upper = math::max(speeds.upper, 0.0);
     let lower = math::min(speeds.lower, 0.0);
     let width = upper - lower;
-    debug_assert!(width >= 0.0, "b⁺ ≥ 0 ≥ b⁻, so the width of the fan is not negative");
     let moving = width > 0.0;
     let weight_left = if moving { upper / width } else { 0.5 };
     let weight_right = if moving { -lower / width } else { 0.5 };
-    let weight_jump = if moving { upper * lower / width } else { 0.0 };
-    debug_assert!(weight_jump <= 0.0, "b⁺ b⁻ ≤ 0, so the jump's weight adds dissipation");
+    debug_assert!(
+        (0.0..=1.0).contains(&weight_left) & (0.0..=1.0).contains(&weight_right),
+        "the weights of the sides are in [0, 1]: b⁺ and −b⁻ are each at most b⁺ − b⁻",
+    );
+    let weight_jump = -(weight_left * weight_right) * width;
+    debug_assert!(weight_jump <= 0.0, "b⁺ b⁻ ≤ 0, so the jump's term adds dissipation");
     let Sides { left, right } = sides;
     let flux_left = E::flux_physical(left, parameters);
     let flux_right = E::flux_physical(right, parameters);
@@ -803,5 +809,18 @@ mod tests {
             let image = misreported_hlle_flagged(mirror, -2.0, reflected);
             assert_eq!(image.flux.value.to_bits(), (-4.0_f64).to_bits(), "the mirror image");
         }
+    }
+
+    // Goal: the jump's weight does not overflow where b⁺ b⁻ would. For the bounds ±1e200,
+    // b⁺ b⁻ is −∞ in `f64`, and b⁺ b⁻ / (b⁺ − b⁻) would make the flux NaN. HLLE computes the
+    // weight as −(w_l w_r)(b⁺ − b⁻) = −¼ · 2e200, which is finite, and with equal states 1 at
+    // a = 1 the flux is the physical flux 1, bit for bit.
+    #[test]
+    fn hlle_with_huge_bounds_stays_finite() {
+        let speeds = SignalSpeeds { lower: -1.0e200, upper: 1.0e200 };
+        assert!((speeds.lower * speeds.upper).is_infinite(), "b⁺ b⁻ overflows");
+        let face = misreported_hlle(Face { left: 1.0, right: 1.0 }, 1.0, speeds);
+        assert!(face.checks_pass, "the bounds exceed the signal speeds");
+        assert_eq!(face.flux.value.to_bits(), 1.0_f64.to_bits(), "the physical flux");
     }
 }
