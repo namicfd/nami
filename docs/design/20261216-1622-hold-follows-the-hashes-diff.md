@@ -33,7 +33,11 @@ the gap, and proposed that the review read the diff itself.
    approval from the reviewer app."
 3. **ADR-20261203-1937, point 3.** `post` reads the files again, beside the labels, in its own
    read after `select`'s, so a label removed while the model ran releases nothing.
-4. **ADR-20261203-1937, known gap "Removing the label", and ADR-20261209-2357, point 4 and its
+4. **ADR-20261203-1937, Enforcement.** Read its first bullet's "`select` reports a labelled
+   pull request as held, `post` reads the labels again" as "`select` reports a labelled pull
+   request, or one whose diff changes or renames away `crates/solver/determinism.txt`, as held
+   (`is_held`, ADR-20261216-1622), `post` reads the labels and the files again".
+5. **ADR-20261203-1937, known gap "Removing the label", and ADR-20261209-2357, point 4 and its
    Consequences.** The gap no longer holds for a pull request that changes the hashes: `select`
    and `post` hold it on its diff. A label applied by hand to a pull request that does not
    change the file can still be removed, and the next review then approves; that is a
@@ -59,7 +63,7 @@ the gap, and proposed that the review read the diff itself.
   - **Only the hashed bits are seen.** A change of output bits that moves none of the canonical
     problem set's hashes leaves the file as it is, and is held only by a label that its author
     applies (ADR-20261209-2357, Context).
-  - **A label applied by hand** can be removed, as point 4 says.
+  - **A label applied by hand** can be removed, as point 5 says.
 
 ## Alternatives considered
 
