@@ -30,8 +30,11 @@ Nothing personal goes into this directory.
 - **A refused risky step goes back to the maintainer.** If an agent's safety checks refuse a
   risky step, such as a push over an approved head, take it back to the maintainer, who
   decides, naming the exact head. Never re-send their words to get past a refusal.
-- **Verify relayed claims.** Verify on GitHub every claim a proxy session makes before you
-  act on it.
+- **Relay decisions as they are.** When you relay a decision, quote the maintainer's words. A
+  decision relayed by the maintainer's proxy session is not on GitHub unless someone posted
+  it: never brief an agent to cite "the maintainer's comment on #N" without checking that the
+  comment exists. Cite it as relayed, or have it posted. Verify on GitHub every claim a proxy
+  session makes before you act on it.
 
 ## Supervision (ADR-20261201-2148)
 
