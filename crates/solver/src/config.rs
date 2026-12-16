@@ -535,13 +535,14 @@ impl Error for ConfigError {}
 
 /// The user's `text` as a message quotes it: each control character escaped as
 /// `char::escape_debug` writes it, so that the message stays one line, and each character of
-/// [`ECHO_ESCAPED`] as `\u{...}`, so that a text-direction override (U+202E, U+2066..U+2069)
-/// or an invisible character (U+200B) cannot make the message read as other text than the
-/// user's. Everything else is as written: quotes, backslashes, and the combining marks of a
-/// decomposed accent in a path, which `escape_debug` would escape too. The configuration's
-/// text, the command line's arguments, paths and the output directory are the user's, and a
-/// damaged output's header line may hold any character; `config`, `cli`, `output` and
-/// `restart` all quote them through this one function, so that they escape alike.
+/// [`ECHO_ESCAPED`] as `\u{...}`, so that a text-direction override or isolate (U+202E,
+/// U+2066..U+2069) or an invisible character (U+200B) cannot make the message read as
+/// other text than the user's. Everything else is as written: quotes, backslashes, and the
+/// combining marks of a decomposed accent in a path, which `escape_debug` would escape too.
+/// The configuration's text, the command line's arguments, paths and the output directory
+/// are the user's, and a damaged output's header line may hold any character; `config`,
+/// `cli`, `output` and `restart` all quote them through this one function, so that they
+/// escape alike.
 pub(crate) fn echo(text: &str) -> String {
     let mut echoed = String::with_capacity(text.len());
     for character in text.chars() {
@@ -1884,7 +1885,7 @@ mod tests {
     #[test]
     fn an_echo_keeps_combining_marks() {
         assert_eq!(echo("caf\u{65}\u{301}.toml"), "caf\u{65}\u{301}.toml");
-        assert_eq!(echo("\u{928}\u{93f}"), "\u{928}\u{93f}");
+        assert_eq!(echo("\u{928}\u{941}"), "\u{928}\u{941}");
         assert_eq!(echo("\u{2764}\u{fe0f}"), "\u{2764}\u{fe0f}");
         assert_ne!("\u{65}\u{301}".escape_debug().to_string(), "\u{65}\u{301}");
     }
