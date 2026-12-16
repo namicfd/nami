@@ -46,11 +46,10 @@
 //! parameter or a `use` rename, is not read.
 //!
 //! `host-program` reads the string literals of a file, and a script among them by its command
-//! words ([`host_programs`]). Known limits: it reads Rust only, so a checked-in shell file that
-//! a test runs is not read; and it reads only the first command of each script line, so a
-//! command after `&&`, `||`, `;` or `|`, in `$(..)` or backquotes, after `if`, `while`, `until` or
-//! `!`, or run by `xargs` or `find -exec` is not read, nor a script handed to a shell through a
-//! variable or a function.
+//! words ([`host_programs`]). Known limits: it reads only the first command of each script line,
+//! so a command after `&&`, `||`, `;` or `|`, in `$(..)` or backquotes, after `if`, `while`,
+//! `until` or `!`, or run by `xargs` or `find -exec` is not read, nor a script handed to a
+//! shell through a variable or a function.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::mem;
@@ -3132,7 +3131,7 @@ fn script_paths(script: &str) -> Vec<&str> {
 /// `exec "/usr/bin/git"`), and, if that command is `env`, the command that `env` runs, after
 /// its options without an argument and `NAME=value` words (`/usr/bin/env /usr/bin/git`). An
 /// option's argument ends the reading: `env -u HOME /usr/bin/git` names no program.
-fn command_words(line: &str) -> Vec<&str> {
+pub(super) fn command_words(line: &str) -> Vec<&str> {
     let mut found = Vec::new();
     let mut after_env = false;
     for word in line.split_whitespace().map(unquoted) {
@@ -3172,7 +3171,7 @@ fn is_variable_name(name: &str) -> bool {
 /// no program, since `*` is no such character, and nor do `#!//` and `#!//c`, whose path has an
 /// empty segment. The Rust text `#![..]` never reaches here: what follows its `#!` is no
 /// absolute path ([`command_words`]). A whole literal is not held to these characters.
-fn is_program_path(path: &str) -> bool {
+pub(super) fn is_program_path(path: &str) -> bool {
     let plain = |character: char| character.is_ascii_alphanumeric() || "._+-@".contains(character);
     let mut segments = path.split('/');
     let rooted = segments.next() == Some("");
@@ -3180,7 +3179,7 @@ fn is_program_path(path: &str) -> bool {
 }
 
 /// Whether `path` names a program of the base in one of [`BASE_DIRECTORIES`], such as `/bin/sh`.
-fn is_base_path(path: &str) -> bool {
+pub(super) fn is_base_path(path: &str) -> bool {
     path.rsplit_once('/').is_some_and(|(directory, program)| {
         BASE_DIRECTORIES.contains(&directory) && BASE_PROGRAMS.contains(&program)
     })
