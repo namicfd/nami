@@ -17,6 +17,7 @@ use super::{
     App, Diff, Selection, decide, definition, describe_follow_ups, describe_mentions,
     describe_owner_comments, describe_threads, execute, select, unsettled,
 };
+use crate::determinism::HASHES_FILE;
 use crate::issue::github::{Comment, Editor, Edits, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
 use crate::json;
@@ -1441,4 +1442,61 @@ fn post_reads_the_head_again() {
         let posted = read.writes.borrow().len();
         assert_eq!(posted, usize::from(printed.starts_with("APPROVE")), "{printed}");
     }
+}
+
+/// A pull request by the agents' app with the labels `labels`, whose diff changes `a.rs` and
+/// `paths`.
+fn changing(labels: &[&str], paths: &[&str]) -> Fake {
+    let mut target = fake(labelled(labels), vec![]);
+    for path in paths {
+        let patch = Some("@@ -1 +1 @@\n-a\n+b".to_owned());
+        target.files.push(ChangedFile { path: (*path).to_owned(), patch });
+    }
+    target
+}
+
+/// A clean answer from both reviewers, as a diff under `crates/` needs.
+fn both_reviewers() -> String {
+    answer("")
+        .replace(r#"["tigerstyle-reviewer"]"#, r#"["tigerstyle-reviewer", "numerics-verifier"]"#)
+}
+
+// Goal: a trusted author's PR whose diff against its base changes the determinism hashes is
+// held whatever its labels: `select` says so, and `post` posts a `COMMENT` that names the file,
+// so removing `changes-results` by hand releases no approval. A file whose path only
+// looks like it is not held, and the file does not make an untrusted author's PR reviewed
+// (ADR-20261203-1937).
+#[test]
+fn a_pull_request_that_changes_the_hashes_is_held_without_its_label() {
+    let hashes = HASHES_FILE;
+    let selected = |target: &Fake| select(target, &owners(), 1, HEAD).unwrap();
+    assert_eq!(selected(&changing(&[], &[hashes])), Selection::Held);
+    assert_eq!(selected(&changing(&["docs"], &[hashes])), Selection::Held);
+    let lookalikes = ["crates/solver/determinism.txt.orig", "x/crates/solver/determinism.txt"];
+    assert_eq!(selected(&changing(&[], &lookalikes)), Selection::Model);
+    assert_eq!(selected(&changing(&[], &[])), Selection::Model);
+    let mut stranger = changing(&[], &[hashes]);
+    stranger.pull = pull("someone", Account::User, "fix");
+    assert!(matches!(selected(&stranger), Selection::None(_)));
+    let held = changing(&[], &[hashes]);
+    let printed = post(&held, &both_reviewers());
+    assert!(printed.starts_with("COMMENT on #1"), "{printed}");
+    let writes = held.writes.borrow();
+    assert!(writes[0].contains(r#""event": "COMMENT""#), "{}", writes[0]);
+    assert!(writes[0].contains(&format!("changes `{hashes}`")), "{}", writes[0]);
+    assert!(writes[0].contains("found nothing blocking"), "a held verdict: {}", writes[0]);
+    assert!(post(&changing(&[], &lookalikes), &both_reviewers()).starts_with("APPROVE on #1"));
+}
+
+// Goal: a PR labelled `changes-results` whose label is removed while the model runs is still
+// held by `post` when its diff changes the hashes (ADR-20261203-1937).
+#[test]
+fn post_holds_the_hashes_after_the_label_is_removed() {
+    let mut removed = changing(&["changes-results"], &[HASHES_FILE]);
+    removed.later = vec![labelled(&[])];
+    let printed = post(&removed, &both_reviewers());
+    assert!(printed.starts_with("COMMENT on #1"), "{printed}");
+    let writes = removed.writes.borrow();
+    assert!(writes[0].contains("found nothing blocking"), "a held verdict: {}", writes[0]);
+    assert!(!writes[0].contains("APPROVE"), "nothing is approved: {}", writes[0]);
 }

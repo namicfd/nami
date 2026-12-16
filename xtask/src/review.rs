@@ -7,8 +7,9 @@
 //!   `$GITHUB_OUTPUT`. `ai` is an open, non-draft PR whose head is still `<sha>`, whose branch is
 //!   in this repository and whose author is `nami-agent[bot]` or a code owner: the model reviews
 //!   it. Anything else is `none`: nothing runs, and nothing is spent. The `nami-ci` bot opens no
-//!   pull requests (ADR-20261129-1827). The `reason=` line of an `ai` PR labelled `changes-results`
-//!   says that the review will approve nothing ([`HOLD_LABEL`]).
+//!   pull requests (ADR-20261129-1827). The `reason=` line of an `ai` PR that is held, labelled
+//!   `changes-results` or changing `crates/solver/determinism.txt`, says that the review will
+//!   approve nothing ([`HOLD_LABEL`]).
 //! - `scope --pr <n> --head <sha> --base <sha> --out <dir>` decides what the review of `<sha>`,
 //!   whose merge base with `main` is `--base`, covers ([`scope`], ADR-20261202-0631): only the
 //!   change since the last head on which the reviewer app gave a verdict, when that head is an
@@ -30,15 +31,17 @@
 //!   (only the reviewer and the code owners resolve them, ADR-20261129-2029), resolves those that
 //!   the head fixes, and posts one review on `<sha>`: `APPROVE` when nothing blocks and no earlier
 //!   thread stays open, otherwise `COMMENT` with each blocking finding as an inline thread. A PR
-//!   labelled `changes-results` changes output bits and waits for a human (ADR-0008), so it gets
-//!   the same review, with every finding, but always as `COMMENT`, whose body says so; `post` reads
-//!   the labels again, as it posts. `--since` says that the review covered only the change since
-//!   that head; the review's body says which scope it had. It posts a `COMMENT` that says there is
-//!   no verdict, and approves nothing, when the review ran over its budget or stopped early, met
-//!   the subscription's usage limit, could not reach the model (an API error or a failed sign-in),
-//!   gave an answer that cannot be read in the schema's shape, did not run `numerics-verifier`
-//!   although files under `crates/` or `tools/` changed, has a blocking finding that no line of the
-//!   diff can hold, or names in `--since` a head on which the reviewer app gave no verdict.
+//!   labelled `changes-results`, or whose diff against its base changes the determinism hashes
+//!   `crates/solver/determinism.txt` whatever its labels, changes output bits and waits for a human
+//!   (ADR-0008), so it gets the same review, with every finding, but always as `COMMENT`, whose
+//!   body says so; `post` reads the labels and the files again, as it posts. `--since` says that
+//!   the review covered only the change since that head; the review's body says which scope it had.
+//!   It posts a `COMMENT` that says there is no verdict, and approves nothing, when the review ran
+//!   over its budget or stopped early, met the subscription's usage limit, could not reach the
+//!   model (an API error or a failed sign-in), gave an answer that cannot be read in the schema's
+//!   shape, did not run `numerics-verifier` although files under `crates/` or `tools/` changed, has
+//!   a blocking finding that no line of the diff can hold, or names in `--since` a head on which
+//!   the reviewer app gave no verdict.
 //!
 //! A head that moved since `ci` ran is never reviewed or approved: the newer head's run does
 //! it. The reviewer app's login comes from `NAMI_REVIEWER_LOGIN`. Every read acts as
@@ -55,7 +58,7 @@
 
 use std::{env, fs};
 
-use crate::{issue, json, pull_request};
+use crate::{determinism, issue, json, pull_request};
 
 pub mod findings;
 pub mod forge;
@@ -284,7 +287,8 @@ pub enum Selection {
     /// repository, by the bot or a code owner, whose `ci` passed on its current head.
     Model,
     /// The model reviews it as [`Selection::Model`], and the app posts the findings, but never
-    /// approves: it is labelled [`HOLD_LABEL`], and waits for a human.
+    /// approves: it is labelled [`HOLD_LABEL`] or changes the determinism hashes, and waits for
+    /// a human.
     Held,
     /// Nothing runs, for this reason.
     None(String),
@@ -299,8 +303,9 @@ impl Selection {
             Self::Model => ("ai", "a trusted author's pull request"),
             Self::Held => (
                 "ai",
-                "a trusted author's pull request, labelled `changes-results`: the review posts \
-                 its findings and approves nothing, since the label waits for a human",
+                "a trusted author's pull request that changes output bits, labelled \
+                 `changes-results` or changing `crates/solver/determinism.txt`: the review \
+                 posts its findings and approves nothing, since it waits for a human",
             ),
             Self::None(reason) => ("none", reason.as_str()),
         };
@@ -340,15 +345,23 @@ pub fn select(
     }
     let by_agents = pull.author == BOT_LOGIN && pull.author_is_app;
     if by_agents || (!pull.author_is_app && trust.is_owner(&pull.author)) {
-        return Ok(if is_held(&pull) { Selection::Held } else { Selection::Model });
+        let held = is_held(&pull, &forge.files(number)?);
+        return Ok(if held { Selection::Held } else { Selection::Model });
     }
     skip("only pull requests by nami-agent[bot] or a code owner are reviewed")
 }
 
-/// True when `pull` is labelled [`HOLD_LABEL`]. GitHub's label names are unique regardless of
-/// case, so any spelling counts.
-fn is_held(pull: &PullFacts) -> bool {
-    pull.labels.iter().any(|label| label.eq_ignore_ascii_case(HOLD_LABEL))
+/// True when `pull` changes output bits: it is labelled [`HOLD_LABEL`], or `files`, its diff
+/// against its base, changes the determinism hashes ([`determinism::HASHES_FILE`]), whatever
+/// its labels, so removing the label by hand does not release the approval
+/// (ADR-20261203-1937). GitHub's label names are unique regardless of case, so any spelling
+/// counts.
+fn is_held(pull: &PullFacts, files: &[ChangedFile]) -> bool {
+    assert!(!pull.head_sha.is_empty(), "the pull request has a head");
+    assert!(files.iter().all(|file| !file.path.is_empty()), "every changed file has a name");
+    let labelled = pull.labels.iter().any(|label| label.eq_ignore_ascii_case(HOLD_LABEL));
+    let hashes = files.iter().any(|file| file.path == determinism::HASHES_FILE);
+    labelled || hashes
 }
 
 /// The commits that `review scope` compares.
@@ -838,10 +851,11 @@ fn post(
     }
     // The labels as `post` reads them, after `select` and the model's run, so a label added
     // meanwhile still holds the approval back.
-    let held = is_held(&pull);
+    let files = forge.files(number)?;
+    let held = is_held(&pull, &files);
     let owner_edited = owner_edits(forge.open_threads(number, reviewer)?, trust);
     let threads = unsettled(owner_edited, trust, &pull.author);
-    let (commentable, needs_numerics) = commentable(&forge.files(number)?);
+    let (commentable, needs_numerics) = commentable(&files);
     // A delta stands on the verdict on `since`: the post job checks that there is one, and
     // takes no other job's word for it (ADR-20261202-0631).
     let unfounded = match since {
@@ -867,7 +881,7 @@ fn post(
     // Every path above, verdict or not, leaves a held pull request unapproved: checked before
     // anything is written.
     if held {
-        assert_eq!(decision.event, "COMMENT", "a pull request labelled `{HOLD_LABEL}` is held");
+        assert_eq!(decision.event, "COMMENT", "a pull request that changes output bits is held");
     }
     for thread_id in &decision.reopen {
         poster.unresolve(thread_id)?;
@@ -970,15 +984,16 @@ pub struct Diff<'f> {
     pub head: &'f str,
     /// For a delta, the head with a verdict that it builds on; `None` for a full review.
     pub since: Option<&'f str>,
-    /// True when the pull request is labelled [`HOLD_LABEL`]: the review is posted as a
-    /// `COMMENT` that says so, and never as an approval.
+    /// True when the pull request is labelled [`HOLD_LABEL`] or changes the determinism hashes:
+    /// the review is posted as a `COMMENT` that says so, and never as an approval.
     pub held: bool,
 }
 
 /// What a held review's verdict adds (see [`HOLD_LABEL`]).
-const HELD_NOTE: &str = " The pull request is labelled `changes-results`: it changes output \
-                         bits, so it waits for a human's approval, and the reviewer app never \
-                         approves it (ADR-0008).";
+const HELD_NOTE: &str = " The pull request changes output bits (it is labelled \
+                         `changes-results`, or it changes `crates/solver/determinism.txt`), so \
+                         it waits for a human's approval, and the reviewer app never approves it \
+                         (ADR-0008).";
 
 /// One review to post, and the threads to open again and to resolve before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
