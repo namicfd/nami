@@ -563,10 +563,18 @@ pub(crate) fn echo(text: &str) -> String {
     echoed
 }
 
-/// The characters besides the control characters that [`echo`] escapes: every format
-/// character (general category Cf, Unicode 16.0), which holds the text-direction controls,
-/// the zero-width characters and the invisible tags, and the line and paragraph separators
-/// (Zl, Zp), which a terminal may show as a line break.
+/// The characters besides the control characters that [`echo`] escapes: exactly the
+/// characters of the general categories Cf, Zl and Zp in Unicode 16.0. Cf, the format
+/// characters, holds the text-direction controls, the zero-width characters and the invisible
+/// tags; Zl and Zp are the line and paragraph separators, which a terminal may show as a line
+/// break. The default-ignorable characters outside these categories are left out, such as the
+/// Hangul fillers U+115F, U+3164 and U+FFA0, which are letters (Lo), and the combining
+/// grapheme joiner U+034F, a combining mark (Mn): they show as blank or as nothing, and none
+/// breaks the line, but a filler orders the text around it as any left-to-right letter does,
+/// though unseen, and the joiner takes the direction of the character before it. std has
+/// no API for a character's category, so the table is written out; for a later Unicode
+/// version, regenerate it from that version's data, for example by listing the ranges of the
+/// code points whose `unicodedata.category` in Python is `Cf`, `Zl` or `Zp`.
 const ECHO_ESCAPED: &[RangeInclusive<char>] = &[
     '\u{ad}'..='\u{ad}',
     '\u{600}'..='\u{605}',
@@ -1890,7 +1898,11 @@ mod tests {
         assert_ne!("\u{65}\u{301}".escape_debug().to_string(), "\u{65}\u{301}");
     }
 
-    // Goal: an echo of an echo changes nothing.
+    // Goal: an echo of an echo changes nothing, which shows that an echo leaves no character
+    // for a second echo to escape: two of the texts hold characters that the first echo
+    // escapes, and the second must give the first's result back. An echo that escaped nothing would
+    // pass this too; `an_echo_escapes_only_control_characters` and
+    // `an_echo_escapes_format_characters` pin what the first echo escapes.
     #[test]
     fn an_echo_is_its_own_echo() {
         for text in ["a\u{202e}b\nc", "\u{301}\u{7}é", "plain"] {
