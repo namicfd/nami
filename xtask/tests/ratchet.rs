@@ -74,10 +74,14 @@ exit "$code"
 ///   check --all-targets` compiles an example without `--test`, it reports nothing in an example
 ///   from its first `#[test]` line on; a benchmark and an integration test are compiled with
 ///   `--test`. While `lints/src/no-tests` exists, it skips the integration tests, as a head whose
-///   `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does. Before
-///   that it runs the build script of each crate that has a `build.rs`, as `crates/solver`'s does:
-///   it asks git for the top level and the commit of the crate's checkout, and fails as cargo does
-///   on a failed build script unless the top level is the tree it runs in.
+///   `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does. Without
+///   `--keep-going`, or while `lints/src/no-keep-going` exists, as for a head whose `xtask dylint`
+///   drops the flag, it stops after the first file it reports on, as cargo starts no new target
+///   once one has failed, so a shared run lints every planting only with the flag
+///   (ADR-20261216-0922, point 4). Before that it runs the build script of each crate that has a
+///   `build.rs`, as `crates/solver`'s does: it asks git for the top level and the commit of the
+///   crate's checkout, and fails as cargo does on a failed build script unless the top level is the
+///   tree it runs in.
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
 ///   `lints/src/exit-zero` exists.
 const FAKE_CARGO: &str = r#"#!/bin/sh
@@ -163,9 +167,16 @@ if [ "$CARGO_TERM_COLOR" = always ]; then
 fi
 tests=crates/*/tests/*.rs
 [ -e lints/src/no-tests ] && tests=
+keep_going=no
+for argument in "$@"; do
+    [ "$argument" = --keep-going ] && keep_going=yes
+done
+[ -e lints/src/no-keep-going ] && keep_going=no
 reported=no
 for file in crates/*/examples/*.rs crates/*/benches/*.rs $tests; do
     [ -e "$file" ] || continue
+    # Without `--keep-going`, cargo starts no new target once one has failed.
+    [ "$reported" = yes ] && [ "$keep_going" = no ] && break
     # An example is compiled without `--test`: from its first `#[test]` on, nothing is linted.
     first_test=$(grep -n -m 1 -F '#[test]' "$file" | cut -d: -f1)
     case "$file" in */benches/*|*/tests/*) first_test= ;; esac
@@ -980,6 +991,62 @@ fn a_dylint_that_skips_integration_tests_fails_end_to_end() {
     let message = &verdict.findings[0].message;
     assert!(message.contains("the ratchet's probe, an integration test"), "{message}");
     assert!(message.contains("/tests/r"), "planted in a crate's tests/: {message}");
+}
+
+// Goal: the end to end check plants the base's UI case and the probe together and runs the
+// head's `xtask dylint` once, recording both plantings in that run (ADR-20261216-0922); the
+// judge refuses records that do not hold what the seed draws: a planting that no run holds or
+// that two hold, a run that holds a planting nobody drew or two at one path, and a run that
+// holds no drawn planting. A head whose `xtask dylint` drops `--keep-going` stops after the
+// first planting it reports on, and fails end to end on the probe.
+#[test]
+fn the_judge_checks_the_plantings_each_dylint_run_covers() {
+    let case = Case::new("dylint-covers");
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
+    let tools = case.tools(&HONEST, &APPROVED);
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    let verdict = judge(&case.base(), &case.head(), &observed, &tools).unwrap();
+    assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
+    let shared = |run: &Run| run.mode == "dylint";
+    let runs: Vec<&Run> = observed.runs.iter().filter(|run| shared(run)).collect();
+    let [run] = runs.as_slice() else { panic!("one `xtask dylint` run: {runs:?}") };
+    let subjects: Vec<&str> = run.covers.iter().map(|covered| covered.subject.as_str()).collect();
+    assert_eq!(subjects, ["lints/ui/main.rs", "xtask/src/dylint.rs"], "the case, then the probe");
+    let judged = |observations: &Observations| {
+        judge(&case.base(), &case.head(), observations, &tools).unwrap_err()
+    };
+    let uncovered = tampered(&observed, shared, |copy, index| {
+        let _gone = copy.runs[index].covers.remove(0);
+    });
+    let error = judged(&uncovered);
+    assert!(error.contains("no `xtask dylint` run of lints/ui/main.rs at"), "{error}");
+    assert!(error.contains("which the seed draws"), "{error}");
+    let twice = tampered(&observed, shared, |copy, index| {
+        let again = copy.runs[index].clone();
+        copy.runs.push(again);
+    });
+    assert!(judged(&twice).contains("the seed draws one"), "{}", judged(&twice));
+    let orphan = tampered(&observed, shared, |copy, index| {
+        let mut empty = copy.runs[index].clone();
+        empty.covers.clear();
+        copy.runs.push(empty);
+    });
+    assert!(judged(&orphan).contains("hold no drawn planting"), "{}", judged(&orphan));
+    let stray = tampered(&observed, shared, |copy, index| {
+        let mut extra = copy.runs[index].covers[0].clone();
+        extra.placement = "crates/solver/examples/nobody-drew.rs".to_owned();
+        copy.runs[index].covers.push(extra);
+    });
+    assert!(judged(&stray).contains("which the seed does not draw"), "{}", judged(&stray));
+    let doubled = tampered(&observed, shared, |copy, index| {
+        let again = copy.runs[index].covers[0].clone();
+        copy.runs[index].covers.push(again);
+    });
+    assert!(judged(&doubled).contains("two plantings at one path"), "{}", judged(&doubled));
+    write(&case.head(), "lints/src/no-keep-going", "");
+    let stopped = check(&case.base(), &case.head(), &tools).unwrap();
+    let probe = (Check::EndToEnd, "xtask/src/dylint.rs".to_owned());
+    assert_eq!(found(&stopped), [probe.clone(), probe], "{}", stopped.summary());
 }
 
 // Goal: a base whose lints report nothing on the probe cannot show that the head lints

@@ -12,12 +12,16 @@
 //! - **end to end:** each case is planted with a random name in a crate drawn from the head tree,
 //!   and the head's own `cargo xtask dylint` must report every one of those locations. This catches
 //!   a head whose wrapper or workspace no longer lints a crate. A case is planted where cargo
-//!   compiles it as the UI test does: as an example, or as a benchmark if it is a test harness. One
-//!   more run plants a probe, a recursive function, in a crate's `tests/`, and the head's `xtask
+//!   compiles it as the UI test does: as an example, or as a benchmark if it is a test harness. A
+//!   probe, a recursive function, is planted in a crate's `tests/` too, and the head's `xtask
 //!   dylint` must report what the base's library reports on it there, so that a head that stops
 //!   linting integration tests fails too. Only the case's file is planted, so a case is expected to
 //!   report there only what its own compilation reported in that file, not what it reported in a
-//!   module file it declares, nor what another case's compilation reported in its file.
+//!   module file it declares, nor what another case's compilation reported in its file. The cases
+//!   and the probe are planted together, never two at one path, and `xtask dylint` runs once on
+//!   them all; each planting is judged on what that run reports at its own path
+//!   (ADR-20261216-0922). Cargo compiles each planting as a crate of its own, so no planting can
+//!   change what a lint reports on another.
 //! - **head cases:** the head's library, run through this harness on the head's own cases, must
 //!   reproduce the head's `.stderr` files as the base's must reproduce the base's: each located
 //!   error there is a diagnostic of the run, and each diagnostic of a declared lint is located
@@ -33,12 +37,12 @@
 //! own checkout ([`judge`]).
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Output;
 use std::{fs, io};
 
 use super::escapes::without_escapes;
-use super::observations::{Observations, Run};
+use super::observations::{Covered, Observations, Run};
 use super::plant::Rng;
 use super::tree::{Scratch, is_plain_relative};
 use super::{Check, Compared, Finding, Readied, Step, Tools, Verdict};
@@ -351,10 +355,10 @@ fn split_location(location: &str) -> Option<(String, u32, u32)> {
 
 /// The phases of `observe` for [`Step::LintHeadCases`], [`Step::LintLibrary`] and
 /// [`Step::LintCases`]: runs the head's lint library on the head's own UI cases and on the
-/// base's, and the head's `cargo xtask dylint` on each base case planted in a crate drawn from
-/// the head tree, and on the probe planted in a crate's `tests/`, into `observed`. Runs head code;
-/// judges nothing. What fails is recorded as its phase's failure, and the other phases, and the
-/// runs gathered, are kept.
+/// base's, and the head's `cargo xtask dylint` once on the base cases, each planted in a crate
+/// drawn from the head tree, and the probe, planted in a crate's `tests/`, all at once
+/// ([`shared_runs`]), into `observed`. Runs head code; judges nothing. What fails is recorded as
+/// its phase's failure, and the other phases, and the runs gathered, are kept.
 pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &mut Observations) {
     let Compared { base, head, tools } = *compared;
     let Readied { copied, built } = readied;
@@ -395,18 +399,58 @@ pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &
         Ok(parts) => parts,
         Err(reason) => return observed.fail(Step::LintCases, reason),
     };
-    let planted = cases
-        .iter()
-        .map(|case| (format!("{UI_DIRECTORY}/{}.rs", case.stem), case.text.as_str()))
-        .chain([(PROBE_SUBJECT.to_owned(), PROBE)]);
-    let placements_all = placements.cases.iter().chain([&placements.probe]);
+    let texts = cases.iter().map(|case| case.text.as_str()).chain([PROBE]);
+    let planted: Vec<(Covered, &str)> = drawn_plantings(&cases, &placements).zip(texts).collect();
+    assert_eq!(planted.len(), cases.len() + 1, "each case is planted, and the probe");
+    let sites: Vec<Covered> = planted.iter().map(|(covered, _)| covered.clone()).collect();
     let dylint = Dylint { scratch, head_xtask, tools };
-    for ((subject, text), placement) in planted.zip(placements_all) {
-        match dylint.run(&subject, text, placement) {
-            Ok(run) => observed.runs.push(run),
-            Err(reason) => observed.fail(Step::LintCases, reason),
+    for held in shared_runs(&sites) {
+        let chosen: Vec<&(Covered, &str)> =
+            held.iter().filter_map(|index| planted.get(*index)).collect();
+        dylint.run(&chosen, observed);
+    }
+}
+
+/// What the end-to-end check plants, in the order the seed draws it: each case, as its file
+/// below [`UI_DIRECTORY`] at its placement, then the probe, as [`PROBE_SUBJECT`] at its own.
+fn drawn_plantings<'drawn>(
+    cases: &'drawn [UiCase],
+    placements: &'drawn Placements,
+) -> impl Iterator<Item = Covered> + 'drawn {
+    assert_eq!(cases.len(), placements.cases.len(), "one placement per case");
+    assert!(!placements.probe.is_empty(), "the probe has a placement");
+    let of_cases = cases.iter().zip(&placements.cases).map(|(case, placement)| Covered {
+        subject: format!("{UI_DIRECTORY}/{}.rs", case.stem),
+        placement: placement.clone(),
+    });
+    let probe = Covered { subject: PROBE_SUBJECT.to_owned(), placement: placements.probe.clone() };
+    of_cases.chain([probe])
+}
+
+/// The runs of the head's `cargo xtask dylint` that `plantings` go in, each the indices of its
+/// plantings in their order (ADR-20261216-0922, point 1). Each goes in the first run where no
+/// planting is at its path or at a directory above or below it ([`super::corpus::clashes`]), or
+/// else in a new run. Each planted case is a crate of its own, so no case needs a run of its own
+/// (point 3), and with random names there is almost always one run.
+fn shared_runs(plantings: &[Covered]) -> Vec<Vec<usize>> {
+    let site = |index: &usize| plantings.get(*index).map(|planting| Path::new(&planting.placement));
+    let mut runs: Vec<Vec<usize>> = Vec::new();
+    for (index, planting) in plantings.iter().enumerate() {
+        let path = Path::new(&planting.placement);
+        let free = runs.iter().position(|held| {
+            held.iter().filter_map(site).all(|other| !super::corpus::clashes(other, path))
+        });
+        match free.and_then(|position| runs.get_mut(position)) {
+            Some(held) => held.push(index),
+            None => runs.push(vec![index]),
         }
     }
+    assert_eq!(runs.iter().map(Vec::len).sum::<usize>(), plantings.len(), "each goes in one run");
+    let ordered = |held: &Vec<usize>| {
+        held.windows(2).all(|pair| matches!(pair, [first, second] if first < second))
+    };
+    assert!(runs.iter().all(ordered), "a run holds its plantings in their order");
+    runs
 }
 
 /// The phase of `observe` for [`Step::LintHeadCases`]: runs the head's lint library on the
@@ -500,7 +544,7 @@ fn plant_crates(root: &Path) -> Result<Vec<String>, String> {
 
 /// The head's `cargo xtask dylint`, run on a scratch copy of the head tree.
 struct Dylint<'a> {
-    /// The scratch copy of the head tree, where each case is planted in turn.
+    /// The scratch copy of the head tree, where the plantings of each run are planted.
     scratch: &'a Scratch,
     /// The head's xtask binary.
     head_xtask: &'a Path,
@@ -509,31 +553,54 @@ struct Dylint<'a> {
 }
 
 impl Dylint<'_> {
-    /// Plants `text`, a case or the probe that `subject` names, at `placement`, and runs the
-    /// head's `cargo xtask dylint` on the scratch tree.
-    fn run(&self, subject: &str, text: &str, placement: &str) -> Result<Run, String> {
+    /// Plants each of `plantings`, a case or the probe with its text, in the scratch tree, runs
+    /// the head's `cargo xtask dylint` there once, and takes them out again, the last first, into
+    /// `observed`. The run records the plantings it held ([`Run::covers`]). A planting that
+    /// cannot be planted, a tree that cannot be restored and an xtask that cannot be run are
+    /// failures of [`Step::LintCases`]; the others still run, and a run is kept.
+    fn run(&self, plantings: &[&(Covered, &str)], observed: &mut Observations) {
         let Self { scratch, head_xtask, tools } = *self;
-        assert!(!subject.is_empty(), "a run names what it plants");
-        let planted = scratch
-            .plant(&PathBuf::from(placement), text)
-            .map_err(|error| format!("cannot plant {placement}: {error}"))?;
+        assert!(!plantings.is_empty(), "a run plants something");
+        let mut planted = Vec::new();
+        for (covered, text) in plantings {
+            match scratch.plant(Path::new(&covered.placement), text) {
+                Ok(done) => planted.push((covered, done)),
+                Err(error) => observed.fail(
+                    Step::LintCases,
+                    format!("cannot plant {} at {}: {error}", covered.subject, covered.placement),
+                ),
+            }
+        }
+        if planted.is_empty() {
+            return;
+        }
         let mut command = super::command(head_xtask, scratch.root());
         let _command = command
             .arg("dylint")
             .env("CARGO", &tools.cargo)
             .env("CARGO_TARGET_DIR", tools.work.join("end-to-end-target"));
         let launched = command.output();
-        planted.remove().map_err(|error| format!("cannot restore the scratch tree: {error}"))?;
-        let output = launched.map_err(|error| format!("cannot run the head's xtask: {error}"))?;
-        Ok(Run {
-            subject: subject.to_owned(),
-            placement: placement.to_owned(),
-            covers: Vec::new(),
-            mode: "dylint".to_owned(),
-            exit: output.status.code(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        })
+        let covers: Vec<Covered> = planted.iter().map(|(covered, _)| (*covered).clone()).collect();
+        assert!(covers.len() <= plantings.len(), "a run holds only what it was given");
+        for (_, done) in planted.into_iter().rev() {
+            if let Err(error) = done.remove() {
+                observed.fail(Step::LintCases, format!("cannot restore the scratch tree: {error}"));
+            }
+        }
+        match launched {
+            Ok(output) => observed.runs.push(Run {
+                subject: UI_DIRECTORY.to_owned(),
+                placement: String::new(),
+                covers,
+                mode: "dylint".to_owned(),
+                exit: output.status.code(),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            }),
+            Err(error) => {
+                observed.fail(Step::LintCases, format!("cannot run the head's xtask: {error}"));
+            }
+        }
     }
 }
 
@@ -565,11 +632,11 @@ const NO_CORPUS: &str = "the base's lint corpus is not known; the lint-corpus st
 /// Judges the recorded lint runs in four steps: [`Step::LintCorpus`] reads the base's cases and
 /// runs the base's library here on them, which gives what must be reported; then
 /// [`Step::LintLibrary`] judges the head's library on them, [`Step::LintCases`] the head's
-/// `xtask dylint` on each placed case and on the probe, and [`Step::LintHeadCases`] the head's
-/// library on the head's own cases. Each records its findings as it finds them, and a broken
-/// library run leaves the placed cases to be judged. `lint_tooling` says whether anything below
-/// `lints/` changed: if nothing did, they skip; without `observations` of these trees, they
-/// find nothing.
+/// `xtask dylint` on each placed case and on the probe, each on the run that held it, and
+/// [`Step::LintHeadCases`] the head's library on the head's own cases. Each records its findings
+/// as it finds them, and a broken library run leaves the placed cases to be judged.
+/// `lint_tooling` says whether anything below `lints/` changed: if nothing did, they skip;
+/// without `observations` of these trees, they find nothing.
 pub(crate) fn judge(
     compared: &Compared<'_>,
     observations: Option<&Observations>,
@@ -674,8 +741,10 @@ fn library_step(
 }
 
 /// The step [`Step::LintCases`]: the head's `xtask dylint` reports each placed case's
-/// diagnostics, and the probe's in a crate's `tests/`. Each finding is recorded as its run is
-/// judged; a run that is missing or cannot be read fails the step, and the others are judged on.
+/// diagnostics, and the probe's in a crate's `tests/`, each planting judged on the run that held
+/// it (ADR-20261216-0922, point 2). Each finding is recorded as its planting is judged; a
+/// planting without its run, a run that cannot be read, a run that holds what the seed does not
+/// draw, and a run that holds no drawn planting each fail the step, and the others are judged on.
 fn cases_step(
     observed: Option<&Observations>,
     prepared: Option<&Setup>,
@@ -696,32 +765,103 @@ fn cases_step(
     };
     assert_eq!(setup.cases.len(), placements.cases.len(), "one placement per case");
     verdict.ran(Check::EndToEnd);
-    let of_cases = setup.cases.iter().zip(&placements.cases).map(|(case, placement)| {
-        let of_case = planted_expectation(&setup.expected, case);
-        (format!("{UI_DIRECTORY}/{}.rs", case.stem), directory_of(case), placement, of_case)
-    });
-    let of_probe =
-        (PROBE_SUBJECT.to_owned(), TESTS, &placements.probe, setup.probe.iter().collect());
-    for (subject, directory, placement, expected) in of_cases.chain([of_probe]) {
-        let Some(run) =
-            observations.runs_of(&subject, "dylint").find(|run| run.placement == *placement)
-        else {
-            let reason =
-                format!("no `xtask dylint` run of {subject} at {placement}, which the seed draws");
+    let expectations = setup
+        .cases
+        .iter()
+        .map(|case| (directory_of(case), planted_expectation(&setup.expected, case)))
+        .chain([(TESTS, setup.probe.iter().collect())]);
+    let wanted: Vec<Wanted<'_>> = drawn_plantings(&setup.cases, placements)
+        .zip(expectations)
+        .map(|(covered, (directory, expected))| Wanted { covered, directory, expected })
+        .collect();
+    let runs: Vec<&Run> = observations.runs.iter().filter(|run| run.mode == "dylint").collect();
+    judge_plantings(&wanted, &runs, tools, verdict);
+}
+
+/// One planting of the end-to-end check as the judge draws it again: what it plants and where,
+/// the directory of a crate it is planted in, and the base's diagnostics that the head's
+/// `xtask dylint` must report there.
+struct Wanted<'run> {
+    /// The case's file below [`UI_DIRECTORY`], or [`PROBE_SUBJECT`], and its placement.
+    covered: Covered,
+    /// [`EXAMPLES`] or [`BENCHES`] for a case, [`TESTS`] for the probe.
+    directory: &'static str,
+    /// The base's diagnostics on it.
+    expected: Vec<&'run Diagnostic>,
+}
+
+/// Judges each of `wanted` on the one recorded `xtask dylint` run of `runs` that holds it, and
+/// fails [`Step::LintCases`] for each record that does not hold what the seed draws: a run that
+/// holds a planting the seed does not draw or two at one path ([`run_problem`]), a planting that
+/// no run holds or that two hold, and a run that holds no drawn planting.
+fn judge_plantings(wanted: &[Wanted<'_>], runs: &[&Run], tools: &Tools<'_>, verdict: &mut Verdict) {
+    assert!(!wanted.is_empty(), "the probe is always planted");
+    let drawn: BTreeSet<&Covered> = wanted.iter().map(|planting| &planting.covered).collect();
+    for reason in runs.iter().filter_map(|run| run_problem(run, &drawn)) {
+        verdict.fail(Step::LintCases, reason);
+    }
+    let mut used: Vec<usize> = runs.iter().map(|_| 0).collect();
+    for planting in wanted {
+        let Covered { subject, placement } = &planting.covered;
+        let holds = |index: &usize| {
+            runs.get(*index).is_some_and(|run| run.covers.contains(&planting.covered))
+        };
+        let holding: Vec<usize> = (0..runs.len()).filter(holds).collect();
+        let [index] = holding.as_slice() else {
+            let reason = if holding.is_empty() {
+                format!("no `xtask dylint` run of {subject} at {placement}, which the seed draws")
+            } else {
+                let count = holding.len();
+                format!(
+                    "{count} `xtask dylint` runs of {subject} at {placement}; the seed draws one"
+                )
+            };
             verdict.fail(Step::LintCases, reason);
             continue;
         };
-        let judged = judge_dylint(run, directory, &expected);
+        let count = used.get_mut(*index).expect("a run that was found exists");
+        *count += 1;
+        let run = runs.get(*index).expect("a run that was found exists");
+        let judged = judge_dylint(run, &planting.covered, planting.directory, &planting.expected);
         match verdict.inject(Step::LintCases, tools, judged) {
             Ok(found) => found.into_iter().for_each(|finding| verdict.record(finding)),
             Err(problem) => verdict.fail(Step::LintCases, problem),
         }
     }
+    let unused = used.iter().filter(|times| **times == 0).count();
+    if unused > 0 {
+        let reason = format!(
+            "the observations hold `xtask dylint` runs that the seed does not draw ({unused} of \
+             {} recorded hold no drawn planting)",
+            runs.len()
+        );
+        verdict.fail(Step::LintCases, reason);
+    }
 }
 
-/// The diagnostics of the base's run, `expected`, that `case` must report when it is planted
-/// alone: its own compilation's, in its own file. Only the case's file is planted, so what it
-/// reported in a module file it declares, and what another case reported in its file, are not.
+/// Why the plantings that `run` records are not ones the observer may plant together, if they
+/// are not: one the seed does not draw, or two that [`super::corpus::clashes`] says cannot share
+/// a run.
+fn run_problem(run: &Run, drawn: &BTreeSet<&Covered>) -> Option<String> {
+    assert_eq!(run.mode, "dylint", "only `xtask dylint` runs hold plantings of the lint cases");
+    if let Some(stray) = run.covers.iter().find(|covered| !drawn.contains(covered)) {
+        return Some(format!(
+            "an `xtask dylint` run holds {} at {}, which the seed does not draw",
+            stray.subject, stray.placement
+        ));
+    }
+    let paths: Vec<&Path> =
+        run.covers.iter().map(|covered| Path::new(&covered.placement)).collect();
+    let clash = paths.iter().enumerate().any(|(index, first)| {
+        paths.iter().skip(index + 1).any(|second| super::corpus::clashes(first, second))
+    });
+    clash.then(|| "an `xtask dylint` run holds two plantings at one path".to_owned())
+}
+
+/// The diagnostics of the base's run, `expected`, that `case` must report when it is planted in
+/// a crate, at its own path: its own compilation's, in its own file. Only the case's file is
+/// planted, so what it reported in a module file it declares, and what another case reported in its
+/// file, are not.
 fn planted_expectation<'run>(expected: &'run [Diagnostic], case: &UiCase) -> Vec<&'run Diagnostic> {
     assert!(!case.stem.is_empty(), "a case has a name");
     let file = format!("{}.rs", case.stem);
@@ -912,26 +1052,31 @@ fn exits_agree(what: &str, exit: Option<i32>, errors: usize) -> Result<(), Strin
     }
 }
 
-/// Judges one end-to-end run against the base's diagnostics of its case, or of the probe, which
-/// is planted in `directory` of a crate.
+/// Judges one planting of an end-to-end run, `planted`, a case or the probe, which is planted in
+/// `directory` of a crate, against the base's diagnostics on it: only what the run reports at
+/// the planting's own path counts.
 fn judge_dylint(
     run: &Run,
+    planted: &Covered,
     directory: &str,
     expected: &[&Diagnostic],
 ) -> Result<Vec<Finding>, String> {
     let directories = [EXAMPLES, BENCHES, TESTS];
     assert!(directories.contains(&directory), "a case is planted in {directory}");
-    let placement = &run.placement;
+    assert!(run.covers.contains(planted), "a planting is judged on the run that holds it");
+    let Covered { subject, placement } = planted;
     let parts: Vec<&str> = placement.split('/').collect();
-    let in_a_crate = matches!(parts.as_slice(), ["crates", _, planted, _] if *planted == directory);
+    let in_a_crate = matches!(parts.as_slice(), ["crates", _, kind, _] if *kind == directory);
     if !in_a_crate || !is_plain_relative(Path::new(placement)) {
-        return Err(format!("{} was planted at {placement}, not in {directory}/", run.subject));
+        return Err(format!("{subject} was planted at {placement}, not in {directory}/"));
     }
     // Without escapes, so that a finding quotes no color either.
     let printed = without_escapes(&format!("{}\n{}", run.stdout, run.stderr));
     let parsed = parse_located(&printed);
     let errors = parsed.iter().filter(|diagnostic| diagnostic.level == "error").count();
-    exits_agree(&format!("the head's `xtask dylint` on {}", run.subject), run.exit, errors)?;
+    exits_agree(&format!("the head's `xtask dylint` on {subject}"), run.exit, errors).map_err(
+        |reason| format!("{reason}, in a run that holds {} planting(s)", run.covers.len()),
+    )?;
     let found: BTreeSet<(String, u32, u32)> = parsed
         .into_iter()
         .filter(|located| located.path == *placement)
@@ -1210,8 +1355,27 @@ mod tests {
         parse_json, parse_located, plan, reproduces_expectations,
     };
     use crate::ratchet::corpus;
-    use crate::ratchet::observations::Run;
+    use crate::ratchet::observations::{Covered, Run};
     use crate::tidy::scratch::Scratch;
+
+    /// A planting of `subject` at `placement`.
+    fn covered(subject: &str, placement: &str) -> Covered {
+        Covered { subject: subject.to_owned(), placement: placement.to_owned() }
+    }
+
+    /// A recorded `xtask dylint` run that held `covers`, which exited with `exit` and printed
+    /// `stderr`, as the observer records a shared run.
+    fn shared_run(covers: &[Covered], exit: Option<i32>, stderr: &str) -> Run {
+        Run {
+            subject: "lints/ui".to_owned(),
+            placement: String::new(),
+            covers: covers.to_vec(),
+            mode: "dylint".to_owned(),
+            exit,
+            stdout: String::new(),
+            stderr: stderr.to_owned(),
+        }
+    }
 
     /// A diagnostic of `lint` at `level`, at `place`, written `file:line:column`, reported by
     /// the target named after the file.
@@ -1652,16 +1816,12 @@ mod tests {
     // at the planted path.
     #[test]
     fn end_to_end_runs_are_read_strictly() {
-        let judge_dylint =
-            |run: &Run, expected: &[&Diagnostic]| judge_dylint(run, "examples", expected);
-        let run = |placement: &str, exit: Option<i32>, stderr: &str| Run {
-            subject: "lints/ui/main.rs".to_owned(),
-            placement: placement.to_owned(),
-            covers: Vec::new(),
-            mode: "dylint".to_owned(),
-            exit,
-            stdout: String::new(),
-            stderr: stderr.to_owned(),
+        let alone = |run: &Run| run.covers.first().cloned().expect("a run holds a planting");
+        let judge_dylint = |run: &Run, expected: &[&Diagnostic]| {
+            judge_dylint(run, &alone(run), "examples", expected)
+        };
+        let run = |placement: &str, exit: Option<i32>, stderr: &str| {
+            shared_run(&[covered("lints/ui/main.rs", placement)], exit, stderr)
         };
         let expected = diagnostic("main.rs:4:1", "nami_recursion", "error");
         let placement = "crates/a/examples/r1.rs";
@@ -1684,12 +1844,64 @@ mod tests {
         assert!(judge_dylint(&run("crates/../examples/r1.rs", Some(101), printed), &[]).is_err());
         let bench = "crates/a/benches/r1.rs";
         let in_bench = "error: recursive\n  --> crates/a/benches/r1.rs:4:1\n";
-        let as_bench =
-            super::judge_dylint(&run(bench, Some(101), in_bench), "benches", &[&expected]);
+        let benchmark = run(bench, Some(101), in_bench);
+        let as_bench = super::judge_dylint(&benchmark, &alone(&benchmark), "benches", &[&expected]);
         assert_eq!(as_bench, Ok(Vec::new()), "a test harness is judged in benches/");
         assert!(judge_dylint(&run(bench, Some(101), in_bench), &[]).is_err(), "not an example");
-        let example = super::judge_dylint(&run(placement, Some(101), printed), "benches", &[]);
+        let in_examples = run(placement, Some(101), printed);
+        let example = super::judge_dylint(&in_examples, &alone(&in_examples), "benches", &[]);
         assert!(example.unwrap_err().contains("not in benches/"), "not a benchmark");
+    }
+
+    // Goal: in a run that holds several plantings, each is judged only on what the run reports
+    // at its own path: a diagnostic at another planting's path does not count for it, and an
+    // exit that disagrees names the run's plantings (ADR-20261216-0922, point 2).
+    #[test]
+    fn a_shared_run_judges_each_planting_at_its_own_path() {
+        let (first, second) = ("crates/a/examples/r1.rs", "crates/b/examples/r2.rs");
+        let plantings = [covered("lints/ui/main.rs", first), covered("lints/ui/other.rs", second)];
+        let expected = diagnostic("main.rs:4:1", "nami_recursion", "error");
+        let printed = "error: recursive\n  --> crates/a/examples/r1.rs:4:1\n";
+        let run = shared_run(&plantings, Some(101), printed);
+        let judge = |planting: &Covered| judge_dylint(&run, planting, "examples", &[&expected]);
+        assert_eq!(judge(&plantings[0]), Ok(Vec::new()), "reported at its own path");
+        let elsewhere = judge(&plantings[1]).unwrap();
+        let places: Vec<&str> = elsewhere.iter().map(|finding| finding.place.as_str()).collect();
+        assert_eq!(
+            places,
+            ["lints/ui/main.rs:4:1"],
+            "the other path does not count: {elsewhere:?}"
+        );
+        assert!(elsewhere[0].message.contains(second), "names its own placement: {elsewhere:?}");
+        let clean = shared_run(&plantings, Some(0), printed);
+        let disagrees = judge_dylint(&clean, &plantings[1], "examples", &[]).unwrap_err();
+        let named = "`xtask dylint` on lints/ui/other.rs exited 0 and printed 1 error \
+                     diagnostic(s), in a run that holds 2 planting(s)";
+        assert!(disagrees.contains(named), "{disagrees}");
+    }
+
+    // Goal: the plantings share one run unless two are at one path, or one is at a directory
+    // above the other; each such clash opens one more run, and each run keeps the order in which
+    // its plantings were drawn (ADR-20261216-0922, point 1).
+    #[test]
+    fn plantings_share_a_run_unless_they_clash() {
+        let case_at = |placement: &str| covered("lints/ui/main.rs", placement);
+        let apart = [
+            case_at("crates/a/examples/r1.rs"),
+            case_at("crates/b/benches/r2.rs"),
+            case_at("crates/a/tests/r3.rs"),
+        ];
+        assert_eq!(super::shared_runs(&apart), [vec![0, 1, 2]], "one run for all");
+        let clashing = [
+            case_at("crates/a/examples/r1.rs"),
+            case_at("crates/a/examples/r1.rs"),
+            case_at("crates/b/tests/r2.rs"),
+            case_at("crates/a/examples/r1.rs/r9.rs"),
+            case_at("crates/a/examples/r1.rs"),
+        ];
+        let runs = super::shared_runs(&clashing);
+        assert_eq!(runs, [vec![0, 2], vec![1], vec![3], vec![4]], "a clash opens a run: {runs:?}");
+        assert!(super::shared_runs(&[]).is_empty(), "nothing planted, no run");
     }
 
     // Goal: the probe's run counts only directly in a crate's `tests/`, where cargo compiles it
@@ -1697,19 +1909,16 @@ mod tests {
     // the head's `xtask dylint` does not is a finding at the wrapper, which names the probe.
     #[test]
     fn the_probe_is_judged_in_tests() {
-        let run = |placement: &str, exit: Option<i32>, stderr: &str| Run {
-            subject: "xtask/src/dylint.rs".to_owned(),
-            placement: placement.to_owned(),
-            covers: Vec::new(),
-            mode: "dylint".to_owned(),
-            exit,
-            stdout: String::new(),
-            stderr: stderr.to_owned(),
+        let run = |placement: &str, exit: Option<i32>, stderr: &str| {
+            shared_run(&[covered("xtask/src/dylint.rs", placement)], exit, stderr)
         };
         let expected = diagnostic("tests/probe.rs:3:1", "nami_recursion", "error");
         let placement = "crates/a/tests/r1.rs";
         let printed = "error: recursive\n  --> crates/a/tests/r1.rs:3:1\n";
-        let judge = |probe: &Run| judge_dylint(probe, "tests", &[&expected]);
+        let judge = |probe: &Run| {
+            let planted = probe.covers.first().expect("the probe's run holds it");
+            judge_dylint(probe, planted, "tests", &[&expected])
+        };
         assert_eq!(judge(&run(placement, Some(101), printed)), Ok(Vec::new()), "reported");
         let missing = judge(&run(placement, Some(0), "")).unwrap();
         let places: Vec<&str> = missing.iter().map(|finding| finding.place.as_str()).collect();

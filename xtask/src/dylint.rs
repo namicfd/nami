@@ -55,6 +55,10 @@ pub const INCREMENTAL: [&str; 2] = ["--config", "build.incremental=true"];
 
 /// The arguments of `cargo`: every lint on every workspace member and target, except the
 /// members that [`SKIPPED`] names, checked incrementally ([`INCREMENTAL`]).
+///
+/// `--keep-going` checks every target even after one fails: without it cargo starts no new
+/// target then, and the ratchet, which plants every lint UI case at once and runs this command
+/// once, would see only the cases that cargo had started (ADR-20261216-0922, point 4).
 #[must_use]
 pub fn arguments() -> Vec<String> {
     let mut arguments: Vec<String> =
@@ -64,7 +68,7 @@ pub fn arguments() -> Vec<String> {
         assert!(!member.contains(['*', '?', '[']), "a name: {member}");
         arguments.extend(["--exclude".to_owned(), member.to_owned()]);
     }
-    arguments.extend(["--all-targets", "--locked"].map(str::to_owned));
+    arguments.extend(["--all-targets", "--keep-going", "--locked"].map(str::to_owned));
     arguments.extend(INCREMENTAL.map(str::to_owned));
     arguments
 }
@@ -162,8 +166,9 @@ mod tests {
     /// The members that cargo checks with `arguments`, out of `members`, which are (package
     /// name, directory) pairs: all of them under `--workspace`, less each `--exclude`d name.
     /// The directory plays no part, as in cargo, which excludes by package name. Any argument
-    /// for cargo other than these, `--all-targets`, `--locked` and the [`INCREMENTAL`]
-    /// configuration fails, so that no other way to select packages can slip past this model.
+    /// for cargo other than these, `--all-targets`, `--keep-going`, `--locked` and the
+    /// [`INCREMENTAL`] configuration fails, so that no other way to select packages can slip
+    /// past this model.
     fn linted<'member>(
         arguments: &[String],
         members: &[(&'member str, &str)],
@@ -183,7 +188,7 @@ mod tests {
                 Some(_) => assert_eq!(word, INCREMENTAL[1], "the only configuration it sets"),
                 None => match word {
                     "--exclude" | "--config" => option = Some(word),
-                    "--workspace" | "--all-targets" | "--locked" => {}
+                    "--workspace" | "--all-targets" | "--keep-going" | "--locked" => {}
                     other => panic!("an argument this model does not know: {other}"),
                 },
             }
@@ -277,8 +282,8 @@ mod tests {
         let command = arguments();
         assert_eq!(linted(&command, &members), ["kernels", "viewer"], "{command:?}");
         assert_eq!(SKIPPED, ["taskui"], "only taskui is skipped");
-        let expected = "dylint --all -- --workspace --exclude taskui --all-targets --locked \
-                        --config build.incremental=true";
+        let expected = "dylint --all -- --workspace --exclude taskui --all-targets --keep-going \
+                        --locked --config build.incremental=true";
         assert_eq!(command.join(" "), expected, "the command cargo runs");
     }
 
