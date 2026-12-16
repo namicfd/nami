@@ -15,57 +15,55 @@
 //! All three lie in Sweby's TVD region (Sweby 1984), with 0 ≤ φ(r) ≤ 2 and 0 ≤ φ(r)/r ≤ 2. On the
 //! differences themselves that reads σ·Δ⁻ ≥ 0, σ·Δ⁺ ≥ 0 and |σ| ≤ 2 min(|Δ⁻|, |Δ⁺|): the condition
 //! under which a forward-Euler step of PLM at a Courant number of at most ½ is TVD (Harten 1983).
-//! [`in_tvd_region`] checks it on the differences as computed, with the rounding allowance
-//! [`TVD_ROUNDING_CONSTANT`], and `crate::reconstruct::Plm` asserts it once per row, in every
-//! build. A limiter returns 0, not a slope of the wrong sign, at an extremum: where Δ⁻ and Δ⁺
-//! have opposite signs or one of them is 0.
+//! [`in_tvd_region`] checks it on the differences as computed, with no rounding allowance, and
+//! `crate::reconstruct::Plm` asserts it once per row, in every build. A limiter returns 0, not a
+//! slope of the wrong sign, at an extremum: where Δ⁻ and Δ⁺ have opposite signs or one of them
+//! is 0.
+//!
+//! # In the region as computed, with no allowance
+//!
+//! Each limiter's slope as computed meets the bound 2 min(|Δ⁻|, |Δ⁺|) itself, for all finite
+//! differences, subnormal ones included, so the check needs no rounding allowance. The one
+//! exception is van Leer where twice the smaller difference overflows (the known limit below).
+//! The proof uses only two properties of rounding to nearest: it is monotone (x ≤ y gives
+//! fl(x) ≤ fl(y)), and it leaves a value that is already a float unchanged. Both hold in the
+//! subnormal range and at overflow, so underflow does not enter the proof. Doubling a float is
+//! exact unless it overflows. Let m be the difference of smaller magnitude and M the other, of
+//! the same sign, and take them positive (negating both negates every step exactly):
+//!
+//! - minmod's slope is m itself;
+//! - MC's slope is the argument of smallest magnitude of 2Δ⁻, 2Δ⁺ and their rounded mean, so at
+//!   most 2m, the bound itself; the rounded mean lies between Δ⁻ and Δ⁺, so it keeps their sign;
+//! - van Leer's slope is computed as 2m/(1 + m/M), which is 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) in exact arithmetic.
+//!   m/M lies in (0, 1], so its rounding lies in [0, 1]; one plus that lies in [1, 2], and so does
+//!   its rounding, D. The exact quotient 2m/D then lies in [m, 2m], and since m and 2m are floats,
+//!   the rounded quotient does too.
+//!
+//! So van Leer's slope is never 0 where the differences share a sign. The textbook form
+//! 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) takes the product Δ⁻Δ⁺, which keeps only a few significant bits where it is
+//! subnormal, and the rounded slope can then lie well above the bound: for Δ⁻ ≈ 4.3 · 10⁻¹⁴⁷
+//! and Δ⁺ ≈ 1.1 · 10⁻¹⁷², a relative 5 · 10⁻⁶ above it. The product also overflows long before
+//! the differences do.
 //!
 //! # Symmetric and odd, bit for bit
 //!
 //! Each limiter is written so that L(Δ⁻, Δ⁺) and L(Δ⁺, Δ⁻) have the same bits, and so that
 //! L(−Δ⁻, −Δ⁺) has the bits of −L(Δ⁻, Δ⁺) whenever the slope is not 0. The reference's mirror,
-//! rotation and translation checks rely on that. A zero slope at an extremum is +0.0 under
-//! negation too: no rule can be both symmetric and odd for the sign of that zero, since L(a, −a)
-//! would have to equal both L(−a, a) and −L(−a, a). Van Leer's zero from a product that
-//! underflows has the sign of the differences, so it is odd like any other slope. A zero slope
+//! rotation and translation checks rely on that. Every limiter's slope is 0 only at an extremum,
+//! where it is +0.0 under negation too: no rule can be both symmetric and odd for the sign of
+//! that zero, since L(a, −a) would have to equal both L(−a, a) and −L(−a, a). A zero slope
 //! leaves both face states equal in value to the cell's average.
-//!
-//! # Known limit: van Leer in the subnormal range
-//!
-//! [`TVD_ROUNDING_CONSTANT`] assumes that no operation of van Leer's formula underflows. In the
-//! subnormal range the product Δ⁻Δ⁺ loses relative precision: Δ⁻ = 10⁻²⁰⁰ and Δ⁺ = 10⁻¹²⁰ give a
-//! product near 10⁻³²⁰, with only about 11 significant bits. The computed slope can then lie
-//! more than the allowance above 2 min(|Δ⁻|, |Δ⁺|), and the row's assertion stops a valid run.
-//! That needs differences whose product is below `f64::MIN_POSITIVE`, about 2.2 · 10⁻³⁰⁸, which
-//! data of order 1 reaches only in the far tail of a profile. A product below half the smallest
-//! subnormal, about 2.5 · 10⁻³²⁴, rounds to 0, and so does the slope, which is in the region.
-//! Minmod and MC take no product, so they have no such limit.
 //!
 //! # Known limit: van Leer near overflow
 //!
-//! The doubled product 2Δ⁻Δ⁺ overflows to infinity once it exceeds `f64::MAX`, about
-//! 1.8 · 10³⁰⁸: for two differences of about 9.5 · 10¹⁵³ each, the square root of half of
-//! `f64::MAX`, or for any pair whose product is above half of `f64::MAX`. The slope is then
-//! infinite or NaN, [`in_tvd_region`] fails it, and the row's assertion stops the run, though the
-//! averages and their differences are finite. Minmod only selects a difference, and MC's slope
-//! stays finite: where twice a difference overflows, the midpoint, which halves first, is the
-//! argument of smallest magnitude.
+//! Van Leer doubles the smaller difference first, and 2m overflows to infinity once m exceeds
+//! half of `f64::MAX`, about 9 · 10³⁰⁷: where both differences, of the same sign, exceed it. The
+//! slope is then infinite, [`in_tvd_region`] fails it, and the row's assertion stops the run,
+//! though the averages and their differences are finite. Minmod only selects a difference, and
+//! MC's slope stays finite: where twice a difference overflows, the midpoint, which halves
+//! first, is the argument of smallest magnitude.
 
 use crate::math;
-
-/// The rounding allowance c of [`in_tvd_region`]: a slope passes when |σ| ≤ 2 min(|Δ⁻|, |Δ⁺|)
-/// (1 + c ε).
-///
-/// Derived from the operation count of [`VanLeer`], as `reference::thresholds::OVERSHOOT_CONSTANT`
-/// is from its scheme's. In exact arithmetic 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) ≤ 2 min(|Δ⁻|, |Δ⁺|). The computed
-/// slope rounds three times (the product, the sum and the quotient; the factor 2 is exact), each
-/// with a relative error of at most u = ε/2, so it exceeds the exact one by at most a factor
-/// (1 + u)²/(1 − u) = 1 + 3u + O(u²). The bound itself rounds once more, in its product with
-/// 1 + c ε, which is exact as written. That makes 4u = 2ε to first order; 3 allows two roundings
-/// more than counted. Minmod and MC need no allowance: their slope is one of their arguments,
-/// 2Δ is exact and rounding (Δ⁻ + Δ⁺)/2 keeps its sign and stays between Δ⁻ and Δ⁺. Underflow
-/// is not counted (see the module doc's known limit).
-pub const TVD_ROUNDING_CONSTANT: f64 = 3.0;
 
 /// A slope limiter: the slope of a cell's linear profile from its two one-sided differences.
 pub trait Limiter {
@@ -100,6 +98,9 @@ impl Limiter for Minmod {
 
 /// The van Leer limiter: the harmonic mean 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) of the two differences, or 0 at an
 /// extremum. Smooth in its arguments, inside Sweby's region.
+///
+/// Computed as 2m/(1 + m/M), with m the difference of smaller magnitude and M the other, which
+/// takes no product and lies between m and 2m as computed (the module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VanLeer;
 
@@ -108,11 +109,13 @@ impl Limiter for VanLeer {
         debug_assert!(backward.is_finite(), "van Leer's backward difference must be finite");
         debug_assert!(forward.is_finite(), "van Leer's forward difference must be finite");
         if same_sign(backward, forward) {
-            // The sum of two differences of the same sign is not 0: it guards the division.
-            // `backward * forward` and `backward + forward` are commutative in IEEE arithmetic,
-            // so the slope is symmetric bit for bit, and negating both arguments negates the
-            // sum exactly and leaves the product unchanged, so it is odd.
-            2.0 * (backward * forward) / (backward + forward)
+            // M is not 0, so it guards the division, and 1 + m/M is at least 1. m and M are
+            // chosen by magnitude, and two differences of the same sign and magnitude are
+            // equal, so the slope is symmetric bit for bit. Negating both arguments negates m
+            // and M exactly and leaves m/M unchanged, so it is odd.
+            let smaller = smaller_magnitude(backward, forward);
+            let larger = larger_magnitude(backward, forward);
+            2.0 * smaller / (1.0 + smaller / larger)
         } else {
             0.0
         }
@@ -158,7 +161,8 @@ pub struct Differences {
 /// Whether `slope` lies in Sweby's TVD region for the cell's `differences`.
 ///
 /// With Δ⁻ = `differences.backward` and Δ⁺ = `differences.forward`, on the values as computed: σ·Δ⁻
-/// ≥ 0, σ·Δ⁺ ≥ 0 and |σ| ≤ 2 min(|Δ⁻|, |Δ⁺|) (1 + c ε), with c = [`TVD_ROUNDING_CONSTANT`].
+/// ≥ 0, σ·Δ⁺ ≥ 0 and |σ| ≤ 2 min(|Δ⁻|, |Δ⁺|), with no rounding allowance: each limiter's slope
+/// as computed meets the bound itself (the module doc).
 ///
 /// The signs are compared, not the products, which could underflow to a zero of either sign. A
 /// zero slope passes for finite differences. A non-finite slope or difference fails, so the flag
@@ -172,7 +176,7 @@ pub fn in_tvd_region(slope: f64, differences: Differences) -> bool {
     // 0 for a non-finite difference, which `finite` already fails: `math::min` asserts finite
     // arguments.
     let smaller = if finite { math::min(backward.abs(), forward.abs()) } else { 0.0 };
-    let bound = 2.0 * smaller * (1.0 + TVD_ROUNDING_CONSTANT * f64::EPSILON);
+    let bound = 2.0 * smaller;
     let signed = (slope == 0.0) | (same_sign(slope, backward) & same_sign(slope, forward));
     finite & signed & (slope.abs() <= bound)
 }
@@ -203,13 +207,25 @@ fn smaller_magnitude(first: f64, second: f64) -> f64 {
     if second.abs() < first.abs() { second } else { first }
 }
 
+/// The one of `first` and `second` of larger magnitude, for two values of the same sign: the one
+/// that [`smaller_magnitude`] does not pick.
+///
+/// # Symmetric
+///
+/// As for [`smaller_magnitude`], two values of the same sign and equal magnitude are equal, so
+/// the result does not depend on their order, bit for bit.
+fn larger_magnitude(first: f64, second: f64) -> f64 {
+    debug_assert!(same_sign(first, second), "van Leer compares values of the same sign");
+    if second.abs() < first.abs() { first } else { second }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{
-        Differences, Limiter, Minmod, MonotonizedCentral, TVD_ROUNDING_CONSTANT, VanLeer,
-        in_tvd_region,
-    };
+    use super::{Differences, Limiter, Minmod, MonotonizedCentral, VanLeer, in_tvd_region};
     use crate::math;
+
+    /// 2⁻¹⁰⁷⁴, the smallest subnormal: 2⁻¹⁰²² times 2⁻⁵², exact.
+    const SMALLEST_SUBNORMAL: f64 = f64::MIN_POSITIVE * f64::EPSILON;
 
     /// The slope of each limiter for the differences (`backward`, `forward`), with its name.
     fn slopes((backward, forward): (f64, f64)) -> [(&'static str, f64); 3] {
@@ -220,13 +236,20 @@ mod tests {
         ]
     }
 
-    /// Differences of both signs and many magnitudes, non-dyadic ones among them, from 1e-200 to
-    /// 1e150. Every product of two of them is normal, finite or rounds to 0, and is never
-    /// subnormal (the module doc's known limit): 1e-200 times 1e-150 or less underflows to 0.
+    /// Differences of both signs and many magnitudes, non-dyadic ones among them, from the
+    /// smallest subnormal to 1e300. Subnormal differences are among them, and pairs whose product
+    /// Δ⁻Δ⁺ would be subnormal, such as 1e-160 and 1e-160, or would overflow, such as 1e300 and
+    /// 1e150.
     fn differences() -> Vec<f64> {
         let magnitudes = [
             0.0,
+            SMALLEST_SUBNORMAL,
+            3.0 * SMALLEST_SUBNORMAL,
+            1.0e-310,
+            f64::MIN_POSITIVE,
+            1.0e-300,
             1.0e-200,
+            1.0e-160,
             1.0e-150,
             3.0e-17,
             0.1,
@@ -239,6 +262,7 @@ mod tests {
             7.0,
             1.0e10,
             1.0e150,
+            1.0e300,
         ];
         magnitudes.iter().flat_map(|&magnitude| [magnitude, -magnitude]).collect()
     }
@@ -261,9 +285,9 @@ mod tests {
     /// that of two scattered magnitudes, from about 2⁴⁶ to 2⁶⁹.
     ///
     /// For a large ratio R van Leer's exact slope 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) lies a relative 1/(1 + R)
-    /// below the bound 2 min(|Δ⁻|, |Δ⁺|), mostly less than an ulp, so its roundings take it above
-    /// the bound in a few percent of the cases: those use the allowance
-    /// [`TVD_ROUNDING_CONSTANT`].
+    /// below the bound 2 min(|Δ⁻|, |Δ⁺|), less than half an ulp for R above 2⁵³, so the slope as
+    /// computed is the bound itself there: those pairs test the edge of the region, where the
+    /// check has no allowance.
     fn pairs(scattered: u32) -> Vec<(f64, f64)> {
         let grid = differences();
         let mantissas = scattered_differences(2 * scattered);
@@ -280,28 +304,66 @@ mod tests {
         grid_pairs.chain(scattered_pairs.iter().copied()).chain(large).collect()
     }
 
-    // Goal: every limiter's slope lies in Sweby's TVD region with the allowance of
-    // `TVD_ROUNDING_CONSTANT`, on the differences as computed, and the allowance is needed.
-    // Method: every pair of a grid of signed magnitudes, 4000 pairs of scattered mantissas and
-    // 8000 pairs of large ratio, through `in_tvd_region`; count the slopes above
-    // 2 min(|Δ⁻|, |Δ⁺|), which would fail without the allowance.
+    // Goal: every limiter's slope lies in Sweby's TVD region with no allowance, on the
+    // differences as computed, subnormal ones included, and van Leer's slope reaches the bound,
+    // so the test sees the edge of the region. Method: every pair of a grid of signed
+    // magnitudes, 4000 pairs of scattered mantissas and 8000 pairs of large ratio, through
+    // `in_tvd_region`; count van Leer's non-zero slopes equal to 2 min(|Δ⁻|, |Δ⁺|), which a bound
+    // one ulp lower would fail.
     #[test]
     fn every_limiter_lies_in_the_tvd_region() {
-        let mut above_bound = 0_u32;
+        let mut van_leer_at_bound = 0_u32;
         for (backward, forward) in pairs(4000) {
-            let bound = 2.0 * math::min(backward.abs(), forward.abs());
+            let differences = Differences { backward, forward };
             for (name, slope) in slopes((backward, forward)) {
-                let differences = Differences { backward, forward };
                 assert!(in_tvd_region(slope, differences), "{name}({backward}, {forward})");
-                above_bound += u32::from(slope.abs() > bound);
+            }
+            let bound = 2.0 * math::min(backward.abs(), forward.abs());
+            let van_leer = VanLeer::slope(backward, forward).abs();
+            van_leer_at_bound += u32::from((bound > 0.0) && van_leer.to_bits() == bound.to_bits());
+        }
+        assert!(
+            van_leer_at_bound > 0,
+            "van Leer must reach the bound, or the test misses the edge"
+        );
+    }
+
+    // Goal: van Leer's slope as computed lies between the smaller difference and twice it in
+    // magnitude, with the sign of the differences, as the module doc proves, so it is never 0
+    // where they share a sign, even where their product would be subnormal. Method: every pair
+    // of the same sign from the grid, the scattered mantissas and the large ratios.
+    #[test]
+    fn van_leer_lies_between_the_smaller_difference_and_twice_it() {
+        for (backward, forward) in pairs(4000).into_iter().filter(|&pair| !is_extremum(pair)) {
+            let smaller = math::min(backward.abs(), forward.abs());
+            let slope = VanLeer::slope(backward, forward);
+            let case = format!("van Leer({backward}, {forward}) = {slope}");
+            assert!(smaller <= slope.abs(), "at least the smaller difference: {case}");
+            assert!(slope.abs() <= 2.0 * smaller, "at most twice the smaller difference: {case}");
+            assert_eq!(slope > 0.0, backward > 0.0, "the sign of the differences: {case}");
+        }
+    }
+
+    // Goal: where the product Δ⁻Δ⁺ would be subnormal and the ratio of the differences is below
+    // ε/2, van Leer's slope is twice the smaller difference, bit for bit: the bound itself.
+    // Method: Δ⁻ = 4.2935297627168843e-147 and Δ⁺ = 1.0593834579601478e-172, whose product is
+    // about 4.5e-319, in both orders and negated.
+    #[test]
+    fn van_leer_is_twice_the_smaller_difference_at_a_subnormal_product() {
+        for sign in [1.0, -1.0] {
+            let larger = sign * 4.293_529_762_716_884_3e-147;
+            let smaller = sign * 1.059_383_457_960_147_8e-172;
+            for (backward, forward) in [(larger, smaller), (smaller, larger)] {
+                let slope = VanLeer::slope(backward, forward);
+                let case = format!("van Leer({backward}, {forward})");
+                assert_eq!(slope.to_bits(), (2.0 * smaller).to_bits(), "{case}");
+                assert!(in_tvd_region(slope, Differences { backward, forward }), "{case}");
             }
         }
-        assert!(above_bound > 0, "some slope must use the allowance, or the test cannot see c");
     }
 
     /// The bits that the slope for the negated `differences` must have, for the slope `slope` at
-    /// `differences`: those of +0.0 for a zero at an extremum, else those of −σ, a zero of the
-    /// other sign included (van Leer's product can underflow to 0).
+    /// `differences`: those of +0.0 for a zero at an extremum, else those of −σ.
     fn negated_bits(slope: f64, differences: (f64, f64)) -> u64 {
         // The exact sentinel 0.
         let zero_at_extremum = is_extremum(differences) && slope == 0.0;
@@ -315,10 +377,9 @@ mod tests {
     }
 
     // Goal: each limiter is symmetric in its arguments and odd under their negation, bit for bit,
-    // as the reference's mirror check needs; a zero slope at an extremum is +0.0 either way, and
-    // van Leer's zero from an underflowed product is odd like any slope. Method: every pair of
-    // the grid, whose 1e-200 makes such zeros, of the scattered differences and of the large
-    // ratios.
+    // as the reference's mirror check needs; a zero slope at an extremum is +0.0 either way.
+    // Method: every pair of the grid, subnormal differences among them, of the scattered
+    // differences and of the large ratios.
     #[test]
     fn limiters_are_symmetric_and_odd_bitwise() {
         for (backward, forward) in pairs(1000) {
@@ -363,10 +424,10 @@ mod tests {
         }
     }
 
-    // Goal: each limiter's formula, on dyadic differences. Method: (1, 3) gives minmod 1, van
-    // Leer 2·3/4 = 1.5 and MC minmod(2, 6, 2) = 2; (1, 1.5) gives MC minmod(2, 3, 1.25) = 1.25,
-    // the mean, and van Leer 3/2.5, which rounds once, as the literal 1.2 does; equal
-    // differences give that difference from all three.
+    // Goal: each limiter's formula, on dyadic differences. Method: (1, 3) gives minmod 1, MC
+    // minmod(2, 6, 2) = 2 and van Leer 2/(1 + 1/3), whose roundings give 1.5, the exact 2·3/4;
+    // (3, 6) gives MC minmod(6, 12, 4.5) = 4.5, the mean, and van Leer 6/(1 + 1/2) = 4, every
+    // step exact; equal differences give that difference from all three.
     #[test]
     fn limiters_match_their_formulas_on_dyadic_differences() {
         let expected = |backward: f64, forward: f64, values: [f64; 3]| {
@@ -376,7 +437,7 @@ mod tests {
         };
         expected(1.0, 3.0, [1.0, 1.5, 2.0]);
         expected(-3.0, -1.0, [-1.0, -1.5, -2.0]);
-        expected(1.0, 1.5, [1.0, 1.2, 1.25]);
+        expected(3.0, 6.0, [3.0, 4.0, 4.5]);
         expected(0.125, 0.125, [0.125, 0.125, 0.125]);
     }
 
@@ -385,15 +446,19 @@ mod tests {
         in_tvd_region(slope, Differences { backward, forward })
     }
 
-    // Goal: the check rejects each way out of Sweby's region and accepts its edge with the
-    // allowance. Method: for Δ⁻ = Δ⁺ = 1, whose bound 2 (1 + 3ε) = 2 + 6ε is exact, the slope
-    // 2 + 6ε passes and 2 + 8ε, one ulp above, fails; a slope of the wrong sign, a non-zero slope
-    // at an extremum and a NaN fail; a NaN difference fails even with a zero slope.
+    // Goal: the check rejects each way out of Sweby's region and accepts its edge, with no
+    // allowance, in the subnormal range too. Method: for Δ⁻ = Δ⁺ = 1, whose bound is 2, the
+    // slope 2 passes and 2 + 2ε, one ulp above, fails; for Δ⁻ = Δ⁺ = 2⁻¹⁰⁷⁴, the smallest
+    // subnormal, 2⁻¹⁰⁷³ passes and 3 · 2⁻¹⁰⁷⁴, one ulp above, fails; a slope of the wrong sign, a
+    // non-zero slope at an extremum and a NaN fail; a NaN difference fails even with a zero
+    // slope.
     #[test]
     fn the_tvd_check_rejects_slopes_outside_the_region() {
-        let edge = 2.0 + 2.0 * TVD_ROUNDING_CONSTANT * f64::EPSILON;
-        assert!(passes(edge, (1.0, 1.0)), "the allowance's edge passes");
-        assert!(!passes(edge + 2.0 * f64::EPSILON, (1.0, 1.0)), "an ulp above fails");
+        assert!(passes(2.0, (1.0, 1.0)), "the bound passes");
+        assert!(!passes(2.0 + 2.0 * f64::EPSILON, (1.0, 1.0)), "an ulp above fails");
+        let tiny = (SMALLEST_SUBNORMAL, SMALLEST_SUBNORMAL);
+        assert!(passes(2.0 * SMALLEST_SUBNORMAL, tiny), "the subnormal bound passes");
+        assert!(!passes(3.0 * SMALLEST_SUBNORMAL, tiny), "an ulp above the subnormal one fails");
         assert!(!passes(-0.5, (1.0, 1.0)), "a slope against both differences fails");
         assert!(!passes(0.5, (1.0, -1.0)), "a non-zero slope at an extremum fails");
         assert!(!passes(0.5, (0.0, 1.0)), "a non-zero slope beside a flat side fails");
@@ -401,17 +466,5 @@ mod tests {
         assert!(!passes(0.0, (f64::NAN, 1.0)), "a NaN difference fails with a zero slope");
         assert!(!passes(0.0, (1.0, f64::INFINITY)), "an infinite difference fails");
         assert!(passes(-0.0, (1.0, -1.0)), "a zero slope of either sign passes");
-    }
-
-    // Goal: the allowance covers the rounding count of its doc, 4u = 2ε to first order, and
-    // allows two roundings more, not three. Method: compare c ε with the count in units of u.
-    #[test]
-    fn the_rounding_constant_bounds_its_count() {
-        let unit = 0.5;
-        let counted = 4.0 * unit;
-        assert_eq!(TVD_ROUNDING_CONSTANT.to_bits(), 3.0_f64.to_bits(), "c must be 3");
-        assert!(counted <= TVD_ROUNDING_CONSTANT, "c must allow the 4 roundings counted");
-        assert!((counted + 2.0 * unit) <= TVD_ROUNDING_CONSTANT, "c must allow 2 more");
-        assert!(TVD_ROUNDING_CONSTANT < counted + 3.0 * unit, "c must not allow 3 more");
     }
 }

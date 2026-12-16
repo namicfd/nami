@@ -503,6 +503,27 @@ mod tests {
         }
     }
 
+    // Goal: in a profile's far tail, where the product Δ⁻Δ⁺ of a cell's differences would be
+    // subnormal, every limiter's slopes stay in Sweby's region, so the row's assertion lets the
+    // run go on. Method: four such averages, across rows. The cell above the face has
+    // Δ⁻ ≈ 4.3e-147 and Δ⁺ ≈ 1.1e-172, whose product is about 4.5e-319; their ratio is below
+    // ε/2, so van Leer's slope there is 2Δ⁺ and the face's right state ū₂ − Δ⁺, bit for bit.
+    #[test]
+    fn plm_stays_in_the_tvd_region_where_the_product_of_differences_is_subnormal() {
+        let cells = [
+            -1.218_427_101_360_413_4e-132,
+            -4.293_529_762_716_884_3e-147,
+            -2.580_603_274_909_191_8e-172,
+            -1.521_219_816_949_044e-172,
+        ];
+        let _minmod = plm_across::<Minmod>(&cells);
+        let _mc = plm_across::<MonotonizedCentral>(&cells);
+        let (_left, right) = plm_across::<VanLeer>(&cells);
+        let [_, _, above, far_above] = cells;
+        let forward = far_above - above;
+        assert_eq!(bits(&right), bits(&[above - forward]), "van Leer: the right state ū₂ − Δ⁺");
+    }
+
     // Goal: a slope outside Sweby's TVD region stops the row at its assertion of the folded
     // flags, the same in every build, and the message names the first face that failed. Method:
     // the `Steep` limiter, three times the forward difference, on linear averages, where
