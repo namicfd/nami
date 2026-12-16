@@ -1492,6 +1492,7 @@ mod tests {
     /// several stages is tested while `kernels::integrator` holds only forward Euler.
     const SSPRK2: Table = Table::new(
         "SSP-RK2",
+        2,
         &[
             Stage {
                 delta: 1.0,
