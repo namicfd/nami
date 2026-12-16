@@ -532,12 +532,12 @@ mod tests {
     }
 
     // Goal: as `plm_stays_in_the_tvd_region_where_the_product_of_differences_is_subnormal`, on
-    // the window where van Leer's textbook form 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) left the region in the leading
-    // tail of the advection reference's pulse runs, and stopped them at the row's assertion.
-    // Method: the averages 1.07e-139, 3.6e-150, 4.93e-169 and 0, and their negation, across
-    // rows. The cell above the face has Δ⁻ = −3.6e-150 and Δ⁺ = −4.93e-169, whose product is
-    // about 1.8e-318, and the textbook form gave a slope a relative 1.3e-6 above the bound
-    // 2|Δ⁺|. Here van Leer's slope is 2Δ⁺ = −2ū₂, so the face's right state is 2ū₂, bit for bit.
+    // a window from the leading tail of the advection reference's pulse runs, where van Leer's
+    // textbook form 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) lies outside the region. Method: the averages 1.07e-139,
+    // 3.6e-150, 4.93e-169 and 0, and their negation, across rows. The cell above the face has
+    // Δ⁻ = −3.6e-150 and Δ⁺ = −4.93e-169, whose product is about 1.8e-318, where the textbook
+    // form lies a relative 1.3e-6 above the bound 2|Δ⁺|. Van Leer's slope is 2Δ⁺ = −2ū₂, so
+    // the face's right state is 2ū₂, bit for bit.
     #[test]
     fn plm_stays_in_the_tvd_region_on_a_pulse_tail() {
         for sign in [1.0, -1.0] {
