@@ -63,6 +63,8 @@ Start `tigerstyle-reviewer` and `numerics-verifier` in the same message, so they
 
 Do not pass on your own opinion of the change. Each reviewer forms its own.
 
+Both reviewers build and run in the same worktree and `target/` at once, so a file one of them changes there can make the other's runs fail. Each definition says never to change a file in it and to try patches only in a scratch worktree of its own, nested in `<wt>/.claude/worktrees/`. When you verify a finding (step 4) that rests on a failed run, repeat the run yourself in `<wt>` after both reviewers have finished, and run `git -C "<wt>" status --short` first: it must print nothing.
+
 Run `numerics-verifier` whenever any of these changed:
 - files under `crates/`;
 - reference data;
@@ -132,7 +134,13 @@ When the author has pushed fixes, run this skill again on the same PR. An author
 
 ## 7. Clean up
 
-Run this from the session's own checkout, with the same `<wt>` as in step 2. The ref is deleted only once the worktree is gone, so that a failed removal never leaves a registered worktree without its ref:
+First clear any scratch worktree a reviewer left behind (step 3), so that its registration does not outlive `<wt>`. Run this for each one that `git worktree list` shows under `<wt>/.claude/worktrees/`:
+
+```sh
+git worktree remove --force "<wt>/.claude/worktrees/<reviewer>-scratch"
+```
+
+Then run this from the session's own checkout, with the same `<wt>` as in step 2. The ref is deleted only once the worktree is gone, so that a failed removal never leaves a registered worktree without its ref:
 
 ```sh
 git worktree remove --force "<wt>" &&

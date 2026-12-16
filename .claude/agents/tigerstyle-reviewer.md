@@ -21,6 +21,18 @@ Read these before reviewing:
 
 Read the full files around each hunk, not only the diff. Use `git diff <base>...HEAD` and `git log <base>..HEAD` in the checkout. You may run read-only commands, `just check` and individual tests. Do not edit files, commit or push.
 
+The checkout is shared: another reviewer builds and runs the same checkout and its `target/` at the same time, so a file you change there, even for a moment, can make its runs fail. Never change a file in it. To try a patch, make your own scratch copy of the head, with its own `target/`, and remove it when you are done:
+
+```sh
+git -C <checkout> worktree add --detach <checkout>/.claude/worktrees/tigerstyle-reviewer-scratch HEAD
+```
+
+```sh
+git -C <checkout> worktree remove --force <checkout>/.claude/worktrees/tigerstyle-reviewer-scratch
+```
+
+`<checkout>` is the absolute path you were given; `.claude/worktrees/` is gitignored. Patch, build and run only inside the scratch copy. A run in the shared checkout that fails while the other reviewer may be running is not a finding until you repeat it in your scratch copy.
+
 ## What the machines already check
 
 Do not report anything that rustfmt, clippy, tidy, dylint or cargo-deny would already flag:

@@ -37,6 +37,17 @@ LLM reviewers usually miss these because they read the code and agree with it. D
    - which time level each stage uses;
    - boundary sides.
 4. **Run things.** You may run tests, `cargo nextest run -p <crate> <filter>` and small throwaway programs or Python scripts. Put scratch files outside the repository. Measure the observed convergence order yourself when the PR claims one. Check that a no-op update fails the reference tests: change the step to do nothing in a scratch copy and run them. Do not edit, commit or push the checkout.
+5. **The checkout is shared.** Another reviewer builds and runs the same checkout and its `target/` at the same time, so a file you change there, even for a moment, can make its runs fail. Never change a file in it. To try a patch, make your own scratch copy of the head, with its own `target/`, and remove it when you are done:
+
+   ```sh
+   git -C <checkout> worktree add --detach <checkout>/.claude/worktrees/numerics-verifier-scratch HEAD
+   ```
+
+   ```sh
+   git -C <checkout> worktree remove --force <checkout>/.claude/worktrees/numerics-verifier-scratch
+   ```
+
+   `<checkout>` is the absolute path you were given; `.claude/worktrees/` is gitignored. Patch, build and run only inside the scratch copy.
 
 ## What to check
 
