@@ -55,8 +55,9 @@ gathers its evidence is a policy change, so this ADR decides it.
    (ADR-0022, point 4). If a shared run ever makes a case report something else, it fails
    hard as a finding, and is fixed then (ADR-20261204-1959).
 4. **`cargo xtask dylint` passes `--keep-going`.** Without it, cargo starts no new target once
-   one has failed, and a UI case fails by design: its lints deny. In a shared run most cases
-   would then not be compiled, and which ones would depend on the order of the jobs. The flag
+   one has failed, and most UI cases fail by design: their lints deny, and 42 of the 53 on
+   54fed7a report an error. In a shared run most cases would then not be compiled, and which
+   ones would depend on the order of the jobs. The flag
    selects no other target and changes no diagnostic. With it, `just dylint` on code with errors
    checks every target and reports every error, instead of stopping at the first. A head that
    drops it fails end to end, with a finding at each case it no longer reports, which says that
@@ -73,8 +74,9 @@ gathers its evidence is a policy change, so this ADR decides it.
 
 ## Enforcement
 
-- Points 1 and 2: `shared_runs`, `observe`, `Dylint::run`, `cases_step`, `run_problem` and
-  `judge_dylint` in `xtask/src/ratchet/lint.rs`; `plan` is unchanged. Tests:
+- Points 1 and 2: `drawn_plantings`, `shared_runs`, `observe`, `Dylint::run`, `cases_step`,
+  `judge_plantings`, `run_problem` and `judge_dylint` in `xtask/src/ratchet/lint.rs`; `plan` is
+  unchanged. Tests:
   `plantings_share_a_run_unless_they_clash` and
   `a_shared_run_judges_each_planting_at_its_own_path` in `lint.rs`, and
   `the_judge_checks_the_plantings_each_dylint_run_covers` in `xtask/tests/ratchet.rs`, which
@@ -86,8 +88,8 @@ gathers its evidence is a policy change, so this ADR decides it.
 - Point 4: `arguments` in `xtask/src/dylint.rs`, pinned word for word by
   `the_lints_skip_only_taskui`. The fake cargo of `xtask/tests/ratchet.rs` stops after the
   first file it reports on unless `--keep-going` is given, as cargo does. With the flag taken
-  out of `arguments`, 16 of the 55 tests there fail, every one that judges the lint cases end
-  to end.
+  out of `arguments`, 16 of the 55 tests there that run by default fail: those that expect the
+  head's `xtask dylint` to report both the case and the probe.
 
 ## Consequences
 
