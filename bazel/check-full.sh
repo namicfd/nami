@@ -8,7 +8,8 @@
 #    tidy's three parts, cargo deny's two graphs, and every test and doctest;
 # 2. `just dylint`: the dylint library on the workspace's targets, on the nightly, and clippy
 #    on the dylint library and its test code (//lints:clippy), the part of `just clippy` that
-#    needs the nightly;
+#    needs the nightly, with the lints of its `[lints.clippy]` table on its UI cases
+#    (//lints:ui_clippy);
 # 3. `just test-checked`: every test again in the release-checked profile.
 #
 # Each part reports its own failures; the script runs all three and fails if any failed. The

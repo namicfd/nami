@@ -19,7 +19,7 @@ manifest="$2"
 config="$3"
 shift 3
 
-# The lints of the table, one `name = "level"` line each, every one denied. A finding ends in
+# The lints of the table, one `name = "level"` line each, every one denied. Every finding has
 # a help line that links the lint's documentation, `index.html#<name>`.
 lints=()
 links=()

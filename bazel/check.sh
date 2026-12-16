@@ -6,7 +6,8 @@
 # 2. `bazel build --config=dylint`: the dylint library on the workspace's targets, as
 #    `just dylint` (taskui left out: gpui does not build on the nightly), and clippy on the
 #    dylint library and its test code (//lints:clippy), the part of `just clippy` that needs
-#    the nightly, with the lints of its `[lints.clippy]` table on its UI cases (//lints:ui_clippy).
+#    the nightly, with the lints of its `[lints.clippy]` table on its UI cases
+#    (//lints:ui_clippy).
 #
 # Every result is cached by its inputs, so a tree that already passed, by this script or by any
 # `bazel test` with the same config, passes again in seconds. The Claude Code stop hook runs this
