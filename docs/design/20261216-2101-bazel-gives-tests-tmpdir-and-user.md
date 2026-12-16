@@ -31,9 +31,10 @@ the comment against Bazel for this ADR found two variables, not one:
   the test, whatever the client's `USER` is. Its value is the host's, but it is no variable of
   the host's environment.
 
-No rule, flag or script of the checkout sets either, so the guard of ADR-20261207-0215 has
-nothing to read. The texts are incomplete, not looser: no rule rests on them. An ADR on `main`
-is not edited (ADR-20261129-1613, point 3), so this one amends them.
+No rule, flag or script of the checkout passes either through, or sets either for a crate's
+test, so the guard of ADR-20261207-0215 has nothing to read. The texts are incomplete, not
+looser: no rule rests on them. An ADR on `main` is not edited (ADR-20261129-1613, point 3), so
+this one amends them.
 
 ## Decision
 
@@ -57,9 +58,11 @@ This ADR changes no rule.
      `PATH` and keeps the rest. Several of them create their files below `TMPDIR`, through
      `env::temp_dir()`, and one sizes a path by it (#929). No code of the workspace reads
      `USER`;
-   - not a doc example: rules_rust's runner starts rustdoc's process wrapper with `env -`,
-     passing only Bazel's `TEST_*` and `RUNFILES_*` variables beside fixed values of its own
-     (`bazel/README.md`, on taskui's doc test);
+   - not a doc example: rules_rust 0.75.0's runner starts rustdoc's process wrapper with
+     `env -`, passing Bazel's `TEST_*` and `RUNFILES_*` variables, `TMPDIR`, `TMP` and `TEMP`
+     set to `TEST_TMPDIR`, and fixed values of its own
+     (`rust/private/rustdoc/rustdoc_test_writer.rs`). So a doc example gets Bazel's
+     `TEST_TMPDIR` as its `TMPDIR`, not the client's;
    - not xtask's tests, the checkout tests or cargo deny: `bazel/xtask_test.sh`,
      `bazel/checkout_test.sh` and `bazel/deny/deny_test.sh` start them with `env -i` and the
      environment of `bazel/hermetic.sh`, which holds no `USER`, and either a `TMPDIR` below the
@@ -92,7 +95,8 @@ This ADR changes nothing else in ADR-20261204-1907's point 6 or in ADR-20261207-
 ## Enforcement
 
 None new: this ADR changes no rule. `no_test_reads_the_host_environment` reads the checkout's
-text, which sets neither variable; review holds these texts against `bazel/crate_test.sh`, the
+text, in which nothing passes either variable through or sets either for a crate's test; review
+holds these texts against `bazel/crate_test.sh`, the
 other wrappers and the Bazel of `.bazelversion`.
 
 ## Consequences
@@ -122,16 +126,20 @@ other wrappers and the Bazel of `.bazelversion`.
   `PosixLocalEnvProvider`, which holds the client's environment and the strings `TMPDIR` and
   `/tmp`, and which `LinuxSandboxedSpawnRunner` and `ProcessWrapperSandboxedSpawnRunner` use.
 - A throwaway `sh_test` that printed its environment, run on a Linux host under the
-  processwrapper sandbox and never committed. With the client's `USER=bogus867`, and under CI's
-  `env -i` list after a restart of the server, it saw `USER` as the account's name. With the
-  client's `TMPDIR` set to a probe directory, after a restart, it saw that directory, and with
-  `TMPDIR` unset, `/tmp`. Bazel's execution log of the runs (`--execution_log_json_file`) lists
-  the test action's environment without `USER` or `TMPDIR`, and holds neither `bogus867` nor
-  the probe directory.
+  processwrapper sandbox and never committed. It saw `USER` as the account's name with the
+  client's `USER=bogus867`, and under a CI-like `env -i` with only `PATH`, `HOME`, `LANG` and
+  `NAMI_BAZEL_JOBS`, after a restart of the server. With the client's `TMPDIR` set to a probe
+  directory it saw that directory, also after a restart, and with `TMPDIR` unset, `/tmp`.
+  Bazel's execution logs (`--execution_log_json_file`) of the `USER=bogus867` run and of the
+  first probe run list the test action's environment without `USER` or `TMPDIR`, and hold
+  neither `bogus867` nor the probe directory.
 - `env::temp_dir()` in `crates/solver/tests/faults.rs`, `restart.rs` and `commands.rs`,
   `crates/solver/src/output.rs`, `task-model/src/plan.rs`, `task-model/tests/claims_git.rs` and
   `xtask/agent-token/tests/agent_token.rs`; no `"USER"` in `crates/`, `apps/`, `task-model/` or
   `xtask/agent-token/`.
+- rules_rust 0.75.0's `rust/private/rustdoc/rustdoc_test_writer.rs`, whose runner adds
+  `TMPDIR`, `TMP` and `TEMP` set to `TEST_TMPDIR` to the `TEST_*` and `RUNFILES_*` variables
+  before its `exec env -`.
 - `bazel/hermetic.sh`'s `hermetic_tools_env`, `hermetic_base_env` and
   `hermetic_test_variables`, and the `env -i` of `bazel/xtask_test.sh`,
   `bazel/checkout_test.sh` and `bazel/deny/deny_test.sh`.
