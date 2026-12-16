@@ -19,9 +19,10 @@ exact Riemann solution and the Rankine–Hugoniot speeds. M1 adds:
 - the combinations that the configuration can select, each run against its row, and an example
   problem with its canonical problems in the determinism hash.
 
-M1 reuses M0b's PLM, limiters, HLLE and SSP Runge–Kutta integrators unchanged: they are generic
-over the system (ADR-0037). It stays 1D along x, y or z, on one Cartesian block with periodic
-boundaries (open question 2).
+M1 reuses M0b's PLM, limiters, HLLE flux and SSP Runge–Kutta integrators unchanged: they are
+generic over the system (ADR-0037). Only the checks on the fan, which HLLE shares with M0's
+LLF, gain the signed range (`m1-signed-speeds`). It stays 1D along x, y or z, on one Cartesian
+block with periodic boundaries (open question 2).
 
 **Out of scope:**
 
@@ -165,10 +166,14 @@ What the checks against the exact solution test (`m1-reference-exact`), for ever
   ceilings are measured from `reference`'s own PLM control for Burgers, which ADR-20261215-2128
   allows for any order-2 ceiling without a derivation. Its rule 6 (δ = 0.2 for minmod) applies
   to Burgers' minmod rows too. Three of its rules need saying for Burgers:
-  - **One ceiling per row** (rule 1: "the row's scheme"). On advection LLF, HLLE and the exact
-    flux are all upwind, so one ceiling per limiter and integrator served. On Burgers they give
-    different errors, so each order-2 row gets its own: per limiter, Riemann solver and
-    integrator, 18 under open question 1's option (a).
+  - **One ceiling per row** (rule 1: "the row's scheme"): per limiter, Riemann solver and
+    integrator, 18 under open question 1's option (a), each from the control with that row's
+    flux. On advection LLF and HLLE give the same flux, so M0b's six, one per limiter and
+    integrator, serve both. On the smooth problem u has one sign everywhere, so HLLE and the
+    exact flux both give the upwind flux (½u_L² for u > 0, ½u_R² for u < 0), and LLF differs
+    from it by −¼|Δu|Δu, O(Δx⁴) at PLM's face jumps of O(Δx²). The three share the leading
+    error, but LLF's differs one order higher, which can move a rounded ceiling, so a ceiling
+    pooled over the fluxes would read rule 1 only to leading order.
   - **The anchor** (rule 3) holds only where the scheme has a relative with a derived leading
     term. The Burgers controls reuse `checks::plm`'s slope and stage code with a Burgers flux,
     so advection's Fromm anchor still covers that shared code. The Burgers fluxes themselves
@@ -341,10 +346,12 @@ a doc comment that derives its claims:
   a Courant number of their own, derived like `COURANT_NUMBER`.
 
 The rows fix the names the solver uses: `Burgers` for the system and `exact` for the exact
-solver; the rest are M0b's. `every_m0b_component_has_a_row` asserts 14 rows, all of them
-advection, and `a_combination_without_a_row_fails` uses `Burgers` as a system with no row. Both
-change: an integer literal and an element of an array. The PR asks the code owner for
-`changes-tests` only if `cargo xtask test-integrity` reports them.
+solver; the rest are M0b's. Two existing tests change. `every_m0b_component_has_a_row` asserts,
+over the whole table, 14 rows, 4 uses of each limiter, 7 of HLLE, 6 of each SSP integrator and
+that every row is advection: it comes to count the advection rows only, so its numbers stay and
+its advection assertion holds. `a_combination_without_a_row_fails` uses `Burgers` as a system
+with no row: that element of its array becomes a system that no row names. The PR asks the
+code owner for `changes-tests` only if `cargo xtask test-integrity` reports these edits.
 
 ### m1-signed-speeds
 
