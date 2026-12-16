@@ -237,7 +237,8 @@ struct Settings {
     direction: Direction,
     /// The cell length along the active axis.
     spacing: f64,
-    /// The Courant number ν, in (0, 1].
+    /// The Courant number ν, in (0, 1] and at most the combination's
+    /// [`Combination::COURANT_MAX`].
     courant: f64,
     /// The end time, positive and finite.
     end: f64,
@@ -346,7 +347,8 @@ impl<P: Problem> Solver<P> {
     ///
     /// An [`InitError`] that names the key, for a value that the run cannot use: a mesh with no
     /// active axis or more than one, an active axis with fewer cells than the ghost width, a
-    /// block too large to count in `u32`, an end time that is not positive or that needs more
+    /// block too large to count in `u32`, a Courant number above the combination's
+    /// [`Combination::COURANT_MAX`], an end time that is not positive or that needs more
     /// than [`STEPS_MAX`] steps, a budget below one block, an output directory that is empty or
     /// too long, or a time step that is not a positive finite number. The problem's own refusal
     /// of a parameter or setting, from [`Problem::parameters`], as it returned it. And one that
@@ -704,6 +706,21 @@ pub fn schema_holds_solver_keys(schema: &[Key]) -> bool {
 fn settings_read<C: Combination>(config: &Config) -> Result<Settings, InitError> {
     let (interior, direction, cells) = mesh_read::<C>(config)?;
     let courant = config.float(KEY_COURANT.name);
+    let limit = const {
+        assert!(
+            C::COURANT_MAX > 0.0 && C::COURANT_MAX <= 1.0,
+            "a combination's Courant limit lies in (0, 1], the values time.courant may take",
+        );
+        C::COURANT_MAX
+    };
+    if courant > limit {
+        return Err(configuration_error(format!(
+            "{key} = {courant} is above {limit}, the largest Courant number of the run's \
+             combination of reconstruction, Riemann solver and integrator; set {key} to at most \
+             {limit}",
+            key = KEY_COURANT.name,
+        )));
+    }
     let end = config.float(KEY_END.name);
     if end <= 0.0 {
         return Err(configuration_error(format!(
@@ -1389,7 +1406,13 @@ mod tests {
         StepReason, interior_of, interior_of_mut, interior_rows, scatter, schema_holds_solver_keys,
     };
     use crate::config::{Config, Input, Key, Kind};
-    use crate::problem::{AdvectionDonorCellLlf, Combination, Problem};
+    use crate::problem::{
+        AdvectionDonorCellHlle, AdvectionDonorCellLlf, AdvectionPlmMcHlleSspRk2,
+        AdvectionPlmMcHlleSspRk3, AdvectionPlmMcLlfSspRk2, AdvectionPlmMcLlfSspRk3,
+        AdvectionPlmMinmodHlleSspRk2, AdvectionPlmMinmodHlleSspRk3, AdvectionPlmMinmodLlfSspRk2,
+        AdvectionPlmMinmodLlfSspRk3, AdvectionPlmVanLeerHlleSspRk2, AdvectionPlmVanLeerHlleSspRk3,
+        AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, Combination, Problem,
+    };
 
     /// The velocity along x.
     const KEY_VELOCITY_X: Key =
@@ -1484,6 +1507,8 @@ mod tests {
         type Riemann = LocalLaxFriedrichs;
         type System = Advection;
 
+        /// M0's: the stencil is never run.
+        const COURANT_MAX: f64 = 1.0;
         const INTEGRATOR: Table = FORWARD_EULER;
     }
 
@@ -1522,6 +1547,8 @@ mod tests {
         type Riemann = LocalLaxFriedrichs;
         type System = Advection;
 
+        /// M0's: SSP-RK2's SSP coefficient is 1, so it keeps forward Euler's limit.
+        const COURANT_MAX: f64 = 1.0;
         const INTEGRATOR: Table = SSPRK2;
     }
 
@@ -1838,6 +1865,8 @@ mod tests {
         type Riemann = FlagsLargeStates;
         type System = Advection;
 
+        /// M0's: the flux is LLF's.
+        const COURANT_MAX: f64 = 1.0;
         const INTEGRATOR: Table = FORWARD_EULER;
     }
 
@@ -1996,6 +2025,64 @@ mod tests {
             &*error.message,
             "mesh.cells_y = 2 is below the ghost width 3 of the reconstruction; use at least 3 \
              cells",
+        );
+    }
+
+    /// Asserts that `C`'s [`Combination::COURANT_MAX`] is `limit`, that init accepts ν = `limit`
+    /// and, below 1, that it refuses the next double above, the smallest value that the limit
+    /// must refuse, with a message that names `time.courant` and the limit. Above 1 the
+    /// configuration's kind refuses ν before init sees it.
+    fn assert_courant_limit<C: Combination<System = Advection>>(limit: f64) {
+        assert_eq!(C::COURANT_MAX.to_bits(), limit.to_bits(), "the combination's limit is {limit}");
+        let run =
+            Run { direction: Direction::AlongX, cells: 8, speed: 1.0, courant: limit, end: 1.0 };
+        let averages = varied(8);
+        let accepted = init_with::<C>(run, &averages, &[]);
+        assert!(accepted.is_ok(), "ν = {limit} is accepted: {:?}", accepted.err());
+        if limit < 1.0 {
+            let above = limit.next_up();
+            let refused = init_with::<C>(Run { courant: above, ..run }, &averages, &[]);
+            let error = refused.expect_err("a Courant number above the limit is refused");
+            assert_eq!(error.reason, InitReason::Configuration, "{}", error.message);
+            let start = format!("time.courant = {above} is above {limit}, ");
+            assert!(error.message.starts_with(&start), "{}", error.message);
+            let end = format!("; set time.courant to at most {limit}");
+            assert!(error.message.ends_with(&end), "{}", error.message);
+        }
+    }
+
+    // Goal: init refuses a Courant number above the combination's limit with a message that
+    // names `time.courant` and the limit, and accepts the limit itself: ½ for every M0b PLM
+    // combination, which is TVD for ν ≤ ½, and 1 for donor cell under forward Euler, which is
+    // monotone for ν ≤ 1 (the M0b plan, Numerics). Method: `assert_courant_limit` on every
+    // combination of `crate::problem`, at ν = its limit and the next double above, and the full
+    // message once.
+    #[test]
+    fn a_courant_number_above_the_combinations_limit_is_refused() {
+        assert_courant_limit::<AdvectionDonorCellLlf>(1.0);
+        assert_courant_limit::<AdvectionDonorCellHlle>(1.0);
+        assert_courant_limit::<AdvectionPlmMinmodLlfSspRk2>(0.5);
+        assert_courant_limit::<AdvectionPlmMinmodLlfSspRk3>(0.5);
+        assert_courant_limit::<AdvectionPlmMinmodHlleSspRk2>(0.5);
+        assert_courant_limit::<AdvectionPlmMinmodHlleSspRk3>(0.5);
+        assert_courant_limit::<AdvectionPlmVanLeerLlfSspRk2>(0.5);
+        assert_courant_limit::<AdvectionPlmVanLeerLlfSspRk3>(0.5);
+        assert_courant_limit::<AdvectionPlmVanLeerHlleSspRk2>(0.5);
+        assert_courant_limit::<AdvectionPlmVanLeerHlleSspRk3>(0.5);
+        assert_courant_limit::<AdvectionPlmMcLlfSspRk2>(0.5);
+        assert_courant_limit::<AdvectionPlmMcLlfSspRk3>(0.5);
+        assert_courant_limit::<AdvectionPlmMcHlleSspRk2>(0.5);
+        assert_courant_limit::<AdvectionPlmMcHlleSspRk3>(0.5);
+
+        let run =
+            Run { direction: Direction::AlongX, cells: 8, speed: 1.0, courant: 0.6, end: 1.0 };
+        let refused = init_with::<AdvectionPlmMcHlleSspRk3>(run, &varied(8), &[]);
+        let error = refused.expect_err("PLM refuses ν = 0.6");
+        assert_eq!(
+            &*error.message,
+            "time.courant = 0.6 is above 0.5, the largest Courant number of the run's \
+             combination of reconstruction, Riemann solver and integrator; set time.courant to \
+             at most 0.5",
         );
     }
 
@@ -2299,6 +2386,8 @@ mod tests {
         type Riemann = LocalLaxFriedrichs;
         type System = Advection;
 
+        /// M0's: the test takes three steps and claims no stability.
+        const COURANT_MAX: f64 = 1.0;
         const INTEGRATOR: Table = FORWARD_EULER;
     }
 
