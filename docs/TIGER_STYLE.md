@@ -266,12 +266,12 @@ multiply the bug-finding power of fuzzing and seeded simulation.
     `[tidy:extern-crate-std]`
   - Elsewhere, `Solver::init()` sizes every field, ghost layer, scratch row and output buffer
     once. `[review]`
-  - The time loop allocates nothing. `[planned:alloc-after-init]`
+  - The time loop allocates nothing. `[review]`
 - **Storage that must not grow is `Box<[T]>`, not `Vec<T>`.** A boxed slice has no `push`, so the
   type itself documents and enforces the fixed size. `[tidy:vec-field]`
 - **No hidden allocation in the data plane.** That means no `collect()`, `clone()` of buffers,
   `format!` or `to_string()` after init. Formatting for output happens in the control plane, into
-  preallocated buffers. `[review]` `[planned:alloc-after-init]`
+  preallocated buffers. `[review]`
 
 ### Scope and size
 
