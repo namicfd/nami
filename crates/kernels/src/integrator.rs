@@ -293,11 +293,21 @@ mod tests {
         }
     }
 
-    /// Runs `table` for one step of `drive.step` on du/dt = λu, λ = `drive.rate`, as a driver
+    /// A linear rate of change du/dt = λu and the step to integrate it over, named at the call
+    /// site.
+    #[derive(Clone, Copy)]
+    struct LinearRate {
+        /// The factor λ in du/dt = λu.
+        lambda: f64,
+        /// The step Δt.
+        step: f64,
+    }
+
+    /// Runs `table` for one step of `drive.step` on du/dt = λu, λ = `drive.lambda`, as a driver
     /// would: L(S1) = λ S1 is evaluated before each stage's combination, and β Δt L(S1) is added
     /// after it. Returns S1.
-    fn integrate_linear_rate(table: &Table, state: &[f64], drive: ConstantRate) -> Vec<f64> {
-        let ConstantRate { rate, step } = drive;
+    fn integrate_linear_rate(table: &Table, state: &[f64], drive: LinearRate) -> Vec<f64> {
+        let LinearRate { lambda: rate, step } = drive;
         let mut current = state.to_vec();
         let mut accumulated = vec![0.0; state.len()];
         let initial = state.to_vec();
@@ -347,7 +357,7 @@ mod tests {
         let state = [1.0, -3.0, 0.375, 1.0e3];
         let step = 0.25;
         for rate in [-2.0, -0.5, 1.0] {
-            let drive = ConstantRate { rate, step };
+            let drive = LinearRate { lambda: rate, step };
             let lambda_dt = rate * step;
             // The first stage of both tables, u⁽¹⁾ = u⁰ + Δt λu⁰.
             let forward_euler = |start: f64| start + step * (rate * start);
@@ -379,6 +389,29 @@ mod tests {
                 bits(&rk3),
                 "{lambda_dt}"
             );
+        }
+    }
+
+    // Goal: SSP-RK3's step carries the cubic term z³/6 of its stability polynomial, checked
+    // against the expanded polynomial and not the table's own literals. ⅓ and ⅔ round, so the
+    // step and the polynomial 1 + z(1 + z(½ + z/6)), each evaluated in doubles, may differ in
+    // the last bit: the step must be the polynomial's double or one of its two neighbours. A
+    // cubic coefficient off by at least 1/12, such as z³/4, or a missing cubic term moves the
+    // result by at least |z³ u⁰|/12, which for these data is more than 10⁹ ulp.
+    #[test]
+    fn ssp_rk3_step_is_within_one_ulp_of_its_expanded_polynomial() {
+        let state = [1.0, -3.0, 0.375, 1.0e3];
+        let step = 0.25;
+        for lambda in [-2.0, -0.5, 1.0] {
+            let lambda_dt = lambda * step;
+            let polynomial = 1.0 + lambda_dt * (1.0 + lambda_dt * (0.5 + lambda_dt / 6.0));
+            let integrated = integrate_linear_rate(&SSP_RK3, &state, LinearRate { lambda, step });
+            for (&start, &value) in state.iter().zip(&integrated) {
+                let expected = start * polynomial;
+                let neighbours = [expected.next_down(), expected, expected.next_up()];
+                let within = neighbours.map(f64::to_bits).contains(&value.to_bits());
+                assert!(within, "z = {lambda_dt}, u⁰ = {start}: {value} is not {expected} ± 1 ulp");
+            }
         }
     }
 
