@@ -42,13 +42,13 @@ shift 3
 lints=()
 links=()
 table="$(sed -n '/^\[lints\.clippy\]$/,/^\[/{/^\[/d;/^#/d;/^$/d;p}' "$manifest")"
+[[ -n "$table" ]] || fail "$manifest has no [lints.clippy] table to run on the UI cases"
 while IFS= read -r line; do
   [[ "$line" =~ ^([a-z_]+)\ =\ \"[a-z-]+\"$ ]] ||
     fail "$manifest: \`$line\` in [lints.clippy] is not \`name = \"level\"\`, the form read here"
   lints+=("-D" "clippy::${BASH_REMATCH[1]}")
   links+=("-e" "rust-clippy/master/index.html#${BASH_REMATCH[1]}\$")
 done <<<"$table"
-[[ -n "$table" ]] || fail "$manifest has no [lints.clippy] table to run on the UI cases"
 
 conf_dir="$(dirname -- "$config")"
 sysroot="$(dirname -- "$(dirname -- "$driver")")"
