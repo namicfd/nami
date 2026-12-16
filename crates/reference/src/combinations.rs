@@ -124,9 +124,10 @@ const DONOR_CELL_HLLE_ROW: Row = Row {
 /// - **Formal order 2.** Away from the extrema of smooth data each limiter's slope is u′ Δx +
 ///   O(Δx²), and PLM with such a slope is second order in space (van Leer 1979; FVM §6.8–6.12).
 ///   SSP-RK2 and SSP-RK3 are second and third order in time (Shu and Osher 1988), and the step is
-///   Δt = ν Δx / |a|, so the scheme is second order. Every limiter clips the slope near the
-///   extrema, which lowers the observed order a little. That is why minmod's rows may fall short of
-///   2 by δ = 0.2 on the finest pair, and the others by δ = 0.1 (ADR-20261215-2128, rule 6).
+///   Δt = ν Δx / |a|, so the scheme is second order. MC and van Leer clip the slope only near the
+///   extrema, and their rows may fall short of 2 by δ = 0.1 on the finest pair. Minmod's slope is
+///   one of the one-sided differences over the whole profile, and its observed order approaches 2
+///   slowly, so its rows may fall short by δ = 0.2 (ADR-20261215-2128, rule 6).
 /// - **Not monotone.** A monotone scheme is at most first order (Harten, Hyman and Lax 1976).
 /// - **TVD for ν ≤ ½.** Each limiter lies in Sweby's TVD region, 0 ≤ φ(r) ≤ 2 and 0 ≤ φ(r)/r ≤ 2
 ///   (Sweby 1984), so the incremental coefficient of Harten's lemma of one forward-Euler step lies
