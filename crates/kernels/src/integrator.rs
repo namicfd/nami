@@ -104,8 +104,74 @@ pub const FORWARD_EULER: Table = Table::new(
     }],
 );
 
+/// The first stage of both SSP tables: a forward-Euler step, u⁽¹⁾ = u⁰ + Δt L(u⁰).
+const SSP_FIRST_STAGE: Stage =
+    Stage { delta: 0.0, gamma_current: 1.0, gamma_accumulated: 0.0, gamma_initial: 0.0, beta: 1.0 };
+
+/// SSP-RK2: two stages, second order, SSP coefficient 1.
+///
+/// The optimal two-stage strong-stability-preserving Runge–Kutta method (Shu & Osher 1988,
+/// J. Comput. Phys. 77, 439; Gottlieb & Shu 1998, Math. Comp. 67, 73). Its Shu–Osher form is
+///
+/// ```text
+/// u⁽¹⁾ = u⁰ + Δt L(u⁰)
+/// uⁿ⁺¹ = ½ u⁰ + ½ u⁽¹⁾ + ½ Δt L(u⁽¹⁾)
+/// ```
+///
+/// In the 3S* form S3 holds u⁰ and S1 the latest stage value, so each stage is γ1 = the weight
+/// of the latest stage value, γ3 = the weight of u⁰ and β = the weight of Δt L. S2 is not used:
+/// δ = 0 keeps it at +0, and γ2 = 0. Its stability polynomial is 1 + z + z²/2, z = λΔt.
+pub const SSP_RK2: Table = Table::new(
+    "SSP-RK2",
+    &[
+        SSP_FIRST_STAGE,
+        Stage {
+            delta: 0.0,
+            gamma_current: 0.5,
+            gamma_accumulated: 0.0,
+            gamma_initial: 0.5,
+            beta: 0.5,
+        },
+    ],
+);
+
+/// SSP-RK3: three stages, third order, SSP coefficient 1.
+///
+/// The optimal three-stage strong-stability-preserving Runge–Kutta method (Shu & Osher 1988,
+/// J. Comput. Phys. 77, 439; Gottlieb & Shu 1998, Math. Comp. 67, 73). Its Shu–Osher form is
+///
+/// ```text
+/// u⁽¹⁾ = u⁰ + Δt L(u⁰)
+/// u⁽²⁾ = ¾ u⁰ + ¼ u⁽¹⁾ + ¼ Δt L(u⁽¹⁾)
+/// uⁿ⁺¹ = ⅓ u⁰ + ⅔ u⁽²⁾ + ⅔ Δt L(u⁽²⁾)
+/// ```
+///
+/// mapped to the 3S* form as [`SSP_RK2`] is: γ1 is the weight of the latest stage value, γ3 that
+/// of u⁰, β that of Δt L, and S2 is not used. ⅓ and ⅔ are the nearest doubles. Its stability
+/// polynomial is 1 + z + z²/2 + z³/6, z = λΔt.
+pub const SSP_RK3: Table = Table::new(
+    "SSP-RK3",
+    &[
+        SSP_FIRST_STAGE,
+        Stage {
+            delta: 0.0,
+            gamma_current: 0.25,
+            gamma_accumulated: 0.0,
+            gamma_initial: 0.75,
+            beta: 0.25,
+        },
+        Stage {
+            delta: 0.0,
+            gamma_current: 2.0 / 3.0,
+            gamma_accumulated: 0.0,
+            gamma_initial: 1.0 / 3.0,
+            beta: 2.0 / 3.0,
+        },
+    ],
+);
+
 /// Every table nami supports, so that tests can run each one (ADR-0037, point 5).
-pub const TABLES: [Table; 1] = [FORWARD_EULER];
+pub const TABLES: [Table; 3] = [FORWARD_EULER, SSP_RK2, SSP_RK3];
 
 /// Combines the registers on one row for `stage`: S2 ← S2 + δ S1, then
 /// S1 ← γ1 S1 + γ2 S2 + γ3 S3, with the new S2.
@@ -137,7 +203,7 @@ pub fn combine_registers(
 
 #[cfg(test)]
 mod tests {
-    use super::{FORWARD_EULER, Stage, TABLES, Table, combine_registers};
+    use super::{FORWARD_EULER, SSP_RK2, SSP_RK3, Stage, TABLES, Table, combine_registers};
 
     /// A stage whose coefficients are powers of two, so that every operation is exact.
     const DYADIC: Stage = Stage {
@@ -225,6 +291,137 @@ mod tests {
             let integrated = integrate_constant_rate(table, &state, ConstantRate { rate, step });
             assert_eq!(bits(&integrated), bits(&expected), "{}", table.name());
         }
+    }
+
+    /// A linear rate of change du/dt = λu and the step to integrate it over, named at the call
+    /// site.
+    #[derive(Clone, Copy)]
+    struct LinearRate {
+        /// The factor λ in du/dt = λu.
+        lambda: f64,
+        /// The step Δt.
+        step: f64,
+    }
+
+    /// Runs `table` for one step of `drive.step` on du/dt = λu, λ = `drive.lambda`, as a driver
+    /// would: L(S1) = λ S1 is evaluated before each stage's combination, and β Δt L(S1) is added
+    /// after it. Returns S1.
+    fn integrate_linear_rate(table: &Table, state: &[f64], drive: LinearRate) -> Vec<f64> {
+        let LinearRate { lambda: rate, step } = drive;
+        let mut current = state.to_vec();
+        let mut accumulated = vec![0.0; state.len()];
+        let initial = state.to_vec();
+        for stage in table.stages() {
+            let derivatives: Vec<f64> = current.iter().map(|value| rate * value).collect();
+            combine_registers(stage, &mut current, &mut accumulated, &initial);
+            for (value, derivative) in current.iter_mut().zip(&derivatives) {
+                *value += stage.beta * step * derivative;
+            }
+        }
+        current
+    }
+
+    /// The stage coefficients as (γ1, γ3, β), for tables that leave S2 unused.
+    fn stage_weights(table: &Table) -> Vec<[u64; 3]> {
+        for stage in table.stages() {
+            assert_eq!(stage.delta.to_bits(), 0.0_f64.to_bits(), "{}: δ = +0", table.name());
+            let gamma_accumulated = stage.gamma_accumulated.to_bits();
+            assert_eq!(gamma_accumulated, 0.0_f64.to_bits(), "{}: γ2 = +0", table.name());
+        }
+        let weights = |stage: &Stage| [stage.gamma_current, stage.gamma_initial, stage.beta];
+        table.stages().iter().map(|stage| weights(stage).map(f64::to_bits)).collect()
+    }
+
+    // Goal: the SSP tables carry the Shu–Osher coefficients of their doc comments, in the slots
+    // the 3S* mapping names: γ1 for the latest stage value, γ3 for u⁰, β for Δt L, and S2 unused.
+    #[test]
+    fn ssp_tables_have_the_shu_osher_coefficients() {
+        assert_eq!(SSP_RK2.name(), "SSP-RK2");
+        assert_eq!(SSP_RK3.name(), "SSP-RK3");
+        let rk2 = [[1.0, 0.0, 1.0], [0.5, 0.5, 0.5]];
+        let rk3 = [[1.0, 0.0, 1.0], [0.25, 0.75, 0.25], [2.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0]];
+        let to_bits = |rows: &[[f64; 3]]| -> Vec<[u64; 3]> {
+            rows.iter().map(|row| row.map(f64::to_bits)).collect()
+        };
+        assert_eq!(stage_weights(&SSP_RK2), to_bits(&rk2));
+        assert_eq!(stage_weights(&SSP_RK3), to_bits(&rk3));
+    }
+
+    // Goal: on du/dt = λu, one step of each SSP table is its stability polynomial in z = λΔt,
+    // written in the nested Shu–Osher form and evaluated in the step's operation order, bit for
+    // bit. λΔt and the data are dyadic, so SSP-RK2's step is exact and also equals the expanded
+    // 1 + z + z²/2. SSP-RK3's ⅓ and ⅔ round, so only the nested form is compared; expanded, it
+    // is 1 + z + z²/2 + z³/6.
+    #[test]
+    fn ssp_tables_reproduce_their_stability_polynomials() {
+        let state = [1.0, -3.0, 0.375, 1.0e3];
+        let step = 0.25;
+        for rate in [-2.0, -0.5, 1.0] {
+            let drive = LinearRate { lambda: rate, step };
+            let lambda_dt = rate * step;
+            // The first stage of both tables, u⁽¹⁾ = u⁰ + Δt λu⁰.
+            let forward_euler = |start: f64| start + step * (rate * start);
+            let rk2: Vec<f64> = state
+                .iter()
+                .map(|&start| {
+                    let first = forward_euler(start);
+                    0.5 * first + 0.5 * start + 0.5 * step * (rate * first)
+                })
+                .collect();
+            let polynomial = 1.0 + lambda_dt + lambda_dt * lambda_dt / 2.0;
+            let expanded: Vec<f64> = state.iter().map(|start| start * polynomial).collect();
+            let rk3: Vec<f64> = state
+                .iter()
+                .map(|&start| {
+                    let first = forward_euler(start);
+                    let second = 0.25 * first + 0.75 * start + 0.25 * step * (rate * first);
+                    2.0 / 3.0 * second + 1.0 / 3.0 * start + 2.0 / 3.0 * step * (rate * second)
+                })
+                .collect();
+            assert_eq!(
+                bits(&integrate_linear_rate(&SSP_RK2, &state, drive)),
+                bits(&rk2),
+                "{lambda_dt}"
+            );
+            assert_eq!(bits(&rk2), bits(&expanded), "SSP-RK2 is exact for z = {lambda_dt}");
+            assert_eq!(
+                bits(&integrate_linear_rate(&SSP_RK3, &state, drive)),
+                bits(&rk3),
+                "{lambda_dt}"
+            );
+        }
+    }
+
+    // Goal: SSP-RK3's step carries the cubic term z³/6 of its stability polynomial, checked
+    // against the expanded polynomial and not the table's own literals. ⅓ and ⅔ round, so the
+    // step and the polynomial 1 + z(1 + z(½ + z/6)), each evaluated in doubles, may differ in
+    // the last bit: the step must be the polynomial's double or one of its two neighbours. A
+    // cubic coefficient off by at least 1/12, such as z³/4, or a missing cubic term moves the
+    // result by at least |z³ u⁰|/12, which for these data is more than 10⁹ ulp.
+    #[test]
+    fn ssp_rk3_step_is_within_one_ulp_of_its_expanded_polynomial() {
+        let state = [1.0, -3.0, 0.375, 1.0e3];
+        let step = 0.25;
+        for lambda in [-2.0, -0.5, 1.0] {
+            let lambda_dt = lambda * step;
+            let polynomial = 1.0 + lambda_dt * (1.0 + lambda_dt * (0.5 + lambda_dt / 6.0));
+            let integrated = integrate_linear_rate(&SSP_RK3, &state, LinearRate { lambda, step });
+            for (&start, &value) in state.iter().zip(&integrated) {
+                let expected = start * polynomial;
+                let neighbours = [expected.next_down(), expected, expected.next_up()];
+                let within = neighbours.map(f64::to_bits).contains(&value.to_bits());
+                assert!(within, "z = {lambda_dt}, u⁰ = {start}: {value} is not {expected} ± 1 ulp");
+            }
+        }
+    }
+
+    // Goal: `TABLES` lists every integrator once, in the order forward Euler, SSP-RK2, SSP-RK3.
+    #[test]
+    fn tables_lists_forward_euler_ssp_rk2_and_ssp_rk3() {
+        let names = TABLES.map(|table| table.name());
+        assert_eq!(names, ["forward Euler", "SSP-RK2", "SSP-RK3"]);
+        let stages = TABLES.map(|table| table.stages().len());
+        assert_eq!(stages, [1, 2, 3]);
     }
 
     // Goal: a table without stages is rejected when it is built.
