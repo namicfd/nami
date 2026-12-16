@@ -112,7 +112,7 @@ gathers its evidence is a policy change, so this ADR decides it.
 - Point 5: `arguments` in `xtask/src/dylint.rs`, pinned word for word by
   `the_lints_skip_only_taskui`. The fake cargo of `xtask/tests/ratchet.rs` stops after the
   first file it reports on unless `--keep-going` is given, as cargo does. With the flag taken
-  out of `arguments`, 16 of the 55 tests there that run by default fail: those that expect the
+  out of `arguments`, 17 of the 56 tests there that run by default fail: those that expect the
   head's `xtask dylint` to report both the case and the probe.
 
 ## Consequences
