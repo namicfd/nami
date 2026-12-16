@@ -14,7 +14,7 @@
 //!   with the same path resolved fails before the merge;
 //! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base;
 //! - tidy's `host-program` rule lets a test name by its path exactly the programs that
-//!   `HERMETIC_BASE` gives for both systems, read as text, on Linux;
+//!   `HERMETIC_BASE` gives for both systems, read as text;
 //! - on Linux, the build and a test that links get the pinned C toolchain, and no C toolchain of
 //!   the host's is detected: `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
 //! - `cargo_package.bzl` gives taskui's tests, on Linux, the environment that loads the pinned
@@ -64,7 +64,6 @@ use std::time::{Duration, SystemTime};
 #[cfg(target_os = "linux")]
 use std::{env, process};
 
-#[cfg(target_os = "linux")]
 use xtask::tidy;
 
 /// The file that lists the base programs and builds the environment.
@@ -1746,9 +1745,8 @@ fn base_list() -> Vec<String> {
 // those that `HERMETIC_BASE` gives for both systems, in its order, so a program dropped from the
 // base is no longer allowed by its path.
 #[test]
-#[cfg(target_os = "linux")]
 fn host_program_allows_exactly_the_common_base() {
-    let script = read(&xtask::workspace_root().join(HERMETIC));
+    let script = read(&xtask::workspace_root().join("bazel/hermetic.sh"));
     let opening = "HERMETIC_BASE=(";
     let start = script.find(opening).unwrap_or_else(|| panic!("hermetic.sh has {opening}"));
     let rest = &script[start + opening.len()..];

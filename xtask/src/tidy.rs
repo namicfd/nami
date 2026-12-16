@@ -129,7 +129,7 @@ pub const ADR_DIRECTORIES: [&str; 2] = ["docs/design", "docs/decisions"];
 pub fn base_programs() -> &'static [&'static str] {
     let programs = tokens::BASE_PROGRAMS;
     assert!(programs.contains(&"sh"), "the POSIX shell is a base program");
-    assert!(!programs.contains(&"git"), "git is pinned, not in the base of both systems");
+    assert!(!programs.contains(&"git"), "git is not in the common base");
     programs
 }
 
