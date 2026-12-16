@@ -133,8 +133,7 @@ impl Doctest {
 /// indented one always. Code that does not tokenise yields nothing: it does not compile either.
 ///
 /// Known limits. Not read, although rustdoc compiles it: a doc attribute whose value is not a
-/// string literal, such as `include_str!(..)`, which only macro expansion reads and tidy's
-/// `doc-attribute-value` reports instead. Read,
+/// string literal, such as `include_str!(..)`, which `doc-attribute-value` reports. Read,
 /// although rustdoc does not compile it: a doc attribute in a `cfg_attr` whose condition fails
 /// in doctests, such as `not(doctest)`; and a code block inside an HTML block, which is read as
 /// a paragraph. Escapes and entities in a fence's tags are not decoded.
