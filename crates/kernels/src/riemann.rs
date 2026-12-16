@@ -169,8 +169,10 @@ fn fan_checks<E: WaveSpeedBounds>(
 /// where both bounds are a·n, and a·n ≠ 0, one of `w_l` and `w_r` is 1, the other and `w_j`
 /// are 0, and the flux is the upwind flux exactly. At a·n = 0 the fan does not move.
 ///
-/// `w_j` is computed as `−(w_l w_r) (b⁺ − b⁻)`, which equals b⁺ b⁻ / (b⁺ − b⁻) and cannot
-/// overflow where b⁺ b⁻ would: `w_l w_r` is at most ¼.
+/// `w_j` is computed as `−(w_l w_r) (b⁺ − b⁻)`, which equals b⁺ b⁻ / (b⁺ − b⁻). While
+/// b⁺ − b⁻ is finite it cannot overflow where b⁺ b⁻ would: `w_l w_r` is at most ¼. Finite
+/// bounds whose difference overflows, such as ±1e308, still make `w_j` NaN, and the flux with
+/// it, which the solver's and the update's checks that the flux is finite stop.
 #[derive(Clone, Copy, Debug)]
 pub struct Hlle;
 
@@ -225,7 +227,10 @@ fn hlle_flagged<E: WaveSpeedBounds>(
         "the weights of the sides are in [0, 1]: b⁺ and −b⁻ are each at most b⁺ − b⁻",
     );
     let weight_jump = -(weight_left * weight_right) * width;
-    debug_assert!(weight_jump <= 0.0, "b⁺ b⁻ ≤ 0, so the jump's term adds dissipation");
+    debug_assert!(
+        weight_jump <= 0.0,
+        "the jump's weight is b⁺ b⁻ / (b⁺ − b⁻) ≤ 0, unless b⁺ − b⁻ overflows and makes it NaN",
+    );
     let Sides { left, right } = sides;
     let flux_left = E::flux_physical(left, parameters);
     let flux_right = E::flux_physical(right, parameters);
@@ -811,7 +816,8 @@ mod tests {
         }
     }
 
-    // Goal: the jump's weight does not overflow where b⁺ b⁻ would. For the bounds ±1e200,
+    // Goal: the jump's weight does not overflow where b⁺ b⁻ would, as long as b⁺ − b⁻ is finite.
+    // For the bounds ±1e200,
     // b⁺ b⁻ is −∞ in `f64`, and b⁺ b⁻ / (b⁺ − b⁻) would make the flux NaN. HLLE computes the
     // weight as −(w_l w_r)(b⁺ − b⁻) = −¼ · 2e200, which is finite, and with equal states 1 at
     // a = 1 the flux is the physical flux 1, bit for bit.
