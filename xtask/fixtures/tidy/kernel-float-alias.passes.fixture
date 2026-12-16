@@ -1,0 +1,43 @@
+// path: crates/kernels/src/example.rs
+//! Aliases that only this file names, and aliases of no float storage.
+
+use crate::reduce::all_finite;
+
+/// The cells of a pencil, private to this file.
+type Cells = [f64];
+
+/// Halves `output` in place, an output behind this file's own alias.
+pub fn halve(output: &mut Cells) {
+    assert!(!output.is_empty(), "the output has cells");
+    for cell in output.iter_mut() {
+        *cell *= 0.5;
+    }
+    assert!(all_finite(output), "halved values must be finite");
+}
+
+/// The counts of a pencil, which are no floats.
+pub type Counts = [u32];
+
+/// A value, by an alias of `f64`, which is no storage.
+pub type Value = f64;
+
+/// The outputs, in a private module, so only this file names them.
+mod outputs {
+    /// The cells of a pencil, visible only where `outputs` is.
+    pub type Out = [f64];
+}
+
+/// Checks the aliases in a block and in tests, which no other file names.
+pub fn local(count: u32) -> u32 {
+    assert!(count > 0, "there is a count");
+    type Local = [f64; 2];
+    let local: Local = [0.0; 2];
+    assert!(all_finite(&local), "the local values are finite");
+    count
+}
+
+#[cfg(test)]
+mod tests {
+    /// The states of a test, which only test code names.
+    pub type States = [[f64; 5]];
+}

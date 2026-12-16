@@ -898,6 +898,28 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0006",
     },
     Rule {
+        identifier: "kernel-float-alias",
+        kind: RuleKind::Source,
+        summary: "In `crates/kernels` outside tests, a type alias of a slice or an array of \
+                  `f64` is named only in its own file, where `kernel-shape` reads it: it or an \
+                  inline module around it is private, and the file has no out-of-line `mod` and \
+                  no `pub use`.",
+        detail: "`kernel-shape` reads one file, so it reads an output's type only through the \
+                 aliases of that file; an alias that another file names would hide an output \
+                 from it. An alias of float storage is a slice or an array, nested, through \
+                 references, parentheses and the file's other aliases, of `f64`, of an alias of \
+                 `f64` or of one of its own type parameters, which may stand for `f64`. Aliases \
+                 are read by the last segment of their path, so another alias of the same name \
+                 in the file counts too. An alias is reported when it and every inline module \
+                 around it have a visibility written out, `pub(self)` included, or when the \
+                 file has an out-of-line `mod` (under `#[cfg(test)]` too, as its file is checked \
+                 as code), whose file can name the alias through `super::`, or a `use` with a \
+                 visibility written out, which can re-export it. Aliases inside blocks and in \
+                 test modules, and files under `tests/`, are not read. Known limits: an alias \
+                 that a macro declares, and an associated type, are not seen.",
+        reference: "TIGER_STYLE.md, Numerical code",
+    },
+    Rule {
         identifier: "kernel-indirection",
         kind: RuleKind::Source,
         summary: "No `dyn` trait objects and no function pointers outside `xtask`.",

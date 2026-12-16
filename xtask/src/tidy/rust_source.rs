@@ -164,6 +164,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     visitor.violations.extend(miscounted_indirection_exceptions(&visitor));
     visitor.violations.extend(compile_time_paths(&visitor, text));
     visitor.violations.extend(kernel_shape(&visitor, &file));
+    visitor.violations.extend(kernel_float_aliases(&visitor, &file));
     visitor.violations.extend(extern_crate_std(&visitor, &file));
     visitor.violations.extend(tokens::assertion_shapes(path, &file));
     visitor.violations.extend(tokens::platform_conditions(path, text));
@@ -2652,6 +2653,214 @@ fn kernel_shape_messages(kernel: &Kernel<'_>, aliases: &tokens::Aliases<'_>) -> 
     messages
 }
 
+/// Upper bound on the slices, arrays, references, parentheses and groups that
+/// `kernel-float-alias` reads through around one alias's element. A type nests a few deep; a
+/// deeper one fails tidy with a panic instead of reading the alias as no float storage.
+const fn float_alias_depth_max() -> u32 {
+    64
+}
+
+/// One type alias of a file, as `kernel-float-alias` reads it.
+struct DeclaredAlias {
+    /// Its name.
+    name: String,
+    /// The names of its type parameters, which may stand for `f64`.
+    parameters: Vec<String>,
+    /// Whether a slice or an array lies around its element.
+    is_sequence: bool,
+    /// The last segment of the plain path at the bottom of its type, read through slices,
+    /// arrays, references, parentheses and groups; `None` for any other type.
+    element: Option<String>,
+    /// The line of its name.
+    line: u32,
+    /// Whether it and every inline module around it have a visibility written out, so that
+    /// another file can name it by its path.
+    exported: bool,
+}
+
+/// What a type alias stands for, as `kernel-float-alias` reads it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FloatAliasKind {
+    /// `f64` itself, through aliases.
+    Scalar,
+    /// A slice or an array of `f64` or of a type parameter, nested, through references and
+    /// aliases.
+    Storage,
+}
+
+/// Collects for `kernel-float-alias` the type aliases of a file outside test modules and
+/// blocks, and the first line where the file lets another file name its private items.
+#[derive(Default)]
+struct FloatAliasFinder {
+    /// The aliases, in the order of the file.
+    aliases: Vec<DeclaredAlias>,
+    /// Whether each inline module around the current item has a visibility written out,
+    /// outermost first.
+    modules: Vec<bool>,
+    /// The line of the first out-of-line `mod`, whose file can name this file's private items
+    /// through `super::`, or of the first `use` with a visibility written out, which can
+    /// re-export them.
+    opening: Option<u32>,
+}
+
+impl<'ast> Visit<'ast> for FloatAliasFinder {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        // An out-of-line module counts even under `#[cfg(test)]`: its file is checked as code.
+        if node.content.is_none() {
+            _ = self.opening.get_or_insert(line_of(node.ident.span()));
+        }
+        if is_test_only(&node.attrs) {
+            return;
+        }
+        let depth = self.modules.len();
+        self.modules.push(is_public(&node.vis));
+        visit::visit_item_mod(self, node);
+        assert!(self.modules.pop().is_some(), "the module entered is the one left");
+        assert_eq!(self.modules.len(), depth, "the walk is back at the module's depth");
+    }
+
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        if is_public(&node.vis) && !is_test_only(&node.attrs) {
+            _ = self.opening.get_or_insert(line_of(node.use_token.span));
+        }
+    }
+
+    fn visit_block(&mut self, _node: &'ast Block) {
+        // An alias declared in a block is named only inside that block.
+    }
+
+    fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
+        if is_test_only(&node.attrs) {
+            return;
+        }
+        let name = node.ident.to_string();
+        let parameters = node.generics.type_params().map(|bound| bound.ident.to_string());
+        let exported = is_public(&node.vis) && self.modules.iter().all(|&public| public);
+        let (is_sequence, element) = float_alias_element(&node.ty, &name);
+        self.aliases.push(DeclaredAlias {
+            name,
+            parameters: parameters.collect(),
+            is_sequence,
+            element,
+            line: line_of(node.ident.span()),
+            exported,
+        });
+    }
+}
+
+/// Whether a slice or an array lies around the element of `aliased`, the type of the alias
+/// `name`, and the last segment of the element's path, read through slices, arrays,
+/// references, parentheses and groups: `None` for an element that is no plain path.
+fn float_alias_element(aliased: &Type, name: &str) -> (bool, Option<String>) {
+    assert!(!name.is_empty(), "an alias has a name");
+    let mut written = aliased;
+    let mut is_sequence = false;
+    for _ in 0..float_alias_depth_max() {
+        if let Type::Slice(syn::TypeSlice { elem, .. }) | Type::Array(syn::TypeArray { elem, .. }) =
+            written
+        {
+            is_sequence = true;
+            written = elem;
+        } else if let Type::Reference(syn::TypeReference { elem, .. })
+        | Type::Paren(syn::TypeParen { elem, .. })
+        | Type::Group(syn::TypeGroup { elem, .. }) = written
+        {
+            written = elem;
+        } else {
+            let element = if let Type::Path(path) = written
+                && path.qself.is_none()
+            {
+                path.path.segments.last()
+            } else {
+                None
+            };
+            return (is_sequence, element.map(|segment| segment.ident.to_string()));
+        }
+    }
+    let depth = float_alias_depth_max();
+    panic!("the type of the alias `{name}` nests deeper than {depth}");
+}
+
+/// What `alias` stands for, given the names of the file's aliases already known to stand for
+/// `f64` (`scalars`) and for float storage (`storage`), by the last segment of a path.
+fn float_alias_kind(
+    alias: &DeclaredAlias,
+    scalars: &[String],
+    storage: &[String],
+) -> Option<FloatAliasKind> {
+    assert!(!alias.name.is_empty(), "an alias has a name");
+    let element = alias.element.as_ref()?;
+    let is_float = element == "f64" || scalars.contains(element);
+    let is_element = is_float || alias.parameters.contains(element);
+    if storage.contains(element) || (alias.is_sequence && is_element) {
+        return Some(FloatAliasKind::Storage);
+    }
+    (!alias.is_sequence && is_float).then_some(FloatAliasKind::Scalar)
+}
+
+/// The names of `aliases` that stand for `f64` and for float storage, read through each other
+/// until no name is added. Each round but the last adds a name, and each alias adds its name
+/// at most twice, once to each list, so the rounds are bounded.
+fn float_alias_kinds(aliases: &[DeclaredAlias]) -> (Vec<String>, Vec<String>) {
+    let mut scalars = Vec::new();
+    let mut storage = Vec::new();
+    for _ in 0..=aliases.len() * 2 {
+        let known = scalars.len() + storage.len();
+        for alias in aliases {
+            let names = match float_alias_kind(alias, &scalars, &storage) {
+                Some(FloatAliasKind::Scalar) => &mut scalars,
+                Some(FloatAliasKind::Storage) => &mut storage,
+                None => continue,
+            };
+            if !names.contains(&alias.name) {
+                names.push(alias.name.clone());
+            }
+        }
+        if scalars.len() + storage.len() == known {
+            assert!(known <= aliases.len() * 2, "each alias adds its name at most twice");
+            return (scalars, storage);
+        }
+    }
+    panic!("every round of reading the aliases through each other added a name");
+}
+
+/// Reports each type alias of float storage in `crates/kernels`, outside test code, that
+/// another file can name: `kernel-shape` reads an output's type only through its own file's
+/// aliases, so such an alias would hide an output from it (`kernel-float-alias`).
+fn kernel_float_aliases(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
+    if visitor.scope != Scope::Kernels || visitor.is_test_file {
+        return Vec::new();
+    }
+    let mut finder = FloatAliasFinder::default();
+    finder.visit_file(file);
+    assert!(finder.modules.is_empty(), "every module that was entered was left");
+    let (scalars, storage) = float_alias_kinds(&finder.aliases);
+    let mut violations = Vec::new();
+    for alias in &finder.aliases {
+        if float_alias_kind(alias, &scalars, &storage) != Some(FloatAliasKind::Storage) {
+            continue;
+        }
+        let name = &alias.name;
+        let reason = match (alias.exported, finder.opening) {
+            (true, _) => "it and every module around it in this file are visible".to_owned(),
+            (false, Some(line)) => {
+                format!("the out-of-line `mod` or the `pub use` on line {line} opens this file")
+            }
+            (false, None) => continue,
+        };
+        let message = format!(
+            "the type alias `{name}` stands for a slice or an array of `f64`, and another file \
+             can name it: {reason}. `kernel-shape` reads an output's type only through the \
+             aliases of its own file, so it would not see an output of this type there; make \
+             the alias private to a file without an out-of-line `mod` or a `pub use`, or write \
+             the type out where it is used (TIGER_STYLE.md, Numerical code)"
+        );
+        assert!(alias.line > 0, "a report lies on a line of the file");
+        violations.push(Violation::new(visitor.path, alias.line, "kernel-float-alias", message));
+    }
+    violations
+}
+
 /// The line on which `span` starts, counted from 1.
 pub(super) fn line_of(span: Span) -> u32 {
     u32::try_from(span.start().line).expect("source files have fewer than 2^32 lines")
@@ -4036,6 +4245,46 @@ mod tests {
         let mut found = rules(text, Scope::Kernels);
         found.retain(|rule| *rule == "kernel-shape");
         found
+    }
+
+    /// The lines of the reports of `kernel-float-alias` on `text` at `relative`, whose scope
+    /// follows from the path.
+    fn float_alias_lines(relative: &str, text: &str) -> Vec<u32> {
+        let path = Path::new(relative);
+        let report = check(path, text, Scope::of_path(path));
+        let found = report.violations.iter().filter(|found| found.rule == "kernel-float-alias");
+        found.map(|violation| violation.line).collect()
+    }
+
+    // Goal: no file of `crates/kernels` declares an alias of float storage that another file can
+    // name, where `kernel-shape` would not read it: a visible alias, and a private one in
+    // a file with an out-of-line module or a re-export, are reported; a private one, one in a
+    // private module, one in a block or a test, an alias of no float storage, and the files
+    // of other crates and of `tests/` are not.
+    #[test]
+    fn kernel_float_alias_rule_fires() {
+        let source = "crates/kernels/src/example.rs";
+        let visible = "pub type States = [[f64; 5]];\n";
+        assert_eq!(float_alias_lines(source, visible), [1], "a visible alias");
+        assert_eq!(float_alias_lines(source, "type States = [f64];\n"), Vec::<u32>::new());
+        let child = "mod child;\ntype States = [f64];\ntype Counts = [u32];\n";
+        assert_eq!(float_alias_lines(source, child), [2], "a child's file names it by `super::`");
+        let test_child = "#[cfg(test)]\nmod tests;\ntype States = [f64];\n";
+        assert_eq!(float_alias_lines(source, test_child), [3], "so does a test module's file");
+        let reexport = "mod inner {\n    pub type Out = [f64];\n}\npub use inner::Out;\n";
+        assert_eq!(float_alias_lines(source, reexport), [2], "a `pub use` can re-export it");
+        let private = "mod inner {\n    pub type Out = [f64];\n}\nuse inner::Out;\n";
+        assert_eq!(float_alias_lines(source, private), Vec::<u32>::new(), "a private module");
+        let chained = "type Row = [f64; 5];\npub type Rows = [Row];\npub type Value = f64;\n";
+        assert_eq!(float_alias_lines(source, chained), [2], "through a private alias");
+        let block = "pub fn a() {\n    pub type Local = [f64];\n}\n";
+        assert_eq!(float_alias_lines(source, block), Vec::<u32>::new(), "an alias in a block");
+        let tests = "#[cfg(test)]\npub mod tests {\n    pub type States = [f64];\n}\n";
+        assert_eq!(float_alias_lines(source, tests), Vec::<u32>::new(), "an alias in tests");
+        let integration = "crates/kernels/tests/example.rs";
+        assert_eq!(float_alias_lines(integration, visible), Vec::<u32>::new(), "under `tests/`");
+        let solver = float_alias_lines("crates/solver/src/example.rs", visible);
+        assert_eq!(solver, Vec::<u32>::new(), "only `crates/kernels` is read");
     }
 
     // Goal: a kernel in `crates/kernels` follows the template of `update.rs`. A public method
