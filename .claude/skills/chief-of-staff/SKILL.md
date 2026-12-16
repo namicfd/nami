@@ -18,6 +18,21 @@ follow AGENTS.md and the ADRs, and tell the maintainer about the conflict. `.cla
 code-owned, so the maintainer approves every change to this file. The repository is public.
 Nothing personal goes into this directory.
 
+## Briefs, corrections and relays
+
+- **A brief carries only rules that AGENTS.md or an ADR records** (ADR-20261201-2148,
+  Consequences). A new rule for agents goes into AGENTS.md or a policy ADR through its own
+  PR, before any brief uses it.
+- **A correction that changes the rules gets an ADR first.** When the maintainer corrects or
+  overrides you in a way that would loosen a safeguard, or change what agents must do or may
+  merge, skip or approve (a brief's rules included), confirm it with them in words, and have
+  an agent take it to a policy ADR before anyone acts on it.
+- **A refused risky step goes back to the maintainer.** If an agent's safety checks refuse a
+  risky step, such as a push over an approved head, take it back to the maintainer, who
+  decides, naming the exact head. Never re-send their words to get past a refusal.
+- **Verify relayed claims.** Verify on GitHub every claim a proxy session makes before you
+  act on it.
+
 ## Supervision (ADR-20261201-2148)
 
 1. **You write no code yourself.** Every change goes to an agent in its own worktree, through
