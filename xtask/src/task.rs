@@ -432,6 +432,7 @@ fn other_work(root: &Path, placement: &Placement<'_>) -> Result<usize, String> {
     let mut rejected: Vec<&str> = Vec::new();
     for line in &commits {
         let (commit, parents) = line.split_first().ok_or("rev-list printed an empty line")?;
+        assert!(is_full_sha(commit), "rev-list --parents prints full SHAs: {commit}");
         // A parent is on a base, or listed earlier and so judged: only a rejected one is other
         // work.
         let parents_allowed = parents.iter().all(|parent| !rejected.contains(parent));
@@ -443,23 +444,49 @@ fn other_work(root: &Path, placement: &Placement<'_>) -> Result<usize, String> {
             rejected.push(commit);
         }
     }
-    assert!(rejected.len() <= commits.len(), "only listed commits are rejected");
     Ok(rejected.len())
 }
 
 /// Whether `commit`'s tree is the merge of `first` and `second` that git makes without conflicts.
+/// A merge with the same parent twice is none.
+///
+/// # Errors
+///
+/// When git cannot start, or fails otherwise than with a conflict.
 fn clean_merge(root: &Path, commit: &str, first: &str, second: &str) -> Result<bool, String> {
-    assert_ne!(first, second, "a merge has two distinct parents");
+    assert!(is_full_sha(first), "the first parent is a full SHA, never an option: {first}");
+    assert!(is_full_sha(second), "the second parent is a full SHA, never an option: {second}");
+    if first == second {
+        return Ok(false);
+    }
     let git = |arguments: &[&str]| claims::git(root, arguments, &[], None);
     let tree = git(&["rev-parse", "--verify", &format!("{commit}^{{tree}}")])
         .map_err(|error| error.to_string())?;
-    // A conflicted merge exits 1, an error: it is no clean merge either.
-    let Ok(merged) = git(&["merge-tree", "--write-tree", "--no-messages", first, second]) else {
-        return Ok(false);
-    };
+    let arguments = ["merge-tree", "--write-tree", "--no-messages", first, second];
+    let output = claims::git_command(root, &arguments, &[])
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    match output.status.code() {
+        Some(0) => {}
+        // Exit 1 is a merge that conflicts: no clean merge.
+        Some(1) => return Ok(false),
+        _ => {
+            return Err(format!(
+                "git {} failed: {}",
+                arguments.join(" "),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+    }
+    let merged = String::from_utf8_lossy(&output.stdout);
     let merged_tree = merged.lines().next().unwrap_or_default().trim();
-    assert!(!tree.trim().is_empty(), "rev-parse --verify names a tree");
+    assert!(is_full_sha(merged_tree), "a clean merge-tree prints its tree: {merged}");
     Ok(merged_tree == tree.trim())
+}
+
+/// Whether `text` is a full SHA-1 object name, as git prints it.
+fn is_full_sha(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Claims `task_id` with a claim commit at `placement`, and points the local branch `task/<id>` at
