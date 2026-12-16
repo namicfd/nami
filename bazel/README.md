@@ -45,7 +45,7 @@ Each `just` recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just tidy` | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
 | `just test` | `bazel test //...` |
 | `just test-checked` | `bazel test //... --config=release-checked` |
-| `cargo test --release` | `bazel test //... --config=release` |
+| `just test-release` | `bazel test //... --config=release` |
 | `just dylint` | `bazel build --config=dylint -- //... -//apps/...` |
 | `just deny` | `bazel test //:deny_workspace //:deny_apps` |
 | `just check-full` | `bazel/check-full.sh` |
@@ -254,10 +254,9 @@ release configs. crate_universe unifies features across the workspace, as
 changes no code.
 
 `crates/kernels/tests/determinism.rs` pins the bits of the kernels' results on fixed inputs. The
-gates run it under cargo and Bazel in the dev and release-checked profiles. No gate runs the
-release profile: run it by hand, with `bazel test //crates/kernels/... --config=release` and
-`cargo test --release`. If it fails under one build only, a flag or feature differs, so
-compare `cargo build -vv` with `bazel aquery 'mnemonic("Rustc", ...)'`.
+gates run it under cargo and Bazel in the dev, release-checked and release profiles. If it
+fails under one build only, a flag or feature differs, so compare `cargo build -vv` with
+`bazel aquery 'mnemonic("Rustc", ...)'`.
 
 ## The ratchet
 

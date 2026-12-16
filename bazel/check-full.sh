@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Bazel equivalent of `just check-full`: bazel/check-full.sh [extra bazel flags...]
 #
-# Three invocations, because two of the four parts need another configuration of the whole
+# Four invocations, because three of the five parts need another configuration of the whole
 # build (bazel/README.md lists what stays on cargo):
 #
 # 1. `just check` and `just deny`: bazel test //... --config=check, which is formatting, clippy,
@@ -9,16 +9,19 @@
 # 2. `just dylint`: the dylint library on the workspace's targets, on the nightly, and clippy
 #    on the dylint library and its test code (//lints:clippy), the part of `just clippy` that
 #    needs the nightly;
-# 3. `just test-checked`: every test again in the release-checked profile.
+# 3. `just test-checked`: every test again in the release-checked profile;
+# 4. `just test-release`: every test again in the release profile, debug assertions off
+#    (ADR-0004).
 #
-# Each part reports its own failures; the script runs all three and fails if any failed. The
+# Each part reports its own failures; the script runs all four and fails if any failed. The
 # extra flags, such as --config=ci, go to each invocation. BAZEL names the bazel to run,
 # bazel/bazel.sh unless set.
 #
 # When CHECK_FULL_STATUS_FILE is set, the script writes to that file one line per part,
-# `<part> <bazel's exit code>`, for the parts `check`, `dylint` and `test-checked`, in that
-# order; the file is replaced, not appended to. The script's own exit code does not change,
-# except that it fails at once, before any part, when it cannot write the file. The home
+# `<part> <bazel's exit code>`, for the parts `check`, `dylint`, `test-checked` and
+# `test-release`, in that order; the file is replaced, not appended to. The script's own exit
+# code does not change, except that it fails at once, before any part, when it cannot write the
+# file. The home
 # runner's cache builder reads it to tell a test that failed (Bazel's exit code 3, after which
 # the build and the passing tests are still cached) from a build or download that broke
 # (ADR-20261204-1907).
@@ -53,6 +56,7 @@ run check "check and deny" test //... --config=check "$@"
 # taskui is left out, as `just dylint` leaves it out: gpui does not build on the nightly.
 run dylint "dylint" build --config=dylint "$@" -- //... -//apps/... //lints:clippy
 run test-checked "test-checked" test //... --config=release-checked "$@"
+run test-release "test-release" test //... --config=release "$@"
 
 if [[ ${#failed[@]} -gt 0 ]]; then
   echo "check-full: failed: ${failed[*]}" >&2

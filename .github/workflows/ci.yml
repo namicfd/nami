@@ -1,8 +1,9 @@
 # Blocking gate for pull requests and the merge queue (ADR-0009). Target: about 5 minutes.
 # The gate runs the recipes of `just check-full`, which developers and agents run locally, in
-# three parallel jobs: the static checks, the tests, and the release-checked tests. While the
-# repository variable `NAMI_BAZEL_RUNNER` is set, a pull request from this repository and a
-# merge group run them instead in one job, `gate (bazel)`, through Bazel at home
+# three parallel jobs: the static checks, the tests, and the tests in the release-checked and
+# release profiles (`gate (release-checked tests)` runs both). While the repository variable
+# `NAMI_BAZEL_RUNNER` is set, a pull request from this repository and a merge group run them
+# instead in one job, `gate (bazel)`, through Bazel at home
 # (ADR-20261204-1907, ADR-20261205-0356); a push to `main` runs neither, as the merge queue
 # checked its commit; a fork's pull request takes the three jobs, and so does every run while
 # the variable is unset. The job `gate`, the required check, passes only when the jobs of one
@@ -195,7 +196,7 @@ jobs:
     name: gate (release-checked tests)
     if: ${{ vars.NAMI_BAZEL_RUNNER == '' || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.event_name != 'push') || github.event.pull_request.head.repo.fork == true }}
     runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -243,8 +244,8 @@ jobs:
               fi
             fi
           fi
-      - name: just test-checked
-        run: just test-checked
+      - name: just test-checked test-release
+        run: just test-checked test-release
       # After the tests, whatever they concluded, and on `main` only: the packages the install
       # downloaded, for the next job on this runner image.
       - name: Save Mesa's packages for the next job on this image
