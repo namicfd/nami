@@ -21,9 +21,10 @@
 //! the FNV-1a 64 hash of all that; it detects every change of one byte, and any other change
 //! but with a chance of 2^-64.
 //!
-//! **A change of the hashes** is a change of output bits. The pull request that makes it runs
-//! `cargo xtask determinism --write` and commits the file; CI then labels it `changes-results`,
-//! and it waits for a human (ADR-0005, point 8; ADR-0008).
+//! **A change of the hashes** is a change of output bits or the diagnostics file. The pull
+//! request that makes it runs `cargo xtask determinism --write` and commits the file; CI then
+//! labels it `changes-results`, and it waits for a human (ADR-0005, point 8; ADR-0008). CI
+//! labels any change of the file, a new problem's line or an edited comment too.
 //!
 //! This command reads output format version [`FORMAT_VERSION`]. A file of another version
 //! fails it: a change of the format changes this reader in the same pull request.
@@ -47,8 +48,8 @@ pub const DIAGNOSTICS_NAME: &str = "diagnostics.jsonl";
 const HASHES_HEAD: &str = "\
 # The determinism hashes of the canonical problem set (ADR-0005), one line per problem, as
 # `cargo xtask determinism --write` writes them (xtask/src/determinism.rs). A changed line is a
-# change of output bits: CI labels the pull request `changes-results`, and RESULTS_VERSION in
-# crates/solver/src/output.rs goes up by one (ADR-0041, point 6).
+# change of output bits or the diagnostics file: CI labels the pull request `changes-results`,
+# and RESULTS_VERSION in crates/solver/src/output.rs goes up by one (ADR-0041, point 6).
 ";
 
 /// One problem of the canonical set: a configuration of the example `advection`.
@@ -62,7 +63,10 @@ pub struct Problem {
 
 /// The canonical problem set: the example `advection` along each axis, with both profiles,
 /// speeds of either sign and several Courant numbers, each with a few outputs.
-pub const PROBLEMS: [Problem; 3] = [
+///
+/// The pulse with a negative speed runs along x as well as y, so that a change confined to
+/// one of their branches along x changes a hash too.
+pub const PROBLEMS: [Problem; 4] = [
     Problem {
         name: "advection-smooth-x",
         configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
@@ -90,6 +94,15 @@ pub const PROBLEMS: [Problem; 3] = [
                         [diagnostics]\nstep_interval = 1\n\
                         [advection]\nspeed = 2.5\nprofile = \"smooth\"\n",
     },
+    Problem {
+        name: "advection-pulse-x",
+        configuration: "[mesh]\ncells_x = 48\ncells_y = 1\ncells_z = 1\n\
+                        [time]\ncourant = 0.6\nend = 0.5\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output]\ntime_interval = 0.125\n\
+                        [diagnostics]\nstep_interval = 1\n\
+                        [advection]\nspeed = -1.3\nprofile = \"pulse\"\n",
+    },
 ];
 
 /// FNV-1a 64's offset basis.
@@ -111,8 +124,9 @@ const VALUE_BYTES: usize = 8;
 const BLOCKS_MAX: u64 = 1 << 24;
 
 /// The most values of an output's interior that the command gathers: a canonical problem is
-/// small, and the bound keeps a damaged header from asking for all memory.
-const VALUES_MAX: u64 = 1 << 28;
+/// at most 64 cells, and the bound, a few times more than any of them, keeps a damaged header
+/// from making [`gather`] allocate more than 64 MiB, 16 bytes per value, before a check fails.
+const VALUES_MAX: u64 = 1 << 22;
 
 /// The most outputs of one problem that the command reads: the bound on its loop.
 const OUTPUTS_MAX: usize = 10_000;
@@ -647,10 +661,10 @@ pub fn compare(found: &str, computed: &str) -> Result<(), String> {
     }
     Err(format!(
         "the hashes differ from {HASHES_FILE}:{differ} on the gate this is a change of output \
-         bits, and on macOS a difference between platforms (ADR-0005). If the change is meant, \
-         run `cargo xtask determinism --write`, increment RESULTS_VERSION in \
-         crates/solver/src/output.rs, and explain the change in the pull request, which CI \
-         labels `changes-results`. If it is not, find what changed the bits"
+         bits or the diagnostics file, and on macOS a difference between platforms \
+         (ADR-0005). If the change is meant, run `cargo xtask determinism --write`, increment \
+         RESULTS_VERSION in crates/solver/src/output.rs, and explain the change in the pull \
+         request, which CI labels `changes-results`. If it is not, find what changed the bits"
     ))
 }
 
@@ -915,6 +929,55 @@ mod tests {
         let mut fnv = Fnv(FNV_OFFSET);
         fnv.add(b"a");
         assert_eq!(fnv.0, 0xAF63_DC4C_8601_EC8C, "FNV-1a 64 hashes `a` as published");
+    }
+
+    /// An output of one block of 3 by 2 cells along x and y, with a ghost cell on each side
+    /// along both, that holds two variables: variable `v` is the test field plus `10 v`, and
+    /// the bits `flip` of variable 1's first interior value are flipped.
+    fn two_variables(flip: u64) -> Vec<u8> {
+        let first = block([0; 3], [3, 2, 1], [1, 1, 0], 0.0).values;
+        let mut second: Vec<f64> = first.iter().map(|value| value + 10.0).collect();
+        let value = second.get_mut(5 + 1).expect("the first interior value, at x 1 and y 1");
+        assert_eq!(*value, field([0; 3]) + 10.0, "variable 1's first interior value");
+        *value = f64::from_bits(value.to_bits() ^ flip);
+        let mut header = "format_version = 2\nresults_version = 1\nblocks = 1\n".to_owned();
+        header.push_str("block = 0 2 0 3 1 0 2 1 0 1 0\nconfiguration = 9\nend = 1.0\n");
+        let padding = header.len().next_multiple_of(8) - header.len();
+        header.push_str(&"\n".repeat(padding));
+        let mut bytes = b"NAMIDATA".to_vec();
+        bytes.extend_from_slice(&u64::try_from(16 + header.len()).expect("small").to_le_bytes());
+        bytes.extend_from_slice(header.as_bytes());
+        for stored in first.iter().chain(&second) {
+            bytes.extend_from_slice(&stored.to_le_bytes());
+        }
+        assert_eq!(first.len(), 5 * 4, "each variable stores 5 by 4 cells");
+        bytes
+    }
+
+    // Goal: the hash reads the values variable-major, `[variable][z][y][x]`: the hash of a
+    // two-variable output equals FNV-1a 64 fed every value of variable 0 in global order, then
+    // every value of variable 1, so a variable-minor gather fails. A change of one bit in one
+    // variable changes the hash.
+    #[test]
+    fn the_hash_reads_the_variables_one_after_another() {
+        let scratch = Scratch::new("determinism-variables");
+        let found = hash_of(&scratch, "two", &two_variables(0)).expect("two variables hash");
+        let mut expected = Fnv(FNV_OFFSET);
+        for count in [2_u32, 3, 2, 1] {
+            expected.add(&count.to_le_bytes());
+        }
+        for variable in [0.0, 10.0] {
+            for (at_y, at_x) in (0..2).flat_map(|at_y| (0..3).map(move |at_x| (at_y, at_x))) {
+                let value = field([at_x, at_y, 0]) + variable;
+                expected.add(&value.to_bits().to_le_bytes());
+            }
+        }
+        let length = u64::try_from(DIAGNOSTICS.len()).expect("small");
+        expected.add(&length.to_le_bytes());
+        expected.add(DIAGNOSTICS.as_bytes());
+        assert_eq!(found, expected.0, "variable 0's cells, then variable 1's, in global order");
+        let changed = hash_of(&scratch, "flipped", &two_variables(1)).expect("hashes");
+        assert_ne!(changed, found, "a changed value of variable 1 changes the hash");
     }
 
     // Goal: an output that cannot be hashed fails with a message that says why: another file,
