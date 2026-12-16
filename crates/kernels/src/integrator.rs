@@ -63,7 +63,8 @@ pub struct Table {
     /// The name of the method, for messages and output metadata.
     name: &'static str,
     /// The order of accuracy p, at least 1: on a smooth problem, the error at a fixed time falls
-    /// as Δt^p. A test checks it for every table in [`TABLES`].
+    /// as Δt^p. `solver`'s test `integrator_order` checks it for every table in [`TABLES`],
+    /// with the order threshold of `reference::thresholds`, which `kernels` may not depend on.
     order: u32,
     /// The stages, at least one.
     stages: &'static [Stage],
@@ -217,8 +218,6 @@ pub fn combine_registers(
 
 #[cfg(test)]
 mod tests {
-    use core::f64::consts::E;
-
     use super::{FORWARD_EULER, SSP_RK2, SSP_RK3, Stage, TABLES, Table, combine_registers};
 
     /// A stage whose coefficients are powers of two, so that every operation is exact.
@@ -309,127 +308,14 @@ mod tests {
         }
     }
 
-    /// The least error ratio e(Δt) / e(Δt/2) of a first-order method: 2^(1 − δ) = 2^0.9, with
-    /// ADR-0007's default order shortfall δ = 0.1, correctly rounded. It is the value of
-    /// `reference::thresholds::ERROR_RATIO_FIRST_ORDER`, whose tests prove the rounding. Order
-    /// p's least ratio 2^(p − δ) is this times 2^(p − 1), and doubling is exact.
-    const ORDER_ONE_RATIO_THRESHOLD: f64 = 1.866_065_983_073_614_8;
-
-    /// The least error that the order test accepts, 10⁻⁹, so that round-off cannot spoil a ratio.
-    ///
-    /// Every value a step of these tables computes has magnitude at most 1: 0 < u ≤ 1, and the
-    /// weights are non-negative. A stage rounds at most 11 times, each by at most 2⁻⁵³ ≈ 1.1·10⁻¹⁶,
-    /// and both problems damp earlier errors, so 128 steps of at most three stages add at most
-    /// 128 · 3 · 11 · 2⁻⁵³ ≈ 4.7·10⁻¹³. The exact values are off by under 10⁻¹⁶. Above 10⁻⁹ that
-    /// is under 5·10⁻⁴ of each error, which moves an observed order by under 0.002, far inside δ.
-    const ROUND_OFF_THRESHOLD: f64 = 1.0e-9;
-
-    /// The step counts of the order test: Δt = 1/16, 1/32, 1/64 and 1/128, from t = 0 to t = 1.
-    ///
-    /// Powers of two, so that Δt is exact and the last step ends at t = 1. On both problems
-    /// |Δt L′(u)| is at most 1/8 (L′(u) is −1 or −2u, and 0 < u ≤ 1), so the error is in its
-    /// asymptotic range C Δt^p (1 + O(Δt)), and the O(Δt) term moves an observed order by a few
-    /// hundredths. Δt stops at 1/128 so that SSP-RK3's errors, about 10⁻⁸ there, stay above
-    /// [`ROUND_OFF_THRESHOLD`].
-    const ORDER_STEPS: [u32; 4] = [16, 32, 64, 128];
-
-    /// A scalar problem du/dt = L(u) from u(0) = 1, and its exact solution at t = 1.
-    struct Problem {
-        /// The problem, for messages.
-        name: &'static str,
-        /// The rate of change L(u).
-        rate: fn(f64) -> f64,
-        /// The exact u(1).
-        exact: f64,
-    }
-
-    /// Runs `table` on du/dt = `rate`(u) from u(0) = 1 to t = 1 in `steps` steps of
-    /// Δt = 1/`steps`, as a driver would: S2 starts each step at zero and S3 as a copy of S1,
-    /// L(S1) is evaluated before each stage's combination, and β Δt L(S1) is added after it.
-    /// Returns u(1).
-    fn integrate_to_one(table: &Table, steps: u32, rate: fn(f64) -> f64) -> f64 {
-        assert!(steps.is_power_of_two(), "Δt = 1/{steps} is exact, so the steps end at t = 1");
-        let step = 1.0 / f64::from(steps);
-        let mut current = [1.0];
-        for _ in 0..steps {
-            let initial = current;
-            let mut accumulated = [0.0];
-            for stage in table.stages() {
-                let [derivative] = current.map(rate);
-                combine_registers(stage, &mut current, &mut accumulated, &initial);
-                let [value] = &mut current;
-                *value += stage.beta * step * derivative;
-            }
-        }
-        let [value] = current;
-        assert!(value.is_finite(), "{}: u(1) must be finite", table.name());
-        value
-    }
-
-    /// The error ratios e(Δt) / e(Δt/2) of `table` on `problem` between neighbouring step counts
-    /// of [`ORDER_STEPS`], the coarsest pair first. Asserts that every error |u(1) − exact| is at
-    /// least [`ROUND_OFF_THRESHOLD`].
-    fn error_ratios(table: &Table, problem: &Problem) -> [f64; 3] {
-        let case = format!("{}, {}", table.name(), problem.name);
-        let [coarsest, coarse, fine, finest] = ORDER_STEPS.map(|steps| {
-            let error = (integrate_to_one(table, steps, problem.rate) - problem.exact).abs();
-            let below = "is below the round-off threshold: take larger steps";
-            assert!(error >= ROUND_OFF_THRESHOLD, "{case}, Δt = 1/{steps}: {error} {below}");
-            error
-        });
-        [coarsest / coarse, coarse / fine, fine / finest]
-    }
-
-    // Goal: every table reaches its declared order p. Each runs from u(0) = 1 to t = 1 at the
-    // step counts of `ORDER_STEPS` on two problems, and the error ratio e(Δt) / e(Δt/2) of every
-    // pair of neighbouring steps must be at least 2^(p − δ), δ = 0.1: an observed order
-    // log2(e(Δt) / e(Δt/2)) of at least p − δ, written without a logarithm. du/dt = −u checks
-    // the stability polynomial. du/dt = −u², whose L has a non-zero second derivative, also
-    // checks the order conditions that involve it, such as Σ bᵢ cᵢ² = 1/3 at order 3 in the
-    // Butcher form, which no linear problem sees. A table whose weights add up to one step but
-    // that falls to order p − 1 passes the constant-rate test above and fails here: its ratios
-    // are near 2^(p − 1), about half the threshold.
-    #[test]
-    fn every_table_reaches_its_declared_order() {
-        let problems = [
-            Problem { name: "du/dt = −u", rate: |value| -value, exact: 1.0 / E },
-            Problem { name: "du/dt = −u²", rate: |value| -(value * value), exact: 0.5 },
-        ];
-        for table in &TABLES {
-            let (name, order) = (table.name(), table.order());
-            let mut threshold = ORDER_ONE_RATIO_THRESHOLD;
-            for _ in 1..order {
-                threshold *= 2.0;
-            }
-            for problem in &problems {
-                let ratios = error_ratios(table, problem);
-                let reached = ratios.iter().all(|&ratio| ratio >= threshold);
-                let short = format!("not all at least {threshold}: below order {order} − 0.1");
-                assert!(reached, "{name}, {}: e(Δt) / e(Δt/2) = {ratios:?}, {short}", problem.name);
-            }
-        }
-    }
-
-    // Goal: the order test's threshold is 2^0.9. Its tenth power must be 2^9 to within 10⁻¹¹:
-    // the roundings of a correctly rounded c and of the four products that compute c¹⁰ allow
-    // under 1.1·10⁻¹², and one wrong digit among c's first 15 significant digits moves c¹⁰ by
-    // more than 2.7·10⁻¹¹.
-    #[test]
-    fn order_one_ratio_threshold_is_two_to_the_nine_tenths() {
-        let square = ORDER_ONE_RATIO_THRESHOLD * ORDER_ONE_RATIO_THRESHOLD;
-        let fourth = square * square;
-        let tenth = fourth * fourth * square;
-        assert!((tenth - 512.0).abs() < 1.0e-11, "(2^0.9)¹⁰ = 2⁹, but c¹⁰ = {tenth}");
-    }
-
-    // Goal: the declared orders are those of the methods: forward Euler 1, SSP-RK2 2, SSP-RK3 3.
-    // The order test checks that each table reaches its declared order; this checks that no
-    // table declares less than its method has.
+    // Goal: the declared orders are those of the methods: forward Euler 1, SSP-RK2 2, SSP-RK3 3,
+    // in the order of `TABLES` that `tables_lists_forward_euler_ssp_rk2_and_ssp_rk3` checks.
+    // `solver`'s order test checks that each table reaches its declared order; this checks that
+    // no table declares less than its method has.
     #[test]
     fn tables_declare_the_orders_of_their_methods() {
         let orders = TABLES.map(|table| table.order());
         assert_eq!(orders, [1, 2, 3], "forward Euler, SSP-RK2 and SSP-RK3");
-        assert_eq!(TABLES.map(|table| table.name()), ["forward Euler", "SSP-RK2", "SSP-RK3"]);
     }
 
     // Goal: no table declares an order above its number of stages s. On du/dt = λu, one step of
