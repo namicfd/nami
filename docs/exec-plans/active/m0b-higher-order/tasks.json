@@ -54,7 +54,7 @@
         "kernels::reconstruct::tests::plm_along_and_across_rows_agree_bitwise",
         "kernels::reconstruct::tests::a_slope_outside_the_tvd_region_trips_the_row_backstop"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0b-hlle",
