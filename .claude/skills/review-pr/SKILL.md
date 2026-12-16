@@ -38,6 +38,16 @@ Clear a leftover of an earlier run, then read its result before you go on. On a 
 git worktree remove --force "<wt>"
 ```
 
+Clear the reviewers' scratch worktrees (step 3) the same way, each run on its own, read like the one above: a stopped run can leave them behind too.
+
+```sh
+git worktree remove --force "<wt>-tigerstyle-reviewer-scratch"
+```
+
+```sh
+git worktree remove --force "<wt>-numerics-verifier-scratch"
+```
+
 ```sh
 git fetch --quiet origin "+pull/<n>/head:refs/nami/review/<n>" &&
   git worktree add --detach "<wt>" "refs/nami/review/<n>" &&
@@ -47,7 +57,7 @@ git fetch --quiet origin "+pull/<n>/head:refs/nami/review/<n>" &&
 - The worktree goes under the `.claude/worktrees/` of the checkout or worktree the session runs in, never under `$TMPDIR`: the agent sandbox leaves `TMPDIR` unset (#91), and worktrees live inside the checkout, because one made elsewhere under `$HOME` vanishes with the session (ADR-0032, Consequences). That directory is gitignored.
 - That path outlives the session, so a run that stopped before step 7 leaves its worktree and ref behind. The `git worktree remove --force` clears such a leftover, also when only its registration is left, and the `+` in the fetch lets a force-pushed head replace the old ref. On a first run the removal fails with `is not a working tree`, which means that no worktree is registered at `<wt>`: go on if `<wt>` does not exist. If the directory is still there, the error shows that nothing is registered at it: another session's `git worktree prune`, which the sandbox hid the directory from, deregistered it (see below). Look at it with `ls -la "<wt>"`; it is a leftover of this checkout, which no other session uses, so delete it with `rm -rf "<wt>"` and go on. Any other error means the leftover is still there: stop and report it. Never run `git worktree prune` here: the sandbox hides other sessions' worktrees, so a prune deregisters them while they are in use.
 - One run of this skill per PR per repository: the checkout and all its linked worktrees share the ref `refs/nami/review/<n>`, which a second run's fetch would overwrite, and a second run from the same checkout would remove the first one's worktree. The `&&` keeps a failed fetch from reviewing a stale ref. If the fetch or the `worktree add` fails, its error shows: stop and report it. Once both succeeded, the `test` checks that the fetched head is the `headRefOid` that step 5 posts as `commit_id`: if it fails then, the author pushed in between, so run this step again from `gh pr view`.
-- A review worktree holds the PR's head, including its `xtask/`, `build.rs`, `justfile` and `.claude/`: code in the checkout that may later run as the maintainer outside the sandbox (ADR-0032, point 2). Only this run's reviewers use it, inside the sandbox. Never run anything from inside one that an interrupted run left behind: clear it. `git worktree list` shows the leftovers, but it reads the registry that every checkout of the repository shares, so it also lists other sessions' live review worktrees, some of them nested deeper inside your own checkout (`.claude/worktrees/<their worktree>/.claude/worktrees/review-<m>-head`). Clear only a path that is exactly `<that output>/.claude/worktrees/review-<m>-head`, directly under your own `.claude/worktrees/`, which only your session uses (a checkout is never shared between sessions, `.claude/skills/chief-of-staff/delegation.md`): remove it with `git worktree remove --force <path>`, then delete its ref with `git update-ref -d refs/nami/review/<m>`. Never remove any other.
+- A review worktree holds the PR's head, including its `xtask/`, `build.rs`, `justfile` and `.claude/`: code in the checkout that may later run as the maintainer outside the sandbox (ADR-0032, point 2). Only this run's reviewers use it, inside the sandbox. Never run anything from inside one that an interrupted run left behind: clear it. `git worktree list` shows the leftovers, but it reads the registry that every checkout of the repository shares, so it also lists other sessions' live review worktrees, some of them nested deeper inside your own checkout (`.claude/worktrees/<their worktree>/.claude/worktrees/review-<m>-head`). Clear only a path that is exactly `<that output>/.claude/worktrees/review-<m>-head`, or that followed by `-tigerstyle-reviewer-scratch` or `-numerics-verifier-scratch`, directly under your own `.claude/worktrees/`, which only your session uses (a checkout is never shared between sessions, `.claude/skills/chief-of-staff/delegation.md`): remove each with `git worktree remove --force <path>`, then delete its ref with `git update-ref -d refs/nami/review/<m>`. Never remove any other.
 - Drafts are reviewed: this local review is how a draft gets to clean before it is marked ready (AGENTS.md, "Done means"). The CI review then runs once, on the ready PR.
 - If the branch is `task/<id>` and a plan on `main` defines `<id>`, find the task's `### <id>` section in `docs/exec-plans/active/*/plan.md` (in the worktree) and its `owner_paths` in `tasks.json`.
 - If no plan task or issue bounds the PR (requested work on `req/<slug>`, or a `task/<id>` that no plan defines), its scope is the description's Summary (ADR-20261202-0629). A missing task is not a finding; a change that the Summary does not account for blocks. Tell `tigerstyle-reviewer` so.
@@ -63,7 +73,7 @@ Start `tigerstyle-reviewer` and `numerics-verifier` in the same message, so they
 
 Do not pass on your own opinion of the change. Each reviewer forms its own.
 
-Both reviewers build and run in the same worktree and `target/` at once, so a file one of them changes there can make the other's runs fail. Each definition says never to change a file in it and to try patches only in a scratch worktree of its own, nested in `<wt>/.claude/worktrees/`. When you verify a finding (step 4) that rests on a failed run, repeat the run yourself in `<wt>` after both reviewers have finished, and run `git -C "<wt>" status --short` first: it must print nothing.
+Both reviewers build and run in the same worktree and `target/` at once, so a file one of them changes there can make the other's runs fail. Each definition says never to change a file in it and to try patches only in a scratch worktree of its own, `<wt>-<reviewer>-scratch`, beside `<wt>` rather than inside it, so that tree walks in `<wt>` (such as `cargo xtask test-integrity`) do not read it. When you verify a finding (step 4) that rests on a failed run, repeat the run yourself in `<wt>` after both reviewers have finished, and run `git -C "<wt>" status --short` first: it must print nothing.
 
 Run `numerics-verifier` whenever any of these changed:
 - files under `crates/`;
@@ -134,13 +144,7 @@ When the author has pushed fixes, run this skill again on the same PR. An author
 
 ## 7. Clean up
 
-First clear any scratch worktree a reviewer left behind (step 3), so that its registration does not outlive `<wt>`. Run this for each one that `git worktree list` shows under `<wt>/.claude/worktrees/`:
-
-```sh
-git worktree remove --force "<wt>/.claude/worktrees/<reviewer>-scratch"
-```
-
-Then run this from the session's own checkout, with the same `<wt>` as in step 2. The ref is deleted only once the worktree is gone, so that a failed removal never leaves a registered worktree without its ref:
+First clear the scratch worktrees a reviewer left behind (step 3), as in step 2. Then run this from the session's own checkout, with the same `<wt>` as in step 2. The ref is deleted only once the worktree is gone, so that a failed removal never leaves a registered worktree without its ref:
 
 ```sh
 git worktree remove --force "<wt>" &&
