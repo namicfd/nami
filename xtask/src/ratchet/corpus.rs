@@ -14,12 +14,13 @@
 //! (`plant`). The head's tools run in one job ([`observe`]); the base judges what they printed
 //! in another, reading its fixtures from its own checkout ([`judge`]).
 //!
-//! Many plantings share one scratch copy, never two at one path, and `tidy --root` runs once
-//! per copy that holds a firing planting; a planting whose check reads the tree gets a copy of
-//! its own ([`copies`], ADR-20261204-1253, point 5). Each run records the plantings of its
-//! copy, and the judge judges each planting on its copy's runs. Nothing else guards a shared
-//! copy: a source rule is decided from one file, and a copy that makes a case report something
-//! else is a finding.
+//! Many plantings share one scratch copy, never two at one path, firing ones with firing ones
+//! and passing ones with passing ones, and `tidy --root` runs once per copy of firing
+//! plantings, so that no passing planting is in the tree then; a planting whose check reads the
+//! tree gets a copy of its own ([`copies`], ADR-20261204-1253, point 5). Each run records the
+//! plantings of its copy, and the judge judges each planting on its copy's runs. Nothing else
+//! guards a shared copy: a source rule is decided from one file, and a copy that makes a case
+//! report something else is a finding.
 //!
 //! The head may change or delete its own copy of a fixture; the base's cases still hold.
 
@@ -155,8 +156,8 @@ pub(crate) struct Planting {
     pub placement: PathBuf,
     /// The fixture's text with its `// path:` header disguised.
     pub text: String,
-    /// True if the fixture's check reads the tree ([`reads_the_tree`]), so that the planting
-    /// gets a copy of the tree of its own.
+    /// True if the check reads the tree ([`reads_the_tree`]) at the fixture's own path or at
+    /// this placement, so that the planting gets a copy of the tree of its own.
     pub alone: bool,
 }
 
@@ -184,12 +185,10 @@ pub(crate) fn plan(
                 more.into_iter().filter(|path| !placements.contains(path)).collect();
             placements.extend(new);
         }
-        let alone = reads_the_tree(ground.base, fixture);
-        plantings.extend(placements.into_iter().map(|placement| Planting {
-            fixture: index,
-            placement,
-            text: text.clone(),
-            alone,
+        let at_home = reads_the_tree(ground.base, &fixture.virtual_path, &fixture.text);
+        plantings.extend(placements.into_iter().map(|placement| {
+            let alone = at_home || reads_the_tree(ground.base, &placement, &text);
+            Planting { fixture: index, placement, text: text.clone(), alone }
         }));
     }
     assert!(
@@ -199,28 +198,35 @@ pub(crate) fn plan(
     Ok(plantings)
 }
 
-/// True if the check of `fixture` reads the tree (an ADR, the style guide, a crate's manifest):
-/// the base's tidy cannot check it against a root that does not exist, which is how its
-/// snapshot writes it `tree` (ADR-20261204-1253, points 1 and 5). Other planted files could
-/// change what such a check reports, so each of its plantings gets a copy of the tree of its own.
-fn reads_the_tree(base: &Path, fixture: &Fixture) -> bool {
+/// True if the check of `text` at `relative` reads the tree (an ADR, the style guide, a crate's
+/// manifest): the base's tidy cannot check it against a root that does not exist, which is how
+/// a snapshot writes a case `tree` (ADR-20261204-1253, points 1 and 5). Other planted files
+/// could change what such a check reports, so a planting whose check reads the tree, at its
+/// fixture's own path or at its placement, gets a copy of the tree of its own.
+fn reads_the_tree(base: &Path, relative: &Path, text: &str) -> bool {
     let nowhere = super::snapshot::absent_root(base);
-    assert!(!nowhere.exists(), "the root a check that reads the tree fails on does not exist");
-    plant::reports_at(&nowhere, &fixture.virtual_path, &fixture.text).is_none()
+    plant::reports_at(&nowhere, relative, text).is_none()
 }
 
-/// The copies of the head tree that `plantings` go in, each the indices of its plantings in
-/// their order (ADR-20261204-1253, point 5). A planting that is [`Planting::alone`] gets a copy
-/// of its own; every other goes in the first shared copy where no planting [`clashes`] with it,
-/// or else in a new one. So there are about as many shared copies as plantings at the busiest
-/// path.
-fn copies(plantings: &[Planting]) -> Vec<Vec<usize>> {
+/// The copies of the head tree that `plantings` of `fixtures` go in, each the indices of its
+/// plantings in their order (ADR-20261204-1253, point 5). A planting that is
+/// [`Planting::alone`] gets a copy of its own. Every other goes in the first shared copy of its
+/// kind where no planting [`clashes`] with it, or else in a new one: firing plantings share
+/// copies with firing ones only, and passing plantings with passing ones, so that a passing
+/// planting is never in the tree when `tidy --root` runs, as before the copies were shared. So
+/// there are about as many shared copies of each kind as plantings at its busiest path.
+fn copies(plantings: &[Planting], fixtures: &[Fixture]) -> Vec<Vec<usize>> {
     let placement = |index: &usize| plantings.get(*index).map(|planting| &planting.placement);
-    let mut filling: Vec<(Vec<usize>, bool)> = Vec::new();
+    let fires = |planting: &Planting| {
+        fixtures.get(planting.fixture).expect("a planting names a fixture").fires
+    };
+    // Each copy with its kind: `None` for a planting alone, else whether its plantings fire.
+    let mut filling: Vec<(Vec<usize>, Option<bool>)> = Vec::new();
     for (index, planting) in plantings.iter().enumerate() {
-        let free = filling.iter().position(|(held, shared)| {
-            *shared
-                && !planting.alone
+        let kind = (!planting.alone).then(|| fires(planting));
+        let free = filling.iter().position(|(held, held_kind)| {
+            kind.is_some()
+                && *held_kind == kind
                 && held
                     .iter()
                     .filter_map(placement)
@@ -228,7 +234,7 @@ fn copies(plantings: &[Planting]) -> Vec<Vec<usize>> {
         });
         match free.and_then(|position| filling.get_mut(position)) {
             Some((held, _)) => held.push(index),
-            None => filling.push((vec![index], !planting.alone)),
+            None => filling.push((vec![index], kind)),
         }
     }
     let copies: Vec<Vec<usize>> = filling.into_iter().map(|(held, _)| held).collect();
@@ -290,7 +296,7 @@ pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &
     let available = thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let workers = available.min(WORKERS_MAX);
     let corpus = Corpus { pristine: scratch.root(), head_xtask, fixtures: &fixtures };
-    let shared = copies(&plantings);
+    let shared = copies(&plantings, &fixtures);
     record(run_copies(&corpus, (&plantings, &shared), &tools.work, workers), observed);
 }
 
@@ -903,13 +909,15 @@ mod tests {
         work: &Path,
         workers: usize,
     ) -> Vec<Outcome> {
-        run_copies(corpus, (plantings, &copies(plantings)), work, workers)
+        run_copies(corpus, (plantings, &copies(plantings, corpus.fixtures)), work, workers)
     }
 
     // Goal: plantings share a copy unless they are at one path, or one lies below the other, or
-    // one reads the tree; each goes in the first copy that takes it, in order.
+    // one reads the tree, or one fires and the other passes; each goes in the first copy of its
+    // kind that takes it, in order.
     #[test]
     fn plantings_share_copies_unless_they_clash() {
+        let fixtures = [firing(), passing()];
         let mut plantings = vec![
             planting(0, "a/x.rs"),
             planting(0, "a/y.rs"),
@@ -918,10 +926,11 @@ mod tests {
             planting(1, "b.rs"),
             planting(1, "a"),
         ];
-        assert_eq!(copies(&plantings), [vec![0, 1, 4], vec![2], vec![3], vec![5]]);
+        assert_eq!(copies(&plantings, &fixtures), [vec![0, 1], vec![2, 4], vec![3], vec![5]]);
         plantings.get_mut(1).unwrap().alone = true;
-        assert_eq!(copies(&plantings), [vec![0, 4], vec![1], vec![2], vec![3], vec![5]]);
-        assert!(copies(&[]).is_empty(), "no plantings, no copy");
+        let apart = copies(&plantings, &fixtures);
+        assert_eq!(apart, [vec![0], vec![1], vec![2, 4], vec![3], vec![5]]);
+        assert!(copies(&[], &fixtures).is_empty(), "no plantings, no copy");
     }
 
     // Goal: copies shared out among threads come back at their own index, each run in a tree
@@ -945,8 +954,12 @@ mod tests {
             })
             .collect();
         plantings.last_mut().unwrap().alone = true;
-        let held = copies(&plantings);
-        assert_eq!(held.len(), 5, "four plantings at each path, and one alone: {held:?}");
+        let held = copies(&plantings, &fixtures);
+        assert_eq!(held.len(), 9, "four copies of each kind, and one alone: {held:?}");
+        let one_kind = |indices: &Vec<usize>| {
+            indices.iter().all(|index| plantings[*index].fixture == plantings[indices[0]].fixture)
+        };
+        assert!(held.iter().all(one_kind), "firing and passing plantings never share: {held:?}");
         let work = Scratch::new("ratchet-corpus-threads-work");
         let alone = run_all(&corpus, &plantings, work.root(), 1);
         let shared = run_all(&corpus, &plantings, work.root(), 4);

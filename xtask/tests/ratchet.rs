@@ -1966,13 +1966,13 @@ fn assert_tree_runs_are_checked(observed: &Observations, judged: &dyn Fn(&Observ
     assert!(judged(&orphan).contains("judge no drawn planting"), "{}", judged(&orphan));
 }
 
-// Goal: the tidy corpus plants many cases in one copy of the tree and runs `tidy --root` once a
-// copy, while a case whose check reads the tree runs in a copy of its own (ADR-20261204-1253,
-// point 5); each run records the plantings of its copy, and the judge refuses records that do
-// not hold what the seed draws: a planting that no tree run covers or that two cover, a copy
-// that holds a planting nobody drew or two at one path, a file run whose copy lacks its own
-// planting, a run that judges no drawn planting, and a case that reads the tree run in a
-// shared copy.
+// Goal: the tidy corpus plants many cases in one copy of the tree and runs `tidy --root` once
+// per copy of firing plantings, while a case whose check reads the tree runs in a copy of its
+// own (ADR-20261204-1253, point 5); each run records the plantings of its copy, and the judge
+// refuses records that do not hold what the seed draws: a planting that no tree run covers or
+// that two cover, a copy that holds a planting nobody drew or two at one path, a file run whose
+// copy lacks its own planting, a run that judges no drawn planting, and a case that reads the
+// tree run in a shared copy.
 #[test]
 fn the_judge_checks_the_copies_each_run_covers() {
     let case = Case::new("covers");
@@ -2021,6 +2021,44 @@ fn the_judge_checks_the_copies_each_run_covers() {
         copy.runs[index].covers.push(neighbour);
     });
     assert!(judged(&crowded).contains("it must run alone"), "{}", judged(&crowded));
+}
+
+/// The passing fixtures of the manifest rules that the tooling scope plants on other `.toml`
+/// files, such as an app's `Cargo.toml`, with a text that names no package.
+const PASSING_MANIFESTS: [&str; 2] = ["cargo-config-override.passes", "dependency-override.passes"];
+
+/// The app manifest that a passing manifest case can be planted on.
+const APP_MANIFEST: &str = "apps/demo/Cargo.toml";
+
+/// A seed that plants `cargo-config-override.passes` on [`APP_MANIFEST`]; the test asserts it.
+const PASSING_ON_APP_SEED: u64 = 3;
+
+// Goal: a passing case planted on an app's manifest, with a text that names no package, which
+// makes `tidy --root` fail to read the tree, is never in the tree when `tidy --root` runs for
+// the firing cases: passing plantings share copies only with passing ones, which get no tree
+// run (ADR-20261204-1253, point 5). The seed draws that placement, and the ratchet passes.
+#[test]
+fn a_passing_case_never_breaks_a_firing_case_s_tree_run() {
+    let case = Case::new("passing-apart");
+    for tree in [case.base(), case.head()] {
+        write(&tree, APP_MANIFEST, "[package]\nname = \"demo\"\n");
+        for name in PASSING_MANIFESTS {
+            let fixture = format!("xtask/fixtures/tidy/{name}.fixture");
+            write(&tree, &fixture, &real(&fixture));
+        }
+    }
+    let mut tools = case.tools(&HONEST, &REVIEWED);
+    tools.seed = Some(PASSING_ON_APP_SEED);
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    let on_app = observed.runs.iter().filter(|run| run.placement == APP_MANIFEST);
+    let subjects: Vec<&str> = on_app.map(|run| run.subject.as_str()).collect();
+    let drawn = "xtask/fixtures/tidy/cargo-config-override.passes.fixture";
+    assert_eq!(subjects, [drawn], "the seed draws a passing case on the app's manifest");
+    let unread = observed.runs.iter().filter(|run| run.stderr.contains("cannot read the tree"));
+    assert_eq!(unread.count(), 0, "every tree run reads the tree");
+    let verdict = judge(&case.base(), &case.head(), &observed, &tools).expect("a verdict");
+    assert_eq!(found(&verdict), [], "{}", verdict.summary());
+    assert_eq!(verdict.line_after(), "ratchet: pass (additive)", "{}", verdict.summary());
 }
 
 // Goal: the judge reads the base's corpus from its own checkout: observations made against a
