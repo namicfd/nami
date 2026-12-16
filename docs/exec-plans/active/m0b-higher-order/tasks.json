@@ -21,7 +21,7 @@
         "reference::advection::tests::twice_each_limiters_error_fails_its_ceiling",
         "reference::advection::tests::plm_with_each_limiter_passes_every_check_of_its_properties"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0b-reference-rows",
@@ -69,7 +69,7 @@
         "kernels::riemann::tests::understated_hlle_bounds_trip_the_row_backstop",
         "kernels::riemann::tests::hlle_with_a_stationary_fan_averages_the_physical_fluxes"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0b-ssp-rk",
@@ -81,7 +81,7 @@
         "kernels::integrator::tests::ssp_tables_reproduce_their_stability_polynomials",
         "kernels::integrator::tests::tables_lists_forward_euler_ssp_rk2_and_ssp_rk3"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0b-combinations",

@@ -14,12 +14,16 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use base::index::CellCount;
 
-use crate::advection::{Profile, RESOLUTIONS, SETUPS, exact_cell_averages, initial};
+use crate::advection::{
+    Profile, RESOLUTIONS, RESOLUTIONS_ORDER_TWO, SETUPS, exact_cell_averages, initial,
+};
 use crate::contract::{Axis, Problem, Scheme};
-use crate::thresholds::{COURANT_NUMBER, SMOOTH_CURVATURE_L1_NORM};
+use crate::thresholds::{
+    COURANT_NUMBER, SMOOTH_CURVATURE_L1_NORM, SMOOTH_THIRD_DERIVATIVE_L1_NORM,
+};
 
-/// The most steps a run may take: far above the at most 86 of the reference runs
-/// (⌈20 t N / 9⌉ at t = 0.3, N = 128).
+/// The most steps a run may take: far above the at most 143 of the reference runs
+/// (⌈20 t N / 9⌉ at t = 1/4, N = 256).
 const STEP_LIMIT: u32 = 1 << 20;
 
 /// The fraction of every average that [`Defect::Leaks`] loses per step: the leak that
@@ -480,17 +484,19 @@ impl<F: Flaw> Upwind<F> {
 
 /// The cells along `axis` of a row of `averages` that lies along `along`: one per average along
 /// it, one along each other axis.
-fn cells_along(averages: &[f64], along: Axis, axis: Axis) -> CellCount {
+pub(crate) fn cells_along(averages: &[f64], along: Axis, axis: Axis) -> CellCount {
     let cells = CellCount::from_usize(averages.len());
     assert!(cells.value() > 0, "a row has at least one cell");
     if axis == along { cells } else { CellCount::new(1) }
 }
 
-/// The error the known-order scheme adds: none, or c q^k g at the k-th resolution of
-/// [`RESOLUTIONS`] (the plan's known-order scheme).
+/// The error the known-order scheme adds: none, or c q^k g at the k-th resolution of the runs
+/// of its formal order (the plan's known-order scheme).
 pub(crate) trait Perturbation {
     /// The factor q by which the error falls per resolution, or none for the exact scheme.
     const FACTOR: Option<f64>;
+    /// The formal order whose resolutions and leading error term the perturbation follows.
+    const FORMAL_ORDER: u8;
 }
 
 /// The exact scheme: no error at all.
@@ -499,6 +505,7 @@ pub(crate) struct Unperturbed;
 
 impl Perturbation for Unperturbed {
     const FACTOR: Option<f64> = None;
+    const FORMAL_ORDER: u8 = 1;
 }
 
 /// An error that halves with Δx, as first order's does: q = ½.
@@ -507,6 +514,7 @@ pub(crate) struct HalvingError;
 
 impl Perturbation for HalvingError {
     const FACTOR: Option<f64> = Some(0.5);
+    const FORMAL_ORDER: u8 = 1;
 }
 
 /// An error that falls by q = 0.6 per resolution, order log₂(5/3) ≈ 0.74, below 1 − δ.
@@ -515,6 +523,26 @@ pub(crate) struct SlowError;
 
 impl Perturbation for SlowError {
     const FACTOR: Option<f64> = Some(0.6);
+    const FORMAL_ORDER: u8 = 1;
+}
+
+/// An error that quarters with Δx, as second order's does: q = ¼.
+#[derive(Debug)]
+pub(crate) struct QuarteringError;
+
+impl Perturbation for QuarteringError {
+    const FACTOR: Option<f64> = Some(0.25);
+    const FORMAL_ORDER: u8 = 2;
+}
+
+/// An error that falls by q = 0.3 per resolution, order log₂(10/3) ≈ 1.74, below 2 − δ for
+/// both shortfalls of order 2, 0.1 and 0.2.
+#[derive(Debug)]
+pub(crate) struct ThreeTenthsError;
+
+impl Perturbation for ThreeTenthsError {
+    const FACTOR: Option<f64> = Some(0.3);
+    const FORMAL_ORDER: u8 = 2;
 }
 
 /// The exact solution as a scheme: it steps its clock like upwind, so that its step count is
@@ -542,20 +570,29 @@ pub(crate) struct Exact<P: Perturbation> {
     perturbation: PhantomData<P>,
 }
 
+/// The profile that `problem` starts from: one of the setups of `crate::advection`, unmoved or
+/// moved by N/2 cells, recognised by comparing its initial averages bitwise.
+pub(crate) fn recognise(problem: &Problem<'_>) -> Profile {
+    let averages = problem.initial().averages();
+    let cells = problem.cells().value();
+    let rotations = [0, cells.div_euclid(2)];
+    let candidates = SETUPS
+        .iter()
+        .flat_map(|setup| rotations.map(|rotation| Profile { shape: setup.shape, rotation }));
+    let found = candidates.into_iter().find(|candidate| {
+        let moved = initial(*candidate, cells);
+        let bits = moved.averages().iter().map(|average| average.to_bits());
+        bits.eq(averages.iter().map(|average| average.to_bits()))
+    });
+    let profile = found.expect("the scheme runs only the profiles of reference");
+    assert!(profile.rotation < cells, "a recognised rotation lies below the cell count");
+    profile
+}
+
 impl<P: Perturbation> Scheme for Exact<P> {
     fn new(problem: &Problem<'_>) -> Self {
         let averages: Box<[f64]> = problem.initial().averages().into();
-        let cells = problem.cells().value();
-        let rotations = [0, cells.div_euclid(2)];
-        let candidates = SETUPS
-            .iter()
-            .flat_map(|setup| rotations.map(|rotation| Profile { shape: setup.shape, rotation }));
-        let found = candidates.into_iter().find(|candidate| {
-            let moved = initial(*candidate, cells);
-            let bits = moved.averages().iter().map(|average| average.to_bits());
-            bits.eq(averages.iter().map(|average| average.to_bits()))
-        });
-        let profile = found.expect("the exact scheme runs only the profiles of reference");
+        let profile = recognise(problem);
         assert!(problem.courant() <= 1.0, "the clock steps at ν ≤ 1");
         Self {
             profile,
@@ -606,16 +643,28 @@ impl<P: Perturbation> Scheme for Exact<P> {
 }
 
 impl<P: Perturbation> Exact<P> {
-    /// Adds c q^k g, with g = (−1)^i, so ‖g‖₁ = 1 and Σ g = 0, k the index of N in
-    /// [`RESOLUTIONS`], and c = t D₃₂ ‖u₀″‖₁: at N = 32 the error is the leading error term of
-    /// upwind, so with q = ½ it stays at 1/1.5 of the error ceiling.
+    /// Adds c q^k g, with g = (−1)^i, so ‖g‖₁ = 1 and Σ g = 0, and k the index of N in the
+    /// resolutions of the formal order's runs. At the coarsest of them, c is the leading error
+    /// term: of upwind, t D ‖u₀″‖₁, for order 1, so that with q = ½ the error stays at 1/1.5 of
+    /// the ceiling; of Fromm with SSP-RK3, t ‖u₀‴‖₁ Δx² / 12, for order 2, below every limiter's
+    /// ceiling (`crate::thresholds::FROMM_ERROR_COEFFICIENT_SSP_RK3`).
     fn perturb(&mut self, factor: f64) {
         let cells = CellCount::from_usize(self.averages.len()).value();
-        let position = RESOLUTIONS.iter().position(|resolution| *resolution == cells);
-        let level = position.expect("the known-order scheme runs at the reference resolutions");
-        let coarsest = f64::from(RESOLUTIONS[0]);
-        let diffusion = self.speed.abs() / coarsest * (1.0 - COURANT_NUMBER) / 2.0;
-        let mut size = self.time * diffusion * SMOOTH_CURVATURE_L1_NORM;
+        let (resolutions, mut size) = match P::FORMAL_ORDER {
+            1 => {
+                let coarsest = f64::from(RESOLUTIONS[0]);
+                let diffusion = self.speed.abs() / coarsest * (1.0 - COURANT_NUMBER) / 2.0;
+                (RESOLUTIONS, self.time * diffusion * SMOOTH_CURVATURE_L1_NORM)
+            }
+            2 => {
+                let spacing = 1.0 / f64::from(RESOLUTIONS_ORDER_TWO[0]);
+                let term = self.time * SMOOTH_THIRD_DERIVATIVE_L1_NORM / 12.0;
+                (RESOLUTIONS_ORDER_TWO, term * self.speed.abs() * spacing * spacing)
+            }
+            other => unreachable!("no known-order scheme of order {other}"),
+        };
+        let position = resolutions.iter().position(|resolution| *resolution == cells);
+        let level = position.expect("the known-order scheme runs at its order's resolutions");
         for _ in 0..level {
             size *= factor;
         }
