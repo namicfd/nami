@@ -22,7 +22,7 @@
 //!   dylint` runs once on them all; each case that reports none runs alone, so that its run's exit
 //!   is its own. Each planting is judged on what its run reports at its own path
 //!   (ADR-20261216-0922). Cargo compiles each planting as a crate of its own, so no planting can
-//!   change what a lint reports on another.
+//!   change, through the compiler, what a lint reports on another.
 //! - **head cases:** the head's library, run through this harness on the head's own cases, must
 //!   reproduce the head's `.stderr` files as the base's must reproduce the base's: each located
 //!   error there is a diagnostic of the run, and each diagnostic of a declared lint is located
@@ -774,8 +774,8 @@ fn library_step(
 /// diagnostics, and the probe's in a crate's `tests/`, each planting judged on the run that held
 /// it (ADR-20261216-0922, point 2). Each finding is recorded as its planting is judged; a
 /// planting without its run, a run that cannot be read, a run that holds what the seed does not
-/// draw, a case that reports no error beside other plantings (point 3), and a run that holds no
-/// drawn planting each fail the step, and the others are judged on.
+/// draw, a case that reports no error beside other plantings (point 3), and a recorded run on
+/// which no drawn planting is judged each fail the step, and the others are judged on.
 fn cases_step(
     observed: Option<&Observations>,
     prepared: Option<&Setup>,
@@ -836,7 +836,7 @@ struct Wanted<'run> {
 /// fails [`Step::LintCases`] for each record that does not hold what the seed draws: a run that
 /// holds a planting the seed does not draw or two at one path ([`run_problem`]), a planting that
 /// no run holds or that two hold, a case that reports no error in a run that holds others too
-/// ([`Wanted::alone`]), and a run that holds no drawn planting.
+/// ([`Wanted::alone`]), and a recorded run on which no drawn planting is judged.
 fn judge_plantings(wanted: &[Wanted<'_>], runs: &[&Run], tools: &Tools<'_>, verdict: &mut Verdict) {
     assert!(!wanted.is_empty(), "the probe is always planted");
     let drawn: BTreeSet<&Covered> = wanted.iter().map(|planting| &planting.covered).collect();
@@ -862,8 +862,6 @@ fn judge_plantings(wanted: &[Wanted<'_>], runs: &[&Run], tools: &Tools<'_>, verd
             verdict.fail(Step::LintCases, reason);
             continue;
         };
-        let count = used.get_mut(*index).expect("a run that was found exists");
-        *count += 1;
         let run = runs.get(*index).expect("a run that was found exists");
         if planting.alone && run.covers.len() != 1 {
             let reason = format!(
@@ -875,6 +873,8 @@ fn judge_plantings(wanted: &[Wanted<'_>], runs: &[&Run], tools: &Tools<'_>, verd
             verdict.fail(Step::LintCases, reason);
             continue;
         }
+        let count = used.get_mut(*index).expect("a run that was found exists");
+        *count += 1;
         let judged = judge_dylint(run, &planting.covered, planting.directory, &planting.expected);
         match verdict.inject(Step::LintCases, tools, judged) {
             Ok(found) => found.into_iter().for_each(|finding| verdict.record(finding)),
@@ -885,7 +885,7 @@ fn judge_plantings(wanted: &[Wanted<'_>], runs: &[&Run], tools: &Tools<'_>, verd
     if unused > 0 {
         let reason = format!(
             "the observations hold `xtask dylint` runs that the seed does not draw ({unused} of \
-             {} recorded hold no drawn planting)",
+             {} recorded judge no drawn planting)",
             runs.len()
         );
         verdict.fail(Step::LintCases, reason);

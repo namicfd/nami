@@ -1000,8 +1000,8 @@ fn a_dylint_that_skips_integration_tests_fails_end_to_end() {
 // Goal: the end to end check plants the base's UI case and the probe together and runs the
 // head's `xtask dylint` once, recording both plantings in that run (ADR-20261216-0922); the
 // judge refuses records that do not hold what the seed draws: a planting that no run holds or
-// that two hold, a run that holds a planting nobody drew or two at one path, and a run that
-// holds no drawn planting. A head whose `xtask dylint` drops `--keep-going` stops after the
+// that two hold, a run that holds a planting nobody drew or two at one path, and a run on which
+// no drawn planting is judged. A head whose `xtask dylint` drops `--keep-going` stops after the
 // first planting it reports on, and fails end to end on the probe.
 #[test]
 fn the_judge_checks_the_plantings_each_dylint_run_covers() {
@@ -1035,7 +1035,7 @@ fn the_judge_checks_the_plantings_each_dylint_run_covers() {
         empty.covers.clear();
         copy.runs.push(empty);
     });
-    assert!(judged(&orphan).contains("hold no drawn planting"), "{}", judged(&orphan));
+    assert!(judged(&orphan).contains("judge no drawn planting"), "{}", judged(&orphan));
     let stray = tampered(&observed, shared, |copy, index| {
         let mut extra = copy.runs[index].covers[0].clone();
         extra.placement = "crates/solver/examples/nobody-drew.rs".to_owned();
@@ -1064,10 +1064,8 @@ fn a_case_without_an_error_gets_a_dylint_run_of_its_own() {
         write(&tree, "lints/ui/quiet.rs", "// fake lint: nothing\nfn main() {}\n");
     }
     set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
-    // As the UI test blesses a case that the lints report nothing on.
-    for tree in [case.base(), case.head()] {
-        write(&tree, "lints/ui/quiet.stderr", "");
-    }
+    // The UI test keeps no `.stderr` for a case that the lints report nothing on.
+    fs::remove_file(case.head().join("lints/ui/quiet.stderr")).expect("set_fake_lint wrote it");
     let tools = case.tools(&HONEST, &APPROVED);
     let observed = observed_cleanly(&case.base(), &case.head(), &tools);
     let verdict = judge(&case.base(), &case.head(), &observed, &tools).unwrap();
