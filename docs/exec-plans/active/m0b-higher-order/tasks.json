@@ -33,7 +33,7 @@
         "reference::combinations::tests::the_hlle_forward_euler_row_declares_order_one_monotone",
         "reference::combinations::tests::every_m0b_component_has_a_row"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0b-plm",
