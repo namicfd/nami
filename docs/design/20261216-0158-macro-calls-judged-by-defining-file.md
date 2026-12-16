@@ -54,7 +54,11 @@ code does not change. The rest of point 3 stands.
 - `own_macros` in `xtask/tests/bazel_hermetic.rs`, which `no_test_reads_the_host_environment`
   runs: it takes a loaded name for the macro only when the `.bzl` file that the `load`'s label
   names, in this repository, has a `def` of that name. It does not look at what a file without
-  that `def` passes on, so a hub of the build's macro is reported as a hub of a rule is.
+  that `def` passes on, so a hub of the build's macro is reported as a hub of a rule is. It
+  resolves a `:name.bzl` label against the loading file's directory, where Bazel uses the
+  file's package, the nearest directory above it with a `BUILD` file. The two differ only for a
+  `.bzl` file in a directory with no `BUILD` file, of which none exists: a known limit that
+  `loaded_path`'s doc names.
 - `the_guard_fires_on_every_banned_form` plants a `BUILD.bazel` that loads `cc_test` from a
   `.bzl` file with no `def` of it, which passes `@rules_cc`'s `cc_test` on, and expects the
   finding; it plants the loads from the defining file, by each form of its label, and expects
