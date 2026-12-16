@@ -55,14 +55,21 @@ reviewer's half before M0's tasks that change solver output.
 
 - `cargo xtask review` (`xtask/src/review.rs`, `HOLD_LABEL`): `select` reports a labelled pull
   request as held, `post` reads the labels again, and `decide` posts a held review as a
-  `COMMENT`. An assertion in `post`, on the event it is about to post, refuses to approve
+  `COMMENT`. Both also hold a pull request whose diff against its base changes the
+  determinism hashes, `crates/solver/determinism.txt`, whatever its labels (#636), so the
+  approval of such a pull request does not depend on the label staying on. An assertion in `post`, on the event it is about to post, refuses to approve
   a held one on any path.
 - The tests in `xtask/src/review/tests.rs`: a labelled pull request is selected as held and
   never approved, by `decide` and end to end through `post`, while the same pull request
   without the label is approved; `post` follows a label added or removed after `select`'s
-  read; and in `xtask/src/review/forge.rs`, a pull request whose
+  read; a pull request that changes the hashes is held without the label, by `select` and
+  through `post`, also when the label is removed after `select`'s read, while one that
+  changes another file is approved; and in `xtask/src/review/forge.rs`, a pull request whose
   labels cannot be read is an error, never "no labels".
-- The label itself: the `determinism-hash` task (guardrails plan). Not built yet.
+- The label itself: `ci`'s job `results label` (`.github/workflows/ci.yml`, #634) labels a
+  pull request that changes `crates/solver/determinism.txt` before `ci` completes, and the
+  gate's determinism hash fails a pull request whose hashed bits moved until it changes that
+  file.
 
 ## Consequences
 
@@ -70,18 +77,17 @@ reviewer's half before M0's tasks that change solver output.
   says, whatever paths it touches. Its CI review still runs and costs the same, so the human
   reads the review's findings before approving.
 - **Known gaps:**
-  - **Nothing labels a pull request yet.** Until `determinism-hash` lands, the label is the
-    author's to apply, and nothing checks that a pull request that changes output bits carries
-    it. No solver output exists before `m0-cli`, on which `determinism-hash` depends; the
-    sampled audits of ADR-0008 are the check until then.
-  - **A label added after the approval withdraws nothing.** GitHub keeps an approval when a
-    label is added, and adding one starts no review. So `determinism-hash` must label the pull
-    request before its head's `ci` run completes, or add the required check that ADR-0008 also
-    names.
-  - **Removing the label.** An account that may edit a pull request's labels can remove it,
-    and the next review then approves. That is a deliberate act against the check, so a note
-    (ADR-20261202-1638); the required check of `determinism-hash`, which computes the hash
-    itself, closes it.
+  - **Only the hashed bits are seen.** The hashes cover the canonical problem set. A change of
+    output bits that moves none of them leaves `crates/solver/determinism.txt` as it is, so
+    nothing holds it but a label that its author applies; the sampled audits of ADR-0008 are
+    the check there.
+  - **A label added by hand after the approval withdraws nothing.** GitHub keeps an approval
+    when a label is added, and adding one starts no review. `results label` runs inside `ci`,
+    so its label is on the pull request before the review starts.
+  - **Removing a label applied by hand.** An account that may edit a pull request's labels can
+    remove it, and the next review then approves. That is a deliberate act against the check,
+    so a note (ADR-20261202-1638). It no longer releases a pull request that changes the
+    hashes: `select` and `post` hold that one on its diff (#636).
 
 ## Alternatives considered
 
