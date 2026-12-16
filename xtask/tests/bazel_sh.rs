@@ -191,7 +191,7 @@ fn a_cache_that_would_change_its_rc_line_is_refused() {
 
 // Goal: a worktree below the main checkout's .claude/worktrees/, run without NAMI_BAZEL_CACHE
 // and XDG_CACHE_HOME, keeps its caches in $HOME/.cache/nami-bazel like any checkout, and
-// creates no cache inside the main checkout.
+// creates no cache in the main checkout's .claude/worktrees/bazel-cache.
 #[test]
 fn a_worktree_defaults_to_the_home_cache() {
     let scratch = Scratch::new("worktree");
@@ -223,7 +223,7 @@ fn a_worktree_defaults_to_the_home_cache() {
     assert!(local.contains(&disk), "the home cache is written: {local}");
     assert!(cache.join("disk").is_dir(), "the home cache is created");
     let shared = checkout.join(".claude/worktrees/bazel-cache");
-    assert!(!shared.exists(), "no cache is created inside the main checkout");
+    assert!(!shared.exists(), "no cache is created in {}", shared.display());
 }
 
 // Goal: a NAMI_BAZEL_JOBS with the same bytes, such as one with a flag after it, is refused
