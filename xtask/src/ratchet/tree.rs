@@ -33,8 +33,7 @@ use crate::dylint::FNV_OFFSET;
 
 /// Paths below the root that the walk never enters or lists as files: version control, build
 /// output, Bazel's convenience links (`.bazel/`, `--symlink_prefix` in `.bazelrc`), and
-/// Claude Code's worktrees (`.claude/worktrees/`: other checkouts,
-/// and the cache that `bazel/bazel.sh` shares between them). Git ignores them at the root:
+/// Claude Code's worktrees (`.claude/worktrees/`: other checkouts). Git ignores them at the root:
 /// `.git` by design, and the others
 /// through `.gitignore`, as directories only. A
 /// symbolic link at one is listed when git tracks it or cannot say ([`index_at`]), and
