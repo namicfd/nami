@@ -915,6 +915,34 @@ const REEXPORT: &str = r#"load("@rules_cc//cc:defs.bzl", _cc_test = "cc_test")
 cc_test = _cc_test
 "#;
 
+// Goal: a `.bzl` file that only loads the build's own macro and passes it on defines no macro, so
+// a plain call loaded from it is judged as the rule and reported (ADR-20261216-0158, point 2).
+#[test]
+fn a_hub_of_the_builds_own_macro_is_the_rule() {
+    let files = [
+        ("bazel/a.bzl".to_owned(), "def cc_test(name):\n    _gen(name = name)".to_owned()),
+        ("bazel/hub.bzl".to_owned(), OWN_REEXPORT.to_owned()),
+        (
+            "BUILD.bazel".to_owned(),
+            "load(\"//bazel:hub.bzl\", \"cc_test\")\ncc_test(name = \"t\", srcs = [\"t.cc\"])"
+                .to_owned(),
+        ),
+    ];
+    assert!(OWN_REEXPORT.contains("//bazel:a.bzl"), "the hub loads the macro of `bazel/a.bzl`");
+    let found = host_environment_findings(&files);
+    let rule = "BUILD.bazel: the test rule `cc_test`";
+    assert!(
+        found.iter().any(|finding| finding.starts_with(rule)),
+        "a call loaded from a hub of the build's macro is the rule, but the findings are {found:?}"
+    );
+}
+
+/// A `.bzl` file that passes the build's own `cc_test` macro on: loaded from the file that
+/// defines it, under another name, and assigned.
+const OWN_REEXPORT: &str = r#"load("//bazel:a.bzl", _cc_test = "cc_test")
+cc_test = _cc_test
+"#;
+
 // Goal: the guard walks into `docs/` and `.claude/`, where Bazel would load a package too, and
 // skips the agents' worktrees, git's directory, Bazel's links, cargo's outputs, the local tools
 // and mutants' outputs.
