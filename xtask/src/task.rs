@@ -405,11 +405,12 @@ fn bases<'tips>(
 }
 
 /// Where a claim commit goes: on `head`, every commit of which must be on one of `bases`
-/// ([`bases`]), so that a claim never publishes other work.
+/// ([`bases`]) or be a clean merge of such commits ([`other_work`]), so that a claim never
+/// publishes other work.
 struct Placement<'a> {
     /// The commit the claim commit goes on.
     head: &'a str,
-    /// The commits that hold every commit of `head`.
+    /// The commits that hold every commit of `head` but its clean merges of them.
     bases: &'a [&'a str],
 }
 
