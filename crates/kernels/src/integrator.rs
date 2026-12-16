@@ -57,28 +57,40 @@ impl Stage {
     }
 }
 
-/// A time integrator: its stages, run in order, each over every block.
+/// A time integrator: its stages, run in order, each over every block, and its order.
 #[derive(Clone, Copy, Debug)]
 pub struct Table {
     /// The name of the method, for messages and output metadata.
     name: &'static str,
+    /// The order of accuracy p, at least 1: on a smooth problem, the error at a fixed time falls
+    /// as Δt^p. `solver`'s test `integrator_order` checks it for every table in [`TABLES`],
+    /// with the order threshold of `reference::thresholds`, which `kernels` may not depend on.
+    order: u32,
     /// The stages, at least one.
     stages: &'static [Stage],
 }
 
 impl Table {
-    /// Builds a table, asserting that it has a name and at least one stage.
+    /// Builds a table, asserting that it has a name, at least one stage and an order of at least
+    /// one.
     #[must_use]
-    pub const fn new(name: &'static str, stages: &'static [Stage]) -> Self {
+    pub const fn new(name: &'static str, order: u32, stages: &'static [Stage]) -> Self {
         assert!(!name.is_empty(), "a table has a name");
         assert!(!stages.is_empty(), "a table has at least one stage");
-        Self { name, stages }
+        assert!(order >= 1, "a table's order is at least one");
+        Self { name, order, stages }
     }
 
     /// Returns the name of the method.
     #[must_use]
     pub const fn name(&self) -> &'static str {
         self.name
+    }
+
+    /// Returns the order of accuracy p: the error at a fixed time falls as Δt^p.
+    #[must_use]
+    pub const fn order(&self) -> u32 {
+        self.order
     }
 
     /// Returns the stages, in the order in which they run.
@@ -95,6 +107,7 @@ impl Table {
 /// conservative update with the time step Δt.
 pub const FORWARD_EULER: Table = Table::new(
     "forward Euler",
+    1,
     &[Stage {
         delta: 0.0,
         gamma_current: 1.0,
@@ -123,6 +136,7 @@ const SSP_FIRST_STAGE: Stage =
 /// δ = 0 keeps it at +0, and γ2 = 0. Its stability polynomial is 1 + z + z²/2, z = λΔt.
 pub const SSP_RK2: Table = Table::new(
     "SSP-RK2",
+    2,
     &[
         SSP_FIRST_STAGE,
         Stage {
@@ -151,6 +165,7 @@ pub const SSP_RK2: Table = Table::new(
 /// polynomial is 1 + z + z²/2 + z³/6, z = λΔt.
 pub const SSP_RK3: Table = Table::new(
     "SSP-RK3",
+    3,
     &[
         SSP_FIRST_STAGE,
         Stage {
@@ -293,6 +308,33 @@ mod tests {
         }
     }
 
+    // Goal: the declared orders are those of the methods: forward Euler 1, SSP-RK2 2, SSP-RK3 3,
+    // in the order of `TABLES` that `tables_lists_forward_euler_ssp_rk2_and_ssp_rk3` checks.
+    // `solver`'s order test checks that each table reaches its declared order; this checks that
+    // no table declares less than its method has.
+    #[test]
+    fn tables_declare_the_orders_of_their_methods() {
+        let orders = TABLES.map(|table| table.order());
+        assert_eq!(orders, [1, 2, 3], "forward Euler, SSP-RK2 and SSP-RK3");
+    }
+
+    // Goal: no table declares an order above its number of stages s. On du/dt = λu, one step of
+    // an explicit table of s stages is a polynomial in λΔt of degree at most s, and order p needs
+    // it to match e^(λΔt) through the power p, so p ≤ s. `Table::new` does not assert it: in its
+    // `const fn`, `TryFrom` and `From` are not const on stable Rust and `as` is denied (ADR-0002).
+    // Converting the length through its bytes (`to_le_bytes`, `from_le_bytes`) would compile, but
+    // only as a way round the cast rules, so this test checks every table in `TABLES` instead.
+    #[test]
+    fn no_table_declares_an_order_above_its_number_of_stages() {
+        for table in &TABLES {
+            let Ok(stages) = u32::try_from(table.stages().len()) else {
+                unreachable!("{}: the number of stages fits in u32", table.name());
+            };
+            let (name, order) = (table.name(), table.order());
+            assert!(order <= stages, "{name}: order {order} is above its {stages} stages");
+        }
+    }
+
     /// A linear rate of change du/dt = λu and the step to integrate it over, named at the call
     /// site.
     #[derive(Clone, Copy)]
@@ -428,7 +470,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "a table has at least one stage")]
     fn a_table_without_stages_is_rejected() {
-        let table = Table::new("empty", &[]);
+        let table = Table::new("empty", 1, &[]);
         unreachable!("Table::new must panic, not return {table:?}");
     }
 
@@ -436,7 +478,16 @@ mod tests {
     #[test]
     #[should_panic(expected = "a table has a name")]
     fn a_table_without_a_name_is_rejected() {
-        let table = Table::new("", &[DYADIC]);
+        let table = Table::new("", 1, &[DYADIC]);
+        unreachable!("Table::new must panic, not return {table:?}");
+    }
+
+    // Goal: a table of order zero, which would not even integrate a constant rate, is rejected
+    // when it is built.
+    #[test]
+    #[should_panic(expected = "a table's order is at least one")]
+    fn a_table_of_order_zero_is_rejected() {
+        let table = Table::new("order zero", 0, &[DYADIC]);
         unreachable!("Table::new must panic, not return {table:?}");
     }
 
