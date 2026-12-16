@@ -432,6 +432,23 @@ mod tests {
         assert_eq!(TABLES.map(|table| table.name()), ["forward Euler", "SSP-RK2", "SSP-RK3"]);
     }
 
+    // Goal: no table declares an order above its number of stages s. On du/dt = λu, one step of
+    // an explicit table of s stages is a polynomial in λΔt of degree at most s, and order p needs
+    // it to match e^(λΔt) through the power p, so p ≤ s. `Table::new` does not assert it: in its
+    // `const fn`, `TryFrom` and `From` are not const on stable Rust and `as` is denied (ADR-0002).
+    // Converting the length through its bytes (`to_le_bytes`, `from_le_bytes`) would compile, but
+    // only as a way round the cast rules, so this test checks every table in `TABLES` instead.
+    #[test]
+    fn no_table_declares_an_order_above_its_number_of_stages() {
+        for table in &TABLES {
+            let Ok(stages) = u32::try_from(table.stages().len()) else {
+                unreachable!("{}: the number of stages fits in u32", table.name());
+            };
+            let (name, order) = (table.name(), table.order());
+            assert!(order <= stages, "{name}: order {order} is above its {stages} stages");
+        }
+    }
+
     /// A linear rate of change du/dt = λu and the step to integrate it over, named at the call
     /// site.
     #[derive(Clone, Copy)]
