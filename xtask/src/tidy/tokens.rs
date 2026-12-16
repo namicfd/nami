@@ -3007,8 +3007,8 @@ fn alias_of<'map, 'ast>(
 
 /// The programs that `HERMETIC_BASE` in `bazel/hermetic.sh` lists for both of its systems: a
 /// crate test may name one by its path, such as `/bin/sh`, since every machine and executor image
-/// has it. A copy of that list, which `host-program` reads.
-const BASE_PROGRAMS: &[&str] = &[
+/// has it. A copy of that list, which `host-program` reads and `bazel_hermetic` compares with it.
+pub(crate) const BASE_PROGRAMS: &[&str] = &[
     "base64", "basename", "cat", "chmod", "comm", "cp", "cut", "date", "dd", "df", "dirname", "du",
     "echo", "env", "expr", "false", "head", "id", "install", "join", "ln", "ls", "mkdir", "mkfifo",
     "mktemp", "mv", "od", "paste", "printf", "pwd", "readlink", "realpath", "rm", "rmdir", "seq",
