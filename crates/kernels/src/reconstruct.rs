@@ -107,8 +107,10 @@ impl Reconstruction for DonorCell {
 ///
 /// The slopes are checked against Sweby's TVD region (`crate::limiter::in_tvd_region`) per
 /// face, and the flags folded with `&` and asserted once per row in every build
-/// (ADR-20261215-1518), like the Riemann solvers' checks. The row's assertion message names the
-/// four cell averages of the first face that failed, which it finds again only on failure.
+/// (ADR-20261215-1518). The kernel asserts its row itself, where the Riemann solvers' flags are
+/// asserted by the solver's loop, whose message names the sweep and the row. This one names only
+/// the four cell averages of the first face that failed, which it finds again only on failure:
+/// the kernel does not know the sweep or the row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Plm<L: Limiter> {
     /// The limiter, which is a type with no data.
@@ -139,13 +141,16 @@ impl<L: Limiter> Reconstruction for Plm<L> {
             panic!("PLM reads two rows on each side of a face, not {} rows", rows.len());
         };
         let length = below.len();
-        let same = (far_below.len() == length) & (above.len() == length);
-        assert!(same & (far_above.len() == length), "the rows around a face have the same length");
+        let rows_below_match = far_below.len() == length;
+        let rows_above_match = (above.len() == length) & (far_above.len() == length);
+        let rows_match = rows_below_match & rows_above_match;
+        assert!(rows_match, "the rows around a face have the same length");
         assert_eq!(left.len(), length, "one left state per cell along x");
         assert_eq!(right.len(), length, "one right state per cell along x");
-        let finite = all_finite(far_below) & all_finite(below);
-        let finite_above = all_finite(above) & all_finite(far_above);
-        assert!(finite & finite_above, "cell averages must be finite; an unfilled ghost is NaN");
+        let rows_below_finite = all_finite(far_below) & all_finite(below);
+        let rows_above_finite = all_finite(above) & all_finite(far_above);
+        let rows_finite = rows_below_finite & rows_above_finite;
+        assert!(rows_finite, "cell averages must be finite; an unfilled ghost is NaN");
 
         let below_pairs = far_below.iter().zip(below);
         let windows = below_pairs.zip(above.iter().zip(far_above)).map(
@@ -222,10 +227,12 @@ fn plm_face<L: Limiter>(cells: [f64; 4]) -> PlmFace {
         backward.is_finite() & across.is_finite() & forward.is_finite(),
         "the differences of finite averages must not overflow: {cells:?}",
     );
-    let slope_below = L::slope(backward, across);
-    let slope_above = L::slope(across, forward);
-    let checks_pass = in_tvd_region(slope_below, Differences { backward, forward: across })
-        & in_tvd_region(slope_above, Differences { backward: across, forward });
+    let differences_below = Differences { backward, forward: across };
+    let differences_above = Differences { backward: across, forward };
+    let slope_below = L::slope(differences_below);
+    let slope_above = L::slope(differences_above);
+    let checks_pass = in_tvd_region(slope_below, differences_below)
+        & in_tvd_region(slope_above, differences_above);
     let face =
         PlmFace { left: below + slope_below * 0.5, right: above - slope_above * 0.5, checks_pass };
     debug_assert!(
@@ -240,7 +247,7 @@ mod tests {
     use base::index::CellCount;
 
     use super::{DonorCell, Plm, Reconstruction};
-    use crate::limiter::{Limiter, Minmod, MonotonizedCentral, VanLeer};
+    use crate::limiter::{Differences, Limiter, Minmod, MonotonizedCentral, VanLeer};
 
     /// The bits of `values`, so that comparisons are exact.
     fn bits(values: &[f64]) -> Vec<u64> {
@@ -388,8 +395,8 @@ mod tests {
     struct Steep;
 
     impl Limiter for Steep {
-        fn slope(_backward: f64, forward: f64) -> f64 {
-            3.0 * forward
+        fn slope(differences: Differences) -> f64 {
+            3.0 * differences.forward
         }
     }
 
@@ -524,6 +531,26 @@ mod tests {
         assert_eq!(bits(&right), bits(&[above - forward]), "van Leer: the right state ū₂ − Δ⁺");
     }
 
+    // Goal: as `plm_stays_in_the_tvd_region_where_the_product_of_differences_is_subnormal`, on
+    // the window where van Leer's textbook form 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) left the region in the leading
+    // tail of the advection reference's pulse runs, and stopped them at the row's assertion.
+    // Method: the averages 1.07e-139, 3.6e-150, 4.93e-169 and 0, and their negation, across
+    // rows. The cell above the face has Δ⁻ = −3.6e-150 and Δ⁺ = −4.93e-169, whose product is
+    // about 1.8e-318, and the textbook form gave a slope a relative 1.3e-6 above the bound
+    // 2|Δ⁺|. Here van Leer's slope is 2Δ⁺ = −2ū₂, so the face's right state is 2ū₂, bit for bit.
+    #[test]
+    fn plm_stays_in_the_tvd_region_on_a_pulse_tail() {
+        for sign in [1.0, -1.0] {
+            let cells = [sign * 1.07e-139, sign * 3.6e-150, sign * 4.93e-169, 0.0];
+            let _minmod = plm_across::<Minmod>(&cells);
+            let _mc = plm_across::<MonotonizedCentral>(&cells);
+            let (_left, right) = plm_across::<VanLeer>(&cells);
+            let [_, _, above, _] = cells;
+            let case = format!("van Leer: the right state 2ū₂, sign {sign}");
+            assert_eq!(bits(&right), bits(&[2.0 * above]), "{case}");
+        }
+    }
+
     // Goal: a slope outside Sweby's TVD region stops the row at its assertion of the folded
     // flags, the same in every build, and the message names the first face that failed. Method:
     // the `Steep` limiter, three times the forward difference, on linear averages, where
@@ -541,9 +568,11 @@ mod tests {
         let _states = plm_across::<Steep>(&[0.0, 1.0, 2.0, 3.0, 4.0]);
     }
 
-    // Goal: a NaN in an unfilled ghost cell fails before the limiter, whose comparisons would
-    // turn it into a zero slope and hide it. Method: a NaN in the outer ghost, which reaches
-    // only a slope, never a face state directly.
+    // Goal: a NaN in an unfilled ghost cell fails before the limiter, with a message that names
+    // it. Without that check a release build would still stop, at the row's assertion: the
+    // limiter's comparisons turn the NaN into a zero slope, but `in_tvd_region` rejects its NaN
+    // difference. The message would then be about Sweby's TVD region. Method: a NaN in the outer
+    // ghost, which reaches only a slope, never a face state directly.
     #[test]
     #[should_panic(expected = "cell averages must be finite")]
     fn plm_rejects_an_unfilled_ghost() {

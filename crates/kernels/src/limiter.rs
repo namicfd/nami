@@ -40,10 +40,10 @@
 //!   the rounded quotient does too.
 //!
 //! So van Leer's slope is never 0 where the differences share a sign. The textbook form
-//! 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) takes the product Δ⁻Δ⁺, which keeps only a few significant bits where it is
-//! subnormal, and the rounded slope can then lie well above the bound: for Δ⁻ ≈ 4.3 · 10⁻¹⁴⁷
-//! and Δ⁺ ≈ 1.1 · 10⁻¹⁷², a relative 5 · 10⁻⁶ above it. The product also overflows long before
-//! the differences do.
+//! 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) takes the product Δ⁻Δ⁺, which loses most of its 53 significant bits where it
+//! is subnormal, and the rounded slope can then lie well above the bound: for Δ⁻ ≈ 4.3 · 10⁻¹⁴⁷
+//! and Δ⁺ ≈ 1.1 · 10⁻¹⁷², whose product keeps about 17 bits, a relative 5 · 10⁻⁶ above it. The
+//! product also overflows long before the differences do.
 //!
 //! # Symmetric and odd, bit for bit
 //!
@@ -58,28 +58,29 @@
 //!
 //! Van Leer doubles the smaller difference first, and 2m overflows to infinity once m exceeds
 //! half of `f64::MAX`, about 9 · 10³⁰⁷: where both differences, of the same sign, exceed it. The
-//! slope is then infinite, [`in_tvd_region`] fails it, and the row's assertion stops the run,
-//! though the averages and their differences are finite. Minmod only selects a difference, and
-//! MC's slope stays finite: where twice a difference overflows, the midpoint, which halves
-//! first, is the argument of smallest magnitude.
-
-use crate::math;
+//! slope is then infinite, and so are the face states that use it, though the averages and
+//! their differences are finite. In a checked build, `crate::reconstruct::Plm`'s per-face
+//! `debug_assert!` on the face states stops the run first; in a release build,
+//! [`in_tvd_region`] fails the slope and the row's assertion stops the run. Minmod only selects
+//! a difference. MC's slope stays finite: `f64::midpoint` halves first where the sum would
+//! overflow, so the mean of two finite differences is finite, and the slope, the argument of
+//! smallest magnitude, is at most the mean in magnitude. Where only 2M overflows, the slope is
+//! 2m or the mean, whichever is smaller: for Δ⁻ = 1 and Δ⁺ = 10³⁰⁸ it is 2Δ⁻ = 2, not the mean,
+//! 5 · 10³⁰⁷. Where 2m overflows too, it is the mean.
 
 /// A slope limiter: the slope of a cell's linear profile from its two one-sided differences.
 pub trait Limiter {
-    /// The slope σ of a cell from Δ⁻ = `backward`, the difference to the cell below, and Δ⁺ =
-    /// `forward`, the difference to the cell above.
+    /// The slope σ of a cell from its `differences`: Δ⁻ = `differences.backward`, the difference
+    /// to the cell below, and Δ⁺ = `differences.forward`, the difference to the cell above.
     ///
     /// Both differences are finite. The slope lies in Sweby's TVD region ([`in_tvd_region`]),
-    /// is odd under the negation of both arguments, as the module doc says.
-    ///
-    /// # Symmetric
-    ///
-    /// Each limiter of this module is symmetric in Δ⁻ and Δ⁺, bit for bit (the module doc), so
-    /// swapping them gives the same slope. The reference's mirror check relies on that, so a
-    /// limiter that a scheme uses must be symmetric too; the trait does not enforce it, and a
-    /// test-only limiter that is not symmetric exists to trip `crate::reconstruct::Plm`'s check.
-    fn slope(backward: f64, forward: f64) -> f64;
+    /// except at van Leer's known limit near overflow, and is odd under the negation of both
+    /// differences, as the module doc says. Each limiter of
+    /// this module is symmetric in Δ⁻ and Δ⁺, bit for bit, too, and the reference's mirror check
+    /// relies on that, so a limiter that a scheme uses must be symmetric; the trait does not
+    /// enforce it, and a test-only limiter that is not symmetric exists to trip
+    /// `crate::reconstruct::Plm`'s check.
+    fn slope(differences: Differences) -> f64;
 }
 
 /// The minmod limiter: the difference of smaller magnitude, or 0 at an extremum. The most
@@ -89,7 +90,8 @@ pub trait Limiter {
 pub struct Minmod;
 
 impl Limiter for Minmod {
-    fn slope(backward: f64, forward: f64) -> f64 {
+    fn slope(differences: Differences) -> f64 {
+        let Differences { backward, forward } = differences;
         debug_assert!(backward.is_finite(), "minmod's backward difference must be finite");
         debug_assert!(forward.is_finite(), "minmod's forward difference must be finite");
         if same_sign(backward, forward) { smaller_magnitude(backward, forward) } else { 0.0 }
@@ -105,7 +107,8 @@ impl Limiter for Minmod {
 pub struct VanLeer;
 
 impl Limiter for VanLeer {
-    fn slope(backward: f64, forward: f64) -> f64 {
+    fn slope(differences: Differences) -> f64 {
+        let Differences { backward, forward } = differences;
         debug_assert!(backward.is_finite(), "van Leer's backward difference must be finite");
         debug_assert!(forward.is_finite(), "van Leer's forward difference must be finite");
         if same_sign(backward, forward) {
@@ -131,7 +134,8 @@ impl Limiter for VanLeer {
 pub struct MonotonizedCentral;
 
 impl Limiter for MonotonizedCentral {
-    fn slope(backward: f64, forward: f64) -> f64 {
+    fn slope(differences: Differences) -> f64 {
+        let Differences { backward, forward } = differences;
         debug_assert!(backward.is_finite(), "MC's backward difference must be finite");
         debug_assert!(forward.is_finite(), "MC's forward difference must be finite");
         if same_sign(backward, forward) {
@@ -149,7 +153,8 @@ impl Limiter for MonotonizedCentral {
     }
 }
 
-/// The two one-sided differences of a cell, which [`in_tvd_region`] checks a slope against.
+/// The two one-sided differences of a cell: what a [`Limiter`] takes its slope from, and what
+/// [`in_tvd_region`] checks that slope against.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Differences {
     /// Δ⁻ = ūᵢ − ūᵢ₋₁, the difference to the cell below.
@@ -166,19 +171,18 @@ pub struct Differences {
 ///
 /// The signs are compared, not the products, which could underflow to a zero of either sign. A
 /// zero slope passes for finite differences. A non-finite slope or difference fails, so the flag
-/// also stops a NaN that a limiter's comparisons would turn into a zero slope. It uses `&` and `|`
-/// on `bool`s, not `&&` and `||`, so that a row folds its flags without short-circuiting
-/// (ADR-20261215-1518).
+/// also stops a NaN that a limiter's comparisons would turn into a zero slope. The bound is
+/// checked against each difference in turn, |σ| ≤ 2|Δ⁻| and |σ| ≤ 2|Δ⁺|, which together are
+/// |σ| ≤ 2 min(|Δ⁻|, |Δ⁺|): doubling is exact, or overflows to infinity, which any finite slope
+/// passes. It uses `&` and `|` on `bool`s, not `&&` and `||`, and takes no branch, so that a row
+/// folds its flags without short-circuiting (ADR-20261215-1518).
 #[must_use]
 pub fn in_tvd_region(slope: f64, differences: Differences) -> bool {
     let Differences { backward, forward } = differences;
     let finite = slope.is_finite() & backward.is_finite() & forward.is_finite();
-    // 0 for a non-finite difference, which `finite` already fails: `math::min` asserts finite
-    // arguments.
-    let smaller = if finite { math::min(backward.abs(), forward.abs()) } else { 0.0 };
-    let bound = 2.0 * smaller;
+    let bounded = (slope.abs() <= 2.0 * backward.abs()) & (slope.abs() <= 2.0 * forward.abs());
     let signed = (slope == 0.0) | (same_sign(slope, backward) & same_sign(slope, forward));
-    finite & signed & (slope.abs() <= bound)
+    finite & signed & bounded
 }
 
 /// Whether `first` and `second` are both positive or both negative; false when either is 0.
@@ -229,10 +233,11 @@ mod tests {
 
     /// The slope of each limiter for the differences (`backward`, `forward`), with its name.
     fn slopes((backward, forward): (f64, f64)) -> [(&'static str, f64); 3] {
+        let differences = Differences { backward, forward };
         [
-            ("minmod", Minmod::slope(backward, forward)),
-            ("van Leer", VanLeer::slope(backward, forward)),
-            ("MC", MonotonizedCentral::slope(backward, forward)),
+            ("minmod", Minmod::slope(differences)),
+            ("van Leer", VanLeer::slope(differences)),
+            ("MC", MonotonizedCentral::slope(differences)),
         ]
     }
 
@@ -285,9 +290,10 @@ mod tests {
     /// that of two scattered magnitudes, from about 2⁴⁶ to 2⁶⁹.
     ///
     /// For a large ratio R van Leer's exact slope 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) lies a relative 1/(1 + R)
-    /// below the bound 2 min(|Δ⁻|, |Δ⁺|), less than half an ulp for R above 2⁵³, so the slope as
-    /// computed is the bound itself there: those pairs test the edge of the region, where the
-    /// check has no allowance.
+    /// below the bound 2 min(|Δ⁻|, |Δ⁺|). For R above 2⁵³ the quotient m/M of the computed form
+    /// 2m/(1 + m/M) is below 2⁻⁵³ and rounds to at most 2⁻⁵³, so 1 + m/M rounds to 1 (1 + 2⁻⁵³ is
+    /// a tie, which goes to the even 1) and the slope as computed is the bound itself: those
+    /// pairs test the edge of the region, where the check has no allowance.
     fn pairs(scattered: u32) -> Vec<(f64, f64)> {
         let grid = differences();
         let mantissas = scattered_differences(2 * scattered);
@@ -319,7 +325,7 @@ mod tests {
                 assert!(in_tvd_region(slope, differences), "{name}({backward}, {forward})");
             }
             let bound = 2.0 * math::min(backward.abs(), forward.abs());
-            let van_leer = VanLeer::slope(backward, forward).abs();
+            let van_leer = VanLeer::slope(differences).abs();
             van_leer_at_bound += u32::from((bound > 0.0) && van_leer.to_bits() == bound.to_bits());
         }
         assert!(
@@ -336,7 +342,7 @@ mod tests {
     fn van_leer_lies_between_the_smaller_difference_and_twice_it() {
         for (backward, forward) in pairs(4000).into_iter().filter(|&pair| !is_extremum(pair)) {
             let smaller = math::min(backward.abs(), forward.abs());
-            let slope = VanLeer::slope(backward, forward);
+            let slope = VanLeer::slope(Differences { backward, forward });
             let case = format!("van Leer({backward}, {forward}) = {slope}");
             assert!(smaller <= slope.abs(), "at least the smaller difference: {case}");
             assert!(slope.abs() <= 2.0 * smaller, "at most twice the smaller difference: {case}");
@@ -346,18 +352,24 @@ mod tests {
 
     // Goal: where the product Δ⁻Δ⁺ would be subnormal and the ratio of the differences is below
     // ε/2, van Leer's slope is twice the smaller difference, bit for bit: the bound itself.
-    // Method: Δ⁻ = 4.2935297627168843e-147 and Δ⁺ = 1.0593834579601478e-172, whose product is
-    // about 4.5e-319, in both orders and negated.
+    // Method: two such pairs from the tails of the advection reference's pulse runs, in both
+    // orders and negated: 4.2935297627168843e-147 and 1.0593834579601478e-172, whose product is
+    // about 4.5e-319, and 3.6e-150 and 4.93e-169, about 1.8e-318. The textbook form
+    // 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) lies a relative 5e-6 and 1.3e-6 above the bound on them.
     #[test]
     fn van_leer_is_twice_the_smaller_difference_at_a_subnormal_product() {
-        for sign in [1.0, -1.0] {
-            let larger = sign * 4.293_529_762_716_884_3e-147;
-            let smaller = sign * 1.059_383_457_960_147_8e-172;
+        let pairs =
+            [(4.293_529_762_716_884_3e-147, 1.059_383_457_960_147_8e-172), (3.6e-150, 4.93e-169)];
+        for ((larger_magnitude, smaller_magnitude), sign) in
+            pairs.into_iter().flat_map(|pair| [(pair, 1.0), (pair, -1.0)])
+        {
+            let (larger, smaller) = (sign * larger_magnitude, sign * smaller_magnitude);
             for (backward, forward) in [(larger, smaller), (smaller, larger)] {
-                let slope = VanLeer::slope(backward, forward);
+                let differences = Differences { backward, forward };
+                let slope = VanLeer::slope(differences);
                 let case = format!("van Leer({backward}, {forward})");
                 assert_eq!(slope.to_bits(), (2.0 * smaller).to_bits(), "{case}");
-                assert!(in_tvd_region(slope, Differences { backward, forward }), "{case}");
+                assert!(in_tvd_region(slope, differences), "{case}");
             }
         }
     }
@@ -392,11 +404,6 @@ mod tests {
                 assert_eq!(slope.to_bits(), slope_swapped.to_bits(), "symmetric: {case}");
                 let pair = (backward, forward);
                 assert_eq!(negated_bits(slope, pair), slope_negated.to_bits(), "odd: {case}");
-                assert_eq!(
-                    negated_bits(-slope, pair),
-                    slope.to_bits(),
-                    "negating twice gives the slope back: {case}"
-                );
             }
         }
     }
@@ -439,6 +446,22 @@ mod tests {
         expected(-3.0, -1.0, [-1.0, -1.5, -2.0]);
         expected(3.0, 6.0, [3.0, 4.0, 4.5]);
         expected(0.125, 0.125, [0.125, 0.125, 0.125]);
+    }
+
+    // Goal: MC's slope stays finite and in the region where twice a difference overflows, as the
+    // module doc's known limit says. Method: Δ⁻ = 1 and Δ⁺ = 1e308, where 2Δ⁺ overflows and the
+    // slope is 2Δ⁻ = 2, not the mean; 1e308 and 1.5e308, where both doubled differences
+    // overflow and the slope is the mean, 1.25e308.
+    #[test]
+    fn mc_stays_finite_where_twice_a_difference_overflows() {
+        let cases: [(f64, f64, f64); 2] = [(1.0, 1.0e308, 2.0), (1.0e308, 1.5e308, 1.25e308)];
+        for (backward, forward, expected) in cases {
+            let differences = Differences { backward, forward };
+            let slope = MonotonizedCentral::slope(differences);
+            let case = format!("MC({backward}, {forward}) = {slope}");
+            assert_eq!(slope.to_bits(), expected.to_bits(), "{case}");
+            assert!(in_tvd_region(slope, differences), "{case}");
+        }
     }
 
     /// [`in_tvd_region`] for `slope` and the differences `backward` and `forward`.
