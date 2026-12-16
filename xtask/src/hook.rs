@@ -1888,14 +1888,10 @@ mod tests {
         scratch.write("src/lib.rs", &format!("fn a( ) {{}} // {debt} later\n"));
         let root = scratch.root();
         let marker = root.join("cargo-ran");
-        scratch.write("bin/rustfmt", "#!/bin/sh\nkill -STOP $$\n");
-        scratch.write("bin/cargo", &format!("#!/bin/sh\ntouch {}\n", marker.display()));
-        for tool in ["bin/rustfmt", "bin/cargo"] {
-            let executable = PermissionsExt::from_mode(0o755);
-            fs::set_permissions(root.join(tool), executable).unwrap();
-        }
-        let rustfmt = root.join("bin/rustfmt").display().to_string();
-        let cargo = root.join("bin/cargo").display().to_string();
+        let stopping = "#!/bin/sh\nkill -STOP $$\n";
+        let rustfmt = scratch.write_program("bin/rustfmt", stopping).display().to_string();
+        let marking = format!("#!/bin/sh\ntouch {}\n", marker.display());
+        let cargo = scratch.write_program("bin/cargo", &marking).display().to_string();
         let work =
             WorktreeWork { budget: budget_with_deadline(5), rustfmt: &rustfmt, cargo: &cargo };
         let file = root.join("src/lib.rs");

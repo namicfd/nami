@@ -121,6 +121,22 @@ struct Ran {
     stderr: String,
 }
 
+/// Writes the program `text` to `path`, executable. A child `sh` writes it, so that this process
+/// never holds the file open for writing: under libtest, a thread that forks meanwhile hands the
+/// descriptor to its child until that child's `exec`, and running the program then fails with
+/// "Text file busy".
+fn write_program(path: &Path, text: &str) {
+    let status = Command::new("/bin/sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", text])
+        .arg(path)
+        .status()
+        .expect("sh runs");
+    assert!(status.success(), "sh writes the program {}: {status}", path.display());
+    assert!(path.is_file(), "the program is written: {}", path.display());
+    // By path: this opens no descriptor.
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("it is ours");
+}
+
 /// A throwaway directory with a checkout on `main` and a fake `just`. Removed on drop.
 struct Scratch {
     directory: PathBuf,
@@ -145,9 +161,7 @@ impl Scratch {
             .expect("the scratch directory is writable");
         let tools = [("just", FAKE_JUST), ("cargo", FAKE_CARGO), ("rustfmt", FAKE_RUSTFMT)];
         for (tool_name, script) in tools {
-            let tool = scratch.directory.join("bin").join(tool_name);
-            fs::write(&tool, script).expect("the scratch directory is writable");
-            fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("it is ours");
+            write_program(&scratch.directory.join("bin").join(tool_name), script);
         }
         scratch
     }
@@ -1029,8 +1043,7 @@ fn a_foreign_or_unnamed_checkout_gets_the_project_rules() {
     let (worktree, payload) = worktree_with_violation(&scratch);
     let no_git = scratch.directory.join("no-git");
     fs::create_dir_all(&no_git).unwrap();
-    fs::write(no_git.join("git"), "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(no_git.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&no_git.join("git"), "#!/bin/sh\nexit 1\n");
     let path = PathBuf::from(format!("{}:{}", no_git.display(), scratch.path()));
     let without_git = [("PATH", path.as_path())];
     let worktree_draft = worktree.join("a.snap.new");
@@ -1305,9 +1318,7 @@ fn fmt_exits_as_its_formatters_do() {
     let formatters = scratch.directory.join("formatters");
     fs::create_dir_all(&formatters).expect("the scratch directory is writable");
     for tool_name in ["cargo", "rustfmt"] {
-        let tool = formatters.join(tool_name);
-        fs::write(&tool, FAKE_FORMATTER).expect("the scratch directory is writable");
-        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("it is ours");
+        write_program(&formatters.join(tool_name), FAKE_FORMATTER);
     }
     let system_path = env::var_os("PATH").expect("PATH is set");
     let entries = iter::once(formatters).chain(env::split_paths(&system_path));

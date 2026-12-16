@@ -818,8 +818,6 @@ fn compare(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::fs::Permissions;
     use std::path::{Path, PathBuf};
 
     use super::{
@@ -862,7 +860,6 @@ mod tests {
     /// it was given; then it leaves a stray file in the tree, as a head's tidy that writes into
     /// its tree would. `extra` is more shell to run before that.
     fn stand_in(bin: &Scratch, extra: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let script = format!(
             "#!/bin/sh\n\
              planted=$(ls -d d*/p*.rs 2>/dev/null | wc -l)\n\
@@ -871,10 +868,7 @@ mod tests {
              touch \"stray-$$\"\n\
              echo $planted $strays \"$3\"\n"
         );
-        bin.write("tidy", &script);
-        let path = bin.root().join("tidy");
-        fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
-        path
+        bin.write_program("tidy", &script)
     }
 
     /// A fixture of rule `a` that passes.

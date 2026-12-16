@@ -882,12 +882,21 @@ https://api.github.com/app/installations/7/access_tokens)
 esac
 "#;
 
-/// The directory `bin` in `directory`, holding only [`FAKE_CURL`] as `curl`.
+/// The directory `bin` in `directory`, holding only [`FAKE_CURL`] as `curl`. A child `sh` writes
+/// it, so that this process never holds the file open for writing: under libtest, a thread that
+/// forks meanwhile hands the descriptor to its child until that child's `exec`, and running the
+/// fake then fails with "Text file busy".
 fn fake_curl(directory: &Path) -> PathBuf {
     let bin = directory.join("bin");
     fs::create_dir_all(&bin).expect("the scratch directory is writable");
     let curl = bin.join("curl");
-    fs::write(&curl, FAKE_CURL).expect("the fake curl is written");
+    let status = process::Command::new("/bin/sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", FAKE_CURL])
+        .arg(&curl)
+        .status()
+        .expect("sh runs");
+    assert!(status.success(), "sh writes the fake curl: {status}");
+    // By path: this opens no descriptor.
     fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).expect("it is ours");
     bin
 }
