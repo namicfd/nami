@@ -77,7 +77,7 @@ exit "$code"
 ///   `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does. Without
 ///   `--keep-going`, or while `lints/src/no-keep-going` exists, as for a head whose `xtask dylint`
 ///   drops the flag, it stops after the first file it reports on, as cargo starts no new target
-///   once one has failed, so a shared run lints every planting only with the flag
+///   once one has failed, so a shared run lints every planting of its directory only with the flag
 ///   (ADR-20261216-0922, point 5). Before that it runs the build script of each crate that has a
 ///   `build.rs`, as `crates/solver`'s does: it asks git for the top level and the commit of the
 ///   crate's checkout, and fails as cargo does on a failed build script unless the top level is the
@@ -85,7 +85,9 @@ exit "$code"
 /// - Both report nothing in a file that holds the line `// fake lint: nothing`, as the lints report
 ///   nothing on a UI case that passes.
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
-///   `lints/src/exit-zero` exists.
+///   `lints/src/exit-zero` exists. While `lints/src/tests-exit-zero` exists, the second exits as if
+///   it had reported nothing in the integration tests, as a head whose `xtask dylint` checks them
+///   in a cargo call of their own and drops that call's status does.
 const FAKE_CARGO: &str = r#"#!/bin/sh
 pinned=""
 directory="$PWD"
@@ -176,6 +178,7 @@ for argument in "$@"; do
 done
 [ -e lints/src/no-keep-going ] && keep_going=no
 reported=no
+failed=no
 for file in crates/*/examples/*.rs crates/*/benches/*.rs $tests; do
     [ -e "$file" ] || continue
     grep -q -x -F '// fake lint: nothing' "$file" && continue
@@ -184,14 +187,17 @@ for file in crates/*/examples/*.rs crates/*/benches/*.rs $tests; do
     # An example is compiled without `--test`: from its first `#[test]` on, nothing is linted.
     first_test=$(grep -n -m 1 -F '#[test]' "$file" | cut -d: -f1)
     case "$file" in */benches/*|*/tests/*) first_test= ;; esac
+    counts=yes
+    case "$file" in */tests/*) [ -e lints/src/tests-exit-zero ] && counts=no ;; esac
     while IFS=: read -r line column; do
         [ -n "$first_test" ] && [ "$line" -ge "$first_test" ] && continue
         printf '%s\n  %s %s:%s:%s\n\n' "$header" "$arrow" "$file" "$line" "$column" >&2
         reported=yes
+        [ "$counts" = yes ] && failed=yes
     done < lints/src/fake-lint.txt
 done
 [ -e lints/src/exit-zero ] && exit 0
-[ "$reported" = yes ] && exit 101
+[ "$failed" = yes ] && exit 101
 exit 0
 "#;
 
@@ -997,66 +1003,130 @@ fn a_dylint_that_skips_integration_tests_fails_end_to_end() {
     assert!(message.contains("/tests/r"), "planted in a crate's tests/: {message}");
 }
 
-// Goal: the end to end check plants the base's UI case and the probe together and runs the
-// head's `xtask dylint` once, recording both plantings in that run (ADR-20261216-0922); the
-// judge refuses records that do not hold what the seed draws: a planting that no run holds or
-// that two hold, a run that holds a planting nobody drew or two at one path, and a run on which
-// no drawn planting is judged. A head whose `xtask dylint` drops `--keep-going` stops after the
-// first planting it reports on, and fails end to end on the probe.
+// Goal: the end to end check plants the base's two UI cases, both examples of the one crate,
+// together and runs the head's `xtask dylint` once on them, and once on the probe in the crate's
+// `tests/`, recording the plantings of each run (ADR-20261216-0922); the judge refuses records
+// that do not hold what the seed draws: a planting that no run holds or that two hold, a run that
+// holds a planting nobody drew, plantings of two directories or two at one path, and a run on
+// which no drawn planting is judged. A head whose `xtask dylint` drops `--keep-going` stops after
+// the first planting it reports on, and fails end to end on the other case.
 #[test]
 fn the_judge_checks_the_plantings_each_dylint_run_covers() {
     let case = Case::new("dylint-covers");
+    let main = fs::read_to_string(case.base().join("lints/ui/main.rs")).expect("the base's case");
+    write(&case.base(), "lints/ui/again.rs", &main);
+    write(&case.base(), "lints/ui/again.stderr", &fake_stderr("again", &["2:5", "4:1"]));
+    write(&case.head(), "lints/ui/again.rs", &main);
     set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
     let tools = case.tools(&HONEST, &APPROVED);
     let observed = observed_cleanly(&case.base(), &case.head(), &tools);
     let verdict = judge(&case.base(), &case.head(), &observed, &tools).unwrap();
     assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
-    let shared = |run: &Run| run.mode == "dylint";
-    let runs: Vec<&Run> = observed.runs.iter().filter(|run| shared(run)).collect();
-    let [run] = runs.as_slice() else { panic!("one `xtask dylint` run: {runs:?}") };
-    let subjects: Vec<&str> = run.covers.iter().map(|covered| covered.subject.as_str()).collect();
-    assert_eq!(subjects, ["lints/ui/main.rs", "xtask/src/dylint.rs"], "the case, then the probe");
+    let cases = vec!["lints/ui/again.rs", "lints/ui/main.rs"];
+    let held = [cases, vec!["xtask/src/dylint.rs"]];
+    assert_eq!(dylint_runs(&observed), held, "the examples together, then the probe");
     let judged = |observations: &Observations| {
         judge(&case.base(), &case.head(), observations, &tools).unwrap_err()
     };
-    let uncovered = tampered(&observed, shared, |copy, index| {
-        let _gone = copy.runs[index].covers.remove(0);
+    assert_dylint_runs_are_checked(&observed, &judged);
+    write(&case.head(), "lints/src/no-keep-going", "");
+    let stopped = check(&case.base(), &case.head(), &tools).unwrap();
+    let cut = found(&stopped);
+    // Which case is cut off depends on the order of their random names.
+    let one_case = |file: &str| {
+        cut.iter().all(|(check, place)| *check == Check::EndToEnd && place.starts_with(file))
+    };
+    assert_eq!(cut.len(), 2, "the two places of one case: {}", stopped.summary());
+    let either = one_case("lints/ui/again.rs") || one_case("lints/ui/main.rs");
+    assert!(either, "both places are of one case: {}", stopped.summary());
+}
+
+/// Asserts that the judge refuses `xtask dylint` runs that do not hold what the seed draws, in
+/// observations whose first such run holds `lints/ui/again.rs` first, and whose probe has a run
+/// of its own: a planting that no run holds, a run that holds plantings of two directories, a
+/// planting that two runs hold, a run on which no drawn planting is judged, a planting nobody
+/// drew, and two plantings at one path.
+fn assert_dylint_runs_are_checked(
+    observed: &Observations,
+    judged: &dyn Fn(&Observations) -> String,
+) {
+    let shared = |run: &Run| run.mode == "dylint";
+    let uncovered = tampered(observed, shared, |copy, index| {
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        let _gone = run.covers.remove(0);
     });
     let error = judged(&uncovered);
-    assert!(error.contains("no `xtask dylint` run of lints/ui/main.rs at"), "{error}");
+    assert!(error.contains("no `xtask dylint` run of lints/ui/again.rs at"), "{error}");
     assert!(error.contains("which the seed draws"), "{error}");
-    let twice = tampered(&observed, shared, |copy, index| {
-        let again = copy.runs[index].clone();
+    let mixed = tampered(observed, shared, |copy, index| {
+        let probe_subject = "xtask/src/dylint.rs";
+        let of_probe =
+            |run: &Run| run.covers.iter().any(|covered| covered.subject == probe_subject);
+        let probe = copy.runs.iter().position(of_probe).expect("the probe's run");
+        assert!(index < probe, "the examples' run comes before the probe's");
+        let moved = copy.runs.remove(probe);
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        run.covers.extend(moved.covers);
+        run.stdout.push_str(&moved.stdout);
+        run.stderr.push_str(&moved.stderr);
+    });
+    assert!(judged(&mixed).contains("plantings in 2 directories"), "{}", judged(&mixed));
+    let twice = tampered(observed, shared, |copy, index| {
+        let again = copy.runs.get(index).expect("the picked run").clone();
         copy.runs.push(again);
     });
     assert!(judged(&twice).contains("the seed draws one"), "{}", judged(&twice));
-    let orphan = tampered(&observed, shared, |copy, index| {
-        let mut empty = copy.runs[index].clone();
+    let orphan = tampered(observed, shared, |copy, index| {
+        let mut empty = copy.runs.get(index).expect("the picked run").clone();
         empty.covers.clear();
         copy.runs.push(empty);
     });
     assert!(judged(&orphan).contains("judge no drawn planting"), "{}", judged(&orphan));
-    let stray = tampered(&observed, shared, |copy, index| {
-        let mut extra = copy.runs[index].covers[0].clone();
-        extra.placement = "crates/solver/examples/nobody-drew.rs".to_owned();
-        copy.runs[index].covers.push(extra);
+    let stray = tampered(observed, shared, |copy, index| {
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        let mut extra = run.covers.first().expect("a planting").clone();
+        "crates/solver/examples/nobody-drew.rs".clone_into(&mut extra.placement);
+        run.covers.push(extra);
     });
     assert!(judged(&stray).contains("which the seed does not draw"), "{}", judged(&stray));
-    let doubled = tampered(&observed, shared, |copy, index| {
-        let again = copy.runs[index].covers[0].clone();
-        copy.runs[index].covers.push(again);
+    let doubled = tampered(observed, shared, |copy, index| {
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        let again = run.covers.first().expect("a planting").clone();
+        run.covers.push(again);
     });
     assert!(judged(&doubled).contains("two plantings at one path"), "{}", judged(&doubled));
-    write(&case.head(), "lints/src/no-keep-going", "");
-    let stopped = check(&case.base(), &case.head(), &tools).unwrap();
-    let probe = (Check::EndToEnd, "xtask/src/dylint.rs".to_owned());
-    assert_eq!(found(&stopped), [probe.clone(), probe], "{}", stopped.summary());
+}
+
+// Goal: a head whose `xtask dylint` drops the exit status of the integration tests, as one that
+// checks them in a cargo call of their own and ignores that call's status does, is no verdict:
+// the probe, alone in its crate's `tests/`, has a run of its own, whose clean exit beside the
+// probe's errors fails the step, though the run of the examples exits with an error
+// (ADR-20261216-0922, point 3).
+#[test]
+fn a_dylint_that_drops_the_exit_of_integration_tests_is_no_verdict() {
+    let case = Case::new("dylint-tests-exit");
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
+    write(&case.head(), "lints/src/tests-exit-zero", "");
+    let tools = case.tools(&HONEST, &APPROVED);
+    let error = check(&case.base(), &case.head(), &tools).expect_err("the tests' exit is dropped");
+    assert!(error.contains("on xtask/src/dylint.rs exited 0 and printed"), "{error}");
+    assert!(!error.contains("on lints/ui/main.rs exited"), "the examples' exit agrees: {error}");
+}
+
+/// The subjects that each `xtask dylint` run of `observed` holds, run by run.
+fn dylint_runs(observed: &Observations) -> Vec<Vec<&str>> {
+    let runs = observed.runs.iter().filter(|run| run.mode == "dylint");
+    let held: Vec<Vec<&str>> = runs
+        .map(|run| run.covers.iter().map(|covered| covered.subject.as_str()).collect())
+        .collect();
+    assert!(held.iter().all(|subjects| !subjects.is_empty()), "each run holds a planting");
+    held
 }
 
 // Goal: a base case whose `.stderr` locates no error in its own file gets an `xtask dylint` run
-// of its own, as before ADR-20261216-0922 (point 3), so that the run's exit is its own, while
-// the case that reports errors and the probe share the other run; the judge refuses
-// observations that plant the quiet case beside them.
+// of its own, so that the run's exit is its own, also beside a case of its directory that
+// reports errors; the judge refuses observations that plant the quiet case beside that case
+// (ADR-20261216-0922, point 3).
 #[test]
 fn a_case_without_an_error_gets_a_dylint_run_of_its_own() {
     let case = Case::new("dylint-alone");
@@ -1070,19 +1140,15 @@ fn a_case_without_an_error_gets_a_dylint_run_of_its_own() {
     let observed = observed_cleanly(&case.base(), &case.head(), &tools);
     let verdict = judge(&case.base(), &case.head(), &observed, &tools).unwrap();
     assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
-    let held: Vec<Vec<&str>> = observed
-        .runs
-        .iter()
-        .filter(|run| run.mode == "dylint")
-        .map(|run| run.covers.iter().map(|covered| covered.subject.as_str()).collect())
-        .collect();
-    let shared = vec!["lints/ui/main.rs", "xtask/src/dylint.rs"];
-    assert_eq!(held, [shared, vec!["lints/ui/quiet.rs"]], "the quiet case runs alone");
-    let alone = |run: &Run| run.mode == "dylint" && run.covers.len() == 1;
-    let merged = tampered(&observed, alone, |copy, index| {
-        let quiet = copy.runs.remove(index);
-        let others = copy.runs.iter_mut().find(|run| run.mode == "dylint");
-        others.expect("the shared run").covers.extend(quiet.covers);
+    let held = [vec!["lints/ui/main.rs"], vec!["xtask/src/dylint.rs"], vec!["lints/ui/quiet.rs"]];
+    assert_eq!(dylint_runs(&observed), held, "the quiet case runs alone");
+    let quiet = |run: &Run| run.covers.iter().any(|covered| covered.subject == "lints/ui/quiet.rs");
+    let merged = tampered(&observed, quiet, |copy, index| {
+        let alone = copy.runs.remove(index);
+        let of_main = |covered: &Covered| covered.subject == "lints/ui/main.rs";
+        let beside = |run: &&mut Run| run.covers.iter().any(of_main);
+        let others = copy.runs.iter_mut().find(beside);
+        others.expect("the case's run").covers.extend(alone.covers);
     });
     let error = judge(&case.base(), &case.head(), &merged, &tools).unwrap_err();
     assert!(error.contains("lints/ui/quiet.rs at crates/"), "{error}");

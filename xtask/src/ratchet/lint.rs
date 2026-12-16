@@ -18,11 +18,12 @@
 //!   linting integration tests fails too. Only the case's file is planted, so a case is expected to
 //!   report there only what its own compilation reported in that file, not what it reported in a
 //!   module file it declares, nor what another case's compilation reported in its file. The cases
-//!   that report an error and the probe are planted together, never two at one path, and `xtask
-//!   dylint` runs once on them all; each case that reports none runs alone, so that its run's exit
-//!   is its own. Each planting is judged on what its run reports at its own path
-//!   (ADR-20261216-0922). Cargo compiles each planting as a crate of its own, so no planting can
-//!   change, through the compiler, what a lint reports on another.
+//!   that report an error are planted together with the others in their directory, such as
+//!   `crates/solver/examples`, never two at one path, and `xtask dylint` runs once on each
+//!   directory's, so that a run's exit is that directory's; the probe, alone in its `tests/`, and
+//!   each case that reports no error run alone. Each planting is judged on what its run reports at
+//!   its own path (ADR-20261216-0922). Cargo compiles each planting as a crate of its own, so no
+//!   planting can change, through the compiler, what a lint reports on another.
 //! - **head cases:** the head's library, run through this harness on the head's own cases, must
 //!   reproduce the head's `.stderr` files as the base's must reproduce the base's: each located
 //!   error there is a diagnostic of the run, and each diagnostic of a declared lint is located
@@ -357,9 +358,9 @@ fn split_location(location: &str) -> Option<(String, u32, u32)> {
 /// The phases of `observe` for [`Step::LintHeadCases`], [`Step::LintLibrary`] and
 /// [`Step::LintCases`]: runs the head's lint library on the head's own UI cases and on the
 /// base's, and the head's `cargo xtask dylint` on the base cases, each planted in a crate drawn
-/// from the head tree, and the probe, planted in a crate's `tests/`: once on those that report an
-/// error, all at once, and once on each case that reports none ([`shared_runs`]), into
-/// `observed`. Runs head code; judges nothing. What fails is recorded as
+/// from the head tree, and the probe, planted in a crate's `tests/`: once on those of each
+/// directory that report an error, together, and once on each case that reports none
+/// ([`shared_runs`]), into `observed`. Runs head code; judges nothing. What fails is recorded as
 /// its phase's failure, and the other phases, and the runs gathered, are kept.
 pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &mut Observations) {
     let Compared { base, head, tools } = *compared;
@@ -433,11 +434,11 @@ fn drawn_plantings<'drawn>(
 
 /// The runs of the head's `cargo xtask dylint` that `plantings` go in, each the indices of its
 /// plantings in their order (ADR-20261216-0922, point 1). A planting that `alone` marks, a case
-/// that reports no error ([`reports_an_error`]), goes in a run of its own, after the shared ones
-/// (point 3). Each other goes in the first shared run where no planting is at its path or at a
-/// directory above or below it ([`super::corpus::clashes`]), or else in a new one. Each planted
-/// case is a crate of its own, so what a lint reports needs no run of its own (point 4), and with
-/// random names there is almost always one shared run.
+/// that reports no error ([`reports_an_error`]), goes in a run of its own, after the shared ones.
+/// Each other goes in the first shared run whose plantings are all in its directory, such as
+/// `crates/solver/examples`, and none at its path ([`super::corpus::clashes`]), or else in a new
+/// one, so that each run's exit is its directory's (point 3). Each planted case is a crate of its
+/// own, so what a lint reports needs no run of its own (point 4).
 fn shared_runs(plantings: &[Covered], alone: &[bool]) -> Vec<Vec<usize>> {
     assert_eq!(plantings.len(), alone.len(), "each planting is marked shared or alone");
     let site = |index: &usize| plantings.get(*index).map(|planting| Path::new(&planting.placement));
@@ -449,9 +450,9 @@ fn shared_runs(plantings: &[Covered], alone: &[bool]) -> Vec<Vec<usize>> {
             continue;
         }
         let path = Path::new(&planting.placement);
-        let free = runs.iter().position(|held| {
-            held.iter().filter_map(site).all(|other| !super::corpus::clashes(other, path))
-        });
+        let beside = |other: &Path| other.parent() == path.parent();
+        let fits = |other: &Path| beside(other) && !super::corpus::clashes(other, path);
+        let free = runs.iter().position(|held| held.iter().filter_map(site).all(fits));
         match free.and_then(|position| runs.get_mut(position)) {
             Some(held) => held.push(index),
             None => runs.push(vec![index]),
@@ -592,6 +593,8 @@ impl Dylint<'_> {
             paths.iter().skip(index + 1).any(|second| super::corpus::clashes(first, second))
         });
         assert!(!clash, "a run never plants two at one path, nor one in a directory of another");
+        let directories: BTreeSet<Option<&Path>> = paths.iter().map(|path| path.parent()).collect();
+        assert_eq!(directories.len(), 1, "a run plants in one directory");
         let mut planted = Vec::new();
         for (covered, text) in plantings {
             match scratch.plant(Path::new(&covered.placement), text) {
@@ -774,8 +777,9 @@ fn library_step(
 /// diagnostics, and the probe's in a crate's `tests/`, each planting judged on the run that held
 /// it (ADR-20261216-0922, point 2). Each finding is recorded as its planting is judged; a
 /// planting without its run, a run that cannot be read, a run that holds what the seed does not
-/// draw, a case that reports no error beside other plantings (point 3), and a recorded run on
-/// which no drawn planting is judged each fail the step, and the others are judged on.
+/// draw or that holds plantings of two directories, a case that reports no error beside other
+/// plantings (point 3), and a recorded run on which no drawn planting is judged each fail the
+/// step, and the others are judged on.
 fn cases_step(
     observed: Option<&Observations>,
     prepared: Option<&Setup>,
@@ -834,7 +838,8 @@ struct Wanted<'run> {
 
 /// Judges each of `wanted` on the one recorded `xtask dylint` run of `runs` that holds it, and
 /// fails [`Step::LintCases`] for each record that does not hold what the seed draws: a run that
-/// holds a planting the seed does not draw or two at one path ([`run_problem`]), a planting that
+/// holds a planting the seed does not draw, plantings of two directories or two at one path
+/// ([`run_problem`]), a planting that
 /// no run holds or that two hold, a case that reports no error in a run that holds others too
 /// ([`Wanted::alone`]), and a recorded run on which no drawn planting is judged.
 fn judge_plantings(wanted: &[Wanted<'_>], runs: &[&Run], tools: &Tools<'_>, verdict: &mut Verdict) {
@@ -893,8 +898,9 @@ fn judge_plantings(wanted: &[Wanted<'_>], runs: &[&Run], tools: &Tools<'_>, verd
 }
 
 /// Why the plantings that `run` records are not ones the observer may plant together, if they
-/// are not: one the seed does not draw, or two that [`super::corpus::clashes`] says cannot share
-/// a run.
+/// are not: one the seed does not draw, two in different directories, whose exits the run would
+/// not tell apart (ADR-20261216-0922, point 3), or two that [`super::corpus::clashes`] says
+/// cannot share a run.
 fn run_problem(run: &Run, drawn: &BTreeSet<&Covered>) -> Option<String> {
     assert_eq!(run.mode, "dylint", "only `xtask dylint` runs hold plantings of the lint cases");
     if let Some(stray) = run.covers.iter().find(|covered| !drawn.contains(covered)) {
@@ -905,6 +911,14 @@ fn run_problem(run: &Run, drawn: &BTreeSet<&Covered>) -> Option<String> {
     }
     let paths: Vec<&Path> =
         run.covers.iter().map(|covered| Path::new(&covered.placement)).collect();
+    let directories: BTreeSet<Option<&Path>> = paths.iter().map(|path| path.parent()).collect();
+    if directories.len() > 1 {
+        return Some(format!(
+            "an `xtask dylint` run holds plantings in {} directories, so its exit is not each \
+             directory's (ADR-20261216-0922, point 3)",
+            directories.len()
+        ));
+    }
     let clash = paths.iter().enumerate().any(|(index, first)| {
         paths.iter().skip(index + 1).any(|second| super::corpus::clashes(first, second))
     });
@@ -1933,45 +1947,65 @@ mod tests {
         assert!(disagrees.contains(named), "{disagrees}");
     }
 
-    // Goal: the plantings share one run unless two are at one path, or one is at a directory
-    // above the other; a planting that clashes with one in every run opens one more run, and
-    // each run keeps the order in which its plantings were drawn (ADR-20261216-0922, point 1).
+    // Goal: the plantings of one directory share one run unless two are at one path; a planting
+    // of another directory, or one that clashes with one in every run of its directory, opens one
+    // more run, and each run keeps the order in which its plantings were drawn
+    // (ADR-20261216-0922, points 1 and 3).
     #[test]
-    fn plantings_share_a_run_unless_they_clash() {
+    fn plantings_of_one_directory_share_a_run_unless_they_clash() {
         let case_at = |placement: &str| covered("lints/ui/main.rs", placement);
+        let together = [
+            case_at("crates/a/examples/r1.rs"),
+            case_at("crates/a/examples/r2.rs"),
+            case_at("crates/a/examples/r3.rs"),
+        ];
+        let one = super::shared_runs(&together, &[false; 3]);
+        assert_eq!(one, [vec![0, 1, 2]], "one run for one directory: {one:?}");
         let apart = [
             case_at("crates/a/examples/r1.rs"),
-            case_at("crates/b/benches/r2.rs"),
-            case_at("crates/a/tests/r3.rs"),
+            case_at("crates/b/examples/r2.rs"),
+            case_at("crates/a/benches/r3.rs"),
+            case_at("crates/a/tests/r4.rs"),
+            case_at("crates/a/examples/r5.rs"),
         ];
-        assert_eq!(super::shared_runs(&apart, &[false; 3]), [vec![0, 1, 2]], "one run for all");
+        let split = super::shared_runs(&apart, &[false; 5]);
+        assert_eq!(
+            split,
+            [vec![0, 4], vec![1], vec![2], vec![3]],
+            "a run per directory: {split:?}"
+        );
         let clashing = [
             case_at("crates/a/examples/r1.rs"),
             case_at("crates/a/examples/r1.rs"),
-            case_at("crates/b/tests/r2.rs"),
+            case_at("crates/a/examples/r2.rs"),
             case_at("crates/a/examples/r1.rs/r9.rs"),
             case_at("crates/a/examples/r1.rs"),
         ];
-        let runs = super::shared_runs(&clashing, &[false; 5]);
-        assert_eq!(runs, [vec![0, 2], vec![1], vec![3], vec![4]], "a clash opens a run: {runs:?}");
+        let opened = super::shared_runs(&clashing, &[false; 5]);
+        let expected = [vec![0, 2], vec![1], vec![3], vec![4]];
+        assert_eq!(opened, expected, "a clash opens a run: {opened:?}");
         assert!(super::shared_runs(&[], &[]).is_empty(), "nothing planted, no run");
     }
 
-    // Goal: a case that reports no error goes in a run of its own, after the shared runs, and
-    // whatever clashes with it, so that the run's exit is its own; the others share as before
-    // (ADR-20261216-0922, point 3).
+    // Goal: a case that reports no error goes in a run of its own, after the shared runs, also
+    // beside other plantings of its directory and one at its path, so that the run's exit is its
+    // own (ADR-20261216-0922, point 3).
     #[test]
     fn a_case_without_an_error_runs_alone() {
         let case_at = |placement: &str| covered("lints/ui/main.rs", placement);
         let plantings = [
             case_at("crates/a/examples/r1.rs"),
-            case_at("crates/b/examples/r2.rs"),
-            case_at("crates/a/benches/r3.rs"),
-            case_at("crates/b/examples/r2.rs"),
+            case_at("crates/a/examples/r2.rs"),
+            case_at("crates/a/examples/r3.rs"),
+            case_at("crates/a/examples/r2.rs"),
             case_at("crates/a/tests/r4.rs"),
         ];
         let runs = super::shared_runs(&plantings, &[false, true, false, true, false]);
-        assert_eq!(runs, [vec![0, 2, 4], vec![1], vec![3]], "each quiet case alone: {runs:?}");
+        assert_eq!(
+            runs,
+            [vec![0, 2], vec![4], vec![1], vec![3]],
+            "each quiet case alone: {runs:?}"
+        );
         let alone = super::shared_runs(&plantings[..2], &[true, true]);
         assert_eq!(alone, [vec![0], vec![1]], "quiet cases never share: {alone:?}");
     }
