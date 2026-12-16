@@ -2443,9 +2443,13 @@ mod tests {
         assert_eq!(sentence_lines("f(r#\"a\nb\"#// a phrase\n);\n"), none, "right after it");
         let below = "f(\"a\nb\" // Ends the call.\n// see above.\n);\n";
         assert_eq!(sentence_lines(below), [3], "the block below starts on its own");
-        for text in
-            ["f(\"a\nb\" // c\n);\n", "f(r\"a\nb\" // c\n);\n", "f(r##\"a\nb\"## // c\n);\n"]
-        {
+        let after_quotes = [
+            "f(\"a\nb\" // c\n);\n",
+            "f(r\"a\nb\" // c\n);\n",
+            "f(r##\"a\nb\"## // c\n);\n",
+            "f(r#\"a\nb\"#// c\n);\n",
+        ];
+        for text in after_quotes {
             let comments = super::line_comments(text);
             let trailing: Vec<bool> = comments.iter().map(|comment| comment.trailing).collect();
             assert_eq!(trailing, [true], "a comment after a closing quote trails code: {text:?}");
