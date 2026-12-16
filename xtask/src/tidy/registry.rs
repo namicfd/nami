@@ -1579,14 +1579,6 @@ const fn planned(
 /// A built test or CI job also gets a row in [`BUILT`], which says what it sees and misses.
 pub const PLANNED: &[Planned] = &[
     planned(
-        "alloc-after-init",
-        "test",
-        "A counting-allocator test around the time loop proves that nothing allocates after init. \
-         The counting allocator (`crates/alloc-guard`) already fails any test that allocates \
-         inside `assert_no_allocations`; wrapping the time loop in it is still to do.",
-        "ADR-0003",
-    ),
-    planned(
         "floor-activation-count",
         "test",
         "A floor or limiter that is part of a scheme counts its activations, and a reference \
@@ -1652,6 +1644,26 @@ pub struct Built {
 /// The built tests and CI jobs, with what each sees and misses. Keep the rows sorted by id.
 /// When a planned test or CI job is built, its row moves here from [`PLANNED`].
 pub const BUILT: &[Built] = &[
+    Built {
+        identifier: "alloc-after-init",
+        mechanism: "test",
+        description: "`crates/solver/tests/no_alloc_after_init.rs` installs \
+                      `alloc_guard::CountingAllocator` as its binary's global allocator, runs \
+                      `Solver::init`, and fails when `Solver::advance_to` allocates on the way \
+                      to its time, inside `assert_no_allocations`.",
+        detail: "It sees every allocation, zeroed allocation and reallocation on the test's \
+                 thread in about 18 steps of M0's combination (advection, donor cell, LLF, \
+                 forward Euler) on a 1D block of 32 cells along x, then y, then z, and fails if \
+                 the counting allocator is not installed. The unit test \
+                 `steps_after_init_do_not_allocate` in `crates/solver/src/time_loop.rs` guards \
+                 one such run along y too. It misses: every other combination, until \
+                 `m0b-no-alloc` runs each entry of `COMBINATIONS`; blocks of more than one \
+                 active axis, or more than one block; `Solver::restore`, output and \
+                 diagnostics, which this test does not guard; the error paths of a step, which \
+                 the run does not take and which format their message, so allocate; frees, which \
+                 the guard does not check; and allocations on any thread but the caller's.",
+        reference: "ADR-0003",
+    },
     Built {
         identifier: "clippy-fixtures",
         mechanism: "test",
