@@ -13,6 +13,8 @@
 //! - `TMPDIR` is a symbolic link to a directory, as on macOS, so that a test that compares a path
 //!   with the same path resolved fails before the merge;
 //! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base;
+//! - tidy's `host-program` rule lets a test name by its path exactly the programs that
+//!   `HERMETIC_BASE` gives for both systems, read as text;
 //! - on Linux, the build and a test that links get the pinned C toolchain, and no C toolchain of
 //!   the host's is detected: `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
 //! - `cargo_package.bzl` gives taskui's tests, on Linux, the environment that loads the pinned
@@ -61,6 +63,8 @@ use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 #[cfg(target_os = "linux")]
 use std::{env, process};
+
+use xtask::tidy;
 
 /// The file that lists the base programs and builds the environment.
 #[cfg(target_os = "linux")]
@@ -1724,17 +1728,36 @@ fn assert_ran_below(test_tmpdir: &Path, parent: &Path) {
 /// the line that adds Linux's own.
 #[cfg(target_os = "linux")]
 fn base_list() -> Vec<String> {
-    let script = read(&xtask::workspace_root().join(HERMETIC));
     let mut programs = Vec::new();
     for opening in ["HERMETIC_BASE=(", "Linux) HERMETIC_BASE+=("] {
-        let start = script.find(opening).unwrap_or_else(|| panic!("hermetic.sh has {opening}"));
-        let rest = &script[start + opening.len()..];
-        let end = rest.find(')').expect("the list ends");
-        programs.extend(rest[..end].split_whitespace().map(str::to_owned));
+        programs.extend(hermetic_list(opening));
     }
     assert!(programs.iter().any(|program| program == "bash"), "bash is in the base");
     assert!(!programs.iter().any(|program| program == "cpio"), "cpio is not in the base");
     programs
+}
+
+// Goal: the programs that tidy's `host-program` rule lets a test name by its path are exactly
+// those that `HERMETIC_BASE` gives for both systems, in its order, so a program dropped from the
+// base is no longer allowed by its path.
+#[test]
+fn host_program_allows_exactly_the_common_base() {
+    let common = hermetic_list("HERMETIC_BASE=(");
+    assert!(common.iter().any(|program| program == "bash"), "bash is in the common base");
+    assert_eq!(tidy::base_programs(), common.as_slice(), "host-program's BASE_PROGRAMS");
+}
+
+/// The words of the shell array in `bazel/hermetic.sh` that starts at the first `opening`, up to
+/// its `)`, over as many lines as it spans: one of `HERMETIC_BASE`'s lists of programs, such as
+/// the common list `HERMETIC_BASE=(`.
+fn hermetic_list(opening: &str) -> Vec<String> {
+    let script = read(&xtask::workspace_root().join("bazel/hermetic.sh"));
+    let start = script.find(opening).unwrap_or_else(|| panic!("hermetic.sh has {opening}"));
+    let rest = &script[start + opening.len()..];
+    let end = rest.find(')').expect("the list ends");
+    let words: Vec<String> = rest[..end].split_whitespace().map(str::to_owned).collect();
+    assert!(!words.is_empty(), "the list that starts at {opening} names programs");
+    words
 }
 
 /// The entries of the Starlark dict that starts with the line `opening` in `source`, in their
