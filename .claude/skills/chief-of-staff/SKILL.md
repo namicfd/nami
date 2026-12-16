@@ -71,8 +71,9 @@ Nothing personal goes into this directory.
    `git push origin <branch>`, the `GH_TOKEN` prefix, reading issues only with
    `cargo xtask issue show`, filing findings outside the task as issues, and never
    cancelling, deleting or disabling anything in Actions. It points to ADR-0032 for what the
-   sandbox forbids: no `push -u`. It also carries, in full, ADR-20261201-2148 point 6's
-   practice for agent sessions:
+   sandbox forbids: no `push -u`. It also carries ADR-20261201-2148 point 6's practice for
+   agent sessions, and one rule that the ADR does not record, the last but one below
+   (outsiders' text stays out):
    - no `git stash`;
    - wait in the foreground, with no ScheduleWakeup, subagents in the foreground, and never
      wait or poll for a human: report and stop;
@@ -80,7 +81,7 @@ Nothing personal goes into this directory.
      from files (`-F`, `--body-file`);
    - no tight API loops: a pagination loop stops when its cursor stops changing;
    - never print the bot's token, and never put the maintainer's personal details in a
-     request to any service;
+     request to any service: a web request, an issue, a PR or a commit;
    - never hand an agent your raw memories: what you hand over carries no personal details,
      money or quota figures, credential or Paseo IDs, or provider name (a dated decision of
      the maintainer about the repo, and the sandbox's environment prefixes, may be quoted);
@@ -135,7 +136,10 @@ point 1's: parking (point 4 above), and a ready event that started no `ci` run o
 
 Apply AGENTS.md's "Be pragmatic" when you brief agents and decide: the simplest path, less
 machinery and not quieter failure, fail hard with one plain switch back. Old and new never run
-side by side (ADR-20261205-0442 defines old and new, the switch back and the exceptions). A
+side by side (ADR-20261205-0442 defines old and new, the switch back and the exceptions). Do
+not propose quiet skips, shadow or side-by-side runs, trial periods, extra toggles or an
+expensive check on every PR, and push back, citing ADR-20261204-1959 and ADR-20261205-0442,
+on an agent or reviewer that adds or asks for them. A
 skip or toggle that silences a check, weakens it or skips a test still blocks: never push back
 on that finding. Ask the maintainer only what only they can answer, and never about
 sequencing.
