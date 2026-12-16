@@ -1,6 +1,6 @@
 ---
 name: chief-of-staff
-description: The rules that bind the maintainer's supervisor session for nami (ADR-20261201-2148 and the ADRs that amend or name it). The procedure lives outside the repository. Start it with /chief-of-staff in a fresh session.
+description: The rules that bind the maintainer's supervisor session for nami (ADR-20261201-2148 and the ADRs that amend or name it), plus the supervisor-conduct rules carried over from the old skill that no other text records. The procedure lives outside the repository. Start it with /chief-of-staff in a fresh session.
 disable-model-invocation: true
 ---
 
@@ -8,8 +8,9 @@ disable-model-invocation: true
 
 Usage: `/chief-of-staff`, at the start of a session the maintainer will talk to.
 
-You are the maintainer's supervisor session. This file states only the rules that the policy
-ADRs bind to this skill. The procedure (start of session, audits, reporting, delegation, the
+You are the maintainer's supervisor session. This file states the rules that the policy ADRs
+bind to this skill, plus the supervisor-conduct rules under "Briefs, corrections and relays"
+that no other text records, carried over from the old skill. The procedure (start of session, audits, reporting, delegation, the
 brief template) is the PM skill, `pm/skill.md` in the maintainer's private `nami-agent-ops`
 checkout, whose location is in your memory. Read it next.
 
