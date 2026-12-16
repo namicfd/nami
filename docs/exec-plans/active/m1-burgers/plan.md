@@ -1,0 +1,415 @@
+# Plan M1: 1D Burgers
+
+## Goal
+
+M1 is the second equation system of ADR-0035's roadmap, and the first nonlinear one. Its row in
+`docs/ARCHITECTURE.md` § 2 reads "Nonlinearity: a Riemann solution that is physical at a
+transonic rarefaction, shocks with known speeds", and ADR-0042, point 2, names its anchor: the
+exact Riemann solution and the Rankine–Hugoniot speeds. M1 adds:
+
+- inviscid Burgers' equation as an equation system (ADR-0037, point 4: a new implementation of
+  an existing extension point, so no ADR);
+- its exact Riemann solver, the Godunov flux, which ADR-0036, point 1, lists ("exact solvers for
+  advection and Burgers");
+- a signed range of signal speeds per state in `WaveSpeedBounds`, which the M0b plan (Rules that
+  bite) and `kernels::riemann`'s module doc ask M1 to add, so that HLLE's checks see a bound that
+  is too narrow on one side;
+- Burgers' references: its contract, the generic checks on it, exact cell averages of smooth and
+  Riemann problems, and the checks against them (ADR-0007);
+- the combinations that the configuration can select, each run against its row, and an example
+  problem with its canonical problems in the determinism hash.
+
+M1 reuses M0b's PLM, limiters, HLLE and SSP Runge–Kutta integrators unchanged: they are generic
+over the system (ADR-0037). It stays 1D along x, y or z, on one Cartesian block with periodic
+boundaries (open question 2).
+
+**Out of scope:**
+
+- outflow and other boundary types (open question 2);
+- Roe's solver and an entropy fix (open question 3);
+- manufactured solutions and the SymPy generator of ADR-0007: Burgers has no source term, and
+  its smooth exact solution comes from the characteristics (below). They come with the first
+  source term (`docs/ARCHITECTURE.md` § 7.2);
+- viscous Burgers, Burgers in 2D or 3D, VL2, PPM and characteristic reconstruction;
+- positivity mechanisms: Burgers has no positivity constraint.
+
+LeVeque's *Finite Volume Methods for Hyperbolic Problems* (2002) is FVM, as in
+`crates/reference/src/thresholds.rs`. Its section numbers below are from memory: each session
+checks the ones it cites against the book, as ADR-0007 asks for Toro's tables.
+
+## Numerics
+
+ū is a cell average, Δx = 1/N and ν the Courant number, as in the M0 plan.
+
+- **The system.** ∂u/∂t + ∂(½u²)/∂x = 0 for one scalar u (FVM ch. 11; Toro, *Riemann Solvers
+  and Numerical Methods for Fluid Dynamics*, ch. 2). In the 3D data model the flux along every
+  face normal is ½u², that is ∂u/∂t + ∇·(½u² (1, 1, 1)) = 0. The parameters are an empty struct,
+  so the configuration has no Burgers key, and the face frame leaves the state as it is, which
+  makes the problem along y and z give the bits of the problem along x (ADR-0042, point 4). The
+  alternative, a flux ½u² **b** with a direction **b** as a parameter, like advection's velocity,
+  adds a key and buys nothing in 1D. The variable count is 1 (`docs/ARCHITECTURE.md` § 2).
+- **Signal speeds.** The characteristic speed is u. `signal_speed_max` is |u|. The fan of the
+  Riemann problem between u_L and u_R lies in [min(u_L, u_R), max(u_L, u_R)]: a shock moves at
+  s = ½(u_L + u_R), between the two, and a rarefaction fills [u_L, u_R] (FVM ch. 11). So
+  `WaveSpeedBounds` gives those two, and they are exact, not estimates. A state's signed range
+  is [u, u].
+- **The exact Riemann solver** is Godunov's flux for a convex flux (FVM § 12.1–12.2):
+  F = min f over [u_L, u_R] if u_L ≤ u_R, and max f over [u_R, u_L] if u_L > u_R. For f = ½u²:
+  - u_L ≤ u_R, a rarefaction: f(u_L) if u_L ≥ 0, f(u_R) if u_R ≤ 0, and f(0) = 0 if
+    u_L < 0 < u_R. The last case is the transonic rarefaction, where the solution at the face
+    is the sonic state u = 0;
+  - u_L > u_R, a shock at s = ½(u_L + u_R): f(u_L) if s > 0, f(u_R) if s < 0, and either if
+    s = 0, where they are equal.
+
+  Written so that F(u_L, u_R) = F(−u_R, −u_L) bit for bit, which the mirror check needs.
+- **LLF and HLLE on Burgers** are M0's and M0b's generic solvers. At the transonic face
+  u_L = −1, u_R = 1 both give −½: LLF is ½(½ + ½) − ½ · 1 · 2, and HLLE, with b⁺ = 1 and
+  b⁻ = −1, is (½ + ½ − 2)/2. Both open the rarefaction. This is where Burgers exercises HLLE's
+  b⁺b⁻ term, which advection never does (the M0b plan, Numerics). Burgers at rest, u_L = u_R = 0,
+  is HLLE's degenerate fan b⁺ = b⁻ = 0, whose flux is ½(f(U_L) + f(U_R)) (`kernels::riemann`).
+- **Roe's flux without an entropy fix** (Murman–Roe; Roe 1981) upwinds by the Roe speed
+  ½(u_L + u_R). At u_L = −1, u_R = 1 that speed is 0 and the flux is ½ = f(u_L) = f(u_R), so the
+  jump stays: a stationary expansion shock, which violates the entropy condition (FVM § 12.3).
+  It is the negative control of the transonic check, in `reference`'s own tests.
+- **Mirror symmetry.** If u(x, t) solves Burgers' equation, so does −u(1 − x, t). So Burgers'
+  mirror check reflects the data about x = ½ and negates it, and expects the reflected, negated
+  averages, bitwise. Advection's check reverses the speed instead; Burgers has none.
+- **Time step.** Δt = ν Δx / s with s the largest |ū| of the state, as the solver already computes
+  it (`solver::time_loop`, from `signal_speed_max`), so Δt changes from step to step. A state at
+  rest everywhere has s = 0 and no finite time step, which the solver already refuses.
+- **Courant limits.** The M0b plan gives 1 for donor cell with forward Euler and ½ for PLM, from
+  advection's fixed speed. Burgers' fluxes depend on the states, through the speed
+  max(|u_L|, |u_R|) of LLF and the bounds of HLLE, and those derivatives enter the incremental
+  coefficients of Harten's lemma and the monotonicity of the update. So the monotone and TVD
+  limits are derived again for each Burgers row (`m1-reference-rows`), and may come out below
+  M0b's. Each Burgers combination declares the limit its row derives.
+
+## The references
+
+### Problems
+
+All on [0, 1) with periodic boundaries, along x, y and z, with |ū| at most a few.
+
+- **Smooth:** u₀(x) = c + b · 16 x²(1 − x)², M0's profile shifted and scaled, for example c = 1
+  and b = ½, so that u lies in [1, 1.5] and has no sonic point. Its negation gives the other
+  sign. It is run before the breaking time t_b = 1/max(−u₀′), 9/(8√3) ≈ 0.65 for that example.
+  - **Exact cell averages without quadrature.** Along a characteristic, x = ξ + t u₀(ξ) and
+    u = u₀(ξ), so with dx = (1 + t u₀′(ξ)) dξ, ∫ u dx over a cell is [U₀(ξ) + ½ t u₀(ξ)²]
+    between the feet ξ_a and ξ_b of its edges, where U₀ is an antiderivative of u₀. Every term
+    is a polynomial, so `reference` needs no `libm`, which it may not use (`thresholds.rs`).
+  - **The feet** solve ξ + t u₀(ξ) = x, whose left side increases in ξ for t < t_b. Bisection
+    finds them: a loop with a named iteration limit and an assertion that it converged
+    (AGENTS.md, non-negotiable 1).
+- **Riemann problems:** u_A on [0, ½) and u_B on [½, 1). Each has two waves, at x = ½ (u_A | u_B)
+  and at x = 0 (u_B | u_A), and is exact until they meet. Inside a fan u = (x − x₀)/t, so every
+  cell average is a closed form of a few operations.
+  1. u_A = 2, u_B = 1: a shock at ½ moving at 3/2 and a rarefaction at 0 from 1 to 2, neither
+     transonic. The waves meet at t = 1.
+  2. u_A = −1, u_B = 1: a transonic rarefaction at ½ and a stationary shock at 0. The waves meet
+     at t = ½. Its mirror is itself.
+  3. u_A = 2, u_B = −1: a shock at ½ moving at ½, with states of both signs, and a transonic
+     rarefaction at 0 from −1 to 2. The waves meet at t = 1/3. It is not symmetric, so it catches
+     a sign-dependent bug that problem 2 hides.
+
+  Run to t = ¼, before every meeting.
+
+The published anchor (ADR-0007, point 3) is the closed-form Riemann solution of Burgers'
+equation: the Rankine–Hugoniot speed s = ½(u_L + u_R) and the centred fan u = x/t (FVM ch. 11;
+Toro ch. 2). `reference` checks its solution against both formulas at states where they are
+exact in binary, and names the sections it used.
+
+### Checks
+
+What the generic checks become for Burgers (`m1-reference-contract`):
+
+- finite, conservation, determinism and rotation: as for advection;
+- mirror: reflect and negate (Numerics);
+- maximum principle and total variation, selected by `tvd`, with margins derived again for the
+  Burgers fluxes' roundings;
+- wave-speed bound: in each step the scheme's bound is at least the largest |ū| of the state the
+  step starts from;
+- the step rule: no step is longer than ν Δx / max |ū| of its state, and none needlessly
+  shorter, as far as `reference` can bound it from the scheme's reported speeds;
+- **entropy decay** (ADR-0007's invariants tier), selected by `monotone`: Σ ½ū² Δx does not grow
+  by more than round-off. A monotone scheme satisfies a discrete entropy inequality for every
+  convex entropy (Crandall and Majda 1980, Math. Comp. 34), and on a periodic grid the entropy
+  fluxes cancel in the sum. No such theorem covers the TVD rows, so they do not select it.
+
+What the checks against the exact solution test (`m1-reference-exact`), for every Burgers row:
+
+- **moved correctly:** on each Riemann problem, the L1 distance to the exact averages is at most
+  a fraction of the initial data's distance to them, derived by separation as M0's
+  `MOVED_CORRECTLY_RATIO` is. A no-op has ratio 1;
+- **the shock position:** the shocks of problems 1 and 3 lie at ½ + s t. The integral of ū over a
+  window round the shock whose edges lie in the constant states gives the shock's position; a
+  conservative, consistent scheme keeps it at the Rankine–Hugoniot position up to the flux that
+  leaks through the window's edges. A non-conservative update (FVM § 12.9) and a wrong flux, such
+  as u² for ½u², fail;
+- **the transonic rarefaction opens:** on problems 2 and 3, the rarefaction's error falls as N
+  doubles, and Roe's flux without a fix fails;
+- **order and error ceiling** on the smooth problem, at N = 64, 128 and 256 for the order-2 rows,
+  as ADR-20261215-2128 has it for advection. The order-1 ceiling is open question 4; the order-2
+  ceilings are measured from `reference`'s own PLM control for Burgers, which ADR-20261215-2128
+  allows for any order-2 ceiling without a derivation. Its rule 6 (δ = 0.2 for minmod) applies
+  to Burgers' minmod rows too.
+
+Each threshold is derived or falls under ADR-20261215-2128 (ADR-0042, point 7). Open questions 4
+and 5 ask about the two places where theory may not give one.
+
+## Rules that bite
+
+- **Assertions (ADR-0004, ADR-0043).** Per-face checks are `debug_assert!`, folded into the
+  per-row flag of ADR-20261215-1518 where a release build needs them. The exact solver uses no
+  bounds, so its flag needs no fan check; its `debug_assert!`s check the case it picked against
+  the states. The signed range adds to LLF's and HLLE's flag: lower ≤ each side's lower and
+  upper ≥ each side's upper, with `&` and no branch.
+- **No allocation after init (ADR-0003).** `kernels` stays `no_std` without `alloc`. Burgers has
+  one variable, so the pools M0 allocates serve it.
+- **Determinism (ADR-0005).** Math only through `kernels::math`; min and max are there, and the
+  exact solver needs nothing else. The mirror check is bitwise, so each solver is written
+  symmetric under (u_L, u_R) → (−u_R, −u_L), and each limiter already is (M0b).
+- **`reference` uses arithmetic only** (`thresholds.rs`'s module doc). The smooth problem is a
+  polynomial for that reason. A threshold that needs a logarithm (open question 4) gets it as a
+  correctly rounded constant tested with arithmetic, as `ERROR_RATIO_FIRST_ORDER` is.
+- **Tolerances only in `thresholds.rs`** (ADR-0042, point 7). Kernel tests compare bits.
+- **One named type per combination.** Tidy's `combination-listed` rule and
+  `crates/solver/tests/advection_reference.rs` require it. The rule's message names that file
+  only; once Burgers' combinations are wired in another file, `m1-combinations` files an issue
+  for the message.
+
+## Sessions
+
+`m1-reference-contract`, `m1-reference-exact` and `m1-reference-rows` are references
+(ADR-0007). Each is written by a session that claims no other task of this plan, and each merges
+only with the maintainer's approval (`crates/reference/` is protected).
+
+**What the references test.** They test the combinations that the solver can select, so
+`m1-combinations` depends on `m1-reference-rows`. The kernel tasks `m1-signed-speeds` and
+`m1-burgers` are units with their own tests, and run beside the references, as M0b's did.
+
+## Order
+
+```
+rustdoc-gate ── m1-reference-contract ── m1-reference-exact ── m1-reference-rows
+rustdoc-gate ── m1-signed-speeds ── m1-burgers
+m1-reference-rows, m1-burgers ── m1-combinations ── m1-example
+determinism-matrix ── m1-example
+```
+
+- **M1 waits for `rustdoc-gate`.** That task of the strict-rust plan owns all of `crates`, so
+  tidy's disjoint-paths rule needs every M1 task ordered before or after it, and
+  `rustdoc-gate` itself waits for M0b's last tasks. This plan edits no other plan, so it puts
+  M1 after it. Putting M1 first, as M0b went
+  before `rustdoc-gate`, means adding `m1-example` to `rustdoc-gate`'s dependencies in
+  strict-rust's `tasks.json` and dropping `rustdoc-gate` from this plan's two first tasks. That
+  would let M1's references start while M0b finishes, but would hold strict-rust's remaining
+  chain, and taskui's behind it, for all of M1.
+- **`m1-example` also waits for `determinism-matrix`,** which owns `xtask/src/determinism.rs`
+  too and waits for `rustdoc-gate`.
+- Two lines run in parallel: the references, in series because they share `reference`'s files
+  and each builds on the one before, and the kernels.
+
+## Tasks
+
+Acceptance tests are named `<crate>::<module or test file>::<test>`.
+
+| Task | Protected paths | `changes-results` |
+|---|---|---|
+| `m1-reference-contract` | `crates/reference/` | no |
+| `m1-reference-exact` | `crates/reference/` | no |
+| `m1-reference-rows` | `crates/reference/` | no |
+| `m1-signed-speeds` | none | no: exact bounds pass the new checks, and no flux changes |
+| `m1-burgers` | none | no |
+| `m1-combinations` | none | no: new combinations, no existing output changes |
+| `m1-example` | `xtask/src/determinism.rs` | yes: new lines in `crates/solver/determinism.txt` |
+
+### m1-reference-contract
+
+Burgers' contract in `reference`, and the generic checks on it (The references, Checks).
+
+- **The contract** (ADR-0042, point 1: one per system): a Burgers problem is an axis, a Courant
+  number and the initial averages, with no speed. A scheme is set up from it, advances to a time
+  in steps of ν Δx / max |ū|, and reports its averages, its cells along each axis, its steps
+  and the signal speeds it used. Reuse the advection checks wherever they apply unchanged,
+  whether by making them generic over the contract or by another route the session picks; a
+  check that applies to both systems is not written twice.
+- **The checks** of the list in "Checks", with `select` mapping Burgers' properties to them.
+  `monotone` selects entropy decay for Burgers.
+- **Margins.** Derive the conservation, maximum-principle and total-variation margins for the
+  Burgers fluxes (LLF, HLLE, exact) and the PLM stages, as `CONSERVATION_CONSTANT` and
+  `OVERSHOOT_CONSTANT` are derived, and the entropy margin. The Riemann solver now enters the
+  roundings, where for advection it did not (`contract::Method`'s doc).
+- **Controls.** In `reference`'s tests: Godunov's method for Burgers, written independently of
+  `kernels`, passes every generic check its properties select. Each bad scheme fails the check
+  it targets:
+  - a scheme that reflects without negating fails the mirror check;
+  - a wave-speed bound below max |ū| fails the bound;
+  - a step longer than ν Δx / max |ū| fails the step rule;
+  - an anti-diffusive scheme, such as LLF with its speed negated, fails entropy decay;
+  - a non-conservative update fails conservation.
+- **Existing tests** whose `Properties` literals or signatures change are edited openly, and the
+  PR asks the code owner for `changes-tests` (ADR-0033, point 7).
+
+### m1-reference-exact
+
+`reference::burgers`: the exact cell averages of the smooth and Riemann problems, and the checks
+against them (The references).
+
+- **Exact averages,** with their rounding bound in `thresholds.rs`, derived as
+  `EXACT_AVERAGE_ROUNDING` is. Self-tests: the averages conserve mass; they match the published
+  formulas (the anchor); the bisection converges within its limit on every cell edge of every
+  run, and a test makes it fail its assertion when given too few iterations; and the smooth
+  problem's averages match a fine quadrature of the characteristic solution.
+- **The checks** of "Checks": moved correctly, the shock position, the transonic rarefaction,
+  order and error ceiling.
+- **The order-1 ceiling** as open question 4 decides. Under its option (a), to leading order the
+  error e of a first-order scheme obeys e_t + (u e)_x = Δx ∂x(β(u) u_x), with
+  β(u) = ½(|u| − ν u²/U) and U = max |u₀|: the modified equation of upwind with forward Euler
+  (FVM § 8.6, here with the nonlinear flux). LLF, HLLE and the exact solver share it where u > 0
+  everywhere. Along a characteristic, with J = 1 + t u₀′(ξ), the product e J obeys
+  ∂(e J)/∂t = J g, where g is the right-hand side, and that integrates to
+  e J = Δx ∂ξ[β(u₀(ξ)) ln(1 + t u₀′(ξ))]. So ‖e(t)‖₁ = Δx · TV_ξ(β(u₀) ln(1 + t u₀′)), and the
+  ceiling is 1.5 times it, as M0's is. For small t it is Δx t ‖(β(u₀) u₀′)′‖₁, M0's
+  t D ‖u₀″‖₁ with a D that varies with u. The session checks the derivation, and tests it on
+  its own donor-cell control, which must also fail the ceiling with twice the dissipation.
+- **Positive controls,** written in `reference` independently of `kernels`: donor cell with LLF,
+  HLLE and Godunov under forward Euler, and PLM with each limiter under SSP-RK2 and SSP-RK3, the
+  Burgers versions of `checks::plm`. Each passes every check its properties select.
+- **Negative controls:** a no-op fails every moved-correctly check; a non-conservative update and
+  a flux of u² fail the shock position; Roe's flux without an entropy fix fails the transonic
+  check; twice the dissipation fails the ceiling.
+
+### m1-reference-rows
+
+The Burgers rows of `reference::combinations::TABLE`, as open question 1 decides them, each with
+a doc comment that derives its claims:
+
+- donor cell with forward Euler: formal order 1, and monotone and TVD only for the Courant
+  number its derivation gives for that flux (Numerics, Courant limits);
+- PLM with SSP-RK2 or SSP-RK3: formal order 2, not monotone, TVD for the derived limit;
+- the Courant limit of each row, which `m1-combinations` copies into `COURANT_MAX`. If a limit
+  falls below the reference runs' ν = 0.45, the row either declares less or the Burgers runs get
+  a Courant number of their own, derived like `COURANT_NUMBER`.
+
+The rows fix the names the solver uses: `Burgers` for the system and `exact` for the exact
+solver; the rest are M0b's. `every_m0b_component_has_a_row` asserts 14 rows, all of them
+advection, and `a_combination_without_a_row_fails` uses `Burgers` as a system with no row. Both
+change, so the PR asks the code owner for `changes-tests`.
+
+### m1-signed-speeds
+
+`kernels::system`: `WaveSpeedBounds` gains the signed range of the signal speeds of one state,
+in the face frame, as `SignalSpeeds`. Advection's is [a·n, a·n]. In `kernels::riemann`, LLF's
+and HLLE's checks on the fan, the `debug_assert!`s and the per-row flag, gain lower ≤ each
+side's lower and upper ≥ each side's upper, beside or instead of the magnitude check. The
+module doc's "Known limit of the checks on the fan" goes: a fan of [−3, 5] reported as [−1, 5]
+now trips the flag. Every implementation of the trait states its range: advection, the test
+systems in `riemann.rs`, and `Scaled` in `crates/solver/tests/restart.rs`. No default method.
+
+### m1-burgers
+
+`kernels::burgers` (new): Burgers' equation as an `EquationSystem` with `WaveSpeedBounds`
+(Numerics), and `ExactBurgers`, its exact Riemann solver, as a `RiemannSolver<Burgers>`, which is
+per system like HLLC (ADR-0037, point 2). Its state may be advection's `Scalar` or its own.
+Tests compare bits:
+
+- the flux is ½u² along every normal, and the bounds are min and max of the two states;
+- the exact flux takes each case of Numerics: shocks moving right, left and not at all,
+  rarefactions on either side, and the transonic rarefaction, whose flux is 0;
+- the exact flux is consistent, F(u, u) = f(u), and F(u_L, u_R) = F(−u_R, −u_L) bitwise;
+- LLF and HLLE on Burgers give the hand-computed −½ at u_L = −1, u_R = 1, and HLLE at rest
+  gives 0.
+
+### m1-combinations
+
+- `solver::problem`: `Variables for Burgers`, and one named type per Burgers row of
+  `m1-reference-rows`, each in `COMBINATIONS` with its row's `COURANT_MAX`.
+- `crates/solver/tests/burgers_reference.rs` (new): the Burgers contract over the solver, as
+  `advection_reference.rs` does advection's, and a test that runs every Burgers combination
+  against its row. `advection_reference.rs` lists and runs every entry of `COMBINATIONS` today;
+  after this task every entry is run against its row by exactly one of the two files, and a test
+  fails an entry that neither runs.
+- `crates/solver/tests/no_alloc_after_init.rs`: every Burgers combination steps without
+  allocating after init.
+- File the issue for `combination-listed`'s message (Rules that bite).
+
+### m1-example
+
+- `crates/solver/examples/burgers.rs` (new): the example problem `burgers`, with the smooth
+  profile and a two-state Riemann problem chosen by its own keys, and its combination chosen by
+  the `scheme.*` keys of `m0b-select`. There are no defaults: every key is spelt out.
+- **The determinism hash:** `xtask/src/determinism.rs` runs the example `advection` only
+  (`cargo run --example advection`); each canonical problem names its example. Add one canonical
+  problem per new component: Burgers, and the exact solver, with a transonic problem so that
+  HLLE's b⁺b⁻ term is hashed too. The new lines go in `crates/solver/determinism.txt`, the
+  existing ones must not change, and `RESULTS_VERSION` goes up by one, as every
+  `changes-results` PR's does (ADR-0041, point 6).
+
+## Open questions for the maintainer
+
+1. **Which Burgers combinations can the configuration select?** Each costs a named type, a row
+   and one run of the Burgers suite in CI, and no new kernel code.
+   - (a) M0b's rule applied to Burgers: donor cell with forward Euler and each of LLF, HLLE and
+     exact (3), and PLM with each limiter and each Riemann solver under SSP-RK2 or SSP-RK3
+     (18): 21 rows.
+   - (b) The exact solver with every reconstruction and integrator of (a), and LLF and HLLE only
+     with donor cell: 3 + 6 = 9 rows.
+   - (c) Each Burgers component once: donor cell with each of the three solvers, and PLM MC with
+     SSP-RK2 and each solver: 6 rows.
+
+   Recommendation: (a). It is the rule you took for M0b, so every component meets every other
+   wherever the orders match, and 21 rows cost little more work than 6: named types and rows,
+   no kernel code. Its cost is CI time: `m1-combinations` reports the suite's time, and if it
+   binds, ADR-0042's split gate (point 6) is the lever rather than fewer verified combinations.
+2. **Boundaries.**
+   - (a) Periodic only. Every reference problem above fits a periodic domain. Outflow comes
+     with M2, where Sod and Toro's tests need it.
+   - (b) Add outflow (zero-gradient) in M1, with its own reference (ADR-0007), so that M2
+     starts with two boundary types.
+
+   Recommendation: (a). (b) adds about three tasks (a ghost-fill kind, the per-face dispatch of
+   ADR-0037 with its configuration, and a reference check), and Burgers is an awkward first
+   test for it: whether a boundary is inflow or outflow depends on the sign of u. M2's plan
+   designs the dispatch with a system that has waves in both directions at once.
+3. **An entropy fix.** The transonic rarefaction is where a Roe-type flux needs one (FVM
+   § 12.3). M1's solvers need none: LLF and HLLE are dissipative there, and the exact solver
+   takes the sonic value.
+   - (a) No Roe solver in M1. `reference`'s own Roe flux without a fix is the negative control
+     that the transonic check must fail.
+   - (b) Also Roe's solver with the Harten–Hyman entropy fix (Harten and Hyman 1983) for
+     Burgers, as a per-system solver.
+
+   Recommendation: (a). `docs/ARCHITECTURE.md` § 3.1 puts Roe among the later methods, and the
+   milestone's "Riemann solution that is physical at a transonic rarefaction" is the exact
+   solver's.
+4. **The order-1 error ceiling on Burgers' smooth problem.** ADR-0042, point 7, asks for
+   derived thresholds, and ADR-20261215-2128 allows measured ones only for order-2 ceilings.
+   - (a) Derive it: ‖e(t)‖₁ = Δx · TV_ξ(β(u₀) ln(1 + t u₀′)) to leading order, from the
+     modified equation integrated along the characteristics (`m1-reference-exact`). No policy
+     change; the logarithms become constants tested with arithmetic.
+   - (b) Measure it: 1.5 times the error of `reference`'s own donor-cell control, as
+     ADR-20261215-2128 allows for order 2. That needs a policy ADR in `m1-reference-exact`'s PR
+     that extends it to order 1.
+   - (c) No order-1 ceiling for Burgers. A "right order, wrong constant" bug, such as an LLF
+     speed twice too large, passes.
+
+   Recommendation: (a), with (b) as the fallback if the derivation does not survive the
+   reference session or your review. (a) keeps thresholds derived, and the derivation is
+   short.
+5. **Thresholds of the Riemann problems.** ADR-0007's exact-solutions tier names an L1 error
+   ceiling and one-sided rate bounds. No derivation of a captured shock's L1 error is known to
+   this plan: the discrete shock profile is a few cells wide, too narrow for the modified
+   equation to describe it.
+   - (a) Derived checks only: the moved-correctly ratio, derived by separation, the shock
+     position against Rankine–Hugoniot, and a rate bound where one is derived (Kuznetsov 1976
+     bounds the L1 error of a monotone scheme by O(Δx^½), so the monotone rows get a rate of at
+     least ½). No absolute ceiling on these problems.
+   - (b) Also a measured L1 ceiling per row on each Riemann problem, 1.5 times `reference`'s own
+     control, through a policy ADR that extends ADR-20261215-2128 beyond the order-2 ceilings of
+     smooth problems.
+
+   Recommendation: (a). The Riemann problems are there to catch wrong physics, a wrong shock
+   speed or an entropy-violating solution, and (a) catches both with derived thresholds. A
+   wrong constant is the smooth problem's ceiling's job, and the kernels' unit tests compare
+   every flux with hand-computed values. The cost: a bug that only adds dissipation at
+   discontinuities passes, as long as it keeps the rate.
