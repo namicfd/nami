@@ -866,9 +866,9 @@ pub const RULES: &[Rule] = &[
                  (`/usr/bin/git;`) or a command after an `env` option with an argument \
                  (`env -u HOME /usr/bin/git`), nor a script handed to a shell through a \
                  variable or a function (`shell(script)` that runs `sh -c`), nor a checked-in \
-                 shell file that a test runs. The base list is a copy of \
-                 `bazel/hermetic.sh`'s, which nothing compares: a program dropped from \
-                 `HERMETIC_BASE` stays allowed here until the copy drops it.",
+                 shell file that a test runs. The base list is a copy of the list that \
+                 `HERMETIC_BASE` in `bazel/hermetic.sh` gives for both systems, and a test in \
+                 `xtask/tests/bazel_hermetic.rs` fails when the two differ.",
         reference: "ADR-20261207-0215",
     },
     Rule {

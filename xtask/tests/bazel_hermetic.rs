@@ -1728,13 +1728,9 @@ fn assert_ran_below(test_tmpdir: &Path, parent: &Path) {
 /// the line that adds Linux's own.
 #[cfg(target_os = "linux")]
 fn base_list() -> Vec<String> {
-    let script = read(&xtask::workspace_root().join(HERMETIC));
     let mut programs = Vec::new();
     for opening in ["HERMETIC_BASE=(", "Linux) HERMETIC_BASE+=("] {
-        let start = script.find(opening).unwrap_or_else(|| panic!("hermetic.sh has {opening}"));
-        let rest = &script[start + opening.len()..];
-        let end = rest.find(')').expect("the list ends");
-        programs.extend(rest[..end].split_whitespace().map(str::to_owned));
+        programs.extend(hermetic_list(opening));
     }
     assert!(programs.iter().any(|program| program == "bash"), "bash is in the base");
     assert!(!programs.iter().any(|program| program == "cpio"), "cpio is not in the base");
@@ -1746,14 +1742,22 @@ fn base_list() -> Vec<String> {
 // base is no longer allowed by its path.
 #[test]
 fn host_program_allows_exactly_the_common_base() {
+    let common = hermetic_list("HERMETIC_BASE=(");
+    assert!(common.iter().any(|program| program == "bash"), "bash is in the common base");
+    assert_eq!(tidy::base_programs(), common.as_slice(), "host-program's BASE_PROGRAMS");
+}
+
+/// The words of the shell array in `bazel/hermetic.sh` that starts at the first `opening`, up to
+/// its `)`, over as many lines as it spans: one of `HERMETIC_BASE`'s lists of programs, such as
+/// the common list `HERMETIC_BASE=(`.
+fn hermetic_list(opening: &str) -> Vec<String> {
     let script = read(&xtask::workspace_root().join("bazel/hermetic.sh"));
-    let opening = "HERMETIC_BASE=(";
     let start = script.find(opening).unwrap_or_else(|| panic!("hermetic.sh has {opening}"));
     let rest = &script[start + opening.len()..];
     let end = rest.find(')').expect("the list ends");
-    let common: Vec<&str> = rest[..end].split_whitespace().collect();
-    assert!(common.contains(&"bash"), "bash is in the common base");
-    assert_eq!(tidy::base_programs(), common.as_slice(), "host-program's BASE_PROGRAMS");
+    let words: Vec<String> = rest[..end].split_whitespace().map(str::to_owned).collect();
+    assert!(!words.is_empty(), "the list that starts at {opening} names programs");
+    words
 }
 
 /// The entries of the Starlark dict that starts with the line `opening` in `source`, in their
