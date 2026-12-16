@@ -134,10 +134,9 @@ fn attribute_candidates(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<proc_macro2:
             if group.delimiter() == proc_macro2::Delimiter::Bracket && (after_hash || inner) {
                 found.push(group.stream());
             } else if after_bang && after_name {
-                let inside: Vec<proc_macro2::TokenTree> = group.stream().into_iter().collect();
-                for element in inside.split(|before| is_punct(before, ',')) {
-                    found.push(element.iter().cloned().collect());
-                }
+                found.extend(argument_elements(group));
+            } else {
+                // Any other group is no attribute; `sequences` reads its tokens on their own.
             }
             earlier = previous.replace(tree);
         }
@@ -145,6 +144,19 @@ fn attribute_candidates(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<proc_macro2:
     let trees: usize = all.iter().map(Vec::len).sum();
     assert!(found.len() <= trees, "each candidate is a group or an element of one");
     found
+}
+
+/// The comma-separated elements of the macro arguments `group`, each as a stream of its own
+/// ([`attribute_candidates`]).
+fn argument_elements(group: &proc_macro2::Group) -> Vec<proc_macro2::TokenStream> {
+    let inside: Vec<proc_macro2::TokenTree> = group.stream().into_iter().collect();
+    let elements: Vec<proc_macro2::TokenStream> = inside
+        .split(|tree| super::tokens::is_punct(tree, ','))
+        .map(|element| element.iter().cloned().collect())
+        .collect();
+    assert!(!elements.is_empty(), "splitting yields at least one element");
+    assert!(elements.len() <= inside.len() + 1, "one element more than the commas at most");
+    elements
 }
 
 /// The id of the rule that a comment on a line of its own is a sentence.
