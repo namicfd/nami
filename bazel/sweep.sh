@@ -4,8 +4,8 @@
 #
 # <cache> is a directory that bazel/bazel.sh keeps its caches in (NAMI_BAZEL_CACHE, or
 # ${XDG_CACHE_HOME:-~/.cache}/nami-bazel). Bazel puts a checkout's output base at
-# <cache>/out/<md5 of the checkout's path> and writes that path to the base's DO_NOT_BUILD_HERE. A worktree deleted without `bazel clean --expunge` leaves its
-# base behind, up to about 5 GB.
+# <cache>/out/<md5 of the checkout's path> and writes that path to the base's DO_NOT_BUILD_HERE.
+# A worktree deleted without `bazel clean --expunge` leaves its base behind, up to about 5 GB.
 #
 # A base is removed only when its name is the md5 of the absolute path it records and looking
 # that path up fails with "No such file or directory". Nothing else is touched: not out/install
