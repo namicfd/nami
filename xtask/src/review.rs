@@ -58,7 +58,7 @@
 
 use std::{env, fs};
 
-use crate::{determinism, issue, json, pull_request};
+use crate::{issue, json, pull_request};
 
 pub mod findings;
 pub mod forge;
@@ -74,6 +74,7 @@ use forge::{ChangedFile, Forge, IssueHistory, OpenThread, Poster, PullComment, P
 use placement::Commentable;
 use scope::Scope;
 
+use crate::determinism::HASHES_FILE;
 use crate::issue::github::GitHubCli;
 use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
 use crate::task::plan::{self, Task};
@@ -300,14 +301,16 @@ impl Selection {
     #[must_use]
     pub fn output(&self) -> String {
         let (kind, reason) = match self {
-            Self::Model => ("ai", "a trusted author's pull request"),
+            Self::Model => ("ai", "a trusted author's pull request".to_owned()),
             Self::Held => (
                 "ai",
-                "a trusted author's pull request that changes output bits, labelled \
-                 `changes-results` or changing `crates/solver/determinism.txt`: the review \
-                 posts its findings and approves nothing, since it waits for a human",
+                format!(
+                    "a trusted author's pull request that changes output bits, labelled \
+                     `{HOLD_LABEL}` or changing `{HASHES_FILE}`: the review posts its \
+                     findings and approves nothing, since it waits for a human"
+                ),
             ),
-            Self::None(reason) => ("none", reason.as_str()),
+            Self::None(reason) => ("none", reason.clone()),
         };
         assert!(!reason.contains('\n'), "one line per output");
         format!("kind={kind}\nreason={reason}\n")
@@ -352,15 +355,18 @@ pub fn select(
 }
 
 /// True when `pull` changes output bits: it is labelled [`HOLD_LABEL`], or `files`, its diff
-/// against its base, changes the determinism hashes ([`determinism::HASHES_FILE`]), whatever
-/// its labels, so removing the label by hand does not release the approval
-/// (ADR-20261203-1937). GitHub's label names are unique regardless of case, so any spelling
+/// against its base, changes or renames away the determinism hashes ([`HASHES_FILE`]),
+/// whatever its labels, so removing the label by hand does not release the approval
+/// (ADR-20261216-1622). GitHub's label names are unique regardless of case, so any spelling
 /// counts.
 fn is_held(pull: &PullFacts, files: &[ChangedFile]) -> bool {
-    assert!(!pull.head_sha.is_empty(), "the pull request has a head");
+    assert!(pull.labels.iter().all(|label| !label.is_empty()), "every label has a name");
     assert!(files.iter().all(|file| !file.path.is_empty()), "every changed file has a name");
     let labelled = pull.labels.iter().any(|label| label.eq_ignore_ascii_case(HOLD_LABEL));
-    let hashes = files.iter().any(|file| file.path == determinism::HASHES_FILE);
+    // A rename away from the hashes changes them too: the base's name counts as well.
+    let hashes = files
+        .iter()
+        .any(|file| file.path == HASHES_FILE || file.previous_path.as_deref() == Some(HASHES_FILE));
     labelled || hashes
 }
 
@@ -990,10 +996,15 @@ pub struct Diff<'f> {
 }
 
 /// What a held review's verdict adds (see [`HOLD_LABEL`]).
-const HELD_NOTE: &str = " The pull request changes output bits (it is labelled \
-                         `changes-results`, or it changes `crates/solver/determinism.txt`), so \
-                         it waits for a human's approval, and the reviewer app never approves it \
-                         (ADR-0008).";
+fn held_note() -> String {
+    let note = format!(
+        " The pull request changes output bits (it is labelled `{HOLD_LABEL}`, or it changes \
+         `{HASHES_FILE}`), so it waits for a human's approval, and the reviewer app never \
+         approves it (ADR-0008)."
+    );
+    assert!(note.starts_with(' '), "the note follows the verdict's sentence");
+    note
+}
 
 /// One review to post, and the threads to open again and to resolve before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1070,7 +1081,7 @@ pub fn decide(found: &Findings, threads: &[OpenThread], diff: &Diff<'_>, cost: &
         )
     };
     if diff.held {
-        verdict.push_str(HELD_NOTE);
+        verdict.push_str(&held_note());
     }
     let body = review_body(&verdict, found, (ignored, diff.since), cost);
     assert!(!approve || comments.is_empty(), "an approval opens no thread");

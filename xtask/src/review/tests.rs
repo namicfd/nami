@@ -164,6 +164,7 @@ fn fake(pull: PullFacts, threads: Vec<OpenThread>) -> Fake {
     let files = vec![ChangedFile {
         path: "a.rs".to_owned(),
         patch: Some("@@ -1,2 +1,3 @@\n a\n+b\n c".to_owned()),
+        previous_path: None,
     }];
     Fake {
         number: None,
@@ -1450,7 +1451,7 @@ fn changing(labels: &[&str], paths: &[&str]) -> Fake {
     let mut target = fake(labelled(labels), vec![]);
     for path in paths {
         let patch = Some("@@ -1 +1 @@\n-a\n+b".to_owned());
-        target.files.push(ChangedFile { path: (*path).to_owned(), patch });
+        target.files.push(ChangedFile { path: (*path).to_owned(), patch, previous_path: None });
     }
     target
 }
@@ -1465,7 +1466,7 @@ fn both_reviewers() -> String {
 // held whatever its labels: `select` says so, and `post` posts a `COMMENT` that names the file,
 // so removing `changes-results` by hand releases no approval. A file whose path only
 // looks like it is not held, and the file does not make an untrusted author's PR reviewed
-// (ADR-20261203-1937).
+// (ADR-20261216-1622).
 #[test]
 fn a_pull_request_that_changes_the_hashes_is_held_without_its_label() {
     let hashes = HASHES_FILE;
@@ -1489,7 +1490,7 @@ fn a_pull_request_that_changes_the_hashes_is_held_without_its_label() {
 }
 
 // Goal: a PR labelled `changes-results` whose label is removed while the model runs is still
-// held by `post` when its diff changes the hashes (ADR-20261203-1937).
+// held by `post` when its diff changes the hashes (ADR-20261216-1622).
 #[test]
 fn post_holds_the_hashes_after_the_label_is_removed() {
     let mut removed = changing(&["changes-results"], &[HASHES_FILE]);
@@ -1499,4 +1500,21 @@ fn post_holds_the_hashes_after_the_label_is_removed() {
     let writes = removed.writes.borrow();
     assert!(writes[0].contains("found nothing blocking"), "a held verdict: {}", writes[0]);
     assert!(!writes[0].contains("APPROVE"), "nothing is approved: {}", writes[0]);
+}
+
+// Goal: renaming the hashes away changes them too, so it is held as an edit of them is; a file
+// renamed from another path is not (ADR-20261216-1622).
+#[test]
+fn a_pull_request_that_renames_the_hashes_away_is_held() {
+    let renamed = |from: &str, to: &str| {
+        let mut target = changing(&[], &[]);
+        let previous_path = Some(from.to_owned());
+        target.files.push(ChangedFile { path: to.to_owned(), patch: None, previous_path });
+        target
+    };
+    let selected = |target: &Fake| select(target, &owners(), 1, HEAD).unwrap();
+    assert_eq!(selected(&renamed(HASHES_FILE, "crates/solver/old.txt")), Selection::Held);
+    assert_eq!(selected(&renamed("crates/solver/old.txt", "b.txt")), Selection::Model);
+    let away = renamed(HASHES_FILE, "crates/solver/old.txt");
+    assert!(post(&away, &both_reviewers()).starts_with("COMMENT on #1"), "held by post too");
 }
