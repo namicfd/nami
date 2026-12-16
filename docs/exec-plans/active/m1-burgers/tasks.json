@@ -82,7 +82,7 @@
     },
     {
       "id": "m1-burgers",
-      "title": "kernels::burgers: Burgers' equation as an equation system with exact fan bounds, and its exact (Godunov) Riemann solver",
+      "title": "kernels::burgers: Burgers' equation as an equation system with guaranteed fan bounds, and its exact (Godunov) Riemann solver",
       "depends_on": ["m1-signed-speeds"],
       "owner_paths": [
         "crates/kernels/src/burgers.rs",

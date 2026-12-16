@@ -51,8 +51,9 @@ checks the ones it cites against the book, as ADR-0007 asks for Toro's tables.
 - **Signal speeds.** The characteristic speed is u. `signal_speed_max` is |u|. The fan of the
   Riemann problem between u_L and u_R lies in [min(u_L, u_R), max(u_L, u_R)]: a shock moves at
   s = ½(u_L + u_R), between the two, and a rarefaction fills [u_L, u_R] (FVM ch. 11). So
-  `WaveSpeedBounds` gives those two, and they are exact, not estimates. A state's signed range
-  is [u, u].
+  `WaveSpeedBounds` gives those two. They are guaranteed bounds, exact for a rarefaction; for a
+  shock, whose fan is the single speed s, they are wider than the fan. A state's signed range is
+  [u, u].
 - **The exact Riemann solver** is Godunov's flux for a convex flux (FVM § 12.1–12.2):
   F = min f over [u_L, u_R] if u_L ≤ u_R, and max f over [u_R, u_L] if u_L > u_R. For f = ½u²:
   - u_L ≤ u_R, a rarefaction: f(u_L) if u_L ≥ 0, f(u_R) if u_R ≤ 0, and f(0) = 0 if
@@ -145,8 +146,10 @@ What the checks against the exact solution test (`m1-reference-exact`), for ever
   conservative, consistent scheme keeps it at the Rankine–Hugoniot position up to the flux that
   leaks through the window's edges. A non-conservative update (FVM § 12.9) and a wrong flux, such
   as u² for ½u², fail;
-- **the transonic rarefaction opens:** on problems 2 and 3, the rarefaction's error falls as N
-  doubles, and Roe's flux without a fix fails;
+- **the transonic rarefaction opens:** on problems 2 and 3, the L1 distance to the exact
+  averages over the fan, and a few cells round it, is at most a fraction of the distance of
+  the unopened jump, derived by separation as the moved-correctly ratio is. Roe's flux without
+  a fix keeps the jump, and fails;
 - **order and error ceiling** on the smooth problem, at N = 64, 128 and 256 for the order-2 rows,
   as ADR-20261215-2128 has it for advection. The order-1 ceiling is open question 4; the order-2
   ceilings are measured from `reference`'s own PLM control for Burgers, which ADR-20261215-2128
@@ -167,7 +170,7 @@ and 5 ask about the two places where theory may not give one.
   one variable, so the pools M0 allocates serve it.
 - **Determinism (ADR-0005).** Math only through `kernels::math`; min and max are there, and the
   exact solver needs nothing else. The mirror check is bitwise, so each solver is written
-  symmetric under (u_L, u_R) → (−u_R, −u_L), and each limiter already is (M0b).
+  symmetric under (u_L, u_R) → (−u_R, −u_L), as M0b's plan writes each limiter.
 - **`reference` uses arithmetic only** (`thresholds.rs`'s module doc). The smooth problem is a
   polynomial for that reason. A threshold that needs a logarithm (open question 4) gets it as a
   correctly rounded constant tested with arithmetic, as `ERROR_RATIO_FIRST_ORDER` is.
@@ -197,13 +200,20 @@ determinism-matrix ── m1-example
 ```
 
 - **M1 waits for `rustdoc-gate`.** That task of the strict-rust plan owns all of `crates`, so
-  tidy's disjoint-paths rule needs every M1 task ordered before or after it, and
+  tidy's `task-owner-paths` rule needs every M1 task ordered before or after it, and
   `rustdoc-gate` itself waits for M0b's last tasks. This plan edits no other plan, so it puts
-  M1 after it. Putting M1 first, as M0b went
-  before `rustdoc-gate`, means adding `m1-example` to `rustdoc-gate`'s dependencies in
-  strict-rust's `tasks.json` and dropping `rustdoc-gate` from this plan's two first tasks. That
-  would let M1's references start while M0b finishes, but would hold strict-rust's remaining
-  chain, and taskui's behind it, for all of M1.
+  M1 after it.
+- **Putting M1 first instead,** as M0b went before `rustdoc-gate`, takes four changes, which
+  `cargo xtask task validate` accepts:
+  - `rustdoc-gate`, in strict-rust's `tasks.json`, also depends on `m1-combinations`;
+  - `m1-reference-contract` depends on nothing;
+  - `m1-signed-speeds` depends on `m0b-select` instead, which owns `restart.rs` too;
+  - `m1-combinations` also depends on `m0b-no-alloc`, which owns `no_alloc_after_init.rs` too.
+
+  `m1-example` stays after `determinism-matrix`, which comes after `rustdoc-gate`; making
+  `rustdoc-gate` wait for `m1-example` would be a cycle. M1's references could then start at
+  once, and its kernels once M0b's `m0b-select` merges. The cost is that strict-rust's
+  remaining chain, and taskui's behind it, waits for M1 up to `m1-combinations`.
 - **`m1-example` also waits for `determinism-matrix`,** which owns `xtask/src/determinism.rs`
   too and waits for `rustdoc-gate`.
 - Two lines run in parallel: the references, in series because they share `reference`'s files
@@ -304,7 +314,8 @@ and HLLE's checks on the fan, the `debug_assert!`s and the per-row flag, gain lo
 side's lower and upper ≥ each side's upper, beside or instead of the magnitude check. The
 module doc's "Known limit of the checks on the fan" goes: a fan of [−3, 5] reported as [−1, 5]
 now trips the flag. Every implementation of the trait states its range: advection, the test
-systems in `riemann.rs`, and `Scaled` in `crates/solver/tests/restart.rs`. No default method.
+system `Misreported` in `riemann.rs`, and `Scaled` in `crates/solver/tests/restart.rs`. No
+default method.
 
 ### m1-burgers
 
@@ -400,10 +411,10 @@ Tests compare bits:
    ceiling and one-sided rate bounds. No derivation of a captured shock's L1 error is known to
    this plan: the discrete shock profile is a few cells wide, too narrow for the modified
    equation to describe it.
-   - (a) Derived checks only: the moved-correctly ratio, derived by separation, the shock
-     position against Rankine–Hugoniot, and a rate bound where one is derived (Kuznetsov 1976
-     bounds the L1 error of a monotone scheme by O(Δx^½), so the monotone rows get a rate of at
-     least ½). No absolute ceiling on these problems.
+   - (a) Derived checks only: the moved-correctly and transonic ratios, derived by separation,
+     and the shock position against Rankine–Hugoniot. No absolute ceiling and no rate bound on
+     these problems: an upper bound on the error, such as Kuznetsov's O(Δx^½) for monotone
+     schemes (Kuznetsov 1976), bounds no observed rate from below.
    - (b) Also a measured L1 ceiling per row on each Riemann problem, 1.5 times `reference`'s own
      control, through a policy ADR that extends ADR-20261215-2128 beyond the order-2 ceilings of
      smooth problems.
@@ -412,4 +423,4 @@ Tests compare bits:
    speed or an entropy-violating solution, and (a) catches both with derived thresholds. A
    wrong constant is the smooth problem's ceiling's job, and the kernels' unit tests compare
    every flux with hand-computed values. The cost: a bug that only adds dissipation at
-   discontinuities passes, as long as it keeps the rate.
+   discontinuities passes, as long as it stays under the separation ratios.
