@@ -152,7 +152,7 @@
       "acceptance": [
         "solver::no_alloc_after_init::time_loop_does_not_allocate"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "determinism-hash",
