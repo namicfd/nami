@@ -42,7 +42,7 @@ use forge::{Forge, PullState, Run};
 use crate::adr::identifier::AdrId;
 use crate::issue::github::{GitHub, GitHubCli};
 use crate::issue::trust::{self, BOT_LOGIN, Trust};
-use crate::issue::{self, Draft, FileOptions, OpenIssues};
+use crate::issue::{self, Draft, OpenIssues};
 
 /// The usage line that the argument errors of `cargo xtask queue` end with.
 const USAGE: &str =
@@ -327,9 +327,9 @@ fn file_failure(wiring: &Wiring<'_>, run: u64) -> Result<String, String> {
     let draft = Draft::parse(&failure::finding(&report, &vocabulary))?;
     assert_eq!(draft.title, title, "the issue carries the title that re-runs look for");
     let by_bot = report.author == BOT_LOGIN;
-    let options = FileOptions { kind: "bug", needs_decision: !by_bot, new: true, path: "-" };
+    let filing = issue::Filing { kind: "bug", needs_decision: !by_bot, new: true };
     let open_issues = OpenIssues { issues: &open, trust, reader: issues };
-    let number = issue::file_number(&draft, &options, &open_issues, filer)?;
+    let number = issue::file_number(&draft, &filing, &open_issues, filer)?;
     Ok(format!("filed #{number}: {title}\n"))
 }
 
