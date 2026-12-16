@@ -15,10 +15,11 @@
 //! in another, reading its fixtures from its own checkout ([`judge`]).
 //!
 //! Many plantings share one scratch copy, never two at one path, and `tidy --root` runs once
-//! per copy; a planting whose check reads the tree gets a copy of its own ([`copies`],
-//! ADR-20261204-1253, point 5). Each run records the plantings of its copy, and the judge
-//! judges each planting on its copy's runs. Nothing else guards a shared copy: a source rule is
-//! decided from one file, and a copy that makes a case report something else is a finding.
+//! per copy that holds a firing planting; a planting whose check reads the tree gets a copy of
+//! its own ([`copies`], ADR-20261204-1253, point 5). Each run records the plantings of its
+//! copy, and the judge judges each planting on its copy's runs. Nothing else guards a shared
+//! copy: a source rule is decided from one file, and a copy that makes a case report something
+//! else is a finding.
 //!
 //! The head may change or delete its own copy of a fixture; the base's cases still hold.
 

@@ -1942,12 +1942,37 @@ fn tampered(
     copy
 }
 
+/// Asserts that the judge refuses tree runs that do not cover what the seed draws: a firing
+/// planting that no tree run covers, one that two cover, and a tree run that covers nothing.
+fn assert_tree_runs_are_checked(observed: &Observations, judged: &dyn Fn(&Observations) -> String) {
+    let shared = |run: &Run| run.mode == "tree" && run.covers.len() > 1;
+    let uncovered = tampered(observed, shared, |copy, index| {
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        let _gone = run.covers.remove(0);
+    });
+    let error = judged(&uncovered);
+    assert!(error.contains("no `tidy` tree run of"), "{error}");
+    assert!(error.contains("which the seed draws"), "{error}");
+    let twice = tampered(observed, shared, |copy, index| {
+        let again = copy.runs.get(index).expect("the picked run").clone();
+        copy.runs.push(again);
+    });
+    assert!(judged(&twice).contains("where the seed draws one"), "{}", judged(&twice));
+    let orphan = tampered(observed, shared, |copy, index| {
+        let mut alone_run = copy.runs.get(index).expect("the picked run").clone();
+        alone_run.covers.clear();
+        copy.runs.push(alone_run);
+    });
+    assert!(judged(&orphan).contains("judge no drawn planting"), "{}", judged(&orphan));
+}
+
 // Goal: the tidy corpus plants many cases in one copy of the tree and runs `tidy --root` once a
 // copy, while a case whose check reads the tree runs in a copy of its own (ADR-20261204-1253,
 // point 5); each run records the plantings of its copy, and the judge refuses records that do
 // not hold what the seed draws: a planting that no tree run covers or that two cover, a copy
 // that holds a planting nobody drew or two at one path, a file run whose copy lacks its own
-// planting, and a case that reads the tree run in a shared copy.
+// planting, a run that judges no drawn planting, and a case that reads the tree run in a
+// shared copy.
 #[test]
 fn the_judge_checks_the_copies_each_run_covers() {
     let case = Case::new("covers");
@@ -1972,17 +1997,7 @@ fn the_judge_checks_the_copies_each_run_covers() {
     let judged = |observations: &Observations| {
         judge(&case.base(), &case.head(), observations, &tools).unwrap_err()
     };
-    let uncovered = tampered(&observed, shared, |copy, index| {
-        let _gone = copy.runs[index].covers.remove(0);
-    });
-    let error = judged(&uncovered);
-    assert!(error.contains("no `tidy` tree run of"), "{error}");
-    assert!(error.contains("which the seed draws"), "{error}");
-    let twice = tampered(&observed, shared, |copy, index| {
-        let again = copy.runs[index].clone();
-        copy.runs.push(again);
-    });
-    assert!(judged(&twice).contains("where the seed draws one"), "{}", judged(&twice));
+    assert_tree_runs_are_checked(&observed, &judged);
     let stray = tampered(&observed, shared, |copy, index| {
         let mut extra = copy.runs[index].covers[0].clone();
         extra.placement = "crates/solver/src/nobody-drew.rs".to_owned();
