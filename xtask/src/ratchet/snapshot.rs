@@ -158,7 +158,7 @@ pub(crate) fn generate(root: &Path) -> Result<Snapshots, String> {
 /// The root that the snapshot's checks run against: a directory that does not exist, so that a
 /// check that reads the tree fails, and its case is written `tree`, instead of depending on the
 /// tree that the snapshot is made in.
-fn absent_root(root: &Path) -> PathBuf {
+pub(crate) fn absent_root(root: &Path) -> PathBuf {
     let nowhere = root.join(FIXTURE_DIRECTORY).join(".no-tree");
     assert!(!nowhere.exists(), "{} must not exist", nowhere.display());
     assert_eq!(nowhere.is_absolute(), root.is_absolute(), "the root keeps its form");

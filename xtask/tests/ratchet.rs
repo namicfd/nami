@@ -17,7 +17,7 @@ use std::process::Command;
 use std::{env, fs, process};
 
 use xtask::ratchet;
-use xtask::ratchet::observations::Observations;
+use xtask::ratchet::observations::{Covered, Observations, Run};
 use xtask::ratchet::review::{
     AUTHOR_APP, Actor, Pull, REVIEWER_APP, Review, Reviews, Thread, ThreadPage,
 };
@@ -1924,6 +1924,141 @@ fn the_judge_draws_the_placements_again() {
         .iter()
         .filter(|run| run.stdout.contains("// path:") || run.stderr.contains("// path:"));
     assert_eq!(headers.count(), 0);
+}
+
+/// The fixtures of a rule whose check reads the tree (a crate's manifest), which the shared
+/// copies test adds to the base and the head.
+const TREE_READING: [&str; 2] = ["runtime-dependency.fires", "runtime-dependency.passes"];
+
+/// `observed` with `change` made to its first run that `pick` chooses, if one does.
+fn tampered(
+    observed: &Observations,
+    pick: impl Fn(&Run) -> bool,
+    change: impl FnOnce(&mut Observations, usize),
+) -> Observations {
+    let mut copy = observed.clone();
+    let index = copy.runs.iter().position(pick).expect("a run to tamper with");
+    change(&mut copy, index);
+    copy
+}
+
+/// Asserts that the judge refuses tree runs that do not cover what the seed draws: a firing
+/// planting that no tree run covers, one that two cover, and a tree run that covers nothing.
+fn assert_tree_runs_are_checked(observed: &Observations, judged: &dyn Fn(&Observations) -> String) {
+    let shared = |run: &Run| run.mode == "tree" && run.covers.len() > 1;
+    let uncovered = tampered(observed, shared, |copy, index| {
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        let _gone = run.covers.remove(0);
+    });
+    let error = judged(&uncovered);
+    assert!(error.contains("no `tidy` tree run of"), "{error}");
+    assert!(error.contains("which the seed draws"), "{error}");
+    let twice = tampered(observed, shared, |copy, index| {
+        let again = copy.runs.get(index).expect("the picked run").clone();
+        copy.runs.push(again);
+    });
+    assert!(judged(&twice).contains("where the seed draws one"), "{}", judged(&twice));
+    let orphan = tampered(observed, shared, |copy, index| {
+        let mut alone_run = copy.runs.get(index).expect("the picked run").clone();
+        alone_run.covers.clear();
+        copy.runs.push(alone_run);
+    });
+    assert!(judged(&orphan).contains("judge no drawn planting"), "{}", judged(&orphan));
+}
+
+// Goal: the tidy corpus plants many cases in one copy of the tree and runs `tidy --root` once
+// per copy of firing plantings, while a case whose check reads the tree runs in a copy of its
+// own (ADR-20261204-1253, point 5); each run records the plantings of its copy, and the judge
+// refuses records that do not hold what the seed draws: a planting that no tree run covers or
+// that two cover, a copy that holds a planting nobody drew or two at one path, a file run whose
+// copy lacks its own planting, a run that judges no drawn planting, and a case that reads the
+// tree run in a shared copy.
+#[test]
+fn the_judge_checks_the_copies_each_run_covers() {
+    let case = Case::new("covers");
+    for tree in [case.base(), case.head()] {
+        for name in TREE_READING {
+            let fixture = format!("xtask/fixtures/tidy/{name}.fixture");
+            write(&tree, &fixture, &real(&fixture));
+        }
+    }
+    let tools = case.tools(&HONEST, &REVIEWED);
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    assert!(judge(&case.base(), &case.head(), &observed, &tools).is_ok());
+    let reads_tree = |run: &Run| run.subject.contains("runtime-dependency");
+    let alone: Vec<&Run> = observed.runs.iter().filter(|run| reads_tree(run)).collect();
+    assert!(!alone.is_empty(), "the cases that read the tree are planted");
+    assert!(alone.iter().all(|run| run.covers.len() == 1), "each runs alone: {alone:?}");
+    let shared = |run: &Run| run.mode == "tree" && run.covers.len() > 1;
+    let tree_runs = observed.runs.iter().filter(|run| run.mode == "tree").count();
+    let file_runs = observed.runs.iter().filter(|run| run.mode == "file");
+    let firing = file_runs.filter(|run| run.subject.ends_with(".fires.fixture")).count();
+    assert!(tree_runs < firing, "fewer tree runs ({tree_runs}) than firing plantings ({firing})");
+    let judged = |observations: &Observations| {
+        judge(&case.base(), &case.head(), observations, &tools).unwrap_err()
+    };
+    assert_tree_runs_are_checked(&observed, &judged);
+    let stray = tampered(&observed, shared, |copy, index| {
+        let mut extra = copy.runs[index].covers[0].clone();
+        extra.placement = "crates/solver/src/nobody-drew.rs".to_owned();
+        copy.runs[index].covers.push(extra);
+    });
+    assert!(judged(&stray).contains("which the seed does not draw"), "{}", judged(&stray));
+    let doubled = tampered(&observed, shared, |copy, index| {
+        let again = copy.runs[index].covers[0].clone();
+        copy.runs[index].covers.push(again);
+    });
+    assert!(judged(&doubled).contains("two plantings at one path"), "{}", judged(&doubled));
+    let shared_file = |run: &Run| run.mode == "file" && run.covers.len() > 1;
+    let homeless = tampered(&observed, shared_file, |copy, index| {
+        let run = &mut copy.runs[index];
+        run.covers.retain(|covered| covered.placement != run.placement);
+    });
+    assert!(judged(&homeless).contains("does not hold its planting"), "{}", judged(&homeless));
+    let other = observed.runs.iter().find(|run| shared_file(run)).expect("a shared copy");
+    let neighbour: Covered = other.covers[0].clone();
+    let crowded = tampered(&observed, reads_tree, |copy, index| {
+        copy.runs[index].covers.push(neighbour);
+    });
+    assert!(judged(&crowded).contains("it must run alone"), "{}", judged(&crowded));
+}
+
+/// The passing fixtures of the manifest rules that the tooling scope plants on other `.toml`
+/// files, such as an app's `Cargo.toml`, with a text that names no package.
+const PASSING_MANIFESTS: [&str; 2] = ["cargo-config-override.passes", "dependency-override.passes"];
+
+/// The app manifest that a passing manifest case can be planted on.
+const APP_MANIFEST: &str = "apps/demo/Cargo.toml";
+
+/// A seed that plants `cargo-config-override.passes` on [`APP_MANIFEST`]; the test asserts it.
+const PASSING_ON_APP_SEED: u64 = 3;
+
+// Goal: a passing case planted on an app's manifest, with a text that names no package, which
+// makes `tidy --root` fail to read the tree, is never in the tree when `tidy --root` runs for
+// the firing cases: passing plantings share copies only with passing ones, which get no tree
+// run (ADR-20261204-1253, point 5). The seed draws that placement, and the ratchet passes.
+#[test]
+fn a_passing_case_never_breaks_a_firing_case_s_tree_run() {
+    let case = Case::new("passing-apart");
+    for tree in [case.base(), case.head()] {
+        write(&tree, APP_MANIFEST, "[package]\nname = \"demo\"\n");
+        for name in PASSING_MANIFESTS {
+            let fixture = format!("xtask/fixtures/tidy/{name}.fixture");
+            write(&tree, &fixture, &real(&fixture));
+        }
+    }
+    let mut tools = case.tools(&HONEST, &REVIEWED);
+    tools.seed = Some(PASSING_ON_APP_SEED);
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    let on_app = observed.runs.iter().filter(|run| run.placement == APP_MANIFEST);
+    let subjects: Vec<&str> = on_app.map(|run| run.subject.as_str()).collect();
+    let drawn = "xtask/fixtures/tidy/cargo-config-override.passes.fixture";
+    assert_eq!(subjects, [drawn], "the seed draws a passing case on the app's manifest");
+    let unread = observed.runs.iter().filter(|run| run.stderr.contains("cannot read the tree"));
+    assert_eq!(unread.count(), 0, "every tree run reads the tree");
+    let verdict = judge(&case.base(), &case.head(), &observed, &tools).expect("a verdict");
+    assert_eq!(found(&verdict), [], "{}", verdict.summary());
+    assert_eq!(verdict.line_after(), "ratchet: pass (additive)", "{}", verdict.summary());
 }
 
 // Goal: the judge reads the base's corpus from its own checkout: observations made against a
