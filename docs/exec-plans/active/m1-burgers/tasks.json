@@ -20,6 +20,7 @@
         "reference::checks::tests::a_burgers_wave_speed_below_the_largest_average_fails_the_bound",
         "reference::checks::tests::a_burgers_step_longer_than_the_cfl_limit_fails_the_step_rule",
         "reference::checks::tests::an_anti_diffusive_burgers_scheme_fails_entropy_decay",
+        "reference::checks::tests::a_non_conservative_burgers_update_fails_conservation",
         "reference::checks::tests::a_monotone_burgers_claim_selects_entropy_decay"
       ],
       "passes": false
@@ -41,13 +42,15 @@
         "reference::burgers::tests::smooth_cell_averages_match_a_quadrature_of_the_characteristic_solution",
         "reference::burgers::tests::exact_averages_conserve_mass",
         "reference::burgers::tests::the_characteristic_feet_converge_within_their_iteration_limit",
+        "reference::burgers::tests::the_bisection_fails_its_assertion_with_too_few_iterations",
         "reference::burgers::tests::every_control_passes_every_check_of_its_properties",
         "reference::burgers::tests::a_no_op_fails_every_moved_correctly_check",
         "reference::burgers::tests::a_non_conservative_scheme_fails_the_shock_position",
         "reference::burgers::tests::a_flux_of_u_squared_fails_the_shock_position",
         "reference::burgers::tests::roe_without_an_entropy_fix_fails_the_transonic_rarefaction",
         "reference::burgers::tests::twice_the_dissipation_fails_the_error_ceiling",
-        "reference::thresholds::tests::m1_constants_match_their_derivations"
+        "reference::thresholds::tests::m1_constants_match_their_derivations",
+        "reference::thresholds::tests::the_burgers_measured_ceilings_match_their_controls"
       ],
       "passes": false
     },

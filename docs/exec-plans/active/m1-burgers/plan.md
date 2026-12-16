@@ -98,6 +98,10 @@ All on [0, 1) with periodic boundaries, along x, y and z, with |ū| at most a fe
     u = u₀(ξ), so with dx = (1 + t u₀′(ξ)) dξ, ∫ u dx over a cell is [U₀(ξ) + ½ t u₀(ξ)²]
     between the feet ξ_a and ξ_b of its edges, where U₀ is an antiderivative of u₀. Every term
     is a polynomial, so `reference` needs no `libm`, which it may not use (`thresholds.rs`).
+  - **The wrap.** u moves right by up to 1.5 t, so at t = ¼ the feet of the cells near x = 0 lie
+    below 0. The feet are taken on the periodic extension of u₀ over the whole line, and U₀ is
+    the antiderivative of that extension, which is not periodic when the mean c̄ = ∫₀¹ u₀ is
+    not 0: U₀(ξ + 1) = U₀(ξ) + c̄. With that, the closed form holds across the wrap.
   - **The feet** solve ξ + t u₀(ξ) = x, whose left side increases in ξ for t < t_b. Bisection
     finds them: a loop with a named iteration limit and an assertion that it converged
     (AGENTS.md, non-negotiable 1).
@@ -129,8 +133,14 @@ What the generic checks become for Burgers (`m1-reference-contract`):
   Burgers fluxes' roundings;
 - wave-speed bound: in each step the scheme's bound is at least the largest |ū| of the state the
   step starts from;
-- the step rule: no step is longer than ν Δx / max |ū| of its state, and none needlessly
-  shorter, as far as `reference` can bound it from the scheme's reported speeds;
+- the step rule: each step but the last is ν Δx / max |ū| of the state it starts from, up to
+  round-off from both sides, and the last is shortened to end at the time asked for;
+- **what the contract gains for those two.** Today a scheme reports only the bound of its last
+  step, and the checks never see its state between steps (`contract.rs`): with advection's
+  constant speed, that is enough. Burgers' speed changes from step to step, so its contract
+  gains one step: the scheme advances by one step of its own length, toward a time it is given.
+  The checks read the averages before each step, and the bound it used and the time it reached
+  after it;
 - **entropy decay** (ADR-0007's invariants tier), selected by `monotone`: Σ ½ū² Δx does not grow
   by more than round-off. A monotone scheme satisfies a discrete entropy inequality for every
   convex entropy (Crandall and Majda 1980, Math. Comp. 34), and on a periodic grid the entropy
@@ -151,10 +161,27 @@ What the checks against the exact solution test (`m1-reference-exact`), for ever
   the unopened jump, derived by separation as the moved-correctly ratio is. Roe's flux without
   a fix keeps the jump, and fails;
 - **order and error ceiling** on the smooth problem, at N = 64, 128 and 256 for the order-2 rows,
-  as ADR-20261215-2128 has it for advection. The order-1 ceiling is open question 4; the order-2
+  as ADR-20261215-2128 has it for advection. The order-1 ceiling is open question 4. The order-2
   ceilings are measured from `reference`'s own PLM control for Burgers, which ADR-20261215-2128
   allows for any order-2 ceiling without a derivation. Its rule 6 (δ = 0.2 for minmod) applies
-  to Burgers' minmod rows too.
+  to Burgers' minmod rows too. Three of its rules need saying for Burgers:
+  - **One ceiling per row** (rule 1: "the row's scheme"). On advection LLF, HLLE and the exact
+    flux are all upwind, so one ceiling per limiter and integrator served. On Burgers they give
+    different errors, so each order-2 row gets its own: per limiter, Riemann solver and
+    integrator, 18 under open question 1's option (a).
+  - **The anchor** (rule 3) holds only where the scheme has a relative with a derived leading
+    term. The Burgers controls reuse `checks::plm`'s slope and stage code with a Burgers flux,
+    so advection's Fromm anchor still covers that shared code. The Burgers fluxes themselves
+    are anchored by the derived order-1 ceiling (open question 4, option (a)), which the
+    donor-cell controls, sharing those fluxes, must meet. Fromm on Burgers may have a derived
+    term too: along a characteristic, with J = 1 + t u₀′(ξ), u_x = u₀′/J and u_xx = u₀″/J³,
+    and the higher derivatives are sums of powers of t over powers of J, which integrate in
+    closed form over time. The session derives it if it can. If it
+    cannot, rule 3 has no Burgers relative, and the Burgers-specific code of the PLM controls is
+    anchored only through the donor-cell fluxes it shares.
+  - **The re-measure** (rule 4): a test re-measures every Burgers ceiling from its control and
+    compares it bitwise with its constant, as `measured_ceilings_match_their_controls` does for
+    advection.
 
 Each threshold is derived or falls under ADR-20261215-2128 (ADR-0042, point 7). Open questions 4
 and 5 ask about the two places where theory may not give one.
@@ -199,12 +226,13 @@ m1-reference-rows, m1-burgers ── m1-combinations ── m1-example
 determinism-matrix ── m1-example
 ```
 
-- **M1 waits for `rustdoc-gate`.** That task of the strict-rust plan owns all of `crates`, so
-  tidy's `task-owner-paths` rule needs every M1 task ordered before or after it, and
-  `rustdoc-gate` itself waits for M0b's last tasks. This plan edits no other plan, so it puts
-  M1 after it.
-- **Putting M1 first instead,** as M0b went before `rustdoc-gate`, takes four changes, which
-  `cargo xtask task validate` accepts:
+- **As written, M1 waits for `rustdoc-gate`.** That task of the strict-rust plan owns all of
+  `crates`, so tidy's `task-owner-paths` rule needs every M1 task ordered before or after it,
+  and `rustdoc-gate` itself waits for M0b's last tasks. This plan edits no other plan, so it
+  puts M1 after it. That reverses the precedent that strict-rust's plan records for M0 ("Where
+  the plans share a path, M0 goes first", 2026-12-05), which the M0b plan extended to M0b. Open
+  question 6 asks which order to keep; approving this plan does not settle it.
+- **Putting M1 first instead** takes four changes, which `cargo xtask task validate` accepts:
   - `rustdoc-gate`, in strict-rust's `tasks.json`, also depends on `m1-combinations`;
   - `m1-reference-contract` depends on nothing;
   - `m1-signed-speeds` depends on `m0b-select` instead, which owns `restart.rs` too;
@@ -212,8 +240,14 @@ determinism-matrix ── m1-example
 
   `m1-example` stays after `determinism-matrix`, which comes after `rustdoc-gate`; making
   `rustdoc-gate` wait for `m1-example` would be a cycle. M1's references could then start at
-  once, and its kernels once M0b's `m0b-select` merges. The cost is that strict-rust's
-  remaining chain, and taskui's behind it, waits for M1 up to `m1-combinations`.
+  once, and its kernels once M0b's `m0b-select` merges. The cost is that every open task
+  behind `rustdoc-gate` waits for M1 up to `m1-combinations`:
+  - strict-rust: `markdown-title`, `retag-style-guide`, `review-tag-ratchet` and
+    `determinism-matrix`;
+  - guardrails, through `review-tag-ratchet`: `usize-alias`, `recursion-cross-crate`,
+    `glossary`, `tier-tag` and `floor-activation-count`;
+  - tracking-view: `taskui-model`, `taskui-agent-driver`, `taskui-board` and `taskui-live`,
+    and `lints-nightly-port`, through `recursion-cross-crate` and `taskui-live`.
 - **`m1-example` also waits for `determinism-matrix`,** which owns `xtask/src/determinism.rs`
   too and waits for `rustdoc-gate`.
 - Two lines run in parallel: the references, in series because they share `reference`'s files
@@ -238,9 +272,10 @@ Acceptance tests are named `<crate>::<module or test file>::<test>`.
 Burgers' contract in `reference`, and the generic checks on it (The references, Checks).
 
 - **The contract** (ADR-0042, point 1: one per system): a Burgers problem is an axis, a Courant
-  number and the initial averages, with no speed. A scheme is set up from it, advances to a time
-  in steps of ν Δx / max |ū|, and reports its averages, its cells along each axis, its steps
-  and the signal speeds it used. Reuse the advection checks wherever they apply unchanged,
+  number and the initial averages, with no speed. A scheme is set up from it, advances one step
+  at a time toward a time it is given, in steps of ν Δx / max |ū|, and reports its averages, its
+  cells along each axis, its steps, its time, and the bound its last step used (Checks: what
+  the contract gains). Reuse the advection checks wherever they apply unchanged,
   whether by making them generic over the contract or by another route the session picks; a
   check that applies to both systems is not written twice.
 - **The checks** of the list in "Checks", with `select` mapping Burgers' properties to them.
@@ -257,8 +292,9 @@ Burgers' contract in `reference`, and the generic checks on it (The references, 
   - a step longer than ν Δx / max |ū| fails the step rule;
   - an anti-diffusive scheme, such as LLF with its speed negated, fails entropy decay;
   - a non-conservative update fails conservation.
-- **Existing tests** whose `Properties` literals or signatures change are edited openly, and the
-  PR asks the code owner for `changes-tests` (ADR-0033, point 7).
+- **Existing tests** whose `Properties` literals or signatures change are edited openly. The PR
+  asks the code owner for `changes-tests` (ADR-0033, point 7) only if `cargo xtask
+  test-integrity` reports one of those edits.
 
 ### m1-reference-exact
 
@@ -283,8 +319,11 @@ against them (The references).
   t D ‖u₀″‖₁ with a D that varies with u. The session checks the derivation, and tests it on
   its own donor-cell control, which must also fail the ceiling with twice the dissipation.
 - **Positive controls,** written in `reference` independently of `kernels`: donor cell with LLF,
-  HLLE and Godunov under forward Euler, and PLM with each limiter under SSP-RK2 and SSP-RK3, the
-  Burgers versions of `checks::plm`. Each passes every check its properties select.
+  HLLE and Godunov under forward Euler, and PLM with each limiter and each of the three fluxes
+  under SSP-RK2 and SSP-RK3, the Burgers versions of `checks::plm`, which reuse its slope and
+  stage code. Each passes every check its properties select.
+- **The measured order-2 ceilings,** one per PLM row (Checks), from those controls, with
+  their re-measure test (ADR-20261215-2128, rule 4).
 - **Negative controls:** a no-op fails every moved-correctly check; a non-conservative update and
   a flux of u² fail the shock position; Roe's flux without an entropy fix fails the transonic
   check; twice the dissipation fails the ceiling.
@@ -304,7 +343,8 @@ a doc comment that derives its claims:
 The rows fix the names the solver uses: `Burgers` for the system and `exact` for the exact
 solver; the rest are M0b's. `every_m0b_component_has_a_row` asserts 14 rows, all of them
 advection, and `a_combination_without_a_row_fails` uses `Burgers` as a system with no row. Both
-change, so the PR asks the code owner for `changes-tests`.
+change: an integer literal and an element of an array. The PR asks the code owner for
+`changes-tests` only if `cargo xtask test-integrity` reports them.
 
 ### m1-signed-speeds
 
@@ -424,3 +464,17 @@ Tests compare bits:
    wrong constant is the smooth problem's ceiling's job, and the kernels' unit tests compare
    every flux with hand-computed values. The cost: a bug that only adds dissipation at
    discontinuities passes, as long as it stays under the separation ratios.
+6. **Does M1 go before or after `rustdoc-gate`?** It owns all of `crates`, so one of the two
+   waits for the other (Order).
+   - (a) After, as this plan's `tasks.json` has it. No other plan changes, and strict-rust,
+     guardrails and tracking-view go on as planned once M0b is done. But no M1 task can start
+     until M0b's last tasks and `rustdoc-gate` have merged, and this reverses the precedent that
+     the milestone goes first where plans share a path.
+   - (b) Before, with the four changes of Order, one of them in strict-rust's `tasks.json`. M1's
+     three references, the longest line and the one that waits for your reviews, start at once,
+     and its kernels after `m0b-select`. The fourteen open tasks of Order's list wait for M1 up
+     to `m1-combinations`.
+
+   Recommendation: (b). It keeps the precedent, and it starts the reference line, which sets
+   M1's pace, while M0b finishes. If you take it, a small PR makes the four changes after this
+   one merges.
