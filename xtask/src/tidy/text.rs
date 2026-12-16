@@ -2123,6 +2123,8 @@ mod tests {
         assert_eq!(doc_value_lines(in_macro), [3], "a metavariable in a macro body");
         let nested = "mod a {\n    #[doc = env!(\"A\")]\n    fn f() {}\n}\n";
         assert_eq!(doc_value_lines(nested), [2], "in a module");
+        let other = "#[doc = b\"Text.\"]\n#[doc = 1]\n#[doc =]\nfn f() {}\n";
+        assert_eq!(doc_value_lines(other), [1, 2, 3], "a byte string, a number, no value");
         let written = "//! Text.\n/// Text.\n/** Text. */\n#[doc = \"Text.\"]\n\
                        #[doc = r\"Text.\"]\n#[cfg_attr(test, doc = \"Text.\")]\n\
                        #[doc(hidden)]\nfn f() {}\n";
