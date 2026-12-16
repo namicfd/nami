@@ -244,6 +244,8 @@ fn plm_face<L: Limiter>(cells: [f64; 4]) -> PlmFace {
 
 #[cfg(test)]
 mod tests {
+    use std::panic::catch_unwind;
+
     use base::index::CellCount;
 
     use super::{DonorCell, Plm, Reconstruction};
@@ -579,13 +581,31 @@ mod tests {
         let _states = plm_along::<Minmod>(&[f64::NAN, 1.0, 2.0, 3.0, 4.0]);
     }
 
-    // Goal: as `plm_rejects_an_unfilled_ghost`, across rows, in the outer row above the face.
+    /// The message of the panic that PLM's across-rows kernel raises on `rows`, given as many
+    /// left and right states as the row below the face has cells.
+    fn plm_across_rows_panic(rows: [&[f64]; 4]) -> String {
+        let [_, below, _, _] = rows;
+        let result = catch_unwind(|| {
+            let (mut left, mut right) = (vec![0.0; below.len()], vec![0.0; below.len()]);
+            Plm::<Minmod>::faces_across_rows(&rows, &mut left, &mut right);
+        });
+        let payload = result.expect_err("PLM's across-rows kernel must refuse the rows");
+        let text = payload.downcast_ref::<&str>().copied();
+        let message = text.or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+        message.expect("a panic message is text").to_owned()
+    }
+
+    // Goal: as `plm_rejects_an_unfilled_ghost`, across rows, whichever of the four rows holds
+    // the NaN, since each row's finiteness is a clause of its own.
     #[test]
-    #[should_panic(expected = "cell averages must be finite")]
     fn plm_rejects_an_unfilled_ghost_row() {
-        let rows: [&[f64]; 4] = [&[1.0], &[2.0], &[3.0], &[f64::NAN]];
-        let (mut left, mut right) = ([0.0], [0.0]);
-        Plm::<VanLeer>::faces_across_rows(&rows, &mut left, &mut right);
+        for unfilled in 0..4 {
+            let mut rows: [&[f64]; 4] = [&[1.0], &[2.0], &[3.0], &[4.0]];
+            *rows.get_mut(unfilled).expect("one of the four rows") = &[f64::NAN];
+            let message = plm_across_rows_panic(rows);
+            let expected = "cell averages must be finite";
+            assert!(message.contains(expected), "NaN in row {unfilled}: {message}");
+        }
     }
 
     // Goal: across rows, a stencil of other than four rows is refused.
@@ -597,13 +617,19 @@ mod tests {
         Plm::<Minmod>::faces_across_rows(&[&row, &row], &mut left, &mut right);
     }
 
-    // Goal: across rows, rows of different lengths are refused before anything is written.
+    // Goal: across rows, rows of different lengths are refused before anything is written,
+    // whichever of the four rows is longer than the others: the row below the face sets the
+    // length, and each other row is compared with it on its own.
     #[test]
-    #[should_panic(expected = "the rows around a face have the same length")]
     fn plm_rejects_rows_of_different_lengths() {
-        let (short, long) = ([1.0], [1.0, 2.0]);
-        let (mut left, mut right) = ([0.0], [0.0]);
-        Plm::<Minmod>::faces_across_rows(&[&short, &short, &short, &long], &mut left, &mut right);
+        let (short, long): (&[f64], &[f64]) = (&[1.0], &[1.0, 2.0]);
+        for longer in 0..4 {
+            let mut rows = [short; 4];
+            *rows.get_mut(longer).expect("one of the four rows") = long;
+            let message = plm_across_rows_panic(rows);
+            let expected = "the rows around a face have the same length";
+            assert!(message.contains(expected), "longer row {longer}: {message}");
+        }
     }
 
     // Goal: along a row, face-state rows that do not hold one state per interior face are

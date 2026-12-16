@@ -75,11 +75,11 @@ pub trait Limiter {
     ///
     /// Both differences are finite. The slope lies in Sweby's TVD region ([`in_tvd_region`]),
     /// except at van Leer's known limit near overflow, and is odd under the negation of both
-    /// differences, as the module doc says. Each limiter of
-    /// this module is symmetric in Δ⁻ and Δ⁺, bit for bit, too, and the reference's mirror check
-    /// relies on that, so a limiter that a scheme uses must be symmetric; the trait does not
-    /// enforce it, and a test-only limiter that is not symmetric exists to trip
-    /// `crate::reconstruct::Plm`'s check.
+    /// differences, as the module doc says. Each limiter of this module is also symmetric in Δ⁻
+    /// and Δ⁺, bit for bit, and the reference's mirror check relies on that, so a limiter that a
+    /// scheme uses must be symmetric. That is the implementor's duty: the trait does not enforce
+    /// it, and `crate::reconstruct::Plm` checks only the TVD region, which a limiter that is not
+    /// symmetric, such as minmod of Δ⁻ and 2Δ⁺, can meet.
     fn slope(differences: Differences) -> f64;
 }
 
@@ -470,11 +470,16 @@ mod tests {
     }
 
     // Goal: the check rejects each way out of Sweby's region and accepts its edge, with no
-    // allowance, in the subnormal range too. Method: for Δ⁻ = Δ⁺ = 1, whose bound is 2, the
-    // slope 2 passes and 2 + 2ε, one ulp above, fails; for Δ⁻ = Δ⁺ = 2⁻¹⁰⁷⁴, the smallest
-    // subnormal, 2⁻¹⁰⁷³ passes and 3 · 2⁻¹⁰⁷⁴, one ulp above, fails; a slope of the wrong sign, a
-    // non-zero slope at an extremum and a NaN fail; a NaN difference fails even with a zero
-    // slope.
+    // allowance, in the subnormal range too, and each of its clauses rejects a slope on its own.
+    // Method: for Δ⁻ = Δ⁺ = 1, whose bound is 2, the slope 2 passes and 2 + 2ε, one ulp above,
+    // fails; for Δ⁻ = Δ⁺ = 2⁻¹⁰⁷⁴, the smallest subnormal, 2⁻¹⁰⁷³ passes and 3 · 2⁻¹⁰⁷⁴, one ulp
+    // above, fails. The next cases each fail exactly one clause: for the differences 0.1 and 1,
+    // in either order, 0.5 fails the bound on the smaller difference only, beside 0.2, the
+    // passing control; 0.5 at an extremum fails the sign test against one difference, for each
+    // side; an infinite difference fails with a zero slope; and an infinite slope fails beside
+    // the differences 10³⁰⁸, whose doubled bounds overflow to infinity. Then a slope against
+    // both differences, one beside a flat side, a NaN slope and a NaN difference each fail more
+    // than one clause, and a zero slope of either sign passes at an extremum.
     #[test]
     fn the_tvd_check_rejects_slopes_outside_the_region() {
         assert!(passes(2.0, (1.0, 1.0)), "the bound passes");
@@ -482,12 +487,20 @@ mod tests {
         let tiny = (SMALLEST_SUBNORMAL, SMALLEST_SUBNORMAL);
         assert!(passes(2.0 * SMALLEST_SUBNORMAL, tiny), "the subnormal bound passes");
         assert!(!passes(3.0 * SMALLEST_SUBNORMAL, tiny), "an ulp above the subnormal one fails");
+        assert!(passes(0.2, (0.1, 1.0)), "the bound 2Δ⁻ passes");
+        assert!(!passes(0.5, (0.1, 1.0)), "above 2Δ⁻ alone fails");
+        assert!(passes(0.2, (1.0, 0.1)), "the bound 2Δ⁺ passes");
+        assert!(!passes(0.5, (1.0, 0.1)), "above 2Δ⁺ alone fails");
+        assert!(!passes(0.5, (-1.0, 1.0)), "a slope against Δ⁻ alone fails");
+        assert!(!passes(0.5, (1.0, -1.0)), "a slope against Δ⁺ alone fails");
+        assert!(!passes(0.0, (f64::INFINITY, 1.0)), "an infinite Δ⁻ fails");
+        assert!(!passes(0.0, (1.0, f64::INFINITY)), "an infinite Δ⁺ fails");
+        let huge = (1.0e308, 1.0e308);
+        assert!(!passes(f64::INFINITY, huge), "an infinite slope fails under infinite bounds");
         assert!(!passes(-0.5, (1.0, 1.0)), "a slope against both differences fails");
-        assert!(!passes(0.5, (1.0, -1.0)), "a non-zero slope at an extremum fails");
         assert!(!passes(0.5, (0.0, 1.0)), "a non-zero slope beside a flat side fails");
         assert!(!passes(f64::NAN, (1.0, 1.0)), "a NaN slope fails");
         assert!(!passes(0.0, (f64::NAN, 1.0)), "a NaN difference fails with a zero slope");
-        assert!(!passes(0.0, (1.0, f64::INFINITY)), "an infinite difference fails");
         assert!(passes(-0.0, (1.0, -1.0)), "a zero slope of either sign passes");
     }
 }
