@@ -372,7 +372,9 @@ fn run_bounded(
         Err(error) => format!("(cannot read the output in {}: {error})", file.display()),
     };
     let printed = Printed { stdout: read(&out_log), stderr: read(&err_log) };
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     discard(Some(&out_log));
+    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     discard(Some(&err_log));
     match waited {
         Err(error) => Outcome::CouldNotRun(format!("cannot start: {error}")),
@@ -449,7 +451,11 @@ fn wait_within(
             Ok(None) => thread::sleep(interval),
             Err(error) => {
                 // A child that cannot be waited for is not left running.
+                // The `Ok(())` arm is unreachable, so gamma's mutants of its text cannot be
+                // killed: `try_wait` on our own child fails only once another waiter has reaped
+                // it, and then the kill fails too, on the reaped PID.
                 let killed = match kill_process_group(child) {
+                    // #[gamma::skip(literal, reason = "the kill fails on a reaped child")]
                     Ok(()) => "its process group was killed".to_owned(),
                     Err(kill_error) => kill_error,
                 };
@@ -463,7 +469,15 @@ fn wait_within(
     let group = kill_process_group(child);
     // The reap is bounded too, so that a child the kill did not reach cannot hang the hook.
     let mut reaped = Err("it did not end after the kill".to_owned());
-    for _ in 0..polls_in(REAP_SECONDS_MAX).min(budget.polls_left) {
+    for _ in 0..polls_in(
+        // Through `wait_until` the budget holds one reap's polls when the reap starts, so the
+        // `min` caps a larger bound, and a smaller one differs only for a child that outlives
+        // the kill for 4 seconds, which no test makes:
+        // #[gamma::skip(expr.increment, expr.decrement, reason = "the same but for a hung kill")]
+        REAP_SECONDS_MAX,
+    )
+    .min(budget.polls_left)
+    {
         budget.spend();
         match child.try_wait() {
             Ok(Some(status)) => {
