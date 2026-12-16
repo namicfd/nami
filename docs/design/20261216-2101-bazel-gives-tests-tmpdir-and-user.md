@@ -1,4 +1,4 @@
-# ADR-20261216-2101: Bazel gives every test `TMPDIR` and `USER`, and the crates' tests keep them
+# ADR-20261216-2101: On Linux, Bazel gives every test `TMPDIR` and `USER`; crate tests keep them
 
 - Date: 2026-12-16
 - Deciders: maintainer
@@ -6,10 +6,11 @@
   variable from the host"; as ADR-20261212-1616 point 4 and ADR-20261215-1107 point 1 left
   them; Consequences, the known gaps); ADR-20261204-1907 (point 6, the bullet on actions, as
   ADR-20261212-1616 point 2 and ADR-20261215-1107 point 1 left it)
-- Summary: Facts only, no rule changes: Bazel sets `TMPDIR` in every test's environment to the
-  client's, and `USER` to the name of the account that runs the test, outside the test's key;
-  `bazel/crate_test.sh` passes both on to the unit and integration tests of every package but
-  xtask, so those two reach a test from the host without a flag.
+- Summary: Facts only, no rule changes: on Linux, where this was checked, Bazel sets `TMPDIR` in
+  every test's environment to the client's, and `USER` to the name of the account that runs the
+  test, outside the test's key; `bazel/crate_test.sh` passes both on to the unit and
+  integration tests of every package but xtask, so those two reach a test from the host without
+  a flag. macOS was not checked.
 
 ## Context
 
@@ -23,7 +24,7 @@ ADR-20261215-1107 kept those words.
 `bazel/crate_test.sh` replaces the `PATH` of a crate's test and keeps "the rest of the
 environment that Bazel gives it, which holds nothing of the host's but USER" (its lines 7 to 9).
 The CI review of #865 found that the ADRs leave that `USER` out, and #867 records it. Checking
-the comment against Bazel for this ADR found two variables, not one:
+the comment against Bazel on Linux for this ADR found two variables, not one:
 
 - `TMPDIR` is a variable of the host's environment: Bazel passes the client's through to every
   test.
@@ -40,14 +41,20 @@ this one amends them.
 
 This ADR changes no rule.
 
-1. **Bazel sets `TMPDIR` and `USER` in every test's environment.**
+1. **Bazel sets `TMPDIR` and `USER` in every test's environment.** This point was checked on
+   Linux only, under the processwrapper sandbox (Evidence).
    - `TMPDIR`: Bazel sets it, for each test that it runs on the machine, to the `TMPDIR` of the
      environment that the `bazel` command runs in, and to `/tmp` when that is empty or unset.
-     On CI, whose `env -i` passes no `TMPDIR` (ADR-20261204-1907, point 6), it is `/tmp`.
+     On the Linux job `gate (bazel)`, whose `env -i` passes no `TMPDIR` (ADR-20261204-1907,
+     point 6), it is `/tmp`.
    - `USER`: Bazel's test runner, its `tools/test/test-setup.sh`, sets it to the output of
      `whoami` when it is empty, "unless passed by Bazel via --test_env". Bazel passes no `USER`
      of the client's, and no rule's `env` or flag of the checkout sets one, so it is the name of
-     the account that runs the test, on CI too.
+     the account that runs the test, also under that job's `env -i`.
+   - macOS was not checked. Its Bazel jobs, `post-merge.yml`'s `gate (macOS arm64)` and
+     `taskui.yml`'s `taskui (macos)`, run Bazel without `env -i`, and Bazel's environment
+     provider there is `XcodeLocalEnvProvider`, not the one the probe ran through. This ADR
+     records no value of `TMPDIR` or `USER` for those jobs.
 
    Neither is in a test's key: the environment of the test action, which Bazel's execution log
    records, holds neither. Bazel adds `TMPDIR` when it starts the test, and the runner adds
@@ -70,25 +77,26 @@ This ADR changes no rule.
 2. **ADR-20261207-0215, the Summary's "inherits no host variable" and point 1's "No test
    inherits a variable from the host",** which ADR-20261212-1616 point 4 and
    ADR-20261215-1107 point 1 left holding except through the machine's flags, now hold except
-   through the machine's flags and except `TMPDIR` and `USER`, which Bazel itself sets in every
-   test's environment from the host, and which `bazel/crate_test.sh` passes on to the unit and
-   integration tests of every package but xtask (point 1). The rest of point 1 stands: no rule
-   sets `env_inherit`, and no flag in the files it names passes a variable through or names
-   `PATH` or `HOME`.
+   through the machine's flags and except `TMPDIR` and `USER`, which Bazel itself sets in a
+   test's environment from the host, as point 1 found on Linux, and which `bazel/crate_test.sh`
+   passes on to the unit and integration tests of every package but xtask. The rest of point 1
+   stands: no rule sets `env_inherit`, and no flag in the files it names passes a variable
+   through or names `PATH` or `HOME`.
 3. **ADR-20261204-1907, point 6, the bullet on actions,** as ADR-20261212-1616 point 2 and
    ADR-20261215-1107 point 1 left it: its sentence "So no test inherits a variable except
    through the machine's flags." now reads: So no test inherits a variable except through the
-   machine's flags, and except `TMPDIR` and `USER`, which Bazel itself sets in every test's
-   environment, `TMPDIR` to the client's or `/tmp` and `USER` to the name of the account that
-   runs the test, and which `bazel/crate_test.sh` passes on to the unit and integration tests
-   of every package but xtask (ADR-20261216-2101, point 1). Neither is in a test's key, so a
-   result cached under one value serves a run under another; under the job's `env -i`, which
-   the builder shares, `TMPDIR` is `/tmp`. The rest of the bullet stands.
+   machine's flags, and except `TMPDIR` and `USER`, which Bazel itself sets in a test's
+   environment, on Linux `TMPDIR` to the client's or `/tmp` and `USER` to the name of the
+   account that runs the test, and which `bazel/crate_test.sh` passes on to the unit and
+   integration tests of every package but xtask (ADR-20261216-2101, point 1). Neither is in a
+   test's key, so a result cached under one value serves a run under another; under the job's
+   `env -i`, which the builder shares, `TMPDIR` is `/tmp`. The rest of the bullet stands.
 4. **ADR-20261207-0215, Consequences, the known gaps,** gain one: the unit and integration
-   tests of every package but xtask get the client's `TMPDIR`, create their files below it,
-   and one, `a_path_of_384_bytes_is_rejected` in `crates/solver/src/output.rs`, sizes a path by
-   it, a value that no key holds. `no_test_reads_the_host_environment` does not see it: no file
-   of the checkout passes it (#929).
+   tests of every package but xtask keep the `TMPDIR` that Bazel gives them, on Linux the
+   client's, create their files below it, and one, `a_path_of_384_bytes_is_rejected` in
+   `crates/solver/src/output.rs`, sizes a path by it, a value that no key holds.
+   `no_test_reads_the_host_environment` does not see it: no file of the checkout passes it
+   (#929).
 
 This ADR changes nothing else in ADR-20261204-1907's point 6 or in ADR-20261207-0215.
 
@@ -125,9 +133,24 @@ other wrappers and the Bazel of `.bazelversion`.
   to 73 (`if [[ -z "$USER" ]]; then export USER=$(whoami)`); and, in its server jar,
   `PosixLocalEnvProvider`, which holds the client's environment and the strings `TMPDIR` and
   `/tmp`, and which `LinuxSandboxedSpawnRunner` and `ProcessWrapperSandboxedSpawnRunner` use.
-- A throwaway `sh_test` that printed its environment, run on a Linux host under the
-  processwrapper sandbox and never committed. It saw `USER` as the account's name with the
-  client's `USER=bogus867`, and under a CI-like `env -i` with only `PATH`, `HOME`, `LANG` and
+  `LocalEnvProvider.forCurrentOs` chooses among it, `XcodeLocalEnvProvider` and
+  `WindowsLocalEnvProvider`.
+- A throwaway `sh_test`, run on a Linux host under the processwrapper sandbox, never committed,
+  and run on no macOS host. It was the target `env_test` of a package of its own,
+  `sh_test(name = "env_test", srcs = ["env_test.sh"])` with `sh_test` loaded from
+  `@rules_shell//shell:sh_test.bzl`, and `env_test.sh` was:
+
+  ```sh
+  #!/bin/sh
+  echo "USER is set: ${USER+yes} value=[${USER-}]"
+  echo "LOGNAME=[${LOGNAME-unset}] HOME=[${HOME-unset}]"
+  /usr/bin/env | /usr/bin/sort
+  ```
+
+  Each run was `bazel/bazel.sh test //<package>:env_test --test_output=all
+  --nocache_test_results`, and the `USER=bogus867` run and the first probe run added
+  `--execution_log_json_file=<file>`. It saw `USER` as the account's name with the client's
+  `USER=bogus867`, and under a CI-like `env -i` with only `PATH`, `HOME`, `LANG` and
   `NAMI_BAZEL_JOBS`, after a restart of the server. With the client's `TMPDIR` set to a probe
   directory it saw that directory, also after a restart, and with `TMPDIR` unset, `/tmp`.
   Bazel's execution logs (`--execution_log_json_file`) of the `USER=bogus867` run and of the
