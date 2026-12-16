@@ -61,7 +61,12 @@ pub trait Limiter {
     /// `forward`, the difference to the cell above.
     ///
     /// Both differences are finite. The slope lies in Sweby's TVD region ([`in_tvd_region`]),
-    /// is symmetric in its two arguments and odd under their negation, as the module doc says.
+    /// is odd under the negation of both arguments, as the module doc says.
+    ///
+    /// # Symmetric
+    ///
+    /// Every limiter is symmetric in Δ⁻ and Δ⁺, bit for bit (the module doc), so swapping them
+    /// gives the same slope; the reference's mirror check relies on that.
     fn slope(backward: f64, forward: f64) -> f64;
 }
 
@@ -125,10 +130,19 @@ impl Limiter for MonotonizedCentral {
     }
 }
 
-/// Whether `slope` lies in Sweby's TVD region for the differences `backward` and `forward`.
+/// The two one-sided differences of a cell, which [`in_tvd_region`] checks a slope against.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Differences {
+    /// Δ⁻ = ūᵢ − ūᵢ₋₁, the difference to the cell below.
+    pub backward: f64,
+    /// Δ⁺ = ūᵢ₊₁ − ūᵢ, the difference to the cell above.
+    pub forward: f64,
+}
+
+/// Whether `slope` lies in Sweby's TVD region for the cell's `differences`.
 ///
-/// With Δ⁻ = `backward` and Δ⁺ = `forward`, on the values as computed: σ·Δ⁻ ≥ 0, σ·Δ⁺ ≥ 0 and
-/// |σ| ≤ 2 min(|Δ⁻|, |Δ⁺|) (1 + c ε), with c = [`TVD_ROUNDING_CONSTANT`].
+/// With Δ⁻ = `differences.backward` and Δ⁺ = `differences.forward`, on the values as computed: σ·Δ⁻
+/// ≥ 0, σ·Δ⁺ ≥ 0 and |σ| ≤ 2 min(|Δ⁻|, |Δ⁺|) (1 + c ε), with c = [`TVD_ROUNDING_CONSTANT`].
 ///
 /// The signs are compared, not the products, which could underflow to a zero of either sign. A
 /// zero slope passes for finite differences. A non-finite slope or difference fails, so the flag
@@ -136,7 +150,8 @@ impl Limiter for MonotonizedCentral {
 /// on `bool`s, not `&&` and `||`, so that a row folds its flags without short-circuiting
 /// (ADR-20261215-1518).
 #[must_use]
-pub fn in_tvd_region(slope: f64, backward: f64, forward: f64) -> bool {
+pub fn in_tvd_region(slope: f64, differences: Differences) -> bool {
+    let Differences { backward, forward } = differences;
     let finite = slope.is_finite() & backward.is_finite() & forward.is_finite();
     // 0 for a non-finite difference, which `finite` already fails: `math::min` asserts finite
     // arguments.
@@ -149,6 +164,10 @@ pub fn in_tvd_region(slope: f64, backward: f64, forward: f64) -> bool {
 /// Whether `first` and `second` are both positive or both negative; false when either is 0.
 ///
 /// The signs are compared directly, not through the product, which can underflow to 0.
+///
+/// # Symmetric
+///
+/// Both values are tested alike, so the order of the arguments does not change the result.
 fn same_sign(first: f64, second: f64) -> bool {
     let (positive_first, positive_second) = (first > 0.0, second > 0.0);
     let (negative_first, negative_second) = (first < 0.0, second < 0.0);
@@ -158,6 +177,8 @@ fn same_sign(first: f64, second: f64) -> bool {
 }
 
 /// The one of `first` and `second` of smaller magnitude, for two values of the same sign.
+///
+/// # Symmetric
 ///
 /// Two values of the same sign and equal magnitude are equal, so the result does not depend on
 /// their order, bit for bit.
@@ -169,11 +190,12 @@ fn smaller_magnitude(first: f64, second: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        Limiter, Minmod, MonotonizedCentral, TVD_ROUNDING_CONSTANT, VanLeer, in_tvd_region,
+        Differences, Limiter, Minmod, MonotonizedCentral, TVD_ROUNDING_CONSTANT, VanLeer,
+        in_tvd_region,
     };
 
-    /// The slope of each limiter for the differences `backward` and `forward`, with its name.
-    fn slopes(backward: f64, forward: f64) -> [(&'static str, f64); 3] {
+    /// The slope of each limiter for the differences (`backward`, `forward`), with its name.
+    fn slopes((backward, forward): (f64, f64)) -> [(&'static str, f64); 3] {
         [
             ("minmod", Minmod::slope(backward, forward)),
             ("van Leer", VanLeer::slope(backward, forward)),
@@ -233,8 +255,9 @@ mod tests {
     #[test]
     fn every_limiter_lies_in_the_tvd_region() {
         for (backward, forward) in pairs(4000) {
-            for (name, slope) in slopes(backward, forward) {
-                assert!(in_tvd_region(slope, backward, forward), "{name}({backward}, {forward})");
+            for (name, slope) in slopes((backward, forward)) {
+                let differences = Differences { backward, forward };
+                assert!(in_tvd_region(slope, differences), "{name}({backward}, {forward})");
             }
         }
     }
@@ -251,10 +274,10 @@ mod tests {
     #[test]
     fn limiters_are_symmetric_and_odd_bitwise() {
         for (backward, forward) in pairs(1000) {
-            let swapped = slopes(forward, backward);
-            let negated = slopes(-backward, -forward);
+            let swapped = slopes((forward, backward));
+            let negated = slopes((-backward, -forward));
             for (((name, slope), (_, slope_swapped)), (_, slope_negated)) in
-                slopes(backward, forward).into_iter().zip(swapped).zip(negated)
+                slopes((backward, forward)).into_iter().zip(swapped).zip(negated)
             {
                 let case = format!("{name}({backward}, {forward})");
                 assert_eq!(slope.to_bits(), slope_swapped.to_bits(), "symmetric: {case}");
@@ -281,7 +304,7 @@ mod tests {
             (-0.0, -0.0),
         ];
         for (backward, forward) in pairs {
-            for (name, slope) in slopes(backward, forward) {
+            for (name, slope) in slopes((backward, forward)) {
                 assert_eq!(slope.to_bits(), 0.0_f64.to_bits(), "{name}({backward}, {forward})");
             }
         }
@@ -294,7 +317,7 @@ mod tests {
     #[test]
     fn limiters_match_their_formulas_on_dyadic_differences() {
         let expected = |backward: f64, forward: f64, values: [f64; 3]| {
-            for ((name, slope), value) in slopes(backward, forward).into_iter().zip(values) {
+            for ((name, slope), value) in slopes((backward, forward)).into_iter().zip(values) {
                 assert_eq!(slope.to_bits(), value.to_bits(), "{name}({backward}, {forward})");
             }
         };
@@ -304,6 +327,11 @@ mod tests {
         expected(0.125, 0.125, [0.125, 0.125, 0.125]);
     }
 
+    /// [`in_tvd_region`] for `slope` and the differences `backward` and `forward`.
+    fn passes(slope: f64, (backward, forward): (f64, f64)) -> bool {
+        in_tvd_region(slope, Differences { backward, forward })
+    }
+
     // Goal: the check rejects each way out of Sweby's region and accepts its edge with the
     // allowance. Method: for Δ⁻ = Δ⁺ = 1, whose bound 2 (1 + 3ε) = 2 + 6ε is exact, the slope
     // 2 + 6ε passes and 2 + 8ε, one ulp above, fails; a slope of the wrong sign, a non-zero slope
@@ -311,15 +339,15 @@ mod tests {
     #[test]
     fn the_tvd_check_rejects_slopes_outside_the_region() {
         let edge = 2.0 + 2.0 * TVD_ROUNDING_CONSTANT * f64::EPSILON;
-        assert!(in_tvd_region(edge, 1.0, 1.0), "the allowance's edge passes");
-        assert!(!in_tvd_region(edge + 2.0 * f64::EPSILON, 1.0, 1.0), "an ulp above fails");
-        assert!(!in_tvd_region(-0.5, 1.0, 1.0), "a slope against both differences fails");
-        assert!(!in_tvd_region(0.5, 1.0, -1.0), "a non-zero slope at an extremum fails");
-        assert!(!in_tvd_region(0.5, 0.0, 1.0), "a non-zero slope beside a flat side fails");
-        assert!(!in_tvd_region(f64::NAN, 1.0, 1.0), "a NaN slope fails");
-        assert!(!in_tvd_region(0.0, f64::NAN, 1.0), "a NaN difference fails with a zero slope");
-        assert!(!in_tvd_region(0.0, 1.0, f64::INFINITY), "an infinite difference fails");
-        assert!(in_tvd_region(-0.0, 1.0, -1.0), "a zero slope of either sign passes");
+        assert!(passes(edge, (1.0, 1.0)), "the allowance's edge passes");
+        assert!(!passes(edge + 2.0 * f64::EPSILON, (1.0, 1.0)), "an ulp above fails");
+        assert!(!passes(-0.5, (1.0, 1.0)), "a slope against both differences fails");
+        assert!(!passes(0.5, (1.0, -1.0)), "a non-zero slope at an extremum fails");
+        assert!(!passes(0.5, (0.0, 1.0)), "a non-zero slope beside a flat side fails");
+        assert!(!passes(f64::NAN, (1.0, 1.0)), "a NaN slope fails");
+        assert!(!passes(0.0, (f64::NAN, 1.0)), "a NaN difference fails with a zero slope");
+        assert!(!passes(0.0, (1.0, f64::INFINITY)), "an infinite difference fails");
+        assert!(passes(-0.0, (1.0, -1.0)), "a zero slope of either sign passes");
     }
 
     // Goal: the allowance covers the rounding count of its doc, 4u = 2ε to first order, and

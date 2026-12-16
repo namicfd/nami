@@ -32,7 +32,7 @@ use core::marker::PhantomData;
 
 use base::index::CellCount;
 
-use crate::limiter::{Limiter, in_tvd_region};
+use crate::limiter::{Differences, Limiter, in_tvd_region};
 use crate::reduce::all_finite;
 
 /// A reconstruction of face states from cell averages, per variable over rows (ADR-0037).
@@ -223,8 +223,8 @@ fn plm_face<L: Limiter>(cells: [f64; 4]) -> PlmFace {
     );
     let slope_below = L::slope(backward, across);
     let slope_above = L::slope(across, forward);
-    let checks_pass =
-        in_tvd_region(slope_below, backward, across) & in_tvd_region(slope_above, across, forward);
+    let checks_pass = in_tvd_region(slope_below, Differences { backward, forward: across })
+        & in_tvd_region(slope_above, Differences { backward: across, forward });
     let face =
         PlmFace { left: below + slope_below * 0.5, right: above - slope_above * 0.5, checks_pass };
     debug_assert!(
