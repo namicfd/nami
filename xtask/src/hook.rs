@@ -472,9 +472,9 @@ fn wait_within(
     let mut reaped = Err("it did not end after the kill".to_owned());
     for _ in 0..polls_in(
         // Through `wait_until` the budget holds one reap's polls when the reap starts, so the
-        // `min` caps a larger bound, and a smaller one differs only for a child that outlives
-        // the kill for 4 seconds, which no test makes:
-        // #[gamma::skip(expr.increment, expr.decrement, reason = "the same but for a hung kill")]
+        // `min` caps a larger bound. A smaller one differs only for a child that outlives the
+        // kill for 4 seconds, which no test makes: untestable rather than equivalent.
+        // #[gamma::skip(expr.increment, expr.decrement, reason = "+1 is capped; -1 needs a hang")]
         REAP_SECONDS_MAX,
     )
     .min(budget.polls_left)

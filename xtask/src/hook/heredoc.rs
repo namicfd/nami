@@ -300,6 +300,7 @@ impl Scan<'_> {
             }
         }
         let step = self.advance(2 + length);
+        // #[gamma::skip(stmt.delete_call, reason = "an assertion that holds changes no output")]
         self.assert_past_quote();
         step
     }
