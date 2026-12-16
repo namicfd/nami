@@ -46,7 +46,7 @@ pub fn head_lines(patch: &str) -> Vec<u32> {
             if next.is_none() {
                 break;
             }
-            continue;
+            // The header starts with `@@`, so the checks below push nothing for it.
         }
         let Some(line) = next else { continue };
         if text.starts_with('+') || text.starts_with(' ') || text.is_empty() {

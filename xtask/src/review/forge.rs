@@ -650,6 +650,11 @@ fn reviewer_thread(
         body_editor: editor_of(first),
         replies,
         more_replies: more_replies != Some(false),
+        // A thread kept for `ResolvedBy::Other` has `resolved_by_it` false, so `resolved`
+        // alone gives the same. One kept for `ResolvedBy::Reviewer` gives `true` without
+        // `!resolved_by_it`, but `settled_replies_from_json`, which alone keeps those, never
+        // reads this field:
+        // #[gamma::skip(logical.and_remove_right, reason = "no caller reads it then")]
         resolved_by_other: resolved && !resolved_by_it,
         resolver: resolver.filter(|_| !resolved_by_it),
     }))
