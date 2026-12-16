@@ -110,8 +110,12 @@ const M0_ROW: Row = Row {
 /// flux of the left state for a·n > 0 and of the right state for a·n < 0: the upwind flux, as
 /// LLF's is. So in exact arithmetic the scheme is M0's upwind scheme, and its claims are
 /// [`M0_ROW`]'s, derived there: first order, monotone and TVD for ν ≤ 1. Its method is donor
-/// cell with forward Euler, so its margins, which count the roundings of either flux
-/// (`Method`), and its error ceiling are M0's too.
+/// cell with forward Euler, so its margins and its error ceiling are M0's too. The margins
+/// cover HLLE's roundings: for a > 0, b⁺ = a and b⁻ = 0 are exact, the terms with b⁻ are an
+/// exact 0, and what is left rounds three times (`f(U_L) = a u_L`, its product with b⁺, and
+/// the quotient by b⁺ − b⁻ = a), so it errs by at most 3u |a| M, with M = max |ū|. That is below
+/// the j = 5 roundings of the LLF flux that `crate::thresholds::OVERSHOOT_CONSTANT` counts, and a <
+/// 0 is the mirror case.
 const DONOR_CELL_HLLE_ROW: Row = Row {
     combination: Combination { riemann_solver: "HLLE", ..M0_ROW.combination },
     properties: M0_ROW.properties,
@@ -144,9 +148,11 @@ const DONOR_CELL_HLLE_ROW: Row = Row {
 /// ADR-20261215-2128 allows (`crate::thresholds::ERROR_CEILING_PLM_MINMOD_SSP_RK2` and its
 /// neighbours).
 const fn plm(limiter: Limiter, riemann_solver: &'static str, integrator: SspRungeKutta) -> Row {
-    assert!(!riemann_solver.is_empty(), "a row names its Riemann solver");
+    assert!(
+        matches!(riemann_solver.as_bytes(), b"LLF" | b"HLLE"),
+        "a PLM row's Riemann solver is LLF or HLLE, the two that are upwind for advection",
+    );
     let method = Method::Plm { limiter, integrator };
-    assert!(method.stages() >= 2, "an SSP Runge–Kutta integrator takes at least two stages");
     let reconstruction = match limiter {
         Limiter::Minmod => "PLM minmod",
         Limiter::VanLeer => "PLM van Leer",
@@ -156,6 +162,12 @@ const fn plm(limiter: Limiter, riemann_solver: &'static str, integrator: SspRung
         SspRungeKutta::Two => "SSP-RK2",
         SspRungeKutta::Three => "SSP-RK3",
     };
+    let properties =
+        Properties { formal_order: 2, monotone: false, tvd: true, method, ..M0_ROW.properties };
+    assert!(
+        !properties.monotone || properties.formal_order == 1,
+        "a monotone scheme is at most first order (Harten, Hyman and Lax 1976)",
+    );
     Row {
         combination: Combination {
             reconstruction,
@@ -163,13 +175,7 @@ const fn plm(limiter: Limiter, riemann_solver: &'static str, integrator: SspRung
             integrator: integrator_name,
             ..M0_ROW.combination
         },
-        properties: Properties {
-            formal_order: 2,
-            monotone: false,
-            tvd: true,
-            method,
-            ..M0_ROW.properties
-        },
+        properties,
     }
 }
 
@@ -268,7 +274,7 @@ mod tests {
         }
     }
 
-    // Goal: the M0 row claims what the plan says: formal order 1, monotone, periodic
+    // Goal: the M0 row claims what the plan says: formal order 1, monotone, TVD, periodic
     // boundaries, so the checks it selects are the ones the plan derives. Method: look the M0
     // combination up and compare its properties; it is the table's first row, which the tests
     // of `crate::checks` and `crate::advection` take as M0's.
