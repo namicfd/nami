@@ -44,8 +44,8 @@ gathers its evidence is a policy change, so this ADR decides it.
    disagrees with the errors it printed shows nothing, and fails the step for each planting it
    holds. The judge also fails the step when a drawn planting has no run that holds it, or more
    than one; when a run holds a planting that the seed does not draw, or two at one path; when
-   a case that reports no error is in a run that holds another planting; and when a recorded
-   run holds no drawn planting.
+   a case that reports no error is in a run that holds another planting; and when no drawn
+   planting is judged on a recorded run.
 3. **A case that reports no error runs alone, as before.** A case reports an error when the
    base's `.stderr` locates one in the case's own file, the only file that is planted; the
    observer and the judge read the same base cases, so they agree. The probe always reports
@@ -104,8 +104,9 @@ gathers its evidence is a policy change, so this ADR decides it.
   record that point 2 names, except a case that reports no error beside another planting; and
   `a_case_without_an_error_gets_a_dylint_run_of_its_own` there, which asserts a run of its own
   for a case that reports no error, and that the judge refuses observations that plant it
-  beside the others. The end-to-end tests that ADR-20261203-0211 names run on the shared run;
-  only their `judge_dylint` calls name the planting now.
+  beside the others. The end-to-end tests that ADR-20261203-0211 names run on the shared run
+  unchanged, but for `the_probe_is_judged_in_tests`, which builds its runs with `covers` and
+  passes the planting to `judge_dylint`.
 - Point 4: no mechanism; a shared run that changes a case's report is a finding, as the tidy
   corpus's shared copies are.
 - Point 5: `arguments` in `xtask/src/dylint.rs`, pinned word for word by
@@ -165,5 +166,6 @@ gathers its evidence is a policy change, so this ADR decides it.
   machine under `nice -n 19` with 8 build jobs, one run each: 370.1 s on 54fed7a (the pull
   request's ratchet run 208 s, the merge group's 162 s), and 247.7 s with this change (125 s
   and 122 s). Both give `ratchet: pass (additive)` twice, with the same summary line for line
-  but the placement seed, which each ratchet run draws afresh. The rest of the ratchet (the
-  head's build, the lint library's builds, the tidy corpus) is what remains.
+  but the placement seed, which comes from the base and the head tree, and the heads differ.
+  The rest of the ratchet (the head's build, the lint library's builds, the tidy corpus) is
+  what remains.
