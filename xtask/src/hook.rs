@@ -451,11 +451,12 @@ fn wait_within(
             Ok(None) => thread::sleep(interval),
             Err(error) => {
                 // A child that cannot be waited for is not left running.
-                // The `Ok(())` arm is unreachable, so gamma's mutants of its text cannot be
-                // killed: `try_wait` on our own child fails only once another waiter has reaped
-                // it, and then the kill fails too, on the reaped PID.
+                // On Unix the `Ok(())` arm is unreachable, so gamma's mutants of its text cannot
+                // be killed: `try_wait` on our own child fails only once another waiter has
+                // reaped it, and then the kill fails too, with ESRCH on the reaped PID.
                 let killed = match kill_process_group(child) {
-                    // #[gamma::skip(literal, reason = "the kill fails on a reaped child")]
+                    // #[gamma::skip(literal.str_to_empty, reason = "the arm is unreachable")]
+                    // #[gamma::skip(literal.str_to_xyzzy, reason = "the arm is unreachable")]
                     Ok(()) => "its process group was killed".to_owned(),
                     Err(kill_error) => kill_error,
                 };
