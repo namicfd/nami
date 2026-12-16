@@ -177,6 +177,8 @@ fn plain(text: &str) -> &str {
 /// to follow "the review's answer".
 fn findings_from(value: &Value) -> Result<Findings, String> {
     let object = value.as_object().ok_or("is not an object")?;
+    // The order of the fields does not matter:
+    // #[gamma::skip(collection.reverse_array, reason = "only `contains` reads it")]
     let known = ["summary", "reviewers_run", "blocking", "suggestions", "fixed_threads", "dropped"];
     if let Some((key, _)) = object.iter().find(|(key, _)| !known.contains(&key.as_str())) {
         return Err(format!("has an unknown field `{}`", plain(key)));
@@ -259,8 +261,8 @@ fn finding_from(value: &Value) -> Result<Finding, String> {
 /// starts with `/` and no control character. Whether the pull request changes it is checked
 /// when the finding is placed.
 fn is_repository_path(path: &str) -> bool {
-    !path.is_empty()
-        && path.len() <= 400
+    // An empty path is one empty segment, which the last check refuses.
+    path.len() <= 400
         && !path.chars().any(|character| character.is_control() || "`@\\".contains(character))
         && path.split('/').all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }

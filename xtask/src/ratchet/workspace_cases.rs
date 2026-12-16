@@ -312,6 +312,7 @@ fn run_tidy(head_xtask: &Path, case: &Case, tree: &Path) -> Run {
     Run {
         subject: case.file.clone(),
         placement: String::new(),
+        covers: Vec::new(),
         mode: MODE.to_owned(),
         exit: output.as_ref().ok().and_then(|finished| finished.status.code()),
         stdout: output.as_ref().map_or_else(ToString::to_string, |done| lossy(&done.stdout)),

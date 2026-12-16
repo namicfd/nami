@@ -28,6 +28,7 @@
 
 use core::fmt;
 use core::fmt::Write as _;
+use core::ops::RangeInclusive;
 use std::error::Error;
 
 use base::index::CellCount;
@@ -532,26 +533,77 @@ impl fmt::Display for ConfigError {
 
 impl Error for ConfigError {}
 
-/// The user's `text` as a message quotes it: control characters escaped, so that the message
-/// stays one line, and everything else as written. The configuration's text, the command
-/// line's arguments, paths and the output directory are the user's, and may hold a line break,
-/// and a damaged output's header line may hold any other control character; `config`, `cli`,
-/// `output` and `restart` all quote them through this one function, so that they escape alike.
+/// The user's `text` as a message quotes it: each control character escaped as
+/// `char::escape_debug` writes it, so that the message stays one line, and each character of
+/// [`ECHO_ESCAPED`] as `\u{...}`, so that a text-direction override or isolate (U+202E,
+/// U+2066..U+2069) or an invisible character (U+200B) cannot make the message read as
+/// other text than the user's. Everything else is as written: quotes, backslashes, and the
+/// combining marks of a decomposed accent in a path, which `escape_debug` would escape too.
+/// The configuration's text, the command line's arguments, paths and the output directory
+/// are the user's, and a damaged output's header line may hold any character; `config`,
+/// `cli`, `output` and `restart` all quote them through this one function, so that they
+/// escape alike.
 pub(crate) fn echo(text: &str) -> String {
     let mut echoed = String::with_capacity(text.len());
     for character in text.chars() {
         if character.is_control() {
             echoed.extend(character.escape_debug());
+        } else if echo_escapes(character) {
+            echoed.extend(character.escape_unicode());
         } else {
             echoed.push(character);
         }
     }
     assert!(!echoed.chars().any(char::is_control), "an echo holds no control character");
-    if !text.chars().any(char::is_control) {
-        assert_eq!(echoed, text, "a text without control characters is echoed as written");
+    assert!(!echoed.chars().any(echo_escapes), "an echo holds no format character");
+    if !text.chars().any(|character| character.is_control() || echo_escapes(character)) {
+        assert_eq!(echoed, text, "a text with nothing to escape is echoed as written");
     }
     assert!(echoed.len() >= text.len(), "escaping never shortens the text");
     echoed
+}
+
+/// The characters besides the control characters that [`echo`] escapes: exactly the
+/// characters of the general categories Cf, Zl and Zp in Unicode 16.0. Cf, the format
+/// characters, holds the text-direction controls, the zero-width characters and the invisible
+/// tags; Zl and Zp are the line and paragraph separators, which a terminal may show as a line
+/// break. The default-ignorable characters outside these categories are left out, such as the
+/// Hangul fillers U+115F, U+3164 and U+FFA0, which are letters (Lo), and the combining
+/// grapheme joiner U+034F, a combining mark (Mn): they show as blank or as nothing, and none
+/// breaks the line, but a filler orders the text around it as any left-to-right letter does,
+/// though unseen, and the joiner takes the direction of the character before it. std has
+/// no API for a character's category, so the table is written out; for a later Unicode
+/// version, regenerate it from that version's data, for example by listing the ranges of the
+/// code points whose `unicodedata.category` in Python is `Cf`, `Zl` or `Zp`.
+const ECHO_ESCAPED: &[RangeInclusive<char>] = &[
+    '\u{ad}'..='\u{ad}',
+    '\u{600}'..='\u{605}',
+    '\u{61c}'..='\u{61c}',
+    '\u{6dd}'..='\u{6dd}',
+    '\u{70f}'..='\u{70f}',
+    '\u{890}'..='\u{891}',
+    '\u{8e2}'..='\u{8e2}',
+    '\u{180e}'..='\u{180e}',
+    '\u{200b}'..='\u{200f}',
+    '\u{2028}'..='\u{202e}',
+    '\u{2060}'..='\u{2064}',
+    '\u{2066}'..='\u{206f}',
+    '\u{feff}'..='\u{feff}',
+    '\u{fff9}'..='\u{fffb}',
+    '\u{110bd}'..='\u{110bd}',
+    '\u{110cd}'..='\u{110cd}',
+    '\u{13430}'..='\u{1343f}',
+    '\u{1bca0}'..='\u{1bca3}',
+    '\u{1d173}'..='\u{1d17a}',
+    '\u{e0001}'..='\u{e0001}',
+    '\u{e0020}'..='\u{e007f}',
+];
+
+/// Whether [`echo`] escapes `character` as `\u{...}`: whether [`ECHO_ESCAPED`] holds it.
+fn echo_escapes(character: char) -> bool {
+    let escapes = ECHO_ESCAPED.iter().any(|range| range.contains(&character));
+    assert!(!(escapes && character.is_control()), "a format character is no control character");
+    escapes
 }
 
 /// Whether a string value holds no control character but tab and line break, the two that
@@ -1818,10 +1870,44 @@ mod tests {
         schema_refused(TABLE_LAST);
     }
 
-    // Goal: an echo escapes control characters only, and leaves quotes, backslashes and other
-    // characters as they are.
+    // Goal: of these characters an echo escapes the control characters only, and leaves
+    // quotes, backslashes and other characters as they are.
     #[test]
     fn an_echo_escapes_only_control_characters() {
         assert_eq!(echo("a\"b\\c\nd\u{7}é"), "a\"b\\c\\nd\\u{7}é");
+    }
+
+    // Goal: an echo escapes the text-direction overrides and isolates and the zero-width
+    // characters, so that a message cannot read as other text than the user's.
+    #[test]
+    fn an_echo_escapes_format_characters() {
+        assert_eq!(echo("a\u{202e}b"), "a\\u{202e}b");
+        assert_eq!(echo("\u{2066}x\u{2069}"), "\\u{2066}x\\u{2069}");
+        assert_eq!(echo("a\u{200b}b\u{feff}"), "a\\u{200b}b\\u{feff}");
+        assert_eq!(echo("a\u{2028}b\u{e0041}"), "a\\u{2028}b\\u{e0041}");
+    }
+
+    // Goal: the combining marks of a decomposed accent, as a path may hold them, are echoed as
+    // written, which `escape_debug` would not do, and so are the other invisible characters
+    // that are no format characters, such as an emoji's variation selector.
+    #[test]
+    fn an_echo_keeps_combining_marks() {
+        assert_eq!(echo("caf\u{65}\u{301}.toml"), "caf\u{65}\u{301}.toml");
+        assert_eq!(echo("\u{928}\u{941}"), "\u{928}\u{941}");
+        assert_eq!(echo("\u{2764}\u{fe0f}"), "\u{2764}\u{fe0f}");
+        assert_ne!("\u{65}\u{301}".escape_debug().to_string(), "\u{65}\u{301}");
+    }
+
+    // Goal: an echo of an echo changes nothing, which shows that an echo leaves no character
+    // for a second echo to escape: two of the texts hold characters that the first echo
+    // escapes, and the second must give the first's result back. An echo that escaped nothing would
+    // pass this too; `an_echo_escapes_only_control_characters` and
+    // `an_echo_escapes_format_characters` pin what the first echo escapes.
+    #[test]
+    fn an_echo_is_its_own_echo() {
+        for text in ["a\u{202e}b\nc", "\u{301}\u{7}é", "plain"] {
+            let once = echo(text);
+            assert_eq!(echo(&once), once, "echoing `{once}` again changes it");
+        }
     }
 }
