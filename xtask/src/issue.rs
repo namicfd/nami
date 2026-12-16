@@ -262,6 +262,16 @@ pub fn render(issue: &Issue, thread: &Thread<'_>, trust: &Trust) -> String {
 /// whether possible duplicates stop it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileOptions<'arguments> {
+    /// How the finding is filed.
+    pub filing: Filing<'arguments>,
+    /// The Markdown file that holds the finding.
+    pub path: &'arguments str,
+}
+
+/// How a finding is filed: with which labels, and whether possible duplicates stop it. It is
+/// what [`file_number`] reads, which `queue failed` calls without a Markdown file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Filing<'arguments> {
     /// One of [`KINDS`].
     pub kind: &'arguments str,
     /// `--needs-decision`: the issue also gets that label, and waits for a code owner's
@@ -269,8 +279,6 @@ pub struct FileOptions<'arguments> {
     pub needs_decision: bool,
     /// Files even though possible duplicates exist.
     pub new: bool,
-    /// The Markdown file that holds the finding.
-    pub path: &'arguments str,
 }
 
 impl<'arguments> FileOptions<'arguments> {
@@ -305,7 +313,7 @@ impl<'arguments> FileOptions<'arguments> {
         let [path] = paths[..] else {
             return Err(format!("give exactly one Markdown file with the finding; {USAGE}"));
         };
-        Ok(Self { kind, needs_decision, new, path })
+        Ok(Self { filing: Filing { kind, needs_decision, new }, path })
     }
 }
 
@@ -587,7 +595,7 @@ fn file(
     trust: &Trust,
 ) -> Result<String, String> {
     let open = OpenIssues { issues: &github.open_issues()?, trust, reader: github };
-    let number = file_number(draft, options, &open, github)?;
+    let number = file_number(draft, &options.filing, &open, github)?;
     Ok(format!(
         "filed #{number}: {}\nlist it as #{number} under `## Follow-up issues` in the PR \
          description\n",
@@ -619,12 +627,12 @@ impl fmt::Debug for OpenIssues<'_> {
 /// way because it has no PR description to list the issue in.
 pub(crate) fn file_number(
     draft: &Draft,
-    options: &FileOptions<'_>,
+    filing: &Filing<'_>,
     open: &OpenIssues<'_>,
     filer: &dyn GitHub,
 ) -> Result<u32, String> {
     let duplicates = possible_duplicates(&draft.title, open.issues, open.trust);
-    if !duplicates.is_empty() && !options.new {
+    if !duplicates.is_empty() && !filing.new {
         let list: Vec<String> =
             duplicates.iter().map(|issue| duplicate_line(issue, open)).collect();
         return Err(format!(
@@ -634,8 +642,8 @@ pub(crate) fn file_number(
             list.join("\n")
         ));
     }
-    let mut labels = vec![options.kind];
-    if options.needs_decision {
+    let mut labels = vec![filing.kind];
+    if filing.needs_decision {
         labels.push(NEEDS_DECISION);
     }
     filer.create(&draft.title, &draft.body, &labels)
@@ -697,8 +705,8 @@ mod tests {
     use super::github::{Comment, Editor, Edits, GitHub, Issue, LabelEvent, Timestamp};
     use super::trust::{BOT_LOGIN, Trust};
     use super::{
-        DecideOptions, Draft, FileOptions, decide, file, id_of, number_of_id, possible_duplicates,
-        render, show,
+        DecideOptions, Draft, FileOptions, Filing, decide, file, id_of, number_of_id,
+        possible_duplicates, render, show,
     };
 
     /// A finding that [`Draft::parse`] accepts: a title, a `Found in` line and both sections.
@@ -940,11 +948,14 @@ mod tests {
         let parsed = options(&["--new", "f.md", "--kind", "docs", "--needs-decision"]);
         assert_eq!(
             parsed,
-            Ok(FileOptions { kind: "docs", needs_decision: true, new: true, path: "f.md" })
+            Ok(FileOptions {
+                filing: Filing { kind: "docs", needs_decision: true, new: true },
+                path: "f.md"
+            })
         );
         let plain = options(&["--kind", "bug", "f.md"]).expect("the plain form");
-        assert!(!plain.needs_decision, "{plain:?}");
-        assert!(!plain.new, "{plain:?}");
+        assert!(!plain.filing.needs_decision, "{plain:?}");
+        assert!(!plain.filing.new, "{plain:?}");
         for (arguments, expected) in [
             (&["f.md"][..], "--kind <kind>"),
             (&["--kind", "feature", "f.md"], "--kind <kind>"),

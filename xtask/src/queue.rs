@@ -42,7 +42,7 @@ use forge::{Forge, PullState, Run};
 use crate::adr::identifier::AdrId;
 use crate::issue::github::{GitHub, GitHubCli};
 use crate::issue::trust::{self, BOT_LOGIN, Trust};
-use crate::issue::{self, Draft, FileOptions, OpenIssues};
+use crate::issue::{self, Draft, OpenIssues};
 
 /// The usage line that the argument errors of `cargo xtask queue` end with.
 const USAGE: &str =
@@ -67,8 +67,11 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     let main = format!("{remote}/{MAIN}");
     let vocabulary = || Vocabulary::load(&root, &main);
     let result = trust::load(&root, &main).and_then(|trust| {
-        let filing =
-            if env::var_os(FILING_TOKEN).is_some() { Filing::Separate } else { Filing::Shared };
+        let filing = if env::var_os(FILING_TOKEN).is_some() {
+            FilingToken::Separate
+        } else {
+            FilingToken::Shared
+        };
         let clients = clients(&root, filing);
         execute_wired(&clients, &trust, arguments, &vocabulary)
     });
@@ -86,7 +89,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
 
 /// Which token the client that writes as the CI app acts with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Filing {
+enum FilingToken {
     /// Both clients act as `GH_TOKEN`: [`FILING_TOKEN`] is not set.
     Shared,
     /// The writing client acts as [`FILING_TOKEN`], and the reading one never sees it.
@@ -95,10 +98,10 @@ enum Filing {
 
 /// The client for every read, and the one that writes as the CI app: it creates issues.
 /// `filing` says which token the second acts with.
-fn clients(root: &Path, filing: Filing) -> (GitHubCli, GitHubCli) {
+fn clients(root: &Path, filing: FilingToken) -> (GitHubCli, GitHubCli) {
     match filing {
-        Filing::Shared => (GitHubCli::new(root), GitHubCli::new(root)),
-        Filing::Separate => (
+        FilingToken::Shared => (GitHubCli::new(root), GitHubCli::new(root)),
+        FilingToken::Separate => (
             GitHubCli::new(root).hiding(FILING_TOKEN),
             GitHubCli::with_token_from(root, FILING_TOKEN),
         ),
@@ -327,9 +330,9 @@ fn file_failure(wiring: &Wiring<'_>, run: u64) -> Result<String, String> {
     let draft = Draft::parse(&failure::finding(&report, &vocabulary))?;
     assert_eq!(draft.title, title, "the issue carries the title that re-runs look for");
     let by_bot = report.author == BOT_LOGIN;
-    let options = FileOptions { kind: "bug", needs_decision: !by_bot, new: true, path: "-" };
+    let filing = issue::Filing { kind: "bug", needs_decision: !by_bot, new: true };
     let open_issues = OpenIssues { issues: &open, trust, reader: issues };
-    let number = issue::file_number(&draft, &options, &open_issues, filer)?;
+    let number = issue::file_number(&draft, &filing, &open_issues, filer)?;
     Ok(format!("filed #{number}: {title}\n"))
 }
 
@@ -1636,11 +1639,11 @@ mod tests {
             command.get_envs().map(|(name, value)| (text(name), value.map(text))).collect()
         };
         let removed = (super::FILING_TOKEN.to_owned(), None);
-        let (reads, writes) = super::clients(root, super::Filing::Separate);
+        let (reads, writes) = super::clients(root, super::FilingToken::Separate);
         assert_eq!(environment(&reads), slice::from_ref(&removed), "GH_TOKEN is inherited");
         let filing = ("GH_TOKEN".to_owned(), Some("write".to_owned()));
         assert_eq!(environment(&writes), [filing, removed]);
-        let (shared_reads, shared_writes) = super::clients(root, super::Filing::Shared);
+        let (shared_reads, shared_writes) = super::clients(root, super::FilingToken::Shared);
         assert_eq!(environment(&shared_reads), []);
         assert_eq!(environment(&shared_writes), []);
     }

@@ -36,7 +36,94 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
     }
     violations.extend(comment_history(path, text));
     violations.extend(comment_sentences(path, text));
+    violations.extend(doc_attribute_values(path, text));
     violations
+}
+
+/// Reports each doc attribute whose value is not one string literal, such as
+/// `#[doc = include_str!("../README.md")]`, `#[doc = concat!(..)]` or `#[doc = $text]` in a
+/// macro body, outer or inner, inside a `cfg_attr` too, at any depth ([`non_literal_docs`]).
+/// rustdoc compiles the doctests of the text that such a value expands to, but
+/// [`super::tokens::doctests`] reads the text of a doc attribute only from a string literal, so
+/// `float-literal-form` and `target-cfg` would miss that code. Text that does not tokenise
+/// yields nothing: the `parse` rule reports it.
+#[must_use]
+fn doc_attribute_values(path: &Path, text: &str) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
+        return violations;
+    };
+    for line_number in non_literal_docs(&super::tokens::sequences(stream)) {
+        let line = u32::try_from(line_number).expect("source files have fewer than 2^32 lines");
+        let message = "this doc attribute's value is not a string literal, so tidy cannot read \
+                       the doctests that rustdoc compiles from it, and `float-literal-form` and \
+                       `target-cfg` would miss them (ADR-0033, ADR-20261206-0045); write the \
+                       text as a doc comment or a string literal, `#[doc = \"..\"]`"
+            .to_owned();
+        violations.push(Violation::new(path, line, "doc-attribute-value", message));
+    }
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
+    violations
+}
+
+/// The line of the `doc` of each doc attribute among the token sequences `all`, the attribute
+/// groups after a `#` or a `#!` and the attributes inside their `cfg_attr`, nested ones
+/// included, whose value is anything but one string literal; sorted ([`doc_attribute_values`]).
+fn non_literal_docs(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<usize> {
+    let is_punct = super::tokens::is_punct;
+    let bracket = proc_macro2::Delimiter::Bracket;
+    let mut pending: Vec<proc_macro2::TokenStream> = Vec::new();
+    for sequence in all {
+        let (mut earlier, mut previous): (
+            Option<&proc_macro2::TokenTree>,
+            Option<&proc_macro2::TokenTree>,
+        ) = (None, None);
+        for tree in sequence {
+            let after_hash = previous.is_some_and(|found| is_punct(found, '#'));
+            let after_bang = previous.is_some_and(|found| is_punct(found, '!'))
+                && earlier.is_some_and(|found| is_punct(found, '#'));
+            if let proc_macro2::TokenTree::Group(group) = tree
+                && group.delimiter() == bracket
+                && (after_hash || after_bang)
+            {
+                pending.push(group.stream());
+            }
+            earlier = previous.replace(tree);
+        }
+    }
+    let attributes_max: u32 = 4_000_000;
+    let mut found = Vec::new();
+    for _ in 0..attributes_max {
+        let Some(stream) = pending.pop() else {
+            found.sort_unstable();
+            assert!(found.iter().all(|line| *line > 0), "lines count from 1");
+            return found;
+        };
+        let trees: Vec<proc_macro2::TokenTree> = stream.into_iter().collect();
+        match trees.as_slice() {
+            [proc_macro2::TokenTree::Ident(name), equals, value @ ..]
+                if name == "doc" && is_punct(equals, '=') =>
+            {
+                let literal = matches!(value, [proc_macro2::TokenTree::Literal(literal)]
+                    if matches!(syn::Lit::new(literal.clone()), syn::Lit::Str(_)));
+                if !literal {
+                    found.push(name.span().start().line);
+                }
+            }
+            [proc_macro2::TokenTree::Ident(name), proc_macro2::TokenTree::Group(arguments)]
+                if name == "cfg_attr"
+                    && arguments.delimiter() == proc_macro2::Delimiter::Parenthesis =>
+            {
+                let inside: Vec<proc_macro2::TokenTree> = arguments.stream().into_iter().collect();
+                // The condition comes first; each attribute after it is read in a later round.
+                for attribute in inside.split(|tree| is_punct(tree, ',')).skip(1) {
+                    pending.push(attribute.iter().cloned().collect());
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("{attributes_max} or more attributes in one file");
 }
 
 /// The id of the rule that a comment on a line of its own is a sentence.
@@ -2008,6 +2095,43 @@ mod tests {
     use std::path::Path;
 
     use super::check;
+
+    /// The lines on which `doc-attribute-value` reports in the Rust source `text`.
+    fn doc_value_lines(text: &str) -> Vec<u32> {
+        let path = Path::new("xtask/src/a.rs");
+        let report = check(path, text);
+        let found = report.iter().filter(|found| found.rule == "doc-attribute-value");
+        let mut lines: Vec<u32> = found.map(|violation| violation.line).collect();
+        lines.sort_unstable();
+        lines
+    }
+
+    // Goal: a doc attribute whose value is a macro call, a metavariable or any other non-string
+    // value is reported on the line of its `doc`, outer or inner, in a `cfg_attr` at any depth
+    // and in a macro body; a doc comment, a string literal, a raw string and `#[doc(hidden)]`
+    // are not, and neither is a `doc = ..` outside an attribute.
+    #[test]
+    fn doc_attribute_value_rule_fires() {
+        let none: [u32; 0] = [];
+        let concat = "#[doc = concat!(\"```\\n\", \"let a = 1e-12;\\n\", \"```\")]\nfn f() {}\n";
+        assert_eq!(doc_value_lines(concat), [1], "a `concat!`");
+        assert_eq!(doc_value_lines("#![doc = include_str!(\"../README.md\")]\n"), [1], "inner");
+        let conditional = "#[cfg_attr(doc, inline, cfg_attr(test,\n    doc = concat!(\"a\")))]\n";
+        assert_eq!(doc_value_lines(&format!("{conditional}fn f() {{}}\n")), [2], "a `cfg_attr`");
+        let in_macro = "macro_rules! m {\n    ($text:expr) => {\n        #[doc = $text]\n\
+                        \x20       fn f() {}\n    };\n}\n";
+        assert_eq!(doc_value_lines(in_macro), [3], "a metavariable in a macro body");
+        let nested = "mod a {\n    #[doc = env!(\"A\")]\n    fn f() {}\n}\n";
+        assert_eq!(doc_value_lines(nested), [2], "in a module");
+        let other = "#[doc = b\"Text.\"]\n#[doc = 1]\n#[doc =]\nfn f() {}\n";
+        assert_eq!(doc_value_lines(other), [1, 2, 3], "a byte string, a number, no value");
+        let written = "//! Text.\n/// Text.\n/** Text. */\n#[doc = \"Text.\"]\n\
+                       #[doc = r\"Text.\"]\n#[cfg_attr(test, doc = \"Text.\")]\n\
+                       #[doc(hidden)]\nfn f() {}\n";
+        assert_eq!(doc_value_lines(written), none, "string literals and `doc(..)`");
+        let assignment = "fn f() {\n    doc = concat!(\"a\");\n    g(doc = h!());\n}\n";
+        assert_eq!(doc_value_lines(assignment), none, "no attribute");
+    }
 
     fn rules(text: &str) -> Vec<&'static str> {
         check(Path::new("fixture.rs"), text).iter().map(|violation| violation.rule).collect()

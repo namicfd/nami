@@ -572,6 +572,25 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0001",
     },
     Rule {
+        identifier: "doc-attribute-value",
+        kind: RuleKind::Source,
+        summary: "A doc attribute's value is a string literal: `#[doc = \"..\"]` or a doc \
+                  comment, not `#[doc = include_str!(..)]` or `#[doc = concat!(..)]`.",
+        detail: "Every Rust file that tidy walks. rustdoc compiles the doctests of the text a \
+                 doc attribute's value expands to, but `tokens::doctests`, which \
+                 `float-literal-form` and `target-cfg` read, takes that text only from a string \
+                 literal (#847), so the rule reports every other value: a macro call, a \
+                 metavariable such as `$text` in a macro body, or any other token. It reads \
+                 each attribute group after `#` or `#!` that starts `doc =`, outer or inner, \
+                 and each attribute inside a `cfg_attr`, nested ones included, whatever the \
+                 condition, in every token sequence of the file, macro bodies included. A raw \
+                 string is a string literal. `#[doc(..)]`, such as `#[doc(hidden)]`, holds no \
+                 text and is not read. Not seen: a doc attribute that a macro builds from \
+                 tokens it is given, such as `#[$meta]`, where the macro's caller writes the \
+                 attribute; the caller's tokens are read where they are written.",
+        reference: "ADR-0033",
+    },
+    Rule {
         identifier: "doc-tag",
         kind: RuleKind::Source,
         summary: "Every mechanism tag in `docs/TIGER_STYLE.md` has a known form and names a tidy \
@@ -866,9 +885,9 @@ pub const RULES: &[Rule] = &[
                  (`/usr/bin/git;`) or a command after an `env` option with an argument \
                  (`env -u HOME /usr/bin/git`), nor a script handed to a shell through a \
                  variable or a function (`shell(script)` that runs `sh -c`), nor a checked-in \
-                 shell file that a test runs. The base list is a copy of \
-                 `bazel/hermetic.sh`'s, which nothing compares: a program dropped from \
-                 `HERMETIC_BASE` stays allowed here until the copy drops it.",
+                 shell file that a test runs. The base list is a copy of the list that \
+                 `HERMETIC_BASE` in `bazel/hermetic.sh` gives for both systems, and a test in \
+                 `xtask/tests/bazel_hermetic.rs` fails when the two differ.",
         reference: "ADR-20261207-0215",
     },
     Rule {
