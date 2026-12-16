@@ -1,0 +1,30 @@
+# What tidy reports on the cases of `doc-attribute-value`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires crates/solver/src/example.rs
+home passes crates/solver/src/example.rs
+fires crates/alloc-guard/src/snapshot.rs doc-attribute-value 4
+fires crates/alloc-guard/src/snapshot.rs doc-attribute-value 7
+fires crates/alloc-guard/tests/snapshot.rs doc-attribute-value 4
+fires crates/alloc-guard/tests/snapshot.rs doc-attribute-value 7
+fires crates/base/src/snapshot.rs doc-attribute-value 4
+fires crates/base/src/snapshot.rs doc-attribute-value 7
+fires crates/kernels/src/snapshot.rs doc-attribute-value 4
+fires crates/kernels/src/snapshot.rs doc-attribute-value 7
+fires crates/kernels/tests/snapshot.rs doc-attribute-value 4
+fires crates/kernels/tests/snapshot.rs doc-attribute-value 7
+fires crates/reference/src/snapshot.rs doc-attribute-value 4
+fires crates/reference/src/snapshot.rs doc-attribute-value 7
+fires crates/solver/src/snapshot.rs doc-attribute-value 4
+fires crates/solver/src/snapshot.rs doc-attribute-value 7
+fires home doc-attribute-value 4
+fires home doc-attribute-value 7
+fires lints/src/snapshot.rs doc-attribute-value 4
+fires lints/src/snapshot.rs doc-attribute-value 7
+fires task-model/src/snapshot.rs doc-attribute-value 4
+fires task-model/src/snapshot.rs doc-attribute-value 7
+fires xtask/src/snapshot.rs doc-attribute-value 4
+fires xtask/src/snapshot.rs doc-attribute-value 7
+fires xtask/tests/snapshot.rs doc-attribute-value 4
+fires xtask/tests/snapshot.rs doc-attribute-value 7
+passes home -
