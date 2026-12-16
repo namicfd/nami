@@ -928,8 +928,11 @@ fn a_hub_of_the_builds_own_macro_is_the_rule() {
                 .to_owned(),
         ),
     ];
-    assert!(OWN_REEXPORT.contains("//bazel:a.bzl"), "the hub loads the macro of `bazel/a.bzl`");
     let found = host_environment_findings(&files);
+    assert!(
+        !found.iter().any(|finding| finding.starts_with("bazel/")),
+        "the macro and the hub are clean, but the findings are {found:?}"
+    );
     let rule = "BUILD.bazel: the test rule `cc_test`";
     assert!(
         found.iter().any(|finding| finding.starts_with(rule)),
