@@ -635,8 +635,8 @@ const NO_CORPUS: &str = "the base's lint corpus is not known; the lint-corpus st
 /// `xtask dylint` on each placed case and on the probe, each on the run that held it, and
 /// [`Step::LintHeadCases`] the head's library on the head's own cases. Each records its findings
 /// as it finds them, and a broken library run leaves the placed cases to be judged.
-/// `lint_tooling` says whether anything below `lints/` changed: if nothing did, they skip;
-/// without `observations` of these trees, they find nothing.
+/// `lint_tooling` says whether anything below `lints/`, or the dylint wrapper, changed: if
+/// nothing did, they skip; without `observations` of these trees, they find nothing.
 pub(crate) fn judge(
     compared: &Compared<'_>,
     observations: Option<&Observations>,
@@ -1855,7 +1855,7 @@ mod tests {
 
     // Goal: in a run that holds several plantings, each is judged only on what the run reports
     // at its own path: a diagnostic at another planting's path does not count for it, and an
-    // exit that disagrees names the run's plantings (ADR-20261216-0922, point 2).
+    // exit that disagrees says how many plantings the run holds (ADR-20261216-0922, point 2).
     #[test]
     fn a_shared_run_judges_each_planting_at_its_own_path() {
         let (first, second) = ("crates/a/examples/r1.rs", "crates/b/examples/r2.rs");
@@ -1881,8 +1881,8 @@ mod tests {
     }
 
     // Goal: the plantings share one run unless two are at one path, or one is at a directory
-    // above the other; each such clash opens one more run, and each run keeps the order in which
-    // its plantings were drawn (ADR-20261216-0922, point 1).
+    // above the other; a planting that clashes with one in every run opens one more run, and
+    // each run keeps the order in which its plantings were drawn (ADR-20261216-0922, point 1).
     #[test]
     fn plantings_share_a_run_unless_they_clash() {
         let case_at = |placement: &str| covered("lints/ui/main.rs", placement);
