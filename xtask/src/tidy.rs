@@ -122,6 +122,17 @@ const LARGE_FILES: [&str; 2] = ["MODULE.bazel.lock", "docs/branding/wordmark-dar
 /// the rules check (ADR-0022).
 pub const ADR_DIRECTORIES: [&str; 2] = ["docs/design", "docs/decisions"];
 
+/// The base programs that the `host-program` rule lets a test name by its path: the list that
+/// `HERMETIC_BASE` in `bazel/hermetic.sh` gives for both systems, which `bazel_hermetic`
+/// compares with that file.
+#[must_use]
+pub fn base_programs() -> &'static [&'static str] {
+    let programs = tokens::BASE_PROGRAMS;
+    assert!(programs.contains(&"sh"), "the POSIX shell is a base program");
+    assert!(!programs.contains(&"git"), "git is pinned, not in the base of both systems");
+    programs
+}
+
 /// True if `directory`, relative to the root, is one of [`ADR_DIRECTORIES`].
 #[must_use]
 pub fn is_adr_directory(directory: &Path) -> bool {
