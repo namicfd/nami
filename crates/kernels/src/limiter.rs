@@ -343,10 +343,16 @@ mod tests {
         for (backward, forward) in pairs(4000).into_iter().filter(|&pair| !is_extremum(pair)) {
             let smaller = math::min(backward.abs(), forward.abs());
             let slope = VanLeer::slope(Differences { backward, forward });
-            let case = format!("van Leer({backward}, {forward}) = {slope}");
-            assert!(smaller <= slope.abs(), "at least the smaller difference: {case}");
-            assert!(slope.abs() <= 2.0 * smaller, "at most twice the smaller difference: {case}");
-            assert_eq!(slope > 0.0, backward > 0.0, "the sign of the differences: {case}");
+            // A closure, so that the message is formatted only on a failure: Miri formats an f64
+            // slowly, and on every pair the test would take minutes there.
+            let case = || format!("van Leer({backward}, {forward}) = {slope}");
+            assert!(smaller <= slope.abs(), "at least the smaller difference: {}", case());
+            assert!(
+                slope.abs() <= 2.0 * smaller,
+                "at most twice the smaller difference: {}",
+                case()
+            );
+            assert_eq!(slope > 0.0, backward > 0.0, "the sign of the differences: {}", case());
         }
     }
 
@@ -400,10 +406,11 @@ mod tests {
             for (((name, slope), (_, slope_swapped)), (_, slope_negated)) in
                 slopes((backward, forward)).into_iter().zip(swapped).zip(negated)
             {
-                let case = format!("{name}({backward}, {forward})");
-                assert_eq!(slope.to_bits(), slope_swapped.to_bits(), "symmetric: {case}");
+                // A closure, so that the message is formatted only on a failure, as above.
+                let case = || format!("{name}({backward}, {forward})");
+                assert_eq!(slope.to_bits(), slope_swapped.to_bits(), "symmetric: {}", case());
                 let pair = (backward, forward);
-                assert_eq!(negated_bits(slope, pair), slope_negated.to_bits(), "odd: {case}");
+                assert_eq!(negated_bits(slope, pair), slope_negated.to_bits(), "odd: {}", case());
             }
         }
     }
