@@ -9,7 +9,7 @@ Usage: `/review-pr <number> [full]`, or `/review-pr claims [<base>]` for the aut
 
 This review is the AI half of ADR-0008, run locally. It never approves, merges or pushes. Only the PR's author fixes things, and only a human approves protected paths.
 
-- **This review comes first, the CI review last.** Run this skill on the draft PR until it finds nothing blocking; it runs on the subscription, not on API money. Then the author checks the text claims ("Claims check" below), marks the PR ready, and `.github/workflows/review.yml` runs the same reviewers in CI when the PR is marked ready, and again on each later push while it stays ready, and posts as `nami-reviewer[bot]`, whose approval of the head is what lets a PR merge (#59). Its lead follows `ci.md` in this directory, which is this skill's steps 3, 4 and 6 for CI. Use this skill also when the CI review gives no verdict twice, or when the maintainer asks for a second opinion. Its review, by `nami-agent[bot]`, approves nothing, so a PR that the CI review gives no verdict on then also needs the code owner's approval.
+- **This review comes first, the CI review last.** Run this skill on the draft PR until it finds nothing blocking, for at most two rounds ("Rounds" below); it runs on the subscription, not on API money. Then the author checks the text claims ("Claims check" below), marks the PR ready, and `.github/workflows/review.yml` runs the same reviewers in CI when the PR is marked ready, and again on each later push while it stays ready, and posts as `nami-reviewer[bot]`, whose approval of the head is what lets a PR merge (#59). Its lead follows `ci.md` in this directory, which is this skill's steps 3, 4 and 6 for CI. Use `/review-pr <n> full` also when the CI review gives no verdict twice, or when the maintainer asks for a second opinion. Its review, by `nami-agent[bot]`, approves nothing, so a PR that the CI review gives no verdict on then also needs the code owner's approval.
 
 - **Fresh session.** Run it in a session that did not write the change (the `claims` mode is the exception: its checker is a fresh subagent). A reviewer that shares the author's context tends to agree with it.
 - **Blocking findings** become inline review threads. The `main` ruleset requires every conversation to be resolved before merge, so they block the merge queue until they are fixed.
@@ -96,7 +96,7 @@ Start `tigerstyle-reviewer` and `numerics-verifier` in the same message, so they
 - the worktree path, and the base commit (`baseRefOid`);
 - the task section and owner paths, if any;
 - the list of changed files;
-- the round's scope ("Rounds" below): the whole PR, or the change since round 1's head P, with
+- the round's scope ("Rounds" above): the whole PR, or the change since round 1's head P, with
   that head, the open threads of round 1 and the rule of a delta review (what the change adds,
   removes or changes, and code elsewhere that it breaks; no point on code or text that the
   change neither touches nor breaks). After a merge of `main`, also that they judge only the
@@ -151,7 +151,7 @@ GH_TOKEN=$(cargo run -q --locked -p agent-token) gh api "repos/{owner}/{repo}/pu
 - **Each comment:** starts with `**Blocking**` and names the reviewer, then says what is wrong, why it matters, and what would fix it.
 - **The body** starts with `**Local review**` and the round, such as
   `**Local review** (round 2, the change since <P>)`: that start is how a later run counts the
-  rounds ("Rounds" below). It has:
+  rounds ("Rounds" above). It has:
   - one line on what was reviewed, and its scope;
   - which reviewers ran;
   - the suggestions, as a list, which are non-blocking and not threads;

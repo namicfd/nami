@@ -377,5 +377,5 @@ The authoritative list is `.github/CODEOWNERS`.
       `review` run. Never resolve the reviewer's threads yourself; it opens them again.
     - A review that says **No verdict** (over its budget, or an answer it could not read)
       approves nothing. Re-run its latest run once. If that gives no verdict either, run
-      `/review-pr <n>` in a fresh session, never the one that wrote the PR, and request the
+      `/review-pr <n> full` in a fresh session, never the one that wrote the PR, and request the
       code owner's review.

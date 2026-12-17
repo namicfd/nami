@@ -54,8 +54,9 @@ PR gets at most two local rounds, after which open disagreements go to the code 
 
 ## Enforcement
 
-- `.claude/skills/review-pr/SKILL.md`, steps 2, 3 and 6 and the new "Rounds" section: the
-  count, the scope of each round and the cap. AGENTS.md, "Done means", step 2, says the cap.
+- `.claude/skills/review-pr/SKILL.md`, its usage line, steps 2, 3, 5 and 6 and the new "Rounds"
+  section: the count, the scope of each round and the cap. AGENTS.md, "Done means", step 2,
+  says the cap, and its No-verdict item says `/review-pr <n> full`.
 - No mechanism checks the scope or the count: they are in the skill's prompt, as the local
   review itself is (ADR-20261129-0635, Consequences: "The local review is not checked").
 - The merge still needs the CI review's approval or the code owner's (`main`'s ruleset), and
