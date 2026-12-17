@@ -1003,8 +1003,8 @@ mod tests {
     // allocated: a block of 2^22 interior cells along x with a ghost cell on each side, which
     // stores more than 2^22 values, fails as it is read, with a header and no data; and one
     // cell at x = 2^22, which makes the interior span more than 2^22 values, fails before
-    // `gather` allocates. With the old cap of 2^28 the first would fail for its missing data
-    // and the second as a cell left uncovered, after allocating 64 MiB.
+    // `gather` allocates. A cap of 2^28 would fail the first only for its missing data, and
+    // the second as a cell left uncovered, after allocating 64 MiB.
     #[test]
     fn outputs_past_the_value_cap_fail() {
         let scratch = Scratch::new("determinism-value-cap");
