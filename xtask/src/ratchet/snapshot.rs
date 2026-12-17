@@ -482,7 +482,11 @@ pub(super) fn judge(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut V
         Err(reason) => return verdict.fail(Step::Snapshot, format!("head: {reason}")),
     };
     let count = unread.len();
-    for loosening in unread.into_iter().chain(loosenings(&before, &after)) {
+    for problem in unread {
+        let message = format!("{problem}; write it again with `{UPDATE}`");
+        verdict.record(Finding::new(FIXTURE_DIRECTORY, Check::Snapshot, message));
+    }
+    for loosening in loosenings(&before, &after) {
         let message = format!(
             "the head's snapshot loosens the base's: {loosening}; make the rule report what it \
              did and run `{UPDATE}`, or, for a deliberate loosening, write an ADR and ask for the \
