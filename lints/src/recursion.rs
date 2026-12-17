@@ -687,8 +687,9 @@ fn foreign_passed<'tcx>(
 ///   behind a `&` a `&mut` gives shared access only.
 ///
 /// What an argument holds, and so reaches, is read as for a dropped value (`held_types`), with
-/// references added. Fails as `held_types` does, and if it reaches `DROPPED_TYPES_MAX` places or
-/// more.
+/// references added. A `NonNull<T>` holds a `*const T` in its pattern type (`pointer_holds`), so
+/// it reaches what it points to as a `*const T` does, below a `Drop` impl or not. Fails as
+/// `held_types` does, and if it reaches `DROPPED_TYPES_MAX` places or more.
 fn passed_drops<'tcx>(
     tcx: TyCtxt<'tcx>,
     typing_env: TypingEnv<'tcx>,

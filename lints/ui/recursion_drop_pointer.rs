@@ -122,4 +122,16 @@ impl Drop for Hub {
     }
 }
 
+// Recursive: a `NonNull` passed to a function of another crate reaches what it points to, as a
+// `*const` does, through the pattern type inside it. `black_box` may borrow the `RefCell` behind
+// it mutably and clear the vector there, which drops a `Chain`. The pointer dangles, and no
+// other call reaches the cell: only the type of the argument counts.
+struct Chain(u32);
+
+impl Drop for Chain {
+    fn drop(&mut self) {
+        std::hint::black_box(NonNull::<std::cell::RefCell<Vec<Chain>>>::dangling());
+    }
+}
+
 fn main() {}
