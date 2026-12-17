@@ -127,7 +127,8 @@
 //! ``/// Nesting depth capped by `DEPTH_MAX`.``. The constant caps how deep the values nest, so
 //! it bounds the drop's stack depth too; the code that links the values must check it, which the
 //! lint does not verify. A line with that start that names no such constant is reported, and so
-//! is one on a type that does not hold itself. The exception covers only the drop glue: a
+//! is one on a type that does not hold itself, with its own parameters or in an instance that the
+//! lint checks (see the known gaps). The exception covers only the drop glue: a
 //! `Drop::drop` of the type that reaches itself is still reported as above.
 //!
 //! # Known gaps
@@ -148,8 +149,9 @@
 //!   reported only where that instance names no generic parameter and a struct or enum of this
 //!   crate holds it, or a function of this crate drops it (`check_instances`). Missed are an
 //!   instance that names a parameter, such as `Node<(T, Boxed)>` in a generic function, and one
-//!   that this crate only builds and hands on, or that only another crate drops. Such an instance
-//!   cannot be exempted with a doc line that caps the nesting depth.
+//!   that this crate only builds and hands on, or that only another crate drops. A type whose doc
+//!   line names the cap is not reported for its instances either, and a doc line on a type that the
+//!   lint sees hold itself only through a missed instance is reported as misplaced.
 //! - A call through a function pointer or an `Fn` bound is not an edge. A function value is seen
 //!   only where it is named, so a pointer that is stored (in a struct, a static or a table) and
 //!   called from a function that did not name it closes no cycle. Tidy bans function pointers where
@@ -384,7 +386,8 @@ pub fn check_crate(context: &LateContext<'_>, lint: &'static Lint) {
         };
         span_lint(context, lint, tcx.def_span(root), message);
     }
-    check_instances(context, lint, &graph);
+    let held_by_instance = check_instances(context, lint, &graph);
+    check_types(context, lint, &held_by_instance);
 }
 
 /// Reports the structs and enums of the crate that hold themselves only with some generic
@@ -393,10 +396,17 @@ pub fn check_crate(context: &LateContext<'_>, lint: &'static Lint) {
 /// instances without generic parameters that a struct or enum of the crate holds, with its own
 /// parameters, or that a function of the crate drops, as far as `held_types` reaches. A type
 /// that holds itself with its own parameters, or cannot be shown not to, is left to
-/// `check_types`, which reports it, and each type is reported once, at its first such instance.
-/// A doc line that caps the nesting depth does not exempt an instance (ADR-20261202-0649 covers
-/// a type that holds itself with its own parameters).
-fn check_instances<'tcx>(context: &LateContext<'tcx>, lint: &'static Lint, graph: &Graph<'tcx>) {
+/// `check_types`, which reports it. Each type is reported once, at its definition, naming its
+/// first such instance. A doc line that names the constant capping how deep the values nest
+/// exempts the type, as in `check_types` (ADR-20261202-0649), where the walk finishes: an
+/// instance whose walk fails is reported whatever the doc says, and its doc line is not judged.
+/// Returns the types with an instance that holds itself or cannot be shown not to, so that
+/// `check_types` does not report their cap line as misplaced.
+fn check_instances<'tcx>(
+    context: &LateContext<'tcx>,
+    lint: &'static Lint,
+    graph: &Graph<'tcx>,
+) -> FxIndexSet<DefId> {
     let tcx = context.tcx;
     let mut roots = Vec::new();
     for item in tcx.hir_crate_items(()).definitions() {
@@ -412,33 +422,46 @@ fn check_instances<'tcx>(context: &LateContext<'tcx>, lint: &'static Lint, graph
     for (owner, root) in roots {
         instances.extend(concrete_instances(tcx, owner, root));
     }
-    let mut reported: FxIndexSet<DefId> = FxIndexSet::default();
+    let mut held_by_instance: FxIndexSet<DefId> = FxIndexSet::default();
     for instance in instances {
         let TyKind::Adt(adt, _) = *instance.kind() else {
             unreachable!("`concrete_instances` returns only structs and enums");
         };
-        assert!(adt.did().is_local(), "only a type of this crate is checked: {instance}");
-        if reported.contains(&adt.did())
-            || !matches!(holds_itself(tcx, adt.did().expect_local()), Ok(false))
-        {
+        let item = adt.did().expect_local();
+        if held_by_instance.contains(&adt.did()) || !matches!(holds_itself(tcx, item), Ok(false)) {
             continue;
         }
-        let message = match instance_holds_itself(tcx, instance) {
-            Ok(false) => continue,
-            Ok(true) => format!(
+        // The walk of the root that holds the instance finished, and the instance holds only
+        // types that the root holds, so the walk below fails only if normalizing a field here
+        // differs from normalizing it for the root. It then fails closed.
+        let message = match (instance_holds_itself(tcx, instance), depth_cap(tcx, item)) {
+            (Ok(false), _) => continue,
+            (Ok(true), Some(DepthCap::Named)) => None,
+            (Ok(true), None) => Some(format!(
                 "`{instance}` holds values of its own type, so dropping one recurses through \
                  the drop glue that the compiler generates, as deep as the values are linked. \
-                 Store the values in one boxed slice and link them by `u32` index instead \
-                 (ADR-0006)"
-            ),
-            Err(_) => format!(
+                 Store the values in one boxed slice and link them by `u32` index instead. If a \
+                 constant caps how deep they nest, and the code that links them checks it, name \
+                 it in a doc line of the type: ``{DEPTH_CAP_MARKER} `NAME`.`` (ADR-0006, \
+                 ADR-20261202-0649)"
+            )),
+            (Ok(true), Some(DepthCap::Unnamed)) => Some(format!(
+                "`{instance}` holds values of its own type, and the doc line that starts \
+                 `{DEPTH_CAP_MARKER}` does not go on with the name of an integer `const` item of \
+                 the type's module in backticks. Write ``{DEPTH_CAP_MARKER} `NAME`.``, naming \
+                 the constant that caps how deep the values nest (ADR-20261202-0649)"
+            )),
+            (Err(_), _) => Some(format!(
                 "`{instance}` cannot be shown not to hold itself: its fields hold more than \
                  {DROPPED_TYPES_MAX} types, or a type that does not normalize (ADR-0006)"
-            ),
+            )),
         };
-        let _newly_added = reported.insert(adt.did());
-        span_lint(context, lint, tcx.def_span(adt.did()), message);
+        let _newly_added = held_by_instance.insert(adt.did());
+        if let Some(message) = message {
+            span_lint(context, lint, tcx.def_span(adt.did()), message);
+        }
     }
+    held_by_instance
 }
 
 /// The structs and enums of this crate, with generic arguments and none of them a parameter,
@@ -470,13 +493,15 @@ fn concrete_instances<'tcx>(tcx: TyCtxt<'tcx>, owner: LocalDefId, root: Ty<'tcx>
                 && !rustc_middle::ty::TypeVisitableExt::has_param(value)
         })
         .collect();
-    assert!(instances.len() <= held.len(), "every instance is a type that `root` holds");
+    assert_eq!(held.get_index(0), Some(&(root, false)), "the walk starts at the root: {root}");
     instances
 }
 
 /// Whether dropping a value of `instance`, a struct or enum of this crate with generic arguments
-/// that name no parameter, drops a value of the same struct or enum through its fields. Fails as
-/// `held_types` does.
+/// that name no parameter, drops a value of `instance` itself through its fields. An instance
+/// of the same struct or enum with other arguments does not count, as `Wrapper<u32>` in
+/// `Wrapper<Wrapper<u32>>`: an instance whose arguments grow without end holds more than
+/// `DROPPED_TYPES_MAX` types, and the walk fails. Fails as `held_types` does.
 fn instance_holds_itself<'tcx>(tcx: TyCtxt<'tcx>, instance: Ty<'tcx>) -> Result<bool, DropUnknown> {
     assert!(
         !rustc_middle::ty::TypeVisitableExt::has_param(&instance),
@@ -495,9 +520,8 @@ fn instance_holds_itself<'tcx>(tcx: TyCtxt<'tcx>, instance: Ty<'tcx>) -> Result<
         fields.push(field_type);
     }
     let held = held_types(tcx, typing_env, fields)?;
-    Ok(held.iter().any(|&(value, _)| {
-        matches!(value.kind(), TyKind::Adt(held_adt, _) if held_adt.did() == adt.did())
-    }))
+    // Both sides are normalized with their regions erased, so equal types compare equal.
+    Ok(held.iter().any(|&(value, _)| value == instance))
 }
 
 /// Reports the structs and enums of the crate that hold themselves, as far as `holds_itself`
@@ -510,7 +534,13 @@ fn instance_holds_itself<'tcx>(tcx: TyCtxt<'tcx>, instance: Ty<'tcx>) -> Result<
 /// a doc line that names no such constant, or sits on a type that does not hold itself, is. The
 /// exemption applies only where the walk finishes: a type that the walk cannot finish
 /// (`DropUnknown::TooLarge`, `DropUnknown::Unnormalized`) is reported whatever its doc says.
-pub fn check_types(context: &LateContext<'_>, lint: &'static Lint) {
+/// A type in `held_by_instance` has an instance that holds itself or cannot be shown not to,
+/// which `check_instances` reported or exempted, so its doc line is not reported here.
+fn check_types(
+    context: &LateContext<'_>,
+    lint: &'static Lint,
+    held_by_instance: &FxIndexSet<DefId>,
+) {
     let tcx = context.tcx;
     for item in tcx.hir_crate_items(()).definitions() {
         if !matches!(tcx.def_kind(item), DefKind::Struct | DefKind::Enum) {
@@ -519,6 +549,7 @@ pub fn check_types(context: &LateContext<'_>, lint: &'static Lint) {
         let name = tcx.def_path_str(item.to_def_id());
         let message = match (holds_itself(tcx, item), depth_cap(tcx, item)) {
             (Ok(false), None) | (Ok(true), Some(DepthCap::Named)) => continue,
+            (Ok(false), Some(_)) if held_by_instance.contains(&item.to_def_id()) => continue,
             (Ok(false), Some(_)) => format!(
                 "`{name}` holds no value of its own type, but its doc says `{DEPTH_CAP_MARKER} \
                  ..`: remove that line, which exempts only a type that holds itself \
