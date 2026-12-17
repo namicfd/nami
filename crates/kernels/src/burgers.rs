@@ -260,10 +260,10 @@ fn godunov_checks(sides: Sides, flux: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Burgers, BurgersParameters, ExactBurgers, Sides, debug_assert_godunov, exact_flagged,
-        godunov_checks,
-    };
+    // Only the tests of the per-face checks use it, and they run with debug assertions only.
+    #[cfg(debug_assertions)]
+    use super::debug_assert_godunov;
+    use super::{Burgers, BurgersParameters, ExactBurgers, Sides, exact_flagged, godunov_checks};
     use crate::advection::Scalar;
     use crate::riemann::{Hlle, LocalLaxFriedrichs, RiemannSolver};
     use crate::system::{Direction, EquationSystem, FaceFrame, WaveSpeedBounds};
@@ -524,6 +524,8 @@ mod tests {
 
     // Goal: the per-face check at a rarefaction names it (checked builds), with the wrong flux
     // of the rarefaction moving right above.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "at a rarefaction the exact flux must be at most both sides'")]
     fn a_rarefaction_flux_above_a_side_is_rejected() {
@@ -533,6 +535,8 @@ mod tests {
 
     // Goal: the per-face check at a shock names it (checked builds), with the wrong flux of the
     // shock moving right above.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "at a shock the exact flux must be at least both sides'")]
     fn a_shock_flux_below_a_side_is_rejected() {
@@ -541,6 +545,8 @@ mod tests {
     }
 
     // Goal: a NaN state fails in the exact flux, not three kernels later (checked builds).
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the Burgers state must be finite")]
     fn a_nan_state_is_rejected_by_the_exact_flux() {
@@ -550,6 +556,8 @@ mod tests {
 
     // Goal: a flux that overflows from a finite state fails in the flux (checked builds): the
     // square of 1e200 is ∞ in `f64`.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the Burgers flux must be finite")]
     fn an_overflowing_flux_is_rejected() {
