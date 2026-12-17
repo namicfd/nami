@@ -16,16 +16,20 @@
 //!   they write and the solver's per-block backstop cover finiteness.
 //! - [`BlockCoordinates`] builds a coordinate system from a block's geometry.
 //!
-//! [`AdvectionDonorCellLlf`] is M0's one combination: linear advection, donor cell, LLF, forward
-//! Euler, Cartesian coordinates, periodic boundaries. [`COMBINATIONS`] lists it, as it lists
-//! every combination declared here.
+//! [`AdvectionDonorCellLlf`] is M0's combination: linear advection, donor cell, LLF, forward
+//! Euler, Cartesian coordinates, periodic boundaries. M0b adds thirteen, one per row of its
+//! table of combinations (`docs/exec-plans/active/m0b-higher-order/plan.md`, open question 2):
+//! [`AdvectionDonorCellHlle`], and PLM with the minmod, van Leer or MC limiter, with LLF or HLLE,
+//! under SSP-RK2 or SSP-RK3, such as [`AdvectionPlmMinmodLlfSspRk2`]. [`COMBINATIONS`] lists
+//! them all, as it lists every combination declared here.
 
 use base::rows::{VariableCount, VariableIndex};
 use kernels::advection::{Advection, Scalar};
 use kernels::coordinates::{Cartesian, Coordinates};
-use kernels::integrator::{FORWARD_EULER, Table};
-use kernels::reconstruct::{DonorCell, Reconstruction};
-use kernels::riemann::{LocalLaxFriedrichs, RiemannSolver};
+use kernels::integrator::{FORWARD_EULER, SSP_RK2, SSP_RK3, Table};
+use kernels::limiter::{Minmod, MonotonizedCentral, VanLeer};
+use kernels::reconstruct::{DonorCell, Plm, Reconstruction};
+use kernels::riemann::{Hlle, LocalLaxFriedrichs, RiemannSolver};
 use kernels::system::{EquationSystem, WaveSpeedBounds};
 use mesh::block::{BlockMut, Geometry};
 
@@ -47,6 +51,12 @@ pub trait Combination {
     type Coordinates: BlockCoordinates;
     /// The time integrator: a table of stages in the 3S* form.
     const INTEGRATOR: Table;
+    /// The largest Courant number ν at which the scheme keeps the claims of its row in
+    /// `reference::combinations::TABLE`, in (0, 1]: 1 for donor cell under forward Euler, which
+    /// is monotone for ν ≤ 1, and ½ for PLM under SSP-RK2 or SSP-RK3, which is TVD for ν ≤ ½
+    /// (the M0b plan, Numerics). `Solver::init` refuses a larger `time.courant`. It has no
+    /// default, so that each combination states its own.
+    const COURANT_MAX: f64;
 }
 
 /// The equation system of a combination.
@@ -164,7 +174,36 @@ impl BlockCoordinates for Cartesian {
 /// of the combinations it runs or no row in `reference::combinations::TABLE`, and runs the
 /// checks of each entry's row on it. A row with no entry does not fail, since a reference lands
 /// before the combination it tests.
-pub const COMBINATIONS: [&str; 1] = ["AdvectionDonorCellLlf"];
+pub const COMBINATIONS: [&str; 14] = [
+    "AdvectionDonorCellLlf",
+    "AdvectionDonorCellHlle",
+    "AdvectionPlmMinmodLlfSspRk2",
+    "AdvectionPlmMinmodLlfSspRk3",
+    "AdvectionPlmMinmodHlleSspRk2",
+    "AdvectionPlmMinmodHlleSspRk3",
+    "AdvectionPlmVanLeerLlfSspRk2",
+    "AdvectionPlmVanLeerLlfSspRk3",
+    "AdvectionPlmVanLeerHlleSspRk2",
+    "AdvectionPlmVanLeerHlleSspRk3",
+    "AdvectionPlmMcLlfSspRk2",
+    "AdvectionPlmMcLlfSspRk3",
+    "AdvectionPlmMcHlleSspRk2",
+    "AdvectionPlmMcHlleSspRk3",
+];
+
+/// The largest Courant number of donor cell under forward Euler, with LLF or HLLE: 1. Both
+/// fluxes are the upwind flux for linear advection, and upwind's new average is the convex
+/// combination (1 − ν) ūᵢ + ν ūᵢ₋₁ for a > 0, monotone for ν ≤ 1 (R. J. `LeVeque`, *Finite
+/// Volume Methods for Hyperbolic Problems*, 2002, § 4.4).
+const COURANT_MAX_DONOR_CELL: f64 = 1.0;
+
+/// The largest Courant number of PLM with the minmod, van Leer or MC limiter, under SSP-RK2 or
+/// SSP-RK3: ½. Each limiter lies in Sweby's TVD region, 0 ≤ φ(r) ≤ 2 and 0 ≤ φ(r)/r ≤ 2 (Sweby
+/// 1984), so the incremental coefficient of Harten's lemma of one forward-Euler step lies in
+/// [0, 2ν], and the step is TVD for ν ≤ ½ (Harten 1983). SSP-RK2 and SSP-RK3 are convex
+/// combinations of forward-Euler steps, with SSP coefficient 1, so they keep that bound
+/// (Gottlieb and Shu 1998).
+const COURANT_MAX_PLM: f64 = 0.5;
 
 /// M0's combination: linear advection, donor cell, LLF, forward Euler and Cartesian coordinates,
 /// with periodic boundaries (the M0 plan, `docs/exec-plans/active/m0-advection/plan.md`).
@@ -177,7 +216,203 @@ impl Combination for AdvectionDonorCellLlf {
     type Riemann = LocalLaxFriedrichs;
     type System = Advection;
 
+    const COURANT_MAX: f64 = COURANT_MAX_DONOR_CELL;
     const INTEGRATOR: Table = FORWARD_EULER;
+}
+
+/// M0's combination with the HLLE flux, which is the upwind flux for linear advection, as LLF
+/// is: donor cell, HLLE, forward Euler and Cartesian coordinates, with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionDonorCellHlle;
+
+impl Combination for AdvectionDonorCellHlle {
+    type Coordinates = Cartesian;
+    type Reconstruction = DonorCell;
+    type Riemann = Hlle;
+    type System = Advection;
+
+    const COURANT_MAX: f64 = COURANT_MAX_DONOR_CELL;
+    const INTEGRATOR: Table = FORWARD_EULER;
+}
+
+/// Linear advection with PLM and the minmod limiter, LLF and SSP-RK2, in Cartesian coordinates
+/// with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionPlmMinmodLlfSspRk2;
+
+impl Combination for AdvectionPlmMinmodLlfSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Advection;
+
+    const COURANT_MAX: f64 = COURANT_MAX_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Linear advection with PLM and the minmod limiter, LLF and SSP-RK3, in Cartesian coordinates
+/// with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionPlmMinmodLlfSspRk3;
+
+impl Combination for AdvectionPlmMinmodLlfSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Advection;
+
+    const COURANT_MAX: f64 = COURANT_MAX_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// Linear advection with PLM and the minmod limiter, HLLE and SSP-RK2, in Cartesian coordinates
+/// with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionPlmMinmodHlleSspRk2;
+
+impl Combination for AdvectionPlmMinmodHlleSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = Hlle;
+    type System = Advection;
+
+    const COURANT_MAX: f64 = COURANT_MAX_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Linear advection with PLM and the minmod limiter, HLLE and SSP-RK3, in Cartesian coordinates
+/// with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionPlmMinmodHlleSspRk3;
+
+impl Combination for AdvectionPlmMinmodHlleSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<Minmod>;
+    type Riemann = Hlle;
+    type System = Advection;
+
+    const COURANT_MAX: f64 = COURANT_MAX_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// Linear advection with PLM and the van Leer limiter, LLF and SSP-RK2, in Cartesian
+/// coordinates with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionPlmVanLeerLlfSspRk2;
+
+impl Combination for AdvectionPlmVanLeerLlfSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Advection;
+
+    const COURANT_MAX: f64 = COURANT_MAX_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Linear advection with PLM and the van Leer limiter, LLF and SSP-RK3, in Cartesian
+/// coordinates with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionPlmVanLeerLlfSspRk3;
+
+impl Combination for AdvectionPlmVanLeerLlfSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Advection;
+
+    const COURANT_MAX: f64 = COURANT_MAX_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// Linear advection with PLM and the van Leer limiter, HLLE and SSP-RK2, in Cartesian
+/// coordinates with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionPlmVanLeerHlleSspRk2;
+
+impl Combination for AdvectionPlmVanLeerHlleSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = Hlle;
+    type System = Advection;
+
+    const COURANT_MAX: f64 = COURANT_MAX_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Linear advection with PLM and the van Leer limiter, HLLE and SSP-RK3, in Cartesian
+/// coordinates with periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionPlmVanLeerHlleSspRk3;
+
+impl Combination for AdvectionPlmVanLeerHlleSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<VanLeer>;
+    type Riemann = Hlle;
+    type System = Advection;
+
+    const COURANT_MAX: f64 = COURANT_MAX_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// Linear advection with PLM and the MC limiter, LLF and SSP-RK2, in Cartesian coordinates with
+/// periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionPlmMcLlfSspRk2;
+
+impl Combination for AdvectionPlmMcLlfSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Advection;
+
+    const COURANT_MAX: f64 = COURANT_MAX_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Linear advection with PLM and the MC limiter, LLF and SSP-RK3, in Cartesian coordinates with
+/// periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionPlmMcLlfSspRk3;
+
+impl Combination for AdvectionPlmMcLlfSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = LocalLaxFriedrichs;
+    type System = Advection;
+
+    const COURANT_MAX: f64 = COURANT_MAX_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
+}
+
+/// Linear advection with PLM and the MC limiter, HLLE and SSP-RK2, in Cartesian coordinates with
+/// periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionPlmMcHlleSspRk2;
+
+impl Combination for AdvectionPlmMcHlleSspRk2 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = Hlle;
+    type System = Advection;
+
+    const COURANT_MAX: f64 = COURANT_MAX_PLM;
+    const INTEGRATOR: Table = SSP_RK2;
+}
+
+/// Linear advection with PLM and the MC limiter, HLLE and SSP-RK3, in Cartesian coordinates with
+/// periodic boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct AdvectionPlmMcHlleSspRk3;
+
+impl Combination for AdvectionPlmMcHlleSspRk3 {
+    type Coordinates = Cartesian;
+    type Reconstruction = Plm<MonotonizedCentral>;
+    type Riemann = Hlle;
+    type System = Advection;
+
+    const COURANT_MAX: f64 = COURANT_MAX_PLM;
+    const INTEGRATOR: Table = SSP_RK3;
 }
 
 #[cfg(test)]

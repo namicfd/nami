@@ -13,10 +13,10 @@ LL |     values.iter().copied().sum::<f32>()
    |                            ^^^^^^^^^^^^
 
 error: naive float sum; use `kernels::reduce::sum_fixed`, or `sum_compensated` for conservation totals (ADR-0005)
-  --> $DIR/float_reduction.rs:17:48
+  --> $DIR/float_reduction.rs:17:56
    |
-LL |     left.iter().zip(right).map(|(a, b)| a * b).sum()
-   |                                                ^^^^^
+LL |     left.iter().zip(right).map(|(lhs, rhs)| lhs * rhs).sum()
+   |                                                        ^^^^^
 
 error: naive float sum; use `kernels::reduce::sum_fixed`, or `sum_compensated` for conservation totals (ADR-0005)
   --> $DIR/float_reduction.rs:21:5
@@ -201,14 +201,14 @@ LL |     values.iter().copied().reduce(|total, value| Sub::sub(total, value))
 error: naive float sum; use `kernels::reduce::sum_fixed`, or `sum_compensated` for conservation totals (ADR-0005)
   --> $DIR/float_reduction.rs:142:28
    |
-LL |     left.iter().zip(right).fold(0.0, |total, (a, b)| a.mul_add(*b, total))
-   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+LL |     left.iter().zip(right).fold(0.0, |total, (lhs, rhs)| lhs.mul_add(*rhs, total))
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: naive float sum; use `kernels::reduce::sum_fixed`, or `sum_compensated` for conservation totals (ADR-0005)
   --> $DIR/float_reduction.rs:146:28
    |
-LL |     left.iter().zip(right).fold(0.0, |total, (&a, &b)| f32::mul_add(a, b, total))
-   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+LL |     left.iter().zip(right).fold(0.0, |total, (&lhs, &rhs)| f32::mul_add(lhs, rhs, total))
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: naive float sum; use `kernels::reduce::sum_fixed`, or `sum_compensated` for conservation totals (ADR-0005)
   --> $DIR/float_reduction.rs:150:19
@@ -345,8 +345,8 @@ error: naive float sum; use `kernels::reduce::sum_fixed`, or `sum_compensated` f
    |
 LL |       values.iter().fold(0.0, |mut total, &value| match value {
    |  ___________________^
-LL | |         x if {
-LL | |             total += x;
+LL | |         item if {
+LL | |             total += item;
 LL | |             true
 ...  |
 LL | |         _ => total,
@@ -548,9 +548,9 @@ error: naive float sum; use `kernels::reduce::sum_fixed`, or `sum_compensated` f
    |
 LL |       values.iter().fold(0.0, |total, &value| match value {
    |  ___________________^
-LL | |         v if {
-LL | |             if v > 0.0 {
-LL | |                 return total + v;
+LL | |         item if {
+LL | |             if item > 0.0 {
+LL | |                 return total + item;
 ...  |
 LL | |         _ => value,
 LL | |     })
@@ -637,7 +637,7 @@ LL |       values.iter().fold(0.0, |total, &value| {
    |  ___________________^
 LL | |         let mut out = 0.0;
 LL | |         match value {
-LL | |             v if {
+LL | |             item if {
 ...  |
 LL | |     })
    | |______^
@@ -723,7 +723,7 @@ error: naive float sum; use `kernels::reduce::sum_fixed`, or `sum_compensated` f
    |
 LL |       values.iter().fold(0.0, |total, &value| match value {
    |  ___________________^
-LL | |         x if total + x > 0.0 => x,
+LL | |         item if total + item > 0.0 => item,
 LL | |         _ => total,
 LL | |     })
    | |______^
@@ -782,9 +782,9 @@ error: naive float sum; use `kernels::reduce::sum_fixed`, or `sum_compensated` f
    |
 LL |       points.iter_mut().fold(0.0, |total, item: &mut Point| {
    |  _______________________^
-LL | |         if total - item.x > 1.0e300 {}
-LL | |         item.x.sub_assign(total);
-LL | |         item.x
+LL | |         if total - item.coordinate > 1.0e300 {}
+LL | |         item.coordinate.sub_assign(total);
+LL | |         item.coordinate
 LL | |     })
    | |______^
 

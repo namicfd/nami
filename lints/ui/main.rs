@@ -1,21 +1,21 @@
 // UI test for `nami_recursion`: every case the lint must catch, and the false positives it must
 // avoid.
 
-fn direct(n: u32) -> u32 {
-    if n == 0 { 0 } else { direct(n - 1) }
+fn direct(depth: u32) -> u32 {
+    if depth == 0 { 0 } else { direct(depth - 1) }
 }
 
-fn mutual_a(n: u32) -> u32 {
-    if n == 0 { 0 } else { mutual_b(n - 1) }
+fn mutual_a(depth: u32) -> u32 {
+    if depth == 0 { 0 } else { mutual_b(depth - 1) }
 }
 
-fn mutual_b(n: u32) -> u32 {
-    mutual_a(n)
+fn mutual_b(depth: u32) -> u32 {
+    mutual_a(depth)
 }
 
-fn via_closure(n: u32) -> u32 {
-    let step = |m: u32| via_closure(m);
-    if n == 0 { 0 } else { step(n - 1) }
+fn via_closure(depth: u32) -> u32 {
+    let step = |remaining: u32| via_closure(remaining);
+    if depth == 0 { 0 } else { step(depth - 1) }
 }
 
 trait Flux {
@@ -78,19 +78,19 @@ impl Probe for Cycle {
 }
 
 // Recursive: a generic function that calls itself.
-fn generic_direct<T: Copy>(x: T, n: u32) -> u32 {
-    if n == 0 { 0 } else { generic_direct(x, n - 1) }
+fn generic_direct<T: Copy>(value: T, depth: u32) -> u32 {
+    if depth == 0 { 0 } else { generic_direct(value, depth - 1) }
 }
 
 // Recursive: a generic function that calls itself with other generic arguments.
-fn generic_other<T: Copy>(x: T, n: u32) -> u32 {
-    if n == 0 { 0 } else { generic_other(n, n - 1) }
+fn generic_other<T: Copy>(value: T, depth: u32) -> u32 {
+    if depth == 0 { 0 } else { generic_other(depth, depth - 1) }
 }
 
 // Recursive: a trait default method that calls itself.
 trait Countdown {
-    fn count(&self, n: u32) -> u32 {
-        if n == 0 { 0 } else { self.count(n - 1) }
+    fn count(&self, depth: u32) -> u32 {
+        if depth == 0 { 0 } else { self.count(depth - 1) }
     }
 }
 
@@ -101,18 +101,18 @@ impl Countdown for Timer {}
 // Recursive through a default method: `area` calls `doubled`, which calls `area` of the same
 // type. The default method is not recursive on its own, because another impl may not call it.
 trait Shape {
-    fn area(&self, n: u32) -> u32;
+    fn area(&self, depth: u32) -> u32;
 
-    fn doubled(&self, n: u32) -> u32 {
-        2 * self.area(n)
+    fn doubled(&self, depth: u32) -> u32 {
+        2 * self.area(depth)
     }
 }
 
 struct Square;
 
 impl Shape for Square {
-    fn area(&self, n: u32) -> u32 {
-        if n == 0 { 0 } else { self.doubled(n - 1) }
+    fn area(&self, depth: u32) -> u32 {
+        if depth == 0 { 0 } else { self.doubled(depth - 1) }
     }
 }
 
@@ -120,8 +120,8 @@ impl Shape for Square {
 struct Circle;
 
 impl Shape for Circle {
-    fn area(&self, n: u32) -> u32 {
-        n
+    fn area(&self, depth: u32) -> u32 {
+        depth
     }
 }
 

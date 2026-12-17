@@ -45,8 +45,8 @@ LL |     fn drop(&mut self) {
 error: `flush` is recursive: flush -> <Log as std::ops::Drop>::drop -> flush. Rewrite it as a bounded loop (ADR-0006)
   --> $DIR/recursion_drop.rs:117:1
    |
-LL | fn flush(n: u32) {
-   | ^^^^^^^^^^^^^^^^
+LL | fn flush(depth: u32) {
+   | ^^^^^^^^^^^^^^^^^^^^
 
 error: `<Inner as std::ops::Drop>::drop` is recursive: <Inner as std::ops::Drop>::drop -> <Inner as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
   --> $DIR/recursion_drop.rs:135:5

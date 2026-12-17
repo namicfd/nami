@@ -97,7 +97,7 @@
         "solver::advection_reference::every_m0b_combination_passes_the_checks_of_its_row",
         "solver::time_loop::tests::a_courant_number_above_the_combinations_limit_is_refused"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0b-select",
@@ -128,7 +128,7 @@
       "depends_on": ["m0b-combinations", "alloc-after-init"],
       "owner_paths": ["crates/solver/tests/no_alloc_after_init.rs"],
       "acceptance": ["solver::no_alloc_after_init::every_combination_steps_without_allocating"],
-      "passes": false
+      "passes": true
     }
   ]
 }

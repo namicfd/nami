@@ -272,8 +272,20 @@ fn write_odd(path: &Path, text: &str) -> bool {
     }
 }
 
+/// Writes the program `text` to `path`, executable, and returns the path. A child `sh` writes
+/// it, so that this process never holds the file open for writing: under libtest, a thread that
+/// forks meanwhile hands the descriptor to its child until that child's `exec`, and running the
+/// program then fails with "Text file busy".
+/// The text goes to `sh` as one argument, which Linux caps at 128 KiB.
 fn executable(path: &Path, text: &str) -> PathBuf {
-    fs::write(path, text).expect("writable");
+    let status = Command::new("/bin/sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", text])
+        .arg(path)
+        .status()
+        .expect("sh runs, given a text under 128 KiB, Linux's cap on one argument");
+    assert!(status.success(), "sh writes the program {}: {status}", path.display());
+    assert!(path.is_file(), "the program is written: {}", path.display());
+    // By path: this opens no descriptor.
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
     path.to_path_buf()
 }

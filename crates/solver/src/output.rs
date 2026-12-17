@@ -74,9 +74,10 @@ pub const FORMAT_VERSION: u32 = 2;
 
 /// The version of the results (ADR-0041, point 6).
 ///
-/// Every `changes-results` pull request increments it. With the same source, `Cargo.lock`,
-/// toolchain and configuration, runs give bitwise equal data (ADR-0041, point 8); across a
-/// change of this version, they need not.
+/// A pull request that changes an existing hash line in `crates/solver/determinism.txt`
+/// increments it; one that only adds a problem's line does not (ADR-20261217-0324). With the
+/// same source, `Cargo.lock`, toolchain and configuration, runs give bitwise equal data
+/// (ADR-0041, point 8); across a change of this version, they need not.
 pub const RESULTS_VERSION: u32 = 1;
 
 /// The first bytes of every output.

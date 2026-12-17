@@ -37,12 +37,66 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
     violations.extend(comment_history(path, text));
     violations.extend(comment_sentences(path, text));
     violations.extend(doc_attribute_values(path, text));
+    violations.extend(taskui_doc_examples(path, text));
     violations
+}
+
+/// Reports each line of a file below `apps/taskui/src` that may hold a doc example
+/// ([`may_hold_taskui_doc_example`]). Under Bazel, the doc-test runner of `rules_rust` starts
+/// rustdoc with `env -`, so a taskui doc example gets none of `TASKUI_TEST_ENV`
+/// (`bazel/cargo_package.bzl`): one that renders would load the host's Vulkan driver and fonts
+/// instead of the pinned ones. The test `taskui_has_no_doc_example` refuses the same lines, and
+/// also a code line with the word `doc` before `=`, `(` or the line's end, as in a `cfg_attr`,
+/// which this rule leaves to it.
+#[must_use]
+fn taskui_doc_examples(path: &Path, text: &str) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    if !path.starts_with("apps/taskui/src") {
+        return violations;
+    }
+    for (index, line) in text.lines().enumerate() {
+        if may_hold_taskui_doc_example(line) {
+            let message = "taskui's doc comments hold no code block, whatever its tags, and no \
+                           block doc comment or doc attribute: under Bazel, the doc-test runner \
+                           clears the environment, so a doc example that renders would load \
+                           the host's Vulkan driver and fonts, not the pinned ones \
+                           (ADR-20261207-0215); drop the code block, or turn it into prose or a \
+                           unit test in a `#[cfg(test)]` module, and write `///` or `//!` lines"
+                .to_owned();
+            let line_number = to_line_number(index);
+            violations.push(Violation::new(path, line_number, "taskui-doc-example", message));
+        }
+    }
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
+    violations
+}
+
+/// True if `line` may start or hold a doc example ([`taskui_doc_examples`]): a block doc
+/// comment, `/**` or `/*!`, or a doc attribute, `#[doc` or `#![doc`, whose text the rule does
+/// not read; or a `///` or `//!` line with a code fence, ```` ``` ```` or `~~~`, anywhere in it,
+/// or indented by four spaces or a tab past the one space after its marker, which Markdown reads
+/// as code.
+fn may_hold_taskui_doc_example(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let opens = ["/**", "/*!", "#[doc", "#![doc"];
+    if opens.iter().any(|open| trimmed.starts_with(open)) {
+        return true;
+    }
+    let Some(text) = trimmed.strip_prefix("///").or_else(|| trimmed.strip_prefix("//!")) else {
+        return false;
+    };
+    let body = text.strip_prefix(' ').unwrap_or(text);
+    let indented = body.starts_with("    ") || body.starts_with('\t');
+    let found = indented || body.contains("```") || body.contains("~~~");
+    assert!(!found || !text.is_empty(), "an empty doc line holds no example");
+    found
 }
 
 /// Reports each doc attribute whose value is not one string literal, such as
 /// `#[doc = include_str!("../README.md")]`, `#[doc = concat!(..)]` or `#[doc = $text]` in a
-/// macro body, outer or inner, inside a `cfg_attr` too, at any depth ([`non_literal_docs`]).
+/// macro body, outer or inner, inside a `cfg_attr` too, at any depth, and each `doc = ..` that
+/// is one element of the arguments of any macro call but a format macro's, because a macro may
+/// wrap `#[..]` round such an element ([`non_literal_docs`], [`FORMAT_MACROS`]).
 /// rustdoc compiles the doctests of the text that such a value expands to, but
 /// [`super::tokens::doctests`] reads the text of a doc attribute only from a string literal, so
 /// `float-literal-form` and `target-cfg` would miss that code. Text that does not tokenise
@@ -67,30 +121,13 @@ fn doc_attribute_values(path: &Path, text: &str) -> Vec<Violation> {
 }
 
 /// The line of the `doc` of each doc attribute among the token sequences `all`, the attribute
-/// groups after a `#` or a `#!` and the attributes inside their `cfg_attr`, nested ones
-/// included, whose value is anything but one string literal; sorted ([`doc_attribute_values`]).
+/// groups after a `#` or a `#!`, the elements of the arguments of a macro call that is not to a
+/// format macro and the attributes
+/// inside a `cfg_attr` of either, nested ones included, whose value is anything but one string
+/// literal; sorted ([`doc_attribute_values`], [`attribute_candidates`]).
 fn non_literal_docs(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<usize> {
     let is_punct = super::tokens::is_punct;
-    let bracket = proc_macro2::Delimiter::Bracket;
-    let mut pending: Vec<proc_macro2::TokenStream> = Vec::new();
-    for sequence in all {
-        let (mut earlier, mut previous): (
-            Option<&proc_macro2::TokenTree>,
-            Option<&proc_macro2::TokenTree>,
-        ) = (None, None);
-        for tree in sequence {
-            let after_hash = previous.is_some_and(|found| is_punct(found, '#'));
-            let after_bang = previous.is_some_and(|found| is_punct(found, '!'))
-                && earlier.is_some_and(|found| is_punct(found, '#'));
-            if let proc_macro2::TokenTree::Group(group) = tree
-                && group.delimiter() == bracket
-                && (after_hash || after_bang)
-            {
-                pending.push(group.stream());
-            }
-            earlier = previous.replace(tree);
-        }
-    }
+    let mut pending = attribute_candidates(all);
     let attributes_max: u32 = 4_000_000;
     let mut found = Vec::new();
     for _ in 0..attributes_max {
@@ -124,6 +161,88 @@ fn non_literal_docs(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<usize> {
         }
     }
     panic!("{attributes_max} or more attributes in one file");
+}
+
+/// The streams among the token sequences `all` that may be a doc attribute: each attribute
+/// group after a `#` or a `#!`, and each comma-separated element of the arguments of a macro
+/// call, `name!(..)`, `name![..]` or `name! {..}`, unless `name` is one of [`FORMAT_MACROS`]. A
+/// macro may wrap `#[..]` round an element it takes as a `$m:meta` fragment, so its caller
+/// writes `doc = ..` without the `#` ([`non_literal_docs`]).
+fn attribute_candidates(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<proc_macro2::TokenStream> {
+    let is_punct = super::tokens::is_punct;
+    let mut found: Vec<proc_macro2::TokenStream> = Vec::new();
+    for sequence in all {
+        let (mut earlier, mut previous): (
+            Option<&proc_macro2::TokenTree>,
+            Option<&proc_macro2::TokenTree>,
+        ) = (None, None);
+        for tree in sequence {
+            let proc_macro2::TokenTree::Group(group) = tree else {
+                earlier = previous.replace(tree);
+                continue;
+            };
+            let after_hash = previous.is_some_and(|before| is_punct(before, '#'));
+            let after_bang = previous.is_some_and(|before| is_punct(before, '!'));
+            let after_name = earlier.is_some_and(|before| {
+                matches!(before, proc_macro2::TokenTree::Ident(name)
+                    if !FORMAT_MACROS.iter().any(|format| name == format))
+            });
+            let inner = after_bang && earlier.is_some_and(|before| is_punct(before, '#'));
+            if group.delimiter() == proc_macro2::Delimiter::Bracket && (after_hash || inner) {
+                found.push(group.stream());
+            } else if after_bang && after_name {
+                found.extend(argument_elements(group));
+            } else {
+                // Any other group is no attribute; `sequences` reads its tokens on their own.
+            }
+            earlier = previous.replace(tree);
+        }
+    }
+    // A span without a line would put every report on line 0.
+    let located = found.iter().all(|candidate| {
+        candidate.clone().into_iter().next().is_none_or(|first| first.span().start().line > 0)
+    });
+    assert!(located, "spans carry lines: proc-macro2's `span-locations` is on");
+    found
+}
+
+/// The standard macros whose arguments end in a format string and its arguments, where
+/// `name = value` is a named argument, `format!("{doc}", doc = path.display())`, and never an
+/// attribute ([`attribute_candidates`]).
+const FORMAT_MACROS: [&str; 18] = [
+    "todo",
+    "format",
+    "format_args",
+    "write",
+    "writeln",
+    "print",
+    "println",
+    "eprint",
+    "eprintln",
+    "panic",
+    "unreachable",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "unimplemented",
+];
+
+/// The comma-separated elements of the macro arguments `group`, each as a stream of its own
+/// ([`attribute_candidates`]).
+fn argument_elements(group: &proc_macro2::Group) -> Vec<proc_macro2::TokenStream> {
+    let is_comma = |tree: &proc_macro2::TokenTree| super::tokens::is_punct(tree, ',');
+    let inside: Vec<proc_macro2::TokenTree> = group.stream().into_iter().collect();
+    let elements: Vec<proc_macro2::TokenStream> =
+        inside.split(is_comma).map(|element| element.iter().cloned().collect()).collect();
+    let commas = inside.iter().filter(|tree| is_comma(tree)).count();
+    assert_eq!(elements.len(), commas + 1, "one element more than the commas");
+    // Each element, rebuilt as a stream, keeps all its tokens: none is lost or regrouped.
+    let kept: usize = elements.iter().map(|element| element.clone().into_iter().count()).sum();
+    assert_eq!(kept + commas, inside.len(), "the elements and the commas are the arguments");
+    elements
 }
 
 /// The id of the rule that a comment on a line of its own is a sentence.
@@ -2096,6 +2215,43 @@ fn xtask_command<'word>(arguments: impl Iterator<Item = &'word str>) -> String {
     command.join(" ")
 }
 
+/// Reports each host program that `text`, a checked-in shell file, names by its path, at its
+/// line: the command words of each line that are paths to programs, as `host-program` reads a
+/// script literal (`tokens::command_words`, `tokens::is_program_path`), unless
+/// `tokens::is_base_path` holds. A crate test may run such a file
+/// (`Command::new("/bin/sh").arg("tests/helper.sh")`) under Bazel's empty `PATH`, which does
+/// not stop `/usr/bin/git` (ADR-20261207-0215). A shell file is one named `*.sh` or `*.bash`,
+/// or whose text starts with `#!`, whose interpreter is then a command word
+/// (`#!/usr/bin/python3`), wherever it is: xtask's tests run the wrappers of `bazel/` too. Any
+/// other file yields nothing.
+#[must_use]
+pub(super) fn shell_host_programs(path: &Path, text: &str) -> Vec<Violation> {
+    let is_named_shell =
+        path.extension().is_some_and(|extension| extension == "sh" || extension == "bash");
+    let mut violations = Vec::new();
+    if !(is_named_shell || text.starts_with("#!")) {
+        return violations;
+    }
+    for (index, line) in text.lines().enumerate() {
+        let read = if index == 0 { line.strip_prefix("#!").unwrap_or(line) } else { line };
+        let words = super::tokens::command_words(read).into_iter();
+        let named = words.filter(|word| super::tokens::is_program_path(word));
+        for program in named.filter(|word| !super::tokens::is_base_path(word)) {
+            let message = format!(
+                "`{program}` names a host program by its path in a shell file that a crate \
+                 test may run, under the empty `PATH` of Bazel, which does not stop it, so the \
+                 test would run the host's copy (ADR-20261207-0215); name a program of the base \
+                 of `bazel/hermetic.sh` in `/bin` or `/usr/bin`, such as `/bin/sh`, or a \
+                 stand-in that the test writes into its own directory"
+            );
+            let line_number = to_line_number(index);
+            violations.push(Violation::new(path, line_number, "shell-host-program", message));
+        }
+    }
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
+    violations
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -2137,6 +2293,32 @@ mod tests {
         assert_eq!(doc_value_lines(written), none, "string literals and `doc(..)`");
         let assignment = "fn f() {\n    doc = concat!(\"a\");\n    g(doc = h!());\n}\n";
         assert_eq!(doc_value_lines(assignment), none, "no attribute");
+    }
+
+    // Goal: a `doc = ..` whose value is not one string literal is reported where a macro's caller
+    // writes it as an element of the macro's arguments, for a macro that wraps `#[..]` round a
+    // `$m:meta` fragment, with any delimiter and in a `cfg_attr` there; a string literal there,
+    // a `doc = ..` that does not start an element, one in a function call's arguments and a
+    // named argument of a format macro, also under a path, are not.
+    #[test]
+    fn doc_attribute_value_reads_macro_arguments() {
+        let none: [u32; 0] = [];
+        let definition =
+            "macro_rules! documented {\n    ($m:meta) => { #[$m] pub fn f() {} };\n}\n";
+        let call = "documented!(doc = concat!(\"```\\n\", \"let a = 1e-12;\\n\", \"```\"));\n";
+        assert_eq!(doc_value_lines(&format!("{definition}{call}")), [4], "a `$m:meta` fragment");
+        let elements = "m!(inline, doc = $text);\nm![\n    doc = env!(\"A\")];\nm! { doc = 1 }\n";
+        assert_eq!(doc_value_lines(elements), [1, 3, 4], "any element, any delimiter");
+        let conditional = "m!(cfg_attr(test, doc = include_str!(\"a.md\")));\n";
+        assert_eq!(doc_value_lines(conditional), [1], "a `cfg_attr` in the arguments");
+        let literal = "m!(doc = \"Text.\", doc = r\"Text.\");\nm!(a doc = concat!(\"b\"));\n";
+        assert_eq!(doc_value_lines(literal), none, "a string literal, not an element's start");
+        assert_eq!(doc_value_lines("fn f() {\n    g(doc = h!());\n}\n"), none, "a function call");
+        let formats = "fn f() {\n    let a = format!(\"{doc}\", doc = path.display());\n\
+                       \x20   std::println!(\"{doc}\", doc = 1);\n\
+                       \x20   assert_eq!(a, b, \"{doc}\", doc = c());\n\
+                       \x20   todo!(\"{doc}\", doc = d);\n}\n";
+        assert_eq!(doc_value_lines(formats), none, "a format macro's named argument");
     }
 
     fn rules(text: &str) -> Vec<&'static str> {
@@ -3460,5 +3642,25 @@ mod tests {
         assert_eq!(problems("# a > b < c"), Vec::<String>::new());
         assert_eq!(problems("  # a > b"), Vec::<String>::new(), "a comment after spaces");
         assert_eq!(problems("a # > b").len(), 1, "a comment after a command");
+    }
+
+    // A shell file is read line by line, as a script literal is: a command word that is a path
+    // outside the base is reported at its line, below `bazel/` too. A file that is neither named
+    // `*.sh` or `*.bash` nor starts with `#!` is not read. The texts here do not start with
+    // `#!`, so that `host-program` does not read them as scripts in this file; the walk test in
+    // `tidy.rs` reads a file that starts with `#!`.
+    #[test]
+    fn shell_files_name_host_programs() {
+        let text = "set -eu\n/opt/tool/run x\n# /opt/tool/run\n/bin/echo ok\n";
+        for path in ["xtask/tests/a.sh", "bazel/a.sh", "xtask/tests/a.bash"] {
+            let found = super::shell_host_programs(Path::new(path), text);
+            let lines: Vec<u32> = found.iter().map(|violation| violation.line).collect();
+            assert_eq!(lines, [2], "{path}: line 2, not the comment or the base");
+            assert!(found.iter().all(|violation| violation.rule == "shell-host-program"), "id");
+        }
+        let plain = super::shell_host_programs(Path::new("xtask/tests/a.txt"), text);
+        assert_eq!(plain, [], "a file that is no script is not read");
+        let base = "LC_ALL=C /usr/bin/env bash -c true\nexec \"/bin/sh\" -c true\n";
+        assert_eq!(super::shell_host_programs(Path::new("a.sh"), base), [], "the base");
     }
 }

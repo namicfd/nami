@@ -1,6 +1,7 @@
 // path: xtask/src/example.rs
 //! Callbacks last: one or several, of every form, after the receiver and the other parameters.
-//! An implementation of a trait keeps the trait's order. An alias is read through.
+//! An implementation of a trait keeps the trait's order. An alias is read through, with its type
+//! arguments.
 
 use other::Fold;
 
@@ -36,4 +37,12 @@ type Count = u32;
 
 fn tally(count: Count, report: Report) {
     report(&count.to_string());
+}
+
+type Held<Value> = Option<Value>;
+
+fn tally_held(count: Held<u32>, report: Held<Report>) {
+    if let (Some(count), Some(report)) = (count, report) {
+        report(&count.to_string());
+    }
 }

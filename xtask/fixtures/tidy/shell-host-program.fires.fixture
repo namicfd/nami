@@ -1,0 +1,7 @@
+# path: xtask/tests/helper.sh
+# A helper that a crate test runs, which names the host's programs by their paths.
+set -eu
+/usr/bin/git status
+GIT_TRACE=1 /usr/bin/git log
+exec "/opt/homebrew/bin/python3" -c 'print(1)'
+/usr/bin/env /usr/local/bin/just check

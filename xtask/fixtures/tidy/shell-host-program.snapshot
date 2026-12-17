@@ -1,0 +1,54 @@
+# What tidy reports on the cases of `shell-host-program`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires xtask/tests/helper.sh
+home passes xtask/tests/helper.sh
+fires crates/alloc-guard/src/snapshot.sh shell-host-program 4
+fires crates/alloc-guard/src/snapshot.sh shell-host-program 5
+fires crates/alloc-guard/src/snapshot.sh shell-host-program 6
+fires crates/alloc-guard/src/snapshot.sh shell-host-program 7
+fires crates/alloc-guard/tests/snapshot.sh shell-host-program 4
+fires crates/alloc-guard/tests/snapshot.sh shell-host-program 5
+fires crates/alloc-guard/tests/snapshot.sh shell-host-program 6
+fires crates/alloc-guard/tests/snapshot.sh shell-host-program 7
+fires crates/base/src/snapshot.sh shell-host-program 4
+fires crates/base/src/snapshot.sh shell-host-program 5
+fires crates/base/src/snapshot.sh shell-host-program 6
+fires crates/base/src/snapshot.sh shell-host-program 7
+fires crates/kernels/src/snapshot.sh shell-host-program 4
+fires crates/kernels/src/snapshot.sh shell-host-program 5
+fires crates/kernels/src/snapshot.sh shell-host-program 6
+fires crates/kernels/src/snapshot.sh shell-host-program 7
+fires crates/kernels/tests/snapshot.sh shell-host-program 4
+fires crates/kernels/tests/snapshot.sh shell-host-program 5
+fires crates/kernels/tests/snapshot.sh shell-host-program 6
+fires crates/kernels/tests/snapshot.sh shell-host-program 7
+fires crates/reference/src/snapshot.sh shell-host-program 4
+fires crates/reference/src/snapshot.sh shell-host-program 5
+fires crates/reference/src/snapshot.sh shell-host-program 6
+fires crates/reference/src/snapshot.sh shell-host-program 7
+fires crates/solver/src/snapshot.sh shell-host-program 4
+fires crates/solver/src/snapshot.sh shell-host-program 5
+fires crates/solver/src/snapshot.sh shell-host-program 6
+fires crates/solver/src/snapshot.sh shell-host-program 7
+fires home shell-host-program 4
+fires home shell-host-program 5
+fires home shell-host-program 6
+fires home shell-host-program 7
+fires lints/src/snapshot.sh shell-host-program 4
+fires lints/src/snapshot.sh shell-host-program 5
+fires lints/src/snapshot.sh shell-host-program 6
+fires lints/src/snapshot.sh shell-host-program 7
+fires task-model/src/snapshot.sh shell-host-program 4
+fires task-model/src/snapshot.sh shell-host-program 5
+fires task-model/src/snapshot.sh shell-host-program 6
+fires task-model/src/snapshot.sh shell-host-program 7
+fires xtask/src/snapshot.sh shell-host-program 4
+fires xtask/src/snapshot.sh shell-host-program 5
+fires xtask/src/snapshot.sh shell-host-program 6
+fires xtask/src/snapshot.sh shell-host-program 7
+fires xtask/tests/snapshot.sh shell-host-program 4
+fires xtask/tests/snapshot.sh shell-host-program 5
+fires xtask/tests/snapshot.sh shell-host-program 6
+fires xtask/tests/snapshot.sh shell-host-program 7
+passes home -

@@ -1,0 +1,157 @@
+{
+  "tasks": [
+    {
+      "id": "m1-reference-contract",
+      "title": "Burgers' contract in reference and the generic checks on it: mirror with negation, the wave-speed bound and step rule on max |u|, Burgers' margins, and entropy decay for monotone rows",
+      "depends_on": ["rustdoc-gate"],
+      "owner_paths": [
+        "crates/reference/src/lib.rs",
+        "crates/reference/src/contract.rs",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/advection.rs",
+        "crates/reference/src/thresholds.rs",
+        "crates/reference/src/combinations.rs"
+      ],
+      "acceptance": [
+        "reference::thresholds::tests::m1_margins_match_their_derivations",
+        "reference::checks::tests::godunov_burgers_passes_every_generic_check_of_its_properties",
+        "reference::checks::tests::a_burgers_mirror_without_negation_fails",
+        "reference::checks::tests::a_burgers_wave_speed_below_the_largest_average_fails_the_bound",
+        "reference::checks::tests::a_burgers_step_longer_than_the_cfl_limit_fails_the_step_rule",
+        "reference::checks::tests::an_anti_diffusive_burgers_scheme_fails_entropy_decay",
+        "reference::checks::tests::a_non_conservative_burgers_update_fails_conservation",
+        "reference::checks::tests::a_monotone_burgers_claim_selects_entropy_decay"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m1-reference-exact",
+      "title": "Exact Burgers cell averages (smooth by characteristics, three periodic Riemann problems) and the checks against them: moved correctly, shock position, transonic rarefaction, order and error ceiling",
+      "depends_on": ["m1-reference-contract"],
+      "owner_paths": [
+        "crates/reference/src/lib.rs",
+        "crates/reference/src/burgers.rs",
+        "crates/reference/src/burgers",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/thresholds.rs",
+        "docs/design"
+      ],
+      "acceptance": [
+        "reference::burgers::tests::the_riemann_solution_matches_the_published_formulas",
+        "reference::burgers::tests::smooth_cell_averages_match_a_quadrature_of_the_characteristic_solution",
+        "reference::burgers::tests::exact_averages_conserve_mass",
+        "reference::burgers::tests::the_characteristic_feet_converge_within_their_iteration_limit",
+        "reference::burgers::tests::the_bisection_fails_its_assertion_with_too_few_iterations",
+        "reference::burgers::tests::every_control_passes_every_check_of_its_properties",
+        "reference::burgers::tests::a_no_op_fails_every_moved_correctly_check",
+        "reference::burgers::tests::a_non_conservative_scheme_fails_the_shock_position",
+        "reference::burgers::tests::a_flux_of_u_squared_fails_the_shock_position",
+        "reference::burgers::tests::roe_without_an_entropy_fix_fails_the_transonic_rarefaction",
+        "reference::burgers::tests::the_transonic_check_on_averages_fails_a_jump_left_in_place",
+        "reference::burgers::tests::the_error_ceiling_on_averages_fails_a_wrong_profile",
+        "reference::burgers::tests::twice_the_dissipation_fails_the_error_ceiling",
+        "reference::thresholds::tests::m1_constants_match_their_derivations",
+        "reference::thresholds::tests::the_burgers_measured_ceilings_match_their_controls"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m1-reference-rows",
+      "title": "The Burgers rows of reference::combinations::TABLE, each with its derived claims and Courant limit",
+      "depends_on": ["m1-reference-exact"],
+      "owner_paths": [
+        "crates/reference/src/combinations.rs",
+        "crates/reference/src/thresholds.rs",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/burgers.rs",
+        "crates/reference/src/burgers"
+      ],
+      "acceptance": [
+        "reference::combinations::tests::the_burgers_donor_cell_rows_declare_order_one",
+        "reference::combinations::tests::the_burgers_plm_rows_declare_order_two_and_tvd",
+        "reference::combinations::tests::every_m1_component_has_a_row",
+        "reference::burgers::tests::every_burgers_row_holds_on_its_control"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m1-signed-speeds",
+      "title": "WaveSpeedBounds gives each state's signed range of signal speeds, and LLF and HLLE check their fan against both sides' ranges",
+      "depends_on": ["rustdoc-gate"],
+      "owner_paths": [
+        "crates/kernels/src/system.rs",
+        "crates/kernels/src/advection.rs",
+        "crates/kernels/src/riemann.rs",
+        "crates/solver/tests/restart.rs"
+      ],
+      "acceptance": [
+        "kernels::advection::tests::the_signal_range_of_a_state_is_its_normal_speed",
+        "kernels::riemann::tests::a_fan_narrower_than_one_sides_range_trips_the_row_backstop",
+        "kernels::riemann::tests::exact_bounds_pass_the_signed_range_checks"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m1-burgers",
+      "title": "kernels::burgers: Burgers' equation as an equation system with guaranteed fan bounds, and its exact (Godunov) Riemann solver",
+      "depends_on": ["m1-signed-speeds"],
+      "owner_paths": [
+        "crates/kernels/src/burgers.rs",
+        "crates/kernels/src/lib.rs"
+      ],
+      "acceptance": [
+        "kernels::burgers::tests::flux_is_half_the_square_along_every_normal",
+        "kernels::burgers::tests::the_fan_bounds_are_the_smaller_and_the_larger_state",
+        "kernels::burgers::tests::the_exact_flux_matches_each_godunov_case",
+        "kernels::burgers::tests::the_exact_flux_is_zero_at_a_transonic_rarefaction",
+        "kernels::burgers::tests::the_exact_flux_is_consistent_and_mirror_symmetric_bitwise",
+        "kernels::burgers::tests::llf_and_hlle_match_hand_computed_transonic_values"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m1-combinations",
+      "title": "The solver's Burgers combinations, each run against its reference row and stepped without allocating after init",
+      "depends_on": ["m1-reference-rows", "m1-burgers"],
+      "owner_paths": [
+        "crates/solver/src/problem.rs",
+        "crates/solver/tests/advection_reference.rs",
+        "crates/solver/tests/burgers_reference.rs",
+        "crates/solver/tests/no_alloc_after_init.rs"
+      ],
+      "acceptance": [
+        "solver::burgers_reference::every_burgers_combination_passes_the_checks_of_its_row",
+        "solver::burgers_reference::every_entry_of_combinations_is_run_against_its_row",
+        "solver::no_alloc_after_init::every_burgers_combination_steps_without_allocating"
+      ],
+      "passes": false
+    },
+    {
+      "id": "m1-example",
+      "title": "The example problem burgers, and the determinism hash's canonical problems for Burgers and the exact solver",
+      "depends_on": ["m1-combinations", "determinism-matrix"],
+      "owner_paths": [
+        "crates/solver/examples/burgers.rs",
+        "crates/solver/src/lib.rs",
+        "crates/solver/src/burgers.rs",
+        "crates/solver/src/cli.rs",
+        "crates/solver/src/output.rs",
+        "crates/solver/tests/burgers_example.rs",
+        "crates/solver/determinism.txt",
+        "xtask/src/determinism.rs"
+      ],
+      "acceptance": [
+        "solver::burgers_example::a_missing_or_unknown_key_is_refused_with_its_name",
+        "solver::burgers_example::run_selects_the_combination_from_the_scheme_keys",
+        "solver::burgers_example::the_smooth_problem_meets_its_rows_error_ceiling",
+        "solver::burgers_example::the_transonic_problems_open_the_rarefaction",
+        "xtask::determinism::tests::the_canonical_set_covers_every_m1_component",
+        "xtask::determinism::tests::each_canonical_problem_runs_with_the_example_it_names"
+      ],
+      "passes": false
+    }
+  ]
+}

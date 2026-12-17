@@ -142,8 +142,8 @@ pull request.
      a fork's pull request runs the cargo gate.
 4. **The removals, in order,** each step in pull requests of its own, filed as issues:
    1. **The missing Bazel forms.** Three are forms that ADR-20261205-1214 does not name: the
-      determinism hash (#945), the bare-metal build (#944) and test integrity, whose form is
-      being built in #951 (`req/bazel-dev-loop`). The rest are the forms of ADR-20261205-1214,
+      determinism hash (#945), the bare-metal build (#944) and test integrity, whose form
+      #951 added (`bazel run //:test_integrity`) and whose CI job still runs cargo. The rest are the forms of ADR-20261205-1214,
       point 11.2, tracked by #402: the lints' UI tests, check-pr with `cargo xtask task test`,
       the ratchet with `base gate` and the canonical diffs, and forks' `gate (bazel)`. Each
       switches over behind `NAMI_BAZEL_RUNNER` (ADR-20261205-1214, point 1).

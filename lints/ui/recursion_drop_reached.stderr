@@ -1,0 +1,46 @@
+error: `<Ember as std::ops::Drop>::drop` is recursive: <Ember as std::ops::Drop>::drop -> <Ember as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_reached.rs:19:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `<Coal as std::ops::Drop>::drop` is recursive: <Coal as std::ops::Drop>::drop -> stoke -> <Coal as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_reached.rs:33:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `stoke` is recursive: stoke -> <Coal as std::ops::Drop>::drop -> stoke. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_reached.rs:40:1
+   |
+LL | fn stoke(coals: &mut [Coal]) {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `<Ash as std::ops::Drop>::drop` is recursive: <Ash as std::ops::Drop>::drop -> <Ash as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_reached.rs:49:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `<Cinder as std::ops::Drop>::drop` is recursive: <Cinder as std::ops::Drop>::drop -> <Cinder as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_reached.rs:62:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `<Soot as std::ops::Drop>::drop` is recursive: <Soot as std::ops::Drop>::drop -> <Soot as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_reached.rs:75:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `<Flint as std::ops::Drop>::drop` is recursive: <Flint as std::ops::Drop>::drop -> <Flint as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_reached.rs:91:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 7 previous errors
+

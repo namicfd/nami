@@ -78,11 +78,11 @@ error: `low` and `high` are neighbours of the same type `u32`, so a caller can s
 LL |     fn between(&self, low: u32, high: u32) -> bool {
    |                            ^^^^^^^^^^^^^^
 
-error: `from` and `to` are neighbours of the same type `u32`, so a caller can swap them unnoticed; give them distinct types or pass one struct whose fields name them (one struct passed twice is no fix), or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
-  --> $DIR/same_type_params.rs:75:27
+error: `origin` and `target` are neighbours of the same type `u32`, so a caller can swap them unnoticed; give them distinct types or pass one struct whose fields name them (one struct passed twice is no fix), or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
+  --> $DIR/same_type_params.rs:75:29
    |
-LL |     fn shift(&self, from: u32, to: u32) -> u32;
-   |                           ^^^^^^^^^^^^
+LL |     fn shift(&self, origin: u32, target: u32) -> u32;
+   |                             ^^^^^^^^^^^^^^^^
 
 error: `numerator` and `denominator` are neighbours of the same type `u64`, so a caller can swap them unnoticed; give them distinct types or pass one struct whose fields name them (one struct passed twice is no fix), or, if swapping them gives the same result, say why in a `# Symmetric` section of the function's doc (TIGER_STYLE.md, Naming)
   --> $DIR/same_type_params.rs:77:33

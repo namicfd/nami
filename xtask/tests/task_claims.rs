@@ -1,6 +1,7 @@
 //! Claims as branches `task/<id>`, against real git repositories (ADR-20261129-1827).
 
 use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs, process, thread};
@@ -149,12 +150,21 @@ fn racing_claims_have_one_winner() {
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
-/// Writes `script` to `path` as an executable shell script.
+/// Writes `script` to `path` as an executable shell script. A child `sh` writes it, so that this
+/// process never holds the file open for writing: under libtest, a thread that forks meanwhile
+/// hands the descriptor to its child until that child's `exec`, and running the script then
+/// fails with "Text file busy".
+/// The text goes to `sh` as one argument, which Linux caps at 128 KiB.
 fn write_script(path: &Path, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::write(path, format!("#!/bin/sh\n{script}\n")).expect("the script is written");
-    let executable = Permissions::from_mode(0o755);
-    fs::set_permissions(path, executable).expect("the script is executable");
+    let text = format!("#!/bin/sh\n{script}\n");
+    let status = Command::new("/bin/sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", &text])
+        .arg(path)
+        .status()
+        .expect("sh runs, given a text under 128 KiB, Linux's cap on one argument");
+    assert!(status.success(), "sh writes the script {}: {status}", path.display());
+    // By path: this opens no descriptor.
+    fs::set_permissions(path, Permissions::from_mode(0o755)).expect("the script is executable");
     assert!(path.is_file(), "the script exists");
 }
 

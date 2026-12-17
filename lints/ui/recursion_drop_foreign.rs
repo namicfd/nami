@@ -28,8 +28,8 @@ impl Drop for Spark {
     }
 }
 
-fn relight(n: u32) {
-    drop(Spark(n));
+fn relight(depth: u32) {
+    drop(Spark(depth));
 }
 
 // Recursive: `Vec::truncate` drops the `Token`s past the new length, through a `&mut` to a
@@ -86,8 +86,8 @@ impl Drop for Wick {
     }
 }
 
-fn wicks(n: u32) -> std::array::IntoIter<Wick, 1> {
-    [Wick(n)].into_iter()
+fn wicks(depth: u32) -> std::array::IntoIter<Wick, 1> {
+    [Wick(depth)].into_iter()
 }
 
 // Recursive: a call through `FnOnce::call_once` takes its arguments by value, and here the

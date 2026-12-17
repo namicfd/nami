@@ -1828,13 +1828,23 @@ fn base_programs(directory: &Path) -> PathBuf {
     directory.to_path_buf()
 }
 
-/// Writes `contents` to `path` with the fixed modification time, then gives it `mode`.
+/// Writes `contents` to `path` with the fixed modification time, then gives it `mode`. A child
+/// `sh` writes it, and this process opens it only for reading, so that it never holds the file
+/// open for writing: under libtest, a thread that forks meanwhile hands the descriptor to its
+/// child until that child's `exec`, and running a program written so then fails with "Text file
+/// busy".
+/// `contents` goes to `sh` as one argument, which Linux caps at 128 KiB.
 #[cfg(target_os = "linux")]
 fn write(path: &Path, contents: &str, mode: u32) {
     let parent = path.parent().expect("a file below the scratch directory");
     fs::create_dir_all(parent).expect("the scratch directory is writable");
-    fs::write(path, contents).expect("the scratch file is writable");
-    let file = fs::File::options().write(true).open(path).expect("the scratch file opens");
+    let status = Command::new("/bin/sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", contents])
+        .arg(path)
+        .status()
+        .expect("sh runs, given a text under 128 KiB, Linux's cap on one argument");
+    assert!(status.success(), "sh writes {}: {status}", path.display());
+    let file = fs::File::open(path).expect("the scratch file opens");
     file.set_modified(modified()).expect("the modification time can be set");
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("the mode can be set");
     assert_eq!(read(path), contents, "{}", path.display());
