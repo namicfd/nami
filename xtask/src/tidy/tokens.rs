@@ -4382,8 +4382,10 @@ mod tests {
     // Goal: a body declares a name with a `$name` as a pattern does: a closure's parameter, a
     // `match` arm's pattern before `=>` or a guard, after `mut` too; and a `pat` fragment that
     // holds more than one token binds the names that its pattern binds, only where a pattern
-    // binds names, never a capitalised one. A use of it in a closure's body, an arm's value or
-    // an or-pattern before its last alternative declares nothing.
+    // binds names, never a capitalised one. An arm's pattern is read only in a `match`'s arms,
+    // after a leading `|` too, and a capitalised name there is a constant. A use of it in a
+    // closure's body, an arm's value, a `$k =>` outside a `match` or an or-pattern before its
+    // last alternative declares nothing.
     #[test]
     fn a_pattern_site_declares_the_names_it_binds() {
         let each = "($name:ident) => { [1, 2].iter().map(|$name| $name + 1) };";
@@ -4397,6 +4399,16 @@ mod tests {
         let used = "($a:ident) => { let f = |x| $a | x; f(a || $a); match 1 { 0 => $a, \
                     $a | _ => 2, A::$a => 3 } };";
         assert_eq!(passed(used, "tmp"), [], "uses and an or-pattern's first alternative");
+        let leading = "($a:ident) => { match 1 { | $a => 1 } };";
+        assert_eq!(passed(leading, "tmp"), sited(Site::Binding, &["tmp"]), "a leading `|`");
+        let keyed = "($k:ident) => { other!($k => 1); let x = { $k => 2 }; };";
+        assert_eq!(passed(keyed, "idx"), [], "a `$k =>` outside a `match` arm is a use");
+        let after = "($a:ident) => { match 1 { _ => 0 }; f({ $a => 1 }) };";
+        assert_eq!(passed(after, "idx"), [], "nor in a brace group after the arms");
+        let constant = "($c:ident) => { match 1 { $c => 1, _ => 0 } };";
+        assert_eq!(passed(constant, "IDX"), [], "an arm matches an upper-case name, a constant");
+        assert_eq!(passed(constant, "r#Idx"), [], "a raw one too");
+        assert_eq!(passed(constant, "idx"), sited(Site::Binding, &["idx"]), "and binds others");
         let bind = "($pattern:pat) => { let $pattern = 1; };";
         assert_eq!(passed(bind, "mut tmp"), sited(Site::Binding, &["tmp"]), "`mut tmp`");
         let tuple = "Some((ref buf, Value { len: val, .. }, None, _)) | Other(buf, val)";
@@ -4435,7 +4447,8 @@ mod tests {
         let tree = "($a:ident, $b:ident) => { pub use std::{io as $a, fmt::{self as $b}}; };";
         assert_eq!(passed(tree, "io_tmp, fmt_tmp"), sited(Site::Other, &["io_tmp", "fmt_tmp"]));
         let captured = "($n:ident) => { use a; fn f() -> impl Sized + use<> { 1 as $n } \
-                        fn g() { x as $n; } };";
+                        fn g() { x as $n; } fn h() -> impl Sized + use<> {} const A: u8 = \
+                        1 as $n; };";
         assert_eq!(passed(captured, "Tmp"), [], "a cast after a `use` item or a capture");
     }
 

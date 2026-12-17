@@ -27,7 +27,10 @@
 //! a `pat` that holds more (`mut tmp`) binds its pattern's names only where the body binds a
 //! pattern. A body declares a name with `$name` only at the sites that [`site_at`] lists; any
 //! other, such as inside a larger pattern (`let ($name, b)`), before the last alternative of an
-//! or-pattern (`$a | b =>`), or after the leading `|` of a `match` arm, is not read.
+//! or-pattern (`$a | b =>`), or a lifetime generic parameter, since a `lifetime` fragment binds
+//! no name, is not read. An arm's pattern is read in the first brace group after a `match`,
+//! so a scrutinee that holds braces of its own, such as `match if a { 1 } else { 2 } { .. }`,
+//! hides the arms.
 //!
 //! For a macro whose body declares a name with a `$name` ([`declares_passed_names`]), the
 //! naming rules report a call that matches no arm, as tidy reads the arms ([`arms_match`]): a
@@ -139,9 +142,13 @@ pub(super) fn passed_names(arms: &[ArrowArm], call: &TokenStream) -> Option<Vec<
             continue;
         };
         let sites = declaring_sites(&flatten(&arm.body)?);
-        let passed = sites.iter().flat_map(|(name, site)| {
-            let declares = move |(bound, _, alone): &&Binding| {
-                bound == name && (*alone || *site == Site::Binding)
+        let passed = sites.iter().flat_map(|(name, site, in_arm)| {
+            // An arm matches a name that starts with an upper-case letter as a constant.
+            let declares = move |(bound, ident, alone): &&Binding| {
+                let written = ident.to_string();
+                let constant =
+                    *in_arm && written.trim_start_matches("r#").starts_with(char::is_uppercase);
+                bound == name && (*alone || *site == Site::Binding) && !constant
             };
             bindings.iter().filter(declares).map(|(_, ident, _)| (ident, *site))
         });
@@ -626,7 +633,8 @@ enum Context {
 struct Level {
     /// What the group holds.
     context: Context,
-    /// The last of `fn`, `struct`, `union` and `enum` in the group since its last item ended.
+    /// The last of `fn`, `struct`, `union` and `enum` in the group since its last item ended,
+    /// or `match` until its arms' braces close: the brace group after it holds its arms.
     keyword: Option<String>,
     /// The group's delimiter; `None` for a repetition `$( .. )`, which belongs to its group.
     delimiter: Option<Delimiter>,
@@ -636,11 +644,14 @@ struct Level {
     generics: u32,
     /// Whether the group's item started with `use`, or the group is a brace group of one.
     in_use: bool,
+    /// Whether the group holds a `match`'s arms.
+    arms: bool,
 }
 
 impl Level {
     /// The level of the group with `delimiter` that opens at `index` of `body`, inside this
-    /// one: a repetition `$( .. )` belongs to this group and keeps its state.
+    /// one: a repetition `$( .. )` belongs to this group and keeps its state. The first brace
+    /// group after a `match` holds its arms.
     fn opened(&self, body: &[Flat], index: usize, delimiter: Delimiter) -> Self {
         assert!(matches!(body.get(index), Some(Flat::Open(_))), "a group opens at `index`");
         let repeated =
@@ -648,6 +659,7 @@ impl Level {
         if repeated {
             return Self { delimiter: None, ..self.clone() };
         }
+        let arms = self.keyword.as_deref() == Some("match") && delimiter == Delimiter::Brace;
         let context = group_context(delimiter, self.keyword.as_deref(), self.context);
         Self {
             context,
@@ -656,17 +668,22 @@ impl Level {
             closure: false,
             generics: 0,
             in_use: self.in_use && opens_use_tree(body, index),
+            arms,
         }
     }
 
     /// The scan's state after the token at `index` of `body`: a closure's parameters open or
-    /// close at a `|`, a generic parameter list at a `<` or a `>`, a `use` item at `use` or `;`.
+    /// close at a `|`, a generic parameter list at a `<` or a `>`, a `use` item at `use` (not
+    /// a precise capture `use<..>`) or `;`, and a `match`, whose arms the next brace group holds.
     fn read(&mut self, body: &[Flat], index: usize) {
         let item = body.get(index);
         assert!(matches!(item, Some(Flat::Token(_))), "the scan reads a token at `index`");
         if is_flat_punct(item, '|') {
             let previous = index.checked_sub(1).and_then(|before| body.get(before));
-            self.closure = !self.closure && opens_flat_closure(previous);
+            // A `|` that starts an arm's pattern is its leading bar, not a closure's.
+            let leads_arm = self.arms
+                && (matches!(previous, Some(Flat::Open(_))) || is_flat_punct(previous, ','));
+            self.closure = !self.closure && !leads_arm && opens_flat_closure(previous);
         }
         self.generics = if self.generics > 0 {
             angle_depth(body, index, self.generics)
@@ -674,7 +691,8 @@ impl Level {
             u32::from(is_flat_punct(item, '<') && opens_generics(body, index))
         };
         match text(item).as_deref() {
-            Some("use") => self.in_use = true,
+            Some("use") => self.in_use = !is_flat_punct(body.get(index + 1), '<'),
+            Some("match") => self.keyword = Some("match".to_owned()),
             Some(";") => self.in_use = false,
             Some(_) | None => {}
         }
@@ -706,8 +724,9 @@ fn opens_generics(body: &[Flat], index: usize) -> bool {
         && matches!(keyword.as_deref(), Some("fn" | "struct" | "enum" | "union" | "trait" | "type"))
 }
 
-/// The `$name`s that `body` declares a name with, and where, in the order they come.
-fn declaring_sites(body: &[Flat]) -> Vec<(String, Site)> {
+/// The `$name`s that `body` declares a name with, and where, in the order they come, each
+/// with whether it is a `match` arm's whole pattern ([`arm_at`]).
+fn declaring_sites(body: &[Flat]) -> Vec<(String, Site, bool)> {
     let mut sites = Vec::new();
     let mut levels = vec![Level {
         context: Context::Code,
@@ -716,6 +735,7 @@ fn declaring_sites(body: &[Flat]) -> Vec<(String, Site)> {
         closure: false,
         generics: 0,
         in_use: false,
+        arms: false,
     }];
     for (index, item) in body.iter().enumerate() {
         let Some(level) = levels.last_mut() else {
@@ -746,7 +766,7 @@ fn declaring_sites(body: &[Flat]) -> Vec<(String, Site)> {
                     && let Some(Flat::Token(TokenTree::Ident(name))) = body.get(index + 1)
                     && let Some(site) = site_at(body, index, level)
                 {
-                    sites.push((name.to_string(), site));
+                    sites.push((name.to_string(), site, arm_at(body, index, level)));
                 }
             }
         }
@@ -785,6 +805,23 @@ fn is_fat_arrow(body: &[Flat], index: usize) -> bool {
     joined && is_flat_punct(body.get(index + 1), '>')
 }
 
+/// Whether the `$name` whose `$` is at `index` of `body`, in the group `level`, is a `match`
+/// arm's whole pattern (`$name =>`, `ref $name if ..`, `A | $name =>`), in the arms of a
+/// `match`, where a name that starts with an upper-case letter is a constant or a unit variant
+/// that the arm matches, as [`super::naming`] reads a pattern.
+fn arm_at(body: &[Flat], index: usize, level: &Level) -> bool {
+    let before = |back: usize| index.checked_sub(back).and_then(|position| body.get(position));
+    let marked = matches!(text(before(1)).as_deref(), Some("mut" | "ref"));
+    let lead = if marked { before(2) } else { before(1) };
+    let starts_arm = matches!(lead, None | Some(Flat::Open(_) | Flat::Close))
+        || is_flat_punct(lead, ',')
+        || is_flat_punct(lead, '|');
+    let next = body.get(index + 2);
+    let ends_arm = is_fat_arrow(body, index + 2) || text(next).as_deref() == Some("if");
+    assert!(is_flat_punct(body.get(index), '$'), "an arm's `$name` starts at a `$`");
+    level.arms && !level.closure && starts_arm && ends_arm
+}
+
 /// Where the `$name` whose `$` is at `index` of `body`, in the group `level`, declares a name
 /// as a pattern does: a closure's parameter (`|$name|`, `|a, $name: T|`) or a `match` arm's
 /// pattern (`$name =>`, `$name if`), after `mut` or `ref` too; a generic parameter
@@ -805,12 +842,9 @@ fn pattern_site_at(body: &[Flat], index: usize, level: &Level) -> Option<Site> {
     let ends_repeat = matches!(next, Some(Flat::Close)) && level.delimiter.is_none();
     let ends_parameter =
         typed || is_flat_punct(next, ',') || is_flat_punct(next, '|') || ends_repeat;
-    let starts_arm = matches!(lead, None | Some(Flat::Open(_) | Flat::Close))
-        || matches!(keyword.as_deref(), Some("," | "|"));
-    let ends_arm = is_fat_arrow(body, index + 2) || text(next).as_deref() == Some("if");
     assert!(index + 1 < body.len(), "a `$name` has its name after the `$`");
     let parameter = level.closure && (keyword.as_deref() == Some("|") || separated);
-    let binds = (parameter && ends_parameter) || (!level.closure && starts_arm && ends_arm);
+    let binds = (parameter && ends_parameter) || arm_at(body, index, level);
     let generic = level.generics == 1 && (keyword.as_deref() == Some("<") || separated);
     let renamed = level.in_use && keyword.as_deref() == Some("as");
     if binds {
