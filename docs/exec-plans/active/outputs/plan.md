@@ -34,7 +34,8 @@ The viewer's plan, `docs/exec-plans/active/viewer/plan.md`, reads what this plan
   `xtask/tests/crate_graph.rs`, `.github/CODEOWNERS` and `xtask/src/pull_request.rs`, so one
   must wait for the other. The scaffold waits, so that the product's path never waits on the
   viewer's policy approvals; it then adds `ndf` to `viewer-core` itself. `ndf-crate` touches
-  no app, and it adds `ndf`'s `CODEOWNERS` line, so `ndf-container` edits neither file.
+  no app, and it adds `ndf`'s `CODEOWNERS` line and its test, so `ndf-container` edits
+  neither `.github/CODEOWNERS` nor `xtask/src/pull_request.rs`.
 - **`outputs-checkpoint` waits for `determinism-matrix`** (strict-rust), which owns
   `xtask/src/determinism.rs`, and for `m0b-select` and `m0b-no-alloc`, which own
   `crates/solver/src/cli.rs` and the solver's tests.
@@ -113,10 +114,12 @@ configuration and every `.ndf` index are read by one parser.
   filegroup, which lists the manifests of the crates and apps, gains `//crates/ndf:Cargo.toml`
   (`viewer-scaffold` adds the apps' there later). `solver` gains `ndf` as a dependency; no app
   does yet.
-- `ndf` may allocate, so it uses only the prelude and `std::` paths: tidy's
-  `alloc-free-crate` ban refuses `alloc::` outside the crates its `allowed` lists
-  (`xtask/src/tidy/registry.rs`), and `ndf` is not among them. Adding its row would take
-  `registry.rs`, which many open tasks own; a task that needs `alloc::` in `ndf` adds the row.
+- `ndf` may allocate, but it uses only the prelude and `std::` paths: tidy's `alloc-free-crate` ban
+  refuses `alloc::` outside the crates its `allowed` lists (`xtask/src/tidy/registry.rs`). The ban's
+  message says a new crate that may allocate goes in that list; `ndf` departs from it on purpose,
+  because adding `crates/ndf` there would take `registry.rs`, which many open tasks own, and the
+  stricter rule costs `ndf` nothing. A task that needs `alloc::` in `ndf` adds `crates/ndf` to
+  `allowed`.
 - **`.github/CODEOWNERS`** gains `/crates/ndf/tests/fixtures/ @cxkoda` now, before the fixture
   exists, and `xtask/src/pull_request.rs`'s `real_codeowners_protects_the_documented_paths`
   gains a path there, so that a lost line fails a test.
