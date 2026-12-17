@@ -19,16 +19,18 @@
 //! waits on its `needs` has no check run yet, and the newest check run of its name is the older
 //! attempt's. The command therefore also reads the commit's workflow runs
 //! (`actions/runs?head_sha=<sha>`): a required check whose newest check run completed is still
-//! pending while a workflow that reports it ([`reporters`]) has a run on the head that has not
-//! completed and is the check run's own run (re-run) or a newer one.
+//! pending while a workflow that may report it ([`reporters`]) has a run on the head that has
+//! not completed and is the check run's own run (re-run) or a newer one. A `ratchet-review.yml`
+//! run reports `ratchet` only for a review that counts, but which kind it is shows only once its
+//! `classify` job ends, so any of its unfinished runs keeps `ratchet` pending until it completes.
 //!
 //! The verdict reads only the required checks, [`REQUIRED`]: `green` when the newest run of each
 //! completed with `success`, `neutral` or `skipped` (what the ruleset accepts) and nothing
 //! supersedes it; `red` when the newest run of one completed with any other conclusion,
 //! `cancelled` included, and nothing supersedes it; otherwise `pending`. Commit statuses (the
 //! older status API) are not read: no required check uses it. The verdict is for pull-request
-//! heads, which the ruleset gates: on a push to `main`, `ratchet` and `test integrity` do not run,
-//! so a `main` commit stays `pending`.
+//! heads, which the ruleset gates. On a `main` commit it reads the merge group's runs, which
+//! tested that commit, and the push run's jobs, which skip and so pass.
 //!
 //! It exits with 0 for `green`, 1 for `red`, 2 for `pending` and 3 for an error.
 //!
@@ -51,8 +53,9 @@ const ACTIONS: &str = "github-actions";
 /// The conclusions that satisfy a required check.
 const PASSING: [&str; 3] = ["success", "neutral", "skipped"];
 
-/// The workflow files whose runs report the required check `name`: `guardrails.yml` and the
-/// judge's re-run in `ratchet-review.yml` for `ratchet`, `ci.yml` for the others.
+/// The workflow files whose runs may report the required check `name`: `guardrails.yml` and the
+/// judge's re-run in `ratchet-review.yml` (for a review that counts) for `ratchet`, `ci.yml` for
+/// the others.
 #[must_use]
 pub fn reporters(name: &str) -> &'static [&'static str] {
     assert!(REQUIRED.contains(&name), "only required checks have reporters");
@@ -210,7 +213,7 @@ fn is_newer(run: &CheckRun, kept: &CheckRun) -> bool {
     run.identifier > kept.identifier
 }
 
-/// The unfinished workflow run that will report `name` again after `run`: a run of one of the
+/// The unfinished workflow run that may report `name` again after `run`: a run of one of the
 /// check's [`reporters`] that has not completed and is `run`'s own run or a newer one.
 fn superseding<'runs>(
     workflows: &'runs [WorkflowRun],
