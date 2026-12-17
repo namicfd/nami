@@ -27,6 +27,24 @@
 # Bazel.
 set -euo pipefail
 
+# No descriptor above 2 reaches anything this script starts. The Bazel server daemonises and
+# outlives the script, and would keep every descriptor it inherited open until its idle timeout:
+# one that holds a lock, as `flock <lock> bazel/check.sh` gives its command, would keep that lock
+# held for as long, with no job running. Closing them here keeps the warm server and its
+# caches, which a `bazel shutdown` on exit would throw away. /dev/fd lists them on Linux and on
+# macOS; bash moves its own descriptor for this script out of the way when it is closed.
+if [[ ! -d /dev/fd ]]; then
+  echo "bazel.sh: /dev/fd is missing, so the inherited descriptors cannot be closed and" >&2
+  echo "a Bazel server could hold the caller's lock; run on a machine that has /dev/fd." >&2
+  exit 1
+fi
+for open_fd in /dev/fd/*; do
+  open_fd="${open_fd##*/}"
+  if [[ "$open_fd" -gt 2 ]]; then
+    eval "exec $open_fd>&-"
+  fi
+done
+
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # .bazelrc.local is this machine's, written below. One that git tracks would be a commit's flags,
 # which .bazelrc imports into every Bazel run outside this wrapper and which this wrapper would
