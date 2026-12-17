@@ -46,7 +46,7 @@ Five rules stand in the way:
 
 The BuildBuddy spike of 2026-12-05 found that taskui's dependency on `xtask_lib` made every xtask
 edit relink the GUI stack, which was about half of the cache traffic. Of the 382 commits on
-`main` from 2026-12-01 up to 287fe03a (2026-12-17), 221 touched `xtask/`, 40 touched
+`main` from 2026-12-01 up to 287fe03a (2026-12-16), 221 touched `xtask/`, 40 touched
 `crates/solver` and 25 touched `crates/kernels`.
 
 ## Decision
@@ -122,10 +122,10 @@ edit relink the GUI stack, which was about half of the cache traffic. Of the 382
 - **The viewer depends on `solver`.** Rejected. It needs none of the time loop, and the solver
   changes more often.
 - **A crate of its own for `math` and `reduce`, out of `kernels`.** Rejected for now. The move
-  touches the policy ADRs that name `kernels::math` or `kernels::reduce` (ADR-0005, ADR-0018,
-  ADR-0033, ADR-20261206-0045), ADR-0038's crate-graph rule, `AGENTS.md`, `TIGER_STYLE.md`,
-  tidy, a dylint lint and the Miri job, to save a rebuild that one commit in fifteen causes.
-  It remains the step to take if that rebuild costs too much.
+  touches the policy ADRs whose rules name `kernels::math` or `kernels::reduce` (ADR-0005,
+  ADR-0018, ADR-0033, ADR-20261206-0045), ADR-0038's crate-graph rule, `AGENTS.md`,
+  `TIGER_STYLE.md`, tidy, a dylint lint and the Miri job, to save a rebuild that one commit in
+  fifteen causes. It remains the step to take if that rebuild costs too much.
 - **Exempt the apps from ADR-0005's math and sums.** Rejected. The viewer's numbers would then
   differ between macOS and Linux, and an agent's check that compares them would fail on one.
 - **A copy of the exact solutions in the viewer.** Rejected. Two copies drift apart, and only
