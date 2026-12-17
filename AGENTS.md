@@ -347,8 +347,11 @@ The authoritative list is `.github/CODEOWNERS`.
     end:** the CI review costs API money on every push to a PR that is ready for review, and
     the local one does not.
     1. Open the PR as a draft: `gh pr create --draft`.
-    2. Iterate with the local review until it has no blocking findings: run `/review-pr <n>` in
-       a fresh session, never the one that wrote the PR, fix, push, and re-review.
+    2. Iterate with the local review until it has no blocking findings, for at most two
+       rounds: run `/review-pr <n>` in a fresh session, never the one that wrote the PR, fix,
+       push, and re-review. The second round reviews only the change since the first. A run
+       after that only resolves the fixed threads and asks the code owner to settle the rest
+       (ADR-20261217-1057).
     3. Check the text claims of the whole PR: run `/review-pr claims` (in your own session),
        fix each wrong claim that it reports and you confirm, and push.
     4. Then mark the PR ready, `gh pr ready <n>`. Only then does the CI review run, by itself

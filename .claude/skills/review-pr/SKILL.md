@@ -5,7 +5,7 @@ description: AI review of a nami pull request (ADR-0008). Runs the tigerstyle-re
 
 # Review a pull request
 
-Usage: `/review-pr <number>`, or `/review-pr claims [<base>]` for the author's check of text claims ("Claims check" below).
+Usage: `/review-pr <number> [full]`, or `/review-pr claims [<base>]` for the author's check of text claims ("Claims check" below). A PR gets at most two local rounds, the second only on the change since the first ("Rounds" below, ADR-20261217-1057).
 
 This review is the AI half of ADR-0008, run locally. It never approves, merges or pushes. Only the PR's author fixes things, and only a human approves protected paths.
 
@@ -58,10 +58,36 @@ git fetch --quiet origin "+pull/<n>/head:refs/nami/review/<n>" &&
 - That path outlives the session, so a run that stopped before step 7 leaves its worktree and ref behind. The `git worktree remove --force` clears such a leftover, also when only its registration is left, and the `+` in the fetch lets a force-pushed head replace the old ref. On a first run the removal fails with `is not a working tree`, which means that no worktree is registered at `<wt>`: go on if `<wt>` does not exist. If the directory is still there, the error shows that nothing is registered at it: another session's `git worktree prune`, which the sandbox hid the directory from, deregistered it (see below). Look at it with `ls -la "<wt>"`; it is a leftover of this checkout, which no other session uses, so delete it with `rm -rf "<wt>"` and go on. Any other error means the leftover is still there: stop and report it. Never run `git worktree prune` here: the sandbox hides other sessions' worktrees, so a prune deregisters them while they are in use.
 - One run of this skill per PR per repository: the checkout and all its linked worktrees share the ref `refs/nami/review/<n>`, which a second run's fetch would overwrite, and a second run from the same checkout would remove the first one's worktree. The `&&` keeps a failed fetch from reviewing a stale ref. If the fetch or the `worktree add` fails, its error shows: stop and report it. Once both succeeded, the `test` checks that the fetched head is the `headRefOid` that step 5 posts as `commit_id`: if it fails then, the author pushed in between, so run this step again from `gh pr view`.
 - A review worktree holds the PR's head, including its `xtask/`, `build.rs`, `justfile` and `.claude/`: code in the checkout that may later run as the maintainer outside the sandbox (ADR-0032, point 2). Only this run's reviewers use it, inside the sandbox. Never run anything from inside one that an interrupted run left behind: clear it. `git worktree list` shows the leftovers, but it reads the registry that every checkout of the repository shares, so it also lists other sessions' live review worktrees, some of them nested deeper inside your own checkout (`.claude/worktrees/<their worktree>/.claude/worktrees/review-<m>-head`). Clear only a path that is exactly `<that output>/.claude/worktrees/review-<m>-head`, or that followed by `-tigerstyle-reviewer-scratch` or `-numerics-verifier-scratch`, directly under your own `.claude/worktrees/`, which only your session uses (a checkout is never shared between sessions, `.claude/skills/chief-of-staff/delegation.md`): remove each with `git worktree remove --force <path>`, then delete its ref with `git update-ref -d refs/nami/review/<m>`. Never remove any other.
+- Find this run's round and scope now ("Rounds" below), with the worktree's fetched history.
 - Drafts are reviewed: this local review is how a draft gets to clean before it is marked ready (AGENTS.md, "Done means"). The CI review then runs once, on the ready PR.
 - If the branch is `task/<id>` and a plan on `main` defines `<id>`, find the task's `### <id>` section in `docs/exec-plans/active/*/plan.md` (in the worktree) and its `owner_paths` in `tasks.json`.
 - If no plan task or issue bounds the PR (requested work on `req/<slug>`, or a `task/<id>` that no plan defines), its scope is the description's Summary (ADR-20261202-0629). A missing task is not a finding; a change that the Summary does not account for blocks. Tell `tigerstyle-reviewer` so.
 - A PR may also fix small, related issues beyond the one its branch names (ADR-20261203-1940, point 7, amended by ADR-20261204-1631). Each is in scope only when the description says `Fixes #<n>` for it and its Summary names it and what it shares with the rest of the PR; `GH_TOKEN=$(cargo run -q --locked -p agent-token) cargo xtask issue show <n>` shows it opened by `nami-agent[bot]` or a code owner with `workable: yes`; it is not a merge-queue failure (fixed only on the failing PR's own branch, ADR-0021 point 6); its fix touches the same files as the rest of the PR or belongs to the same subsystem or tool (such as the AI review, tidy, the ratchet, the task commands (`cargo xtask task`) or one module of a crate, but not a whole crate, all of `xtask` or "the tooling"; sharing no file is not a finding by itself); it is small, and the PR stays readable in one sitting; it waits for no approval that its fix would not have needed in a PR of its own; and on a plan task's branch, its fix stays within the task's `owner_paths`. Otherwise it blocks. Tell `tigerstyle-reviewer` so.
+
+## Rounds
+
+A PR gets at most two local rounds (ADR-20261217-1057). A round is a review by `nami-agent[bot]` whose body starts with `**Local review**` (step 5); replies on threads, and local reviews posted before that ADR, are not rounds. List the heads of the PR's rounds, oldest first:
+
+```sh
+GH_TOKEN=$(cargo run -q --locked -p agent-token) gh api --paginate 'repos/namicfd/nami/pulls/<n>/reviews?per_page=100' --jq '.[] | select(.user.login == "nami-agent[bot]" and (.body | startswith("**Local review**"))) | .commit_id'
+```
+
+- **No line: round 1, a full review** of the PR's diff against its merge base with `main`, as always.
+- **One line: round 2.** Its head is P. Check it in the worktree, each command on its own:
+
+  ```sh
+  git -C "<wt>" merge-base --is-ancestor <P> <headRefOid>
+  ```
+
+  ```sh
+  git fetch --quiet origin main && git -C "<wt>" merge-base origin/main <headRefOid>
+  ```
+
+  The second prints `<B>`, the PR's merge base with `main`. When the first succeeds, round 2 reviews `git -C "<wt>" diff <P> <headRefOid>`, plus round 1's open threads (step 6), and code elsewhere that the change breaks: tell both reviewers so (step 3). The same head again is an empty change: only the threads are judged. When `git -C "<wt>" merge-base --is-ancestor <B> <P>` fails, `main` was merged in since P: tell them to judge only the lines that the PR's own diff also changes. When the first command fails (P is not in the history, or not an ancestor: a force-push or a rebase), round 2 is a full review.
+- **Two lines or more: the cap.** Run no reviewer and post no review. Do step 6 only, on the head: resolve the threads it fixes or that are settled, and leave the rest open. When threads stay open, ask the code owner (the login in `.github/CODEOWNERS` on `main`) to settle them, with `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer <login>`, and say in the report which threads are open. Then go to step 7. The author marks the PR ready; the open threads still block the merge until a fix or the code owner settles them.
+- **`/review-pr <n> full`** is a full review whatever the count, for a PR that the CI review gave no verdict on twice, or when the maintainer asks for a second opinion. It posts a round like the others.
+
+Blocking findings block in every round, and the CI review is unchanged: its first verdict is a full review of the PR (ADR-20261202-0631).
 
 ## 3. Run both reviewers in parallel
 
@@ -69,7 +95,12 @@ Start `tigerstyle-reviewer` and `numerics-verifier` in the same message, so they
 - the PR number and title, and the PR description;
 - the worktree path, and the base commit (`baseRefOid`);
 - the task section and owner paths, if any;
-- the list of changed files.
+- the list of changed files;
+- the round's scope ("Rounds" below): the whole PR, or the change since round 1's head P, with
+  that head, the open threads of round 1 and the rule of a delta review (what the change adds,
+  removes or changes, and code elsewhere that it breaks; no point on code or text that the
+  change neither touches nor breaks). After a merge of `main`, also that they judge only the
+  lines that the PR's own diff, `git -C "<wt>" diff <B> <headRefOid>`, changes too.
 
 Do not pass on your own opinion of the change. Each reviewer forms its own.
 
@@ -118,8 +149,10 @@ GH_TOKEN=$(cargo run -q --locked -p agent-token) gh api "repos/{owner}/{repo}/pu
 
 - **Event:** always `COMMENT`; never `APPROVE` or `REQUEST_CHANGES`. The open threads are what block.
 - **Each comment:** starts with `**Blocking**` and names the reviewer, then says what is wrong, why it matters, and what would fix it.
-- **The body** has:
-  - one line on what was reviewed;
+- **The body** starts with `**Local review**` and the round, such as
+  `**Local review** (round 2, the change since <P>)`: that start is how a later run counts the
+  rounds ("Rounds" below). It has:
+  - one line on what was reviewed, and its scope;
   - which reviewers ran;
   - the suggestions, as a list, which are non-blocking and not threads;
   - how many findings were dropped as unconfirmed.
@@ -128,7 +161,7 @@ GH_TOKEN=$(cargo run -q --locked -p agent-token) gh api "repos/{owner}/{repo}/pu
 
 ## 6. Re-review after fixes
 
-When the author has pushed fixes, run this skill again on the same PR. An author who fixes a PR that is already ready pushes the round's fixes as one push and leaves the PR ready, so that CI reviews the round once (AGENTS.md, "Done means"; ADR-20261204-0724). Before posting the new review:
+When the author has pushed fixes, run this skill again on the same PR: round 2 reviews the change since round 1, and a run after two rounds does only this step ("Rounds" above). An author who fixes a PR that is already ready pushes the round's fixes as one push and leaves the PR ready, so that CI reviews the round once (AGENTS.md, "Done means"; ADR-20261204-0724). Before posting the new review:
 
 - List the bot's unresolved threads:
 
