@@ -1310,7 +1310,8 @@ fn assertion_messages_are_not_matched() {
 
 // Goal: a moved assertion takes its float literals with it: moving `assert!(err < 1e-12, ..)` to
 // another test passes, also as an assertion nested in another, while deleting it, or moving it
-// and changing another copy of the float in the test it left, fails, each float counted once
+// and changing another copy of the float in the test it left, fails, each float counted once,
+// and so does an assertion replaced in place while a copy of the old one stands in another test
 // (ADR-20261217-1031).
 #[test]
 fn moved_tolerance_assertions_pass() {
@@ -1338,6 +1339,11 @@ fn moved_tolerance_assertions_pass() {
     ));
     passes_alone("moved, the other copy kept", &both, &twice("1e-12"));
     needs_label("moved, the other copy changed", &both, &twice("1e-10"));
+    let replaced = tests(&format!(
+        "#[test]\nfn a() {{ assert!(err() < 1e-6, \"error\"); assert!(x()); }}\n\
+         #[test]\nfn b() {{ {tolerance} }}"
+    ));
+    needs_label("replaced in place, a copy of the old one in another test", &base, &replaced);
     let nested = "assert!(all(|v| { assert!(v < 1.5); true }));";
     let outer = |kept: &str, there: &str, gone: &str| {
         tests(&format!(

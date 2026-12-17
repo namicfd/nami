@@ -66,7 +66,7 @@ pub(crate) fn compare(
                 ),
             )),
             Some(after) => {
-                let moved = moved_floats.get(identity.as_str()).map_or(&[][..], Vec::as_slice);
+                let moved = moved_floats_of(&moved_floats, identity, before, after);
                 found.extend(kept_test(identity, before, after, moved));
                 found.extend(moved_gates(identity, before, after, &base.gates));
             }
@@ -255,7 +255,8 @@ fn unmatched<'base>(base: &'base [Held<'base>], head: &[Held<'_>]) -> Matched<'b
 /// kept. A moved assertion passes; one that is removed or changed, or moved to another package
 /// or into a test that runs under other conditions, does not; an added one is free
 /// (ADR-20261217-1031). Also returns, by the identity of each base test, the float literals of
-/// its assertions that moved to another test, which [`kept_test`] no longer looks for in it.
+/// its assertions that moved to another test, which [`kept_test`] does not look for in it where
+/// the head's test gained no assertion ([`moved_floats_of`]; ADR-20261217-1031).
 /// `packages` and `head_packages` are the package directories of the two trees.
 fn removed_assertions(
     base: &Model,
@@ -302,6 +303,29 @@ fn removed_assertions(
         floats.sort();
     }
     (found, moved_floats)
+}
+
+/// The float literals of the assertions of the test `identity` that moved to another test,
+/// among `moved_floats` ([`removed_assertions`]), which [`kept_test`] does not look for in the
+/// test: none if the head's test, `after`, holds an assertion that the base's, `before`, holds
+/// fewer times, so that an assertion replaced in place, such as `err() < 1e-12` loosened to
+/// `err() < 1e-6` while a copy of the old one stands in another test, is no move and its old
+/// float still counts (ADR-20261217-1031).
+fn moved_floats_of<'moved>(
+    moved_floats: &'moved BTreeMap<String, Vec<String>>,
+    identity: &str,
+    before: &Test,
+    after: &Test,
+) -> &'moved [String] {
+    let texts = |test: &Test| -> Vec<String> {
+        let mut found: Vec<String> = test.assertions.iter().map(|one| one.text.clone()).collect();
+        found.sort();
+        found
+    };
+    let gained = !contains_all(&texts(before), &texts(after));
+    let moved = moved_floats.get(identity).map_or(&[][..], Vec::as_slice);
+    assert!(moved.is_sorted(), "the moved floats are sorted, as contains_all needs");
+    if gained { &[] } else { moved }
 }
 
 /// The message for a gained gate with `predicate`.
