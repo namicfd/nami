@@ -285,9 +285,11 @@ impl Run {
     }
 }
 
-/// The averages at the end time of `run` of a new scheme `S` set up from its initial averages,
-/// which the contract's driver steps there one step at a time, as it does for the generic
-/// checks (`crate::checks`).
+/// The averages of a new scheme `S` set up from the initial averages of `run`, which the
+/// contract's driver steps one step at a time toward the end time, as it does for the generic
+/// checks (`crate::checks`). A scheme that keeps the step rule, as the generic checks hold it to,
+/// ends there; the driver stops early, without an error, at a step that does not advance the
+/// time or after its step limit.
 ///
 /// # Errors
 ///

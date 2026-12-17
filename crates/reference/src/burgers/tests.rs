@@ -24,7 +24,7 @@ use crate::thresholds::{BURGERS_EXACT_AVERAGE_ROUNDING, BURGERS_QUADRATURE_COEFF
 /// The resolutions of the exact averages' own tests: the runs', and two coarse ones.
 const TEST_RESOLUTIONS: [u32; 6] = [4, 8, 32, 64, 128, 256];
 
-/// The Simpson panels per cell of the quadrature test: h = Δx / 16.
+/// The Simpson panels per cell of the quadrature test, each of two steps h = Δx / 32.
 const PANELS: u32 = 16;
 
 /// The two smooth profiles, c + b · 16 x² (1 − x)² with c = 1, b = ½, and its negation.
@@ -320,7 +320,7 @@ fn every_control_passes_every_check_of_its_properties() {
     plm_passes::<Central, Rk3>();
 }
 
-/// Asserts that `check` fails `E` on every run of `problems`, with an `ERROR` line of its name.
+/// Asserts that `check` fails `S` on every run of `problems`, with an `ERROR` line of its name.
 fn fails_every_run<S: BurgersScheme>(check: BurgersCheck, problems: &[RiemannProblem]) {
     assert!(!problems.is_empty(), "at least one problem");
     for &problem in problems {

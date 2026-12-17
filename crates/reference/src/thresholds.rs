@@ -606,10 +606,11 @@ pub const BURGERS_EXACT_AVERAGE_ROUNDING: f64 = 64.0;
 /// e J = Δx ∂ξ G with G(ξ) = β(u₀(ξ)) ln(1 + t u₀′(ξ)). So ‖e‖₁ = ∫ |e| J dξ = Δx `TV_ξ`(G).
 ///
 /// The scheme's U is the largest average of the step, not of u₀: smooth Burgers keeps max |u|
-/// until it breaks, and the averages' maximum is within O(Δx²) of it, which moves β by 0.4 % at
-/// N = 32. Small-t forms such as t ‖(β u₀′)′‖₁ = 0.598 are 5 % low at t = ¼, so the logarithm
-/// stays. G is periodic with one maximum, 0.126 578 042 943 at ξ = 0.227 772 695 796, and one
-/// minimum, −0.188 641 001 645 at ξ = 0.777 562 508 632, so `TV_ξ`(G) = 2 (max G − min G) =
+/// until it breaks, and the averages' maximum falls below it by O(Δx) under the scheme's
+/// dissipation, about 0.8 Δx by t = ¼. That moves β by 0.4 to 0.7 % at N = 32, and the error
+/// only at O(Δx²). Small-t forms such as t ‖(β u₀′)′‖₁ = 0.598 are 5 % low at t = ¼, so the
+/// logarithm stays. G is periodic with one maximum, 0.126 578 042 943 at ξ = 0.227 772 695 796, and
+/// one minimum, −0.188 641 001 645 at ξ = 0.777 562 508 632, so `TV_ξ`(G) = 2 (max G − min G) =
 /// 0.630 438 089 176. The value is that rounded to nine decimals; the test recomputes it with a
 /// series for the logarithm and refines both extrema. u₀ is only C², its third derivative jumps
 /// at ξ = 0, so the checks bound the L1 error and no max norm.
@@ -646,7 +647,7 @@ pub const BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3: f64 = 1.260_121_371;
 /// Δt = ν Δx / U, U = 3/2, its contribution to e J is (ν²/U²) Δx² ∂ξ K, where
 /// K(ξ) = t ((1/4) u₀² u₀′² / J + (1/12) u₀³ u₀″ (2 + t u₀′) / J²) is its integral along the
 /// characteristic. So ‖e‖₁ = Δx² `TV_ξ`(H/12 + (ν²/U²) K), whose maximum is at ξ = 0 and minimum
-/// −0.403 38 at ξ = 0.586 96: this, rounded to nine decimals. The control measures 1.5686,
+/// −0.403 38 at ξ = 0.586 96: this, rounded to nine decimals. The control measures 1.5685,
 /// 1.5799 and 1.5865 at N = 64, 128 and 256.
 pub const BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK2: f64 = 1.593_421_788;
 
@@ -1990,7 +1991,7 @@ mod tests {
         assert_eq!(
             fromm_space(0.0).to_bits(),
             4.0_f64.to_bits(),
-            "H(0) = c · 16 b · ¼ · 2 / 2 = 4"
+            "H(0) = c · 32 b · ¼ · 2 / 2 = 4"
         );
     }
 

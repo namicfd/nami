@@ -23,7 +23,8 @@
 //! image of Burgers' equation. The schemes: [`DonorCell`] with forward Euler, [`PlmBurgers`]
 //! with a slope and an SSP Runge–Kutta integrator (the registers and stages of
 //! `crate::checks::plm`), the [`NoOp`], which steps and keeps its averages, and the
-//! [`NonConservative`] upwind update uᵢ − λ uᵢ (uᵢ − uᵢ₋₁).
+//! [`NonConservative`] upwind update, uᵢ − λ uᵢ (uᵢ − uᵢ₋₁) where uᵢ ≥ 0 and
+//! uᵢ − λ uᵢ (uᵢ₊₁ − uᵢ) where uᵢ < 0.
 
 use core::marker::PhantomData;
 
