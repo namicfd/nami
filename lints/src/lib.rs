@@ -153,7 +153,6 @@ dylint_linting::declare_lint_pass!(NamiRecursion => [NAMI_RECURSION]);
 impl<'tcx> LateLintPass<'tcx> for NamiRecursion {
     fn check_crate_post(&mut self, context: &LateContext<'tcx>) {
         recursion::check_crate(context, NAMI_RECURSION);
-        recursion::check_types(context, NAMI_RECURSION);
     }
 }
 
