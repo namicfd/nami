@@ -1932,7 +1932,8 @@ impl<'ast> Aliases<'ast> {
                 exported.push((path, alias));
             }
         }
-        let named = |(path, alias): &(Vec<String>, &Alias<'_>)| path.len() == alias.module.len() + 1;
+        let named =
+            |(path, alias): &(Vec<String>, &Alias<'_>)| path.len() == alias.module.len() + 1;
         assert!(exported.iter().all(named), "an alias's path is its module's and its name");
         exported
     }
