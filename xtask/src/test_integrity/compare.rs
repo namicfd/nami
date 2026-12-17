@@ -1,7 +1,12 @@
 //! The comparison of the base's tests with the head's: what needs the `changes-tests` label.
 //!
 //! - a test of the base that the head lacks, removed or renamed;
-//! - fewer assertion macros in a test that both have;
+//! - an assertion of the base's tests that the head's tests of the same package, by the nearest
+//!   manifest with `[package]` in each tree, hold fewer times, normalised to its macro's name and
+//!   its arguments' tokens, among the tests that run under the same conditions or a subset of them:
+//!   gates on every route and on the test, `ignore`s and `should_panic`s, and whether its body
+//!   catches panics. A moved assertion passes, a removed or changed one does not, and additions are
+//!   free (ADR-20261217-1031, which replaces the count of assertions per test);
 //! - a float literal of the base's test missing from the head's (changed or removed), and a changed
 //!   or removed constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between underscores,
 //!   wherever it stands in the name;
@@ -13,7 +18,8 @@
 //!   check cannot read as a string counts unless its tokens are unchanged, and so does a predicate
 //!   under which either tree has more than one. A `should_panic` removed from a test whose head
 //!   body names `catch_unwind` or an identifier beginning with `spawn` counts too;
-//! - a gate of test code that the base does not have at the same place, and each gate of the
+//! - a gate of test code that the base does not have at the same place, but one on a new test's own
+//!   attributes, such as `#[cfg(target_os = "linux")]` (ADR-20261217-1031), and each gate of the
 //!   modules around a test that is new (ADR-20261202-1021, point 4), except a gate of the new
 //!   test's own file, such as `#![cfg(unix)]`, that the base has at the same place (one whose file
 //!   holds the same inner attributes' predicates) over tests: the file is in a Cargo `tests/`
@@ -41,9 +47,14 @@ use super::walk::is_manifest;
 use super::{Finding, Lift};
 
 /// The findings in `head` against `base`, all of which the label lifts; `packages` are the
-/// base's package directories ([`packages`]).
-pub(crate) fn compare(base: &Model, head: &Model, packages: &BTreeSet<String>) -> Vec<Finding> {
-    let mut found = Vec::new();
+/// base's package directories ([`packages`]), and `head_packages` the head's.
+pub(crate) fn compare(
+    base: &Model,
+    head: &Model,
+    packages: &BTreeSet<String>,
+    head_packages: &BTreeSet<String>,
+) -> Vec<Finding> {
+    let mut found = removed_assertions(base, head, packages, head_packages);
     for (identity, before) in &base.tests {
         match head.tests.get(identity) {
             None => found.push(finding(
@@ -80,12 +91,155 @@ pub(crate) fn compare(base: &Model, head: &Model, packages: &BTreeSet<String>) -
             ));
         }
     }
-    for ((place, predicate), spot) in &head.gates {
-        if !base.gates.contains_key(&(place.clone(), predicate.clone())) {
+    let new_own: BTreeSet<&(String, String)> = head
+        .tests
+        .iter()
+        .filter(|(identity, _)| !base.tests.contains_key(*identity))
+        .flat_map(|(_, test)| &test.own_gates)
+        .collect();
+    for (gate, spot) in &head.gates {
+        if !base.gates.contains_key(gate) && !new_own.contains(gate) {
+            let (_, predicate) = gate;
             found.push(finding(spot, gained(predicate)));
         }
     }
     assert!(found.iter().all(|finding| finding.lift == Lift::Label), "the label lifts these");
+    found
+}
+
+/// One assertion of a tree's tests: the identity of the test that holds it, and the conditions
+/// under which that test runs ([`conditions`]).
+struct Held<'model> {
+    /// The test's identity.
+    identity: &'model str,
+    /// The test's conditions.
+    runs: BTreeSet<String>,
+}
+
+/// Each assertion of `model`'s tests, by the package that holds its test, by directory
+/// ([`package_of`]), and the assertion, normalised: once per time a test holds it, with that
+/// test; `packages` are the tree's package directories.
+fn assertions_by_package<'model>(
+    model: &'model Model,
+    packages: &BTreeSet<String>,
+) -> BTreeMap<(String, &'model str), Vec<Held<'model>>> {
+    let mut keyed: BTreeMap<(String, &str), Vec<Held<'_>>> = BTreeMap::new();
+    for (identity, test) in &model.tests {
+        let package = package_of(&test.spot.path, packages).unwrap_or("").to_owned();
+        for assertion in &test.assertions {
+            let held = Held { identity: identity.as_str(), runs: conditions(test) };
+            keyed.entry((package.clone(), assertion.as_str())).or_default().push(held);
+        }
+    }
+    assert!(keyed.values().all(|holders| !holders.is_empty()), "a key has a holder");
+    keyed
+}
+
+/// The conditions under which `test` runs: the predicates of the gates that stand around it on
+/// every route and of its own attributes, its `ignore` and `should_panic` attributes, and
+/// whether its body names a way to catch a panic. An assertion of the base counts as kept only
+/// in a test of the head whose conditions are among those of the base's test, so that moving
+/// one into an ignored, gated or `should_panic` test, which a new test may be, removes it, while
+/// removing a skip from a test never does (ADR-20261217-1031).
+fn conditions(test: &Test) -> BTreeSet<String> {
+    let mut found: BTreeSet<String> = BTreeSet::new();
+    let gates = test.required_gates.iter().chain(&test.own_gates);
+    found.extend(gates.map(|(_, predicate)| format!("cfg({predicate})")));
+    found.extend(test.ignores.iter().map(|predicate| format!("ignore under [{predicate}]")));
+    for ShouldPanic { predicate, expected } in &test.should_panics {
+        let _: bool =
+            found.insert(format!("should_panic under [{predicate}] expecting {expected:?}"));
+    }
+    if test.catches_panics {
+        let _: bool = found.insert("catches panics".to_owned());
+    }
+    assert!(found.iter().all(|condition| !condition.is_empty()), "a condition says something");
+    found
+}
+
+/// The base's assertions among `base` that no assertion among `head`, of the same package and
+/// text, matches: each head assertion matches at most one, of a test whose conditions it runs
+/// under are among the base test's. A base assertion first takes one of its own test, if the
+/// head keeps it there; the rest take, in order of fewer conditions first, the match with the
+/// most conditions. That greedy order may miss a matching that exists, when copies of one
+/// assertion move between tests under different conditions; then it reports one, as "when in
+/// doubt, it counts" asks.
+fn unmatched<'base>(base: &'base [Held<'base>], head: &[Held<'_>]) -> Vec<&'base Held<'base>> {
+    let mut taken: BTreeSet<usize> = BTreeSet::new();
+    let mut left = Vec::new();
+    for held in base {
+        let own = head.iter().enumerate().position(|(index, other)| {
+            !taken.contains(&index)
+                && other.identity == held.identity
+                && other.runs.is_subset(&held.runs)
+        });
+        match own {
+            Some(index) => {
+                let _: bool = taken.insert(index);
+            }
+            None => left.push(held),
+        }
+    }
+    left.sort_by_key(|held| held.runs.len());
+    let mut missing = Vec::new();
+    for held in left {
+        let best = head
+            .iter()
+            .enumerate()
+            .filter(|(index, other)| !taken.contains(index) && other.runs.is_subset(&held.runs))
+            .max_by_key(|(_, other)| other.runs.len())
+            .map(|(index, _)| index);
+        match best {
+            Some(index) => {
+                let _: bool = taken.insert(index);
+            }
+            None => missing.push(held),
+        }
+    }
+    assert_eq!(taken.len() + missing.len(), base.len(), "each base assertion matched or missing");
+    missing
+}
+
+/// The findings for the assertions of `base`'s tests that `head`'s tests of the same package do
+/// not hold as often under the same conditions or fewer ([`unmatched`]): one per missing
+/// assertion, at the test of the base that held it, by the head's spot of that test where it is
+/// kept. A moved assertion passes; one that is removed or changed, or moved to another package
+/// or into a test that runs under other conditions, does not; an added one is free
+/// (ADR-20261217-1031). `packages` and `head_packages` are the package directories of the two
+/// trees.
+fn removed_assertions(
+    base: &Model,
+    head: &Model,
+    packages: &BTreeSet<String>,
+    head_packages: &BTreeSet<String>,
+) -> Vec<Finding> {
+    let after = assertions_by_package(head, head_packages);
+    let mut found = Vec::new();
+    for ((package, assertion), holders) in &assertions_by_package(base, packages) {
+        let kept = after.get(&(package.clone(), *assertion)).map_or(&[][..], Vec::as_slice);
+        for held in unmatched(holders, kept) {
+            let holder = head.tests.get(held.identity).or_else(|| base.tests.get(held.identity));
+            let test = holder.expect("a holder is a test of the base");
+            let place = if package.is_empty() {
+                "outside any package".to_owned()
+            } else {
+                format!("of `{package}`")
+            };
+            let runs: Vec<&str> = held.runs.iter().map(String::as_str).collect();
+            let under =
+                if runs.is_empty() { String::new() } else { format!(" ({})", runs.join("; ")) };
+            found.push(finding(
+                &test.spot,
+                format!(
+                    "the assertion `{assertion}` of the test `{}` is missing from the head: none \
+                     is left in the tests {place} that run under the same conditions{under} or \
+                     fewer; a moved assertion passes, but removing or changing one needs the \
+                     `changes-tests` label (ADR-0033, point 7; ADR-20261217-1031)",
+                    held.identity
+                ),
+            ));
+        }
+    }
     found
 }
 
@@ -186,19 +340,30 @@ pub(crate) fn packages(manifests: &[(String, String)]) -> BTreeSet<String> {
 /// any depth.
 fn in_cargo_tests(path: &str, packages: &BTreeSet<String>) -> bool {
     assert!(!path.is_empty(), "a file has a path");
+    let Some(package) = package_of(path, packages) else {
+        return false;
+    };
+    let below_package = if package.is_empty() {
+        Some(path)
+    } else {
+        path.strip_prefix(package).and_then(|rest| rest.strip_prefix('/'))
+    };
+    assert!(below_package.is_some(), "a file stands below its package");
+    below_package.is_some_and(|rest| rest.starts_with("tests/"))
+}
+
+/// The directory of the package nearest above the file `path` among `packages`, the root as
+/// the empty path, or `None` if no package holds it.
+fn package_of<'path>(path: &'path str, packages: &BTreeSet<String>) -> Option<&'path str> {
+    assert!(!path.is_empty(), "a file has a path");
     let mut ancestor = path;
     for _ in 0..=path.matches('/').count() {
         ancestor = ancestor.rsplit_once('/').map_or("", |(parent, _)| parent);
         if packages.contains(ancestor) {
-            let below_package = if ancestor.is_empty() {
-                Some(path)
-            } else {
-                path.strip_prefix(ancestor).and_then(|rest| rest.strip_prefix('/'))
-            };
-            return below_package.is_some_and(|rest| rest.starts_with("tests/"));
+            return Some(ancestor);
         }
         if ancestor.is_empty() {
-            return false;
+            return None;
         }
     }
     panic!("a path of n separators has n + 1 directories above its file, the root included");
@@ -220,16 +385,6 @@ fn added(attribute: &str, identity: &str, predicate: &str) -> String {
 /// The findings for the test `identity`, which is `before` in the base and `after` in the head.
 fn kept_test(identity: &str, before: &Test, after: &Test) -> Vec<Finding> {
     let mut found = Vec::new();
-    if after.assertions < before.assertions {
-        found.push(finding(
-            &after.spot,
-            format!(
-                "the test `{identity}` invokes {} assertion macros, {} in the base: removing an \
-                 assertion needs the `changes-tests` label (ADR-0033, point 7)",
-                after.assertions, before.assertions
-            ),
-        ));
-    }
     if !contains_all(&after.floats, &before.floats) {
         found.push(finding(
             &after.spot,
