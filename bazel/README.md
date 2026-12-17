@@ -439,7 +439,9 @@ and, until the stop hook pins darwin-arm64, macOS where Bazel is not there yet. 
 the checks that still run on cargo until their Bazel forms exist, and the order in which their
 cargo forms go. Today these are the lints' UI tests (`cargo test --locked` in `lints/`), the
 bare-metal build (`just bare-metal`, `base` and `kernels` for `x86_64-unknown-none`), the
-determinism hash, CI's test-integrity job, check-pr, and the ratchet's dylint observations.
+determinism hash, CI's test-integrity job, check-pr, the ratchet with `base gate` and the
+canonical diffs (locally, `bazel run //:ratchet` supplies only the xtask binaries), and a
+fork's gate.
 
 ## Known limits
 
