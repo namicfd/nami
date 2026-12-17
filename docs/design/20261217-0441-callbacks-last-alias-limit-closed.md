@@ -3,7 +3,8 @@
 - Date: 2026-12-17
 - Deciders: maintainer
 - Amends: ADR-20261210-1343 (point 1, the item on a type alias; point 5, the issue that tracks
-  it)
+  it; Enforcement, the type-alias item), ADR-20261217-0339 (point 3, its reading of that
+  point 5)
 - Summary: ADR-20261204-1501, point 4, no longer lists a callback passed as an alias's type
   argument among the limits of `callbacks-last`, since the rule binds an alias's type
   arguments (#794); the limits that remain, an alias in another file or one the rule does not
@@ -17,7 +18,9 @@ imported from one, or behind an alias that it does not read (its row in
 `xtask/src/tidy/registry.rs` lists the aliases it reads), nor a callback passed as an alias's
 type argument, such as `Hold<fn()>` with `type Hold<T> = Box<T>;` (#794); the narrower rest of
 the limit of #442, accepted in comment 4804768775, 2026-12-04;". Its point 5 and Enforcement
-name #794 as the issue that tracks the rest of that limit.
+name #794 as the issue that tracks the rest of that limit. ADR-20261217-0339, point 3, reread
+the sentence of ADR-20261204-1501's Enforcement that point 5 reads, dropping #795, which is
+fixed, and kept #794.
 
 The fix of #794 (pull request #963) makes `callbacks-last` read an alias's type parameter as
 the type argument that the path to the alias binds to it, so `Hold<fn()>` is a callback. Its
@@ -41,14 +44,19 @@ nothing. Since ADR-20261129-1613, an ADR on `main` changes only through a new AD
    parameters, such as one that leaves a parameter to its default, or given as a default;
    the narrower rest of the limit of #442, accepted in comment 4804768775,
    2026-12-04;".
-2. **ADR-20261210-1343, point 5.** Read "#794 the rest of the type-alias limit, which pull
-   request #769 left recorded in the `callbacks-last` row when it closed #442" as "#961 the
-   rest of the type-alias limit, which pull request #769 left recorded in the `callbacks-last`
-   row when it closed #442, less the alias's type arguments, which pull request #963 closed
-   with #794", and the list "#770, #773, #774, #794 and #795" as "#770, #773, #774, #961 and
-   #795".
+2. **ADR-20261210-1343, point 5, as ADR-20261217-0339, point 3, reads it.** Read the
+   Enforcement sentence of ADR-20261204-1501, point 4, "issues #770, #773, #774 and #794
+   track their fixes: #794 the rest of the type-alias limit, which pull request #769 left
+   recorded in the `callbacks-last` row when it closed #442" as "issues #770, #773, #774 and
+   #961 track their fixes: #961 the rest of the type-alias limit, which pull request #769 left
+   recorded in the `callbacks-last` row when it closed #442, less the alias's type arguments,
+   which pull request #963 closed with #794".
+3. **ADR-20261210-1343, Enforcement, the type-alias item.** Read "the `callbacks-last` row of
+   `xtask/src/tidy/registry.rs` records the rest, and issue #794 tracks it" as "the
+   `callbacks-last` row of `xtask/src/tidy/registry.rs` records the rest, and issue #961
+   tracks the alias in another file and the alias that the rule does not read".
 
-The rest of ADR-20261210-1343 and of ADR-20261204-1501, point 4, stands.
+The rest of ADR-20261210-1343, of ADR-20261217-0339 and of ADR-20261204-1501, point 4, stands.
 
 ## Enforcement
 
