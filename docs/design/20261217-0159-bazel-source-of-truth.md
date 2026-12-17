@@ -110,7 +110,7 @@ pull request.
    - **The Claude Code hooks' driver,** `cargo xtask hook` (ADR-0019). It runs the session
      start, the check before each Bash command, the post-edit feedback and the stop hook, whose
      gate is Bazel's (`bazel/check.sh`, ADR-20261205-1211). On every edit, the post-edit hook
-     formats the edited file and runs the tidy rules that need only that file. It gives
+     formats an edited Rust file and runs the tidy rules that need only that file. It gives
      feedback and decides nothing: the stop gate decides.
    - **rust-analyzer and editors.** They read cargo's workspace and run `cargo check`, and
      they decide nothing. rules_rust's generated `rust-project.json` would be one more
@@ -133,7 +133,8 @@ pull request.
    2. **CI's cargo forms go** (#946), once every form of step 1 is on `main`. That removes the
       three cargo gate jobs and `gate`'s choice between two paths, the cargo steps of the other
       jobs, the setup action's tools that only those install, and the parts of the tests that
-      pin them. It also ends the switch back to cargo (point 5).
+      pin them. It also ends the switch back to cargo (point 5), and updates the texts that
+      state the switch-back rule (Enforcement).
    3. **The local cargo path goes** (#947), after step 2, because CI's cargo jobs are what
       still run the recipes. That removes the `justfile`, `cargo xtask way-out`, the stop
       hook's `just` path and `just`'s pin, and the docs stop naming `just`. #951
@@ -176,10 +177,12 @@ pull request.
   ratchet (ADR-0022). After steps 4.2 and 4.3 there are no cargo jobs or recipes left to
   extend, so a new cargo check means a new job or file, which review sees.
 - Points 3 and 5: review. Once step 4.2 builds point 5's runner choice,
-  `xtask/tests/workflow_runners.rs` pins it. The texts that state the switch-back rule in one
-  sentence, AGENTS.md ("Be pragmatic"), the reviewer's prompts and the `chief-of-staff`
-  skill, point to ADR-20261205-0442 for the switch back (its Enforcement), which this ADR
-  amends. They stay as they are, and #946's pull request cites point 5.
+  `xtask/tests/workflow_runners.rs` pins it. Four texts state the switch-back rule without
+  its end: AGENTS.md ("Be pragmatic"), the reviewer's prompts
+  (`.claude/skills/review-pr/SKILL.md` and `ci.md`) and the `chief-of-staff` skill. They
+  hold while the migration runs, so they stay as they are until step 4.2. #946's pull
+  request, which ends the switch back, updates them to say that a switch back ends with its
+  old path.
 - Point 4: issues #944, #945, #946 and #947, and #402. Each step touches protected paths
   (`.github/`, `bazel/`, the `justfile`), which the code owner approves.
 
@@ -189,10 +192,12 @@ pull request.
   does. The tests that pin the cargo path to the `justfile` go with it.
 - **Cargo must still build the workspace,** for cargo-gamma, Miri, rust-analyzer and the tools
   of point 3. **Known gap, from step 4.2 on:** no pull request's check builds the workspace
-  with cargo. Today the determinism hash and `bare metal` build parts of it with cargo on every
-  pull request. A change that breaks cargo's build but not Bazel's then passes the gate, for
-  example a test that reads a path only Bazel's runfiles provide. It fails the next run of
-  Miri or cargo-gamma that builds what it broke, after the merge, and it breaks rust-analyzer.
+  with cargo, beyond the crates that the tool jobs of point 3 build, such as xtask and
+  task-model in `pr body`. Today cargo steps such as the determinism hash and `bare metal`
+  build the rest on every pull request. A change that breaks cargo's build but not Bazel's
+  then passes the gate, for example a test that reads a path only Bazel's runfiles provide.
+  It fails the next run of Miri or cargo-gamma that builds what it broke, after the merge,
+  and it breaks rust-analyzer.
   `cargo_package` refuses the manifest shapes it does not model (ADR-20261204-1031,
   Enforcement, point 1), which keeps the two definitions close, but nothing refuses an input
   that only Bazel provides. Nothing is built for this in advance (ADR-20261204-1959, point 1);
