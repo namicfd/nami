@@ -563,8 +563,9 @@ impl Visitor<'_> {
 
 /// The `dyn` trait objects and function pointer types in one sequence of raw tokens, which `syn`
 /// does not parse: each `dyn`, each `fn` directly followed by its parameters in parentheses,
-/// and each `fn` followed by a `$` metavariable that [`names_function_item`] does not take for
-/// a function item's name. A function item's `fn` is followed by its name, so it is not one.
+/// and each `fn` followed by a `$` metavariable that [`names_function_item`] takes neither for
+/// a function item's name nor for a matcher's fragment (`:` after the identifier). A function
+/// item's `fn` is followed by its name, so it is not one.
 fn token_indirections(sequence: &[TokenTree]) -> Vec<(Span, &'static str)> {
     let following = sequence.iter().skip(1).map(Some).chain([None]);
     sequence
