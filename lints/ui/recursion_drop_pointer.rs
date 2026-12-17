@@ -1,9 +1,12 @@
 // UI test for `nami_recursion`: values that a `Drop` impl of another crate owns through a raw
 // pointer or a `NonNull`, with no `PhantomData` of them among its fields. Below such an impl a
 // pointer holds what it points to, walked as a value of its own. `rc::Weak`, `sync::Weak` and
-// `RwLockReadGuard` are named as holding a pointer that holds nothing. Each recursive case drops
-// the old value of an assigned place, which holds the type through the pointer only. Each such
-// type also holds itself, which is reported on its own.
+// `RwLockReadGuard` are named as holding a pointer that holds nothing. The recursive cases
+// `Pour`, `Spill` and `Letter` drop the old value of an assigned place, which holds the type
+// through the pointer only, and each of those types also holds itself, which is reported on its
+// own. The last case, `Chain`, is about a call instead: a `NonNull` passed to a function of
+// another crate reaches what it points to, as a `*const` does, with no `Drop` impl around it
+// and no assignment, and `Chain` holds no `Chain`.
 
 use std::collections::hash_map;
 use std::ptr::NonNull;
