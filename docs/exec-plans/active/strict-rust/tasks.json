@@ -392,7 +392,8 @@
         "taskui-task-model",
         "alloc-after-init",
         "m0b-select",
-        "m0b-no-alloc"
+        "m0b-no-alloc",
+        "m1-combinations"
       ],
       "owner_paths": [
         "justfile",

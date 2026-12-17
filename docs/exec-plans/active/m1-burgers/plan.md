@@ -252,19 +252,15 @@ m1-combinations, determinism-matrix ── m1-example
   `crates`, so tidy's `task-owner-paths` rule needs every M1 task ordered before or after it.
   M1 first keeps the precedent that strict-rust's plan records for M0 ("Where the plans share a
   path, M0 goes first", 2026-12-05), which the M0b plan extended to M0b.
-- **The order above takes four edits,** which `cargo xtask task validate` accepts:
+- **The `tasks.json` files hold that order** in four dependencies:
   - `rustdoc-gate`, in strict-rust's `tasks.json`, also depends on `m1-combinations`;
   - `m1-reference-contract` depends on nothing;
-  - `m1-signed-speeds` depends on `m0b-select` instead, which owns `restart.rs` too;
+  - `m1-signed-speeds` depends on `m0b-select`, which owns `restart.rs` too;
   - `m1-combinations` also depends on `m0b-no-alloc`, which owns `no_alloc_after_init.rs` too.
-- **A small PR of their own makes the four edits after this plan merges,** as decision 6 asks.
-  Until it merges, this plan's `tasks.json` still orders M1 after `rustdoc-gate`:
-  `m1-reference-contract` and `m1-signed-speeds` depend on `rustdoc-gate`, `m1-combinations`
-  does not depend on `m0b-no-alloc`, and `rustdoc-gate` does not depend on `m1-combinations`.
-- **After that PR,** M1's references can start at once, and its kernels once M0b's
-  `m0b-select` merges. `m1-example` stays after `determinism-matrix`, which comes after
-  `rustdoc-gate`; making `rustdoc-gate` wait for `m1-example` would be a cycle. The cost is
-  that every open task behind `rustdoc-gate` waits for M1 up to `m1-combinations`:
+- **M1's references can start at once,** and its kernels once M0b's `m0b-select` merges.
+  `m1-example` stays after `determinism-matrix`, which comes after `rustdoc-gate`; making
+  `rustdoc-gate` wait for `m1-example` would be a cycle. The cost is that every open task
+  behind `rustdoc-gate` waits for M1 up to `m1-combinations`:
   - strict-rust: `markdown-title`, `retag-style-guide`, `review-tag-ratchet` and
     `determinism-matrix`;
   - guardrails, through `review-tag-ratchet`: `usize-alias`, `recursion-cross-crate`,
@@ -538,7 +534,6 @@ draft's recommendation.
    where plans share a path (Order). M1's three references, the longest line and the one that
    waits for the code owner's reviews, can then start while M0b finishes, and its kernels after
    `m0b-select`. The fourteen open tasks of Order's list wait for M1 up to `m1-combinations`.
-   The four dependency edits of Order, one of them in strict-rust's `tasks.json`, come in a
-   small PR after this plan merges. Until then this plan's `tasks.json` orders M1 after
-   `rustdoc-gate`. Not taken: M1 after `rustdoc-gate`, which changes no other plan but starts
+   Order lists the four dependencies that hold it, one of them in strict-rust's `tasks.json`.
+   Not taken: M1 after `rustdoc-gate`, which changes no other plan but starts
    no M1 task until M0b's last tasks and `rustdoc-gate` have merged.
