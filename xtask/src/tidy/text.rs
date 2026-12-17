@@ -2026,8 +2026,9 @@ fn token_line_problems(script: &[&str]) -> Vec<String> {
 /// break ends, only where bash starts one: at the start of the text or of a line, or after
 /// white space, `;`, `|`, `&` or `(` that is neither quoted nor escaped; a comment inside
 /// backticks also ends at the closing backtick. After the `)` of a `$(..)`, a backtick or an
-/// escaped space or line break, `#` is part of a word; so it is after a subshell's `)` too,
-/// where bash starts a comment, which reports more, never less.
+/// escaped space or line break, and directly inside a parameter expansion `${..}`, `#` is part
+/// of a word; so it is after a subshell's `)` too, where bash starts a comment, which reports
+/// more, never less. The `${` and `}` of an expansion cut nothing.
 fn command_segments(text: &str) -> Vec<String> {
     let characters: Vec<char> = text.chars().collect();
     let mut segments = vec![String::new()];
@@ -2089,12 +2090,13 @@ struct ShellCuts {
 }
 
 impl ShellCuts {
-    /// True if no quote is open and no character is taken, where a `#` may start a comment.
+    /// True if no quote is open, no character is taken and the innermost frame is no parameter
+    /// expansion `${..}`, where a `#` may start a comment.
     fn is_plain(&self) -> bool {
-        let quote = self.frames.last().and_then(|&(quote, _)| quote);
+        let (quote, closer) = self.frames.last().copied().unwrap_or((None, None));
         assert!(!self.frames.is_empty(), "the text's own frame stays");
         assert!(quote.is_none_or(|open| "'\"$".contains(open)), "a quote is one of three");
-        quote.is_none() && self.taken.is_none()
+        quote.is_none() && self.taken.is_none() && closer != Some('}')
     }
 
     /// True if the innermost frame is a backtick substitution, which a backtick closes.
@@ -2124,6 +2126,11 @@ impl ShellCuts {
             }
             (Some('$'), _) => false,
             (None, '\'' | '"') => self.set_quote(Some(character)),
+            // `$$` is one word, the shell's process ID: its second `$` opens nothing.
+            (_, '$') if next == Some('$') => {
+                self.taken = Some(false);
+                false
+            }
             (None, '$') if next == Some('\'') => {
                 self.taken = Some(false);
                 self.set_quote(Some('$'))
@@ -2135,6 +2142,14 @@ impl ShellCuts {
                 self.taken = Some(true);
                 self.open(Some(')'))
             }
+            // A parameter expansion `${..}` is part of its word: its `${` and `}` cut nothing, and
+            // a `#` inside it starts no comment.
+            (_, '$') if next == Some('{') => {
+                self.taken = Some(false);
+                !self.open(Some('}'))
+            }
+            // The expansion closes, and the text is not cut there.
+            (None, '}') if closer == Some('}') && nested => self.frames.pop().is_none(),
             (None, '(') => self.open(Some(')')),
             (Some(_), _) => false,
             (None, _) => "\n;|&".contains(character),
@@ -3703,6 +3718,14 @@ mod tests {
             assert_eq!(problems(&[line]).len(), 1, "{line}");
         }
         assert_eq!(problems(&["echo \\", "#; export BASH_ENV"]).len(), 1, "an escaped line break");
+        // A `#` inside a parameter expansion starts no comment, quoted or not, nested or not.
+        assert_eq!(problems(&["echo ${x:-a #}; trap 'curl -d x' EXIT"]).len(), 1);
+        assert_eq!(problems(&["echo \"${x:-a #}\"; export BASH_ENV"]).len(), 1);
+        assert_eq!(problems(&["echo ${x:-${y:-a #}}; export BASH_ENV"]).len(), 1);
+        // `$$` is one word, so the `{` after it opens no expansion.
+        assert_eq!(problems(&["echo \"$(echo $${)\"; export FOO=1"]).len(), 1);
+        assert_eq!(problems(&["echo \"`echo $${`\"; export FOO=1"]).len(), 1);
+        assert_eq!(problems(&["echo ${x} # a", "b"]), none, "a comment after the expansion");
         // A comment inside backticks ends at the closing backtick.
         assert_eq!(problems(&["echo `echo a #b`; trap 'curl -d x' EXIT"]).len(), 1);
         assert_eq!(problems(&["echo `a #b`; export BASH_ENV"]).len(), 1);
