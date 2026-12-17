@@ -33,7 +33,9 @@
 //!   [`COMMAND_INPUTS`], such as `extra-args:` or a quoted `"command":`, in a flow mapping (`with:
 //!   { command: test }`), or in a `- ` list item at its key's own column, which reads as an input
 //!   under a key of its own. A command the reader reads, such as `cargo test`, counts under any
-//!   input.
+//!   input;
+//! - a script that a step calls, in a workflow or in a composite action of this repository, such as
+//!   `run: ./scripts/test.sh`, is not read, so the tests it runs are not counted.
 
 use std::ops::Range;
 use std::path::Path;
@@ -1698,11 +1700,11 @@ fn a_test_recipe_that_calls_a_script_is_read() {
 }
 
 // Goal: no composite action's manifest at any depth under `.github/actions/` runs the
-// workspace's tests on a line of its own, in a form `runs_the_tests` reads, so that every test
-// run in CI is a line of a workflow's job, where `ci_installs_software_vulkan` checks it: a job
-// that ran the tests through `uses:` of such an action would go unchecked. When one is added,
-// this fails, and `test_lines` must learn to follow it. Known limit: a script that a line
-// calls is not read.
+// workspace's tests on a line of its own, in a form `runs_the_tests` reads, or has a `run:` line
+// whose program is wholly an expression (`assert_no_hidden_program`), so that every test run in CI
+// is a line of a workflow's job, where `ci_installs_software_vulkan` checks it: a job that ran the
+// tests through `uses:` of such an action would go unchecked. When one is added, this fails,
+// and `test_lines` must learn to follow it. Known limit: a script that a line calls is not read.
 #[test]
 fn tests_run_only_from_workflow_jobs() {
     let root = xtask::workspace_root();
@@ -1730,10 +1732,19 @@ fn tests_run_only_from_workflow_jobs() {
     for manifest in &manifests {
         let text = fs::read_to_string(manifest)
             .unwrap_or_else(|error| panic!("{}: {error}", manifest.display()));
-        let lines = text.lines().map(str::trim).filter(|line| !line.starts_with('#'));
-        for line in lines {
+        let kept = text.lines().filter(|line| !line.trim().is_empty());
+        let (lines, indents): (Vec<String>, Vec<usize>) = kept
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .map(|line| (line.trim().to_owned(), line.len() - line.trim_start().len()))
+            .unzip();
+        // Only a step's command, its `run:` line or block, has a program to read.
+        let commands = run_lines(&lines, &indents);
+        for (line, command) in lines.iter().zip(commands) {
             let runs = runs_the_tests(line, &recipes).is_some();
             assert!(!runs, "{} runs no tests: {line}", manifest.display());
+            if command {
+                assert_no_hidden_program(line);
+            }
         }
     }
 }
