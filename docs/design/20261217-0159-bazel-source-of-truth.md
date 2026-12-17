@@ -51,8 +51,8 @@ the way back when `NAMI_BAZEL_RUNNER` is deleted, and the `justfile` keeps every
 
 So the gate's checks are written twice, as `just` recipes and as Bazel targets, and a test
 pins that every recipe of `just check-full` runs on the cargo path and has a named part of
-`bazel/check-full.sh` (`xtask/tests/ci_gate_recipes.rs`). AGENTS.md still tells agents to
-run `just check`. And some checks have only a cargo form, although ADR-20261205-1214, point 1,
+`bazel/check-full.sh` (`xtask/tests/ci_gate_recipes.rs`). AGENTS.md's commands lead with
+Bazel since #951, but still name `just fmt` and the stop hook's `just` path. And some checks have only a cargo form, although ADR-20261205-1214, point 1,
 says that none runs on cargo while the switch is set.
 
 The maintainer ruled on 2026-12-17, relayed by their supervisor session, that Bazel is the
@@ -60,17 +60,17 @@ single build path. Points 1 and 2 write that ruling down. Points 3 to 5 propose 
 cargo, the order of the removals and the way back. The maintainer decides them on this ADR's
 pull request.
 
-**What runs on cargo**, on `main` at 1c8832d with `NAMI_BAZEL_RUNNER` set:
+**What runs on cargo**, on `main` at ba349ba with `NAMI_BAZEL_RUNNER` set:
 
 | What | Where | Bazel form |
 |---|---|---|
-| `just check`, `just check-full` and their recipes | AGENTS.md's commands; the stop hook in a checkout without `MODULE.bazel` | `bazel/check.sh`, `bazel/check-full.sh` |
+| `just check`, `just check-full` and their recipes | the stop hook in a checkout without `MODULE.bazel` | `bazel/check.sh`, `bazel/check-full.sh` |
 | `gate (checks)`, `gate (tests)`, `gate (release-checked tests)` | `ci.yml`: a fork's pull request, and every run while the switch is unset | `gate (bazel)`; forks' form planned (ADR-20261205-1214, point 2) |
 | the cargo steps of `gate (macOS arm64)` and `taskui (macos)` | while the switch is unset | their Bazel steps |
 | the determinism hash, `cargo xtask determinism` | `gate (tests)`, `gate (bazel)`, `gate (macOS arm64)` | none (#945) |
 | `bare metal` | `ci.yml`, every run | none (#944) |
 | `lints (UI tests)` | `ci.yml`, every run | none; planned (ADR-20261205-1214, point 2) |
-| `test integrity` | `ci.yml`, pull requests and merge groups | none; being built in #951 (`req/bazel-dev-loop`) |
+| `test integrity` | `ci.yml`, pull requests and merge groups | `bazel run //:test_integrity` (#951); the job still runs cargo |
 | check-pr, and `cargo xtask task test` | `gate (tests)`, `gate (bazel)`; agents | none; planned (ADR-20261205-1214, point 2) |
 | `base gate`, `ratchet (head)`, `ratchet`, `ratchet (canonical diffs)`, `ratchet-review.yml`'s judge | `guardrails.yml`, `post-merge.yml`, `ratchet-review.yml` | locally, `bazel run //:ratchet` supplies the xtask binaries; the rest planned (ADR-20261205-1214, point 2) |
 | `miri` | `post-merge.yml` | none |
@@ -143,8 +143,8 @@ pull request.
 4. **The removals, in order,** each step in pull requests of its own, filed as issues:
    1. **The missing Bazel forms.** Three are forms that ADR-20261205-1214 does not name: the
       determinism hash (#945), the bare-metal build (#944) and test integrity, whose form
-      #951 added (`bazel run //:test_integrity`) and whose CI job still runs cargo. The rest are the forms of ADR-20261205-1214,
-      point 11.2, tracked by #402: the lints' UI tests, check-pr with `cargo xtask task test`,
+      #951 added (`bazel run //:test_integrity`) and whose CI job still runs cargo. The rest
+      are the forms of ADR-20261205-1214, point 11.2, tracked by #402: the lints' UI tests, check-pr with `cargo xtask task test`,
       the ratchet with `base gate` and the canonical diffs, and forks' `gate (bazel)`. Each
       switches over behind `NAMI_BAZEL_RUNNER` (ADR-20261205-1214, point 1).
 
@@ -175,9 +175,9 @@ pull request.
       state the switch-back rule (Enforcement).
    3. **The local cargo path goes** (#947), after step 2, because CI's cargo jobs are what
       still run the recipes. That removes the `justfile`, `cargo xtask way-out`, the stop
-      hook's `just` path and `just`'s pin, and the docs stop naming `just`. #951
-      (`req/bazel-dev-loop`), which makes AGENTS.md's Commands section Bazel-first, lands
-      before this step, so that AGENTS.md never tells agents to run a recipe that is gone.
+      hook's `just` path and `just`'s pin, and the docs stop naming `just`. #951 has already made
+      AGENTS.md's Commands section Bazel-first; its remaining `just` mentions, `just fmt` and
+      the stop hook's paragraph, go with this step.
 
    No step waits through a trial period once its forms are in (ADR-20261204-1959, point 2).
 5. **The switch back ends with the cargo path.** ADR-20261204-1959, point 2, and
@@ -283,6 +283,6 @@ pull request.
 
 - The maintainer's ruling of 2026-12-17, relayed by their supervisor session to the session
   that wrote this ADR.
-- The table in Context, read on 2026-12-17 on `main` at 1c8832d from `.github/workflows/`, the
+- The table in Context, read on 2026-12-17 on `main` at ba349ba from `.github/workflows/`, the
   `justfile`, `.claude/settings.json`, `bazel/check.sh`, `bazel/check-full.sh`,
   `lints/BUILD.bazel` and `bazel/README.md`.
