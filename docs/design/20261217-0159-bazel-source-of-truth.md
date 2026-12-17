@@ -5,19 +5,25 @@
 - Amends: ADR-20261204-1031 (point 1, "cargo stays the source of truth"; point 6.1, "Cargo
   remains complete on its own"; Consequences, "Two build definitions until cargo's own checks
   retire"); ADR-20261204-1907 (point 4, "The cargo path stays in `ci.yml` while the switch
-  exists": it goes, and the switch then names the Bazel jobs' runner); ADR-20261205-1214
-  (Summary and point 1, "While it is set, no check runs on cargo", with cargo-gamma the one
-  exception: Miri and the tools of point 3 here stay on cargo too; point 1, "Each job's cargo
-  form stays in the workflows only as that way back"; point 2, "xtask's commands", for the
-  jobs that run only a tool of point 3 here; Consequences, "Cargo stays the source of truth
-  for what is built (ADR-20261204-1031, point 1) and the path back"); ADR-20261205-1211
-  (point 3: a checkout with no Bazel build runs `just check dylint` only until the `just` path
-  goes)
+  exists": it goes, and the switch then names the Bazel jobs' runner); ADR-20261204-1959
+  (point 2, "keep one plain switch or fallback to go back") and ADR-20261205-0442 (point 1,
+  "Switch over, and keep one switch back"): a switch back lasts while the old path exists, and
+  the change that removes the old path ends it (point 5 here); ADR-20261205-1214 (Summary and
+  point 1, "While it is set, no check runs on cargo", with cargo-gamma the one exception: Miri
+  and the tools of point 3 here stay on cargo too; point 1, "Each job's cargo form stays in
+  the workflows only as that way back"; point 2, "xtask's commands", and point 11.2, "and
+  xtask's commands in the jobs of point 8", for the jobs that run only a tool of point 3 here,
+  while `ratchet-review.yml`'s judge still moves to Bazel; Consequences, "While the switch is
+  set, cargo checks nothing but the mutants. Cargo stays the source of truth for what is built
+  (ADR-20261204-1031, point 1) and the path back", and "The jobs that stay on GitHub's Linux
+  runners build xtask with Bazel from nothing", for the same jobs); ADR-20261205-1211 (point
+  3: a checkout with no Bazel build runs `just check dylint` only until the `just` path goes)
 - Summary: Bazel builds, tests and lints nami, locally and in CI. The `just` and cargo check
   path is retired: no new check gets a cargo form, and each cargo form goes once its check runs
   on Bazel. Cargo stays only for the manifests and the lockfile that Bazel reads, cargo-gamma,
   Miri, nami's own tools that check no code, the Claude Code hooks' driver, rust-analyzer and
-  editors, and macOS where Bazel is not there yet.
+  editors, and macOS where Bazel is not there yet. The switch back to cargo ends when CI's
+  cargo forms go.
 
 ## Context
 
@@ -49,7 +55,7 @@ pull request.
 | the determinism hash, `cargo xtask determinism` | `gate (tests)`, `gate (bazel)`, `gate (macOS arm64)` | none (#945) |
 | `bare metal` | `ci.yml`, every run | none (#944) |
 | `lints (UI tests)` | `ci.yml`, every run | none; planned (ADR-20261205-1214, point 2) |
-| `test integrity` | `ci.yml`, pull requests and merge groups | none; being built on `req/bazel-dev-loop` |
+| `test integrity` | `ci.yml`, pull requests and merge groups | none; being built in #951 (`req/bazel-dev-loop`) |
 | check-pr, and `cargo xtask task test` | `gate (tests)`, `gate (bazel)`; agents | none; planned (ADR-20261205-1214, point 2) |
 | `base gate`, `ratchet (head)`, `ratchet`, `ratchet (canonical diffs)`, `ratchet-review.yml`'s judge | `guardrails.yml`, `post-merge.yml`, `ratchet-review.yml` | locally, `bazel run //:ratchet` supplies the xtask binaries; the rest planned (ADR-20261205-1214, point 2) |
 | `miri` | `post-merge.yml` | none |
@@ -120,28 +126,43 @@ pull request.
 4. **The removals, in order,** each step in pull requests of its own, filed as issues:
    1. **The missing Bazel forms.** Three are forms that ADR-20261205-1214 does not name: the
       determinism hash (#945), the bare-metal build (#944) and test integrity, whose form is
-      being built on `req/bazel-dev-loop`. The rest are the forms of ADR-20261205-1214,
+      being built in #951 (`req/bazel-dev-loop`). The rest are the forms of ADR-20261205-1214,
       point 11.2, tracked by #402: the lints' UI tests, check-pr with `cargo xtask task test`,
       the ratchet with `base gate` and the canonical diffs, and forks' `gate (bazel)`. Each
       switches over behind `NAMI_BAZEL_RUNNER` (ADR-20261205-1214, point 1).
    2. **CI's cargo forms go** (#946), once every form of step 1 is on `main`. That removes the
       three cargo gate jobs and `gate`'s choice between two paths, the cargo steps of the other
       jobs, the setup action's tools that only those install, and the parts of the tests that
-      pin them.
+      pin them. It also ends the switch back to cargo (point 5).
    3. **The local cargo path goes** (#947), after step 2, because CI's cargo jobs are what
       still run the recipes. That removes the `justfile`, `cargo xtask way-out`, the stop
-      hook's `just` path and `just`'s pin, and the docs stop naming `just`. AGENTS.md's
-      Commands section moves to Bazel before then, on `req/bazel-dev-loop`.
+      hook's `just` path and `just`'s pin, and the docs stop naming `just`. #951
+      (`req/bazel-dev-loop`), which makes AGENTS.md's Commands section Bazel-first, lands
+      before this step, so that AGENTS.md never tells agents to run a recipe that is gone.
 
    No step waits through a trial period once its forms are in (ADR-20261204-1959, point 2).
-5. **The way back, once CI's cargo forms are gone.** ADR-20261204-1907, point 4, made the
-   switch back the deletion of `NAMI_BAZEL_RUNNER`, and left the cargo path's removal to a
-   later step. After step 4.2 the variable still names the runner of the Bazel jobs. If it is
+5. **The switch back ends with the cargo path.** ADR-20261204-1959, point 2, and
+   ADR-20261205-0442, point 1, keep one switch back for a migration. ADR-20261204-1907, point
+   4, made it the deletion of `NAMI_BAZEL_RUNNER`, which today moves Linux CI back to cargo,
+   and left the cargo path's removal to a later step. This point amends both general rules:
+   a switch back lasts while the old path exists, and the change that removes the old path
+   ends it. That change needs the maintainer's approval, as step 4.2 does through
+   `.github/CODEOWNERS`.
+
+   So from step 4.2 on, **a fault in Bazel itself has no switch back.** A broken rule set,
+   toolchain or download blocks every pull request until it is fixed, or until the change that
+   brought it is reverted. This is a loosening, and the maintainer decides it on this ADR's
+   pull request. It is why the cargo path can go at all: a switch back kept for good is the
+   old path kept for good, with every check written twice, which point 2 retires. Before Bazel,
+   a fault in cargo, rustup or a toolchain pin had no switch back either: it was fixed or
+   reverted.
+
+   No new toggle replaces the switch (ADR-20261204-1959, point 2). After step 4.2,
+   `NAMI_BAZEL_RUNNER` keeps one job, naming the home runner for the Bazel jobs. If it is
    deleted, they run on `ubuntu-latest` without the host's cache. That is slower, not wrong
    (ADR-20261204-1959, point 3), and it is the same Bazel path on another machine, which is not
-   side by side (ADR-20261205-1214, point 4). A fault in Bazel itself, in a rule set, a
-   toolchain or a download, has no switch: it is fixed, or the change that brought it is
-   reverted, as for any other tool of the build.
+   side by side (ADR-20261205-1214, point 4). It moves the jobs off a broken host, and is no
+   way back from a fault in Bazel.
 
 ## Enforcement
 
@@ -155,7 +176,10 @@ pull request.
   ratchet (ADR-0022). After steps 4.2 and 4.3 there are no cargo jobs or recipes left to
   extend, so a new cargo check means a new job or file, which review sees.
 - Points 3 and 5: review. Once step 4.2 builds point 5's runner choice,
-  `xtask/tests/workflow_runners.rs` pins it.
+  `xtask/tests/workflow_runners.rs` pins it. The texts that state the switch-back rule in one
+  sentence, AGENTS.md ("Be pragmatic"), the reviewer's prompts and the `chief-of-staff`
+  skill, point to ADR-20261205-0442 for the switch back (its Enforcement), which this ADR
+  amends. They stay as they are, and #946's pull request cites point 5.
 - Point 4: issues #944, #945, #946 and #947, and #402. Each step touches protected paths
   (`.github/`, `bazel/`, the `justfile`), which the code owner approves.
 
@@ -173,8 +197,9 @@ pull request.
   Enforcement, point 1), which keeps the two definitions close, but nothing refuses an input
   that only Bazel provides. Nothing is built for this in advance (ADR-20261204-1959, point 1);
   if it happens, a check follows (ADR-0020).
-- **A fault in Bazel blocks every pull request** until it is fixed or reverted (point 5).
-  Today, deleting the switch moves Linux CI back to cargo.
+- **A fault in Bazel blocks every pull request** until it is fixed or reverted, from step 4.2
+  on. Today, deleting the switch moves Linux CI back to cargo. That switch back is what
+  point 5 gives up, a loosening that the maintainer decides.
 - **The two build definitions stay:** `Cargo.toml` and each `BUILD.bazel` (ADR-20261204-1031,
   Consequences). `Cargo.toml` is Bazel's input and also cargo's, for the tools of point 3, so
   the two do not merge when cargo's checks retire. #533 is one gap between them.
@@ -185,9 +210,13 @@ pull request.
 
 ## Alternatives considered
 
-- **Keep cargo as the source of truth, and the switch back to it** (ADR-20261204-1031 and
-  ADR-20261205-1214 as written). The gate's checks would stay written twice and pinned to
-  agree, and agents would keep two ways to check a tree. The maintainer's ruling replaces it.
+- **Keep cargo as the source of truth, and the switch back to it for good**
+  (ADR-20261204-1031 and ADR-20261205-1214 as written). The gate's checks would stay written
+  twice, and agents would keep two ways to check a tree. A switch back is only worth having
+  while its path still works, so the cargo path would need its own checks kept up too. The
+  maintainer's ruling replaces it.
+- **A new toggle for a fault in Bazel,** such as a second build path kept behind a variable:
+  an extra toggle (ADR-20261204-1959, point 2), and the cargo path again by another name.
 - **Remove the cargo forms now,** before their Bazel forms exist. CI would lose the
   determinism hash, the bare-metal build, the lints' UI tests, test integrity, check-pr and the
   ratchet's guardrails. A pull request that removes a check blocks (AGENTS.md, "Be
