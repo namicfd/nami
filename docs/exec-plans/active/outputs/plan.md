@@ -89,8 +89,10 @@ configuration and every `.ndf` index are read by one parser.
 - `ndf::toml` holds the lexer and parser of the subset (`crates/solver/src/config.rs` today;
   ADR-20261217-0003, point 9), and the subset stays the same:
   tables and dotted keys, strings, integers, floats and booleans, with the line of each value.
-  It returns a document of keys in file order with their values and lines, and validates
-  nothing against a schema.
+  It returns a document in file order: the table headers with their lines, empty tables
+  included, and the keys with their values and lines. `Config::parse` needs the headers: an
+  empty `[time.extra]` is refused at its header's line (`an_unknown_key_is_rejected`). It
+  validates nothing against a schema.
 - `solver::config` keeps the schema (`Key`, `Kind`), the strict checks (an unknown key, a
   missing key, a wrong type, each naming the file, the line and the fix), `--set` and
   `to_toml`. It calls `ndf::toml` to parse. Its existing tests keep passing unchanged: the move
@@ -147,8 +149,13 @@ The writer and reader of ADR-20261217-0003, in `crates/ndf/src`, tested in
   4. if `NNNNNN.ndf/` exists, rename it to `NNNNNN.ndf.old/`; rename the new directory into
      place; remove the old one.
 
-  The writer takes caller-owned buffers, so the solver can call it without allocating after
-  init.
+  **No allocation after init**, as today's writer (`solver::output`, ADR-0003): a writer made
+  at init holds every buffer, the index's text and the paths, which stay under the 384 bytes
+  that the standard library converts on the stack (`PATH_BYTES_LIMIT`). A write takes
+  caller-owned data buffers. It never calls `fs::remove_dir_all`, which allocates: an output
+  directory holds only the files the writer names, so a leftover or old directory is removed
+  file by file with `fs::remove_file`, then `fs::remove_dir`, and a file it does not name is
+  an error that names it.
 - **`read`:** every check of point 7, each an error that names the file and the fix ("write the
   output again"): the magic, `record_bytes` of at least 32, the counts, keys that are distinct
   and in the tree's order, each record's length, each data file's size. Another major version
@@ -215,6 +222,11 @@ PR.
   cells in the file. `RESULTS_VERSION` does not change. The `gamma::skip` directives that go
   with the old code lower `crates/solver/src/cli.rs`'s gamma row in `xtask/expect-budget.txt`, as
   tidy's budget check asks.
+- **No allocation.** `solver::output`'s
+  `writing_a_checkpoint_over_an_existing_number_after_init_does_not_allocate` writes a
+  checkpoint inside `assert_no_allocations`, over an existing number and over a left
+  `.partial` directory, as `writing_an_output_after_init_does_not_allocate` does for today's
+  format.
 - **Tests that change.** Every acceptance test of a done task keeps its name and passes on the
   new container, among them: `m0-output`'s three (`write_then_read_round_trips_bits`,
   `header_records_every_version_field`, `blocks_land_at_their_offsets`, now through `ndf`),
@@ -277,7 +289,8 @@ variables as arrays, with the block's level and position from its key and `[mesh
   yet, so the task creates its `uv` environment in `tools/ndf` (a `pyproject.toml` and its
   lock, numpy only), and the test runs there, so that no nami test runs Python (ADR-0001). The
   environment itself lives outside the tree's checked files: the task's instructions set
-  `UV_PROJECT_ENVIRONMENT` to `target/ndf-venv`, which `.gitignore` and the root
+  `UV_PROJECT_ENVIRONMENT` to the absolute path of the repository root's `target/ndf-venv`
+  (a relative one would land under `tools/ndf`), which `.gitignore` and the root
   `BUILD.bazel`'s `NOT_CHECKED_IN` already leave out, never the default `tools/ndf/.venv`.
 - Its acceptance test is the Rust fixture test, which keeps the file the Python test reads
   fixed. **Open question for the maintainer:** whether a CI job runs the Python test, which

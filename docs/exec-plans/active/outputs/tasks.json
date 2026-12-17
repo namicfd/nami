@@ -96,6 +96,7 @@
         "solver::commands::init_accepts_a_run_whose_last_number_is_999999",
         "solver::commands::init_refuses_a_run_whose_counter_would_pass_999999",
         "solver::commands::run_writes_scalars_lines_every_n_steps",
+        "solver::output::tests::writing_a_checkpoint_over_an_existing_number_after_init_does_not_allocate",
         "solver::restart::an_interrupted_run_matches_an_uninterrupted_one_bitwise",
         "solver::restart::a_restart_over_later_outputs_leaves_the_uninterrupted_runs_outputs_and_scalars",
         "solver::restart::a_checkpoint_of_another_major_version_is_refused",

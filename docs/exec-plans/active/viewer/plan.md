@@ -41,7 +41,8 @@ since advection has none; several workers.
   and its actions (`app.rs`, `script.rs`). Their computations in `viewer-core` are separate
   files, so the core parts of `run-model`, `heatmap` and `producer-advection` run beside it.
 - **`viewer-scaffold` comes before `lints-nightly-port`** (tracking-view), because both edit
-  `xtask/src/dylint.rs`: the port then runs the lints on both apps.
+  `xtask/src/dylint.rs`. The port runs the lints on `viewer` only after a plan change gives it
+  `apps/viewer`'s paths and orders it after the viewer task that then owns them.
 
 ```
 viewer-scaffold → plot-scene → heatmap ─────────────────────────────────→ space-time-view
@@ -71,8 +72,12 @@ the code owner. **No task is `changes-results`:** none changes the solver, and
 - **Math and sums** go through `kernels::math` and `kernels::reduce` (ADR-0005). A task that
   needs a function `kernels::math` lacks adds the wrapper there, in its owner paths. A sum takes
   each block's partial with `kernels::reduce::sum_compensated`, then sums the partials in the
-  tree's order with `sum_compensated` again, so an answer is bitwise the same however the
-  blocks are split (ADR-20261217-0004, point 2).
+  tree's order with `sum_compensated` again: the grouping follows the mesh's blocks, so an
+  answer is bitwise the same however those blocks are split among workers (ADR-20261217-0004,
+  point 2). It is not the same for another mesh: a compensated sum regrouped can round
+  differently (`[1e16, 1, -1e16, 1]` sums to 2 as one block and to 0 as two). V1 has one
+  worker, so the test across workers waits for the phase that adds them (point 2's
+  Enforcement); V1's tests check the grouping itself.
 - **Plain values.** The core's API is requests and answers (point 2): a request names a run, an
   output, a time, a variable and a view with the samples it needs; the answer is a typed array
   with its coordinates and the precision it came from. Each answer is a map over the blocks it
@@ -129,11 +134,12 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   `hermetic-bazel/plan.md` and `tracking-view/plan.md` keep the old names as history.
 - **Bazel test directories:** `cargo_package` refuses a package with `tests/<dir>/main.rs`
   (`UNMODELLED`), which is where the golden comparisons live (ADR-20261217-0002, point 5). The
-  scaffold models it: such a directory is one integration test named `<dir>`, with the
-  directory's other files as its data, so that a golden image added later needs no BUILD
-  change. `a_test_directory_with_a_main_is_one_integration_test_with_its_files_as_data`, in
-  `xtask/tests/bazel_hermetic.rs`, checks it. taskui's planned golden test
-  (`taskui-agent-driver`) uses the same layout and gains from it.
+  scaffold models it: such a directory is one integration test named `<dir>`, whose sources are the
+  directory's `.rs` files and whose data are its other files, so that a golden image added later
+  needs no BUILD change.
+  `a_test_directory_with_a_main_is_one_integration_test_with_its_files_as_data`, in
+  `xtask/tests/bazel_hermetic.rs`, checks it. taskui's planned golden test (`taskui-agent-driver`)
+  uses the same layout and gains from it.
 - **cargo deny** covers the new apps on both gate paths (ADR-0001): `deny.toml`'s `exclude`
   gains `viewer` and `viewer-core`, so that `deny_excludes_exactly_the_apps`
   (`xtask/tests/workflows.rs`) holds; `xtask/BUILD.bazel` gives that test the apps' manifests
@@ -253,13 +259,16 @@ Runs, outputs and the first request, the profile.
   maps over the blocks that the profile touches and concatenates their interior values. With
   fewer samples than cells it returns the samples asked for, each the average of whole cells,
   so that bytes grow with pixels, not cells. A sample's sum takes each block's partial with
-  `kernels::reduce::sum_compensated`, then sums the partials in the tree's order, so that the
-  answer is the same however the blocks are split (point 2). Answers write as JSON with a hash
+  `kernels::reduce::sum_compensated`, then sums the partials in the tree's order (point 2).
+  A sample inside one block is the same with one block or several, since profiles concatenate
+  exactly; a sample across a block boundary is the tree-order sum of the blocks' partials,
+  tested on data where that differs from one flat sum. Answers write as JSON with a hash
   of their data.
 - `field`: the lookup order of point 4: a stored variable first; derivations (none for
   advection); otherwise unavailable, naming the missing inputs.
 
-Tests write outputs with `ndf`'s writer, with one block and with several, so they need no solver.
+Tests write outputs with `ndf`'s writer, with one block and with several, so they need no
+solver.
 
 ### profile-view
 
@@ -319,8 +328,9 @@ The difference of two answers at one time: a run against a producer, or a run ag
 run on the same cells. A time that only one side has is refused (the viewer never interpolates in
 time). The norms L1, L2 and L∞ take each block's partial with
 `kernels::reduce::sum_compensated`, then sum the partials in the tree's order, with the square
-root from `kernels::math::sqrt`, so that they are the same however the blocks are split. The
-view shows the difference and its norms.
+root from `kernels::math::sqrt`, so that the grouping follows the mesh's blocks (point 2). A
+test checks that the norms are the tree-order sum of the blocks' partials, on data where that
+differs from one flat sum. The view shows the difference and its norms.
 
 ### convergence-view
 
