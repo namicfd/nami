@@ -596,8 +596,8 @@ fn check_files(
 /// `relative` is the file's path below `root` and decides which rules apply: a Rust source, a
 /// crate or workspace manifest, a cargo configuration file, an ADR, the style guide, a workflow,
 /// a composite action, the root `justfile` or a package's Bazel build file. Any other file has
-/// one rule, `shell-host-program`, which reads it only if it is a shell file outside `bazel/`
-/// (named `*.sh`, or whose text starts with `#!`); otherwise it yields nothing.
+/// one rule, `shell-host-program`, which reads it only if it is a shell file (named `*.sh`, or
+/// whose text starts with `#!`); otherwise it yields nothing.
 /// `text` is the file's content, which need not be on disk yet.
 /// Context that a rule needs, such as the ADR index, the names of the workspace crates or the
 /// lint tables, is read from `root`.
@@ -1518,9 +1518,10 @@ mod tests {
     }
 
     // Goal: the walk reads a file of no other kind as a shell file when it starts with `#!`,
-    // whatever its name, and leaves one below `bazel/` and one that is not text alone. The
-    // script is the firing fixture of `shell-host-program`, with its path line turned into a
-    // `#!` line, so that no literal here names a host program.
+    // whatever its name, or is named `*.sh` (lossily, if it is not UTF-8), and reads no other
+    // such file, which need not be text. The script is the firing fixture of
+    // `shell-host-program`, with its path line turned into a `#!` line, so that no literal here
+    // names a host program.
     #[test]
     fn walk_reads_shell_files_by_their_first_line() {
         let fixture = crate::workspace_root().join("xtask/fixtures/tidy");
@@ -1529,13 +1530,17 @@ mod tests {
         let script = format!("#!/bin/sh\n{body}");
         let scratch = Scratch::new("shell-walk");
         scratch.write("xtask/tests/helper", &script);
-        scratch.write("bazel/helper.sh", &script);
-        fs::write(scratch.root().join("xtask/tests/blob"), [0xFF, 0xFE, 0x00]).unwrap();
-        let paths = ["xtask/tests/helper", "bazel/helper.sh", "xtask/tests/blob"].map(Into::into);
+        fs::write(scratch.root().join("xtask/tests/blob"), [0x23, 0x0A, 0xFF]).unwrap();
+        fs::write(scratch.root().join("xtask/tests/blob.sh"), [0x23, 0x0A, 0xFF]).unwrap();
+        let read = |relative: &str| super::shell_text(scratch.root(), Path::new(relative)).unwrap();
+        assert_eq!(read("xtask/tests/helper"), script, "a `#!` file is read whatever its name");
+        assert_eq!(read("xtask/tests/blob"), "", "a file that is no script is not read");
+        assert_eq!(read("xtask/tests/blob.sh"), "#\n\u{FFFD}", "a `*.sh` file is read lossily");
+        let paths = ["xtask/tests/helper", "xtask/tests/blob"].map(Into::into);
         let mut tally = super::workspace::Tally::new();
         let found = super::check_files(scratch.root(), &paths, None, &mut tally).unwrap();
         let named: Vec<&Path> = found.iter().map(|violation| violation.path.as_path()).collect();
-        assert!(!found.is_empty(), "the script without `.sh` is read");
+        assert!(!found.is_empty(), "the script without `.sh` is checked");
         assert!(named.iter().all(|path| *path == Path::new("xtask/tests/helper")), "{named:?}");
         assert!(found.iter().all(|violation| violation.rule == "shell-host-program"), "its id");
     }
