@@ -58,7 +58,7 @@ profile-view, producer-advection → compare-view → convergence-view → space
 ```
 
 **Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `bazel/`,
-`xtask/`, `.github/`), `viewer-headless` (a policy ADR, `xtask/`, `.github/`) and
+`xtask/`, `.github/`, a policy ADR), `viewer-headless` (a policy ADR, `xtask/`, `.github/`) and
 `reference-exact-public` (`crates/reference/`). The rest merge on
 review, except a task that adds or changes a stored expectation under
 `apps/viewer/tests/golden/` or `apps/viewer-core/tests/golden/`, which the scaffold makes
@@ -139,9 +139,15 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   `tests/<dir>/main.rs` (`UNMODELLED`; ADR-20261204-1031, Enforcement, point 1, kept by
   ADR-20261206-1902), so the macro is not changed for it. Each app's comparison is the plain
   integration test `tests/golden.rs`, one file with its tolerance constants, and its images
-  sit in `tests/golden/` (ADR-20261217-0002, point 5, asks only that the expectations live
-  there). The package's `BUILD.bazel` lists each image in `cargo_package`'s `data`, the form
-  tidy's `build-file-form` allows, so the task that adds an image adds its line there.
+  sit in `tests/golden/`. The package's `BUILD.bazel` lists each image in `cargo_package`'s
+  `data`, the form tidy's `build-file-form` allows, so the task that adds an image adds its
+  line there. ADR-20261217-0002, point 5, puts the comparing code, tolerance included, in
+  `tests/golden/` too, so the scaffold adds a policy ADR in `docs/design/` that amends point 5
+  and its Enforcement: the comparison and its tolerance live in `tests/golden.rs`, beside the
+  directory, and `CODEOWNERS` has a line for that file as well as for the directory. Nothing
+  becomes less owned, and the Bazel macro and its ADRs stay as they are. That is simpler than
+  the other route, an ADR amending ADR-20261204-1031 so that the macro models
+  `tests/<dir>/main.rs`, which would change the macro, its test and `bazel/README.md`.
 - **The doc-test gap.** Under Bazel a doc test gets none of the pinned driver
   (ADR-20261207-0215), which `taskui_has_no_doc_example` guards for `apps/taskui/src`. The
   scaffold adds `viewer_has_no_doc_example` beside it, in `xtask/tests/bazel_hermetic.rs`,
@@ -182,7 +188,8 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
 
 Protected: everything but `apps/viewer*/src`, the package BUILD files and the two done tasks'
 `tasks.json` files: the manifests, `Cargo.lock`, `MODULE.bazel` and its lock, `deny.toml`, the
-root `BUILD.bazel`, `bazel/` (its README included), `xtask/` and `.github/`. List them in the PR.
+root `BUILD.bazel`, `bazel/` (its README included), `xtask/`, `.github/` and the policy ADR in
+`docs/design/`. List them in the PR.
 
 ### plot-scene
 

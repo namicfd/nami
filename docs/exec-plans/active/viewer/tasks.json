@@ -24,7 +24,8 @@
         "xtask/tests/bazel_hermetic.rs",
         "docs/exec-plans/active/hermetic-bazel/tasks.json",
         "docs/exec-plans/active/tracking-view/tasks.json",
-        "bazel/README.md"
+        "bazel/README.md",
+        "docs/design"
       ],
       "acceptance": [
         "xtask::pull_request::tests::real_codeowners_protects_the_documented_paths",
