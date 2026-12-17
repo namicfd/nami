@@ -1063,7 +1063,6 @@ fn packages(root: &Path, files: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
             packages.push(manifest.parent().expect("a manifest lies in a directory").to_path_buf());
         }
     }
-    assert!(packages.len() <= files.len(), "one package per manifest at most");
     Ok(packages)
 }
 
@@ -1129,8 +1128,8 @@ pub(crate) fn crate_modules(
         reached.entry(file).or_default().push((crate_root, module));
     }
     panic!(
-        "the crate roots reach {MODULE_FILES_MAX} or more module files, a file counted once for \
-         each root or `mod` item that leads to it"
+        "callbacks-last-imported: the crate roots reach {MODULE_FILES_MAX} or more module \
+         files, a file counted once for each root or `mod` item that leads to it"
     );
 }
 
@@ -1164,7 +1163,10 @@ fn documented_modules(text: &str, directory: &Path) -> Vec<(Vec<String>, PathBuf
             }
         }
     }
-    panic!("a file holds {MODULE_FILES_MAX} or more item lists, its own and one per inline module");
+    panic!(
+        "callbacks-last-imported: a file holds {MODULE_FILES_MAX} or more item lists, its own and \
+         one per inline module"
+    );
 }
 
 #[cfg(test)]

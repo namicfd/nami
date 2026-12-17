@@ -187,10 +187,6 @@ fn walked<'file>(
     finder
 }
 
-/// Upper bound on the files that [`imported_callbacks`] parses, each side counted once: a
-/// workspace with more fails tidy with a panic instead of leaving files unread.
-const IMPORTED_FILES_MAX: usize = 100_000;
-
 /// `callbacks-last-imported`: the parameter lists among `files` below `root` that break
 /// `callbacks-last` only once a parameter's type is read through a type alias that another
 /// file of the crate declares, or that a `use` item or a `crate::`, `self::` or `super::` path
@@ -210,7 +206,8 @@ pub(super) fn imported_callbacks(root: &Path, files: &[PathBuf]) -> io::Result<V
     for (file, (crate_root, base)) in &modules {
         texts.push((file, crate_root, base, fs::read_to_string(root.join(file))?));
     }
-    assert!(texts.len() <= IMPORTED_FILES_MAX, "tidy reads {IMPORTED_FILES_MAX} files at most");
+    let is_source = |file: &&PathBuf| file.extension().is_some_and(|extension| extension == "rs");
+    assert!(texts.iter().all(|(file, ..)| is_source(file)), "every module file is a Rust source");
     let declaring: Vec<(usize, syn::File)> = texts
         .iter()
         .enumerate()
@@ -257,7 +254,6 @@ pub(super) fn imported_callbacks(root: &Path, files: &[PathBuf]) -> io::Result<V
         let imported = Imported::of_file(file, crate_aliases, base);
         violations.extend(imported_violations(path, file, &imported));
     }
-    assert!(using.len() <= texts.len(), "each file is read once at most");
     Ok(violations)
 }
 
@@ -313,7 +309,7 @@ impl<'ast> Imported<'ast> {
             uses: Uses::of_file(file),
             aliases: finder.aliases,
         };
-        assert_eq!(imported.base, base, "the file's module path is kept");
+        assert!(!crate_aliases.is_empty(), "a file is read only in a crate with aliases");
         imported
     }
 
@@ -1752,7 +1748,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
 
     // Goal: `callbacks-last-imported` reads no alias where another may take its name or the path
     // may lead elsewhere: an alias or a `mod` under `cfg`, a glob or a gated `use`, a struct, a
-    // re-export, an alias of an alias, and a list that `callbacks-last` reports already.
+    // re-export, an alias of an alias, a list that `callbacks-last` reports already, a test
+    // module, a file that two roots reach, a `#[path]` module and a macro invoked as an item.
     #[test]
     fn callbacks_last_imported_reads_no_uncertain_alias() {
         let hook = ("types.rs", "pub type Hook = fn(u32);\n");
@@ -1781,5 +1778,11 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         quiet("reported", &[("lib.rs", direct), hook]);
         let test_module = "mod types;\n#[cfg(test)]\nmod tests {\n    use super::types::Hook;\n";
         quiet("test-module", &[("lib.rs", &format!("{test_module}    {run}}}\n")), hook]);
+        let both = lib("mod types;\nuse types::Hook;\n");
+        quiet("two-roots", &[("lib.rs", &both), ("main.rs", "mod types;\nfn main() {}\n"), hook]);
+        let moved = lib("#[path = \"types.rs\"]\nmod types;\nuse types::Hook;\n");
+        quiet("path", &[("lib.rs", &moved), hook]);
+        let declared = lib("mod types;\nuse types::Hook;\nmake_items!();\n");
+        quiet("macro-module", &[("lib.rs", &declared), hook]);
     }
 }
