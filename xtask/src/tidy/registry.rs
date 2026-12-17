@@ -751,8 +751,10 @@ pub const RULES: &[Rule] = &[
                  comment that holds no such attribute, or does not lex, counts once. This \
                  counts every directive that cargo-gamma reads, and a few paths it ignores, \
                  such as `#[cfg(gamma)]` and `gamma::value(..)`. Not read: doc comments, `///` \
-                 and `//!`, and block comments, which cargo-gamma does not read either.",
-        reference: "ADR-0006, ADR-20261204-1926",
+                 and `//!`, and block comments, which cargo-gamma does not read either. A \
+                 foreign gate (`--policy`) reads the total from the policy directory, raised \
+                 by the `gamma` rises that `expect-listed` accepts there.",
+        reference: "ADR-0006, ADR-20261204-1926, ADR-20261217-1032",
     },
     Rule {
         identifier: "expect-listed",
@@ -769,8 +771,12 @@ pub const RULES: &[Rule] = &[
                  So a suppression that takes the place \
                  of another, in another file or of another lint, keeps the total but fails \
                  here. Two of one file and kind are one row, so a swap between two places of \
-                 the same lint in the same file is not seen.",
-        reference: "ADR-0006, ADR-20261204-1926",
+                 the same lint in the same file is not seen. A foreign gate (`--policy`) reads \
+                 the rows from the policy directory, the base, and accepts a `gamma` row above \
+                 the base's, or a new one, only if its rise equals the reasoned directives that \
+                 the file holds beyond those of the same file in the base, and the tree's own \
+                 row is at its count; a refusal names that gain.",
+        reference: "ADR-0006, ADR-20261204-1926, ADR-20261217-1032",
     },
     Rule {
         identifier: "extern-crate-std",
