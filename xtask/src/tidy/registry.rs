@@ -334,10 +334,14 @@ pub const RULES: &[Rule] = &[
                  alias: the function's, in a parameter's type, and the alias's own, in an alias's \
                  type, which names no parameter of the function. An alias's type parameter stands \
                  for the type argument that the path to the alias binds to it, read where that \
-                 path is written, so `Hold<fn()>` with `type Hold<T> = Box<T>;` is a callback; \
-                 the arguments are bound only if they are as many types as the alias has type \
-                 parameters. An alias is read only where nothing else can take its name, as far \
-                 as the file shows. Outside function bodies and its test \
+                 path is written, so `Hold<fn()>` with `type Hold<T> = Box<T>;` is a callback, \
+                 or for its default if the path leaves it out, read where the alias is written \
+                 (`Hold<u32>` with `type Hold<T, U = fn()> = Box<U>;`). The path's type and \
+                 const arguments take the alias's type and const parameters in order, as in \
+                 Rust, so a const argument written as a path takes its const parameter's place; \
+                 a path with more arguments than the alias has parameters, or fewer than it has \
+                 without a default, binds none. An alias is read only where nothing else can \
+                 take its name, as far as the file shows. Outside function bodies and its test \
                  modules, those whose attributes are exactly `#[cfg(test)]` and doc comments, the \
                  file holds no glob `use`, no `mod` item with an attribute other than a doc \
                  comment, and no `use` of the alias's name or of a module's on its path, with a \
@@ -359,12 +363,7 @@ pub const RULES: &[Rule] = &[
                  in another file, or imported from one, is not resolved, because the rule reads \
                  one file; nor is an alias that is not read above. The workspace rule \
                  `callbacks-last-imported` reads the first through the crate's aliases, and a \
-                 `crate::` path and a `use` that the first leads to, as far as its row says. And \
-                 a path that gives more or \
-                 fewer types than its alias has type parameters, as a const argument written as \
-                 a path does or one that leaves a parameter to its default (`Hold<u32>` with \
-                 `type Hold<T, U = fn()> = Box<U>;`), binds none of them, so a callback passed \
-                 as one of its type arguments, or given as a default, is not seen.",
+                 `crate::` path and a `use` that the first leads to, as far as its row says.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
