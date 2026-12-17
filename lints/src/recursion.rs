@@ -150,9 +150,9 @@
 //!   `#[cfg(test)]` modules, the UI cases in `lints/ui/` and a table of excused functions
 //!   (ADR-20261204-1111), so the gap is open in those. In code that a macro generates, which tidy
 //!   does not see, `nami_generated_indirection` reports `dyn` (ADR-20261217-0631), so the gap stays
-//!   open there only in the crates `xtask` and `agent_token`, in `#[cfg(test)]` items, in what
-//!   core's and std's built-in derives and `format_args!` write, in what a compiler desugaring
-//!   writes, and in what a proc macro writes with the spans of its input.
+//!   open there in what that lint exempts (the crates `xtask` and `agent_token`, `#[cfg(test)]`
+//!   items, and what core's and std's built-in derives and `format_args!` write), in crates that
+//!   dylint does not run on, such as `apps/taskui`, and in what that lint's known gaps list.
 //! - A type that holds itself only in some instantiation, as `struct Node<F: Family> { next:
 //!   F::Next }` does as `Node<Boxed>` when `Boxed`'s `Next` is `Option<Box<Node<Boxed>>>`, is
 //!   reported only where that instance names no generic parameter and a struct or enum of this
