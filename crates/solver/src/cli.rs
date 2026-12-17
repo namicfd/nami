@@ -50,7 +50,9 @@
 //! where it may only be `"forward Euler"`. `restart` chooses by the checkpoint's configuration,
 //! whose `scheme` keys a `--set` cannot change, so it runs the checkpoint's combination. A
 //! checkpoint whose configuration lacks them, from a build before the keys, is refused with an
-//! error that says so and to rerun the problem.
+//! error that says so and to rerun the problem. A binary of one problem ([`main`]) runs that
+//! problem's combination and reads none of those keys, so its schema lists none of them: one
+//! that does is a programmer error, which an assertion stops.
 //!
 //! An error stops the command, which writes it to stderr as one line that starts with `ERROR`
 //! (`crate::diagnostics`) and exits with a failure. [`execute`] runs a command in process, with
@@ -137,7 +139,15 @@ pub const KEY_INTEGRATOR: Key = Key {
 /// The keys with which the configuration of a binary that compiles several combinations
 /// chooses one ([`Compiled`]), in the order of the components of a [`Scheme`]. Its schema lists
 /// each of them.
+///
+/// The schema of a problem run alone ([`main`]) lists none of them.
 pub const SCHEME_KEYS: [Key; 3] = [KEY_RECONSTRUCTION, KEY_RIEMANN_SOLVER, KEY_INTEGRATOR];
+
+/// What the assertion says of a problem run alone whose schema lists a key named as one of
+/// [`SCHEME_KEYS`]: the problem runs its own combination, whatever that key would choose.
+const ALONE_WITH_SCHEME_KEYS: &str = "a problem run alone lists no key of SCHEME_KEYS, which it \
+    would not read: a binary whose configuration chooses its combination calls \
+    cli::main_compiled";
 
 /// A component of a [`Scheme`], which one key of [`SCHEME_KEYS`] chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,6 +357,7 @@ where
     ) -> Result<String, CommandError> {
         let Self(problem) = self;
         assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
+        assert!(schema_lacks_scheme_keys(P::SCHEMA), "{ALONE_WITH_SCHEME_KEYS}");
         assert!(!parsed.file.is_empty(), "the arguments name a file");
         match parsed.command {
             Command::Run | Command::Check => {
@@ -872,6 +883,7 @@ where
 {
     assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
     assert!(schema_holds_cli_keys(P::SCHEMA), "a problem's schema lists CLI_KEYS");
+    assert!(schema_lacks_scheme_keys(P::SCHEMA), "{ALONE_WITH_SCHEME_KEYS}");
     command_line_of(Single(problem), raw, outlets)
 }
 
@@ -931,6 +943,7 @@ where
 {
     assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
     assert!(schema_holds_cli_keys(P::SCHEMA), "a problem's schema lists CLI_KEYS");
+    assert!(schema_lacks_scheme_keys(P::SCHEMA), "{ALONE_WITH_SCHEME_KEYS}");
     execute_of(Single(problem), arguments, outlets)
 }
 
@@ -1001,6 +1014,16 @@ pub fn schema_holds_scheme_keys(schema: &[Key]) -> bool {
     let keys = Part::ALL.map(Part::key);
     assert_eq!(keys, SCHEME_KEYS, "the parts of a scheme follow its keys");
     SCHEME_KEYS.iter().all(|key| schema.contains(key))
+}
+
+/// Whether `schema` lists no key named as one of [`SCHEME_KEYS`], whatever its kind: the schema
+/// of a problem run alone, which runs its own combination and reads none of those keys.
+#[must_use]
+fn schema_lacks_scheme_keys(schema: &[Key]) -> bool {
+    assert!(!schema.is_empty(), "a schema has keys");
+    let scheme_named = |key: &Key| SCHEME_KEYS.iter().any(|scheme| scheme.name == key.name);
+    assert!(SCHEME_KEYS.iter().all(scheme_named), "each scheme key is named as itself");
+    !schema.iter().any(scheme_named)
 }
 
 /// Reads the arguments, runs the command with `runs` on `disk`, and writes its report.
@@ -1976,7 +1999,8 @@ mod tests {
         KEY_OUTPUT_INTERVAL, OUTPUT_NAME_LONGEST, OUTPUTS_MAX, PATH_BYTES, Part, SCHEME_KEYS,
         Times, alternatives, arguments_after_program, arguments_parse, blocks_text,
         checkpoint_number, interior_span, intervals_read, key_changed, output_path_set, path_set,
-        same_file, schema_holds_cli_keys, schema_holds_scheme_keys, scheme_chosen,
+        same_file, schema_holds_cli_keys, schema_holds_scheme_keys, schema_lacks_scheme_keys,
+        scheme_chosen,
     };
     use crate::config::{Config, Input, Key, Kind};
     use crate::output::BlockLayout;
@@ -2488,5 +2512,20 @@ mod tests {
         assert!(!schema_holds_scheme_keys(&retyped), "a key of another kind is another key");
         let parts = Part::ALL.map(|part| part.component_of(scheme(["a", "b", "c"])));
         assert_eq!(parts, ["a", "b", "c"], "the parts follow the scheme's fields");
+    }
+
+    // Goal: the schema of a problem run alone lacks the scheme's keys only when it lists none of
+    // them: each one, beside other keys or of another kind, is one too many.
+    #[test]
+    fn a_schema_lacks_the_scheme_keys_only_without_each_name() {
+        let alone = [KEY_OUTPUT_INTERVAL, KEY_DIAGNOSTICS_INTERVAL];
+        assert!(schema_lacks_scheme_keys(&alone), "the command line's keys alone");
+        assert!(!schema_lacks_scheme_keys(&SCHEME_KEYS), "the keys themselves");
+        for listed in SCHEME_KEYS {
+            let beside = [KEY_OUTPUT_INTERVAL, listed, KEY_DIAGNOSTICS_INTERVAL];
+            assert!(!schema_lacks_scheme_keys(&beside), "{} is listed", listed.name);
+            let retyped = Key { kind: Kind::Integer, ..listed };
+            assert!(!schema_lacks_scheme_keys(&[retyped]), "{} retyped", listed.name);
+        }
     }
 }
