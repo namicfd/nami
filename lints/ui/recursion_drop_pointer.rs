@@ -53,6 +53,17 @@ impl Drop for Peer {
     }
 }
 
+// Not recursive: an `rc::Weak` does not drop what it points to either.
+struct Twig {
+    parent: Option<std::rc::Weak<Twig>>,
+}
+
+impl Drop for Twig {
+    fn drop(&mut self) {
+        self.parent = None;
+    }
+}
+
 // Not recursive: an `RwLockReadGuard` points to the lock's data, but never drops it.
 struct Reader {
     guard: Option<std::sync::RwLockReadGuard<'static, Reader>>,
@@ -64,7 +75,9 @@ impl Drop for Reader {
     }
 }
 
-// Not recursive: a `NonNull` that no `Drop` impl of another crate holds holds nothing.
+// Not recursive: the walk looks through the pattern type inside every `NonNull`, but passes on
+// only whether it is below a `Drop` impl of another crate. A `NonNull` that no such impl holds
+// holds nothing, here or inside a `Cell`.
 struct Mark {
     next: Option<NonNull<Mark>>,
 }
@@ -72,6 +85,28 @@ struct Mark {
 impl Drop for Mark {
     fn drop(&mut self) {
         self.next = None;
+    }
+}
+
+struct Knot {
+    next: std::cell::Cell<Option<NonNull<Knot>>>,
+}
+
+impl Drop for Knot {
+    fn drop(&mut self) {
+        self.next = std::cell::Cell::new(None);
+    }
+}
+
+// Not recursive: a `vec::Drain` holds the `NonNull`s it points to, walked as values of their
+// own, which no `Drop` impl of another crate holds, so they hold no `Bead`.
+struct Bead {
+    rest: Option<std::vec::Drain<'static, NonNull<Bead>>>,
+}
+
+impl Drop for Bead {
+    fn drop(&mut self) {
+        self.rest = None;
     }
 }
 

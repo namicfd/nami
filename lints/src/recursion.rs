@@ -48,14 +48,15 @@
 //!   `Drop` impl of another crate around it may drop the `T`, as `array::IntoIter` does with the
 //!   `[MaybeUninit<T>; N]` it holds (`MaybeUninit<T>` holds a `ManuallyDrop<T>`). Unlike a
 //!   `PhantomData<T>`'s, its `T` sits inline in that impl's own storage, so the parts of the `T`
-//!   count as below the impl too, through types of other crates, tuples and arrays. The walk stops
-//!   counting them so at a type of this crate and at a closure's captures, whose parts it walks as
-//!   values of their own. Elsewhere it holds nothing, and neither does `&T`. Below such an impl, a
-//!   raw pointer or a `NonNull` to a `T` holds a `T` too, walked as a value of its own, as a
-//!   `PhantomData<T>`'s is: many types of `std` own values through one without a `PhantomData` of
-//!   them, such as `vec::Drain`, the maps' `Drain`s and the `mpsc` channels. `rc::Weak`,
-//!   `sync::Weak` and `RwLockReadGuard` point to a value they never drop, and are named so that
-//!   their pointers hold nothing. Elsewhere a raw pointer holds nothing;
+//!   count as below the impl too, through types of other crates, tuples, arrays and pattern types
+//!   (`NonNull<T>` holds a `*const T is !null`). The walk stops counting them so at a type of this
+//!   crate and at a closure's captures, whose parts it walks as values of their own. Elsewhere it
+//!   holds nothing, and neither does `&T`. Below such an impl, a raw pointer or a `NonNull` to a
+//!   `T` holds a `T` too, walked as a value of its own, as a `PhantomData<T>`'s is: many types of
+//!   `std` own values through one without a `PhantomData` of them, such as `vec::Drain`, the maps'
+//!   `Drain`s and the `mpsc` channels. `rc::Weak`, `sync::Weak` and `RwLockReadGuard` point to a
+//!   value they never drop, and are named so that their pointers hold nothing. Elsewhere a raw
+//!   pointer holds nothing;
 //! - a call through `FnOnce::call_once`, such as `f()` for `f: F` with `F: FnOnce()`, which
 //!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim that
 //!   the compiler generates, which drops the closure's captures after the call. So the call counts
@@ -1032,11 +1033,11 @@ fn drop_callees<'tcx>(
 /// which the impl may reach into, so it is walked as below that impl too: a `ManuallyDrop` of a
 /// type of another crate that holds a `MaybeUninit<U>` still reaches the `U`. That
 /// over-approximates where the impl drops the `T` as a whole. The flag passes on through types
-/// of other crates, tuples and arrays only: a type of this crate and a closure's captures are
-/// walked with it off, a known gap. The `T` of a `PhantomData<T>` is
-/// taken to be a value behind a pointer that the impl drops as a whole, so it is walked as a
-/// value of its own, and a `Vec<ManuallyDrop<U>>` holds no `U`. An impl that reaches into that
-/// value instead is a known gap.
+/// of other crates, tuples, arrays and pattern types (such as `NonNull<T>`'s `*const T is !null`)
+/// only: a type of this crate and a closure's captures are walked with it off, a known gap. The `T`
+/// of a `PhantomData<T>` is taken to be a value behind a pointer that the impl drops as a whole, so
+/// it is walked as a value of its own, and a `Vec<ManuallyDrop<U>>` holds no `U`. An impl that
+/// reaches into that value instead is a known gap.
 ///
 /// Many such types of `std` own values through a raw pointer or a `NonNull` without a
 /// `PhantomData` of them: `vec::Drain` through a `NonNull<Vec<T>>`, the maps' `Drain`s through
