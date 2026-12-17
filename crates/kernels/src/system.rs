@@ -137,7 +137,9 @@ pub trait EquationSystem {
     fn signal_speed_max(primitive: Self::Primitive, parameters: &Self::Parameters) -> f64;
 }
 
-/// Guaranteed bounds on the signal speeds of the Riemann fan at one face.
+/// Signed bounds on signal speeds along the face normal: on the Riemann fan at one face
+/// ([`WaveSpeedBounds::signal_speeds`]), or on the signal speeds of one state
+/// ([`WaveSpeedBounds::signal_range`]).
 ///
 /// The bounds are signed speeds along the face normal, not magnitudes: for a fan such as
 /// (−3, −1), `lower` is −3 and `upper` is −1. `lower` is at most `upper`. A solver that uses the
@@ -151,17 +153,28 @@ pub struct SignalSpeeds {
 }
 
 /// Bounds on the Riemann fan of a system, for generic solvers such as LLF and HLLE (ADR-0037,
-/// point 2).
+/// point 2), and the signed range of one state's signal speeds, which a solver checks them
+/// against.
 pub trait WaveSpeedBounds: EquationSystem {
     /// Speeds that bound every wave of the Riemann problem between `left` and `right` along the
     /// face normal: `lower` is at most, and `upper` at least, every signed signal speed of the
-    /// fan.
+    /// fan, and they hold the [`WaveSpeedBounds::signal_range`] of each state: `lower` is at
+    /// most each one's `lower`, and `upper` at least each one's `upper`.
     /// The states and parameters are in the face frame.
     fn signal_speeds(
         left: Self::Primitive,
         right: Self::Primitive,
         parameters: &Self::Parameters,
     ) -> SignalSpeeds;
+
+    /// The signed range of the signal speeds of one state along the face normal: its slowest
+    /// signal speed, such as u − c for gas dynamics, and its fastest, such as u + c. The state
+    /// and parameters are in the face frame, and `lower` is at most `upper`.
+    ///
+    /// A Riemann solver checks that its fan holds both sides' ranges, which catches a fan that
+    /// is too narrow on one side only, as a check against [`EquationSystem::signal_speed_max`],
+    /// a magnitude, cannot (`crate::riemann`).
+    fn signal_range(primitive: Self::Primitive, parameters: &Self::Parameters) -> SignalSpeeds;
 }
 
 #[cfg(test)]
