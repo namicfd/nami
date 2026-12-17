@@ -31,23 +31,44 @@
 //! [diagnostics]
 //! step_interval = 1
 //!
+//! [scheme]
+//! reconstruction = "donor cell"
+//! riemann_solver = "LLF"
+//! integrator = "forward Euler"
+//!
 //! [advection]
 //! speed = 1.0
 //! profile = "smooth"
 //! ```
 //!
 //! `advection.speed` is a along the active axis, of either sign and not zero.
+//!
+//! The example compiles every combination of `solver::problem::COMBINATIONS`, and the `scheme`
+//! keys choose one (`solver::cli`, ADR-0035, point 2), spelt as `reference::combinations::TABLE`
+//! spells its components: the reconstruction `donor cell`, `PLM minmod`, `PLM van Leer` or
+//! `PLM MC`, the Riemann solver `LLF` or `HLLE`, and the integrator `forward Euler` with donor
+//! cell, or `SSP-RK2` or `SSP-RK3` with PLM. PLM takes `time.courant` up to ½, donor cell up to 1.
 
+use core::marker::PhantomData;
 use std::process::ExitCode;
 
 use base::index::CellIndex;
 use base::rows::{AxisExtent, RowPosition, VariableIndex};
-use kernels::advection::AdvectionParameters;
+use kernels::advection::{self as system, AdvectionParameters};
 use kernels::math;
 use mesh::block::{AxisGeometry, BlockMut};
-use solver::cli::{self, KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL};
+use solver::cli::{
+    self, Compiled, KEY_DIAGNOSTICS_INTERVAL, KEY_INTEGRATOR, KEY_OUTPUT_INTERVAL,
+    KEY_RECONSTRUCTION, KEY_RIEMANN_SOLVER, Offer,
+};
 use solver::config::{Config, Key, Kind};
-use solver::problem::{AdvectionDonorCellLlf, Problem};
+use solver::problem::{
+    AdvectionDonorCellHlle, AdvectionDonorCellLlf, AdvectionPlmMcHlleSspRk2,
+    AdvectionPlmMcHlleSspRk3, AdvectionPlmMcLlfSspRk2, AdvectionPlmMcLlfSspRk3,
+    AdvectionPlmMinmodHlleSspRk2, AdvectionPlmMinmodHlleSspRk3, AdvectionPlmMinmodLlfSspRk2,
+    AdvectionPlmMinmodLlfSspRk3, AdvectionPlmVanLeerHlleSspRk2, AdvectionPlmVanLeerHlleSspRk3,
+    AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, COMBINATIONS, Combination, Problem,
+};
 use solver::time_loop::{
     InitError, InitReason, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
     KEY_OUTPUT_DIRECTORY,
@@ -64,8 +85,8 @@ const KEY_PROFILE: Key = Key {
     meaning: "the initial profile, `smooth` or `pulse`",
 };
 
-/// The keys of the solver, of the command line, and of the problem.
-const SCHEMA: [Key; 11] = [
+/// The keys of the solver, of the command line, of the scheme, and of the problem.
+const SCHEMA: [Key; 14] = [
     KEY_CELLS_X,
     KEY_CELLS_Y,
     KEY_CELLS_Z,
@@ -75,6 +96,9 @@ const SCHEMA: [Key; 11] = [
     KEY_OUTPUT_DIRECTORY,
     KEY_OUTPUT_INTERVAL,
     KEY_DIAGNOSTICS_INTERVAL,
+    KEY_RECONSTRUCTION,
+    KEY_RIEMANN_SOLVER,
+    KEY_INTEGRATOR,
     KEY_SPEED,
     KEY_PROFILE,
 ];
@@ -103,9 +127,38 @@ enum Profile {
     Pulse,
 }
 
-/// Linear advection along the active axis, from the profile that the configuration chooses.
+/// Linear advection along the active axis with the combination `C`, from the profile that the
+/// configuration chooses.
 #[derive(Debug)]
-struct Advection;
+struct Advection<C>(PhantomData<C>);
+
+/// Every combination of `solver::problem::COMBINATIONS`, of which the configuration chooses one.
+#[derive(Debug)]
+struct Combinations;
+
+impl Compiled for Combinations {
+    const SCHEMA: &'static [Key] = &SCHEMA;
+
+    fn offer_each<O: Offer>(&self, offer: &mut O) {
+        // The offers below are one per entry of COMBINATIONS: a new entry needs one here too.
+        assert_eq!(COMBINATIONS.len(), 14, "the example offers every combination of the solver");
+        assert!(cli::schema_holds_scheme_keys(&SCHEMA), "the configuration chooses the scheme");
+        offer.offer(Advection::<AdvectionDonorCellLlf>(PhantomData));
+        offer.offer(Advection::<AdvectionDonorCellHlle>(PhantomData));
+        offer.offer(Advection::<AdvectionPlmMinmodLlfSspRk2>(PhantomData));
+        offer.offer(Advection::<AdvectionPlmMinmodLlfSspRk3>(PhantomData));
+        offer.offer(Advection::<AdvectionPlmMinmodHlleSspRk2>(PhantomData));
+        offer.offer(Advection::<AdvectionPlmMinmodHlleSspRk3>(PhantomData));
+        offer.offer(Advection::<AdvectionPlmVanLeerLlfSspRk2>(PhantomData));
+        offer.offer(Advection::<AdvectionPlmVanLeerLlfSspRk3>(PhantomData));
+        offer.offer(Advection::<AdvectionPlmVanLeerHlleSspRk2>(PhantomData));
+        offer.offer(Advection::<AdvectionPlmVanLeerHlleSspRk3>(PhantomData));
+        offer.offer(Advection::<AdvectionPlmMcLlfSspRk2>(PhantomData));
+        offer.offer(Advection::<AdvectionPlmMcLlfSspRk3>(PhantomData));
+        offer.offer(Advection::<AdvectionPlmMcHlleSspRk2>(PhantomData));
+        offer.offer(Advection::<AdvectionPlmMcHlleSspRk3>(PhantomData));
+    }
+}
 
 impl Profile {
     /// The average of the profile over `cell`, within [0, 1].
@@ -151,8 +204,8 @@ fn edges(axis: AxisGeometry, cell: u32) -> Edges {
     Edges { low, high }
 }
 
-impl Problem for Advection {
-    type Combination = AdvectionDonorCellLlf;
+impl<C: Combination<System = system::Advection>> Problem for Advection<C> {
+    type Combination = C;
     type Settings = Profile;
 
     const SCHEMA: &'static [Key] = &SCHEMA;
@@ -227,5 +280,5 @@ impl Problem for Advection {
 }
 
 fn main() -> ExitCode {
-    cli::main(Advection)
+    cli::main_compiled(Combinations)
 }

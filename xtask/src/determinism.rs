@@ -66,7 +66,14 @@ pub struct Problem {
 ///
 /// The pulse with a negative speed runs along x as well as y, so that a change confined to
 /// the pulse profile or a negative speed along x changes a hash too.
-pub const PROBLEMS: [Problem; 4] = [
+///
+/// The first four run M0's combination: donor cell, LLF and forward Euler. Then comes one
+/// problem per component that M0b adds, named after it: HLLE (with donor cell and forward
+/// Euler), PLM with the minmod, van Leer and MC limiters, and SSP-RK2 and SSP-RK3. PLM runs
+/// only under SSP-RK2 or SSP-RK3, and those only with PLM, so each of the five PLM problems
+/// covers more than its own component, at a Courant number up to PLM's limit of ½. The six
+/// M0b problems run six of the fourteen combinations, and with M0's, the set runs seven.
+pub const PROBLEMS: [Problem; 10] = [
     Problem {
         name: "advection-smooth-x",
         configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
@@ -74,6 +81,8 @@ pub const PROBLEMS: [Problem; 4] = [
                         [memory]\nbudget_bytes = 1048576\n\
                         [output]\ntime_interval = 0.25\n\
                         [diagnostics]\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"LLF\"\n\
+                        integrator = \"forward Euler\"\n\
                         [advection]\nspeed = 1.0\nprofile = \"smooth\"\n",
     },
     Problem {
@@ -83,6 +92,8 @@ pub const PROBLEMS: [Problem; 4] = [
                         [memory]\nbudget_bytes = 1048576\n\
                         [output]\ntime_interval = 0.2\n\
                         [diagnostics]\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"LLF\"\n\
+                        integrator = \"forward Euler\"\n\
                         [advection]\nspeed = -0.7\nprofile = \"pulse\"\n",
     },
     Problem {
@@ -92,6 +103,8 @@ pub const PROBLEMS: [Problem; 4] = [
                         [memory]\nbudget_bytes = 1048576\n\
                         [output]\ntime_interval = 0.1\n\
                         [diagnostics]\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"LLF\"\n\
+                        integrator = \"forward Euler\"\n\
                         [advection]\nspeed = 2.5\nprofile = \"smooth\"\n",
     },
     Problem {
@@ -101,7 +114,75 @@ pub const PROBLEMS: [Problem; 4] = [
                         [memory]\nbudget_bytes = 1048576\n\
                         [output]\ntime_interval = 0.125\n\
                         [diagnostics]\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"LLF\"\n\
+                        integrator = \"forward Euler\"\n\
                         [advection]\nspeed = -1.3\nprofile = \"pulse\"\n",
+    },
+    Problem {
+        name: "advection-hlle-pulse-x",
+        configuration: "[mesh]\ncells_x = 48\ncells_y = 1\ncells_z = 1\n\
+                        [time]\ncourant = 0.9\nend = 0.5\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output]\ntime_interval = 0.25\n\
+                        [diagnostics]\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"HLLE\"\n\
+                        integrator = \"forward Euler\"\n\
+                        [advection]\nspeed = -1.0\nprofile = \"pulse\"\n",
+    },
+    Problem {
+        name: "advection-plm-minmod-smooth-y",
+        configuration: "[mesh]\ncells_x = 1\ncells_y = 40\ncells_z = 1\n\
+                        [time]\ncourant = 0.5\nend = 0.5\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output]\ntime_interval = 0.25\n\
+                        [diagnostics]\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"PLM minmod\"\nriemann_solver = \"LLF\"\n\
+                        integrator = \"SSP-RK2\"\n\
+                        [advection]\nspeed = 1.0\nprofile = \"smooth\"\n",
+    },
+    Problem {
+        name: "advection-plm-van-leer-pulse-z",
+        configuration: "[mesh]\ncells_x = 1\ncells_y = 1\ncells_z = 50\n\
+                        [time]\ncourant = 0.45\nend = 0.4\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output]\ntime_interval = 0.2\n\
+                        [diagnostics]\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"PLM van Leer\"\nriemann_solver = \"HLLE\"\n\
+                        integrator = \"SSP-RK3\"\n\
+                        [advection]\nspeed = -0.8\nprofile = \"pulse\"\n",
+    },
+    Problem {
+        name: "advection-plm-mc-smooth-x",
+        configuration: "[mesh]\ncells_x = 32\ncells_y = 1\ncells_z = 1\n\
+                        [time]\ncourant = 0.4\nend = 0.5\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output]\ntime_interval = 0.25\n\
+                        [diagnostics]\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"PLM MC\"\nriemann_solver = \"LLF\"\n\
+                        integrator = \"SSP-RK3\"\n\
+                        [advection]\nspeed = 1.5\nprofile = \"smooth\"\n",
+    },
+    Problem {
+        name: "advection-ssp-rk-two-pulse-y",
+        configuration: "[mesh]\ncells_x = 1\ncells_y = 36\ncells_z = 1\n\
+                        [time]\ncourant = 0.5\nend = 0.6\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output]\ntime_interval = 0.3\n\
+                        [diagnostics]\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"PLM MC\"\nriemann_solver = \"HLLE\"\n\
+                        integrator = \"SSP-RK2\"\n\
+                        [advection]\nspeed = -1.2\nprofile = \"pulse\"\n",
+    },
+    Problem {
+        name: "advection-ssp-rk-three-smooth-z",
+        configuration: "[mesh]\ncells_x = 1\ncells_y = 1\ncells_z = 30\n\
+                        [time]\ncourant = 0.35\nend = 0.3\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output]\ntime_interval = 0.1\n\
+                        [diagnostics]\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"PLM minmod\"\nriemann_solver = \"HLLE\"\n\
+                        integrator = \"SSP-RK3\"\n\
+                        [advection]\nspeed = 2.0\nprofile = \"smooth\"\n",
     },
 ];
 
@@ -1094,5 +1175,55 @@ mod tests {
         assert_eq!(names.len(), PROBLEMS.len(), "each problem has a name of its own");
         let directory = |problem: &Problem| problem.configuration.contains("directory");
         assert!(!PROBLEMS.iter().any(directory), "no problem sets the output directory");
+    }
+
+    /// The keys of the `scheme` table, in its order.
+    const SCHEME_KEYS: [&str; 3] = ["reconstruction", "riemann_solver", "integrator"];
+
+    /// The components that the `scheme` table of `problem` chooses, in the order of
+    /// [`SCHEME_KEYS`].
+    fn scheme_of(problem: &Problem) -> [&'static str; 3] {
+        let (_, table) = problem.configuration.split_once("[scheme]\n").expect("a scheme table");
+        SCHEME_KEYS.map(|key| {
+            let value = table.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix(" = "));
+            let quoted = value.unwrap_or_else(|| panic!("{}: the scheme sets {key}", problem.name));
+            let text = quoted.strip_prefix('"').and_then(|rest| rest.strip_suffix('"'));
+            text.unwrap_or_else(|| panic!("{}: {key} is a string", problem.name))
+        })
+    }
+
+    // Goal: the canonical set runs every component that M0b adds, each in a problem named after
+    // it, so that the determinism hash covers them all; and every other problem runs M0's
+    // combination, as its line in the hashes file was written for. Method: read the `scheme`
+    // table of each problem.
+    #[test]
+    fn the_canonical_set_covers_every_m0b_component() {
+        let m0b_components = [
+            ("riemann_solver", "HLLE", "hlle"),
+            ("reconstruction", "PLM minmod", "plm-minmod"),
+            ("reconstruction", "PLM van Leer", "plm-van-leer"),
+            ("reconstruction", "PLM MC", "plm-mc"),
+            ("integrator", "SSP-RK2", "ssp-rk-two"),
+            ("integrator", "SSP-RK3", "ssp-rk-three"),
+        ];
+        for (key, component, word) in m0b_components {
+            let position = SCHEME_KEYS.iter().position(|known| *known == key).expect("a key");
+            let named = PROBLEMS.iter().filter(|problem| {
+                let runs = scheme_of(problem).get(position) == Some(&component);
+                runs && problem.name.starts_with(&format!("advection-{word}-"))
+            });
+            assert_eq!(named.count(), 1, "one problem is named after {component} and runs it");
+        }
+        let is_m0b = |problem: &&Problem| {
+            let prefix = |word: &str| format!("advection-{word}-");
+            m0b_components.iter().any(|(_, _, word)| problem.name.starts_with(&prefix(word)))
+        };
+        let m0b_count = PROBLEMS.iter().filter(is_m0b).count();
+        assert_eq!(m0b_count, m0b_components.len(), "one problem per M0b component");
+        let m0_scheme = ["donor cell", "LLF", "forward Euler"];
+        for problem in PROBLEMS.iter().filter(|problem| !is_m0b(problem)) {
+            assert_eq!(scheme_of(problem), m0_scheme, "{} runs M0's combination", problem.name);
+        }
+        assert!(m0b_count < PROBLEMS.len(), "M0's combination keeps problems of its own");
     }
 }
