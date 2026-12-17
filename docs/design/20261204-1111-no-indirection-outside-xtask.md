@@ -42,10 +42,9 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
    apply to them. Integration tests below a `tests/` directory are covered, and so is the file
    of an out-of-line `#[cfg(test)] mod tests;`: a test module is exempt only when it is inline.
 4. **Exceptions are per function, in one table:** `INDIRECTION_EXCEPTIONS` in
-   `xtask/src/tidy/rust_source.rs`. A row names a file, a function name, the `#[cfg]` predicate of
-   each excused variant of that function, and its reason. It excuses only function items at the
-   top of the file, of its name, with a listed predicate (whitespace aside); two of one name and
-   one predicate do not compile. A row excuses the whole signature and body of its functions,
+   `xtask/src/tidy/rust_source.rs`. A row names a file, a function name, how many functions of
+   that name in the file hold an excused indirection (more than one only for the `#[cfg]`
+   variants of one function), and its reason. A row excuses the whole signature and body of its functions,
    not only the part that the other crate's API requires. Not excused: an item declared inside
    an excused function, such as a `static` table, and the raw tokens inside it (a macro
    invocation's, which may declare items as `thread_local!` does, and an attribute's
@@ -53,27 +52,26 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
    another crate hands over or asks for the indirection, so no generic or enum can replace it.
    Each row is listed below; a new row needs a policy ADR that amends this one.
 
-   | File | Function | Variants | Reason |
+   | File | Function | Count | Reason |
    |---|---|---|---|
-   | `apps/taskui/src/headless.rs` | `text_system` | `target_os = "linux"` and `not(target_os = "linux")` | gpui's headless platform takes its text system as `Arc<dyn PlatformTextSystem>`, and `gpui_platform::current_platform(..).text_system()` returns one |
+   | `apps/taskui/src/headless.rs` | `text_system` | 2 (one per `#[cfg]` variant) | gpui's headless platform takes its text system as `Arc<dyn PlatformTextSystem>`, and `gpui_platform::current_platform(..).text_system()` returns one |
 
-5. **A row that does not match the file is reported:** a new function of the same name with an
-   indirection is not excused, and a listed variant that holds no indirection is reported, so a
-   fix that removes an indirection also corrects or removes the row.
+5. **A row whose count does not match the file is reported:** a new function of the same name
+   with an indirection is not excused unseen, and a fix that removes an indirection also
+   corrects or removes the row.
 
 ## Enforcement
 
 - Points 1 to 5: tidy's rule `kernel-indirection` (`xtask/src/tidy/rust_source.rs`), with its
   fixtures and unit tests. It reads the syntax tree and, where `syn` leaves raw tokens, the
   tokens of each macro and the arguments of each list attribute (`#[name(..)]`): there a
-  `dyn`, an `fn` directly followed by `(`, and an `fn` followed by a `$` metavariable,
-  unless an identifier and then `(` or `<` follow, as in a function item `fn $name(..)`. It
-  runs on every `.rs` file that tidy walks, so a new crate is covered as soon as it exists
-  below `crates/`, `apps/`, `lints/` or a new directory. Besides the known limits under
-  Consequences, only what points 2 to 4 name leaves the rule: a path below `xtask/` or
-  `lints/ui/`, an inline `#[cfg(test)]` module, and the functions of a row of
-  `INDIRECTION_EXCEPTIONS`. The rule keeps the id `kernel-indirection`, because the required
-  `ratchet` check names rules by id (ADR-0022).
+  `dyn`, and an `fn` directly followed by `(`. It runs on every
+  `.rs` file that tidy walks, so a new crate is covered as soon as it exists below `crates/`,
+  `apps/`, `lints/` or a new directory. Besides the known limits under Consequences, only what
+  points 2 to 4 name leaves the rule: a path below `xtask/` or `lints/ui/`, an inline
+  `#[cfg(test)]` module, and the functions of a row of `INDIRECTION_EXCEPTIONS`. The rule keeps
+  the id `kernel-indirection`, because the required `ratchet` check names rules by id
+  (ADR-0022).
 - Point 4, that a new row comes with an ADR: review. The table is in `xtask/`, so a change to it
   waits for a code owner or the reviewer app (ADR-0022).
 - A unit test checks that every row's file exists, so a row cannot outlive its file unseen.
@@ -102,15 +100,16 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
   a crate below one of those is not checked. The walk follows symbolic links, so a link below
   `xtask/` or `lints/ui/` to a file that no other path reaches would leave that file unchecked;
   no such link exists.
-- **Known limit of the rule itself:** it reads source text, while `nami_recursion` sees the
-  code after macro expansion (the type-checked HIR, and MIR for drops). A `dyn` or a function
-  pointer that a derive, an attribute macro or another crate's macro emits into a nami crate is
-  in no file the rule reads, so the gap stays open for such generated code. On 2026-12-17 the
-  only such code in the libraries of `crates/*` and `task-model` was core's `#[derive(Debug)]`,
-  which emits a `&[&dyn Debug]` for a struct of more than five fields (6 of them), and none
-  emitted a function pointer type; a lint on the expanded code is filed as #973.
-- **Known limit in macro tokens:** an `fn` that a macro takes as a metavariable of its own, as
-  in `$kw $args` called with `fn`, is not seen.
+- **Known limits of the rule itself,** filed together as #422:
+  - It reads source text, while `nami_recursion` sees the code after macro expansion (the
+    type-checked HIR, and MIR for drops). A `dyn` or a function pointer that
+    a derive, an attribute macro or another crate's macro emits into a nami crate is in no file
+    the rule reads, so the gap stays open for such generated code.
+  - In macro tokens it sees an `fn` only when `(` follows directly. An `fn` whose parameter
+    list is a metavariable, such as `fn $args -> $ret` in a `macro_rules!` body, is not seen.
+  - The count check counts functions, so one change that removes the indirection from one
+    excused function and adds it to a new function of the same name keeps the count, and the
+    new function is excused. That takes two edits in one change; review catches it.
 
 ## Alternatives considered
 

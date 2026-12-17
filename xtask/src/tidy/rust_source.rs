@@ -56,7 +56,7 @@ struct IndirectionException {
     /// at the top of the file, of the row's name, whose predicate is listed here is excused, and
     /// each listed variant must hold an indirection in its own signature or body; any other
     /// count is reported. Two top-level functions of one name and one predicate do not compile,
-    /// so a new function of the same name is never excused unseen.
+    /// so a new function of the same name is never excused unseen (ADR-20261217-0625).
     variants: &'static [&'static str],
     /// Why the indirection cannot be replaced by a generic or an enum.
     reason: &'static str,
@@ -593,16 +593,18 @@ fn token_indirections(sequence: &[TokenTree]) -> Vec<(Span, &'static str)> {
 }
 
 /// True if `rest`, the tokens after `fn $` in a macro's tokens, are a function item's name and
-/// the start of its generics or parameters: an identifier followed by `<` or `(`, as in
-/// `fn $name(x: f64)`. Anything else, such as `fn $args -> f64` or `fn $($ty),*`, may be a
-/// function pointer type whose parameter list is a metavariable (ADR-20261204-1111).
+/// the start of its generics or parameters, or a matcher's fragment: an identifier followed by
+/// `<`, `(` or `:`, as in `fn $name(x: f64)` or a matcher's `(fn $name:ident)`. Anything
+/// else, such as `fn $args -> f64` or `fn $($ty),*`, may be a function pointer type whose
+/// parameter list is a metavariable (ADR-20261217-0625). So is `fn $name $params`, a function
+/// item whose parameter list is a metavariable, which is reported too: a known limit.
 fn names_function_item(rest: &[TokenTree]) -> bool {
     let [TokenTree::Ident(_), next, ..] = rest else {
         return false;
     };
     match next {
         TokenTree::Group(group) => group.delimiter() == proc_macro2::Delimiter::Parenthesis,
-        TokenTree::Punct(punct) => punct.as_char() == '<',
+        TokenTree::Punct(punct) => matches!(punct.as_char(), '<' | ':'),
         TokenTree::Ident(_) | TokenTree::Literal(_) => false,
     }
 }
@@ -617,6 +619,9 @@ fn excusable_functions(path: &Path, file: &syn::File) -> Vec<proc_macro2::LineCo
     if rows.is_empty() {
         return excusable;
     }
+    for row in &rows {
+        assert!(!row.variants.is_empty(), "the row for {} lists a variant", row.function);
+    }
     for item in &file.items {
         let syn::Item::Fn(function) = item else {
             continue;
@@ -630,7 +635,6 @@ fn excusable_functions(path: &Path, file: &syn::File) -> Vec<proc_macro2::LineCo
             excusable.push(function.sig.ident.span().start());
         }
     }
-    assert!(excusable.len() <= file.items.len(), "at most one entry per item");
     excusable
 }
 
@@ -652,9 +656,7 @@ fn configuration_predicate(attributes: &[Attribute]) -> String {
 
 /// `text` with every whitespace character removed.
 fn without_whitespace(text: &str) -> String {
-    let stripped: String = text.chars().filter(|character| !character.is_whitespace()).collect();
-    assert!(stripped.len() <= text.len(), "removing characters shortens the text");
-    stripped
+    text.chars().filter(|character| !character.is_whitespace()).collect()
 }
 
 /// Reports every row of [`INDIRECTION_EXCEPTIONS`] for the visitor's file with a listed variant
@@ -672,7 +674,7 @@ fn miscounted_indirection_exceptions(visitor: &Visitor<'_>) -> Vec<Violation> {
                 "the exception for `{}` in INDIRECTION_EXCEPTIONS (xtask/src/tidy/rust_source.rs) \
                  is for {} top-level function variant(s) with a `dyn` trait object or a function \
                  pointer, but {found} of them hold one; correct the row's variants, or remove \
-                 the row after a fix (ADR-20261204-1111)",
+                 the row after a fix (ADR-20261204-1111, ADR-20261217-0625)",
                 row.function,
                 row.variants.len()
             );
@@ -3755,8 +3757,8 @@ mod tests {
     }
 
     // Goal: in macro tokens, an `fn` followed by a metavariable is a function pointer type,
-    // unless the metavariable names a function item: it is followed by `(` or `<`
-    // (ADR-20261204-1111).
+    // unless the metavariable names a function item or is a matcher's fragment: it is followed
+    // by `(`, `<` or `:` (ADR-20261217-0625).
     #[test]
     fn kernel_indirection_reads_metavariable_parameters() {
         let other_than_macros = |text: &str| -> Vec<&'static str> {
@@ -3768,6 +3770,8 @@ mod tests {
             "macro_rules! m { ($args:tt, $ret:ty) => { type F = fn $args -> $ret; } }",
             "macro_rules! m { ($($t:ty),*) => { type F = fn $($t),*; } }",
             "macro_rules! m { ($args:tt) => { struct S { f: fn $args } } }",
+            // A known limit: a function item whose parameter list is a metavariable.
+            "macro_rules! m { ($name:ident, $params:tt) => { fn $name $params {} } }",
         ];
         for text in reported {
             assert_eq!(other_than_macros(text), ["kernel-indirection"], "{text}");
@@ -3776,6 +3780,7 @@ mod tests {
             "macro_rules! m { ($name:ident) => { fn $name(x: f64) -> f64 { x } } }",
             "macro_rules! m { ($name:ident) => { fn $name<T>(x: T) -> T { x } } }",
             "macro_rules! m { ($name:ident) => { pub fn $name() {} } }",
+            "macro_rules! m { (fn $name:ident) => {}; (fn $args:tt) => {} }",
         ];
         for text in silent {
             assert_eq!(other_than_macros(text), NONE, "{text}");
