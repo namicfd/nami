@@ -13,8 +13,8 @@
 ## Context
 
 The nightly cargo-gamma shards fail on any mutant that survives (ADR-20261204-1926, point 7).
-Some survivors are equivalent, and ADR-20261215-1734 answers them with a reasoned
-`gamma::skip`, which counts in the suppression budget (points 2 and 3). Its point 4 lets four
+Some survivors are equivalent, and ADR-20261215-1734 (points 2 and 3) answers them with a
+reasoned `gamma::skip`, which counts in the suppression budget (ADR-20261204-1926, point 10). Its point 4 lets four
 named pull requests raise the budget by exactly the skips they add. Every later survivor fix
 needs the same raise, and so a code owner's confirmation on each pull request, though the
 ruling is the same each time.
@@ -51,7 +51,7 @@ other raise red, and say so in an ADR.
   other rise, and every rise of another kind, fails `expect-listed` and `expect-budget` there
   as before. The pull request's own tidy still holds the total and the rows equal to the
   tree's suppressions. Tests: `foreign_gate_accepts_a_gamma_rise_of_the_new_reasoned_directives`
-  in `xtask/src/tidy.rs`. The rule takes effect for pull requests opened after it is on
+  in `xtask/src/tidy.rs`. The rule applies to every `base gate` run after it is on
   `main`, since the gate runs `main`'s tidy.
 - Point 1, what the pull request is: review. The check accepts an exact rise in any pull
   request, and cannot tell a survivor fix from another; the AI review checks that the skips
@@ -82,6 +82,6 @@ other raise red, and say so in an ADR.
 
 ## Evidence
 
-- ADR-20261215-1734, point 4, and the four pull requests it names: each raise was exactly its
-  listed skips.
+- ADR-20261215-1734, point 4: the raises merged under it were each exactly their listed skips,
+  98 to 102 in #812, 102 to 104 in #883 (for #818) and 104 to 106 in #894 (for #819).
 - The maintainer's request through the Chief of Staff on 2026-12-17, red-tape item B.
