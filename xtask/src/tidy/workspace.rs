@@ -677,15 +677,16 @@ pub(crate) fn accepted_gamma_rises(
         if kind != GAMMA || rise == 0 {
             continue;
         }
+        assert!(rise <= count, "a rise is some of the file's directives");
         let is_listed = head_rows.get(key).is_some_and(|row| row.allowed == count);
-        let gained =
-            reasoned_gammas(root, file)?.saturating_sub(reasoned_gammas(policy_root, file)?);
+        let reasoned = reasoned_gammas(root, file)?;
+        assert!(reasoned <= count, "the reasoned directives are some of those listed");
+        let gained = reasoned.saturating_sub(reasoned_gammas(policy_root, file)?);
+        assert!(gained <= reasoned, "a file gains at most the reasoned directives it holds");
         if is_listed && gained == rise {
-            let previous = accepted.insert(key.clone(), rise);
-            assert!(previous.is_none(), "each file and kind is listed once");
+            let _: Option<u32> = accepted.insert(key.clone(), rise);
         }
     }
-    assert!(accepted.keys().all(|(_, kind)| kind == GAMMA), "only `gamma` rows rise");
     Ok(accepted)
 }
 
@@ -700,7 +701,6 @@ fn reasoned_gammas(tree: &Path, file: &Path) -> io::Result<u32> {
     };
     let directives = gamma_directives(&Lexed::lex(&text));
     let reasoned = directives.iter().filter(|directive| directive.has_reason).count();
-    assert!(reasoned <= directives.len(), "the reasoned directives are some of them");
     Ok(u32::try_from(reasoned).expect("a file has fewer than 2^32 directives"))
 }
 
