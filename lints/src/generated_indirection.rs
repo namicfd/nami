@@ -6,7 +6,8 @@
 //! source text, macro tokens included, but not what a macro expands to: a derive, an attribute
 //! macro or another crate's macro can write such a type into a crate where no file holds it.
 //! This lint reads the HIR after expansion and reports each `dyn` type (`TyKind::TraitObject`)
-//! and function pointer type (`TyKind::FnPtr`) whose span comes from a macro's expansion. A type
+//! and function pointer type (`TyKind::FnPtr`) whose span comes from a macro's expansion, at the
+//! outermost macro call written in the crate's source, naming the innermost macro. A type
 //! whose span is in the crate's own source, also when it is a macro's argument, is not reported:
 //! it is tidy's.
 //!
@@ -80,9 +81,9 @@ pub fn check_ty(context: &LateContext<'_>, lint: &'static Lint, written_type: &T
     let call_site = written_type.span.source_callsite();
     assert!(
         !call_site.from_expansion(),
-        "the report points at a call of `{name}` written in the crate's own source"
+        "the report of `{name}` points at a macro call written in the crate's own source"
     );
-    assert!(!call_site.is_dummy(), "the report points at a real call of `{name}`");
+    assert!(!call_site.is_dummy(), "the report of `{name}` points at a real macro call");
     span_lint(
         context,
         lint,
