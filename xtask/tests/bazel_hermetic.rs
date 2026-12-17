@@ -1833,6 +1833,7 @@ fn base_programs(directory: &Path) -> PathBuf {
 /// open for writing: under libtest, a thread that forks meanwhile hands the descriptor to its
 /// child until that child's `exec`, and running a program written so then fails with "Text file
 /// busy".
+/// `contents` goes to `sh` as one argument, which Linux caps at 128 KiB.
 #[cfg(target_os = "linux")]
 fn write(path: &Path, contents: &str, mode: u32) {
     let parent = path.parent().expect("a file below the scratch directory");
@@ -1841,7 +1842,7 @@ fn write(path: &Path, contents: &str, mode: u32) {
         .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", contents])
         .arg(path)
         .status()
-        .expect("sh runs");
+        .expect("sh runs, given a text under 128 KiB, Linux's cap on one argument");
     assert!(status.success(), "sh writes {}: {status}", path.display());
     let file = fs::File::open(path).expect("the scratch file opens");
     file.set_modified(modified()).expect("the modification time can be set");

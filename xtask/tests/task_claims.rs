@@ -154,13 +154,14 @@ fn racing_claims_have_one_winner() {
 /// process never holds the file open for writing: under libtest, a thread that forks meanwhile
 /// hands the descriptor to its child until that child's `exec`, and running the script then
 /// fails with "Text file busy".
+/// The text goes to `sh` as one argument, which Linux caps at 128 KiB.
 fn write_script(path: &Path, script: &str) {
     let text = format!("#!/bin/sh\n{script}\n");
     let status = Command::new("/bin/sh")
         .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", &text])
         .arg(path)
         .status()
-        .expect("sh runs");
+        .expect("sh runs, given a text under 128 KiB, Linux's cap on one argument");
     assert!(status.success(), "sh writes the script {}: {status}", path.display());
     // By path: this opens no descriptor.
     fs::set_permissions(path, Permissions::from_mode(0o755)).expect("the script is executable");
