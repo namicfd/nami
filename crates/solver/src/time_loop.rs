@@ -1822,11 +1822,14 @@ mod tests {
     // Goal: a value that a step makes non-finite from finite data stops the run in the kernels'
     // assertions, in `release-checked` too: the face between two cells of `f64::MAX` has the
     // flux ½ (MAX + MAX) = ∞, and LLF's assertion that its flux is finite fires where the flux
-    // is produced, before the step ends. No clamp hides it. The test needs debug assertions,
-    // which `dev` and `release-checked` have: under plain `release` the update's assertion on
-    // the fluxes it reads fires instead, with another message, and the test fails.
+    // is produced, before the step ends. No clamp hides it. Under plain `release`, which has no
+    // debug assertions, LLF's check is off and the update's assertion on the fluxes it reads,
+    // which stays on in every build, fires instead. The time loop has no backstop of its own
+    // after a step's stages, so the test pins, by its message, that this assertion stays a
+    // release `assert!`.
     #[test]
-    #[should_panic(expected = "the LLF flux must be finite")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "the LLF flux must be finite"))]
+    #[cfg_attr(not(debug_assertions), should_panic(expected = "the face fluxes must be finite"))]
     fn a_value_that_overflows_in_a_step_stops_the_run() {
         let run =
             Run { direction: Direction::AlongX, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };

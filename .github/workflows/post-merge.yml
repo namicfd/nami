@@ -38,9 +38,9 @@ env:
 jobs:
   # Cross-platform: the same gate on Apple Silicon, and the determinism hash, which compares
   # this platform's output bits with Linux's (ADR-0005).
-  # `just check-full` builds gpui twice, for the tests and for `release-checked`, and GitHub's
-  # macOS runners differ about 2.5 times in speed: it took from 12 to over 19 minutes. The job
-  # blocks nothing, so it has room to spare.
+  # `just check-full` builds gpui three times, for the tests, for `release-checked` and for
+  # `release`, and GitHub's macOS runners differ about 2.5 times in speed: with the first two
+  # builds it took from 12 to over 19 minutes. The job blocks nothing, so it has room to spare.
   # On `main`, one job runs and at most one waits, across pushes, the nightly run and dispatches:
   # a newer run cancels the waiting job, never the running one (ADR-20261204-1032). One job per
   # push would leave many, on busy days, without one of GitHub's scarce macOS arm64 runners. A
@@ -49,7 +49,7 @@ jobs:
   # While `NAMI_BAZEL_RUNNER` is set, it runs `bazel/check-full.sh` instead, and is the only
   # writer of the macOS Bazel cache (ADR-20261205-1214, option A); unset, it runs cargo
   # (point 1 there). A cold Bazel run fetches the toolchains and builds every crate and gpui
-  # twice: its timeout allows for that.
+  # three times: its timeout allows for that.
   macos:
     name: gate (macOS arm64)
     runs-on: macos-latest
@@ -60,7 +60,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # It restores the most recent macOS build cache, `taskui (macos)`'s, and saves none: its
-      # own, several GB with both builds, would not fit in the repository's 10 GB beside the
+      # own, several GB with all three builds, would not fit in the repository's 10 GB beside the
       # others.
       - if: vars.NAMI_BAZEL_RUNNER == ''
         uses: ./.github/actions/setup

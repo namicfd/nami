@@ -255,6 +255,10 @@ crate.annotation(
 )
 crate.from_specs(
     name = "dylint_driver_crates",
+    # The driver's own Cargo.lock pins its transitive crates: without it, every evaluation of
+    # the extension, such as after an edit to the workspace's Cargo.lock, resolves them afresh
+    # from crates.io and may move them. It changes only with the specs above.
+    cargo_lockfile = "//bazel/dylint:Cargo.lock",
     host_tools = "@nami_host_tools",
     supported_platform_triples = SUPPORTED_TRIPLES,
 )

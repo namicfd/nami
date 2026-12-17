@@ -508,6 +508,8 @@ mod tests {
     // Goal: bounds that understate the signal speed are rejected (checked builds). With states 3
     // and 1 at speed 2, `signal_speed_max` gives the bounds 6 and 2, so LLF's speed 4 bounds the
     // right state and not the left one (TIGER_STYLE.md, Physical admissibility).
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the LLF speed must bound the left state's signal speed")]
     fn a_speed_below_the_bound_is_rejected() {
@@ -521,6 +523,8 @@ mod tests {
 
     // Goal: the same check on the right state (checked builds). With states 1 and 3 at speed 2,
     // the bounds are 2 and 6, so LLF's speed 4 bounds the left state and not the right one.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the LLF speed must bound the right state's signal speed")]
     fn a_speed_below_the_right_bound_is_rejected() {
@@ -624,6 +628,8 @@ mod tests {
 
     // Goal: bounds in the wrong order are rejected, as `SignalSpeeds` asks of a solver
     // (checked builds).
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the fan's bounds must be ordered")]
     fn inverted_bounds_are_rejected() {
@@ -637,8 +643,14 @@ mod tests {
 
     // Goal: an infinite bound is rejected at the face (checked builds). It would pass both
     // checks against the states' bounds, and LLF would then return NaN or an infinite flux.
+    // Without debug assertions the check is off (ADR-0004), and `math::max`'s assertion that
+    // its arguments are finite, which always runs, fires instead.
     #[test]
-    #[should_panic(expected = "the fan's upper bound must be finite")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "the fan's upper bound must be finite"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "max's second argument must be finite")
+    )]
     fn an_infinite_bound_is_rejected() {
         let speeds = SignalSpeeds { lower: -2.0, upper: f64::INFINITY };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
@@ -648,9 +660,13 @@ mod tests {
     // Goal: a NaN bound is rejected at the face with a message that names it (checked builds).
     // Without the check the ordering check would still fire, but with a message about the
     // order. A build without debug checks still panics, in `math::max`, whose assertion that its
-    // arguments are finite always runs.
+    // arguments are finite always runs; the check itself is off there (ADR-0004).
     #[test]
-    #[should_panic(expected = "the fan's lower bound must be finite")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "the fan's lower bound must be finite"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "max's first argument must be finite")
+    )]
     fn a_nan_bound_is_rejected() {
         let speeds = SignalSpeeds { lower: f64::NAN, upper: 3.0 };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
@@ -661,8 +677,14 @@ mod tests {
     // builds). An infinite lower bound passes the ordering check and both checks against the
     // states' bounds, so a check that rejects only NaN would let LLF return NaN or an infinite
     // flux.
+    // Without debug assertions the check is off (ADR-0004), and `math::max`'s assertion that
+    // its arguments are finite, which always runs, fires instead.
     #[test]
-    #[should_panic(expected = "the fan's lower bound must be finite")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "the fan's lower bound must be finite"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "max's first argument must be finite")
+    )]
     fn an_infinite_lower_bound_is_rejected() {
         let speeds = SignalSpeeds { lower: f64::NEG_INFINITY, upper: 3.0 };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
@@ -672,8 +694,14 @@ mod tests {
     // Goal: the upper bound's check rejects NaN too, not only infinity (checked builds). With a
     // check that rejects only infinity, a NaN upper bound would fail the ordering check instead,
     // with a message about the order.
+    // Without debug assertions the check is off (ADR-0004), and `math::max`'s assertion that
+    // its arguments are finite, which always runs, fires instead.
     #[test]
-    #[should_panic(expected = "the fan's upper bound must be finite")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "the fan's upper bound must be finite"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "max's second argument must be finite")
+    )]
     fn a_nan_upper_bound_is_rejected() {
         let speeds = SignalSpeeds { lower: -2.0, upper: f64::NAN };
         let flux = misreported_flux(Face { left: 1.0, right: 1.0 }, 2.0, speeds);
@@ -683,6 +711,8 @@ mod tests {
     // Goal: a flux that overflows from finite states is rejected where it is produced, the
     // solver's side of the pair with the update's check on the fluxes it reads (checked builds).
     // Both states are `f64::MAX` at speed 1, so each physical flux is finite and their sum is ∞.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the LLF flux must be finite")]
     fn an_overflowing_flux_is_rejected() {
@@ -887,6 +917,8 @@ mod tests {
     // Goal: the per-face check on the left state names it (checked builds), on the states of
     // the first wrong case above without the slack: their bounds are 6 and 2, and the fan
     // [−4, 4] reaches only the right one. The check fires before those on the ranges.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the HLLE bounds must bound the left state's signal speed")]
     fn understated_hlle_bounds_on_the_left_are_rejected() {
@@ -896,6 +928,8 @@ mod tests {
     }
 
     // Goal: the same check on the right state (checked builds).
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the HLLE bounds must bound the right state's signal speed")]
     fn understated_hlle_bounds_on_the_right_are_rejected() {
@@ -976,6 +1010,8 @@ mod tests {
 
     // Goal: the per-face check of the fan's lower bound against the left state's range names it
     // (checked builds), with the data of the first case of `NARROW`, through LLF.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the fan's lower bound must be at or below the left state's range")]
     fn a_lower_bound_above_the_left_range_is_rejected() {
@@ -986,6 +1022,8 @@ mod tests {
 
     // Goal: the same check against the right state's range (checked builds), with the data of
     // the second case of `NARROW`, through HLLE.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the fan's lower bound must be at or below the right state's range")]
     fn a_lower_bound_above_the_right_range_is_rejected() {
@@ -1022,6 +1060,8 @@ mod tests {
 
     // Goal: the per-face check that the left state's range is ordered names it (checked
     // builds), with the data of the left case above, through LLF.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the left state's signal range must be ordered")]
     fn an_inverted_left_range_is_rejected() {
@@ -1035,6 +1075,8 @@ mod tests {
 
     // Goal: the same check on the right state's range (checked builds), with the data of the
     // right case above, through HLLE.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the right state's signal range must be ordered")]
     fn an_inverted_right_range_is_rejected() {
@@ -1047,6 +1089,8 @@ mod tests {
 
     // Goal: the per-face check of the fan's upper bound against the left state's range names it
     // (checked builds), with the data of the third case of `NARROW`, through HLLE.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the fan's upper bound must be at or above the left state's range")]
     fn an_upper_bound_below_the_left_range_is_rejected() {
@@ -1057,6 +1101,8 @@ mod tests {
 
     // Goal: the same check against the right state's range (checked builds), with the data of
     // the last case of `NARROW`, through LLF.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the fan's upper bound must be at or above the right state's range")]
     fn an_upper_bound_below_the_right_range_is_rejected() {

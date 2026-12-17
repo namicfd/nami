@@ -36,6 +36,7 @@ mod style_guide;
 mod text;
 mod tokens;
 pub(crate) mod unmutated;
+mod use_tree;
 mod workspace;
 
 use std::path::{Path, PathBuf};
@@ -505,7 +506,8 @@ fn is_registry_bound(rule: &str) -> bool {
 
 /// [`Part::Sources`]: the source rules on every walked file, then the `#[expect]` budget and
 /// its rows (`expect-listed`), read from `policy_root` if given, each crate's assertion density,
-/// and `MODULE.bazel.lock`'s digests.
+/// `MODULE.bazel.lock`'s digests, and `callbacks-last-imported`, which reads a crate's type
+/// aliases across its files.
 fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
     let paths = files_below(root, Path::new(""))?;
     let mut tally = workspace::Tally::new();
@@ -515,6 +517,7 @@ fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Viol
     violations.extend(workspace::check_expect_budget(budget_root, tally.suppression_count)?);
     violations.extend(workspace::check_expect_listed(budget_root, &tally.listed)?);
     violations.extend(workspace::check_bazel_lockfile(root)?);
+    violations.extend(naming::imported_callbacks(root, &paths)?);
     Ok(violations)
 }
 
@@ -1087,7 +1090,10 @@ mod tests {
         let executable = fs::Permissions::from_mode(0o755);
         fs::set_permissions(scratch.root().join("xtask/run.sh"), executable).unwrap();
         scratch.write("xtask/Cargo.toml", "[package]\nname = \"xtask\"\n");
-        scratch.write("xtask/src/main.rs", "fn main() {}\n");
+        // A callback behind an alias of another file, which `callbacks-last-imported` reports.
+        let run = "mod hook;\nfn main() {}\nfn run(callback: hook::Hook, count: u32) {}\n";
+        scratch.write("xtask/src/main.rs", run);
+        scratch.write("xtask/src/hook.rs", "pub type Hook = fn();\n");
         scratch.write("xtask/src/stray.rs", "fn a() {}\n");
         scratch
     }
@@ -1165,7 +1171,7 @@ mod tests {
                     "file-size",
                     "text-bytes"
                 ])
-                .chain(["executable", "orphan-module"])
+                .chain(["executable", "callbacks-last-imported", "orphan-module"])
                 .collect::<Vec<_>>()
         );
         assert_eq!(violations[0].path, Path::new(".claude/agents/c.rs"));

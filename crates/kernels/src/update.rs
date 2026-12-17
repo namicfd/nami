@@ -550,6 +550,8 @@ mod tests {
     }
 
     // Goal: an infinite face area is refused before it multiplies a flux.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "a face area must be finite")]
     fn an_infinite_face_area_is_rejected() {
@@ -560,6 +562,8 @@ mod tests {
 
     // Goal: in the default `flux_change`, a time step that underflows to zero over a huge volume,
     // which would make the sweep a silent no-op, is refused. `Given` keeps the default.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "Δt/V must be positive")]
     fn an_underflowing_time_step_over_volume_is_rejected() {
@@ -570,6 +574,8 @@ mod tests {
 
     // Goal: in the default `flux_change`, a time step that overflows when divided by a tiny
     // volume is refused, not turned into infinite states.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "Δt/V must be finite")]
     fn an_overflowing_time_step_over_volume_is_rejected() {
@@ -580,6 +586,8 @@ mod tests {
 
     // Goal: as `an_underflowing_time_step_over_volume_is_rejected`, in Cartesian's own
     // `flux_change`: Δt/Δx that underflows to zero is refused.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "Δt/Δx must be positive")]
     fn an_underflowing_cartesian_time_step_over_spacing_is_rejected() {
@@ -590,6 +598,8 @@ mod tests {
 
     // Goal: as `an_overflowing_time_step_over_volume_is_rejected`, in Cartesian's own
     // `flux_change`: Δt/Δx that overflows is refused.
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "Δt/Δx must be finite")]
     fn an_overflowing_cartesian_time_step_over_spacing_is_rejected() {

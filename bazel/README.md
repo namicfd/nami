@@ -45,7 +45,7 @@ Each `just` check recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just tidy` | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
 | `just test` | `bazel test //...` |
 | `just test-checked` | `bazel test //... --config=release-checked` |
-| `cargo test --release` | `bazel test //... --config=release` |
+| `just test-release` | `bazel test //... --config=release` |
 | `just dylint` | `bazel build --config=dylint -- //... -//apps/...` |
 | `just deny` | `bazel test //:deny_workspace //:deny_apps` |
 | `just bare-metal` | `bazel build //bazel:bare_metal` (also in `//...`) |
@@ -263,10 +263,9 @@ release configs. crate_universe unifies features across the workspace, as
 changes no code.
 
 `crates/kernels/tests/determinism.rs` pins the bits of the kernels' results on fixed inputs. The
-gates run it under cargo and Bazel in the dev and release-checked profiles. No gate runs the
-release profile: run it by hand, with `bazel test //crates/kernels/... --config=release` and
-`cargo test --release`. If it fails under one build only, a flag or feature differs, so
-compare `cargo build -vv` with `bazel aquery 'mnemonic("Rustc", ...)'`.
+gates run it under cargo and Bazel in the dev, release-checked and release profiles. If it
+fails under one build only, a flag or feature differs, so compare `cargo build -vv` with
+`bazel aquery 'mnemonic("Rustc", ...)'`.
 
 ## The ratchet
 
@@ -425,7 +424,7 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | Bazel modules | `MODULE.bazel`, `MODULE.bazel.lock` | the `bazel_dep` version; the build updates the lock |
 | Rust toolchains | `MODULE.bazel` (`versions`, `RUST_SHA256S`) | the version, and `static.rust-lang.org/dist/<archive>.sha256` for each archive rules_rust's table lacks; a wrong sha256 fails the fetch |
 | Crates | `Cargo.lock`, then `MODULE.bazel.lock` | `cargo update`; the next build updates the lock |
-| dylint driver | `MODULE.bazel` (`crate.spec`), `bazel/dylint/out_dir/extra_symbols.rs` | the versions, then regenerate the file: build once with the annotation's `gen_build_script = "off"` removed and copy `OUT_DIR/extra_symbols.rs` |
+| dylint driver | `MODULE.bazel` (`crate.spec`), `bazel/dylint/Cargo.lock`, `bazel/dylint/out_dir/extra_symbols.rs` | the versions; the lock pins the driver's transitive crates, and `bazel/bazel.sh build --nobuild //...` rewrites it to the new specs, moving only the crates they need: commit it with `MODULE.bazel.lock`, which records its SHA-256 (`bazel-lockfile-fresh` fails otherwise). To move other transitive crates, write the lock from a scratch directory: a `[workspace]` package `direct-cargo-bazel-deps` 0.0.1 whose dependencies are the specs, `cargo generate-lockfile` (or `cargo update -p <crate> --precise <version>` from the old lock), and copy its `Cargo.lock`. Then regenerate the file: build once with the annotation's `gen_build_script = "off"` removed and copy `OUT_DIR/extra_symbols.rs` |
 | cargo-deny | `MODULE.bazel` (`cargo_deny`, `cargo_deny_macos`) | each release URL and its `.sha256`, the version `.github/actions/setup` installs |
 | rustup | `MODULE.bazel` (`rustup`, `rustup_macos`) | the version in each URL, and the `rustup-init.sha256` beside it |
 | The tests' rustup toolchains | `MODULE.bazel` (`rustup_toolchains`, `rustup_toolchains_macos`) | follow the Rust toolchains above; a component archive that replaces rules_rust's programs (today 1.100.0's rustfmt) needs its version and its sha256 in `RUST_SHA256S` |

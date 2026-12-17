@@ -213,6 +213,8 @@ mod tests {
     }
 
     // Goal: a NaN state fails in its signal range (checked builds).
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the advected scalar must be finite")]
     fn nan_state_is_rejected_by_the_signal_range() {
@@ -250,6 +252,8 @@ mod tests {
     }
 
     // Goal: a NaN state fails in the flux, not three kernels later (checked builds).
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the advected scalar must be finite")]
     fn nan_state_is_rejected_by_the_flux() {
@@ -261,6 +265,8 @@ mod tests {
     }
 
     // Goal: a flux that overflows from finite inputs fails in the flux (checked builds).
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the advection flux must be finite")]
     fn overflowing_flux_is_rejected() {
@@ -271,6 +277,8 @@ mod tests {
 
     // Goal: a NaN in a transverse component of the velocity fails in the conversion to
     // primitive variables, which sees every component, not only the normal one (checked builds).
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the advection velocity must be finite")]
     fn nan_transverse_velocity_is_rejected_by_the_conversion_to_primitive() {
@@ -281,6 +289,8 @@ mod tests {
 
     // Goal: a NaN in a transverse component of the velocity fails in the conversion to
     // conserved variables, which sees every component, not only the normal one (checked builds).
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the advection velocity must be finite")]
     fn nan_transverse_velocity_is_rejected_by_the_conversion_to_conserved() {
@@ -290,6 +300,8 @@ mod tests {
     }
 
     // Goal: a NaN velocity fails in the bound on the signal speed (checked builds).
+    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "the advection velocity must be finite")]
     fn nan_velocity_is_rejected_by_the_speed_bound() {

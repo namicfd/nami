@@ -1444,12 +1444,14 @@ fn test_commands_are_found_in_every_spelling() {
     assert_eq!(keys, expected, "every spelling, and nothing else");
 }
 
-// Goal: the recipes that run the workspace's tests are read from the justfile: `test` and
-// `test-checked`, which run cargo's tests, and `check` and `check-full`, which depend on them.
+// Goal: the recipes that run the workspace's tests are read from the justfile: `test`,
+// `test-checked` and `test-release`, which run cargo's tests, and `check` and `check-full`,
+// which depend on them.
 #[test]
 fn the_test_recipes_are_read_from_the_justfile() {
     let recipes = test_recipes(&read("justfile"));
-    assert_eq!(recipes, ["check", "check-full", "test", "test-checked"], "the test recipes");
+    let expected = ["check", "check-full", "test", "test-checked", "test-release"];
+    assert_eq!(recipes, expected, "the test recipes");
 }
 
 // Goal: a recipe whose line calls cargo after just's `@` or `-` prefix runs the tests, and so

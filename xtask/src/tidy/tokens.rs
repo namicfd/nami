@@ -6,7 +6,8 @@
 //! which `rust_source` checks, keeps its readers here: of a macro's tokens, and of an output's
 //! type through the file's type aliases, by path. `callbacks-last` reads a parameter's type
 //! through the aliases that the same collector finds, test modules included, by its own walk in
-//! [`super::naming`].
+//! [`super::naming`], and `callbacks-last-imported` through those that each file of a crate
+//! exports to the others ([`Aliases::exported`]).
 //!
 //! Token trees nest. Every walk over tokens here uses an explicit work list with a bound and no
 //! recursion, because the no-recursion lint also checks `xtask` (ADR-0006). The walks over a
@@ -79,8 +80,9 @@ use super::Violation;
 /// Upper bound on the rounds of these walks, so that each ends. In [`sequences`], one round
 /// reads the stream, one each token group in it, and one finds none left. In the
 /// `visit_item_use` of [`AliasFinder`] and of [`Dictation`], a round reads one part of a `use`
-/// item's tree; in [`unrolled_repetitions`], a token, a repetition or the end of a group.
-const TOKEN_GROUPS_MAX: u32 = 4_000_000;
+/// item's tree, as in [`super::use_tree::use_names`]; in [`unrolled_repetitions`], a token, a
+/// repetition or the end of a group.
+pub(super) const TOKEN_GROUPS_MAX: u32 = 4_000_000;
 
 /// Every token sequence in `stream`: the stream itself and the content of every group inside
 /// it, at any depth. Tokens that are neighbours in the source are neighbours in one sequence.
@@ -1807,35 +1809,7 @@ impl<'ast> Visit<'ast> for AliasFinder<'ast> {
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         // A path with a leading `::` leaves the crate: it leads nowhere, but takes its name.
         let leaves = node.leading_colon.is_some();
-        let mut pending = vec![(Vec::new(), &node.tree)];
-        // Each tree pushed is a part of the item's tree, which has fewer parts than tokens.
-        for _ in 0..TOKEN_GROUPS_MAX {
-            let Some((prefix, tree)) = pending.pop() else {
-                break;
-            };
-            let (local, target) = match tree {
-                syn::UseTree::Path(step) => {
-                    let inner = [prefix, vec![step.ident.to_string()]].concat();
-                    pending.push((inner, &*step.tree));
-                    continue;
-                }
-                syn::UseTree::Group(group) => {
-                    pending.extend(group.items.iter().map(|item| (prefix.clone(), item)));
-                    continue;
-                }
-                syn::UseTree::Name(name) if name.ident == "self" => {
-                    (prefix.last().cloned(), prefix)
-                }
-                syn::UseTree::Name(name) => {
-                    let named = name.ident.to_string();
-                    (Some(named.clone()), [prefix, vec![named]].concat())
-                }
-                syn::UseTree::Rename(renamed) => {
-                    let target = [prefix, vec![renamed.ident.to_string()]].concat();
-                    (Some(renamed.rename.to_string()), target)
-                }
-                syn::UseTree::Glob(_) => (None, prefix),
-            };
+        for (local, target) in super::use_tree::use_names(&node.tree) {
             let module = self.module.clone();
             self.aliases.globbed |= local.is_none();
             self.aliases.used.extend(local.clone());
@@ -1843,7 +1817,6 @@ impl<'ast> Visit<'ast> for AliasFinder<'ast> {
                 self.aliases.imports.push(Import { module, local, target });
             }
         }
-        assert!(pending.is_empty(), "every part of a `use` item is read");
     }
 
     fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
@@ -1918,6 +1891,44 @@ impl AliasFinder<'_> {
         let path = [self.module.as_slice(), &[ident.to_string()]].concat().join("::");
         assert!(!path.is_empty(), "an item has a name");
         _ = self.aliases.items.insert(path);
+    }
+}
+
+impl<'ast> Aliases<'ast> {
+    /// The file's aliases that nothing else in the file can take the name of, as
+    /// [`Aliases::exact`] reads them where they are declared, each with its path inside the
+    /// file. `callbacks-last-imported` reads them from the other files of the crate.
+    pub(super) fn exported(&self) -> Vec<(Vec<String>, &Alias<'ast>)> {
+        let mut exported = Vec::new();
+        for (key, alias) in &self.by_path {
+            let path: Vec<String> = key.split("::").map(str::to_owned).collect();
+            if self.exact(&alias.module, &path).is_some() {
+                exported.push((path, alias));
+            }
+        }
+        let named =
+            |(path, alias): &(Vec<String>, &Alias<'_>)| path.len() == alias.module.len() + 1;
+        assert!(exported.iter().all(named), "an alias's path is its module's and its name");
+        exported
+    }
+
+    /// True if a path written in `reading`, the modules around it inside the file, may be read
+    /// through the file's `use` items and modules, as far as the file shows: it holds no glob
+    /// `use` and no `mod` item with an attribute other than a doc comment, outside its test
+    /// modules; `reading` lies in no test module; and no module around `reading` is one where
+    /// a macro may declare an item ([`Aliases::macro_modules`]).
+    pub(super) fn reads_imports(&self, reading: &[String]) -> bool {
+        let in_test = self.test_modules.iter().any(|test| reading.starts_with(test));
+        let in_macro = self.macro_modules.iter().any(|outer| reading.starts_with(outer));
+        assert!(self.test_modules.iter().all(|test| !test.is_empty()), "a test module is named");
+        !self.globbed && !self.module_attributes && !in_test && !in_macro
+    }
+
+    /// True if the file declares a struct, enum, union, trait, module or `extern crate` name at
+    /// `path`, inside the file.
+    pub(super) fn declares(&self, path: &[String]) -> bool {
+        assert!(!path.is_empty(), "an item has a name");
+        self.items.contains(&path.join("::"))
     }
 }
 
@@ -2081,7 +2092,7 @@ impl<'ast> Visit<'ast> for Dictation {
 
 /// True if `attributes` are exactly `#[cfg(test)]` and doc comments, as on a test module,
 /// whose items code outside it can name only in a build with tests.
-fn is_test_module(attributes: &[syn::Attribute]) -> bool {
+pub(super) fn is_test_module(attributes: &[syn::Attribute]) -> bool {
     let mut others = attributes.iter().filter(|attribute| !attribute.path().is_ident("doc"));
     let only = others.next().is_some_and(|attribute| {
         matches!(&attribute.meta, syn::Meta::List(list)
@@ -2091,7 +2102,7 @@ fn is_test_module(attributes: &[syn::Attribute]) -> bool {
 }
 
 /// True if `attributes` hold a `cfg` or a `cfg_attr`, under which another item may take a name.
-fn is_gated(attributes: &[syn::Attribute]) -> bool {
+pub(super) fn is_gated(attributes: &[syn::Attribute]) -> bool {
     let gates = |attribute: &syn::Attribute| {
         let path = attribute.path();
         path.is_ident("cfg") || path.is_ident("cfg_attr")
