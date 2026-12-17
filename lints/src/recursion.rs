@@ -148,8 +148,11 @@
 //!   drops nothing that the lint sees, and a type that holds itself through a `Box<dyn Any>` or
 //!   another `dyn Trait` is not reported. Tidy bans `dyn` everywhere except in `xtask`,
 //!   `#[cfg(test)]` modules, the UI cases in `lints/ui/` and a table of excused functions
-//!   (ADR-20261204-1111), so the gap is open in those, and in code that a derive, an attribute
-//!   macro or another crate's macro generates, which tidy does not see (that ADR's known limits).
+//!   (ADR-20261204-1111), so the gap is open in those. In code that a macro generates, which tidy
+//!   does not see, `nami_generated_indirection` reports `dyn` (ADR-20261217-0631), so the gap stays
+//!   open there in what that lint exempts (the crates `xtask` and `agent_token`, `#[cfg(test)]`
+//!   items, and what core's and std's built-in derives and `format_args!` write), in crates that
+//!   dylint does not run on, such as `apps/taskui`, and in what that lint's known gaps list.
 //! - A type that holds itself only in some instantiation, as `struct Node<F: Family> { next:
 //!   F::Next }` does as `Node<Boxed>` when `Boxed`'s `Next` is `Option<Box<Node<Boxed>>>`, is
 //!   reported only where that instance names no generic parameter and a struct or enum of this
