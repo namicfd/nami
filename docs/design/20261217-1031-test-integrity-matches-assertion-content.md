@@ -51,11 +51,15 @@ label.
    passes, a removed or changed one fails, and an added one is free. This replaces point 7's
    "removes an assertion from a test that still exists" in ADR-0033. The float literals of a
    moved assertion's condition arguments move with it: point 7's check that a test keeps its
-   float literals no longer looks for them in the test that the assertion left, as a multiset,
-   so any other copy of such a float there, and every float outside the moved assertions,
-   still counts. A float inside the arguments of an assertion nested in another belongs to the
-   nested one only, so each float of a test counts once. An assertion moved to another test is
-   one that a head assertion of another test matches, where its own test's head copy does not.
+   float literals does not look for them in the test that the assertion left, as a multiset,
+   where that test's head holds no assertion that its base lacks, so any other copy of such a
+   float there, and every float outside the moved assertions, still counts. A test that gains
+   an assertion keeps all its base floats to account for, so an assertion replaced in place,
+   such as `err() < 1e-12` loosened to `err() < 1e-6` while a copy of the old one stands in
+   another test, still needs the label. A float inside the arguments of an assertion nested in
+   another belongs to the nested one only, so each float of a test counts once. An assertion
+   moved to another test is one that a head assertion of another test matches, where its own
+   test's head copy does not.
 2. **The message does not count.** The condition arguments are the first of `assert!` and
    `debug_assert!`; the first two of `assert_eq!`, `assert_ne!`, `debug_assert_eq!` and
    `debug_assert_ne!`; and for any other assertion macro, such as `approx`'s
@@ -114,7 +118,8 @@ left, and `compare` leaves out a new test's own gates. These tests in
 - `assertion_messages_are_not_matched`: a reworded, added or dropped message passes; a changed
   condition, `max_relative =` or generic argument fails.
 - `moved_tolerance_assertions_pass`: `assert!(err() < 1e-12, ..)` moved to a kept or a new test
-  passes; deleted, or moved while another copy of `1e-12` in the test it left changes, it fails.
+  passes; deleted, moved while another copy of `1e-12` in the test it left changes, or replaced
+  in place by `1e-6` while a copy of the old one stands in another test, it fails.
 - `should_panic_expected_changes_keep_assertions`: an `expected` added or lengthened keeps a
   `should_panic` test's assertions; a shortened or removed one fails.
 
@@ -129,7 +134,7 @@ passes without the label.
   `violation.message.contains("correct the row's count")` and the removed
   `functions_with_indirection` field would still need the label.
 - A tolerance assertion, such as `assert!(err < 1e-12, ..)`, may move with its float: the float
-  check no longer looks for it in the test it left.
+  check does not look for it in the test it left, unless that test gains an assertion.
 - A kept `should_panic` test keeps its assertions when its `expected` is added or lengthened,
   as ADR-20261202-2046, point 2, allows.
 - A kept test that swaps one assertion for another now fails, which the count missed.
