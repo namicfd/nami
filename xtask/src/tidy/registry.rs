@@ -387,9 +387,10 @@ pub const RULES: &[Rule] = &[
                  ones, so the dylint lints, clippy and the tests would see the code behind a \
                  feature on one gate only, or on none. The rule has no exception: a crate \
                  that needs a feature, such as `fabric` with `infiniband`, which CI and the \
-                 tests build without (ADR-0040, point 4), needs this rule changed first, by an \
-                 exception or by gates that build the feature, an edit to rule code that the \
-                 code owner approves. Also reported: a dependency named `optional`, and a \
+                 tests build without (ADR-0040, point 4), needs this rule changed first, and the \
+                 code owner decides: an exception narrows the rule, a loosening that needs a \
+                 policy ADR (ADR-0022, point 8), and gates that build the feature change \
+                 `bazel/`, a protected path. Also reported: a dependency named `optional`, and a \
                  comment that reads like `a, optional = 1` on a line inside a multi-line array \
                  or inline table, where a comment is read as keys. Not seen: a key spelled \
                  with an escape. A line inside a multi-line string is text and not read.",

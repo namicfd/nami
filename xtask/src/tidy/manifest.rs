@@ -1252,9 +1252,9 @@ pub(crate) fn check_features(relative: &Path, text: &str) -> Vec<Violation> {
                            lints, clippy and the tests would see the code behind it on one \
                            gate only, or on none. Do without it. A crate that needs one, such \
                            as `fabric` with `infiniband` (ADR-0040), needs this rule changed \
-                           first, by an exception or by \
-                           gates that build the feature: an edit to rule code, which the code \
-                           owner approves (ADR-20261204-1031)";
+                           first, and the code owner decides: an exception narrows it, a \
+                           loosening that needs a policy ADR (ADR-0022, point 8), and gates \
+                           that build the feature change `bazel/`, a protected path";
             violations.push(Violation::new(relative, line_number, "cargo-feature", message));
         }
     }
