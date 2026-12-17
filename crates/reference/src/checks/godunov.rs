@@ -32,6 +32,15 @@ pub(crate) enum Defect {
     /// ū − λ (F₊ − F₋): equal in exact arithmetic, rounded differently, so its run of the
     /// negated mirror image is not the negated mirror image of its run.
     SignDependent,
+    /// Takes the flux F(`u_L`, `u_R`) = (`u_L` − `u_R`)(8 + (`u_L` + `u_R`))/16 in place of
+    /// Godunov's ([`antisymmetric_flux`]). Swapping the states negates it, so its run of the
+    /// reflected data is its run reflected, bit for bit: it reflects without negating, which
+    /// Burgers' mirror check must fail, since −u(1 − x, t) is the mirror solution. The flux is
+    /// conservative but not consistent with Burgers' (F(u, u) = 0): no consistent flux commutes
+    /// with plain reflection, which would need f(u) = −f(u). Its update adds
+    /// g(ūᵢ₊₁) − 2g(ūᵢ) + g(ūᵢ₋₁) times Δt / Δx with g(u) = (u² + 8u)/16, a nonlinear diffusion
+    /// where ū > −4, as in every run here.
+    ReflectsWithoutNegating,
     /// Reports the wave-speed bound max |ū| / 2 and otherwise steps correctly.
     SpeedUnderestimated,
     /// Steps at twice the problem's Courant number, ν = 0.9 for 0.45, still monotone.
@@ -79,6 +88,14 @@ pub(crate) struct SignDependent;
 
 impl Flaw for SignDependent {
     const DEFECT: Defect = Defect::SignDependent;
+}
+
+/// Marks [`Defect::ReflectsWithoutNegating`].
+#[derive(Debug)]
+pub(crate) struct ReflectsWithoutNegating;
+
+impl Flaw for ReflectsWithoutNegating {
+    const DEFECT: Defect = Defect::ReflectsWithoutNegating;
 }
 
 /// Marks [`Defect::SpeedUnderestimated`].
@@ -144,6 +161,8 @@ enum FaceFlux {
     Exact,
     /// LLF's with its speed negated ([`Defect::AntiDiffusive`]).
     AntiDiffusive,
+    /// The antisymmetric flux of [`Defect::ReflectsWithoutNegating`].
+    Antisymmetric,
 }
 
 /// Marks [`Defect::NonConservative`].
@@ -185,6 +204,7 @@ impl<F: Flaw> BurgersScheme for Godunov<F> {
             Defect::ShortStep => 8.0 / 9.0 * problem.courant(),
             Defect::Sound
             | Defect::SignDependent
+            | Defect::ReflectsWithoutNegating
             | Defect::SpeedUnderestimated
             | Defect::StaleSpeed
             | Defect::CountsTwice
@@ -223,7 +243,13 @@ impl<F: Flaw> BurgersScheme for Godunov<F> {
         let step = if last { remaining } else { full };
         let anti_diffusive =
             F::DEFECT == Defect::AntiDiffusive || (F::DEFECT == Defect::LateAntiDiffusive && last);
-        let flux = if anti_diffusive { FaceFlux::AntiDiffusive } else { FaceFlux::Exact };
+        let flux = if F::DEFECT == Defect::ReflectsWithoutNegating {
+            FaceFlux::Antisymmetric
+        } else if anti_diffusive {
+            FaceFlux::AntiDiffusive
+        } else {
+            FaceFlux::Exact
+        };
         self.update(step * cells, flux);
         self.time = if last { time } else { self.time + step };
         self.steps += if F::DEFECT == Defect::CountsTwice { 2 } else { 1 };
@@ -272,6 +298,7 @@ impl<F: Flaw> Godunov<F> {
                     f64::midpoint(half_square(left), half_square(right))
                         + (right - left) * (0.5 * speed)
                 }
+                FaceFlux::Antisymmetric => antisymmetric_flux(Face { left, right }),
             };
         }
         for cell in 0..cells {
@@ -310,6 +337,21 @@ fn half_square(value: f64) -> f64 {
     assert!(value.is_finite(), "a flux is taken of a finite state, not {value}");
     let flux = 0.5 * (value * value);
     assert!(flux >= 0.0, "½ u² is not negative");
+    flux
+}
+
+/// The flux of [`Defect::ReflectsWithoutNegating`], (`u_L` − `u_R`)(8 + (`u_L` + `u_R`))/16.
+///
+/// Swapping the states negates it bit for bit, but for the sign of a zero flux: `u_R` − `u_L`
+/// is −(`u_L` − `u_R`) exactly, the sum does not depend on the order of its terms, and each
+/// rounding is symmetric under negation. A zero flux's sign can change only the sign of a zero
+/// difference of fluxes, and that only an average that is −0.
+fn antisymmetric_flux(face: Face) -> f64 {
+    let Face { left, right } = face;
+    assert!(left.is_finite(), "a flux is taken of a finite state, not {left}");
+    assert!(right.is_finite(), "a flux is taken of a finite state, not {right}");
+    let flux = 0.0625 * (left - right) * (8.0 + (left + right));
+    assert!(flux.is_finite(), "the antisymmetric flux of finite states is finite, not {flux}");
     flux
 }
 

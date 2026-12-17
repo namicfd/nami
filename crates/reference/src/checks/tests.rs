@@ -473,31 +473,54 @@ fn godunov_burgers_passes_every_generic_check_of_its_properties() {
     passed.assert_passed();
 }
 
-// Goal: Burgers' mirror check negates as well as reflects, so that a scheme whose run of the
-// negated mirror image is not its run negated and reflected, bitwise, fails it (symmetry tier;
-// the M1 plan, Numerics). Method: Godunov's method written ū − λ F₊ + λ F₋ where ū < 0 fails
-// mirror symmetry and nothing else. And the correct Godunov run from the smooth data reflected
-// without negation is not the forward run reflected, since −u(1 − x, t), not u(1 − x, t), solves
-// Burgers' equation, so a check that only reflected would fail the correct scheme.
+// Goal: a scheme that reflects without negating fails Burgers' mirror check, which negates as
+// well as reflects (symmetry tier; the M1 plan, Controls). Method: the scheme with the
+// antisymmetric flux (u_L − u_R)(8 + (u_L + u_R))/16 runs the Riemann data 2 | −1 reflected to
+// −1 | 2 to its forward run reflected, bit for bit, so a check that only reflected would pass it;
+// it fails mirror symmetry and nothing else. And Godunov's run from the reflected data is not its
+// forward run reflected, since −u(1 − x, t), not u(1 − x, t), solves Burgers' equation, so a
+// check that only reflected would fail the correct scheme.
 #[test]
 fn a_burgers_mirror_without_negation_fails() {
+    let reflects = reflects_bitwise::<godunov::ReflectsWithoutNegating>();
+    assert!(reflects, "the antisymmetric flux's run of reflected data is its run reflected");
+    let failed = burgers_report::<godunov::ReflectsWithoutNegating>();
+    assert_failed(&failed, &[Check::MirrorSymmetry]);
+    let godunov = reflects_bitwise::<godunov::Sound>();
+    assert!(!godunov, "a reflection without negation is not a Burgers run's mirror image");
+}
+
+// Goal: Burgers' mirror check is bitwise, so a rounding asymmetry between the signs of ū fails
+// it (symmetry tier; the M1 plan, Numerics). Method: Godunov's method written ū − λ F₊ + λ F₋
+// where ū < 0, and ū − λ (F₊ − F₋) elsewhere, fails mirror symmetry and nothing else.
+#[test]
+fn a_burgers_mirror_asymmetric_rounding_fails() {
     assert_failed(&burgers_report::<godunov::SignDependent>(), &[Check::MirrorSymmetry]);
-    let forward_initial = burgers_smooth(32);
+}
+
+/// Whether the run of Godunov's method with defect `F` from the Riemann data 2 | −1 at N = 32
+/// reflected, not negated, to −1 | 2 is its forward run reflected, bit for bit. The smooth data
+/// would not do: its averages at N = 32 are their own mirror image, bit for bit.
+fn reflects_bitwise<F: godunov::Flaw>() -> bool {
+    let forward_initial = riemann(32, (2.0, -1.0));
     let reflected_initial = forward_initial.mirrored();
+    let differ = (forward_initial.averages().iter().zip(reflected_initial.averages()))
+        .any(|(average, mirror)| average.to_bits() != mirror.to_bits());
+    assert!(differ, "the reflected data differ from the forward data");
     let courant = Courant(COURANT_NUMBER);
     let check = Check::MirrorSymmetry;
     let runs = [&forward_initial, &reflected_initial].map(|start| {
         let problem = BurgersProblem::new(Axis::AlongX, courant, start);
-        run::<Stepped<Godunov<godunov::Sound>>>(&problem, BURGERS_END_TIME, check, "smooth")
-            .expect("Godunov's runs are finite")
+        run::<Stepped<Godunov<F>>>(&problem, BURGERS_END_TIME, check, "riemann 2 | -1")
+            .expect("the runs from the Riemann data are finite")
     });
     let [forward, reflected] = runs;
-    let matches = forward
+    assert_eq!(forward.averages.len(), reflected.averages.len(), "both runs keep the cells");
+    forward
         .averages
         .iter()
         .zip(reflected.averages.iter().rev())
-        .all(|(average, mirror)| average.to_bits() == mirror.to_bits());
-    assert!(!matches, "a reflection without negation is not a Burgers run's mirror image");
+        .all(|(average, mirror)| average.to_bits() == mirror.to_bits())
 }
 
 // Goal: a wave-speed bound below the largest |ū| of the state a step starts from fails the bound
