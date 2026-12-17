@@ -2,10 +2,10 @@
 
 - Date: 2026-12-17
 - Deciders: maintainer
-- Amends: ADR-20261216-1622 (Decision 1, 2, 4 and 5, and its Enforcement), ADR-20261203-1937
-  (Decision 1, as ADR-20261216-1622 reads it, and its Enforcement), ADR-20261217-0324 (point 3
-  and its Enforcement), ADR-20261209-2357 (points 1 and 3, and its Context's account of
-  `results label`)
+- Amends: ADR-20261216-1622 (its Summary, Decision 1, 2, 4 and 5, and its Enforcement),
+  ADR-20261203-1937 (Decision 1, as ADR-20261216-1622 reads it, and its Enforcement),
+  ADR-20261217-0324 (its Summary, point 3, its Enforcement and its first Consequence),
+  ADR-20261209-2357 (its Summary, points 1 and 3, and its Context's account of `results label`)
 - Summary: `ci`'s job `results label` labels a pull request `changes-results`, and
   `cargo xtask review` holds the reviewer app's approval of it whatever its labels, only when it
   changes, removes or renames a hash line that `main`'s `crates/solver/determinism.txt` has,
@@ -61,18 +61,25 @@ maintainer; everything else stays as strict as it was.
    (Decision 4) as "changes results (ADR-20261217-1026, point 1)". In ADR-20261203-1937,
    Decision 1, as ADR-20261216-1622 reads it, read "whose diff changes the determinism hashes"
    the same way.
-5. **The Enforcement and Context passages.** ADR-20261216-1622, Enforcement: read "hold a pull
-   request whose changed files name the hashes file as their path or as the path they were
-   renamed from" as "hold a pull request whose changed files change results by point 1".
-   ADR-20261217-0324, Enforcement: read "Point 3: the `results label` job in
-   `.github/workflows/ci.yml`, unchanged" as "Point 3: the `results label` job, as
-   ADR-20261217-1026 changes it". ADR-20261209-2357, Context: its account that the job labels
-   "when that file changed" describes the job before this ADR; it now labels by point 2.
 4. **The label still holds.** A pull request labelled `changes-results`, by the job or by hand,
    is held as before (ADR-20261203-1937). ADR-20261216-1622, point 5, now reads: a label on a
    pull request that does not change results by point 1 can be removed by hand, and the next
    review then approves; that is a deliberate act against the check, so a note
    (ADR-20261202-1638).
+5. **The Enforcement, Context and Summary passages.** ADR-20261216-1622, Enforcement: read
+   "hold a pull request whose changed files name the hashes file as their path or as the path
+   they were renamed from" as "hold a pull request whose changed files change results by point 1".
+   ADR-20261217-0324, Enforcement: read "Point 3: the `results label` job in
+   `.github/workflows/ci.yml`, unchanged" as "Point 3: the `results label` job, as
+   ADR-20261217-1026 changes it". ADR-20261209-2357, Context: its account that the job labels
+   "when that file changed" describes the job before this ADR; it now labels by point 2.
+   The Summaries still state the old rule: read ADR-20261217-0324's "though the `results label`
+   job still labels the pull request `changes-results`" as "and the `results label` job no
+   longer labels it (ADR-20261217-1026)", and its first Consequence's "and still waits for a
+   human through `changes-results`" as "and needs no label (ADR-20261217-1026)".
+   In ADR-20261209-2357's Summary, read "changes `crates/solver/determinism.txt`" as "changes
+   results (ADR-20261217-1026, point 1)", and in ADR-20261216-1622's, read "changes or renames
+   away `crates/solver/determinism.txt`" the same way.
 
 ## Enforcement
 

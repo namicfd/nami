@@ -411,7 +411,10 @@ fn lost_and_gained(file: &ChangedFile, pick: fn(&str) -> bool) -> (bool, bool) {
             side.push(line);
         }
     }
-    assert!(removed.len().saturating_add(added.len()) <= patch.len(), "lines of the patch");
+    assert!(
+        removed.len().saturating_add(added.len()) <= patch.lines().count(),
+        "lines of the patch"
+    );
     let lost = removed.iter().any(|line| !added.contains(line));
     let gained = added.iter().any(|line| !removed.contains(line));
     (lost, gained)

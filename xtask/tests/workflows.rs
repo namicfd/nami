@@ -675,9 +675,10 @@ fn labels(file: &str, text: Option<&str>) -> bool {
     assert!(chmod.expect("chmod starts").success(), "the fake gh is made executable");
     let caller = env::var_os("PATH").expect("the test runs with a PATH");
     let path = env::join_paths([bin].into_iter().chain(env::split_paths(&caller)));
+    // A step without `shell:`, as this one, runs as `bash -e {0}` on GitHub's Linux runners.
     let mut bash = process::Command::new("bash");
     let _: &mut process::Command = bash
-        .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", &label_script()])
+        .args(["-e", "-c", &label_script()])
         .current_dir(&checkout)
         .env("PATH", path.expect("the PATH can be joined"))
         .env("PR_HEAD_SHA", head.trim())
