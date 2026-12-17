@@ -884,10 +884,11 @@ pub const RULES: &[Rule] = &[
                  `$(/usr/bin/git)`), a command word joined to other characters \
                  (`/usr/bin/git;`) or a command after an `env` option with an argument \
                  (`env -u HOME /usr/bin/git`), nor a script handed to a shell through a \
-                 variable or a function (`shell(script)` that runs `sh -c`), nor a checked-in \
-                 shell file that a test runs. The base list is a copy of the list that \
-                 `HERMETIC_BASE` in `bazel/hermetic.sh` gives for both systems, and a test in \
-                 `xtask/tests/bazel_hermetic.rs` fails when the two differ.",
+                 variable or a function (`shell(script)` that runs `sh -c`). A checked-in \
+                 shell file that a test runs is read by `shell-host-program`. The base list is \
+                 a copy of the list that `HERMETIC_BASE` in `bazel/hermetic.sh` gives for \
+                 both systems, and a test in `xtask/tests/bazel_hermetic.rs` fails when the two \
+                 differ.",
         reference: "ADR-20261207-0215",
     },
     Rule {
@@ -1146,6 +1147,33 @@ pub const RULES: &[Rule] = &[
                  one line inside an inline table, `\"\"\"..\"\"\"`, that holds a lone quote is \
                  misread, with the keys after it.",
         reference: "ADR-0001",
+    },
+    Rule {
+        identifier: "shell-host-program",
+        kind: RuleKind::Source,
+        summary: "No checked-in shell file names a program by its path, outside the base of \
+                  `bazel/hermetic.sh`: a crate test that runs it under Bazel has an empty \
+                  `PATH`, which does not stop `/usr/bin/git`.",
+        detail: "Reads every file that tidy walks, other than a Rust file, that is named `*.sh` \
+                 or `*.bash`, or whose text starts with `#!`, those below `bazel/` included, \
+                 since xtask's tests run its wrappers (`xtask/tests/bazel_hermetic.rs`). A link \
+                 that points nowhere, a FIFO or a socket is not read. Reported: the command \
+                 words of each line given by an absolute path, as `host-program` reads a script \
+                 literal: the `#!` line's interpreter (`#!/usr/bin/python3`), and each line's \
+                 command after any `NAME=value` words and an `exec`, without quotes around it \
+                 (`GIT_TRACE=1 /usr/bin/git`, `exec \"/usr/bin/git\"`), with the command that \
+                 an `env` runs (`/usr/bin/env /usr/bin/git`), if its segments are not empty \
+                 and hold only letters, digits and `._+-@`. Allowed: the base programs that \
+                 `HERMETIC_BASE` lists for both systems, in `/bin`, `/usr/bin` or their `sbin` \
+                 (`/bin/sh`, `/usr/bin/env`). A comment line names none, since its command word \
+                 is `#`. Known limits, the same as `host-program`'s in a script: a command \
+                 after another on its line (`cd a && /usr/bin/git`, `$(/usr/bin/git)`), a \
+                 command word joined to other characters (`/usr/bin/git;`), a command after an \
+                 `env` option with an argument (`env -u HOME /usr/bin/git`), and a path built \
+                 at run time (`\"$prefix/git\"`) are not seen. Nor is a shell file in a \
+                 directory that the walk skips, such as `xtask/fixtures/`, where a test's own \
+                 checked-in script would go unread.",
+        reference: "ADR-20261207-0215",
     },
     Rule {
         identifier: "snapshot-draft",
