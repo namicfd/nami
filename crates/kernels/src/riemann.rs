@@ -291,8 +291,8 @@ mod tests {
     /// Linear advection whose bounds on the fan are whatever its parameters report, so that a
     /// test can hand LLF bounds that are wrong. A state's signal speed is (a·n) u, as if the
     /// wave's speed scaled with the state: its range is that point, and its bound |a·n| |u|.
-    /// Both grow with the state, and the range takes its sign, so that a test can make only one
-    /// side's bound fail, or only one end of one side's range.
+    /// The bound grows with |u|, and the range has the sign of (a·n) u, so that a test can make
+    /// only one side's bound fail, or only one end of one side's range.
     #[derive(Clone, Copy, Debug)]
     struct Misreported;
 
