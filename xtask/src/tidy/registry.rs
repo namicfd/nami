@@ -807,7 +807,8 @@ pub const RULES: &[Rule] = &[
                  blocks `{..}`, and by the rule of its `LangString::parse` on the stable \
                  toolchain (`tokens::compiles_block`). Not seen there, although rustdoc compiles \
                  it (#847): a doc attribute whose value is not a string literal, such as \
-                 `include_str!(..)`, which `doc-attribute-value` reports instead. Read, \
+                 `include_str!(..)`, which `doc-attribute-value` reports instead, but for the \
+                 cases its detail lists as not seen. Read, \
                  although rustdoc does not compile it: a doc attribute in a `cfg_attr` whose \
                  condition fails in doctests, such as `not(doctest)`, and a code block inside \
                  an HTML block, which is read as a paragraph. \
@@ -1194,7 +1195,7 @@ pub const RULES: &[Rule] = &[
                  `is_*_feature_detected!`, a function compiled with `#[target_feature(enable = \
                  ..)]`, calls into `core::arch` or `std::arch`, and the code in doc comments \
                  that `float-literal-form` does not see either, which `doc-attribute-value` \
-                 reports instead.",
+                 reports instead, but for the cases its detail lists as not seen.",
         reference: "ADR-20261206-0045",
     },
     Rule {
