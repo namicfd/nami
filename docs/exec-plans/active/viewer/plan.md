@@ -48,6 +48,7 @@ since advection has none; several workers.
 ndf-crate → viewer-scaffold → plot-scene → heatmap ──────────────────────→ space-time-view
 viewer-scaffold, rustdoc-gate → viewer-headless
 viewer-headless, plot-scene → viewer-shell → scalars-view → profile-view
+test-binaries → profile-view
 viewer-scaffold, ndf-container → run-model → profile-view
 rustdoc-gate → reference-exact-public → producer-advection
 viewer-scaffold, ndf-container → producer-advection
@@ -209,7 +210,9 @@ supplies, so the SVG and the window lay out alike.
 
 - `colormap`: constant tables (a perceptual sequential map and a diverging one), 256 entries
   each, looked up by index. Each is tested on its own property: the sequential map is
-  monotone in lightness, the diverging one symmetric in lightness about its centre.
+  monotone in lightness, the diverging one symmetric in lightness about its centre. Each table
+  stores its entries' CIE L* beside their colours, computed once offline, so no test needs the
+  `powf` or `cbrt` that `clippy.toml` bans outside `kernels::math`.
 - `raster`: a 2D array of `f64` and a range give a raster of RGBA pixels, one per value. A value
   outside the range is an error, not a clamp. NaN is a bug.
 - `svg` embeds a raster as a PNG (`image`) at the data's resolution, not the window's.

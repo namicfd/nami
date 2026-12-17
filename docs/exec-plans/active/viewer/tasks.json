@@ -172,6 +172,7 @@
       "id": "profile-view",
       "title": "Profiles with a time slider, overlaid runs drawn as steps",
       "depends_on": [
+        "test-binaries",
         "scalars-view",
         "run-model"
       ],

@@ -32,10 +32,27 @@
       "passes": false
     },
     {
+      "id": "test-binaries",
+      "title": "tidy allows the ndf fixture's binary files and the apps' golden PNGs, and nothing else",
+      "depends_on": [
+        "rustdoc-gate"
+      ],
+      "owner_paths": [
+        "xtask/src/tidy/workspace.rs"
+      ],
+      "acceptance": [
+        "xtask::tidy::workspace::tests::an_ndf_fixtures_blocks_and_data_files_are_allowed",
+        "xtask::tidy::workspace::tests::a_golden_png_of_an_app_is_allowed",
+        "xtask::tidy::workspace::tests::the_same_names_elsewhere_or_without_their_signature_are_refused"
+      ],
+      "passes": false
+    },
+    {
       "id": "ndf-container",
       "title": "The .ndf writer and reader of ADR-20261217-0003, with its checks and the listing of finished outputs",
       "depends_on": [
-        "ndf-crate"
+        "ndf-crate",
+        "test-binaries"
       ],
       "owner_paths": [
         "crates/ndf/src",

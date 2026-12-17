@@ -36,6 +36,9 @@ The viewer's plan, `docs/exec-plans/active/viewer/plan.md`, reads what this plan
   viewer's policy approvals; it then adds `ndf` to `viewer-core` itself. `ndf-crate` touches
   no app, and it adds `ndf`'s `CODEOWNERS` line and its test, so `ndf-container` edits
   neither `.github/CODEOWNERS` nor `xtask/src/pull_request.rs`.
+- **`test-binaries` waits for `rustdoc-gate`,** which owns `xtask/src/tidy/workspace.rs`, and
+  `ndf-container` and `profile-view` (viewer plan) wait for it, since they commit the files it
+  allows.
 - **`outputs-checkpoint` waits for `determinism-matrix`** (strict-rust), which owns
   `xtask/src/determinism.rs`, and for `m0b-select` and `m0b-no-alloc`, which own
   `crates/solver/src/cli.rs` and the solver's tests.
@@ -46,19 +49,17 @@ The viewer's plan, `docs/exec-plans/active/viewer/plan.md`, reads what this plan
 
 ```
 rustdoc-gate ── ndf-crate ── ndf-container ─┬─ outputs-checkpoint ── outputs-cast
-                                            └─ ndf-numpy-reader
+rustdoc-gate ── test-binaries ─┘            └─ ndf-numpy-reader
 determinism-matrix, m0b-select, m0b-no-alloc ──── outputs-checkpoint
 ```
 
-**Protected tasks:** `ndf-crate` (manifests, the lockfile, `MODULE.bazel`, `xtask/`,
-`.github/CODEOWNERS`),
-`ndf-container` (the code-owned fixture), `outputs-checkpoint`
-(`xtask/src/determinism.rs`, `xtask/expect-budget.txt`), `outputs-cast`
-(`xtask/expect-budget.txt`, for the one `as` cast) and `ndf-numpy-reader` (`tools/`).
-**No task is `changes-results`:** the determinism hashes of
-`crates/solver/determinism.txt` cover the interior cells and the diagnostics file's bytes, and
-neither changes (ADR-20261217-0001, Enforcement). No task of this plan owns `determinism.txt`;
-a PR of this plan that changes it has a bug.
+**Protected tasks:** `test-binaries` (`xtask/`, a ratchet `edit`), `ndf-crate` (manifests, the
+lockfile, `MODULE.bazel`, `xtask/`, `.github/CODEOWNERS`), `ndf-container` (the code-owned fixture),
+`outputs-checkpoint` (`xtask/src/determinism.rs`, `xtask/expect-budget.txt`), `outputs-cast`
+(`xtask/expect-budget.txt`, for the one `as` cast) and `ndf-numpy-reader` (`tools/`). **No task is
+`changes-results`:** the determinism hashes of `crates/solver/determinism.txt` cover the interior
+cells and the diagnostics file's bytes, and neither changes (ADR-20261217-0001, Enforcement). No
+task of this plan owns `determinism.txt`; a PR of this plan that changes it has a bug.
 
 `ndf-crate` and `outputs-checkpoint` both wait for the code owner and share
 `crates/solver/src/config.rs`. They stay two tasks: together they are too large to read in one
@@ -119,7 +120,7 @@ configuration and every `.ndf` index are read by one parser.
   message says a new crate that may allocate goes in that list; `ndf` departs from it on purpose,
   because adding `crates/ndf` there would take `registry.rs`, which many open tasks own, and the
   stricter rule costs `ndf` nothing. A task that needs `alloc::` in `ndf` adds `crates/ndf` to
-  `allowed`.
+  `allowed`. Meanwhile the ban's message misleads in `ndf`; #989 records that known gap.
 - **`.github/CODEOWNERS`** gains `/crates/ndf/tests/fixtures/ @cxkoda` now, before the fixture
   exists, and `xtask/src/pull_request.rs`'s `real_codeowners_protects_the_documented_paths`
   gains a path there, so that a lost line fails a test.
@@ -137,6 +138,27 @@ Protected: `crates/ndf/Cargo.toml`, `crates/solver/Cargo.toml`, `.github/CODEOWN
 `xtask/src/pull_request.rs`, `Cargo.lock`, `MODULE.bazel` and its lock, the root `BUILD.bazel`,
 `xtask/tests/crate_graph.rs` and `xtask/expect-budget.txt`. The package BUILD files have no code
 owner. List them in the PR.
+
+### test-binaries
+
+tidy's `file-kind` and `text-bytes` (`xtask/src/tidy/workspace.rs`) refuse the binary files
+two tasks commit: `ndf-container`'s fixture files `blocks` and `data-NNN` under
+`crates/ndf/tests/fixtures/`, and `profile-view`'s golden PNGs under `apps/*/tests/golden/`.
+This task allows exactly those, as `BRANDING_IMAGES` allows the branding's PNGs: a `.png` under
+an app's `tests/golden/` that starts with the PNG signature, and under
+`crates/ndf/tests/fixtures/` a `blocks` file that starts with `NDFBLOCK` and a `data-` file
+followed by three digits.
+`text-bytes` spares the same files. Anything else stays refused.
+
+- Tests in `workspace.rs`: each allowed kind passes, and the same name elsewhere, or without its
+  signature, is still refused.
+- It is a ratchet `edit` (changed constants and functions in a rule path), so it waits for the
+  code owner, and its PR lists it under Rule changes. The rule's message already provides for a
+  kind that belongs, so it needs no ADR.
+- `registry.rs`'s details of the two rules list what they allow. Many open tasks own that
+  file, so this task does not; #989 records that the details must name the new files.
+- `ndf.py` (`ndf-numpy-reader`) is not allowed here: admitting `.py` is part of the open
+  question about Python in CI, which the maintainer holds.
 
 ### ndf-container
 
@@ -157,7 +179,9 @@ The writer and reader of ADR-20261217-0003, in `crates/ndf/src`, tested in
   code, and no app may depend on it): ADR-0038, point 2's 19 bits per direction, interleaved,
   of the block's lowest corner at the finest level, with x in the lowest bit of each triple,
   above the 5-bit level field. The solver writes its blocks' keys with it, and the viewer
-  places blocks with it and `[mesh]`.
+  places blocks with it and `[mesh]`. ADR-0038, point 7, puts the block tree in `mesh`: when
+  `mesh` gains Morton keys (M4), its plan moves this encoder to a crate both can depend on,
+  such as `base`, so that there is one encoder.
 - **`write`:** a layout (blocks in the tree's order, their variables, centrings and types, the
   count of data files) computes every record's file and offset before anything is written
   (point 5). Then the steps of point 6:
@@ -318,9 +342,10 @@ the key as `ndf::blocks` does.
   `UV_PROJECT_ENVIRONMENT` to the absolute path of the repository root's `target/ndf-venv`
   (a relative one would land under `tools/ndf`), which `.gitignore` and the root
   `BUILD.bazel`'s `NOT_CHECKED_IN` already leave out, never the default `tools/ndf/.venv`.
-- Its acceptance test is the Rust fixture test, which keeps the file the Python test reads
-  fixed. **Open question for the maintainer:** whether a CI job runs the Python test, which
-  needs Python on a runner. Until it is decided, the PR shows the Python test's output, and
-  review checks it. The task's claim waits for that answer.
+- Its acceptance test is the Rust fixture test, which keeps the file the Python test reads fixed.
+  **Open question for the maintainer:** whether a CI job runs the Python test, which needs Python on
+  a runner, and with it whether tidy's `file-kind` admits `.py` (and the `.python-version` file `uv
+  init` writes), which it refuses today. Until it is decided, the PR shows the Python test's output,
+  and review checks it. The task's claim waits for that answer.
 
 Protected: `tools/`.
