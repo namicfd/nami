@@ -143,7 +143,8 @@ m0b-select, m0b-no-alloc ── rustdoc-gate (strict-rust)
   task of M0b. Since 2026-12-05 the milestone goes first where plans share a path (the
   m0-advection and strict-rust plans), so this plan adds `m0b-select` and `m0b-no-alloc` to
   `rustdoc-gate`'s dependencies. Through them it waits for every M0b task. `determinism-matrix`
-  owns `xtask/src/determinism.rs` too, and it already waits for `rustdoc-gate`.
+  owns `xtask/src/determinism.rs` too, and waited for `rustdoc-gate` until 2026-12-17, when
+  `m0b-select` had merged (#960).
 - **`m0b-hlle` and issue #832.** #832's fix is in flight on `crates/kernels/src/riemann.rs`, as
   an issue rather than a task, so `tasks.json` cannot order the two. Claim `m0b-hlle` only after
   the PR that fixes #832 has merged, and follow its per-row flag.

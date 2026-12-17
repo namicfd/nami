@@ -69,7 +69,8 @@ same-type-params* ── test-cheat-lints* (beside the bans and rustdoc-gate)
 m0-riemann, m0-reconstruct, m0-update, m0-integrator (m0-advection) ── miri
 m0-restart, m0-wire-references (m0-advection) ── rustdoc-gate
 m0b-select, m0b-no-alloc (m0b-higher-order) ── rustdoc-gate
-ndf-crate, test-binaries, ndf-container (outputs) ── rustdoc-gate
+ndf-crate, test-binaries, ndf-container, outputs-cast (outputs) ── rustdoc-gate
+m1-example (m1-burgers) ── rustdoc-gate
 viewer-headless, profile-view (viewer) ── rustdoc-gate
 m0-style-guide (m0-advection) ── determinism-hash ── alloc-after-init (guardrails) ── rustdoc-gate
 miri ── hermetic-guard (hermetic-bazel)
@@ -77,7 +78,7 @@ bans-and-file-rules, hermetic-guard ── taskui-task-model (hermetic-bazel) �
 test-integrity ── thresholds-file (m0-advection)
 rustdoc-gate ── markdown-title* ── retag-style-guide (also after test-cheat-lints)
 retag-style-guide ── review-tag-ratchet* ── usize-alias (guardrails)
-determinism-hash (guardrails), rustdoc-gate ── determinism-matrix
+determinism-hash (guardrails) ── determinism-matrix ── rustdoc-gate, m1-example (m1-burgers)
 ```
 
 - **Why most of it is one line.** Almost every task shares a path with each of the others: most
@@ -128,10 +129,11 @@ determinism-hash (guardrails), rustdoc-gate ── determinism-matrix
   that lands after M0 code fires on it, and its PR fixes that code in the same PR, never
   narrowing the rule. Since 2026-12-15 `rustdoc-gate` also waits for M0b
   (`docs/exec-plans/active/m0b-higher-order/plan.md`), through `m0b-select` and
-  `m0b-no-alloc`, for the same reason, and since 2026-12-17 for the outputs and viewer plans'
-  chain to the profile view (Dave's priority ruling; its section says which tasks). The cost:
-  M1's `m1-example` waits for `determinism-matrix`, which waits for `rustdoc-gate`, so it
-  waits for that chain too.
+  `m0b-no-alloc`, for the same reason, and since 2026-12-17 for all of M1, the outputs plan
+  and the viewer plan's chain to the profile view (Dave's rulings: the viewer runs next to M1,
+  and M1 never waits for the viewer; its section says which tasks). `determinism-matrix` comes
+  before it since then, so M1's `m1-example`, which waits for `determinism-matrix`, waits for
+  no viewer task.
   - **Which rules, and where their fixes land.** The rules of `literal-and-cfg-forms`,
     `same-type-params`, `test-cheat-lints` and `bans-and-file-rules` here, and of guardrails'
     `usize-alias` and `recursion-cross-crate`, check `crates/` and can land after M0 code. None
@@ -154,6 +156,8 @@ determinism-hash (guardrails), rustdoc-gate ── determinism-matrix
     hermetic-bazel's `taskui-task-model`. The three now run in that wait, beside the hermetic
     tasks. `determinism-matrix` now waits for `rustdoc-gate` as well as `determinism-hash`,
     since both own `xtask/tests/workflows.rs` and the gate no longer comes before the hash.
+    Since 2026-12-17 the two are ordered the other way round: `rustdoc-gate` waits for
+    `determinism-matrix` (above).
   - **The guard against weakened tests.** M0 no longer waits for `test-integrity` through
     `rustdoc-gate`. M0's `thresholds-file`, and so the reference tasks after it, wait for it
     directly, so that the tolerances are guarded from the start. The other M0 tasks that land
@@ -287,7 +291,7 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 | 16 | `markdown-title` | | tidy rule | ratchet |
 | 17 | `retag-style-guide` | | style guide | owner |
 | 18 | `review-tag-ratchet` | | tidy rule | ratchet |
-| 19 | `determinism-matrix` | | CI (after `determinism-hash` and `rustdoc-gate`) | owner |
+| 19 | `determinism-matrix` | | CI (after `determinism-hash`, and before `rustdoc-gate` since 2026-12-17) | owner |
 
 `miri` no longer makes `mutants (diff)` a required check. On 2026-12-05, after
 ADR-20261204-2002, which turned mutation testing on pull requests off and removed `mutants.yml`,
@@ -977,7 +981,10 @@ about nothing. Both wait for the owner. Since 2026-12-05 it waits for M0's `m0-r
 code. Since 2026-12-17 (Dave's priority ruling: the viewer runs next to M1) it also waits for
 the outputs plan's `ndf-crate`, `test-binaries` and `ndf-container` and the viewer plan's
 `viewer-headless` and `profile-view`, so it checks, and fixes, `crates/ndf` and the viewer's
-apps too; it owns their `src` and `tests` directories for that, as it owns taskui's.
+apps too; it owns their `src` and `tests` directories for that, as it owns taskui's. So that
+no M1 task waits for those viewer tasks (Dave's second ruling that day), it also waits for
+`m1-example`, and so for all of M1, for the outputs plan's `outputs-cast` and for
+`determinism-matrix`. Until then these three waited for it.
 
 #### Citations exist
 

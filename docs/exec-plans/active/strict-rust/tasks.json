@@ -393,7 +393,9 @@
         "alloc-after-init",
         "m0b-select",
         "m0b-no-alloc",
-        "m1-combinations",
+        "determinism-matrix",
+        "m1-example",
+        "outputs-cast",
         "ndf-crate",
         "test-binaries",
         "ndf-container",
@@ -493,8 +495,7 @@
       "id": "determinism-matrix",
       "title": "The canonical output hash agrees across target CPUs, profiles, x86-64 and aarch64, and Miri (ADR-0005)",
       "depends_on": [
-        "determinism-hash",
-        "rustdoc-gate"
+        "determinism-hash"
       ],
       "owner_paths": [
         "xtask/src/determinism.rs",
