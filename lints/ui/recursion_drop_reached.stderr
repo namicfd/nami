@@ -1,5 +1,5 @@
 error: `<Ember as std::ops::Drop>::drop` is recursive: <Ember as std::ops::Drop>::drop -> <Ember as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop_reached.rs:15:5
+  --> $DIR/recursion_drop_reached.rs:18:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^

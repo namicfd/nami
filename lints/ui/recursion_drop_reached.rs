@@ -8,15 +8,15 @@ use std::hint::black_box;
 use std::mem::{ManuallyDrop, MaybeUninit};
 
 // Recursive: `black_box` takes a shared reference to a `RefCell`, whose contents it may replace
-// by interior mutability, so the `Ember`s in the cell count as dropped there.
-struct Ember(u32);
+// by interior mutability, so the `Ember`s in the cell count as dropped there. The cell is reached
+// only through the reference that `Ember` holds, so nothing else passes them on or drops them.
+struct Ember {
+    cell: &'static RefCell<Vec<Ember>>,
+}
 
 impl Drop for Ember {
     fn drop(&mut self) {
-        if self.0 > 0 {
-            let kept = ManuallyDrop::new(RefCell::new(vec![Ember(self.0 - 1)]));
-            black_box(&*kept);
-        }
+        black_box(self.cell);
     }
 }
 
@@ -97,7 +97,7 @@ fn peer(prisms: &&mut [Prism]) {
 }
 
 fn main() {
-    let _ember = Ember(1);
+    let _ember = Ember { cell: Box::leak(Box::new(RefCell::new(Vec::new()))) };
     let _coal = Coal(1);
     let _ash = Ash(1);
     let _cinder = Cinder(1);

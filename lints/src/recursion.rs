@@ -667,8 +667,8 @@ fn foreign_passed<'tcx>(
 ///   access only.
 ///
 /// What an argument holds, and so reaches, is read as for a dropped value (`held_types`), with
-/// references added. Fails as `held_types` does, and if the places reached hold more than
-/// `DROPPED_TYPES_MAX` types between them.
+/// references added. Fails as `held_types` does, and if it reaches `DROPPED_TYPES_MAX` places or
+/// more.
 fn passed_drops<'tcx>(
     tcx: TyCtxt<'tcx>,
     typing_env: TypingEnv<'tcx>,
@@ -694,7 +694,7 @@ fn passed_drops<'tcx>(
         let held = held_types(tcx, typing_env, [place])?;
         places.extend(held.iter().filter_map(|&(part, _)| reached_through(part, access)));
     }
-    // Every index below the bound named a place, so more places than that were reached.
+    // Every index below the bound named a place, so at least that many places were reached.
     assert!(places.len() >= DROPPED_TYPES_MAX, "the walk stops early only at the bound");
     Err(DropUnknown::TooLarge)
 }
