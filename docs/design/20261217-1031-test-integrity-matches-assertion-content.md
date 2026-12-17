@@ -6,8 +6,9 @@
 - Summary: `cargo xtask test-integrity` no longer counts assertions per test. Each assertion of
   the base's tests, normalised to its macro's name and condition arguments, the message left
   out, must still appear in the head's tests of the same package, as a multiset, among tests
-  that run under the same conditions or fewer: a moved assertion passes, a removed or changed one needs `changes-tests`, an added
-  one is free. A `cfg` gate on a new test's own attributes needs no label. A renamed test of the
+  that run under the same conditions or fewer: a moved assertion passes, with the float
+  literals of its conditions, a removed or changed one needs `changes-tests`, an added one is
+  free. A `cfg` gate on a new test's own attributes needs no label. A renamed test of the
   base is still a removed one.
 
 ## Context
@@ -48,7 +49,13 @@ label.
    directory of the nearest manifest with `[package]` above it, read from each tree), and fails
    for each one that the head's tests of that package hold fewer times. A moved assertion
    passes, a removed or changed one fails, and an added one is free. This replaces point 7's
-   "removes an assertion from a test that still exists" in ADR-0033.
+   "removes an assertion from a test that still exists" in ADR-0033. The float literals of a
+   moved assertion's condition arguments move with it: point 7's check that a test keeps its
+   float literals no longer looks for them in the test that the assertion left, as a multiset,
+   so any other copy of such a float there, and every float outside the moved assertions,
+   still counts. A float inside the arguments of an assertion nested in another belongs to the
+   nested one only, so each float of a test counts once. An assertion moved to another test is
+   one that a head assertion of another test matches, where its own test's head copy does not.
 2. **The message does not count.** The condition arguments are the first of `assert!` and
    `debug_assert!`; the first two of `assert_eq!`, `assert_ne!`, `debug_assert_eq!` and
    `debug_assert_ne!`; and for any other assertion macro, such as `approx`'s
@@ -66,6 +73,10 @@ label.
    whose conditions are among those of the base test that held it: the predicates of the gates
    that stand around it on every route of module declarations and on the test itself, its
    `ignore` and `should_panic` attributes, and whether its body names a way to catch a panic.
+   A `should_panic` of the head counts among the base test's if the base test has one under the
+   same predicate whose `expected` the head's does not weaken, by ADR-20261202-2046's rule: an
+   `expected` added or grown to a string that contains the old one keeps the test's
+   assertions, as that ADR's point 2 has it, and a shorter or removed one does not.
    Without this, point 4 below would let an assertion move into a new test that is gated,
    ignored or `should_panic` and stop running, which is a deletion. A test that loses a
    condition keeps its assertions, so removing a skip stays free, as ADR-20261202-1021 has it.
@@ -87,18 +98,28 @@ label.
 ## Enforcement
 
 `xtask/src/test_integrity/model.rs`: `assertions` keeps each test's assertions normalised
-(`conditions_of`, `argument_parts`, `normalised`, `float_text`), and `Test::own_gates` keeps the gates of a test's own attributes.
-`xtask/src/test_integrity/compare.rs`: `removed_assertions` reports each missing assertion by
-package (`package_of`) and conditions (`conditions`), and `compare` leaves out a new test's own
-gates. The tests `xtask::test_integrity::tests::assertions_are_matched_by_content` (#975's move
-passes; a deleted, changed or duplicate-dropped assertion fails; one moved to another package
-or into a new ignored, `should_panic`, gated or panic-catching test fails) and
-`gates_on_new_tests_pass` (#964's Linux-gated new test passes; a gate on a test of the base or
-on a renamed one, in a new test's body, around it, and a new test's Miri skip fail) and
-`assertion_messages_are_not_matched` (a reworded, added or dropped message passes; a changed
-condition, `max_relative =` or generic argument fails) pin it. The
-case `a new test gated by feature = "slow"` of `new_tests_may_carry_should_panic` now passes
-without the label.
+(`conditions_of`, `argument_parts`, `normalised`, `float_text`), each with the float literals
+of its condition arguments (`Assertion`), and `Test::own_gates` keeps the gates of a test's
+own attributes. `xtask/src/test_integrity/compare.rs`: `removed_assertions` reports each
+missing assertion by package (`package_of`) and conditions (`conditions`, `Runs::within`) and
+returns the floats of the moved ones, which `kept_test` no longer looks for in the test they
+left, and `compare` leaves out a new test's own gates. These tests in
+`xtask::test_integrity::tests` pin it:
+
+- `assertions_are_matched_by_content`: #975's move passes; a deleted, changed or
+  duplicate-dropped assertion fails; one moved to another package or into a new ignored,
+  `should_panic`, gated or panic-catching test fails.
+- `gates_on_new_tests_pass`: #964's Linux-gated new test passes; a gate on a test of the base or
+  on a renamed one, in a new test's body, around it, and a new test's Miri skip fail.
+- `assertion_messages_are_not_matched`: a reworded, added or dropped message passes; a changed
+  condition, `max_relative =` or generic argument fails.
+- `moved_tolerance_assertions_pass`: `assert!(err() < 1e-12, ..)` moved to a kept or a new test
+  passes; deleted, or moved while another copy of `1e-12` in the test it left changes, it fails.
+- `should_panic_expected_changes_keep_assertions`: an `expected` added or lengthened keeps a
+  `should_panic` test's assertions; a shortened or removed one fails.
+
+The case `a new test gated by feature = "slow"` of `new_tests_may_carry_should_panic` now
+passes without the label.
 
 ## Consequences
 
@@ -107,6 +128,10 @@ without the label.
   even where the change is a rename forced by the code: in #975, the edited condition
   `violation.message.contains("correct the row's count")` and the removed
   `functions_with_indirection` field would still need the label.
+- A tolerance assertion, such as `assert!(err < 1e-12, ..)`, may move with its float: the float
+  check no longer looks for it in the test it left.
+- A kept `should_panic` test keeps its assertions when its `expected` is added or lengthened,
+  as ADR-20261202-2046, point 2, allows.
 - A kept test that swaps one assertion for another now fails, which the count missed.
 - A new test may be gated on its own attributes, as #964's was.
 - Known limits, written in the check's module doc: an assertion is matched by its tokens, not by
