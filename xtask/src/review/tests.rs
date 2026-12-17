@@ -15,7 +15,7 @@ use super::placement::Commentable;
 use super::scope::EarlierReview;
 use super::{
     App, Diff, Selection, decide, definition, describe_follow_ups, describe_mentions,
-    describe_owner_comments, describe_threads, execute, select, unsettled,
+    describe_owner_comments, describe_threads, execute, select, unsettled, with_queue_scope,
 };
 use crate::determinism::HASHES_FILE;
 use crate::issue::github::{Comment, Editor, Edits, Issue, LabelEvent, Timestamp};
@@ -492,6 +492,43 @@ fn the_pull_requests_own_queue_failure_is_described() {
     assert!(unchecked.contains("- #31: not described: #31 was opened by"), "{unchecked}");
     let follow_ups = describe_follow_ups(&fake, &checked, "## Follow-up issues\n\n- #31\n");
     assert!(follow_ups.contains("- #31: not described: opened by `nami-ci[bot]`"), "{follow_ups}");
+}
+
+// Goal: `with_queue_scope`, which `context` gives `fixes.md` through, reads the vocabulary from
+// the workspace's own files and takes the repository that the pull request merges into, so
+// that the pull request's own queue failure is described; another base repository refuses it,
+// and a root without the queue workflows checks nothing and says why.
+#[test]
+fn the_queue_scope_comes_from_main_s_checkout_and_the_base_repository() {
+    let (title, body) = shape::tests::queue_failure(7, 900, &[]);
+    let own = Issue {
+        number: 31,
+        title: title.clone(),
+        author: "nami-ci[bot]".to_owned(),
+        is_open: true,
+        is_pull_request: false,
+        labels: vec!["bug".to_owned()],
+        body,
+    };
+    let mut fixing = pull("nami-agent[bot]", Account::App, "task/m0b-select");
+    fixing.base_repository = "namicfd/nami".to_owned();
+    fixing.body = "Fixes #31\n".to_owned();
+    let mut fake = fake(fixing.clone(), vec![]);
+    fake.issues = vec![own];
+    let scoped = with_queue_scope(&crate::workspace_root(), &owners(), &fixing);
+    assert_eq!(scoped.ci_unavailable(), None, "main's workflows and lints load");
+    let text = describe_mentions(&fake, &scoped, 7, &fixing);
+    let line = format!("this pull request close it; title {}\n", json::quote(&title));
+    assert!(text.contains("- #31: open and workable, the merge-queue failure of this pull"));
+    assert!(text.contains(&line), "{text}");
+    let elsewhere = pull("nami-agent[bot]", Account::App, "task/m0b-select");
+    let other_repository = with_queue_scope(&crate::workspace_root(), &owners(), &elsewhere);
+    let refused = describe_mentions(&fake, &other_repository, 7, &fixing);
+    assert!(refused.contains("- #31: not described: #31 was opened by"), "{refused}");
+    let scratch = Scratch::new("review-queue-scope");
+    let bare = with_queue_scope(scratch.root(), &owners(), &fixing);
+    let reason = bare.ci_unavailable().expect("a root without the workflows checks nothing");
+    assert!(reason.contains("cannot read"), "{reason}");
 }
 
 // Goal: as in `task ready` (ADR-20261203-2138), a follow-up issue whose title or body anyone
