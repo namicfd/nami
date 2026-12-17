@@ -22,9 +22,10 @@
 //! but with a chance of 2^-64.
 //!
 //! **A change of the hashes** is a change of output bits or the diagnostics file. The pull
-//! request that makes it runs `cargo xtask determinism --write` and commits the file; CI then
-//! labels it `changes-results`, and it waits for a human (ADR-0005, point 8; ADR-0008). CI
-//! labels any change of the file, a new problem's line or an edited comment too.
+//! request that makes it runs `cargo xtask determinism --write` and commits the file. When it
+//! changes or removes a hash line that `main`'s file has, or changes `RESULTS_VERSION`, CI
+//! labels it `changes-results`, and it waits for a human (ADR-0005, point 8; ADR-0008). A new
+//! problem's line or an edited comment alone is not labelled (ADR-20261217-1026).
 //!
 //! This command reads output format version [`FORMAT_VERSION`]. A file of another version
 //! fails it: a change of the format changes this reader in the same pull request.
@@ -665,9 +666,11 @@ pub fn compare(found: &str, computed: &str) -> Result<(), String> {
     Err(format!(
         "the hashes differ from {HASHES_FILE}:{differ} on the gate this is a change of output \
          bits or the diagnostics file, and on macOS a difference between platforms \
-         (ADR-0005). If the change is meant, run `cargo xtask determinism --write`, increment \
-         RESULTS_VERSION in crates/solver/src/output.rs, and explain the change in the pull \
-         request, which CI labels `changes-results`. If it is not, find what changed the bits"
+         (ADR-0005). If the change is meant, run `cargo xtask determinism --write`; if it \
+         changes or removes a line that the file has on main, increment RESULTS_VERSION in \
+         crates/solver/src/output.rs and explain the change in the pull request, which CI \
+         labels `changes-results` (a new problem's line alone needs neither, \
+         ADR-20261217-0324, ADR-20261217-1026). If it is not, find what changed the bits"
     ))
 }
 

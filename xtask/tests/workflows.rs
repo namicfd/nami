@@ -51,7 +51,7 @@
 
 use std::ops::Range;
 use std::path::Path;
-use std::{env, fs, io, mem, panic};
+use std::{env, fs, io, mem, panic, process};
 
 use xtask::determinism::HASHES_FILE;
 use xtask::test_run::Scratch;
@@ -552,13 +552,14 @@ fn assert_runs_the_determinism_hash(job: &Job) -> usize {
 // tests and `gate (bazel)`, in a step that nothing can skip: the canonical problem set runs
 // twice with the same configuration, its seed, and a rerun with other bits, or bits that differ
 // from the committed hashes, fails the gate (ADR-0005). The job `results label` labels a pull
-// request that changes the committed hashes `changes-results` (ADR-20261203-1937): its one
+// request that changes the committed hashes `changes-results` (ADR-20261203-1937; which
+// changes, `the_results_label_follows_the_existing_hash_lines_and_results_version`): its one
 // condition is the job's own, every pull request from this repository, and it holds a token
 // that may write to pull requests. So it has exactly two steps: `actions/checkout` of the test
 // merge, two commits deep and with no `ref:` or `repository:`, and the label step, which has
 // no condition in any spelling that `key_of` reads, uses no action, and runs no cargo or
-// `just`. That step checks that the checkout is the test merge, then labels from a diff
-// against its first parent.
+// `just`. That step checks that the checkout is the test merge, then labels from a comparison
+// with its first parent.
 #[test]
 fn ci_gate_reruns_the_determinism_hash() {
     let workflow = read(".github/workflows/ci.yml");
@@ -592,8 +593,8 @@ fn ci_gate_reruns_the_determinism_hash() {
     let merge = label.position(
         "if [[ \"$(git rev-parse --quiet --verify 'HEAD^2')\" != \"${PR_HEAD_SHA}\" ]]; then",
     );
-    let diff = format!("if git diff --quiet HEAD^1 HEAD -- {HASHES_FILE}; then");
-    let compared = label.position(&diff);
+    let _named = label.position(&format!("hashes={HASHES_FILE}"));
+    let compared = label.position("if [[ -n \"${lost}\" ]]; then");
     let labelled = label
         .position("gh api --method POST \"repos/${REPOSITORY}/issues/${PR_NUMBER}/labels\" \\");
     assert_eq!(
@@ -606,6 +607,126 @@ fn ci_gate_reruns_the_determinism_hash() {
     assert!(step.contains(&labelled), "the label step labels");
     let builds = label.lines.iter().any(|line| line.contains("cargo") || line.contains("just "));
     assert!(!builds, "the job runs no cargo and no `just`: {:?}", label.lines);
+}
+
+/// The file that declares `RESULTS_VERSION`, which the `results label` job compares.
+const RESULTS_VERSION_FILE: &str = "crates/solver/src/output.rs";
+
+/// The script of the `results label` job's label step: the lines after its `run: |`.
+fn label_script() -> String {
+    let label = job_named(&read(".github/workflows/ci.yml"), "results label");
+    let run = label.position("run: |");
+    let step = step_range(&label, run);
+    let lines = label.lines.get(run + 1..step.end).expect("the script is in the step");
+    assert!(!lines.is_empty(), "the label step runs a script");
+    lines.join("\n")
+}
+
+/// Runs `git` with `arguments` in `checkout`, as an author that needs no configuration, and
+/// returns what it printed.
+fn git_in(checkout: &Path, arguments: &[&str]) -> String {
+    let mut git = process::Command::new("git");
+    let identity = ["-c", "user.name=nami", "-c", "user.email=nami@example.invalid"];
+    let _: &mut process::Command =
+        git.args(identity).args(["-c", "commit.gpgsign=false"]).args(arguments);
+    let _: &mut process::Command = git.current_dir(checkout);
+    for variable in ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"] {
+        let _: &mut process::Command = git.env_remove(variable);
+    }
+    let output = git.output().expect("git starts");
+    assert!(output.status.success(), "git {arguments:?}: {output:?}");
+    String::from_utf8(output.stdout).expect("git prints UTF-8")
+}
+
+/// `main`'s determinism hashes in [`labels`]' checkout.
+const MAIN_HASHES: &str = "# The hashes.\nalpha fnv1a64:1\nbeta fnv1a64:2\n";
+
+/// `main`'s file that declares `RESULTS_VERSION` in [`labels`]' checkout.
+const MAIN_OUTPUT: &str = "//! Output.\npub const RESULTS_VERSION: u32 = 1;\nfn a() {}\n";
+
+/// Whether the label step, run as GitHub runs it on a test merge of `main` ([`MAIN_HASHES`] and
+/// [`MAIN_OUTPUT`]) and a pull request that writes `text` to `file`, or removes `file` when
+/// `text` is `None`, labels the pull request. A step that fails fails the test.
+fn labels(file: &str, text: Option<&str>) -> bool {
+    let scratch = Scratch::new(&env::temp_dir()).expect("a scratch directory");
+    let checkout = scratch.root().join("checkout");
+    fs::create_dir_all(checkout.join("crates/solver/src")).expect("the checkout is made");
+    let _init = git_in(&checkout, &["-c", "init.defaultBranch=main", "init", "-q"]);
+    fs::write(checkout.join(HASHES_FILE), MAIN_HASHES).expect("the hashes are written");
+    fs::write(checkout.join(RESULTS_VERSION_FILE), MAIN_OUTPUT).expect("the source is written");
+    let _staged_main = git_in(&checkout, &["add", "-A"]);
+    let _committed_main = git_in(&checkout, &["commit", "-q", "-m", "main"]);
+    let _branch = git_in(&checkout, &["checkout", "-q", "-b", "change"]);
+    match text {
+        Some(changed) => fs::write(checkout.join(file), changed).expect("the change is written"),
+        None => fs::remove_file(checkout.join(file)).expect("the file is removed"),
+    }
+    let _staged_change = git_in(&checkout, &["add", "-A"]);
+    let _committed_change = git_in(&checkout, &["commit", "-q", "--allow-empty", "-m", "change"]);
+    let head = git_in(&checkout, &["rev-parse", "HEAD"]);
+    let _back_on_main = git_in(&checkout, &["checkout", "-q", "main"]);
+    let _merge = git_in(&checkout, &["merge", "-q", "--no-ff", "-m", "merge", "change"]);
+    let bin = scratch.root().join("bin");
+    fs::create_dir_all(&bin).expect("the fake gh's directory is made");
+    let marker = scratch.root().join("labelled");
+    let fake = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", marker.display());
+    fs::write(bin.join("gh"), fake).expect("the fake gh is written");
+    let chmod = process::Command::new("chmod").arg("755").arg(bin.join("gh")).status();
+    assert!(chmod.expect("chmod starts").success(), "the fake gh is made executable");
+    let caller = env::var_os("PATH").expect("the test runs with a PATH");
+    let path = env::join_paths([bin].into_iter().chain(env::split_paths(&caller)));
+    let mut bash = process::Command::new("bash");
+    let _: &mut process::Command = bash
+        .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", &label_script()])
+        .current_dir(&checkout)
+        .env("PATH", path.expect("the PATH can be joined"))
+        .env("PR_HEAD_SHA", head.trim())
+        .env("PR_NUMBER", "7")
+        .env("REPOSITORY", "owner/nami");
+    let output = bash.output().expect("bash starts");
+    assert!(output.status.success(), "the label step passes: {output:?}");
+    let Ok(called) = fs::read_to_string(&marker) else { return false };
+    let posted = "api --method POST repos/owner/nami/issues/7/labels -f labels[]=changes-results";
+    assert_eq!(called.trim(), posted, "the step adds the label, and only it");
+    true
+}
+
+// Goal: the label step of `results label`, run on a test merge as GitHub runs it, labels a pull
+// request `changes-results` when it changes, removes or renames a hash line that `main`'s
+// `crates/solver/determinism.txt` has, removes that file, or changes or removes the line that
+// declares `RESULTS_VERSION`; it does not label one that only adds a hash line, edits a
+// comment, moves a line, or changes another line of `RESULTS_VERSION`'s file
+// (ADR-20261217-1026).
+#[test]
+fn the_results_label_follows_the_existing_hash_lines_and_results_version() {
+    let other = MAIN_OUTPUT.replace("fn a", "fn b");
+    let bumped = MAIN_OUTPUT.replace("= 1;", "= 2;");
+    let free = [
+        ("nothing", HASHES_FILE, Some(MAIN_HASHES)),
+        ("a new line", HASHES_FILE, Some("# The hashes.\nalpha fnv1a64:1\nbeta fnv1a64:2\nc x\n")),
+        ("a comment", HASHES_FILE, Some("# Others.\nalpha fnv1a64:1\nbeta fnv1a64:2\n")),
+        ("a moved line", HASHES_FILE, Some("# The hashes.\nbeta fnv1a64:2\nalpha fnv1a64:1\n")),
+        ("another line", RESULTS_VERSION_FILE, Some(other.as_str())),
+    ];
+    for (name, file, text) in free {
+        assert!(!labels(file, text), "{name} is not labelled");
+    }
+    let held = [
+        ("a changed hash", HASHES_FILE, Some("# The hashes.\nalpha fnv1a64:9\nbeta fnv1a64:2\n")),
+        ("a removed line", HASHES_FILE, Some("# The hashes.\nbeta fnv1a64:2\n")),
+        (
+            "a renamed problem",
+            HASHES_FILE,
+            Some("# The hashes.\nomega fnv1a64:1\nbeta fnv1a64:2\n"),
+        ),
+        ("a removed file", HASHES_FILE, None),
+        ("a bumped version", RESULTS_VERSION_FILE, Some(bumped.as_str())),
+        ("a removed version", RESULTS_VERSION_FILE, Some("fn a() {}\n")),
+        ("a removed source", RESULTS_VERSION_FILE, None),
+    ];
+    for (name, file, text) in held {
+        assert!(labels(file, text), "{name} is labelled");
+    }
 }
 
 // Goal: the macOS gate runs the determinism hash, after the gate on either path, in a step

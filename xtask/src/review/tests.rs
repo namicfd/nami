@@ -1518,3 +1518,74 @@ fn a_pull_request_that_renames_the_hashes_away_is_held() {
     let away = renamed(HASHES_FILE, "crates/solver/old.txt");
     assert!(post(&away, &both_reviewers()).starts_with("COMMENT on #1"), "held by post too");
 }
+
+/// A pull request by the agents' app, without labels, whose diff changes `path` by the patch
+/// `text`.
+fn patched(path: &str, text: Option<&str>) -> Fake {
+    let mut target = changing(&[], &[]);
+    let patch = text.map(str::to_owned);
+    target.files.push(ChangedFile { path: path.to_owned(), patch, previous_path: None });
+    target
+}
+
+// Goal: a pull request that only adds a line to the determinism hashes, or edits only their
+// comments or blank lines, or moves a line within the file, is not held and is approved; one
+// that changes, removes or renames a hash line that its base has, or whose patch GitHub did
+// not send, is held (ADR-20261217-1026).
+#[test]
+fn only_a_change_of_an_existing_hash_line_holds() {
+    let selected = |patch: Option<&str>| select(&patched(HASHES_FILE, patch), &owners(), 1, HEAD);
+    let free = [
+        "@@ -1,2 +1,3 @@\n # c\n a fnv1a64:1\n+b fnv1a64:2",
+        "@@ -1,2 +1,2 @@\n-# c\n+# d\n a fnv1a64:1",
+        "@@ -1,3 +1,2 @@\n a fnv1a64:1\n-\n b fnv1a64:2",
+        "@@ -1,3 +1,3 @@\n-a fnv1a64:1\n b fnv1a64:2\n+a fnv1a64:1",
+    ];
+    for patch in free {
+        assert_eq!(selected(Some(patch)).unwrap(), Selection::Model, "{patch}");
+    }
+    let added = patched(HASHES_FILE, Some(free[0]));
+    assert!(post(&added, &both_reviewers()).starts_with("APPROVE on #1"), "a new line alone");
+    let held = [
+        Some("@@ -1,2 +1,2 @@\n # c\n-a fnv1a64:1\n+a fnv1a64:3"),
+        Some("@@ -1,2 +1,1 @@\n # c\n-a fnv1a64:1"),
+        Some("@@ -1,2 +1,2 @@\n # c\n-a fnv1a64:1\n+b fnv1a64:1"),
+        Some("@@ -1,2 +1,3 @@\n # c\n-a fnv1a64:1\n+a fnv1a64:1 \n+b fnv1a64:2"),
+        None,
+    ];
+    for patch in held {
+        assert_eq!(selected(patch).unwrap(), Selection::Held, "{patch:?}");
+    }
+    let changed = patched(HASHES_FILE, held[0]);
+    assert!(post(&changed, &both_reviewers()).starts_with("COMMENT on #1"), "held by post");
+}
+
+// Goal: a pull request that changes, removes or adds a line that declares `RESULTS_VERSION`
+// in its file, or renames that file, or whose patch of it GitHub did not send, is held without
+// a label; another change of that file is not (ADR-20261217-1026).
+#[test]
+fn a_change_of_results_version_holds() {
+    let file = super::RESULTS_VERSION_FILE;
+    let selected = |target: &Fake| select(target, &owners(), 1, HEAD).unwrap();
+    let bumped =
+        "@@ -1 +1 @@\n-pub const RESULTS_VERSION: u32 = 1;\n+pub const RESULTS_VERSION: u32 = 2;";
+    let held = [
+        Some(bumped),
+        Some("@@ -1,2 +1,1 @@\n-pub const RESULTS_VERSION: u32 = 1;\n fn a() {}"),
+        Some("@@ -1,1 +1,2 @@\n+pub(crate) const RESULTS_VERSION: u32 = 2;\n fn a() {}"),
+        None,
+    ];
+    for patch in held {
+        assert_eq!(selected(&patched(file, patch)), Selection::Held, "{patch:?}");
+    }
+    let other = "@@ -1,2 +1,2 @@\n pub const RESULTS_VERSION: u32 = 1;\n-fn a() {}\n+fn b() {}";
+    assert_eq!(selected(&patched(file, Some(other))), Selection::Model);
+    assert_eq!(selected(&patched("crates/solver/src/cli.rs", Some(bumped))), Selection::Model);
+    let mut renamed = changing(&[], &[]);
+    let previous_path = Some(file.to_owned());
+    let path = "crates/solver/src/out.rs".to_owned();
+    renamed.files.push(ChangedFile { path, patch: None, previous_path });
+    assert_eq!(selected(&renamed), Selection::Held);
+    assert!(post(&patched(file, Some(bumped)), &both_reviewers()).starts_with("COMMENT on #1"));
+    assert!(post(&patched(file, Some(other)), &both_reviewers()).starts_with("APPROVE on #1"));
+}
