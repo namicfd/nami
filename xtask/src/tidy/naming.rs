@@ -2107,13 +2107,13 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
                         fn walk(visit: Hold<'static, 2, Visit>, count: u32) {}";
         assert_eq!(fires(lifetime), third, "a lifetime takes no slot of a type or a const");
         let unread = "type Hold<const N: usize, T = u32, U = u32> = Box<U>;\n\
-                      fn walk<F: Fn()>(count: Hold<N, F>, visit: F) {}";
-        assert_eq!(fires(unread), none, "the issue's parameter that is none: `U` keeps u32");
-        let overriding = "type Hold<T = fn()> = Box<T>;\nfn walk(count: Hold<u32>, visit: fn()) {}";
+                      fn walk<F: Fn()>(count: Hold<N, F>, depth: u32) {}";
+        assert_eq!(fires(unread), none, "`N` takes the const slot: `U` keeps u32");
+        let overriding = "type Hold<T = fn()> = Box<T>;\nfn walk(count: Hold<u32>, depth: u32) {}";
         assert_eq!(fires(overriding), none, "an argument given replaces the default");
-        let more = "type Hold<T = u32> = Box<T>;\nfn walk(count: Hold<fn(), u32>, visit: fn()) {}";
+        let more = "type Hold<T = u32> = Box<T>;\nfn walk(count: Hold<fn(), u32>, depth: u32) {}";
         assert_eq!(fires(more), none, "more arguments than parameters bind nothing");
-        let fewer = "type Hold<T, U> = Box<T>;\nfn walk(count: Hold<fn()>, visit: fn()) {}";
+        let fewer = "type Hold<T, U> = Box<T>;\nfn walk(count: Hold<fn()>, depth: u32) {}";
         assert_eq!(fires(fewer), none, "fewer arguments than parameters without a default");
     }
 }
