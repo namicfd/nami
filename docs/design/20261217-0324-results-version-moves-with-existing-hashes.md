@@ -8,7 +8,8 @@
 - Summary: `results_version` goes up by one only when a pull request changes a hash line that
   `crates/solver/determinism.txt` already has. A new problem's line or an edited comment does
   not bump it, though the `results label` job still labels the pull request `changes-results`.
-  The planned check compares the existing lines, not the label.
+  The planned check compares the existing lines, not the label. Same `results_version`, same
+  bits now holds only for the problems that an existing hash line covers.
 
 ## Context
 
@@ -31,7 +32,8 @@ or editing a comment, does not bump it. The planned check compares the existing 
 
 1. **`results_version` goes up by one when an existing hash line changes.** An existing hash
    line is a problem's line that `crates/solver/determinism.txt` has on `main`. A pull request
-   that changes the hash of such a line increments `results_version`. A pull request that only
+   that changes the hash of such a line, or removes or renames the line, increments
+   `results_version`. A pull request that only
    adds a new problem's line, or edits a comment, does not. This replaces the words "which
    every `changes-results` PR increments" in ADR-0041, point 6; the rest of point 6 stands.
 2. **The planned check compares the existing lines, not the label.** It replaces the first half
@@ -53,17 +55,25 @@ or editing a comment, does not bump it. The planned check compares the existing 
 
 - A pull request that adds a canonical problem, such as #926, keeps `results_version` and still
   waits for a human through `changes-results`.
-- Two outputs with the same `results_version` and configuration still have the same bits:
-  `results_version` still goes up whenever bits of an existing canonical problem move.
+- **Known limit: the rule narrows to the canonical problem set.** Under ADR-0041, point 6, every
+  `changes-results` pull request bumped `results_version`, whatever configuration's bits moved.
+  Now `results_version` goes up only when the bits of a problem that an existing hash line
+  covers move. Two outputs with the same `results_version` and configuration therefore have
+  the same bits (ADR-0041, point 8) only for those problems. A pull request that moves bits only
+  on a path no such problem runs keeps `results_version`: for example a fix to PLM, HLLE or
+  SSP-RK before `m0b-select` gives them hash lines. ADR-0041, point 7's restart check then
+  accepts a restart across that change. The gap closes as the canonical set grows to cover each
+  compiled path.
 - `changes-results` and a bump of `results_version` no longer go together: a labelled pull
   request may leave `results_version` alone.
 
 ## Alternatives considered
 
-- **Bump `results_version` on every `changes-results` pull request,** as point 6 said. Rejected
-  by the code owner: it bumps the version for bits that did not move.
-- **Label only the pull requests that change an existing line.** Rejected by the code owner: the
-  label job stays as it is, so a new problem's line still waits for a human.
+- **Bump `results_version` on every `changes-results` pull request,** as point 6 said. The code
+  owner ruled that adding a new problem's line, or editing a comment, does not bump it; such a
+  pull request would bump the version for bits that did not move.
+- **Label only the pull requests that change an existing line.** The code owner ruled that the
+  label job stays as it is.
 
 ## Evidence
 
