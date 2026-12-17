@@ -569,11 +569,12 @@ Every `.ndf` output records:
 - the resolved configuration.
 
 A build script that uses only `std` gathers the build fields at compile time. On restart, nami
-compares the checkpoint with the running build. If any of the fields that affect bits differ
-(the format's major version, `results_version`, the `rustc` version, the `Cargo.lock` hash or
-the compiled combination), the restart is refused and the message names the difference. The
-commit, the dirty flag and the target are recorded but do not refuse a restart, since § 6.6
-promises the same bits across them. `--allow-different-build` overrides this, and the output
+refuses a checkpoint of another major version of the format, always. It then compares the
+checkpoint with the running build. If any of the fields that affect bits differ
+(`results_version`, the `rustc` version, the `Cargo.lock` hash or the compiled combination),
+the restart is refused and the message names the difference. The commit, the dirty flag and
+the target are recorded but do not refuse a restart, since § 6.6 promises the same bits across
+them. `--allow-different-build` overrides the refusal for a different build, and the output
 then records that the restart guarantee does not hold.
 
 ### 6.6 Guarantees users can rely on
