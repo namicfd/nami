@@ -2681,7 +2681,7 @@ struct DeclaredAlias {
 /// What a type alias stands for, as `kernel-float-alias` reads it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FloatAliasKind {
-    /// `f64` itself, through aliases.
+    /// `f64`, through references, parentheses and aliases.
     Scalar,
     /// A slice or an array of `f64` or of a type parameter, nested, through references and
     /// aliases.
@@ -2840,7 +2840,7 @@ fn kernel_float_aliases(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violatio
     for alias in &finder.aliases {
         // A scalar alias counts too: another file's `&mut [Value]` is a float output.
         let stands_for = match float_alias_kind(alias, &scalars, &storage) {
-            Some(FloatAliasKind::Scalar) => "`f64`",
+            Some(FloatAliasKind::Scalar) => "`f64` or a reference to it",
             Some(FloatAliasKind::Storage) => "a slice or an array of `f64`",
             None => continue,
         };

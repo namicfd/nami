@@ -907,7 +907,8 @@ pub const RULES: &[Rule] = &[
         detail: "`kernel-shape` reads one file, so it reads an output's type only through the \
                  aliases of that file; an alias that another file names would hide an output \
                  from it, also as the element of `&mut [Value]` there. An alias of `f64` stands \
-                 for `f64` or for another alias of `f64`. An alias of float storage is a slice or \
+                 for `f64` or another alias of `f64`, through references and parentheses, so \
+                 `&'static mut f64` counts too. An alias of float storage is a slice or \
                  an array, nested, through references, parentheses and the file's other \
                  aliases, of `f64`, of an alias of `f64` or of one of its own type parameters, \
                  which may stand for `f64`. Aliases \
