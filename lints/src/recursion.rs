@@ -69,20 +69,21 @@
 //!   the trait's method. It counts as a drop of each value passed to it by value, as `drop(value)`
 //!   drops its argument inside `core`, and of the place behind each `&mut` or `*mut` that an
 //!   argument is or holds, as `Vec::clear(&mut held)` drops the elements of `held` inside `alloc`,
-//!   and as a function may clear the `&mut Vec<T>` that a struct passed to it by value holds.
-//!   Behind such a `&mut`, the `T` of a `ManuallyDrop<T>` or a `MaybeUninit<T>`, alone or as the
-//!   elements of an array or a slice, counts too, which the `unsafe` `ManuallyDrop::drop` and
-//!   `MaybeUninit::assume_init_drop` drop inside `core`. What an `UnsafeCell` holds counts wherever
-//!   an argument reaches it, through a shared reference or a `*const` too, as
-//!   `RefCell::borrow_mut(&cell).clear()` drops what the cell holds. Behind a shared reference
-//!   nothing else counts, and a `&mut` there gives shared access only. What an argument holds is
-//!   read as for a dropped value, with references added. A value counts as dropped even where the
-//!   function may return it, as `cmp::max(a, b)` returns one value and drops the other, and `fn
-//!   checked<T>(x: T) -> Result<T, Invalid>` may drop `x` on its error path. Only a fixed list of
-//!   functions is taken to keep what it takes: `mem::forget`, `Box::new`, `ManuallyDrop::new` and
-//!   `MaybeUninit::new`, which never drop it. This over-approximates: `Vec::push(&mut held, value)`
-//!   counts as dropping the elements of `held` and `value`, `convert::identity(value)` as dropping
-//!   `value`, and `vec.into_boxed_slice()` as dropping the vector.
+//!   and as a function may clear the `&mut Vec<T>` that a struct passed to it by value holds. Where
+//!   such a place, or an argument passed by value, is a `ManuallyDrop<T>` or a `MaybeUninit<T>`,
+//!   alone or as the elements of an array or a slice, its `T` counts too, which the `unsafe`
+//!   `ManuallyDrop::drop` and `MaybeUninit::assume_init_drop` drop inside `core`. What an
+//!   `UnsafeCell` holds counts wherever an argument reaches it, through a shared reference or a
+//!   `*const` too, as `RefCell::borrow_mut(&cell).clear()` drops what the cell holds. Behind a
+//!   shared reference nothing else counts, except the place behind a `*mut`, whose copy writes as
+//!   well; a `&mut` there gives shared access only. What an argument holds is read as for a dropped
+//!   value, with references added. A value counts as dropped even where the function may return it,
+//!   as `cmp::max(a, b)` returns one value and drops the other, and `fn checked<T>(x: T) ->
+//!   Result<T, Invalid>` may drop `x` on its error path. Only a fixed list of functions is taken to
+//!   keep what it takes: `mem::forget`, `Box::new`, `ManuallyDrop::new` and `MaybeUninit::new`,
+//!   which never drop it. This over-approximates: `Vec::push(&mut held, value)` counts as dropping
+//!   the elements of `held` and `value`, `convert::identity(value)` as dropping `value`, and
+//!   `vec.into_boxed_slice()` as dropping the vector.
 //!
 //! A function used as a value is taken to be called by the function that names it. That
 //! over-approximates: the function may be stored and never called, and it may be called later
@@ -153,9 +154,10 @@
 //! - A drop inside a function of another crate is read only from the types of the arguments of the
 //!   call, so a value that the function reaches otherwise is missed: through a `static`, a
 //!   thread-local, or a pointer whose type does not say what it points to, such as one cast from an
-//!   integer. Behind a `&mut`, only a `ManuallyDrop` or a `MaybeUninit` at the top of the place, or
-//!   as the elements of an array or a slice there, has its `T` counted, not one deeper inside the
-//!   place, such as in a field of a struct.
+//!   integer, or a `*const` that the function casts to a `*mut`. Only a `ManuallyDrop` or a
+//!   `MaybeUninit` that is an argument passed by value or a place the function may write (behind a
+//!   `&mut` or a `*mut`, or in an `UnsafeCell`), or the elements of an array or a slice there, has
+//!   its `T` counted, not one in a field of a struct.
 //! - A type of another crate with a `Drop` impl that drops values it reaches through a pointer,
 //!   without a `PhantomData` of them among its fields, is not followed into those values. A raw
 //!   pointer cannot stand for them: `Weak<T>` holds one to an `RcInner<T>` whose `T` it never
@@ -658,13 +660,16 @@ fn foreign_passed<'tcx>(
 /// - the place behind a `&mut` or a `*mut` that the argument is or holds, as `Vec::clear(&mut
 ///   held)` drops the elements of `held`, and as a struct passed by value may hold a `&mut Vec<T>`
 ///   that the function clears. That counts every such call, `push` as well as `clear`, so it
-///   over-approximates. Behind it, the `T` of a `ManuallyDrop<T>` or a `MaybeUninit<T>`, alone or
-///   as the elements of an array or a slice, counts too, which the `unsafe` `ManuallyDrop::drop`
-///   and `MaybeUninit::assume_init_drop` drop;
+///   over-approximates. A `*mut` counts so even behind a shared reference, since a copy of it
+///   writes as well;
+/// - the `T` of such a place, or of the argument itself, that is a `ManuallyDrop<T>` or a
+///   `MaybeUninit<T>`, alone or as the elements of an array or a slice: the `unsafe`
+///   `ManuallyDrop::drop` and `MaybeUninit::assume_init_drop` drop it in place, and a function that
+///   takes one by value may take the `T` out and drop it;
 /// - what an `UnsafeCell` holds, wherever the argument reaches it, through a shared reference or a
 ///   `*const` too, as `RefCell::borrow_mut(&cell).clear()` drops the elements of the vector in the
-///   cell. Behind a shared reference nothing else counts, and behind a `&` a `&mut` gives shared
-///   access only.
+///   cell. Behind a shared reference nothing else counts, except the place behind a `*mut`, and
+///   behind a `&` a `&mut` gives shared access only.
 ///
 /// What an argument holds, and so reaches, is read as for a dropped value (`held_types`), with
 /// references added. Fails as `held_types` does, and if it reaches `DROPPED_TYPES_MAX` places or
@@ -680,34 +685,38 @@ fn passed_drops<'tcx>(
     let mut dropped = Vec::new();
     for index in 0..DROPPED_TYPES_MAX {
         let Some(&(place, access)) = places.get_index(index) else {
-            assert!(dropped.len() <= places.len(), "each place reached is dropped at most once");
+            assert_eq!(dropped.first(), Some(&passed), "the argument itself counts as dropped");
             return Ok(dropped);
         };
+        assert!(
+            index > 0 || access == Access::Owned,
+            "the walk starts at the argument, which is passed by value"
+        );
         if access != Access::Shared {
             dropped.push(place);
-        }
-        if access == Access::Mutable
-            && let Some(inner) = left_in_place(tcx, place)
-        {
-            let _newly_added = places.insert((inner, Access::Mutable));
+            if let Some(inner) = left_in_place(tcx, place) {
+                let _newly_added = places.insert((inner, access));
+            }
         }
         let held = held_types(tcx, typing_env, [place])?;
         places.extend(held.iter().filter_map(|&(part, _)| reached_through(part, access)));
     }
-    // Every index below the bound named a place, so at least that many places were reached.
-    assert!(places.len() >= DROPPED_TYPES_MAX, "the walk stops early only at the bound");
     Err(DropUnknown::TooLarge)
 }
 
 /// The place that `part`, a type that a place reached with `access` holds, reaches in turn, and
-/// how, or `None` if it reaches none: the place behind a reference or a raw pointer, mutably only
-/// through a mutable one in a place not reached through a shared one, and what an `UnsafeCell`
-/// holds, mutably whatever the access (`passed_drops`).
+/// how, or `None` if it reaches none: the place behind a reference, mutably only through a `&mut`
+/// in a place not reached through a shared reference; the place behind a raw pointer, mutably
+/// through a `*mut` whatever the access, since a copy of the pointer writes as well as the
+/// original; and what an `UnsafeCell` holds, mutably whatever the access (`passed_drops`).
 fn reached_through(part: Ty<'_>, access: Access) -> Option<(Ty<'_>, Access)> {
     match *part.kind() {
-        TyKind::Ref(_, behind, mutability) | TyKind::RawPtr(behind, mutability) => {
+        TyKind::Ref(_, behind, mutability) => {
             let mutable = mutability.is_mut() && access != Access::Shared;
             Some((behind, if mutable { Access::Mutable } else { Access::Shared }))
+        }
+        TyKind::RawPtr(behind, mutability) => {
+            Some((behind, if mutability.is_mut() { Access::Mutable } else { Access::Shared }))
         }
         TyKind::Adt(adt, adt_args) if adt.is_unsafe_cell() => {
             Some((adt_args.type_at(0), Access::Mutable))

@@ -1,7 +1,8 @@
 // UI test for `nami_recursion`: drops inside functions of another crate that reach values
 // through what an argument holds. Such a function may drop what an `UnsafeCell` holds, through a
-// shared reference too, the place behind a `&mut` inside an argument passed by value, and the
-// `T` of a `ManuallyDrop<T>` or a `MaybeUninit<T>` behind a `&mut`.
+// shared reference too, the place behind a `&mut` inside an argument passed by value, the place
+// behind a `*mut` even through a shared reference, and the `T` of a `ManuallyDrop<T>` or a
+// `MaybeUninit<T>` passed by value or behind a `&mut`.
 
 use std::cell::RefCell;
 use std::hint::black_box;
@@ -66,6 +67,32 @@ impl Drop for Cinder {
     }
 }
 
+// Recursive: `black_box` takes a `ManuallyDrop<Soot>` by value, and could take the `Soot` out
+// and drop it.
+struct Soot(u32);
+
+impl Drop for Soot {
+    fn drop(&mut self) {
+        if self.0 > 0 {
+            black_box(ManuallyDrop::new(Soot(self.0 - 1)));
+        }
+    }
+}
+
+// Recursive: behind a shared reference, a `*mut` still writes, since a copy of it does, so the
+// `Flint`s behind the pointer that `Striker` holds count as dropped there.
+struct Flint(u32);
+
+struct Striker {
+    flints: *mut [Flint; 1],
+}
+
+impl Drop for Flint {
+    fn drop(&mut self) {
+        black_box(&Striker { flints: std::ptr::null_mut() });
+    }
+}
+
 // Not recursive: a shared reference inside an argument passed by value reaches no `UnsafeCell`,
 // so nothing behind it counts as dropped.
 struct Lens(u32);
@@ -101,6 +128,8 @@ fn main() {
     let _coal = Coal(1);
     let _ash = Ash(1);
     let _cinder = Cinder(1);
+    let _soot = Soot(1);
+    let _flint = Flint(1);
     let _lens = Lens(1);
     let _prism = Prism(1);
 }
