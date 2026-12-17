@@ -4,20 +4,35 @@
 - Deciders: maintainer
 - Amends: ADR-20261204-1031 (point 1, "cargo stays the source of truth"; point 6.1, "Cargo
   remains complete on its own"; Consequences, "Two build definitions until cargo's own checks
-  retire"); ADR-20261204-1907 (point 4, "The cargo path stays in `ci.yml` while the switch
-  exists": it goes, and the switch then names the Bazel jobs' runner); ADR-20261204-1959
-  (point 2, "keep one plain switch or fallback to go back") and ADR-20261205-0442 (point 1,
-  "Switch over, and keep one switch back"): a switch back lasts while the old path exists, and
-  the change that removes the old path ends it (point 5 here); ADR-20261205-1214 (Summary and
-  point 1, "While it is set, no check runs on cargo", with cargo-gamma the one exception: Miri
-  and the tools of point 3 here stay on cargo too; point 1, "Each job's cargo form stays in
-  the workflows only as that way back"; point 2, "xtask's commands", and point 11.2, "and
-  xtask's commands in the jobs of point 8", for the jobs that run only a tool of point 3 here,
-  while `ratchet-review.yml`'s judge still moves to Bazel; Consequences, "While the switch is
-  set, cargo checks nothing but the mutants. Cargo stays the source of truth for what is built
-  (ADR-20261204-1031, point 1) and the path back", and "The jobs that stay on GitHub's Linux
-  runners build xtask with Bazel from nothing", for the same jobs); ADR-20261205-1211 (point
-  3: a checkout with no Bazel build runs `just check dylint` only until the `just` path goes)
+  retire"); ADR-20261204-1907 (Summary, "every run while the variable is unset, takes the
+  `just` jobs as before" and "deleting the variable is the fallback"; point 1, "and with the
+  variable unset every run does"; point 4, "It switches every run back to the cargo path" and
+  "The cargo path stays in `ci.yml` while the switch exists"; Consequences, "Either way the
+  fallback of point 4 restores the cargo path in one step": after step 4.2 the cargo path is
+  gone, and deleting the variable sends the Bazel jobs to `ubuntu-latest`); ADR-20261205-0356
+  (Summary, "deleting the variable is the one fallback for every event"; point 1, "While it
+  is unset, a merge group runs the cargo path on GitHub's runners"; point 3, "The fallback is
+  deleting the variable" and "takes the cargo path"; point 6, "While the variable is unset, a
+  push runs the cargo path on GitHub's runners"; Consequences, "Unset, everything returns to
+  cargo": the same, after step 4.2);
+  ADR-20261204-1959 (point 2, "keep one plain switch or fallback to go back") and
+  ADR-20261205-0442 (point 1, "Switch over, and keep one switch back"): a switch back lasts
+  while the old path exists, and the change that removes the old path ends it (point 5 here),
+  so that ADR-20261205-0442's point 2 exception, cargo checking `main` during a fallback, has
+  no case left after step 4.2; ADR-20261205-1214 (Summary, "every check runs on Bazel and
+  none on cargo, except the nightly's cargo-gamma", and point 1, "While it is set, no check
+  runs on cargo": Miri and the tools of point 3 here stay on cargo too; point 1, "Deleting it
+  returns every job to cargo. Each job's cargo form stays in the workflows only as that way
+  back": as for ADR-20261204-1907; point 2, "xtask's commands", and point 11.2, "and xtask's
+  commands in the jobs of point 8", for the jobs that run only a tool of point 3 here, while
+  `ratchet-review.yml`'s judge still moves to Bazel; point 2, the lints' UI tests, "a new
+  `just` recipe joins `check-full`": it is one of the last recipes added, as point 4.1 here
+  wires it, and goes in step 4.3, after `lints (UI tests)`'s cargo form goes in step 4.2;
+  Consequences, "While the switch is set, cargo checks nothing but the mutants. Cargo stays
+  the source of truth for what is built (ADR-20261204-1031, point 1) and the path back", and
+  "The jobs that stay on GitHub's Linux runners build xtask with Bazel from nothing", for the
+  same jobs as point 2); ADR-20261205-1211 (point 3: a checkout with no
+  Bazel build runs `just check dylint` only until the `just` path goes)
 - Summary: Bazel builds, tests and lints nami, locally and in CI. The `just` and cargo check
   path is retired: no new check gets a cargo form, and each cargo form goes once its check runs
   on Bazel. Cargo stays only for the manifests and the lockfile that Bazel reads, cargo-gamma,
@@ -75,7 +90,9 @@ pull request.
    point holds: every Bazel config matches a cargo profile, flag for flag, because the tools of
    point 3 still build with cargo.
 2. **The `just` and cargo check path is retired.** No new check gets a cargo form. A new check
-   is a Bazel target, a new CI job that checks code runs Bazel, and no `just` recipe is added.
+   is a Bazel target, and a new CI job that checks code runs Bazel. The `justfile` gains no
+   recipe beyond the last ones that step 4.1 wires to a part of `bazel/check-full.sh`, and
+   those go in step 4.3 with the rest.
    Each cargo form that exists goes once its check has a Bazel form on `main`, in the order of
    point 4. That covers the cargo forms of CI's jobs, the `justfile`'s check recipes and the
    stop hook's `just check dylint` for a checkout without `MODULE.bazel` (ADR-20261205-1211,
@@ -130,6 +147,27 @@ pull request.
       point 11.2, tracked by #402: the lints' UI tests, check-pr with `cargo xtask task test`,
       the ratchet with `base gate` and the canonical diffs, and forks' `gate (bazel)`. Each
       switches over behind `NAMI_BAZEL_RUNNER` (ADR-20261205-1214, point 1).
+
+      Until step 2, each form is wired within the rule of
+      `bazel_check_full_covers_every_check_full_recipe` (`xtask/tests/ci_gate_recipes.rs`),
+      which stays as it is. That test pairs each recipe of `just check-full` with a part of
+      `bazel/check-full.sh` in its table `BAZEL_PARTS`, and the script must run each part
+      once. There are three ways a form is wired:
+      - **A Bazel target under `//...`,** as #945 plans for the determinism hash, runs in the
+        `check` part, which exists. It needs no recipe and no change to the test.
+      - **A step of its own job,** such as check-pr in `gate (bazel)`, the ratchet jobs,
+        `base gate`, and test integrity's job running #951's `//:test_integrity`, is no part
+        of `check-full`. It needs no recipe or change to the test either.
+      - **A form that needs a part of its own** gets a recipe in `check-full`, a row of
+        `BAZEL_PARTS` that pairs it with that part, and the part's `run` line in
+        `bazel/check-full.sh`, and a cargo-path job runs the recipe, as `ci_gate_recipes`
+        asks. That is ADR-20261205-1214, point 2's plan for the lints' UI tests: their new
+        recipe, run by `lints (UI tests)` on the cargo path. The bare-metal build does the
+        same with the existing `bare-metal` recipe if it cannot be a target under `//...`
+        (#944).
+
+      Those recipes are the last added. Until step 2, each job's cargo form stays behind the
+      switch, pinned by `ci_gate_recipes.rs` and `xtask/tests/workflow_runners.rs` as today.
    2. **CI's cargo forms go** (#946), once every form of step 1 is on `main`. That removes the
       three cargo gate jobs and `gate`'s choice between two paths, the cargo steps of the other
       jobs, the setup action's tools that only those install, and the parts of the tests that
@@ -172,9 +210,12 @@ pull request.
   the gate while the switch is set, and `xtask/tests/ci_gate_recipes.rs` pins that it runs
   `bazel/check-full.sh`.
 - Point 2: review only, until step 4.3. No check tells a new cargo-only check from a tool of
-  point 3. Every change to a workflow, the `justfile` or `xtask/` outside its rule paths
-  waits for the code owner (`.github/CODEOWNERS`), and a rule path's change is judged by the
-  ratchet (ADR-0022). After steps 4.2 and 4.3 there are no cargo jobs or recipes left to
+  point 3. A recipe that joins `check-full` fails `ci_gate_recipes` until `BAZEL_PARTS` pairs
+  it with a part of `bazel/check-full.sh`; that the part really runs the recipe is for the
+  code owner's review (ADR-20261204-1907, Enforcement). Every
+  change to a workflow, the `justfile` or `xtask/` outside its rule paths waits for the code
+  owner (`.github/CODEOWNERS`), and a rule path's change is judged by the ratchet
+  (ADR-0022). After steps 4.2 and 4.3 there are no cargo jobs or recipes left to
   extend, so a new cargo check means a new job or file, which review sees.
 - Points 3 and 5: review. Once step 4.2 builds point 5's runner choice,
   `xtask/tests/workflow_runners.rs` pins it. Four texts state the switch-back rule without
