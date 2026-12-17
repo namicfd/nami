@@ -583,8 +583,8 @@ fn taskui_has_no_doc_example() {
         examples.is_empty(),
         "taskui's doc comments may hold doc examples, which rustdoc runs: {examples:?}. \
          Under Bazel its doc test cannot get the pinned lavapipe driver and fonts, so an example \
-         would render with the host's; give the doc test the pinned ones first (#980), or write \
-         the example as a unit test"
+         would render with the host's; give the doc test the pinned ones first (a known limit, \
+         bazel/README.md), or write the example as a unit test"
     );
 }
 
