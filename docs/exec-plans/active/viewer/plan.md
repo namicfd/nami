@@ -30,7 +30,8 @@ since advection has none; several workers.
   with warnings denied, and whose `cross-ref` rule, will also cover `apps/viewer*`:
   `rustdoc-gate` cannot own those paths while this line holds them. So every intra-doc link
   resolves and every cited ADR or path exists. If `rustdoc-gate` still finds a firing there,
-  its PR files an issue that the viewer task then open fixes: a short, known gap.
+  it fixes it in its own PR, as AGENTS.md asks of a new rule, and the PR names the files it
+  touches outside its owner paths; it never narrows the rule to pass.
 - **What reads outputs waits for `ndf-container`** (outputs plan), and so for `rustdoc-gate`:
   `run-model`, `producer-advection` and all that follows them. `reference-exact-public` is in
   `crates/` and waits for `rustdoc-gate` too, as does `convergence-view`, which adds a
@@ -42,11 +43,12 @@ since advection has none; several workers.
   `xtask/src/dylint.rs`: the port then runs the lints on both apps.
 
 ```
-viewer-scaffold ─┬─ plot-scene ─┬─ heatmap ─────────────────────────────────────┐
-                 │              └─ viewer-shell ── scalars-view ─┐              │
-ndf-container ───┴─────────────────────────── run-model ──── profile-view       │
-rustdoc-gate ── reference-exact-public ── producer-advection ── compare-view ── convergence-view
-                                                                space-time-view ┘
+viewer-scaffold → plot-scene → heatmap ─────────────────────────────────→ space-time-view
+viewer-scaffold → plot-scene → viewer-shell → scalars-view → profile-view
+viewer-scaffold, ndf-container → run-model → profile-view
+rustdoc-gate → reference-exact-public → producer-advection
+viewer-scaffold, ndf-container → producer-advection
+profile-view, producer-advection → compare-view → convergence-view → space-time-view
 ```
 
 **Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `bazel/`,
@@ -111,6 +113,16 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   plan, rather than step outside its owner paths.
 - **Bazel:** `bazel/cargo_package.bzl` gives `viewer`'s tests the lavapipe and fonts
   environment that it gives taskui's (today it tests `name != "taskui"`).
+  `xtask::bazel_hermetic::taskui_tests_get_only_the_pinned_driver_and_fonts` pins that gate to
+  taskui alone, so it is rewritten as `the_gui_apps_tests_get_only_the_pinned_driver_and_fonts`,
+  for both apps and no other package; the PR asks for `changes-tests` for it too.
+- **Bazel test directories:** `cargo_package` refuses a package with `tests/<dir>/main.rs`
+  (`UNMODELLED`), which is where the golden comparisons live (ADR-20261217-0002, point 5). The
+  scaffold models it: such a directory is one integration test named `<dir>`, with the
+  directory's other files as its data, so that a golden image added later needs no BUILD
+  change. `a_test_directory_with_a_main_is_one_integration_test_with_its_files_as_data`, in
+  `xtask/tests/bazel_hermetic.rs`, checks it. taskui's planned golden test
+  (`taskui-agent-driver`) uses the same layout and gains from it.
 - **cargo deny** covers the new apps on both gate paths (ADR-0001): `deny.toml`'s `exclude`
   gains `viewer` and `viewer-core`, so that `deny_excludes_exactly_the_apps`
   (`xtask/tests/workflows.rs`) holds; `xtask/BUILD.bazel` gives that test the apps' manifests
@@ -212,10 +224,11 @@ Tests write outputs with `ndf`'s writer, with one block and with several, so the
 ### profile-view
 
 The profile view: a time slider over the output times, several runs overlaid, each drawn as
-steps, one legend entry per run. It adds the first golden PNG, per platform, with a tolerance.
-The comparison is the test binary `apps/viewer/tests/golden/main.rs`, the images and the
-tolerance sit beside it in that directory, and all of it is code-owned, so the task waits for
-the code owner.
+steps, one legend entry per run. It adds the first golden PNG, on Linux with lavapipe only, with a
+tolerance: the render tests are compiled out on macOS, as taskui's are, so macOS keeps no
+golden images. The comparison is the integration test `apps/viewer/tests/golden/main.rs`, the
+images and the tolerance sit beside it, and the scaffold's Bazel model gives them to the test
+as data. All of it is code-owned, so the task waits for the code owner.
 
 ### reference-exact-public
 
@@ -301,9 +314,9 @@ Each phase is its own plan, written when V1 is done (ADR-20261217-0004, point 10
   the faces' mean magnitudes, a zero face counted as 2⁻¹²⁶, tested with a cell whose field
   reverses, a cell whose faces cancel in `f32`, and a cell with one zero face; field lines,
   isosurfaces, CPU volume rendering. **Many workers wait for a policy ADR** on how workers
-  talk (ADR-20261217-0004, point 8; ADR-20261217-0002, point 6): ADR-0039's transport is a nami crate that no app may
-  depend on, and its rendezvous listens on a port. V4's plan gives its many-worker task a
-  dependency on the task that brings that ADR, and its test that an answer other than a volume
+  talk (ADR-20261217-0004, point 8; ADR-20261217-0002, point 6): ADR-0039's transport is a
+  nami crate that no app may depend on, and its rendezvous listens on a port. V4's plan gives
+  its many-worker task a dependency on the task that brings that ADR, and its test that an answer other than a volume
   render is bitwise the same with one or several workers. Until then one server reads the whole
   run.
 - **V5, a CLI:** plot specifications in; SVG or PNG, JSON numbers and data hashes out.

@@ -29,9 +29,11 @@ The viewer's plan, `docs/exec-plans/active/viewer/plan.md`, reads what this plan
 - **`rustdoc-gate` (strict-rust) owns all of `crates/`,** so every task here that touches
   `crates/` waits for it. `rustdoc-gate` itself waits for `m0b-select` and `m0b-no-alloc`, so
   this plan starts after M0b's solver work.
-- **`ndf-crate` waits for `viewer-scaffold`** (viewer plan) only because both edit
-  `MODULE.bazel`, `MODULE.bazel.lock`, `Cargo.lock` and `xtask/tests/crate_graph.rs`. The
-  scaffold has no dependency and can merge long before `rustdoc-gate`, so this costs nothing.
+- **`ndf-crate` waits for `viewer-scaffold`** (viewer plan), because both edit
+  `MODULE.bazel`, `MODULE.bazel.lock`, `Cargo.lock` and `xtask/tests/crate_graph.rs`, and
+  `ndf-crate` adds `ndf` to `apps/viewer-core/Cargo.toml` and its `BUILD.bazel`, which only the
+  scaffold creates. The scaffold has no dependency and can merge long before `rustdoc-gate`,
+  so this costs nothing.
 - **`outputs-checkpoint` waits for `determinism-matrix`** (strict-rust), which owns
   `xtask/src/determinism.rs`, and for `m0b-select` and `m0b-no-alloc`, which own
   `crates/solver/src/cli.rs` and the solver's tests.
@@ -47,8 +49,9 @@ determinism-matrix, m0b-select, m0b-no-alloc ──── outputs-checkpoint
 
 **Protected tasks:** `ndf-crate` (manifests, the lockfile, `MODULE.bazel`, `xtask/`),
 `ndf-container` (`.github/CODEOWNERS` and the code-owned fixture), `outputs-checkpoint`
-(`xtask/src/determinism.rs`) and `ndf-numpy-reader` (`tools/`). `outputs-cast` merges on review
-alone. **No task is `changes-results`:** the determinism hashes of
+(`xtask/src/determinism.rs`, `xtask/expect-budget.txt`), `outputs-cast`
+(`xtask/expect-budget.txt`, for the one `as` cast) and `ndf-numpy-reader` (`tools/`).
+**No task is `changes-results`:** the determinism hashes of
 `crates/solver/determinism.txt` cover the interior cells and the diagnostics file's bytes, and
 neither changes (ADR-20261217-0001, Enforcement). No task owns `determinism.txt`; a PR that
 changes it has a bug.
@@ -100,8 +103,13 @@ configuration and every `.ndf` index are read by one parser.
 - `crates/ndf/src/lib.rs` declares the modules that `ndf-container` fills: `index`, `blocks`,
   `write`, `read` and `listing`, each with its module doc.
 
-Protected: every file above but `crates/ndf/src` and `crates/solver/src/config.rs`. List them
-in the PR.
+- The gamma skips budgeted for `crates/solver/src/config.rs` in `xtask/expect-budget.txt` move
+  with the parser if its `#[expect]` moves: the task moves the row, or lowers it, as tidy's
+  budget check asks.
+
+Protected: `crates/ndf/Cargo.toml`, `crates/solver/Cargo.toml`, `apps/viewer-core/Cargo.toml`,
+`Cargo.lock`, `MODULE.bazel` and its lock, `xtask/tests/crate_graph.rs` and
+`xtask/expect-budget.txt`. The package BUILD files have no code owner. List them in the PR.
 
 ### ndf-container
 
@@ -146,7 +154,8 @@ The writer and reader of ADR-20261217-0003, in `crates/ndf/src`, tested in
   byte. The fixture's `[build]` fields are fixed values that the test passes in, so it does not
   change with every commit. `.github/CODEOWNERS` gains `/crates/ndf/tests/fixtures/ @cxkoda`,
   so that regenerating the fixture to match new output needs the code owner
-  (ADR-20261217-0003, Enforcement).
+  (ADR-20261217-0003, Enforcement). Under Bazel an integration test reads only its package's
+  `data`, so `crates/ndf/BUILD.bazel` lists the fixture's files as the tests' data.
 
 The acceptance tests are those of ADR-20261217-0003's Enforcement and of points 3, 5, 6 and 7
 of ADR-20261217-0001 that need no solver.
@@ -183,18 +192,31 @@ PR.
   steps before the checkpoint's, and that step's own when it falls on the interval; then it
   appends its own. A restart into the run's own directory writes over later outputs through
   `ndf`'s `.old` step and leaves the uninterrupted run's outputs and scalars file. The bitwise
-  restart test runs on the new container.
-- **Scalars.** `solver::diagnostics` becomes `solver::scalars`. The line format stays byte for
-  byte (ADR-20261217-0003, point 8); the file is `<run>/<name>.jsonl`.
+  restart test, `an_interrupted_run_matches_an_uninterrupted_one_bitwise` (`m0-restart`'s),
+  runs on the new container under its own name.
+- **Scalars.** `solver::diagnostics` keeps its name and writes the `scalars` output, so that
+  `m0-diagnostics`' acceptance tests keep theirs. The line format stays byte for byte
+  (ADR-20261217-0003, point 8); the file is `<run>/<name>.jsonl`.
 - **The old format goes:** `output-NNNNN.nami`, `format_version`, the header and the ghost
-  cells in the file. `RESULTS_VERSION` does not change.
+  cells in the file. `RESULTS_VERSION` does not change. The `#[expect]`s that go with the old
+  code lower `crates/solver/src/cli.rs`'s gamma row in `xtask/expect-budget.txt`, as tidy's
+  budget check asks.
+- **Tests that change.** Every acceptance test of a done task keeps its name and passes on the
+  new container: `m0-output`'s three (`write_then_read_round_trips_bits`,
+  `header_records_every_version_field`, `blocks_land_at_their_offsets`, now through `ndf`),
+  `m0-cli`'s `run_writes_outputs_and_diagnostics`, `m0-restart`'s three and
+  `m0-diagnostics`' three. Their bodies change with the format: no ghost cells, the index for
+  the header, `[output.<name>]` for the configuration. The tests of the old format alone,
+  such as its `format_version` refusal, go. That is a change of test assertions, so the PR
+  asks the code owner for `changes-tests` (ADR-0033, point 7) and lists each test it rewrites
+  or removes, and why.
 - **`xtask/src/determinism.rs`** reads `.ndf` checkpoints from the bytes ADR-20261217-0003
   documents, with its own small reader as today, so that xtask links no nami crate and the
   hash does not trust the writer's own reader. It hashes the scalars file where it hashed the
   diagnostics file. The canonical configurations change to the new tables and keys. The hashes
   in `crates/solver/determinism.txt` stay as they are; CI's comparison proves it.
 
-Protected: `xtask/src/determinism.rs`. Not `changes-results`.
+Protected: `xtask/src/determinism.rs` and `xtask/expect-budget.txt`. Not `changes-results`.
 
 ### outputs-cast
 
@@ -210,10 +232,14 @@ outputs comes with the first plan that needs one") and the kind `cast`.
   has no arrays: a comma-separated list), `precision` (`f32` or `f64`) and `time_interval`. The
   index records `kind = "cast"` and `precision`. A value beyond `f32`'s finite range fails the
   run with an error naming the variable, the cell and the fix, rather than writing an infinity.
-  The cast itself rounds to nearest, as Rust's `f64` to `f32` conversion does: a value of
-  magnitude at most 2⁻¹⁵⁰, half of `f32`'s smallest subnormal, becomes zero, and larger
-  subnormals stay subnormal (ADR-20261217-0001, point 1). The code adds no flush and no floor
-  of its own.
+  The cast itself rounds to nearest: a value of magnitude at most 2⁻¹⁵⁰, half of `f32`'s
+  smallest subnormal, becomes zero, and larger subnormals stay subnormal (ADR-20261217-0001,
+  point 1). The code adds no flush and no floor of its own.
+- **The one conversion.** Rust's only `f64` to `f32` conversion is `as`, which the workspace
+  denies (`as_conversions`). The task writes it once, in one function with an
+  `#[expect(clippy::as_conversions, reason = ...)]` that cites ADR-20261217-0001, point 1, and
+  raises `xtask/expect-budget.txt` by one, which waits for the code owner. A rounding routine
+  of its own would be more code to get wrong than the one cast the IEEE standard defines.
 - A test problem in `crates/solver/tests/outputs.rs` adds its own kind, to prove the interface
   is open.
 

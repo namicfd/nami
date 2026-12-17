@@ -19,14 +19,17 @@
         "BUILD.bazel",
         "xtask/BUILD.bazel",
         "bazel/check.sh",
-        "bazel/check-full.sh"
+        "bazel/check-full.sh",
+        "xtask/tests/bazel_hermetic.rs"
       ],
       "acceptance": [
         "viewer::headless::tests::a_fixed_label_renders_at_the_window_size",
         "xtask::dylint::tests::the_lints_skip_only_taskui_and_viewer",
         "xtask::crate_graph::no_app_depends_on_solver",
         "xtask::crate_graph::an_app_that_reaches_solver_is_found",
-        "xtask::workflows::deny_excludes_exactly_the_apps"
+        "xtask::workflows::deny_excludes_exactly_the_apps",
+        "xtask::bazel_hermetic::the_gui_apps_tests_get_only_the_pinned_driver_and_fonts",
+        "xtask::bazel_hermetic::a_test_directory_with_a_main_is_one_integration_test_with_its_files_as_data"
       ],
       "passes": false
     },

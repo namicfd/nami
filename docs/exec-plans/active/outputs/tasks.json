@@ -17,7 +17,8 @@
         "MODULE.bazel.lock",
         "xtask/tests/crate_graph.rs",
         "apps/viewer-core/Cargo.toml",
-        "apps/viewer-core/BUILD.bazel"
+        "apps/viewer-core/BUILD.bazel",
+        "xtask/expect-budget.txt"
       ],
       "acceptance": [
         "ndf::toml::tests::parses_the_toml_subset",
@@ -40,7 +41,8 @@
         "crates/ndf/tests/container.rs",
         "crates/ndf/tests/fixture.rs",
         "crates/ndf/tests/fixtures",
-        ".github/CODEOWNERS"
+        ".github/CODEOWNERS",
+        "crates/ndf/BUILD.bazel"
       ],
       "acceptance": [
         "ndf::container::a_write_reads_back_bitwise_with_one_data_file",
@@ -78,7 +80,8 @@
         "crates/solver/examples/advection.rs",
         "crates/solver/tests",
         "crates/ndf/src",
-        "xtask/src/determinism.rs"
+        "xtask/src/determinism.rs",
+        "xtask/expect-budget.txt"
       ],
       "acceptance": [
         "solver::config::tests::an_output_names_its_kind_and_interval",
@@ -90,7 +93,7 @@
         "solver::commands::init_accepts_a_run_whose_last_number_is_999999",
         "solver::commands::init_refuses_a_run_whose_counter_would_pass_999999",
         "solver::commands::run_writes_scalars_lines_every_n_steps",
-        "solver::restart::an_interrupted_run_matches_an_uninterrupted_one_bitwise_from_an_ndf_checkpoint",
+        "solver::restart::an_interrupted_run_matches_an_uninterrupted_one_bitwise",
         "solver::restart::a_restart_over_later_outputs_leaves_the_uninterrupted_runs_outputs_and_scalars",
         "solver::restart::a_checkpoint_of_another_major_version_is_refused",
         "xtask::determinism::tests::the_hash_reads_ndf_checkpoints_and_scalars"
@@ -106,7 +109,8 @@
       "owner_paths": [
         "crates/solver/src",
         "crates/solver/tests/outputs.rs",
-        "docs/decisions"
+        "docs/decisions",
+        "xtask/expect-budget.txt"
       ],
       "acceptance": [
         "solver::outputs::a_cast_to_f32_writes_the_chosen_variables_in_f32",
