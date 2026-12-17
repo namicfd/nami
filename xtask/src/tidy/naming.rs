@@ -13,9 +13,15 @@
 //! The walk goes through `syn::visit` under the tooling exception that [`super::rust_source`]
 //! states. `callbacks-last` reads a parameter's type through the file's type aliases, which
 //! [`tokens::AliasFinder`] collects, in a bounded loop ([`is_callback`]).
+//!
+//! The workspace rule `callbacks-last-imported` ([`imported_callbacks`]) walks a file again with
+//! the aliases of its crate, which other files declare, and reports the parameter lists that
+//! break `callbacks-last` only through them. Its crates and their module paths come from the
+//! `mod` chains that [`super::workspace::crate_modules`] follows.
 
-use std::mem;
-use std::path::Path;
+use std::collections::{BTreeMap, btree_map};
+use std::path::{Path, PathBuf};
+use std::{fs, io, mem, slice};
 
 use proc_macro2::{Ident, TokenTree};
 use syn::ext::IdentExt;
@@ -126,21 +132,7 @@ struct ParameterList {
 /// (ADR-20261202-2241), and a test's own name from `qualifier-last`. Names declared inside a
 /// macro call are read where its tokens parse ([`NameFinder::visit_tokens`]).
 pub(super) fn naming(path: &Path, scope: Scope, file: &syn::File) -> Vec<Violation> {
-    let mut alias_finder = tokens::AliasFinder::default();
-    alias_finder.tests = true;
-    alias_finder.visit_file(file);
-    let mut finder = NameFinder {
-        aliases: alias_finder.aliases,
-        module: Some(Vec::new()),
-        names: Vec::new(),
-        lists: Vec::new(),
-        impl_block: ImplBlock::Inherent,
-        impl_generics: Vec::new(),
-        oversized: Vec::new(),
-        macros: Vec::new(),
-        dictation: tokens::Dictation::of_file(file),
-    };
-    finder.visit_file(file);
+    let finder = walked(file, None);
     let mut violations = Vec::new();
     for line in &finder.oversized {
         let message = format!(
@@ -167,6 +159,273 @@ pub(super) fn naming(path: &Path, scope: Scope, file: &syn::File) -> Vec<Violati
         }
     }
     violations
+}
+
+/// The [`NameFinder`] that has walked `file`, reading a parameter's type through the file's
+/// type aliases and, if given, through the crate's that `imported` holds.
+fn walked<'file>(
+    file: &'file syn::File,
+    imported: Option<&'file Imported<'file>>,
+) -> NameFinder<'file> {
+    let mut alias_finder = tokens::AliasFinder::default();
+    alias_finder.tests = true;
+    alias_finder.visit_file(file);
+    let mut finder = NameFinder {
+        aliases: alias_finder.aliases,
+        imported,
+        module: Some(Vec::new()),
+        names: Vec::new(),
+        lists: Vec::new(),
+        impl_block: ImplBlock::Inherent,
+        impl_generics: Vec::new(),
+        oversized: Vec::new(),
+        macros: Vec::new(),
+        dictation: tokens::Dictation::of_file(file),
+    };
+    finder.visit_file(file);
+    assert_eq!(finder.module, Some(Vec::new()), "every module entered was left");
+    finder
+}
+
+/// Upper bound on the files that [`imported_callbacks`] parses, each side counted once: a
+/// workspace with more fails tidy with a panic instead of leaving files unread.
+const IMPORTED_FILES_MAX: usize = 100_000;
+
+/// `callbacks-last-imported`: the parameter lists among `files` below `root` that break
+/// `callbacks-last` only once a parameter's type is read through a type alias that another
+/// file of the crate declares, or that a `use` item or a `crate::`, `self::` or `super::` path
+/// leads to. `callbacks-last` reports the others. Each file is read where the `mod` chains
+/// from the crate roots reach it exactly once ([`super::workspace::crate_modules`]). An alias
+/// is the crate's at the path of its file's module and its own path inside the file, read only
+/// where nothing else in its file can take its name ([`tokens::Aliases::exported`]), and only
+/// if no other alias of the crate is at that path. The path to it is read as
+/// [`Imported::alias`] says, and the alias's own type is read through no further alias.
+///
+/// # Errors
+///
+/// Returns an error if a manifest or a source file cannot be read.
+pub(super) fn imported_callbacks(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Violation>> {
+    let modules = super::workspace::crate_modules(root, files)?;
+    let mut texts = Vec::new();
+    for (file, (crate_root, base)) in &modules {
+        texts.push((file, crate_root, base, fs::read_to_string(root.join(file))?));
+    }
+    assert!(texts.len() <= IMPORTED_FILES_MAX, "tidy reads {IMPORTED_FILES_MAX} files at most");
+    let declaring: Vec<(usize, syn::File)> = texts
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, _, _, text))| text.contains("type"))
+        .filter_map(|(index, (.., text))| Some((index, super::nesting::parse_file(text).ok()?)))
+        .collect();
+    let alias_sets: Vec<(usize, tokens::Aliases<'_>)> = declaring
+        .iter()
+        .map(|(index, file)| {
+            let mut finder = tokens::AliasFinder::default();
+            finder.tests = true;
+            finder.visit_file(file);
+            (*index, finder.aliases)
+        })
+        .collect();
+    let mut by_crate: BTreeMap<&PathBuf, BTreeMap<Vec<String>, Option<&tokens::Alias<'_>>>> =
+        BTreeMap::new();
+    for (index, aliases) in &alias_sets {
+        let (_, crate_root, base, _) = texts.get(*index).expect("the index is a text's");
+        let crate_aliases = by_crate.entry(crate_root).or_default();
+        for (path, alias) in aliases.exported() {
+            let absolute = [base.as_slice(), &path].concat();
+            // Two aliases at one path, which Rust refuses, leave the path unread.
+            match crate_aliases.entry(absolute) {
+                btree_map::Entry::Vacant(first) => _ = first.insert(Some(alias)),
+                btree_map::Entry::Occupied(mut earlier) => _ = earlier.insert(None),
+            }
+        }
+    }
+    let using: Vec<(usize, syn::File)> = texts
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, crate_root, _, text))| {
+            let names = by_crate.get(crate_root).into_iter().flat_map(BTreeMap::keys);
+            names.filter_map(|path| path.last()).any(|name| text.contains(name.as_str()))
+        })
+        .filter_map(|(index, (.., text))| Some((index, super::nesting::parse_file(text).ok()?)))
+        .collect();
+    let mut violations = Vec::new();
+    for (index, file) in &using {
+        let (path, crate_root, base, _) = texts.get(*index).expect("the index is a text's");
+        let crate_aliases =
+            by_crate.get(crate_root).expect("a file read names its crate's aliases");
+        let imported = Imported::of_file(file, crate_aliases, base);
+        violations.extend(imported_violations(path, file, &imported));
+    }
+    assert!(using.len() <= texts.len(), "each file is read once at most");
+    Ok(violations)
+}
+
+/// The `callbacks-last-imported` violations of `file` at `path`: a parameter list that
+/// `callbacks-last` passes and that breaks it once its types are read through `imported`.
+fn imported_violations<'file>(
+    path: &Path,
+    file: &'file syn::File,
+    imported: &'file Imported<'file>,
+) -> Vec<Violation> {
+    let plain = walked(file, None);
+    let read = walked(file, Some(imported));
+    assert_eq!(plain.lists.len(), read.lists.len(), "both walks find the same functions");
+    let mut violations = Vec::new();
+    for (before, after) in plain.lists.iter().zip(&read.lists) {
+        if callbacks_message(before).is_none()
+            && let Some((line, message)) = callbacks_message(after)
+        {
+            violations.push(Violation::new(path, line, "callbacks-last-imported", message));
+        }
+    }
+    violations
+}
+
+/// What `callbacks-last-imported` reads in a file beside its own aliases: the aliases of its
+/// crate, by their path from the crate's root, the file's module path from there, and the
+/// file's `use` items and items.
+pub(super) struct Imported<'ast> {
+    /// The aliases of the crate, by their path from its root; `None` at a path that two hold.
+    crate_aliases: BTreeMap<Vec<String>, Option<&'ast tokens::Alias<'ast>>>,
+    /// The file's module path from the crate's root.
+    base: Vec<String>,
+    /// The file's `use` items.
+    uses: Uses,
+    /// The file's own aliases and items, for what may take a name.
+    aliases: tokens::Aliases<'ast>,
+}
+
+impl<'ast> Imported<'ast> {
+    /// The [`Imported`] of `file`, whose module path from its crate's root is `base`, in the
+    /// crate whose aliases are `crate_aliases`.
+    fn of_file(
+        file: &'ast syn::File,
+        crate_aliases: &BTreeMap<Vec<String>, Option<&'ast tokens::Alias<'ast>>>,
+        base: &[String],
+    ) -> Self {
+        let mut finder = tokens::AliasFinder::default();
+        finder.tests = true;
+        finder.visit_file(file);
+        let imported = Self {
+            crate_aliases: crate_aliases.clone(),
+            base: base.to_vec(),
+            uses: Uses::of_file(file),
+            aliases: finder.aliases,
+        };
+        assert_eq!(imported.base, base, "the file's module path is kept");
+        imported
+    }
+
+    /// The crate's alias that `named`, a path written in `module` of the file, names, read as
+    /// Rust reads it: a `crate::`, `self::` or `super::` path from the crate's root or from
+    /// `module`; a path that starts at a name that the only `use` of that name in `module`
+    /// brings in, from where that `use` leads ([`Uses::target`]); or a path of two
+    /// segments or more that starts at a module that `module` declares. Only where the file's
+    /// `use` items and modules can be read ([`tokens::Aliases::reads_imports`]). `None` for
+    /// any other path, such as one with a leading `::`, which leaves the crate, or a single
+    /// name that no `use` brings in, which `callbacks-last` reads in the file.
+    fn alias(&self, named: &syn::Type, module: &[String]) -> Option<&'ast tokens::Alias<'ast>> {
+        let syn::Type::Path(path) = named else {
+            return None;
+        };
+        if path.qself.is_some() || path.path.leading_colon.is_some() {
+            return None;
+        }
+        if !self.aliases.reads_imports(module) {
+            return None;
+        }
+        let segments: Vec<String> =
+            path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+        let (first, rest) = segments.split_first()?;
+        let start = [self.base.as_slice(), module].concat();
+        let absolute = if ["crate", "self", "super"].contains(&first.as_str()) {
+            tokens::within(&start, &segments)?
+        } else if let Some(target) = self.uses.target(module, first) {
+            [tokens::within(&start, target)?, rest.to_vec()].concat()
+        } else if !rest.is_empty()
+            && self.aliases.declares(&[module, slice::from_ref(first)].concat())
+        {
+            tokens::within(&start, &segments)?
+        } else {
+            return None;
+        };
+        assert!(!absolute.is_empty(), "an alias's path names it");
+        self.crate_aliases.get(&absolute).copied().flatten()
+    }
+}
+
+/// The `use` items of a file outside blocks and test modules, those whose attributes are
+/// exactly `#[cfg(test)]` and doc comments, for `callbacks-last-imported`: each name that one
+/// brings in, with the modules around it inside the file, outermost first, the path it names,
+/// and whether it can be followed: not a glob, with no `cfg` or `cfg_attr`, and without a
+/// leading `::`, which leaves the crate.
+#[derive(Default)]
+struct Uses {
+    /// The names brought in.
+    names: Vec<UseName>,
+    /// The modules around the current item, outermost first.
+    module: Vec<String>,
+}
+
+/// A name that a `use` item brings in, as [`Uses`] records it.
+struct UseName {
+    /// The modules around the item, inside the file, outermost first.
+    module: Vec<String>,
+    /// The name, or `None` for a glob.
+    local: Option<String>,
+    /// The path it names, as written.
+    target: Vec<String>,
+    /// Whether it can be followed: not a glob, with no `cfg` or `cfg_attr` and no leading `::`.
+    followed: bool,
+}
+
+impl Uses {
+    /// The [`Uses`] of `file`.
+    fn of_file(file: &syn::File) -> Self {
+        let mut uses = Self::default();
+        uses.visit_file(file);
+        assert!(uses.module.is_empty(), "every module entered was left");
+        assert!(uses.names.iter().all(|name| !name.target.is_empty()), "every `use` names a path");
+        uses
+    }
+
+    /// The path that `name` leads to in `module`, as its `use` item writes it, if exactly one
+    /// `use` of `module` brings `name` in and it can be followed, and no glob `use` is there.
+    fn target(&self, module: &[String], name: &str) -> Option<&[String]> {
+        let here = || self.names.iter().filter(|held| held.module == module);
+        if here().any(|held| held.local.is_none()) {
+            return None;
+        }
+        let mut bringing = here().filter(|held| held.local.as_deref() == Some(name));
+        let found = bringing.next()?;
+        (found.followed && bringing.next().is_none()).then_some(found.target.as_slice())
+    }
+}
+
+impl<'ast> Visit<'ast> for Uses {
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        let followed = node.leading_colon.is_none() && !tokens::is_gated(&node.attrs);
+        for (local, target) in tokens::use_names(&node.tree) {
+            let can_follow = followed && local.is_some();
+            let module = self.module.clone();
+            self.names.push(UseName { module, local, target, followed: can_follow });
+        }
+    }
+
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if tokens::is_test_module(&node.attrs) {
+            return;
+        }
+        self.module.push(node.ident.to_string());
+        visit::visit_item_mod(self, node);
+        let left = self.module.pop();
+        assert_eq!(left, Some(node.ident.to_string()), "the module entered is the one left");
+    }
+
+    fn visit_block(&mut self, _block: &'ast Block) {
+        // A `use` inside a body is local to it, and a signature outside it is not read there.
+    }
 }
 
 /// The `abbreviation` message for `name`, if a segment of it is a forbidden abbreviation and
@@ -283,6 +542,9 @@ struct NameFinder<'file> {
     /// The type aliases that the file declares, by path: a parameter's type is read through
     /// them for a callback.
     aliases: tokens::Aliases<'file>,
+    /// For `callbacks-last-imported`, the crate's aliases, through which a parameter's type is
+    /// read after the file's own; `None` for `callbacks-last`.
+    imported: Option<&'file Imported<'file>>,
     /// The modules around the current item, inside the file, outermost first, or `None` inside
     /// a block, such as a function body or a constant's, whose own items may shadow the
     /// module's aliases, and in a macro's tokens, which Rust reads where the macro expands.
@@ -372,8 +634,13 @@ impl NameFinder<'_> {
             self.declare_bindings(&parameter.pat, chooser);
             let label = parameter_label(&parameter.pat, index + 1);
             let line = line_of(parameter.pat.span());
-            let is_callback =
-                is_callback(&parameter.ty, &generics, self.module.as_deref(), &self.aliases);
+            let module = self.module.as_deref();
+            let is_callback = is_callback(
+                &parameter.ty,
+                &generics,
+                module,
+                AliasSources { file: &self.aliases, imported: self.imported },
+            );
             parameters.push((label, line, is_callback));
         }
         if name_chooser != Chooser::Trait {
@@ -814,12 +1081,14 @@ fn generic_parameters(generics: &syn::Generics) -> Vec<(Ident, bool)> {
 /// type argument that the path naming the alias binds to it ([`alias_arguments`]), read where
 /// that path is written, so `Hold<fn()>` with `type Hold<T> = Box<T>;` is a callback; one
 /// that no argument binds is no callback. A module of `None`, as inside a block, whose own
-/// items may shadow an alias, reads no alias.
+/// items may shadow an alias, reads no alias. With [`AliasSources::imported`], for
+/// `callbacks-last-imported`, a path that names none of the file's aliases is read through the
+/// crate's ([`aliased_by`]).
 fn is_callback<'ast>(
     written: &'ast syn::Type,
     generics: &[(Ident, bool)],
     module: Option<&[String]>,
-    aliases: &tokens::Aliases<'ast>,
+    aliases: AliasSources<'_, 'ast>,
 ) -> bool {
     let names = generics.iter().map(|(name, _)| name.to_string()).collect();
     let written_in = module.map(<[String]>::to_vec);
@@ -843,15 +1112,14 @@ fn is_callback<'ast>(
             current = inner;
         } else if is_callback_type(current, reading.generics) {
             return true;
-        } else if let Some(alias) = reading
+        } else if let Some((alias, alias_module)) = reading
             .module
             .as_deref()
             .filter(|_| !is_parameter)
-            .and_then(|inside| alias_of(current, inside, aliases))
+            .and_then(|inside| aliased_by(current, inside, aliases))
         {
-            assert!(alias.module.len() <= aliases.deepest, "an alias lies in one of the modules");
             let next = CallbackReading {
-                module: Some(alias.module.clone()),
+                module: alias_module,
                 generics: &[],
                 parameters: alias.parameters.clone(),
                 bound: alias_arguments(current, alias, index),
@@ -867,6 +1135,32 @@ fn is_callback<'ast>(
         }
     }
     false
+}
+
+/// The aliases that [`is_callback`] reads a type through.
+#[derive(Clone, Copy)]
+struct AliasSources<'map, 'ast> {
+    /// The file's own aliases.
+    file: &'map tokens::Aliases<'ast>,
+    /// For `callbacks-last-imported`, the crate's, read after the file's; `None` for
+    /// `callbacks-last`.
+    imported: Option<&'map Imported<'ast>>,
+}
+
+/// The alias that `named`, a path written in `module`, names, with the module that the alias's
+/// own type is read in: one of the file's ([`alias_of`]), read in its module; or else one of
+/// the crate's ([`Imported::alias`]), read through no alias, since its paths are read from a
+/// module of the file that declares it, which may be another.
+fn aliased_by<'map, 'ast>(
+    named: &syn::Type,
+    module: &[String],
+    aliases: AliasSources<'map, 'ast>,
+) -> Option<(&'map tokens::Alias<'ast>, Option<Vec<String>>)> {
+    if let Some(alias) = alias_of(named, module, aliases.file) {
+        assert!(alias.module.len() <= aliases.file.deepest, "an alias lies in one of the modules");
+        return Some((alias, Some(alias.module.clone())));
+    }
+    Some((aliases.imported?.alias(named, module)?, None))
 }
 
 /// A type that [`is_callback`] reads, from a parameter's type or an alias's: where its paths
@@ -1000,7 +1294,8 @@ mod tests {
     use std::path::Path;
 
     use super::super::rust_source::check;
-    use crate::tidy::Scope;
+    use crate::tidy::scratch::Scratch;
+    use crate::tidy::{Scope, Violation, files_below};
 
     /// The rules among the naming rules that fire on `text` at `relative`, with their lines.
     fn naming_at(relative: &str, text: &str) -> Vec<(&'static str, u32)> {
@@ -1402,5 +1697,89 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
             .collect();
         symbols.sort_unstable();
         assert_eq!(configured, symbols, "clippy.toml allows exactly Naming's short symbols");
+    }
+
+    /// The path and line of each `callbacks-last-imported` report on a crate `crates/demo`
+    /// whose files are `files`, each a path below `crates/demo/src/` and its text.
+    fn imported(name: &str, files: &[(&str, &str)]) -> Vec<(String, u32)> {
+        let scratch = Scratch::new(name);
+        scratch.write("crates/demo/Cargo.toml", "[package]\nname = \"demo\"\n");
+        for (relative, text) in files {
+            scratch.write(&format!("crates/demo/src/{relative}"), text);
+        }
+        let paths = files_below(scratch.root(), Path::new("")).expect("readable");
+        let violations = super::imported_callbacks(scratch.root(), &paths).expect("readable");
+        assert!(violations.iter().all(|violation| violation.rule == "callbacks-last-imported"));
+        let shown = |violation: &Violation| {
+            let path = violation.path.to_string_lossy();
+            (path.trim_start_matches("crates/demo/src/").to_owned(), violation.line)
+        };
+        violations.iter().map(shown).collect()
+    }
+
+    // Goal: `callbacks-last-imported` reads a parameter's type through an alias that another
+    // file of the crate declares, reached through a `use`, renamed or not, or a `crate::`,
+    // `super::` or module path, with its type arguments bound, from a file below another.
+    #[test]
+    fn callbacks_last_imported_reads_another_file_s_alias() {
+        let types = ("types.rs", "pub type Hook = fn(u32);\npub type Hold<T> = Box<T>;\n");
+        let fires = |name: &str, lib: &str| imported(name, &[("lib.rs", lib), types]);
+        let run = "pub fn run(hook: Hook, count: u32) {}\n";
+        let used = format!("mod types;\nuse crate::types::Hook;\n{run}");
+        assert_eq!(fires("imported-use", &used), [("lib.rs".to_owned(), 3)], "a `use`");
+        let renamed =
+            "mod types;\nuse types::Hook as Callback;\nfn run(hook: Callback, n: u8) {}\n";
+        assert_eq!(fires("imported-rename", renamed), [("lib.rs".to_owned(), 3)], "a rename");
+        let pathed = "mod types;\nfn run(hook: crate::types::Hook, count: u32) {}\n";
+        assert_eq!(fires("imported-crate", pathed), [("lib.rs".to_owned(), 2)], "`crate::`");
+        let module = "mod types;\nfn run(hook: types::Hook, count: u32) {}\n";
+        assert_eq!(fires("imported-module", module), [("lib.rs".to_owned(), 2)], "a module");
+        let held = "mod types;\nfn run(hook: types::Hold<fn()>, count: u32) {}\n";
+        assert_eq!(fires("imported-held", held), [("lib.rs".to_owned(), 2)], "a type argument");
+        let below = "use super::types::Hook;\npub fn run(hook: Hook, count: u32) {}\n";
+        let nested = imported(
+            "imported-super",
+            &[("lib.rs", "mod types;\nmod a;\n"), types, ("a.rs", "mod b;\n"), ("a/b.rs", below)],
+        );
+        assert_eq!(nested, [], "`super` of `a::b` is `a`, which declares no `types`");
+        let above = "use super::super::types::Hook;\npub fn run(hook: Hook, count: u32) {}\n";
+        let reached = imported(
+            "imported-super-super",
+            &[("lib.rs", "mod types;\nmod a;\n"), types, ("a.rs", "mod b;\n"), ("a/b.rs", above)],
+        );
+        assert_eq!(reached, [("a/b.rs".to_owned(), 2)], "a `super::` path to the root");
+    }
+
+    // Goal: `callbacks-last-imported` reads no alias where another may take its name or the path
+    // may lead elsewhere: an alias or a `mod` under `cfg`, a glob or a gated `use`, a struct, a
+    // re-export, an alias of an alias, and a list that `callbacks-last` reports already.
+    #[test]
+    fn callbacks_last_imported_reads_no_uncertain_alias() {
+        let hook = ("types.rs", "pub type Hook = fn(u32);\n");
+        let run = "fn run(hook: Hook, count: u32) {}\n";
+        let lib = |head: &str| format!("{head}{run}");
+        let quiet = |name: &str, files: &[(&str, &str)]| {
+            let found = imported(name, files);
+            assert_eq!(found, [], "{name}: no alias is read");
+        };
+        let gated = ("types.rs", "#[cfg(unix)]\npub type Hook = fn(u32);\n");
+        quiet("gated-alias", &[("lib.rs", &lib("mod types;\nuse types::Hook;\n")), gated]);
+        let module = lib("#[cfg(unix)]\nmod types;\nuse types::Hook;\n");
+        quiet("gated-module", &[("lib.rs", &module), hook]);
+        let globbed = lib("mod types;\nuse types::Hook;\nuse std::fmt::*;\n");
+        quiet("glob", &[("lib.rs", &globbed), hook]);
+        let twice = lib("mod types;\nuse types::Hook;\n#[cfg(unix)]\nuse std::fmt::Hook;\n");
+        quiet("gated-use", &[("lib.rs", &twice), hook]);
+        let structure = ("types.rs", "pub struct Hook(fn(u32));\n");
+        quiet("struct", &[("lib.rs", &lib("mod types;\nuse types::Hook;\n")), structure]);
+        let exported = ("a.rs", "pub use crate::types::Hook;\n");
+        let through = lib("mod types;\nmod a;\nuse a::Hook;\n");
+        quiet("re-export", &[("lib.rs", &through), hook, exported]);
+        let chained = ("types.rs", "pub type Hook = Inner;\npub type Inner = fn(u32);\n");
+        quiet("chained", &[("lib.rs", &lib("mod types;\nuse types::Hook;\n")), chained]);
+        let direct = "mod types;\nfn run(first: fn(u32), hook: types::Hook, count: u32) {}\n";
+        quiet("reported", &[("lib.rs", direct), hook]);
+        let test_module = "mod types;\n#[cfg(test)]\nmod tests {\n    use super::types::Hook;\n";
+        quiet("test-module", &[("lib.rs", &format!("{test_module}    {run}}}\n")), hook]);
     }
 }

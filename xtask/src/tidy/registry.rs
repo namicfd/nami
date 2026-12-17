@@ -352,11 +352,46 @@ pub const RULES: &[Rule] = &[
                  other than the three. Known limits, each of which reads the parameter as without \
                  aliases, so it misses only a callback that an alias hides: a type alias declared \
                  in another file, or imported from one, is not resolved, because the rule reads \
-                 one file; nor is an alias that is not read above. And a path that gives more or \
+                 one file; nor is an alias that is not read above. The workspace rule \
+                 `callbacks-last-imported` reads the first through the crate's aliases, and a \
+                 `crate::` path and a `use` that the first leads to, as far as its row says. And \
+                 a path that gives more or \
                  fewer types than its alias has type parameters, as a const argument written as \
                  a path does or one that leaves a parameter to its default (`Hold<u32>` with \
                  `type Hold<T, U = fn()> = Box<U>;`), binds none of them, so a callback passed \
                  as one of its type arguments, or given as a default, is not seen.",
+        reference: "TIGER_STYLE.md, Naming",
+    },
+    Rule {
+        identifier: "callbacks-last-imported",
+        kind: RuleKind::Workspace,
+        summary: "`callbacks-last`, with a parameter's type also read through the type aliases \
+                  that other files of its crate declare.",
+        detail: "Reports a parameter list that `callbacks-last` passes and that breaks it once a \
+                 parameter's type is read, after the file's own aliases, through an alias of \
+                 the crate, as `callbacks-last` reads one in every other respect. The crates \
+                 are those of `orphan-module`'s roots, among the files of the source walk; a \
+                 file is read only where the `mod` chains from the roots reach it exactly once, \
+                 through `mod` items whose attributes are all doc comments, inline or not, so a \
+                 file behind a `cfg`, a `#[cfg(test)] mod tests;` or a `#[path]` is not read, \
+                 and nor is one that two roots reach. An alias of the crate is a file's alias \
+                 that `callbacks-last` would read where it is declared, at the path of its \
+                 file's module and its own path inside the file, unless two are at that path. \
+                 A path in a parameter's type, outside a block and a macro's tokens, names it \
+                 when it starts with `crate`, `self` or `super`, read from the crate's root or \
+                 the function's module; when it starts at a name that a `use` of the \
+                 function's module brings in, read from where that `use` leads, if it is the \
+                 module's only `use` of the name, has no `cfg` or `cfg_attr` and no leading \
+                 `::`, and the module holds no glob `use`; or when it has two segments or more \
+                 and starts at a module that the function's module declares. Only in a file \
+                 with no glob `use` and no `mod` item with an attribute other than a doc \
+                 comment, outside its test modules, those whose attributes are exactly \
+                 `#[cfg(test)]` and doc comments, and in a function outside those, in no \
+                 module where a macro may declare an item. Known limits, each of which misses \
+                 only a callback that an alias hides: the alias's own type is read through no \
+                 further alias, so an alias of an alias in another file is not seen; a `use` \
+                 that leads to another `use`, such as a re-export, is not followed; and a file \
+                 that the rule does not read above is read as `callbacks-last` reads it.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {

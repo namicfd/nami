@@ -1,4 +1,6 @@
 //! Rules about the workspace as a whole: the `#[expect]` budget, assertion density, snapshots.
+//! The module paths of a crate's files, which `callbacks-last-imported` reads its aliases by,
+//! come from here too ([`crate_modules`]).
 //!
 //! The counting that the budget adds up lives here too, with its own token walk, not with the
 //! token rules. This file is a rule path (ADR-20261204-0428): each of its rules has cases the
@@ -917,21 +919,8 @@ pub(crate) fn orphan_module_violations(
     root: &Path,
     files: &[PathBuf],
 ) -> io::Result<Vec<Violation>> {
-    let mut packages = Vec::new();
-    for manifest in
-        files.iter().filter(|file| file.file_name().is_some_and(|name| name == "Cargo.toml"))
-    {
-        let text = fs::read_to_string(root.join(manifest))?;
-        if text.lines().any(is_package_header) {
-            packages.push(manifest.parent().expect("a manifest lies in a directory").to_path_buf());
-        }
-    }
-    let package_of = |file: &Path| -> Option<PathBuf> {
-        file.ancestors()
-            .skip(1)
-            .find(|directory| packages.iter().any(|package| package == directory))
-            .map(Path::to_path_buf)
-    };
+    let packages = packages(root, files)?;
+    let package_of = |file: &Path| package_of(file, &packages);
     let sources: Vec<(&PathBuf, Option<PathBuf>)> = files
         .iter()
         .filter(|file| file.extension().is_some_and(|extension| extension == "rs"))
@@ -1052,6 +1041,126 @@ fn declared_modules(text: &str, directory: &Path) -> Vec<(String, PathBuf)> {
                 Some((_, inner)) => pending.push((inner, inside.join(&name))),
                 None if !has_path => declared.push((name, inside.clone())),
                 None => {}
+            }
+        }
+    }
+    panic!("a file holds {MODULE_FILES_MAX} or more item lists, its own and one per inline module");
+}
+
+/// The packages among `files`: the directories whose `Cargo.toml` has a `[package]` table
+/// ([`is_package_header`]).
+///
+/// # Errors
+///
+/// Returns an error if a manifest cannot be read.
+fn packages(root: &Path, files: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+    let mut packages = Vec::new();
+    for manifest in
+        files.iter().filter(|file| file.file_name().is_some_and(|name| name == "Cargo.toml"))
+    {
+        let text = fs::read_to_string(root.join(manifest))?;
+        if text.lines().any(is_package_header) {
+            packages.push(manifest.parent().expect("a manifest lies in a directory").to_path_buf());
+        }
+    }
+    assert!(packages.len() <= files.len(), "one package per manifest at most");
+    Ok(packages)
+}
+
+/// The package that holds `file`, the nearest of `packages` above it.
+fn package_of(file: &Path, packages: &[PathBuf]) -> Option<PathBuf> {
+    assert!(file.is_relative(), "the path is relative to the root");
+    file.ancestors()
+        .skip(1)
+        .find(|directory| packages.iter().any(|package| package == directory))
+        .map(Path::to_path_buf)
+}
+
+/// The crate root and the module path from it of each `.rs` file of `files` that the `mod`
+/// chains from the crate roots ([`CRATE_ROOTS`]) reach exactly once, for
+/// `callbacks-last-imported`, which reads the aliases of a crate by their path. Unlike
+/// `orphan-module`'s walk, only a `mod` item whose attributes are all doc comments is followed,
+/// inline or not, since under another `cfg` a gated one may be gone, and `#[path]` would move
+/// it. A file that two roots reach, or that one reaches twice, is left out.
+///
+/// # Errors
+///
+/// Returns an error if a manifest or a module file cannot be read.
+pub(crate) fn crate_modules(
+    root: &Path,
+    files: &[PathBuf],
+) -> io::Result<BTreeMap<PathBuf, (PathBuf, Vec<String>)>> {
+    let packages = packages(root, files)?;
+    let listed: BTreeSet<&PathBuf> = files.iter().collect();
+    let is_root = |file: &&PathBuf| {
+        file.extension().is_some_and(|extension| extension == "rs")
+            && package_of(file, &packages).is_some_and(|package| is_crate_root(file, &package))
+    };
+    let mut pending: Vec<(PathBuf, PathBuf, Vec<String>)> =
+        files.iter().filter(is_root).map(|file| (file.clone(), file.clone(), Vec::new())).collect();
+    let mut reached: BTreeMap<PathBuf, Vec<(PathBuf, Vec<String>)>> = BTreeMap::new();
+    for _ in 0..MODULE_FILES_MAX {
+        let Some((file, crate_root, module)) = pending.pop() else {
+            let once = reached.into_iter().filter_map(|(file, mut visits)| {
+                let only = visits.pop().filter(|_| visits.is_empty())?;
+                Some((file, only))
+            });
+            return Ok(once.collect());
+        };
+        let parent = file.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
+        let owns_directory =
+            file == crate_root || file.file_name().is_some_and(|name| name == "mod.rs");
+        let directory =
+            if owns_directory { parent } else { parent.join(file.file_stem().unwrap_or_default()) };
+        let text = fs::read_to_string(root.join(&file))?;
+        for (inner, module_directory) in documented_modules(&text, &directory) {
+            let named = inner.last().expect("a module has a name");
+            let name = named.trim_start_matches("r#");
+            let candidates = [
+                module_directory.join(format!("{name}.rs")),
+                module_directory.join(name).join("mod.rs"),
+            ];
+            let mut present = candidates.into_iter().filter(|candidate| listed.contains(candidate));
+            if let (Some(found), None) = (present.next(), present.next()) {
+                let path = [module.as_slice(), &inner].concat();
+                pending.push((found, crate_root.clone(), path));
+            }
+        }
+        reached.entry(file).or_default().push((crate_root, module));
+    }
+    panic!(
+        "the crate roots reach {MODULE_FILES_MAX} or more module files, a file counted once for \
+         each root or `mod` item that leads to it"
+    );
+}
+
+/// The `mod name;` items of a file whose modules live in `directory`, at any depth of inline
+/// modules, each with its module path inside the file and the directory its file lies in. Only
+/// a `mod` item whose attributes are all doc comments is read, inline or not; a file that does
+/// not parse, which the `parse` rule reports, has none.
+fn documented_modules(text: &str, directory: &Path) -> Vec<(Vec<String>, PathBuf)> {
+    let Ok(file) = super::nesting::parse_file(text) else {
+        return Vec::new();
+    };
+    let mut declared = Vec::new();
+    let mut pending: Vec<(Vec<syn::Item>, PathBuf, Vec<String>)> =
+        vec![(file.items, directory.to_path_buf(), Vec::new())];
+    for _ in 0..MODULE_FILES_MAX {
+        let Some((items, inside, path)) = pending.pop() else {
+            return declared;
+        };
+        for item in items {
+            let syn::Item::Mod(module) = item else {
+                continue;
+            };
+            if !module.attrs.iter().all(|attribute| attribute.path().is_ident("doc")) {
+                continue;
+            }
+            let name = module.ident.to_string().trim_start_matches("r#").to_owned();
+            let inner = [path.as_slice(), &[module.ident.to_string()]].concat();
+            match module.content {
+                Some((_, nested)) => pending.push((nested, inside.join(&name), inner)),
+                None => declared.push((inner, inside.clone())),
             }
         }
     }
