@@ -2,7 +2,8 @@
 
 - Date: 2026-12-17
 - Deciders: maintainer
-- Amends: ADR-20261217-0441 (point 1, the item on a type alias)
+- Amends: ADR-20261217-0441 (point 1, the item on a type alias; point 2, the issue that tracks
+  it)
 - Summary: The workspace rule `callbacks-last-imported` reads a parameter's type through the type
   aliases that other files of its crate declare, reached through a `use`, a `crate::`, `self::`
   or `super::` path or a module path (#961); the item on a type alias in ADR-20261204-1501,
@@ -37,6 +38,15 @@ check. Since ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
    alias of an alias declared in another file, nor a callback passed as a type argument of a
    path that gives more or fewer types than its alias has type parameters; the narrower rest
    of the limit of #442, accepted in comment 4804768775, 2026-12-04;".
+2. **ADR-20261217-0441, point 2, and its Enforcement.** This pull request closes #961, and no
+   issue tracks the rest of the type-alias limit (Consequences). So read the text that point 2
+   gives ADR-20261210-1343, point 5, as "the rest of the type-alias limit, less the alias's
+   type arguments, which pull request #963 closed with #794, and less the aliases of other
+   files that `callbacks-last-imported` reads, which pull request #984 closed with #961, is
+   accepted with no issue", and the list as "#770, #773, #774 and #795". Read the
+   Enforcement's sentence "Issue #961 tracks the alias in another file and the alias that the
+   rule does not read" as "The rows of `callbacks-last` and `callbacks-last-imported` record
+   the aliases that neither reads".
 
 The rest of ADR-20261217-0441 and of ADR-20261204-1501, point 4, stands.
 
@@ -57,8 +67,7 @@ The rest of ADR-20261217-0441 and of ADR-20261204-1501, point 4, stands.
   misses only a callback hidden that way, and reading them would need a resolver that follows
   re-exports, globs and `cfg`s, which is far more machinery than the gap is worth.
 - The Sources part of tidy reads the crates' `mod` chains once more, and parses again the files
-  that declare an alias or name one. On this tree, a debug build of tidy with the rule runs the
-  whole check in about six seconds.
+  that declare an alias or name one.
 
 ## Alternatives considered
 
