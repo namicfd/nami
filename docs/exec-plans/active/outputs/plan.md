@@ -53,8 +53,8 @@ determinism-matrix, m0b-select, m0b-no-alloc ──── outputs-checkpoint
 (`xtask/expect-budget.txt`, for the one `as` cast) and `ndf-numpy-reader` (`tools/`).
 **No task is `changes-results`:** the determinism hashes of
 `crates/solver/determinism.txt` cover the interior cells and the diagnostics file's bytes, and
-neither changes (ADR-20261217-0001, Enforcement). No task owns `determinism.txt`; a PR that
-changes it has a bug.
+neither changes (ADR-20261217-0001, Enforcement). No task of this plan owns `determinism.txt`;
+a PR of this plan that changes it has a bug.
 
 `ndf-crate` and `outputs-checkpoint` both wait for the code owner and share
 `crates/solver/src/config.rs`. They stay two tasks: together they are too large to read in one

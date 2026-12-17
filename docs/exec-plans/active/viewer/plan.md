@@ -161,7 +161,8 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   another crate. It passes today, so its twin `an_app_that_reaches_solver_is_found` checks the
   same walk on planted metadata, as `an_app_that_reaches_xtask_is_found` backs the xtask check.
 
-Protected: everything but `apps/viewer*/src` and the package BUILD files: the manifests,
+Protected: everything but `apps/viewer*/src`, the package BUILD files and the two done tasks'
+`tasks.json` files: the manifests,
 `Cargo.lock`, `MODULE.bazel` and its lock, `deny.toml`, the root `BUILD.bazel`, `bazel/`,
 `xtask/` and `.github/`. List them in the PR.
 
