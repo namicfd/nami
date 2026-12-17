@@ -67,14 +67,22 @@
 //!   trait of another crate counts too, even where it resolves to an impl of this crate, such as
 //!   `Iterator::next` on a type of this crate, whose body the search also follows: the MIR names
 //!   the trait's method. It counts as a drop of each value passed to it by value, as `drop(value)`
-//!   drops its argument inside `core`, and of the place behind each `&mut` or `*mut` passed to it,
-//!   as `Vec::clear(&mut held)` drops the elements of `held` inside `alloc`. A shared reference
-//!   counts as nothing. A value counts as dropped even where the function may return it, as
-//!   `cmp::max(a, b)` returns one value and drops the other, and `fn checked<T>(x: T) -> Result<T,
-//!   Invalid>` may drop `x` on its error path. Only a fixed list of functions is taken to keep what
-//!   it takes: `mem::forget`, `Box::new`, `ManuallyDrop::new` and `MaybeUninit::new`, which never
-//!   drop it. This over-approximates: `Vec::push(&mut held, value)` counts as dropping the elements
-//!   of `held` and `value`, `convert::identity(value)` as dropping `value`, and
+//!   drops its argument inside `core`, and of the place behind each `&mut` or `*mut` that an
+//!   argument is or holds, as `Vec::clear(&mut held)` drops the elements of `held` inside `alloc`,
+//!   and as a function may clear the `&mut Vec<T>` that a struct passed to it by value holds. Where
+//!   such a place, or an argument passed by value, is a `ManuallyDrop<T>` or a `MaybeUninit<T>`,
+//!   alone or as the elements of an array or a slice, its `T` counts too, which the `unsafe`
+//!   `ManuallyDrop::drop` and `MaybeUninit::assume_init_drop` drop inside `core`. What an
+//!   `UnsafeCell` holds counts wherever an argument reaches it, through a shared reference or a
+//!   `*const` too, as `RefCell::borrow_mut(&cell).clear()` drops what the cell holds. Behind a
+//!   shared reference nothing else counts, except the place behind a `*mut`, whose copy writes as
+//!   well; a `&mut` there gives shared access only. What an argument holds is read as for a dropped
+//!   value, with references added. A value counts as dropped even where the function may return it,
+//!   as `cmp::max(a, b)` returns one value and drops the other, and `fn checked<T>(x: T) ->
+//!   Result<T, Invalid>` may drop `x` on its error path. Only a fixed list of functions is taken to
+//!   keep what it takes: `mem::forget`, `Box::new`, `ManuallyDrop::new` and `MaybeUninit::new`,
+//!   which never drop it. This over-approximates: `Vec::push(&mut held, value)` counts as dropping
+//!   the elements of `held` and `value`, `convert::identity(value)` as dropping `value`, and
 //!   `vec.into_boxed_slice()` as dropping the vector.
 //!
 //! A function used as a value is taken to be called by the function that names it. That
@@ -97,8 +105,8 @@
 //! MIR, and its drops are read from that body instead of from the call. So the verdict can
 //! differ between profiles wherever reading the call differs from reading the body: where the
 //! call over-approximates, and where a known gap below misses a drop that the body shows, as for
-//! the `unsafe` `ManuallyDrop::drop`. `just dylint` checks in the dev profile, which does not
-//! inline.
+//! a value that the function reaches through a `static`. `just dylint` checks in the dev profile,
+//! which does not inline.
 //!
 //! The lint also reports a struct or enum of this crate that holds itself, such as
 //! `struct Node(Option<Box<Node>>)`, two types that hold each other, or a `Tree<T>` with a
@@ -143,13 +151,13 @@
 //!   only where it is named, so a pointer that is stored (in a struct, a static or a table) and
 //!   called from a function that did not name it closes no cycle. Tidy bans function pointers where
 //!   it bans `dyn` (ADR-20261204-1111), but not `impl Fn` parameters.
-//! - A drop inside a function of another crate is read only from the arguments of the call, so some
-//!   are missed: a value that a function reaches through a shared reference, by interior
-//!   mutability, unless an argument has its type; a value behind a `&mut` inside an argument passed
-//!   by value, such as a struct that holds a `&mut Vec<T>`, since a reference holds nothing; and
-//!   the `T` of a `ManuallyDrop<T>` or a `MaybeUninit<T>` behind a `&mut`, which the `unsafe`
-//!   `ManuallyDrop::drop` and `MaybeUninit::assume_init_drop` drop, since such a `T` counts as held
-//!   only below a `Drop` impl of another crate.
+//! - A drop inside a function of another crate is read only from the types of the arguments of the
+//!   call, so a value that the function reaches otherwise is missed: through a `static`, a
+//!   thread-local, or a pointer whose type does not say what it points to, such as one cast from an
+//!   integer, or a `*const` that the function casts to a `*mut`. Only a `ManuallyDrop` or a
+//!   `MaybeUninit` that is an argument passed by value or a place the function may write (behind a
+//!   `&mut` or a `*mut`, or in an `UnsafeCell`), or the elements of an array or a slice there, has
+//!   its `T` counted, not one in a field of a struct.
 //! - A type of another crate with a `Drop` impl that drops values it reaches through a pointer,
 //!   without a `PhantomData` of them among its fields, is not followed into those values. A raw
 //!   pointer cannot stand for them: `Weak<T>` holds one to an `RcInner<T>` whose `T` it never
@@ -250,11 +258,36 @@ struct Graph<'tcx> {
     /// The call sites of every function of the crate that has a body.
     calls: CallSites<'tcx>,
     /// The types of the values that each function may drop, written in its generic parameters,
-    /// each with whether the drop is a call through `FnOnce::call_once`. Closures are merged
-    /// into the function that defines them.
-    drops: FxIndexMap<LocalDefId, FxIndexSet<(Ty<'tcx>, bool)>>,
+    /// each with how it may drop them. Closures are merged into the function that defines them.
+    drops: FxIndexMap<LocalDefId, FxIndexSet<(Ty<'tcx>, Dropped)>>,
     /// `Drop::drop`.
     drop_method: DefId,
+}
+
+/// How a function may drop a value that its MIR names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Dropped {
+    /// A `Drop` terminator drops the value itself.
+    Value,
+    /// A call through `FnOnce::call_once` calls the value, which drops it unless it is a closure
+    /// of this crate of kind `FnOnce` (`instance_callees`).
+    Called,
+    /// The value is passed by value to a function of another crate, which may drop it and the
+    /// values it reaches through it (`passed_drops`).
+    Passed,
+}
+
+/// How a function of another crate reaches a place through the values passed to it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Access {
+    /// Passed by value: the function owns the place and may drop it.
+    Owned,
+    /// Through a `&mut` or a `*mut`: the function may drop the place, by replacing it, or by
+    /// dropping the `T` of a `ManuallyDrop<T>` or a `MaybeUninit<T>` in place.
+    Mutable,
+    /// Through a `&` or a `*const`: the function may drop only what an `UnsafeCell` in the place
+    /// holds, by interior mutability.
+    Shared,
 }
 
 /// What the search from one root works in: the crate, its call graph, and the typing
@@ -496,7 +529,7 @@ fn instance_name<'tcx>(tcx: TyCtxt<'tcx>, (function, args): FunctionInstance<'tc
 /// Collects the calls and the drops of every function of the crate that has a body.
 fn graph(tcx: TyCtxt<'_>) -> Graph<'_> {
     let mut calls = CallSites::default();
-    let mut drops: FxIndexMap<LocalDefId, FxIndexSet<(Ty<'_>, bool)>> = FxIndexMap::default();
+    let mut drops: FxIndexMap<LocalDefId, FxIndexSet<(Ty<'_>, Dropped)>> = FxIndexMap::default();
     for owner in tcx.hir_body_owners() {
         if !matches!(tcx.def_kind(owner), DefKind::Fn | DefKind::AssocFn | DefKind::Closure) {
             continue;
@@ -521,33 +554,36 @@ fn graph(tcx: TyCtxt<'_>) -> Graph<'_> {
 /// `root`, the function that defines it. Drop elaboration has run, so a value that is moved
 /// away, returned or passed on has no drop here.
 ///
-/// A call through `FnOnce::call_once` counts as a drop of the value it calls, and is marked as
-/// one. When that value is a closure of kind `Fn` or `FnMut`, the compiler runs it in a shim
-/// that drops its captures after the call, and the shim has no MIR in this crate. A closure of
-/// kind `FnOnce` handles its captures in its own body, which may move them out instead, so
-/// `instance_callees` skips the marked drop once it knows the value is such a closure. The
-/// tuple of arguments that `call_once` takes counts as a drop too, unmarked.
+/// A call through `FnOnce::call_once` counts as a drop of the value it calls, marked
+/// `Dropped::Called`. When that value is a closure of kind `Fn` or `FnMut`, the compiler runs it
+/// in a shim that drops its captures after the call, and the shim has no MIR in this crate. A
+/// closure of kind `FnOnce` handles its captures in its own body, which may move them out
+/// instead, so `instance_callees` skips the marked drop once it knows the value is such a
+/// closure. The tuple of arguments that `call_once` takes is passed by value, as to a function
+/// of another crate.
 ///
-/// A call to a function of another crate counts as a drop of what `foreign_drops` says it may
-/// drop, unmarked.
+/// A call to a function of another crate passes what `foreign_passed` says, marked
+/// `Dropped::Passed`.
 fn body_drops<'tcx>(
     tcx: TyCtxt<'tcx>,
     owner: LocalDefId,
     root: LocalDefId,
-) -> Vec<(Ty<'tcx>, bool)> {
+) -> Vec<(Ty<'tcx>, Dropped)> {
     let body = tcx.optimized_mir(owner.to_def_id());
     let root_parameters = tcx.generics_of(root).count();
     let mut found = Vec::new();
     for block in body.basic_blocks.iter() {
         match &block.terminator().kind {
-            TerminatorKind::Drop { place, .. } => found.push((place.ty(body, tcx).ty, false)),
+            TerminatorKind::Drop { place, .. } => {
+                found.push((place.ty(body, tcx).ty, Dropped::Value));
+            }
             TerminatorKind::Call { func, args, .. } if is_call_once(tcx, func) => {
                 let called = args.first().expect("`call_once` takes the value it calls");
-                found.push((called.node.ty(body, tcx), true));
+                found.push((called.node.ty(body, tcx), Dropped::Called));
                 // `call_once` takes its arguments as one tuple, by value, and the callee may drop
                 // them, as `drop` does: a by-value argument of a call of another crate.
                 let passed = args.get(1).expect("`call_once` takes the tuple of its arguments");
-                found.push((passed.node.ty(body, tcx), false));
+                found.push((passed.node.ty(body, tcx), Dropped::Passed));
             }
             // A function of another crate, or one called through a pointer, which names none.
             TerminatorKind::Call { func, args, destination, .. }
@@ -555,8 +591,8 @@ fn body_drops<'tcx>(
             {
                 let passed: Vec<Ty<'tcx>> = args.iter().map(|arg| arg.node.ty(body, tcx)).collect();
                 let result = destination.ty(body, tcx).ty;
-                let dropped_there = foreign_drops(tcx, func, &passed, result);
-                found.extend(dropped_there.into_iter().map(|value| (value, false)));
+                let passed_there = foreign_passed(tcx, func, passed, result);
+                found.extend(passed_there.into_iter().map(|value| (value, Dropped::Passed)));
             }
             _ => {}
         }
@@ -581,22 +617,18 @@ fn body_drops<'tcx>(
     dropped
 }
 
-/// The types of the values that `func`, a function of another crate or a method of a trait of
-/// another crate, may drop when it is called with arguments of the types `passed` and returns a
-/// `result`. The lint does not see the function's body, or, for a method that resolves to an impl
-/// of this crate, reads it as well, so there this over-approximates:
-///
-/// - the place behind a `&mut` or a `*mut`, as `Vec::clear(&mut held)` drops the elements of
-///   `held`. That counts every `&mut` call, `push` as well as `clear`, so it over-approximates;
-/// - a value passed by value, as `drop(value)` drops it, whether or not the function returns it
-///   too: `fn checked<T>(x: T) -> Result<T, Invalid>` may drop `x` on its error path.
-///
-/// A shared reference or a `*const` gives nothing. A function that `keeps_its_value` drops
-/// nothing.
-fn foreign_drops<'tcx>(
+/// The types of the arguments through which `func`, a function of another crate or a method of
+/// a trait of another crate, may drop values, when it is called with arguments of the types
+/// `passed` and returns a `result`: every argument, unless the function `keeps_its_value`. What
+/// it may drop through each is read once the types are instantiated (`passed_drops`). The lint
+/// does not see the function's body, or, for a method that resolves to an impl of this crate,
+/// reads it as well, so this over-approximates: a value passed by value counts as dropped
+/// whether or not the function returns it too, as `fn checked<T>(x: T) -> Result<T, Invalid>`
+/// may drop `x` on its error path.
+fn foreign_passed<'tcx>(
     tcx: TyCtxt<'tcx>,
     func: &Operand<'tcx>,
-    passed: &[Ty<'tcx>],
+    passed: Vec<Ty<'tcx>>,
     result: Ty<'tcx>,
 ) -> Vec<Ty<'tcx>> {
     if let Some((callee, _)) = func.const_fn_def()
@@ -618,24 +650,103 @@ fn foreign_drops<'tcx>(
         );
         return Vec::new();
     }
+    passed
+}
+
+/// The places that a function of another crate may drop through an argument of type `passed`,
+/// instantiated, as far as the types say:
+///
+/// - the argument itself, as `drop(value)` drops it;
+/// - the place behind a `&mut` or a `*mut` that the argument is or holds, as `Vec::clear(&mut
+///   held)` drops the elements of `held`, and as a struct passed by value may hold a `&mut Vec<T>`
+///   that the function clears. That counts every such call, `push` as well as `clear`, so it
+///   over-approximates. A `*mut` counts so even behind a shared reference, since a copy of it
+///   writes as well;
+/// - the `T` of such a place, or of the argument itself, that is a `ManuallyDrop<T>` or a
+///   `MaybeUninit<T>`, alone or as the elements of an array or a slice: the `unsafe`
+///   `ManuallyDrop::drop` and `MaybeUninit::assume_init_drop` drop it in place, and a function that
+///   takes one by value may take the `T` out and drop it;
+/// - what an `UnsafeCell` holds, wherever the argument reaches it, through a shared reference or a
+///   `*const` too, as `RefCell::borrow_mut(&cell).clear()` drops the elements of the vector in the
+///   cell. Behind a shared reference nothing else counts, except the place behind a `*mut`, and
+///   behind a `&` a `&mut` gives shared access only.
+///
+/// What an argument holds, and so reaches, is read as for a dropped value (`held_types`), with
+/// references added. Fails as `held_types` does, and if it reaches `DROPPED_TYPES_MAX` places or
+/// more.
+fn passed_drops<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    typing_env: TypingEnv<'tcx>,
+    passed: Ty<'tcx>,
+) -> Result<Vec<Ty<'tcx>>, DropUnknown> {
+    // Every place reached, in the order found, with how. It is also the work list.
+    let mut places: FxIndexSet<(Ty<'tcx>, Access)> = FxIndexSet::default();
+    let _newly_added = places.insert((passed, Access::Owned));
     let mut dropped = Vec::new();
-    for &value in passed {
-        match *value.kind() {
-            TyKind::Ref(_, place, mutability) | TyKind::RawPtr(place, mutability) => {
-                if mutability.is_mut() {
-                    dropped.push(place);
-                }
+    for index in 0..DROPPED_TYPES_MAX {
+        let Some(&(place, access)) = places.get_index(index) else {
+            assert_eq!(dropped.first(), Some(&passed), "the argument itself counts as dropped");
+            return Ok(dropped);
+        };
+        assert!(
+            index > 0 || access == Access::Owned,
+            "the walk starts at the argument, which is passed by value"
+        );
+        if access != Access::Shared {
+            dropped.push(place);
+            if let Some(inner) = left_in_place(tcx, place) {
+                let _newly_added = places.insert((inner, access));
             }
-            _ => dropped.push(value),
         }
+        let held = held_types(tcx, typing_env, [place])?;
+        places.extend(held.iter().filter_map(|&(part, _)| reached_through(part, access)));
     }
-    dropped
+    Err(DropUnknown::TooLarge)
+}
+
+/// The place that `part`, a type that a place reached with `access` holds, reaches in turn, and
+/// how, or `None` if it reaches none: the place behind a reference, mutably only through a `&mut`
+/// in a place not reached through a shared reference; the place behind a raw pointer, mutably
+/// through a `*mut` whatever the access, since a copy of the pointer writes as well as the
+/// original; and what an `UnsafeCell` holds, mutably whatever the access (`passed_drops`).
+fn reached_through(part: Ty<'_>, access: Access) -> Option<(Ty<'_>, Access)> {
+    match *part.kind() {
+        TyKind::Ref(_, behind, mutability) => {
+            let mutable = mutability.is_mut() && access != Access::Shared;
+            Some((behind, if mutable { Access::Mutable } else { Access::Shared }))
+        }
+        TyKind::RawPtr(behind, mutability) => {
+            Some((behind, if mutability.is_mut() { Access::Mutable } else { Access::Shared }))
+        }
+        TyKind::Adt(adt, adt_args) if adt.is_unsafe_cell() => {
+            Some((adt_args.type_at(0), Access::Mutable))
+        }
+        _ => None,
+    }
+}
+
+/// The `T` of a `place` that is a `ManuallyDrop<T>` or a `MaybeUninit<T>`, or an array or a
+/// slice of either, which dropping the place leaves, but which the `unsafe`
+/// `ManuallyDrop::drop` and `MaybeUninit::assume_init_drop` drop in place. `None` for any other
+/// place.
+fn left_in_place<'tcx>(tcx: TyCtxt<'tcx>, place: Ty<'tcx>) -> Option<Ty<'tcx>> {
+    let single = match *place.kind() {
+        TyKind::Array(element, _) | TyKind::Slice(element) => element,
+        _ => place,
+    };
+    let TyKind::Adt(adt, adt_args) = *single.kind() else {
+        return None;
+    };
+    let is_maybe_uninit = tcx.lang_items().maybe_uninit() == Some(adt.did());
+    let inner = (adt.is_manually_drop() || is_maybe_uninit).then(|| adt_args.type_at(0));
+    assert_ne!(inner, Some(single), "a `ManuallyDrop` or a `MaybeUninit` cannot hold itself");
+    inner
 }
 
 /// Whether `callee` is a function of another crate known never to drop the value it takes:
 /// `mem::forget`, and `Box::new`, `ManuallyDrop::new` and `MaybeUninit::new`, which move it into
 /// what they return. The caller drops that, or passes it on, where the lint sees it. No other
-/// function counts, whatever its signature (`foreign_drops`).
+/// function counts, whatever its signature (`foreign_passed`).
 fn keeps_its_value(tcx: TyCtxt<'_>, callee: DefId) -> bool {
     if tcx.is_diagnostic_item(sym::mem_forget, callee) {
         return true;
@@ -786,7 +897,7 @@ fn instance_callees<'tcx>(
     for &site in graph.calls.get(&function).into_iter().flatten() {
         callees.extend(callee_instance(tcx, typing_env, args, site));
     }
-    for &(dropped, called) in graph.drops.get(&function).into_iter().flatten() {
+    for &(dropped, how) in graph.drops.get(&function).into_iter().flatten() {
         // Resolving `Drop::drop` needs a normalized type, so a type that does not normalize
         // leaves the drops unknown, and the search fails closed.
         let dropped = EarlyBinder::bind(tcx, dropped);
@@ -797,14 +908,20 @@ fn instance_callees<'tcx>(
         // body, which the search reaches through the function that defines it. So does one in
         // a box, which the call moves out and calls. Only a closure of this crate has its body
         // in the graph: one of another crate counts as dropping its captures.
-        if called
+        if how == Dropped::Called
             && let TyKind::Closure(closure, closure_args) = unboxed(tcx, instantiated).kind()
             && closure.is_local()
             && closure_args.as_closure().kind() == ClosureKind::FnOnce
         {
             continue;
         }
-        drop_callees(scope, instantiated, callees)?;
+        if how == Dropped::Passed {
+            for place in passed_drops(tcx, typing_env, instantiated)? {
+                drop_callees(scope, place, callees)?;
+            }
+        } else {
+            drop_callees(scope, instantiated, callees)?;
+        }
     }
     Ok(())
 }
@@ -914,9 +1031,8 @@ fn drop_callees<'tcx>(
 /// body of this crate: when code assigns through `DerefMut`, or moves the `T` out with
 /// `into_inner` or the `unsafe` `take` and drops it there, and where it passes the `T` by value
 /// to a function of another crate, as `drop(ManuallyDrop::into_inner(value))` does
-/// (`foreign_drops`). It does not see the `unsafe` `ManuallyDrop::drop(&mut value)`, which drops
-/// the `T` inside `core`: behind a `&mut`, a `ManuallyDrop<T>` still holds nothing. The module
-/// doc lists that gap.
+/// (`passed_drops`). The `unsafe` `ManuallyDrop::drop(&mut value)`, which drops the `T` inside
+/// `core`, is not seen here: `passed_drops` counts that `T` for a call of another crate.
 fn held_types<'tcx>(
     tcx: TyCtxt<'tcx>,
     typing_env: TypingEnv<'tcx>,
