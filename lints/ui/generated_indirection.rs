@@ -32,6 +32,25 @@ macro_rules! as_pointer {
     };
 }
 
+// Goal: fires: the `fn` comes from the macro's body and its parameter list from the input, a
+// shape that tidy does not see in macro tokens.
+macro_rules! pointer_alias {
+    ($name:ident, $arguments:tt, $result:ty) => {
+        type $name = fn $arguments -> $result;
+    };
+}
+
+pointer_alias!(Alias, (u32), u32);
+
+// Goal: fires: only core's and std's `format_args!` is exempt, not a local macro of that name.
+macro_rules! format_args {
+    () => {
+        static FORMATTER: fn(u32) -> u32 = identity;
+    };
+}
+
+format_args!();
+
 // Goal: stays silent: the `dyn` type is the macro's argument, written in this file.
 macro_rules! holder {
     ($name:ident, $field:ty) => {

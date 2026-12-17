@@ -18,11 +18,23 @@ error: the expansion of `pointer_table` writes a function pointer type, which hi
 LL | pointer_table!();
    | ^^^^^^^^^^^^^^^^
 
+error: the expansion of `pointer_alias` writes a function pointer type, which hides calls from `nami_recursion`; change the macro or its input so that the call resolves statically, through a generic parameter (`impl Fn`, `F: Fn`) or an enum (ADR-20261204-1111)
+  --> $DIR/generated_indirection.rs:43:1
+   |
+LL | pointer_alias!(Alias, (u32), u32);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: the expansion of `format_args` writes a function pointer type, which hides calls from `nami_recursion`; change the macro or its input so that the call resolves statically, through a generic parameter (`impl Fn`, `F: Fn`) or an enum (ADR-20261204-1111)
+  --> $DIR/generated_indirection.rs:52:1
+   |
+LL | format_args!();
+   | ^^^^^^^^^^^^^^
+
 error: the expansion of `as_pointer` writes a function pointer type, which hides calls from `nami_recursion`; change the macro or its input so that the call resolves statically, through a generic parameter (`impl Fn`, `F: Fn`) or an enum (ADR-20261204-1111)
-  --> $DIR/generated_indirection.rs:69:19
+  --> $DIR/generated_indirection.rs:88:19
    |
 LL |     let pointer = as_pointer!(identity);
    |                   ^^^^^^^^^^^^^^^^^^^^^
 
-error: aborting due to 4 previous errors
+error: aborting due to 6 previous errors
 

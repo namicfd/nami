@@ -32,6 +32,9 @@
 //!   built-in derive that a nami macro writes is exempt like any other.
 //! - A `dyn` or function pointer reached without a type written in the HIR, such as a closure
 //!   coerced to a function pointer by inference, is not seen, here or by tidy.
+//! - A proc macro that gives the tokens it writes the spans of its input (`quote_spanned!`,
+//!   `set_span`) leaves the type in the crate's own context, so neither this lint nor tidy sees it.
+//!   Of the crates this lint checks, none depends on a proc macro today (ADR-0001).
 
 use clippy_utils::diagnostics::span_lint;
 use clippy_utils::is_in_cfg_test;
@@ -41,8 +44,8 @@ use rustc_span::def_id::LOCAL_CRATE;
 use rustc_span::hygiene::{ExpnKind, MacroKind};
 
 /// Reports `written_type` if it is a `dyn` or function pointer type that a macro, other than a
-/// built-in derive or `format_args!`, writes into a crate outside `xtask/`, and not in
-/// `#[cfg(test)]`.
+/// built-in derive or `format_args!` of core or std, writes into a crate other than `xtask` and
+/// `agent_token`, outside `#[cfg(test)]`.
 pub fn check_ty(context: &LateContext<'_>, lint: &'static Lint, written_type: &Ty<'_, AmbigArg>) {
     let kind = match written_type.kind {
         TyKind::TraitObject(..) => "`dyn` type",
@@ -56,7 +59,10 @@ pub fn check_ty(context: &LateContext<'_>, lint: &'static Lint, written_type: &T
     let ExpnKind::Macro(macro_kind, name) = expansion.kind else {
         return;
     };
-    assert!(!name.as_str().is_empty(), "a macro's expansion names its macro");
+    assert!(
+        expansion.macro_def_id.is_some(),
+        "the expansion of `{name}` names its macro's definition, whose crate the exemption reads"
+    );
     let tcx = context.tcx;
     let crate_name = tcx.crate_name(LOCAL_CRATE);
     if matches!(crate_name.as_str(), "xtask" | "agent_token") {
@@ -72,7 +78,11 @@ pub fn check_ty(context: &LateContext<'_>, lint: &'static Lint, written_type: &T
         return;
     }
     let call_site = written_type.span.source_callsite();
-    assert!(!call_site.from_expansion(), "a call site in the crate's own source");
+    assert!(
+        !call_site.from_expansion(),
+        "the report points at a call of `{name}` written in the crate's own source"
+    );
+    assert!(!call_site.is_dummy(), "the report points at a real call of `{name}`");
     span_lint(
         context,
         lint,
