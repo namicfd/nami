@@ -15,6 +15,7 @@ pub mod pull_request;
 pub mod queue;
 pub mod ratchet;
 pub mod review;
+pub mod runs;
 pub mod task;
 pub mod test_integrity;
 pub mod test_run;
