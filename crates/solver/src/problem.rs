@@ -22,6 +22,14 @@
 //! [`AdvectionDonorCellHlle`], and PLM with the minmod, van Leer or MC limiter, with LLF or HLLE,
 //! under SSP-RK2 or SSP-RK3, such as [`AdvectionPlmMinmodLlfSspRk2`]. [`COMBINATIONS`] lists
 //! them all, as it lists every combination declared here.
+//!
+//! A problem binary may compile several combinations and run the one that its configuration
+//! chooses at init (ADR-0035, point 2; ADR-0037, point 1): `crate::cli` reads the [`Scheme`] of
+//! the configuration and runs the combination whose [`Selectable::SCHEME`] it is. A
+//! reconstruction's and a Riemann solver's names come from [`Named`], an integrator's from its
+//! table, each spelt as `reference::combinations::TABLE` spells it.
+
+use core::fmt;
 
 use base::rows::{VariableCount, VariableIndex};
 use kernels::advection::{Advection, Scalar};
@@ -57,6 +65,78 @@ pub trait Combination {
     /// (the M0b plan, Numerics). `Solver::init` refuses a larger `time.courant`. It has no
     /// default, so that each combination states its own.
     const COURANT_MAX: f64;
+}
+
+/// The name of a component of a combination, as the configuration's `scheme` keys and
+/// `reference::combinations::TABLE` spell it: `PLM MC` for PLM with the MC limiter, say.
+pub trait Named {
+    /// The component's name.
+    const NAME: &'static str;
+}
+
+impl Named for DonorCell {
+    const NAME: &'static str = "donor cell";
+}
+
+impl Named for Plm<Minmod> {
+    const NAME: &'static str = "PLM minmod";
+}
+
+impl Named for Plm<VanLeer> {
+    const NAME: &'static str = "PLM van Leer";
+}
+
+impl Named for Plm<MonotonizedCentral> {
+    const NAME: &'static str = "PLM MC";
+}
+
+impl Named for LocalLaxFriedrichs {
+    const NAME: &'static str = "LLF";
+}
+
+impl Named for Hlle {
+    const NAME: &'static str = "HLLE";
+}
+
+/// The components of a combination that a configuration chooses (ADR-0035, point 2), each
+/// spelt as `reference::combinations::TABLE` spells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scheme<'name> {
+    /// The reconstruction, such as `PLM MC`.
+    pub reconstruction: &'name str,
+    /// The Riemann solver, such as `HLLE`.
+    pub riemann_solver: &'name str,
+    /// The time integrator, such as `SSP-RK3`.
+    pub integrator: &'name str,
+}
+
+impl fmt::Display for Scheme<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { reconstruction, riemann_solver, integrator } = self;
+        assert!(!reconstruction.is_empty(), "a scheme names its reconstruction");
+        assert!(!integrator.is_empty(), "a scheme names its integrator");
+        write!(f, "{reconstruction} / {riemann_solver} / {integrator}")
+    }
+}
+
+/// A combination that a configuration can choose: one whose reconstruction and Riemann solver
+/// are [`Named`]. Its integrator is named by its table.
+pub trait Selectable: Combination {
+    /// The components that choose the combination.
+    const SCHEME: Scheme<'static>;
+}
+
+impl<C> Selectable for C
+where
+    C: Combination,
+    C::Reconstruction: Named,
+    C::Riemann: Named,
+{
+    const SCHEME: Scheme<'static> = Scheme {
+        reconstruction: <C::Reconstruction as Named>::NAME,
+        riemann_solver: <C::Riemann as Named>::NAME,
+        integrator: C::INTEGRATOR.name(),
+    };
 }
 
 /// The equation system of a combination.
@@ -417,14 +497,75 @@ impl Combination for AdvectionPlmMcHlleSspRk3 {
 
 #[cfg(test)]
 mod tests {
+    use core::any::type_name;
+
     use base::index::CellIndex;
     use base::rows::{RowPosition, VariableIndex};
     use kernels::advection::{Advection, Scalar};
     use kernels::coordinates::{Cartesian, CellPosition, Coordinates as _};
     use kernels::system::Direction;
     use mesh::block::{AxisGeometry, Geometry};
+    use reference::combinations::TABLE;
 
-    use super::{BlockCoordinates as _, Variables as _};
+    use super::{
+        AdvectionDonorCellHlle, AdvectionDonorCellLlf, AdvectionPlmMcHlleSspRk2,
+        AdvectionPlmMcHlleSspRk3, AdvectionPlmMcLlfSspRk2, AdvectionPlmMcLlfSspRk3,
+        AdvectionPlmMinmodHlleSspRk2, AdvectionPlmMinmodHlleSspRk3, AdvectionPlmMinmodLlfSspRk2,
+        AdvectionPlmMinmodLlfSspRk3, AdvectionPlmVanLeerHlleSspRk2, AdvectionPlmVanLeerHlleSspRk3,
+        AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, BlockCoordinates as _,
+        COMBINATIONS, Scheme, Selectable, Variables as _,
+    };
+
+    /// The type name of the combination `C` and its scheme.
+    fn entry<C: Selectable>() -> (&'static str, Scheme<'static>) {
+        let name = type_name::<C>();
+        assert!(name.starts_with("solver::problem::"), "a combination of this module: {name}");
+        (name, C::SCHEME)
+    }
+
+    // Goal: the scheme of each entry of COMBINATIONS spells its components as one row of
+    // `reference::combinations::TABLE` does, so that a configuration that spells them as the
+    // table does chooses it, and no two entries share a scheme. Method: list the entries' types
+    // in the order of COMBINATIONS, check each name against its entry, and find each scheme
+    // among the rows and among the others.
+    #[test]
+    fn each_combination_is_chosen_by_the_components_of_its_row() {
+        let entries = [
+            entry::<AdvectionDonorCellLlf>(),
+            entry::<AdvectionDonorCellHlle>(),
+            entry::<AdvectionPlmMinmodLlfSspRk2>(),
+            entry::<AdvectionPlmMinmodLlfSspRk3>(),
+            entry::<AdvectionPlmMinmodHlleSspRk2>(),
+            entry::<AdvectionPlmMinmodHlleSspRk3>(),
+            entry::<AdvectionPlmVanLeerLlfSspRk2>(),
+            entry::<AdvectionPlmVanLeerLlfSspRk3>(),
+            entry::<AdvectionPlmVanLeerHlleSspRk2>(),
+            entry::<AdvectionPlmVanLeerHlleSspRk3>(),
+            entry::<AdvectionPlmMcLlfSspRk2>(),
+            entry::<AdvectionPlmMcLlfSspRk3>(),
+            entry::<AdvectionPlmMcHlleSspRk2>(),
+            entry::<AdvectionPlmMcHlleSspRk3>(),
+        ];
+        assert_eq!(entries.len(), COMBINATIONS.len(), "one entry per combination");
+        for ((name, scheme), listed) in entries.iter().zip(COMBINATIONS) {
+            assert_eq!(name.rsplit("::").next(), Some(listed), "the entries follow COMBINATIONS");
+            let rows = TABLE.iter().filter(|row| {
+                let combination = row.combination;
+                let components = [
+                    combination.reconstruction,
+                    combination.riemann_solver,
+                    combination.integrator,
+                ];
+                components == [scheme.reconstruction, scheme.riemann_solver, scheme.integrator]
+            });
+            assert_eq!(rows.count(), 1, "{listed}: {scheme} spells the components of one row");
+            let same = entries.iter().filter(|(_, other)| other == scheme).count();
+            assert_eq!(same, 1, "{listed}: no other combination has {scheme}");
+        }
+        let expected =
+            Scheme { reconstruction: "PLM MC", riemann_solver: "HLLE", integrator: "SSP-RK3" };
+        assert_eq!(AdvectionPlmMcHlleSspRk3::SCHEME, expected, "spelt as the table spells it");
+    }
 
     // Goal: advection's one variable is the scalar, conserved and primitive alike, and loading
     // reads it from variable 0 while storing writes it there, bit for bit.
