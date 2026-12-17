@@ -24,6 +24,7 @@ pub(crate) mod docs;
 #[cfg(test)]
 mod fixtures;
 pub(crate) mod lints;
+mod macro_match;
 pub(crate) mod manifest;
 mod naming;
 pub(crate) mod nesting;

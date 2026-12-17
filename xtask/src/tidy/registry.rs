@@ -106,10 +106,17 @@ pub const RULES: &[Rule] = &[
                  `let`, `struct`, `enum`, `union`, `trait`, `type` or `mod`, after `const` or \
                  `static` with a `:` after the name (not in `*const $t` or `&'static $t`), \
                  between `for` and `in`, or as a field (a struct's, a union's or a variant's), \
-                 a parameter or a variant. It is read at no other site, such as a \
-                 closure's parameters, a `match` arm, a larger pattern, a type or lifetime \
-                 generic parameter or a `use` rename, nor when its fragment holds more tokens \
-                 (`mut tmp`). A call of a macro defined elsewhere, or called through a path, \
+                 a parameter, a variant, a closure's parameter, the whole pattern of an \
+                 arm in a `match`'s braces (`$name =>`, but not a name that starts with an \
+                 upper-case letter, which the arm matches as a constant), a type generic \
+                 parameter (`fn f<$t>`, `impl<$t>`) or a `use` rename (`use a as $n`). A \
+                 `pat` fragment that holds more tokens (`mut tmp`) binds the names of its \
+                 pattern, at a site where a pattern binds names. It is read at no other \
+                 site: not inside a larger pattern (`let ($name, b)`), not before the last \
+                 alternative of an or-pattern, and not as a lifetime generic \
+                 parameter, since a `lifetime` fragment binds no name; nor when another \
+                 fragment holds more tokens. A call of a macro defined \
+                 elsewhere, or called through a path, \
                  passes no names, and neither does a call that tidy's reading of the arms \
                  does not match: an arm with a nested \
                  repetition, a fragment such as `ty` that a group or another fragment \
