@@ -2,7 +2,7 @@
 
 ## Goal
 
-Build what ADR-20261217-0001 and ADR-20261217-0003 decide, in `crates/`:
+Build what ADR-20261217-0001 and ADR-20261217-0003 decide, mainly in `crates/`:
 
 - the crate `ndf`, which writes and reads a `.ndf` output and which the solver, the viewer and
   later the remote server all use;
@@ -10,7 +10,7 @@ Build what ADR-20261217-0001 and ADR-20261217-0003 decide, in `crates/`:
   run's directory in `run.directory`;
 - checkpoints written as `.ndf`, with no ghost cells, and restart from them;
 - the `scalars` output, which replaces the diagnostics file and keeps its line format;
-- the outputs extension point's interface (ADR-0037, point 2) and its first reduction, `cast`;
+- the outputs extension point's interface (ADR-0037, point 2) and its first reduction, `cast`.
 
 The viewer's plan, `docs/exec-plans/active/viewer/plan.md`, reads what this plan writes.
 ADR-0041's numpy reader comes later as its own task, when someone needs Python access.
