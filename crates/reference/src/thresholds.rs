@@ -395,7 +395,11 @@ pub const CONSERVATION_CONSTANT_PLM_STAGE: f64 = 10.0;
 ///   bound 2 min(|Δ⁻|, |Δ⁺|) on |σ| exactly, as computed from the rounded differences
 ///   (`kernels::limiter`), so only the rounding of the differences counts: r = 1. The positive
 ///   control's van Leer (`crate::checks::plm`) takes the textbook form 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺), with three
-///   roundings of its own where the product is normal, and the bound covers it: r = 4.
+///   roundings of its own where the product is normal, and the bound covers it: r = 4. The product
+///   is subnormal in the leading tail of the pulse runs, where its rounding errs by at most 2⁻¹⁰⁷⁵
+///   in absolute terms. A product below 2⁻¹⁰⁷⁵ rounds to 0 and gives the slope 0, so where the
+///   error counts, |Δ⁻ + Δ⁺| ≥ 2√(Δ⁻Δ⁺) ≥ 2⁻⁵³⁷ and the slope lies at most about 2⁻⁵³⁷ above the
+///   bound on |σ|, far below ε M, so this constant still covers it.
 ///
 /// In all, with r = 4, (5 + (4k + 2(j + 1) + 2r)ν)/2 = (5 + 36ν)/2 · ε · M per stage, which is
 /// 11.5 at ν = ½ (10.6 at [`COURANT_NUMBER`]). 12 allows one rounding more in each flux (38ν:
