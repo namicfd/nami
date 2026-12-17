@@ -1,0 +1,78 @@
+// UI test for `nami_recursion`: values that a `Drop` impl of another crate owns through a raw
+// pointer or a `NonNull`, with no `PhantomData` of them among its fields. Below such an impl a
+// pointer holds what it points to, walked as a value of its own. Only `rc::Weak` and
+// `sync::Weak` hold a pointer that holds nothing. Each recursive case drops the old value of an
+// assigned place, which holds the type through the pointer only. Each such type also holds
+// itself, which is reported on its own.
+
+use std::collections::hash_map;
+use std::ptr::NonNull;
+use std::sync::{Weak, mpsc};
+
+// Recursive: a `vec::Drain` owns the vector it drains through a `NonNull<Vec<T>>`.
+struct Pour {
+    rest: Option<std::vec::Drain<'static, Pour>>,
+}
+
+impl Drop for Pour {
+    fn drop(&mut self) {
+        self.rest = None;
+    }
+}
+
+// Recursive: a map's `Drain` owns its entries through a `NonNull<T>` per bucket.
+struct Spill {
+    rest: Option<hash_map::Drain<'static, u32, Spill>>,
+}
+
+impl Drop for Spill {
+    fn drop(&mut self) {
+        self.rest = None;
+    }
+}
+
+// Recursive: an `mpsc::Receiver` owns the messages in its channel through a `*mut` to it.
+struct Letter {
+    inbox: Option<mpsc::Receiver<Letter>>,
+}
+
+impl Drop for Letter {
+    fn drop(&mut self) {
+        self.inbox = None;
+    }
+}
+
+// Not recursive: a `sync::Weak` does not drop what it points to.
+struct Peer {
+    other: Option<Weak<Peer>>,
+}
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        self.other = None;
+    }
+}
+
+// Not recursive: a `NonNull` that no `Drop` impl of another crate holds holds nothing.
+struct Mark {
+    next: Option<NonNull<Mark>>,
+}
+
+impl Drop for Mark {
+    fn drop(&mut self) {
+        self.next = None;
+    }
+}
+
+// Not recursive: a `vec::Drain` holds the `Weak`s it points to, but they hold no `Hub`.
+struct Hub {
+    peers: Option<std::vec::Drain<'static, Weak<Hub>>>,
+}
+
+impl Drop for Hub {
+    fn drop(&mut self) {
+        self.peers = None;
+    }
+}
+
+fn main() {}

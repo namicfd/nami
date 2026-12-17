@@ -1,0 +1,40 @@
+error: `<Pour as std::ops::Drop>::drop` is recursive: <Pour as std::ops::Drop>::drop -> <Pour as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_pointer.rs:18:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `<Spill as std::ops::Drop>::drop` is recursive: <Spill as std::ops::Drop>::drop -> <Spill as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_pointer.rs:29:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `<Letter as std::ops::Drop>::drop` is recursive: <Letter as std::ops::Drop>::drop -> <Letter as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_pointer.rs:40:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `Pour` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006, ADR-20261202-0649)
+  --> $DIR/recursion_drop_pointer.rs:13:1
+   |
+LL | struct Pour {
+   | ^^^^^^^^^^^
+
+error: `Spill` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006, ADR-20261202-0649)
+  --> $DIR/recursion_drop_pointer.rs:24:1
+   |
+LL | struct Spill {
+   | ^^^^^^^^^^^^
+
+error: `Letter` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006, ADR-20261202-0649)
+  --> $DIR/recursion_drop_pointer.rs:35:1
+   |
+LL | struct Letter {
+   | ^^^^^^^^^^^^^
+
+error: aborting due to 6 previous errors
+
