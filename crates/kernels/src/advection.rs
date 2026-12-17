@@ -144,6 +144,13 @@ impl WaveSpeedBounds for Advection {
         let speed = parameters.velocity_normal();
         SignalSpeeds { lower: speed, upper: speed }
     }
+
+    /// The one wave moves at a·n, whatever the state, so the range is the point a·n.
+    fn signal_range(primitive: Scalar, parameters: &AdvectionParameters) -> SignalSpeeds {
+        debug_assert!(primitive.value.is_finite(), "the advected scalar must be finite");
+        let speed = parameters.velocity_normal();
+        SignalSpeeds { lower: speed, upper: speed }
+    }
 }
 
 #[cfg(test)]
@@ -189,6 +196,29 @@ mod tests {
             assert_eq!(speeds.lower.to_bits(), speed.to_bits(), "lower, {direction:?}");
             assert_eq!(speeds.upper.to_bits(), speed.to_bits(), "upper, {direction:?}");
         }
+    }
+
+    // Goal: the signed range of a state's signal speeds is the point a·n, for either sign of a·n
+    // and whatever the state, bit for bit: linear advection has one wave.
+    #[test]
+    fn the_signal_range_of_a_state_is_its_normal_speed() {
+        for (direction, speed) in Direction::ALL.into_iter().zip(VELOCITY) {
+            let parameters = face_parameters(direction);
+            for value in [-1.0, 0.0, 5.0] {
+                let range = Advection::signal_range(Scalar { value }, &parameters);
+                assert_eq!(range.lower.to_bits(), speed.to_bits(), "lower, {direction:?}, {value}");
+                assert_eq!(range.upper.to_bits(), speed.to_bits(), "upper, {direction:?}, {value}");
+            }
+        }
+    }
+
+    // Goal: a NaN state fails in its signal range (checked builds).
+    #[test]
+    #[should_panic(expected = "the advected scalar must be finite")]
+    fn nan_state_is_rejected_by_the_signal_range() {
+        let parameters = face_parameters(Direction::AlongZ);
+        let range = Advection::signal_range(Scalar { value: f64::NAN }, &parameters);
+        unreachable!("the range must panic, not return {range:?}");
     }
 
     // Goal: the scalar is its own primitive and conserved variable, and the face frame leaves it

@@ -92,7 +92,7 @@
         "kernels::riemann::tests::a_fan_narrower_than_one_sides_range_trips_the_row_backstop",
         "kernels::riemann::tests::exact_bounds_pass_the_signed_range_checks"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m1-burgers",

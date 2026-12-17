@@ -14,16 +14,16 @@
 //! The local Lax-Friedrichs (LLF, or Rusanov) flux and the HLLE flux are each implemented once,
 //! for every system with wave-speed bounds (ADR-0037, point 2).
 //!
-//! # Known limit of the checks on the fan
+//! # The checks on the fan
 //!
-//! Both solvers check the system's bounds on the fan against each side's `signal_speed_max`,
-//! and that is a magnitude per state: they check that max(|lower|, |upper|) is at least it. LLF
-//! uses only that magnitude, so the check covers what it uses. HLLE uses each signed bound, and
-//! the check cannot see a bound that is too narrow on one side only: a fan of [−3, 5] reported
-//! as [−1, 5] passes, though HLLE then uses b⁻ = −1 and adds too little dissipation. M0b's only
-//! system, linear advection, reports exact bounds, so the limit is not reachable there. The M0b
-//! plan (Rules that bite) asks M1's plan, which brings the first estimated bounds, to add a
-//! signed range per state to `WaveSpeedBounds` and to check the bounds against it.
+//! Both solvers check the system's bounds on the fan against each side's state in two ways.
+//! The larger magnitude of the bounds, max(|lower|, |upper|), is at least each side's
+//! `signal_speed_max`, which ties the fan to the speed that sets the time step. And the bounds
+//! hold each side's signed `signal_range`: `lower` is at most, and `upper` at least, each
+//! side's. LLF uses only the magnitude, but HLLE uses each signed bound, and the first check
+//! cannot see a bound that is too narrow on one side only: a fan of [−3, 5] reported as
+//! [−1, 5] passes it, though HLLE would then use b⁻ = −1 and add too little dissipation. The
+//! second check trips on it.
 
 use crate::math;
 use crate::system::{EquationSystem, Finite, SignalSpeeds, WaveSpeedBounds};
@@ -51,9 +51,9 @@ pub struct CheckedFlux<Conserved> {
     /// The numerical flux along the face normal.
     pub flux: Conserved,
     /// True when the solver's checks on the Riemann fan held at the face. For LLF and HLLE:
-    /// both bounds finite and ordered, and the larger magnitude of the bounds at least each
-    /// side's `signal_speed_max`. The flux's own finiteness is not in it: the update asserts
-    /// that once per row (`crate::update`).
+    /// both bounds finite and ordered, the larger magnitude of the bounds at least each side's
+    /// `signal_speed_max`, and the bounds holding each side's `signal_range`. The flux's own
+    /// finiteness is not in it: the update asserts that once per row (`crate::update`).
     pub checks_pass: bool,
 }
 
@@ -88,6 +88,7 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
             speed >= E::signal_speed_max(right, parameters),
             "the LLF speed must bound the right state's signal speed",
         );
+        debug_assert_ranges_held::<E>(speeds, Sides { left, right }, parameters);
         let face = flux_flagged::<E>(speeds, speed, Sides { left, right }, parameters);
         debug_assert!(
             face.flux.is_finite(),
@@ -108,8 +109,8 @@ struct Sides<P> {
 
 /// The LLF flux at the speed `speed` between the states on both `sides`, and the flag that
 /// [`LocalLaxFriedrichs::flux`] returns with it: the checks of its `debug_assert!`s on the fan,
-/// that the bounds `speeds` are finite and ordered and that `speed` bounds the signal speed of
-/// both states.
+/// that the bounds `speeds` are finite and ordered, that `speed` bounds the signal speed of
+/// both states, and that the bounds hold both states' signal ranges ([`fan_checks`]).
 ///
 /// It has no `debug_assert!` on the fan, so that a test can see the flag false; `flux` asserts
 /// those checks first, per face, in checked builds. The flag uses `&` on `bool`s, not `&&`, so
@@ -132,9 +133,37 @@ fn flux_flagged<E: WaveSpeedBounds>(
     CheckedFlux { flux, checks_pass: fan_checks::<E>(speeds, speed, sides, parameters) }
 }
 
+/// Asserts per face, in checked builds, that the bounds `speeds` on the fan hold the
+/// `signal_range` of the state on each of the `sides`: `lower` at most, and `upper` at least,
+/// each side's. LLF and HLLE call it after their checks of the magnitude against
+/// `signal_speed_max`, and [`fan_checks`] folds the same comparisons into their flag.
+fn debug_assert_ranges_held<E: WaveSpeedBounds>(
+    speeds: SignalSpeeds,
+    sides: Sides<E::Primitive>,
+    parameters: &E::Parameters,
+) {
+    debug_assert!(
+        speeds.lower <= E::signal_range(sides.left, parameters).lower,
+        "the fan's lower bound must be at or below the left state's range",
+    );
+    debug_assert!(
+        speeds.lower <= E::signal_range(sides.right, parameters).lower,
+        "the fan's lower bound must be at or below the right state's range",
+    );
+    debug_assert!(
+        speeds.upper >= E::signal_range(sides.left, parameters).upper,
+        "the fan's upper bound must be at or above the left state's range",
+    );
+    debug_assert!(
+        speeds.upper >= E::signal_range(sides.right, parameters).upper,
+        "the fan's upper bound must be at or above the right state's range",
+    );
+}
+
 /// The checks on the fan that LLF and HLLE fold into their flag, without a branch
-/// (ADR-20261215-1518): the bounds `speeds` are finite and ordered, and `speed`, the larger
-/// magnitude of the bounds, is at least the signal speed of the state on each of the `sides`.
+/// (ADR-20261215-1518): the bounds `speeds` are finite and ordered, `speed`, the larger
+/// magnitude of the bounds, is at least the signal speed of the state on each of the `sides`,
+/// and the bounds hold the signed `signal_range` of each of those states.
 fn fan_checks<E: WaveSpeedBounds>(
     speeds: SignalSpeeds,
     speed: f64,
@@ -147,7 +176,14 @@ fn fan_checks<E: WaveSpeedBounds>(
     let ordered = speeds.lower <= speeds.upper;
     let bounds_left = speed >= E::signal_speed_max(sides.left, parameters);
     let bounds_right = speed >= E::signal_speed_max(sides.right, parameters);
-    finite & ordered & bounds_left & bounds_right
+    let range_left = E::signal_range(sides.left, parameters);
+    let range_right = E::signal_range(sides.right, parameters);
+    let lower_left = speeds.lower <= range_left.lower;
+    let lower_right = speeds.lower <= range_right.lower;
+    let upper_left = speeds.upper >= range_left.upper;
+    let upper_right = speeds.upper >= range_right.upper;
+    let ranges = lower_left & lower_right & upper_left & upper_right;
+    finite & ordered & bounds_left & bounds_right & ranges
 }
 
 /// The HLLE flux (Einfeldt 1988; Toro, *Riemann Solvers and Numerical Methods for Fluid
@@ -195,6 +231,7 @@ impl<E: WaveSpeedBounds> RiemannSolver<E> for Hlle {
             speed >= E::signal_speed_max(right, parameters),
             "the HLLE bounds must bound the right state's signal speed",
         );
+        debug_assert_ranges_held::<E>(speeds, Sides { left, right }, parameters);
         let face = hlle_flagged::<E>(speeds, Sides { left, right }, parameters);
         debug_assert!(
             face.flux.is_finite(),
@@ -248,11 +285,14 @@ mod tests {
         CheckedFlux, Hlle, LocalLaxFriedrichs, RiemannSolver, Sides, flux_flagged, hlle_flagged,
     };
     use crate::advection::{Advection, AdvectionParameters, Scalar};
+    use crate::math;
     use crate::system::{Direction, EquationSystem, FaceFrame, SignalSpeeds, WaveSpeedBounds};
 
     /// Linear advection whose bounds on the fan are whatever its parameters report, so that a
-    /// test can hand LLF bounds that are wrong. Its bound on a state's signal speed,
-    /// |a·n| |u|, grows with the state, so that a test can make only one side's bound fail.
+    /// test can hand LLF bounds that are wrong. A state's signal speed is (a·n) u, as if the
+    /// wave's speed scaled with the state: its range is that point, and its bound |a·n| |u|.
+    /// Both grow with the state, and the range takes its sign, so that a test can make only one
+    /// side's bound fail, or only one end of one side's range.
     #[derive(Clone, Copy, Debug)]
     struct Misreported;
 
@@ -310,6 +350,11 @@ mod tests {
             parameters: &MisreportedParameters,
         ) -> SignalSpeeds {
             parameters.speeds
+        }
+
+        fn signal_range(primitive: Scalar, parameters: &MisreportedParameters) -> SignalSpeeds {
+            let speed = parameters.advection.velocity_normal() * primitive.value;
+            SignalSpeeds { lower: speed, upper: speed }
         }
     }
 
@@ -488,7 +533,8 @@ mod tests {
     // left or the right state's signal speed, bounds in the wrong order, and a bound that is
     // not finite. It comes from `flux_flagged`, which LLF calls after its `debug_assert!`s,
     // since those fire first in a checked build. The speed passed with a bound that is not
-    // finite is any finite one, as `math::max` would refuse to compute it.
+    // finite is any finite one, as `math::max` would refuse to compute it. Bounds that miss one
+    // side's signal range are in `a_fan_narrower_than_one_sides_range_trips_the_row_backstop`.
     #[test]
     fn the_flag_is_false_for_each_wrong_bound() {
         let symmetric = SignalSpeeds { lower: -4.0, upper: 4.0 };
@@ -701,12 +747,18 @@ mod tests {
     }
 
     /// Asserts that HLLE on [`Misreported`] between the states of `face`, at velocity `speed`,
-    /// is minus its flux on the mirrored problem, bit for bit, for each of a few fans: distinct,
-    /// straddling zero or one-sided.
+    /// is minus its flux on the mirrored problem, bit for bit, for each of a few fans that hold
+    /// both states' signal speeds, (a·n) u: from the slower speed less one margin to the faster
+    /// plus another. Each fan is distinct, and it straddles zero or is one-sided as the speeds
+    /// and the margins make it: a margin of 0 below positive speeds, or above negative ones,
+    /// gives a one-sided fan.
     fn assert_hlle_mirrors(face: Face, speed: f64) {
-        let fans = [(-0.7, 1.3), (-2.9, 0.45), (0.3, 1.1), (-1.9, -0.2)];
+        let (first, second) = (speed * face.left, speed * face.right);
+        let (slower, faster) = (math::min(first, second), math::max(first, second));
+        let margins = [(0.7, 1.3), (2.9, 0.45), (0.0, 0.8), (0.3, 0.0)];
         let mirror = Face { left: face.right, right: face.left };
-        for (lower, upper) in fans {
+        for (below, above) in margins {
+            let (lower, upper) = (slower - below, faster + above);
             let speeds = SignalSpeeds { lower, upper };
             let reflected = SignalSpeeds { lower: -upper, upper: -lower };
             let direct = misreported_hlle(face, speed, speeds);
@@ -719,20 +771,21 @@ mod tests {
 
     // Goal: the formula, by hand, on distinct bounds, where the b⁺ b⁻ term is not zero, and on
     // one-sided fans, where HLLE takes one side's physical flux. States 0.5 and 1: at a = 2 the
-    // physical fluxes are 1 and 2, at a = −2 they are −1 and −2. The data are dyadic, so the
-    // expected fluxes are exact:
+    // physical fluxes are 1 and 2, and so are the states' signal speeds; at a = −2 they are −1
+    // and −2. Each fan holds both signal speeds. The data are dyadic, so the expected fluxes are
+    // exact:
     // - [−1, 3], a = 2: (3 · 1 + 1 · 2 − 3 · 0.5) / 4 = 0.875;
     // - [−3, 1], a = −2: (1 · (−1) − 3 · 2 − 3 · 0.5) / 4 = −2.125;
-    // - [2, 5], a = 2: b⁻ = 0, so F = f(U_l) = 1;
-    // - [−5, −2], a = −2: b⁺ = 0, so F = f(U_r) = −2.
+    // - [1, 5], a = 2: b⁻ = 0, so F = f(U_l) = 1;
+    // - [−5, −1], a = −2: b⁺ = 0, so F = f(U_r) = −2.
     #[test]
     fn hlle_matches_hand_computed_values_for_distinct_bounds() {
         let face = Face { left: 0.5, right: 1.0 };
         let cases = [
             (SignalSpeeds { lower: -1.0, upper: 3.0 }, 2.0, 0.875),
             (SignalSpeeds { lower: -3.0, upper: 1.0 }, -2.0, -2.125),
-            (SignalSpeeds { lower: 2.0, upper: 5.0 }, 2.0, 1.0),
-            (SignalSpeeds { lower: -5.0, upper: -2.0 }, -2.0, -2.0),
+            (SignalSpeeds { lower: 1.0, upper: 5.0 }, 2.0, 1.0),
+            (SignalSpeeds { lower: -5.0, upper: -1.0 }, -2.0, -2.0),
         ];
         for (speeds, speed, expected) in cases {
             let flux = misreported_hlle(face, speed, speeds);
@@ -746,7 +799,9 @@ mod tests {
     // the left or the right state's signal speed, and bounds in the wrong order. It comes from
     // `hlle_flagged`, since in a checked build the `debug_assert!`s fire first. For right bounds
     // the flag is true, and there `Hlle::flux` returns `hlle_flagged`'s flux and flag bit for
-    // bit. A bound that is not finite stops HLLE in every build, in `math::max`.
+    // bit. A bound that is not finite stops HLLE in every build, in `math::max`. Bounds that
+    // miss one side's signal range are in
+    // `a_fan_narrower_than_one_sides_range_trips_the_row_backstop`.
     #[test]
     fn understated_hlle_bounds_trip_the_row_backstop() {
         let symmetric = SignalSpeeds { lower: -4.0, upper: 4.0 };
@@ -763,7 +818,7 @@ mod tests {
         }
         let right = [
             (Face { left: 0.5, right: 1.0 }, SignalSpeeds { lower: -1.0, upper: 3.0 }),
-            (Face { left: 3.0, right: -2.0 }, SignalSpeeds { lower: -6.0, upper: 1.0 }),
+            (Face { left: -3.0, right: 0.5 }, SignalSpeeds { lower: -6.0, upper: 1.0 }),
             (level, SignalSpeeds { lower: 2.0, upper: 2.0 }),
         ];
         for (face, speeds) in right {
@@ -793,6 +848,116 @@ mod tests {
         let speeds = SignalSpeeds { lower: -4.0, upper: 4.0 };
         let flux = misreported_hlle(Face { left: 1.0, right: 3.0 }, 2.0, speeds);
         unreachable!("HLLE must panic, not return {}", flux.flux.value);
+    }
+
+    /// Faces at velocity 2 whose states' signal speeds, (a·n) u, have opposite signs, each with
+    /// a fan whose larger magnitude, 5, reaches both states' `signal_speed_max`, but which misses
+    /// one end of one side's range, as the case names. The fans that hold both ranges exactly
+    /// are [−3, 5] for the first two and [−5, 3] for the last two.
+    const NARROW: [(Face, SignalSpeeds, &str); 4] = [
+        (Face { left: -1.5, right: 2.5 }, SignalSpeeds { lower: -1.0, upper: 5.0 }, "lower, left"),
+        (Face { left: 2.5, right: -1.5 }, SignalSpeeds { lower: -1.0, upper: 5.0 }, "lower, right"),
+        (Face { left: 1.5, right: -2.5 }, SignalSpeeds { lower: -5.0, upper: 1.0 }, "upper, left"),
+        (Face { left: -2.5, right: 1.5 }, SignalSpeeds { lower: -5.0, upper: 1.0 }, "upper, right"),
+    ];
+
+    // Goal: the flag that the row asserts in every build (ADR-20261215-1518) is false for a fan
+    // that misses one end of one side's signal range, though its larger magnitude reaches both
+    // sides' `signal_speed_max`: the case that a check of the magnitude alone cannot see, such
+    // as the fan [−3, 5] reported as [−1, 5]. Each of the four comparisons trips alone, in the
+    // cases of `NARROW`, for LLF's `flux_flagged` and for HLLE's `hlle_flagged`, which the
+    // solvers call after their `debug_assert!`s.
+    #[test]
+    fn a_fan_narrower_than_one_sides_range_trips_the_row_backstop() {
+        for (face, speeds, case) in NARROW {
+            let parameters = MisreportedParameters { advection: along_x(2.0), speeds };
+            let speed = math::max(speeds.lower.abs(), speeds.upper.abs());
+            for value in [face.left, face.right] {
+                let maximum = Misreported::signal_speed_max(Scalar { value }, &parameters);
+                assert!(speed >= maximum, "{case}: the magnitude {speed} reaches {maximum}");
+            }
+            assert!(!checks_pass(face, speeds, speed), "LLF's flag must be false: {case}");
+            let flagged = misreported_hlle_flagged(face, 2.0, speeds);
+            assert!(!flagged.checks_pass, "HLLE's flag must be false: {case}");
+        }
+    }
+
+    // Goal: the positive space of the range checks. Fans that reach each end of both sides'
+    // ranges exactly pass them, at velocity 2: on the faces of `NARROW` with the fans that
+    // hold both ranges, and on a face whose speeds 1 and 2 have one sign, with the one-sided
+    // fan [1, 2]; so does advection's exact fan in every direction. Through
+    // `LocalLaxFriedrichs::flux` and `Hlle::flux`, whose `debug_assert!`s hold, the flag is
+    // true.
+    #[test]
+    fn exact_bounds_pass_the_signed_range_checks() {
+        let straddling = SignalSpeeds { lower: -3.0, upper: 5.0 };
+        let reversed = SignalSpeeds { lower: -5.0, upper: 3.0 };
+        let exact = [
+            (Face { left: -1.5, right: 2.5 }, straddling),
+            (Face { left: 2.5, right: -1.5 }, straddling),
+            (Face { left: 1.5, right: -2.5 }, reversed),
+            (Face { left: -2.5, right: 1.5 }, reversed),
+            (Face { left: 0.5, right: 1.0 }, SignalSpeeds { lower: 1.0, upper: 2.0 }),
+        ];
+        for (face, speeds) in exact {
+            let parameters = MisreportedParameters { advection: along_x(2.0), speeds };
+            let (left, right) = (Scalar { value: face.left }, Scalar { value: face.right });
+            let llf =
+                <LocalLaxFriedrichs as RiemannSolver<Misreported>>::flux(left, right, &parameters);
+            let hlle = <Hlle as RiemannSolver<Misreported>>::flux(left, right, &parameters);
+            assert!(llf.checks_pass, "{speeds:?}: LLF's flag must be true");
+            assert!(hlle.checks_pass, "{speeds:?}: HLLE's flag must be true");
+        }
+        let (left, right) = (Scalar { value: -0.4 }, Scalar { value: 1.2 });
+        for direction in Direction::ALL {
+            let global = AdvectionParameters { velocity: [0.3, -1.7, 2.9] };
+            let parameters = global.to_face_frame(direction);
+            let llf =
+                <LocalLaxFriedrichs as RiemannSolver<Advection>>::flux(left, right, &parameters);
+            let hlle = <Hlle as RiemannSolver<Advection>>::flux(left, right, &parameters);
+            assert!(llf.checks_pass, "{direction:?}: LLF's flag on advection's exact fan");
+            assert!(hlle.checks_pass, "{direction:?}: HLLE's flag on advection's exact fan");
+        }
+    }
+
+    // Goal: the per-face check of the fan's lower bound against the left state's range names it
+    // (checked builds), with the data of the first case of `NARROW`, through LLF.
+    #[test]
+    #[should_panic(expected = "the fan's lower bound must be at or below the left state's range")]
+    fn a_lower_bound_above_the_left_range_is_rejected() {
+        let speeds = SignalSpeeds { lower: -1.0, upper: 5.0 };
+        let flux = misreported_flux(Face { left: -1.5, right: 2.5 }, 2.0, speeds);
+        unreachable!("LLF must panic, not return {flux}");
+    }
+
+    // Goal: the same check against the right state's range (checked builds), with the data of
+    // the second case of `NARROW`, through HLLE.
+    #[test]
+    #[should_panic(expected = "the fan's lower bound must be at or below the right state's range")]
+    fn a_lower_bound_above_the_right_range_is_rejected() {
+        let speeds = SignalSpeeds { lower: -1.0, upper: 5.0 };
+        let flux = misreported_hlle(Face { left: 2.5, right: -1.5 }, 2.0, speeds);
+        unreachable!("HLLE must panic, not return {}", flux.flux.value);
+    }
+
+    // Goal: the per-face check of the fan's upper bound against the left state's range names it
+    // (checked builds), with the data of the third case of `NARROW`, through HLLE.
+    #[test]
+    #[should_panic(expected = "the fan's upper bound must be at or above the left state's range")]
+    fn an_upper_bound_below_the_left_range_is_rejected() {
+        let speeds = SignalSpeeds { lower: -5.0, upper: 1.0 };
+        let flux = misreported_hlle(Face { left: 1.5, right: -2.5 }, 2.0, speeds);
+        unreachable!("HLLE must panic, not return {}", flux.flux.value);
+    }
+
+    // Goal: the same check against the right state's range (checked builds), with the data of
+    // the last case of `NARROW`, through LLF.
+    #[test]
+    #[should_panic(expected = "the fan's upper bound must be at or above the right state's range")]
+    fn an_upper_bound_below_the_right_range_is_rejected() {
+        let speeds = SignalSpeeds { lower: -5.0, upper: 1.0 };
+        let flux = misreported_flux(Face { left: -2.5, right: 1.5 }, 2.0, speeds);
+        unreachable!("LLF must panic, not return {flux}");
     }
 
     // Goal: the degenerate fan b⁺ = b⁻ = 0 gives ½ (f(U_l) + f(U_r)), not 0/0. Through

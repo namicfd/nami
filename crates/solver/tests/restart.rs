@@ -131,6 +131,12 @@ impl WaveSpeedBounds for Scaled {
     ) -> SignalSpeeds {
         Advection::signal_speeds(left, right, parameters)
     }
+
+    /// Advection's range, the point a·n, also for a state of zeros: the fan stays advection's,
+    /// and it holds that range.
+    fn signal_range(primitive: Scalar, parameters: &AdvectionParameters) -> SignalSpeeds {
+        Advection::signal_range(primitive, parameters)
+    }
 }
 
 impl Variables for Scaled {
