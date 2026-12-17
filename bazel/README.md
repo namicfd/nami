@@ -431,6 +431,7 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 - `Cargo.toml` and `Cargo.lock`: the source of truth; Bazel reads them.
 - **The lints' UI tests** (`cargo test` in `lints/`, CI's `lints` job).
+- **`just bare-metal`**: the build of `base` and `kernels` for `x86_64-unknown-none`.
 - **Mutation testing** (cargo-gamma, nightly). The ratchet runs none (ADR-20261204-2002).
 - **The ratchet's** dylint observations: `bazel run //:ratchet` supplies the xtask binaries
   only.
