@@ -271,7 +271,8 @@ m1-combinations, determinism-matrix, outputs-checkpoint ── m1-example ──
     `glossary`, `tier-tag` and `floor-activation-count`;
   - tracking-view: `taskui-model`, `taskui-agent-driver`, `taskui-board` and `taskui-live`,
     and `lints-nightly-port`, through `recursion-cross-crate` and `taskui-live`;
-  - viewer: `heatmap`, `scalars-view` and `reference-exact-public`, and the views after them.
+  - viewer: `heatmap`, `scalars-view`, `reference-exact-public` and `producer-advection`, and
+    the views after them.
 - **`m1-example` also waits for `determinism-matrix`,** which owns `xtask/src/determinism.rs`
   too, and for the outputs plan's `outputs-checkpoint`, which owns it as well (below).
 - **The viewer runs next to M1, and M1 never waits for the viewer** (Dave's 12-17 rulings). No
