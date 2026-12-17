@@ -28,8 +28,8 @@ approver that acts for them, then has to read the log and tell an allowed raise 
 By the Chief of Staff's relay, the maintainer asked for this change on 2026-12-17 (red-tape
 item B): let a survivor fix raise the `gamma` row by exactly its new reasoned skips, keep every
 other raise red, and say so in an ADR. The request is relayed to the author and not recorded in
-the tree. As with ADR-20261215-2115, this decision holds only once a code owner confirms it, and
-the matching points of the reviewers' instructions, in a comment on pull request #1001.
+the tree. As with ADR-20261215-2115, point 2, this decision holds only once a code owner confirms
+it, and the matching points of the reviewers' instructions, in a comment on pull request #1001.
 
 ## Decision
 
@@ -93,4 +93,4 @@ the matching points of the reviewers' instructions, in a comment on pull request
 - ADR-20261215-1734, point 4: the raises merged under it were each exactly their listed skips,
   98 to 102 in #812, 102 to 104 in #883 (for #818) and 104 to 106 in #894 (for #819).
 - The maintainer's request of 2026-12-17, red-tape item B, as the Chief of Staff relayed it;
-  not recorded in the tree, and confirmed by a code owner on pull request #1001.
+  not recorded in the tree, and to be confirmed by a code owner on pull request #1001.
