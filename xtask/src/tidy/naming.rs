@@ -15,7 +15,8 @@
 //! read from the body rewritten as plain Rust, as a recursive `m!($($rest)*)` is read as
 //! `m!(rest)`, so a call there that matches no arm is not reported. Known limits, not reported: a
 //! call that tidy matches to another arm than the one rustc expands is read by that arm; a matched
-//! call whose fragment holds more than one identifier (`mut tmp` for a `$name:pat`) binds no name;
+//! call whose fragment other than `pat` holds more than one identifier binds no name, nor does a
+//! `pat` whose pattern the body does not bind as a pattern (`mut tmp` for `fn $name`);
 //! a `$name` at a site that [`super::tokens`]'s `site_at` does not list declares none; and a call
 //! of a macro from outside the workspace, whose body tidy does not see, passes no names
 //! (ADR-20261204-1501, point 4).
