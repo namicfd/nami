@@ -561,7 +561,10 @@ fn scheme_chosen<'config>(
     }
     assert_eq!(chosen.len(), Part::ALL.len(), "every key chose its component");
     assert_eq!(fitting.len(), 1, "a binary compiles each scheme once");
-    Ok(*fitting.first().expect("one scheme fits"))
+    let scheme = *fitting.first().expect("one scheme fits");
+    let named = |part: Part| part.component_of(scheme) == config.text(part.key().name);
+    assert!(Part::ALL.into_iter().all(named), "{scheme} has the configuration's components");
+    Ok(scheme)
 }
 
 /// `values`, each quoted, as alternatives: `"a"`, `"a" or "b"`, `"a", "b" or "c"`.
