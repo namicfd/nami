@@ -14,7 +14,13 @@ use kernels::advection::{Advection, AdvectionParameters};
 use mesh::block::BlockMut;
 use reference::contract::Axis;
 use solver::config::{Config, Input, Key, Kind};
-use solver::problem::{AdvectionDonorCellLlf, Combination, Problem};
+use solver::problem::{
+    AdvectionDonorCellHlle, AdvectionDonorCellLlf, AdvectionPlmMcHlleSspRk2,
+    AdvectionPlmMcHlleSspRk3, AdvectionPlmMcLlfSspRk2, AdvectionPlmMcLlfSspRk3,
+    AdvectionPlmMinmodHlleSspRk2, AdvectionPlmMinmodHlleSspRk3, AdvectionPlmMinmodLlfSspRk2,
+    AdvectionPlmMinmodLlfSspRk3, AdvectionPlmVanLeerHlleSspRk2, AdvectionPlmVanLeerHlleSspRk3,
+    AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, COMBINATIONS, Combination, Problem,
+};
 use solver::time_loop::{
     InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
     KEY_OUTPUT_DIRECTORY, SOLVER_KEYS, Solver,
@@ -199,4 +205,57 @@ fn steps_without_allocating<C: Combination<System = Advection>>() {
 #[test]
 fn time_loop_does_not_allocate() {
     steps_without_allocating::<AdvectionDonorCellLlf>();
+}
+
+/// Runs [`steps_without_allocating`] on the combination whose type `type_name` names, through
+/// one `match` arm per entry of `solver::problem::COMBINATIONS`, and fails a name that no arm
+/// has.
+fn steps_without_allocating_by_name(type_name: &str) {
+    assert!(COMBINATIONS.contains(&type_name), "`{type_name}` is a combination of the solver");
+    match type_name {
+        "AdvectionDonorCellLlf" => steps_without_allocating::<AdvectionDonorCellLlf>(),
+        "AdvectionDonorCellHlle" => steps_without_allocating::<AdvectionDonorCellHlle>(),
+        "AdvectionPlmMinmodLlfSspRk2" => steps_without_allocating::<AdvectionPlmMinmodLlfSspRk2>(),
+        "AdvectionPlmMinmodLlfSspRk3" => steps_without_allocating::<AdvectionPlmMinmodLlfSspRk3>(),
+        "AdvectionPlmMinmodHlleSspRk2" => {
+            steps_without_allocating::<AdvectionPlmMinmodHlleSspRk2>();
+        }
+        "AdvectionPlmMinmodHlleSspRk3" => {
+            steps_without_allocating::<AdvectionPlmMinmodHlleSspRk3>();
+        }
+        "AdvectionPlmVanLeerLlfSspRk2" => {
+            steps_without_allocating::<AdvectionPlmVanLeerLlfSspRk2>();
+        }
+        "AdvectionPlmVanLeerLlfSspRk3" => {
+            steps_without_allocating::<AdvectionPlmVanLeerLlfSspRk3>();
+        }
+        "AdvectionPlmVanLeerHlleSspRk2" => {
+            steps_without_allocating::<AdvectionPlmVanLeerHlleSspRk2>();
+        }
+        "AdvectionPlmVanLeerHlleSspRk3" => {
+            steps_without_allocating::<AdvectionPlmVanLeerHlleSspRk3>();
+        }
+        "AdvectionPlmMcLlfSspRk2" => steps_without_allocating::<AdvectionPlmMcLlfSspRk2>(),
+        "AdvectionPlmMcLlfSspRk3" => steps_without_allocating::<AdvectionPlmMcLlfSspRk3>(),
+        "AdvectionPlmMcHlleSspRk2" => steps_without_allocating::<AdvectionPlmMcHlleSspRk2>(),
+        "AdvectionPlmMcHlleSspRk3" => steps_without_allocating::<AdvectionPlmMcHlleSspRk3>(),
+        unmatched => panic!(
+            "no arm of the `match` of `steps_without_allocating_by_name` runs `{unmatched}`: add \
+             one that calls `steps_without_allocating::<{unmatched}>` (ADR-0003)"
+        ),
+    }
+}
+
+// Goal: every combination that `solver::problem::COMBINATIONS` lists, M0's and M0b's, runs its
+// time loop without allocating, along x, y and z, once `Solver::init` has allocated everything
+// (ADR-0003), so that PLM's wider ghost zone and the multi-stage integrators' registers all come
+// from init. Method: for each entry, in the list's order, run the step profile of
+// `time_loop_does_not_allocate` at ν = 0.45, within every combination's Courant limit, about 18
+// steps inside `assert_no_allocations`; a new entry with no arm fails.
+#[test]
+fn every_combination_steps_without_allocating() {
+    assert!(!COMBINATIONS.is_empty(), "the solver lists its combinations");
+    for type_name in COMBINATIONS {
+        steps_without_allocating_by_name(type_name);
+    }
 }
