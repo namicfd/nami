@@ -560,15 +560,18 @@ jobs:
           merge_text="$(git show "HEAD:${hashes}" 2>/dev/null || true)"
           merge_source="$(git show "HEAD:${version}" 2>/dev/null || true)"
           # `main`'s hash lines, its comments and blank lines left out, that the merge no longer
-          # has word for word.
+          # has word for word. grep's status 1 only says that no line matched; any other, such
+          # as 2 for an error, fails the step, so an error never reads as "unchanged".
           base_lines="$(printf '%s\n' "${base_text}" \
-            | grep -v -e '^#' -e '^[[:space:]]*$' || true)"
+            | grep -v -e '^#' -e '^[[:space:]]*$' || [[ $? -eq 1 ]])"
           lost="$(printf '%s\n' "${base_lines}" \
-            | grep -vxF -f <(printf '%s\n' "${merge_text}") || true)"
+            | grep -vxF -f <(printf '%s\n' "${merge_text}") || [[ $? -eq 1 ]])"
           # The lines that declare `RESULTS_VERSION`, on `main` and in the merge.
           declared='const RESULTS_VERSION'
-          base_version="$(printf '%s\n' "${base_source}" | grep -F "${declared}" || true)"
-          merge_version="$(printf '%s\n' "${merge_source}" | grep -F "${declared}" || true)"
+          base_version="$(printf '%s\n' "${base_source}" \
+            | grep -F "${declared}" || [[ $? -eq 1 ]])"
+          merge_version="$(printf '%s\n' "${merge_source}" \
+            | grep -F "${declared}" || [[ $? -eq 1 ]])"
           if [[ -z "${base_version}" ]]; then
             echo "error: ${version} on main declares no RESULTS_VERSION" >&2
             exit 1

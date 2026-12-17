@@ -648,6 +648,21 @@ const MAIN_OUTPUT: &str = "//! Output.\npub const RESULTS_VERSION: u32 = 1;\nfn 
 /// [`MAIN_OUTPUT`]) and a pull request that writes `text` to `file`, or removes `file` when
 /// `text` is `None`, labels the pull request. A step that fails fails the test.
 fn labels(file: &str, text: Option<&str>) -> bool {
+    let (output, called) = run_label_step(file, text, None);
+    assert!(output.status.success(), "the label step passes: {output:?}");
+    let Some(posts) = called else { return false };
+    let posted = "api --method POST repos/owner/nami/issues/7/labels -f labels[]=changes-results";
+    assert_eq!(posts.trim(), posted, "the step adds the label, and only it");
+    true
+}
+
+/// The label step's output, run as [`labels`] runs it, and what it passed to `gh`, if it ran
+/// `gh`. With `grep`, a `grep` with that script comes first on the step's `PATH`.
+fn run_label_step(
+    file: &str,
+    text: Option<&str>,
+    grep: Option<&str>,
+) -> (process::Output, Option<String>) {
     let scratch = Scratch::new(&env::temp_dir()).expect("a scratch directory");
     let checkout = scratch.root().join("checkout");
     fs::create_dir_all(checkout.join("crates/solver/src")).expect("the checkout is made");
@@ -671,8 +686,18 @@ fn labels(file: &str, text: Option<&str>) -> bool {
     let marker = scratch.root().join("labelled");
     let fake = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", marker.display());
     fs::write(bin.join("gh"), fake).expect("the fake gh is written");
-    let chmod = process::Command::new("chmod").arg("755").arg(bin.join("gh")).status();
-    assert!(chmod.expect("chmod starts").success(), "the fake gh is made executable");
+    if let Some(script) = grep {
+        fs::write(bin.join("grep"), script).expect("the fake grep is written");
+    }
+    let chmod = process::Command::new("chmod")
+        .arg("755")
+        .args(
+            fs::read_dir(&bin)
+                .expect("the fakes' directory is read")
+                .map(|entry| entry.expect("an entry of the fakes' directory").path()),
+        )
+        .status();
+    assert!(chmod.expect("chmod starts").success(), "the fakes are made executable");
     let caller = env::var_os("PATH").expect("the test runs with a PATH");
     let path = env::join_paths([bin].into_iter().chain(env::split_paths(&caller)));
     // A step without `shell:`, as this one, runs as `bash -e {0}` on GitHub's Linux runners.
@@ -685,11 +710,46 @@ fn labels(file: &str, text: Option<&str>) -> bool {
         .env("PR_NUMBER", "7")
         .env("REPOSITORY", "owner/nami");
     let output = bash.output().expect("bash starts");
-    assert!(output.status.success(), "the label step passes: {output:?}");
-    let Ok(called) = fs::read_to_string(&marker) else { return false };
-    let posted = "api --method POST repos/owner/nami/issues/7/labels -f labels[]=changes-results";
-    assert_eq!(called.trim(), posted, "the step adds the label, and only it");
-    true
+    (output, fs::read_to_string(&marker).ok())
+}
+
+// Goal: a grep in the label step that fails with an error (status 2), not only "no line
+// matched" (status 1), fails the step, and nothing is labelled: an error never reads as
+// unchanged hashes or as a changed `RESULTS_VERSION`. Each of its four greps is made to fail in
+// turn: the one that keeps `main`'s hash lines, the one that finds the lost ones, and the two
+// that read `RESULTS_VERSION`, `main`'s first and the merge's second (ADR-20261217-1026).
+#[test]
+fn a_grep_error_fails_the_results_label_step() {
+    let caller = env::var_os("PATH").expect("the test runs with a PATH");
+    let found = env::split_paths(&caller)
+        .map(|directory| directory.join("grep"))
+        .find(|path| path.is_file());
+    let real = found.expect("grep is on the PATH");
+    let version = "*'-F const RESULTS_VERSION'*)";
+    // The shell code that fails each grep: the second reading of `RESULTS_VERSION` fails only
+    // after the first, which leaves a mark beside the fake.
+    let failing = [
+        ("main's hash lines", "*'-v -e'*) exit 2;;".to_owned()),
+        ("the lost lines", "*'-vxF'*) exit 2;;".to_owned()),
+        ("main's RESULTS_VERSION", format!("{version} exit 2;;")),
+        (
+            "the merge's RESULTS_VERSION",
+            format!("{version} [ -e \"$0.seen\" ] && exit 2; : > \"$0.seen\";;"),
+        ),
+    ];
+    for (name, case) in failing {
+        let script =
+            format!("#!/bin/sh\ncase \"$*\" in {case} esac\nexec '{}' \"$@\"\n", real.display());
+        let (output, called) = run_label_step(HASHES_FILE, Some(MAIN_HASHES), Some(&script));
+        assert!(!output.status.success(), "a failing grep of {name} fails the step: {output:?}");
+        assert_eq!(called, None, "nothing is labelled after the grep of {name} fails");
+        // The grep's own error fails it, not the later check that `main` declares the version.
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("declares no RESULTS_VERSION"), "{name}: {stderr}");
+    }
+    let (output, called) = run_label_step(HASHES_FILE, Some(MAIN_HASHES), None);
+    assert!(output.status.success(), "the real grep passes: {output:?}");
+    assert_eq!(called, None, "and labels nothing for unchanged hashes");
 }
 
 // Goal: the label step of `results label`, run on a test merge as GitHub runs it, labels a pull

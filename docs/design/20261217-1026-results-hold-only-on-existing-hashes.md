@@ -27,8 +27,14 @@ hashes and `RESULTS_VERSION` show that no result anyone already relied on moved.
 asked, on 2026-12-17 (relayed by the Chief of Staff, red-tape review, item A), that the label
 fire only when a line that exists on `main` changes or is removed, a rename counting as a
 change, or when `RESULTS_VERSION` changes, and that a new line alone need no label. This ADR
-records that request (ADR-0000, point 4). It is a deliberate loosening, approved by the
-maintainer; everything else stays as strict as it was.
+records that request (ADR-0000, point 4). It is a deliberate loosening; everything else stays
+as strict as it was.
+
+**It reverses a recorded ruling.** On #930 the code owner ruled that the label job stays as it
+is, and ADR-20261217-0324 recorded that ruling, in its point 3 and in its alternative "Label
+only the pull requests that change an existing line". This ADR reverses it. The request reached
+this ADR through the Chief of Staff, not on #930 or on this pull request, so its record is the
+code owner's confirmation, to be posted on this pull request, and their approval of it.
 
 ## Decision
 
@@ -118,9 +124,9 @@ maintainer; everything else stays as strict as it was.
 
 ## Alternatives considered
 
-- **Keep the label on every change of the file,** ADR-20261217-0324, point 3. The maintainer
-  asked to narrow it: a new problem's line moves no result that anyone relied on, and the
-  existing lines and `RESULTS_VERSION` show that.
+- **Keep the label on every change of the file,** ADR-20261217-0324, point 3, as the code
+  owner ruled on #930. The maintainer has since asked to narrow it: a new problem's line moves
+  no result that anyone relied on, and the existing lines and `RESULTS_VERSION` show that.
 - **Run `cargo xtask` in `results label`.** One parser for both readings, but the job holds a
   token that may write to pull requests and must run none of the pull request's code; git and
   grep on two trees need no build.
@@ -131,5 +137,8 @@ maintainer; everything else stays as strict as it was.
 ## Evidence
 
 - The maintainer's request of 2026-12-17, relayed by the Chief of Staff (red-tape review,
-  item A).
+  item A). It has no record a code owner can check yet: the code owner's confirmation is to be
+  posted on this ADR's pull request.
+- #930 and ADR-20261217-0324, whose ruling, that the label job stays as it is, this ADR
+  reverses.
 - #926 and #960, which add canonical problems, keep `RESULTS_VERSION` and were labelled.
