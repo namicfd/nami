@@ -45,9 +45,9 @@ Five rules stand in the way:
   prevents.
 
 The BuildBuddy spike of 2026-12-05 found that taskui's dependency on `xtask_lib` made every xtask
-edit relink the GUI stack, which was about half of the cache traffic. From 2026-12-01 to
-2026-12-17, 221 of the 390 commits on `main` touched `xtask/`, 40 touched `crates/solver` and 25
-touched `crates/kernels`.
+edit relink the GUI stack, which was about half of the cache traffic. Of the 382 commits on
+`main` from 2026-12-01 up to 287fe03a (2026-12-17), 221 touched `xtask/`, 40 touched
+`crates/solver` and 25 touched `crates/kernels`.
 
 ## Decision
 
@@ -56,12 +56,13 @@ touched `crates/kernels`.
    directly. `solver` stays out of every app: none of the three may depend on it, directly or
    through another crate. An app takes its math functions from `kernels::math` and its float
    sums from `kernels::reduce`, as the solver does, so ADR-0005's rules hold in apps unchanged.
+   The viewer's sums live in `viewer-core` (ADR-20261217-0004, point 2), which dylint lints.
 2. **An app may depend by path on another app.** The dependency points from an app with a GUI to
    one without, never the other way.
 3. **Only apps with a GUI render headlessly.** Point 5 of ADR-20261201-2115 applies to an app
    that depends on gpui. An app without one has no window, states or actions to render or
-   script: its tests call its API directly. It has the other rules of point 1, and dylint
-   covers it.
+   script: its tests call its API directly. It has the other rules of ADR-20261201-2115,
+   point 1, and dylint covers it.
 4. **dylint skips `viewer` by name,** as ADR-20261203-0900 does `taskui`, until the lints move to
    a nightly that builds gpui (`lints-nightly-port`). Clippy, tidy and the tests still cover it.
    No other app is skipped.
@@ -85,8 +86,9 @@ touched `crates/kernels`.
   `runtime-dependency` keeps rejecting any nami crate's dependency on an app. `viewer-scaffold`,
   the first task of the plan `viewer`, adds a test to `xtask/tests/crate_graph.rs`, as
   `taskui_does_not_depend_on_xtask` is for xtask, that no app depends on `solver`, directly or
-  through another crate. The rules on math and sums need no change: clippy, tidy and
-  `nami_float_reduction` already cover the apps.
+  through another crate. The rules on math and sums need no change: clippy's
+  `disallowed-methods` and tidy's `direct-libm` cover every app, and `nami_float_reduction`
+  every app but `viewer` until `lints-nightly-port` (point 4).
 - Point 3: the code owner's review of a new app's `Cargo.toml`, as for point 5 of
   ADR-20261201-2115.
 - Point 4: the skip list in `cargo xtask dylint` names each skipped package. `xtask/` is
@@ -108,7 +110,7 @@ touched `crates/kernels`.
 - The viewer's numbers, a norm or a convergence order, are the same on every platform, as the
   solver's are (ADR-0005).
 - `ndf`, `reference` and `kernels` changes rebuild the viewer and relink its GUI: about one
-  commit in sixteen touched `kernels` in December 2026. If that cost shows, `math` and `reduce`
+  commit in fifteen touched `kernels` in December 2026. If that cost shows, `math` and `reduce`
   move into a crate of their own, which `kernels` re-exports.
 - A PR that changes a stored snapshot needs the code owner. The viewer's tests assert numbers
   and the structure of scenes where they can, so few PRs do.
@@ -120,10 +122,10 @@ touched `crates/kernels`.
 - **The viewer depends on `solver`.** Rejected. It needs none of the time loop, and the solver
   changes more often.
 - **A crate of its own for `math` and `reduce`, out of `kernels`.** Rejected for now. The move
-  touches four policy ADRs that name `crates/kernels/src/math.rs`, `AGENTS.md`,
-  `TIGER_STYLE.md`, tidy, a dylint lint, the Miri job and the crate-graph test, to save a
-  rebuild that one commit in sixteen causes. It remains the step to take if that rebuild costs
-  too much.
+  touches the policy ADRs that name `kernels::math` or `kernels::reduce` (ADR-0005, ADR-0018,
+  ADR-0033, ADR-20261206-0045), ADR-0038's crate-graph rule, `AGENTS.md`, `TIGER_STYLE.md`,
+  tidy, a dylint lint and the Miri job, to save a rebuild that one commit in fifteen causes.
+  It remains the step to take if that rebuild costs too much.
 - **Exempt the apps from ADR-0005's math and sums.** Rejected. The viewer's numbers would then
   differ between macOS and Linux, and an agent's check that compares them would fail on one.
 - **A copy of the exact solutions in the viewer.** Rejected. Two copies drift apart, and only
@@ -137,8 +139,9 @@ touched `crates/kernels`.
 
 - The BuildBuddy spike of 2026-12-05: taskui's dependency on `//xtask:xtask_lib` relinked the
   GUI stack on every xtask edit, about half of a run's cache bytes.
-- `git log --since=2026-12-01` on `main` at 2026-12-17: 390 commits, of which 221 touch
-  `xtask/`, 40 `crates/solver` and 25 `crates/kernels`.
+- `git log --oneline --since=2026-12-01 287fe03a [-- <path>]`, at the merge base of this ADR's
+  PR on `main`: 382 commits, of which 221 touch `xtask/`, 40 `crates/solver` and 25
+  `crates/kernels`.
 - `kernels` depends on `base` and `libm` alone, and builds without `std`
   (`crates/kernels/Cargo.toml`, ADR-0038); `reference` depends on `base` alone
   (`crates/reference/Cargo.toml`).
