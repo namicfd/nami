@@ -1284,6 +1284,31 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0011",
     },
     Rule {
+        identifier: "taskui-doc-example",
+        kind: RuleKind::Source,
+        summary: "No doc comment below `apps/taskui/src` holds a code block, whatever its \
+                  tags, and taskui writes its docs as `///` and `//!` lines: an example is a \
+                  unit test.",
+        detail: "Under Bazel, taskui's unit tests get `TASKUI_TEST_ENV` \
+                 (`bazel/cargo_package.bzl`): the pinned lavapipe driver and fonts. rules_rust's \
+                 doc-test runner starts rustdoc with `env -`, passing on only `TEST_*` and \
+                 `RUNFILES_*` of the caller's environment, so a taskui doc example that renders \
+                 would load the host's Vulkan driver and fonts, and pass where the host has \
+                 them. The rule reports each line, in a file below `apps/taskui/src`, that \
+                 starts a block doc comment (`/**` or `/*!`, also the plain comments `/***` and \
+                 `/**/`) or a doc attribute (`#[doc` or `#![doc`), whose text it does not read, \
+                 and each `///` or `//!` line that holds a code fence (```` ``` ```` or `~~~`, \
+                 anywhere in the line, whatever the tags, so `text` and `ignore` too) or is \
+                 indented by four spaces or a tab past the one space after its marker, which \
+                 Markdown reads as code. It reads lines, not tokens, so a line inside a string \
+                 that looks like one is reported too. The test `taskui_has_no_doc_example` \
+                 (`xtask/tests/bazel_hermetic.rs`) refuses the same lines, and also any code \
+                 line with the word `doc` before `=`, `(` or the line's end, as in a \
+                 `cfg_attr`, which this rule leaves to it; the rule reports in the edit hook, \
+                 on the edited file, before the test runs.",
+        reference: "ADR-20261207-0215",
+    },
+    Rule {
         identifier: "test-goal",
         kind: RuleKind::Source,
         summary: "Every test starts with a comment that states its goal.",
