@@ -135,7 +135,7 @@ The checks below are planned with the tasks of the `outputs` plan, which follows
   the same change as the solver's writer. Old and new never run side by side
   (ADR-20261205-0442). The output that `ndf` commits for the numpy reader
   (ADR-20261217-0003) is a stored test expectation, so the task that adds it adds a line for
-  `crates/ndf/tests/fixtures/` to `.github/CODEOWNERS`, as ADR-20261217-0002, point 6, does
+  `crates/ndf/tests/fixtures/` to `.github/CODEOWNERS`, as ADR-20261217-0002, point 5, does
   for apps.
 - Point 6: reader tests that an unknown key and an unknown section still read, and that an
   unknown `[requires]` feature, another major version and a truncated file are each refused,
