@@ -609,12 +609,13 @@ change.
 
 **Each stage fills a face by its own boundary** (`crates/solver/tests/boundaries.rs`). No
 combination in `COMBINATIONS` lists `outflow` before `m2-combinations`, so the test defines its
-own, whose boundaries list both, as `Scaled` is defined in `crates/solver/tests/restart.rs`. It
-takes one step under `outflow` and one under `periodic`, from data whose two end cells differ,
-and compares the cells next to each face with hand-computed values, bitwise: under `outflow`
-they update as with ghost cells that copy them, under `periodic` as with ghost cells that wrap.
-A time loop that still calls the periodic fill fails the first half. In M2 one key sets every
-face (Numerics, Outflow), so the two boundaries run in turn, not on one block.
+own, whose boundaries list both, as `crates/solver/tests/restart.rs` defines
+`ScaledDonorCellLlf` over its test system `Scaled`. It takes one step under `outflow` and one
+under `periodic`, from data whose two end cells differ, and compares the cells next to each face
+with hand-computed values, bitwise: under `outflow` they update as with ghost cells that copy
+them, under `periodic` as with ghost cells that wrap. A time loop that still calls the periodic
+fill fails the first half. In M2 one key sets every face (Numerics, Outflow), so the two
+boundaries run in turn, not on one block.
 
 ### m2-combinations
 
@@ -632,12 +633,15 @@ face (Numerics, Outflow), so the two boundaries run in turn, not on one block.
   allocating after init.
 - A test that a state with a negative pressure, set at the start of a step, is refused with a
   `StepError` that names its block, cell and variable. That is the backstop's.
-- **A test of the per-row flag**, in `crates/solver/src/time_loop.rs`, in the form
-  ADR-20261215-1518's Enforcement gives for the Riemann solvers' flag there: a test-local system
-  whose first SSP-RK2 stage leaves one cell inadmissible, from a state that the backstop
-  accepts, stops at the conversion loop's assertion of that row, in the next stage, with a
-  message that names the sweep and the row. The test expects that message, so a loop with only
-  the per-cell `debug_assert!`, whose message differs, fails it, as does a loop with no check.
+- **A test of the per-row flag**, in `crates/solver/src/time_loop.rs`, as its tests show that a
+  false Riemann flag stops the run at the row's assertion (ADR-20261215-1518, Enforcement). As
+  `FlagsLargeStates` stands in there for a wrong bound, a test-local system stands in for an
+  inadmissible state: it calls a state above a set value not admissible, and its conversion,
+  written in the test, has no per-cell check (tidy allows `debug_assert!` only in `kernels`), so
+  the row's assertion is reached in the builds that tests run in. Its first SSP-RK2 stage takes
+  one cell above that value, from a state that the backstop accepts, and the next stage stops at
+  the conversion loop's assertion of that row, with a message that names the sweep and the row.
+  A loop without that assertion does not stop, and fails the test.
 - The PR reports the Euler suite's time in CI. If it binds, the lever is ADR-0042's split gate
   (point 6), not fewer combinations (the M1 plan, decision 1).
 
