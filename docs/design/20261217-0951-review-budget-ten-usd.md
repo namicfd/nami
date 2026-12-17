@@ -3,7 +3,8 @@
 - Date: 2026-12-17
 - Deciders: maintainer
 - Amends: ADR-20261129-0635 (Consequences: a run "capped at about 2 USD (#59)");
-  ADR-20261215-2115 (point 1: `REVIEW_BUDGET_USD` stays 1.60)
+  ADR-20261215-2115 (point 1: `REVIEW_BUDGET_USD` stays 1.60); ADR-20261205-0519 (its
+  reading that the "capped at about 2 USD" of ADR-20261129-0635 holds on federation)
 - Summary: `REVIEW_BUDGET_USD` in `.github/workflows/review.yml` is 10.00, so that large PRs
   get a verdict instead of "No verdict" over the budget. A run over it is still no verdict.
 
@@ -23,7 +24,8 @@ is raised to 10 USD. On the subscription the cap bounds a run's size, not spend
 ## Decision
 
 1. **`REVIEW_BUDGET_USD` is 10.00.** It replaces the 1.60 of ADR-20261215-2115, point 1, and
-   the "about 2 USD" of ADR-20261129-0635's Consequences. A run over it is no verdict, as
+   the "about 2 USD" of ADR-20261129-0635's Consequences, which ADR-20261205-0519 says holds
+   on federation: there the cap is now 10 USD. A run over it is no verdict, as
    before, and the PR falls back to a code owner.
 2. **Nothing else changes:** the flag, the model, the effort and the sign-in stay as they are.
 
