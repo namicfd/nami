@@ -2,8 +2,9 @@
 
 - Date: 2026-12-17
 - Deciders: maintainer
-- Amends: ADR-20261217-0640 (points 1, 2 and 3), ADR-20261217-0441 (Enforcement and
-  Consequences, as ADR-20261217-0640, point 4, reads them)
+- Amends: ADR-20261217-0640 (points 1, 2 and 3; Summary, Context, Consequences and
+  Evidence), ADR-20261217-0441 (Summary, Context, Enforcement, Consequences and Evidence, as
+  ADR-20261217-0640 reads them)
 - Summary: ADR-20261204-1501, point 4, no longer lists a callback passed to an alias through a
   path whose type arguments a default or a const parameter shifts among the limits of
   `callbacks-last` and `callbacks-last-imported`, since both now bind a path's arguments to an
@@ -51,10 +52,16 @@ check. Since ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
    ADR-20261210-1343's Enforcement, the type-alias item, as "the rows of `callbacks-last` and
    `callbacks-last-imported` in `xtask/src/tidy/registry.rs` record the rest, and issue #1004
    tracks the aliases that neither reads".
-4. **ADR-20261217-0441, Enforcement and Consequences.** Read each sentence there that says
-   #983 tracks a path whose type arguments a default or a const parameter shifts, or that the
-   row or ADR-20261217-0441 records that case as a limit, as saying that the fix of #983 closed
-   it.
+4. **The other passages of both ADRs.** Read each sentence of ADR-20261217-0441's Summary,
+   Context, Enforcement, Consequences and Evidence, as ADR-20261217-0640, point 4, reads them,
+   and of ADR-20261217-0640's Summary, Context, Consequences and Evidence, that says #983
+   tracks, or stays open for, a path whose type arguments a default or a const parameter
+   shifts, or that a row or ADR-20261217-0441 records that case as a limit, as saying that the
+   fix of #983 closed it. Such as: ADR-20261217-0441's "#983 the third" and "#983 tracks both
+   cases", ADR-20261217-0640's "the shifted type arguments that #983 tracks", "the limit that
+   #983 tracks holds for it too" and "#983 stays open for the shifted type arguments", and both
+   Evidence sections' "issues #983 and #1004", read as "issue #983, closed by the fix that
+   ADR-20261217-1548 records, and issue #1004".
 
 The rest of ADR-20261217-0640, of ADR-20261217-0441 and of ADR-20261204-1501, point 4, stands.
 
