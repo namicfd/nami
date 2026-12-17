@@ -567,6 +567,9 @@ mod tests {
             let same = entries.iter().filter(|(_, other)| other == scheme).count();
             assert_eq!(same, 1, "{listed}: no other combination has {scheme}");
         }
+        let expected =
+            Scheme { reconstruction: "PLM MC", riemann_solver: "HLLE", integrator: "SSP-RK3" };
+        assert_eq!(AdvectionPlmMcHlleSspRk3::SCHEME, expected, "spelt as the table spells it");
     }
 
     // Goal: advection's one variable is the scalar, conserved and primitive alike, and loading
