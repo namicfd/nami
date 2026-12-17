@@ -191,8 +191,8 @@ each session checks the ones it uses against the source, as ADR-0007 asks for To
 ### Problems
 
 Every problem has γ = 7/5. The Riemann problems are on [0, 1] with outflow boundaries, and run to
-the time given, before any wave reaches a boundary; the outflow check runs one of them longer
-(Checks). The smooth waves are periodic.
+the time given, before any wave reaches a boundary; the outflow check runs Sod and its mirror
+image longer (Checks). The smooth waves are periodic.
 
 | Problem | Left: ρ, u, p | Right: ρ, u, p | x₀ | t | What it has |
 |---|---|---|---|---|---|
@@ -299,11 +299,13 @@ What the checks against the exact solutions test (`m2-reference-riemann`,
   position, which a conservative, consistent scheme keeps at the Rankine–Hugoniot position up to
   the flux that leaks through the window's edges (as in M1, which has one variable). The
   position is checked from each of the three;
-- **outflow:** Sod, run past the times its shock and its rarefaction's head leave the domain.
-  The L1 distance to the exact solution on the whole line, restricted to [0, 1], is at most a
-  fraction derived by separation. Periodic ghost cells bring the shock back in and reflecting
-  ones reflect it, and both fail. This is outflow's own reference (ADR-0007, Rules for writing
-  references);
+- **outflow:** Sod, and Sod mirrored about x = ½, each run past the times its shock and its
+  rarefaction's head leave the domain. The L1 distance to the exact solution on the whole line,
+  restricted to [0, 1], is at most a fraction derived by separation. Sod's shock leaves through
+  the high face and the mirror's through the low face, so each face has a shock to pass:
+  periodic ghost cells at that face bring the shock back in and reflecting ones reflect it, and
+  both fail on the run whose shock leaves there. This is outflow's own reference (ADR-0007,
+  Rules for writing references);
 - **order and error ceiling** on the smooth waves, at N = 64, 128 and 256, as
   ADR-20261215-2128 has it:
   - on the entropy wave, each order-1 ceiling is derived: the error of ρ obeys M0's modified
@@ -472,7 +474,8 @@ and the checks against them (The references).
   candidates), the session stops and reports it: that is open question 3's trigger, and the plan
   then adds a positivity mechanism before `m2-combinations`.
 - **Negative controls:** a no-op fails every moved-correctly check; a non-conservative update
-  fails the shock position; periodic and reflecting ghost cells fail the outflow check.
+  fails the shock position; periodic or reflecting ghost cells at either face alone fail the
+  outflow check, on the run whose shock leaves through that face.
   - **A control that converts with γ = 5/3** for the problem's 7/5 fails the shock position on
     Sod, from the momentum: the Rusanov control of `m2-reference-contract`, which takes no power
     of the pressure, with that one constant changed. It reads the same conserved data as a 5/3
@@ -607,15 +610,22 @@ boundary is refused with the allowed values; and a boundary outside the combinat
 refused, naming it. Periodic runs keep their bits: the determinism hash's existing lines must not
 change.
 
-**Each stage fills a face by its own boundary** (`crates/solver/tests/boundaries.rs`). No
-combination in `COMBINATIONS` lists `outflow` before `m2-combinations`, so the test defines its
-own, whose boundaries list both, as `crates/solver/tests/restart.rs` defines
-`ScaledDonorCellLlf` over its test system `Scaled`. It takes one step under `outflow` and one
-under `periodic`, from data whose two end cells differ, and compares the cells next to each face
-with hand-computed values, bitwise: under `outflow` they update as with ghost cells that copy
-them, under `periodic` as with ghost cells that wrap. A time loop that still calls the periodic
-fill fails the first half. In M2 one key sets every face (Numerics, Outflow), so the two
-boundaries run in turn, not on one block.
+**A step fills each face's ghost cells by its boundary** (`crates/solver/tests/boundaries.rs`).
+No combination in `COMBINATIONS` lists `outflow` before `m2-combinations`, so the test defines
+its own, whose boundaries list both, as `crates/solver/tests/restart.rs` defines
+`ScaledDonorCellLlf` over its test system `Scaled`: donor cell, LLF and forward Euler over
+advection, one stage per step. LLF on advection is upwind, so only the ghost cells upwind of
+the domain enter an update, and the test runs at a speed of each sign:
+
+- at a = +1 the low face's ghost cells feed the first cell's update: that run pins the low face;
+- at a = −1 the high face's feed the last cell's: that run pins the high face.
+
+At each sign it takes one step under `outflow` and one under `periodic`, from data whose two end
+cells differ, and compares the cell next to the upwind face with hand-computed values, bitwise:
+under `outflow` it updates as with ghost cells that copy it, under `periodic` as with ghost
+cells that wrap. A time loop that still calls the periodic fill, or a `match` with a wrong arm
+for either face, fails one of the four. In M2 one key sets every face (Numerics, Outflow), so
+the two boundaries run in turn, not on one block.
 
 ### m2-combinations
 

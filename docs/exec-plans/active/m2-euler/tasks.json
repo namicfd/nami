@@ -53,7 +53,7 @@
         "reference::euler::tests::a_no_op_fails_every_moved_correctly_check",
         "reference::euler::tests::a_control_with_the_wrong_gamma_fails_the_shock_position",
         "reference::euler::tests::a_non_conservative_scheme_fails_the_shock_position",
-        "reference::euler::tests::periodic_and_reflecting_ghosts_fail_the_outflow_check",
+        "reference::euler::tests::periodic_or_reflecting_ghosts_at_either_face_fail_the_outflow_check",
         "reference::euler::tests::the_public_moved_correctly_check_passes_a_control_and_fails_the_initial_data",
         "reference::thresholds::tests::m2_riemann_constants_match_their_derivations"
       ],
@@ -179,7 +179,7 @@
         "mesh::ghost::tests::outflow_copies_the_interior_cell_next_to_each_face",
         "solver::boundaries::an_unknown_boundary_is_refused_with_the_allowed_values",
         "solver::boundaries::a_boundary_outside_the_combinations_row_is_refused",
-        "solver::boundaries::each_stage_fills_the_ghost_cells_by_the_faces_own_boundary"
+        "solver::boundaries::a_step_fills_each_faces_ghost_cells_by_its_boundary_at_either_speed_sign"
       ],
       "passes": false
     },
