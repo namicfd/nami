@@ -258,8 +258,9 @@ m1-combinations, determinism-matrix ── m1-example
   - `m1-signed-speeds` depends on `m0b-select`, which owns `restart.rs` too;
   - `m1-combinations` also depends on `m0b-no-alloc`, which owns `no_alloc_after_init.rs` too.
 - **M1's references can start at once,** and its kernels once M0b's `m0b-select` merges.
-  `m1-example` stays after `determinism-matrix`, which comes after `rustdoc-gate`; making `rustdoc-gate` wait for `m1-example` would be a cycle. The cost is
-  that every open task behind `rustdoc-gate` waits for M1 up to `m1-combinations`:
+  `m1-example` stays after `determinism-matrix`, which comes after `rustdoc-gate`; making
+  `rustdoc-gate` wait for `m1-example` would be a cycle. The cost is that every open task
+  behind `rustdoc-gate` waits for M1 up to `m1-combinations`:
   - strict-rust: `markdown-title`, `retag-style-guide`, `review-tag-ratchet` and
     `determinism-matrix`;
   - guardrails, through `review-tag-ratchet`: `usize-alias`, `recursion-cross-crate`,
