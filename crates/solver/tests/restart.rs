@@ -1036,3 +1036,29 @@ fn a_restart_runs_the_checkpoints_combination() {
     assert!(errors.contains(" combination is \""), "it names the field: {errors}");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }
+
+// Goal: a checkpoint whose configuration lacks the `scheme` keys, as M0's binary and every
+// build from before the keys wrote them, is refused by a binary that chooses its combination,
+// with one `ERROR` line that says the checkpoint is from before the keys and to rerun the
+// problem, not one that asks to add a key to the checkpoint; nothing is written.
+#[test]
+fn a_checkpoint_without_the_scheme_keys_is_refused_with_how_to_regenerate_it() {
+    let directory = scratch("before-scheme");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path, "--set", "time.end=0.2"]);
+    let checkpoint = output_path(&outputs, 2);
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let (status, report, errors) =
+        command_compiled(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+    assert_eq!((status, report.as_str()), (Status::Failure, ""), "the restart is refused");
+    let refusal = format!(
+        "ERROR {checkpoint_path}: the checkpoint was written by a build from before the \
+         `scheme` keys chose the combination, so its configuration lacks them, and a restart \
+         cannot add them; rerun the problem from its configuration file with the `scheme` keys \
+         to regenerate the checkpoint\n"
+    );
+    assert_eq!(errors, refusal, "it says why and how to regenerate the checkpoint");
+    assert!(!output_path(&outputs, 3).exists(), "a refused restart writes nothing");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}

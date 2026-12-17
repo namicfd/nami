@@ -48,7 +48,9 @@
 //! before it, and lists the values that key may take there: `scheme.integrator = "SSP-RK2"` is
 //! not compiled with `scheme.reconstruction = "donor cell"` and `scheme.riemann_solver = "LLF"`,
 //! where it may only be `"forward Euler"`. `restart` chooses by the checkpoint's configuration,
-//! whose `scheme` keys a `--set` cannot change, so it runs the checkpoint's combination.
+//! whose `scheme` keys a `--set` cannot change, so it runs the checkpoint's combination. A
+//! checkpoint whose configuration lacks them, from a build before the keys, is refused with an
+//! error that says so and to rerun the problem.
 //!
 //! An error stops the command, which writes it to stderr as one line that starts with `ERROR`
 //! (`crate::diagnostics`) and exits with a failure. [`execute`] runs a command in process, with
@@ -81,7 +83,7 @@ use mesh::block::{Block, BlockMut};
 use mesh::ghost::PeriodicFill;
 
 use crate::build_fields::BuildFields;
-use crate::config::{Config, ConfigError, Input, Key, Kind, echo};
+use crate::config::{Config, ConfigError, Input, Key, Kind, Reason, echo};
 use crate::diagnostics::{ErrorWriter, StepRecord, StepWriter, conservation_total};
 use crate::output::{
     self, BlockNumber, Moment, Output, OutputError, Provenance, RESULTS_VERSION, Sink, Writer,
@@ -378,7 +380,8 @@ impl<C: Compiled> Runs for Chosen<C> {
             Command::Restart => {
                 let output = checkpoint_read(parsed)?;
                 let input = Input { file, text: &output.header.configuration, overrides: &[] };
-                let recorded = Config::parse(input, C::SCHEMA)?;
+                let recorded = Config::parse(input, C::SCHEMA)
+                    .map_err(|error| recorded_refused(input, C::SCHEMA, &schemes, error))?;
                 let scheme = scheme_chosen(&recorded, &schemes)
                     .map_err(|uncompiled| refused_in(file, &uncompiled.to_restart()))?;
                 (Task::Restarted(output), scheme)
@@ -406,6 +409,39 @@ fn schemes_listed<C: Compiled>(compiled: &C) -> Box<[Scheme<'static>]> {
         .collect();
     assert_eq!(listed.len(), slots, "one scheme per compiled combination");
     listed
+}
+
+/// What a restart says of a checkpoint whose recorded configuration lacks the `scheme` keys:
+/// a build from before they chose the combination wrote it, and a restart cannot add them.
+const BEFORE_SCHEME_KEYS: &str = "the checkpoint was written by a build from before the \
+    `scheme` keys chose the combination, so its configuration lacks them, and a restart \
+    cannot add them; rerun the problem from its configuration file with the `scheme` keys to \
+    regenerate the checkpoint";
+
+/// The error of a restart whose checkpoint's recorded configuration `schema` refuses with
+/// `error`: [`BEFORE_SCHEME_KEYS`] when the `scheme` keys alone are missing, which a `--set`
+/// of each to a compiled scheme's component shows, and otherwise `error`, which then names
+/// what is wrong with the recorded configuration. The parse's own error for a missing key
+/// would ask to add it to the checkpoint, which a restart cannot take.
+fn recorded_refused(
+    input: Input<'_>,
+    schema: &'static [Key],
+    schemes: &[Scheme<'static>],
+    error: ConfigError,
+) -> CommandError {
+    assert!(schema_holds_scheme_keys(schema), "the binary chooses by the scheme keys");
+    assert!(input.overrides.is_empty(), "the recorded configuration is read without a --set");
+    let scheme = *schemes.first().expect("a binary compiles a combination");
+    let supplied = Part::ALL.map(|part| {
+        let key = part.key();
+        format!("{}={:?}", key.name, part.component_of(scheme))
+    });
+    let overrides = supplied.each_ref().map(String::as_str);
+    let completed = Input { overrides: &overrides, ..input };
+    if error.reason != Reason::Missing || Config::parse(completed, schema).is_err() {
+        return error.into();
+    }
+    refused_in(input.file, BEFORE_SCHEME_KEYS)
 }
 
 impl Offer for Counted {
