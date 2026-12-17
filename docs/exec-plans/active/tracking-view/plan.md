@@ -322,7 +322,10 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
   fixes the lints' firings in `apps/taskui`. The scaffold's test, which `viewer-scaffold` renames
   `the_lints_skip_only_taskui_and_viewer`, gives way to `the_lints_run_on_the_apps`; strict-rust's
   `test-integrity` check reports the removed test, so the PR asks the code owner for the
-  `changes-tests` label and says why. The scaffold's ADR says its amendment ends here, so the port leaves it as it is.
+  `changes-tests` label and says why. The removed test is `taskui-scaffold`'s acceptance test,
+  so in the same commit the port points that done task's `acceptance` at
+  `the_lints_run_on_the_apps`, leaving its `passes` as it is. The scaffold's ADR says its
+  amendment ends here, so the port leaves it as it is.
 - The nightly's rustfmt (ADR-0033, point 6) changes no file.
 - **The viewer.** `viewer-scaffold` (plan `viewer`, ADR-20261217-0002, point 4) adds `viewer`
   to the skip list in `xtask/src/dylint.rs`, which this task also owns, so this task waits for

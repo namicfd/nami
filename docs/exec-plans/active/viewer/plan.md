@@ -98,7 +98,9 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
 
 - `apps/viewer-core/Cargo.toml` (`anyhow`, `image`, `base`, `kernels`, `reference` and
   `task-model`, for its JSON parser) and `apps/viewer/Cargo.toml` (gpui at taskui's pinned
-  revision, with taskui's features and Linux-only `gpui_wgpu`, `image`, `anyhow`, `viewer-core`); a
+  revision, with taskui's features; `gpui_platform` at the same revision, with taskui's
+  features, for `viewer-headless`'s headless platform and renderer; Linux-only `gpui_wgpu`;
+  `image`, `anyhow`, `viewer-core`); a
   `BUILD.bazel` each, one `cargo_package` call; `Cargo.lock`; `MODULE.bazel`'s
   `WORKSPACE_MANIFESTS` and its lock. `ndf` is added by `ndf-crate` once it exists.
 - **Module lists,** so that later tasks never touch `lib.rs` or `main.rs`'s list. `viewer-core`:
@@ -122,7 +124,8 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   (hermetic-bazel). A name that kept saying "only taskui" would no longer be true, so the PR
   renames them and points those two tasks' `acceptance` at the new names in the same commit,
   leaving their `passes` as they are. Each new test checks all the old one did, for taskui,
-  and adds the viewer. The PR names both edits and why.
+  and adds the viewer. The PR names both edits and why. The done sections of
+  `hermetic-bazel/plan.md` and `tracking-view/plan.md` keep the old names as history.
 - **Bazel test directories:** `cargo_package` refuses a package with `tests/<dir>/main.rs`
   (`UNMODELLED`), which is where the golden comparisons live (ADR-20261217-0002, point 5). The
   scaffold models it: such a directory is one integration test named `<dir>`, with the
@@ -266,8 +269,11 @@ as data. All of it is code-owned, so the task waits for the code owner.
 ### reference-exact-public
 
 Make `reference::advection::exact_cell_averages` and its types `Profile` and `Shape` public
-(point 3), with docs that state the function's limits: a cell count that is a power of two from
-4 to 2²⁰, and a shift of magnitude at most 1, not in (−1/(2N), 0).
+(point 3), with docs that state every limit the function asserts, so that a caller can refuse
+bad input as an error before it reaches an assertion: a cell count that is a power of two from
+4 to 2²⁰; a shift of magnitude at most 1, not in (−1/(2N), 0); a rotation below the cell count;
+and a pulse that starts in [−1, 1), ends after it starts and at most at 1, and has a width of
+at most 1 and at least 8ε.
 
 - `Profile`'s fields `shape` and `rotation` become public too, so that another crate can build
   one, and `Shape`'s variants are public with it.
@@ -290,7 +296,9 @@ Producers (point 3) and the first one.
 - `accepts(definition)` reads the index's `[problem]`, `[problem.parameters]` and `[mesh]` and
   refuses, naming the key or the limit: a parameter it does not cover, a value it cannot
   reproduce, a domain other than [0, 1), and a cell count that is not a power of two from 4 to
-  2²⁰. A problem's name alone selects nothing.
+  2²⁰, and pulse bounds outside `reference`'s documented limits (it builds its `Profile` with
+  rotation 0, below any cell count it accepts). A problem's name alone selects nothing, and no
+  index makes it reach an assertion in `reference`.
 - `times()`: any time, or a list. `averages(variable, cells, time)` returns cell averages and
   says whether they are exact or come from quadrature with a bound.
 - The advection producer covers `advection.speed`, `advection.profile`, `advection.pulse_start`

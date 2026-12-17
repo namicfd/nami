@@ -59,6 +59,9 @@ changes it has a bug.
 `ndf-crate` and `outputs-checkpoint` both wait for the code owner and share
 `crates/solver/src/config.rs`. They stay two tasks: together they are too large to read in one
 sitting.
+`outputs-checkpoint` and `outputs-cast` share `crates/solver/src` and `xtask/expect-budget.txt`
+and both wait for the code owner, but they stay two tasks too: the checkpoint rewrite must leave
+the hashes unchanged, and the cast adds output bits of a new kind, so each is reviewed alone.
 
 ## Rules for every task
 
@@ -97,7 +100,7 @@ configuration and every `.ndf` index are read by one parser.
   `solver::config` (`m0-config`'s acceptance tests).
 - `crates/ndf/Cargo.toml`, `crates/ndf/BUILD.bazel`, `Cargo.lock`, and `MODULE.bazel`'s
   `WORKSPACE_MANIFESTS` (and its lock) gain the crate, and the root `BUILD.bazel`'s `tooling`
-  filegroup, which lists every member's manifest, gains `//crates/ndf:Cargo.toml`
+  filegroup, which lists the manifests of the crates and apps, gains `//crates/ndf:Cargo.toml`
   (`viewer-scaffold` adds the two apps' there). `solver` gains `ndf` as a dependency, and
   so does `apps/viewer-core` (manifest and BUILD file), which ADR-20261217-0002, point 1, allows.
 - `xtask/tests/crate_graph.rs` gains `ndf_depends_only_on_base`, in the shape of
@@ -105,9 +108,10 @@ configuration and every `.ndf` index are read by one parser.
 - `crates/ndf/src/lib.rs` declares the modules that `ndf-container` fills: `index`, `blocks`,
   `write`, `read` and `listing`, each with its module doc.
 
-- The gamma skips budgeted for `crates/solver/src/config.rs` in `xtask/expect-budget.txt` move
-  with the parser if its `#[expect]` moves: the task moves the row, or lowers it, as tidy's
-  budget check asks.
+- The `gamma::skip` directive budgeted for `crates/solver/src/config.rs` in
+  `xtask/expect-budget.txt` sits in `Config::parse`, which stays in `solver` as schema code,
+  so the row most likely stays; if the directive moves with the parser, the task moves the row,
+  or lowers it, as tidy's budget check asks.
 
 Protected: `crates/ndf/Cargo.toml`, `crates/solver/Cargo.toml`, `apps/viewer-core/Cargo.toml`,
 `Cargo.lock`, `MODULE.bazel` and its lock, the root `BUILD.bazel`, `xtask/tests/crate_graph.rs` and
@@ -200,9 +204,9 @@ PR.
   `m0-diagnostics`' acceptance tests keep theirs. The line format stays byte for byte
   (ADR-20261217-0003, point 8); the file is `<run>/<name>.jsonl`.
 - **The old format goes:** `output-NNNNN.nami`, `format_version`, the header and the ghost
-  cells in the file. `RESULTS_VERSION` does not change. The `#[expect]`s that go with the old
-  code lower `crates/solver/src/cli.rs`'s gamma row in `xtask/expect-budget.txt`, as tidy's
-  budget check asks.
+  cells in the file. `RESULTS_VERSION` does not change. The `gamma::skip` directives that go
+  with the old code lower `crates/solver/src/cli.rs`'s gamma row in `xtask/expect-budget.txt`, as
+  tidy's budget check asks.
 - **Tests that change.** Every acceptance test of a done task keeps its name and passes on the
   new container: `m0-output`'s three (`write_then_read_round_trips_bits`,
   `header_records_every_version_field`, `blocks_land_at_their_offsets`, now through `ndf`),

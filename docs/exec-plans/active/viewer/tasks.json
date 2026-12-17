@@ -208,6 +208,7 @@
         "viewer_core::producer::tests::an_unknown_parameter_value_is_refused",
         "viewer_core::producer::tests::a_domain_other_than_the_unit_interval_is_refused",
         "viewer_core::producer::tests::a_cell_count_outside_the_limits_is_refused_naming_the_limit",
+        "viewer_core::producer::tests::pulse_bounds_outside_the_limits_are_refused_by_name",
         "viewer_core::producer::tests::the_problems_name_alone_selects_nothing",
         "viewer_core::producer::tests::advection_averages_equal_references_bitwise",
         "viewer_core::producer::tests::a_shift_past_one_period_is_reduced_before_the_call",
