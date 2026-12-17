@@ -35,8 +35,11 @@ The viewer's plan, `docs/exec-plans/active/viewer/plan.md`, reads what this plan
 - **`outputs-checkpoint` waits for `determinism-matrix`** (strict-rust), which owns
   `xtask/src/determinism.rs`, and for `m0b-select` and `m0b-no-alloc`, which own
   `crates/solver/src/cli.rs` and the solver's tests.
-- `ndf-numpy-reader` and `outputs-checkpoint` may run at the same time: one owns `tools/ndf` and
-  one test file, the other `crates/ndf/src` and the solver.
+- `ndf-numpy-reader` and `outputs-checkpoint` may run at the same time: one owns `tools/ndf`,
+  the other `crates/ndf/src` and the solver.
+- **`float-crate`** (viewer plan) moves `kernels::math` and `kernels::reduce` into the crate
+  `float` (ADR-20261217-0002, point 2). Nothing here needs it: `kernels` re-exports both, so
+  the solver's paths stay valid.
 
 ```
 rustdoc-gate ─┐
@@ -75,7 +78,8 @@ sitting.
 Create `crates/ndf` and move nami's TOML-subset reader into it, so that the solver's
 configuration and every `.ndf` index are read by one parser.
 
-- `ndf::toml` holds the lexer and parser of the subset (`crates/solver/src/config.rs` today):
+- `ndf::toml` holds the lexer and parser of the subset (`crates/solver/src/config.rs` today;
+  ADR-20261217-0003, point 9), and the subset stays the same:
   tables and dotted keys, strings, integers, floats and booleans, with the line of each value.
   It returns a document of keys in file order with their values and lines, and validates
   nothing against a schema.
@@ -100,32 +104,47 @@ in the PR.
 ### ndf-container
 
 The writer and reader of ADR-20261217-0003, in `crates/ndf/src`, tested in
-`crates/ndf/tests/container.rs`.
+`crates/ndf/tests/container.rs` and `crates/ndf/tests/fixture.rs`.
 
 - **`index`:** the typed index of point 2, version 1.0: `[format]`, `[output]`, `[problem]` and
   `[problem.parameters]` (keys and values as the configuration spells them), `[mesh]`,
   `[variable.<name>]`, `[blocks]`, `[files]`, `[build]` and `[requires]`. Writing it
   formats it in the subset; reading it uses `ndf::toml` leniently. An empty `[requires]` is
   never written.
-- **`blocks`:** the magic `NDFBLOCK` and the 32-byte records of point 3, little-endian, read
-  with `record_bytes` as the stride so that bytes after 31 are skipped.
-- **`write`:** a layout (blocks in Morton order, their variables, centrings and types, the count
-  of data files) computes every record's file and offset before anything is written (point 5).
-  Then the steps of point 6: create `NNNNNN.ndf.partial/`, write the data files with
-  `FileExt::write_at` in any order, then `blocks`, `configuration.toml` (the bytes it is given)
-  and `index.toml`, sync every file, and rename the directory over an earlier one of that name.
+- **`blocks`:** the magic `NDFBLOCK` and the 32-byte records of point 3, little-endian: the
+  Morton key (`u64`, whose 5-bit level field holds the level, ADR-0038), the data file (`u64`),
+  the offset and the length. Records are read with `record_bytes` as the stride, so bytes after
+  31 are skipped. Until refinement every block is at level 0, and one block has key 0.
+- **`write`:** a layout (blocks in the tree's order, their variables, centrings and types, the
+  count of data files) computes every record's file and offset before anything is written
+  (point 5). Then the steps of point 6:
+  1. remove a `NNNNNN.ndf.partial/` or `NNNNNN.ndf.old/` that a crash left;
+  2. create `NNNNNN.ndf.partial/` and write the data files with `FileExt::write_at`, in any
+     order;
+  3. write `blocks`, `configuration.toml` (the bytes it is given) and `index.toml`, and sync
+     every file;
+  4. if `NNNNNN.ndf/` exists, rename it to `NNNNNN.ndf.old/`; rename the new directory into
+     place; remove the old one.
+
   The writer takes caller-owned buffers, so the solver can call it without allocating after
-  init; `ndf-container` adds that test only for the writer's own part.
+  init.
 - **`read`:** every check of point 7, each an error that names the file and the fix ("write the
-  output again"); another major version and an unknown `[requires]` feature are refused by
-  name. A reader of one variable of one block makes one read.
-- **`listing`:** the finished outputs `<run>/<name>/NNNNNN.ndf/` of a run in number order,
-  without `.partial` directories (ADR-20261217-0001, point 7), and the scalars files
-  `<run>/<name>.jsonl`.
+  output again"): the magic, `record_bytes` of at least 32, the counts, keys that are distinct
+  and in the tree's order, each record's length, each data file's size. Another major version
+  and an unknown `[requires]` feature are refused by name. A reader of one variable of one
+  block makes one read.
+- **`listing`:** the finished outputs of a run, `<run>/<name>/NNNNNN.ndf/`, in number order. It
+  lists only names that end in `.ndf`, so never a `.partial` or `.old` directory
+  (ADR-20261217-0001, point 7). It also lists the scalars files `<run>/<name>.jsonl`.
+- **The committed fixture** (ADR-20261217-0003, Enforcement): a small output that `ndf` writes
+  (two blocks in two data files, a face-centred variable, an unknown key and an unknown
+  section), committed under `crates/ndf/tests/fixtures/`, and the test
+  `the_committed_fixture_is_what_ndf_writes`, which writes it again and compares it byte for
+  byte. The fixture's `[build]` fields are fixed values that the test passes in, so it does not
+  change with every commit.
 
 The acceptance tests are those of ADR-20261217-0003's Enforcement and of points 3, 5, 6 and 7
-of ADR-20261217-0001 that need no solver. Morton keys come from ADR-0038; one block at level 0
-has key 0.
+of ADR-20261217-0001 that need no solver.
 
 ### outputs-checkpoint
 
@@ -133,24 +152,31 @@ The solver writes its outputs through `ndf`, and the old format goes. One PR, be
 edits `cli.rs`, `output.rs` and `restart.rs`, and the determinism reader must follow in the same
 PR.
 
-- **Configuration.** `[run]` gains `run.directory`, which replaces `output.directory`.
-  `[output.<name>]` tables replace `output.time_interval` and `[diagnostics]`. Each names its
-  `kind` and its interval, with no defaults (ADR-20261217-0001, point 1): `checkpoint` with
-  `time_interval`, as outputs are timed today; `scalars` with `step_interval`, as diagnostics
-  are today. An unknown kind is refused with the allowed ones. `solver::config`'s schema gains
-  a key pattern for a table whose name the user chooses; the name is a bare key that is also a
-  safe directory name.
+- **Configuration** (ADR-20261217-0001, point 1). `[run]` gains `run.directory`, which replaces
+  `output.directory`. `[output.<name>]` tables replace `output.time_interval` and
+  `[diagnostics]`. Each names its `kind` and its interval, with no defaults: `checkpoint` (and
+  later each reduction) takes `time_interval`, `scalars` takes `step_interval`. Refused, each
+  with the allowed values: an unknown kind, the other kind's interval, and a name that is not
+  lowercase letters, digits and `_` starting with a letter. `solver::config`'s schema gains a
+  key pattern for a table whose name the user chooses.
+- **The problem's definition** (ADR-20261217-0003, point 2). `Problem` gains a required
+  constant `NAME`, and `Key` a field, with no default, that says whether the key defines the
+  problem: the keys of the equation system, the boundaries and the problem's own settings do,
+  the numerics' (such as the Courant number) do not. The index's `[problem]` records `NAME` and
+  the system, and `[problem.parameters]` exactly the marked keys. The example's pulse bounds,
+  constants today, become keys `advection.pulse_start` and `advection.pulse_end`, so that a
+  producer can rebuild the exact solution; every configuration spells them out.
 - **Checkpoints.** Each output time is `<run>/<name>/NNNNNN.ndf/`, six digits, the output's own
   counter from 0. Init refuses a run whose end time and interval would write more than 999,999
   times of one output, naming the interval to raise (point 2). The data are interior cells
-  only. The index records the problem's definition (point 5): `Problem` gains the name the
-  problem crate declares, and its schema says which of its keys are physics, so that
-  `[problem.parameters]` holds the problem's, the system's and the boundaries' keys and not the
-  numerics'. The example's pulse edges, constants today, become keys `advection.pulse_start` and
-  `advection.pulse_end`, so that the definition is complete and a producer can reproduce it.
+  only; `configuration.toml` is `Config::to_toml`'s text.
 - **Restart** reads a `.ndf` checkpoint: `restart <run>/<name>/NNNNNN.ndf`. It refuses another
   major version and compares builds as ADR-0041, point 7, says. It fills the ghost cells from
-  the interior before the first stage, as the solver already does at every stage. The bitwise
+  the interior before the first stage, as the solver does at every stage. Of the scalars file
+  it keeps what `diagnostics_kept` keeps of the diagnostics file today: the records of the
+  steps before the checkpoint's, and that step's own when it falls on the interval; then it
+  appends its own. A restart into the run's own directory writes over later outputs through
+  `ndf`'s `.old` step and leaves the uninterrupted run's outputs and scalars file. The bitwise
   restart test runs on the new container.
 - **Scalars.** `solver::diagnostics` becomes `solver::scalars`. The line format stays byte for
   byte (ADR-20261217-0003, point 8); the file is `<run>/<name>.jsonl`.
@@ -158,11 +184,11 @@ PR.
   cells in the file. `RESULTS_VERSION` does not change.
 - **`xtask/src/determinism.rs`** reads `.ndf` checkpoints from the bytes ADR-20261217-0003
   documents, with its own small reader as today, so that xtask links no nami crate and the
-  hash does not trust the writer's own reader. It hashes the
-  scalars file where it hashed the diagnostics file. The canonical configurations change to the
-  new tables. The hashes in `crates/solver/determinism.txt` stay as they are; CI's comparison
-  proves it.
-- `docs/ARCHITECTURE.md` § 6.1 changes `restart <checkpoint>` to name the directory.
+  hash does not trust the writer's own reader. It hashes the scalars file where it hashed the
+  diagnostics file. The canonical configurations change to the new tables and keys. The hashes
+  in `crates/solver/determinism.txt` stay as they are; CI's comparison proves it.
+- `docs/ARCHITECTURE.md` § 6.1 changes `restart <checkpoint>` to name the directory, if #938
+  has not already.
 
 Protected: `xtask/src/determinism.rs`. Not `changes-results`.
 
@@ -177,9 +203,10 @@ outputs comes with the first plan that needs one") and the kind `cast`.
   `checkpoint` becomes the first implementation, `cast` the second. A problem crate adds its own
   kind statically, as other extension points compose (ADR-0037).
 - **`cast`:** `variables` (the stored variables, by name, in the subset's string form, since it
-  has no arrays: a comma-separated list) and `precision` (`f32` or `f64`). The index records
-  `kind = "cast"` and `precision`. A value outside `f32`'s finite range fails the run with an
-  error naming the variable, the cell and the fix, rather than writing an infinity
+  has no arrays: a comma-separated list), `precision` (`f32` or `f64`) and `time_interval`. The
+  index records `kind = "cast"` and `precision`. A value beyond `f32`'s finite range fails the
+  run with an error naming the variable, the cell and the fix, rather than writing an infinity.
+  A nonzero value below `f32`'s smallest magnitude becomes zero, as the cast does
   (ADR-20261217-0001, point 1).
 - A test problem in `crates/solver/tests/outputs.rs` adds its own kind, to prove the interface
   is open.
@@ -188,15 +215,14 @@ outputs comes with the first plan that needs one") and the kind `cast`.
 
 `tools/ndf/ndf.py`, a reader that needs only numpy (ADR-0041): it reads the index with a small
 parser of the subset, checks what ADR-20261217-0003, point 7, checks, and returns each block's
-variables as arrays, with the block's position from its key, level and `[mesh]`.
+variables as arrays, with the block's level and position from its key and `[mesh]`.
 
-- ADR-0001 says that building or testing nami never needs Python. So nami's test,
-  `the_committed_fixture_is_what_ndf_writes`, writes a small output with `ndf` (two blocks, two
-  data files, a face-centred variable, an unknown key and an unknown section) and checks that
-  it equals the fixture committed under `tools/ndf/fixtures/`. The Python test reads that
-  fixture and is run in `tools/`'s `uv` environment, as the other Python tools are.
-- **Open question for the maintainer:** whether a CI job runs the Python test, which would
-  need Python on a runner. Until it is decided, the PR records the Python test's output. The
-  task's claim waits for that answer.
+- Its own test reads the fixture that `ndf-container` commits under `crates/ndf/tests/fixtures/`
+  and checks every value against the numbers the Rust test wrote. It runs in `tools/`'s `uv`
+  environment, so that no nami test runs Python (ADR-0001).
+- Its acceptance test is the Rust fixture test, which keeps the file the Python test reads
+  fixed. **Open question for the maintainer:** whether a CI job runs the Python test, which
+  needs Python on a runner. Until it is decided, the PR shows the Python test's output, and
+  review checks it. The task's claim waits for that answer.
 
 Protected: `tools/`.

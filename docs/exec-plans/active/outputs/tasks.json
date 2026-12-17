@@ -36,7 +36,9 @@
       ],
       "owner_paths": [
         "crates/ndf/src",
-        "crates/ndf/tests/container.rs"
+        "crates/ndf/tests/container.rs",
+        "crates/ndf/tests/fixture.rs",
+        "crates/ndf/tests/fixtures"
       ],
       "acceptance": [
         "ndf::container::a_write_reads_back_bitwise_with_one_data_file",
@@ -50,8 +52,12 @@
         "ndf::container::unknown_keys_sections_and_record_bytes_are_ignored",
         "ndf::container::an_unknown_required_feature_is_refused_by_name",
         "ndf::container::another_major_version_is_refused",
-        "ndf::container::a_listing_shows_no_partial_directory",
-        "ndf::container::a_face_centred_variable_has_one_more_value_along_its_axis"
+        "ndf::container::a_face_centred_variable_has_one_more_value_along_its_axis",
+        "ndf::container::block_keys_out_of_tree_order_are_refused",
+        "ndf::container::a_listing_shows_no_partial_or_old_directory",
+        "ndf::container::a_write_over_an_existing_number_leaves_only_the_new_output",
+        "ndf::container::a_write_over_a_left_partial_or_old_directory_leaves_only_the_new_output",
+        "ndf::fixture::the_committed_fixture_is_what_ndf_writes"
       ],
       "passes": false
     },
@@ -75,11 +81,14 @@
       "acceptance": [
         "solver::config::tests::an_output_names_its_kind_and_interval",
         "solver::config::tests::an_unknown_output_kind_names_the_allowed_ones",
+        "solver::config::tests::the_other_kinds_interval_is_refused",
+        "solver::config::tests::an_output_name_outside_the_rule_is_refused",
         "solver::commands::run_writes_a_checkpoint_directory_per_output_time",
-        "solver::commands::the_index_records_the_problem_definition",
+        "solver::commands::the_index_records_the_problem_name_and_exactly_the_marked_keys",
         "solver::commands::init_refuses_a_millionth_time_of_one_output",
         "solver::commands::run_writes_scalars_lines_every_n_steps",
         "solver::restart::an_interrupted_run_matches_an_uninterrupted_one_bitwise_from_an_ndf_checkpoint",
+        "solver::restart::a_restart_over_later_outputs_leaves_the_uninterrupted_runs_outputs_and_scalars",
         "solver::restart::a_checkpoint_of_another_major_version_is_refused",
         "xtask::determinism::tests::the_hash_reads_ndf_checkpoints_and_scalars"
       ],
@@ -99,6 +108,7 @@
       "acceptance": [
         "solver::outputs::a_cast_to_f32_writes_the_chosen_variables_in_f32",
         "solver::outputs::a_cast_of_a_value_beyond_f32_fails_naming_the_variable",
+        "solver::outputs::a_cast_to_f32_flushes_a_value_below_its_smallest_magnitude_to_zero",
         "solver::outputs::a_cast_to_f64_is_bitwise_the_checkpoints_values",
         "solver::outputs::a_problems_own_output_kind_is_written_beside_the_built_in_ones"
       ],
@@ -106,16 +116,15 @@
     },
     {
       "id": "ndf-numpy-reader",
-      "title": "The numpy-only .ndf reader in tools/ndf, checked against a fixture that ndf writes",
+      "title": "The numpy-only .ndf reader in tools/ndf, which reads the fixture committed beside ndf's tests",
       "depends_on": [
         "ndf-container"
       ],
       "owner_paths": [
-        "tools/ndf",
-        "crates/ndf/tests/numpy_fixture.rs"
+        "tools/ndf"
       ],
       "acceptance": [
-        "ndf::numpy_fixture::the_committed_fixture_is_what_ndf_writes"
+        "ndf::fixture::the_committed_fixture_is_what_ndf_writes"
       ],
       "passes": false
     }

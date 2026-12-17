@@ -172,7 +172,9 @@ that exist by then.
 ### floor-activation-count
 
 Not before the first scheme with a floor or a positivity limiter: the first-order flux correction
-of M2 (ADR-0036). M0 and M0b have none. It waits at the end of the chain until then.
+of M2 (ADR-0036). M0 and M0b have none. It waits at the end of the chain until then. It also
+waits for `float-crate` (plan `viewer`), which edits `xtask/src/tidy/registry.rs` after
+`tier-tag`, so that the viewer's line need not wait for M2.
 
 A floor or limiter that is part of a scheme counts each activation and reports the count per
 step (`TIGER_STYLE.md`, Physical admissibility). Add the counter to the first scheme that has

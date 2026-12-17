@@ -182,7 +182,8 @@
       "id": "floor-activation-count",
       "title": "A floor or limiter that is part of a scheme counts its activations, and a reference test fails on an unexpected count (TIGER_STYLE.md, Physical admissibility)",
       "depends_on": [
-        "tier-tag"
+        "tier-tag",
+        "float-crate"
       ],
       "owner_paths": [
         "crates/reference/src/invariants/floor_activations.rs",
