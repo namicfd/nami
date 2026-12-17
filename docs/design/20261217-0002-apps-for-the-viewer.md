@@ -4,8 +4,8 @@
 - Deciders: maintainer
 - Amends: ADR-20261201-2115 (point 2, an app's direct dependencies; point 5, which apps render
   headlessly) and ADR-20261203-0900 (the apps that `cargo xtask dylint` skips by name)
-- Summary: An app may depend by path on the nami crates `ndf`, `reference` and `kernels` and on
-  another app, and on no other nami crate: the viewer takes its math and sums from
+- Summary: An app may depend by path on the nami crates `base`, `kernels`, `ndf` and `reference`
+  and on another app, and on no other nami crate: the viewer takes its math and sums from
   `kernels::math` and `kernels::reduce`. Only apps with a GUI must render headlessly. dylint
   skips `viewer` by name, as it does `taskui`. Every app's stored test expectations are
   code-owned. A server binary speaks only over its stdin and stdout.
@@ -26,7 +26,8 @@ Five rules stand in the way:
   depend directly on gpui, `image`, `anyhow` and `task-model`, and on nothing else without an
   ADR. The viewer must read outputs through the same code that writes them, the crate `ndf`
   (ADR-20261217-0001). It evaluates exact solutions from the crate `reference`, so that no second
-  copy of them exists. And `viewer` uses `viewer-core`.
+  copy of them exists, and passes them the typed counts of `base`, such as `CellCount`, that
+  their functions take. And `viewer` uses `viewer-core`.
 - **Math and sums.** The first views take square roots for L2 norms and logarithms for a fitted
   convergence order, and later views exponentials for volume rendering. Every one sums over
   cells. ADR-0005 allows these only through `kernels::math` (clippy's `disallowed-methods`,
@@ -52,9 +53,9 @@ edit relink the GUI stack, which was about half of the cache traffic. Of the 382
 
 ## Decision
 
-1. **An app may depend by path on the nami crates `ndf`, `reference` and `kernels`,** in
+1. **An app may depend by path on the nami crates `base`, `kernels`, `ndf` and `reference`,** in
    addition to the dependencies of ADR-20261201-2115, point 2. It depends on no other nami crate
-   directly. `solver` stays out of every app: none of the three may depend on it, directly or
+   directly. `solver` stays out of every app: none of the four may depend on it, directly or
    through another crate. An app takes its math functions from `kernels::math` and its float
    sums from `kernels::reduce`, as the solver does, so ADR-0005's rules hold in apps unchanged.
    The viewer's sums live in `viewer-core` (ADR-20261217-0004, point 2), which dylint lints.
@@ -83,7 +84,7 @@ edit relink the GUI stack, which was about half of the cache traffic. Of the 382
 ## Enforcement
 
 - Points 1 and 2: every `Cargo.toml` is code-owned, so the code owner reviews each dependency
-  of an app, `ndf`, `reference` and `kernels` (ADR-20261201-2115, Enforcement). Tidy's
+  of an app, `base`, `kernels`, `ndf` and `reference` (ADR-20261201-2115, Enforcement). Tidy's
   `runtime-dependency` keeps rejecting any nami crate's dependency on an app. `viewer-scaffold`,
   the first task of the plan `viewer`, adds a test to `xtask/tests/crate_graph.rs`, as
   `taskui_does_not_depend_on_xtask` is for xtask, that no app depends on `solver`, directly or
@@ -110,9 +111,10 @@ edit relink the GUI stack, which was about half of the cache traffic. Of the 382
   both in one PR, never in two places side by side.
 - The viewer's numbers, a norm or a convergence order, are the same on every platform, as the
   solver's are (ADR-0005).
-- `ndf`, `reference` and `kernels` changes rebuild the viewer and relink its GUI: about one
-  commit in fifteen touched `kernels` in December 2026. If that cost shows, `math` and `reduce`
-  move into a crate of their own, which `kernels` re-exports.
+- `base`, `kernels`, `ndf` and `reference` changes rebuild the viewer and relink its GUI:
+  about one commit in fifteen touched `kernels` in December 2026, and one in fifty-five
+  `base`. If that cost shows, `math` and `reduce` move into a crate of their own, which
+  `kernels` re-exports.
 - A PR that changes a stored snapshot needs the code owner. The viewer's tests assert numbers
   and the structure of scenes where they can, so few PRs do.
 - The skip list grows to two names until `lints-nightly-port`. The gap is the same as taskui's,
@@ -141,11 +143,13 @@ edit relink the GUI stack, which was about half of the cache traffic. Of the 382
 - The BuildBuddy spike of 2026-12-05: taskui's dependency on `//xtask:xtask_lib` relinked the
   GUI stack on every xtask edit, about half of a run's cache bytes.
 - `git log --oneline --since=2026-12-01 287fe03a [-- <path>]`, at the merge base of this ADR's
-  PR on `main`: 382 commits, of which 221 touch `xtask/`, 40 `crates/solver` and 25
-  `crates/kernels`.
+  PR on `main`: 382 commits, of which 221 touch `xtask/`, 40 `crates/solver`, 25
+  `crates/kernels` and 7 `crates/base`.
 - `kernels` depends on `base` and `libm` alone, and builds without `std`
   (`crates/kernels/Cargo.toml`, ADR-0038); `reference` depends on `base` alone
-  (`crates/reference/Cargo.toml`).
+  (`crates/reference/Cargo.toml`); `base` depends on no crate (`crates/base/Cargo.toml`).
+- `reference::advection::exact_cell_averages` takes a `base::index::CellCount`
+  (`crates/reference/src/advection.rs`).
 - ParaView's client/server documentation on the unencrypted link
   ([ParaView](https://docs.paraview.org/en/latest/ReferenceManual/parallelDataVisualization.html)).
 - The maintainer's answers in the viewer planning of 2026-12-16 and 2026-12-17.
