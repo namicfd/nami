@@ -6,11 +6,13 @@
   remains complete on its own"; Consequences, "Two build definitions until cargo's own checks
   retire"); ADR-20261204-1907 (point 4, "The cargo path stays in `ci.yml` while the switch
   exists": it goes, and the switch then names the Bazel jobs' runner); ADR-20261205-1214
-  (point 1, "Each job's cargo form stays in the workflows only as that way back"; point 2,
-  "xtask's commands", for the jobs that run only a tool of point 3 here; Consequences, "Cargo
-  stays the source of truth for what is built (ADR-20261204-1031, point 1) and the path
-  back"); ADR-20261205-1211 (point 3: a checkout with no Bazel build runs `just check dylint`
-  only until the `just` path goes)
+  (Summary and point 1, "While it is set, no check runs on cargo", with cargo-gamma the one
+  exception: Miri and the tools of point 3 here stay on cargo too; point 1, "Each job's cargo
+  form stays in the workflows only as that way back"; point 2, "xtask's commands", for the
+  jobs that run only a tool of point 3 here; Consequences, "Cargo stays the source of truth
+  for what is built (ADR-20261204-1031, point 1) and the path back"); ADR-20261205-1211
+  (point 3: a checkout with no Bazel build runs `just check dylint` only until the `just` path
+  goes)
 - Summary: Bazel builds, tests and lints nami, locally and in CI. The `just` and cargo check
   path is retired: no new check gets a cargo form, and each cargo form goes once its check runs
   on Bazel. Cargo stays only for the manifests and the lockfile that Bazel reads, cargo-gamma,
@@ -27,7 +29,8 @@ where the checkout has a Bazel build (ADR-20261205-1211). Each CI job keeps its 
 the way back when `NAMI_BAZEL_RUNNER` is deleted, and the `justfile` keeps every recipe.
 
 So the gate's checks are written twice, as `just` recipes and as Bazel targets, and a test
-pins that the two agree (`xtask/tests/ci_gate_recipes.rs`). AGENTS.md still tells agents to
+pins that every recipe of `just check-full` runs on the cargo path and has a named part of
+`bazel/check-full.sh` (`xtask/tests/ci_gate_recipes.rs`). AGENTS.md still tells agents to
 run `just check`. And some checks have only a cargo form, although ADR-20261205-1214, point 1,
 says that none runs on cargo while the switch is set.
 
@@ -94,10 +97,10 @@ pull request.
      every checkout, for tools that an agent runs many times in a session. This amends
      ADR-20261205-1214, point 2, which planned xtask from Bazel in those jobs.
      `ratchet-review.yml`'s judge runs the ratchet, which checks code, so it moves to Bazel
-     with the ratchet. The commands that check code (`tidy`, `ratchet`, `test-integrity`,
-     `determinism`, `dylint`, `fmt --check`, `task check-pr` and `task test`) run through
-     Bazel, each once it has a Bazel form (point 4). `tidy`, `dylint` and `fmt --check` have
-     theirs already.
+     with the ratchet. The commands that check code (`tidy`, `test`, `deny`, `dylint`,
+     `fmt --check`, `ratchet`, `test-integrity`, `determinism`, `task check-pr` and
+     `task test`) run through Bazel, each once it has a Bazel form (point 4). `tidy`, `test`,
+     `deny`, `dylint` and `fmt --check` have theirs already.
    - **The Claude Code hooks' driver,** `cargo xtask hook` (ADR-0019). It runs the session
      start, the check before each Bash command, the post-edit feedback and the stop hook, whose
      gate is Bazel's (`bazel/check.sh`, ADR-20261205-1211). On every edit, the post-edit hook
@@ -115,12 +118,12 @@ pull request.
      `gate (bazel)` on `ubuntu-latest`, without a cache (point 3 there). Until that is built,
      a fork's pull request runs the cargo gate.
 4. **The removals, in order,** each step in pull requests of its own, filed as issues:
-   1. **The missing Bazel forms.** Two are forms that ADR-20261205-1214 does not name: the
-      determinism hash (#945) and the bare-metal build (#944). Test integrity's form is being
-      built on `req/bazel-dev-loop`. The rest are the forms of ADR-20261205-1214, point 11.2,
-      tracked by #402: the lints' UI tests, check-pr with `cargo xtask task test`, the ratchet
-      with `base gate` and the canonical diffs, and forks' `gate (bazel)`. Each switches over
-      behind `NAMI_BAZEL_RUNNER` (ADR-20261205-1214, point 1).
+   1. **The missing Bazel forms.** Three are forms that ADR-20261205-1214 does not name: the
+      determinism hash (#945), the bare-metal build (#944) and test integrity, whose form is
+      being built on `req/bazel-dev-loop`. The rest are the forms of ADR-20261205-1214,
+      point 11.2, tracked by #402: the lints' UI tests, check-pr with `cargo xtask task test`,
+      the ratchet with `base gate` and the canonical diffs, and forks' `gate (bazel)`. Each
+      switches over behind `NAMI_BAZEL_RUNNER` (ADR-20261205-1214, point 1).
    2. **CI's cargo forms go** (#946), once every form of step 1 is on `main`. That removes the
       three cargo gate jobs and `gate`'s choice between two paths, the cargo steps of the other
       jobs, the setup action's tools that only those install, and the parts of the tests that
@@ -147,13 +150,14 @@ pull request.
   the gate while the switch is set, and `xtask/tests/ci_gate_recipes.rs` pins that it runs
   `bazel/check-full.sh`.
 - Point 2: review only, until step 4.3. No check tells a new cargo-only check from a tool of
-  point 3. Every change to a workflow, the `justfile` or `xtask/` waits for the code owner
-  (`.github/CODEOWNERS`). After steps 4.2 and 4.3 there are no cargo jobs or recipes left to
+  point 3. Every change to a workflow, the `justfile` or `xtask/` outside its rule paths
+  waits for the code owner (`.github/CODEOWNERS`), and a rule path's change is judged by the
+  ratchet (ADR-0022). After steps 4.2 and 4.3 there are no cargo jobs or recipes left to
   extend, so a new cargo check means a new job or file, which review sees.
 - Points 3 and 5: review. Once step 4.2 builds point 5's runner choice,
   `xtask/tests/workflow_runners.rs` pins it.
-- Point 4: issues #944, #945, #946 and #947, and #402. Each step touches `.github/`, `bazel/`
-  or `xtask/`, which the code owner approves.
+- Point 4: issues #944, #945, #946 and #947, and #402. Each step touches protected paths
+  (`.github/`, `bazel/`, the `justfile`), which the code owner approves.
 
 ## Consequences
 

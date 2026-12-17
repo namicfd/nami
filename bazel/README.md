@@ -1,9 +1,10 @@
 # Bazel
 
-nami builds and checks with Bazel (rules_rust) beside cargo. Cargo's files stay the source of
-truth: `Cargo.toml` and `Cargo.lock` say what is built and from which crates, and the Bazel files
-derive their targets and dependencies from them. Bazel adds what cargo cannot: it caches every
-build step and test result by its declared inputs, so it reruns only what an edit can change.
+nami builds and checks with Bazel (rules_rust), the source of truth for building, testing and
+linting (ADR-20261217-0159). `Cargo.toml` and `Cargo.lock` are the declaration that Bazel reads:
+they say what is built and from which crates, and the Bazel files derive their targets and
+dependencies from them. Bazel adds what cargo cannot: it caches every build step and test
+result by its declared inputs, so it reruns only what an edit can change.
 
 ## Setup
 
@@ -33,7 +34,8 @@ build step and test result by its declared inputs, so it reruns only what an edi
 
 ## Commands
 
-Each `just` recipe has a Bazel equivalent; the configs are in `.bazelrc`.
+Each `just` check recipe but `just bare-metal` (#944) has a Bazel equivalent; the configs are
+in `.bazelrc`.
 
 | `just` | Bazel |
 |---|---|
@@ -429,10 +431,10 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 Bazel is the source of truth for building, testing and linting (ADR-20261217-0159).
 `Cargo.toml` and `Cargo.lock` are the declaration that Bazel reads, not a second build path.
-That ADR lists what stays on cargo for good, and why: the manifests and the lockfile,
-cargo-gamma, Miri, nami's own tools that check no code (the Claude Code hooks' driver among
-them), rust-analyzer and editors, and macOS where Bazel is not there yet. It also lists the
-checks that still run on cargo until their Bazel forms exist, and the order in which their
+That ADR lists what stays on cargo, and why: the manifests and the lockfile, cargo-gamma, Miri,
+nami's own tools that check no code, the Claude Code hooks' driver, rust-analyzer and editors,
+and, until the stop hook pins darwin-arm64, macOS where Bazel is not there yet. It also lists
+the checks that still run on cargo until their Bazel forms exist, and the order in which their
 cargo forms go.
 
 ## Known limits
