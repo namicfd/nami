@@ -5,6 +5,7 @@
 //! another combination is one more call of it. The counts are per thread, and the test harness
 //! runs each test on a thread of its own, so tests in parallel do not disturb each other.
 
+use core::any;
 use core::marker::PhantomData;
 
 use alloc_guard::{CountingAllocator, assert_no_allocations};
@@ -207,43 +208,78 @@ fn time_loop_does_not_allocate() {
     steps_without_allocating::<AdvectionDonorCellLlf>();
 }
 
+/// The last segment of the path of the type `C`, as `solver::problem::COMBINATIONS` spells it.
+fn type_name_of<C>() -> &'static str {
+    let path = any::type_name::<C>();
+    assert!(!path.contains('<'), "a combination has no type parameters: {path}");
+    let last = path.rsplit("::").next().expect("a type's path has a last segment");
+    assert!(!last.is_empty(), "the type {path} has a name");
+    last
+}
+
+/// Runs [`steps_without_allocating`] on `C`, which must be the type that `type_name` names, so
+/// that an arm of [`steps_without_allocating_by_name`] that runs another type than its name
+/// fails instead of running one combination twice and another never.
+fn steps_without_allocating_named<C: Combination<System = Advection>>(type_name: &str) {
+    let running = type_name_of::<C>();
+    assert_eq!(running, type_name, "the arm for `{type_name}` runs `{running}`");
+    steps_without_allocating::<C>();
+}
+
 /// Runs [`steps_without_allocating`] on the combination whose type `type_name` names, through
-/// one `match` arm per entry of `solver::problem::COMBINATIONS`. It fails a name that the list
-/// does not hold exactly once, since an entry listed twice could stand in for a combination the
-/// list misses, and a name that no arm has.
+/// one `match` arm per entry of `solver::problem::COMBINATIONS`, each through
+/// [`steps_without_allocating_named`]. It fails a name that the list does not hold exactly once,
+/// since an entry listed twice could stand in for a combination the list misses, a name that no
+/// arm has, and an arm that runs another type than its name.
 fn steps_without_allocating_by_name(type_name: &str) {
     let listed = COMBINATIONS.iter().filter(|other| **other == type_name).count();
     assert_eq!(listed, 1, "`solver::problem::COMBINATIONS` lists `{type_name}` {listed} times");
     match type_name {
-        "AdvectionDonorCellLlf" => steps_without_allocating::<AdvectionDonorCellLlf>(),
-        "AdvectionDonorCellHlle" => steps_without_allocating::<AdvectionDonorCellHlle>(),
-        "AdvectionPlmMinmodLlfSspRk2" => steps_without_allocating::<AdvectionPlmMinmodLlfSspRk2>(),
-        "AdvectionPlmMinmodLlfSspRk3" => steps_without_allocating::<AdvectionPlmMinmodLlfSspRk3>(),
+        "AdvectionDonorCellLlf" => {
+            steps_without_allocating_named::<AdvectionDonorCellLlf>(type_name);
+        }
+        "AdvectionDonorCellHlle" => {
+            steps_without_allocating_named::<AdvectionDonorCellHlle>(type_name);
+        }
+        "AdvectionPlmMinmodLlfSspRk2" => {
+            steps_without_allocating_named::<AdvectionPlmMinmodLlfSspRk2>(type_name);
+        }
+        "AdvectionPlmMinmodLlfSspRk3" => {
+            steps_without_allocating_named::<AdvectionPlmMinmodLlfSspRk3>(type_name);
+        }
         "AdvectionPlmMinmodHlleSspRk2" => {
-            steps_without_allocating::<AdvectionPlmMinmodHlleSspRk2>();
+            steps_without_allocating_named::<AdvectionPlmMinmodHlleSspRk2>(type_name);
         }
         "AdvectionPlmMinmodHlleSspRk3" => {
-            steps_without_allocating::<AdvectionPlmMinmodHlleSspRk3>();
+            steps_without_allocating_named::<AdvectionPlmMinmodHlleSspRk3>(type_name);
         }
         "AdvectionPlmVanLeerLlfSspRk2" => {
-            steps_without_allocating::<AdvectionPlmVanLeerLlfSspRk2>();
+            steps_without_allocating_named::<AdvectionPlmVanLeerLlfSspRk2>(type_name);
         }
         "AdvectionPlmVanLeerLlfSspRk3" => {
-            steps_without_allocating::<AdvectionPlmVanLeerLlfSspRk3>();
+            steps_without_allocating_named::<AdvectionPlmVanLeerLlfSspRk3>(type_name);
         }
         "AdvectionPlmVanLeerHlleSspRk2" => {
-            steps_without_allocating::<AdvectionPlmVanLeerHlleSspRk2>();
+            steps_without_allocating_named::<AdvectionPlmVanLeerHlleSspRk2>(type_name);
         }
         "AdvectionPlmVanLeerHlleSspRk3" => {
-            steps_without_allocating::<AdvectionPlmVanLeerHlleSspRk3>();
+            steps_without_allocating_named::<AdvectionPlmVanLeerHlleSspRk3>(type_name);
         }
-        "AdvectionPlmMcLlfSspRk2" => steps_without_allocating::<AdvectionPlmMcLlfSspRk2>(),
-        "AdvectionPlmMcLlfSspRk3" => steps_without_allocating::<AdvectionPlmMcLlfSspRk3>(),
-        "AdvectionPlmMcHlleSspRk2" => steps_without_allocating::<AdvectionPlmMcHlleSspRk2>(),
-        "AdvectionPlmMcHlleSspRk3" => steps_without_allocating::<AdvectionPlmMcHlleSspRk3>(),
+        "AdvectionPlmMcLlfSspRk2" => {
+            steps_without_allocating_named::<AdvectionPlmMcLlfSspRk2>(type_name);
+        }
+        "AdvectionPlmMcLlfSspRk3" => {
+            steps_without_allocating_named::<AdvectionPlmMcLlfSspRk3>(type_name);
+        }
+        "AdvectionPlmMcHlleSspRk2" => {
+            steps_without_allocating_named::<AdvectionPlmMcHlleSspRk2>(type_name);
+        }
+        "AdvectionPlmMcHlleSspRk3" => {
+            steps_without_allocating_named::<AdvectionPlmMcHlleSspRk3>(type_name);
+        }
         unmatched => panic!(
             "no arm of the `match` of `steps_without_allocating_by_name` runs `{unmatched}`: add \
-             one that calls `steps_without_allocating::<{unmatched}>` (ADR-0003)"
+             one that calls `steps_without_allocating_named::<{unmatched}>` (ADR-0003)"
         ),
     }
 }
@@ -253,8 +289,9 @@ fn steps_without_allocating_by_name(type_name: &str) {
 // (ADR-0003), so that PLM's wider ghost zone and the multi-stage integrators' registers all come
 // from init. Method: for each entry, in the list's order, run the step profile of
 // `time_loop_does_not_allocate` at ν = 0.45, within every combination's Courant limit, about 18
-// steps inside `assert_no_allocations`; a new entry with no arm fails, and so does an entry
-// listed twice, which could stand in for a combination the list misses.
+// steps inside `assert_no_allocations`; a new entry with no arm fails, and so do an entry
+// listed twice, which could stand in for a combination the list misses, and an arm that runs
+// another type than its name.
 #[test]
 fn every_combination_steps_without_allocating() {
     assert!(!COMBINATIONS.is_empty(), "the solver lists its combinations");
