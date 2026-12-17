@@ -1,12 +1,12 @@
-//! `cargo xtask runs latest`: the newest run of every check on one commit, and whether the
-//! required checks passed there.
+//! `cargo xtask runs latest`: the newest run of every check on one pull request's head, and
+//! whether the required checks passed there.
 //!
 //! GitHub's `statusCheckRollup` and `gh pr checks` mix a cancelled or older attempt with the
 //! re-run that replaced it, so a reader who scans them for a failure can see red on a green
 //! head, or green on a head whose newest run failed. This command asks for every check run on
 //! the commit (`commits/<sha>/check-runs?filter=all`), keeps the newest of each name per app
-//! (the highest ID: GitHub numbers check runs in the order it creates them, so a re-run's is
-//! higher), and prints one line per check and an `overall:` line:
+//! (the highest ID: GitHub numbers check runs in the order it creates them), and prints one line
+//! per check and an `overall:` line:
 //!
 //! ```text
 //! head 0123456789abcdef0123456789abcdef01234567
@@ -15,11 +15,22 @@
 //! overall: pending (gate success; lints (UI tests) not reported; ratchet in_progress; ...)
 //! ```
 //!
+//! GitHub creates a job's check run only when it schedules the job, so a re-run's job that
+//! waits on its `needs` has no check run yet, and the newest check run of its name is the older
+//! attempt's. The command therefore also reads the commit's workflow runs
+//! (`actions/runs?head_sha=<sha>`): a required check whose newest check run completed is still
+//! pending while a workflow that reports it ([`reporters`]) has a run on the head that has not
+//! completed and is the check run's own run (re-run) or a newer one.
+//!
 //! The verdict reads only the required checks, [`REQUIRED`]: `green` when the newest run of each
-//! completed with `success`, `neutral` or `skipped` (what the ruleset accepts); `red` when the
-//! newest run of one completed with any other conclusion, `cancelled` included; otherwise
-//! `pending`. It exits with success only for `green`. Commit statuses (the older status API) are
-//! not read: no required check uses it.
+//! completed with `success`, `neutral` or `skipped` (what the ruleset accepts) and nothing
+//! supersedes it; `red` when the newest run of one completed with any other conclusion,
+//! `cancelled` included, and nothing supersedes it; otherwise `pending`. Commit statuses (the
+//! older status API) are not read: no required check uses it. The verdict is for pull-request
+//! heads, which the ruleset gates: on a push to `main`, `ratchet` and `test integrity` do not run,
+//! so a `main` commit stays `pending`.
+//!
+//! It exits with 0 for `green`, 1 for `red`, 2 for `pending` and 3 for an error.
 //!
 //! `--pr <n>` reads the pull request's head; with `--head <sha>` too, it fails unless the head
 //! is still `<sha>`, so an approval never rests on an older head's runs.
@@ -40,6 +51,18 @@ const ACTIONS: &str = "github-actions";
 /// The conclusions that satisfy a required check.
 const PASSING: [&str; 3] = ["success", "neutral", "skipped"];
 
+/// The workflow files whose runs report the required check `name`: `guardrails.yml` and the
+/// judge's re-run in `ratchet-review.yml` for `ratchet`, `ci.yml` for the others.
+#[must_use]
+pub fn reporters(name: &str) -> &'static [&'static str] {
+    assert!(REQUIRED.contains(&name), "only required checks have reporters");
+    if name == "ratchet" {
+        &[".github/workflows/guardrails.yml", ".github/workflows/ratchet-review.yml"]
+    } else {
+        &[".github/workflows/ci.yml"]
+    }
+}
+
 /// One check run on a commit: one attempt of one job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckRun {
@@ -55,6 +78,19 @@ pub struct CheckRun {
     pub conclusion: Option<String>,
     /// Its page, which names the workflow run and the job.
     pub url: String,
+    /// The workflow run it belongs to, read from its page; `None` for another app's check.
+    pub workflow_run: Option<u64>,
+}
+
+/// One workflow run on a commit, as `actions/runs?head_sha=<sha>` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowRun {
+    /// Its ID; a re-run of it keeps the ID and runs a new attempt.
+    pub identifier: u64,
+    /// The workflow file it runs, such as `.github/workflows/ci.yml`.
+    pub path: String,
+    /// `queued`, `in_progress`, `completed`, ...
+    pub status: String,
 }
 
 /// Where the required checks of a commit stand.
@@ -80,29 +116,66 @@ impl Verdict {
     }
 }
 
+/// A positive JSON number, as GitHub writes IDs.
+fn identifier_of(value: Option<&Value>) -> Option<u64> {
+    match value {
+        Some(Value::Number(digits)) => digits.parse().ok().filter(|parsed: &u64| *parsed > 0),
+        _ => None,
+    }
+}
+
+/// The workflow run ID in an Actions job page, `https://github.com/o/r/actions/runs/<id>/job/<j>`.
+fn workflow_run_of(url: &str) -> Option<u64> {
+    let (_, rest) = url.split_once("/actions/runs/")?;
+    let (digits, _) = rest.split_once('/')?;
+    digits.parse().ok().filter(|parsed: &u64| *parsed > 0)
+}
+
 /// Reads one entry of GitHub's `check_runs` array.
 ///
 /// # Errors
 ///
-/// When a field that the report needs is missing or has the wrong type.
+/// When a field that the report needs is missing or has the wrong type, a completed run has no
+/// conclusion, or an Actions run's page names no workflow run.
 pub fn check_run_from_json(value: &Value) -> Result<CheckRun, String> {
-    let identifier = match value.get("id") {
-        Some(Value::Number(digits)) => digits.parse().ok().filter(|parsed: &u64| *parsed > 0),
-        _ => None,
-    };
     let conclusion = optional_string(value, "conclusion")?;
-    let run = CheckRun {
-        identifier: identifier.ok_or("a check run has no `id`")?,
+    let mut run = CheckRun {
+        identifier: identifier_of(value.get("id")).ok_or("a check run has no `id`")?,
         name: string_at(value, &["name"])?,
         app: string_at(value, &["app", "slug"])?,
         status: string_at(value, &["status"])?,
         conclusion: (!conclusion.is_empty()).then_some(conclusion),
         url: optional_string(value, "html_url")?,
+        workflow_run: None,
     };
     if run.name.is_empty() {
         return Err("a check run has an empty `name`".to_owned());
     }
-    assert!(run.identifier > 0, "a check run read has an ID");
+    if run.status == "completed" && run.conclusion.is_none() {
+        return Err(format!("the completed check run {} has no `conclusion`", run.identifier));
+    }
+    if run.app == ACTIONS {
+        let found = workflow_run_of(&run.url);
+        run.workflow_run = Some(found.ok_or_else(|| {
+            format!("the Actions check run {} names no workflow run: `{}`", run.identifier, run.url)
+        })?);
+    }
+    assert_eq!(run.workflow_run.is_some(), run.app == ACTIONS, "only Actions runs have one");
+    Ok(run)
+}
+
+/// Reads one entry of GitHub's `workflow_runs` array.
+///
+/// # Errors
+///
+/// When a field that the report needs is missing or has the wrong type.
+pub fn workflow_run_from_json(value: &Value) -> Result<WorkflowRun, String> {
+    let run = WorkflowRun {
+        identifier: identifier_of(value.get("id")).ok_or("a workflow run has no `id`")?,
+        path: string_at(value, &["path"])?,
+        status: string_at(value, &["status"])?,
+    };
+    assert!(run.identifier > 0, "a workflow run read has an ID");
     Ok(run)
 }
 
@@ -137,32 +210,51 @@ fn is_newer(run: &CheckRun, kept: &CheckRun) -> bool {
     run.identifier > kept.identifier
 }
 
-/// The state of one required check among the newest runs: its conclusion, its status while it
-/// runs, or `not reported`. Only GitHub Actions' run counts, as the ruleset names that source.
-fn required_state(newest: &[CheckRun], name: &str) -> (Verdict, String) {
+/// The unfinished workflow run that will report `name` again after `run`: a run of one of the
+/// check's [`reporters`] that has not completed and is `run`'s own run or a newer one.
+fn superseding<'runs>(
+    workflows: &'runs [WorkflowRun],
+    name: &str,
+    run: &CheckRun,
+) -> Option<&'runs WorkflowRun> {
+    let own = run.workflow_run?;
+    assert!(own > 0, "a workflow run ID is positive");
+    workflows.iter().find(|workflow| {
+        workflow.status != "completed"
+            && workflow.identifier >= own
+            && reporters(name).contains(&workflow.path.as_str())
+    })
+}
+
+/// The state of one required check: its conclusion, its status while it runs, `not reported`,
+/// or the conclusion and the workflow run that supersedes it. Only GitHub Actions' run counts,
+/// as the ruleset names that source.
+fn required_state(newest: &[CheckRun], workflows: &[WorkflowRun], name: &str) -> (Verdict, String) {
     assert!(REQUIRED.contains(&name), "only required checks decide the verdict");
     let found = newest.iter().find(|run| run.name == name && run.app == ACTIONS);
     let Some(run) = found else {
         return (Verdict::Pending, "not reported".to_owned());
     };
-    assert!(
-        run.conclusion.is_some() || run.status != "completed",
-        "GitHub gives every completed run a conclusion"
-    );
-    match &run.conclusion {
-        Some(conclusion) if PASSING.contains(&conclusion.as_str()) => {
-            (Verdict::Green, conclusion.clone())
-        }
-        Some(conclusion) => (Verdict::Red, conclusion.clone()),
-        None => (Verdict::Pending, run.status.clone()),
+    let Some(conclusion) = &run.conclusion else {
+        return (Verdict::Pending, run.status.clone());
+    };
+    if let Some(workflow) = superseding(workflows, name, run) {
+        let text =
+            format!("{conclusion}, superseded by run {} {}", workflow.identifier, workflow.status);
+        return (Verdict::Pending, text);
+    }
+    if PASSING.contains(&conclusion.as_str()) {
+        (Verdict::Green, conclusion.clone())
+    } else {
+        (Verdict::Red, conclusion.clone())
     }
 }
 
 /// The verdict over the required checks, and the `overall:` line that explains it.
 #[must_use]
-pub fn verdict(newest: &[CheckRun]) -> (Verdict, String) {
+pub fn verdict(newest: &[CheckRun], workflows: &[WorkflowRun]) -> (Verdict, String) {
     let states: Vec<(Verdict, String)> =
-        REQUIRED.iter().map(|name| required_state(newest, name)).collect();
+        REQUIRED.iter().map(|name| required_state(newest, workflows, name)).collect();
     let overall = if states.iter().any(|(state, _)| *state == Verdict::Red) {
         Verdict::Red
     } else if states.iter().all(|(state, _)| *state == Verdict::Green) {
@@ -173,13 +265,17 @@ pub fn verdict(newest: &[CheckRun]) -> (Verdict, String) {
     let parts: Vec<String> =
         REQUIRED.iter().zip(&states).map(|(name, (_, text))| format!("{name} {text}")).collect();
     let line = format!("overall: {} ({})", overall.word(), parts.join("; "));
-    assert_eq!(states.len(), REQUIRED.len(), "one state per required check");
+    assert!(
+        overall != Verdict::Green
+            || states.iter().all(|(_, text)| PASSING.contains(&text.as_str())),
+        "green only when every required check's newest run passed"
+    );
     (overall, line)
 }
 
 /// The whole report for `head`: one line per newest run, then the `overall:` line.
 #[must_use]
-pub fn report(head: &str, runs: &[CheckRun]) -> (Verdict, String) {
+pub fn report(head: &str, runs: &[CheckRun], workflows: &[WorkflowRun]) -> (Verdict, String) {
     assert!(is_sha(head), "the head is a full commit SHA");
     let newest = latest(runs);
     let mut lines = vec![format!("head {head}")];
@@ -191,11 +287,10 @@ pub fn report(head: &str, runs: &[CheckRun]) -> (Verdict, String) {
             run.name, run.status, conclusion, run.url
         ));
     }
-    let (overall, line) = verdict(&newest);
+    let (overall, line) = verdict(&newest, workflows);
     lines.push(line);
-    let text = lines.join("\n") + "\n";
-    assert!(text.ends_with('\n'), "the report ends its last line");
-    (overall, text)
+    assert_eq!(lines.len(), newest.len() + 2, "a head line, one per check, an overall line");
+    (overall, lines.join("\n") + "\n")
 }
 
 /// True for a full commit SHA: 40 lowercase hexadecimal digits.
@@ -262,29 +357,39 @@ pub fn resolve_head(request: &Request, pull_head: Option<&str>) -> Result<String
     }
 }
 
-/// The report that `arguments` ask for. `pull_head` gives a pull request's head SHA, and
-/// `check_runs` a commit's check runs as `gh api --jq '.check_runs[]'` prints them.
+/// What [`execute`] asks GitHub for. Each gives gh's output, or its error.
+struct Fetch<'calls> {
+    /// A pull request's head SHA.
+    pull_head: &'calls dyn Fn(u32) -> Result<String, String>,
+    /// A commit's check runs, as `gh api --jq '.check_runs[]'` prints them.
+    check_runs: &'calls dyn Fn(&str) -> Result<String, String>,
+    /// A commit's workflow runs, as `gh api --jq '.workflow_runs[]'` prints them.
+    workflow_runs: &'calls dyn Fn(&str) -> Result<String, String>,
+}
+
+/// The report that `arguments` ask for, from what `fetch` reads.
 ///
 /// # Errors
 ///
 /// A usage message, a moved head, or what GitHub's answer lacked.
-pub fn execute(
-    arguments: &[&str],
-    pull_head: &dyn Fn(u32) -> Result<String, String>,
-    check_runs: &dyn Fn(&str) -> Result<String, String>,
-) -> Result<(Verdict, String), String> {
+fn execute(arguments: &[&str], fetch: &Fetch<'_>) -> Result<(Verdict, String), String> {
     let request = parse_request(arguments)?;
-    let current = request.pull.map(pull_head).transpose()?;
+    let current = request.pull.map(fetch.pull_head).transpose()?;
     let head = resolve_head(&request, current.as_deref())?;
     let runs: Result<Vec<CheckRun>, String> =
-        parse_lines(&check_runs(&head)?)?.iter().map(check_run_from_json).collect();
-    let (overall, text) = report(&head, &runs?);
-    assert!(text.starts_with(&format!("head {head}\n")), "the report names the head it read");
+        parse_lines(&(fetch.check_runs)(&head)?)?.iter().map(check_run_from_json).collect();
+    let workflows: Result<Vec<WorkflowRun>, String> =
+        parse_lines(&(fetch.workflow_runs)(&head)?)?.iter().map(workflow_run_from_json).collect();
+    let (overall, text) = report(&head, &runs?, &workflows?);
+    assert!(
+        text.contains(&format!("\noverall: {} (", overall.word())),
+        "the report ends with its verdict"
+    );
     Ok((overall, text))
 }
 
-/// Runs `cargo xtask runs <arguments>` as `GH_TOKEN`: prints the report, and exits with success
-/// only when the required checks are green.
+/// Runs `cargo xtask runs <arguments>` as `GH_TOKEN`: prints the report, and exits with 0 for
+/// green, 1 for red, 2 for pending and 3 for an error.
 pub fn run(arguments: &[&str]) -> ExitCode {
     let github = GitHubCli::new(&crate::workspace_root());
     let pull_head = |number: u32| {
@@ -296,23 +401,39 @@ pub fn run(arguments: &[&str]) -> ExitCode {
             format!("repos/{{owner}}/{{repo}}/commits/{head}/check-runs?filter=all&per_page=100");
         github.api(&["--paginate", &path, "--jq", ".check_runs[]"], None)
     };
-    match execute(arguments, &pull_head, &check_runs) {
+    let workflow_runs = |head: &str| {
+        let path = format!("repos/{{owner}}/{{repo}}/actions/runs?head_sha={head}&per_page=100");
+        github.api(&["--paginate", &path, "--jq", ".workflow_runs[]"], None)
+    };
+    let fetch =
+        Fetch { pull_head: &pull_head, check_runs: &check_runs, workflow_runs: &workflow_runs };
+    match execute(arguments, &fetch) {
         Ok((overall, text)) => {
             print!("{text}");
-            if overall == Verdict::Green { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+            ExitCode::from(exit_status(overall))
         }
         Err(message) => {
             eprintln!("runs: {message}");
-            ExitCode::FAILURE
+            ExitCode::from(3)
         }
+    }
+}
+
+/// The exit status for `overall`: 0 green, 1 red, 2 pending.
+#[must_use]
+pub const fn exit_status(overall: Verdict) -> u8 {
+    match overall {
+        Verdict::Green => 0,
+        Verdict::Red => 1,
+        Verdict::Pending => 2,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        CheckRun, REQUIRED, Request, Verdict, check_run_from_json, execute, latest, parse_request,
-        report, resolve_head, verdict,
+        CheckRun, Fetch, REQUIRED, Request, Verdict, WorkflowRun, check_run_from_json, execute,
+        exit_status, latest, parse_request, report, resolve_head, verdict, workflow_run_from_json,
     };
     use crate::issue::github::parse_lines;
 
@@ -324,32 +445,46 @@ mod tests {
     /// after an older success, and `review` from another app is still running.
     const CHECK_RUNS: &str = concat!(
         r#"{"id": 101, "name": "gate", "status": "completed", "conclusion": "cancelled", "#,
-        r#""started_at": "2026-12-17T08:00:00Z", "app": {"slug": "github-actions"}, "#,
+        r#""app": {"slug": "github-actions"}, "#,
         r#""html_url": "https://github.com/o/r/actions/runs/1/job/101"}"#,
         "\n",
         r#"{"id": 205, "name": "gate", "status": "completed", "conclusion": "success", "#,
-        r#""started_at": "2026-12-17T08:05:00Z", "app": {"slug": "github-actions"}, "#,
+        r#""app": {"slug": "github-actions"}, "#,
         r#""html_url": "https://github.com/o/r/actions/runs/2/job/205"}"#,
         "\n",
         r#"{"id": 102, "name": "lints (UI tests)", "status": "completed", "#,
-        r#""conclusion": "failure", "started_at": "2026-12-17T08:00:00Z", "#,
-        r#""app": {"slug": "github-actions"}, "html_url": "https://x/102"}"#,
+        r#""conclusion": "failure", "app": {"slug": "github-actions"}, "#,
+        r#""html_url": "https://github.com/o/r/actions/runs/1/job/102"}"#,
         "\n",
         r#"{"id": 300, "name": "lints (UI tests)", "status": "completed", "#,
-        r#""conclusion": "success", "started_at": "2026-12-17T09:00:00Z", "#,
-        r#""app": {"slug": "github-actions"}, "html_url": "https://x/300"}"#,
+        r#""conclusion": "success", "app": {"slug": "github-actions"}, "#,
+        r#""html_url": "https://github.com/o/r/actions/runs/2/job/300"}"#,
         "\n",
         r#"{"id": 103, "name": "ratchet", "status": "completed", "conclusion": "success", "#,
-        r#""started_at": "2026-12-17T08:01:00Z", "app": {"slug": "github-actions"}, "#,
-        r#""html_url": "https://x/103"}"#,
+        r#""app": {"slug": "github-actions"}, "#,
+        r#""html_url": "https://github.com/o/r/actions/runs/3/job/103"}"#,
         "\n",
         r#"{"id": 301, "name": "ratchet", "status": "completed", "conclusion": "failure", "#,
-        r#""started_at": "2026-12-17T09:01:00Z", "app": {"slug": "github-actions"}, "#,
-        r#""html_url": "https://x/301"}"#,
+        r#""app": {"slug": "github-actions"}, "#,
+        r#""html_url": "https://github.com/o/r/actions/runs/4/job/301"}"#,
         "\n",
         r#"{"id": 400, "name": "review", "status": "in_progress", "conclusion": null, "#,
-        r#""started_at": "2026-12-17T09:02:00Z", "app": {"slug": "nami-reviewer"}, "#,
-        r#""html_url": null}"#,
+        r#""app": {"slug": "nami-reviewer"}, "html_url": null}"#,
+        "\n",
+    );
+
+    /// `gh api --paginate actions/runs?head_sha=<sha> --jq '.workflow_runs[]'` for
+    /// [`CHECK_RUNS`], trimmed: every run has completed, and an unrelated one is still queued.
+    const WORKFLOW_RUNS: &str = concat!(
+        r#"{"id": 1, "path": ".github/workflows/ci.yml", "status": "completed"}"#,
+        "\n",
+        r#"{"id": 2, "path": ".github/workflows/ci.yml", "status": "completed"}"#,
+        "\n",
+        r#"{"id": 3, "path": ".github/workflows/guardrails.yml", "status": "completed"}"#,
+        "\n",
+        r#"{"id": 4, "path": ".github/workflows/guardrails.yml", "status": "completed"}"#,
+        "\n",
+        r#"{"id": 9, "path": ".github/workflows/taskui.yml", "status": "queued"}"#,
         "\n",
     );
 
@@ -358,24 +493,36 @@ mod tests {
         values.iter().map(|value| check_run_from_json(value).expect("a check run")).collect()
     }
 
-    /// A run of `name`: completed with `conclusion`, or queued without one.
-    fn run(identifier: u64, name: &str, conclusion: Option<&str>) -> CheckRun {
+    fn workflows() -> Vec<WorkflowRun> {
+        let values = parse_lines(WORKFLOW_RUNS).expect("the fixture is JSON lines");
+        values.iter().map(|value| workflow_run_from_json(value).expect("a workflow run")).collect()
+    }
+
+    /// A run of `name` in workflow run `workflow`: completed with `conclusion`, or queued.
+    fn run(identifier: u64, name: &str, conclusion: Option<&str>, workflow: u64) -> CheckRun {
         CheckRun {
             identifier,
             name: name.to_owned(),
             app: "github-actions".to_owned(),
             status: if conclusion.is_some() { "completed" } else { "queued" }.to_owned(),
             conclusion: conclusion.map(str::to_owned),
-            url: String::new(),
+            url: format!("https://github.com/o/r/actions/runs/{workflow}/job/{identifier}"),
+            workflow_run: Some(workflow),
         }
     }
 
-    /// Passing runs of every required check, with IDs from 1.
+    /// A workflow run of the file `.github/workflows/<file>` with `status`.
+    fn workflow(identifier: u64, file: &str, status: &str) -> WorkflowRun {
+        let path = format!(".github/workflows/{file}");
+        WorkflowRun { identifier, path, status: status.to_owned() }
+    }
+
+    /// Passing runs of every required check, with IDs from 1, all in workflow run 1.
     fn all_passing() -> Vec<CheckRun> {
         let conclusions = ["success", "skipped", "success", "neutral", "success"];
         (1..)
             .zip(REQUIRED.iter().zip(conclusions))
-            .map(|(identifier, (name, conclusion))| run(identifier, name, Some(conclusion)))
+            .map(|(identifier, (name, conclusion))| run(identifier, name, Some(conclusion), 1))
             .collect()
     }
 
@@ -390,7 +537,7 @@ mod tests {
             seen,
             [("gate", 205), ("lints (UI tests)", 300), ("ratchet", 301), ("review", 400)]
         );
-        let (overall, line) = verdict(&newest);
+        let (overall, line) = verdict(&newest, &workflows());
         assert_eq!(overall, Verdict::Red);
         assert_eq!(
             line,
@@ -400,18 +547,53 @@ mod tests {
     }
 
     // Goal: the order of the API's answer does not matter, and the higher ID wins also when
-    // its run started first or is still queued.
+    // its run is still queued.
     #[test]
     fn the_highest_id_is_the_newest_in_any_order() {
         let mut reversed = runs();
         reversed.reverse();
         assert_eq!(latest(&reversed), latest(&runs()));
 
-        let queued = [run(9, "gate", None), run(8, "gate", Some("failure"))];
+        let queued = [run(9, "gate", None, 2), run(8, "gate", Some("failure"), 1)];
         let newest = latest(&queued);
         assert_eq!(newest[0].identifier, 9);
-        assert!(verdict(&newest).1.starts_with("overall: pending (gate queued;"));
+        assert!(verdict(&newest, &[]).1.starts_with("overall: pending (gate queued;"));
         assert_eq!(latest(&[queued[1].clone(), queued[0].clone()]), newest);
+    }
+
+    // Goal: a cancelled run's `gate`, which failed, is pending, not red, while the newer run of
+    // `ci.yml` that will report `gate` again has not created its check run yet; so is a
+    // `ratchet` whose judge `ratchet-review.yml` runs again, and a run that is re-run. Older
+    // or unrelated unfinished runs supersede nothing.
+    #[test]
+    fn an_unfinished_newer_run_supersedes_a_completed_check() {
+        let mut checks = all_passing();
+        checks.push(run(10, "gate", Some("failure"), 5));
+        let requeued = [workflow(5, "ci.yml", "completed"), workflow(6, "ci.yml", "in_progress")];
+        let (overall, line) = verdict(&latest(&checks), &requeued);
+        assert_eq!(overall, Verdict::Pending);
+        assert!(line.contains("gate failure, superseded by run 6 in_progress;"), "{line}");
+
+        let unrelated = [
+            workflow(4, "ci.yml", "in_progress"),
+            workflow(7, "taskui.yml", "queued"),
+            workflow(8, "guardrails.yml", "queued"),
+        ];
+        assert_eq!(verdict(&latest(&checks), &unrelated).0, Verdict::Red);
+
+        let rerun = [workflow(5, "ci.yml", "queued")];
+        assert_eq!(verdict(&latest(&checks), &rerun).0, Verdict::Pending);
+
+        let mut ratchet = all_passing();
+        ratchet.push(run(11, "ratchet", Some("failure"), 3));
+        let judged_again = [workflow(4, "ratchet-review.yml", "in_progress")];
+        let (judged, judged_line) = verdict(&latest(&ratchet), &judged_again);
+        assert_eq!(judged, Verdict::Pending);
+        assert!(
+            judged_line.contains("ratchet failure, superseded by run 4 in_progress;"),
+            "{judged_line}"
+        );
+        assert_eq!(verdict(&latest(&all_passing()), &judged_again).0, Verdict::Pending);
     }
 
     // Goal: green needs every required check's newest run to pass; a missing one is pending,
@@ -420,8 +602,8 @@ mod tests {
     #[test]
     fn the_verdict_reads_only_the_required_checks() {
         let mut all = all_passing();
-        all.push(run(20, "adr clashes", Some("failure")));
-        let (overall, text) = report(HEAD, &all);
+        all.push(run(20, "adr clashes", Some("failure"), 1));
+        let (overall, text) = report(HEAD, &all, &workflows());
         assert_eq!(overall, Verdict::Green, "{text}");
         assert!(text.starts_with(&format!("head {HEAD}\nadr clashes ")), "{text}");
         assert!(text.ends_with(
@@ -429,28 +611,34 @@ mod tests {
              test integrity neutral; bare metal success)\n"
         ));
 
-        let missing = verdict(&latest(&all[..4]));
+        let missing = verdict(&latest(&all[..4]), &[]);
         assert_eq!(missing.0, Verdict::Pending);
         assert!(missing.1.ends_with("bare metal not reported)"), "{}", missing.1);
 
         let mut failed = all.clone();
-        failed.push(run(21, "test integrity", Some("failure")));
-        assert_eq!(verdict(&latest(&failed)).0, Verdict::Red);
+        failed.push(run(21, "test integrity", Some("failure"), 1));
+        assert_eq!(verdict(&latest(&failed), &[]).0, Verdict::Red);
 
-        all.push(run(22, "ratchet", Some("cancelled")));
-        assert_eq!(verdict(&latest(&all)).0, Verdict::Red);
+        all.push(run(22, "ratchet", Some("cancelled"), 1));
+        assert_eq!(verdict(&latest(&all), &[]).0, Verdict::Red);
 
         // Another app's check of the same name is listed, but never stands in for Actions'.
-        let mut other_app = run(23, "ratchet", Some("success"));
+        let mut other_app = run(23, "ratchet", Some("success"), 1);
         other_app.app = "someone".to_owned();
+        other_app.workflow_run = None;
         all.push(other_app);
-        assert_eq!(verdict(&latest(&all)).0, Verdict::Red);
-        assert!(report(HEAD, &all).1.contains(" [someone]\n"), "the other app is named");
+        assert_eq!(verdict(&latest(&all), &[]).0, Verdict::Red);
+        assert!(report(HEAD, &all, &[]).1.contains(" [someone]\n"), "the other app is named");
+        assert_eq!(
+            [Verdict::Green, Verdict::Red, Verdict::Pending].map(exit_status),
+            [0, 1, 2],
+            "each verdict has its own exit status"
+        );
     }
 
     // Goal: a broken entry is an error that names the field, not a skipped run.
     #[test]
-    fn broken_check_runs_are_errors() {
+    fn broken_runs_are_errors() {
         let values = parse_lines(concat!(
             r#"{"name": "gate", "status": "completed", "app": {"slug": "a"}}"#,
             "\n",
@@ -459,6 +647,11 @@ mod tests {
             r#"{"id": 1, "name": "gate", "status": "completed", "conclusion": 3, "#,
             r#""app": {"slug": "a"}}"#,
             "\n",
+            r#"{"id": 1, "name": "gate", "status": "completed", "app": {"slug": "a"}}"#,
+            "\n",
+            r#"{"id": 1, "name": "gate", "status": "queued", "html_url": "https://x/1", "#,
+            r#""app": {"slug": "github-actions"}}"#,
+            "\n",
         ))
         .expect("JSON lines");
         let errors: Vec<String> =
@@ -466,6 +659,12 @@ mod tests {
         assert!(errors[0].contains("`id`"), "{}", errors[0]);
         assert!(errors[1].contains("`name`"), "{}", errors[1]);
         assert!(errors[2].contains("`conclusion`"), "{}", errors[2]);
+        assert!(errors[3].contains("no `conclusion`"), "{}", errors[3]);
+        assert!(errors[4].contains("names no workflow run"), "{}", errors[4]);
+
+        let workflow = parse_lines(r#"{"id": 1, "status": "completed"}"#).expect("JSON");
+        let error = workflow_run_from_json(&workflow[0]).expect_err("no path");
+        assert!(error.contains("`path`"), "{error}");
     }
 
     // Goal: the command line takes a full SHA, a PR or both, and a PR whose head moved on is
@@ -490,8 +689,8 @@ mod tests {
         assert_eq!(resolve_head(&head_only, None), Ok(HEAD.to_owned()));
     }
 
-    // Goal: the command reads the PR's head only for `--pr`, reads the check runs of the head
-    // it resolved, and passes GitHub's errors on.
+    // Goal: the command reads the PR's head only for `--pr`, reads the check runs and workflow
+    // runs of the head it resolved, and passes GitHub's errors on.
     #[test]
     fn execute_reads_the_resolved_head() {
         let no_pull = |_: u32| -> Result<String, String> { panic!("no PR was asked for") };
@@ -499,22 +698,26 @@ mod tests {
             assert_eq!(number, 12, "the PR asked for");
             Ok(HEAD.to_owned())
         };
-        let fixture = |head: &str| -> Result<String, String> {
-            assert_eq!(head, HEAD, "the runs of the resolved head");
+        let checks = |head: &str| -> Result<String, String> {
+            assert_eq!(head, HEAD, "the check runs of the resolved head");
             Ok(CHECK_RUNS.to_owned())
         };
-        let (overall, text) =
-            execute(&["latest", "--head", HEAD], &no_pull, &fixture).expect("a report");
+        let workflows = |head: &str| -> Result<String, String> {
+            assert_eq!(head, HEAD, "the workflow runs of the resolved head");
+            Ok(WORKFLOW_RUNS.to_owned())
+        };
+        let by_head = Fetch { pull_head: &no_pull, check_runs: &checks, workflow_runs: &workflows };
+        let (overall, text) = execute(&["latest", "--head", HEAD], &by_head).expect("a report");
         assert_eq!(overall, Verdict::Red);
         assert!(text.starts_with(&format!("head {HEAD}\ngate ")), "{text}");
-        assert_eq!(execute(&["latest", "--pr", "12"], &pull, &fixture), Ok((overall, text)));
+        let by_pull = Fetch { pull_head: &pull, ..by_head };
+        assert_eq!(execute(&["latest", "--pr", "12"], &by_pull), Ok((overall, text)));
 
         let down = |_: &str| -> Result<String, String> { Err("GitHub is down".to_owned()) };
-        assert_eq!(
-            execute(&["latest", "--pr", "12"], &pull, &down),
-            Err("GitHub is down".to_owned())
-        );
+        let no_runs = Fetch { workflow_runs: &down, ..by_pull };
+        assert_eq!(execute(&["latest", "--pr", "12"], &no_runs), Err("GitHub is down".to_owned()));
         let broken = |_: &str| -> Result<String, String> { Ok("{\"id\": 1}\n".to_owned()) };
-        assert!(execute(&["latest", "--head", HEAD], &no_pull, &broken).is_err());
+        let broken_checks = Fetch { check_runs: &broken, ..by_head };
+        assert!(execute(&["latest", "--head", HEAD], &broken_checks).is_err());
     }
 }
