@@ -1209,7 +1209,9 @@ fn target_table(table: &str) -> String {
 /// clippy, the tests) builds only a crate's default ones, so the code behind a feature would be
 /// checked by one gate only, or by none. A line inside an array or
 /// inline table that an earlier line opened is read for its keys too, so an `optional` in a
-/// multi-line inline table is reported; a line inside a multi-line string is text, not read.
+/// multi-line inline table is reported, also after a bracket that the line closes first. A line
+/// that starts inside a multi-line string is text and not read, so a known limit is the keys
+/// after the string's end on that line, as in `""", optional = true }`.
 pub(crate) fn check_features(relative: &Path, text: &str) -> Vec<Violation> {
     assert!(is_package_manifest(relative), "only a package's manifest is checked");
     let mut violations = Vec::new();
@@ -1224,8 +1226,11 @@ pub(crate) fn check_features(relative: &Path, text: &str) -> Vec<Violation> {
         if open.string.is_some() {
             // Inside a multi-line string an earlier line opened: text, not keys.
         } else if open.brackets > 0 {
-            // Inside an array or inline table an earlier line opened: its keys, relative to it.
-            paths = inline_key_paths(&format!("{{{line}"));
+            // Inside arrays or inline tables earlier lines opened: its keys, relative to them.
+            // One `{` per open bracket, so that a `]` or `}` that closes an inner one leaves the
+            // outer ones open for the keys after it, as in `], optional = true }`.
+            let depth = usize::try_from(open.brackets).expect("the depth fits in usize");
+            paths = inline_key_paths(&format!("{}{line}", "{".repeat(depth)));
         } else if line.starts_with('[') {
             table = header_segments(line);
             opens_features = table.first().is_some_and(|first| first == "features");
@@ -2479,6 +2484,9 @@ mod tests {
         let multi_line = "[dependencies]\nlibm = {\n  version = \"1\",\n  optional = true,\n}\n\
                           syn = {\n  version = \"3\", optional = true }\n";
         assert_eq!(reported(multi_line), [4, 7], "an optional in a multi-line inline table");
+        let after_close = "[dependencies]\nsyn = { version = \"1\", features = [\n], optional = \
+                           true }\nx = { a = {\n  b = 1,\n}, optional = true }\n";
+        assert_eq!(reported(after_close), [3, 6], "an optional after the line closes a bracket");
         let in_string = "[package]\ndescription = \"\"\"\noptional = true\n\"\"\"\n\
                          keywords = [\n  \"optional\",\n]\n";
         assert_eq!(reported(in_string), NONE, "a multi-line string, an array of strings");

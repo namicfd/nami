@@ -393,7 +393,9 @@ pub const RULES: &[Rule] = &[
                  `bazel/`, a protected path. Also reported: a dependency named `optional`, and a \
                  comment that reads like `a, optional = 1` on a line inside a multi-line array \
                  or inline table, where a comment is read as keys. Not seen: a key spelled \
-                 with an escape. A line inside a multi-line string is text and not read.",
+                 with an escape, and a key on a line that starts inside a multi-line string, \
+                 after the string's end (`\"\"\", optional = true }`): such a line is read as \
+                 text.",
         reference: "ADR-20261204-1031",
     },
     Rule {
