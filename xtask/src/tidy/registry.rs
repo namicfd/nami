@@ -1499,26 +1499,23 @@ pub const RULES: &[Rule] = &[
                  but the mint (`target/debug/agent-token`, \
                  or `xtask/agent-token.sh`, a path that no file has, ADR-20261206-1451 point 5), \
                  `rm`, `export`, `trap` and `echo`, and no word `gh`, \
-                 `curl` or `wget` after a separator or `/`; has no redirect; has a `trap` only \
+                 `curl` or `wget` after a separator or `/`; has no redirect; has no backtick, \
+                 not even in a quote or a comment (write `$(..)`); has a `trap` only \
                  as `trap 'rm -f <file>' <SIGNALS>`, with no `$(`, backtick or separator in \
                  the action; exports only the variable that the mint is assigned to; and \
-                 leaves no quote, backtick or `${..}` open at its end. A \
+                 leaves no quote or `${..}` open at its end. A \
                  `trap` or `export` is checked at every command start, with its first word \
                  read without quotes and backslashes (so `\"trap\"` is a `trap`): the whole \
                  script is cut at a line break, `;`, a pipe, `&`, `(`, `)`, `$(` and backticks \
-                 outside quotes, at `$(` and backticks inside double quotes, and at every \
-                 escaped backtick, which nests a substitution inside backticks; inside \
-                 backticks the next unescaped backtick closes them, whatever quote is open \
-                 there, `\\\\`, `\\$` and `\\`` stand for a backslash, a `$` and a nested \
-                 backtick of the body, and the body is read as the rest of the script is, \
-                 with a `#` at its start starting a comment; a \
+                 outside quotes, and at `$(` inside double quotes; a \
                  `${..}` cuts nothing, and a `(` inside one opens nothing; a backslash \
                  outside single quotes escapes the next character (inside an ANSI-C `$'..'` \
                  too), and with a line break after it both are dropped; a `#` starts a \
-                 comment up to the line break (inside backticks, up to the closing backtick, \
-                 if that comes first) only at the start of a line or after white space, `;`, \
-                 a pipe, `&` or `(` that is neither quoted nor escaped (as in bash, `$(a)#`, \
-                 `\\ #` and `${x:-a #}` are words), and leading assignments are skipped. A \
+                 comment up to the line break only at the start of a line or after white \
+                 space, `;`, a pipe, `&` or `(` that is neither quoted nor escaped, or after a \
+                 line continuation where it could at the backslash (as in bash, `$(a)#`, \
+                 `\\ #` and `${x:-a #}` are words), and leading assignments are \
+                 skipped. A \
                  program is the first word of a shell command: at the start of a line that \
                  no `\\` joins to the one above, \
                  after a separator (glued to a word or not) or after assignments, and inside \
@@ -1532,6 +1529,9 @@ pub const RULES: &[Rule] = &[
                  allow-list narrows; and a whole-`github` read in an `if:` written without \
                  `${{ }}`, which yields only a boolean. Known limits: a word after a leading \
                  `$( )`, as in `$(echo) cargo run`, is read as an argument, not a program. A \
+                 first word built from an expansion, as in `$a trap ..` or `${x:- export X}`, \
+                 is not read as a `trap` or `export`, though as no allowed program it is \
+                 still reported. A \
                  `''` \
                  inside a single-quoted YAML scalar is read as two quotes, so \
                  `'${{ x == ''github'' }}'` is reported, though `github` there is text.",
