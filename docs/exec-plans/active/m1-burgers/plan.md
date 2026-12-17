@@ -284,7 +284,7 @@ Acceptance tests are named `<crate>::<module or test file>::<test>`.
 | `m1-signed-speeds` | none | no: exact bounds pass the new checks, and no flux changes |
 | `m1-burgers` | none | no |
 | `m1-combinations` | none | no: new combinations, no existing output changes |
-| `m1-example` | `xtask/src/determinism.rs` | yes: new lines in `crates/solver/determinism.txt` |
+| `m1-example` | `xtask/src/determinism.rs` | no: only new lines in `crates/solver/determinism.txt` (ADR-20261217-1026) |
 
 ### m1-reference-contract
 
@@ -474,8 +474,9 @@ Tests compare bits:
   profile, as one of `reference`'s smooth runs, and the transonic Riemann problem 2
   (u_A = −1, u_B = 1), as one of its runs, once with the exact solver and once with HLLE, whose
   b⁺b⁻ term advection never hashes. The new lines go in
-  `crates/solver/determinism.txt`, the existing ones must not change, and `RESULTS_VERSION` goes
-  up by one, as every `changes-results` PR's does (ADR-0041, point 6). `cargo xtask
+  `crates/solver/determinism.txt`, the existing ones must not change, and `RESULTS_VERSION` stays,
+  since no existing line changes (ADR-20261217-0324); new lines alone need no `changes-results`
+  (ADR-20261217-1026). `cargo xtask
   determinism`, which `ci` runs on every pull request, runs each canonical problem with the
   example it names, and a run that the example refuses fails it. Its test
   `each_canonical_problem_runs_with_the_example_it_names` checks, for each problem, that the
