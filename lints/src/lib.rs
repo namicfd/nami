@@ -13,6 +13,14 @@
 //! - `nami_underscore_must_use`: no `#[must_use]` value bound to an `_name` and dropped
 //!   (TIGER_STYLE.md, Errors).
 //!
+//! What every lint misses: code that the gate does not compile. A gate's dylint step builds every
+//! workspace member but `taskui`, which the lints' nightly cannot build, for the host it runs on
+//! and with no feature but, on the cargo path, a crate's default ones. So its lints never see
+//! `taskui`, nor an item under a `cfg` that this build does not set. An item under
+//! `#[cfg(target_os = "macos")]` is not seen by the Linux gate of a pull request, only by the
+//! macOS gate after merge, and an item for a target that no gate builds is never seen. Tidy's
+//! `cargo-feature` refuses features, since no gate builds every feature.
+//!
 //! This crate is tooling. It walks compiler data structures with the compiler's own (recursive)
 //! visitors; the no-recursion rule it enforces applies to nami's crates.
 #![feature(rustc_private)]
@@ -145,7 +153,6 @@ dylint_linting::declare_lint_pass!(NamiRecursion => [NAMI_RECURSION]);
 impl<'tcx> LateLintPass<'tcx> for NamiRecursion {
     fn check_crate_post(&mut self, context: &LateContext<'tcx>) {
         recursion::check_crate(context, NAMI_RECURSION);
-        recursion::check_types(context, NAMI_RECURSION);
     }
 }
 

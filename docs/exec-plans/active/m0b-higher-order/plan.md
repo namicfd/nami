@@ -74,16 +74,23 @@ Notation follows the M0 plan: ūᵢ is the average of cell i, Δx = 1/N, and ν 
   a per-face check could see get the deferred per-row flag of #832's ruling: a branch-free flag
   per face, asserted once per row in every build. Two kernels need it:
   - **PLM: the slope lies in Sweby's region**, on the differences as computed. σ·Δ⁻ ≥ 0,
-    σ·Δ⁺ ≥ 0, and |σ| ≤ 2 min(|Δ⁻|, |Δ⁺|) (1 + c ε). This is the condition that the TVD
-    argument above needs. Minmod and MC meet it with c = 0:
-    - their σ is one of their arguments;
+    σ·Δ⁺ ≥ 0, and |σ| ≤ 2 min(|Δ⁻|, |Δ⁺|), with no rounding allowance (c = 0). This is the
+    condition that the TVD argument above needs. All three limiters meet it as computed:
+    - minmod's and MC's σ is one of their arguments;
     - 2Δ is exact;
-    - rounding (Δ⁻ + Δ⁺)/2 keeps its sign.
+    - rounding (Δ⁻ + Δ⁺)/2 keeps its sign;
+    - van Leer is computed as 2m/(1 + m/M), with m the difference of smaller magnitude and M the
+      other: the harmonic mean 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺), also written 2m·(M/(m + M)). It takes no
+      product, and by the monotonicity of rounding alone it lies in [|m|, 2|m|] until 2m
+      overflows, so |σ| ≤ 2|m| exactly, subnormal differences included.
 
-    Van Leer's 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) is below 2 min(|Δ⁻|, |Δ⁺|) in exact arithmetic, and its three
-    roundings (product, sum, division; the factor 2 is exact) can take it at most a few ulp above. c is derived from that operation count, as
-    `OVERSHOOT_CONSTANT` is, and named in `kernels::limiter`. The stronger statement "each face
-    state lies between its two neighbouring averages" is **not** asserted. With σ = 2Δ, the face
+    The textbook form 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺) does not meet it: where the product Δ⁻Δ⁺ is subnormal
+    it keeps only about 17 to 19 of its 53 bits. In the leading tail of the reference's pulse
+    runs that put the slope a relative 1.3 · 10⁻⁶ to 5 · 10⁻⁶ above the bound, far beyond the
+    allowance c = 3 that was derived for its three roundings without underflow, with a margin
+    of two more, and stopped valid runs (#905). The stronger
+    statement "each face state lies between its two neighbouring averages" is **not**
+    asserted. With σ = 2Δ, the face
     fl(ūᵢ ± fl(ū_nbr − ūᵢ)) can round one ulp past ū_nbr. The review measured thousands of such
     faces for MC and van Leer on the reference's pulse runs, so a correct kernel would abort valid
     runs.
@@ -151,7 +158,7 @@ Acceptance tests are named `<crate>::<module or test file>::<test>`.
 | `m0b-reference-rows` | `crates/reference/` | no |
 | `m0b-plm`, `m0b-hlle`, `m0b-ssp-rk` | none | no: the M0 combination's code path does not change |
 | `m0b-combinations` | none | no: it adds combinations and changes no output of an existing one |
-| `m0b-select` | `xtask/src/determinism.rs` | yes: new lines in `crates/solver/determinism.txt`, so `RESULTS_VERSION` goes up (ADR-0041, point 6) |
+| `m0b-select` | `xtask/src/determinism.rs` | yes: new lines in `crates/solver/determinism.txt`; the existing lines do not change, so `RESULTS_VERSION` stays (ADR-20261217-0324) |
 | `m0b-no-alloc` | none | no |
 
 ### m0b-reference-checks
@@ -250,10 +257,10 @@ contract of `Reconstruction::faces_across_rows` ("the face in the middle of `row
 caller in `crates/solver/src/time_loop.rs`, which writes one face row per call. That file is
 outside this task. Update the module doc to say so. The
 across-rows form must give the same bits as `faces_along_row`, or the reference's rotation
-check fails. Donor cell's code does not change. Van Leer's rounding allowance assumes no
-underflow: in the subnormal range (Δ⁻ = 1e-200 and Δ⁺ = 1e-120 give a product near 1e-320)
-the product loses relative precision. Record this as a known limit in `kernels::limiter`'s
-module doc.
+check fails. Donor cell's code does not change. Van Leer takes no product (see "Rules that
+bite"), so it needs no rounding allowance and has no known limit in the subnormal range; its
+known limit near overflow, where twice the smaller difference overflows, goes in
+`kernels::limiter`'s module doc.
 
 ### m0b-hlle
 
@@ -300,7 +307,7 @@ The configuration picks one compiled combination at init (ADR-0035, point 2).
   the `combination` header line.
 - **The determinism hash:** one canonical problem in `xtask/src/determinism.rs` per new component,
   with the new lines in `crates/solver/determinism.txt`. The existing three lines must not
-  change. `RESULTS_VERSION` goes up by one, as every `changes-results` PR's does.
+  change, so `RESULTS_VERSION` stays: only a changed existing line bumps it (ADR-20261217-0324).
 
 ### m0b-no-alloc
 

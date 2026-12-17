@@ -33,8 +33,7 @@ use crate::dylint::FNV_OFFSET;
 
 /// Paths below the root that the walk never enters or lists as files: version control, build
 /// output, Bazel's convenience links (`.bazel/`, `--symlink_prefix` in `.bazelrc`), and
-/// Claude Code's worktrees (`.claude/worktrees/`: other checkouts,
-/// and the cache that `bazel/bazel.sh` shares between them). Git ignores them at the root:
+/// Claude Code's worktrees (`.claude/worktrees/`: other checkouts). Git ignores them at the root:
 /// `.git` by design, and the others
 /// through `.gitignore`, as directories only. A
 /// symbolic link at one is listed when git tracks it or cannot say ([`index_at`]), and
@@ -749,7 +748,8 @@ mod tests {
         // Bazel's convenience links point into its output base, outside the tree.
         tree.write(".bazel/x", "committed");
         unix::fs::symlink("/elsewhere", tree.root().join(".bazel/bin")).unwrap();
-        // The worktrees' shared Bazel cache holds no `.git`, so only the root's name skips it.
+        // An untracked directory under `.claude/worktrees/` holds no `.git`, so only the
+        // root's name skips it.
         tree.write(".claude/worktrees/bazel-cache/x", "committed");
         tree.write(".claude/settings.json", "{}");
         git(tree.root(), &["init", "--quiet"]);
@@ -1117,26 +1117,29 @@ mod tests {
         assert_eq!(changed_paths(base.root(), base.root()).unwrap(), Vec::<String>::new());
     }
 
-    // Goal: the copy keeps each file's permissions, so an executable script runs from the copy
-    // as from the source, and a read-only file stays read-only.
+    // Goal: the copy keeps each file's permissions, so an executable script stays executable and
+    // runs from the copy as from the source, and a read-only file stays read-only. The copy is
+    // run through `sh`, not executed: this process wrote it, and under libtest a thread that
+    // forks meanwhile can hold it open for writing, so an `exec` of it could fail with "Text
+    // file busy"; its mode says that it is executable.
     #[cfg(unix)]
     #[test]
     fn scratch_copies_keep_permissions() {
         use std::os::unix::fs::PermissionsExt;
         let source = Temporary::new("ratchet-tree-modes");
-        source.write("tools/run.sh", "#!/bin/sh\necho ran\n");
+        let script = source.write_program("tools/run.sh", "#!/bin/sh\necho ran\n");
         source.write("tools/plain.txt", "plain\n");
-        let script = source.root().join("tools/run.sh");
-        fs::set_permissions(&script, Permissions::from_mode(0o755)).unwrap();
         let plain = source.root().join("tools/plain.txt");
         fs::set_permissions(&plain, Permissions::from_mode(0o444)).unwrap();
         let target = Temporary::new("ratchet-tree-modes-copy");
         let copy = Scratch::copy_of(source.root(), &target.root().join("copy")).unwrap();
-        let output = Command::new(copy.root().join("tools/run.sh")).output().unwrap();
+        let output =
+            Command::new("/bin/sh").arg(copy.root().join("tools/run.sh")).output().unwrap();
         assert!(output.status.success(), "{output:?}");
         assert_eq!(String::from_utf8_lossy(&output.stdout), "ran\n");
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&copy.root().join("tools/run.sh")), 0o755);
+        assert_eq!(mode(&copy.root().join("tools/run.sh")), mode(&script));
+        assert_eq!(mode(&script), 0o755);
         assert_eq!(mode(&copy.root().join("tools/plain.txt")), 0o444);
         fs::set_permissions(&plain, Permissions::from_mode(0o644)).unwrap();
         let copied = copy.root().join("tools/plain.txt");

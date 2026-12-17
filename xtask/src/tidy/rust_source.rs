@@ -51,12 +51,13 @@ struct IndirectionException {
     path: &'static str,
     /// The function's name.
     function: &'static str,
-    /// How many functions of that name in the file hold an indirection that the row excuses, in
-    /// their own signature or body: more than one only for the variants of one function under
-    /// different `#[cfg]`s. Any other count is reported, so a new function of the same name is
-    /// not excused unseen, unless the same change also removes the indirection from an excused
-    /// one (ADR-20261204-1111, known limits).
-    functions_with_indirection: u32,
+    /// The `#[cfg(..)]` predicate of each excused variant of the function, as written in its
+    /// attribute (whitespace aside), or `""` for a function without one. Only a function item
+    /// at the top of the file, of the row's name, whose predicate is listed here is excused, and
+    /// each listed variant must hold an indirection in its own signature or body; any other
+    /// count is reported. Two top-level functions of one name and one predicate do not compile,
+    /// so a new function of the same name is never excused unseen (ADR-20261217-0625).
+    variants: &'static [&'static str],
     /// Why the indirection cannot be replaced by a generic or an enum.
     reason: &'static str,
 }
@@ -67,7 +68,7 @@ struct IndirectionException {
 const INDIRECTION_EXCEPTIONS: [IndirectionException; 1] = [IndirectionException {
     path: "apps/taskui/src/headless.rs",
     function: "text_system",
-    functions_with_indirection: 2,
+    variants: &["target_os = \"linux\"", "not(target_os = \"linux\")"],
     reason: "gpui's headless platform takes its text system as `Arc<dyn PlatformTextSystem>`, \
              and `gpui_platform::current_platform(..).text_system()` returns one",
 }];
@@ -154,6 +155,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
         const_holds_tolerance: false,
         function: None,
         functions_entered: 0,
+        excusable_functions: excusable_functions(path, &file),
         excepted_functions: Vec::new(),
         violations: Vec::new(),
     };
@@ -164,6 +166,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     visitor.violations.extend(miscounted_indirection_exceptions(&visitor));
     visitor.violations.extend(compile_time_paths(&visitor, text));
     visitor.violations.extend(kernel_shape(&visitor, &file));
+    visitor.violations.extend(kernel_float_aliases(&visitor, &file));
     visitor.violations.extend(extern_crate_std(&visitor, &file));
     visitor.violations.extend(tokens::assertion_shapes(path, &file));
     visitor.violations.extend(tokens::platform_conditions(path, text));
@@ -203,6 +206,9 @@ struct Visitor<'a> {
     function: Option<(Ident, u32)>,
     /// The number of functions the walk has entered so far.
     functions_entered: u32,
+    /// Where the name of each function that a row of [`INDIRECTION_EXCEPTIONS`] may excuse
+    /// starts: the top-level function items of the row's name and a listed predicate.
+    excusable_functions: Vec<proc_macro2::LineColumn>,
     /// The functions in which a row of [`INDIRECTION_EXCEPTIONS`] excused an indirection, each
     /// once: the row's function name and the function's number.
     excepted_functions: Vec<(&'static str, u32)>,
@@ -534,6 +540,9 @@ impl Visitor<'_> {
     /// this file, if one does, as the row's function name and the function's number.
     fn indirection_exception(&self) -> Option<(&'static str, u32)> {
         let (function, number) = self.function.as_ref()?;
+        if !self.excusable_functions.contains(&function.span().start()) {
+            return None;
+        }
         let row = INDIRECTION_EXCEPTIONS
             .iter()
             .find(|row| self.path == Path::new(row.path) && *function == row.function)?;
@@ -553,22 +562,29 @@ impl Visitor<'_> {
 }
 
 /// The `dyn` trait objects and function pointer types in one sequence of raw tokens, which `syn`
-/// does not parse: each `dyn`, and each `fn` directly followed by its parameters in
-/// parentheses. A function item's `fn` is followed by its name, so it is not one.
+/// does not parse: each `dyn`, each `fn` directly followed by its parameters in parentheses,
+/// and each `fn` followed by a `$` metavariable that [`names_function_item`] takes neither for
+/// a function item's name nor for a matcher's fragment (`:` after the identifier). A function
+/// item's `fn` is followed by its name, so it is not one.
 fn token_indirections(sequence: &[TokenTree]) -> Vec<(Span, &'static str)> {
     let following = sequence.iter().skip(1).map(Some).chain([None]);
     sequence
         .iter()
         .zip(following)
-        .filter_map(|(tree, after)| {
+        .enumerate()
+        .filter_map(|(position, (tree, after))| {
             let TokenTree::Ident(ident) = tree else {
                 return None;
             };
             let opens_parameters = matches!(after, Some(TokenTree::Group(group))
                 if group.delimiter() == proc_macro2::Delimiter::Parenthesis);
+            let opens_metavariable = matches!(after, Some(TokenTree::Punct(punct))
+                if punct.as_char() == '$');
+            let metavariable_parameters = opens_metavariable
+                && !names_function_item(sequence.get(position + 2..).unwrap_or(&[]));
             if ident == "dyn" {
                 Some((ident.span(), "`dyn` trait object"))
-            } else if ident == "fn" && opens_parameters {
+            } else if ident == "fn" && (opens_parameters || metavariable_parameters) {
                 Some((ident.span(), "function pointer"))
             } else {
                 None
@@ -577,27 +593,91 @@ fn token_indirections(sequence: &[TokenTree]) -> Vec<(Span, &'static str)> {
         .collect()
 }
 
-/// Reports every row of [`INDIRECTION_EXCEPTIONS`] for the visitor's file whose count of
-/// excused functions differs from what the walk found: a new function of the row's name with an
-/// indirection, or a fix that removed one, which also corrects or removes the row.
+/// True if `rest`, the tokens after `fn $` in a macro's tokens, are a function item's name and
+/// the start of its generics or parameters, or a matcher's fragment: an identifier followed by
+/// `<`, `(` or `:`, as in `fn $name(x: f64)` or a matcher's `(fn $name:ident)`. Anything
+/// else, such as `fn $args -> f64` or `fn $($ty),*`, may be a function pointer type whose
+/// parameter list is a metavariable (ADR-20261217-0625). So is `fn $name $params`, a function
+/// item whose parameter list is a metavariable, which is reported too: a known limit.
+fn names_function_item(rest: &[TokenTree]) -> bool {
+    let [TokenTree::Ident(_), next, ..] = rest else {
+        return false;
+    };
+    match next {
+        TokenTree::Group(group) => group.delimiter() == proc_macro2::Delimiter::Parenthesis,
+        TokenTree::Punct(punct) => matches!(punct.as_char(), '<' | ':'),
+        TokenTree::Ident(_) | TokenTree::Literal(_) => false,
+    }
+}
+
+/// Where the name of each function item at the top of `file` that a row of
+/// [`INDIRECTION_EXCEPTIONS`] may excuse starts: a row for `path`, of the function's name, that
+/// lists the function's `#[cfg(..)]` predicate as one of its variants.
+fn excusable_functions(path: &Path, file: &syn::File) -> Vec<proc_macro2::LineColumn> {
+    let rows: Vec<&IndirectionException> =
+        INDIRECTION_EXCEPTIONS.iter().filter(|row| path == Path::new(row.path)).collect();
+    let mut excusable = Vec::new();
+    if rows.is_empty() {
+        return excusable;
+    }
+    for row in &rows {
+        assert!(!row.variants.is_empty(), "the row for {} lists a variant", row.function);
+    }
+    for item in &file.items {
+        let syn::Item::Fn(function) = item else {
+            continue;
+        };
+        let predicate = configuration_predicate(&function.attrs);
+        let listed = rows.iter().any(|row| {
+            function.sig.ident == row.function
+                && row.variants.iter().any(|variant| without_whitespace(variant) == predicate)
+        });
+        if listed {
+            excusable.push(function.sig.ident.span().start());
+        }
+    }
+    excusable
+}
+
+/// The `#[cfg(..)]` predicates of `attributes`, without whitespace and joined by `,`: `""` for
+/// none.
+fn configuration_predicate(attributes: &[Attribute]) -> String {
+    let predicates: Vec<String> = attributes
+        .iter()
+        .filter(|attribute| attribute.path().is_ident("cfg"))
+        .map(|attribute| match &attribute.meta {
+            syn::Meta::List(list) => without_whitespace(&list.tokens.to_string()),
+            syn::Meta::Path(_) | syn::Meta::NameValue(_) => String::from("?"),
+        })
+        .collect();
+    let joined = predicates.join(",");
+    assert!(predicates.is_empty() || !joined.is_empty(), "a cfg attribute has a predicate");
+    joined
+}
+
+/// `text` with every whitespace character removed.
+fn without_whitespace(text: &str) -> String {
+    text.chars().filter(|character| !character.is_whitespace()).collect()
+}
+
+/// Reports every row of [`INDIRECTION_EXCEPTIONS`] for the visitor's file with a listed variant
+/// that is missing or holds no indirection, as after a fix that removed one, which also
+/// corrects or removes the row. A new function of the row's name is reported where it is.
 fn miscounted_indirection_exceptions(visitor: &Visitor<'_>) -> Vec<Violation> {
     let rows = INDIRECTION_EXCEPTIONS.iter().filter(|row| visitor.path == Path::new(row.path));
     let mut violations = Vec::new();
     for row in rows {
-        assert!(
-            row.functions_with_indirection > 0,
-            "a row excuses at least one function: {}",
-            row.function
-        );
+        assert!(!row.variants.is_empty(), "a row excuses at least one function: {}", row.function);
         let excused = visitor.excepted_functions.iter().filter(|(name, _)| *name == row.function);
-        let found = u32::try_from(excused.count()).expect("fewer than 2^32 functions in a file");
-        if found != row.functions_with_indirection {
+        let found = excused.count();
+        if found != row.variants.len() {
             let message = format!(
                 "the exception for `{}` in INDIRECTION_EXCEPTIONS (xtask/src/tidy/rust_source.rs) \
-                 is for {} function(s) with a `dyn` trait object or a function pointer, but this \
-                 file has {found}; remove the indirection from a new function, and correct the \
-                 row's count or remove the row after a fix (ADR-20261204-1111)",
-                row.function, row.functions_with_indirection
+                 is for {} top-level function variant(s) with a `dyn` trait object or a function \
+                 pointer, but {found} of them hold one; correct the row's variants, or remove \
+                 the row after a fix (ADR-20261204-1111, ADR-20261217-0625)",
+                row.function,
+                row.variants.len()
             );
             violations.push(Violation::new(visitor.path, 1, "kernel-indirection", message));
         }
@@ -1184,7 +1264,7 @@ fn is_bare_ignore(meta: &syn::Meta) -> bool {
 /// The attributes that `attribute` applies through `cfg_attr`, at any depth of nesting: `ignore`
 /// in `#[cfg_attr(miri, ignore)]` and in `#[cfg_attr(miri, cfg_attr(unix, ignore))]`. Empty for
 /// an attribute that is not a `cfg_attr`; a `cfg_attr` whose arguments do not parse adds nothing.
-fn conditionally_applied(attribute: &Attribute) -> Vec<syn::Meta> {
+pub(super) fn conditionally_applied(attribute: &Attribute) -> Vec<syn::Meta> {
     let mut pending: Vec<proc_macro2::TokenStream> = Vec::new();
     if let syn::Meta::List(list) = &attribute.meta
         && list.path.is_ident("cfg_attr")
@@ -1705,6 +1785,11 @@ const FLOAT_CONSTANTS: [&str; 7] =
 
 /// Upper bound on the wrappers peeled off an operand or a parameter type.
 const FLOAT_WRAPPERS_MAX: u32 = 64;
+
+/// Upper bound on the slices, arrays, references, parentheses and groups that
+/// `kernel-float-alias` reads through around one alias's element. A type nests a few deep; a
+/// deeper one fails tidy with a panic instead of reading the alias as no float storage.
+const FLOAT_ALIAS_DEPTH_MAX: u32 = 64;
 
 impl Visitor<'_> {
     /// Reports `==` and `!=` with a float operand in a function where `float_cmp` is silent.
@@ -2652,6 +2737,210 @@ fn kernel_shape_messages(kernel: &Kernel<'_>, aliases: &tokens::Aliases<'_>) -> 
     messages
 }
 
+/// One type alias of a file, as `kernel-float-alias` reads it.
+struct DeclaredAlias {
+    /// Its name.
+    name: String,
+    /// The names of its type parameters, which may stand for `f64`.
+    parameters: Vec<String>,
+    /// Whether a slice or an array lies around its element.
+    is_sequence: bool,
+    /// The last segment of the plain path at the bottom of its type, read through slices,
+    /// arrays, references, parentheses and groups; `None` for any other type.
+    element: Option<String>,
+    /// The line of its name.
+    line: u32,
+    /// Whether it and every inline module around it have a visibility written out, so that
+    /// another file can name it by its path.
+    exported: bool,
+}
+
+/// What a type alias stands for, as `kernel-float-alias` reads it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FloatAliasKind {
+    /// `f64`, through references, parentheses and aliases.
+    Scalar,
+    /// A slice or an array of `f64` or of a type parameter, nested, through references and
+    /// aliases.
+    Storage,
+}
+
+/// Collects for `kernel-float-alias` the type aliases of a file outside test modules and
+/// blocks, and the first line where the file lets another file name its private items.
+#[derive(Default)]
+struct FloatAliasFinder {
+    /// The aliases, in the order of the file.
+    aliases: Vec<DeclaredAlias>,
+    /// Whether each inline module around the current item has a visibility written out,
+    /// outermost first.
+    modules: Vec<bool>,
+    /// The line of the first out-of-line `mod`, whose file can name this file's private items
+    /// through `super::`, or of the first `use` with a visibility written out, which can
+    /// re-export them.
+    opening: Option<u32>,
+}
+
+impl<'ast> Visit<'ast> for FloatAliasFinder {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        // An out-of-line module counts even under `#[cfg(test)]`: its file is checked as code.
+        if node.content.is_none() {
+            _ = self.opening.get_or_insert(line_of(node.ident.span()));
+        }
+        if is_test_only(&node.attrs) {
+            return;
+        }
+        let depth = self.modules.len();
+        self.modules.push(is_public(&node.vis));
+        visit::visit_item_mod(self, node);
+        assert!(self.modules.pop().is_some(), "the module entered is the one left");
+        assert_eq!(self.modules.len(), depth, "the walk is back at the module's depth");
+    }
+
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        if is_public(&node.vis) && !is_test_only(&node.attrs) {
+            _ = self.opening.get_or_insert(line_of(node.use_token.span));
+        }
+    }
+
+    fn visit_block(&mut self, _node: &'ast Block) {
+        // An alias declared in a block is named only inside that block.
+    }
+
+    fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
+        if is_test_only(&node.attrs) {
+            return;
+        }
+        let name = node.ident.to_string();
+        let parameters = node.generics.type_params().map(|bound| bound.ident.to_string());
+        let exported = is_public(&node.vis) && self.modules.iter().all(|&public| public);
+        let (is_sequence, element) = float_alias_element(&node.ty, &name);
+        self.aliases.push(DeclaredAlias {
+            name,
+            parameters: parameters.collect(),
+            is_sequence,
+            element,
+            line: line_of(node.ident.span()),
+            exported,
+        });
+    }
+}
+
+/// Whether a slice or an array lies around the element of `aliased`, the type of the alias
+/// `name`, and the last segment of the element's path, read through slices, arrays,
+/// references, parentheses and groups: `None` for an element that is no plain path.
+fn float_alias_element(aliased: &Type, name: &str) -> (bool, Option<String>) {
+    assert!(!name.is_empty(), "an alias has a name");
+    let mut written = aliased;
+    let mut is_sequence = false;
+    for _ in 0..FLOAT_ALIAS_DEPTH_MAX {
+        if let Type::Slice(syn::TypeSlice { elem, .. }) | Type::Array(syn::TypeArray { elem, .. }) =
+            written
+        {
+            is_sequence = true;
+            written = elem;
+        } else if let Type::Reference(syn::TypeReference { elem, .. })
+        | Type::Paren(syn::TypeParen { elem, .. })
+        | Type::Group(syn::TypeGroup { elem, .. }) = written
+        {
+            written = elem;
+        } else {
+            let element = if let Type::Path(path) = written
+                && path.qself.is_none()
+            {
+                path.path.segments.last()
+            } else {
+                None
+            };
+            return (is_sequence, element.map(|segment| segment.ident.to_string()));
+        }
+    }
+    panic!("the type of the alias `{name}` nests deeper than {FLOAT_ALIAS_DEPTH_MAX}");
+}
+
+/// What `alias` stands for, given the names of the file's aliases already known to stand for
+/// `f64` (`scalars`) and for float storage (`storage`), by the last segment of a path.
+fn float_alias_kind(
+    alias: &DeclaredAlias,
+    scalars: &[String],
+    storage: &[String],
+) -> Option<FloatAliasKind> {
+    assert!(!alias.name.is_empty(), "an alias has a name");
+    let element = alias.element.as_ref()?;
+    let is_float = element == "f64" || scalars.contains(element);
+    let is_element = is_float || alias.parameters.contains(element);
+    if storage.contains(element) || (alias.is_sequence && is_element) {
+        return Some(FloatAliasKind::Storage);
+    }
+    (!alias.is_sequence && is_float).then_some(FloatAliasKind::Scalar)
+}
+
+/// The names of `aliases` that stand for `f64` and for float storage, read through each other
+/// until no name is added. Each round but the last adds a name, and each alias adds its name
+/// at most twice, once to each list, so the rounds are bounded.
+fn float_alias_kinds(aliases: &[DeclaredAlias]) -> (Vec<String>, Vec<String>) {
+    let mut scalars = Vec::new();
+    let mut storage = Vec::new();
+    for _ in 0..=aliases.len() * 2 {
+        let known = scalars.len() + storage.len();
+        for alias in aliases {
+            let names = match float_alias_kind(alias, &scalars, &storage) {
+                Some(FloatAliasKind::Scalar) => &mut scalars,
+                Some(FloatAliasKind::Storage) => &mut storage,
+                None => continue,
+            };
+            if !names.contains(&alias.name) {
+                names.push(alias.name.clone());
+            }
+        }
+        if scalars.len() + storage.len() == known {
+            assert!(known <= aliases.len() * 2, "each alias adds its name at most twice");
+            return (scalars, storage);
+        }
+    }
+    panic!("every round of reading the aliases through each other added a name");
+}
+
+/// Reports each type alias of `f64` or of float storage in `crates/kernels`, outside test code,
+/// that another file can name: `kernel-shape` reads an output's type only through its own
+/// file's aliases, so such an alias, alone or as the element of `&mut [Value]` there, would
+/// hide an output from it (`kernel-float-alias`).
+fn kernel_float_aliases(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
+    if visitor.scope != Scope::Kernels || visitor.is_test_file {
+        return Vec::new();
+    }
+    let mut finder = FloatAliasFinder::default();
+    finder.visit_file(file);
+    assert!(finder.modules.is_empty(), "every module that was entered was left");
+    let (scalars, storage) = float_alias_kinds(&finder.aliases);
+    let mut violations = Vec::new();
+    for alias in &finder.aliases {
+        // A scalar alias counts too: another file's `&mut [Value]` is a float output.
+        let stands_for = match float_alias_kind(alias, &scalars, &storage) {
+            Some(FloatAliasKind::Scalar) => "`f64` or a reference to it",
+            Some(FloatAliasKind::Storage) => "a slice or an array of `f64`",
+            None => continue,
+        };
+        let name = &alias.name;
+        let reason = match (alias.exported, finder.opening) {
+            (true, _) => "it and every module around it in this file are visible".to_owned(),
+            (false, Some(line)) => {
+                format!("the out-of-line `mod` or the `pub use` on line {line} opens this file")
+            }
+            (false, None) => continue,
+        };
+        let message = format!(
+            "the type alias `{name}` stands for {stands_for}, and another file \
+             can name it: {reason}. `kernel-shape` reads an output's type only through the \
+             aliases of its own file, so it would not see an output of this type there; make \
+             the alias private to a file without an out-of-line `mod` or a `pub use`, or write \
+             the type out where it is used (TIGER_STYLE.md, Numerical code)"
+        );
+        assert!(alias.line > 0, "a report lies on a line of the file");
+        violations.push(Violation::new(visitor.path, alias.line, "kernel-float-alias", message));
+    }
+    violations
+}
+
 /// The line on which `span` starts, counted from 1.
 pub(super) fn line_of(span: Span) -> u32 {
     u32::try_from(span.start().line).expect("source files have fewer than 2^32 lines")
@@ -3383,25 +3672,27 @@ mod tests {
         assert_eq!(rules_at("xtask/src/a.rs", "fn a() { vec![x as Box<dyn T>]; }"), NONE);
     }
 
-    // Goal: a row of the exception table excuses exactly as many functions of its name in its
-    // file as it says, and nothing else; any other count is reported once, on the first line.
+    // Goal: a row of the exception table excuses only the top-level functions of its name in its
+    // file whose `#[cfg]` predicate it lists, and nothing else.
     #[test]
     fn indirection_exceptions_are_narrow() {
         let row = &super::INDIRECTION_EXCEPTIONS[0];
         let (path, name) = (row.path, row.function);
         assert_eq!(
-            row.functions_with_indirection, 2,
-            "the cases below are written for a row of two functions"
+            row.variants,
+            ["target_os = \"linux\"", "not(target_os = \"linux\")"],
+            "the cases below are written for the two variants of the row"
         );
-        let pair =
-            format!("#[cfg(a)]\nfn {name}(f: fn()) {{}}\n#[cfg(b)]\nfn {name}(f: fn()) {{}}");
+        let linux = "#[cfg(target_os = \"linux\")]";
+        let other = "#[cfg(not(target_os = \"linux\"))]";
+        let both = |first: &str, second: &str| format!("{linux}\n{first}\n{other}\n{second}");
+        let plain = format!("fn {name}(f: fn()) {{}}");
+        let pair = both(&plain, &plain);
         let excused = [
             pair.clone(),
-            format!(
-                "impl S {{ fn {name}(&self) {{ let f: &dyn Fn() = &|| {{}}; }} }}\n\
-                     trait T {{ fn {name}(&self) -> Box<dyn U>; }}"
-            ),
             format!("{pair}\nfn {name}() {{}}"),
+            both(&plain, &format!("fn {name}() {{ let g: &dyn Fn() = &|| {{}}; }}")),
+            format!("{linux}\n{plain}\n#[cfg(not( target_os=\"linux\" ))]\n{plain}"),
         ];
         for text in &excused {
             assert_eq!(rules_at(path, text), NONE, "{text}");
@@ -3409,32 +3700,45 @@ mod tests {
         let reported = [
             format!("{pair}\nfn other(f: fn()) {{}}"),
             format!("{pair}\nstruct S {{ f: fn() }}"),
-            format!(
-                "fn {name}() {{ fn inner(f: fn()) {{}} let g: &dyn Fn() = &|| {{}}; }}\n\
-                 fn {name}(f: fn()) {{}}"
+            format!("{pair}\nmod m {{ fn {name}(f: fn()) {{}} }}"),
+            format!("{pair}\nimpl S {{ fn {name}(&self) -> Box<dyn T> {{ make() }} }}"),
+            format!("{pair}\ntrait T {{ fn {name}(&self) -> Box<dyn U>; }}"),
+            format!("{pair}\n#[cfg(windows)]\n{plain}"),
+            format!("{pair}\n{plain}"),
+            both(&format!("fn {name}(f: fn()) {{ fn inner(f: fn()) {{}} }}"), &plain),
+            both(&format!("fn {name}(f: fn()) {{ static TABLE: [fn(); 0] = []; }}"), &plain),
+            both(&format!("fn {name}(f: fn()) {{ struct S {{ f: fn() }} }}"), &plain),
+            both(&format!("fn {name}(f: fn()) {{ vec![x as Box<dyn T>]; }}"), &plain),
+            both(
+                &format!(
+                    "fn {name}(f: fn()) {{ thread_local! {{ static H: Cell<Option<fn()>> = \
+                     Cell::new(None); }} }}"
+                ),
+                &plain,
             ),
-            format!(
-                "fn {name}(f: fn()) {{ static TABLE: [fn(); 0] = []; }}\nfn {name}(f: fn()) {{}}"
-            ),
-            format!("fn {name}(f: fn()) {{ struct S {{ f: fn() }} }}\nfn {name}(f: fn()) {{}}"),
-            format!("fn {name}(f: fn()) {{ vec![x as Box<dyn T>]; }}\nfn {name}(f: fn()) {{}}"),
-            format!(
-                "fn {name}(f: fn()) {{ thread_local! {{ static H: Cell<Option<fn()>> = \
-                 Cell::new(None); }} }}\nfn {name}(f: fn()) {{}}"
-            ),
-            format!("#[attr(f: fn(u8))]\nfn {name}(f: fn()) {{}}\nfn {name}(f: fn()) {{}}"),
-            format!(
-                "fn {name}(f: fn()) {{ #[attr(f: fn(u8))]\nlet x = 1; }}\nfn {name}(f: fn()) {{}}"
-            ),
+            both(&format!("#[attr(f: fn(u8))]\n{plain}"), &plain),
+            both(&format!("fn {name}(f: fn()) {{ #[attr(f: fn(u8))]\nlet x = 1; }}"), &plain),
         ];
         for text in &reported {
             assert_eq!(rules_at(path, text), ["kernel-indirection"], "{text}");
         }
         assert_eq!(rules_at("apps/taskui/src/other.rs", &pair).len(), 2, "{pair}");
+    }
+
+    // Goal: a row whose listed variants do not each hold an indirection is reported once, on
+    // the first line, so a fix that removes one also corrects the row.
+    #[test]
+    fn indirection_exception_rows_match_the_file() {
+        let row = &super::INDIRECTION_EXCEPTIONS[0];
+        let (path, name) = (row.path, row.function);
+        assert_eq!(row.variants.len(), 2, "the cases below are written for two variants");
+        let linux = "#[cfg(target_os = \"linux\")]";
+        let other = "#[cfg(not(target_os = \"linux\"))]";
+        let plain = format!("fn {name}(f: fn()) {{}}");
         let miscounted = [
             format!("fn {name}() {{}}"),
-            format!("fn {name}(f: fn()) {{}}"),
-            format!("{pair}\nimpl S {{ fn {name}(&self) -> Box<dyn T> {{ make() }} }}"),
+            format!("{linux}\n{plain}\n{other}\nfn {name}() {{}}"),
+            format!("{linux}\n{plain}"),
         ];
         for text in &miscounted {
             let report = check(Path::new(path), text, Scope::of_path(Path::new(path)));
@@ -3445,7 +3749,84 @@ mod tests {
                 );
             };
             assert_eq!((violation.rule, violation.line), ("kernel-indirection", 1), "{text}");
-            assert!(violation.message.contains("correct the row's count"), "{}", violation.message);
+            assert!(
+                violation.message.contains("correct the row's variants"),
+                "{}",
+                violation.message
+            );
+        }
+    }
+
+    // Goal: when a listed variant loses its indirection and a same-name function that the row
+    // does not list gains one, both are reported: the new function where it is, and the row
+    // on line 1. Matching on the name and the count alone would report neither
+    // (ADR-20261217-0625).
+    #[test]
+    fn indirection_exception_swaps_are_reported() {
+        let row = &super::INDIRECTION_EXCEPTIONS[0];
+        let (path, name) = (row.path, row.function);
+        assert_eq!(row.variants.len(), 2, "the cases below are written for two variants");
+        let linux = "#[cfg(target_os = \"linux\")]";
+        let other = "#[cfg(not(target_os = \"linux\"))]";
+        let plain = format!("fn {name}(f: fn()) {{}}");
+        let swapped = format!("{linux}\nfn {name}() {{}}\n{other}\n{plain}");
+        let lines_of = |text: &str| -> Vec<u32> {
+            let report = check(Path::new(path), text, Scope::of_path(Path::new(path)));
+            let mut lines: Vec<u32> = report
+                .violations
+                .iter()
+                .map(|violation| {
+                    assert_eq!(violation.rule, "kernel-indirection", "{text}");
+                    violation.line
+                })
+                .collect();
+            lines.sort_unstable();
+            lines
+        };
+        let cases = [
+            (format!("{swapped}\nmod m {{ fn {name}(f: fn()) {{}} }}"), vec![1, 5]),
+            (
+                format!("{swapped}\nimpl S {{ fn {name}(&self) -> Box<dyn T> {{ make() }} }}"),
+                vec![1, 5],
+            ),
+            (format!("{swapped}\ntrait T {{ fn {name}(&self) -> Box<dyn U>; }}"), vec![1, 5]),
+            (format!("{swapped}\n#[cfg(windows)]\n{plain}"), vec![1, 6]),
+            (format!("{swapped}\n{plain}"), vec![1, 5]),
+            (format!("{linux}\n{plain}\n{other}\n{plain}\n#[cfg(windows)]\n{plain}"), vec![6]),
+        ];
+        for (text, lines) in &cases {
+            assert_eq!(lines_of(text), *lines, "{text}");
+        }
+    }
+
+    // Goal: in macro tokens, an `fn` followed by a metavariable is a function pointer type,
+    // unless the metavariable names a function item or is a matcher's fragment: it is followed
+    // by `(`, `<` or `:` (ADR-20261217-0625).
+    #[test]
+    fn kernel_indirection_reads_metavariable_parameters() {
+        let other_than_macros = |text: &str| -> Vec<&'static str> {
+            let fired = rules(text, Scope::Crate);
+            fired.into_iter().filter(|rule| *rule != "declarative-macro").collect()
+        };
+        let reported = [
+            "macro_rules! m { ($args:tt) => { type F = fn $args; } }",
+            "macro_rules! m { ($args:tt, $ret:ty) => { type F = fn $args -> $ret; } }",
+            "macro_rules! m { ($($t:ty),*) => { type F = fn $($t),*; } }",
+            "macro_rules! m { ($args:tt) => { struct S { f: fn $args } } }",
+            // A known limit: a function item whose parameter list is a metavariable.
+            "macro_rules! m { ($name:ident, $params:tt) => { fn $name $params {} } }",
+        ];
+        for text in reported {
+            assert_eq!(other_than_macros(text), ["kernel-indirection"], "{text}");
+        }
+        let silent = [
+            "macro_rules! m { ($name:ident) => { fn $name(x: f64) -> f64 { x } } }",
+            "macro_rules! m { ($name:ident) => { fn $name<T>(x: T) -> T { x } } }",
+            "macro_rules! m { ($name:ident) => { pub fn $name() {} } }",
+            "macro_rules! m { (fn $name:ident) => {}; (fn $args:tt) => {} }",
+        ];
+        for text in silent {
+            assert_eq!(other_than_macros(text), NONE, "{text}");
         }
     }
 
@@ -4036,6 +4417,56 @@ mod tests {
         let mut found = rules(text, Scope::Kernels);
         found.retain(|rule| *rule == "kernel-shape");
         found
+    }
+
+    /// The lines of the reports of `kernel-float-alias` on `text` at `relative`, whose scope
+    /// follows from the path.
+    fn float_alias_lines(relative: &str, text: &str) -> Vec<u32> {
+        let path = Path::new(relative);
+        let report = check(path, text, Scope::of_path(path));
+        let found = report.violations.iter().filter(|found| found.rule == "kernel-float-alias");
+        found.map(|violation| violation.line).collect()
+    }
+
+    // Goal: no file of `crates/kernels` declares an alias of `f64` or of float storage that another
+    // file can name, where `kernel-shape` would not read it: a visible alias, and a private one in
+    // a file with an out-of-line module or a re-export, are reported; a private one, one in a
+    // private module, one in a block or a test, an alias of no float, and the files
+    // of other crates and of `tests/` are not.
+    #[test]
+    fn kernel_float_alias_rule_fires() {
+        let source = "crates/kernels/src/example.rs";
+        let visible = "pub type States = [[f64; 5]];\n";
+        assert_eq!(float_alias_lines(source, visible), [1], "a visible alias");
+        assert_eq!(float_alias_lines(source, "type States = [f64];\n"), Vec::<u32>::new());
+        let child = "mod child;\ntype States = [f64];\ntype Counts = [u32];\n";
+        assert_eq!(float_alias_lines(source, child), [2], "a child's file names it by `super::`");
+        let test_child = "#[cfg(test)]\nmod tests;\ntype States = [f64];\n";
+        assert_eq!(float_alias_lines(source, test_child), [3], "so does a test module's file");
+        let reexport = "mod inner {\n    pub type Out = [f64];\n}\npub use inner::Out;\n";
+        assert_eq!(float_alias_lines(source, reexport), [2], "a `pub use` can re-export it");
+        let private = "mod inner {\n    pub type Out = [f64];\n}\nuse inner::Out;\n";
+        assert_eq!(float_alias_lines(source, private), Vec::<u32>::new(), "a private module");
+        let chained = "type Row = [f64; 5];\npub type Rows = [Row];\npub type Value = f64;\n";
+        assert_eq!(
+            float_alias_lines(source, chained),
+            [2, 3],
+            "through a private alias, and `f64`"
+        );
+        let scalar = "type Value = f64;\npub type Number = Value;\npub type Counts = [u32];\n";
+        assert_eq!(
+            float_alias_lines(source, scalar),
+            [2],
+            "a visible alias of a private `f64` one"
+        );
+        let block = "pub fn a() {\n    pub type Local = [f64];\n}\n";
+        assert_eq!(float_alias_lines(source, block), Vec::<u32>::new(), "an alias in a block");
+        let tests = "#[cfg(test)]\npub mod tests {\n    pub type States = [f64];\n}\n";
+        assert_eq!(float_alias_lines(source, tests), Vec::<u32>::new(), "an alias in tests");
+        let integration = "crates/kernels/tests/example.rs";
+        assert_eq!(float_alias_lines(integration, visible), Vec::<u32>::new(), "under `tests/`");
+        let solver = float_alias_lines("crates/solver/src/example.rs", visible);
+        assert_eq!(solver, Vec::<u32>::new(), "only `crates/kernels` is read");
     }
 
     // Goal: a kernel in `crates/kernels` follows the template of `update.rs`. A public method

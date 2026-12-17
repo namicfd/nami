@@ -405,12 +405,88 @@ fn bases<'tips>(
 }
 
 /// Where a claim commit goes: on `head`, every commit of which must be on one of `bases`
-/// ([`bases`]), so that a claim never publishes other work.
+/// ([`bases`]) or be a clean merge of such commits ([`other_work`]), so that a claim never
+/// publishes other work.
 struct Placement<'a> {
     /// The commit the claim commit goes on.
     head: &'a str,
-    /// The commits that hold every commit of `head`.
+    /// The commits that hold every commit of `head` but its clean merges of them.
     bases: &'a [&'a str],
+}
+
+/// How many commits of `placement`'s head are other work that a claim would publish: commits on
+/// none of its bases, except a merge whose parents are all on a base or such merges themselves,
+/// and whose tree is the clean merge of its two parents. Such a merge, as of `main` into a
+/// claimed dependency's tip, holds only what its bases hold (ADR-20261216-2125).
+fn other_work(root: &Path, placement: &Placement<'_>) -> Result<usize, String> {
+    let Placement { head, bases } = *placement;
+    assert!(!bases.is_empty(), "a claim stands on main at least");
+    let git = |arguments: &[&str]| claims::git(root, arguments, &[], None);
+    let mut range = vec!["rev-list", "--reverse", "--topo-order", "--parents", head];
+    let excluded: Vec<String> = bases.iter().map(|commit| format!("^{commit}")).collect();
+    range.extend(excluded.iter().map(String::as_str));
+    let listed = git(&range).map_err(|error| error.to_string())?;
+    // Parents come before their children, so each merge's parents are judged before it.
+    let commits: Vec<Vec<&str>> =
+        listed.lines().map(|line| line.split_whitespace().collect()).collect();
+    let mut rejected: Vec<&str> = Vec::new();
+    for line in &commits {
+        let (commit, parents) = line.split_first().ok_or("rev-list printed an empty line")?;
+        assert!(is_full_sha(commit), "rev-list --parents prints full SHAs: {commit}");
+        // A parent is on a base, or listed earlier and so judged: only a rejected one is other
+        // work.
+        let parents_allowed = parents.iter().all(|parent| !rejected.contains(parent));
+        let allowed = match parents {
+            [first, second] => parents_allowed && clean_merge(root, commit, first, second)?,
+            _ => false,
+        };
+        if !allowed {
+            rejected.push(commit);
+        }
+    }
+    Ok(rejected.len())
+}
+
+/// Whether `commit`'s tree is the merge of `first` and `second` that git makes without conflicts.
+/// A merge with the same parent twice is none.
+///
+/// # Errors
+///
+/// When git cannot start, or fails otherwise than with a conflict.
+fn clean_merge(root: &Path, commit: &str, first: &str, second: &str) -> Result<bool, String> {
+    assert!(is_full_sha(first), "the first parent is a full SHA, never an option: {first}");
+    assert!(is_full_sha(second), "the second parent is a full SHA, never an option: {second}");
+    if first == second {
+        return Ok(false);
+    }
+    let git = |arguments: &[&str]| claims::git(root, arguments, &[], None);
+    let tree = git(&["rev-parse", "--verify", &format!("{commit}^{{tree}}")])
+        .map_err(|error| error.to_string())?;
+    let arguments = ["merge-tree", "--write-tree", "--no-messages", first, second];
+    let output = claims::git_command(root, &arguments, &[])
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    match output.status.code() {
+        Some(0) => {}
+        // Exit 1 is a merge that conflicts: no clean merge.
+        Some(1) => return Ok(false),
+        _ => {
+            return Err(format!(
+                "git {} failed: {}",
+                arguments.join(" "),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+    }
+    let merged = String::from_utf8_lossy(&output.stdout);
+    let merged_tree = merged.lines().next().unwrap_or_default().trim();
+    assert!(is_full_sha(merged_tree), "a clean merge-tree prints its tree: {merged}");
+    Ok(merged_tree == tree.trim())
+}
+
+/// Whether `text` is a full SHA-1 object name, as git prints it.
+fn is_full_sha(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Claims `task_id` with a claim commit at `placement`, and points the local branch `task/<id>` at
@@ -424,16 +500,13 @@ fn take(
     let Placement { head, bases } = *placement;
     assert!(!bases.is_empty(), "a claim stands on main at least");
     let git = |arguments: &[&str]| claims::git(root, arguments, &[], None);
-    let mut range = vec!["rev-list", "--count", head];
-    let excluded: Vec<String> = bases.iter().map(|commit| format!("^{commit}")).collect();
-    range.extend(excluded.iter().map(String::as_str));
-    let extra = git(&range).map_err(|error| error.to_string())?;
-    if extra.trim() != "0" {
+    let extra = other_work(root, placement)?;
+    if extra != 0 {
         return Err(format!(
-            "cannot claim `{task_id}`: `HEAD` has {} commit(s) that are neither on {remote}'s \
-             `main` nor on a claimed dependency's branch, and a claim would publish them; claim \
-             from a checkout of `main`, or of the branch you stack on",
-            extra.trim()
+            "cannot claim `{task_id}`: `HEAD` has {extra} commit(s) that are neither on \
+             {remote}'s `main` nor on a claimed dependency's branch, nor a clean merge of such \
+             commits, and a claim would publish them; claim from a checkout of `main`, or of the \
+             branch you stack on, or of a clean merge of the two"
         ));
     }
     let local = format!("refs/heads/{}{task_id}", claims::PREFIX);

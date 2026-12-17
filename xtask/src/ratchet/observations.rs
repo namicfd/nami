@@ -15,15 +15,30 @@ use crate::dylint::FNV_OFFSET;
 use crate::json::{self, Value};
 
 /// The version of this format. A judge refuses any other.
-const FORMAT: &str = "4";
+const FORMAT: &str = "6";
 
-/// One run of a head tool on one base case.
+/// One planting that a run's tree held: of the tidy corpus, or of the lint cases' end-to-end
+/// check.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Covered {
+    /// The base fixture or UI case planted, or the lint probe's subject.
+    pub subject: String,
+    /// Where it was planted, relative to the tree.
+    pub placement: String,
+}
+
+/// One run of a head tool on one base case, or on a copy of the head tree that holds several.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
-    /// The base case: a fixture or UI case path, or `lints/ui`.
+    /// The base case: a fixture path, or `lints/ui`; for the tidy corpus's run on a whole copy,
+    /// `xtask/fixtures/tidy`.
     pub subject: String,
-    /// Where the case was planted in the head tree, if it was.
+    /// Where the case was planted in the head tree, if it was; empty for a run on a whole copy.
     pub placement: String,
+    /// For a run of the tidy corpus, every planting of the copy of the head tree that it ran in
+    /// (ADR-20261204-1253, point 5), and for a `dylint` run, every UI case and probe planted for
+    /// it (ADR-20261216-0922), in the order they were planted; empty for other runs.
+    pub covers: Vec<Covered>,
     /// What ran: `file`, `tree`, `library` or `dylint`.
     pub mode: String,
     /// The exit code, or `None` if the program was killed by a signal.
@@ -152,11 +167,23 @@ impl Observations {
 /// One recorded run as a JSON object, the form [`run_from`] reads back.
 fn run_json(run: &Run) -> String {
     let exit = run.exit.map_or_else(|| "null".to_owned(), |code| code.to_string());
+    let covers: Vec<String> = run
+        .covers
+        .iter()
+        .map(|covered| {
+            format!(
+                "{{\"subject\":{},\"placement\":{}}}",
+                json::quote(&covered.subject),
+                json::quote(&covered.placement)
+            )
+        })
+        .collect();
     format!(
-        "{{\"subject\":{},\"placement\":{},\"mode\":{},\"exit\":{exit},\
+        "{{\"subject\":{},\"placement\":{},\"covers\":[{}],\"mode\":{},\"exit\":{exit},\
          \"stdout\":{},\"stderr\":{}}}",
         json::quote(&run.subject),
         json::quote(&run.placement),
+        covers.join(","),
         json::quote(&run.mode),
         json::quote(&run.stdout),
         json::quote(&run.stderr)
@@ -193,9 +220,21 @@ fn run_from(value: &Value) -> Result<Run, String> {
         }
         _ => return Err("a run has no `exit`".to_owned()),
     };
+    let covers = value
+        .get("covers")
+        .and_then(Value::as_array)
+        .ok_or("a run has no `covers`")?
+        .iter()
+        .map(|covered| {
+            let (subject, placement) =
+                (text_of(covered, "subject")?, text_of(covered, "placement")?);
+            Ok(Covered { subject, placement })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     Ok(Run {
         subject: text_of(value, "subject")?,
         placement: text_of(value, "placement")?,
+        covers,
         mode: text_of(value, "mode")?,
         exit,
         stdout: text_of(value, "stdout")?,
@@ -253,7 +292,7 @@ pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
 mod tests {
     use std::path::Path;
 
-    use super::{Observations, Run, Step, corpus_fingerprint};
+    use super::{Covered, Observations, Run, Step, corpus_fingerprint};
     use crate::dylint::{self, FNV_OFFSET};
     use crate::tidy::scratch::Scratch;
 
@@ -261,6 +300,10 @@ mod tests {
         Run {
             subject: "xtask/fixtures/tidy/a.fires.fixture".to_owned(),
             placement: "crates/a/src/r1.rs".to_owned(),
+            covers: vec![Covered {
+                subject: "xtask/fixtures/tidy/a.fires.fixture".to_owned(),
+                placement: "crates/a/src/r1.rs".to_owned(),
+            }],
             mode: "file".to_owned(),
             exit,
             stdout: "line \"one\"\n".to_owned(),
@@ -296,10 +339,12 @@ mod tests {
         assert!(Observations::from_json("{}").is_err());
         assert!(
             Observations::from_json(
-                &observations.to_json().replace("\"format\":\"4\"", "\"format\":\"3\"")
+                &observations.to_json().replace("\"format\":\"6\"", "\"format\":\"5\"")
             )
             .is_err()
         );
+        let uncovered = observations.to_json().replace("\"covers\":[", "\"cover\":[");
+        assert!(Observations::from_json(&uncovered).unwrap_err().contains("covers"));
         let broken = observations.to_json().replace("\"exit\":2", "\"exit\":\"2\"");
         assert!(Observations::from_json(&broken).unwrap_err().contains("exit"));
         let unknown = observations.to_json().replace("\"lint library\"", "\"nothing\"");

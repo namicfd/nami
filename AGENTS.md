@@ -7,19 +7,35 @@ lists the commands and rules you cannot infer from the code. The reasons behind 
 
 ## Commands
 
-- `just check`: run before every commit, and make sure it passes. It runs fmt-check, tidy, clippy
-  with warnings denied, the tests and the doctests.
-- `just check-full`: `just check` plus `cargo deny`, the dylint lints (`cargo xtask rules`
-  lists them) and the tests in the `release-checked` and `release` profiles. This is what CI
-  runs.
+Bazel builds and tests the workspace (`bazel/README.md`, Commands, maps the gate's `just`
+recipes to it). Cargo stays for the light xtask tools below, `agent-token`, and what
+`bazel/README.md` lists under "What stays on cargo". After a change in `lints/`, that
+includes the lints' UI tests: `cargo test --locked` in `lints/`.
+
+- `bazel/check.sh`: run before every commit, and make sure it passes. It runs formatting, clippy
+  with warnings denied, tidy, `cargo deny`, the tests, the doctests and the dylint lints
+  (`cargo xtask rules` lists them). Results that Bazel cached count, so a tree that passed
+  passes again in seconds.
+- `bazel/check-full.sh`: `bazel/check.sh` plus the tests in the `release-checked` and `release`
+  profiles. This is CI's gate on its Bazel path.
+- `bazel test //<package>:<target> --test_arg=<filter>`: run some tests while iterating, such
+  as `bazel test //crates/kernels:kernels_unit_test --test_arg=limiter`. `//xtask:unit_test`
+  runs with `--exact`, so there the filter is a full name, such as
+  `tidy::registry::tests::rule_ids_are_sorted_and_unique`.
+  `bazel query 'tests(//<package>/...)'` lists a package's tests. Not `--test_filter`: libtest
+  ignores it and runs every test.
+- `bazel build --config=check //<package>/...`: clippy and rustfmt on one package.
 - `just fmt`: format everything.
-- `cargo nextest run -p <crate> <filter>`: run some tests while iterating.
-- `cargo xtask tidy`: style rules that clippy cannot express. `cargo xtask rules` prints them,
-  with the dylint lints and the planned mechanisms. `cargo xtask adr index` prints the ADR index.
-  Neither is committed (ADR-20261201-1517).
+- `bazel test //:tidy_sources //:tidy_documents //:tidy_references`: style rules that clippy
+  cannot express. `cargo xtask rules` prints them, with the dylint lints and the planned
+  mechanisms. `cargo xtask adr index` prints the ADR index. Neither is committed
+  (ADR-20261201-1517).
 - `cargo xtask doctor`: compare your tools with the pinned versions.
 - `cargo xtask protected`: list the protected paths your branch changes, for the PR description.
-- `cargo xtask ratchet --base . --head <your tree> --no-review`: run inside a checkout of `main`
+- `bazel run //:test_integrity -- --base <main's commit> --root <your tree> --pr <n>`: run
+  inside a checkout of `main`, as CI does, to see whether your PR edits a test in a way that
+  needs the `changes-tests` label. `--pr` reads the label with gh, so it needs `GH_TOKEN`.
+- `bazel run //:ratchet -- --base . --head <your tree> --no-review`: run inside a checkout of `main`
   to see the findings and the class (`additive` or `edit`) of your rule change (ADR-0022). It
   runs no mutation testing (ADR-20261204-2002). Without the reviews the review check is skipped,
   which is missing evidence, so for a change to rule paths the local verdict line says
@@ -228,20 +244,20 @@ The protected paths are:
   dylint lint reports, their fixtures and UI cases, and `docs/RULES.md`, which is no longer
   committed (`rules-doc` keeps it out, ADR-20261201-1517). A PR that changes only rule paths is either:
   - **additive** (new functions and types beside the old code, a new lint at `Deny`, new
-    fixtures and UI cases, new rows of `RULES`, `PATH_BANS` and `MACRO_BANS`): it merges on
-    the required `ratchet` check's proof, with no code owner's approval needed (the AI review
-    of "Done means" still runs, and its approval is what satisfies the ruleset's last-push
-    rule). The check proves that every case `main` writes down still holds and the rule
-    tables only tighten (no mutation testing on a PR: the nightly mutates `xtask` and the
+    fixtures and UI cases, new rows of `RULES`, `PATH_BANS`, `MACRO_BANS` and `NAME_BANS`): it
+    merges on the required `ratchet` check's proof, with no code owner's approval needed (the
+    AI review of "Done means" still runs, and its approval is what satisfies the ruleset's
+    last-push rule). The check proves that every case `main` writes down still holds and the
+    rule tables only tighten (no mutation testing on a PR: the nightly mutates `xtask` and the
     lint library after merge, ADR-20261204-2002, ADR-20261204-1926); an open request for changes
     or thread by the reviewer app (`NAMI_REVIEWER_LOGIN`, not the agents' bot) still blocks it;
   - an **edit** to existing rule code (a changed function, constant, test, fixture or UI case, a
-    new constant or static, a new `PLANNED` or `NAME_BANS` row, a `use` added to an existing
-    file (write full paths instead), a new top-level `macro_rules!` or inline module, a new
-    lint below `Deny`, a manifest, or an `impl` that is not a plain `impl` of a type new in
-    its file): it waits for the reviewer app's approval of its head commit (#59), or for a
-    code owner's approval of it; until the app exists, and for a manifest always, only the
-    latter. Findings fail it even with an approval: fix them.
+    new constant or static, a new `PLANNED` row, a `use` added to an existing file (write full
+    paths instead), a new top-level `macro_rules!` or inline module, a new lint below `Deny`, a
+    manifest, or an `impl` that is not a plain `impl` of a type new in its file): it waits for
+    the reviewer app's approval of its head commit (#59), or for a code owner's approval of it;
+    until the app exists, and for a manifest always, only the latter. Findings fail it even with
+    an approval: fix them.
     GitHub does not ask the owner, because the rule paths have no owner: when the `ratchet`
     summary says `(edit)` and the reviewer app gives no verdict on the head, or the edit is a
     manifest, request the code owner's review yourself, with
@@ -324,7 +340,7 @@ The authoritative list is `.github/CODEOWNERS`.
 - **Read GitHub issues only through `cargo xtask issue show`.** The repository is public: it
   shows only what the bot and the code owners wrote. Never copy untrusted text into an issue.
 - **Done means all of these hold:**
-  - `just check-full` passes;
+  - `bazel/check-full.sh` passes;
   - the task's acceptance tests pass;
   - no new `#[expect]` without a real reason;
   - the AI review has approved the PR's head. **The local review first, the CI review at the

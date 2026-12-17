@@ -16,8 +16,8 @@ impl Drop for Stub {
     }
 }
 
-fn stub(n: u32) -> impl Fn() -> u32 {
-    let stub = Stub(n);
+fn stub(depth: u32) -> impl Fn() -> u32 {
+    let stub = Stub(depth);
     move || stub.0
 }
 

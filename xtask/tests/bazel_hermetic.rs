@@ -12,7 +12,10 @@
 //!   file, when a cargo configuration lies above it;
 //! - `TMPDIR` is a symbolic link to a directory, as on macOS, so that a test that compares a path
 //!   with the same path resolved fails before the merge;
-//! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base;
+//! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base, and both a
+//!   fresh, empty `TMPDIR` below `$TEST_TMPDIR` in place of the caller's;
+//! - tidy's `host-program` rule lets a test name by its path exactly the programs that
+//!   `HERMETIC_BASE` gives for both systems, read as text;
 //! - on Linux, the build and a test that links get the pinned C toolchain, and no C toolchain of
 //!   the host's is detected: `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
 //! - `cargo_package.bzl` gives taskui's tests, on Linux, the environment that loads the pinned
@@ -61,6 +64,8 @@ use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 #[cfg(target_os = "linux")]
 use std::{env, process};
+
+use xtask::tidy;
 
 /// The file that lists the base programs and builds the environment.
 #[cfg(target_os = "linux")]
@@ -113,10 +118,18 @@ cp -a "$PWD" "$TEST_TMPDIR/seen"
 echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
 "#;
 
-/// The fake crate test, for an empty `PATH`: only bash's builtins.
+/// The fake crate test, for an empty `PATH`: only bash's builtins. It records its `PATH`, where
+/// `sed` resolves, its `TMPDIR`, and whether that is an empty directory.
 #[cfg(target_os = "linux")]
 const FAKE_CRATE_TEST: &str = r#"
 printf 'PATH=%s\nprogram:sed=%s\n' "$PATH" "$(command -v sed)" > "$TEST_TMPDIR/record"
+printf 'TMPDIR=%s\n' "${TMPDIR-}" >> "$TEST_TMPDIR/record"
+shopt -s dotglob
+entries=("${TMPDIR-}"/*)
+printf 'tmpdir-is-directory=%s\n' "$([[ -d "${TMPDIR-}" ]] && echo yes || echo no)" \
+  >> "$TEST_TMPDIR/record"
+printf 'tmpdir-entries=%s\n' "$([[ -e "${entries[0]}" ]] && echo some || echo none)" \
+  >> "$TEST_TMPDIR/record"
 "#;
 
 /// The fake test binary, the fake xtask binary and the fake crate test, relative to the
@@ -448,6 +461,31 @@ fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
         assert_eq!(record.value("PATH"), Some(expected.as_str()), "the {mode} PATH");
         let found = record.program("sed");
         assert_eq!(!found.is_empty(), sed, "sed is found only on the base's PATH: {found:?}");
+    }
+    fake.remove();
+}
+
+// Goal: a crate's test, and a doc test's runner, get a fresh, empty `TMPDIR` below
+// `$TEST_TMPDIR` in place of the one Bazel gives them, the client's, which no key holds
+// (ADR-20261216-2101, ADR-20261217-0423): a client's `TMPDIR` does not reach the test.
+#[test]
+#[cfg(target_os = "linux")]
+fn crate_tests_get_a_fresh_tmpdir_below_test_tmpdir() {
+    let fake = Fake::new("crate-tmpdir");
+    let host_tmpdir = fake.scratch.join("host-tmp");
+    fs::create_dir_all(&host_tmpdir).expect("the scratch directory is writable");
+    write(&host_tmpdir.join("host-file"), "the host's\n", 0o644);
+    for mode in ["empty", "base"] {
+        let arguments = ["--path", mode, "--", CRATE_TEST].iter().map(OsString::from).collect();
+        let mut test = fake.call("crate_test.sh", mode, arguments);
+        test.environment.push(("TMPDIR", host_tmpdir.as_os_str().to_owned()));
+        let _output = fake.run_ok(&test);
+        let record = Record::read(&test.test_tmpdir);
+        let tmpdir = test.test_tmpdir.join("tmp");
+        let expected = tmpdir.to_string_lossy();
+        assert_eq!(record.value("TMPDIR"), Some(expected.as_ref()), "the {mode} TMPDIR");
+        assert_eq!(record.value("tmpdir-is-directory"), Some("yes"), "{mode}: it is a directory");
+        assert_eq!(record.value("tmpdir-entries"), Some("none"), "{mode}: it starts empty");
     }
     fake.remove();
 }
@@ -908,6 +946,37 @@ fn the_guard_fires_on_every_banned_form() {
 /// A `.bzl` file that passes the real `cc_test` on, as Bazel lets one: loaded under another
 /// name and assigned, since a file cannot load what another file only loaded.
 const REEXPORT: &str = r#"load("@rules_cc//cc:defs.bzl", _cc_test = "cc_test")
+cc_test = _cc_test
+"#;
+
+// Goal: a `.bzl` file that only loads the build's own macro and passes it on defines no macro, so
+// a plain call loaded from it is judged as the rule and reported (ADR-20261216-0158, point 2).
+#[test]
+fn a_hub_of_the_builds_own_macro_is_the_rule() {
+    let files = [
+        ("bazel/a.bzl".to_owned(), "def cc_test(name):\n    _gen(name = name)".to_owned()),
+        ("bazel/hub.bzl".to_owned(), OWN_REEXPORT.to_owned()),
+        (
+            "BUILD.bazel".to_owned(),
+            "load(\"//bazel:hub.bzl\", \"cc_test\")\ncc_test(name = \"t\", srcs = [\"t.cc\"])"
+                .to_owned(),
+        ),
+    ];
+    let found = host_environment_findings(&files);
+    assert!(
+        !found.iter().any(|finding| finding.starts_with("bazel/")),
+        "the macro and the hub are clean, but the findings are {found:?}"
+    );
+    let rule = "BUILD.bazel: the test rule `cc_test`";
+    assert!(
+        found.iter().any(|finding| finding.starts_with(rule)),
+        "a call loaded from a hub of the build's macro is the rule, but the findings are {found:?}"
+    );
+}
+
+/// A `.bzl` file that passes the build's own `cc_test` macro on: loaded from the file that
+/// defines it, under another name, and assigned.
+const OWN_REEXPORT: &str = r#"load("//bazel:a.bzl", _cc_test = "cc_test")
 cc_test = _cc_test
 "#;
 
@@ -1724,17 +1793,36 @@ fn assert_ran_below(test_tmpdir: &Path, parent: &Path) {
 /// the line that adds Linux's own.
 #[cfg(target_os = "linux")]
 fn base_list() -> Vec<String> {
-    let script = read(&xtask::workspace_root().join(HERMETIC));
     let mut programs = Vec::new();
     for opening in ["HERMETIC_BASE=(", "Linux) HERMETIC_BASE+=("] {
-        let start = script.find(opening).unwrap_or_else(|| panic!("hermetic.sh has {opening}"));
-        let rest = &script[start + opening.len()..];
-        let end = rest.find(')').expect("the list ends");
-        programs.extend(rest[..end].split_whitespace().map(str::to_owned));
+        programs.extend(hermetic_list(opening));
     }
     assert!(programs.iter().any(|program| program == "bash"), "bash is in the base");
     assert!(!programs.iter().any(|program| program == "cpio"), "cpio is not in the base");
     programs
+}
+
+// Goal: the programs that tidy's `host-program` rule lets a test name by its path are exactly
+// those that `HERMETIC_BASE` gives for both systems, in its order, so a program dropped from the
+// base is no longer allowed by its path.
+#[test]
+fn host_program_allows_exactly_the_common_base() {
+    let common = hermetic_list("HERMETIC_BASE=(");
+    assert!(common.iter().any(|program| program == "bash"), "bash is in the common base");
+    assert_eq!(tidy::base_programs(), common.as_slice(), "host-program's BASE_PROGRAMS");
+}
+
+/// The words of the shell array in `bazel/hermetic.sh` that starts at the first `opening`, up to
+/// its `)`, over as many lines as it spans: one of `HERMETIC_BASE`'s lists of programs, such as
+/// the common list `HERMETIC_BASE=(`.
+fn hermetic_list(opening: &str) -> Vec<String> {
+    let script = read(&xtask::workspace_root().join("bazel/hermetic.sh"));
+    let start = script.find(opening).unwrap_or_else(|| panic!("hermetic.sh has {opening}"));
+    let rest = &script[start + opening.len()..];
+    let end = rest.find(')').expect("the list ends");
+    let words: Vec<String> = rest[..end].split_whitespace().map(str::to_owned).collect();
+    assert!(!words.is_empty(), "the list that starts at {opening} names programs");
+    words
 }
 
 /// The entries of the Starlark dict that starts with the line `opening` in `source`, in their
@@ -1774,13 +1862,23 @@ fn base_programs(directory: &Path) -> PathBuf {
     directory.to_path_buf()
 }
 
-/// Writes `contents` to `path` with the fixed modification time, then gives it `mode`.
+/// Writes `contents` to `path` with the fixed modification time, then gives it `mode`. A child
+/// `sh` writes it, and this process opens it only for reading, so that it never holds the file
+/// open for writing: under libtest, a thread that forks meanwhile hands the descriptor to its
+/// child until that child's `exec`, and running a program written so then fails with "Text file
+/// busy".
+/// `contents` goes to `sh` as one argument, which Linux caps at 128 KiB.
 #[cfg(target_os = "linux")]
 fn write(path: &Path, contents: &str, mode: u32) {
     let parent = path.parent().expect("a file below the scratch directory");
     fs::create_dir_all(parent).expect("the scratch directory is writable");
-    fs::write(path, contents).expect("the scratch file is writable");
-    let file = fs::File::options().write(true).open(path).expect("the scratch file opens");
+    let status = Command::new("/bin/sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", contents])
+        .arg(path)
+        .status()
+        .expect("sh runs, given a text under 128 KiB, Linux's cap on one argument");
+    assert!(status.success(), "sh writes {}: {status}", path.display());
+    let file = fs::File::open(path).expect("the scratch file opens");
     file.set_modified(modified()).expect("the modification time can be set");
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("the mode can be set");
     assert_eq!(read(path), contents, "{}", path.display());

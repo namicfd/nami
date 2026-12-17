@@ -1,5 +1,6 @@
 //! Test support: a scratch tree on disk that is removed when the test ends.
 
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, fs, process};
@@ -42,6 +43,28 @@ impl Scratch {
         let parent = path.parent().expect("a file inside the scratch tree has a parent");
         fs::create_dir_all(parent).expect("the scratch tree is writable");
         fs::write(&path, text).expect("the scratch tree is writable");
+    }
+
+    /// Writes the program `text` to `relative`, executable, and returns its path. A child `sh`
+    /// writes it, so that this process never holds the file open for writing: under libtest,
+    /// which runs the tests as threads of one process, a thread that forks while this process
+    /// holds it open hands the descriptor to its child until that child's `exec`, and running
+    /// the program meanwhile fails with "Text file busy".
+    /// The text goes to `sh` as one argument, which Linux caps at 128 KiB.
+    pub(crate) fn write_program(&self, relative: &str, text: &str) -> PathBuf {
+        let path = self.root.join(relative);
+        let parent = path.parent().expect("a file inside the scratch tree has a parent");
+        fs::create_dir_all(parent).expect("the scratch tree is writable");
+        let status = process::Command::new("/bin/sh")
+            .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", text])
+            .arg(&path)
+            .status()
+            .expect("sh runs, given a text under 128 KiB, Linux's cap on one argument");
+        assert!(status.success(), "sh writes the program {}: {status}", path.display());
+        assert!(path.is_file(), "the program is written: {}", path.display());
+        // By path: this opens no descriptor.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("it is ours");
+        path
     }
 }
 

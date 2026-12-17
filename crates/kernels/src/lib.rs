@@ -10,6 +10,7 @@
 pub mod advection;
 pub mod coordinates;
 pub mod integrator;
+pub mod limiter;
 pub mod math;
 pub mod reconstruct;
 pub mod reduce;

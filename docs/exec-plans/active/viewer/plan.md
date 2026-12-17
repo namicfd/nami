@@ -1,0 +1,401 @@
+# Plan: the viewer, phase V1 (1D)
+
+## Goal
+
+Build phase V1 of the viewer that ADR-20261217-0004 decides, in `apps/`, as ADR-20261217-0002
+allows:
+
+- `apps/viewer-core`, with no GUI: runs and outputs read through `ndf`, requests answered by
+  typed arrays, producers of exact solutions, plot scenes and their SVG;
+- `apps/viewer`, the gpui app: it paints scenes, handles input, and renders any state to PNG
+  headlessly for agents and tests.
+
+V1's views (point 10): a profile with a time slider and overlaid runs drawn as steps; the
+difference against an exact solution or another run, with L1, L2 and L∞ norms; convergence,
+error against N with the fitted order; scalars over time; the space-time diagram u(x, t); and
+SVG export of any of them.
+
+The outputs plan (`docs/exec-plans/active/outputs/plan.md`) builds `ndf` and the solver's
+outputs.
+
+**Out of scope:** phases V2 to V5 (Later plans, below); derivations of fields (point 4, step 2),
+since advection has none; several workers.
+
+## Order
+
+- **M1 keeps priority.** `viewer-scaffold` waits for `m1-reference-exact` (plan `m1-burgers`),
+  since both write in `docs/design`, and `reference-exact-public` for `m1-reference-contract`,
+  which owns `crates/reference/src/advection.rs`.
+- **The viewer follows the outputs plan's first task.** `viewer-scaffold` waits for `ndf-crate`
+  (outputs plan), because both edit `Cargo.lock`, `MODULE.bazel` and its lock, the root
+  `BUILD.bazel`, `xtask/tests/crate_graph.rs`, `.github/CODEOWNERS` and
+  `xtask/src/pull_request.rs`. That way the product's path never waits on this plan's policy
+  approvals, and the scaffold can add `ndf` to `viewer-core`. `ndf-crate` waits for
+  `rustdoc-gate`, so the apps exist only after `rustdoc-gate`'s doc and `cross-ref` checks,
+  which then cover them from the start. `viewer-headless` also waits for `rustdoc-gate`, which
+  owns the tidy file its exception row goes in, and `viewer-shell` and `scalars-view` wait for
+  `viewer-headless`.
+- **What reads outputs waits for `ndf-container`** (outputs plan), and so for `rustdoc-gate`:
+  `run-model`, `producer-advection` and all that follows them. `reference-exact-public` is in
+  `crates/` and waits for `rustdoc-gate` too, as does `convergence-view`, which adds a
+  logarithm to `kernels::math`.
+- **The views are one line in `apps/viewer/src`**, because each adds its view to the app's state
+  and its actions (`app.rs`, `script.rs`). Their computations in `viewer-core` are separate
+  files, so the core parts of `run-model`, `heatmap` and `producer-advection` run beside it.
+- **`viewer-scaffold` comes before `lints-nightly-port`** (tracking-view), because both edit
+  `xtask/src/dylint.rs`. The port also owns `apps/viewer/src` and `apps/viewer/tests`, to fix
+  the lints' firings there, so it waits for `space-time-view`, the last task of this plan that
+  owns them.
+
+```
+ndf-crate → viewer-scaffold → plot-scene → heatmap ──────────────────────→ space-time-view
+viewer-scaffold, rustdoc-gate → viewer-headless
+viewer-headless, plot-scene → viewer-shell → scalars-view → profile-view
+test-binaries → profile-view
+viewer-scaffold, ndf-container → run-model → profile-view
+rustdoc-gate → reference-exact-public → producer-advection
+viewer-scaffold, ndf-container → producer-advection
+profile-view, producer-advection → compare-view → convergence-view → space-time-view
+```
+
+**Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `bazel/`,
+`xtask/`, `.github/`, a policy ADR), `viewer-headless` (a policy ADR, `xtask/`, `.github/`) and
+`reference-exact-public` (`crates/reference/`). The rest merge on
+review, except a task that adds or changes a stored expectation under
+`apps/viewer/tests/golden/` or `apps/viewer-core/tests/golden/`, which the scaffold makes
+code-owned (ADR-20261217-0002, point 5): `profile-view` adds the first golden PNG and waits for
+the code owner. **No task is `changes-results`:** none changes the solver, and
+`convergence-view`'s new `kernels::math` wrapper is used by no kernel.
+
+## Rules for every task
+
+- **Dependencies:** an app depends on gpui, `image`, `anyhow`, `task-model`, `base`,
+  `kernels`, `ndf` and `reference`, and `viewer` on `viewer-core`; on nothing else, and never on
+  `solver` (ADR-20261217-0002, points 1 and 2). `viewer-core` never depends on gpui, so it
+  builds on a cluster with the pinned toolchain alone.
+- **Math and sums** go through `kernels::math` and `kernels::reduce` (ADR-0005). A task that
+  needs a function `kernels::math` lacks adds the wrapper there, in its owner paths. A sum takes
+  each block's partial with `kernels::reduce::sum_compensated`, then sums the partials in the
+  tree's order with `sum_compensated` again: the grouping follows the mesh's blocks, so an
+  answer is bitwise the same however those blocks are split among workers (ADR-20261217-0004,
+  point 2). It is not the same for another mesh: a compensated sum regrouped can round
+  differently (`[1e16, 1, -1e16, 1]` sums to 2 as one block and to 0 as two). V1 has one
+  worker, so the test across workers waits for the phase that adds them (point 2's
+  Enforcement); V1's tests check the grouping itself.
+- **Plain values.** The core's API is requests and answers (point 2): a request names a run, an
+  output, a time, a variable and a view with the samples it needs; the answer is a typed array
+  with its coordinates and the precision it came from. Each answer is a map over the blocks it
+  touches, then a combine. Every answer writes as JSON with a hash of its data (point 7).
+- **Tests assert numbers and the structure of scenes in their code** (point 7). Stored
+  snapshots of scenes, SVG text and images are few, compare bit for bit, and live in
+  `apps/viewer-core/tests/golden/`; golden PNGs are few, per platform, with a tolerance, in
+  `apps/viewer/tests/golden/`. Both are code-owned, so a task that needs one says so. The
+  render tests run on Linux in `gate (tests)` with Mesa's lavapipe. On macOS they are compiled
+  out, as taskui's are: gpui's Metal renderer works only on the main thread. There the
+  workflow that is not a required check runs the other tests and a render through the app's
+  binary (ADR-20261217-0004, Enforcement, point 7).
+- **Every new view and request names its test** in its task section (Enforcement).
+- TigerStyle applies in full: assertions, functions of at most 70 lines, `u32` newtypes from
+  `base` where the core indexes cells. Floats are `f64` in the core; a value read as `f32` is
+  labelled as such in the answer.
+
+## Tasks
+
+### viewer-scaffold
+
+Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
+
+- `apps/viewer-core/Cargo.toml` (`anyhow`, `image`, `base`, `kernels`, `reference`, `ndf` and
+  `task-model`, for its JSON parser, also in its `BUILD.bazel`'s `workspace_deps`) and
+  `apps/viewer/Cargo.toml` (gpui at taskui's pinned revision, with taskui's features;
+  `gpui_platform` at the same revision, with taskui's features, for `viewer-headless`'s headless
+  platform and renderer; Linux-only `gpui_wgpu`; `image`, `anyhow`, `viewer-core`, and `task-model`
+  for the JSON of `viewer-shell`'s agent interface, also in its `BUILD.bazel`'s `workspace_deps`, as
+  taskui has it); a `BUILD.bazel` each, one `cargo_package` call; `Cargo.lock`; `MODULE.bazel`'s
+  `WORKSPACE_MANIFESTS` and its lock.
+- **Module lists,** so that later tasks never touch `lib.rs` or `main.rs`'s list. `viewer-core`:
+  `scene`, `axes`, `svg`, `colormap`, `raster`, `scalars`, `run`, `request`, `field`,
+  `producer`, `compare`, `convergence`, `spacetime`. `viewer`: `app`, `headless`, `paint`,
+  `script`, `snapshot`, `export`, `views` (with `profile`, `scalars`, `compare`, `convergence`,
+  `spacetime`). Each module starts with its doc, which says what it will hold and which ADR
+  point it implements.
+- **No headless render yet.** Rendering needs gpui's text system as an
+  `Arc<dyn PlatformTextSystem>`, which tidy's `kernel-indirection` allows only through
+  taskui's row of `INDIRECTION_EXCEPTIONS`. That is `viewer-headless`'s, below. The scaffold's
+  `headless` module holds only its doc.
+- **Bazel:** `bazel/cargo_package.bzl` gives `viewer`'s tests the lavapipe and fonts
+  environment that it gives taskui's (today it tests `name != "taskui"`).
+  `xtask::bazel_hermetic::taskui_tests_get_only_the_pinned_driver_and_fonts` pins that gate to
+  taskui alone, so it is rewritten as `the_gui_apps_tests_get_only_the_pinned_driver_and_fonts`,
+  for both apps and no other package; the PR asks for `changes-tests` for it too.
+- **Two done tasks' acceptance names change.** Both rewritten tests are acceptance tests of
+  done tasks: `the_lints_skip_only_taskui` of `taskui-scaffold` (tracking-view) and
+  `taskui_tests_get_only_the_pinned_driver_and_fonts` of `hermetic-taskui-lavapipe`
+  (hermetic-bazel). A name that kept saying "only taskui" would no longer be true, so the PR
+  renames them and points those two tasks' `acceptance` at the new names in the same commit,
+  leaving their `passes` as they are. Each new test checks all the old one did, for taskui,
+  and adds the viewer. The PR names both edits and why. The done sections of
+  `hermetic-bazel/plan.md` and `tracking-view/plan.md` keep the old names as history.
+- **Golden tests use a layout Bazel already models.** `cargo_package` refuses
+  `tests/<dir>/main.rs` (`UNMODELLED`; ADR-20261204-1031, Enforcement, point 1, kept by
+  ADR-20261206-1902), so the macro is not changed for it. Each app's comparison is the plain
+  integration test `tests/golden.rs`, one file with its tolerance constants, and its images
+  sit in `tests/golden/`. The package's `BUILD.bazel` lists each image in `cargo_package`'s
+  `data`, the form tidy's `build-file-form` allows, so the task that adds an image adds its
+  line there. ADR-20261217-0002, point 5, puts the comparing code, tolerance included, in
+  `tests/golden/` too, so the scaffold adds a policy ADR in `docs/design/` that amends point 5
+  and its Enforcement: the comparison and its tolerance live in `tests/golden.rs`, beside the
+  directory, and `CODEOWNERS` has a line for that file as well as for the directory. Nothing
+  becomes less owned, and the Bazel macro and its ADRs stay as they are. That is simpler than
+  the other route, an ADR amending ADR-20261204-1031 so that the macro models
+  `tests/<dir>/main.rs`, which would change the macro, its test and `bazel/README.md`.
+- **The doc-test gap.** Under Bazel a doc test gets none of the pinned driver
+  (ADR-20261207-0215), which `taskui_has_no_doc_example` guards for `apps/taskui/src`. The
+  scaffold adds `viewer_has_no_doc_example` beside it, in `xtask/tests/bazel_hermetic.rs`,
+  for `apps/viewer/src`.
+- **cargo deny** covers the new apps on both gate paths (ADR-0001): `deny.toml`'s `exclude`
+  gains `viewer` and `viewer-core`, so that `deny_excludes_exactly_the_apps`
+  (`xtask/tests/workflows.rs`) holds; `xtask/BUILD.bazel` gives that test the apps' manifests
+  as data; the root `BUILD.bazel` checks both apps' manifests against `apps/deny.toml`, as
+  `deny_apps` does taskui's, with their `crate_sources` metadata from `MODULE.bazel`.
+- **dylint** skips `viewer` by name (ADR-20261217-0002, point 4): `SKIPPED` in
+  `xtask/src/dylint.rs` gains it, and `the_lints_skip_only_taskui`, which pins the list and
+  takes `viewer` as its linted app, is rewritten as `the_lints_skip_only_taskui_and_viewer`,
+  whose planted workspace takes another app as the linted one. The rewrite needs the
+  `changes-tests` label (ADR-0033, point 7); the PR asks for it and says why. The Bazel path
+  leaves out every app today (`-//apps/...` in `bazel/check.sh` and `bazel/check-full.sh`),
+  so `viewer-core` would go unlinted there: both scripts narrow it to `-//apps/taskui/...
+  -//apps/viewer/...`, and their comments say so. Then dylint covers `viewer-core` on both
+  paths, as ADR-20261217-0002, point 1, relies on.
+- **macOS** (ADR-20261217-0004, Enforcement, point 7): `.github/workflows/taskui.yml` gains a
+  `viewer (macos)` job beside `taskui (macos)`, and its `paths` widen to the crates the viewer
+  builds from: `crates/ndf/**`, `crates/kernels/**`, `crates/reference/**` and
+  `crates/base/**`. A workflow of the viewer's own would do as well; extending the existing
+  one is less to keep. Renaming the file for all gpui apps would edit
+  `xtask/tests/workflows.rs`, which `rustdoc-gate` and `determinism-matrix` own, so it waits for
+  #985 after them, which also adds a test that pins the job and its render step.
+- **`.github/CODEOWNERS`** gains `/apps/viewer/tests/golden/`, `/apps/viewer/tests/golden.rs`,
+  `/apps/viewer-core/tests/golden/` and `/apps/viewer-core/tests/golden.rs`, each for
+  `@cxkoda` (ADR-20261217-0002, point 5), and
+  `xtask/src/pull_request.rs`'s `real_codeowners_protects_the_documented_paths` gains a file
+  in each, so that a lost line fails a test.
+- **`bazel/README.md`** stays true: `//:deny_apps` checks all three apps, `viewer`'s tests get
+  the pinned driver and fonts too, and the dylint line and section leave out
+  `-//apps/taskui/... -//apps/viewer/...`.
+- **`xtask/tests/crate_graph.rs`** gains `no_app_depends_on_solver`, in the shape of
+  `taskui_does_not_depend_on_xtask`: no app under `apps/` reaches `solver`, directly or through
+  another crate. It passes today, so its twin `an_app_that_reaches_solver_is_found` checks the
+  same walk on planted metadata, as `an_app_that_reaches_xtask_is_found` backs the xtask check.
+
+Protected: everything but `apps/viewer*/src`, the package BUILD files and the two done tasks'
+`tasks.json` files: the manifests, `Cargo.lock`, `MODULE.bazel` and its lock, `deny.toml`, the
+root `BUILD.bazel`, `bazel/` (its README included), `xtask/`, `.github/` and the policy ADR in
+`docs/design/`. List them in the PR.
+
+### plot-scene
+
+A plot is a scene (point 5): polylines, markers, rectangles, raster images and text with an
+anchor and a font, in a frame with data and pixel coordinates.
+
+- `axes`: linear axes, ticks at round numbers (1, 2, 5 × 10ᵏ), found with a bounded loop over
+  decades and `floor`, tick labels, a legend. A range of one value is widened by a stated rule.
+- `scene`: a line plot and a step plot. A step plot draws each cell as a flat segment over its
+  extent, since values are cell averages.
+- `svg`: the SVG writer in plain Rust. Text is escaped, coordinates are written in a fixed
+  format so that the text is deterministic. Rasters come with `heatmap`. The expected SVG text
+  is written in the test's code, so the task needs no stored snapshot.
+
+Fonts: a scene names a font and a size; the SVG writer emits them, and the gpui painter measures
+them (`viewer-shell`). The scene's layout takes text widths from a measurer that the back end
+supplies, so the SVG and the window lay out alike.
+
+### heatmap
+
+- `colormap`: constant tables (a perceptual sequential map and a diverging one), 256 entries
+  each, looked up by index. Each is tested on its own property: the sequential map is
+  monotone in lightness, the diverging one symmetric in lightness about its centre. Each table
+  stores its entries' CIE L* beside their colours, computed once offline, so no test needs the
+  `powf` or `cbrt` that `clippy.toml` bans outside `kernels::math`.
+- `raster`: a 2D array of `f64` and a range give a raster of RGBA pixels, one per value. A value
+  outside the range is an error, not a clamp. NaN is a bug.
+- `svg` embeds a raster as a PNG (`image`) at the data's resolution, not the window's.
+
+### viewer-headless
+
+The viewer renders any state to PNG headlessly (ADR-20261217-0002, point 3), as taskui does.
+
+- **Its text system.** On Linux the headless platform lays text out but draws no glyphs, so
+  taskui renders through cosmic-text (`gpui_wgpu::CosmicTextSystem`), elsewhere through the
+  platform's own. Both are passed to `HeadlessAppContext::with_platform` as an
+  `Arc<dyn PlatformTextSystem>`. tidy's `kernel-indirection` bans `dyn` outside xtask, and
+  excuses it only in `apps/taskui/src/headless.rs`'s `text_system` (ADR-20261204-1111).
+  Writing the code so that the type is inferred and no `dyn` appears would be a route round
+  the check, so the plan does not take it.
+- **So the task proposes the exception openly:** a row of `INDIRECTION_EXCEPTIONS`
+  (`xtask/src/tidy/rust_source.rs`) for `apps/viewer/src/headless.rs`'s `text_system`, and a
+  policy ADR in `docs/design/` that amends ADR-20261204-1111 and says why. That loosens a rule,
+  so the maintainer decides by approving the PR or closing it (AGENTS.md, When a check fails).
+  `rust_source.rs` is `rustdoc-gate`'s until it merges, so the task waits for it. If the
+  maintainer refuses, the task is released and the plan changes.
+- `viewer::headless` renders a window with a fixed label to PNG. On Linux,
+  `a_fixed_label_renders_at_the_window_size` checks the size and that the label's pixels are
+  drawn; a render of one colour is an error. `main.rs` gains the command that renders a state
+  to a file, and `taskui.yml`'s `viewer (macos)` job runs it and uploads the PNG, exiting
+  non-zero on a failure or an image of one colour, as taskui's job does.
+
+Protected: `docs/design/`, `xtask/` and `.github/`; `rust_source.rs` is a rule path, so the
+change is a ratchet `edit`.
+
+### viewer-shell
+
+The app around scenes, the agent driver and SVG export.
+
+- `paint`: paints a scene with gpui (paths, quads, text, images from raw pixels), measuring text
+  with gpui's text system.
+- `script` and `snapshot`: the agent interface of ADR-20261201-2115, point 5, as taskui has it:
+  a script of actions, the state as JSON, a text snapshot, and a headless PNG of any state.
+- `export`: an action that writes the current scene as SVG through `viewer_core::svg`.
+- `app`: the state and the view switcher, with no view yet but a test scene.
+
+### scalars-view
+
+Scalars over time (point 10): the drift of each total relative to its first value, the time step
+and the activation counts, against the step or the time.
+
+- `viewer_core::scalars` reads a JSON Lines file with `task-model`'s JSON parser. It takes any
+  path, so it reads `diagnostics.jsonl` today and `<run>/<name>.jsonl` once `outputs-checkpoint`
+  merges, with no change. It ignores unknown keys (ADR-20261217-0003, point 8), and a malformed
+  line is an error that names its number.
+- `viewer::views::scalars` plots one series per total.
+
+### run-model
+
+Runs, outputs and the first request, the profile.
+
+- `run`: a run is a directory. It lists its outputs and their times through `ndf::listing`, and
+  `poll` lists it again, once a second when live (point 6), seeing only finished outputs: never
+  a `.partial` or `.old` directory.
+- `request`: a profile along the run's active axis (x, y or z, the one whose cell count is
+  above 1) of one variable at one time; a run with more than one active axis is refused by name
+  in V1. It takes the samples the view asks for, and it
+  maps over the blocks that the profile touches and concatenates their interior values. With
+  fewer samples than cells it returns the samples asked for, each the average of whole cells,
+  so that bytes grow with pixels, not cells. A sample's sum takes each block's partial with
+  `kernels::reduce::sum_compensated`, then sums the partials in the tree's order (point 2).
+  A sample inside one block is the same with one block or several, since profiles concatenate
+  exactly; a sample across a block boundary is the tree-order sum of the blocks' partials,
+  tested on data where that differs from one flat sum. Answers write as JSON with a hash
+  of their data.
+- `field`: the lookup order of point 4: a stored variable first; derivations (none for
+  advection); otherwise unavailable, naming the missing inputs.
+
+Tests write outputs with `ndf`'s writer, with one block and with several, so they need no
+solver.
+
+### profile-view
+
+The profile view: a time slider over the output times, several runs overlaid, each drawn as
+steps, one legend entry per run. It adds the first golden PNG, on Linux with lavapipe only, with a
+tolerance: the render tests are compiled out on macOS, as taskui's are, so macOS keeps no
+golden images. The comparison and its tolerance are the integration test
+`apps/viewer/tests/golden.rs`, the image is in `apps/viewer/tests/golden/`, and
+`apps/viewer/BUILD.bazel`'s `data` gains the image. All but the BUILD line is code-owned, so
+the task waits for the code owner.
+
+### reference-exact-public
+
+Make `reference::advection::exact_cell_averages` and its types `Profile` and `Shape` public
+(point 3), with docs that state every limit the function asserts, so that a caller can refuse
+bad input as an error before it reaches an assertion: a cell count that is a power of two from
+4 to 2²⁰; a shift of magnitude at most 1, not in (−1/(2N), 0); a rotation below the cell count;
+and a pulse that starts in [−1, 1), ends after it starts and at most at 1, and has a width of
+at most 1 and at least 8ε.
+
+- `Profile`'s fields `shape` and `rotation` become public too, so that another crate can build
+  one, and `Shape`'s variants are public with it.
+- `Shape`'s doc says today that it "is private to `reference`: a scheme receives only cell
+  averages, so it cannot evaluate the exact solution". That stops being true, so the doc is
+  rewritten: the viewer's producers evaluate it (ADR-20261217-0004, point 3), and a scheme
+  still receives only cell averages, since neither `kernels` nor `solver`'s library depends on
+  `reference` (`solver` uses it only in its tests).
+- Nothing else in `reference` changes, and no threshold.
+
+The test `crates/reference/tests/public_api.rs` builds a `Profile` and calls the function from
+outside the crate, so it fails to compile while any of them is private.
+
+Protected: `crates/reference/`.
+
+### producer-advection
+
+Producers (point 3) and the first one.
+
+- `accepts(definition)` reads the index's `[problem]`, `[problem.parameters]` and `[mesh]` and
+  refuses, naming the key or the limit: a parameter it does not cover, a value it cannot
+  reproduce, a domain other than [0, 1), and a cell count that is not a power of two from 4 to
+  2²⁰, and pulse bounds outside `reference`'s documented limits (it builds its `Profile` with
+  rotation 0, below any cell count it accepts). A problem's name alone selects nothing, and no
+  index makes it reach an assertion in `reference`.
+- `times()`: any time, or a list. `averages(variable, cells, time)` returns cell averages and
+  says whether they are exact or come from quadrature with a bound.
+- The advection producer covers `advection.speed`, `advection.profile`, `advection.pulse_start` and
+  `advection.pulse_end`, and `mesh.boundary`, periodic; it answers at any time, on the run's own
+  cells. Before it calls `reference::advection::exact_cell_averages` it reduces the shift a·t with
+  `rem_euclid(1.0)` into [0, 1]; a tiny negative shift gives exactly 1, which the function takes,
+  and it passes the run's cell count as the `base::index::CellCount` that the function takes, built
+  from `base` (point 3). Its averages equal `reference`'s bit for bit, tested at a time whose shift
+  passes one period and with a < 0.
+
+### compare-view
+
+The difference of two answers at one time: a run against a producer, or a run against another
+run on the same cells. A time that only one side has is refused (the viewer never interpolates in
+time). The norms L1, L2 and L∞ take each block's partial with
+`kernels::reduce::sum_compensated`, then sum the partials in the tree's order, with the square
+root from `kernels::math::sqrt`, so that the grouping follows the mesh's blocks (point 2). A
+test checks that the norms are the tree-order sum of the blocks' partials, on data where that
+differs from one flat sum. The view shows the difference and its norms.
+
+### convergence-view
+
+Error against N over runs of one problem at several resolutions, each against its producer at a time
+all have, with the order fitted by least squares on log error against log N. The logarithm comes
+from `kernels::math`, which has `sqrt`, `min` and `max` but no logarithm today: the task adds a
+`log` wrapper over `libm::log` there, with its test. Fewer than two resolutions, runs of different
+problems, and a run whose error is exactly 0 (whose logarithm the wrapper's domain assertion
+refuses) are refused, each naming the run or the count. It adds logarithmic axes to `axes`, ticked
+at powers of ten.
+
+### space-time-view
+
+The space-time diagram of a 1D run: one row per output time, in order, each the run's profile
+at the view's samples, drawn as a raster with a colourbar. A run that is not 1D is refused.
+
+## Later plans
+
+Each phase is its own plan, written when V1 is done (ADR-20261217-0004, point 10):
+
+- **V2, 2D:** slice heatmaps with a colourbar and a shared range; difference maps; line-outs;
+  block outlines; linked panels; in-plane vectors (arrows, streamlines, line integral
+  convolution); histograms and phase plots. Derivations of fields start with the first system
+  that has them (Euler, M2), with the tests of point 4:
+  - the lookup order;
+  - the pressure from `f32` Euler variables at M = 2, within its bound 2⁻²⁴(E + 3K + F)/e of
+    the `f64` one;
+  - each refusal, naming the cell and the fix (open a checkpoint): e ≤ 0, a bound past 1 %, a
+    subnormal input, and a zero denominator. A zero may be a value a cast rounded to zero, off
+    by at most 2⁻¹⁵⁰: a derivation linear in it carries that as an absolute error in its label,
+    such as 2⁻¹⁵⁰/ρ for a velocity.
+- **V3, the server:** `viewer-server` answers the same requests over stdin and stdout, started
+  through `ssh`; the viewer then always talks to a server, local or remote (point 8). Its first
+  task adds the test that the server serves a request over pipes (ADR-20261217-0002, point 6).
+- **V4, 3D MHD, after M7:** three orthogonal slices, projections (each pixel summed as point 2
+  sums cells), div B (always refused from `f32` faces), the MHD pressure's bound with F from
+  the faces' mean magnitudes, a zero face counted as 2⁻¹²⁶, tested with a cell whose field
+  reverses, a cell whose faces cancel in `f32`, and a cell with one zero face; field lines,
+  isosurfaces, CPU volume rendering. **Many workers wait for a policy ADR** on how workers
+  talk (ADR-20261217-0004, point 8; ADR-20261217-0002, point 6): ADR-0039's transport is a
+  nami crate that no app may depend on, and its rendezvous listens on a port. V4's plan gives
+  its many-worker task a dependency on the task that brings that ADR, and its test that an
+  answer other than a volume render is bitwise the same with one or several workers. Until then one
+  server reads the whole run.
+- **V5, a CLI:** plot specifications in; SVG or PNG, JSON numbers and data hashes out.

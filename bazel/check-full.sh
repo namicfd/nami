@@ -8,7 +8,8 @@
 #    tidy's three parts, cargo deny's two graphs, and every test and doctest;
 # 2. `just dylint`: the dylint library on the workspace's targets, on the nightly, and clippy
 #    on the dylint library and its test code (//lints:clippy), the part of `just clippy` that
-#    needs the nightly;
+#    needs the nightly, with the lints of its `[lints.clippy]` table on its UI cases
+#    (//lints:ui_clippy);
 # 3. `just test-checked`: every test again in the release-checked profile;
 # 4. `just test-release`: every test again in the release profile, debug assertions off
 #    (ADR-0004).
@@ -54,7 +55,7 @@ run() {
 
 run check "check and deny" test //... --config=check "$@"
 # taskui is left out, as `just dylint` leaves it out: gpui does not build on the nightly.
-run dylint "dylint" build --config=dylint "$@" -- //... -//apps/... //lints:clippy
+run dylint "dylint" build --config=dylint "$@" -- //... -//apps/... //lints:clippy //lints:ui_clippy
 run test-checked "test-checked" test //... --config=release-checked "$@"
 run test-release "test-release" test //... --config=release "$@"
 

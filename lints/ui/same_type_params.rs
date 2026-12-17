@@ -72,7 +72,7 @@ impl Count {
 }
 
 trait Window {
-    fn shift(&self, from: u32, to: u32) -> u32;
+    fn shift(&self, origin: u32, target: u32) -> u32;
 
     fn scaled(&self, numerator: u64, denominator: u64) -> u64 {
         numerator / denominator
@@ -154,8 +154,8 @@ impl Sub for Count {
 }
 
 impl Window for Count {
-    fn shift(&self, from: u32, to: u32) -> u32 {
-        self.0 + to - from
+    fn shift(&self, origin: u32, target: u32) -> u32 {
+        self.0 + target - origin
     }
 }
 

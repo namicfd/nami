@@ -17,7 +17,7 @@ use std::process::Command;
 use std::{env, fs, process};
 
 use xtask::ratchet;
-use xtask::ratchet::observations::Observations;
+use xtask::ratchet::observations::{Covered, Observations, Run};
 use xtask::ratchet::review::{
     AUTHOR_APP, Actor, Pull, REVIEWER_APP, Review, Reviews, Thread, ThreadPage,
 };
@@ -74,12 +74,20 @@ exit "$code"
 ///   check --all-targets` compiles an example without `--test`, it reports nothing in an example
 ///   from its first `#[test]` line on; a benchmark and an integration test are compiled with
 ///   `--test`. While `lints/src/no-tests` exists, it skips the integration tests, as a head whose
-///   `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does. Before
-///   that it runs the build script of each crate that has a `build.rs`, as `crates/solver`'s does:
-///   it asks git for the top level and the commit of the crate's checkout, and fails as cargo does
-///   on a failed build script unless the top level is the tree it runs in.
+///   `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does. Without
+///   `--keep-going`, or while `lints/src/no-keep-going` exists, as for a head whose `xtask dylint`
+///   drops the flag, it stops after the first file it reports on, as cargo starts no new target
+///   once one has failed, so a shared run lints every planting of its directory only with the flag
+///   (ADR-20261216-0922, point 5). Before that it runs the build script of each crate that has a
+///   `build.rs`, as `crates/solver`'s does: it asks git for the top level and the commit of the
+///   crate's checkout, and fails as cargo does on a failed build script unless the top level is the
+///   tree it runs in.
+/// - Both report nothing in a file that holds the line `// fake lint: nothing`, as the lints report
+///   nothing on a UI case that passes.
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
-///   `lints/src/exit-zero` exists.
+///   `lints/src/exit-zero` exists. While `lints/src/tests-exit-zero` exists, the second exits as if
+///   it had reported nothing in the integration tests, as a head whose `xtask dylint` checks them
+///   in a cargo call of their own and drops that call's status does.
 const FAKE_CARGO: &str = r#"#!/bin/sh
 pinned=""
 directory="$PWD"
@@ -131,6 +139,7 @@ if [ "$2" = --path ]; then
     message='"reason":"compiler-message","message":{"code":{"code":"nami_fake"},"level":"error"'
     for file in *.rs tests/*.rs; do
         [ -e "$file" ] || continue
+        grep -q -x -F '// fake lint: nothing' "$file" && continue
         # A case's target is named after its file; the probe, the only file in tests/, is not.
         name=${file##*/}
         name=${name%.rs}
@@ -163,20 +172,32 @@ if [ "$CARGO_TERM_COLOR" = always ]; then
 fi
 tests=crates/*/tests/*.rs
 [ -e lints/src/no-tests ] && tests=
+keep_going=no
+for argument in "$@"; do
+    [ "$argument" = --keep-going ] && keep_going=yes
+done
+[ -e lints/src/no-keep-going ] && keep_going=no
 reported=no
+failed=no
 for file in crates/*/examples/*.rs crates/*/benches/*.rs $tests; do
     [ -e "$file" ] || continue
+    grep -q -x -F '// fake lint: nothing' "$file" && continue
+    # Without `--keep-going`, cargo starts no new target once one has failed.
+    [ "$reported" = yes ] && [ "$keep_going" = no ] && break
     # An example is compiled without `--test`: from its first `#[test]` on, nothing is linted.
     first_test=$(grep -n -m 1 -F '#[test]' "$file" | cut -d: -f1)
     case "$file" in */benches/*|*/tests/*) first_test= ;; esac
+    counts=yes
+    case "$file" in */tests/*) [ -e lints/src/tests-exit-zero ] && counts=no ;; esac
     while IFS=: read -r line column; do
         [ -n "$first_test" ] && [ "$line" -ge "$first_test" ] && continue
         printf '%s\n  %s %s:%s:%s\n\n' "$header" "$arrow" "$file" "$line" "$column" >&2
         reported=yes
+        [ "$counts" = yes ] && failed=yes
     done < lints/src/fake-lint.txt
 done
 [ -e lints/src/exit-zero ] && exit 0
-[ "$reported" = yes ] && exit 101
+[ "$failed" = yes ] && exit 101
 exit 0
 "#;
 
@@ -251,8 +272,20 @@ fn write_odd(path: &Path, text: &str) -> bool {
     }
 }
 
+/// Writes the program `text` to `path`, executable, and returns the path. A child `sh` writes
+/// it, so that this process never holds the file open for writing: under libtest, a thread that
+/// forks meanwhile hands the descriptor to its child until that child's `exec`, and running the
+/// program then fails with "Text file busy".
+/// The text goes to `sh` as one argument, which Linux caps at 128 KiB.
 fn executable(path: &Path, text: &str) -> PathBuf {
-    fs::write(path, text).expect("writable");
+    let status = Command::new("/bin/sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", text])
+        .arg(path)
+        .status()
+        .expect("sh runs, given a text under 128 KiB, Linux's cap on one argument");
+    assert!(status.success(), "sh writes the program {}: {status}", path.display());
+    assert!(path.is_file(), "the program is written: {}", path.display());
+    // By path: this opens no descriptor.
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
     path.to_path_buf()
 }
@@ -980,6 +1013,158 @@ fn a_dylint_that_skips_integration_tests_fails_end_to_end() {
     let message = &verdict.findings[0].message;
     assert!(message.contains("the ratchet's probe, an integration test"), "{message}");
     assert!(message.contains("/tests/r"), "planted in a crate's tests/: {message}");
+}
+
+// Goal: the end to end check plants the base's two UI cases, both examples of the one crate,
+// together and runs the head's `xtask dylint` once on them, and once on the probe in the crate's
+// `tests/`, recording the plantings of each run (ADR-20261216-0922); the judge refuses records
+// that do not hold what the seed draws: a planting that no run holds or that two hold, a run that
+// holds a planting nobody drew, plantings of two directories or two at one path, and a run on
+// which no drawn planting is judged. A head whose `xtask dylint` drops `--keep-going` stops after
+// the first planting it reports on, and fails end to end on the other case.
+#[test]
+fn the_judge_checks_the_plantings_each_dylint_run_covers() {
+    let case = Case::new("dylint-covers");
+    let main = fs::read_to_string(case.base().join("lints/ui/main.rs")).expect("the base's case");
+    write(&case.base(), "lints/ui/again.rs", &main);
+    write(&case.base(), "lints/ui/again.stderr", &fake_stderr("again", &["2:5", "4:1"]));
+    write(&case.head(), "lints/ui/again.rs", &main);
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
+    let tools = case.tools(&HONEST, &APPROVED);
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    let verdict = judge(&case.base(), &case.head(), &observed, &tools).unwrap();
+    assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
+    let cases = vec!["lints/ui/again.rs", "lints/ui/main.rs"];
+    let held = [cases, vec!["xtask/src/dylint.rs"]];
+    assert_eq!(dylint_runs(&observed), held, "the examples together, then the probe");
+    let judged = |observations: &Observations| {
+        judge(&case.base(), &case.head(), observations, &tools).unwrap_err()
+    };
+    assert_dylint_runs_are_checked(&observed, &judged);
+    write(&case.head(), "lints/src/no-keep-going", "");
+    let stopped = check(&case.base(), &case.head(), &tools).unwrap();
+    let cut = found(&stopped);
+    // Which case is cut off depends on the order of their random names.
+    let one_case = |file: &str| {
+        cut.iter().all(|(check, place)| *check == Check::EndToEnd && place.starts_with(file))
+    };
+    assert_eq!(cut.len(), 2, "the two places of one case: {}", stopped.summary());
+    let either = one_case("lints/ui/again.rs") || one_case("lints/ui/main.rs");
+    assert!(either, "both places are of one case: {}", stopped.summary());
+}
+
+/// Asserts that the judge refuses `xtask dylint` runs that do not hold what the seed draws, in
+/// observations whose first such run holds `lints/ui/again.rs` first, and whose probe has a run
+/// of its own: a planting that no run holds, a run that holds plantings of two directories, a
+/// planting that two runs hold, a run on which no drawn planting is judged, a planting nobody
+/// drew, and two plantings at one path.
+fn assert_dylint_runs_are_checked(
+    observed: &Observations,
+    judged: &dyn Fn(&Observations) -> String,
+) {
+    let shared = |run: &Run| run.mode == "dylint";
+    let uncovered = tampered(observed, shared, |copy, index| {
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        let _gone = run.covers.remove(0);
+    });
+    let error = judged(&uncovered);
+    assert!(error.contains("no `xtask dylint` run of lints/ui/again.rs at"), "{error}");
+    assert!(error.contains("which the seed draws"), "{error}");
+    let mixed = tampered(observed, shared, |copy, index| {
+        let probe_subject = "xtask/src/dylint.rs";
+        let of_probe =
+            |run: &Run| run.covers.iter().any(|covered| covered.subject == probe_subject);
+        let probe = copy.runs.iter().position(of_probe).expect("the probe's run");
+        assert!(index < probe, "the examples' run comes before the probe's");
+        let moved = copy.runs.remove(probe);
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        run.covers.extend(moved.covers);
+        run.stdout.push_str(&moved.stdout);
+        run.stderr.push_str(&moved.stderr);
+    });
+    assert!(judged(&mixed).contains("plantings in 2 directories"), "{}", judged(&mixed));
+    let twice = tampered(observed, shared, |copy, index| {
+        let again = copy.runs.get(index).expect("the picked run").clone();
+        copy.runs.push(again);
+    });
+    assert!(judged(&twice).contains("the seed draws one"), "{}", judged(&twice));
+    let orphan = tampered(observed, shared, |copy, index| {
+        let mut empty = copy.runs.get(index).expect("the picked run").clone();
+        empty.covers.clear();
+        copy.runs.push(empty);
+    });
+    assert!(judged(&orphan).contains("judge no drawn planting"), "{}", judged(&orphan));
+    let stray = tampered(observed, shared, |copy, index| {
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        let mut extra = run.covers.first().expect("a planting").clone();
+        "crates/solver/examples/nobody-drew.rs".clone_into(&mut extra.placement);
+        run.covers.push(extra);
+    });
+    assert!(judged(&stray).contains("which the seed does not draw"), "{}", judged(&stray));
+    let doubled = tampered(observed, shared, |copy, index| {
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        let again = run.covers.first().expect("a planting").clone();
+        run.covers.push(again);
+    });
+    assert!(judged(&doubled).contains("two plantings at one path"), "{}", judged(&doubled));
+}
+
+// Goal: a head whose `xtask dylint` drops the exit status of the integration tests, as one that
+// checks them in a cargo call of their own and ignores that call's status does, is no verdict:
+// the probe, alone in its crate's `tests/`, has a run of its own, whose clean exit beside the
+// probe's errors fails the step, though the run of the examples exits with an error
+// (ADR-20261216-0922, point 3).
+#[test]
+fn a_dylint_that_drops_the_exit_of_integration_tests_is_no_verdict() {
+    let case = Case::new("dylint-tests-exit");
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
+    write(&case.head(), "lints/src/tests-exit-zero", "");
+    let tools = case.tools(&HONEST, &APPROVED);
+    let error = check(&case.base(), &case.head(), &tools).expect_err("the tests' exit is dropped");
+    assert!(error.contains("on xtask/src/dylint.rs exited 0 and printed"), "{error}");
+    assert!(!error.contains("on lints/ui/main.rs exited"), "the examples' exit agrees: {error}");
+}
+
+/// The subjects that each `xtask dylint` run of `observed` holds, run by run.
+fn dylint_runs(observed: &Observations) -> Vec<Vec<&str>> {
+    let runs = observed.runs.iter().filter(|run| run.mode == "dylint");
+    let held: Vec<Vec<&str>> = runs
+        .map(|run| run.covers.iter().map(|covered| covered.subject.as_str()).collect())
+        .collect();
+    assert!(held.iter().all(|subjects| !subjects.is_empty()), "each run holds a planting");
+    held
+}
+
+// Goal: a base case whose `.stderr` locates no error in its own file gets an `xtask dylint` run
+// of its own, so that the run's exit is its own, also beside a case of its directory that
+// reports errors; the judge refuses observations that plant the quiet case beside that case
+// (ADR-20261216-0922, point 3).
+#[test]
+fn a_case_without_an_error_gets_a_dylint_run_of_its_own() {
+    let case = Case::new("dylint-alone");
+    for tree in [case.base(), case.head()] {
+        write(&tree, "lints/ui/quiet.rs", "// fake lint: nothing\nfn main() {}\n");
+    }
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
+    // The UI test keeps no `.stderr` for a case that the lints report nothing on.
+    fs::remove_file(case.head().join("lints/ui/quiet.stderr")).expect("set_fake_lint wrote it");
+    let tools = case.tools(&HONEST, &APPROVED);
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    let verdict = judge(&case.base(), &case.head(), &observed, &tools).unwrap();
+    assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
+    let held = [vec!["lints/ui/main.rs"], vec!["xtask/src/dylint.rs"], vec!["lints/ui/quiet.rs"]];
+    assert_eq!(dylint_runs(&observed), held, "the quiet case runs alone");
+    let quiet = |run: &Run| run.covers.iter().any(|covered| covered.subject == "lints/ui/quiet.rs");
+    let merged = tampered(&observed, quiet, |copy, index| {
+        let alone = copy.runs.remove(index);
+        let of_main = |covered: &Covered| covered.subject == "lints/ui/main.rs";
+        let beside = |run: &&mut Run| run.covers.iter().any(of_main);
+        let others = copy.runs.iter_mut().find(beside);
+        others.expect("the case's run").covers.extend(alone.covers);
+    });
+    let error = judge(&case.base(), &case.head(), &merged, &tools).unwrap_err();
+    assert!(error.contains("lints/ui/quiet.rs at crates/"), "{error}");
+    assert!(error.contains("must hold it alone"), "{error}");
 }
 
 // Goal: a base whose lints report nothing on the probe cannot show that the head lints
@@ -1924,6 +2109,141 @@ fn the_judge_draws_the_placements_again() {
         .iter()
         .filter(|run| run.stdout.contains("// path:") || run.stderr.contains("// path:"));
     assert_eq!(headers.count(), 0);
+}
+
+/// The fixtures of a rule whose check reads the tree (a crate's manifest), which the shared
+/// copies test adds to the base and the head.
+const TREE_READING: [&str; 2] = ["runtime-dependency.fires", "runtime-dependency.passes"];
+
+/// `observed` with `change` made to its first run that `pick` chooses, if one does.
+fn tampered(
+    observed: &Observations,
+    pick: impl Fn(&Run) -> bool,
+    change: impl FnOnce(&mut Observations, usize),
+) -> Observations {
+    let mut copy = observed.clone();
+    let index = copy.runs.iter().position(pick).expect("a run to tamper with");
+    change(&mut copy, index);
+    copy
+}
+
+/// Asserts that the judge refuses tree runs that do not cover what the seed draws: a firing
+/// planting that no tree run covers, one that two cover, and a tree run that covers nothing.
+fn assert_tree_runs_are_checked(observed: &Observations, judged: &dyn Fn(&Observations) -> String) {
+    let shared = |run: &Run| run.mode == "tree" && run.covers.len() > 1;
+    let uncovered = tampered(observed, shared, |copy, index| {
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        let _gone = run.covers.remove(0);
+    });
+    let error = judged(&uncovered);
+    assert!(error.contains("no `tidy` tree run of"), "{error}");
+    assert!(error.contains("which the seed draws"), "{error}");
+    let twice = tampered(observed, shared, |copy, index| {
+        let again = copy.runs.get(index).expect("the picked run").clone();
+        copy.runs.push(again);
+    });
+    assert!(judged(&twice).contains("where the seed draws one"), "{}", judged(&twice));
+    let orphan = tampered(observed, shared, |copy, index| {
+        let mut alone_run = copy.runs.get(index).expect("the picked run").clone();
+        alone_run.covers.clear();
+        copy.runs.push(alone_run);
+    });
+    assert!(judged(&orphan).contains("judge no drawn planting"), "{}", judged(&orphan));
+}
+
+// Goal: the tidy corpus plants many cases in one copy of the tree and runs `tidy --root` once
+// per copy of firing plantings, while a case whose check reads the tree runs in a copy of its
+// own (ADR-20261204-1253, point 5); each run records the plantings of its copy, and the judge
+// refuses records that do not hold what the seed draws: a planting that no tree run covers or
+// that two cover, a copy that holds a planting nobody drew or two at one path, a file run whose
+// copy lacks its own planting, a run that judges no drawn planting, and a case that reads the
+// tree run in a shared copy.
+#[test]
+fn the_judge_checks_the_copies_each_run_covers() {
+    let case = Case::new("covers");
+    for tree in [case.base(), case.head()] {
+        for name in TREE_READING {
+            let fixture = format!("xtask/fixtures/tidy/{name}.fixture");
+            write(&tree, &fixture, &real(&fixture));
+        }
+    }
+    let tools = case.tools(&HONEST, &REVIEWED);
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    assert!(judge(&case.base(), &case.head(), &observed, &tools).is_ok());
+    let reads_tree = |run: &Run| run.subject.contains("runtime-dependency");
+    let alone: Vec<&Run> = observed.runs.iter().filter(|run| reads_tree(run)).collect();
+    assert!(!alone.is_empty(), "the cases that read the tree are planted");
+    assert!(alone.iter().all(|run| run.covers.len() == 1), "each runs alone: {alone:?}");
+    let shared = |run: &Run| run.mode == "tree" && run.covers.len() > 1;
+    let tree_runs = observed.runs.iter().filter(|run| run.mode == "tree").count();
+    let file_runs = observed.runs.iter().filter(|run| run.mode == "file");
+    let firing = file_runs.filter(|run| run.subject.ends_with(".fires.fixture")).count();
+    assert!(tree_runs < firing, "fewer tree runs ({tree_runs}) than firing plantings ({firing})");
+    let judged = |observations: &Observations| {
+        judge(&case.base(), &case.head(), observations, &tools).unwrap_err()
+    };
+    assert_tree_runs_are_checked(&observed, &judged);
+    let stray = tampered(&observed, shared, |copy, index| {
+        let mut extra = copy.runs[index].covers[0].clone();
+        extra.placement = "crates/solver/src/nobody-drew.rs".to_owned();
+        copy.runs[index].covers.push(extra);
+    });
+    assert!(judged(&stray).contains("which the seed does not draw"), "{}", judged(&stray));
+    let doubled = tampered(&observed, shared, |copy, index| {
+        let again = copy.runs[index].covers[0].clone();
+        copy.runs[index].covers.push(again);
+    });
+    assert!(judged(&doubled).contains("two plantings at one path"), "{}", judged(&doubled));
+    let shared_file = |run: &Run| run.mode == "file" && run.covers.len() > 1;
+    let homeless = tampered(&observed, shared_file, |copy, index| {
+        let run = &mut copy.runs[index];
+        run.covers.retain(|covered| covered.placement != run.placement);
+    });
+    assert!(judged(&homeless).contains("does not hold its planting"), "{}", judged(&homeless));
+    let other = observed.runs.iter().find(|run| shared_file(run)).expect("a shared copy");
+    let neighbour: Covered = other.covers[0].clone();
+    let crowded = tampered(&observed, reads_tree, |copy, index| {
+        copy.runs[index].covers.push(neighbour);
+    });
+    assert!(judged(&crowded).contains("it must run alone"), "{}", judged(&crowded));
+}
+
+/// The passing fixtures of the manifest rules that the tooling scope plants on other `.toml`
+/// files, such as an app's `Cargo.toml`, with a text that names no package.
+const PASSING_MANIFESTS: [&str; 2] = ["cargo-config-override.passes", "dependency-override.passes"];
+
+/// The app manifest that a passing manifest case can be planted on.
+const APP_MANIFEST: &str = "apps/demo/Cargo.toml";
+
+/// A seed that plants `cargo-config-override.passes` on [`APP_MANIFEST`]; the test asserts it.
+const PASSING_ON_APP_SEED: u64 = 3;
+
+// Goal: a passing case planted on an app's manifest, with a text that names no package, which
+// makes `tidy --root` fail to read the tree, is never in the tree when `tidy --root` runs for
+// the firing cases: passing plantings share copies only with passing ones, which get no tree
+// run (ADR-20261204-1253, point 5). The seed draws that placement, and the ratchet passes.
+#[test]
+fn a_passing_case_never_breaks_a_firing_case_s_tree_run() {
+    let case = Case::new("passing-apart");
+    for tree in [case.base(), case.head()] {
+        write(&tree, APP_MANIFEST, "[package]\nname = \"demo\"\n");
+        for name in PASSING_MANIFESTS {
+            let fixture = format!("xtask/fixtures/tidy/{name}.fixture");
+            write(&tree, &fixture, &real(&fixture));
+        }
+    }
+    let mut tools = case.tools(&HONEST, &REVIEWED);
+    tools.seed = Some(PASSING_ON_APP_SEED);
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    let on_app = observed.runs.iter().filter(|run| run.placement == APP_MANIFEST);
+    let subjects: Vec<&str> = on_app.map(|run| run.subject.as_str()).collect();
+    let drawn = "xtask/fixtures/tidy/cargo-config-override.passes.fixture";
+    assert_eq!(subjects, [drawn], "the seed draws a passing case on the app's manifest");
+    let unread = observed.runs.iter().filter(|run| run.stderr.contains("cannot read the tree"));
+    assert_eq!(unread.count(), 0, "every tree run reads the tree");
+    let verdict = judge(&case.base(), &case.head(), &observed, &tools).expect("a verdict");
+    assert_eq!(found(&verdict), [], "{}", verdict.summary());
+    assert_eq!(verdict.line_after(), "ratchet: pass (additive)", "{}", verdict.summary());
 }
 
 // Goal: the judge reads the base's corpus from its own checkout: observations made against a

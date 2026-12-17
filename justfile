@@ -30,10 +30,12 @@ tidy:
     cargo xtask tidy
 
 # All lints, warnings denied (ADR-0006): the workspace, then the dylint library in `lints/`, its
-# own workspace, on the nightly that lints/rust-toolchain.toml pins.
+# own workspace, on the nightly that lints/rust-toolchain.toml pins, and last the lints of its
+# `[lints.clippy]` table on its UI cases, which no cargo target holds (`cargo xtask ui-clippy`).
 clippy:
     cargo clippy --workspace --all-targets --locked --quiet -- -D warnings || cargo xtask way-out
     cd lints || cargo xtask way-out; cargo clippy --all-targets --locked --quiet -- -D warnings || cargo xtask way-out
+    cargo xtask ui-clippy --rustup lints/Cargo.toml clippy.toml lints/ui/*.rs || cargo xtask way-out
 
 # Unit and property tests, then doctests (nextest skips doctests), with TMPDIR set to a link to a
 # fresh directory, so that a path below it resolves elsewhere, as on macOS

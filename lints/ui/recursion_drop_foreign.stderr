@@ -15,8 +15,8 @@ LL |     fn drop(&mut self) {
 error: `relight` is recursive: relight -> <Spark as std::ops::Drop>::drop -> relight. Rewrite it as a bounded loop (ADR-0006)
   --> $DIR/recursion_drop_foreign.rs:31:1
    |
-LL | fn relight(n: u32) {
-   | ^^^^^^^^^^^^^^^^^^
+LL | fn relight(depth: u32) {
+   | ^^^^^^^^^^^^^^^^^^^^^^
 
 error: `<Token as std::ops::Drop>::drop` is recursive: <Token as std::ops::Drop>::drop -> <Token as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
   --> $DIR/recursion_drop_foreign.rs:40:5
@@ -45,8 +45,8 @@ LL |     fn drop(&mut self) {
 error: `wicks` is recursive: wicks -> <Wick as std::ops::Drop>::drop -> wicks. Rewrite it as a bounded loop (ADR-0006)
   --> $DIR/recursion_drop_foreign.rs:89:1
    |
-LL | fn wicks(n: u32) -> std::array::IntoIter<Wick, 1> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+LL | fn wicks(depth: u32) -> std::array::IntoIter<Wick, 1> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: `<Lamp as std::ops::Drop>::drop` is recursive: <Lamp as std::ops::Drop>::drop -> apply::<Lamp, fn(Lamp) {std::mem::drop::<Lamp>}> -> <Lamp as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
   --> $DIR/recursion_drop_foreign.rs:98:5

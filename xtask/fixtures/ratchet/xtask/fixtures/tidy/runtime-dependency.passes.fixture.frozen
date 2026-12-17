@@ -1,0 +1,11 @@
+# path: crates/demo/Cargo.toml
+[package]
+name = "demo"
+
+[dependencies]
+libm.workspace = true
+kernels = { path = "../kernels" }
+
+# A dev-dependency that is not a tooling crate is left to the cargo-deny allow-list.
+[dev-dependencies]
+proptest = "1"

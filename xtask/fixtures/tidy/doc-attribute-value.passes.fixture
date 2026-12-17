@@ -1,0 +1,14 @@
+// path: crates/solver/src/example.rs
+//! Doc attributes whose text is written out, so that tidy reads their doctests.
+
+/// The cells of a block.
+///
+/// ```
+/// let scale = 1.0e3;
+/// ```
+const CELLS: u32 = 64;
+
+#[doc = "The ghost cells on each side of a block."]
+#[cfg_attr(doc, doc = r"Two of them, for a second-order stencil.")]
+#[doc(alias = "halo")]
+const GHOSTS: u32 = 2;

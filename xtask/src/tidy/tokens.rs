@@ -5,7 +5,8 @@
 //! `#[cfg_attr(all(), expect(..))]`. The rules here read those tokens directly. `kernel-shape`,
 //! which `rust_source` checks, keeps its readers here: of a macro's tokens, and of an output's
 //! type through the file's type aliases, by path. `callbacks-last` reads a parameter's type
-//! through the aliases that the same collector finds, test modules included, by its own walk.
+//! through the aliases that the same collector finds, test modules included, by its own walk in
+//! [`super::naming`].
 //!
 //! Token trees nest. Every walk over tokens here uses an explicit work list with a bound and no
 //! recursion, because the no-recursion lint also checks `xtask` (ADR-0006). The walks over a
@@ -14,7 +15,7 @@
 //! `syn::visit` under the tooling exception that `rust_source` states: the depth is bounded by
 //! the nesting of one file, and the recursion happens inside `syn`. That rule then reads each
 //! condition's tokens. `kernel-shape`'s reading of an output's type, and `callbacks-last`'s of a
-//! parameter's, step through a type's parts and aliases in bounded loops.
+//! parameter's in [`super::naming`], step through a type's parts and aliases in bounded loops.
 //!
 //! The naming rules read macros' tokens here too, and [`Dictation`] gives the parameter names
 //! that a trait outside the tree dictates to an `impl` block. [`arrow_arms`] splits a
@@ -29,9 +30,10 @@
 //! [`passed_names`] reads tokens flat: a group is its opening delimiter, its tokens and a
 //! closing marker, so that every walk is a loop over a slice, without recursion.
 //!
-//! Known limits of [`passed_names`]: a macro defined in another file, or after the call, or
-//! called through a path (`self::m!`), is not read; nor is an arm whose matcher nests a
-//! repetition in a repetition, after which no later arm is tried. A fragment other than
+//! Known limits of [`passed_names`]: a macro
+//! defined in another file, or after the call, or called through a path (`self::m!`), is not
+//! read; nor is an arm whose matcher nests a repetition in a repetition, after which no later
+//! arm is tried. A fragment other than
 //! `ident`, `tt`, `lifetime`, `literal`, `vis` and `block` is read up to the token that the
 //! matcher's next literal names, never the `>` of `->`, or to its group's end if a group or another
 //! fragment comes next, so a call that matches the arm only otherwise reads nothing. A `ty`, `path`
@@ -45,12 +47,20 @@
 //! closure parameter, a `match` binding, a larger pattern, a type or lifetime generic
 //! parameter or a `use` rename, is not read.
 //!
+//! For a macro whose body declares a name with a `$name` ([`declares_passed_names`]), the
+//! naming rules report a call that matches no arm, as tidy reads the arms ([`arms_match`]): a
+//! nested repetition, a fragment read short or a repeat not given back is reported when it
+//! leaves no arm to match. They also report an item that lets the macro be called from another
+//! file or through a path, the only ways to call it before its definition. The limits they do
+//! not report are listed in the naming rules' module doc: a call matched to another arm than
+//! the one rustc expands, a fragment that binds no name, a site that [`site_at`] does not list,
+//! and a macro from outside the workspace.
+//!
 //! `host-program` reads the string literals of a file, and a script among them by its command
-//! words ([`host_programs`]). Known limits: it reads Rust only, so a checked-in shell file that
-//! a test runs is not read; and it reads only the first command of each script line, so a
-//! command after `&&`, `||`, `;` or `|`, in `$(..)` or backquotes, after `if`, `while`, `until` or
-//! `!`, or run by `xargs` or `find -exec` is not read, nor a script handed to a shell through a
-//! variable or a function.
+//! words ([`host_programs`]). Known limits: it reads only the first command of each script line,
+//! so a command after `&&`, `||`, `;` or `|`, in `$(..)` or backquotes, after `if`, `while`,
+//! `until` or `!`, or run by `xargs` or `find -exec` is not read, nor a script handed to a
+//! shell through a variable or a function.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::mem;
@@ -133,7 +143,7 @@ impl Doctest {
 /// indented one always. Code that does not tokenise yields nothing: it does not compile either.
 ///
 /// Known limits. Not read, although rustdoc compiles it: a doc attribute whose value is not a
-/// string literal, such as `include_str!(..)`, which only macro expansion reads. Read,
+/// string literal, such as `include_str!(..)`, which `doc-attribute-value` reports in part. Read,
 /// although rustdoc does not compile it: a doc attribute in a `cfg_attr` whose condition fails
 /// in doctests, such as `not(doctest)`; and a code block inside an HTML block, which is read as
 /// a paragraph. Escapes and entities in a fence's tags are not decoded.
@@ -1618,13 +1628,13 @@ const OUTPUT_TYPE_STEPS_MAX: u32 = 8;
 const PATH_EXPANSIONS_MAX: u32 = 256;
 
 /// A type alias that a file declares, as `kernel-shape` and `callbacks-last` read it.
-struct Alias<'ast> {
+pub(super) struct Alias<'ast> {
     /// The names of its type parameters, in order.
-    parameters: Vec<String>,
+    pub(super) parameters: Vec<String>,
     /// The type it stands for.
-    aliased: &'ast syn::Type,
+    pub(super) aliased: &'ast syn::Type,
     /// The modules around it, inside the file, outermost first.
-    module: Vec<String>,
+    pub(super) module: Vec<String>,
     /// Whether the file declares its path more than once, as under two `cfg`s.
     repeated: bool,
     /// Whether a `cfg` or `cfg_attr` is on it, so that under another configuration another
@@ -1652,7 +1662,7 @@ pub(crate) struct Aliases<'ast> {
     /// The `use` items, in the order of the file.
     imports: Vec<Import>,
     /// How deep the file's deepest module lies below its root: 0 for a file without modules.
-    deepest: usize,
+    pub(super) deepest: usize,
     /// The paths of the file's structs, enums, unions, traits, modules and `extern crate`
     /// names.
     items: BTreeSet<String>,
@@ -1737,7 +1747,7 @@ impl<'ast> Aliases<'ast> {
     /// with no `cfg` or `cfg_attr`; no other item of the file is at its path; no module around
     /// it is one of the [`Aliases::macro_modules`]; and `reading` lies in no test module. No
     /// `use` is followed, since another under another `cfg` may lead elsewhere.
-    fn exact(&self, reading: &[String], path: &[String]) -> Option<&Alias<'ast>> {
+    pub(super) fn exact(&self, reading: &[String], path: &[String]) -> Option<&Alias<'ast>> {
         let (name, module) = path.split_last()?;
         // A test module's own items, which are not read, may shadow an alias.
         if self.test_modules.iter().any(|test| reading.starts_with(test)) {
@@ -2151,7 +2161,7 @@ fn declares_nothing(attribute: &syn::Attribute) -> bool {
 /// from `module`, down through child modules, with `self` staying and `super` going up one.
 /// `crate` starts from the file's root, which is exact in a crate's root file and elsewhere
 /// reads the file as if it were the root. `None` for a `super` above the file's root.
-fn within(module: &[String], segments: &[String]) -> Option<Vec<String>> {
+pub(super) fn within(module: &[String], segments: &[String]) -> Option<Vec<String>> {
     let mut path = module.to_vec();
     for segment in segments {
         match segment.as_str() {
@@ -2850,165 +2860,10 @@ fn platform_names(condition: &Group) -> Vec<(usize, usize, String)> {
     found
 }
 
-/// The traits that make a parameter a callback for `callbacks-last`, by the last segment of
-/// their path.
-const CALLBACK_TRAITS: [&str; 3] = ["Fn", "FnMut", "FnOnce"];
-
-/// The types that hold a callback for a parameter, by the last segment of their path: a
-/// parameter of type `Option<fn()>` or `Arc<dyn Fn()>` is a callback.
-const CALLBACK_WRAPPER_TYPES: [&str; 4] = ["Arc", "Box", "Option", "Rc"];
-
-/// Upper bound on the wrappers (`&`, `(..)` and [`CALLBACK_WRAPPER_TYPES`]) peeled off a
-/// parameter's type, and the type aliases read through, on the way to the type that is tested
-/// as a callback, so that aliases that name each other end the walk.
-const CALLBACK_WRAPPERS_MAX: u32 = 8;
-
-/// True if `bounds` hold a callback trait: `Fn`, `FnMut` or `FnOnce`.
-fn has_callback_bound<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBound>) -> bool {
-    bounds.into_iter().any(|bound| {
-        let syn::TypeParamBound::Trait(traits) = bound else {
-            return false;
-        };
-        let last = traits.path.segments.last();
-        last.is_some_and(|segment| CALLBACK_TRAITS.iter().any(|name| segment.ident == name))
-    })
-}
-
-/// The type parameters of `generics`, a function's, an `impl` block's or a trait's, each with
-/// whether a callback trait bounds it inline, and as callbacks any single-name type that its
-/// `where` clause bounds with one, such as an `impl` block's parameter in a method's `where`
-/// clause.
-pub(crate) fn generic_parameters(generics: &syn::Generics) -> Vec<(Ident, bool)> {
-    let parameters = generics.type_params();
-    let mut found: Vec<(Ident, bool)> = parameters
-        .map(|parameter| (parameter.ident.clone(), has_callback_bound(&parameter.bounds)))
-        .collect();
-    let predicates = generics.where_clause.iter().flat_map(|clause| &clause.predicates);
-    for predicate in predicates {
-        if let syn::WherePredicate::Type(typed) = predicate
-            && let syn::Type::Path(bounded) = &typed.bounded_ty
-            && let Some(ident) = bounded.path.get_ident()
-            && has_callback_bound(&typed.bounds)
-        {
-            found.push((ident.clone(), true));
-        }
-    }
-    found
-}
-
-/// True if `written`, a parameter's type in `module`, is a callback: a function pointer, an
-/// `impl` or `dyn` callback trait, or one of the type parameters `generics` that a callback
-/// trait bounds, behind references, parentheses and [`CALLBACK_WRAPPER_TYPES`], and through
-/// the file's type `aliases` ([`alias_of`]), fewer than [`CALLBACK_WRAPPERS_MAX`] wrappers and
-/// aliases on the way to the type tested. A type parameter shadows an alias, or a module, of
-/// its name, so a path that starts at one, such as `T` or `T::Out`, names no alias: one of
-/// `generics`, in the parameter's type, or one of the alias's own, in an alias's type, which
-/// names no parameter of the function. The walk binds no type argument of an alias, so
-/// `Hold<fn()>` with `type Hold<T> = Box<T>;` is no callback, as without the alias. A module
-/// of `None`, as inside a block, whose own items may shadow an alias, reads no alias.
-pub(crate) fn is_callback<'ast>(
-    written: &'ast syn::Type,
-    generics: &[(Ident, bool)],
-    module: Option<&[String]>,
-    aliases: &Aliases<'ast>,
-) -> bool {
-    let (mut current, mut reading_module) = (written, module.map(<[String]>::to_vec));
-    // The names of the type parameters that the type read last may name.
-    let mut parameters: Vec<String> = generics.iter().map(|(name, _)| name.to_string()).collect();
-    let mut reading_generics = generics;
-    for _ in 0..CALLBACK_WRAPPERS_MAX {
-        // A path that starts at a type parameter, such as `T` or `T::Out`, names no alias.
-        let names_parameter =
-            |first: &syn::PathSegment| parameters.iter().any(|name| first.ident == name);
-        let is_parameter = matches!(current, syn::Type::Path(path) if path.qself.is_none()
-            && path.path.segments.first().is_some_and(names_parameter));
-        if let Some(inner) = unwrapped(current) {
-            current = inner;
-        } else if is_callback_type(current, reading_generics) {
-            return true;
-        } else if let Some(alias) = reading_module
-            .as_deref()
-            .filter(|_| !is_parameter)
-            .and_then(|inside| alias_of(current, inside, aliases))
-        {
-            assert!(alias.module.len() <= aliases.deepest, "an alias lies in one of the modules");
-            (current, reading_module, reading_generics) =
-                (alias.aliased, Some(alias.module.clone()), &[]);
-            parameters.clone_from(&alias.parameters);
-        } else {
-            return false;
-        }
-    }
-    false
-}
-
-/// The type that `written` wraps, if it is a reference, a parenthesized type or one of
-/// [`CALLBACK_WRAPPER_TYPES`] with a type argument.
-fn unwrapped(written: &syn::Type) -> Option<&syn::Type> {
-    if let syn::Type::Reference(reference) = written {
-        Some(&reference.elem)
-    } else if let syn::Type::Paren(inner) = written {
-        Some(&inner.elem)
-    } else if let syn::Type::Path(path) = written {
-        let last = path.path.segments.last();
-        let segment = last.filter(|segment| {
-            CALLBACK_WRAPPER_TYPES.iter().any(|wrapper| segment.ident == wrapper)
-        })?;
-        let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
-            return None;
-        };
-        arguments.args.iter().find_map(|argument| {
-            if let syn::GenericArgument::Type(inner) = argument { Some(inner) } else { None }
-        })
-    } else {
-        None
-    }
-}
-
-/// True if `written`, unwrapped, is a callback: a function pointer, an `impl` or `dyn` callback
-/// trait, or one of the generic parameters `generics`.
-fn is_callback_type(written: &syn::Type, generics: &[(Ident, bool)]) -> bool {
-    if let syn::Type::ImplTrait(implemented) = written {
-        has_callback_bound(&implemented.bounds)
-    } else if let syn::Type::TraitObject(object) = written {
-        has_callback_bound(&object.bounds)
-    } else if let syn::Type::Path(path) = written {
-        let is_bound = |ident: &Ident| generics.contains(&(ident.clone(), true));
-        path.path.get_ident().is_some_and(is_bound)
-    } else {
-        matches!(written, syn::Type::FnPtr(_))
-    }
-}
-
-/// The alias of the file that `named`, a path written in `module`, names: read as Rust reads a
-/// path ([`within`]), so that `Visit` names the module's own alias, and `m::Visit`,
-/// `self::Visit` and `super::Visit` the alias at that path, but only where nothing else can
-/// take its name ([`Aliases::exact`]). `None` for any other type, for a path with a leading
-/// `::`, which leaves the crate, and for a `crate::` path, since the file may not be the
-/// crate's root.
-fn alias_of<'map, 'ast>(
-    named: &syn::Type,
-    module: &[String],
-    aliases: &'map Aliases<'ast>,
-) -> Option<&'map Alias<'ast>> {
-    let syn::Type::Path(path) = named else {
-        return None;
-    };
-    if path.qself.is_some() || path.path.leading_colon.is_some() {
-        return None;
-    }
-    let segments: Vec<String> =
-        path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
-    if segments.first().is_some_and(|first| first == "crate") {
-        return None;
-    }
-    aliases.exact(module, &within(module, &segments)?)
-}
-
 /// The programs that `HERMETIC_BASE` in `bazel/hermetic.sh` lists for both of its systems: a
 /// crate test may name one by its path, such as `/bin/sh`, since every machine and executor image
-/// has it. A copy of that list, which `host-program` reads.
-const BASE_PROGRAMS: &[&str] = &[
+/// has it. A copy of that list, which `host-program` reads and `bazel_hermetic` compares with it.
+pub(crate) const BASE_PROGRAMS: &[&str] = &[
     "base64", "basename", "cat", "chmod", "comm", "cp", "cut", "date", "dd", "df", "dirname", "du",
     "echo", "env", "expr", "false", "head", "id", "install", "join", "ln", "ls", "mkdir", "mkfifo",
     "mktemp", "mv", "od", "paste", "printf", "pwd", "readlink", "realpath", "rm", "rmdir", "seq",
@@ -3132,7 +2987,7 @@ fn script_paths(script: &str) -> Vec<&str> {
 /// `exec "/usr/bin/git"`), and, if that command is `env`, the command that `env` runs, after
 /// its options without an argument and `NAME=value` words (`/usr/bin/env /usr/bin/git`). An
 /// option's argument ends the reading: `env -u HOME /usr/bin/git` names no program.
-fn command_words(line: &str) -> Vec<&str> {
+pub(super) fn command_words(line: &str) -> Vec<&str> {
     let mut found = Vec::new();
     let mut after_env = false;
     for word in line.split_whitespace().map(unquoted) {
@@ -3172,7 +3027,7 @@ fn is_variable_name(name: &str) -> bool {
 /// no program, since `*` is no such character, and nor do `#!//` and `#!//c`, whose path has an
 /// empty segment. The Rust text `#![..]` never reaches here: what follows its `#!` is no
 /// absolute path ([`command_words`]). A whole literal is not held to these characters.
-fn is_program_path(path: &str) -> bool {
+pub(super) fn is_program_path(path: &str) -> bool {
     let plain = |character: char| character.is_ascii_alphanumeric() || "._+-@".contains(character);
     let mut segments = path.split('/');
     let rooted = segments.next() == Some("");
@@ -3180,7 +3035,7 @@ fn is_program_path(path: &str) -> bool {
 }
 
 /// Whether `path` names a program of the base in one of [`BASE_DIRECTORIES`], such as `/bin/sh`.
-fn is_base_path(path: &str) -> bool {
+pub(super) fn is_base_path(path: &str) -> bool {
     path.rsplit_once('/').is_some_and(|(directory, program)| {
         BASE_DIRECTORIES.contains(&directory) && BASE_PROGRAMS.contains(&program)
     })
@@ -3286,6 +3141,47 @@ pub(super) fn passed_names(arms: &[ArrowArm], call: &TokenStream) -> Option<Vec<
         return Some(names);
     }
     Some(Vec::new())
+}
+
+/// Whether [`passed_names`] reads `call` against `arms`: an arm matches all of it before any
+/// arm whose matcher is no group, holds a repetition in a repetition or is too large to read.
+/// `None` if the call has too many tokens to read.
+pub(super) fn arms_match(arms: &[ArrowArm], call: &TokenStream) -> Option<bool> {
+    let call_tokens = flatten(call)?;
+    let opened = call_tokens.iter().filter(|flat| matches!(flat, Flat::Open(_))).count();
+    let closed = call_tokens.iter().filter(|flat| matches!(flat, Flat::Close)).count();
+    assert_eq!(opened, closed, "every group of the call, read flat, closes");
+    for arm in arms {
+        let last_group = arm.matcher.clone().into_iter().fold(None, |last, token| match token {
+            TokenTree::Group(group) => Some(group),
+            TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => last,
+        });
+        let Some(group) = last_group else {
+            return Some(false);
+        };
+        let Some(parts) = flatten(&group.stream()).and_then(|flat| matcher_parts(&flat)) else {
+            return Some(false);
+        };
+        if let Some(bindings) = match_matcher(&parts, &call_tokens) {
+            assert!(bindings.len() <= call_tokens.len(), "each binding takes a token of the call");
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Whether the body of an arm of `arms` declares a name with a `$name` ([`declaring_sites`]),
+/// so that a call can pass it a name to declare; `None` if a body is too large to read.
+pub(super) fn declares_passed_names(arms: &[ArrowArm]) -> Option<bool> {
+    for arm in arms {
+        let body = flatten(&arm.body)?;
+        let sites = declaring_sites(&body);
+        assert!(sites.len() <= body.len(), "each site is a token of the body");
+        if !sites.is_empty() {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 /// `tokens` read flat, or `None` when that takes [`MACRO_TOKENS_MAX`] steps or more. Walks the
@@ -3986,7 +3882,9 @@ mod tests {
     // Goal: `callbacks-last` reads a parameter's type through the type aliases that the file
     // declares outside function bodies, by the path written from the function's module, through
     // other aliases and wrappers, in a bounded walk; an alias of no callback or of another
-    // module is none, and an alias's type names no generic of the function or alias.
+    // module is none, and an alias's type names no generic of the function, nor, through an
+    // unbound type parameter of the alias, a module's alias of that name; a bound one stands for
+    // its argument.
     #[test]
     fn callbacks_last_rule_reads_the_file_s_aliases() {
         let second = [("callbacks-last", 2)];
@@ -4019,8 +3917,45 @@ mod tests {
         let bound = "type Wrap = Box<F>;\nfn walk<F: Fn()>(visit: F, wrap: Wrap) {}";
         assert_eq!(fires(bound), second, "an alias's type names no generic of the function");
         let hold = "type Visit = fn();\ntype Hold<Visit> = Option<Visit>;\n\
-                    fn walk(visit: fn(), hold: Hold<u32>) {}";
-        assert_eq!(fires(hold), [("callbacks-last", 3)], "nor its own type parameter");
+                    fn walk(visit: fn(), hold: Hold) {}";
+        assert_eq!(fires(hold), [("callbacks-last", 3)], "nor its own unbound type parameter");
+        let held = hold.replace("hold: Hold)", "hold: Hold<fn(u32)>)");
+        assert_eq!(fires(&held), none, "a bound one stands for its argument, here a callback");
+    }
+
+    // Goal: `callbacks-last` reads an alias's type parameter as the type argument that the path
+    // naming the alias binds to it, read where that path is written: a callback, a generic of
+    // the function or an alias of the function's module passed as an argument is a callback,
+    // through a chain of aliases too; an argument that is no callback, or a count of type
+    // arguments that differs from the alias's type parameters, binds no callback.
+    #[test]
+    fn callbacks_last_rule_reads_an_alias_s_type_arguments() {
+        let second = [("callbacks-last", 2)];
+        let third = [("callbacks-last", 3)];
+        let hold = "type Hold<T> = Box<T>;\nfn walk(visit: Hold<fn()>, depth: u32) {}";
+        assert_eq!(fires(hold), second, "the issue's callback passed as an alias's argument");
+        let generic = "type Hold<T> = Option<T>;\nfn walk<F: Fn()>(visit: Hold<F>, depth: u32) {}";
+        assert_eq!(fires(generic), second, "a callback generic of the function as the argument");
+        let aliased = "type Visit = fn();\ntype Hold<T> = &'static T;\n\
+                       fn walk(visit: Hold<Visit>, depth: u32) {}";
+        assert_eq!(fires(aliased), third, "an alias of the function's module as the argument");
+        let chained = "type Inner<U> = Box<U>;\ntype Hold<T> = Inner<T>;\n\
+                       fn walk(visit: Hold<dyn Fn()>, depth: u32) {}";
+        assert_eq!(fires(chained), third, "an argument passed on through another alias");
+        let second_argument = "type Pair<A, B> = Option<B>;\n\
+                               fn walk(visit: Pair<u32, fn()>, depth: u32) {}";
+        assert_eq!(fires(second_argument), second, "the argument bound to the parameter read");
+        let none: [(&str, u32); 0] = [];
+        let count = "type Hold<T> = Box<T>;\nfn walk(count: Hold<u32>, visit: fn()) {}";
+        assert_eq!(fires(count), none, "an argument that is no callback");
+        let other = "type Pair<A, B> = Option<A>;\nfn walk(pair: Pair<u32, fn()>, depth: u32) {}";
+        assert_eq!(fires(other), none, "a callback bound to a parameter that is not read");
+        let shifted = "type Hold<const N: usize, T> = Box<T>;\n\
+                       fn walk<F: Fn()>(visit: Hold<F, u32>, depth: u32) {}";
+        assert_eq!(fires(shifted), none, "more type arguments than type parameters bind none");
+        let defaulted = "type Hold<T, U = u32> = Box<T>;\n\
+                         fn walk<F: Fn()>(visit: Hold<F>, depth: u32) {}";
+        assert_eq!(fires(defaulted), none, "fewer type arguments than type parameters bind none");
     }
 
     // Goal: where Rust's reading of a name is not certain, `callbacks-last` reads no alias, so

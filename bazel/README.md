@@ -17,9 +17,8 @@ build step and test result by its declared inputs, so it reruns only what an edi
   `.bazeliskrc`, or on macOS the one `bazel/bazel.sh` exports.
 - **`bazel/bazel.sh`** runs bazelisk with the machine-local settings it writes to the
   gitignored `.bazelrc.local`: every cache on one disk, never where tidy or the ratchet walks:
-  in the main checkout's `.claude/worktrees/bazel-cache`, which both skip, shared by every
-  worktree below `.claude/worktrees/` (nested ones too), else in
-  `${XDG_CACHE_HOME:-~/.cache}/nami-bazel` (`NAMI_BAZEL_CACHE`, an absolute path outside the
+  in `${XDG_CACHE_HOME:-~/.cache}/nami-bazel`, shared by every checkout and worktree
+  (`NAMI_BAZEL_CACHE`, an absolute path outside the
   checkouts, moves them; in the agents' sandbox, `NAMI_AGENT_SANDBOX=1`, a cache in RAM
   is refused); at most `NAMI_BAZEL_JOBS` cores (8 when unset or empty; Bazel's forms such as
   `HOST_CPUS*.5` work too), a server that exits after 15 minutes idle
@@ -50,6 +49,7 @@ Each `just` recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just deny` | `bazel test //:deny_workspace //:deny_apps` |
 | `just check-full` | `bazel/check-full.sh` |
 | `cargo xtask ratchet ...` | `bazel run //:ratchet -- ...` |
+| `cargo xtask test-integrity ...` | `bazel run //:test_integrity -- ...` |
 
 CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 
@@ -62,7 +62,7 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `.bazelrc` | Shared settings and the configs; `.bazelrc.local` is the machine's |
 | `.bazelversion`, `.bazeliskrc` | Bazel's version and sha256 |
 | `.bazelignore` | `.bazel/`, where the convenience links go (`.bazel/bin`, `.bazel/testlogs`); the worktrees, which are other checkouts; cargo's `target/` and `tools-local/` |
-| `BUILD.bazel` | The checkout's file groups, tidy, deny and the ratchet |
+| `BUILD.bazel` | The checkout's file groups, tidy, deny, the ratchet and test-integrity |
 | `<package>/BUILD.bazel` | One `cargo_package` per workspace package |
 | `bazel/cargo_package.bzl` | The macro that makes a package's targets as cargo finds them |
 | `bazel/hermetic.sh` | The hermetic environment every test wrapper sources: the base, the pinned tools, the scratch directory and the copy (ADR-20261206-1406) |
@@ -75,6 +75,7 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/deny/` | The inputs of cargo deny (`crate_sources.bzl`) and its test script |
 | `bazel/dylint/` | The dylint aspect, driver and the driver's checked-in build output |
 | `bazel/ratchet.sh` | `bazel run //:ratchet` |
+| `bazel/test_integrity.sh` | `bazel run //:test_integrity` |
 | `bazel/workspace_status.sh`, `bazel/build_info_stamped.env`, `bazel/build_info_unstamped.env` | The commit and dirty flag, and the two sets of values a build script's library gets with and without `--stamp` |
 | `bazel/bazel.sh`, `bazel/check.sh`, `bazel/check-full.sh`, `bazel/measure.sh`, `bazel/sweep.sh` | Wrapper, the stop hook's gate, full gate, timings, stale output bases |
 
@@ -102,7 +103,8 @@ crate_universe:
 
 Each test is an `sh_test` that runs its compiled test through `bazel/crate_test.sh`, which gives
 it an empty `PATH`, or the base's for a doc test, whose runner needs `env` and `ln`
-(ADR-20261206-1406). The compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
+(ADR-20261206-1406), and a fresh, empty `TMPDIR` below `TEST_TMPDIR` in place of the client's,
+which Bazel sets outside the test's key (ADR-20261217-0423). The compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
 `--test_tag_filters` leaves out, so `bazel test` never runs one on its own; doc tests' are
 `manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
 rustfmt and dylint aspects check the test code.
@@ -429,6 +431,7 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 - `Cargo.toml` and `Cargo.lock`: the source of truth; Bazel reads them.
 - **The lints' UI tests** (`cargo test` in `lints/`, CI's `lints` job).
+- **`just bare-metal`**: the build of `base` and `kernels` for `x86_64-unknown-none`.
 - **Mutation testing** (cargo-gamma, nightly). The ratchet runs none (ADR-20261204-2002).
 - **The ratchet's** dylint observations: `bazel run //:ratchet` supplies the xtask binaries
   only.

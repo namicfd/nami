@@ -1,4 +1,4 @@
-104
+118
 crates/alloc-guard/src/lib.rs gamma 2
 crates/alloc-guard/src/lib.rs unsafe_code 1
 crates/mesh/src/ghost.rs gamma 1
@@ -15,9 +15,11 @@ xtask/agent-token/src/json.rs gamma 10
 xtask/agent-token/src/jwt.rs clippy::disallowed_methods 1
 xtask/agent-token/src/lib.rs gamma 3
 xtask/src/adr.rs clippy::disallowed_methods 1
+xtask/src/adr/identifier.rs gamma 1
 xtask/src/doctor.rs gamma 1
 xtask/src/dylint.rs gamma 1
-xtask/src/hook.rs gamma 2
+xtask/src/hook.rs gamma 7
+xtask/src/hook/heredoc.rs gamma 6
 xtask/src/issue.rs gamma 1
 xtask/src/issue/github.rs gamma 3
 xtask/src/pull_request.rs gamma 2
@@ -27,7 +29,8 @@ xtask/src/queue/shape.rs gamma 2
 xtask/src/ratchet.rs gamma 1
 xtask/src/ratchet/cli.rs gamma 2
 xtask/src/ratchet/observations.rs gamma 2
-xtask/src/review/forge.rs gamma 3
+xtask/src/review/findings.rs gamma 1
+xtask/src/review/forge.rs gamma 4
 xtask/src/task.rs gamma 1
 xtask/src/task/pulls.rs gamma 1
 xtask/src/tidy/manifest.rs gamma 4

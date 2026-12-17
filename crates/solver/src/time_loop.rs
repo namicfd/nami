@@ -59,7 +59,7 @@ use base::index::{CellCount, CellIndex, CellSlice, CellSliceMut};
 use base::rows::{AxisExtent, Extents, RowPosition, Rows, RowsMut, VariableIndex};
 use kernels::coordinates::CellPosition;
 use kernels::integrator::{Stage, combine_registers};
-use kernels::reconstruct::Reconstruction as _;
+use kernels::reconstruct::{FaceRow, Reconstruction as _};
 use kernels::reduce::all_finite;
 use kernels::riemann::RiemannSolver;
 use kernels::system::{Direction, EquationSystem as _, FaceFrame as _};
@@ -237,7 +237,8 @@ struct Settings {
     direction: Direction,
     /// The cell length along the active axis.
     spacing: f64,
-    /// The Courant number ν, in (0, 1].
+    /// The Courant number ν, in (0, 1] and at most the combination's
+    /// [`Combination::COURANT_MAX`].
     courant: f64,
     /// The end time, positive and finite.
     end: f64,
@@ -346,7 +347,8 @@ impl<P: Problem> Solver<P> {
     ///
     /// An [`InitError`] that names the key, for a value that the run cannot use: a mesh with no
     /// active axis or more than one, an active axis with fewer cells than the ghost width, a
-    /// block too large to count in `u32`, an end time that is not positive or that needs more
+    /// block too large to count in `u32`, a Courant number above the combination's
+    /// [`Combination::COURANT_MAX`], an end time that is not positive or that needs more
     /// than [`STEPS_MAX`] steps, a budget below one block, an output directory that is empty or
     /// too long, or a time step that is not a positive finite number. The problem's own refusal
     /// of a parameter or setting, from [`Problem::parameters`], as it returned it. And one that
@@ -704,6 +706,21 @@ pub fn schema_holds_solver_keys(schema: &[Key]) -> bool {
 fn settings_read<C: Combination>(config: &Config) -> Result<Settings, InitError> {
     let (interior, direction, cells) = mesh_read::<C>(config)?;
     let courant = config.float(KEY_COURANT.name);
+    let limit = const {
+        assert!(
+            C::COURANT_MAX > 0.0 && C::COURANT_MAX <= 1.0,
+            "a combination's Courant limit lies in (0, 1], the values time.courant may take",
+        );
+        C::COURANT_MAX
+    };
+    if courant > limit {
+        return Err(configuration_error(format!(
+            "{key} = {courant} is above {limit}, the largest Courant number of the run's \
+             combination of reconstruction, Riemann solver and integrator; set {key} to at most \
+             {limit}",
+            key = KEY_COURANT.name,
+        )));
+    }
     let end = config.float(KEY_END.name);
     if end <= 0.0 {
         return Err(configuration_error(format!(
@@ -1216,7 +1233,8 @@ fn fluxes_along_row<C: Combination>(
             let values = cells.row(variable, row);
             let left = faces_of_mut(faces.left.row_mut(variable, row), extent);
             let right = faces_of_mut(faces.right.row_mut(variable, row), extent);
-            C::Reconstruction::faces_along_row(values, left, right);
+            let face_row = FaceRow { direction: frame.direction, variable, row };
+            C::Reconstruction::faces_along_row(values, left, right, face_row);
         }
         let mut checks_pass = true;
         for along_x in faces_span(extent).map(CellIndex::new) {
@@ -1256,7 +1274,8 @@ fn fluxes_across_rows<C: Combination>(
             let rows = used.expect("the stencil holds the reconstruction's rows");
             let left = faces.left.row_mut(variable, row);
             let right = faces.right.row_mut(variable, row);
-            C::Reconstruction::faces_across_rows(rows, left, right);
+            let face_row = FaceRow { direction, variable, row };
+            C::Reconstruction::faces_across_rows(rows, left, right, face_row);
         }
         let mut checks_pass = true;
         for along_x in interior(extents.row) {
@@ -1378,7 +1397,8 @@ mod tests {
     use kernels::advection::{Advection, AdvectionParameters, Scalar};
     use kernels::coordinates::{Cartesian, CellPosition};
     use kernels::integrator::{FORWARD_EULER, Stage, Table};
-    use kernels::reconstruct::{DonorCell, Reconstruction};
+    use kernels::limiter::{Differences, Limiter};
+    use kernels::reconstruct::{DonorCell, FaceRow, Plm, Reconstruction};
     use kernels::riemann::{CheckedFlux, LocalLaxFriedrichs, RiemannSolver};
     use kernels::system::Direction;
     use mesh::block::BlockMut;
@@ -1389,7 +1409,13 @@ mod tests {
         StepReason, interior_of, interior_of_mut, interior_rows, scatter, schema_holds_solver_keys,
     };
     use crate::config::{Config, Input, Key, Kind};
-    use crate::problem::{AdvectionDonorCellLlf, Combination, Problem};
+    use crate::problem::{
+        AdvectionDonorCellHlle, AdvectionDonorCellLlf, AdvectionPlmMcHlleSspRk2,
+        AdvectionPlmMcHlleSspRk3, AdvectionPlmMcLlfSspRk2, AdvectionPlmMcLlfSspRk3,
+        AdvectionPlmMinmodHlleSspRk2, AdvectionPlmMinmodHlleSspRk3, AdvectionPlmMinmodLlfSspRk2,
+        AdvectionPlmMinmodLlfSspRk3, AdvectionPlmVanLeerHlleSspRk2, AdvectionPlmVanLeerHlleSspRk3,
+        AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, Combination, Problem,
+    };
 
     /// The velocity along x.
     const KEY_VELOCITY_X: Key =
@@ -1465,11 +1491,11 @@ mod tests {
     impl Reconstruction for WideStencil {
         const GHOST_WIDTH: CellCount = CellCount::new(3);
 
-        fn faces_along_row(_cells: &[f64], _left: &mut [f64], _right: &mut [f64]) {
+        fn faces_along_row(_: &[f64], _: &mut [f64], _: &mut [f64], _: FaceRow) {
             panic!("no test runs this reconstruction's kernels");
         }
 
-        fn faces_across_rows(_rows: &[&[f64]], _left: &mut [f64], _right: &mut [f64]) {
+        fn faces_across_rows(_: &[&[f64]], _: &mut [f64], _: &mut [f64], _: FaceRow) {
             panic!("no test runs this reconstruction's kernels");
         }
     }
@@ -1484,14 +1510,18 @@ mod tests {
         type Riemann = LocalLaxFriedrichs;
         type System = Advection;
 
+        /// M0's: the stencil is never run.
+        const COURANT_MAX: f64 = 1.0;
         const INTEGRATOR: Table = FORWARD_EULER;
     }
 
     /// SSP-RK2 (Heun) in the 3S* form: S2 ← S1 and u1 = S2 + Δt L(u0) in the first stage, then
-    /// u ← ½ u1 + ½ S2 + ½ Δt L(u1). A table of the test's own, so that the driver's path through
-    /// several stages is tested while `kernels::integrator` holds only forward Euler.
+    /// u ← ½ u1 + ½ S2 + ½ Δt L(u1). A table of the test's own: it copies u0 into S2 (δ = 1 in
+    /// the first stage) and reads it back through γ2, where `kernels::integrator::SSP_RK2` reads
+    /// u0 from S3 and leaves S2 unused, so that the driver's path through S2 is tested.
     const SSPRK2: Table = Table::new(
         "SSP-RK2",
+        2,
         &[
             Stage {
                 delta: 1.0,
@@ -1520,6 +1550,8 @@ mod tests {
         type Riemann = LocalLaxFriedrichs;
         type System = Advection;
 
+        /// M0's: SSP-RK2's SSP coefficient is 1, so it keeps forward Euler's limit.
+        const COURANT_MAX: f64 = 1.0;
         const INTEGRATOR: Table = SSPRK2;
     }
 
@@ -1839,6 +1871,8 @@ mod tests {
         type Riemann = FlagsLargeStates;
         type System = Advection;
 
+        /// M0's: the flux is LLF's.
+        const COURANT_MAX: f64 = 1.0;
         const INTEGRATOR: Table = FORWARD_EULER;
     }
 
@@ -1884,6 +1918,74 @@ mod tests {
             let flagged = flagged_step(direction, 4.0);
             assert_eq!(bits(&flagged), bits(&averages(&solver)), "{direction:?}");
         }
+    }
+
+    /// A limiter outside Sweby's TVD region: three times the forward difference, whatever the
+    /// backward one. It stands in for a wrong limiter, whose slopes PLM's row assertion stops in
+    /// every build.
+    #[derive(Debug)]
+    struct Steep;
+
+    impl Limiter for Steep {
+        fn slope(differences: Differences) -> f64 {
+            3.0 * differences.forward
+        }
+    }
+
+    /// M0's combination with PLM and [`Steep`] as its reconstruction.
+    #[derive(Debug)]
+    struct SteepPlm;
+
+    impl Combination for SteepPlm {
+        type Coordinates = Cartesian;
+        type Reconstruction = Plm<Steep>;
+        type Riemann = LocalLaxFriedrichs;
+        type System = Advection;
+
+        /// M0's: the step stops at PLM's row assertion.
+        const COURANT_MAX: f64 = 1.0;
+        const INTEGRATOR: Table = FORWARD_EULER;
+    }
+
+    /// One step at a = 1 along `direction` of the averages 1, 2, 3 and 4 with [`SteepPlm`]. With
+    /// the periodic ghosts, the first face of the sweep reads the averages 3, 4, 1 and 2, where
+    /// the cell below it, of average 4, has Δ⁻ = 1 and Δ⁺ = −3 and the slope −9, of the wrong
+    /// sign.
+    fn steep_step(direction: Direction) -> Vec<f64> {
+        let run = Run { direction, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let initialised = init_with::<SteepPlm>(run, &[1.0, 2.0, 3.0, 4.0], &[]);
+        let mut solver = initialised.expect("the run initialises");
+        let step = solver.step(1.0).expect("the step is taken");
+        assert_eq!(step.to_bits(), 0.125_f64.to_bits(), "Δt = ν Δx / |a| = 1/8");
+        averages(&solver)
+    }
+
+    // Goal: a PLM slope outside Sweby's TVD region stops the run at PLM's row assertion, in
+    // every build (ADR-20261215-1518), with a message that names the sweep and the row, as the
+    // Riemann solver's does, in a sweep along the row. The row along x is the block's only one,
+    // at j = k = 0, since y and z are inactive and have no ghost cells.
+    #[test]
+    #[should_panic(
+        expected = "TVD region, first at the averages Some([3.0, 4.0, 1.0, 2.0]) in the AlongX \
+                    sweep, row RowPosition { along_y: CellIndex(0), along_z: CellIndex(0) } of \
+                    VariableIndex(0)"
+    )]
+    fn a_plm_slope_outside_the_tvd_region_names_the_row_along_x() {
+        let averages = steep_step(Direction::AlongX);
+        unreachable!("the step must panic, not give {averages:?}");
+    }
+
+    // Goal: the same in a sweep across rows, along z. The first row of faces is at k = 2, PLM's
+    // ghost width: the face between the last ghost row and the first interior row.
+    #[test]
+    #[should_panic(
+        expected = "TVD region, first at the averages Some([3.0, 4.0, 1.0, 2.0]) in the AlongZ \
+                    sweep, row RowPosition { along_y: CellIndex(0), along_z: CellIndex(2) } of \
+                    VariableIndex(0)"
+    )]
+    fn a_plm_slope_outside_the_tvd_region_names_the_row_across_rows() {
+        let averages = steep_step(Direction::AlongZ);
+        unreachable!("the step must panic, not give {averages:?}");
     }
 
     // Goal: the steps after init allocate nothing (ADR-0003).
@@ -1997,6 +2099,65 @@ mod tests {
             &*error.message,
             "mesh.cells_y = 2 is below the ghost width 3 of the reconstruction; use at least 3 \
              cells",
+        );
+    }
+
+    /// Asserts that `C`'s [`Combination::COURANT_MAX`] is `limit`, that init accepts ν = `limit`
+    /// and, below 1, that it refuses the next double above, the smallest value that the limit
+    /// must refuse, with a message that names `time.courant` and the limit. Above 1 the
+    /// configuration's kind refuses ν before init sees it.
+    fn assert_courant_limit<C: Combination<System = Advection>>(limit: f64) {
+        assert_eq!(C::COURANT_MAX.to_bits(), limit.to_bits(), "the combination's limit is {limit}");
+        let run =
+            Run { direction: Direction::AlongX, cells: 8, speed: 1.0, courant: limit, end: 1.0 };
+        let averages = varied(8);
+        let accepted = init_with::<C>(run, &averages, &[]);
+        assert!(accepted.is_ok(), "ν = {limit} is accepted: {:?}", accepted.err());
+        if limit < 1.0 {
+            let above = limit.next_up();
+            let refused = init_with::<C>(Run { courant: above, ..run }, &averages, &[]);
+            let error = refused.expect_err("a Courant number above the limit is refused");
+            assert_eq!(error.reason, InitReason::Configuration, "{}", error.message);
+            let start = format!("time.courant = {above} is above {limit}, ");
+            assert!(error.message.starts_with(&start), "{}", error.message);
+            let end = format!("; set time.courant to at most {limit}");
+            assert!(error.message.ends_with(&end), "{}", error.message);
+        }
+    }
+
+    // Goal: init accepts each combination's limit and refuses a Courant number above it with a
+    // message that names `time.courant` and the limit: ½ for every M0b PLM combination, which is
+    // TVD for ν ≤ ½, and 1 for donor cell under forward Euler, which is monotone for ν ≤ 1 (the
+    // M0b plan, Numerics). Above 1 the configuration's kind refuses ν before init sees it, so
+    // donor cell's limit is only accepted here. Method: `assert_courant_limit` on every
+    // combination of `crate::problem`, at ν = its limit and, for a limit below 1, the next
+    // double above, and the full message once.
+    #[test]
+    fn a_courant_number_above_the_combinations_limit_is_refused() {
+        assert_courant_limit::<AdvectionDonorCellLlf>(1.0);
+        assert_courant_limit::<AdvectionDonorCellHlle>(1.0);
+        assert_courant_limit::<AdvectionPlmMinmodLlfSspRk2>(0.5);
+        assert_courant_limit::<AdvectionPlmMinmodLlfSspRk3>(0.5);
+        assert_courant_limit::<AdvectionPlmMinmodHlleSspRk2>(0.5);
+        assert_courant_limit::<AdvectionPlmMinmodHlleSspRk3>(0.5);
+        assert_courant_limit::<AdvectionPlmVanLeerLlfSspRk2>(0.5);
+        assert_courant_limit::<AdvectionPlmVanLeerLlfSspRk3>(0.5);
+        assert_courant_limit::<AdvectionPlmVanLeerHlleSspRk2>(0.5);
+        assert_courant_limit::<AdvectionPlmVanLeerHlleSspRk3>(0.5);
+        assert_courant_limit::<AdvectionPlmMcLlfSspRk2>(0.5);
+        assert_courant_limit::<AdvectionPlmMcLlfSspRk3>(0.5);
+        assert_courant_limit::<AdvectionPlmMcHlleSspRk2>(0.5);
+        assert_courant_limit::<AdvectionPlmMcHlleSspRk3>(0.5);
+
+        let run =
+            Run { direction: Direction::AlongX, cells: 8, speed: 1.0, courant: 0.6, end: 1.0 };
+        let refused = init_with::<AdvectionPlmMcHlleSspRk3>(run, &varied(8), &[]);
+        let error = refused.expect_err("PLM refuses ν = 0.6");
+        assert_eq!(
+            &*error.message,
+            "time.courant = 0.6 is above 0.5, the largest Courant number of the run's \
+             combination of reconstruction, Riemann solver and integrator; set time.courant to \
+             at most 0.5",
         );
     }
 
@@ -2259,7 +2420,7 @@ mod tests {
     impl Reconstruction for FourCells {
         const GHOST_WIDTH: CellCount = CellCount::new(2);
 
-        fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64]) {
+        fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64], _: FaceRow) {
             assert_eq!(left.len() + 3, cells.len(), "one face state per interior face");
             assert_eq!(right.len(), left.len(), "as many right states as left states");
             let states = left.iter_mut().zip(right.iter_mut());
@@ -2271,7 +2432,7 @@ mod tests {
             }
         }
 
-        fn faces_across_rows(rows: &[&[f64]], left: &mut [f64], right: &mut [f64]) {
+        fn faces_across_rows(rows: &[&[f64]], left: &mut [f64], right: &mut [f64], _: FaceRow) {
             let &[far_below, below, above, far_above] = rows else {
                 panic!("the stencil reads four rows, not {}", rows.len());
             };
@@ -2300,6 +2461,8 @@ mod tests {
         type Riemann = LocalLaxFriedrichs;
         type System = Advection;
 
+        /// M0's: the test takes three steps and claims no stability.
+        const COURANT_MAX: f64 = 1.0;
         const INTEGRATOR: Table = FORWARD_EULER;
     }
 

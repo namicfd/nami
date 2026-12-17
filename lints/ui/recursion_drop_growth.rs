@@ -19,13 +19,14 @@ macro_rules! wrappers {
 }
 
 wrappers!(
-    A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, B0, B1, B2, B3, B4, B5, B6, B7, B8, B9, C0, C1, C2, C3,
-    C4, C5, C6, C7
+    Layer0, Layer1, Layer2, Layer3, Layer4, Layer5, Layer6, Layer7, Layer8, Layer9, Layer10,
+    Layer11, Layer12, Layer13, Layer14, Layer15, Layer16, Layer17, Layer18, Layer19, Layer20,
+    Layer21, Layer22, Layer23, Layer24, Layer25, Layer26, Layer27
 );
 
-fn widen<T>(n: u32, value: T) {
-    if n > 0 {
-        widen(n - 1, fan(value));
+fn widen<T>(depth: u32, value: T) {
+    if depth > 0 {
+        widen(depth - 1, fan(value));
     }
 }
 
@@ -35,9 +36,9 @@ fn start_widen() {
 
 // Recursive: every call nests the value one `Option` deeper. The value needs dropping, so the
 // walk meets types nested deeper than the compiler's recursion limit.
-fn deeper<T>(value: T, n: u32) {
-    if n > 0 {
-        deeper(Some(value), n - 1);
+fn deeper<T>(value: T, depth: u32) {
+    if depth > 0 {
+        deeper(Some(value), depth - 1);
     }
 }
 
@@ -60,10 +61,10 @@ impl<T: Grow> Grow for Option<T> {
     type Out = Option<T::Out>;
 }
 
-fn climb<T: Grow>(n: u32, value: T) {
+fn climb<T: Grow>(depth: u32, value: T) {
     let _held: Option<T::Out> = None;
-    if n > 0 {
-        climb(n - 1, Some(value));
+    if depth > 0 {
+        climb(depth - 1, Some(value));
     }
 }
 

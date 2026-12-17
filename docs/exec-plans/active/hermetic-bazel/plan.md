@@ -549,9 +549,10 @@ that is also run on short planted texts, one per banned form, each of which must
   `--incompatible_strict_action_env` turned off, a bazelrc `import` or `--bazelrc` flag that
   names a file the guard does not read, and a macro named `sh_test`, `rust_test` or
   `rust_doc_test`. A plain call of any other test rule's name is judged as the rule unless its
-  file defines that macro or loads it from the build's own `.bzl` files. A compiled test
-  counts as "the `data` of such a wrapper" when its file also defines an `sh_test` that runs a wrapper; the guard does not check that this
-  wrapper runs that test, a known limit the test's module doc names.
+  file defines that macro or, since #643, loads it from the `.bzl` file that defines it
+  (ADR-20261216-0158). A compiled test counts as "the `data` of such a wrapper" when its file
+  also defines an `sh_test` that runs a wrapper; the guard does not check that this wrapper
+  runs that test, a known limit the test's module doc names.
 - **`no_test_is_tagged_no_remote` passes from the start:** `hermetic-rust-tools` removed the
   `*_rustup` targets before this task began.
 - **The tests that read text run on macOS too:** `bazel_hermetic`'s Linux-only gate now covers

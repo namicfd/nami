@@ -160,6 +160,8 @@ impl Combination for ScaledDonorCellLlf {
     type Riemann = LocalLaxFriedrichs;
     type System = Scaled;
 
+    /// M0's: donor cell, LLF and forward Euler, on a system whose flux is advection's.
+    const COURANT_MAX: f64 = 1.0;
     const INTEGRATOR: Table = FORWARD_EULER;
 }
 
