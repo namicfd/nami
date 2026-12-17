@@ -4,19 +4,19 @@
 - Deciders: maintainer
 - Amends: ADR-20261215-1734 (point 4: the scoped budget raise holds for every pull request
   that fixes nightly survivors, not only #812, #817, #818 and #819)
-- Summary: A pull request that fixes mutants that survived the nightly cargo-gamma run may
-  raise a file's `gamma` row of `xtask/expect-budget.txt`, and the total, by exactly the
-  reasoned `gamma::skip` directives it adds to that file, each listed under Rule changes with
-  its reason; the base gate accepts that rise and no other, and needs no ruling per pull
-  request.
+- Summary: A pull request that fixes mutants that survived the nightly cargo-gamma run may raise a
+  file's `gamma` row of `xtask/expect-budget.txt`, and the total, by exactly the reasoned
+  cargo-gamma directives, such as `gamma::skip`, it adds to that file, each listed under Rule
+  changes with its reason; the base gate accepts that rise and no other, and needs no ruling per
+  pull request.
 
 ## Context
 
-The nightly cargo-gamma shards fail on any mutant that survives (ADR-20261204-1926, point 7).
-Some survivors are equivalent, and ADR-20261215-1734 (points 2 and 3) answers them with a
-reasoned `gamma::skip`, which counts in the suppression budget (ADR-20261204-1926, point 10). Its point 4 lets four
-named pull requests raise the budget by exactly the skips they add. Every later survivor fix
-needs the same raise, and so a code owner's confirmation on each pull request, though the
+The nightly cargo-gamma shards fail on any mutant that survives (ADR-20261204-1926, point 7). Some
+survivors are equivalent, and ADR-20261215-1734 (points 2 and 3) answers them with a reasoned
+`gamma::skip`, which counts in the suppression budget (ADR-20261204-1926, point 10). Its point 4
+lets four named pull requests raise the budget by exactly the skips they add. Every later survivor
+fix needs the same raise, and so a code owner's confirmation on each pull request, though the
 ruling is the same each time.
 
 `base gate` runs `main`'s tidy on the pull request's tree with `main`'s budget file

@@ -1406,9 +1406,11 @@ mod tests {
         let bare = judge(&suppressing(2, &[], 1), &format!("3\n{source} gamma 3\n"));
         assert!(bare.contains("expect-listed"), "a directive without a reason pays for none");
         assert!(bare.contains("expect-budget"), "nor raises the total");
+        // The other row rises by 1, as much as the reasoned directives gained, so only the
+        // kind refuses it.
         for lint in ["unsafe_code", "clippy::exit"] {
-            let rows = format!("4\n{source} gamma 3\n{source} {lint} 1\n");
-            let other = judge(&suppressing(3, &[lint], 0), &rows);
+            let rows = format!("3\n{source} gamma 2\n{source} {lint} 1\n");
+            let other = judge(&suppressing(2, &[lint], 0), &rows);
             assert!(other.contains("expect-listed"), "a new `{lint}` row needs a human");
             assert!(other.contains("expect-budget"), "and so does its part of the total");
         }
