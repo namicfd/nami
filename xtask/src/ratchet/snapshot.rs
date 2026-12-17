@@ -286,6 +286,11 @@ fn parse(rule_id: &str, text: &str) -> Result<Snapshot, String> {
     for (index, line) in text.lines().enumerate().filter(|(_, line)| !line.starts_with('#')) {
         let words: Vec<&str> = line.split(' ').collect();
         let named = words.first().and_then(|word| Outcome::of_word(word));
+        // A doubled space or a tab would make an empty or broken path field: an error, since
+        // the judge parses the head's files too.
+        if named.is_some() && !words.get(1).is_some_and(|path| is_word(path)) {
+            return Err(format!("line {}: `{line}` has no path of one word", index + 1));
+        }
         match (words.as_slice(), named) {
             (["rule", kind], _) => snapshot.kind = Some((*kind).to_owned()),
             (["ban", table, scope, banned_field, allowed_field], _) => {
@@ -421,7 +426,8 @@ fn pairs_text(pairs: &Pairs) -> String {
 ///
 /// # Errors
 ///
-/// Returns what is wrong if the fixture directory or a snapshot file cannot be read.
+/// Returns what is wrong if the fixture directory or a snapshot file cannot be read, or a
+/// snapshot file names no rule (`.snapshot`).
 fn committed(root: &Path) -> Result<BTreeMap<String, String>, String> {
     let directory = root.join(FIXTURE_DIRECTORY);
     let entries = fs::read_dir(&directory)
@@ -430,6 +436,9 @@ fn committed(root: &Path) -> Result<BTreeMap<String, String>, String> {
     for listed in entries {
         let entry = listed.map_err(|error| format!("cannot read {FIXTURE_DIRECTORY}: {error}"))?;
         let name = entry.file_name().to_string_lossy().into_owned();
+        if name == SUFFIX {
+            return Err(format!("{FIXTURE_DIRECTORY}/{name} names no rule"));
+        }
         if name.ends_with(SUFFIX) {
             let text = fs::read_to_string(entry.path())
                 .map_err(|error| format!("cannot read {FIXTURE_DIRECTORY}/{name}: {error}"))?;

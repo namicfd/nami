@@ -578,6 +578,20 @@ fn a_loosened_snapshot_fails() {
     let unread = snapshot_findings(&unparsed);
     assert_eq!(unread.len(), 1, "only the file that cannot be read: {unread:?}");
     assert!(unread[0].contains("direct-libm.snapshot cannot be read"), "{unread:?}");
+    // A doubled space leaves an empty path field, which is the same one finding, not a panic.
+    write(&case.head(), path, &replaced(SNAPSHOT, "passes home -", "passes  -"));
+    let spaced = check_all(&case.base(), &case.head(), &tools);
+    let unspaced = snapshot_findings(&spaced);
+    assert_eq!(unspaced.len(), 1, "only the file that cannot be read: {unspaced:?}");
+    assert!(unspaced[0].contains("has no path of one word"), "{unspaced:?}");
+    // A file that names no rule leaves the step without a verdict, beside the other steps.
+    write(&case.head(), path, SNAPSHOT);
+    write(&case.head(), "xtask/fixtures/tidy/.snapshot", SNAPSHOT);
+    let nameless = check_all(&case.base(), &case.head(), &tools);
+    let failed = nameless.failed.join("; ");
+    assert!(failed.contains("snapshot: head: xtask/fixtures/tidy/.snapshot names no rule"));
+    assert!(nameless.reached.contains(&Step::ReviewGate), "{}", nameless.summary());
+    fs::remove_file(case.head().join("xtask/fixtures/tidy/.snapshot")).expect("the nameless one");
     fs::remove_file(case.head().join(path)).expect("the head's snapshot");
     let removed = check_all(&case.base(), &case.head(), &tools);
     let gone = snapshot_findings(&removed);
