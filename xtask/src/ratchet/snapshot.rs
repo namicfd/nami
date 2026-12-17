@@ -12,8 +12,9 @@
 //! update refuses a change that loosens them ([`loosenings`]) unless `--loosen` is given; a
 //! loosening still needs an ADR and the code owner (ADR-0022, point 8). The unit test
 //! `the_committed_snapshots_are_current` runs the check, so `just check` catches a stale
-//! snapshot, and `bazel test //xtask:unit_test` from cache. The ratchet in CI does not read the
-//! snapshots yet: that is the ADR's third stage.
+//! snapshot, and `bazel test //xtask:unit_test` from cache. The ratchet's judge reads the base's
+//! and the head's committed snapshots as data, and fails each loosening ([`judge`], the step
+//! [`Step::Snapshot`]): so a snapshot written with `--loosen` fails in CI.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -21,8 +22,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use super::corpus::{self, FIXTURE_DIRECTORY, Fixture};
-use super::plant;
 use super::source::{self, Ban, Registry};
+use super::{Check, Finding, Step, Tools, Verdict, plant};
 use crate::tidy::registry::{self, MACRO_BANS, NAME_BANS, PATH_BANS, RULES};
 
 /// The name ending of a snapshot file, whose stem is the rule id.
@@ -439,6 +440,59 @@ fn committed(root: &Path) -> Result<BTreeMap<String, String>, String> {
     Ok(files)
 }
 
+/// The snapshots that the committed files `files` hold, keyed by id, and for each file that
+/// cannot be parsed, a message that says so: whether it loosens anything is not known.
+fn parsed(files: &BTreeMap<String, String>) -> (Snapshots, Vec<String>) {
+    let mut snapshots = Snapshots::new();
+    let mut unread = Vec::new();
+    for (name, text) in files {
+        let rule_id = name.strip_suffix(SUFFIX).expect("a committed snapshot ends in the suffix");
+        match parse(rule_id, text) {
+            Ok(snapshot) => drop(snapshots.insert(rule_id.to_owned(), snapshot)),
+            Err(problem) => unread.push(format!(
+                "{FIXTURE_DIRECTORY}/{name} cannot be read ({problem}), so whether this loosens \
+                 it is not known"
+            )),
+        }
+    }
+    assert_eq!(snapshots.len() + unread.len(), files.len(), "each file is read or named");
+    (snapshots, unread)
+}
+
+/// The step [`Step::Snapshot`] (ADR-20261204-1253, point 6): reads the base's committed
+/// snapshots from its own checkout and the head's from the head, as data, and records each way
+/// in which the head's loosen the base's ([`loosenings`]) as a finding, as is a head file that
+/// cannot be parsed. It runs no head code: that the head's snapshots are what the head's tidy
+/// reports is shown by the head's own `the_committed_snapshots_are_current` in its `ci` run. A
+/// base whose snapshots cannot be read is missing evidence.
+pub(super) fn judge(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
+    verdict.enter(Step::Snapshot);
+    verdict.reach(Step::Snapshot, tools);
+    verdict.ran(Check::Snapshot);
+    let read_base = committed(base).map(|files| parsed(&files));
+    let before = match verdict.inject(Step::Snapshot, tools, read_base) {
+        Ok((snapshots, unread)) if unread.is_empty() => snapshots,
+        Ok((_, unread)) => {
+            return verdict.fail(Step::Snapshot, format!("base: {}", unread.join("; ")));
+        }
+        Err(reason) => return verdict.fail(Step::Snapshot, format!("base: {reason}")),
+    };
+    let (after, unread) = match verdict.inject(Step::Snapshot, tools, committed(head)) {
+        Ok(files) => parsed(&files),
+        Err(reason) => return verdict.fail(Step::Snapshot, format!("head: {reason}")),
+    };
+    let count = unread.len();
+    for loosening in unread.into_iter().chain(loosenings(&before, &after)) {
+        let message = format!(
+            "the head's snapshot loosens the base's: {loosening}; make the rule report what it \
+             did and run `{UPDATE}`, or, for a deliberate loosening, write an ADR and ask for the \
+             admin bypass (ADR-20261204-1253, ADR-0022 point 8)"
+        );
+        verdict.record(Finding::new(FIXTURE_DIRECTORY, Check::Snapshot, message));
+    }
+    assert!(verdict.findings.len() >= count, "every unread head file is a finding");
+}
+
 /// What [`sync`] does with the snapshots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -478,18 +532,8 @@ pub(crate) fn sync(root: &Path, mode: Mode) -> Result<SyncReport, String> {
     let names: BTreeSet<&String> = files.keys().chain(old.keys()).collect();
     let stale: Vec<String> =
         names.into_iter().filter(|name| files.get(*name) != old.get(*name)).cloned().collect();
-    let mut base = Snapshots::new();
-    let mut report = SyncReport { stale, ..SyncReport::default() };
-    for (name, text) in &old {
-        let rule_id = name.strip_suffix(SUFFIX).expect("a committed snapshot ends in the suffix");
-        match parse(rule_id, text) {
-            Ok(snapshot) => drop(base.insert(rule_id.to_owned(), snapshot)),
-            Err(problem) => report.loosenings.push(format!(
-                "{FIXTURE_DIRECTORY}/{name} cannot be read ({problem}), so whether this loosens \
-                 it is not known"
-            )),
-        }
-    }
+    let (base, unread) = parsed(&old);
+    let mut report = SyncReport { stale, loosenings: unread, ..SyncReport::default() };
     report.loosenings.extend(loosenings(&base, &fresh));
     let allowed = mode == Mode::UpdateLoosening || report.loosenings.is_empty();
     if mode != Mode::Check && allowed && !report.stale.is_empty() {
