@@ -51,12 +51,13 @@ struct IndirectionException {
     path: &'static str,
     /// The function's name.
     function: &'static str,
-    /// How many functions of that name in the file hold an indirection that the row excuses, in
-    /// their own signature or body: more than one only for the variants of one function under
-    /// different `#[cfg]`s. Any other count is reported, so a new function of the same name is
-    /// not excused unseen, unless the same change also removes the indirection from an excused
-    /// one (ADR-20261204-1111, known limits).
-    functions_with_indirection: u32,
+    /// The `#[cfg(..)]` predicate of each excused variant of the function, as written in its
+    /// attribute (whitespace aside), or `""` for a function without one. Only a function item
+    /// at the top of the file, of the row's name, whose predicate is listed here is excused, and
+    /// each listed variant must hold an indirection in its own signature or body; any other
+    /// count is reported. Two top-level functions of one name and one predicate do not compile,
+    /// so a new function of the same name is never excused unseen (ADR-20261217-0625).
+    variants: &'static [&'static str],
     /// Why the indirection cannot be replaced by a generic or an enum.
     reason: &'static str,
 }
@@ -67,7 +68,7 @@ struct IndirectionException {
 const INDIRECTION_EXCEPTIONS: [IndirectionException; 1] = [IndirectionException {
     path: "apps/taskui/src/headless.rs",
     function: "text_system",
-    functions_with_indirection: 2,
+    variants: &["target_os = \"linux\"", "not(target_os = \"linux\")"],
     reason: "gpui's headless platform takes its text system as `Arc<dyn PlatformTextSystem>`, \
              and `gpui_platform::current_platform(..).text_system()` returns one",
 }];
@@ -154,6 +155,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
         const_holds_tolerance: false,
         function: None,
         functions_entered: 0,
+        excusable_functions: excusable_functions(path, &file),
         excepted_functions: Vec::new(),
         violations: Vec::new(),
     };
@@ -204,6 +206,9 @@ struct Visitor<'a> {
     function: Option<(Ident, u32)>,
     /// The number of functions the walk has entered so far.
     functions_entered: u32,
+    /// Where the name of each function that a row of [`INDIRECTION_EXCEPTIONS`] may excuse
+    /// starts: the top-level function items of the row's name and a listed predicate.
+    excusable_functions: Vec<proc_macro2::LineColumn>,
     /// The functions in which a row of [`INDIRECTION_EXCEPTIONS`] excused an indirection, each
     /// once: the row's function name and the function's number.
     excepted_functions: Vec<(&'static str, u32)>,
@@ -535,6 +540,9 @@ impl Visitor<'_> {
     /// this file, if one does, as the row's function name and the function's number.
     fn indirection_exception(&self) -> Option<(&'static str, u32)> {
         let (function, number) = self.function.as_ref()?;
+        if !self.excusable_functions.contains(&function.span().start()) {
+            return None;
+        }
         let row = INDIRECTION_EXCEPTIONS
             .iter()
             .find(|row| self.path == Path::new(row.path) && *function == row.function)?;
@@ -554,22 +562,29 @@ impl Visitor<'_> {
 }
 
 /// The `dyn` trait objects and function pointer types in one sequence of raw tokens, which `syn`
-/// does not parse: each `dyn`, and each `fn` directly followed by its parameters in
-/// parentheses. A function item's `fn` is followed by its name, so it is not one.
+/// does not parse: each `dyn`, each `fn` directly followed by its parameters in parentheses,
+/// and each `fn` followed by a `$` metavariable that [`names_function_item`] takes neither for
+/// a function item's name nor for a matcher's fragment (`:` after the identifier). A function
+/// item's `fn` is followed by its name, so it is not one.
 fn token_indirections(sequence: &[TokenTree]) -> Vec<(Span, &'static str)> {
     let following = sequence.iter().skip(1).map(Some).chain([None]);
     sequence
         .iter()
         .zip(following)
-        .filter_map(|(tree, after)| {
+        .enumerate()
+        .filter_map(|(position, (tree, after))| {
             let TokenTree::Ident(ident) = tree else {
                 return None;
             };
             let opens_parameters = matches!(after, Some(TokenTree::Group(group))
                 if group.delimiter() == proc_macro2::Delimiter::Parenthesis);
+            let opens_metavariable = matches!(after, Some(TokenTree::Punct(punct))
+                if punct.as_char() == '$');
+            let metavariable_parameters = opens_metavariable
+                && !names_function_item(sequence.get(position + 2..).unwrap_or(&[]));
             if ident == "dyn" {
                 Some((ident.span(), "`dyn` trait object"))
-            } else if ident == "fn" && opens_parameters {
+            } else if ident == "fn" && (opens_parameters || metavariable_parameters) {
                 Some((ident.span(), "function pointer"))
             } else {
                 None
@@ -578,27 +593,91 @@ fn token_indirections(sequence: &[TokenTree]) -> Vec<(Span, &'static str)> {
         .collect()
 }
 
-/// Reports every row of [`INDIRECTION_EXCEPTIONS`] for the visitor's file whose count of
-/// excused functions differs from what the walk found: a new function of the row's name with an
-/// indirection, or a fix that removed one, which also corrects or removes the row.
+/// True if `rest`, the tokens after `fn $` in a macro's tokens, are a function item's name and
+/// the start of its generics or parameters, or a matcher's fragment: an identifier followed by
+/// `<`, `(` or `:`, as in `fn $name(x: f64)` or a matcher's `(fn $name:ident)`. Anything
+/// else, such as `fn $args -> f64` or `fn $($ty),*`, may be a function pointer type whose
+/// parameter list is a metavariable (ADR-20261217-0625). So is `fn $name $params`, a function
+/// item whose parameter list is a metavariable, which is reported too: a known limit.
+fn names_function_item(rest: &[TokenTree]) -> bool {
+    let [TokenTree::Ident(_), next, ..] = rest else {
+        return false;
+    };
+    match next {
+        TokenTree::Group(group) => group.delimiter() == proc_macro2::Delimiter::Parenthesis,
+        TokenTree::Punct(punct) => matches!(punct.as_char(), '<' | ':'),
+        TokenTree::Ident(_) | TokenTree::Literal(_) => false,
+    }
+}
+
+/// Where the name of each function item at the top of `file` that a row of
+/// [`INDIRECTION_EXCEPTIONS`] may excuse starts: a row for `path`, of the function's name, that
+/// lists the function's `#[cfg(..)]` predicate as one of its variants.
+fn excusable_functions(path: &Path, file: &syn::File) -> Vec<proc_macro2::LineColumn> {
+    let rows: Vec<&IndirectionException> =
+        INDIRECTION_EXCEPTIONS.iter().filter(|row| path == Path::new(row.path)).collect();
+    let mut excusable = Vec::new();
+    if rows.is_empty() {
+        return excusable;
+    }
+    for row in &rows {
+        assert!(!row.variants.is_empty(), "the row for {} lists a variant", row.function);
+    }
+    for item in &file.items {
+        let syn::Item::Fn(function) = item else {
+            continue;
+        };
+        let predicate = configuration_predicate(&function.attrs);
+        let listed = rows.iter().any(|row| {
+            function.sig.ident == row.function
+                && row.variants.iter().any(|variant| without_whitespace(variant) == predicate)
+        });
+        if listed {
+            excusable.push(function.sig.ident.span().start());
+        }
+    }
+    excusable
+}
+
+/// The `#[cfg(..)]` predicates of `attributes`, without whitespace and joined by `,`: `""` for
+/// none.
+fn configuration_predicate(attributes: &[Attribute]) -> String {
+    let predicates: Vec<String> = attributes
+        .iter()
+        .filter(|attribute| attribute.path().is_ident("cfg"))
+        .map(|attribute| match &attribute.meta {
+            syn::Meta::List(list) => without_whitespace(&list.tokens.to_string()),
+            syn::Meta::Path(_) | syn::Meta::NameValue(_) => String::from("?"),
+        })
+        .collect();
+    let joined = predicates.join(",");
+    assert!(predicates.is_empty() || !joined.is_empty(), "a cfg attribute has a predicate");
+    joined
+}
+
+/// `text` with every whitespace character removed.
+fn without_whitespace(text: &str) -> String {
+    text.chars().filter(|character| !character.is_whitespace()).collect()
+}
+
+/// Reports every row of [`INDIRECTION_EXCEPTIONS`] for the visitor's file with a listed variant
+/// that is missing or holds no indirection, as after a fix that removed one, which also
+/// corrects or removes the row. A new function of the row's name is reported where it is.
 fn miscounted_indirection_exceptions(visitor: &Visitor<'_>) -> Vec<Violation> {
     let rows = INDIRECTION_EXCEPTIONS.iter().filter(|row| visitor.path == Path::new(row.path));
     let mut violations = Vec::new();
     for row in rows {
-        assert!(
-            row.functions_with_indirection > 0,
-            "a row excuses at least one function: {}",
-            row.function
-        );
+        assert!(!row.variants.is_empty(), "a row excuses at least one function: {}", row.function);
         let excused = visitor.excepted_functions.iter().filter(|(name, _)| *name == row.function);
-        let found = u32::try_from(excused.count()).expect("fewer than 2^32 functions in a file");
-        if found != row.functions_with_indirection {
+        let found = excused.count();
+        if found != row.variants.len() {
             let message = format!(
                 "the exception for `{}` in INDIRECTION_EXCEPTIONS (xtask/src/tidy/rust_source.rs) \
-                 is for {} function(s) with a `dyn` trait object or a function pointer, but this \
-                 file has {found}; remove the indirection from a new function, and correct the \
-                 row's count or remove the row after a fix (ADR-20261204-1111)",
-                row.function, row.functions_with_indirection
+                 is for {} top-level function variant(s) with a `dyn` trait object or a function \
+                 pointer, but {found} of them hold one; correct the row's variants, or remove \
+                 the row after a fix (ADR-20261204-1111, ADR-20261217-0625)",
+                row.function,
+                row.variants.len()
             );
             violations.push(Violation::new(visitor.path, 1, "kernel-indirection", message));
         }
@@ -1185,7 +1264,7 @@ fn is_bare_ignore(meta: &syn::Meta) -> bool {
 /// The attributes that `attribute` applies through `cfg_attr`, at any depth of nesting: `ignore`
 /// in `#[cfg_attr(miri, ignore)]` and in `#[cfg_attr(miri, cfg_attr(unix, ignore))]`. Empty for
 /// an attribute that is not a `cfg_attr`; a `cfg_attr` whose arguments do not parse adds nothing.
-fn conditionally_applied(attribute: &Attribute) -> Vec<syn::Meta> {
+pub(super) fn conditionally_applied(attribute: &Attribute) -> Vec<syn::Meta> {
     let mut pending: Vec<proc_macro2::TokenStream> = Vec::new();
     if let syn::Meta::List(list) = &attribute.meta
         && list.path.is_ident("cfg_attr")
@@ -3593,25 +3672,27 @@ mod tests {
         assert_eq!(rules_at("xtask/src/a.rs", "fn a() { vec![x as Box<dyn T>]; }"), NONE);
     }
 
-    // Goal: a row of the exception table excuses exactly as many functions of its name in its
-    // file as it says, and nothing else; any other count is reported once, on the first line.
+    // Goal: a row of the exception table excuses only the top-level functions of its name in its
+    // file whose `#[cfg]` predicate it lists, and nothing else.
     #[test]
     fn indirection_exceptions_are_narrow() {
         let row = &super::INDIRECTION_EXCEPTIONS[0];
         let (path, name) = (row.path, row.function);
         assert_eq!(
-            row.functions_with_indirection, 2,
-            "the cases below are written for a row of two functions"
+            row.variants,
+            ["target_os = \"linux\"", "not(target_os = \"linux\")"],
+            "the cases below are written for the two variants of the row"
         );
-        let pair =
-            format!("#[cfg(a)]\nfn {name}(f: fn()) {{}}\n#[cfg(b)]\nfn {name}(f: fn()) {{}}");
+        let linux = "#[cfg(target_os = \"linux\")]";
+        let other = "#[cfg(not(target_os = \"linux\"))]";
+        let both = |first: &str, second: &str| format!("{linux}\n{first}\n{other}\n{second}");
+        let plain = format!("fn {name}(f: fn()) {{}}");
+        let pair = both(&plain, &plain);
         let excused = [
             pair.clone(),
-            format!(
-                "impl S {{ fn {name}(&self) {{ let f: &dyn Fn() = &|| {{}}; }} }}\n\
-                     trait T {{ fn {name}(&self) -> Box<dyn U>; }}"
-            ),
             format!("{pair}\nfn {name}() {{}}"),
+            both(&plain, &format!("fn {name}() {{ let g: &dyn Fn() = &|| {{}}; }}")),
+            format!("{linux}\n{plain}\n#[cfg(not( target_os=\"linux\" ))]\n{plain}"),
         ];
         for text in &excused {
             assert_eq!(rules_at(path, text), NONE, "{text}");
@@ -3619,32 +3700,45 @@ mod tests {
         let reported = [
             format!("{pair}\nfn other(f: fn()) {{}}"),
             format!("{pair}\nstruct S {{ f: fn() }}"),
-            format!(
-                "fn {name}() {{ fn inner(f: fn()) {{}} let g: &dyn Fn() = &|| {{}}; }}\n\
-                 fn {name}(f: fn()) {{}}"
+            format!("{pair}\nmod m {{ fn {name}(f: fn()) {{}} }}"),
+            format!("{pair}\nimpl S {{ fn {name}(&self) -> Box<dyn T> {{ make() }} }}"),
+            format!("{pair}\ntrait T {{ fn {name}(&self) -> Box<dyn U>; }}"),
+            format!("{pair}\n#[cfg(windows)]\n{plain}"),
+            format!("{pair}\n{plain}"),
+            both(&format!("fn {name}(f: fn()) {{ fn inner(f: fn()) {{}} }}"), &plain),
+            both(&format!("fn {name}(f: fn()) {{ static TABLE: [fn(); 0] = []; }}"), &plain),
+            both(&format!("fn {name}(f: fn()) {{ struct S {{ f: fn() }} }}"), &plain),
+            both(&format!("fn {name}(f: fn()) {{ vec![x as Box<dyn T>]; }}"), &plain),
+            both(
+                &format!(
+                    "fn {name}(f: fn()) {{ thread_local! {{ static H: Cell<Option<fn()>> = \
+                     Cell::new(None); }} }}"
+                ),
+                &plain,
             ),
-            format!(
-                "fn {name}(f: fn()) {{ static TABLE: [fn(); 0] = []; }}\nfn {name}(f: fn()) {{}}"
-            ),
-            format!("fn {name}(f: fn()) {{ struct S {{ f: fn() }} }}\nfn {name}(f: fn()) {{}}"),
-            format!("fn {name}(f: fn()) {{ vec![x as Box<dyn T>]; }}\nfn {name}(f: fn()) {{}}"),
-            format!(
-                "fn {name}(f: fn()) {{ thread_local! {{ static H: Cell<Option<fn()>> = \
-                 Cell::new(None); }} }}\nfn {name}(f: fn()) {{}}"
-            ),
-            format!("#[attr(f: fn(u8))]\nfn {name}(f: fn()) {{}}\nfn {name}(f: fn()) {{}}"),
-            format!(
-                "fn {name}(f: fn()) {{ #[attr(f: fn(u8))]\nlet x = 1; }}\nfn {name}(f: fn()) {{}}"
-            ),
+            both(&format!("#[attr(f: fn(u8))]\n{plain}"), &plain),
+            both(&format!("fn {name}(f: fn()) {{ #[attr(f: fn(u8))]\nlet x = 1; }}"), &plain),
         ];
         for text in &reported {
             assert_eq!(rules_at(path, text), ["kernel-indirection"], "{text}");
         }
         assert_eq!(rules_at("apps/taskui/src/other.rs", &pair).len(), 2, "{pair}");
+    }
+
+    // Goal: a row whose listed variants do not each hold an indirection is reported once, on
+    // the first line, so a fix that removes one also corrects the row.
+    #[test]
+    fn indirection_exception_rows_match_the_file() {
+        let row = &super::INDIRECTION_EXCEPTIONS[0];
+        let (path, name) = (row.path, row.function);
+        assert_eq!(row.variants.len(), 2, "the cases below are written for two variants");
+        let linux = "#[cfg(target_os = \"linux\")]";
+        let other = "#[cfg(not(target_os = \"linux\"))]";
+        let plain = format!("fn {name}(f: fn()) {{}}");
         let miscounted = [
             format!("fn {name}() {{}}"),
-            format!("fn {name}(f: fn()) {{}}"),
-            format!("{pair}\nimpl S {{ fn {name}(&self) -> Box<dyn T> {{ make() }} }}"),
+            format!("{linux}\n{plain}\n{other}\nfn {name}() {{}}"),
+            format!("{linux}\n{plain}"),
         ];
         for text in &miscounted {
             let report = check(Path::new(path), text, Scope::of_path(Path::new(path)));
@@ -3655,7 +3749,84 @@ mod tests {
                 );
             };
             assert_eq!((violation.rule, violation.line), ("kernel-indirection", 1), "{text}");
-            assert!(violation.message.contains("correct the row's count"), "{}", violation.message);
+            assert!(
+                violation.message.contains("correct the row's variants"),
+                "{}",
+                violation.message
+            );
+        }
+    }
+
+    // Goal: when a listed variant loses its indirection and a same-name function that the row
+    // does not list gains one, both are reported: the new function where it is, and the row
+    // on line 1. Matching on the name and the count alone would report neither
+    // (ADR-20261217-0625).
+    #[test]
+    fn indirection_exception_swaps_are_reported() {
+        let row = &super::INDIRECTION_EXCEPTIONS[0];
+        let (path, name) = (row.path, row.function);
+        assert_eq!(row.variants.len(), 2, "the cases below are written for two variants");
+        let linux = "#[cfg(target_os = \"linux\")]";
+        let other = "#[cfg(not(target_os = \"linux\"))]";
+        let plain = format!("fn {name}(f: fn()) {{}}");
+        let swapped = format!("{linux}\nfn {name}() {{}}\n{other}\n{plain}");
+        let lines_of = |text: &str| -> Vec<u32> {
+            let report = check(Path::new(path), text, Scope::of_path(Path::new(path)));
+            let mut lines: Vec<u32> = report
+                .violations
+                .iter()
+                .map(|violation| {
+                    assert_eq!(violation.rule, "kernel-indirection", "{text}");
+                    violation.line
+                })
+                .collect();
+            lines.sort_unstable();
+            lines
+        };
+        let cases = [
+            (format!("{swapped}\nmod m {{ fn {name}(f: fn()) {{}} }}"), vec![1, 5]),
+            (
+                format!("{swapped}\nimpl S {{ fn {name}(&self) -> Box<dyn T> {{ make() }} }}"),
+                vec![1, 5],
+            ),
+            (format!("{swapped}\ntrait T {{ fn {name}(&self) -> Box<dyn U>; }}"), vec![1, 5]),
+            (format!("{swapped}\n#[cfg(windows)]\n{plain}"), vec![1, 6]),
+            (format!("{swapped}\n{plain}"), vec![1, 5]),
+            (format!("{linux}\n{plain}\n{other}\n{plain}\n#[cfg(windows)]\n{plain}"), vec![6]),
+        ];
+        for (text, lines) in &cases {
+            assert_eq!(lines_of(text), *lines, "{text}");
+        }
+    }
+
+    // Goal: in macro tokens, an `fn` followed by a metavariable is a function pointer type,
+    // unless the metavariable names a function item or is a matcher's fragment: it is followed
+    // by `(`, `<` or `:` (ADR-20261217-0625).
+    #[test]
+    fn kernel_indirection_reads_metavariable_parameters() {
+        let other_than_macros = |text: &str| -> Vec<&'static str> {
+            let fired = rules(text, Scope::Crate);
+            fired.into_iter().filter(|rule| *rule != "declarative-macro").collect()
+        };
+        let reported = [
+            "macro_rules! m { ($args:tt) => { type F = fn $args; } }",
+            "macro_rules! m { ($args:tt, $ret:ty) => { type F = fn $args -> $ret; } }",
+            "macro_rules! m { ($($t:ty),*) => { type F = fn $($t),*; } }",
+            "macro_rules! m { ($args:tt) => { struct S { f: fn $args } } }",
+            // A known limit: a function item whose parameter list is a metavariable.
+            "macro_rules! m { ($name:ident, $params:tt) => { fn $name $params {} } }",
+        ];
+        for text in reported {
+            assert_eq!(other_than_macros(text), ["kernel-indirection"], "{text}");
+        }
+        let silent = [
+            "macro_rules! m { ($name:ident) => { fn $name(x: f64) -> f64 { x } } }",
+            "macro_rules! m { ($name:ident) => { fn $name<T>(x: T) -> T { x } } }",
+            "macro_rules! m { ($name:ident) => { pub fn $name() {} } }",
+            "macro_rules! m { (fn $name:ident) => {}; (fn $args:tt) => {} }",
+        ];
+        for text in silent {
+            assert_eq!(other_than_macros(text), NONE, "{text}");
         }
     }
 

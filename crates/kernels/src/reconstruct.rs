@@ -31,9 +31,27 @@
 use core::marker::PhantomData;
 
 use base::index::CellCount;
+use base::rows::{RowPosition, VariableIndex};
 
 use crate::limiter::{Differences, Limiter, in_tvd_region};
 use crate::reduce::all_finite;
+use crate::system::Direction;
+
+/// Where the row of face states that a kernel writes lies in its block.
+///
+/// A check folded over the row's faces names its sweep and its row when it fails
+/// (ADR-20261215-1518), as the solver's assertion of the Riemann solvers' flags does. The kernels
+/// read it only for their assertions, so it changes no state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FaceRow {
+    /// The direction of the sweep, normal to the faces: x along a row, y or z across rows.
+    pub direction: Direction,
+    /// The variable whose states the row holds.
+    pub variable: VariableIndex,
+    /// The row of the faces: along x, the row of cells that holds them; across rows, the row of
+    /// cells above the face, at j for the face between rows j − 1 and j.
+    pub row: RowPosition,
+}
 
 /// A reconstruction of face states from cell averages, per variable over rows (ADR-0037).
 pub trait Reconstruction {
@@ -43,13 +61,15 @@ pub trait Reconstruction {
 
     /// Writes the left and right states of the faces of the interior of `cells`, a row along x
     /// with `GHOST_WIDTH` ghost cells on each side: one state per face, so `left` and `right` hold
-    /// `cells.len() - 2 * GHOST_WIDTH + 1` values each.
-    fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64]);
+    /// `cells.len() - 2 * GHOST_WIDTH + 1` values each. `face_row` says where the row lies, for
+    /// the messages of the kernel's assertions; its direction is x.
+    fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64], face_row: FaceRow);
 
     /// Writes the left and right states, at every i, of the face in the middle of `rows`: the
     /// `2 * GHOST_WIDTH` rows around it along y or z, in order of increasing j or k. Each row,
-    /// `left` and `right` hold one value per cell along x.
-    fn faces_across_rows(rows: &[&[f64]], left: &mut [f64], right: &mut [f64]);
+    /// `left` and `right` hold one value per cell along x. `face_row` says where the face's row
+    /// lies, for the messages of the kernel's assertions; its direction is y or z.
+    fn faces_across_rows(rows: &[&[f64]], left: &mut [f64], right: &mut [f64], face_row: FaceRow);
 }
 
 /// Donor cell: the state on each side of a face is the average of the cell on that side. First
@@ -60,7 +80,8 @@ pub struct DonorCell;
 impl Reconstruction for DonorCell {
     const GHOST_WIDTH: CellCount = CellCount::new(1);
 
-    fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64]) {
+    fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64], face_row: FaceRow) {
+        assert_eq!(face_row.direction, Direction::AlongX, "the faces within a row are normal to x");
         let cell_count = CellCount::from_usize(cells.len());
         let ghosts = 2 * Self::GHOST_WIDTH.value();
         assert!(cell_count.value() > ghosts, "a row holds an interior cell and its ghost cells");
@@ -80,7 +101,8 @@ impl Reconstruction for DonorCell {
         assert!(all_finite(right), "right face states must be finite; an unfilled ghost is NaN");
     }
 
-    fn faces_across_rows(rows: &[&[f64]], left: &mut [f64], right: &mut [f64]) {
+    fn faces_across_rows(rows: &[&[f64]], left: &mut [f64], right: &mut [f64], face_row: FaceRow) {
+        assert_ne!(face_row.direction, Direction::AlongX, "faces across rows are normal to y or z");
         let &[below, above] = rows else {
             panic!("donor cell reads one row on each side of a face, not {} rows", rows.len());
         };
@@ -107,10 +129,10 @@ impl Reconstruction for DonorCell {
 ///
 /// The slopes are checked against Sweby's TVD region (`crate::limiter::in_tvd_region`) per
 /// face, and the flags folded with `&` and asserted once per row in every build
-/// (ADR-20261215-1518). The kernel asserts its row itself, where the Riemann solvers' flags are
-/// asserted by the solver's loop, whose message names the sweep and the row. This one names only
-/// the four cell averages of the first face that failed, which it finds again only on failure:
-/// the kernel does not know the sweep or the row.
+/// (ADR-20261215-1518). The kernel asserts its row itself. Its message names the four cell
+/// averages of the first face that failed, which it finds again only on failure, and the sweep
+/// and the row of its [`FaceRow`], as the solver's assertion of the Riemann solvers' flags names
+/// them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Plm<L: Limiter> {
     /// The limiter, which is a type with no data.
@@ -120,7 +142,8 @@ pub struct Plm<L: Limiter> {
 impl<L: Limiter> Reconstruction for Plm<L> {
     const GHOST_WIDTH: CellCount = CellCount::new(2);
 
-    fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64]) {
+    fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64], face_row: FaceRow) {
+        assert_eq!(face_row.direction, Direction::AlongX, "the faces within a row are normal to x");
         let cell_count = CellCount::from_usize(cells.len());
         let ghosts = 2 * Self::GHOST_WIDTH.value();
         assert!(cell_count.value() > ghosts, "a row holds an interior cell and its ghost cells");
@@ -131,12 +154,13 @@ impl<L: Limiter> Reconstruction for Plm<L> {
         assert!(all_finite(cells), "cell averages must be finite; an unfilled ghost is NaN");
 
         let states = FaceStatesMut { left: &mut *left, right: &mut *right };
-        plm_faces::<L>(cells.array_windows().copied(), states);
+        plm_faces::<L>(cells.array_windows().copied(), states, face_row);
         assert!(all_finite(left), "left face states must be finite; NaN is always a bug");
         assert!(all_finite(right), "right face states must be finite; NaN is always a bug");
     }
 
-    fn faces_across_rows(rows: &[&[f64]], left: &mut [f64], right: &mut [f64]) {
+    fn faces_across_rows(rows: &[&[f64]], left: &mut [f64], right: &mut [f64], face_row: FaceRow) {
+        assert_ne!(face_row.direction, Direction::AlongX, "faces across rows are normal to y or z");
         let &[far_below, below, above, far_above] = rows else {
             panic!("PLM reads two rows on each side of a face, not {} rows", rows.len());
         };
@@ -158,7 +182,8 @@ impl<L: Limiter> Reconstruction for Plm<L> {
                 [cell_far_below, cell_below, cell_above, cell_far_above]
             },
         );
-        plm_faces::<L>(windows, FaceStatesMut { left: &mut *left, right: &mut *right });
+        let states = FaceStatesMut { left: &mut *left, right: &mut *right };
+        plm_faces::<L>(windows, states, face_row);
         assert!(all_finite(left), "left face states must be finite; NaN is always a bug");
         assert!(all_finite(right), "right face states must be finite; NaN is always a bug");
     }
@@ -177,12 +202,14 @@ struct FaceStatesMut<'a> {
 ///
 /// Both of [`Plm`]'s kernels call it, so they share the loop and its checks. The flags are
 /// folded with `&`, so no face stops the loop, and asserted once after it, in every build
-/// (ADR-20261215-1518). Only when the assertion fails are `windows` walked again, to name the
-/// first face that failed.
+/// (ADR-20261215-1518), with a message that names the sweep and the row of `face_row`. Only
+/// when the assertion fails are `windows` walked again, to name the first face that failed.
 fn plm_faces<L: Limiter>(
     windows: impl ExactSizeIterator<Item = [f64; 4]> + Clone,
     states: FaceStatesMut<'_>,
+    face_row: FaceRow,
 ) {
+    let FaceRow { direction, variable, row } = face_row;
     let FaceStatesMut { left, right } = states;
     assert_eq!(right.len(), left.len(), "as many right states as left states");
     assert_eq!(windows.len(), left.len(), "one window of four averages per face");
@@ -197,7 +224,8 @@ fn plm_faces<L: Limiter>(
 
     assert!(
         checks_pass,
-        "a PLM slope lies outside Sweby's TVD region, first at the averages {:?}",
+        "a PLM slope lies outside Sweby's TVD region, first at the averages {:?} in the \
+         {direction:?} sweep, row {row:?} of {variable:?}",
         windows.into_iter().find(|&window| !plm_face::<L>(window).checks_pass),
     );
 }
@@ -244,12 +272,30 @@ fn plm_face<L: Limiter>(cells: [f64; 4]) -> PlmFace {
 
 #[cfg(test)]
 mod tests {
+    use std::any::Any;
     use std::panic::catch_unwind;
 
-    use base::index::CellCount;
+    use base::index::{CellCount, CellIndex};
+    use base::rows::{RowPosition, VariableIndex};
 
-    use super::{DonorCell, Plm, Reconstruction};
+    use super::{DonorCell, FaceRow, Plm, Reconstruction};
     use crate::limiter::{Differences, Limiter, Minmod, MonotonizedCentral, VanLeer};
+    use crate::system::Direction;
+
+    /// The row the tests' kernels along x write: each of its numbers differs from the others and
+    /// from [`ACROSS`]'s, so that a message shows which one it names.
+    const ALONG_X: FaceRow = FaceRow {
+        direction: Direction::AlongX,
+        variable: VariableIndex::new(3),
+        row: RowPosition { along_y: CellIndex::new(1), along_z: CellIndex::new(2) },
+    };
+
+    /// The row the tests' kernels across rows write, in a sweep along y.
+    const ACROSS: FaceRow = FaceRow {
+        direction: Direction::AlongY,
+        variable: VariableIndex::new(4),
+        row: RowPosition { along_y: CellIndex::new(5), along_z: CellIndex::new(6) },
+    };
 
     /// The bits of `values`, so that comparisons are exact.
     fn bits(values: &[f64]) -> Vec<u64> {
@@ -264,13 +310,18 @@ mod tests {
     fn donor_cell_copies_cell_values_to_faces() {
         let cells = [-1.5, 0.25, 3.0, 1.0e300, 7.0];
         let (mut left, mut right) = ([f64::NAN; 4], [f64::NAN; 4]);
-        DonorCell::faces_along_row(&cells, &mut left, &mut right);
+        DonorCell::faces_along_row(&cells, &mut left, &mut right, ALONG_X);
         assert_eq!(bits(&left), bits(&[-1.5, 0.25, 3.0, 1.0e300]));
         assert_eq!(bits(&right), bits(&[0.25, 3.0, 1.0e300, 7.0]));
 
         let (below, above) = ([2.0, -0.0, 5.5], [0.125, 9.0, -4.0]);
         let (mut left_across, mut right_across) = ([f64::NAN; 3], [f64::NAN; 3]);
-        DonorCell::faces_across_rows(&[&below, &above], &mut left_across, &mut right_across);
+        DonorCell::faces_across_rows(
+            &[&below, &above],
+            &mut left_across,
+            &mut right_across,
+            ACROSS,
+        );
         assert_eq!(bits(&left_across), bits(&below));
         assert_eq!(bits(&right_across), bits(&above));
     }
@@ -285,7 +336,7 @@ mod tests {
         assert_eq!(DonorCell::GHOST_WIDTH, CellCount::new(1));
         let (below, above) = ([1.0], [2.0]);
         let (mut left, mut right) = ([f64::NAN], [f64::NAN]);
-        DonorCell::faces_across_rows(&[&below, &above], &mut left, &mut right);
+        DonorCell::faces_across_rows(&[&below, &above], &mut left, &mut right, ACROSS);
         assert_eq!(bits(&left), bits(&below));
         assert_eq!(bits(&right), bits(&above));
     }
@@ -297,7 +348,7 @@ mod tests {
     fn row_lengths_are_asserted() {
         let cells = [1.0, 2.0, 3.0, 4.0];
         let (mut left, mut right) = ([0.0; 4], [0.0; 4]);
-        DonorCell::faces_along_row(&cells, &mut left, &mut right);
+        DonorCell::faces_along_row(&cells, &mut left, &mut right, ALONG_X);
     }
 
     // Goal: as `row_lengths_are_asserted`, for right states of the wrong length.
@@ -306,7 +357,7 @@ mod tests {
     fn right_row_length_is_asserted() {
         let cells = [1.0, 2.0, 3.0, 4.0];
         let (mut left, mut right) = ([0.0; 3], [0.0; 2]);
-        DonorCell::faces_along_row(&cells, &mut left, &mut right);
+        DonorCell::faces_along_row(&cells, &mut left, &mut right, ALONG_X);
     }
 
     // Goal: a row with no interior cell between its ghosts is refused.
@@ -314,7 +365,7 @@ mod tests {
     #[should_panic(expected = "a row holds an interior cell and its ghost cells")]
     fn a_row_without_interior_is_rejected() {
         let (mut left, mut right) = ([0.0; 1], [0.0; 1]);
-        DonorCell::faces_along_row(&[1.0, 2.0], &mut left, &mut right);
+        DonorCell::faces_along_row(&[1.0, 2.0], &mut left, &mut right, ALONG_X);
     }
 
     // Goal: across rows, a stencil of other than two rows is refused.
@@ -323,7 +374,7 @@ mod tests {
     fn a_stencil_of_three_rows_is_rejected() {
         let row = [1.0];
         let (mut left, mut right) = ([0.0], [0.0]);
-        DonorCell::faces_across_rows(&[&row, &row, &row], &mut left, &mut right);
+        DonorCell::faces_across_rows(&[&row, &row, &row], &mut left, &mut right, ACROSS);
     }
 
     // Goal: across rows, face-state rows of another length than the cell rows are refused.
@@ -332,7 +383,7 @@ mod tests {
     fn across_rows_lengths_are_asserted() {
         let row = [1.0, 2.0];
         let (mut left, mut right) = ([0.0], [0.0, 0.0]);
-        DonorCell::faces_across_rows(&[&row, &row], &mut left, &mut right);
+        DonorCell::faces_across_rows(&[&row, &row], &mut left, &mut right, ACROSS);
     }
 
     // Goal: the backstop. A NaN in an unfilled ghost cell fails here, not in the Riemann solver.
@@ -341,7 +392,7 @@ mod tests {
     fn an_unfilled_ghost_trips_the_backstop() {
         let cells = [f64::NAN, 1.0, 2.0];
         let (mut left, mut right) = ([0.0; 2], [0.0; 2]);
-        DonorCell::faces_along_row(&cells, &mut left, &mut right);
+        DonorCell::faces_along_row(&cells, &mut left, &mut right, ALONG_X);
     }
 
     // Goal: as `an_unfilled_ghost_trips_the_backstop`, for the ghost cell at high i, which reaches
@@ -351,7 +402,7 @@ mod tests {
     fn an_unfilled_ghost_at_high_i_trips_the_backstop() {
         let cells = [1.0, 2.0, f64::NAN];
         let (mut left, mut right) = ([0.0; 2], [0.0; 2]);
-        DonorCell::faces_along_row(&cells, &mut left, &mut right);
+        DonorCell::faces_along_row(&cells, &mut left, &mut right, ALONG_X);
     }
 
     // Goal: across rows, a NaN in the row below the face fails in the backstop of the left states.
@@ -360,7 +411,7 @@ mod tests {
     fn an_unfilled_row_below_trips_the_backstop() {
         let (below, above) = ([f64::NAN], [1.0]);
         let (mut left, mut right) = ([0.0], [0.0]);
-        DonorCell::faces_across_rows(&[&below, &above], &mut left, &mut right);
+        DonorCell::faces_across_rows(&[&below, &above], &mut left, &mut right, ACROSS);
     }
 
     // Goal: across rows, a NaN in the row above the face fails in the backstop of the right
@@ -370,7 +421,7 @@ mod tests {
     fn an_unfilled_row_above_trips_the_backstop() {
         let (below, above) = ([1.0], [f64::NAN]);
         let (mut left, mut right) = ([0.0], [0.0]);
-        DonorCell::faces_across_rows(&[&below, &above], &mut left, &mut right);
+        DonorCell::faces_across_rows(&[&below, &above], &mut left, &mut right, ACROSS);
     }
 
     // Goal: across rows, two rows of different lengths are refused before anything is copied.
@@ -379,7 +430,7 @@ mod tests {
     fn rows_of_different_lengths_are_rejected() {
         let (below, above) = ([1.0, 2.0], [3.0]);
         let (mut left, mut right) = ([0.0; 2], [0.0; 2]);
-        DonorCell::faces_across_rows(&[&below, &above], &mut left, &mut right);
+        DonorCell::faces_across_rows(&[&below, &above], &mut left, &mut right, ACROSS);
     }
 
     // Goal: across rows, right states of another length than the cell rows are refused.
@@ -388,7 +439,7 @@ mod tests {
     fn across_rows_right_length_is_asserted() {
         let row = [1.0, 2.0];
         let (mut left, mut right) = ([0.0; 2], [0.0]);
-        DonorCell::faces_across_rows(&[&row, &row], &mut left, &mut right);
+        DonorCell::faces_across_rows(&[&row, &row], &mut left, &mut right, ACROSS);
     }
 
     /// A limiter outside Sweby's TVD region: three times the forward difference, whatever the
@@ -406,7 +457,7 @@ mod tests {
     fn plm_along<L: Limiter>(cells: &[f64]) -> (Vec<f64>, Vec<f64>) {
         let faces = cells.len() - 3;
         let (mut left, mut right) = (vec![f64::NAN; faces], vec![f64::NAN; faces]);
-        Plm::<L>::faces_along_row(cells, &mut left, &mut right);
+        Plm::<L>::faces_along_row(cells, &mut left, &mut right, ALONG_X);
         (left, right)
     }
 
@@ -418,7 +469,7 @@ mod tests {
         let rows: Vec<&[f64]> =
             (0..4).map(|offset| cells.get(offset..offset + faces).expect("in range")).collect();
         let (mut left, mut right) = (vec![f64::NAN; faces], vec![f64::NAN; faces]);
-        Plm::<L>::faces_across_rows(&rows, &mut left, &mut right);
+        Plm::<L>::faces_across_rows(&rows, &mut left, &mut right, ACROSS);
         (left, right)
     }
 
@@ -554,20 +605,71 @@ mod tests {
     }
 
     // Goal: a slope outside Sweby's TVD region stops the row at its assertion of the folded
-    // flags, the same in every build, and the message names the first face that failed. Method:
-    // the `Steep` limiter, three times the forward difference, on linear averages, where
-    // |σ| = 3|Δ| > 2|Δ| at both faces; the first face reads the averages 0 to 3.
+    // flags, the same in every build, and the message names the first face that failed and the
+    // sweep and the row of the kernel's `FaceRow`, [`ALONG_X`]. Method: the `Steep` limiter,
+    // three times the forward difference, on linear averages, where |σ| = 3|Δ| > 2|Δ| at both
+    // faces; the first face reads the averages 0 to 3.
     #[test]
-    #[should_panic(expected = "TVD region, first at the averages Some([0.0, 1.0, 2.0, 3.0])")]
+    #[should_panic(
+        expected = "TVD region, first at the averages Some([0.0, 1.0, 2.0, 3.0]) in the AlongX \
+                    sweep, row RowPosition { along_y: CellIndex(1), along_z: CellIndex(2) } of \
+                    VariableIndex(3)"
+    )]
     fn a_slope_outside_the_tvd_region_trips_the_row_backstop() {
         let _states = plm_along::<Steep>(&[0.0, 1.0, 2.0, 3.0, 4.0]);
     }
 
-    // Goal: as `a_slope_outside_the_tvd_region_trips_the_row_backstop`, across rows.
+    // Goal: as `a_slope_outside_the_tvd_region_trips_the_row_backstop`, across rows, where the
+    // message names the sweep and the row of [`ACROSS`].
     #[test]
-    #[should_panic(expected = "TVD region, first at the averages Some([0.0, 1.0, 2.0, 3.0])")]
+    #[should_panic(
+        expected = "TVD region, first at the averages Some([0.0, 1.0, 2.0, 3.0]) in the AlongY \
+                    sweep, row RowPosition { along_y: CellIndex(5), along_z: CellIndex(6) } of \
+                    VariableIndex(4)"
+    )]
     fn a_slope_outside_the_tvd_region_trips_the_backstop_across_rows() {
         let _states = plm_across::<Steep>(&[0.0, 1.0, 2.0, 3.0, 4.0]);
+    }
+
+    // Goal: a kernel along a row refuses a `FaceRow` of a sweep across rows, so its messages
+    // never name the wrong sweep: donor cell and PLM alike.
+    #[test]
+    fn a_kernel_along_a_row_refuses_a_sweep_across_rows() {
+        let donor = catch_unwind(|| {
+            let (mut left, mut right) = ([0.0; 2], [0.0; 2]);
+            DonorCell::faces_along_row(&[1.0, 2.0, 3.0], &mut left, &mut right, ACROSS);
+        });
+        let plm = catch_unwind(|| {
+            let (mut left, mut right) = ([0.0; 2], [0.0; 2]);
+            let cells = [1.0, 2.0, 3.0, 4.0, 5.0];
+            Plm::<Minmod>::faces_along_row(&cells, &mut left, &mut right, ACROSS);
+        });
+        for (name, result) in [("donor cell", donor), ("PLM", plm)] {
+            let message = panic_text(result.expect_err("the kernel refuses the sweep"));
+            let expected = "the faces within a row are normal to x";
+            assert!(message.contains(expected), "{name}: {message}");
+        }
+    }
+
+    // Goal: as `a_kernel_along_a_row_refuses_a_sweep_across_rows`, a kernel across rows refuses
+    // a `FaceRow` of the sweep along x.
+    #[test]
+    fn a_kernel_across_rows_refuses_the_sweep_along_x() {
+        let row = [1.0];
+        let donor = catch_unwind(|| {
+            let (mut left, mut right) = ([0.0], [0.0]);
+            DonorCell::faces_across_rows(&[&row, &row], &mut left, &mut right, ALONG_X);
+        });
+        let plm = catch_unwind(|| {
+            let (mut left, mut right) = ([0.0], [0.0]);
+            let rows: [&[f64]; 4] = [&row, &row, &row, &row];
+            Plm::<Minmod>::faces_across_rows(&rows, &mut left, &mut right, ALONG_X);
+        });
+        for (name, result) in [("donor cell", donor), ("PLM", plm)] {
+            let message = panic_text(result.expect_err("the kernel refuses the sweep"));
+            let expected = "faces across rows are normal to y or z";
+            assert!(message.contains(expected), "{name}: {message}");
+        }
     }
 
     // Goal: a NaN in an unfilled ghost cell fails before the limiter, with a message that names
@@ -587,12 +689,17 @@ mod tests {
         let [_, below, _, _] = rows;
         let result = catch_unwind(|| {
             let (mut left, mut right) = (vec![0.0; below.len()], vec![0.0; below.len()]);
-            Plm::<Minmod>::faces_across_rows(&rows, &mut left, &mut right);
+            Plm::<Minmod>::faces_across_rows(&rows, &mut left, &mut right, ACROSS);
         });
-        let payload = result.expect_err("PLM's across-rows kernel must refuse the rows");
-        let text = payload.downcast_ref::<&str>().copied();
-        let message = text.or_else(|| payload.downcast_ref::<String>().map(String::as_str));
-        message.expect("a panic message is text").to_owned()
+        panic_text(result.expect_err("PLM's across-rows kernel must refuse the rows"))
+    }
+
+    /// The message of a panic, from its `payload`.
+    fn panic_text(payload: Box<dyn Any + Send>) -> String {
+        let formatted = payload.downcast::<String>().map(|text| *text);
+        let message =
+            formatted.or_else(|other| other.downcast::<&str>().map(|text| String::from(*text)));
+        message.expect("a panic message is text")
     }
 
     // Goal: as `plm_rejects_an_unfilled_ghost`, across rows, whichever of the four rows holds
@@ -614,7 +721,7 @@ mod tests {
     fn plm_rejects_a_stencil_of_two_rows() {
         let row = [1.0];
         let (mut left, mut right) = ([0.0], [0.0]);
-        Plm::<Minmod>::faces_across_rows(&[&row, &row], &mut left, &mut right);
+        Plm::<Minmod>::faces_across_rows(&[&row, &row], &mut left, &mut right, ACROSS);
     }
 
     // Goal: across rows, rows of different lengths are refused before anything is written,
@@ -639,7 +746,7 @@ mod tests {
     fn plm_row_lengths_are_asserted() {
         let cells = [1.0, 2.0, 3.0, 4.0, 5.0];
         let (mut left, mut right) = ([0.0; 3], [0.0; 3]);
-        Plm::<Minmod>::faces_along_row(&cells, &mut left, &mut right);
+        Plm::<Minmod>::faces_along_row(&cells, &mut left, &mut right, ALONG_X);
     }
 
     // Goal: along a row, four cells, the ghosts alone, are refused.
@@ -647,7 +754,7 @@ mod tests {
     #[should_panic(expected = "a row holds an interior cell and its ghost cells")]
     fn plm_rejects_a_row_without_interior() {
         let (mut left, mut right) = ([0.0], [0.0]);
-        Plm::<Minmod>::faces_along_row(&[1.0, 2.0, 3.0, 4.0], &mut left, &mut right);
+        Plm::<Minmod>::faces_along_row(&[1.0, 2.0, 3.0, 4.0], &mut left, &mut right, ALONG_X);
     }
 
     // Goal: along a row, right states of another length than the left states are refused.
@@ -655,7 +762,7 @@ mod tests {
     #[should_panic(expected = "as many right states as left states")]
     fn plm_right_row_length_is_asserted() {
         let (mut left, mut right) = ([0.0; 2], [0.0; 1]);
-        Plm::<Minmod>::faces_along_row(&[1.0, 2.0, 3.0, 4.0, 5.0], &mut left, &mut right);
+        Plm::<Minmod>::faces_along_row(&[1.0, 2.0, 3.0, 4.0, 5.0], &mut left, &mut right, ALONG_X);
     }
 
     // Goal: across rows, left states of another length than the cell rows are refused.
@@ -664,7 +771,7 @@ mod tests {
     fn plm_across_rows_left_length_is_asserted() {
         let row = [1.0, 2.0];
         let (mut left, mut right) = ([0.0], [0.0; 2]);
-        Plm::<Minmod>::faces_across_rows(&[&row, &row, &row, &row], &mut left, &mut right);
+        Plm::<Minmod>::faces_across_rows(&[&row, &row, &row, &row], &mut left, &mut right, ACROSS);
     }
 
     // Goal: across rows, right states of another length than the cell rows are refused.
@@ -673,6 +780,6 @@ mod tests {
     fn plm_across_rows_right_length_is_asserted() {
         let row = [1.0, 2.0];
         let (mut left, mut right) = ([0.0; 2], [0.0]);
-        Plm::<Minmod>::faces_across_rows(&[&row, &row, &row, &row], &mut left, &mut right);
+        Plm::<Minmod>::faces_across_rows(&[&row, &row, &row, &row], &mut left, &mut right, ACROSS);
     }
 }

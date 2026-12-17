@@ -272,8 +272,20 @@ fn write_odd(path: &Path, text: &str) -> bool {
     }
 }
 
+/// Writes the program `text` to `path`, executable, and returns the path. A child `sh` writes
+/// it, so that this process never holds the file open for writing: under libtest, a thread that
+/// forks meanwhile hands the descriptor to its child until that child's `exec`, and running the
+/// program then fails with "Text file busy".
+/// The text goes to `sh` as one argument, which Linux caps at 128 KiB.
 fn executable(path: &Path, text: &str) -> PathBuf {
-    fs::write(path, text).expect("writable");
+    let status = Command::new("/bin/sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", text])
+        .arg(path)
+        .status()
+        .expect("sh runs, given a text under 128 KiB, Linux's cap on one argument");
+    assert!(status.success(), "sh writes the program {}: {status}", path.display());
+    assert!(path.is_file(), "the program is written: {}", path.display());
+    // By path: this opens no descriptor.
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
     path.to_path_buf()
 }
@@ -534,6 +546,69 @@ fn set_fake_lint(root: &Path, places: &[&str]) {
             write(root, &format!("lints/ui/{stem}.stderr"), &fake_stderr(stem, places));
         }
     }
+}
+
+/// A committed snapshot of `direct-libm`, in the form `cargo xtask ratchet snapshot` writes.
+const SNAPSHOT: &str = "# A snapshot.\n\
+    ban PATH_BANS Everywhere banned=libm allowed=crates/kernels/src/math.rs\n\
+    home fires crates/kernels/src/example.rs\n\
+    home passes crates/kernels/src/math.rs\n\
+    fires home direct-libm 5\n\
+    fires home direct-libm 8\n\
+    passes home -\n";
+
+/// The findings of the snapshot step in `verdict`: their messages.
+fn snapshot_findings(verdict: &Verdict) -> Vec<&str> {
+    let of_step = verdict.findings.iter().filter(|finding| finding.check == Check::Snapshot);
+    of_step.map(|finding| finding.message.as_str()).collect()
+}
+
+// Goal: the judge reads the committed tidy snapshots as data (ADR-20261204-1253, point 6). The
+// same snapshot in the base and the head finds nothing; a head snapshot that drops a pair of a
+// firing case, as `--loosen` writes it, fails even though the head's tidy is honest, and so does
+// a head snapshot that cannot be parsed, which is that one finding only, or a removed one.
+#[test]
+fn a_loosened_snapshot_fails() {
+    let case = Case::new("snapshot");
+    let path = "xtask/fixtures/tidy/direct-libm.snapshot";
+    for tree in [case.base(), case.head()] {
+        write(&tree, path, SNAPSHOT);
+    }
+    let tools = case.tools(&HONEST, &APPROVED);
+    let same = check_all(&case.base(), &case.head(), &tools);
+    assert!(same.checks.contains(&Check::Snapshot), "{:?}", same.checks);
+    assert!(same.reached.contains(&Step::Snapshot), "{}", same.summary());
+    assert_eq!(snapshot_findings(&same), Vec::<&str>::new(), "{}", same.summary());
+    write(&case.head(), path, &replaced(SNAPSHOT, "fires home direct-libm 8\n", ""));
+    let loosened = check_all(&case.base(), &case.head(), &tools);
+    let found_there = snapshot_findings(&loosened);
+    assert_eq!(found_there.len(), 1, "{}", loosened.summary());
+    assert!(found_there[0].contains("no longer reports direct-libm:8"), "{found_there:?}");
+    assert!(loosened.line().starts_with("ratchet: fail"), "{}", loosened.summary());
+    write(&case.head(), path, &format!("{SNAPSHOT}not a snapshot line\n"));
+    let unparsed = check_all(&case.base(), &case.head(), &tools);
+    let unread = snapshot_findings(&unparsed);
+    assert_eq!(unread.len(), 1, "only the file that cannot be read: {unread:?}");
+    assert!(unread[0].contains("direct-libm.snapshot cannot be read"), "{unread:?}");
+    // A doubled space leaves an empty path field, which is the same one finding, not a panic.
+    write(&case.head(), path, &replaced(SNAPSHOT, "passes home -", "passes  -"));
+    let spaced = check_all(&case.base(), &case.head(), &tools);
+    let unspaced = snapshot_findings(&spaced);
+    assert_eq!(unspaced.len(), 1, "only the file that cannot be read: {unspaced:?}");
+    assert!(unspaced[0].contains("has no path of one word"), "{unspaced:?}");
+    // A file that names no rule leaves the step without a verdict, beside the other steps.
+    write(&case.head(), path, SNAPSHOT);
+    write(&case.head(), "xtask/fixtures/tidy/.snapshot", SNAPSHOT);
+    let nameless = check_all(&case.base(), &case.head(), &tools);
+    let failed = nameless.failed.join("; ");
+    assert!(failed.contains("snapshot: head: xtask/fixtures/tidy/.snapshot names no rule"));
+    assert!(nameless.reached.contains(&Step::ReviewGate), "{}", nameless.summary());
+    fs::remove_file(case.head().join("xtask/fixtures/tidy/.snapshot")).expect("the nameless one");
+    fs::remove_file(case.head().join(path)).expect("the head's snapshot");
+    let removed = check_all(&case.base(), &case.head(), &tools);
+    let gone = snapshot_findings(&removed);
+    assert!(gone.iter().any(|message| message.contains("case of `direct-libm` at home")));
+    assert!(gone.iter().any(|message| message.contains("is in the base and not in the head")));
 }
 
 // Goal: a head that only tightens passes: an extra lint place, a new fixture, and a head that

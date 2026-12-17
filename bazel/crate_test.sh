@@ -4,9 +4,12 @@
 # that one that does fails instead of using the host's (a test that runs a program names it by its
 # path: its package's binary, in `NEXTEST_BIN_EXE_<name>`, or a base program, such as `/bin/sh`); or
 # `base`, for a doc test, whose runner, a script of rules_rust, runs `env` and `ln` before it clears
-# the environment for rustdoc (bazel/cargo_package.bzl). The test keeps the rest of the environment
-# that Bazel gives it, which holds nothing of the host's but USER: Bazel's TEST_* variables, HOME
-# set to TEST_TMPDIR, and the rule's `env`.
+# the environment for rustdoc (bazel/cargo_package.bzl). It replaces TMPDIR too, which Bazel sets
+# to the client's, outside the test's key (ADR-20261216-2101), with a fresh directory below
+# TEST_TMPDIR, so that a test's files and a path sized by TMPDIR depend on no value of the host's.
+# The test keeps the rest of the environment that Bazel gives it, which holds nothing of the host's
+# but USER, which Bazel's test runner sets to the name of the account that runs the test: Bazel's
+# TEST_* variables, HOME set to TEST_TMPDIR, and the rule's `env`.
 #
 # Each `--needs <variable>` names a variable of that environment that must name a readable file,
 # such as taskui's FONTCONFIG_FILE: when it is unset, empty, or names no readable file, the
@@ -48,4 +51,7 @@ case "$mode" in
 esac
 test="$(hermetic_absolute "$2")"
 shift 2
-PATH="$path" exec "$test" "$@"
+# mkdir without -p: TEST_TMPDIR is fresh for each test, so an existing directory is a bug.
+tmpdir="$TEST_TMPDIR/tmp"
+mkdir "$tmpdir"
+PATH="$path" TMPDIR="$tmpdir" exec "$test" "$@"

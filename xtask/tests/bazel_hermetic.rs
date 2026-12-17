@@ -12,7 +12,8 @@
 //!   file, when a cargo configuration lies above it;
 //! - `TMPDIR` is a symbolic link to a directory, as on macOS, so that a test that compares a path
 //!   with the same path resolved fails before the merge;
-//! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base;
+//! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base, and both a
+//!   fresh, empty `TMPDIR` below `$TEST_TMPDIR` in place of the caller's;
 //! - tidy's `host-program` rule lets a test name by its path exactly the programs that
 //!   `HERMETIC_BASE` gives for both systems, read as text;
 //! - on Linux, the build and a test that links get the pinned C toolchain, and no C toolchain of
@@ -117,10 +118,18 @@ cp -a "$PWD" "$TEST_TMPDIR/seen"
 echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
 "#;
 
-/// The fake crate test, for an empty `PATH`: only bash's builtins.
+/// The fake crate test, for an empty `PATH`: only bash's builtins. It records its `PATH`, where
+/// `sed` resolves, its `TMPDIR`, and whether that is an empty directory.
 #[cfg(target_os = "linux")]
 const FAKE_CRATE_TEST: &str = r#"
 printf 'PATH=%s\nprogram:sed=%s\n' "$PATH" "$(command -v sed)" > "$TEST_TMPDIR/record"
+printf 'TMPDIR=%s\n' "${TMPDIR-}" >> "$TEST_TMPDIR/record"
+shopt -s dotglob
+entries=("${TMPDIR-}"/*)
+printf 'tmpdir-is-directory=%s\n' "$([[ -d "${TMPDIR-}" ]] && echo yes || echo no)" \
+  >> "$TEST_TMPDIR/record"
+printf 'tmpdir-entries=%s\n' "$([[ -e "${entries[0]}" ]] && echo some || echo none)" \
+  >> "$TEST_TMPDIR/record"
 "#;
 
 /// The fake test binary, the fake xtask binary and the fake crate test, relative to the
@@ -456,6 +465,31 @@ fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
     fake.remove();
 }
 
+// Goal: a crate's test, and a doc test's runner, get a fresh, empty `TMPDIR` below
+// `$TEST_TMPDIR` in place of the one Bazel gives them, the client's, which no key holds
+// (ADR-20261216-2101, ADR-20261217-0423): a client's `TMPDIR` does not reach the test.
+#[test]
+#[cfg(target_os = "linux")]
+fn crate_tests_get_a_fresh_tmpdir_below_test_tmpdir() {
+    let fake = Fake::new("crate-tmpdir");
+    let host_tmpdir = fake.scratch.join("host-tmp");
+    fs::create_dir_all(&host_tmpdir).expect("the scratch directory is writable");
+    write(&host_tmpdir.join("host-file"), "the host's\n", 0o644);
+    for mode in ["empty", "base"] {
+        let arguments = ["--path", mode, "--", CRATE_TEST].iter().map(OsString::from).collect();
+        let mut test = fake.call("crate_test.sh", mode, arguments);
+        test.environment.push(("TMPDIR", host_tmpdir.as_os_str().to_owned()));
+        let _output = fake.run_ok(&test);
+        let record = Record::read(&test.test_tmpdir);
+        let tmpdir = test.test_tmpdir.join("tmp");
+        let expected = tmpdir.to_string_lossy();
+        assert_eq!(record.value("TMPDIR"), Some(expected.as_ref()), "the {mode} TMPDIR");
+        assert_eq!(record.value("tmpdir-is-directory"), Some("yes"), "{mode}: it is a directory");
+        assert_eq!(record.value("tmpdir-entries"), Some("none"), "{mode}: it starts empty");
+    }
+    fake.remove();
+}
+
 // Goal: `crate_test.sh --needs <variable>` starts the test only when each variable it names
 // names a readable file; unset, empty, naming a missing file or a directory, it fails, naming
 // the variable, also when it is the second of two, so that a taskui test fails early instead of
@@ -554,8 +588,8 @@ fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
     assert_eq!(
         source.matches(doc_test).count(),
         1,
-        "the doc test gets none of the pinned tools, a known gap (#625); when that closes, this \
-         line changes: {doc_test}"
+        "the doc test gets none of the pinned tools, a known limit (bazel/README.md); \
+         when it gets them, this line changes: {doc_test}"
     );
 }
 
@@ -583,8 +617,8 @@ fn taskui_has_no_doc_example() {
         examples.is_empty(),
         "taskui's doc comments may hold doc examples, which rustdoc runs: {examples:?}. \
          Under Bazel its doc test cannot get the pinned lavapipe driver and fonts, so an example \
-         would render with the host's; give the doc test the pinned ones first (#625), or write \
-         the example as a unit test"
+         would render with the host's; give the doc test the pinned ones first (a known limit, \
+         bazel/README.md), or write the example as a unit test"
     );
 }
 
@@ -1828,13 +1862,23 @@ fn base_programs(directory: &Path) -> PathBuf {
     directory.to_path_buf()
 }
 
-/// Writes `contents` to `path` with the fixed modification time, then gives it `mode`.
+/// Writes `contents` to `path` with the fixed modification time, then gives it `mode`. A child
+/// `sh` writes it, and this process opens it only for reading, so that it never holds the file
+/// open for writing: under libtest, a thread that forks meanwhile hands the descriptor to its
+/// child until that child's `exec`, and running a program written so then fails with "Text file
+/// busy".
+/// `contents` goes to `sh` as one argument, which Linux caps at 128 KiB.
 #[cfg(target_os = "linux")]
 fn write(path: &Path, contents: &str, mode: u32) {
     let parent = path.parent().expect("a file below the scratch directory");
     fs::create_dir_all(parent).expect("the scratch directory is writable");
-    fs::write(path, contents).expect("the scratch file is writable");
-    let file = fs::File::options().write(true).open(path).expect("the scratch file opens");
+    let status = Command::new("/bin/sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", contents])
+        .arg(path)
+        .status()
+        .expect("sh runs, given a text under 128 KiB, Linux's cap on one argument");
+    assert!(status.success(), "sh writes {}: {status}", path.display());
+    let file = fs::File::open(path).expect("the scratch file opens");
     file.set_modified(modified()).expect("the modification time can be set");
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("the mode can be set");
     assert_eq!(read(path), contents, "{}", path.display());

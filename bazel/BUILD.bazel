@@ -16,6 +16,7 @@ exports_files([
     "crate_test.sh",
     "hermetic.sh",
     "ratchet.sh",
+    "test_integrity.sh",
     "xtask_test.sh",
 ])
 
