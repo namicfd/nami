@@ -107,7 +107,7 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
   pointer that a derive, an attribute macro or another crate's macro emits into a nami crate is
   in no file the rule reads, so the gap stays open for such generated code. On 2026-12-17 the
   only such code in the libraries of `crates/*` and `task-model` was core's `#[derive(Debug)]`,
-  which emits a `&[&dyn Debug]` for a struct of more than four fields (6 of them), and none
+  which emits a `&[&dyn Debug]` for a struct of more than five fields (6 of them), and none
   emitted a function pointer type; a lint on the expanded code is filed as #973.
 - **Known limit in macro tokens:** an `fn` that a macro takes as a metavariable of its own, as
   in `$kw $args` called with `fn`, is not seen.
