@@ -128,9 +128,10 @@ reach a doc example. taskui has no doc example, and `taskui_has_no_doc_example`
 (`xtask/tests/bazel_hermetic.rs`) keeps it so: it fails on what rustdoc could run as one (a
 fenced or indented code block in a line doc comment, a block doc comment, or an attribute that
 sets `doc`, also inside `cfg_attr` and split over lines), which would render with the host's
-driver and fonts. The tidy rule `taskui-doc-example` refuses the same lines. This is a
-known limit (#980; ADR-20261207-0215, Consequences): the runner cannot be given the pinned
-environment without patching rules_rust.
+driver and fonts. The tidy rule `taskui-doc-example` refuses the same lines, except the
+`cfg_attr` and split forms, which it leaves to the test. This is a known limit (#980;
+ADR-20261207-0215, Consequences): the runner cannot be given the pinned environment without
+patching rules_rust.
 
 A build script's output reaches the library, the binary and the integration tests, as cargo's
 does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
