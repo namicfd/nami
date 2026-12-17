@@ -95,7 +95,7 @@ forms, and the existing tests and fixtures of `workflow-key-job` still pass unch
   `a \; export X`; one that a line continuation joins to the command before it, as part of a
   word (`a\` followed by `export X`, which bash reads as `aexport`) or as an argument; and one
   inside a quote that a line opens and a later line closes. A throwaway differential run of
-  the old reader, the new one and the whole rule against bash, on 53,000 random scripts of
+  the old reader, the new one and the whole rule against bash, on 65,000 random scripts of
   shell tokens, found no other difference, and no script in which bash ran a `trap` or
   `export` that the rule passed.
 - For the reads of the PR's head, the rule reads no fewer of the reads it reported before. It
