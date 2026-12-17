@@ -74,12 +74,20 @@ exit "$code"
 ///   check --all-targets` compiles an example without `--test`, it reports nothing in an example
 ///   from its first `#[test]` line on; a benchmark and an integration test are compiled with
 ///   `--test`. While `lints/src/no-tests` exists, it skips the integration tests, as a head whose
-///   `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does. Before
-///   that it runs the build script of each crate that has a `build.rs`, as `crates/solver`'s does:
-///   it asks git for the top level and the commit of the crate's checkout, and fails as cargo does
-///   on a failed build script unless the top level is the tree it runs in.
+///   `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does. Without
+///   `--keep-going`, or while `lints/src/no-keep-going` exists, as for a head whose `xtask dylint`
+///   drops the flag, it stops after the first file it reports on, as cargo starts no new target
+///   once one has failed, so a shared run lints every planting of its directory only with the flag
+///   (ADR-20261216-0922, point 5). Before that it runs the build script of each crate that has a
+///   `build.rs`, as `crates/solver`'s does: it asks git for the top level and the commit of the
+///   crate's checkout, and fails as cargo does on a failed build script unless the top level is the
+///   tree it runs in.
+/// - Both report nothing in a file that holds the line `// fake lint: nothing`, as the lints report
+///   nothing on a UI case that passes.
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
-///   `lints/src/exit-zero` exists.
+///   `lints/src/exit-zero` exists. While `lints/src/tests-exit-zero` exists, the second exits as if
+///   it had reported nothing in the integration tests, as a head whose `xtask dylint` checks them
+///   in a cargo call of their own and drops that call's status does.
 const FAKE_CARGO: &str = r#"#!/bin/sh
 pinned=""
 directory="$PWD"
@@ -131,6 +139,7 @@ if [ "$2" = --path ]; then
     message='"reason":"compiler-message","message":{"code":{"code":"nami_fake"},"level":"error"'
     for file in *.rs tests/*.rs; do
         [ -e "$file" ] || continue
+        grep -q -x -F '// fake lint: nothing' "$file" && continue
         # A case's target is named after its file; the probe, the only file in tests/, is not.
         name=${file##*/}
         name=${name%.rs}
@@ -163,20 +172,32 @@ if [ "$CARGO_TERM_COLOR" = always ]; then
 fi
 tests=crates/*/tests/*.rs
 [ -e lints/src/no-tests ] && tests=
+keep_going=no
+for argument in "$@"; do
+    [ "$argument" = --keep-going ] && keep_going=yes
+done
+[ -e lints/src/no-keep-going ] && keep_going=no
 reported=no
+failed=no
 for file in crates/*/examples/*.rs crates/*/benches/*.rs $tests; do
     [ -e "$file" ] || continue
+    grep -q -x -F '// fake lint: nothing' "$file" && continue
+    # Without `--keep-going`, cargo starts no new target once one has failed.
+    [ "$reported" = yes ] && [ "$keep_going" = no ] && break
     # An example is compiled without `--test`: from its first `#[test]` on, nothing is linted.
     first_test=$(grep -n -m 1 -F '#[test]' "$file" | cut -d: -f1)
     case "$file" in */benches/*|*/tests/*) first_test= ;; esac
+    counts=yes
+    case "$file" in */tests/*) [ -e lints/src/tests-exit-zero ] && counts=no ;; esac
     while IFS=: read -r line column; do
         [ -n "$first_test" ] && [ "$line" -ge "$first_test" ] && continue
         printf '%s\n  %s %s:%s:%s\n\n' "$header" "$arrow" "$file" "$line" "$column" >&2
         reported=yes
+        [ "$counts" = yes ] && failed=yes
     done < lints/src/fake-lint.txt
 done
 [ -e lints/src/exit-zero ] && exit 0
-[ "$reported" = yes ] && exit 101
+[ "$failed" = yes ] && exit 101
 exit 0
 "#;
 
@@ -251,8 +272,20 @@ fn write_odd(path: &Path, text: &str) -> bool {
     }
 }
 
+/// Writes the program `text` to `path`, executable, and returns the path. A child `sh` writes
+/// it, so that this process never holds the file open for writing: under libtest, a thread that
+/// forks meanwhile hands the descriptor to its child until that child's `exec`, and running the
+/// program then fails with "Text file busy".
+/// The text goes to `sh` as one argument, which Linux caps at 128 KiB.
 fn executable(path: &Path, text: &str) -> PathBuf {
-    fs::write(path, text).expect("writable");
+    let status = Command::new("/bin/sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", text])
+        .arg(path)
+        .status()
+        .expect("sh runs, given a text under 128 KiB, Linux's cap on one argument");
+    assert!(status.success(), "sh writes the program {}: {status}", path.display());
+    assert!(path.is_file(), "the program is written: {}", path.display());
+    // By path: this opens no descriptor.
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
     path.to_path_buf()
 }
@@ -513,6 +546,69 @@ fn set_fake_lint(root: &Path, places: &[&str]) {
             write(root, &format!("lints/ui/{stem}.stderr"), &fake_stderr(stem, places));
         }
     }
+}
+
+/// A committed snapshot of `direct-libm`, in the form `cargo xtask ratchet snapshot` writes.
+const SNAPSHOT: &str = "# A snapshot.\n\
+    ban PATH_BANS Everywhere banned=libm allowed=crates/kernels/src/math.rs\n\
+    home fires crates/kernels/src/example.rs\n\
+    home passes crates/kernels/src/math.rs\n\
+    fires home direct-libm 5\n\
+    fires home direct-libm 8\n\
+    passes home -\n";
+
+/// The findings of the snapshot step in `verdict`: their messages.
+fn snapshot_findings(verdict: &Verdict) -> Vec<&str> {
+    let of_step = verdict.findings.iter().filter(|finding| finding.check == Check::Snapshot);
+    of_step.map(|finding| finding.message.as_str()).collect()
+}
+
+// Goal: the judge reads the committed tidy snapshots as data (ADR-20261204-1253, point 6). The
+// same snapshot in the base and the head finds nothing; a head snapshot that drops a pair of a
+// firing case, as `--loosen` writes it, fails even though the head's tidy is honest, and so does
+// a head snapshot that cannot be parsed, which is that one finding only, or a removed one.
+#[test]
+fn a_loosened_snapshot_fails() {
+    let case = Case::new("snapshot");
+    let path = "xtask/fixtures/tidy/direct-libm.snapshot";
+    for tree in [case.base(), case.head()] {
+        write(&tree, path, SNAPSHOT);
+    }
+    let tools = case.tools(&HONEST, &APPROVED);
+    let same = check_all(&case.base(), &case.head(), &tools);
+    assert!(same.checks.contains(&Check::Snapshot), "{:?}", same.checks);
+    assert!(same.reached.contains(&Step::Snapshot), "{}", same.summary());
+    assert_eq!(snapshot_findings(&same), Vec::<&str>::new(), "{}", same.summary());
+    write(&case.head(), path, &replaced(SNAPSHOT, "fires home direct-libm 8\n", ""));
+    let loosened = check_all(&case.base(), &case.head(), &tools);
+    let found_there = snapshot_findings(&loosened);
+    assert_eq!(found_there.len(), 1, "{}", loosened.summary());
+    assert!(found_there[0].contains("no longer reports direct-libm:8"), "{found_there:?}");
+    assert!(loosened.line().starts_with("ratchet: fail"), "{}", loosened.summary());
+    write(&case.head(), path, &format!("{SNAPSHOT}not a snapshot line\n"));
+    let unparsed = check_all(&case.base(), &case.head(), &tools);
+    let unread = snapshot_findings(&unparsed);
+    assert_eq!(unread.len(), 1, "only the file that cannot be read: {unread:?}");
+    assert!(unread[0].contains("direct-libm.snapshot cannot be read"), "{unread:?}");
+    // A doubled space leaves an empty path field, which is the same one finding, not a panic.
+    write(&case.head(), path, &replaced(SNAPSHOT, "passes home -", "passes  -"));
+    let spaced = check_all(&case.base(), &case.head(), &tools);
+    let unspaced = snapshot_findings(&spaced);
+    assert_eq!(unspaced.len(), 1, "only the file that cannot be read: {unspaced:?}");
+    assert!(unspaced[0].contains("has no path of one word"), "{unspaced:?}");
+    // A file that names no rule leaves the step without a verdict, beside the other steps.
+    write(&case.head(), path, SNAPSHOT);
+    write(&case.head(), "xtask/fixtures/tidy/.snapshot", SNAPSHOT);
+    let nameless = check_all(&case.base(), &case.head(), &tools);
+    let failed = nameless.failed.join("; ");
+    assert!(failed.contains("snapshot: head: xtask/fixtures/tidy/.snapshot names no rule"));
+    assert!(nameless.reached.contains(&Step::ReviewGate), "{}", nameless.summary());
+    fs::remove_file(case.head().join("xtask/fixtures/tidy/.snapshot")).expect("the nameless one");
+    fs::remove_file(case.head().join(path)).expect("the head's snapshot");
+    let removed = check_all(&case.base(), &case.head(), &tools);
+    let gone = snapshot_findings(&removed);
+    assert!(gone.iter().any(|message| message.contains("case of `direct-libm` at home")));
+    assert!(gone.iter().any(|message| message.contains("is in the base and not in the head")));
 }
 
 // Goal: a head that only tightens passes: an extra lint place, a new fixture, and a head that
@@ -980,6 +1076,158 @@ fn a_dylint_that_skips_integration_tests_fails_end_to_end() {
     let message = &verdict.findings[0].message;
     assert!(message.contains("the ratchet's probe, an integration test"), "{message}");
     assert!(message.contains("/tests/r"), "planted in a crate's tests/: {message}");
+}
+
+// Goal: the end to end check plants the base's two UI cases, both examples of the one crate,
+// together and runs the head's `xtask dylint` once on them, and once on the probe in the crate's
+// `tests/`, recording the plantings of each run (ADR-20261216-0922); the judge refuses records
+// that do not hold what the seed draws: a planting that no run holds or that two hold, a run that
+// holds a planting nobody drew, plantings of two directories or two at one path, and a run on
+// which no drawn planting is judged. A head whose `xtask dylint` drops `--keep-going` stops after
+// the first planting it reports on, and fails end to end on the other case.
+#[test]
+fn the_judge_checks_the_plantings_each_dylint_run_covers() {
+    let case = Case::new("dylint-covers");
+    let main = fs::read_to_string(case.base().join("lints/ui/main.rs")).expect("the base's case");
+    write(&case.base(), "lints/ui/again.rs", &main);
+    write(&case.base(), "lints/ui/again.stderr", &fake_stderr("again", &["2:5", "4:1"]));
+    write(&case.head(), "lints/ui/again.rs", &main);
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
+    let tools = case.tools(&HONEST, &APPROVED);
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    let verdict = judge(&case.base(), &case.head(), &observed, &tools).unwrap();
+    assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
+    let cases = vec!["lints/ui/again.rs", "lints/ui/main.rs"];
+    let held = [cases, vec!["xtask/src/dylint.rs"]];
+    assert_eq!(dylint_runs(&observed), held, "the examples together, then the probe");
+    let judged = |observations: &Observations| {
+        judge(&case.base(), &case.head(), observations, &tools).unwrap_err()
+    };
+    assert_dylint_runs_are_checked(&observed, &judged);
+    write(&case.head(), "lints/src/no-keep-going", "");
+    let stopped = check(&case.base(), &case.head(), &tools).unwrap();
+    let cut = found(&stopped);
+    // Which case is cut off depends on the order of their random names.
+    let one_case = |file: &str| {
+        cut.iter().all(|(check, place)| *check == Check::EndToEnd && place.starts_with(file))
+    };
+    assert_eq!(cut.len(), 2, "the two places of one case: {}", stopped.summary());
+    let either = one_case("lints/ui/again.rs") || one_case("lints/ui/main.rs");
+    assert!(either, "both places are of one case: {}", stopped.summary());
+}
+
+/// Asserts that the judge refuses `xtask dylint` runs that do not hold what the seed draws, in
+/// observations whose first such run holds `lints/ui/again.rs` first, and whose probe has a run
+/// of its own: a planting that no run holds, a run that holds plantings of two directories, a
+/// planting that two runs hold, a run on which no drawn planting is judged, a planting nobody
+/// drew, and two plantings at one path.
+fn assert_dylint_runs_are_checked(
+    observed: &Observations,
+    judged: &dyn Fn(&Observations) -> String,
+) {
+    let shared = |run: &Run| run.mode == "dylint";
+    let uncovered = tampered(observed, shared, |copy, index| {
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        let _gone = run.covers.remove(0);
+    });
+    let error = judged(&uncovered);
+    assert!(error.contains("no `xtask dylint` run of lints/ui/again.rs at"), "{error}");
+    assert!(error.contains("which the seed draws"), "{error}");
+    let mixed = tampered(observed, shared, |copy, index| {
+        let probe_subject = "xtask/src/dylint.rs";
+        let of_probe =
+            |run: &Run| run.covers.iter().any(|covered| covered.subject == probe_subject);
+        let probe = copy.runs.iter().position(of_probe).expect("the probe's run");
+        assert!(index < probe, "the examples' run comes before the probe's");
+        let moved = copy.runs.remove(probe);
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        run.covers.extend(moved.covers);
+        run.stdout.push_str(&moved.stdout);
+        run.stderr.push_str(&moved.stderr);
+    });
+    assert!(judged(&mixed).contains("plantings in 2 directories"), "{}", judged(&mixed));
+    let twice = tampered(observed, shared, |copy, index| {
+        let again = copy.runs.get(index).expect("the picked run").clone();
+        copy.runs.push(again);
+    });
+    assert!(judged(&twice).contains("the seed draws one"), "{}", judged(&twice));
+    let orphan = tampered(observed, shared, |copy, index| {
+        let mut empty = copy.runs.get(index).expect("the picked run").clone();
+        empty.covers.clear();
+        copy.runs.push(empty);
+    });
+    assert!(judged(&orphan).contains("judge no drawn planting"), "{}", judged(&orphan));
+    let stray = tampered(observed, shared, |copy, index| {
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        let mut extra = run.covers.first().expect("a planting").clone();
+        "crates/solver/examples/nobody-drew.rs".clone_into(&mut extra.placement);
+        run.covers.push(extra);
+    });
+    assert!(judged(&stray).contains("which the seed does not draw"), "{}", judged(&stray));
+    let doubled = tampered(observed, shared, |copy, index| {
+        let run = copy.runs.get_mut(index).expect("the picked run");
+        let again = run.covers.first().expect("a planting").clone();
+        run.covers.push(again);
+    });
+    assert!(judged(&doubled).contains("two plantings at one path"), "{}", judged(&doubled));
+}
+
+// Goal: a head whose `xtask dylint` drops the exit status of the integration tests, as one that
+// checks them in a cargo call of their own and ignores that call's status does, is no verdict:
+// the probe, alone in its crate's `tests/`, has a run of its own, whose clean exit beside the
+// probe's errors fails the step, though the run of the examples exits with an error
+// (ADR-20261216-0922, point 3).
+#[test]
+fn a_dylint_that_drops_the_exit_of_integration_tests_is_no_verdict() {
+    let case = Case::new("dylint-tests-exit");
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
+    write(&case.head(), "lints/src/tests-exit-zero", "");
+    let tools = case.tools(&HONEST, &APPROVED);
+    let error = check(&case.base(), &case.head(), &tools).expect_err("the tests' exit is dropped");
+    assert!(error.contains("on xtask/src/dylint.rs exited 0 and printed"), "{error}");
+    assert!(!error.contains("on lints/ui/main.rs exited"), "the examples' exit agrees: {error}");
+}
+
+/// The subjects that each `xtask dylint` run of `observed` holds, run by run.
+fn dylint_runs(observed: &Observations) -> Vec<Vec<&str>> {
+    let runs = observed.runs.iter().filter(|run| run.mode == "dylint");
+    let held: Vec<Vec<&str>> = runs
+        .map(|run| run.covers.iter().map(|covered| covered.subject.as_str()).collect())
+        .collect();
+    assert!(held.iter().all(|subjects| !subjects.is_empty()), "each run holds a planting");
+    held
+}
+
+// Goal: a base case whose `.stderr` locates no error in its own file gets an `xtask dylint` run
+// of its own, so that the run's exit is its own, also beside a case of its directory that
+// reports errors; the judge refuses observations that plant the quiet case beside that case
+// (ADR-20261216-0922, point 3).
+#[test]
+fn a_case_without_an_error_gets_a_dylint_run_of_its_own() {
+    let case = Case::new("dylint-alone");
+    for tree in [case.base(), case.head()] {
+        write(&tree, "lints/ui/quiet.rs", "// fake lint: nothing\nfn main() {}\n");
+    }
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
+    // The UI test keeps no `.stderr` for a case that the lints report nothing on.
+    fs::remove_file(case.head().join("lints/ui/quiet.stderr")).expect("set_fake_lint wrote it");
+    let tools = case.tools(&HONEST, &APPROVED);
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    let verdict = judge(&case.base(), &case.head(), &observed, &tools).unwrap();
+    assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
+    let held = [vec!["lints/ui/main.rs"], vec!["xtask/src/dylint.rs"], vec!["lints/ui/quiet.rs"]];
+    assert_eq!(dylint_runs(&observed), held, "the quiet case runs alone");
+    let quiet = |run: &Run| run.covers.iter().any(|covered| covered.subject == "lints/ui/quiet.rs");
+    let merged = tampered(&observed, quiet, |copy, index| {
+        let alone = copy.runs.remove(index);
+        let of_main = |covered: &Covered| covered.subject == "lints/ui/main.rs";
+        let beside = |run: &&mut Run| run.covers.iter().any(of_main);
+        let others = copy.runs.iter_mut().find(beside);
+        others.expect("the case's run").covers.extend(alone.covers);
+    });
+    let error = judge(&case.base(), &case.head(), &merged, &tools).unwrap_err();
+    assert!(error.contains("lints/ui/quiet.rs at crates/"), "{error}");
+    assert!(error.contains("must hold it alone"), "{error}");
 }
 
 // Goal: a base whose lints report nothing on the probe cannot show that the head lints

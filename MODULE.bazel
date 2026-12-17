@@ -29,6 +29,8 @@ RUST_SHA256S = {
     "rustc-1.100.0-aarch64-apple-darwin.tar.xz": "3fcd7f1709f62dda58bf4db2dcfd630a451e750aadaaa551a21cc4a627a37b4c",
     "rustc-dev-1.100.0-aarch64-apple-darwin.tar.xz": "a53dde67b486c9f33b5e6412a361c86223cdc2a4536572caba0148463840a254",
     "rustfmt-1.100.0-aarch64-apple-darwin.tar.xz": "dd5f60c6b87c9fae4bfa706d3b20ce648f9e5c595473aa9a4cfb31cec7a7a8fa",
+    # The standard library of x86_64-unknown-none, for //bazel:bare_metal (ADR-0003).
+    "rust-std-1.100.0-x86_64-unknown-none.tar.xz": "4e6eb4681b95057fee0ead156807f0fa6def88d30ee44db68ca985eb0ecd8c81",
 }
 
 # The platforms crate_universe resolves the crates for: the Linux gate's and the macOS jobs'.
@@ -46,6 +48,37 @@ rust.toolchain(
     # The nightly of lints/rust-toolchain.toml, selected by --config=dylint.
     versions = ["1.100.0", "nightly/2026-08-20"],
 )
+
+# The stable toolchain for x86_64-unknown-none, a target with no `std`, for //bazel:bare_metal,
+# CI's `bare metal` build (ADR-0003): its own set, as the triple has no rustc-dev. One per host,
+# Linux's and macOS's. Bazel downloads it only for a build that selects it. rules_rust gives
+# every set a toolchain for its host triple too, which the hub registers on every channel; the
+# second call of each set makes that one incompatible with every platform, so that only the
+# toolchains above build for the host.
+[
+    [
+        rust.repository_set(
+            name = "rust_bare_metal_" + host,
+            edition = "2024",
+            exec_triple = exec_triple,
+            rustfmt_version = "nightly/2026-08-20",
+            sha256s = RUST_SHA256S,
+            target_compatible_with = ["@platforms//cpu:x86_64", "@platforms//os:none"],
+            target_triple = "x86_64-unknown-none",
+            versions = ["1.100.0"],
+        ),
+        rust.repository_set(
+            name = "rust_bare_metal_" + host,
+            target_compatible_with = ["@platforms//:incompatible"],
+            target_triple = exec_triple,
+        ),
+    ]
+    for host, exec_triple in [
+        ("linux_x86_64", "x86_64-unknown-linux-gnu"),
+        ("macos_aarch64", "aarch64-apple-darwin"),
+    ]
+]
+
 use_repo(
     rust,
     "rust_linux_x86_64__x86_64-unknown-linux-gnu__nightly_tools",
@@ -116,7 +149,9 @@ crate.from_cargo(
     cargo_lockfile = "//:Cargo.lock",
     host_tools = "@nami_host_tools",
     manifests = WORKSPACE_MANIFESTS,
-    supported_platform_triples = SUPPORTED_TRIPLES,
+    # And x86_64-unknown-none, for libm in //bazel:bare_metal: crate_universe makes a crate
+    # incompatible with every platform it did not resolve it for.
+    supported_platform_triples = SUPPORTED_TRIPLES + ["x86_64-unknown-none"],
 )
 # gpui uses gpui_macros' inspector derive under `cfg(debug_assertions)`. Cargo builds the proc
 # macro with debug assertions in dev builds; Bazel builds it for the exec configuration, which
@@ -220,6 +255,10 @@ crate.annotation(
 )
 crate.from_specs(
     name = "dylint_driver_crates",
+    # The driver's own Cargo.lock pins its transitive crates: without it, every evaluation of
+    # the extension, such as after an edit to the workspace's Cargo.lock, resolves them afresh
+    # from crates.io and may move them. It changes only with the specs above.
+    cargo_lockfile = "//bazel/dylint:Cargo.lock",
     host_tools = "@nami_host_tools",
     supported_platform_triples = SUPPORTED_TRIPLES,
 )

@@ -36,6 +36,7 @@ mod style_guide;
 mod text;
 mod tokens;
 pub(crate) mod unmutated;
+mod use_tree;
 mod workspace;
 
 use std::path::{Path, PathBuf};
@@ -94,7 +95,7 @@ const ROOT_LOCAL_FILES: [&str; 2] = [".git", ".bazelrc.local"];
 const FOLDER_SETTINGS: &str = ".DS_Store";
 
 /// The files that may have the executable bit (`executable`): the scripts that are run directly.
-const EXECUTABLES: [&str; 11] = [
+const EXECUTABLES: [&str; 12] = [
     "bazel/bazel.sh",
     "bazel/check-full.sh",
     "bazel/check.sh",
@@ -104,6 +105,7 @@ const EXECUTABLES: [&str; 11] = [
     "bazel/measure.sh",
     "bazel/ratchet.sh",
     "bazel/sweep.sh",
+    "bazel/test_integrity.sh",
     "bazel/workspace_status.sh",
     "bazel/xtask_test.sh",
 ];
@@ -121,6 +123,17 @@ const LARGE_FILES: [&str; 2] = ["MODULE.bazel.lock", "docs/branding/wordmark-dar
 /// like any change (ADR-0000, ADR-20261129-0742). File kinds are core: they decide which files
 /// the rules check (ADR-0022).
 pub const ADR_DIRECTORIES: [&str; 2] = ["docs/design", "docs/decisions"];
+
+/// The base programs that the `host-program` rule lets a test name by its path: the list that
+/// `HERMETIC_BASE` in `bazel/hermetic.sh` gives for both systems, which `bazel_hermetic`
+/// compares with that file.
+#[must_use]
+pub fn base_programs() -> &'static [&'static str] {
+    let programs = tokens::BASE_PROGRAMS;
+    assert!(programs.contains(&"sh"), "the POSIX shell is a base program");
+    assert!(!programs.contains(&"git"), "git is not in the common base");
+    programs
+}
 
 /// True if `directory`, relative to the root, is one of [`ADR_DIRECTORIES`].
 #[must_use]
@@ -310,7 +323,7 @@ enum FileKind {
     /// A package's Bazel build file: `BUILD.bazel` or `BUILD` outside the protected ones
     /// ([`manifest::is_package_build_file`]).
     BuildFile,
-    /// Anything else: no rule applies.
+    /// Anything else: only `shell-host-program`, which reads a shell file among them.
     Other,
 }
 
@@ -493,7 +506,8 @@ fn is_registry_bound(rule: &str) -> bool {
 
 /// [`Part::Sources`]: the source rules on every walked file, then the `#[expect]` budget and
 /// its rows (`expect-listed`), read from `policy_root` if given, each crate's assertion density,
-/// and `MODULE.bazel.lock`'s digests.
+/// `MODULE.bazel.lock`'s digests, and `callbacks-last-imported`, which reads a crate's type
+/// aliases across its files.
 fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
     let paths = files_below(root, Path::new(""))?;
     let mut tally = workspace::Tally::new();
@@ -503,6 +517,7 @@ fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Viol
     violations.extend(workspace::check_expect_budget(budget_root, tally.suppression_count)?);
     violations.extend(workspace::check_expect_listed(budget_root, &tally.listed)?);
     violations.extend(workspace::check_bazel_lockfile(root)?);
+    violations.extend(naming::imported_callbacks(root, &paths)?);
     Ok(violations)
 }
 
@@ -564,6 +579,8 @@ fn check_files(
         let kind = FileKind::of_path(relative);
         let text = if kind.reads_text() {
             fs::read_to_string(root.join(relative))?
+        } else if kind == FileKind::Other {
+            shell_text(root, relative)?
         } else {
             String::new()
         };
@@ -583,7 +600,8 @@ fn check_files(
 /// `relative` is the file's path below `root` and decides which rules apply: a Rust source, a
 /// crate or workspace manifest, a cargo configuration file, an ADR, the style guide, a workflow,
 /// a composite action, the root `justfile` or a package's Bazel build file. Any other file has
-/// no rules and yields nothing.
+/// one rule, `shell-host-program`, which reads it only if it is a shell file (named `*.sh` or
+/// `*.bash`, or whose text starts with `#!`); otherwise it yields nothing.
 /// `text` is the file's content, which need not be on disk yet.
 /// Context that a rule needs, such as the ADR index, the names of the workspace crates or the
 /// lint tables, is read from `root`.
@@ -622,9 +640,11 @@ fn check_file(
             let apps = app_crates(root)?;
             report.violations = manifest::check_manifest(relative, text, &crates, &apps);
             report.violations.extend(manifest::check_target_tables(relative, text));
+            report.violations.extend(manifest::check_features(relative, text));
         }
         FileKind::PackageManifest => {
             report.violations = manifest::check_target_tables(relative, text);
+            report.violations.extend(manifest::check_features(relative, text));
         }
         FileKind::WorkspaceManifest => {
             report.violations = manifest::check_workspace_manifest(relative, text);
@@ -654,9 +674,42 @@ fn check_file(
         FileKind::BuildFile => {
             report.violations = manifest::check_build_file(relative, text);
         }
-        FileKind::Other => {}
+        FileKind::Other => {
+            report.violations = text::shell_host_programs(relative, text);
+        }
     }
     Ok(report)
+}
+
+/// The text of `relative` below `root`, a file of no other kind, if it is a shell file that
+/// `shell-host-program` reads: one named `*.sh` or `*.bash`, or whose bytes start with `#!`,
+/// read lossily, since a shell file need not be UTF-8. Of any other file only the first two
+/// bytes are read, since it need not be text and may be large. Empty for any other file, and
+/// for what is not a regular file: a link that points nowhere, a FIFO or a socket, which hold
+/// no script and could block the read.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read.
+fn shell_text(root: &Path, relative: &Path) -> io::Result<String> {
+    assert!(relative.is_relative(), "the path must be relative to the workspace root");
+    let path = root.join(relative);
+    let is_dangling = fs::symlink_metadata(&path)?.file_type().is_symlink() && !path.exists();
+    if is_dangling || !fs::metadata(&path)?.is_file() {
+        return Ok(String::new());
+    }
+    let is_named_shell =
+        relative.extension().is_some_and(|extension| extension == "sh" || extension == "bash");
+    let mut file = fs::File::open(&path)?;
+    let mut bytes = Vec::new();
+    let _: usize = io::Read::read_to_end(&mut io::Read::take(&mut file, 2), &mut bytes)?;
+    if !is_named_shell && !bytes.starts_with(b"#!") {
+        return Ok(String::new());
+    }
+    let _: usize = io::Read::read_to_end(&mut file, &mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    assert!(is_named_shell || text.starts_with("#!"), "a script is read from its first byte");
+    Ok(text)
 }
 
 /// Checks one Rust source file. Returns its violations and its assertion statistics.
@@ -1037,7 +1090,10 @@ mod tests {
         let executable = fs::Permissions::from_mode(0o755);
         fs::set_permissions(scratch.root().join("xtask/run.sh"), executable).unwrap();
         scratch.write("xtask/Cargo.toml", "[package]\nname = \"xtask\"\n");
-        scratch.write("xtask/src/main.rs", "fn main() {}\n");
+        // A callback behind an alias of another file, which `callbacks-last-imported` reports.
+        let run = "mod hook;\nfn main() {}\nfn run(callback: hook::Hook, count: u32) {}\n";
+        scratch.write("xtask/src/main.rs", run);
+        scratch.write("xtask/src/hook.rs", "pub type Hook = fn();\n");
         scratch.write("xtask/src/stray.rs", "fn a() {}\n");
         scratch
     }
@@ -1115,7 +1171,7 @@ mod tests {
                     "file-size",
                     "text-bytes"
                 ])
-                .chain(["executable", "orphan-module"])
+                .chain(["executable", "callbacks-last-imported", "orphan-module"])
                 .collect::<Vec<_>>()
         );
         assert_eq!(violations[0].path, Path::new(".claude/agents/c.rs"));
@@ -1482,6 +1538,39 @@ mod tests {
                 .map(Path::new),
             "every action outside a nested checkout"
         );
+    }
+
+    // Goal: the walk reads a file of no other kind as a shell file when it starts with `#!`,
+    // whatever its name, or is named `*.sh` or `*.bash` (lossily, if it is not UTF-8), and
+    // reads no other such file, which need not be text, nor a link that points nowhere. The
+    // script is the firing fixture of
+    // `shell-host-program`, with its path line turned into a `#!` line, so that no literal here
+    // names a host program.
+    #[test]
+    fn walk_reads_shell_files_by_their_first_line() {
+        let fixture = crate::workspace_root().join("xtask/fixtures/tidy");
+        let fires = fs::read_to_string(fixture.join("shell-host-program.fires.fixture")).unwrap();
+        let (_, body) = fires.split_once('\n').expect("the fixture has a path line");
+        let script = format!("#!/bin/sh\n{body}");
+        let scratch = Scratch::new("shell-walk");
+        scratch.write("xtask/tests/helper", &script);
+        fs::write(scratch.root().join("xtask/tests/blob"), [0x23, 0x0A, 0xFF]).unwrap();
+        fs::write(scratch.root().join("xtask/tests/blob.sh"), [0x23, 0x0A, 0xFF]).unwrap();
+        fs::write(scratch.root().join("xtask/tests/blob.bash"), [0x23, 0x0A, 0xFF]).unwrap();
+        symlink(scratch.root().join("nowhere"), scratch.root().join("xtask/tests/gone")).unwrap();
+        let read = |relative: &str| super::shell_text(scratch.root(), Path::new(relative)).unwrap();
+        assert_eq!(read("xtask/tests/helper"), script, "a `#!` file is read whatever its name");
+        assert_eq!(read("xtask/tests/blob"), "", "a file that is no script is not read");
+        assert_eq!(read("xtask/tests/blob.sh"), "#\n\u{FFFD}", "a `*.sh` file is read lossily");
+        assert_eq!(read("xtask/tests/blob.bash"), "#\n\u{FFFD}", "so is a `*.bash` file");
+        assert_eq!(read("xtask/tests/gone"), "", "a link that points nowhere is not read");
+        let paths = ["xtask/tests/helper", "xtask/tests/blob", "xtask/tests/gone"].map(Into::into);
+        let mut tally = super::workspace::Tally::new();
+        let found = super::check_files(scratch.root(), &paths, None, &mut tally).unwrap();
+        let named: Vec<&Path> = found.iter().map(|violation| violation.path.as_path()).collect();
+        assert!(!found.is_empty(), "the script without `.sh` is checked");
+        assert!(named.iter().all(|path| *path == Path::new("xtask/tests/helper")), "{named:?}");
+        assert!(found.iter().all(|violation| violation.rule == "shell-host-program"), "its id");
     }
 
     // Goal: ADR files are recognised by their four-digit prefix.

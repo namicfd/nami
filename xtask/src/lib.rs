@@ -15,10 +15,12 @@ pub mod pull_request;
 pub mod queue;
 pub mod ratchet;
 pub mod review;
+pub mod runs;
 pub mod task;
 pub mod test_integrity;
 pub mod test_run;
 pub mod tidy;
+pub mod ui_clippy;
 
 /// The JSON parser, which `task_model` holds so that taskui shares it without linking xtask.
 pub use task_model::json;

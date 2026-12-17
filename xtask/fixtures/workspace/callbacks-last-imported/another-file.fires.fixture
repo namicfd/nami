@@ -1,0 +1,24 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> xtask/Cargo.toml <==
+[package]
+name = "xtask"
+==> xtask/src/main.rs <==
+//! A binary whose callback hides behind an alias of another file.
+
+mod types;
+
+use crate::types::Hook;
+
+/// Runs `hook` `count` times.
+fn run(hook: Hook, count: u32) {
+    assert!(count > 0, "a count");
+    assert!(count < 10, "a small count");
+}
+==> xtask/src/types.rs <==
+//! The crate's types.
+
+/// A callback.
+pub type Hook = fn(u32);

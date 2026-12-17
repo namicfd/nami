@@ -48,3 +48,14 @@ impl Store for Sink {
         self.written += usize::from(value == 0);
     }
 }
+
+// The recursive call in the body is read rewritten as plain Rust, and is not reported.
+macro_rules! constants {
+    () => {};
+    ($name:ident = $value:expr; $($rest:tt)*) => {
+        const $name: u32 = $value;
+        constants!($($rest)*);
+    };
+}
+
+constants!(LIMIT = 1; WIDTH = 2;);

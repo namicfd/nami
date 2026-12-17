@@ -6,14 +6,14 @@
 macro_rules! mapped8 {
     ($iterator:expr) => {
         $iterator
-            .map(|x| x)
-            .map(|x| x)
-            .map(|x| x)
-            .map(|x| x)
-            .map(|x| x)
-            .map(|x| x)
-            .map(|x| x)
-            .map(|x| x)
+            .map(|item| item)
+            .map(|item| item)
+            .map(|item| item)
+            .map(|item| item)
+            .map(|item| item)
+            .map(|item| item)
+            .map(|item| item)
+            .map(|item| item)
     };
 }
 

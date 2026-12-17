@@ -1,7 +1,8 @@
 //! The command line of a problem binary: `run <config>`, `check <config>` and
 //! `restart <checkpoint>`, each with `--set key=value` overrides (ADR-0041, point 2).
 //!
-//! A problem crate is a binary whose `main` calls [`main`] with its problem (ADR-0037):
+//! A problem crate is a binary whose `main` calls [`main`] with its problem, or
+//! [`main_compiled`] with the combinations it compiles ([`Compiled`]) (ADR-0037):
 //!
 //! - `check <config>` reads the configuration and initialises the solver, which validates every
 //!   value and allocates the run, then reports the configuration valid on stdout. It takes no step
@@ -38,6 +39,21 @@
 //! supplies one the file lacks (`crate::config`). A problem's schema lists the keys of the solver
 //! (`crate::time_loop::SOLVER_KEYS`) and of the command line ([`CLI_KEYS`]), and its own.
 //!
+//! **The combination** (ADR-0035, point 2). A binary that compiles several combinations runs the
+//! one that its configuration chooses at init with [`SCHEME_KEYS`]: `scheme.reconstruction`,
+//! `scheme.riemann_solver` and `scheme.integrator`, each spelt as
+//! `reference::combinations::TABLE` spells its component (`crate::problem::Named`), with no
+//! default. A choice that the binary does not compile is a configuration error. It names the first
+//! of those keys whose value no compiled combination has together with the values of the keys
+//! before it, and lists the values that key may take there: `scheme.integrator = "SSP-RK2"` is
+//! not compiled with `scheme.reconstruction = "donor cell"` and `scheme.riemann_solver = "LLF"`,
+//! where it may only be `"forward Euler"`. `restart` chooses by the checkpoint's configuration,
+//! whose `scheme` keys a `--set` cannot change, so it runs the checkpoint's combination. A
+//! checkpoint whose configuration lacks them, from a build before the keys, is refused with an
+//! error that says so and to rerun the problem. A binary of one problem ([`main`]) runs that
+//! problem's combination and reads none of those keys, so its schema lists none of them: one
+//! that does is a programmer error, which an assertion stops.
+//!
 //! An error stops the command, which writes it to stderr as one line that starts with `ERROR`
 //! (`crate::diagnostics`) and exits with a failure. [`execute`] runs a command in process, with
 //! its own streams, and [`command_line`] a whole command line, for tests. Both write their files
@@ -69,13 +85,13 @@ use mesh::block::{Block, BlockMut};
 use mesh::ghost::PeriodicFill;
 
 use crate::build_fields::BuildFields;
-use crate::config::{Config, ConfigError, Input, Key, Kind, echo};
+use crate::config::{Config, ConfigError, Input, Key, Kind, Reason, echo};
 use crate::diagnostics::{ErrorWriter, StepRecord, StepWriter, conservation_total};
 use crate::output::{
-    self, BlockNumber, Moment, OutputError, Provenance, RESULTS_VERSION, Sink, Writer,
+    self, BlockNumber, Moment, Output, OutputError, Provenance, RESULTS_VERSION, Sink, Writer,
 };
-use crate::problem::{Problem, SystemOf, Variables};
-use crate::restart::{self, Checkpoint, DifferentBuild, Running};
+use crate::problem::{Problem, Scheme, Selectable, SystemOf, Variables};
+use crate::restart::{self, Checkpoint, DifferentBuild, RestartError, Running};
 use crate::time_loop::{
     InitError, KEY_BUDGET, KEY_END, KEY_OUTPUT_DIRECTORY, OUTPUT_DIRECTORY_BYTES_LIMIT,
     OUTPUT_NAME_BYTES_MAX, SOLVER_KEYS, STEPS_MAX, Solver, StepCount, StepError, all_rows,
@@ -98,6 +114,79 @@ pub const KEY_DIAGNOSTICS_INTERVAL: Key = Key {
 
 /// The keys that the command line reads. A problem's schema lists each of them.
 pub const CLI_KEYS: [Key; 2] = [KEY_OUTPUT_INTERVAL, KEY_DIAGNOSTICS_INTERVAL];
+
+/// The reconstruction of the combination that the configuration chooses.
+pub const KEY_RECONSTRUCTION: Key = Key {
+    name: "scheme.reconstruction",
+    kind: Kind::Text,
+    meaning: "the reconstruction, such as \"PLM MC\"",
+};
+
+/// The Riemann solver of the combination that the configuration chooses.
+pub const KEY_RIEMANN_SOLVER: Key = Key {
+    name: "scheme.riemann_solver",
+    kind: Kind::Text,
+    meaning: "the Riemann solver, such as \"HLLE\"",
+};
+
+/// The time integrator of the combination that the configuration chooses.
+pub const KEY_INTEGRATOR: Key = Key {
+    name: "scheme.integrator",
+    kind: Kind::Text,
+    meaning: "the time integrator, such as \"SSP-RK3\"",
+};
+
+/// The keys with which the configuration of a binary that compiles several combinations
+/// chooses one ([`Compiled`]), in the order of the components of a [`Scheme`]. Its schema lists
+/// each of them.
+///
+/// The schema of a problem run alone ([`main`]) lists none of them.
+pub const SCHEME_KEYS: [Key; 3] = [KEY_RECONSTRUCTION, KEY_RIEMANN_SOLVER, KEY_INTEGRATOR];
+
+/// What the assertion says of a problem run alone whose schema lists a key named as one of
+/// [`SCHEME_KEYS`]: the problem runs its own combination, whatever that key would choose.
+const ALONE_WITH_SCHEME_KEYS: &str = "a problem run alone lists no key named as one of \
+    SCHEME_KEYS, which it would not read: a binary whose configuration chooses its combination \
+    calls cli::main_compiled";
+
+/// A component of a [`Scheme`], which one key of [`SCHEME_KEYS`] chooses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// The reconstruction, which [`KEY_RECONSTRUCTION`] chooses.
+    Reconstruction,
+    /// The Riemann solver, which [`KEY_RIEMANN_SOLVER`] chooses.
+    RiemannSolver,
+    /// The time integrator, which [`KEY_INTEGRATOR`] chooses.
+    Integrator,
+}
+
+impl Part {
+    /// Every component, in the order of [`SCHEME_KEYS`].
+    const ALL: [Self; 3] = [Self::Reconstruction, Self::RiemannSolver, Self::Integrator];
+
+    /// The key that chooses the component.
+    fn key(self) -> Key {
+        let key = match self {
+            Self::Reconstruction => KEY_RECONSTRUCTION,
+            Self::RiemannSolver => KEY_RIEMANN_SOLVER,
+            Self::Integrator => KEY_INTEGRATOR,
+        };
+        assert!(key.name.starts_with("scheme."), "a scheme's key lies in the scheme table");
+        assert_eq!(key.kind, Kind::Text, "a scheme's key names its component as text");
+        key
+    }
+
+    /// The component's name in `scheme`.
+    fn component_of(self, scheme: Scheme<'static>) -> &'static str {
+        let component = match self {
+            Self::Reconstruction => scheme.reconstruction,
+            Self::RiemannSolver => scheme.riemann_solver,
+            Self::Integrator => scheme.integrator,
+        };
+        assert!(!component.is_empty(), "a compiled scheme names each component: {scheme}");
+        component
+    }
+}
 
 /// The keys that a `--set` on restart may change: those that cannot change the bits the run
 /// computes, so that a restart gives the bits of the run it goes on from (ADR-0041, point 8).
@@ -152,6 +241,352 @@ pub trait VariableNames: Variables {
 
 impl VariableNames for Advection {
     const NAMES: &'static [&'static str] = &["u"];
+}
+
+/// The combinations that a problem binary compiles, of which its configuration chooses one at
+/// init with [`SCHEME_KEYS`] (ADR-0035, point 2; ADR-0037, point 1). The binary's `main` calls
+/// [`main_compiled`].
+pub trait Compiled {
+    /// Every key of the configuration: the solver's, the command line's, [`SCHEME_KEYS`] and
+    /// the problem's own. Each problem that [`Compiled::offer_each`] hands over has this schema.
+    const SCHEMA: &'static [Key];
+
+    /// Hands `offer` the problem of each compiled combination, each combination once, in the
+    /// same order every time.
+    fn offer_each<O: Offer>(&self, offer: &mut O);
+}
+
+/// What [`Compiled::offer_each`] hands the problem of each compiled combination to: the command
+/// line, which lists the compiled schemes, then runs the problem whose scheme the configuration
+/// chooses.
+pub trait Offer {
+    /// Takes `problem`, the problem of one compiled combination.
+    fn offer<P>(&mut self, problem: P)
+    where
+        P: Problem,
+        P::Combination: Selectable,
+        SystemOf<P::Combination>: VariableNames;
+}
+
+/// What a command runs: one problem ([`execute`]), or the compiled combination that the
+/// configuration chooses ([`execute_compiled`]).
+trait Runs {
+    /// Every key of the configuration.
+    const SCHEMA: &'static [Key];
+
+    /// Runs `run` or `check` with the configuration, or `restart` from the checkpoint, that
+    /// `parsed` names, on `disk`, and returns the report.
+    fn command<Store: Disk>(
+        self,
+        parsed: &Arguments<'_>,
+        disk: Store,
+    ) -> Result<String, CommandError>;
+}
+
+/// One problem, whose type names its combination.
+#[derive(Debug)]
+struct Single<P>(P);
+
+/// The combinations of a problem binary, of which the configuration chooses one.
+#[derive(Debug)]
+struct Chosen<C>(C);
+
+/// What a command starts from, read before its combination is chosen.
+#[derive(Debug)]
+enum Task {
+    /// `run` or `check`: the configuration, with the `--set`s.
+    Configured(Config),
+    /// `restart`: the checkpoint's output, whose build is not compared yet.
+    Restarted(Output),
+}
+
+/// The [`Offer`] that counts the compiled combinations.
+#[derive(Debug)]
+struct Counted(u32);
+
+/// The [`Offer`] that lists the schemes of the compiled combinations, in the binary's order.
+#[derive(Debug)]
+struct Schemes {
+    /// The binary's schema, which the problem of each combination has.
+    schema: &'static [Key],
+    /// One slot per compiled combination, filled in the order of the offers, each scheme once.
+    slots: Box<[Option<Scheme<'static>>]>,
+}
+
+/// The [`Offer`] that runs the command with the problem of the combination whose scheme the
+/// configuration chooses.
+struct Runner<'parsed, 'text, Store> {
+    /// The chosen scheme, one of the compiled ones.
+    scheme: Scheme<'static>,
+    /// The command line.
+    parsed: &'parsed Arguments<'text>,
+    /// What the command starts from and the disk it writes to, until the chosen problem takes
+    /// them.
+    pending: Option<(Task, Store)>,
+    /// The command's report or its error, once the chosen problem has run.
+    report: Option<Result<String, CommandError>>,
+}
+
+/// A choice of [`SCHEME_KEYS`] that the binary does not compile: the first key whose value no
+/// compiled scheme has together with the values of the keys before it.
+#[derive(Debug)]
+struct Uncompiled<'config> {
+    /// The key.
+    key: Key,
+    /// Its value in the configuration.
+    value: &'config str,
+    /// The keys before it with their values, as `scheme.reconstruction = "donor cell"`, joined
+    /// by ` and `: empty for the first key.
+    with: String,
+    /// The values that the compiled schemes give the key together with those keys, each once,
+    /// in the binary's order, as alternatives: `"LLF" or "HLLE"`.
+    allowed: String,
+}
+
+impl<P> Runs for Single<P>
+where
+    P: Problem,
+    SystemOf<P::Combination>: VariableNames,
+{
+    const SCHEMA: &'static [Key] = P::SCHEMA;
+
+    fn command<Store: Disk>(
+        self,
+        parsed: &Arguments<'_>,
+        disk: Store,
+    ) -> Result<String, CommandError> {
+        let Self(problem) = self;
+        assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
+        assert!(schema_lacks_scheme_keys(P::SCHEMA), "{ALONE_WITH_SCHEME_KEYS}");
+        assert!(!parsed.file.is_empty(), "the arguments name a file");
+        match parsed.command {
+            Command::Run | Command::Check => {
+                let config = config_read(parsed, P::SCHEMA)?;
+                configured(problem, parsed, &config, disk)
+            }
+            Command::Restart => restarted(problem, parsed, checkpoint_read(parsed)?, disk),
+        }
+    }
+}
+
+impl<C: Compiled> Runs for Chosen<C> {
+    const SCHEMA: &'static [Key] = C::SCHEMA;
+
+    fn command<Store: Disk>(
+        self,
+        parsed: &Arguments<'_>,
+        disk: Store,
+    ) -> Result<String, CommandError> {
+        let Self(compiled) = self;
+        assert!(schema_holds_scheme_keys(C::SCHEMA), "the binary's schema lists SCHEME_KEYS");
+        let schemes = schemes_listed(&compiled);
+        let file = parsed.file;
+        let (task, scheme) = match parsed.command {
+            Command::Run | Command::Check => {
+                let config = config_read(parsed, C::SCHEMA)?;
+                let scheme = scheme_chosen(&config, &schemes)
+                    .map_err(|uncompiled| refused_in(file, &uncompiled.to_run()))?;
+                (Task::Configured(config), scheme)
+            }
+            Command::Restart => {
+                let output = checkpoint_read(parsed)?;
+                let input = Input { file, text: &output.header.configuration, overrides: &[] };
+                let recorded = Config::parse(input, C::SCHEMA)
+                    .map_err(|error| recorded_refused(input, C::SCHEMA, &schemes, error))?;
+                let scheme = scheme_chosen(&recorded, &schemes)
+                    .map_err(|uncompiled| refused_in(file, &uncompiled.to_restart()))?;
+                (Task::Restarted(output), scheme)
+            }
+        };
+        let mut runner = Runner { scheme, parsed, pending: Some((task, disk)), report: None };
+        compiled.offer_each(&mut runner);
+        assert!(runner.pending.is_none(), "the chosen problem took what the command starts from");
+        runner.report.expect("the chosen scheme is one that the binary compiles")
+    }
+}
+
+/// The schemes of the combinations that `compiled` compiles, in its order, each once.
+fn schemes_listed<C: Compiled>(compiled: &C) -> Box<[Scheme<'static>]> {
+    let mut counted = Counted(0);
+    compiled.offer_each(&mut counted);
+    assert!(counted.0 > 0, "a binary compiles a combination");
+    let slots = usize::try_from(counted.0).expect("a u32 fits in usize");
+    let mut schemes = Schemes { schema: C::SCHEMA, slots: vec![None; slots].into_boxed_slice() };
+    compiled.offer_each(&mut schemes);
+    let listed: Box<[Scheme<'static>]> = schemes
+        .slots
+        .iter()
+        .map(|slot| slot.expect("offer_each offers the same combinations every time"))
+        .collect();
+    assert_eq!(listed.len(), slots, "one scheme per compiled combination");
+    listed
+}
+
+/// What a restart says of a checkpoint whose recorded configuration lacks the `scheme` keys:
+/// a build from before they chose the combination wrote it, and a restart cannot add them.
+const BEFORE_SCHEME_KEYS: &str = "the checkpoint was written by a build from before the \
+    `scheme` keys chose the combination, so its configuration lacks them, and a restart \
+    cannot add them; rerun the problem from its configuration file with the `scheme` keys to \
+    regenerate the checkpoint";
+
+/// The error of a restart whose checkpoint's recorded configuration `schema` refuses with
+/// `error`: [`BEFORE_SCHEME_KEYS`] when the `scheme` keys alone are missing, which a `--set`
+/// of each to a compiled scheme's component shows, and otherwise `error`, which then names
+/// what is wrong with the recorded configuration. The parse's own error for a missing key
+/// would ask to add it to the checkpoint, which a restart cannot take.
+fn recorded_refused(
+    input: Input<'_>,
+    schema: &'static [Key],
+    schemes: &[Scheme<'static>],
+    error: ConfigError,
+) -> CommandError {
+    assert!(schema_holds_scheme_keys(schema), "the binary chooses by the scheme keys");
+    assert!(input.overrides.is_empty(), "the recorded configuration is read without a --set");
+    let scheme = *schemes.first().expect("a binary compiles a combination");
+    let supplied = Part::ALL.map(|part| {
+        let key = part.key();
+        format!("{}={:?}", key.name, part.component_of(scheme))
+    });
+    let overrides = supplied.each_ref().map(String::as_str);
+    let completed = Input { overrides: &overrides, ..input };
+    if error.reason != Reason::Missing || Config::parse(completed, schema).is_err() {
+        return error.into();
+    }
+    refused_in(input.file, BEFORE_SCHEME_KEYS)
+}
+
+impl Offer for Counted {
+    fn offer<P>(&mut self, _problem: P)
+    where
+        P: Problem,
+        P::Combination: Selectable,
+        SystemOf<P::Combination>: VariableNames,
+    {
+        let scheme = <P::Combination as Selectable>::SCHEME;
+        assert!(schema_holds_solver_keys(P::SCHEMA), "the problem of {scheme} lists SOLVER_KEYS");
+        assert!(schema_holds_scheme_keys(P::SCHEMA), "the problem of {scheme} lists SCHEME_KEYS");
+        self.0 = self.0.checked_add(1).expect("a binary compiles fewer than u32::MAX combinations");
+    }
+}
+
+impl Offer for Schemes {
+    fn offer<P>(&mut self, _problem: P)
+    where
+        P: Problem,
+        P::Combination: Selectable,
+        SystemOf<P::Combination>: VariableNames,
+    {
+        let scheme = <P::Combination as Selectable>::SCHEME;
+        assert_eq!(P::SCHEMA, self.schema, "the problem of {scheme} has the binary's schema");
+        assert!(!self.slots.contains(&Some(scheme)), "a binary compiles {scheme} once");
+        let slot = self.slots.iter_mut().find(|slot| slot.is_none());
+        *slot.expect("offer_each offers the same combinations every time") = Some(scheme);
+    }
+}
+
+impl<Store: Disk> Offer for Runner<'_, '_, Store> {
+    fn offer<P>(&mut self, problem: P)
+    where
+        P: Problem,
+        P::Combination: Selectable,
+        SystemOf<P::Combination>: VariableNames,
+    {
+        if <P::Combination as Selectable>::SCHEME != self.scheme {
+            return;
+        }
+        assert!(self.report.is_none(), "one problem has the chosen scheme");
+        let (task, disk) = self.pending.take().expect("the scheme's problem is offered once");
+        let report = match task {
+            Task::Configured(config) => configured(problem, self.parsed, &config, disk),
+            Task::Restarted(output) => restarted(problem, self.parsed, output, disk),
+        };
+        if let Ok(line) = &report {
+            assert!(!line.is_empty(), "the chosen problem's command reports");
+            assert!(!line.contains('\n'), "the chosen problem's report is one line");
+        }
+        self.report = Some(report);
+    }
+}
+
+impl Uncompiled<'_> {
+    /// The key and its value, and the keys before it with theirs.
+    fn what(&self) -> String {
+        assert!(!self.allowed.is_empty(), "a compiled scheme gives the key a value");
+        assert!(SCHEME_KEYS.contains(&self.key), "a key of the scheme is not compiled");
+        let with =
+            if self.with.is_empty() { String::new() } else { format!(" with {}", self.with) };
+        format!("{} = {:?} is not compiled{with}", self.key.name, self.value)
+    }
+
+    /// What `run` and `check` say: what is not compiled, and the values to set the key to.
+    fn to_run(&self) -> String {
+        let what = self.what();
+        assert!(!what.contains('\n'), "the choice is shown on one line");
+        assert!(!self.allowed.contains('\n'), "the compiled values are shown on one line");
+        format!("{what}; set it to {}", self.allowed)
+    }
+
+    /// What `restart` says, whose `--set` cannot change the key: what of the checkpoint's
+    /// configuration is not compiled, the values that are, and the build to restart with.
+    fn to_restart(&self) -> String {
+        let what = self.what();
+        assert!(!what.contains('\n'), "the choice is shown on one line");
+        assert!(!self.allowed.contains('\n'), "the compiled values are shown on one line");
+        format!(
+            "the checkpoint's {what}, where this binary compiles {}; restart with the build \
+             that wrote the checkpoint",
+            self.allowed
+        )
+    }
+}
+
+/// The compiled scheme of `schemes` that the [`SCHEME_KEYS`] of `config` choose.
+///
+/// # Errors
+///
+/// The first key whose value no scheme of `schemes` has together with the values of the keys
+/// before it, with the values that it may take there.
+fn scheme_chosen<'config>(
+    config: &'config Config,
+    schemes: &[Scheme<'static>],
+) -> Result<Scheme<'static>, Uncompiled<'config>> {
+    assert!(!schemes.is_empty(), "a binary compiles a combination");
+    let mut fitting: Vec<Scheme<'static>> = schemes.to_vec();
+    let mut chosen: Vec<String> = Vec::new();
+    for part in Part::ALL {
+        let key = part.key();
+        let value = config.text(key.name);
+        let mut allowed: Vec<&str> = Vec::new();
+        for scheme in &fitting {
+            let component = part.component_of(*scheme);
+            if !allowed.contains(&component) {
+                allowed.push(component);
+            }
+        }
+        if !allowed.contains(&value) {
+            let with = chosen.join(" and ");
+            return Err(Uncompiled { key, value, with, allowed: alternatives(&allowed) });
+        }
+        fitting.retain(|scheme| part.component_of(*scheme) == value);
+        chosen.push(format!("{} = {value:?}", key.name));
+    }
+    assert_eq!(chosen.len(), Part::ALL.len(), "every key chose its component");
+    assert_eq!(fitting.len(), 1, "a binary compiles each scheme once");
+    let scheme = *fitting.first().expect("one scheme fits");
+    let named = |part: Part| part.component_of(scheme) == config.text(part.key().name);
+    assert!(Part::ALL.into_iter().all(named), "{scheme} has the configuration's components");
+    Ok(scheme)
+}
+
+/// `values`, each quoted, as alternatives: `"a"`, `"a" or "b"`, `"a", "b" or "c"`.
+fn alternatives(values: &[&str]) -> String {
+    assert!(!values.is_empty(), "there is at least one alternative");
+    let quoted: Vec<String> = values.iter().map(|value| format!("{value:?}")).collect();
+    let (last, rest) = quoted.split_last().expect("there is at least one alternative");
+    let text =
+        if rest.is_empty() { last.clone() } else { format!("{} or {last}", rest.join(", ")) };
+    assert!(!text.contains('\n'), "the alternatives are shown on one line");
+    text
 }
 
 /// How a command ended: the process's exit status.
@@ -420,6 +855,15 @@ where
     command_line(problem, env::args_os(), outlets).into()
 }
 
+/// Does what [`main`] does, with the combination of `compiled` that the configuration chooses.
+///
+/// It returns what the `main` of a problem binary that compiles several combinations returns.
+pub fn main_compiled<C: Compiled>(compiled: C) -> ExitCode {
+    let outlets =
+        Outlets { report: io::stdout().lock(), errors: io::stderr().lock(), disk: FileSystem };
+    command_line_of(Chosen(compiled), env::args_os(), outlets).into()
+}
+
 /// Runs the command that the command line `raw` asks for, the program's name first, as
 /// [`execute`] does, and returns how it ended.
 ///
@@ -437,13 +881,33 @@ where
     Errors: Write,
     Store: Disk,
 {
-    // `execute` checks the schema too, but a command line that is not UTF-8 never reaches it.
     assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
     assert!(schema_holds_cli_keys(P::SCHEMA), "a problem's schema lists CLI_KEYS");
+    assert!(schema_lacks_scheme_keys(P::SCHEMA), "{ALONE_WITH_SCHEME_KEYS}");
+    command_line_of(Single(problem), raw, outlets)
+}
+
+/// Runs the command that the command line `raw` asks for, the program's name first, with
+/// `runs`, as [`execute_of`] does, and returns how it ended.
+fn command_line_of<R, Raw, Report, Errors, Store>(
+    runs: R,
+    raw: Raw,
+    outlets: Outlets<Report, Errors, Store>,
+) -> Status
+where
+    R: Runs,
+    Raw: Iterator<Item = OsString>,
+    Report: Write,
+    Errors: Write,
+    Store: Disk,
+{
+    // `execute_of` checks the schema too, but a command line that is not UTF-8 never reaches it.
+    assert!(schema_holds_solver_keys(R::SCHEMA), "a problem's schema lists SOLVER_KEYS");
+    assert!(schema_holds_cli_keys(R::SCHEMA), "a problem's schema lists CLI_KEYS");
     let arguments = arguments_after_program(raw);
     let read: Option<Vec<&str>> = arguments.iter().map(|argument| argument.to_str()).collect();
     if let Some(texts) = read {
-        execute(problem, &texts, outlets)
+        execute_of(runs, &texts, outlets)
     } else {
         not_utf8(outlets.errors)
     }
@@ -479,9 +943,48 @@ where
 {
     assert!(schema_holds_solver_keys(P::SCHEMA), "a problem's schema lists SOLVER_KEYS");
     assert!(schema_holds_cli_keys(P::SCHEMA), "a problem's schema lists CLI_KEYS");
+    assert!(schema_lacks_scheme_keys(P::SCHEMA), "{ALONE_WITH_SCHEME_KEYS}");
+    execute_of(Single(problem), arguments, outlets)
+}
+
+/// Does what [`execute`] does, with the combination of `compiled` that the configuration chooses.
+///
+/// For `restart`, the configuration of the checkpoint chooses, so the restart runs the
+/// checkpoint's combination.
+pub fn execute_compiled<C, Report, Errors, Store>(
+    compiled: C,
+    arguments: &[&str],
+    outlets: Outlets<Report, Errors, Store>,
+) -> Status
+where
+    C: Compiled,
+    Report: Write,
+    Errors: Write,
+    Store: Disk,
+{
+    assert!(schema_holds_scheme_keys(C::SCHEMA), "the binary's schema lists SCHEME_KEYS");
+    assert!(schema_holds_cli_keys(C::SCHEMA), "the binary's schema lists CLI_KEYS");
+    execute_of(Chosen(compiled), arguments, outlets)
+}
+
+/// Runs the command that `arguments` ask for with `runs`, and returns how it ended. Its
+/// report, its error, as one `ERROR` line, and its files go to `outlets`.
+fn execute_of<R, Report, Errors, Store>(
+    runs: R,
+    arguments: &[&str],
+    outlets: Outlets<Report, Errors, Store>,
+) -> Status
+where
+    R: Runs,
+    Report: Write,
+    Errors: Write,
+    Store: Disk,
+{
+    assert!(schema_holds_solver_keys(R::SCHEMA), "a problem's schema lists SOLVER_KEYS");
+    assert!(schema_holds_cli_keys(R::SCHEMA), "a problem's schema lists CLI_KEYS");
     let Outlets { report, errors, disk } = outlets;
     let mut error_writer = ErrorWriter::new(errors);
-    match command_run(problem, arguments, report, disk) {
+    match command_run(runs, arguments, report, disk) {
         Ok(()) => Status::Success,
         Err(error) => {
             // The `ERROR` line is the report of last resort: a failure to write it has nowhere
@@ -504,24 +1007,44 @@ pub fn schema_holds_cli_keys(schema: &[Key]) -> bool {
     CLI_KEYS.iter().all(|key| schema.contains(key))
 }
 
-/// Reads the arguments, runs the command on `disk`, and writes its report.
-fn command_run<P, Report, Store>(
-    problem: P,
+/// Whether `schema` lists every key of [`SCHEME_KEYS`], each with its kind.
+#[must_use]
+pub fn schema_holds_scheme_keys(schema: &[Key]) -> bool {
+    assert!(!schema.is_empty(), "a schema has keys");
+    let keys = Part::ALL.map(Part::key);
+    assert_eq!(keys, SCHEME_KEYS, "the parts of a scheme follow its keys");
+    SCHEME_KEYS.iter().all(|key| schema.contains(key))
+}
+
+/// Whether `schema` lists no key named as one of [`SCHEME_KEYS`], whatever its kind: the schema
+/// of a problem run alone, which runs its own combination and reads none of those keys.
+#[must_use]
+fn schema_lacks_scheme_keys(schema: &[Key]) -> bool {
+    assert!(!schema.is_empty(), "a schema has keys");
+    assert!(
+        SCHEME_KEYS
+            .iter()
+            .all(|key| SOLVER_KEYS.iter().chain(&CLI_KEYS).all(|other| other.name != key.name)),
+        "no scheme key shares a solver or command-line key's name, which a problem run alone lists"
+    );
+    let scheme_named = |key: &Key| SCHEME_KEYS.iter().any(|scheme| scheme.name == key.name);
+    !schema.iter().any(scheme_named)
+}
+
+/// Reads the arguments, runs the command with `runs` on `disk`, and writes its report.
+fn command_run<R, Report, Store>(
+    runs: R,
     arguments: &[&str],
     mut report: Report,
     disk: Store,
 ) -> Result<(), CommandError>
 where
-    P: Problem,
-    SystemOf<P::Combination>: VariableNames,
+    R: Runs,
     Report: Write,
     Store: Disk,
 {
     let parsed = arguments_parse(arguments)?;
-    let line = match parsed.command {
-        Command::Run | Command::Check => configured(problem, &parsed, disk)?,
-        Command::Restart => restarted(problem, &parsed, disk)?,
-    };
+    let line = runs.command(&parsed, disk)?;
     assert!(!line.is_empty(), "every command reports");
     assert!(!line.contains('\n'), "the report is one line");
     writeln!(report, "{line}").map_err(|error| {
@@ -550,17 +1073,8 @@ fn named_in(file: &str, error: CommandError) -> CommandError {
     }
 }
 
-/// Reads the configuration and runs `run`, on `disk`, or `check`, and returns the report.
-fn configured<P, Store>(
-    problem: P,
-    parsed: &Arguments<'_>,
-    disk: Store,
-) -> Result<String, CommandError>
-where
-    P: Problem,
-    SystemOf<P::Combination>: VariableNames,
-    Store: Disk,
-{
+/// Reads the configuration file that `parsed` names, with its `--set`s, for `schema`.
+fn config_read(parsed: &Arguments<'_>, schema: &'static [Key]) -> Result<Config, CommandError> {
     assert_ne!(parsed.command, Command::Restart, "a restart reads a checkpoint");
     assert!(!parsed.allow_different_build, "only a restart allows a different build");
     let text = fs::read_to_string(parsed.file).map_err(|error| {
@@ -571,16 +1085,33 @@ where
         CommandError::new(CommandReason::Read, message)
     })?;
     let input = Input { file: parsed.file, text: &text, overrides: &parsed.overrides };
-    let config = Config::parse(input, P::SCHEMA)?;
+    Ok(Config::parse(input, schema)?)
+}
+
+/// Runs `run`, on `disk`, or `check` with `config`, the configuration that `parsed` names, and
+/// returns the report.
+fn configured<P, Store>(
+    problem: P,
+    parsed: &Arguments<'_>,
+    config: &Config,
+    disk: Store,
+) -> Result<String, CommandError>
+where
+    P: Problem,
+    SystemOf<P::Combination>: VariableNames,
+    Store: Disk,
+{
+    assert_ne!(parsed.command, Command::Restart, "a restart reads a checkpoint");
+    assert!(!parsed.allow_different_build, "only a restart allows a different build");
     if parsed.command == Command::Check {
-        let solver = Solver::init(&config, problem)
+        let solver = Solver::init(config, problem)
             .map_err(|error| refused_in(parsed.file, &error.message))?;
         assert_eq!(solver.steps().value(), 0, "a check takes no step");
-        let Intervals { .. } = intervals_read(&config, solver.end_time())
+        let Intervals { .. } = intervals_read(config, solver.end_time())
             .map_err(|message| refused_in(parsed.file, &message))?;
         return Ok(format!("{}: valid", echo(parsed.file)));
     }
-    let run = Run::init(&config, problem, disk).map_err(|error| named_in(parsed.file, error))?;
+    let run = Run::init(config, problem, disk).map_err(|error| named_in(parsed.file, error))?;
     let directory = Box::<str>::from(run.solver.output_directory());
     let (time, steps) = run.complete()?;
     Ok(format!(
@@ -590,11 +1121,13 @@ where
     ))
 }
 
-/// Opens the checkpoint, reads its configuration with the `--set`s, and runs on from it to the
-/// end time (`crate::restart`), on `disk`, and returns the report.
+/// Compares the build of `output`, the checkpoint that `parsed` names, with the running one,
+/// reads its configuration with the `--set`s, and runs on from it to the end time
+/// (`crate::restart`), on `disk`, and returns the report.
 fn restarted<P, Store>(
     problem: P,
     parsed: &Arguments<'_>,
+    output: Output,
     disk: Store,
 ) -> Result<String, CommandError>
 where
@@ -604,7 +1137,7 @@ where
 {
     assert_eq!(parsed.command, Command::Restart, "a restart reads a checkpoint");
     let file = parsed.file;
-    let checkpoint = checkpoint_open::<P>(parsed)?;
+    let checkpoint = checkpoint_checked::<P>(parsed, output)?;
     let header = &checkpoint.output.header;
     let recorded_input = Input { file, text: &header.configuration, overrides: &[] };
     let recorded = Config::parse(recorded_input, P::SCHEMA)?;
@@ -642,8 +1175,19 @@ where
     ))
 }
 
-/// Opens the checkpoint that `parsed` names, and compares its build with the running one.
-fn checkpoint_open<P: Problem>(parsed: &Arguments<'_>) -> Result<Checkpoint, CommandError> {
+/// Reads the checkpoint that `parsed` names, whose build [`checkpoint_checked`] compares.
+fn checkpoint_read(parsed: &Arguments<'_>) -> Result<Output, CommandError> {
+    assert_eq!(parsed.command, Command::Restart, "a restart reads a checkpoint");
+    assert!(!parsed.file.is_empty(), "the arguments name the checkpoint");
+    restart::read(Path::new(parsed.file)).map_err(restart_refused)
+}
+
+/// The checkpoint `output`, which `parsed` names, with its build compared with the running one,
+/// whose combination is that of `P`.
+fn checkpoint_checked<P: Problem>(
+    parsed: &Arguments<'_>,
+    output: Output,
+) -> Result<Checkpoint, CommandError> {
     assert_eq!(parsed.command, Command::Restart, "a restart reads a checkpoint");
     assert!(!parsed.file.is_empty(), "the arguments name the checkpoint");
     let build = BuildFields::current();
@@ -657,13 +1201,19 @@ fn checkpoint_open<P: Problem>(parsed: &Arguments<'_>) -> Result<Checkpoint, Com
     } else {
         DifferentBuild::Refused
     };
-    restart::open(Path::new(parsed.file), running, different_build).map_err(|error| {
-        let reason = match error.reason {
-            restart::Reason::Read => CommandReason::Read,
-            restart::Reason::Build => CommandReason::Build,
-        };
-        CommandError::new(reason, error.message.into_string())
-    })
+    restart::checked(Path::new(parsed.file), output, running, different_build)
+        .map_err(restart_refused)
+}
+
+/// The command's error for a checkpoint that `crate::restart` refused.
+fn restart_refused(error: RestartError) -> CommandError {
+    assert!(!error.message.is_empty(), "a restart error has a message");
+    assert!(!error.message.contains('\n'), "a restart error is one line");
+    let reason = match error.reason {
+        restart::Reason::Read => CommandReason::Read,
+        restart::Reason::Build => CommandReason::Build,
+    };
+    CommandError::new(reason, error.message.into_string())
 }
 
 /// The number of the checkpoint `file` at `time` among the outputs of the run that wrote it,
@@ -1451,12 +2001,15 @@ mod tests {
 
     use super::{
         Command, CommandReason, DIAGNOSTICS_NAME, Intervals, KEY_DIAGNOSTICS_INTERVAL,
-        KEY_OUTPUT_INTERVAL, OUTPUT_NAME_LONGEST, OUTPUTS_MAX, PATH_BYTES, Times,
-        arguments_after_program, arguments_parse, blocks_text, checkpoint_number, interior_span,
-        intervals_read, key_changed, output_path_set, path_set, same_file, schema_holds_cli_keys,
+        KEY_OUTPUT_INTERVAL, OUTPUT_NAME_LONGEST, OUTPUTS_MAX, PATH_BYTES, Part, SCHEME_KEYS,
+        Times, alternatives, arguments_after_program, arguments_parse, blocks_text,
+        checkpoint_number, interior_span, intervals_read, key_changed, output_path_set, path_set,
+        same_file, schema_holds_cli_keys, schema_holds_scheme_keys, schema_lacks_scheme_keys,
+        scheme_chosen,
     };
     use crate::config::{Config, Input, Key, Kind};
     use crate::output::BlockLayout;
+    use crate::problem::Scheme;
     use crate::time_loop::{
         KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
         KEY_OUTPUT_DIRECTORY, OUTPUT_DIRECTORY_BYTES_LIMIT, OUTPUT_NAME_BYTES_MAX,
@@ -1869,5 +2422,115 @@ mod tests {
         let arguments = arguments_after_program(raw.into_iter());
         assert_eq!(arguments, ["run", "a.toml"].map(OsString::from), "the name is dropped");
         assert!(arguments_after_program([].into_iter()).is_empty(), "nothing stays nothing");
+    }
+
+    /// The scheme of `components`: its reconstruction, Riemann solver and integrator.
+    fn scheme(components: [&'static str; 3]) -> Scheme<'static> {
+        let [reconstruction, riemann_solver, integrator] = components;
+        assert!(!reconstruction.is_empty(), "a scheme names its reconstruction");
+        Scheme { reconstruction, riemann_solver, integrator }
+    }
+
+    /// A configuration of [`SCHEME_KEYS`] alone that chooses `components`.
+    fn scheme_config(components: [&str; 3]) -> Config {
+        let [reconstruction, riemann_solver, integrator] = components;
+        let text = format!(
+            "[scheme]\nreconstruction = {reconstruction:?}\nriemann_solver = \
+             {riemann_solver:?}\nintegrator = {integrator:?}\n"
+        );
+        let input = Input { file: "c.toml", text: &text, overrides: &[] };
+        Config::parse(input, &SCHEME_KEYS).expect("the scheme parses")
+    }
+
+    // Goal: a configuration chooses the compiled scheme whose components it names, and a choice
+    // that is not compiled names the first key whose value no compiled scheme has together with
+    // the keys before it, with those keys and the values it may take there, in the binary's
+    // order, each once, on one line. Method: four compiled schemes, and a choice that fails at
+    // each key, with one allowed value and with two.
+    #[test]
+    fn a_choice_names_the_first_key_that_is_not_compiled_and_its_values() {
+        let compiled = [
+            scheme(["donor cell", "LLF", "forward Euler"]),
+            scheme(["donor cell", "HLLE", "forward Euler"]),
+            scheme(["PLM MC", "LLF", "SSP-RK2"]),
+            scheme(["PLM MC", "LLF", "SSP-RK3"]),
+        ];
+        let named = scheme_config(["donor cell", "HLLE", "forward Euler"]);
+        let chosen = scheme_chosen(&named, &compiled);
+        assert_eq!(chosen.ok(), compiled.get(1).copied(), "the scheme that is named");
+        let cases = [
+            (
+                ["WENO5", "LLF", "forward Euler"],
+                "scheme.reconstruction = \"WENO5\" is not compiled; set it to \"donor cell\" or \
+                 \"PLM MC\"",
+            ),
+            (
+                ["PLM MC", "HLLE", "SSP-RK2"],
+                "scheme.riemann_solver = \"HLLE\" is not compiled with scheme.reconstruction = \
+                 \"PLM MC\"; set it to \"LLF\"",
+            ),
+            (
+                ["donor cell", "LLF", "SSP-RK2"],
+                "scheme.integrator = \"SSP-RK2\" is not compiled with scheme.reconstruction = \
+                 \"donor cell\" and scheme.riemann_solver = \"LLF\"; set it to \"forward Euler\"",
+            ),
+            (
+                ["PLM MC", "LLF", "forward Euler"],
+                "scheme.integrator = \"forward Euler\" is not compiled with \
+                 scheme.reconstruction = \"PLM MC\" and scheme.riemann_solver = \"LLF\"; set it \
+                 to \"SSP-RK2\" or \"SSP-RK3\"",
+            ),
+            (
+                ["plm mc", "LLF", "SSP-RK2"],
+                "scheme.reconstruction = \"plm mc\" is not compiled; set it to \"donor cell\" or \
+                 \"PLM MC\"",
+            ),
+        ];
+        for (components, message) in cases {
+            let config = scheme_config(components);
+            let refused = scheme_chosen(&config, &compiled).expect_err("not compiled");
+            assert_eq!(refused.to_run(), message, "{components:?}");
+        }
+        let config = scheme_config(["donor\ncell", "LLF", "forward Euler"]);
+        let shown = scheme_chosen(&config, &compiled).expect_err("not compiled").to_restart();
+        assert!(!shown.contains('\n'), "the value is shown on one line: {shown}");
+        assert_eq!(
+            shown,
+            "the checkpoint's scheme.reconstruction = \"donor\\ncell\" is not compiled, where \
+             this binary compiles \"donor cell\" or \"PLM MC\"; restart with the build that \
+             wrote the checkpoint",
+        );
+        assert_eq!(alternatives(&["a", "b", "c"]), "\"a\", \"b\" or \"c\"", "three alternatives");
+    }
+
+    // Goal: a schema holds the scheme's keys only when it lists all three, each with its kind,
+    // and the parts of a scheme follow the keys in their order.
+    #[test]
+    fn a_schema_holds_the_scheme_keys_only_with_all_three() {
+        assert!(schema_holds_scheme_keys(&SCHEME_KEYS), "the keys themselves");
+        for missing in SCHEME_KEYS {
+            let without: Vec<Key> = SCHEME_KEYS.into_iter().filter(|key| *key != missing).collect();
+            assert!(!schema_holds_scheme_keys(&without), "{} is missing", missing.name);
+        }
+        let mut retyped = SCHEME_KEYS;
+        retyped.last_mut().expect("the integrator's key").kind = Kind::Integer;
+        assert!(!schema_holds_scheme_keys(&retyped), "a key of another kind is another key");
+        let parts = Part::ALL.map(|part| part.component_of(scheme(["a", "b", "c"])));
+        assert_eq!(parts, ["a", "b", "c"], "the parts follow the scheme's fields");
+    }
+
+    // Goal: the schema of a problem run alone lacks the scheme's keys only when it lists none of
+    // them: each one, beside other keys or of another kind, is one too many.
+    #[test]
+    fn a_schema_lacks_the_scheme_keys_only_without_each_name() {
+        let alone = [KEY_OUTPUT_INTERVAL, KEY_DIAGNOSTICS_INTERVAL];
+        assert!(schema_lacks_scheme_keys(&alone), "the command line's keys alone");
+        assert!(!schema_lacks_scheme_keys(&SCHEME_KEYS), "the keys themselves");
+        for listed in SCHEME_KEYS {
+            let beside = [KEY_OUTPUT_INTERVAL, listed, KEY_DIAGNOSTICS_INTERVAL];
+            assert!(!schema_lacks_scheme_keys(&beside), "{} is listed", listed.name);
+            let retyped = Key { kind: Kind::Integer, ..listed };
+            assert!(!schema_lacks_scheme_keys(&[retyped]), "{} retyped", listed.name);
+        }
     }
 }

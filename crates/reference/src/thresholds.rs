@@ -389,13 +389,21 @@ pub const CONSERVATION_CONSTANT_PLM_STAGE: f64 = 10.0;
 ///   [`OVERSHOOT_CONSTANT`], and HLLE, which for advection rounds three times, and by u |a| M from
 ///   the rounding of its face state ūᵢ ± σᵢ/2, which lies between the neighbouring averages up to
 ///   round-off. Δt / Δx times the two adds 2(j + 1)ν;
-/// - the slope: computed from rounded differences and, for van Leer, with three roundings of its
-///   own, σ / Δ can exceed 2 by r = 4 relative roundings, so Cᵢ can fall to −rνu and the step
-///   leaves the convex hull by at most rνu |Δ⁻ᵢ| ≤ 2rνu M; minmod and MC have r = 1.
+/// - the slope: σ / Δ can exceed 2 by r relative roundings, so Cᵢ can fall to −rνu and the step
+///   leaves the convex hull by at most rνu |Δ⁻ᵢ| ≤ 2rνu M. Minmod, MC and the kernels' van Leer,
+///   computed as 2a/(1 + a/b) with a the difference of smaller magnitude and b the other, meet the
+///   bound 2 min(|Δ⁻|, |Δ⁺|) on |σ| exactly, as computed from the rounded differences
+///   (`kernels::limiter`), so only the rounding of the differences counts: r = 1. The positive
+///   control's van Leer (`crate::checks::plm`) takes the textbook form 2Δ⁻Δ⁺/(Δ⁻ + Δ⁺), with three
+///   roundings of its own where the product is normal, and the bound covers it: r = 4. The product
+///   is subnormal in the leading tail of the pulse runs, where its rounding errs by at most 2⁻¹⁰⁷⁵
+///   in absolute terms. A product below 2⁻¹⁰⁷⁵ rounds to 0 and gives the slope 0, so where the
+///   error counts, |Δ⁻ + Δ⁺| ≥ 2√(Δ⁻Δ⁺) ≥ 2⁻⁵³⁷ and the slope lies at most about 2⁻⁵³⁷ above the
+///   bound on |σ|, far below ε M, so this constant still covers it.
 ///
-/// In all, (5 + (4k + 2(j + 1) + 2r)ν)/2 = (5 + 36ν)/2 · ε · M per stage, which is 11.5 at
-/// ν = ½ (10.6 at [`COURANT_NUMBER`]). 12 allows one rounding more in each flux (38ν: 12), not
-/// two (40ν: 12.5).
+/// In all, with r = 4, (5 + (4k + 2(j + 1) + 2r)ν)/2 = (5 + 36ν)/2 · ε · M per stage, which is
+/// 11.5 at ν = ½ (10.6 at [`COURANT_NUMBER`]). 12 allows one rounding more in each flux (38ν:
+/// 12), not two (40ν: 12.5).
 pub const OVERSHOOT_CONSTANT_PLM_STAGE: f64 = 12.0;
 
 const _: () = assert!(COURANT_NUMBER < 1.0, "upwind at ν = 1 is an exact shift (COURANT_NUMBER)");

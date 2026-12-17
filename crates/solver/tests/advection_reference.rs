@@ -2,9 +2,9 @@
 //!
 //! [`Adapter`] runs a combination of the solver as a `reference::contract::Scheme`: each run of a
 //! check is a [`Solver`] of its own, set up from the check's problem through the configuration,
-//! as a user's run would be. Each test below names one combination and looks up its row in
-//! `reference::combinations`, which declares what the combination claims; the checks follow from
-//! that row, and this file declares nothing. A combination with no row fails with the lookup's
+//! as a user's run would be. Each test below names its combinations and looks up each one's row
+//! in `reference::combinations`, which declares what the combination claims; the checks follow
+//! from that row, and this file declares nothing. A combination with no row fails with the lookup's
 //! `ERROR` line. The name a test gives must be the name of the types it runs ([`name_of`]), so a
 //! combination cannot run under another's row.
 //!
@@ -12,10 +12,12 @@
 //! unless that list is `solver::problem::COMBINATIONS`, both ways, and each of its lines has a
 //! row in `reference::combinations::TABLE` (ADR-0042, point 1). That test,
 //! [`every_combination_of_the_solver_is_run_against_its_row`], also runs the checks of every
-//! line itself, through one `match` arm per type name, so a combination is verified
-//! even if the test of its own is ignored; a line with no arm fails. A row with no combination
-//! does not fail: a reference lands before the feature it tests, so a row may wait for its
-//! combination. A test that runs a combination fails if the list does not have it.
+//! line itself, through one `match` arm per type name in [`run_against_its_row`], so a
+//! combination is verified even if the test of its own is ignored; a line with no arm fails. A
+//! row with no combination does not fail: a reference lands before the feature it tests, so a
+//! row may wait for its combination. A test that runs a combination fails if the list does not
+//! have it. [`every_m0b_combination_passes_the_checks_of_its_row`] names the thirteen
+//! combinations of M0b from the plan's components and fails if one is missing.
 
 use core::any;
 use core::marker::PhantomData;
@@ -24,14 +26,22 @@ use base::index::{CellCount, CellIndex, CellSlice, CellSliceMut};
 use base::rows::{AxisExtent, Extents, RowPosition, VariableIndex};
 use kernels::advection::{Advection, AdvectionParameters};
 use kernels::coordinates::Cartesian;
-use kernels::reconstruct::DonorCell;
-use kernels::riemann::LocalLaxFriedrichs;
+use kernels::integrator::{FORWARD_EULER, SSP_RK2, SSP_RK3};
+use kernels::limiter::{Minmod, MonotonizedCentral, VanLeer};
+use kernels::reconstruct::{DonorCell, Plm};
+use kernels::riemann::{Hlle, LocalLaxFriedrichs};
 use mesh::block::BlockMut;
 use reference::advection::check_advection;
 use reference::combinations::{self, Combination as CombinationName};
 use reference::contract::{Axis, Problem as Run, Scheme};
 use solver::config::{Config, Input, Key, Kind};
-use solver::problem::{AdvectionDonorCellLlf, COMBINATIONS, Combination, Problem};
+use solver::problem::{
+    AdvectionDonorCellHlle, AdvectionDonorCellLlf, AdvectionPlmMcHlleSspRk2,
+    AdvectionPlmMcHlleSspRk3, AdvectionPlmMcLlfSspRk2, AdvectionPlmMcLlfSspRk3,
+    AdvectionPlmMinmodHlleSspRk2, AdvectionPlmMinmodHlleSspRk3, AdvectionPlmMinmodLlfSspRk2,
+    AdvectionPlmMinmodLlfSspRk3, AdvectionPlmVanLeerHlleSspRk2, AdvectionPlmVanLeerHlleSspRk3,
+    AdvectionPlmVanLeerLlfSspRk2, AdvectionPlmVanLeerLlfSspRk3, COMBINATIONS, Combination, Problem,
+};
 use solver::time_loop::{
     InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
     KEY_OUTPUT_DIRECTORY, SOLVER_KEYS, Solver,
@@ -51,8 +61,24 @@ impl Named for DonorCell {
     const NAME: &'static str = "donor cell";
 }
 
+impl Named for Plm<Minmod> {
+    const NAME: &'static str = "PLM minmod";
+}
+
+impl Named for Plm<VanLeer> {
+    const NAME: &'static str = "PLM van Leer";
+}
+
+impl Named for Plm<MonotonizedCentral> {
+    const NAME: &'static str = "PLM MC";
+}
+
 impl Named for LocalLaxFriedrichs {
     const NAME: &'static str = "LLF";
+}
+
+impl Named for Hlle {
+    const NAME: &'static str = "HLLE";
 }
 
 impl Named for Cartesian {
@@ -381,19 +407,65 @@ where
     Listed { type_name: type_name_of::<C>(), name }
 }
 
+/// The name in the table of combinations of linear advection with `reconstruction`,
+/// `riemann_solver` and `integrator`, in Cartesian coordinates with periodic boundaries. Each
+/// component must be spelt as its type names it, so that a misspelt one fails here, in its own
+/// slot, and not later as a combination that is not listed.
+fn advection(
+    reconstruction: &'static str,
+    riemann_solver: &'static str,
+    integrator: &'static str,
+) -> CombinationName<'static> {
+    let reconstructions = [
+        <DonorCell as Named>::NAME,
+        <Plm<Minmod> as Named>::NAME,
+        <Plm<VanLeer> as Named>::NAME,
+        <Plm<MonotonizedCentral> as Named>::NAME,
+    ];
+    assert!(
+        reconstructions.contains(&reconstruction),
+        "`{reconstruction}` names no reconstruction: spell it as its `impl Named` does"
+    );
+    let riemann_solvers = [<LocalLaxFriedrichs as Named>::NAME, <Hlle as Named>::NAME];
+    assert!(
+        riemann_solvers.contains(&riemann_solver),
+        "`{riemann_solver}` names no Riemann solver: spell it as its `impl Named` does"
+    );
+    let integrators = [FORWARD_EULER, SSP_RK2, SSP_RK3].map(|table| table.name());
+    assert!(
+        integrators.contains(&integrator),
+        "`{integrator}` names no integrator: spell it as `kernels::integrator::Table::name` does"
+    );
+    CombinationName {
+        system: Advection::NAME,
+        reconstruction,
+        riemann_solver,
+        integrator,
+        coordinates: <Cartesian as Named>::NAME,
+        boundaries: BOUNDARIES,
+    }
+}
+
 /// Every combination that a test here runs, one line per entry of
 /// `solver::problem::COMBINATIONS`. A new line needs an arm in the `match` of
-/// [`every_combination_of_the_solver_is_run_against_its_row`], which runs it.
-fn combinations_listed() -> [Listed; 1] {
-    let donor_cell_llf = CombinationName {
-        system: "advection",
-        reconstruction: "donor cell",
-        riemann_solver: "LLF",
-        integrator: "forward Euler",
-        coordinates: "Cartesian",
-        boundaries: "periodic",
-    };
-    let entries = [listed::<AdvectionDonorCellLlf>(donor_cell_llf)];
+/// [`run_against_its_row`], which runs it.
+fn combinations_listed() -> [Listed; 14] {
+    let entries = [
+        listed::<AdvectionDonorCellLlf>(advection("donor cell", "LLF", "forward Euler")),
+        listed::<AdvectionDonorCellHlle>(advection("donor cell", "HLLE", "forward Euler")),
+        listed::<AdvectionPlmMinmodLlfSspRk2>(advection("PLM minmod", "LLF", "SSP-RK2")),
+        listed::<AdvectionPlmMinmodLlfSspRk3>(advection("PLM minmod", "LLF", "SSP-RK3")),
+        listed::<AdvectionPlmMinmodHlleSspRk2>(advection("PLM minmod", "HLLE", "SSP-RK2")),
+        listed::<AdvectionPlmMinmodHlleSspRk3>(advection("PLM minmod", "HLLE", "SSP-RK3")),
+        listed::<AdvectionPlmVanLeerLlfSspRk2>(advection("PLM van Leer", "LLF", "SSP-RK2")),
+        listed::<AdvectionPlmVanLeerLlfSspRk3>(advection("PLM van Leer", "LLF", "SSP-RK3")),
+        listed::<AdvectionPlmVanLeerHlleSspRk2>(advection("PLM van Leer", "HLLE", "SSP-RK2")),
+        listed::<AdvectionPlmVanLeerHlleSspRk3>(advection("PLM van Leer", "HLLE", "SSP-RK3")),
+        listed::<AdvectionPlmMcLlfSspRk2>(advection("PLM MC", "LLF", "SSP-RK2")),
+        listed::<AdvectionPlmMcLlfSspRk3>(advection("PLM MC", "LLF", "SSP-RK3")),
+        listed::<AdvectionPlmMcHlleSspRk2>(advection("PLM MC", "HLLE", "SSP-RK2")),
+        listed::<AdvectionPlmMcHlleSspRk3>(advection("PLM MC", "HLLE", "SSP-RK3")),
+    ];
     for (index, entry) in entries.iter().enumerate() {
         let repeated =
             entries.iter().take(index).any(|earlier| earlier.type_name == entry.type_name);
@@ -408,7 +480,8 @@ fn combinations_listed() -> [Listed; 1] {
 // since a reference lands first. Method: find each entry of `solver::problem::COMBINATIONS`
 // once among the type names of `combinations_listed`, and each of those among the entries; look
 // each listed name up in `reference::combinations`; and run the checks of each listed
-// combination through the arm of its type's name, failing a name that no arm has.
+// combination through the arm of its type's name in `run_against_its_row`, which fails a name
+// that no arm has.
 #[test]
 fn every_combination_of_the_solver_is_run_against_its_row() {
     let entries = combinations_listed();
@@ -417,7 +490,7 @@ fn every_combination_of_the_solver_is_run_against_its_row() {
         assert_eq!(
             found, 1,
             "`solver::problem::COMBINATIONS` lists `{type_name}`: give it one line in \
-             `combinations_listed` and an arm in this test's `match` that runs it"
+             `combinations_listed` and an arm in the `match` of `run_against_its_row`"
         );
     }
     for entry in &entries {
@@ -430,14 +503,110 @@ fn every_combination_of_the_solver_is_run_against_its_row() {
         if let Err(missing) = combinations::lookup(&entry.name) {
             panic!("{missing}");
         }
-        match type_name {
-            "AdvectionDonorCellLlf" => {
-                passes_the_checks_of_its_row::<AdvectionDonorCellLlf>(&entry.name);
-            }
-            unmatched => panic!(
-                "no arm of this test's `match` runs `{unmatched}`: add one that calls \
-                 `passes_the_checks_of_its_row::<{unmatched}>` (ADR-0042, point 1)"
-            ),
+        run_against_its_row(entry);
+    }
+}
+
+/// Runs the checks of `entry`'s row on the combination whose type `entry` names, through one
+/// `match` arm per type name, and fails a name that no arm has. A new line of
+/// [`combinations_listed`] needs an arm here.
+fn run_against_its_row(entry: &Listed) {
+    let Listed { type_name, name } = entry;
+    assert!(COMBINATIONS.contains(type_name), "`{type_name}` is a combination of the solver");
+    assert_eq!(name.system, Advection::NAME, "`{type_name}` runs linear advection");
+    match *type_name {
+        "AdvectionDonorCellLlf" => passes_the_checks_of_its_row::<AdvectionDonorCellLlf>(name),
+        "AdvectionDonorCellHlle" => passes_the_checks_of_its_row::<AdvectionDonorCellHlle>(name),
+        "AdvectionPlmMinmodLlfSspRk2" => {
+            passes_the_checks_of_its_row::<AdvectionPlmMinmodLlfSspRk2>(name);
         }
+        "AdvectionPlmMinmodLlfSspRk3" => {
+            passes_the_checks_of_its_row::<AdvectionPlmMinmodLlfSspRk3>(name);
+        }
+        "AdvectionPlmMinmodHlleSspRk2" => {
+            passes_the_checks_of_its_row::<AdvectionPlmMinmodHlleSspRk2>(name);
+        }
+        "AdvectionPlmMinmodHlleSspRk3" => {
+            passes_the_checks_of_its_row::<AdvectionPlmMinmodHlleSspRk3>(name);
+        }
+        "AdvectionPlmVanLeerLlfSspRk2" => {
+            passes_the_checks_of_its_row::<AdvectionPlmVanLeerLlfSspRk2>(name);
+        }
+        "AdvectionPlmVanLeerLlfSspRk3" => {
+            passes_the_checks_of_its_row::<AdvectionPlmVanLeerLlfSspRk3>(name);
+        }
+        "AdvectionPlmVanLeerHlleSspRk2" => {
+            passes_the_checks_of_its_row::<AdvectionPlmVanLeerHlleSspRk2>(name);
+        }
+        "AdvectionPlmVanLeerHlleSspRk3" => {
+            passes_the_checks_of_its_row::<AdvectionPlmVanLeerHlleSspRk3>(name);
+        }
+        "AdvectionPlmMcLlfSspRk2" => passes_the_checks_of_its_row::<AdvectionPlmMcLlfSspRk2>(name),
+        "AdvectionPlmMcLlfSspRk3" => passes_the_checks_of_its_row::<AdvectionPlmMcLlfSspRk3>(name),
+        "AdvectionPlmMcHlleSspRk2" => {
+            passes_the_checks_of_its_row::<AdvectionPlmMcHlleSspRk2>(name);
+        }
+        "AdvectionPlmMcHlleSspRk3" => {
+            passes_the_checks_of_its_row::<AdvectionPlmMcHlleSspRk3>(name);
+        }
+        unmatched => panic!(
+            "no arm of the `match` of `run_against_its_row` runs `{unmatched}`: add one that \
+             calls `passes_the_checks_of_its_row::<{unmatched}>` (ADR-0042, point 1)"
+        ),
+    }
+}
+
+/// The reconstructions of M0b's PLM rows, spelt as in the table of combinations.
+const PLM_RECONSTRUCTIONS: [&str; 3] = ["PLM minmod", "PLM van Leer", "PLM MC"];
+
+/// The Riemann solvers of M0b's PLM rows.
+const PLM_RIEMANN_SOLVERS: [&str; 2] = ["LLF", "HLLE"];
+
+/// The integrators of M0b's PLM rows.
+const PLM_INTEGRATORS: [&str; 2] = ["SSP-RK2", "SSP-RK3"];
+
+/// The names of the thirteen combinations that M0b adds, as open question 2 of the M0b plan
+/// (`docs/exec-plans/active/m0b-higher-order/plan.md`) decides them, option (b): donor cell with
+/// HLLE under forward Euler, and every PLM reconstruction with each Riemann solver under each
+/// SSP integrator.
+fn m0b_names() -> Vec<CombinationName<'static>> {
+    let mut names = vec![advection("donor cell", "HLLE", "forward Euler")];
+    for reconstruction in PLM_RECONSTRUCTIONS {
+        let pairs = PLM_RIEMANN_SOLVERS.into_iter().flat_map(|riemann_solver| {
+            PLM_INTEGRATORS.map(|integrator| (riemann_solver, integrator))
+        });
+        for (riemann_solver, integrator) in pairs {
+            names.push(advection(reconstruction, riemann_solver, integrator));
+        }
+    }
+    assert_eq!(names.len(), 13, "one donor-cell combination and twelve PLM combinations");
+    names
+}
+
+// Goal: every combination that M0b adds is a combination of the solver and passes every check
+// that its row in `reference::combinations` selects, run on the real `Solver` (the M0b plan,
+// `m0b-combinations`). Unlike `every_combination_of_the_solver_is_run_against_its_row`, which
+// lets a row wait for its combination, this fails if one of M0b's is missing. Donor cell with
+// HLLE claims M0's row: order 1, monotone and TVD, since HLLE is the upwind flux for linear
+// advection. Each PLM row claims order 2 (δ = 0.2 for minmod, 0.1 for van Leer and MC, on
+// N = 64, 128 and 256), TVD and not monotone, with the error ceiling of its limiter and
+// integrator. Method: build the thirteen names from the plan's components, apart from
+// `combinations_listed` and the table; find each once among the listed entries; and run the
+// checks of its row through `run_against_its_row`, at ν = 0.45 and a = ±1, as M0's test does.
+#[test]
+fn every_m0b_combination_passes_the_checks_of_its_row() {
+    let entries = combinations_listed();
+    let names = m0b_names();
+    for name in &names {
+        let mut found = entries.iter().filter(|entry| entry.name == *name);
+        let Some(entry) = found.next() else {
+            panic!(
+                "M0b's combination {name} is not listed: add its type to \
+                 `solver::problem::COMBINATIONS`, a line to `combinations_listed` and an arm to \
+                 `run_against_its_row`"
+            );
+        };
+        assert!(found.next().is_none(), "{name} has one line in the list");
+        run_against_its_row(entry);
     }
 }

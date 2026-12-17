@@ -246,9 +246,9 @@ fn copies(plantings: &[Planting], fixtures: &[Fixture]) -> Vec<Vec<usize>> {
     copies
 }
 
-/// True if plantings at `first` and `second` cannot share a copy: the same path, or one a
-/// directory above the other.
-fn clashes(first: &Path, second: &Path) -> bool {
+/// True if plantings at `first` and `second` cannot share a copy, or a run of the lint cases
+/// ([`super::lint`]): the same path, or one a directory above the other.
+pub(crate) fn clashes(first: &Path, second: &Path) -> bool {
     first.starts_with(second) || second.starts_with(first)
 }
 
@@ -818,8 +818,6 @@ fn compare(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::fs::Permissions;
     use std::path::{Path, PathBuf};
 
     use super::{
@@ -862,7 +860,6 @@ mod tests {
     /// it was given; then it leaves a stray file in the tree, as a head's tidy that writes into
     /// its tree would. `extra` is more shell to run before that.
     fn stand_in(bin: &Scratch, extra: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let script = format!(
             "#!/bin/sh\n\
              planted=$(ls -d d*/p*.rs 2>/dev/null | wc -l)\n\
@@ -871,10 +868,7 @@ mod tests {
              touch \"stray-$$\"\n\
              echo $planted $strays \"$3\"\n"
         );
-        bin.write("tidy", &script);
-        let path = bin.root().join("tidy");
-        fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
-        path
+        bin.write_program("tidy", &script)
     }
 
     /// A fixture of rule `a` that passes.

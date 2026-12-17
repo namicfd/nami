@@ -4,45 +4,45 @@
 
 use std::ops::{Add, AddAssign, Deref, DerefMut, Index, IndexMut, Neg, Not};
 
-fn apply<F: Fn(u32) -> u32>(n: u32, f: F) -> u32 {
-    f(n)
+fn apply<F: Fn(u32) -> u32>(depth: u32, f: F) -> u32 {
+    f(depth)
 }
 
-fn apply_pointer(n: u32, f: fn(u32) -> u32) -> u32 {
-    f(n)
+fn apply_pointer(depth: u32, f: fn(u32) -> u32) -> u32 {
+    f(depth)
 }
 
 // Recursive: `walk` passes itself to a function that calls it.
-fn walk(n: u32) -> u32 {
-    if n == 0 { 0 } else { apply(n - 1, walk) }
+fn walk(depth: u32) -> u32 {
+    if depth == 0 { 0 } else { apply(depth - 1, walk) }
 }
 
 // Recursive: the same, through a function pointer and a mutual partner.
-fn ping(n: u32) -> u32 {
-    if n == 0 { 0 } else { apply_pointer(n - 1, pong) }
+fn ping(depth: u32) -> u32 {
+    if depth == 0 { 0 } else { apply_pointer(depth - 1, pong) }
 }
 
-fn pong(n: u32) -> u32 {
-    ping(n)
+fn pong(depth: u32) -> u32 {
+    ping(depth)
 }
 
 struct Counter;
 
 impl Counter {
     // Recursive: a method that passes itself by path to `Option::map`.
-    fn step(n: u32) -> u32 {
-        n.checked_sub(1).map(Counter::step).unwrap_or(0)
+    fn step(depth: u32) -> u32 {
+        depth.checked_sub(1).map(Counter::step).unwrap_or(0)
     }
 
     // Not recursive: a method that passes another function by path.
-    fn halve(n: u32) -> u32 {
-        apply(n, half)
+    fn halve(depth: u32) -> u32 {
+        apply(depth, half)
     }
 }
 
 // Not recursive: passed by name, and calls nothing.
-fn half(n: u32) -> u32 {
-    n / 2
+fn half(depth: u32) -> u32 {
+    depth / 2
 }
 
 // Recursive: an `Add` impl that evaluates `+` of its own type.
@@ -52,8 +52,8 @@ struct Steps(u32);
 impl Add for Steps {
     type Output = Steps;
 
-    fn add(self, other: Steps) -> Steps {
-        if self.0 == 0 { other } else { Steps(self.0 - 1) + Steps(other.0 + 1) }
+    fn add(self, rhs: Steps) -> Steps {
+        if self.0 == 0 { rhs } else { Steps(self.0 - 1) + Steps(rhs.0 + 1) }
     }
 }
 
@@ -64,8 +64,8 @@ struct Meters(f64);
 impl Add for Meters {
     type Output = Meters;
 
-    fn add(self, other: Meters) -> Meters {
-        Meters(self.0 + other.0)
+    fn add(self, rhs: Meters) -> Meters {
+        Meters(self.0 + rhs.0)
     }
 }
 
@@ -95,10 +95,10 @@ impl Neg for Charge {
 struct Tally(u32);
 
 impl AddAssign for Tally {
-    fn add_assign(&mut self, other: Tally) {
-        if other.0 > 0 {
+    fn add_assign(&mut self, rhs: Tally) {
+        if rhs.0 > 0 {
             self.0 += 1;
-            *self += Tally(other.0 - 1);
+            *self += Tally(rhs.0 - 1);
         }
     }
 }
@@ -107,8 +107,8 @@ impl AddAssign for Tally {
 struct Total(f64);
 
 impl AddAssign for Total {
-    fn add_assign(&mut self, other: Total) {
-        self.0 += other.0;
+    fn add_assign(&mut self, rhs: Total) {
+        self.0 += rhs.0;
     }
 }
 
@@ -118,8 +118,8 @@ struct Ramp([f64; 4]);
 impl Index<u32> for Ramp {
     type Output = f64;
 
-    fn index(&self, i: u32) -> &f64 {
-        if i == 0 { &self.0[0] } else { &self[i - 1] }
+    fn index(&self, index: u32) -> &f64 {
+        if index == 0 { &self.0[0] } else { &self[index - 1] }
     }
 }
 
@@ -129,8 +129,8 @@ struct Cells([f64; 4]);
 impl Index<u32> for Cells {
     type Output = f64;
 
-    fn index(&self, i: u32) -> &f64 {
-        if i == 0 { &self.0[0] } else { &self.0[1] }
+    fn index(&self, index: u32) -> &f64 {
+        if index == 0 { &self.0[0] } else { &self.0[1] }
     }
 }
 
@@ -230,15 +230,15 @@ impl Deref for Node {
 
 // Recursive: an `IndexMut` impl that indexes its own type in a mutated place.
 impl IndexMut<u32> for Ramp {
-    fn index_mut(&mut self, i: u32) -> &mut f64 {
-        if i == 0 { &mut self.0[0] } else { &mut self[i - 1] }
+    fn index_mut(&mut self, index: u32) -> &mut f64 {
+        if index == 0 { &mut self.0[0] } else { &mut self[index - 1] }
     }
 }
 
 // Not recursive: an `IndexMut` impl that indexes the array.
 impl IndexMut<u32> for Cells {
-    fn index_mut(&mut self, i: u32) -> &mut f64 {
-        if i == 0 { &mut self.0[0] } else { &mut self.0[1] }
+    fn index_mut(&mut self, index: u32) -> &mut f64 {
+        if index == 0 { &mut self.0[0] } else { &mut self.0[1] }
     }
 }
 

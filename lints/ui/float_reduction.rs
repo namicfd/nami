@@ -14,7 +14,7 @@ fn sum_f32(values: &[f32]) -> f32 {
 }
 
 fn sum_of_products(left: &[f64], right: &[f64]) -> f64 {
-    left.iter().zip(right).map(|(a, b)| a * b).sum()
+    left.iter().zip(right).map(|(lhs, rhs)| lhs * rhs).sum()
 }
 
 fn sum_path_call(values: &[f64]) -> f64 {
@@ -139,11 +139,11 @@ fn reduce_sub_trait_path_call(values: &[f64]) -> Option<f64> {
 }
 
 fn fold_dot_product_mul_add(left: &[f64], right: &[f64]) -> f64 {
-    left.iter().zip(right).fold(0.0, |total, (a, b)| a.mul_add(*b, total))
+    left.iter().zip(right).fold(0.0, |total, (lhs, rhs)| lhs.mul_add(*rhs, total))
 }
 
 fn fold_mul_add_path_call(left: &[f32], right: &[f32]) -> f32 {
-    left.iter().zip(right).fold(0.0, |total, (&a, &b)| f32::mul_add(a, b, total))
+    left.iter().zip(right).fold(0.0, |total, (&lhs, &rhs)| f32::mul_add(lhs, rhs, total))
 }
 
 fn fold_add_through_a_local(values: &[f64]) -> f64 {
@@ -248,8 +248,8 @@ fn fold_assign_sum_in_an_if_condition(values: &[f64]) -> f64 {
 
 fn fold_add_assign_in_a_guard(values: &[f64]) -> f64 {
     values.iter().fold(0.0, |mut total, &value| match value {
-        x if {
-            total += x;
+        item if {
+            total += item;
             true
         } =>
         {
@@ -419,9 +419,9 @@ fn fold_return_in_an_or(values: &[f64]) -> f64 {
 
 fn fold_return_in_a_guard(values: &[f64]) -> f64 {
     values.iter().fold(0.0, |total, &value| match value {
-        v if {
-            if v > 0.0 {
-                return total + v;
+        item if {
+            if item > 0.0 {
+                return total + item;
             }
             false
         } =>
@@ -516,8 +516,8 @@ fn fold_call_argument_in_a_guard(values: &[f64]) -> f64 {
     values.iter().fold(0.0, |total, &value| {
         let mut out = 0.0;
         match value {
-            v if {
-                std::mem::swap(&mut out, &mut (total + v));
+            item if {
+                std::mem::swap(&mut out, &mut (total + item));
                 true
             } =>
             {
@@ -599,7 +599,7 @@ fn fold_sum_compared_and_returned(values: &[f64], limit: f64) -> f64 {
 
 fn fold_sum_in_a_guard_returning_a_binding(values: &[f64]) -> f64 {
     values.iter().fold(0.0, |total, &value| match value {
-        x if total + x > 0.0 => x,
+        item if total + item > 0.0 => item,
         _ => total,
     })
 }
@@ -633,16 +633,16 @@ fn fold_add_assign_into_the_item(values: &[f64]) -> f64 {
 // `mem::swap`, the `&mut self` method and the `reduce` cases fire only because of the
 // guard (checked by deleting it).
 struct Point {
-    x: f64,
+    coordinate: f64,
 }
 
 trait Lower {
-    fn lower(&mut self, by: f64);
+    fn lower(&mut self, amount: f64);
 }
 
 impl Lower for f64 {
-    fn lower(&mut self, by: f64) {
-        *self -= by;
+    fn lower(&mut self, amount: f64) {
+        *self -= amount;
     }
 }
 
@@ -665,9 +665,9 @@ fn fold_sub_assign_into_a_mut_parameter(values: &[f64]) -> f64 {
 
 fn fold_sub_assign_into_an_item_field(points: &mut [Point]) -> f64 {
     points.iter_mut().fold(0.0, |total, item: &mut Point| {
-        if total - item.x > 1.0e300 {}
-        item.x.sub_assign(total);
-        item.x
+        if total - item.coordinate > 1.0e300 {}
+        item.coordinate.sub_assign(total);
+        item.coordinate
     })
 }
 
@@ -712,12 +712,12 @@ fn reduce_sub_assign_through_a_reborrow(values: &[f64]) -> Option<f64> {
 // implementation for `&mut f64` and borrows `total` mutably by autoref, an adjustment that
 // only `is_mutably_adjusted` sees.
 trait Shrink {
-    fn shrink(self, by: f64);
+    fn shrink(self, amount: f64);
 }
 
 impl Shrink for &mut f64 {
-    fn shrink(self, by: f64) {
-        *self -= by;
+    fn shrink(self, amount: f64) {
+        *self -= amount;
     }
 }
 
@@ -887,8 +887,8 @@ fn fold_large_maximum(values: &[f64]) -> f64 {
 }
 
 // Not reported: a `mul_add` with the accumulator as a factor is a recurrence, not a sum.
-fn fold_mul_add_factor(values: &[f64], x: f64) -> f64 {
-    values.iter().fold(0.0, |value, &coefficient| value.mul_add(x, coefficient))
+fn fold_mul_add_factor(values: &[f64], point: f64) -> f64 {
+    values.iter().fold(0.0, |value, &coefficient| value.mul_add(point, coefficient))
 }
 
 // Not reported: a sum into `Result` of an integer.
@@ -924,12 +924,12 @@ fn try_fold_integers(values: &[u32]) -> Option<u32> {
 
 // Not reported: Horner's rule. The accumulator is multiplied, not added up, also when the
 // coefficient is subtracted.
-fn horner(coefficients: &[f64], x: f64) -> f64 {
-    coefficients.iter().rev().fold(0.0, |value, &coefficient| value * x + coefficient)
+fn horner(coefficients: &[f64], point: f64) -> f64 {
+    coefficients.iter().rev().fold(0.0, |value, &coefficient| value * point + coefficient)
 }
 
-fn horner_sub(coefficients: &[f64], x: f64) -> f64 {
-    coefficients.iter().rfold(0.0, |value, &coefficient| value * x - coefficient)
+fn horner_sub(coefficients: &[f64], point: f64) -> f64 {
+    coefficients.iter().rfold(0.0, |value, &coefficient| value * point - coefficient)
 }
 
 // Not reported: a method that is only named `sum`.

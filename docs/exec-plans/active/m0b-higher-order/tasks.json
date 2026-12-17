@@ -54,7 +54,7 @@
         "kernels::reconstruct::tests::plm_along_and_across_rows_agree_bitwise",
         "kernels::reconstruct::tests::a_slope_outside_the_tvd_region_trips_the_row_backstop"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0b-hlle",
@@ -97,7 +97,7 @@
         "solver::advection_reference::every_m0b_combination_passes_the_checks_of_its_row",
         "solver::time_loop::tests::a_courant_number_above_the_combinations_limit_is_refused"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0b-select",
@@ -120,7 +120,7 @@
         "solver::restart::a_restart_runs_the_checkpoints_combination",
         "xtask::determinism::tests::the_canonical_set_covers_every_m0b_component"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0b-no-alloc",
@@ -128,7 +128,7 @@
       "depends_on": ["m0b-combinations", "alloc-after-init"],
       "owner_paths": ["crates/solver/tests/no_alloc_after_init.rs"],
       "acceptance": ["solver::no_alloc_after_init::every_combination_steps_without_allocating"],
-      "passes": false
+      "passes": true
     }
   ]
 }

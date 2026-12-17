@@ -687,10 +687,7 @@ mod tests {
     fn stand_in(bin: &Scratch, body: &str) -> PathBuf {
         let guard = "[ $# = 3 ] && [ \"$1 $2\" = \"tidy --root\" ] && [ \"${3#/}\" != \"$3\" ] \
                      && [ \"$(cd \"$3\" && pwd -P)\" = \"$(pwd -P)\" ]";
-        bin.write("xtask", &format!("#!/bin/sh\n{guard} || exit 9\n{body}\n"));
-        let path = bin.root().join("xtask");
-        fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
-        path
+        bin.write_program("xtask", &format!("#!/bin/sh\n{guard} || exit 9\n{body}\n"))
     }
 
     /// Observes the base `base` with the head's xtask `head_xtask`, and judges it.

@@ -12,8 +12,9 @@ default:
 # point 8).
 check: fmt-check tidy clippy test
 
-# Full gate: the fast gate plus supply-chain checks, compiler-level lints and release-checked tests.
-check-full: check deny dylint test-checked
+# Full gate: the fast gate plus supply-chain checks, compiler-level lints, and the tests in the
+# release-checked and release profiles.
+check-full: check deny dylint test-checked test-release
 
 # Format all code, `lints/` and its UI tests included, with the rustfmt of the nightly that
 # lints/rust-toolchain.toml pins (ADR-0033).
@@ -29,10 +30,12 @@ tidy:
     cargo xtask tidy
 
 # All lints, warnings denied (ADR-0006): the workspace, then the dylint library in `lints/`, its
-# own workspace, on the nightly that lints/rust-toolchain.toml pins.
+# own workspace, on the nightly that lints/rust-toolchain.toml pins, and last the lints of its
+# `[lints.clippy]` table on its UI cases, which no cargo target holds (`cargo xtask ui-clippy`).
 clippy:
     cargo clippy --workspace --all-targets --locked --quiet -- -D warnings || cargo xtask way-out
     cd lints || cargo xtask way-out; cargo clippy --all-targets --locked --quiet -- -D warnings || cargo xtask way-out
+    cargo xtask ui-clippy --rustup lints/Cargo.toml clippy.toml lints/ui/*.rs || cargo xtask way-out
 
 # Unit and property tests, then doctests (nextest skips doctests), with TMPDIR set to a link to a
 # fresh directory, so that a path below it resolves elsewhere, as on macOS
@@ -43,6 +46,11 @@ test:
 # Tests with optimisations and debug assertions on (ADR-0004).
 test-checked:
     cargo nextest run --workspace --locked --no-tests=pass --cargo-profile release-checked
+
+# Tests in the release profile, debug assertions off (ADR-0004): an `assert!` that must stay on
+# in release fails here if it becomes a `debug_assert!`.
+test-release:
+    cargo nextest run --workspace --locked --no-tests=pass --cargo-profile release
 
 # Lints that need the compiler; `cargo xtask rules` lists them (ADR-0006, ADR-0018).
 # Uses the nightly pinned in lints/. The wrapper makes cargo re-lint after a lint changes.

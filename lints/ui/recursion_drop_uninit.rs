@@ -54,8 +54,8 @@ impl Drop for Gem {
     }
 }
 
-fn gems(n: u32) -> std::array::IntoIter<Option<MaybeUninit<Gem>>, 1> {
-    [Some(MaybeUninit::new(Gem(n)))].into_iter()
+fn gems(depth: u32) -> std::array::IntoIter<Option<MaybeUninit<Gem>>, 1> {
+    [Some(MaybeUninit::new(Gem(depth)))].into_iter()
 }
 
 fn main() {
