@@ -66,9 +66,9 @@ pub struct Problem {
 /// The first three run M0's combination: donor cell, LLF and forward Euler. Then comes one
 /// problem per component that M0b adds, named after it: HLLE (with donor cell and forward
 /// Euler), PLM with the minmod, van Leer and MC limiters, and SSP-RK2 and SSP-RK3. PLM runs
-/// only under SSP-RK2 or SSP-RK3, and those only with PLM, so each of these problems covers
-/// more than its own component; between them they run seven of the fourteen combinations, at
-/// Courant numbers up to PLM's limit of ½.
+/// only under SSP-RK2 or SSP-RK3, and those only with PLM, so each of the five PLM problems
+/// covers more than its own component, at a Courant number up to PLM's limit of ½. The six
+/// M0b problems run six of the fourteen combinations, and with M0's, the set runs seven.
 pub const PROBLEMS: [Problem; 9] = [
     Problem {
         name: "advection-smooth-x",
@@ -1097,10 +1097,6 @@ mod tests {
     // `scheme` table of each problem.
     #[test]
     fn the_canonical_set_covers_every_m0b_component() {
-        let m0_scheme = ["donor cell", "LLF", "forward Euler"];
-        for problem in PROBLEMS.iter().take(3) {
-            assert_eq!(scheme_of(problem), m0_scheme, "{} runs M0's combination", problem.name);
-        }
         let m0b_components = [
             ("riemann_solver", "HLLE", "hlle"),
             ("reconstruction", "PLM minmod", "plm-minmod"),
@@ -1117,10 +1113,16 @@ mod tests {
             });
             assert_eq!(named.count(), 1, "one problem is named after {component} and runs it");
         }
-        assert_eq!(
-            PROBLEMS.len(),
-            3 + m0b_components.len(),
-            "M0's three, and one per M0b component"
-        );
+        let is_m0b = |problem: &&Problem| {
+            let prefix = |word: &str| format!("advection-{word}-");
+            m0b_components.iter().any(|(_, _, word)| problem.name.starts_with(&prefix(word)))
+        };
+        let m0b_count = PROBLEMS.iter().filter(is_m0b).count();
+        assert_eq!(m0b_count, m0b_components.len(), "one problem per M0b component");
+        let m0_scheme = ["donor cell", "LLF", "forward Euler"];
+        for problem in PROBLEMS.iter().filter(|problem| !is_m0b(problem)) {
+            assert_eq!(scheme_of(problem), m0_scheme, "{} runs M0's combination", problem.name);
+        }
+        assert!(m0b_count < PROBLEMS.len(), "M0's combination keeps problems of its own");
     }
 }
