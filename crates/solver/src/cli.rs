@@ -145,9 +145,9 @@ pub const SCHEME_KEYS: [Key; 3] = [KEY_RECONSTRUCTION, KEY_RIEMANN_SOLVER, KEY_I
 
 /// What the assertion says of a problem run alone whose schema lists a key named as one of
 /// [`SCHEME_KEYS`]: the problem runs its own combination, whatever that key would choose.
-const ALONE_WITH_SCHEME_KEYS: &str = "a problem run alone lists no key of SCHEME_KEYS, which it \
-    would not read: a binary whose configuration chooses its combination calls \
-    cli::main_compiled";
+const ALONE_WITH_SCHEME_KEYS: &str = "a problem run alone lists no key named as one of \
+    SCHEME_KEYS, which it would not read: a binary whose configuration chooses its combination \
+    calls cli::main_compiled";
 
 /// A component of a [`Scheme`], which one key of [`SCHEME_KEYS`] chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
