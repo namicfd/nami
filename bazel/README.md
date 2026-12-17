@@ -131,8 +131,13 @@ reach a doc example. taskui has no doc example, and `taskui_has_no_doc_example`
 (`xtask/tests/bazel_hermetic.rs`) keeps it so: it fails on what rustdoc could run as one (a
 fenced or indented code block in a line doc comment, a block doc comment, or an attribute that
 sets `doc`, also inside `cfg_attr` and split over lines), which would render with the host's
-driver and fonts, until #625 gives the doc test the pinned ones (ADR-20261207-0215,
-Consequences).
+driver and fonts. The tidy rule `taskui-doc-example` refuses only the lines that a doc marker
+starts (`///` or `//!` with a code block, `/**`, `/*!`, `#[doc` or `#![doc`), and leaves the
+rest, such as a `cfg_attr` or a doc attribute after code on the same line, to the test. This
+is a known limit (ADR-20261207-0215, Consequences): `rust_doc_test` takes no `env`, and
+its runner cannot be replaced without patching rules_rust. One route is untried: compiling the
+pinned paths into taskui's library (`rustc_env` with `compile_data`), for taskui to set in its
+own environment at run time.
 
 A build script's output reaches the library, the binary and the integration tests, as cargo's
 does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
@@ -443,7 +448,7 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 ## Known limits
 
 - **Not hermetic** (ADR-20261207-0215, Consequences): taskui's doc test, which gets none of the
-  pinned driver and fonts (#625): `taskui_has_no_doc_example` keeps taskui free of anything
+  pinned driver and fonts: `taskui_has_no_doc_example` keeps taskui free of anything
   rustdoc could run as a doc example instead. Also the git fetches of `@crate_sources` (the
   host's `git`; integrity from the commit hash), the base, which comes from the machine
   (`bazel/hermetic.sh`), and on macOS the image's git (#606; ADR-20261206-1406, point 5) and
