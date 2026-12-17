@@ -1,10 +1,14 @@
-//! The contract a scheme implements, and the properties it declares (ADR-0042).
+//! The contracts a scheme implements, one per equation system, and the properties it declares
+//! (ADR-0042, point 1).
 //!
-//! A scheme for a 1D conservation law implements [`Scheme`]. The checks set up each run as a
+//! A scheme for linear advection implements [`Scheme`]. The checks set up each run as a
 //! [`Problem`] and read back the cell averages, the cells along each axis, the step count and
-//! the wave-speed bound. What a combination claims is its [`Properties`], which the table of
-//! combinations (`crate::combinations`) holds and the checks follow from (`crate::checks`); the
-//! implementer does not pick them.
+//! the wave-speed bound. A scheme for Burgers' equation implements [`BurgersScheme`], set up
+//! from a [`BurgersProblem`]: its speed is its state's, so its time step changes from step to
+//! step, and the checks drive it one step at a time and read it between steps. What a
+//! combination claims is its [`Properties`], which the table of combinations
+//! (`crate::combinations`) holds and the checks follow from (`crate::checks`); the implementer
+//! does not pick them.
 //!
 //! The initial data reaches a scheme only as cell averages ([`Initial`]). The profile they came
 //! from stays private to `reference`, so a scheme cannot evaluate the exact solution.
@@ -89,13 +93,35 @@ impl SspRungeKutta {
     }
 }
 
-/// The family of the scheme, from which the row's thresholds follow (`crate::thresholds`).
+/// The equation system a combination solves, whose contract its scheme implements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum System {
+    /// Linear advection ∂u/∂t + a ∂u/∂x = 0, through [`Scheme`].
+    Advection,
+    /// Inviscid Burgers' equation ∂u/∂t + ∂(½u²)/∂x = 0, through [`BurgersScheme`].
+    Burgers,
+}
+
+impl fmt::Display for System {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Advection => "advection",
+            Self::Burgers => "Burgers",
+        };
+        f.write_str(name)
+    }
+}
+
+/// The family of the scheme, from which the row's thresholds follow, with its system
+/// (`crate::thresholds`).
 ///
 /// They are the round-off margins of conservation, the maximum principle and the total
 /// variation, the order shortfall δ and the error ceiling.
 ///
-/// The Riemann solver does not enter: for linear advection LLF and HLLE are both the upwind flux
-/// in exact arithmetic, and the margins count the roundings of either.
+/// For linear advection the Riemann solver does not enter: LLF and HLLE are both the upwind
+/// flux in exact arithmetic, and the margins count the roundings of either. For Burgers it
+/// does, through each flux's own roundings, and the margins of each method count those of the
+/// flux that rounds most of LLF, HLLE and the exact solver, so the method still picks them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Method {
     /// Donor-cell reconstruction with forward Euler: upwind, one stage per step.
@@ -146,11 +172,15 @@ impl fmt::Display for Method {
 /// What a combination claims. The checks follow from the claims (ADR-0042, point 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Properties {
+    /// The equation system, whose contract the scheme implements and whose checks the claims
+    /// select.
+    pub system: System,
     /// The formal order of accuracy p on smooth data, at least 1: the observed order on the
     /// finest pair must be at least p − δ (ADR-0007).
     pub formal_order: u8,
     /// Whether the scheme is monotone: each new average is a non-decreasing function of the
     /// old ones. A monotone scheme is TVD (Harten 1983), so it must claim [`Self::tvd`] too.
+    /// For Burgers it also satisfies a discrete entropy inequality (Crandall and Majda 1980).
     pub monotone: bool,
     /// Whether the scheme is total-variation diminishing (ADR-0042, point 1): the total
     /// variation of the averages never grows, and no average leaves the range of the initial
@@ -186,6 +216,21 @@ impl Initial {
     pub(crate) fn mirrored(&self) -> Self {
         let reversed: Box<[f64]> = self.averages.iter().rev().copied().collect();
         Self::new(reversed)
+    }
+
+    /// The initial data reflected about x = ½ and negated, Burgers' mirror: cell i takes the
+    /// average of cell N − 1 − i with its sign changed, a zero staying +0.
+    pub(crate) fn mirrored_negated(&self) -> Self {
+        let negated: Box<[f64]> = self.averages.iter().rev().map(|average| 0.0 - average).collect();
+        assert_eq!(negated.len(), self.averages.len(), "the mirror keeps the cells");
+        Self::new(negated)
+    }
+
+    /// The largest magnitude max |ū| of the averages.
+    pub(crate) fn largest(&self) -> f64 {
+        let largest = largest_magnitude(&self.averages);
+        assert!(largest.is_finite(), "the initial averages are finite");
+        largest
     }
 
     /// The number of cells N along the axis.
@@ -305,9 +350,106 @@ pub trait Scheme {
     fn wave_speed_max(&self) -> f64;
 }
 
+/// One run of Burgers' equation that a check sets up: a periodic problem on [0, 1) along an
+/// axis, with no speed, since each state moves at its own.
+#[derive(Clone, Copy, Debug)]
+pub struct BurgersProblem<'initial> {
+    /// The axis the problem varies along.
+    axis: Axis,
+    /// The Courant number ν: each step is ν Δx / max |ū| of the state it starts from, but for a
+    /// shortened last step.
+    courant: f64,
+    /// The initial cell averages, which also give the cell count N. Not all zero.
+    initial: &'initial Initial,
+}
+
+impl<'initial> BurgersProblem<'initial> {
+    /// Sets up a run, asserting a Courant number in (0, 1] and initial data not at rest, whose
+    /// time step ν Δx / max |ū| would be infinite.
+    pub(crate) fn new(axis: Axis, Courant(courant): Courant, initial: &'initial Initial) -> Self {
+        assert!(courant > 0.0, "the Courant number {courant} is positive");
+        assert!(courant <= 1.0, "the Courant number {courant} is at most 1");
+        assert!(initial.largest() > 0.0, "the initial data is not at rest");
+        Self { axis, courant, initial }
+    }
+
+    /// The axis the problem varies along.
+    #[must_use]
+    pub fn axis(&self) -> Axis {
+        self.axis
+    }
+
+    /// The Courant number ν, in (0, 1]: each step is ν Δx / max |ū| of the state it starts
+    /// from, but for a shortened last step.
+    #[must_use]
+    pub fn courant(&self) -> f64 {
+        assert!(self.courant > 0.0, "the Courant number is positive");
+        self.courant
+    }
+
+    /// The initial cell averages along the axis.
+    #[must_use]
+    pub fn initial(&self) -> &'initial Initial {
+        self.initial
+    }
+
+    /// The number of cells N along the axis; Δx = 1/N.
+    #[must_use]
+    pub fn cells(&self) -> CellCount {
+        self.initial.cells()
+    }
+}
+
+/// What the checks need from a scheme for Burgers' equation, ∂u/∂t + ∂(½u²)/∂x = 0, in 1D.
+///
+/// The signal speed of a state is |u|, so the time step ν Δx / max |ū| changes from step to
+/// step. The checks therefore drive the scheme one step at a time: they create it per run with
+/// [`BurgersScheme::new`], call [`BurgersScheme::step_toward`] once per step, and read the
+/// averages before each step and the wave-speed bound, the steps and the time after it.
+pub trait BurgersScheme {
+    /// Sets up the periodic run `problem`, at time 0 with no step taken.
+    fn new(problem: &BurgersProblem<'_>) -> Self;
+
+    /// Takes one step toward `time`, which is later than the current time: of length
+    /// ν Δx / max |ū| of the current averages, or, if that reaches or passes `time`, the
+    /// shortened step that ends exactly at `time`. The step rule holds every step to that length
+    /// from both sides, up to round-off.
+    fn step_toward(&mut self, time: f64);
+
+    /// The current cell averages along the axis, `cells` values, cell i at position i.
+    fn cell_averages(&self) -> &[f64];
+
+    /// The number of cells along `axis` of the 3D data model that the scheme runs on, as
+    /// [`Scheme::cells_along`] reports it: N along [`BurgersProblem::axis`], 1 along the others,
+    /// from the state the scheme runs on.
+    fn cells_along(&self, axis: Axis) -> CellCount;
+
+    /// The number of steps taken so far: one more after each [`BurgersScheme::step_toward`].
+    fn steps(&self) -> u32;
+
+    /// The time reached: 0 before the first step, then the end of the last one.
+    fn time(&self) -> f64;
+
+    /// The largest signal speed the scheme used in its last step: its wave-speed bound, which
+    /// must be at least max |ū| of the averages that step started from.
+    fn wave_speed_max(&self) -> f64;
+}
+
+/// The largest magnitude max |ū| of `averages`, which are finite and not empty. A maximum is
+/// exact, so a scheme that computes it from the same averages gets the same bits.
+pub(crate) fn largest_magnitude(averages: &[f64]) -> f64 {
+    assert!(!averages.is_empty(), "a maximum needs at least one average");
+    let largest = averages.iter().fold(0.0, |largest: f64, average| {
+        assert!(average.is_finite(), "the average {average} is finite");
+        if average.abs() > largest { average.abs() } else { largest }
+    });
+    assert!(largest >= 0.0, "a magnitude is not negative");
+    largest
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Axis, Courant, Initial, Problem};
+    use super::{Axis, BurgersProblem, Courant, Initial, Problem};
 
     // Goal: the mirror reverses the cells and a problem reports what it was set up with, so the
     // checks hand a scheme the run they mean. Method: a three-cell profile, mirrored and wrapped
@@ -346,5 +488,33 @@ mod tests {
     fn axes_print_as_their_letters() {
         let names = Axis::ALL.map(|axis| axis.to_string());
         assert_eq!(names, ["x", "y", "z"], "the axes' names");
+    }
+
+    // Goal: Burgers' mirror reverses and negates the cells, a zero staying +0, and a Burgers
+    // problem reports what it was set up with, so the checks hand a scheme the run they mean
+    // (the plan's Numerics: −u(1 − x, t) solves Burgers' equation if u does). Method: a
+    // four-cell profile with a zero, mirrored and compared bitwise; exact sentinels.
+    #[test]
+    fn a_burgers_problem_reports_its_set_up_and_mirrors_with_negation() {
+        let initial = Initial::new(Box::new([1.0, 0.0, -2.0, 4.0]));
+        let mirrored = initial.mirrored_negated();
+        let bits: Vec<u64> = mirrored.averages().iter().map(|average| average.to_bits()).collect();
+        let expected = [-4.0_f64, 2.0, 0.0, -1.0].map(f64::to_bits);
+        assert_eq!(bits, expected, "the mirror reverses and negates, and keeps +0");
+        assert_eq!(initial.largest().to_bits(), 4.0_f64.to_bits(), "max |ū| is 4");
+        let problem = BurgersProblem::new(Axis::AlongZ, Courant(0.5), &initial);
+        assert_eq!(problem.axis(), Axis::AlongZ, "the axis is kept");
+        assert_eq!(problem.courant().to_bits(), 0.5_f64.to_bits(), "the Courant number is kept");
+        assert_eq!(problem.cells().value(), 4, "the cell count comes from the initial data");
+    }
+
+    // Goal: a Burgers problem at rest is refused, since its time step ν Δx / max |ū| would be
+    // infinite (the plan's Numerics, Time step). Method: set one up from zeros; the
+    // constructor's assertion must fire.
+    #[test]
+    #[should_panic(expected = "the initial data is not at rest")]
+    fn a_burgers_problem_at_rest_is_refused() {
+        let initial = Initial::new(Box::new([0.0, 0.0, 0.0]));
+        let _: BurgersProblem<'_> = BurgersProblem::new(Axis::AlongX, Courant(0.5), &initial);
     }
 }

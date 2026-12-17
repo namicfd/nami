@@ -9,7 +9,12 @@
 //! and re-measure the measured ones. The values serve the reference runs of milestones M0
 //! (ADR-0035) and M0b, and M0's plan's "How the references plug in": linear advection on
 //! [0, 1) with N cells, Δx = 1/N, speed |a| = 1 of either sign, the smooth profile
-//! u₀(x) = 16 x² (1 − x)² and square pulses.
+//! u₀(x) = 16 x² (1 − x)² and square pulses. The `*_BURGERS*` margins and
+//! [`STEP_RULE_ROUNDING`] serve M1's runs of Burgers' equation ∂u/∂t + ∂(½u²)/∂x = 0 on the
+//! same grid, whose time step ν Δx / max |ū| follows the state (the M1 plan, Checks). The
+//! conservation and overshoot margins bound the range of each of the three Burgers fluxes, LLF,
+//! HLLE and the exact solver, and the overshoot margins count the roundings of each and keep the
+//! largest, so none of them depends on the flux a row uses.
 //!
 //! Notation: ε is `f64::EPSILON` (2⁻⁵²) and u = ε/2 is the unit round-off, the largest relative
 //! error of one rounding. ν is the Courant number, t the end time. FVM is R. J. `LeVeque`'s
@@ -406,6 +411,148 @@ pub const CONSERVATION_CONSTANT_PLM_STAGE: f64 = 10.0;
 /// 12), not two (40ν: 12.5).
 pub const OVERSHOOT_CONSTANT_PLM_STAGE: f64 = 12.0;
 
+/// The conservation constant `C_mass` of one donor-cell step with forward Euler for Burgers'
+/// equation: `|M_end − M_0| ≤ this · ε · scale · steps`.
+///
+/// The scale is N M Δx, with M the largest max |ū| of the states the run passes through, the
+/// initial one included (`crate::checks`).
+///
+/// Derived like [`CONSERVATION_CONSTANT`], with another scale: Burgers' fluxes are quadratic in
+/// the states, so its increments are bounded by M, not by Σ |ū⁰|. Each face has one flux, so the
+/// fluxes and their roundings cancel in Σ δᵢ, whichever of LLF, HLLE and the exact solver
+/// computes them. What remains per cell, in units of u M with M the max |ū| of the step's state:
+///
+/// - the rounding of the new average, 1;
+/// - the k = 4 roundings of δᵢ = (Δt / Δx)(F(i + ½) − F(i − ½)), at most k u |δᵢ|. At face states
+///   in [−M, M] each of the three fluxes lies in [−½M², 3/2 M²]: the exact flux in [0, ½M²]; LLF's
+///   ½ (f(`u_L`) + f(`u_R`)) − ½ s (`u_R` − `u_L`), with max(|`u_L`|, |`u_R`|) ≤ s ≤ M, at its
+///   extremes −½M² (`u_L` = −M, `u_R` = M) and 3/2 M² (`u_L` = M, `u_R` = −M); and HLLE's from −½
+///   `u_R` |`u_L`| at a transonic rarefaction to ½ (`u_L`² + `u_L` |`u_R`| + `u_R`²) at a shock. So
+///   |F(i + ½) − F(i − ½)| ≤ 2M², and with Δt / Δx = ν / M, |δᵢ| ≤ 2ν M: 2kν.
+///
+/// Summed over the N cells and the steps, the scale N M bounds both. Each of the two compensated
+/// sums of the check errs by at most (2u + O(N u²)) N M, 4u · scale for both, as in
+/// [`CONSERVATION_CONSTANT`]. In all (5 + 2kν)/2 · ε · scale · steps, 6.5 at ν = 1 and k = 4,
+/// the same count as advection's. 8 allows one rounding more than counted (k = 5 gives 7.5), not
+/// two (8.5).
+pub const CONSERVATION_CONSTANT_BURGERS: f64 = 8.0;
+
+/// The conservation constant of one stage of PLM with an SSP Runge–Kutta integrator for
+/// Burgers' equation.
+///
+/// With the scale of [`CONSERVATION_CONSTANT_BURGERS`], a step of s stages changes the mass by
+/// at most s · this · ε · scale.
+///
+/// Derived like [`CONSERVATION_CONSTANT_PLM_STAGE`], at ν ≤ ½, in units of u M per cell: the
+/// combination of the registers, 4; the new average, 1; the two compensated sums, 4, counted in
+/// every stage; and the k = 4 roundings of δᵢ = β (Δt / Δx)(F(i + ½) − F(i − ½)), β ≤ 1, with
+/// |δᵢ| ≤ 2ν M as in [`CONSERVATION_CONSTANT_BURGERS`], since a stage of a TVD scheme stays in
+/// the range of the step's state up to round-off, and so do its face states: 2kν. In all
+/// (9 + 2kν)/2 · ε · scale per stage, 6.5 at ν = ½ and k = 4. 7.5 allows two roundings more
+/// than counted, in δᵢ (k = 6 gives 7.5) or the two of a combination that also accumulates into
+/// S₂ (7.5), not three (8).
+pub const CONSERVATION_CONSTANT_BURGERS_PLM_STAGE: f64 = 7.5;
+
+/// The maximum principle's round-off margin of one donor-cell step with forward Euler for
+/// Burgers' equation, as [`OVERSHOOT_CONSTANT`] is for advection.
+///
+/// Every average stays within the initial range widened by η = this · ε · max |ū⁰| · steps.
+/// The total-variation and entropy checks use the same per-cell bound (`crate::checks`).
+///
+/// Derived like [`OVERSHOOT_CONSTANT`], at the reference runs' [`COURANT_NUMBER`]. In exact
+/// arithmetic each of the three fluxes puts a donor-cell step in Harten's incremental form
+/// ūᵢ + Cᵢ₊½ (ūᵢ₊₁ − ūᵢ) − Dᵢ₋½ (ūᵢ − ūᵢ₋₁), with λ = Δt / Δx = ν / M,
+/// Cᵢ₊½ = λ (fᵢ − Fᵢ₊½) / (ūᵢ₊₁ − ūᵢ) and Dᵢ₋½ = λ (fᵢ − Fᵢ₋½) / (ūᵢ − ūᵢ₋₁), both in [0, ν]:
+///
+/// - LLF's are ½ λ (s − a) and ½ λ (s + a), with a = ½ (`u_L` + `u_R`) and |a| ≤ s ≤ M;
+/// - HLLE's are −λ b⁻ (b⁺ − a) / W and λ b⁺ (a − b⁻) / W, with b⁻ ≤ a ≤ b⁺ and |b⁻|, b⁺ ≤ M;
+/// - the exact flux is f(u*) for a u* between the face states: the least f between them at a
+///   rarefaction, `u_L` ≤ `u_R`, and the largest at a shock, `u_L` > `u_R`, which gives both
+///   coefficients their sign; and |f(u*) − f(`u_L`)| and |f(u*) − f(`u_R`)| are at most M |`u_R` −
+///   `u_L`|.
+///
+/// So at ν ≤ ½, Cᵢ₊½ + Dᵢ₋½ ≤ 1 and the new average is a convex combination of ūᵢ₋₁, ūᵢ and
+/// ūᵢ₊₁, within their range. Whether the step is also monotone at a row's ν, as the entropy
+/// check needs, is the row's own claim (the M1 plan, Courant limits). The computed average
+/// differs from the exact step's, in units of u M with M = max |ū|, by:
+///
+/// - the rounding of the new average, 1;
+/// - the k = 4 roundings of δᵢ, with |δᵢ| ≤ 2ν M ([`CONSERVATION_CONSTANT_BURGERS`]): 2kν;
+/// - the roundings of the two face fluxes, which do not cancel per cell. Each errs by at most j u
+///   M², and Δt / Δx = ν / M times the two adds 2jν. With face states p = |`u_L`| and q = |`u_R`|,
+///   at most M:
+///   - the exact flux, ½ `u_L`², ½ `u_R`² or 0, rounds its square once: j = ½;
+///   - LLF, `(f_L + f_R) · ½ − (u_R − u_L) · (½ s)`: the two squares and their sum, halved, ½ (½ +
+///     ½ + 1) = 1; the jump, at most 2M, and its product with ½ s ≤ ½M, 1 + 1; and the final
+///     subtraction, |F| ≤ 3/2 M²: j = 4.5, reached at a shock p = q = M;
+///   - HLLE in the weighted form `(f_L w_L + f_R w_R) + (u_R − u_L) w_J` of `kernels::riemann`,
+///     with `w_L` = b⁺/W, `w_R` = −b⁻/W, `w_J` = −(`w_L` `w_R`) W and W = b⁺ − b⁻: j = 11.
+///     - At a shock, `u_L` = p and `u_R` = −q, F = ½ (p²+pq+q²). Each product f w carries 4
+///       roundings (the square, W, the division, the product) and their sum one, which gives 5u
+///       (p³+q³)/(2W), that is 5/2 u (p²−pq+q²). The jump term, pq, carries 7: the two divisions,
+///       `w_L` `w_R` and its product with W, 4; W's own rounding once, since `w_L` `w_R` W = −b⁺ b⁻
+///       / W; the jump and the last product, 2. The final addition adds u |F|. In all 3u (p²+q²)
+///       plus 5u pq, at most 11 u M², at p = q = M.
+///     - At a transonic rarefaction, `u_L` = −p and `u_R` = q, F = −½ pq, and the same count gives
+///       10u pq.
+///     - Where both states have one sign, b⁻ or b⁺ is 0, one weight is exactly 1 and the others 0,
+///       and F is one side's flux, ½ u M².
+///     - The textbook form (b⁺ `f_L` − b⁻ `f_R` + b⁺ b⁻ (`u_R` − `u_L`)) / W rounds less: at a
+///       shock 3u (p²+q²) plus 3u pq, at most 9 u M², and at a rarefaction 6u pq.
+///
+/// A step that is such a convex combination does not amplify an earlier excursion, so the
+/// excursions of the steps add:
+/// η ≤ (1 + 2(k + j)ν)/2 · ε · M · steps, counting the flux that rounds most, HLLE's: with
+/// k + j = 15, 7.25 at ν = 0.45. 9 allows k + j = 18 (8.6), three roundings more than counted,
+/// not 19 (9.05).
+pub const OVERSHOOT_CONSTANT_BURGERS: f64 = 9.0;
+
+/// The maximum principle's round-off margin per stage of PLM with an SSP Runge–Kutta integrator
+/// for Burgers' equation, as [`OVERSHOOT_CONSTANT_PLM_STAGE`] is for advection.
+///
+/// Derived like [`OVERSHOOT_CONSTANT_PLM_STAGE`], for a row whose stage, in exact arithmetic, is
+/// a convex combination of each average and its neighbours at the row's Courant number, as its
+/// TVD claim says. Each row derives that limit for its flux (the M1 plan, Courant limits), and
+/// it may come out below M0b's ½ for PLM. The count is taken at ν = ½ and grows with ν, so it
+/// holds at any limit up to ½. What one stage adds, in units of u M:
+///
+/// - the combination of the registers, 4, and the rounding of the new average, 1;
+/// - the k = 4 roundings of δᵢ, with |δᵢ| ≤ 2ν M ([`CONSERVATION_CONSTANT_BURGERS_PLM_STAGE`]):
+///   2kν;
+/// - the two fluxes, each with its own j u M² ([`OVERSHOOT_CONSTANT_BURGERS`]: ½ exact, 4.5 LLF, 11
+///   HLLE), and the error of its two face states through the flux's Lipschitz constant ℓ M in each
+///   argument. A face state lies within (r + 1) u M of one in Sweby's region: its own rounding, u
+///   M, and the slope's excess. As in [`OVERSHOOT_CONSTANT_PLM_STAGE`] the slope can exceed its
+///   bound 2 min(|Δ⁻|, |Δ⁺|) by r relative roundings, r = 4 for the textbook van Leer of
+///   `reference`'s control and 1 for the others, which moves the face state by at most r u
+///   min(|Δ⁻|, |Δ⁺|) ≤ r u M: a slope is not zero only between two differences of one sign, whose
+///   sum |ūᵢ₊₁ − ūᵢ₋₁| is at most 2M. The Lipschitz constants are ℓ = 1 for the exact flux, whose
+///   derivatives are f′ = u or 0; ℓ = 2 for LLF with the local speed s = max(|`u_L`|, |`u_R`|),
+///   whose derivative in `u_L` is ½ (`u_L` + s) − ½ (`u_R` − `u_L`) ∂s/∂`u_L`, at most ½ (M + M) +
+///   M; and ℓ = 3/2 for HLLE, whose derivative at a shock is p + ½ q in `u_L` and −(½ p + q) in
+///   `u_R`. Δt / Δx = ν / M times the two fluxes adds 2(j + 2ℓ(r + 1))ν.
+///
+/// In all (5 + wν)/2 · ε · M per stage with w = 2k + 2(j + 2ℓ(r + 1)): w = 60 for HLLE, the
+/// largest (j + 2ℓ(r + 1) = 11 + 15 = 26), against 57 for LLF (4.5 + 20) and 29 for the exact
+/// flux (½ + 10). That is 17.5 at ν = ½ (16 at [`COURANT_NUMBER`]). 18 allows one rounding more
+/// in each flux (w = 62: 18), not two (w = 64: 18.5).
+pub const OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE: f64 = 18.0;
+
+/// The step rule's round-off factor, relative to τ + t.
+///
+/// Each step of a Burgers run but the last is within this · (τ + t) of τ = ν / (N max |ū|),
+/// the step ν Δx / max |ū| of the state it starts from, with t the time the step ends at; the
+/// last is at most τ + this · (τ + t) long.
+///
+/// N max |ū| is exact, N being a power of two (`crate::checks::Case`), so the check's τ rounds
+/// once, u τ. A correct scheme computes its step with up to 4u τ, as [`STEP_COUNT_ROUNDING`]
+/// allows; its clock rounds once when it adds the step, u t; and the check's difference of the
+/// two times once more, u τ to first order. In all 6u τ + u t = 3ε τ + ½ ε t, within
+/// 4ε (τ + t) = 8u τ + 8u t, which leaves two roundings of the step to spare. A step 1/9 shorter or
+/// twice longer than τ, as the self-tests' flawed schemes take, is more than 10¹¹ times further off
+/// than that, even at their shortest τ, N = 128 and max |ū| = 2, against t = ¼.
+pub const STEP_RULE_ROUNDING: f64 = 4.0 * f64::EPSILON;
+
 const _: () = assert!(COURANT_NUMBER < 1.0, "upwind at ν = 1 is an exact shift (COURANT_NUMBER)");
 const _: () = assert!(ORDER_SHORTFALL < 1.0, "a first-order scheme must still have to converge");
 const _: () = assert!(ERROR_RATIO_FIRST_ORDER < 2.0, "2^(1 − δ) must be below first order's 2");
@@ -419,7 +566,8 @@ mod tests {
     use std::cmp::Ordering;
 
     use super::{
-        CONSERVATION_CONSTANT, CONSERVATION_CONSTANT_PLM_STAGE, COURANT_NUMBER,
+        CONSERVATION_CONSTANT, CONSERVATION_CONSTANT_BURGERS,
+        CONSERVATION_CONSTANT_BURGERS_PLM_STAGE, CONSERVATION_CONSTANT_PLM_STAGE, COURANT_NUMBER,
         ERROR_CEILING_FACTOR, ERROR_CEILING_PLM_MC_SSP_RK2, ERROR_CEILING_PLM_MC_SSP_RK3,
         ERROR_CEILING_PLM_MINMOD_SSP_RK2, ERROR_CEILING_PLM_MINMOD_SSP_RK3,
         ERROR_CEILING_PLM_VAN_LEER_SSP_RK2, ERROR_CEILING_PLM_VAN_LEER_SSP_RK3,
@@ -428,16 +576,19 @@ mod tests {
         ERROR_RATIO_SECOND_ORDER_RESIDUAL_TOLERANCE, EXACT_AVERAGE_ROUNDING,
         FROMM_ERROR_COEFFICIENT_SSP_RK2, FROMM_ERROR_COEFFICIENT_SSP_RK3,
         MOVED_CORRECTLY_CEILING_COEFFICIENT, MOVED_CORRECTLY_RATIO, ORDER_SHORTFALL,
-        ORDER_SHORTFALL_MINMOD, OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_PLM_STAGE,
+        ORDER_SHORTFALL_MINMOD, OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_BURGERS,
+        OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE, OVERSHOOT_CONSTANT_PLM_STAGE,
         SMOOTH_CURVATURE_L1_NORM, SMOOTH_THIRD_DERIVATIVE_L1_NORM, STEP_COUNT_ROUNDING,
+        STEP_RULE_ROUNDING,
     };
     use crate::advection::{RESOLUTIONS_ORDER_TWO, smooth_errors};
+    use crate::checks::contracts::STEP_LIMIT;
     use crate::checks::plm::{Central, Fromm, Minmod, Plm, Rk2, Rk3, Slope, Stages, VanLeer};
     use crate::checks::{Check, SPEEDS};
 
     /// Every threshold with its name, for the checks that apply to all of them. Every `pub const`
     /// of this file belongs in this list.
-    const THRESHOLDS: [(&str, f64); 28] = [
+    const THRESHOLDS: [(&str, f64); 33] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
         ("ORDER_SHORTFALL", ORDER_SHORTFALL),
         ("ERROR_RATIO_FIRST_ORDER", ERROR_RATIO_FIRST_ORDER),
@@ -469,6 +620,11 @@ mod tests {
         ("ERROR_CEILING_PLM_MC_SSP_RK3", ERROR_CEILING_PLM_MC_SSP_RK3),
         ("CONSERVATION_CONSTANT_PLM_STAGE", CONSERVATION_CONSTANT_PLM_STAGE),
         ("OVERSHOOT_CONSTANT_PLM_STAGE", OVERSHOOT_CONSTANT_PLM_STAGE),
+        ("CONSERVATION_CONSTANT_BURGERS", CONSERVATION_CONSTANT_BURGERS),
+        ("CONSERVATION_CONSTANT_BURGERS_PLM_STAGE", CONSERVATION_CONSTANT_BURGERS_PLM_STAGE),
+        ("OVERSHOOT_CONSTANT_BURGERS", OVERSHOOT_CONSTANT_BURGERS),
+        ("OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE", OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE),
+        ("STEP_RULE_ROUNDING", STEP_RULE_ROUNDING),
     ];
 
     /// The end times of the reference runs, as fractions: t = 1/4 (order) and t = 3/10 (pulse).
@@ -563,6 +719,172 @@ mod tests {
         m0b_constants_ratios();
         m0b_constants_fromm();
         m0b_constants_rounding();
+    }
+
+    // Goal: each margin that M1 adds for Burgers has the value its doc comment derives from the
+    // roundings it counts, and allows a few roundings more but not many, so an edited value or
+    // count fails; and the entropy margins' spare step covers their terms of order ε², in one
+    // step and up to the step limit. Method: recount each flux's roundings j, HLLE's on a grid of
+    // face states to find its largest, recompute each bound at its Courant number, and compare
+    // bitwise and with the neighbouring counts that must pass and fail.
+    #[test]
+    fn m1_margins_match_their_derivations() {
+        let fluxes = m1_flux_roundings();
+        m1_constants_conservation();
+        m1_constants_overshoot(fluxes);
+        m1_constants_step_rule();
+        m1_constants_entropy();
+    }
+
+    /// The roundings j of each Burgers flux in units of u M², and its Lipschitz constant ℓ in
+    /// units of M, as `OVERSHOOT_CONSTANT_BURGERS` and `OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE`
+    /// count them: the exact flux, LLF and HLLE, in that order.
+    fn m1_flux_roundings() -> [(f64, f64); 3] {
+        // LLF at the shock u_L = M = −u_R: the half sum ½ (½ + ½ + 1), the jump and its product
+        // with ½ s, 1 + 1, and the final subtraction, |F| = 3/2.
+        let llf: f64 = 0.5 * (0.5 + 0.5 + 1.0) + (1.0 + 1.0) + 1.5;
+        assert_eq!(llf.to_bits(), 4.5_f64.to_bits(), "LLF rounds by at most 4.5 u M²");
+        // HLLE with face states p = |u_L| and q = |u_R| in units of M, on a grid of 1/16.
+        let (mut weighted, mut textbook) = (0.0_f64, 0.0_f64);
+        let grid = (0_u32..=16).flat_map(|p_step| (1_u32..=16).map(move |q| (p_step, q)));
+        for (p_step, q_step) in grid {
+            let (p, q) = (f64::from(p_step) / 16.0, f64::from(q_step) / 16.0);
+            let width = p + q;
+            // A shock, u_L = p and u_R = −q, F = ½ (p² + pq + q²): the products' 4 roundings
+            // and their sum's one, the jump term's 7, and the final addition's one.
+            let shock_flux = 0.5 * p * p + 0.5 * p * q + 0.5 * q * q;
+            let cubes = 0.5 * p * p * p + 0.5 * q * q * q;
+            let shock = 5.0 * cubes / width + 7.0 * p * q + shock_flux;
+            // A transonic rarefaction, u_L = −p and u_R = q, F = −½ pq.
+            let fan = 5.0 * (0.5 * p * p * q + 0.5 * p * q * q) / width + 7.0 * p * q + 0.5 * p * q;
+            // The textbook form, over W: at a shock, whose numerator's terms have one sign, 4
+            // roundings in each term; at a rarefaction 3 in each and the final sum's 1 on the
+            // numerator, 5u pq in all; and the width and the division, 2 |F|.
+            let shock_textbook = 4.0 * (cubes + p * q * width) / width + 2.0 * shock_flux;
+            let fan_textbook = 5.0 * p * q + 2.0 * 0.5 * p * q;
+            weighted = larger(weighted, larger(shock, fan));
+            textbook = larger(textbook, larger(shock_textbook, fan_textbook));
+        }
+        assert_eq!(weighted.to_bits(), 11.0_f64.to_bits(), "HLLE rounds by 11 u M², at p = q = M");
+        assert_eq!(textbook.to_bits(), 9.0_f64.to_bits(), "its textbook form by 9 u M²");
+        // The Lipschitz constants ℓ: the exact flux's derivatives are u or 0, so 1; LLF's
+        // ½ (u_L + s) − ½ (u_R − u_L) ∂s/∂u_L is at most ½ (1 + 1) + 1 = 2; HLLE's is p + ½ q
+        // at a shock, at most 3/2.
+        let lipschitz_llf = 0.5 * 2.0 + 1.0;
+        let lipschitz_hlle = 1.0 + 0.5 * 1.0;
+        assert!(lipschitz_hlle < lipschitz_llf, "HLLE's Lipschitz constant is below LLF's");
+        [(0.5, 1.0), (llf, lipschitz_llf), (weighted, lipschitz_hlle)]
+    }
+
+    /// The larger of `left` and `right`, both finite.
+    ///
+    /// # Symmetric
+    ///
+    /// Swapping them gives the same result: the larger of two values does not depend on their
+    /// order, and the counts compared are never negative and never −0, so none differ only in
+    /// the sign of zero.
+    fn larger(left: f64, right: f64) -> f64 {
+        assert!(left.is_finite(), "a count is finite, not {left}");
+        assert!(right.is_finite(), "a count is finite, not {right}");
+        if left >= right { left } else { right }
+    }
+
+    /// The Burgers conservation constants bound the roundings they count, and no more.
+    fn m1_constants_conservation() {
+        let (single, stage) =
+            (CONSERVATION_CONSTANT_BURGERS, CONSERVATION_CONSTANT_BURGERS_PLM_STAGE);
+        assert_eq!(single.to_bits(), 8.0_f64.to_bits(), "Burgers' C_mass must be 8");
+        assert_eq!(stage.to_bits(), 7.5_f64.to_bits(), "Burgers' PLM stage C_mass must be 7.5");
+        // One donor-cell step at ν = 1, (5 + 2kν)/2, with k roundings in the increment.
+        let step_bound = |roundings: f64| 2.5 + roundings * 1.0;
+        assert!(step_bound(4.0) <= single, "it must allow the k = 4 counted");
+        assert!(step_bound(5.0) <= single, "and one more");
+        assert!(single < step_bound(6.0), "not two more");
+        // One PLM stage at ν = ½, (9 + 2kν)/2, and (11 + 2kν)/2 with the S₂ accumulation.
+        let stage_bound = |fixed: f64, roundings: f64| 0.5 * fixed + roundings * 0.5;
+        assert!(stage_bound(9.0, 4.0) <= stage, "it must allow the k = 4 counted");
+        assert!(stage_bound(9.0, 6.0) <= stage, "and two more in the increment");
+        assert!(stage_bound(11.0, 4.0) <= stage, "or the two of the S₂ accumulation");
+        assert!(stage < stage_bound(9.0, 7.0), "not three more");
+    }
+
+    /// The Burgers overshoot constants bound the roundings they count, with the flux that
+    /// rounds most of `fluxes`, and no more.
+    fn m1_constants_overshoot(fluxes: [(f64, f64); 3]) {
+        let (single, stage) = (OVERSHOOT_CONSTANT_BURGERS, OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE);
+        assert_eq!(single.to_bits(), 9.0_f64.to_bits(), "Burgers' overshoot margin must be 9");
+        assert_eq!(stage.to_bits(), 18.0_f64.to_bits(), "Burgers' PLM stage margin must be 18");
+        let increment = 4.0;
+        let mut flux_most = 0.0;
+        for (roundings, _) in fluxes {
+            if roundings > flux_most {
+                flux_most = roundings;
+            }
+        }
+        // One donor-cell step at the reference runs' ν: (1 + 2(k + j)ν)/2.
+        let step_bound = |count: f64| 0.5 + count * COURANT_NUMBER;
+        let counted = increment + flux_most;
+        assert_eq!(counted.to_bits(), 15.0_f64.to_bits(), "k + j counts 15, with HLLE's j");
+        assert!(step_bound(counted) <= single, "it must allow k + j = 15");
+        assert!(step_bound(18.0) <= single, "and three more");
+        assert!(single < step_bound(19.0), "not four more");
+        // One PLM stage at ν = ½: (5 + wν)/2, w = 2k + 2(j + 2ℓ(r + 1)) with r = 4.
+        let slope = 4.0;
+        let weights = fluxes.map(|(roundings, lipschitz)| {
+            2.0 * increment + 2.0 * (roundings + 2.0 * lipschitz * (slope + 1.0))
+        });
+        for (weight, expected) in weights.into_iter().zip([29.0_f64, 57.0, 60.0]) {
+            assert_eq!(weight.to_bits(), expected.to_bits(), "w is 29, 57 and 60 by flux");
+        }
+        let stage_bound = |weight: f64, courant: f64| 2.5 + 0.5 * weight * courant;
+        assert!(stage_bound(60.0, 0.5) <= stage, "it must allow w = 60");
+        assert!(stage_bound(62.0, 0.5) <= stage, "and one more per flux");
+        assert!(stage < stage_bound(64.0, 0.5), "not two more");
+        assert!(stage_bound(60.0, COURANT_NUMBER) < stage, "at the reference runs' ν");
+        assert!(OVERSHOOT_CONSTANT <= single, "Burgers rounds at least as often as advection");
+    }
+
+    /// The step rule's factor covers the roundings it counts, with two to spare, and is far
+    /// below the flawed schemes' errors.
+    fn m1_constants_step_rule() {
+        assert_eq!(STEP_RULE_ROUNDING.to_bits(), (4.0 * f64::EPSILON).to_bits(), "it is 4ε");
+        let unit = f64::EPSILON / 2.0;
+        // On τ: the check's division, the scheme's four, the check's difference; on t, the clock.
+        let on_step = (1.0 + 4.0 + 1.0) * unit;
+        assert!(on_step + 2.0 * unit <= STEP_RULE_ROUNDING, "6u τ, with two roundings to spare");
+        assert!(unit <= STEP_RULE_ROUNDING, "u t for the clock");
+        // The shortest step of the self-tests, N = 128 and max |ū| = 2, to t = ¼: a step 1/9
+        // shorter is more than 10¹¹ times the tolerance.
+        let (step, end_time) = (COURANT_NUMBER / (128.0 * 2.0), 0.25);
+        let tolerance = STEP_RULE_ROUNDING * (step + end_time);
+        assert!(step / 9.0 > 1.0e11 * tolerance, "a step 1/9 short is far off: {tolerance:e}");
+    }
+
+    /// The entropy margins' spare step covers the comparison's roundings and the terms of
+    /// order ε², in one step and up to the step limit, for every Burgers method's overshoot
+    /// constant.
+    fn m1_constants_entropy() {
+        let steps = f64::from(STEP_LIMIT);
+        let three_stages = OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE * 3.0;
+        for constant in [OVERSHOOT_CONSTANT_BURGERS, three_stages] {
+            // In units of ε N M²: the spare step 2K, less the comparison's 3.5.
+            let spare = 2.0 * constant - 3.5;
+            assert!(spare > 0.0, "the spare step covers the comparison for K = {constant}");
+            // One step's terms of order ε²: ρ², K² ε; the growth of max |ū| in the second
+            // sum's roundings, 3K ε; and the margin's roundings and its addition's, 6K ε.
+            let one_step = (constant * constant + 9.0 * constant) * f64::EPSILON;
+            assert!(one_step < spare, "one step's terms of order ε², {one_step} for {constant}");
+            // The run's: M's growth in the margins, 2n² K² ε; ρ², n K² ε; M's growth in the last
+            // sum's roundings, 3n K ε; and the margin's roundings and its addition's,
+            // 4K (n + 1) ε.
+            let growth = (2.0 * steps * steps + steps) * constant * constant;
+            let roundings = (3.0 * steps + 4.0 * (steps + 1.0)) * constant;
+            let second_order = (growth + roundings) * f64::EPSILON;
+            assert!(
+                second_order < spare,
+                "and the run's terms of order ε², {second_order} for {constant}"
+            );
+        }
     }
 
     // Goal: each measured order-2 ceiling is what ADR-20261215-2128 records: 1.5 times the largest

@@ -2,13 +2,18 @@
 //! variation and the wave-speed bound (ADR-0007, the invariants tier).
 //!
 //! Each compares a run with bounds derived in `crate::thresholds`, written so that a NaN fails:
-//! a bound that holds is the `if` branch, and anything else, NaN included, the `else`.
+//! a bound that holds is the `if` branch, and anything else, NaN included, the `else`. Finite
+//! first, conservation, the maximum principle and the total variation are written once over the
+//! contract (`super::contracts`), with the margins of the system; the step count and the
+//! wave-speed bound here are linear advection's, and Burgers' own are in `super::burgers`.
 
+use super::contracts::{Advected, Contract};
 use super::{Case, Check, Failure, Run, describe, each_run, run};
-use crate::contract::{Method, Problem, Scheme};
+use crate::contract::{Method, Problem, Scheme, System};
 use crate::thresholds::{
-    CONSERVATION_CONSTANT, CONSERVATION_CONSTANT_PLM_STAGE, OVERSHOOT_CONSTANT,
-    OVERSHOOT_CONSTANT_PLM_STAGE, STEP_COUNT_ROUNDING,
+    CONSERVATION_CONSTANT, CONSERVATION_CONSTANT_BURGERS, CONSERVATION_CONSTANT_BURGERS_PLM_STAGE,
+    CONSERVATION_CONSTANT_PLM_STAGE, OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_BURGERS,
+    OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE, OVERSHOOT_CONSTANT_PLM_STAGE, STEP_COUNT_ROUNDING,
 };
 
 /// The times the total-variation check reads a run at: the end time and the equal fractions
@@ -17,55 +22,67 @@ use crate::thresholds::{
 /// initial ones rotated and keep their total variation.
 const VARIATION_STOPS: u32 = 4;
 
-/// The conservation constant of one step of `method`: `C_mass` for donor cell with forward
-/// Euler, and the PLM constant per stage times the stages per step.
-fn conservation_per_step(method: Method) -> f64 {
-    let constant = match method {
-        Method::DonorCellForwardEuler => CONSERVATION_CONSTANT,
-        Method::Plm { .. } => CONSERVATION_CONSTANT_PLM_STAGE * f64::from(method.stages()),
+/// The conservation constant of one step of `method` for `system`: `C_mass` for donor cell
+/// with forward Euler, and the PLM constant per stage times the stages per step.
+fn conservation_per_step(system: System, method: Method) -> f64 {
+    let (single, stage) = match system {
+        System::Advection => (CONSERVATION_CONSTANT, CONSERVATION_CONSTANT_PLM_STAGE),
+        System::Burgers => (CONSERVATION_CONSTANT_BURGERS, CONSERVATION_CONSTANT_BURGERS_PLM_STAGE),
     };
-    assert!(constant >= CONSERVATION_CONSTANT, "no method rounds less than one upwind step");
+    let constant = match method {
+        Method::DonorCellForwardEuler => single,
+        Method::Plm { .. } => stage * f64::from(method.stages()),
+    };
+    assert!(constant >= single, "no method rounds less than one donor-cell step");
+    assert!(constant.is_finite(), "the constant {constant} is finite");
     constant
 }
 
-/// The overshoot constant of one step of `method`: the margin of donor cell with forward Euler,
-/// and the PLM constant per stage times the stages per step.
-fn overshoot_per_step(method: Method) -> f64 {
-    let constant = match method {
-        Method::DonorCellForwardEuler => OVERSHOOT_CONSTANT,
-        Method::Plm { .. } => OVERSHOOT_CONSTANT_PLM_STAGE * f64::from(method.stages()),
+/// The overshoot constant of one step of `method` for `system`: the margin of donor cell with
+/// forward Euler, and the PLM constant per stage times the stages per step.
+pub(super) fn overshoot_per_step(system: System, method: Method) -> f64 {
+    let (single, stage) = match system {
+        System::Advection => (OVERSHOOT_CONSTANT, OVERSHOOT_CONSTANT_PLM_STAGE),
+        System::Burgers => (OVERSHOOT_CONSTANT_BURGERS, OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE),
     };
-    assert!(constant >= OVERSHOOT_CONSTANT, "no method rounds less than one upwind step");
+    let constant = match method {
+        Method::DonorCellForwardEuler => single,
+        Method::Plm { .. } => stage * f64::from(method.stages()),
+    };
+    assert!(constant >= single, "no method rounds less than one donor-cell step");
+    assert!(constant.is_finite(), "the constant {constant} is finite");
     constant
 }
 
 /// Every run's averages and wave-speed bound are finite, before any other comparison.
-pub(super) fn finite<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
+pub(super) fn finite<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the finite check runs at least one case");
-    each_run(cases, |case, problem| {
-        let finished: Run = run::<S>(&problem, case.end_time(), Check::Finite, case.label())?;
-        assert_eq!(finished.averages.len(), problem.initial().averages().len(), "cells kept");
+    each_run::<C, _>(cases, |case, problem| {
+        let finished: Run = run::<C>(&problem, case.end_time(), Check::Finite, case.label())?;
+        assert_eq!(finished.averages.len(), C::initial(&problem).averages().len(), "cells kept");
         Ok(())
     })
 }
 
-/// The mass M = Σ ū Δx changes by at most `C_mass` · ε · scale · steps, with
-/// scale = Σ |ū⁰| Δx and `C_mass` the constant of one step of `method`
-/// (`crate::thresholds::CONSERVATION_CONSTANT`,
-/// `crate::thresholds::CONSERVATION_CONSTANT_PLM_STAGE`).
+/// The mass M = Σ ū Δx changes by at most `C_mass` · ε · scale · steps, with `C_mass` the
+/// constant of one step of `method` for the system, and scale the system's: Σ |ū⁰| Δx for
+/// advection (`crate::thresholds::CONSERVATION_CONSTANT`,
+/// `crate::thresholds::CONSERVATION_CONSTANT_PLM_STAGE`), and max |ū| over the run for Burgers
+/// (`crate::thresholds::CONSERVATION_CONSTANT_BURGERS`,
+/// `crate::thresholds::CONSERVATION_CONSTANT_BURGERS_PLM_STAGE`).
 ///
 /// Every term carries the same factor Δx = 1/N, so the check compares the sums of the
 /// averages, Σ ū, with N times the bound, which is the same inequality with fewer roundings.
-pub(super) fn conservation<S: Scheme>(cases: &[Case], method: Method) -> Result<(), Failure> {
+pub(super) fn conservation<C: Contract>(cases: &[Case], method: Method) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the conservation check runs at least one case");
     let check = Check::Conservation { method };
-    let constant = conservation_per_step(method);
-    each_run(cases, |case, problem| {
-        let finished = run::<S>(&problem, case.end_time(), check, case.label())?;
-        let initial = problem.initial().averages();
+    let constant = conservation_per_step(C::SYSTEM, method);
+    each_run::<C, _>(cases, |case, problem| {
+        let finished = run::<C>(&problem, case.end_time(), check, case.label())?;
+        let initial = C::initial(&problem).averages();
         let mass_start = sum_compensated(initial.iter().copied());
         let mass_end = sum_compensated(finished.averages.iter().copied());
-        let scale = sum_compensated(initial.iter().map(|average| average.abs()));
+        let scale = finished.mass_scale;
         let change = (mass_end - mass_start).abs();
         let allowed = constant * f64::EPSILON * scale * f64::from(finished.steps);
         assert!(allowed >= 0.0, "the conservation bound {allowed} is not negative");
@@ -78,7 +95,7 @@ pub(super) fn conservation<S: Scheme>(cases: &[Case], method: Method) -> Result<
                 message: format!(
                     "{}: N |M_end − M_0| = {change:e} exceeds N C_mass ε scale steps = \
                      {allowed:e} after {} steps, C_mass = {constant} for {method}",
-                    describe(&problem, case.label()),
+                    C::describe(&problem, case.label()),
                     finished.steps,
                 ),
             })
@@ -106,8 +123,9 @@ pub(super) fn conservation<S: Scheme>(cases: &[Case], method: Method) -> Result<
 /// division, within the three the threshold counts.
 pub(super) fn step_count<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the step-count check runs at least one case");
-    each_run(cases, |case, problem| {
-        let finished = run::<S>(&problem, case.end_time(), Check::StepCount, case.label())?;
+    each_run::<Advected<S>, _>(cases, |case, problem| {
+        let finished =
+            run::<Advected<S>>(&problem, case.end_time(), Check::StepCount, case.label())?;
         let cells = f64::from(problem.cells().value());
         let quotient = case.end_time() * problem.speed().abs() * cells / problem.courant();
         let steps_least = (quotient * (1.0 - STEP_COUNT_ROUNDING)).ceil();
@@ -134,15 +152,17 @@ pub(super) fn step_count<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
 }
 
 /// Every average stays within [min ū⁰ − η, max ū⁰ + η], η = K ε max |ū⁰| steps, with K the
-/// overshoot constant of one step of `method` (`crate::thresholds::OVERSHOOT_CONSTANT`,
-/// `crate::thresholds::OVERSHOOT_CONSTANT_PLM_STAGE`).
-pub(super) fn range_preserved<S: Scheme>(cases: &[Case], method: Method) -> Result<(), Failure> {
+/// overshoot constant of one step of `method` for the system
+/// (`crate::thresholds::OVERSHOOT_CONSTANT`, `crate::thresholds::OVERSHOOT_CONSTANT_PLM_STAGE`,
+/// `crate::thresholds::OVERSHOOT_CONSTANT_BURGERS`,
+/// `crate::thresholds::OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE`).
+pub(super) fn range_preserved<C: Contract>(cases: &[Case], method: Method) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the maximum principle runs at least one case");
     let check = Check::MaximumPrinciple { method };
-    let constant = overshoot_per_step(method);
-    each_run(cases, |case, problem| {
-        let finished = run::<S>(&problem, case.end_time(), check, case.label())?;
-        let range = Range::spanning(problem.initial().averages());
+    let constant = overshoot_per_step(C::SYSTEM, method);
+    each_run::<C, _>(cases, |case, problem| {
+        let finished = run::<C>(&problem, case.end_time(), check, case.label())?;
+        let range = Range::spanning(C::initial(&problem).averages());
         let margin = constant * f64::EPSILON * range.magnitude * f64::from(finished.steps);
         assert!(margin >= 0.0, "the round-off margin {margin} is not negative");
         let (lower, upper) = (range.least - margin, range.greatest + margin);
@@ -156,7 +176,7 @@ pub(super) fn range_preserved<S: Scheme>(cases: &[Case], method: Method) -> Resu
                 message: format!(
                     "{}: the average {average:e} of cell {position} leaves [{lower:e}, {upper:e}], \
                      the initial range widened by {constant} ε max |ū⁰| steps for {method}",
-                    describe(&problem, case.label()),
+                    C::describe(&problem, case.label()),
                 ),
             });
         }
@@ -167,48 +187,42 @@ pub(super) fn range_preserved<S: Scheme>(cases: &[Case], method: Method) -> Resu
 /// The total variation TV(ū) = Σ |ūᵢ₊₁ − ūᵢ|, the pair across the periodic wrap included, at
 /// the end and at each of the [`VARIATION_STOPS`] fractions of the end time that the
 /// check advances to, is at most TV(ū⁰) + 2N K ε max |ū⁰| (steps + 1), with K the overshoot
-/// constant of one step of `method`.
+/// constant of one step of `method` for the system.
 ///
 /// The margin is derived from the overshoot's. A TVD stage in exact arithmetic is a map T with
 /// TV(T(ū)) ≤ TV(ū) (Harten 1983), and a convex combination of rows does not raise the larger
 /// of their total variations, TV being a seminorm. The computed stage is T(ū) + e, with each
 /// |eᵢ| within the per-cell bound that the overshoot constant counts
-/// (`crate::thresholds::OVERSHOOT_CONSTANT`, `crate::thresholds::OVERSHOOT_CONSTANT_PLM_STAGE`),
-/// so TV(T(ū) + e) ≤ TV(ū) + 2 Σ |eᵢ| ≤ TV(ū) + 2N max |eᵢ|, and the steps add. The one step
+/// (`crate::thresholds::OVERSHOOT_CONSTANT`, `crate::thresholds::OVERSHOOT_CONSTANT_PLM_STAGE`,
+/// and Burgers' `crate::thresholds::OVERSHOOT_CONSTANT_BURGERS`,
+/// `crate::thresholds::OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE`), so
+/// TV(T(ū) + e) ≤ TV(ū) + 2 Σ |eᵢ| ≤ TV(ū) + 2N max |eᵢ|, and the steps add. The one step
 /// more covers the comparison's own roundings: each difference and the compensated sum err by
 /// at most 3u TV, and TV ≤ 2N M, so each total errs by at most 6u N M and the two by
-/// 12u N M = 6ε N M, at most 2N K ε M for K ≥ 6.
+/// 12u N M = 6ε N M, at most 2N K ε M for K ≥ 6, which every overshoot constant is.
 ///
 /// Known limit: every flawed scheme of the self-tests that fails this check fails it at the
 /// end too, so no self-test shows that the stops before the end are checked.
-pub(super) fn variation_bounded<S: Scheme>(cases: &[Case], method: Method) -> Result<(), Failure> {
+pub(super) fn variation_bounded<C: Contract>(
+    cases: &[Case],
+    method: Method,
+) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the total-variation check runs at least one case");
     let check = Check::TotalVariation { method };
-    let constant = overshoot_per_step(method);
-    each_run(cases, |case, problem| {
-        let initial = problem.initial().averages();
+    let constant = overshoot_per_step(C::SYSTEM, method);
+    assert!(constant >= 6.0, "the extra step covers the comparison's 6ε N M for K ≥ 6");
+    each_run::<C, _>(cases, |case, problem| {
+        let initial = C::initial(&problem).averages();
         let variation_initial = variation_of(initial);
         let magnitude = Range::spanning(initial).magnitude;
-        let cells = f64::from(problem.cells().value());
-        let context = describe(&problem, case.label());
-        let mut scheme = S::new(&problem);
-        assert_eq!(scheme.steps(), 0, "a new scheme has taken no step");
+        let cells = f64::from(C::initial(&problem).cells().value());
+        let context = C::describe(&problem, case.label());
+        let mut scheme = C::start(&problem);
         for stop in 1..=VARIATION_STOPS {
             let time = case.end_time() * f64::from(stop) / f64::from(VARIATION_STOPS);
-            scheme.advance_to(time);
-            let averages = scheme.cell_averages();
+            scheme.advance_to(time, check, &context)?;
+            let averages = scheme.averages();
             assert_eq!(averages.len(), initial.len(), "a run keeps its cells");
-            if let Some((position, average)) =
-                averages.iter().enumerate().find(|(_, average)| !average.is_finite())
-            {
-                return Err(Failure {
-                    check: Check::Finite,
-                    message: format!(
-                        "{context}, in {check} at t = {time}: the average of cell {position} is \
-                         {average}",
-                    ),
-                });
-            }
             let variation = variation_of(averages);
             let steps = f64::from(scheme.steps()) + 1.0;
             let margin = 2.0 * cells * constant * f64::EPSILON * magnitude * steps;
@@ -246,8 +260,9 @@ pub(crate) fn variation_of(averages: &[f64]) -> f64 {
 /// set up, not from the scheme's system.
 pub(super) fn wave_speed_bound<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the wave-speed check runs at least one case");
-    each_run(cases, |case, problem: Problem<'_>| {
-        let finished = run::<S>(&problem, case.end_time(), Check::WaveSpeedBound, case.label())?;
+    each_run::<Advected<S>, _>(cases, |case, problem: Problem<'_>| {
+        let check = Check::WaveSpeedBound;
+        let finished = run::<Advected<S>>(&problem, case.end_time(), check, case.label())?;
         let speed_true = problem.speed().abs();
         assert!(speed_true > 0.0, "the problem's speed is not zero");
         if finished.wave_speed >= speed_true {

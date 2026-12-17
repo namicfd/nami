@@ -7,16 +7,34 @@
 //! exact set of checks that fail. The other tests check the selection, the `ERROR` line, the run
 //! conditions, and that every boundary type has a check of its own; the boundary checks
 //! themselves are proved in `crate::advection`.
+//!
+//! The Burgers tests do the same for Burgers' contract: Godunov's method (`super::godunov`)
+//! passes every check that a monotone donor-cell row selects, and each of its bad variants fails
+//! the check that targets it, on a smooth profile and three Riemann problems, advanced to t = ¼
+//! at N = 32, 64 and 128. These checks compare a scheme's runs with each other and with the
+//! data, so a Burgers scheme that keeps its averages where they are passes them too, and
+//! Godunov's passing them is no evidence that it moves the solution correctly. The checks
+//! against the exact solution that show that come with `m1-reference-exact`.
 
+use super::contracts::Stepped;
+use super::godunov::{self, Godunov};
 use super::plm::{Central, Fromm, Plm, Rk3};
 use super::schemes::{
     AlwaysAlongY, AxisDependent, CountsStages, Flaw, IgnoresAxis, LargeStep, Leaks,
     MirrorAsymmetric, NoOp, NonMonotone, Nondeterministic, ProducesNan, Shift, ShortStep, Sound,
     SpeedUnderestimated, Upwind,
 };
-use super::{Case, Check, Report, boundary_checks, run_check, run_checks, select};
+use super::{
+    Case, Check, Report, boundary_checks, run, run_burgers_check, run_burgers_checks, run_check,
+    run_checks, select,
+};
+use crate::advection::{Profile, Shape, initial};
 use crate::combinations::TABLE;
-use crate::contract::{Boundary, Initial, Limiter, Method, Properties, SspRungeKutta};
+use crate::contract::{
+    Axis, Boundary, BurgersProblem, Courant, Initial, Limiter, Method, Properties, SspRungeKutta,
+    System,
+};
+use crate::thresholds::COURANT_NUMBER;
 
 /// The method of the M0 row, donor cell with forward Euler.
 const M0_METHOD: Method = Method::DonorCellForwardEuler;
@@ -254,8 +272,8 @@ fn properties_choose_the_checks() {
     let monotone = TABLE[0].properties;
     assert!(monotone.monotone, "the M0 row is monotone");
     assert!(monotone.tvd, "the M0 row is TVD");
-    let generic = Check::generic(monotone.method);
-    assert_eq!(&*select(&monotone), generic, "a TVD scheme gets every generic check");
+    let generic = Check::generic(System::Advection, monotone.method);
+    assert_eq!(select(&monotone), generic, "a TVD scheme gets every generic check");
     let oscillating = Properties { monotone: false, tvd: false, ..monotone };
     let expected: Box<[Check]> = generic
         .into_iter()
@@ -285,7 +303,11 @@ fn a_tvd_claim_selects_the_total_variation_check_and_the_maximum_principle() {
         for check in [Check::MaximumPrinciple { method }, Check::TotalVariation { method }] {
             assert!(selected.contains(&check), "a TVD claim selects {check} for {method}");
         }
-        assert_eq!(&*selected, Check::generic(method), "and every other generic check");
+        assert_eq!(
+            selected,
+            Check::generic(System::Advection, method),
+            "and every other generic check"
+        );
     }
 }
 
@@ -295,6 +317,7 @@ fn a_tvd_claim_selects_the_total_variation_check_and_the_maximum_principle() {
 #[should_panic(expected = "a monotone scheme is at most first order")]
 fn a_monotone_second_order_claim_is_refused() {
     let claim = Properties {
+        system: System::Advection,
         formal_order: 2,
         monotone: true,
         tvd: true,
@@ -369,4 +392,259 @@ fn each_declared_boundary_has_a_check() {
         let selected = boundary_checks(&properties);
         assert!(!selected.is_empty(), "{boundary:?} selects a check of its own");
     }
+}
+
+/// The end time of the Burgers runs: before the smooth profile breaks, at t = 0.65.
+const BURGERS_END_TIME: f64 = 0.25;
+
+/// The resolutions of the Burgers runs.
+const BURGERS_RESOLUTIONS: [u32; 3] = [32, 64, 128];
+
+/// The properties of a donor-cell Burgers row whose flux is monotone, such as Godunov's: first
+/// order, monotone and TVD.
+const MONOTONE_BURGERS: Properties = Properties {
+    system: System::Burgers,
+    formal_order: 1,
+    monotone: true,
+    tvd: true,
+    method: M0_METHOD,
+    boundaries: &[Boundary::Periodic],
+};
+
+/// The smooth Burgers data 1 + ½ u₀, with u₀ = 16 x² (1 − x)² the advection runs' smooth
+/// profile, at `cells` cells: in [1, 3/2], it steepens where u₀′ < 0 and breaks first at
+/// t = −1 / min(½ u₀′) = 3√3/8 ≈ 0.65, after the runs end.
+fn burgers_smooth(cells: u32) -> Initial {
+    let smooth = initial(Profile { shape: Shape::Smooth, rotation: 0 }, cells);
+    let averages: Box<[f64]> =
+        smooth.averages().iter().map(|average| 1.0 + 0.5 * average).collect();
+    assert!(averages.iter().all(|average| *average >= 1.0), "the smooth data is at least 1");
+    Initial::new(averages)
+}
+
+/// The Riemann data `left` on [0, ½) and `right` on [½, 1), at `cells` cells, an even number, so
+/// that ½ is a cell edge. On the periodic row the jump at x = 0 is the reversed problem.
+fn riemann(cells: u32, (left, right): (f64, f64)) -> Initial {
+    assert!(cells.is_multiple_of(2), "x = ½ is a cell edge");
+    let averages: Box<[f64]> =
+        (0..cells).map(|cell| if 2 * cell < cells { left } else { right }).collect();
+    assert_eq!(averages.len(), usize::try_from(cells).expect("cells fit"), "one average per cell");
+    Initial::new(averages)
+}
+
+/// The Burgers cases: the smooth profile, and the Riemann problems 2 | 1 (a shock moving right
+/// at 3/2, a rarefaction at the wrap), −1 | 1 (a transonic rarefaction, a standing shock at the
+/// wrap) and 2 | −1 (a shock moving right at ½, a transonic rarefaction at the wrap).
+fn burgers_cases() -> [Case; 4] {
+    let smooth: Box<[Initial]> = BURGERS_RESOLUTIONS.into_iter().map(burgers_smooth).collect();
+    let jumps = |states: (f64, f64)| -> Box<[Initial]> {
+        BURGERS_RESOLUTIONS.into_iter().map(|cells| riemann(cells, states)).collect()
+    };
+    let cases = [
+        Case::new("smooth", BURGERS_END_TIME, smooth),
+        Case::new("riemann 2 | 1", BURGERS_END_TIME, jumps((2.0, 1.0))),
+        Case::new("riemann -1 | 1", BURGERS_END_TIME, jumps((-1.0, 1.0))),
+        Case::new("riemann 2 | -1", BURGERS_END_TIME, jumps((2.0, -1.0))),
+    ];
+    for (position, case) in cases.iter().enumerate() {
+        let named = cases.iter().take(position).any(|earlier| earlier.label() == case.label());
+        assert!(!named, "the label {} names one case, as its ERROR lines do", case.label());
+        assert_eq!(case.initials().len(), BURGERS_RESOLUTIONS.len(), "every resolution runs");
+    }
+    cases
+}
+
+/// Runs the checks that a monotone donor-cell Burgers row selects on Godunov's method with
+/// defect `F`.
+fn burgers_report<F: godunov::Flaw>() -> Report {
+    run_burgers_checks::<Godunov<F>>(&select(&MONOTONE_BURGERS), &burgers_cases())
+}
+
+// Goal: the positive control, Godunov's method for Burgers at ν = 0.45, written independently of
+// `kernels`, passes every generic check that a monotone donor-cell row selects, the entropy
+// decay and the step rule included, so none fails a correct scheme (the M1 plan's Controls).
+// Method: run the selection on the smooth profile and the three Riemann problems.
+#[test]
+fn godunov_burgers_passes_every_generic_check_of_its_properties() {
+    let selected = select(&MONOTONE_BURGERS);
+    assert_eq!(selected, Check::generic(System::Burgers, M0_METHOD), "every generic check");
+    let passed = burgers_report::<godunov::Sound>();
+    assert_failed(&passed, &[]);
+    passed.assert_passed();
+}
+
+// Goal: a scheme that reflects without negating fails Burgers' mirror check, which negates as
+// well as reflects (symmetry tier; the M1 plan, Controls). Method: the scheme with the
+// antisymmetric flux (u_L − u_R)(8 + (u_L + u_R))/16 runs the Riemann data 2 | −1 reflected to
+// −1 | 2 to its forward run reflected, bit for bit, so a check that only reflected would pass it;
+// it fails mirror symmetry and nothing else. And Godunov's run from the reflected data is not its
+// forward run reflected, since −u(1 − x, t), not u(1 − x, t), solves Burgers' equation, so a
+// check that only reflected would fail the correct scheme.
+#[test]
+fn a_burgers_mirror_without_negation_fails() {
+    let reflects = reflects_bitwise::<godunov::ReflectsWithoutNegating>();
+    assert!(reflects, "the antisymmetric flux's run of reflected data is its run reflected");
+    let failed = burgers_report::<godunov::ReflectsWithoutNegating>();
+    assert_failed(&failed, &[Check::MirrorSymmetry]);
+    let godunov = reflects_bitwise::<godunov::Sound>();
+    assert!(!godunov, "a reflection without negation is not a Burgers run's mirror image");
+}
+
+// Goal: Burgers' mirror check is bitwise, so a rounding asymmetry between the signs of ū fails
+// it (symmetry tier; the M1 plan, Numerics). Method: Godunov's method written ū − λ F₊ + λ F₋
+// where ū < 0, and ū − λ (F₊ − F₋) elsewhere, fails mirror symmetry and nothing else.
+#[test]
+fn a_burgers_mirror_asymmetric_rounding_fails() {
+    assert_failed(&burgers_report::<godunov::SignDependent>(), &[Check::MirrorSymmetry]);
+}
+
+/// Whether the run of Godunov's method with defect `F` from the Riemann data 2 | −1 at N = 32
+/// reflected, not negated, to −1 | 2 is its forward run reflected, bit for bit. The smooth data
+/// would not do: its averages at N = 32 are their own mirror image, bit for bit.
+fn reflects_bitwise<F: godunov::Flaw>() -> bool {
+    let forward_initial = riemann(32, (2.0, -1.0));
+    let reflected_initial = forward_initial.mirrored();
+    let differ = (forward_initial.averages().iter().zip(reflected_initial.averages()))
+        .any(|(average, mirror)| average.to_bits() != mirror.to_bits());
+    assert!(differ, "the reflected data differ from the forward data");
+    let courant = Courant(COURANT_NUMBER);
+    let check = Check::MirrorSymmetry;
+    let runs = [&forward_initial, &reflected_initial].map(|start| {
+        let problem = BurgersProblem::new(Axis::AlongX, courant, start);
+        run::<Stepped<Godunov<F>>>(&problem, BURGERS_END_TIME, check, "riemann 2 | -1")
+            .expect("the runs from the Riemann data are finite")
+    });
+    let [forward, reflected] = runs;
+    assert_eq!(forward.averages.len(), reflected.averages.len(), "both runs keep the cells");
+    forward
+        .averages
+        .iter()
+        .zip(reflected.averages.iter().rev())
+        .all(|(average, mirror)| average.to_bits() == mirror.to_bits())
+}
+
+// Goal: a wave-speed bound below the largest |ū| of the state a step starts from fails the bound
+// (invariants tier, CFL ≥ true maximum eigenvalue). Method: Godunov's method reporting
+// max |ū| / 2, and otherwise stepping correctly, fails the wave-speed bound and nothing else.
+#[test]
+fn a_burgers_wave_speed_below_the_largest_average_fails_the_bound() {
+    let failed = burgers_report::<godunov::SpeedUnderestimated>();
+    assert_failed(&failed, &[Check::WaveSpeedBound]);
+    let message = &failed.failures()[0].message;
+    assert!(message.contains("in step 1 "), "the first step fails: {message}");
+}
+
+// Goal: a step longer than ν Δx / max |ū| of the state it starts from fails the step rule
+// (the M1 plan, Checks). Method: Godunov's method at 2ν = 0.9, still monotone, fails the step
+// rule and nothing else.
+#[test]
+fn a_burgers_step_longer_than_the_cfl_limit_fails_the_step_rule() {
+    let failed = burgers_report::<godunov::LargeStep>();
+    assert_failed(&failed, &[Check::StepRule]);
+    let line = failed.failures()[0].to_string();
+    assert!(line.starts_with("ERROR step-rule: smooth, N = 32"), "the line: {line}");
+}
+
+// Goal: a step shorter than the rule fails the step rule from below, so that a short step
+// cannot raise the step count, and with it the margins that grow with the count. Method:
+// Godunov's method at 8/9 ν fails the step rule and nothing else.
+#[test]
+fn a_burgers_step_shorter_than_the_rule_fails_the_step_rule() {
+    assert_failed(&burgers_report::<godunov::ShortStep>(), &[Check::StepRule]);
+}
+
+// Goal: the step rule follows the state: a step computed from the initial max |ū⁰| rather than
+// from the state it starts from fails, where that maximum changes. Method: Godunov's method
+// stepping from max |ū⁰| fails the step rule and nothing else; its smooth runs, whose largest
+// average falls as the scheme diffuses, fail it.
+#[test]
+fn a_burgers_step_from_a_stale_speed_fails_the_step_rule() {
+    let failed = burgers_report::<godunov::StaleSpeed>();
+    assert_failed(&failed, &[Check::StepRule]);
+    let message = &failed.failures()[0].message;
+    assert!(message.starts_with("smooth"), "the smooth profile's maximum changes: {message}");
+}
+
+// Goal: a Burgers scheme that counts more steps than it takes fails the step rule, though the
+// margins count the steps the check drove (the contract's steps). Method: Godunov's method
+// counting two steps for each fails the step rule and nothing else.
+#[test]
+fn a_burgers_scheme_that_counts_twice_fails_the_step_rule() {
+    let failed = burgers_report::<godunov::CountsTwice>();
+    assert_failed(&failed, &[Check::StepRule]);
+    let message = &failed.failures()[0].message;
+    assert!(message.contains("counts 2 steps after step 1"), "the count: {message}");
+}
+
+// Goal: an anti-diffusive scheme fails entropy decay (invariants tier; the M1 plan, Checks).
+// Method: LLF with its speed negated, whose flux adds ½ s (u_R − u_L), with the face's speed
+// s = max(|u_L|, |u_R|), where LLF subtracts it, raises Σ ū² in its first step by
+// λ Σ s (Δū)² + (λ/6) Σ (Δū)³ + λ² Σ (ΔF)², with λ = ν / max |ū|, Δū a face's jump and ΔF a
+// cell's flux difference: at least ⅔ λ Σ s (Δū)², since |Δū| ≤ 2s, far above the round-off
+// margin. The entropy check alone fails it there, as itself.
+#[test]
+fn an_anti_diffusive_burgers_scheme_fails_entropy_decay() {
+    let check = Check::EntropyDecay { method: M0_METHOD };
+    let failure = run_burgers_check::<Godunov<godunov::AntiDiffusive>>(check, &burgers_cases())
+        .expect_err("anti-diffusion raises the entropy");
+    assert_eq!(failure.check, check, "it fails entropy decay itself: {failure}");
+    assert!(failure.message.contains("after step 1 "), "in its first step: {failure}");
+    let passed = run_burgers_check::<Godunov<godunov::Sound>>(check, &burgers_cases());
+    assert_eq!(passed, Ok(()), "Godunov's method decays the entropy");
+}
+
+// Goal: entropy decay holds each step to the entropy before it, not only the run to the initial
+// entropy (the M1 plan, Checks). Method: Godunov's method with the anti-diffusive flux in its
+// last step only raises Σ ū² in that step far above round-off, but less than the steps before
+// it lowered it. Where both bounds fail, the failure names the bound over the run, so a failure
+// that names the entropy before the step shows that the bound over the run held and only the
+// bound per step fails it. On the smooth data at N = 32, the first run.
+#[test]
+fn a_late_entropy_rise_fails_entropy_decay_in_its_step() {
+    let check = Check::EntropyDecay { method: M0_METHOD };
+    let failure = run_burgers_check::<Godunov<godunov::LateAntiDiffusive>>(check, &burgers_cases())
+        .expect_err("the last step raises the entropy");
+    assert_eq!(failure.check, check, "it fails entropy decay itself: {failure}");
+    assert!(failure.message.starts_with("smooth, N = 32"), "on the first run: {failure}");
+    assert!(failure.message.contains("the entropy before the step"), "per step: {failure}");
+}
+
+// Goal: a non-conservative update fails conservation (invariants tier; FVM §12.9). Method: the
+// quasi-linear upwind update ūᵢ − λ ūᵢ (ūᵢ − ūᵢ₋₁), which changes the mass of positive smooth data
+// by −(λ/2) Σ (Δū)² per step; the conservation check alone fails it, as itself, on the first
+// case.
+#[test]
+fn a_non_conservative_burgers_update_fails_conservation() {
+    let check = Check::Conservation { method: M0_METHOD };
+    let failure = run_burgers_check::<Godunov<godunov::NonConservative>>(check, &burgers_cases())
+        .expect_err("the quasi-linear form does not conserve");
+    assert_eq!(failure.check, check, "it fails conservation itself: {failure}");
+    assert!(failure.message.starts_with("smooth, N = 32"), "on the first run: {failure}");
+}
+
+// Goal: a monotone Burgers claim selects entropy decay, and a claim that is TVD but not
+// monotone does not, since Crandall and Majda's theorem covers monotone schemes only; Burgers'
+// steps are held to the step rule, not advection's step count, and advection selects neither.
+// Method: select for the monotone donor-cell row, for a PLM row with MC and SSP-RK3, and for
+// the M0 advection row, and compare the sets.
+#[test]
+fn a_monotone_burgers_claim_selects_entropy_decay() {
+    let entropy = Check::EntropyDecay { method: M0_METHOD };
+    let monotone = select(&MONOTONE_BURGERS);
+    assert!(monotone.contains(&entropy), "a monotone Burgers claim selects entropy decay");
+    assert!(monotone.contains(&Check::StepRule), "and the step rule");
+    assert!(!monotone.contains(&Check::StepCount), "not advection's step count");
+    let plm =
+        Properties { formal_order: 2, monotone: false, method: PLM_MC_SSP_RK3, ..MONOTONE_BURGERS };
+    let tvd = select(&plm);
+    let expected: Box<[Check]> = Check::generic(System::Burgers, PLM_MC_SSP_RK3)
+        .into_iter()
+        .filter(|check| !matches!(check, Check::EntropyDecay { .. }))
+        .collect();
+    assert_eq!(tvd, expected, "a TVD claim that is not monotone gets the rest");
+    let advection = select(&TABLE[0].properties);
+    assert!(advection.contains(&Check::StepCount), "advection keeps its step count");
+    let burgers_only =
+        |check: &Check| matches!(check, Check::StepRule | Check::EntropyDecay { .. });
+    assert!(!advection.iter().any(burgers_only), "and selects no check of Burgers' own");
 }

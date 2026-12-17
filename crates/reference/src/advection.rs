@@ -35,6 +35,7 @@
 
 use base::index::CellCount;
 
+use crate::checks::contracts::Advected;
 use crate::checks::invariants::sum_compensated;
 use crate::checks::{
     CELLS_COARSEST, Case, Check, Failure, Report, Run, SPEEDS, boundary_checks, describe, run,
@@ -42,6 +43,7 @@ use crate::checks::{
 };
 use crate::contract::{
     Axis, Boundary, Courant, Initial, Limiter, Method, Problem, Properties, Scheme, SspRungeKutta,
+    System,
 };
 use crate::thresholds::{
     COURANT_NUMBER, ERROR_CEILING_FACTOR, ERROR_CEILING_PLM_MC_SSP_RK2,
@@ -579,11 +581,13 @@ pub fn checks(properties: &Properties) -> Box<[Check]> {
 ///
 /// # Panics
 ///
-/// If `properties` do not declare [`Boundary::Periodic`] exactly once (the runs and their exact
-/// solution are periodic), or if [`select`] refuses them: an order below 1, a monotone scheme
-/// that does not claim TVD, or a monotone scheme that claims more than first order.
+/// If `properties` are not of [`System::Advection`], if they do not declare
+/// [`Boundary::Periodic`] exactly once (the runs and their exact solution are periodic), or if
+/// [`select`] refuses them: an order below 1, a monotone scheme that does not claim TVD, or a
+/// monotone scheme that claims more than first order.
 #[must_use]
 pub fn check_advection<S: Scheme>(properties: &Properties) -> Report {
+    assert_eq!(properties.system, System::Advection, "the properties are of linear advection");
     assert!(
         properties.boundaries.contains(&Boundary::Periodic),
         "the advection runs and their exact solution are periodic, so the boundaries must be",
@@ -609,7 +613,9 @@ pub(crate) fn run_advection_check<S: Scheme>(check: Check) -> Result<(), Failure
         | Check::Rotation
         | Check::MaximumPrinciple { .. }
         | Check::TotalVariation { .. }
-        | Check::WaveSpeedBound => {
+        | Check::WaveSpeedBound
+        | Check::StepRule
+        | Check::EntropyDecay { .. } => {
             unreachable!("{check} runs on the cases it is given, not on the advection setups")
         }
     };
@@ -641,7 +647,7 @@ fn run_setup<S: Scheme>(
     check: Check,
 ) -> Result<Finished, Failure> {
     let problem = Problem::new(Axis::AlongX, speed, Courant(COURANT_NUMBER), initial);
-    let finished = run::<S>(&problem, setup.time, check, setup.label)?;
+    let finished = run::<Advected<S>>(&problem, setup.time, check, setup.label)?;
     let context = describe(&problem, setup.label);
     assert_eq!(finished.averages.len(), initial.averages().len(), "a run keeps its cells");
     Ok(Finished { initial: initial.averages().into(), run: finished, context })
@@ -776,7 +782,7 @@ mod tests {
     };
     use crate::checks::{Check, Report, boundary_checks, run_check, run_checks, select};
     use crate::combinations::TABLE;
-    use crate::contract::{Boundary, Limiter, Method, Properties, Scheme, SspRungeKutta};
+    use crate::contract::{Boundary, Limiter, Method, Properties, Scheme, SspRungeKutta, System};
     use crate::thresholds::EXACT_AVERAGE_ROUNDING;
 
     /// The method of the M0 row, donor cell with forward Euler.
@@ -989,6 +995,7 @@ mod tests {
     /// that counts its steps fails the checks of a wrong motion, at order 2.
     fn plm_passes_and_a_no_op_does_not<L: Slope, I: Stages>() {
         let properties = Properties {
+            system: System::Advection,
             formal_order: 2,
             monotone: false,
             tvd: true,

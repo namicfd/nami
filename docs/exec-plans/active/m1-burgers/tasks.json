@@ -23,7 +23,7 @@
         "reference::checks::tests::a_non_conservative_burgers_update_fails_conservation",
         "reference::checks::tests::a_monotone_burgers_claim_selects_entropy_decay"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m1-reference-exact",

@@ -6,18 +6,19 @@
 
 use base::index::CellCount;
 
-use super::{Case, Check, Failure, Run, describe, each_run, run};
-use crate::contract::{Axis, Courant, Problem, Scheme};
+use super::contracts::Contract;
+use super::{Case, Check, Failure, Run, each_run, run};
+use crate::contract::Axis;
 
 /// Two runs of the same problem, on two new schemes, give the same averages, steps and
 /// wave-speed bound, bitwise.
-pub(super) fn determinism<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
+pub(super) fn determinism<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the determinism check runs at least one case");
-    each_run(cases, |case, problem| {
-        let first = run::<S>(&problem, case.end_time(), Check::Determinism, case.label())?;
-        let second = run::<S>(&problem, case.end_time(), Check::Determinism, case.label())?;
+    each_run::<C, _>(cases, |case, problem| {
+        let first = run::<C>(&problem, case.end_time(), Check::Determinism, case.label())?;
+        let second = run::<C>(&problem, case.end_time(), Check::Determinism, case.label())?;
         assert_eq!(first.averages.len(), second.averages.len(), "both runs keep the cells");
-        let context = describe(&problem, case.label());
+        let context = C::describe(&problem, case.label());
         compare(&first, &second.averages, Comparison::Same).map_err(|difference| Failure {
             check: Check::Determinism,
             message: format!("{context}: a second run differs, {difference}"),
@@ -37,29 +38,25 @@ pub(super) fn determinism<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
     })
 }
 
-/// The problem reflected about x = ½, with the initial data reversed and the speed negated,
-/// gives the reflected averages, bitwise.
-pub(super) fn mirror_symmetry<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
+/// The problem reflected about x = ½ gives the reflected averages, bitwise, as the contract
+/// mirrors it: for advection the initial data reversed and the speed negated, with the averages
+/// compared reflected; for Burgers the initial data reversed and negated, since −u(1 − x, t)
+/// solves Burgers' equation when u(x, t) does, with the averages compared reflected and
+/// negated.
+pub(super) fn mirror_symmetry<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the mirror check runs at least one case");
-    each_run(cases, |case, problem| {
-        let forward = run::<S>(&problem, case.end_time(), Check::MirrorSymmetry, case.label())?;
-        let initial_mirrored = problem.initial().mirrored();
-        assert_eq!(initial_mirrored.cells(), problem.cells(), "the mirror keeps the cells");
-        let mirror = Problem::new(
-            problem.axis(),
-            -problem.speed(),
-            Courant(problem.courant()),
-            &initial_mirrored,
-        );
-        let mirrored = run::<S>(&mirror, case.end_time(), Check::MirrorSymmetry, case.label())?;
-        let context = describe(&problem, case.label());
-        compare(&forward, &mirrored.averages, Comparison::Reflected).map_err(|difference| {
-            Failure {
-                check: Check::MirrorSymmetry,
-                message: format!("{context}: the mirrored run differs, {difference}"),
-            }
+    each_run::<C, _>(cases, |case, problem| {
+        let check = Check::MirrorSymmetry;
+        let forward = run::<C>(&problem, case.end_time(), check, case.label())?;
+        let initial_mirrored = C::mirror_initial(C::initial(&problem));
+        let mirror = C::mirror(&problem, &initial_mirrored);
+        let mirrored = run::<C>(&mirror, case.end_time(), check, case.label())?;
+        let context = C::describe(&problem, case.label());
+        compare(&forward, &mirrored.averages, C::MIRROR).map_err(|difference| Failure {
+            check,
+            message: format!("{context}: the mirrored run differs, {difference}"),
         })?;
-        same_steps(&forward, &mirrored, Check::MirrorSymmetry, &context)
+        same_steps(&forward, &mirrored, check, &context)
     })
 }
 
@@ -68,17 +65,16 @@ pub(super) fn mirror_symmetry<S: Scheme>(cases: &[Case]) -> Result<(), Failure> 
 /// Each of the three runs must also lie along its problem's axis, N cells along it and one along
 /// each other axis, as the scheme reports them: else a scheme that ignored the axis and always
 /// ran along x would pass, its three runs being one run.
-pub(super) fn rotation<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
+pub(super) fn rotation<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "the rotation check runs at least one case");
-    each_run(cases, |case, problem| {
-        let along_x = run::<S>(&problem, case.end_time(), Check::Rotation, case.label())?;
-        lies_along(&along_x, &problem, &describe(&problem, case.label()))?;
+    each_run::<C, _>(cases, |case, problem| {
+        let along_x = run::<C>(&problem, case.end_time(), Check::Rotation, case.label())?;
+        lies_along::<C>(&along_x, &problem, &C::describe(&problem, case.label()))?;
         for axis in [Axis::AlongY, Axis::AlongZ] {
-            let rotated =
-                Problem::new(axis, problem.speed(), Courant(problem.courant()), problem.initial());
-            let along = run::<S>(&rotated, case.end_time(), Check::Rotation, case.label())?;
-            let context = describe(&rotated, case.label());
-            lies_along(&along, &rotated, &context)?;
+            let rotated = C::along(&problem, axis);
+            let along = run::<C>(&rotated, case.end_time(), Check::Rotation, case.label())?;
+            let context = C::describe(&rotated, case.label());
+            lies_along::<C>(&along, &rotated, &context)?;
             compare(&along_x, &along.averages, Comparison::Same).map_err(|difference| Failure {
                 check: Check::Rotation,
                 message: format!("{context}: differs from the run along x, {difference}"),
@@ -90,12 +86,17 @@ pub(super) fn rotation<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
 }
 
 /// The scheme of `run` reported the cells of `problem`: N along its axis, one along each other.
-fn lies_along(run: &Run, problem: &Problem<'_>, context: &str) -> Result<(), Failure> {
+fn lies_along<C: Contract>(
+    run: &Run,
+    problem: &C::Problem<'_>,
+    context: &str,
+) -> Result<(), Failure> {
     assert!(!context.is_empty(), "a failure names its run");
+    let (cells_along, axis_along) = (C::initial(problem).cells(), C::axis(problem));
     let kept = CellCount::from_usize(run.averages.len());
-    assert_eq!(kept, problem.cells(), "the run keeps its cells");
+    assert_eq!(kept, cells_along, "the run keeps its cells");
     let mismatch = Axis::ALL.into_iter().zip(run.cells).find(|(axis, cells)| {
-        let expected = if *axis == problem.axis() { problem.cells() } else { CellCount::new(1) };
+        let expected = if *axis == axis_along { cells_along } else { CellCount::new(1) };
         *cells != expected
     });
     match mismatch {
@@ -105,7 +106,7 @@ fn lies_along(run: &Run, problem: &Problem<'_>, context: &str) -> Result<(), Fai
             message: format!(
                 "{context}: the scheme reports {} cells along {axis}, so it does not run along {}",
                 cells.value(),
-                problem.axis(),
+                axis_along,
             ),
         }),
     }
@@ -113,11 +114,16 @@ fn lies_along(run: &Run, problem: &Problem<'_>, context: &str) -> Result<(), Fai
 
 /// How a run's averages map onto another's.
 #[derive(Clone, Copy, Debug)]
-enum Comparison {
+pub(crate) enum Comparison {
     /// Cell i matches cell i.
     Same,
     /// Cell i matches cell N − 1 − i: the other run is the mirror image.
     Reflected,
+    /// Cell i matches the negation of cell N − 1 − i: the other run is the mirror image of a
+    /// Burgers run, −u(1 − x, t). The sign of a zero is not compared: x − x is +0 whatever the
+    /// sign of x, so a correct scheme's zero and its mirror's are both +0, where negating one
+    /// would give −0. Every other value is compared bit for bit.
+    ReflectedNegated,
 }
 
 /// Compares `run`'s averages with `other` bitwise, cell by cell as `comparison` maps them.
@@ -127,13 +133,16 @@ enum Comparison {
 /// The first cell that differs and both values, as a phrase for an `ERROR` line.
 fn compare(run: &Run, other: &[f64], comparison: Comparison) -> Result<(), String> {
     assert_eq!(run.averages.len(), other.len(), "the runs have the same cells");
-    let matched: Box<[f64]> = match comparison {
-        Comparison::Same => other.iter().copied().collect(),
-        Comparison::Reflected => other.iter().rev().copied().collect(),
+    let (own, matched): (Box<[f64]>, Box<[f64]>) = match comparison {
+        Comparison::Same => (run.averages.clone(), other.iter().copied().collect()),
+        Comparison::Reflected => (run.averages.clone(), other.iter().rev().copied().collect()),
+        Comparison::ReflectedNegated => (
+            run.averages.iter().map(|average| 0.0 + average).collect(),
+            other.iter().rev().map(|average| 0.0 - average).collect(),
+        ),
     };
-    assert_eq!(matched.len(), run.averages.len(), "every cell is matched");
-    let difference = run
-        .averages
+    assert_eq!(matched.len(), own.len(), "every cell is matched");
+    let difference = own
         .iter()
         .zip(matched.iter())
         .enumerate()
