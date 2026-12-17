@@ -23,6 +23,9 @@ since advection has none; several workers.
 
 ## Order
 
+- **M1 keeps priority.** `viewer-scaffold` waits for `m1-reference-exact` (plan `m1-burgers`),
+  since both write in `docs/design`, and `reference-exact-public` for `m1-reference-contract`,
+  which owns `crates/reference/src/advection.rs`.
 - **The viewer follows the outputs plan's first task.** `viewer-scaffold` waits for `ndf-crate`
   (outputs plan), because both edit `Cargo.lock`, `MODULE.bazel` and its lock, the root
   `BUILD.bazel`, `xtask/tests/crate_graph.rs`, `.github/CODEOWNERS` and

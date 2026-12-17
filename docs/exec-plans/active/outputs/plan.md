@@ -25,7 +25,10 @@ ADR-0041's numpy reader comes later as its own task, when someone needs Python a
 
 ## Order
 
-- **M0b keeps priority.** No M0b task waits for this plan.
+- **M0b and M1 keep priority.** No M0b or M1 task waits for this plan. `outputs-checkpoint`
+  waits for `m1-signed-speeds`, `m1-combinations` and `m1-example` (plan `m1-burgers`), which
+  own `crates/solver/tests/restart.rs`, `crates/solver/src/problem.rs` and
+  `crates/solver/src/lib.rs`; `outputs-cast` follows it.
 - **`rustdoc-gate` (strict-rust) owns all of `crates/`,** so every task here that touches
   `crates/` waits for it. `rustdoc-gate` itself waits for `m0b-select` and `m0b-no-alloc`, so
   this plan starts after M0b's solver work.

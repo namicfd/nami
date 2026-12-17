@@ -4,6 +4,7 @@
       "id": "viewer-scaffold",
       "title": "The apps viewer and viewer-core: manifests, BUILD files, module lists, the dylint skip, the macOS job and the code-owned expectations",
       "depends_on": [
+        "m1-reference-exact",
         "ndf-crate"
       ],
       "owner_paths": [
@@ -192,6 +193,7 @@
       "id": "reference-exact-public",
       "title": "Make reference::advection::exact_cell_averages, Profile and Shape public for the viewer's producers",
       "depends_on": [
+        "m1-reference-contract",
         "rustdoc-gate"
       ],
       "owner_paths": [

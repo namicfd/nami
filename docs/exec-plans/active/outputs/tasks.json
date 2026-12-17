@@ -90,6 +90,9 @@
       "id": "outputs-checkpoint",
       "title": "Named outputs: checkpoints in .ndf, restart from them, scalars for diagnostics, [run] and [output.<name>] tables",
       "depends_on": [
+        "m1-signed-speeds",
+        "m1-combinations",
+        "m1-example",
         "ndf-container",
         "m0b-select",
         "m0b-no-alloc",
