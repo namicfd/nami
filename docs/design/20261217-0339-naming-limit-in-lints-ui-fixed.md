@@ -4,11 +4,12 @@
 - Deciders: maintainer
 - Amends: ADR-20261204-1501 (point 4, the item on `lints/ui/`, and the code owner's clause on
   the short names in `lints/ui/`; Enforcement, the issue that tracks that item), as
-  ADR-20261210-1343 reads them
+  ADR-20261210-1343 reads them; ADR-20261210-1343 (Enforcement, the `lints/` item)
 - Summary: issue #795 is fixed, so ADR-20261204-1501, point 4, drops the item on `lints/ui/`,
   where clippy's `renamed_function_params` and `min_ident_chars` now run through
   `cargo xtask ui-clippy` in `just clippy` and `//lints:ui_clippy`; the code owner's clause
-  on the short names in `lints/ui/` goes with it, and its Enforcement no longer names #795.
+  on the short names in `lints/ui/` goes with it, and neither its Enforcement nor
+  ADR-20261210-1343's names #795.
 
 ## Context
 
@@ -43,6 +44,11 @@ So the item names a gap that the code no longer has. Since ADR-20261129-1613, an
    track their fixes", as ADR-20261210-1343, point 5, reads it, as "issues #770, #773, #774
    and #794 track their fixes: #794 the rest of the type-alias limit, which pull request #769
    left recorded in the `callbacks-last` row when it closed #442".
+4. **ADR-20261210-1343, Enforcement, the `lints/` item.** Read "the `[lints.clippy]` table of
+   `lints/Cargo.toml`, which `just clippy` and `//lints:clippy` apply to `lints/src`; issue
+   #795 tracks `lints/ui/`" as "the `[lints.clippy]` table of `lints/Cargo.toml`, which
+   `just clippy` and `//lints:clippy` apply to `lints/src`, and `cargo xtask ui-clippy` and
+   `//lints:ui_clippy` to `lints/ui/`".
 
 The rest of point 4, of its Enforcement and of ADR-20261210-1343 stands.
 
