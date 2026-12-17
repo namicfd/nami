@@ -55,10 +55,12 @@ Idefix, PLUTO and Dedalus; the parallel I/O literature) is summarised under Evid
      file.
 
    The run's directory moves to `run.directory`. A cast refuses a value outside the range of
-   `f32` rather than writing an infinity (ADR-0005: NaN is a bug). A nonzero value below
-   `f32`'s smallest magnitude becomes zero, as a cast does: a Gaussian exp(−x²/w²) falls below
-   it at x ≈ 10w, so refusing such values would stop sound runs. The viewer refuses a
-   derivation that would divide by such a zero (ADR-20261217-0004, point 4).
+   `f32` rather than writing an infinity (ADR-0005: NaN is a bug). A nonzero value of
+   magnitude at most 2⁻¹⁵⁰, half of `f32`'s smallest subnormal, becomes zero, as a cast does:
+   a Gaussian exp(−x²/w²) falls below it at x ≈ 10.2w, so refusing such values would stop
+   sound runs. Below 2⁻¹²⁶, from x ≈ 9.35w, values keep only part of their precision. The
+   viewer refuses a derivation from such values, or one that would divide by such a zero
+   (ADR-20261217-0004, point 4).
 2. **Layout.** Each output has its own directory, `<run>/<name>/`, and each output time a
    directory `NNNNNN.ndf/` in it. The number is that output's own counter, from 0, in exactly
    six digits, so 000000 to 999999: init refuses a run whose counter would pass 999999, that
@@ -131,7 +133,10 @@ The checks below are planned with the tasks of the `outputs` plan, which follows
   `cargo xtask determinism` reads the outputs it hashes, so its reader
   (`xtask/src/determinism.rs`, protected) moves to the container, and to the `scalars` file, in
   the same change as the solver's writer. Old and new never run side by side
-  (ADR-20261205-0442).
+  (ADR-20261205-0442). The output that `ndf` commits for the numpy reader
+  (ADR-20261217-0003) is a stored test expectation, so the task that adds it adds a line for
+  `crates/ndf/tests/fixtures/` to `.github/CODEOWNERS`, as ADR-20261217-0002, point 6, does
+  for apps.
 - Point 6: reader tests that an unknown key and an unknown section still read, and that an
   unknown `[requires]` feature, another major version and a truncated file are each refused,
   with a message that gives the fix.

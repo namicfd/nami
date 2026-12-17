@@ -3,7 +3,9 @@
 - Date: 2026-12-17
 - Deciders: maintainer
 - Amends: ADR-20261201-2115 (point 2, an app's direct dependencies; point 5, which apps render
-  headlessly) and ADR-20261203-0900 (the apps that `cargo xtask dylint` skips by name)
+  headlessly); ADR-20261203-0900 (the apps that `cargo xtask dylint` skips by name); and, for
+  the file that holds the math functions, ADR-0018 (the `direct-libm` row), ADR-0033 (points 5
+  and 10) and ADR-20261206-0045 (point 3)
 - Summary: An app may depend by path on the nami crates `ndf`, `reference` and `float` and on
   another app, and on no other nami crate. `math` and `reduce` move from `kernels` into
   `float`. Only apps with a GUI must render headlessly. dylint skips `viewer` by name, as it
@@ -58,7 +60,12 @@ edit relink the GUI stack, which was about half of the cache traffic. An app tha
    `alloc` and depends on `libm` alone. `kernels` re-exports both modules, so every path
    `kernels::math` and `kernels::reduce` stays valid. `float::math` is then the one entry point
    for `libm`, and `float::reduce` holds the float sums. The exact accumulator of ADR-0039 goes
-   there when it is written. ADR-0005's rules do not change, only the file they point to.
+   there when it is written.
+   - Where ADR-0018's `direct-libm` row, ADR-0033 points 5 and 10, and ADR-20261206-0045
+     point 3 name `crates/kernels/src/math.rs` or `kernels::math`, they mean
+     `crates/float/src/math.rs` or `float::math` from then on.
+   - Tidy holds `crates/float` to every rule that it holds `crates/kernels` to, so no rule stops
+     checking the moved code. ADR-0005's rules do not change.
 3. **An app may depend by path on another app.** The dependency points from an app with a GUI to
    one without, never the other way.
 4. **Only apps with a GUI render headlessly.** Point 5 of ADR-20261201-2115 applies to an app
@@ -89,15 +96,29 @@ edit relink the GUI stack, which was about half of the cache traffic. An app tha
   the first task of the plan `viewer`, adds a test to `xtask/tests/crate_graph.rs`, as
   `taskui_does_not_depend_on_xtask` is for xtask, that no app depends on `solver` or `kernels`,
   directly or through another crate.
-- Point 2: the task that creates `float` moves the two modules and their tests unchanged, so
-  their bits cannot change. In the same PR it points at `crates/float/src/math.rs` the two tidy
-  rules that name `crates/kernels/src/math.rs` today (`direct-libm`, and the one place that may
-  handle a platform difference), adds `crates/float` to the crates that `extern-crate-std`
-  keeps free of `std`, and points the reasons in `clippy.toml` at `float::math`. Rewriting the
-  rule tests that pin those paths needs the `changes-tests` label (ADR-0033, point 7). The rule
-  files are rule paths, so this is an edit that the reviewer app or the code owner approves
-  (ADR-0022). `clippy.toml` is code-owned, and so is `AGENTS.md`, whose repository map the task
-  updates.
+- Point 2: `float-crate`, a task of the plan `viewer`, moves the two modules and their tests
+  unchanged, so their bits cannot change. In the same PR:
+  - tidy holds `crates/float` to the rules of `crates/kernels`: `Scope::of_path`
+    (`xtask/src/tidy.rs`) gives it `Scope::Kernels`, so that `kernel-shape` keeps checking the
+    sums, and `extern-crate-std` (`xtask/src/tidy/rust_source.rs`) keeps it free of `std`;
+  - the rules that name `crates/kernels/src/math.rs` name `crates/float/src/math.rs`, with
+    their fixtures: `direct-libm` (`xtask/src/tidy/registry.rs`) and `target-cfg`
+    (`registry.rs`, `xtask/src/tidy/tokens.rs`);
+  - every text that names `kernels::math` or `kernels::reduce` as the way out names `float`:
+    - the messages of `direct-libm` and `target-cfg`; of `nami_float_reduction`
+      (`lints/src/float_reduction.rs`, `lints/src/lib.rs`) and the blessed
+      `lints/ui/float_reduction*.stderr` that quote them; and the reasons in `clippy.toml`;
+    - `AGENTS.md` (non-negotiable 7 and the repository map), `docs/TIGER_STYLE.md` (its rules
+      on math functions and on `min` and `max`) and `.claude/agents/tigerstyle-reviewer.md`,
+      whose reviewers would otherwise block `viewer-core`'s calls of `float::math`;
+  - the Bazel build gains `crates/float/BUILD.bazel`, `kernels`' dependency on it, and the
+    crate's entries in `MODULE.bazel` and the root `BUILD.bazel`.
+
+  The tidy files, the lint and its UI cases are rule paths, so the task is an edit that the
+  reviewer app or the code owner approves (ADR-0022), and rewriting the tests, fixtures and UI
+  cases that pin those paths and messages needs the `changes-tests` label (ADR-0033, point 7).
+  The manifests, `clippy.toml`, `AGENTS.md`, `docs/TIGER_STYLE.md`, `.claude/`, `MODULE.bazel`
+  and the root `BUILD.bazel` are code-owned.
 - Point 4: the code owner's review of a new app's `Cargo.toml`, as for point 5 of
   ADR-20261201-2115.
 - Point 5: the skip list in `cargo xtask dylint` names each skipped package. `xtask/` is
