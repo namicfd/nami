@@ -502,8 +502,8 @@ So every scaling run is also a correctness test.
 ## 6. Interface, output and determinism guarantees
 
 nami follows no outside standard for its interface or files. It optimises for its own goals.
-Compatibility with existing tools is welcome where it comes for free. nami will probably have its
-own visualisation tools.
+Compatibility with existing tools is welcome where it comes for free. nami has its own viewer
+(ADR-20261217-0004).
 
 ### 6.1 Running a problem
 
@@ -525,30 +525,39 @@ crate).
   numerical configuration is spelled out in full).
 - Unknown keys, missing keys and wrong types are errors. The message names the file, the line and
   the fix.
-- The resolved configuration is written into every output and checkpoint.
+- The resolved configuration is written into every output.
 
-### 6.3 Diagnostics
+### 6.3 Scalars and errors
 
-- Per-step diagnostics go to a JSON Lines file, written by nami's own code: time, time step,
-  conservation totals, and the activation counts of positivity mechanisms and floors (§ 3.2).
+- Global scalars every n steps go to a JSON Lines file, as an output of the kind `scalars`
+  (ADR-20261217-0001): time, time step, conservation totals, and the activation counts of
+  positivity mechanisms and floors (§ 3.2).
 - Errors on stderr are one line each and start with `ERROR`.
 - The buffers for both are allocated at init.
 
-### 6.4 Output and checkpoints
+### 6.4 Outputs
 
-- **nami's own binary format.** There is one file per output. Every rank writes its blocks at
-  offsets computed in advance, with `pwrite`, which gives parallel I/O without MPI-IO. The data is
-  raw little-endian `f64`, after a self-describing header.
-- **Checkpoints use the same format** and keep exact bits.
-- **Readers:** a small Python reader in `tools/` that needs only numpy. An XDMF sidecar that lets
-  ParaView and VisIt read the raw data is optional, kept only if it stays free. nami's own
-  visualisation tools come later.
+- **Everything a run writes is a named output of one kind** (ADR-20261217-0001):
+  - `checkpoint`: the full state in `f64`, which a run restarts from and the viewer reads;
+  - reductions of the state, cheaper and written more often: `cast` first, then slices and
+    projections;
+  - `scalars` (§ 6.3).
+- **nami's own container, `.ndf`.** Each output time is a directory, `<run>/<name>/NNNNNN.ndf/`,
+  holding a text index, a block table and raw little-endian data files, one per node
+  (ADR-20261217-0003). Every writer writes its blocks at offsets computed in advance, with
+  `pwrite`, which gives parallel I/O without MPI-IO. There are no ghost cells.
+- **The index records the problem's definition,** the mesh and every variable's name and
+  centring. Readers ignore unknown content unless `[requires]` names it.
+- **Checkpoints keep exact bits.** A restart may use any number of threads and ranks.
+- **Readers:** the crate `ndf`, used by the solver and the viewer; a small Python reader in
+  `tools/` that needs only numpy. An XDMF sidecar that lets ParaView and VisIt read the raw data
+  is optional, kept only if it stays free.
 
 ### 6.5 Version metadata
 
-Every output and checkpoint header records:
+Every output records:
 
-- `format_version`: the file layout;
+- the format's major and minor version: a reader refuses another major version;
 - `results_version`: an integer in the code that every `changes-results` PR increments. Two
   outputs with the same `results_version` and configuration are expected to be bitwise equal;
 - the build:
@@ -561,8 +570,8 @@ Every output and checkpoint header records:
 
 A build script that uses only `std` gathers the build fields at compile time. On restart, nami
 compares the checkpoint with the running build. If any of the fields that affect bits differ
-(`format_version`, `results_version`, the `rustc` version, the `Cargo.lock` hash or the compiled
-combination), the restart is refused and the message names the difference. The commit, the dirty
+(the format's major version, `results_version`, the `rustc` version, the `Cargo.lock` hash or
+the compiled combination), the restart is refused and the message names the difference. The commit, the dirty
 flag and the target are recorded but do not refuse a restart, since § 6.6 promises the same bits
 across them. `--allow-different-build` overrides
 this, and the output then records that the restart guarantee does not hold.
