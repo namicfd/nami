@@ -512,7 +512,7 @@ commands are:
 
 - `run <config>`;
 - `check <config>`: validates without running, for agents and for job scripts;
-- `restart <checkpoint>`.
+- `restart <checkpoint>`, where the checkpoint is the path of a `.ndf` directory.
 
 `--set key=value` overrides one value of the configuration.
 
