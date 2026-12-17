@@ -59,7 +59,7 @@ The rule's checks are these functions in `xtask/src/tidy/text.rs`:
 
 - `index_as_dots` and `expression_dots` read indices and spaced dots;
 - `reads_whole_github` finds a read of the whole `github` context;
-- `command_segments`, `ShellCuts` and `builtin_problem` read the token step's commands.
+- `shell_commands`, `ShellCuts` and `builtin_problem` read the token step's commands.
 
 The rule's detail in `xtask/src/tidy/registry.rs` lists what they read and the known limits
 that remain. The unit tests `pr_head_reads_see_literals_unclosed_brackets_and_spaced_dots` and
