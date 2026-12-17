@@ -646,7 +646,8 @@ const BARE_METAL_IF: &str = "${{ vars.NAMI_BAZEL_RUNNER == '' \
 // (ADR-0003). On the gate's cargo path the job `bare metal` runs the commands that `just
 // bare-metal` runs: add the target, then build. rust-toolchain.toml does not list the target,
 // so that no other checkout downloads it. On the Bazel path the job has the cargo path's `if:`,
-// so it is skipped exactly when `gate (bazel)` runs, and `bazel/check-full.sh` names
+// so it is skipped when `gate (bazel)` runs, and on a push to `main`, which runs neither while
+// `NAMI_BAZEL_RUNNER` is set, and `bazel/check-full.sh` names
 // //bazel:bare_metal, which builds the two crates for the target, in its `check` part
 // (ADR-20261205-1214, point 1). No step may fail or be skipped while the job runs.
 #[test]

@@ -1,4 +1,4 @@
-"""Libraries built for a target with no `std`, as `just bare-metal` builds them with cargo.
+"""Libraries built for a target with no `std`, the crates and target of `just bare-metal`.
 
 `bare_metal` builds its `libraries` for the platform //bazel:x86_64-unknown-none, on the stable
 toolchain whatever channel the build selects, so that a dependency or a `cfg` that pulls in
@@ -6,8 +6,10 @@ toolchain whatever channel the build selects, so that a dependency or a `cfg` th
 `bazel test` of `//...` builds it, bazel/check.sh and bazel/check-full.sh included. A pattern
 such as `//...` skips a target that is incompatible with its platform without an error, so
 bazel/check-full.sh, CI's form of the build, also names the target, which then fails. The
-aspects of --config=check and --config=dylint follow `deps`, not `libraries`: they check the
-libraries in the build's own platform only.
+clippy and rustfmt aspects of --config=check follow `deps`, not `libraries`, and the dylint
+aspect of --config=dylint follows no attribute: they check the libraries in the build's own
+platform only. The rustc flags are the build's own, so on Linux .bazelrc's
+`-Ctarget-cpu=x86-64-v3` applies here too, which cargo's build for the target does not pass.
 """
 
 def _bare_metal_transition_impl(_settings, _attr):
