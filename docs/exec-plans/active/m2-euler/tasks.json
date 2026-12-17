@@ -41,7 +41,8 @@
         "crates/reference/src/thresholds.rs"
       ],
       "acceptance": [
-        "reference::euler::tests::the_star_states_match_toros_table",
+        "reference::euler::tests::the_star_states_of_tests_one_to_four_round_to_toros_table",
+        "reference::euler::tests::test_five_is_the_rounded_collision_of_tests_three_and_four",
         "reference::euler::tests::the_newton_iteration_converges_within_its_limit",
         "reference::euler::tests::the_newton_iteration_fails_its_assertion_with_too_few_iterations",
         "reference::euler::tests::the_roots_fail_their_assertion_with_too_few_iterations",
@@ -49,7 +50,7 @@
         "reference::euler::tests::exact_averages_conserve_every_total",
         "reference::euler::tests::every_riemann_control_passes_every_check_of_its_properties",
         "reference::euler::tests::a_no_op_fails_every_moved_correctly_check",
-        "reference::euler::tests::a_sound_speed_without_gamma_fails_moved_correctly",
+        "reference::euler::tests::a_control_with_the_wrong_gamma_fails_the_shock_position",
         "reference::euler::tests::a_non_conservative_scheme_fails_the_shock_position",
         "reference::euler::tests::periodic_and_reflecting_ghosts_fail_the_outflow_check",
         "reference::euler::tests::the_public_moved_correctly_check_fails_the_initial_data",
@@ -59,7 +60,7 @@
     },
     {
       "id": "m2-reference-smooth",
-      "title": "The entropy and shear wave and the isentropic simple wave: exact cell averages, observed order, derived order-1 and measured order-2 error ceilings",
+      "title": "The entropy, shear and isentropic simple waves: exact cell averages, observed order, derived order-1 ceilings on the entropy wave and measured order-2 error ceilings",
       "depends_on": ["m2-reference-riemann"],
       "owner_paths": [
         "crates/reference/src/euler.rs",
@@ -69,13 +70,13 @@
         "crates/reference/src/thresholds.rs"
       ],
       "acceptance": [
-        "reference::euler::tests::the_entropy_wave_averages_are_the_translated_profile",
+        "reference::euler::tests::the_entropy_and_shear_wave_averages_are_the_translated_profile",
         "reference::euler::tests::the_simple_wave_feet_converge_within_their_iteration_limit",
         "reference::euler::tests::the_simple_wave_bisection_fails_its_assertion_with_too_few_iterations",
         "reference::euler::tests::simple_wave_averages_match_a_quadrature_of_the_characteristic_solution",
         "reference::euler::tests::every_smooth_control_passes_every_check_of_its_properties",
         "reference::euler::tests::twice_the_dissipation_fails_each_order_one_ceiling",
-        "reference::euler::tests::a_sound_speed_without_gamma_fails_the_simple_wave_ceilings",
+        "reference::euler::tests::a_control_with_the_wrong_gamma_fails_the_simple_wave_ceilings",
         "reference::euler::tests::the_public_error_ceiling_fails_a_wrong_amplitude",
         "reference::thresholds::tests::m2_constants_match_their_derivations",
         "reference::thresholds::tests::the_euler_measured_ceilings_match_their_controls"
@@ -104,7 +105,7 @@
     },
     {
       "id": "m2-math",
-      "title": "kernels::math: pow and cos over libm, and a square root for hot loops whose domain checks a check of the row covers (open question 1)",
+      "title": "kernels::math: pow and cos over libm, asserting their domains on every call as sqrt does (open question 1)",
       "depends_on": ["convergence-view", "rustdoc-gate"],
       "owner_paths": [
         "crates/kernels/src/math.rs"
@@ -112,9 +113,7 @@
       "acceptance": [
         "kernels::math::tests::pow_of_exact_cases_is_exact",
         "kernels::math::tests::pow_rejects_a_negative_base",
-        "kernels::math::tests::cos_of_exact_cases_is_exact",
-        "kernels::math::tests::the_row_square_root_matches_sqrt_bitwise",
-        "kernels::math::tests::the_row_square_root_refuses_a_negative_argument_in_checked_builds"
+        "kernels::math::tests::cos_of_exact_cases_is_exact"
       ],
       "passes": false
     },
@@ -154,7 +153,7 @@
       ],
       "acceptance": [
         "kernels::euler::hllc::tests::the_flux_takes_each_of_the_four_cases",
-        "kernels::euler::hllc::tests::an_isolated_contact_and_a_shear_stay_exact",
+        "kernels::euler::hllc::tests::a_stationary_contact_and_shear_get_the_exact_flux",
         "kernels::euler::hllc::tests::the_flux_is_consistent_and_mirror_symmetric_bitwise",
         "kernels::euler::hllc::tests::a_contact_speed_outside_the_fan_clears_the_flag"
       ],
@@ -200,7 +199,7 @@
     },
     {
       "id": "m2-example",
-      "title": "The example problem euler (shock tubes, the entropy and shear wave, Shu-Osher), and the determinism hash's canonical problems for Euler, HLLC and outflow",
+      "title": "The example problem euler (shock tubes, the entropy and shear waves, Shu-Osher), and the determinism hash's canonical problems for Euler, HLLC and outflow",
       "depends_on": ["m2-combinations"],
       "owner_paths": [
         "crates/solver/examples/euler.rs",
@@ -215,7 +214,7 @@
         "solver::euler_example::a_missing_or_unknown_key_is_refused_with_its_name",
         "solver::euler_example::run_selects_the_combination_from_the_scheme_keys",
         "solver::euler_example::the_sod_problem_moves_correctly",
-        "solver::euler_example::the_entropy_and_shear_wave_meets_its_rows_error_ceiling",
+        "solver::euler_example::the_entropy_wave_meets_its_rows_error_ceiling",
         "solver::euler_example::shu_osher_runs_to_its_end_time_with_admissible_states",
         "xtask::determinism::tests::the_canonical_set_covers_every_m2_component"
       ],
