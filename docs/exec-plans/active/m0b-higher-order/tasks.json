@@ -120,7 +120,7 @@
         "solver::restart::a_restart_runs_the_checkpoints_combination",
         "xtask::determinism::tests::the_canonical_set_covers_every_m0b_component"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0b-no-alloc",
