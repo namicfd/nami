@@ -79,7 +79,14 @@ pub fn run(options: &[&str]) -> ExitCode {
     } else {
         PathBuf::from(driver)
     };
-    match check(&program, Path::new(manifest), Path::new(config), cases) {
+    let temporary = env::temp_dir();
+    let inputs = Inputs {
+        driver: &program,
+        manifest: Path::new(manifest),
+        config: Path::new(config),
+        temporary: &temporary,
+    };
+    match check(&inputs, cases) {
         Ok(failures) if failures.is_empty() => ExitCode::SUCCESS,
         Ok(failures) => {
             for failure in &failures {
@@ -129,19 +136,29 @@ fn rustup_driver() -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// What [`check`] reads and where it writes.
+#[derive(Clone, Copy, Debug)]
+pub struct Inputs<'a> {
+    /// The clippy-driver, in a toolchain's `bin/`.
+    pub driver: &'a Path,
+    /// The manifest whose `[lints.clippy]` table names the lints.
+    pub manifest: &'a Path,
+    /// The `clippy.toml` that configures them.
+    pub config: &'a Path,
+    /// The directory below which the compiled metadata goes, in a directory of its own that the
+    /// check removes when it ends: the system's temporary directory, or a test's scratch tree.
+    pub temporary: &'a Path,
+}
+
 /// Checks every case, and returns one message per failing case.
 ///
 /// # Errors
 ///
 /// Returns what is wrong when the check cannot run: a file that is not there, a table it cannot
 /// read, or a driver it cannot start.
-pub fn check(
-    driver: &Path,
-    manifest: &Path,
-    config: &Path,
-    cases: &[&str],
-) -> Result<Vec<String>, String> {
+pub fn check(inputs: &Inputs<'_>, cases: &[&str]) -> Result<Vec<String>, String> {
     assert!(!cases.is_empty(), "the command is given cases to check");
+    let Inputs { driver, manifest, config, temporary } = *inputs;
     for (what, path) in [("clippy-driver", driver), ("manifest", manifest), ("clippy.toml", config)]
     {
         if !path.is_file() {
@@ -154,7 +171,7 @@ pub fn check(
     let sysroot = driver.parent().and_then(Path::parent).map(PathBuf::from).ok_or_else(|| {
         format!("the clippy-driver `{}` is not in a toolchain's bin/", driver.display())
     })?;
-    let out = env::temp_dir().join(format!("nami-ui-clippy-{}", process::id()));
+    let out = temporary.join(format!("nami-ui-clippy-{}", process::id()));
     fs::create_dir_all(&out)
         .map_err(|error| format!("cannot create {}: {error}", out.display()))?;
     let run =
@@ -250,8 +267,7 @@ pub fn arguments(sysroot: &Path, flags: &[String], lints: &[String], out: &Path)
 }
 
 /// Compiles `case` with the driver, and says whether a lint it denies reported and whether it
-/// compiled, with its report. A finding carries a help line that links the lint's documentation,
-/// `index.html#<name>`, which is how a report is told from another error.
+/// compiled, with its report ([`reports`]).
 fn compile(driver: &Driver, case: &Path) -> Result<(Outcome, String), String> {
     let text = fs::read_to_string(case)
         .map_err(|error| format!("the UI case `{}` is not a file: {error}", case.display()))?;
@@ -265,15 +281,24 @@ fn compile(driver: &Driver, case: &Path) -> Result<(Outcome, String), String> {
         .output()
         .map_err(|error| format!("cannot run {}: {error}", driver.program.display()))?;
     let report = String::from_utf8_lossy(&output.stderr);
-    let reported = report.lines().any(|line| {
-        driver
-            .lints
-            .iter()
-            .any(|lint| line.ends_with(&format!("rust-clippy/master/index.html#{lint}")))
-    });
-    let outcome = Outcome { reported, compiled: output.status.success() };
+    let outcome =
+        Outcome { reported: reports(&report, &driver.lints), compiled: output.status.success() };
     assert!(!(outcome.reported && outcome.compiled), "a denied lint fails the compilation");
     Ok((outcome, report.into_owned()))
+}
+
+/// Whether clippy's `report` holds a finding of one of `lints`.
+///
+/// Every finding carries a help line that ends in the link to its lint's documentation,
+/// `index.html#<name>`, which tells it from a compiler error and from another lint's finding.
+#[must_use]
+pub fn reports(report: &str, lints: &[String]) -> bool {
+    assert!(!lints.is_empty(), "at least one lint to look for");
+    let links: Vec<String> =
+        lints.iter().map(|lint| format!("rust-clippy/master/index.html#{lint}")).collect();
+    let found = report.lines().any(|line| links.iter().any(|link| line.ends_with(link.as_str())));
+    assert!(!found || !report.is_empty(), "a finding is in the report");
+    found
 }
 
 /// The directory that holds `config`, for `CLIPPY_CONF_DIR`: `.` for a bare file name, whose
@@ -315,12 +340,14 @@ pub fn judge(case: &str, outcome: Outcome) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
     use std::path::Path;
     use std::process::ExitCode;
 
     use super::{
-        NOT_COMPILING, Outcome, arguments, check, compile_flags, config_dir, judge, run,
-        table_lints,
+        Inputs, NOT_COMPILING, Outcome, arguments, check, compile_flags, config_dir, judge,
+        reports, run, table_lints,
     };
     use crate::tidy::scratch::Scratch;
 
@@ -423,19 +450,146 @@ mod tests {
         assert_eq!(run(&[&driver, &manifest, &config]), ExitCode::FAILURE, "no cases");
         let cases = [path("ui/main.rs")];
         let case = [cases[0].as_str()];
-        for (what, inputs) in [
+        for (what, paths) in [
             ("driver", [missing.as_str(), &manifest, &config]),
             ("manifest", [driver.as_str(), &missing, &config]),
             ("clippy.toml", [driver.as_str(), &manifest, &missing]),
         ] {
-            let [one, two, three] = inputs;
-            let error = check(one.as_ref(), two.as_ref(), three.as_ref(), &case)
-                .expect_err("a missing input fails");
+            let [one, two, three] = paths;
+            let inputs = Inputs {
+                driver: one.as_ref(),
+                manifest: two.as_ref(),
+                config: three.as_ref(),
+                temporary: scratch.root(),
+            };
+            let error = check(&inputs, &case).expect_err("a missing input fails");
             assert!(error.contains("is not a file"), "the missing {what}: {error}");
         }
         let absent = [missing.as_str()];
-        let error = check(driver.as_ref(), manifest.as_ref(), config.as_ref(), &absent)
-            .expect_err("a missing case fails before the driver runs");
+        let inputs = Inputs {
+            driver: driver.as_ref(),
+            manifest: manifest.as_ref(),
+            config: config.as_ref(),
+            temporary: scratch.root(),
+        };
+        let error =
+            check(&inputs, &absent).expect_err("a missing case fails before the driver runs");
         assert!(error.contains("the UI case"), "the missing case: {error}");
+    }
+
+    /// A finding as clippy prints it: its help line ends in the link to the lint.
+    const FINDING: &str = concat!(
+        "   = help: for further information visit ",
+        "https://rust-lang.github.io/rust-clippy/master/index.html#min_ident_chars",
+    );
+
+    // Goal: a report holds a finding when a help line links a lint of the table, not when it
+    // links another lint or holds only a compiler error.
+    #[test]
+    fn a_finding_is_told_from_other_output() {
+        let lints = ["min_ident_chars".to_owned(), "renamed_function_params".to_owned()];
+        let finding = format!(
+            "error: this identifier is 1 character too short\n  --> ui/main.rs:75:32\n\
+             {FINDING}\n   = note: requested on the command line with \
+             `-D clippy::min-ident-chars`\n\nerror: aborting due to 1 previous error\n"
+        );
+        assert!(reports(&finding, &lints), "a finding of the table's lint");
+        let other = FINDING.replace("#min_ident_chars", "#disallowed_methods");
+        assert!(!reports(&other, &lints), "another lint's finding");
+        let error = "error[E0308]: mismatched types\n --> ui/broken.rs:2:23\n";
+        assert!(!reports(error, &lints), "a compiler error");
+        let longer = FINDING.replace("#min_ident_chars", "#min_ident_chars_extra");
+        assert!(!reports(&longer, &lints), "a lint whose name only starts with the table's");
+    }
+
+    /// Writes an executable `bin/<name>` into `scratch` that runs the shell `body`, and returns
+    /// its path.
+    fn fake_driver(scratch: &Scratch, name: &str, body: &str) -> String {
+        let relative = format!("bin/{name}");
+        scratch.write(&relative, &format!("#!/bin/sh\n{body}"));
+        let path = scratch.root().join(&relative);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod the driver");
+        path.display().to_string()
+    }
+
+    // Goal: `check` runs the driver on every case and decides from its exit status and its
+    // report: a finding of a table lint fails the case, another error fails an unlisted case, a
+    // listed case passes while it does not compile, and a clean case passes. The driver gets
+    // `CLIPPY_CONF_DIR`, and the metadata directory is gone when the check ends.
+    #[test]
+    fn check_runs_the_driver_and_reads_its_report() {
+        let scratch = Scratch::new("ui-clippy-driver");
+        scratch.write("Cargo.toml", TABLE);
+        scratch.write("conf/clippy.toml", "");
+        scratch.write("temporary/.keep", "");
+        let listed = NOT_COMPILING[0];
+        for case in ["clean.rs", "named.rs", "broken.rs", listed] {
+            scratch.write(&format!("ui/{case}"), "fn main() {}\n");
+        }
+        let seen = scratch.root().join("conf-seen");
+        let driver = fake_driver(
+            &scratch,
+            "clippy-driver",
+            &format!(
+                "for last; do :; done\nprintf '%s' \"$CLIPPY_CONF_DIR\" > '{}'\n\
+                 case \"$last\" in\n  *named.rs) printf '%s\\n' '{FINDING}' >&2; exit 1 ;;\n  \
+                 *broken.rs|*{listed}) echo 'error[E0308]: mismatched types' >&2; exit 1 ;;\n  \
+                 *) exit 0 ;;\nesac\n",
+                seen.display()
+            ),
+        );
+        let path = |relative: &str| scratch.root().join(relative);
+        let (manifest, config, temporary) =
+            (path("Cargo.toml"), path("conf/clippy.toml"), path("temporary"));
+        let inputs = Inputs {
+            driver: driver.as_ref(),
+            manifest: &manifest,
+            config: &config,
+            temporary: &temporary,
+        };
+        let cases: Vec<String> = ["clean.rs", "named.rs", "broken.rs", listed]
+            .iter()
+            .map(|case| path(&format!("ui/{case}")).display().to_string())
+            .collect();
+        let names: Vec<&str> = cases.iter().map(String::as_str).collect();
+        let failures = check(&inputs, &names).expect("the check runs");
+        assert_eq!(failures.len(), 2, "the named and the broken case fail: {failures:?}");
+        let [named, broken] = [&failures[0], &failures[1]];
+        assert!(named.contains("named.rs"), "the first failure is the named case: {named}");
+        assert!(named.contains("rename them"), "a finding asks for a rename: {named}");
+        assert!(broken.contains("broken.rs"), "the second failure is the broken case: {broken}");
+        assert!(broken.contains("does not compile"), "an error is a case that does not compile");
+        let conf_dir = fs::read_to_string(&seen).expect("the driver ran");
+        assert_eq!(
+            Path::new(&conf_dir),
+            path("conf"),
+            "CLIPPY_CONF_DIR is clippy.toml's directory"
+        );
+        let left: Vec<_> = fs::read_dir(&temporary).expect("the temporary directory").collect();
+        assert_eq!(left.len(), 1, "only .keep is left: the metadata directory is removed");
+    }
+
+    // Goal: a listed case that compiles fails, so the list cannot go stale unnoticed.
+    #[test]
+    fn a_listed_case_that_compiles_fails() {
+        let scratch = Scratch::new("ui-clippy-stale");
+        scratch.write("Cargo.toml", TABLE);
+        scratch.write("clippy.toml", "");
+        let listed = format!("ui/{}", NOT_COMPILING[0]);
+        scratch.write(&listed, "fn main() {}\n");
+        let driver = fake_driver(&scratch, "clippy-driver", "exit 0\n");
+        let path = |relative: &str| scratch.root().join(relative);
+        let (manifest, config) = (path("Cargo.toml"), path("clippy.toml"));
+        let root = scratch.root();
+        let inputs = Inputs {
+            driver: driver.as_ref(),
+            manifest: &manifest,
+            config: &config,
+            temporary: root,
+        };
+        let case = path(&listed).display().to_string();
+        let failures = check(&inputs, &[case.as_str()]).expect("the check runs");
+        assert_eq!(failures.len(), 1, "the stale entry fails: {failures:?}");
+        assert!(failures[0].contains("compiles, but NOT_COMPILING"), "{failures:?}");
     }
 }
