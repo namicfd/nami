@@ -128,8 +128,8 @@ finds no driver at all. Under strace, the test process opens nothing from the ho
 below. On macOS they render with Metal and get none of it. taskui's doc test gets none of it
 either. Its runner, which rules_rust 0.75.0's `rust/private/rustdoc/rustdoc_test_writer.rs`
 writes, starts rustdoc's process wrapper with `env -`, passing through only Bazel's `TEST_*` and
-`RUNFILES_*` variables beside fixed values of its own, so none of the pinned environment would
-reach a doc example. taskui has no doc example, and `taskui_has_no_doc_example`
+`RUNFILES_*` variables, `TMPDIR`, `TMP` and `TEMP` (set to `TEST_TMPDIR` when that is set) and
+fixed values of its own, so none of the pinned environment would reach a doc example. taskui has no doc example, and `taskui_has_no_doc_example`
 (`xtask/tests/bazel_hermetic.rs`) keeps it so: it fails on what rustdoc could run as one (a
 fenced or indented code block in a line doc comment, a block doc comment, or an attribute that
 sets `doc`, also inside `cfg_attr` and split over lines), which would render with the host's
