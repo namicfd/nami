@@ -517,9 +517,9 @@ fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Viol
     if let Some(base) = policy_root {
         // A foreign gate accepts a `gamma` row's rise by exactly the reasoned directives that
         // its file gains against the base (ADR-20261217-1032).
-        let accepted = workspace::accepted_gamma_rises(root, base, &tally.listed)?;
-        violations.extend(workspace::check_expect_budget_raised(base, count, &accepted)?);
-        let listed = workspace::check_expect_listed_raised(base, &tally.listed, &accepted)?;
+        let rises = workspace::accepted_gamma_rises(root, base, &tally.listed)?;
+        violations.extend(workspace::check_expect_budget_raised(base, count, &rises.accepted)?);
+        let listed = workspace::check_expect_listed_raised(base, &tally.listed, &rises)?;
         violations.extend(listed);
     } else {
         violations.extend(workspace::check_expect_budget(root, count)?);
@@ -1414,6 +1414,57 @@ mod tests {
             assert!(other.contains("expect-listed"), "a new `{lint}` row needs a human");
             assert!(other.contains("expect-budget"), "and so does its part of the total");
         }
+    }
+
+    // Goal: the rise of a `gamma` row is counted from none where the base has no row, or no
+    // such file, and per file as a net change, and a refused rise names the reasoned
+    // directives gained (ADR-20261217-1032). Method: a base whose file holds no directive and
+    // no row, and a base without the file: each accepts an exact rise and refuses a row one
+    // too high, and the refusal names the gain; a head without a budget file is refused; a
+    // reasoned directive swapped for another in the file gains none.
+    #[test]
+    fn foreign_gate_counts_a_gamma_rise_from_no_row_and_per_file() {
+        let source = "crates/demo/src/lib.rs";
+        let tree = clean_workspace("gamma-new-tree");
+        let judge = |base: &Scratch, text: &str, budget: Option<&str>| {
+            tree.write(source, text);
+            let budget_path = tree.root().join("xtask/expect-budget.txt");
+            match budget {
+                Some(rows) => tree.write("xtask/expect-budget.txt", rows),
+                None => fs::remove_file(&budget_path).unwrap(),
+            }
+            check_with_policy(tree.root(), base.root()).unwrap()
+        };
+        let no_row = Scratch::new("gamma-no-row-base");
+        no_row.write("xtask/expect-budget.txt", "0\n");
+        no_row.write(source, &suppressing(0, &[], 0));
+        let no_file = Scratch::new("gamma-no-file-base");
+        no_file.write("xtask/expect-budget.txt", "0\n");
+        for base in [&no_row, &no_file] {
+            let two = suppressing(2, &[], 0);
+            let exact = judge(base, &two, Some(&format!("2\n{source} gamma 2\n")));
+            assert_eq!(exact, Vec::new(), "a first row of the new reasoned directives passes");
+            let high = judge(base, &two, Some(&format!("3\n{source} gamma 3\n")));
+            let refused: Vec<&super::Violation> =
+                high.iter().filter(|violation| violation.rule == "expect-listed").collect();
+            assert!(!refused.is_empty(), "a first row one too high fails: {high:?}");
+            let named = refused.iter().all(|violation| violation.message.contains(", 2 here,"));
+            assert!(named, "and names the gain: {high:?}");
+            let unlisted = judge(base, &two, None);
+            assert!(fired(&unlisted).contains("expect-listed"), "a tree without rows lists none");
+        }
+        let one = Scratch::new("gamma-swap-base");
+        one.write("xtask/expect-budget.txt", &format!("1\n{source} gamma 1\n"));
+        one.write(source, &suppressing(1, &[], 0));
+        let swapped = "//! Swapped.\n// #[gamma::skip(reason = \"another mutant\")]\n";
+        let swap = judge(&one, swapped, Some(&format!("1\n{source} gamma 1\n")));
+        assert_eq!(swap, Vec::new(), "a swapped directive needs no rise");
+        let plus = format!("{swapped}// #[gamma::skip(reason = \"a third mutant\")]\n");
+        let raised = judge(&one, &plus, Some(&format!("2\n{source} gamma 2\n")));
+        assert_eq!(raised, Vec::new(), "beside a swap, one new directive pays for one");
+        let bare = format!("{swapped}// #[gamma::skip]\n");
+        let unpaid = judge(&one, &bare, Some(&format!("2\n{source} gamma 2\n")));
+        assert!(fired(&unpaid).contains("expect-listed"), "the swap gains nothing more");
     }
 
     // Goal: the single-file entry point reports what the whole-tree check reports for that

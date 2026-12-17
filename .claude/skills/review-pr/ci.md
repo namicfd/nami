@@ -136,8 +136,8 @@ Each reviewer ends with a `FINDINGS … END` block.
    - **A `gamma` row raised by the new reasoned skips is no loosening** (ADR-20261217-1032): in a
      fix for nightly survivors, a file's `gamma` row of `xtask/expect-budget.txt` and the total may
      rise by exactly the reasoned cargo-gamma directives, such as `gamma::skip`, it adds there,
-     which `base gate` counts. Block a skip that is not listed under Rule changes with its reason, a
-     reason that does not hold, or a reshape of live code (ADR-20261215-1734, points 2 and 3).
+     which `base gate` accepts. Block a skip that is not listed under Rule changes with its reason,
+     a reason that does not hold, or a reshape of live code (ADR-20261215-1734, points 2 and 3).
    - **Ask for no extra machinery** (ADR-20261204-1959; AGENTS.md, "Be pragmatic"). Do not ask
      for a quiet skip, a shadow or side-by-side run, a trial period or an extra toggle to
      soften a failure, or for a new expensive check on every pull request: drop a suggestion
