@@ -718,11 +718,27 @@ mod tests {
     }
 
     /// The names of the jobs of the workflow `text`: the `name:` of each job under `jobs:`,
-    /// a folded (`>-`) name joined into one line, or the job's key where it names none.
+    /// a folded (`>-`) name joined into one line, or the job's key where it names none. Blank
+    /// and comment lines are skipped at any column, a trailing ` #` comment and one pair of
+    /// quotes are stripped from keys and names, and a line it cannot read panics.
     fn job_names(text: &str) -> Vec<String> {
-        let section = text.split_once("\njobs:\n").expect("the workflow has a `jobs:` section").1;
-        let lines: Vec<&str> =
-            section.lines().take_while(|line| line.is_empty() || line.starts_with(' ')).collect();
+        let read: Vec<&str> = text
+            .lines()
+            .filter(|line| {
+                let content = line.trim_start();
+                !content.is_empty() && !content.starts_with('#')
+            })
+            .collect();
+        let section = read
+            .iter()
+            .position(|line| strip_comment(line) == "jobs:")
+            .expect("the workflow has a `jobs:` section");
+        let lines: Vec<&str> = read
+            .iter()
+            .skip(section + 1)
+            .take_while(|line| line.starts_with(' '))
+            .copied()
+            .collect();
         let mut names: Vec<String> = Vec::new();
         for (start, line) in lines.iter().enumerate() {
             let Some(job) = job_key(line) else { continue };
@@ -738,18 +754,41 @@ mod tests {
         names
     }
 
-    /// The job that `line` starts, if it is a job's key under `jobs:`.
+    /// `line` without a trailing ` #` comment and trailing blanks.
+    fn strip_comment(line: &str) -> &str {
+        line.split_once(" #").map_or(line, |(kept, _)| kept).trim_end()
+    }
+
+    /// `value` without one pair of matching surrounding quotes; panics on an unmatched quote.
+    fn unquote(value: &str) -> &str {
+        let Some(quote) = value.chars().next().filter(|first| ['"', '\''].contains(first)) else {
+            return value;
+        };
+        let inner = value.strip_prefix(quote).and_then(|rest| rest.strip_suffix(quote));
+        inner.unwrap_or_else(|| panic!("the quoted value `{value}` is not one the test reads"))
+    }
+
+    /// The job that `line` starts, if it is a job's key under `jobs:`: a line indented by
+    /// two spaces. Such a line that is not a key the test can read panics.
     fn job_key(line: &str) -> Option<&str> {
-        let key = line.strip_prefix("  ")?.strip_suffix(':')?;
-        (!key.starts_with([' ', '#'])).then_some(key)
+        let rest = line.strip_prefix("  ")?;
+        if rest.starts_with(' ') {
+            return None;
+        }
+        let stripped = strip_comment(rest).strip_suffix(':');
+        let key = stripped.unwrap_or_else(|| panic!("`{line}` under `jobs:` is not a job's key"));
+        assert!(!key.is_empty(), "a job's key is not empty: `{line}`");
+        Some(unquote(key))
     }
 
     /// The `name:` among a job's `body` lines, a folded (`>-`) one joined into one line.
     fn job_name(body: &[&str]) -> Option<String> {
-        let start = body.iter().position(|line| line.starts_with("    name: "))?;
-        let value = body.get(start)?.trim_start_matches("    name: ");
+        let start = body.iter().position(|line| line.starts_with("    name:"))?;
+        let value = strip_comment(body.get(start)?).trim_start_matches("    name:").trim_start();
         if value != ">-" {
-            return Some(value.to_owned());
+            assert!(!value.is_empty(), "a job's `name:` holds its value on its line");
+            assert!(!value.starts_with(['>', '|']), "the block name `{value}` is not one it reads");
+            return Some(unquote(value).to_owned());
         }
         let folded: Vec<&str> = body
             .iter()
@@ -801,17 +840,31 @@ mod tests {
         }
     }
 
-    // Goal: `job_names` reads plain, folded and missing names, and stops at the next section.
+    // Goal: `job_names` reads plain, folded, quoted, commented and missing names, keys with a
+    // trailing comment, comments at any column, and stops at the next section.
     #[test]
     fn job_names_reads_each_form() {
         let text = concat!(
-            "name: w\njobs:\n  plain:\n    name: gate\n    steps: []\n",
+            "name: w\njobs: # the jobs\n  plain:\n    name: gate\n    steps: []\n",
             "  # a comment\n  folded:\n    name: >-\n      ${{ a && 'ratchet'\n",
-            "      || 'b' }}\n    runs-on: x\n  bare:\n    runs-on: x\non: push\n",
+            "      || 'b' }}\n    runs-on: x\n  bare:\n    runs-on: x\n",
+            "# --- a section ---\n\n  double:\n    name: \"bare metal\"\n",
+            "  single: # the key's comment\n    name: 'test integrity' # a note\n",
+            "  commented:\n    name: lints (UI tests) # a note\n",
+            "  'quoted-key':\n    runs-on: x\non: push\n",
             "  late:\n    name: no\n",
         );
         let names = job_names(text);
-        assert_eq!(names, ["gate", "${{ a && 'ratchet' || 'b' }}", "bare"], "{names:?}");
+        let expected = [
+            "gate",
+            "${{ a && 'ratchet' || 'b' }}",
+            "bare",
+            "bare metal",
+            "test integrity",
+            "lints (UI tests)",
+            "quoted-key",
+        ];
+        assert_eq!(names, expected, "{names:?}");
     }
 
     // Goal: no workflow that `reporters` leaves out defines a job named after a required check,
