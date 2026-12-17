@@ -378,8 +378,13 @@ jobs:
   # dependency or a `cfg` that pulls in `std` fails, whatever their `no_std` attribute says
   # (ADR-0003). `just bare-metal` adds the target and runs the same build. A required check
   # once the maintainer adds it to the ruleset (docs/operations/github-setup.md, step 14).
+  # Its `if:` is the cargo path's, as in `gate (checks)`: while `gate (bazel)` runs, it is
+  # skipped, and `bazel/check-full.sh` builds the two crates for the target instead
+  # (//bazel:bare_metal, in its `check` part; ADR-20261205-1214, point 1). Deleting
+  # `NAMI_BAZEL_RUNNER` switches it back.
   bare-metal:
     name: bare metal
+    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.event_name != 'push') || github.event.pull_request.head.repo.fork == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
