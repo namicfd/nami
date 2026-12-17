@@ -1,0 +1,710 @@
+# Plan M2: 1D Euler
+
+## Goal
+
+M2 is the third equation system of ADR-0035's roadmap, and the first system of conservation
+laws. Its row in `docs/ARCHITECTURE.md` § 2 reads "A system: equation of state, HLLE and HLLC,
+Toro's tests 1–5, Sod, Shu–Osher", and ADR-0042, point 2, names its anchor: Toro's tables. M2
+adds:
+
+- the Euler equations of gas dynamics as an equation system (ADR-0037, point 4: a new
+  implementation of an existing extension point, so no ADR), with the γ-law equation of state,
+  whose interface ADR-0037, point 2, leaves to this plan (open question 2);
+- states asserted admissible, with density and pressure positive and no floor (`TIGER_STYLE.md`,
+  Physical admissibility);
+- guaranteed bounds on the Riemann fan, as ADR-0036, point 2, asks, for M0b's LLF and HLLE, and
+  the HLLC solver, which is written per system (ADR-0037, point 2);
+- the outflow boundary, which M1 left to M2 (the M1 plan, decision 2), and the dispatch of
+  boundaries per face that ADR-0037, point 2, describes;
+- Euler's references: its contract and the generic checks on it, Toro's exact Riemann solver
+  anchored to his tables, exact cell averages of Riemann problems and of smooth waves, and the
+  checks against them (ADR-0007);
+- the combinations that the configuration can select, each run against its row, and an example
+  problem whose canonical problems join the determinism hash;
+- the decision on `sqrt` that `docs/ARCHITECTURE.md` § 4(a) and ADR-0043 (Consequences) ask
+  for before M2 (open question 1, `m2-math`).
+
+M2 reuses M0b's donor cell, PLM with its three limiters, LLF, HLLE and SSP Runge–Kutta
+integrators, which are generic over the system (ADR-0037), and M1's signed range of signal
+speeds per state (`m1-signed-speeds`). It stays 1D along x, y or z, on one Cartesian block that
+covers the unit cube.
+
+"Open questions", at the end, asks the code owner six questions, each with options and a
+recommendation. The plan is written as if each recommendation is taken, and each question says
+what changes if it is not.
+
+**Out of scope:**
+
+- isothermal gas, passive scalars and every source term. ADR-0035, point 4, lists them as core
+  physics, but M2's row names none of them; source terms come with M3, and isothermal gas is part
+  of open question 2;
+- positivity mechanisms: first-order flux correction, the Zhang–Shu limiter and floors (open
+  question 3);
+- reflecting and user-inflow boundaries. No M2 problem needs a wall; Woodward and Colella's
+  blast waves (ADR-0042, point 5) need two, and come with the first plan that runs them;
+- Roe's solver, and an exact Riemann solver in `kernels`: `docs/ARCHITECTURE.md` § 3.1 lists Roe
+  among the later solvers, and ADR-0036, point 1, exact solvers for advection and Burgers only.
+  The exact solver for Euler lives in `reference`;
+- characteristic reconstruction and its eigenvector trait, PPM, and VL2, which the M0b plan
+  (open question 1) leaves for M5;
+- the benchmark-regression tier for Shu–Osher, reference data from `PyClaw` (ADR-0007, point 3),
+  and with it the Python toolchain in `tools/` (open question 5);
+- speed against Athena++, which `docs/ARCHITECTURE.md` § 2 puts in M4. Only the decision of
+  open question 1 is M2's.
+
+Toro's *Riemann Solvers and Numerical Methods for Fluid Dynamics*, 3rd ed. (2009), is "Toro"
+below, and LeVeque's *Finite Volume Methods for Hyperbolic Problems* (2002) is FVM, as in the M1
+plan. Their section and table numbers, and the numbers quoted from them below, are from memory:
+each session checks the ones it uses against the source, as ADR-0007 asks for Toro's tables.
+
+## Numerics
+
+- **The system.** ∂U/∂t + ∂F(U)/∂x = 0 along the face normal, with U = (ρ, ρu, ρv, ρw, E) and
+  F = (ρu, ρu² + p, ρuv, ρuw, u(E + p)), where u is the normal velocity and v, w the transverse
+  ones (Toro § 1.1, § 3.1). The 3D data model holds all five variables (`docs/ARCHITECTURE.md`
+  § 2). The primitive state is (ρ, u, v, w, p), as § 4(a)'s
+  `EulerPrimitive { density, velocity: [f64; 3], pressure }`. The face frame permutes the
+  velocity and the momentum, normal first and the transverse components in cyclic order
+  (ADR-0037, point 3); ρ, p and E stay as they are.
+- **The equation of state** is the γ-law: E = p/(γ − 1) + ½ρ|v|². γ is the system's one
+  parameter, spelt out in the configuration as `euler.gamma`, with no default. The fan bounds
+  below are proven for γ in (1, 5/3] (Guermond and Popov 2016), so Euler's parameters assert
+  that range (`m2-euler`), and the example's problem refuses another γ as a configuration error
+  that names the key and the range (`m2-example`). There is no separate trait for the equation
+  of state (open question 2).
+- **Admissible states** have ρ > 0 and p > 0, both finite. Nothing raises a density or a
+  pressure: a state that leaves the admissible set stops the run (`TIGER_STYLE.md`, Physical
+  admissibility; `docs/ARCHITECTURE.md` § 3.2).
+  - The conversions and the fluxes check it per cell and per face with `debug_assert!`, and in
+    every build once per row (ADR-20261215-1518): the solver folds each converted cell's
+    admissibility into a flag that its conversion loop asserts once per row, and HLLE, LLF and
+    HLLC fold their face states' into the flag they already return.
+  - So the solver can ask for it, admissibility is a small trait of its own beside
+    `WaveSpeedBounds`, a part of the equation-system extension point as
+    `docs/ARCHITECTURE.md` § 4(b) splits it, not a new one. Every system implements it, with no
+    default method: for advection and Burgers every finite state is admissible.
+  - The per-block backstop at the start of each step refuses a state that is not admissible,
+    as it refuses one that is not finite today, with a `StepError` that names the block, the
+    cell and the variable.
+- **|v|² in an order that no permutation changes.** Both conversions sum the three squared
+  velocity components smallest first (ADR-0042, point 4), with `math::min` and `math::max`, so
+  that the rotation check holds bitwise when the transverse velocities are not zero.
+- **Signal speeds.** c = √(γp/ρ). A state's signed range is [u − c, u + c]
+  (`WaveSpeedBounds::signal_range`, from `m1-signed-speeds`), and `signal_speed_max` is |u| + c.
+- **Bounds on the fan.** ADR-0036, point 2, and `docs/ARCHITECTURE.md` § 3.2 and § 4(b) ask
+  for guaranteed bounds and cite Guermond and Popov (2016, J. Comput. Phys. 321, 908). Their
+  bound, with z = (γ − 1)/(2γ): the two-rarefaction pressure
+
+  p̂ = ((c_L + c_R − ½(γ − 1)(u_R − u_L)) / (c_L p_L^(−z) + c_R p_R^(−z)))^(1/z),
+
+  taken as 0 where its numerator is not positive (the fan then opens a vacuum), is at least the
+  star pressure p* for 1 < γ ≤ 5/3, and then
+
+  λ⁻ = u_L − c_L √(1 + (γ + 1)/(2γ) · (p̂ − p_L)₊ / p_L),
+  λ⁺ = u_R + c_R √(1 + (γ + 1)/(2γ) · (p̂ − p_R)₊ / p_R)
+
+  bound every wave of the fan. The common estimates, Davis's and Einfeldt's Roe-averaged
+  speeds, are not guaranteed bounds; the paper gives cases where they miss a shock. The session
+  that writes them checks the paper's statements, the range of γ included.
+  - **Widened to hold both states' ranges.** `m1-signed-speeds` makes LLF and HLLE check that
+    the fan holds each state's range. The physical fan need not: where two streams collide
+    fast, the right state's u_R − c_R lies far left of the left shock, which moves into the
+    slower post-shock gas. So Euler's bounds are lower = min(λ⁻, u_R − c_R) and
+    upper = max(λ⁺, u_L + c_L). They stay guaranteed bounds, and are wider than the fan only
+    there.
+  - **Cost:** three powers per face (`math::pow`, `m2-math`), two square roots for the factors
+    and two for the sound speeds. The speed comparison of M4 measures it; this plan changes no
+    ADR to save it.
+  - **Rounding.** The bound is proven in exact arithmetic. Where p̂ equals p* (two
+    rarefactions), the positive parts are 0 and the bounds are the heads' speeds, computed as
+    the ranges are. Where a shock is weak, p̂ − p* is small and rounding could put a computed
+    bound an ulp or so inside the shock's speed. The session writes the bound so that no case
+    the kernel's tests take falls inside, and states the rounding in the module doc.
+- **LLF and HLLE on Euler** are M0's and M0b's generic solvers over these bounds. Euler is the
+  first system whose fan has waves in both directions at once in M2's problems, so HLLE's
+  b⁺b⁻ term acts in every Riemann problem, not only at a transonic face as in M1.
+- **HLLC** (Toro, Spruce and Speares 1994; Toro § 10.4–10.6; Batten et al. 1997 for the contact
+  speed). S_L and S_R are the bounds above, and
+
+  S* = (p_R − p_L + ρ_L u_L (S_L − u_L) − ρ_R u_R (S_R − u_R))
+       / (ρ_L (S_L − u_L) − ρ_R (S_R − u_R)).
+
+  The star states are ρ_K (S_K − u_K)/(S_K − S*) times (1, S*, v_K, w_K,
+  E_K/ρ_K + (S* − u_K)(S* + p_K/(ρ_K (S_K − u_K)))) for K = L, R, and the flux is F_L,
+  F_L + S_L (U*_L − U_L), F_R + S_R (U*_R − U_R) or F_R as 0 lies left of S_L, between S_L and
+  S*, between S* and S_R, or right of S_R. The transverse velocities jump only at the contact,
+  so HLLC keeps an isolated contact and a shear exact, which HLLE smears.
+  - **Its checks per face,** folded into its flag: the face states admissible,
+    S_L ≤ S* ≤ S_R, and both star densities positive.
+  - **At S* = 0** both star fluxes are right in exact arithmetic but round differently. The
+    case is defined so that the mirror check holds bitwise, as M0b defines HLLE's degenerate
+    fan.
+- **Mirror symmetry.** If (ρ, u, v, w, p)(x, t) solves the Euler equations, so does
+  (ρ, −u, v, w, p)(1 − x, t). Euler's mirror check reflects the data about x = ½ and negates the
+  normal velocity, and expects the reflected averages bitwise. So every solver and the fan
+  bounds are written symmetric under (left, right, u) → (right, left, −u), as M0b writes each
+  limiter.
+- **Time step and Courant limits.** Δt = ν Δx / s with s the largest |ū| + c over the cells, as
+  the solver already computes it from `signal_speed_max`. A strong shock outruns the
+  characteristics ahead of it, so at its face the fan bound can exceed every cell's |u| + c and
+  the face's Courant number can exceed ν; Athena++ takes the same step. Euler's rows claim no
+  TVD and no monotonicity, which are properties of scalar laws: the exact solution of Toro's
+  test 5 leaves the range of its initial densities. The rows' Courant limits are derived on the
+  linearised system (`m2-reference-rows`), where the fan bounds tend to |u| + c. The references
+  run at ν = 0.45, as M0b's and M1's do.
+- **Outflow** fills the ghost cells of a face with copies of the interior cell next to it, every
+  variable: zero gradient (FVM § 7.2). Where the flow leaves faster than sound it is exact;
+  elsewhere it reflects a little, which the outflow check bounds (The references).
+  - **Per face.** `mesh.boundary`, which `outputs-checkpoint` adds with the one value
+    `periodic`, gains `outflow`. Init turns it into a boundary per face of the block, and each
+    stage fills the ghost cells of each face with a `match` on that face's boundary, never per
+    cell (ADR-0037, point 2). In M2 the one key sets every face; a key per face comes with the
+    first problem that needs two kinds.
+  - **Per combination.** Each combination declares the boundaries its row lists, as it copies
+    its Courant limit, and init refuses another, naming the key, the combination and the
+    allowed values. Advection's and Burgers' rows list only `periodic`, so their runs stay
+    periodic.
+
+## The references
+
+### Problems
+
+Every problem has γ = 7/5. The Riemann problems are on [0, 1] with outflow boundaries, and run to
+the time given, before any wave reaches a boundary; the outflow check runs one of them longer
+(Checks). The smooth waves are periodic.
+
+| Problem | Left: ρ, u, p | Right: ρ, u, p | x₀ | t | What it has |
+|---|---|---|---|---|---|
+| Toro 1 (Sod) | 1, 0, 1 | 0.125, 0, 0.1 | ½ | 0.25 | a rarefaction, a contact and a shock |
+| Toro 2 (123) | 1, −2, 0.4 | 1, 2, 0.4 | ½ | 0.15 | two strong rarefactions and a near vacuum |
+| Toro 3 | 1, 0, 1000 | 1, 0, 0.01 | ½ | 0.012 | a strong shock and a contact close behind it |
+| Toro 4 | 1, 0, 0.01 | 1, 0, 100 | ½ | 0.035 | a strong shock moving left |
+| Toro 5 | 5.99924, 19.5975, 460.894 | 5.99242, −6.19633, 46.0950 | ½ | 0.035 | the collision of tests 3's and 4's shocks |
+| Sonic Sod | 1, 0.75, 1 | 0.125, 0, 0.1 | 0.3 | 0.2 | a sonic point in the rarefaction |
+| Sheared Sod | Toro 1 | Toro 1 | ½ | 0.25 | Toro 1 with transverse velocities |
+
+- **Toro's tests 1–5** are his Table 4.1, with the end times of his Chapter 4 figures. The
+  sonic Sod is the first test of his Chapter 6, whose rarefaction holds a sonic point, where an
+  entropy-violating solver leaves a glitch (Toro § 6.4). Lax's problem adds no wave pattern
+  that these lack, and is left out.
+- **The sheared Sod** gives v and w different dyadic values on each side, so that the face
+  frame and HLLC's transverse states are exercised, and the rotation check sees transverse
+  components that a wrong permutation would move. They jump only at the contact and change
+  neither p* nor u*.
+- **The entropy and shear wave:** ρ₀ = 1 + ½ · 16x²(1 − x)², u = 1, p = 1, and v₀ and w₀ two
+  other dyadic multiples of M0's profile. It is advected unchanged at speed u: the averages are
+  M0's closed form, translated. It is linear in each field, but it runs the whole system: in
+  exact arithmetic every solver keeps u and p uniform, so the run reduces to the advection of ρ,
+  v and w with each flux's dissipation on the contact field.
+- **The isentropic simple wave** (open question 4): c₀ = 1 + a · 16x²(1 − x)² with a small a,
+  such as 1/16, u₀ = 5(c₀ − 1), ρ₀ = c₀⁵ and p₀ = c₀⁷/γ, so that the entropy is uniform and the
+  Riemann invariant u − 2c/(γ − 1) is −5 everywhere (Toro § 3.1; FVM § 13.8). Along the
+  characteristics
+  x = ξ + t(u₀(ξ) + c₀(ξ)), u and c keep their values. As for M1's smooth problem, the feet
+  ξ solve that equation by bisection with a named iteration limit, and every integrand is a
+  polynomial in ξ, so the averages need no `libm`. With a = 1/16, max(−(u₀ + c₀)′) is
+  6 · 16/(3√3) / 16 ≈ 1.15, so the wave breaks at t ≈ 0.87; it runs to t = ¼.
+
+**The anchor** (ADR-0007, point 3) is Toro's Table 4.3, the star pressure and velocity of tests
+1–5 to the printed digits: p* = 0.30313, 0.00189, 460.894, 46.0950 and 1691.64; u* = 0.92745,
+0, 19.5975, −6.19633 and 8.68975. The session checks them against the book.
+
+### The exact Riemann solver
+
+`reference::euler` solves the Riemann problem as Toro's Chapter 4 does. p* is the root of
+f_L(p) + f_R(p) + u_R − u_L, where f_K is (p − p_K) √(A_K/(p + B_K)) for a shock and
+2c_K/(γ − 1) · ((p/p_K)^z − 1) for a rarefaction (Toro § 4.2), found by Newton's method from a
+positive guess, with a named iteration limit and an assertion that it converged (Toro § 4.3;
+AGENTS.md, non-negotiable 1). The solution is sampled as in Toro § 4.5.
+
+**Arithmetic only** (`thresholds.rs`'s module doc). The solver asserts γ = 7/5, where z = 1/7:
+
+- (p/p_K)^z is a seventh root, and √ a square root, each found by an iteration with a named
+  limit and an asserted convergence; the powers 1/z and 2/(γ − 1) are 7 and 5, which are
+  products;
+- inside a rarefaction fan, c is linear in x/t, ρ is proportional to c⁵ and p to c⁷, so the
+  cell averages over a fan are integrals of polynomials, in closed form.
+
+### Checks
+
+What the generic checks become for Euler (`m2-reference-contract`):
+
+- **finite, determinism and rotation,** as for advection and Burgers, with the velocity and the
+  momentum permuted cyclically along y and z;
+- **mirror:** reflect and negate the normal velocity (Numerics);
+- **conservation** of each of the five totals. On a periodic run they keep their values. On an
+  outflow run they change, while no wave has reached a boundary, by t times the difference of
+  the far states' fluxes. The margins are derived for Euler's fluxes, as M1's are for Burgers';
+- **admissible:** every average that a check reads has ρ > 0 and p > 0. It runs on every Euler
+  row, as an invariant of ADR-0007's first tier, which lists positivity; no row can opt out of
+  it;
+- **the wave-speed bound and the step rule** of M1's stepped contract: in each step the bound
+  the scheme used is at least the largest |ū| + c of the state the step starts from, and the
+  step is ν Δx over it, up to round-off from both sides. `reference`'s square root, an
+  iteration, enters those margins;
+- **no maximum principle, total variation or entropy decay:** they are checks of scalar laws.
+  A row of a system with more than one variable that claims `tvd` or `monotone` is refused by
+  the mapping from properties to checks, with an `ERROR` line.
+
+What the checks against the exact solutions test (`m2-reference-riemann`,
+`m2-reference-smooth`), for every Euler row:
+
+- **moved correctly** on every Riemann problem: the L1 distance to the exact averages, over the
+  five variables, is at most a fraction of the initial data's, derived by separation as M0's
+  `MOVED_CORRECTLY_RATIO` and M1's ratios are. A no-op has ratio 1;
+- **the shock position** on the Riemann problems with an isolated shock: the integral of ρ over
+  a window round the shock, whose edges lie in constant states, gives its position, which a
+  conservative, consistent scheme keeps at the Rankine–Hugoniot position up to the flux that
+  leaks through the window's edges (as in M1);
+- **outflow:** Sod, run past the times its shock and its rarefaction's head leave the domain.
+  The L1 distance to the exact solution on the whole line, restricted to [0, 1], is at most a
+  fraction derived by separation. Periodic ghost cells bring the shock back in and reflecting
+  ones reflect it, and both fail. This is outflow's own reference (ADR-0007, Rules for writing
+  references);
+- **order and error ceiling** on the smooth waves, at N = 64, 128 and 256, as
+  ADR-20261215-2128 has it:
+  - on the entropy and shear wave, each order-1 ceiling is derived: the error of each advected
+    field obeys M0's modified equation with a diffusion coefficient set by the flux's
+    dissipation on the contact field, which varies with c(ρ) for LLF and HLLE and is upwind's
+    for HLLC. Each order-2 ceiling is measured from `reference`'s own PLM control with that
+    row's flux (ADR-20261215-2128, rules 1 to 4), one per row. Rule 3's anchor is Fromm's
+    scheme on the same wave, whose leading term the session derives with each flux's
+    dissipation, as M0b did for advection. Where it cannot, the row has no rule-3 relative,
+    and the PR says so;
+  - on the simple wave (open question 4), the observed order for every row and a measured
+    ceiling for every order-2 row; no order-1 ceiling, since no derivation is known and
+    ADR-20261215-2128 measures order-2 ceilings only.
+- **No measured L1 ceiling and no rate bound on the Riemann problems** (open question 6).
+
+## Rules that bite
+
+- **Assertions (ADR-0004, ADR-0043).** Per-cell and per-face checks are `debug_assert!`, each
+  also asserted once per row in every build (ADR-20261215-1518): admissibility in the solver's
+  conversion loop, and the fan's checks and the face states' admissibility in the Riemann
+  solvers' flag. `math::sqrt`'s per-call `assert!` stops a face loop from vectorising
+  (`docs/research/layout-prototype.md`, finding 1), so the kernels call the entry point that
+  `m2-math` adds, whose domain checks fold into the caller's flag (open question 1).
+- **No silent floors or clamps (AGENTS.md, non-negotiable 8).** No `max(p, ε)`, no reset of a
+  density. A non-admissible state stops the run with a message that names its cell.
+- **No allocation after init (ADR-0003).** `kernels` stays `no_std` without `alloc`. The pools and
+  the scratch rows are sized from `Variables::COUNT`, so Euler's five variables need no new
+  allocation, which `m2-combinations` asserts for every combination.
+- **Determinism (ADR-0005).** Math only through `kernels::math`: `pow` and `cos` are new there.
+  |v|² is summed smallest first. Mirror symmetry is bitwise, so each solver and the bounds are
+  written symmetric (Numerics). The determinism hash gets one canonical problem per new
+  component (`m2-example`).
+- **`reference` uses arithmetic only** (`thresholds.rs`'s module doc): roots by iteration with
+  named limits, γ = 7/5 only, and no Shu–Osher problem there, whose sine it could not evaluate
+  (open question 5).
+- **Tolerances only in `thresholds.rs`** (ADR-0042, point 7). Kernel tests compare bits.
+- **One named type per combination.** Tidy's `combination-listed` rule and the listing test
+  (`m1-combinations`) require it.
+- **`reference`'s public items stay.** `reference-exact-public` (viewer plan) makes advection's
+  exact averages public for the viewer's producers. `m2-reference-contract` may generalise the
+  contract, but keeps those items, so that `producer-advection` keeps building.
+
+## Sessions
+
+`m2-reference-contract`, `m2-reference-riemann`, `m2-reference-smooth` and `m2-reference-rows`
+are references (ADR-0007). Each is written by a session that claims no other task of this plan,
+and each merges only with the maintainer's approval (`crates/reference/` is protected).
+
+**What the references test.** They test the combinations that the solver can select, so
+`m2-combinations` depends on `m2-reference-rows`. The kernel tasks `m2-math`, `m2-euler` and
+`m2-hllc`, and the boundary task `m2-boundaries`, are units with their own tests, and run beside
+the references, as M0b's and M1's did.
+
+## Order
+
+```
+m1-reference-rows, reference-exact-public, rustdoc-gate ── m2-reference-contract
+m2-reference-contract ── m2-reference-riemann ── m2-reference-smooth ── m2-reference-rows
+convergence-view, rustdoc-gate ── m2-math
+m2-math, m1-burgers ── m2-euler ── m2-hllc
+outputs-cast, rustdoc-gate ── m2-boundaries
+m2-reference-rows, m2-hllc, m2-boundaries ── m2-combinations ── m2-example
+```
+
+No M1 task waits for an M2 task, and no other plan's `tasks.json` changes. Each edge to another
+plan holds the rule that two tasks that may run at once own disjoint paths:
+
+- **After `rustdoc-gate`.** It owns all of `crates`, so every M2 task is ordered after it. The
+  alternative, `rustdoc-gate` waiting for M2's references, would hold every open task behind it
+  in the strict-rust, guardrails and tracking-view plans (the M1 plan, Order) for four reviews
+  by the code owner.
+- **The references after M1's and `reference-exact-public`.** `m2-reference-contract` shares
+  `reference`'s files with `m1-reference-rows`, the last of M1's references, and
+  `crates/reference/src/advection.rs` with the viewer's `reference-exact-public`.
+- **`m2-math` after `convergence-view`** (viewer plan), which adds a logarithm to
+  `crates/kernels/src/math.rs`. The kernel line's three tasks are shorter than the references'
+  four, so the wait costs M2 nothing unless the viewer slips. If it does, a plan PR may swap the
+  edge, `convergence-view` after `m2-math`: they share only that file's list of wrappers.
+- **`m2-euler` after `m1-burgers`,** which owns `crates/kernels/src/lib.rs` and
+  `crates/kernels/src/burgers.rs`, and through it after `m1-signed-speeds`, which owns
+  `system.rs` and `advection.rs`.
+- **The solver's tasks after `outputs-cast`** (outputs plan): `outputs-checkpoint` and
+  `outputs-cast` own all of `crates/solver/src`, and `outputs-checkpoint` also all of
+  `crates/solver/tests` and `xtask/src/determinism.rs`. M2's example then writes the named
+  outputs, and `mesh.boundary`, which `outputs-checkpoint` adds, exists for `m2-boundaries` to
+  extend.
+- **Three lines run in parallel:** the references, in series because they share `reference`'s
+  files and each builds on the one before; the kernels; and the boundaries.
+
+## Tasks
+
+Acceptance tests are named `<crate>::<module or test file>::<test>`.
+
+| Task | Protected paths | `changes-results` |
+|---|---|---|
+| `m2-reference-contract` | `crates/reference/` | no |
+| `m2-reference-riemann` | `crates/reference/` | no |
+| `m2-reference-smooth` | `crates/reference/` | no |
+| `m2-reference-rows` | `crates/reference/` | no |
+| `m2-math` | none, under open question 1's recommendation | no: new functions only |
+| `m2-euler` | none | no: advection and Burgers gain a trait, no flux changes |
+| `m2-hllc` | none | no |
+| `m2-boundaries` | none | no: periodic runs keep their bits, which the hash checks |
+| `m2-combinations` | none | no: new combinations, no existing output changes |
+| `m2-example` | `xtask/src/determinism.rs` | yes: new lines in `crates/solver/determinism.txt` |
+
+### m2-reference-contract
+
+Euler's contract in `reference`, and the generic checks on it (The references, Checks).
+
+- **The contract** (ADR-0042, point 1: one per system): an Euler problem is an axis, a Courant
+  number, γ, the boundaries, and the initial averages of the five conserved variables in the
+  global frame. A scheme is set up from it and advances one step at a time toward a time it is
+  given, as M1's stepped contract does, and reports its averages, its cells along each axis,
+  its steps, its time and the bound its last step used. Reuse the shared checks over M1's
+  `Contract` wherever they apply; a check that applies to more than one system is not written
+  twice.
+- **The checks** of the list in "Checks", and the refusal of `tvd` or `monotone` for a system
+  with more than one variable.
+- **`Boundary` gains `Outflow`.** The contract fills the ghost cells of an outflow face as
+  Numerics says, so that the checks can run outflow problems; the outflow check itself comes
+  with `m2-reference-riemann`.
+- **Margins.** Derive the conservation margins for the Euler fluxes (LLF, HLLE and HLLC with the
+  fan bounds of Numerics) and the PLM stages, and the margins of the bound and the step rule
+  with `reference`'s square root.
+- **Controls.** In `reference`'s tests, written independently of `kernels`: donor cell with
+  Rusanov's flux at the speed max(|u_L| + c_L, |u_R| + c_R) and forward Euler, which passes
+  every generic check of its properties. Each bad scheme fails the check it targets:
+  - a mirror that reflects without negating the normal velocity fails the mirror check;
+  - a scheme that takes the x velocity as the normal one along every axis fails rotation;
+  - a bound that leaves out the sound speed fails the wave-speed bound;
+  - a step longer than ν Δx / max(|ū| + c) fails the step rule;
+  - an update of the primitive variables instead of the conserved ones fails conservation;
+  - a scheme that drives a pressure negative fails admissibility.
+- **Existing tests** whose literals or signatures change are edited openly. The PR asks the code
+  owner for `changes-tests` (ADR-0033, point 7) only if `cargo xtask test-integrity` reports
+  one of those edits.
+
+### m2-reference-riemann
+
+`reference::euler`: the exact Riemann solver, the exact cell averages of the Riemann problems,
+and the checks against them (The references).
+
+- **The exact solver,** arithmetic only, as "The exact Riemann solver" says. Self-tests: p* and
+  u* match Toro's Table 4.3 to the printed digits (the anchor); Newton's method converges
+  within its limit on every problem, and fails its assertion when given too few iterations; so
+  do the roots.
+- **Exact averages,** with their rounding bound in `thresholds.rs`, derived as
+  `EXACT_AVERAGE_ROUNDING` is. Self-tests: the averages conserve each total while no wave has
+  reached a boundary; over a fan they match a fine quadrature of the sampled solution.
+- **The checks:** moved correctly, the shock position, and outflow (Checks). Moved correctly is
+  also public on averages, given one of the Riemann problems' runs and the averages at its end
+  time, so that `m2-example`'s tests can apply it to the example's output, as
+  `m1-reference-exact` makes its checks public. A run is one that the checks themselves make,
+  since their thresholds are derived for those runs. Test: the public check passes a control's
+  averages and fails the initial data.
+- **Positive controls,** written in `reference` independently of `kernels`: donor cell under
+  forward Euler with LLF, HLLE and HLLC over the bounds of Numerics, and with Godunov's flux
+  from the exact solver. Each passes every check its properties select, on every problem.
+  **If a control leaves the admissible set** on one of Toro's tests (2, 3 and 5 are the
+  candidates), the session stops and reports it: that is open question 3's trigger, and the plan
+  then adds a positivity mechanism before `m2-combinations`.
+- **Negative controls:** a no-op fails every moved-correctly check; a sound speed of √(p/ρ)
+  fails moved correctly; a non-conservative update fails the shock position; periodic and
+  reflecting ghost cells fail the outflow check.
+
+### m2-reference-smooth
+
+The smooth waves: their exact averages, and the order and error-ceiling checks on them (The
+references).
+
+- **Exact averages** of the entropy and shear wave (closed form, M0's profile translated) and
+  of the simple wave (characteristics). Self-tests: the simple wave's feet converge within their
+  iteration limit, and fail its assertion with too few iterations; its averages match a fine
+  quadrature of the characteristic solution and conserve each total.
+- **Positive controls:** the donor-cell controls of `m2-reference-riemann`, and PLM with each
+  limiter and each of LLF, HLLE and HLLC under SSP-RK2 and SSP-RK3, the Euler versions of
+  `checks::plm`, which reuse its slope and stage code on the primitive variables. Each passes
+  every check its properties select.
+- **The ceilings:** the derived order-1 ceilings on the entropy and shear wave, one per flux,
+  each 1.5 times its derived error as M0's is; the measured order-2 ceilings, one per PLM row
+  on each smooth wave, with their re-measure test (ADR-20261215-2128, rule 4) and, where the
+  session derives it, Fromm's anchor (rule 3). The error ceiling is also public on averages,
+  given an Euler row, one of the entropy wave's runs and the averages at its end time, for
+  `m2-example`'s tests. Test: it passes a control's averages and fails those of a wrong
+  amplitude.
+- **Negative controls:** twice the dissipation fails each order-1 ceiling; a sound speed of
+  √(p/ρ) fails the simple wave's order-2 ceilings.
+
+### m2-reference-rows
+
+The 21 Euler rows of `reference::combinations::TABLE`, each with a doc comment that derives its
+claims. The rule is M1's decision 1, applied to Euler:
+
+- donor cell with forward Euler and each of LLF, HLLE and HLLC, 3 rows: formal order 1;
+- PLM with each limiter and each of LLF, HLLE and HLLC under SSP-RK2 or SSP-RK3, 18 rows: formal
+  order 2;
+- every row: neither `tvd` nor `monotone`, the boundaries `periodic` and `outflow`, and the
+  Courant limit its derivation gives on the linearised system (Numerics), which
+  `m2-combinations` copies into `COURANT_MAX`. If a limit falls below the reference runs'
+  ν = 0.45, the Euler runs get a Courant number of their own in `thresholds.rs`, and the
+  ceilings are derived and measured again at it, as M1's `m1-reference-rows` says.
+
+The rows fix the names the solver uses: `Euler` for the system and `HLLC` for the new solver;
+the rest are M0b's. `every_m2_component_has_a_row` checks the Euler rows as
+`every_m1_component_has_a_row` checks Burgers': 21 rows, 6 uses of each limiter, 7 of each
+Riemann solver and 9 of each SSP integrator, each combination once, donor cell exactly with
+forward Euler, and HLLC with Euler only. `every_euler_row_holds_on_its_control` runs, for each
+Euler row, the positive control with that row's scheme against every check that the row's
+properties select. Existing tests that count the whole table come to count their own system's
+rows, as M1's did; the PR asks for `changes-tests` only if `cargo xtask test-integrity` reports
+the edits.
+
+### m2-math
+
+`kernels::math` gains what M2's kernels and example call:
+
+- `pow`, over `libm::pow`, for the fan bounds: its domain asserted (a positive, finite base and
+  a finite exponent), as `sqrt`'s is;
+- `cos`, over `libm::cos`, for the exact cell averages of Shu–Osher's sine in `m2-example`;
+- **an entry point for square roots in hot loops**, under the recommendation of open question 1:
+  the same `libm::sqrt`, with its domain checks as `debug_assert!`s and returned as a flag that
+  the caller folds into its row's flag (ADR-20261215-1518), so that no per-call `assert!` stops
+  a face loop from vectorising. `math::sqrt` stays as it is for callers outside hot loops.
+  Under option (b) the task also changes the backend, with the policy ADR that option names,
+  and its owner paths gain that ADR and whatever it changes.
+
+Tests compare bits: exact cases of `pow` and `cos`, the hot-loop square root equal to
+`math::sqrt` bitwise on finite non-negative arguments, its flag false for a negative or a
+non-finite one, and `pow` refusing a negative base.
+
+### m2-euler
+
+`kernels::euler` (new): the Euler equations as an `EquationSystem` with `WaveSpeedBounds`, and the
+admissibility trait (Numerics), in `kernels::system`, with its implementations for advection
+(`advection.rs`) and Burgers (`burgers.rs`). Tests compare bits:
+
+- the conversions round-trip on dyadic states, and |v|² gives the same bits for every
+  permutation of the velocity;
+- the flux along every normal matches hand-computed values on a state with distinct velocity
+  components;
+- the signal range is [u − c, u + c], and the fan bounds hold the wave speeds of Toro's five
+  tests, computed from his published star states, and both states' ranges;
+- the fan bounds are mirror symmetric bitwise;
+- a non-positive density or pressure is not admissible; for advection and Burgers every finite
+  state is;
+- LLF and HLLE on Sod's states match hand-computed values.
+
+### m2-hllc
+
+`kernels::euler::hllc` (new): HLLC as a `RiemannSolver<Euler>`, per system (ADR-0037, point 2),
+with the checks of Numerics in its flag. Tests compare bits:
+
+- the flux takes each of the four cases;
+- it keeps an isolated contact, stationary and moving, and a shear exact;
+- it is consistent, F(U, U) = f(U), and mirror symmetric bitwise, S* = 0 included;
+- the flag is false for a contact speed outside the fan.
+
+### m2-boundaries
+
+Outflow, and the dispatch of boundaries per face (Numerics):
+
+- `mesh::ghost`: an outflow fill, beside `PeriodicFill`, which copies the interior cell next to
+  a face into each of its ghost cells, along each active axis in the order periodic fills them;
+- `solver::time_loop`: a boundary per face of the block, set at init from `mesh.boundary`, and
+  the ghost fill of each stage dispatched per face with a `match`;
+- `solver::problem`: each combination's boundaries, copied from its row, and init's refusal of
+  a boundary they do not list. Advection's and Burgers' combinations list `periodic` only.
+
+Tests: the outflow fill writes every ghost cell from its face's interior cell; an unknown
+boundary is refused with the allowed values; and a boundary outside the combination's row is
+refused, naming it. Periodic runs keep their bits: the determinism hash's existing lines must not
+change.
+
+### m2-combinations
+
+- `solver::problem`: `Variables for Euler`, and one named type per Euler row of
+  `m2-reference-rows`, each in `COMBINATIONS` with its row's `COURANT_MAX` and boundaries.
+- `solver::time_loop`: the admissibility trait in the bound of the combination's system, its
+  per-row flag in the conversion loop, and the backstop's refusal (Numerics, Admissible states).
+  `Scaled` in `crates/solver/tests/restart.rs` implements the trait.
+- `crates/solver/tests/euler_reference.rs` (new): the Euler contract over the solver, and a test
+  that runs every Euler combination against its row, outflow included. The listing test that
+  `m1-combinations` writes comes to see three files: every entry is run by exactly one of them.
+  That edits an existing test, so the PR asks for `changes-tests` only if
+  `cargo xtask test-integrity` reports the edit.
+- `crates/solver/tests/no_alloc_after_init.rs`: every Euler combination steps without
+  allocating after init.
+- A test that a state with a negative pressure, set at the start of a step, is refused with a
+  `StepError` that names its block, cell and variable.
+- The PR reports the Euler suite's time in CI. If it binds, the lever is ADR-0042's split gate
+  (point 6), not fewer combinations (the M1 plan, decision 1).
+
+### m2-example
+
+- `crates/solver/examples/euler.rs` (new): the example problem `euler`, whose problem lives in
+  the library, in `solver::euler` (new), as `m1-example`'s does, so that the tests run it
+  through `solver::cli::execute`. Its keys choose a shock tube (ρ, u, v, w and p on each side
+  and x₀), the entropy and shear wave of The references (its amplitudes), or Shu–Osher (no
+  keys of its own); `euler.gamma`, `mesh.boundary` and the `scheme.*` keys choose the rest. No
+  defaults: every key is spelt out.
+- **Shu–Osher** (Shu and Osher 1989), rescaled from [−5, 5] to [0, 1], which leaves the Euler
+  equations unchanged: ρ, u, p = 3.857143, 2.629369, 10.33333 for x < 0.1, and
+  1 + 0.2 sin(50x − 25), 0, 1 after it, with outflow boundaries, to t = 0.18. Those are the
+  values usually quoted, which the session checks against the paper. Its initial averages take
+  the sine's exact average over each cell, through `math::cos`. In M2 it has no accuracy check
+  (open question 5).
+- **Its tests,** in `crates/solver/tests/euler_example.rs` (new), drive `solver::euler` through
+  `solver::cli::execute`:
+  - a configuration that lacks one of its keys, each in turn, or that adds an unknown one, is
+    refused with a configuration error that names the key, and writes nothing, as is a γ
+    outside (1, 5/3], with the range in the message;
+  - two configurations that differ only in their `scheme.*` keys run the two combinations
+    they name, as the outputs record;
+  - Sod's configuration, which is one of `reference`'s runs, moves correctly: its last output
+    passes the public moved-correctly check, and its initial data fails it;
+  - the entropy and shear wave's configuration, one of `reference`'s runs, passes its row's
+    public error ceiling, and a wrong amplitude fails it;
+  - Shu–Osher runs to its end time with every output admissible.
+- **The determinism hash:** canonical problems of the example `euler` that cover each new
+  component: Sod with PLM, MC, HLLC and SSP-RK2; Toro's test 2 with donor cell, HLLE and forward
+  Euler, which reaches near vacuum; Shu–Osher with PLM, MC, HLLC and SSP-RK3; and the entropy
+  and shear wave with PLM, van Leer, LLF and SSP-RK2, which is periodic. The new lines go in
+  `crates/solver/determinism.txt`, and the existing ones must not change, so `RESULTS_VERSION`
+  stays (ADR-20261217-0324). `the_canonical_set_covers_every_m2_component` checks that the
+  set names the Euler system, HLLC and outflow.
+
+## Open questions for the code owner
+
+1. **`sqrt` and the speed target.** `docs/ARCHITECTURE.md` § 4(a) and ADR-0043 ask for a
+   decision before M2: the layout prototype measured nami at 1.9× Athena++ with `f64::sqrt`
+   behind `debug_assert!`s, and at 0.1× to 0.9× with a copy of today's `math::sqrt` (libm's
+   inline-asm `sqrtsd` and an `assert!` per call), depending on inlining. The decision has two
+   parts: the checks, which shape the kernels M2 writes, and the backend, which does not.
+   - (a) **Decide the checks now, the backend at M4.** `m2-math` adds a hot-loop square root
+     whose domain checks are `debug_assert!`s folded into the caller's row flag
+     (ADR-20261215-1518; the prototype's configuration E cost 4 to 5 %). The backend stays
+     `libm::sqrt`, so ADR-0005 is unchanged, and M4's plan, which brings the first comparison
+     with Athena++ (`docs/ARCHITECTURE.md` § 2), picks the backend from the prototype's options,
+     measured on nami's own 3D kernels. Pro: no policy change on a 1D milestone that measures
+     no speed; M2's kernels need no edit when the backend changes. Con: until M4 the face loops
+     still call a scalar, non-VEX `sqrtsd` and do not vectorise, and ADR-0043's "before M2"
+     is met by this ruling, which defers half of it.
+   - (b) **Decide the backend now too,** in a policy ADR in `m2-math`: one of `std` for
+     `kernels` (`f64::sqrt`, which weakens ADR-0003's compiler-checked no-allocation), a small
+     audited `unsafe` wrapper over the hardware instruction (amends ADR-0014 and § 5.1's "never
+     rewritten with intrinsics"), or a patched libm with VEX encoding (amends ADR-0001, and
+     still does not vectorise). `core::f64::math::sqrt` is still unstable on 1.100. Pro: the
+     speed question is settled early. Con: a policy change chosen without a 3D kernel to
+     measure it on.
+   - (c) **Keep today's `math::sqrt` and decide everything at M4.** Pro: no work now. Con: M2's
+     kernels call an entry point that stops vectorisation, and M4 edits every call site.
+
+   Recommendation: (a).
+
+2. **The equation of state's interface.** ADR-0037, point 2, leaves it to M2's plan, and ADR-0035
+   lists adiabatic and isothermal gas as core physics.
+   - (a) **No separate trait in M2.** The γ-law lives in Euler's parameters. Isothermal gas has
+     no energy equation, so it is another set of conserved variables, a system of its own that
+     reuses LLF and HLLE, in the plan that first needs it (M5's isothermal MHD, or a later
+     hydrodynamics plan). A trait for the equation of state comes with the second adiabatic
+     one, designed from two examples. Pro: the least code; no interface guessed from one
+     example (`docs/ARCHITECTURE.md` § 2). Con: Euler and MHD each write the γ-law, until the
+     trait comes.
+   - (b) **An `EquationOfState` trait now,** with pressure from density and internal energy, its
+     inverse and the sound speed, implemented by `IdealGas` only, and `Euler<Eos>` generic over
+     it. The fan bounds and the exact solver stay γ-law only. Pro: MHD reuses it. Con: one
+     implementation, and a type parameter on every Euler type.
+   - (c) **(b), and isothermal Euler in M2,** as a second system. Pro: two examples for the
+     interface, and ADR-0035's core physics. Con: a fifth reference line (its exact solver and
+     anchor), for a system M2's row does not name.
+
+   Recommendation: (a).
+
+3. **Positivity mechanisms.** ADR-0036, point 2, and `docs/ARCHITECTURE.md` § 3.2 name first-order
+   flux correction, the Zhang–Shu limiter and counted floors. The guardrails plan's
+   `floor-activation-count` and the M0 plan expect the first of them in M2, though M2's row
+   names none.
+   - (a) **None in M2.** Every state is asserted admissible, and a run that leaves the set stops
+     with a message that names the cell. No row claims positivity preservation. If a
+     `reference` control leaves the admissible set on one of M2's problems, the reference
+     session reports it and the plan adds first-order flux correction before
+     `m2-combinations`. Pro: no machinery for a failure that has not happened; PLM on primitive
+     variables keeps its face states admissible, and Toro's book shows second-order schemes on
+     his tests with no positivity fix (from memory: his Chapter 14). Con:
+     `floor-activation-count` keeps waiting, and the guardrails and M0 plans' "in M2" needs a
+     plan edit.
+   - (b) **First-order flux correction in M2,** as phase 6 of the step (ADR-0038): a face whose
+     high-order update would leave the admissible set falls back to the first-order flux,
+     counted per step in the scalars output, with `floor-activation-count`'s test as its check.
+     Pro: robust on strong shocks; the guardrail gets its target. Con: two more tasks, a reference
+     check for the counts, and a dependency on the outputs plan's scalars.
+   - (c) **Claims, no mechanism:** donor cell with LLF or HLLE over guaranteed bounds keeps
+     states admissible for ν ≤ ½ (Guermond and Popov 2016; Einfeldt et al. 1991), so those rows
+     declare positivity preservation and a reference check runs them on a near-vacuum problem.
+     Pro: exercises ADR-0042's positivity property cheaply. Con: one more reference check, for a
+     claim that only first-order rows make.
+
+   Recommendation: (a).
+
+4. **The smooth waves.** ADR-0007's convergence tier needs smooth problems with exact solutions.
+   - (a) **The entropy and shear wave only:** exact averages in closed form, derived order-1
+     ceilings, measured order-2 ones. Pro: the cheapest. Con: it runs only the contact and
+     shear fields; a wrong constant in the acoustic waves, such as an HLLC star state, is
+     caught only by the Riemann problems' derived ratios.
+   - (b) **(a) and the isentropic simple wave,** whose exact averages come from the
+     characteristics, with M1's bisection: the observed order for every row and measured
+     order-2 ceilings on the acoustic field. Pro: anchors the acoustic waves' accuracy, with
+     code M1's reference already has. Con: more reference code and CI time; no order-1 ceiling
+     on it.
+   - (c) **(a) and a small-amplitude sound wave** against linear theory, as Athena++'s
+     linear-wave test does. Pro: simple to set up. Con: its exact solution is exact only to
+     O(ε²), which must stay below the errors at N = 256.
+
+   Recommendation: (b).
+
+5. **Shu–Osher's anchor.** It has no exact solution. ADR-0007 asks for reference data from
+   `PyClaw`, committed with provenance, and ADR-20261215-2128 measures order-2 ceilings of
+   smooth problems only.
+   - (a) **`PyClaw` data in M2:** a pinned `PyClaw` run under `uv` in `tools/`, its output and
+     provenance committed, an L1 ceiling with a policy ADR that extends ADR-20261215-2128 to
+     benchmark problems. Pro: ADR-0007's tier, complete. Con: the Python toolchain, a protected
+     `tools/` task and a policy ADR, in a milestone about the system.
+   - (b) **`reference`'s own fine-grid run** as the data. Con: not anchored outside the swarm,
+     and `reference` cannot evaluate the sine.
+   - (c) **In M2, Shu–Osher runs in the example and the determinism hash,** with admissible states
+     checked, and no accuracy check. Its data and norms come with the plan that builds ADR-0042,
+     point 5's benchmark regressions. Pro: M2's row runs, and every component it uses is
+     anchored by the other problems. Con: a bug that only the shock's interaction with the
+     entropy waves shows goes unanchored until then.
+
+   Recommendation: (c).
+
+6. **Thresholds on the Riemann problems.** ADR-0007's table gives Sod and Toro's tests an L1
+   error ceiling and rate bounds. No derivation of a captured shock's L1 error is known, as M1's
+   decision 5 found for Burgers.
+   - (a) **Derived checks only,** as M1's decision 5: moved correctly and outflow by separation,
+     and the shock position against Rankine–Hugoniot. Pro: no new policy; wrong physics (a wrong
+     wave speed, a wrong star state) still fails. Con: a bug that only adds dissipation at
+     discontinuities passes while it stays under the separation ratios.
+   - (b) **A measured L1 ceiling per row on each Riemann problem,** 1.5 times `reference`'s
+     control's error, through a policy ADR in `m2-reference-riemann` that extends
+     ADR-20261215-2128 to discontinuous problems; its owner paths then gain the ADR. Pro:
+     ADR-0007's tier as written. Con: a policy change, and 21 rows times seven problems of
+     pinned ceilings.
+
+   Recommendation: (a).
