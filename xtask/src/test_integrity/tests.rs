@@ -1307,3 +1307,64 @@ fn assertion_messages_are_not_matched() {
         needs_label(&format!("{before} changed"), &test_with(before), &test_with(after));
     }
 }
+
+// Goal: a moved assertion takes its float literals with it: moving `assert!(err < 1e-12, ..)` to
+// another test passes, also as an assertion nested in another, while deleting it, or moving it
+// and changing another copy of the float in the test it left, fails, each float counted once
+// (ADR-20261217-1031).
+#[test]
+fn moved_tolerance_assertions_pass() {
+    let tolerance = "assert!(err() < 1e-12, \"error {}\", err());";
+    let base =
+        tests(&format!("#[test]\nfn a() {{ {tolerance} assert!(x()); }}\n#[test]\nfn b() {{}}"));
+    let moved =
+        tests(&format!("#[test]\nfn a() {{ assert!(x()); }}\n#[test]\nfn b() {{ {tolerance} }}"));
+    passes_alone("moved to a kept test", &base, &moved);
+    let new = tests(&format!(
+        "#[test]\nfn a() {{ assert!(x()); }}\n#[test]\nfn b() {{}}\n\
+         #[test]\nfn c() {{ {tolerance} }}"
+    ));
+    passes_alone("moved to a new test", &base, &new);
+    let deleted = tests("#[test]\nfn a() { assert!(x()); }\n#[test]\nfn b() {}");
+    needs_label("deleted", &base, &deleted);
+    let twice = |kept: &str| {
+        tests(&format!(
+            "#[test]\nfn a() {{ let t = {kept}; assert!(x(t)); }}\n\
+             #[test]\nfn b() {{ {tolerance} }}"
+        ))
+    };
+    let both = tests(&format!(
+        "#[test]\nfn a() {{ let t = 1e-12; assert!(x(t)); {tolerance} }}\n#[test]\nfn b() {{}}"
+    ));
+    passes_alone("moved, the other copy kept", &both, &twice("1e-12"));
+    needs_label("moved, the other copy changed", &both, &twice("1e-10"));
+    let nested = "assert!(all(|v| { assert!(v < 1.5); true }));";
+    let outer = |kept: &str, there: &str, gone: &str| {
+        tests(&format!(
+            "#[test]\nfn a() {{ let t = {kept}; {there} }}\n#[test]\nfn b() {{ {gone} }}"
+        ))
+    };
+    let before = outer("1.5", nested, "");
+    passes_alone("a nested assertion moved", &before, &outer("1.5", "", nested));
+    needs_label(
+        "a nested assertion moved, the other copy changed",
+        &before,
+        &outer("1.0", "", nested),
+    );
+}
+
+// Goal: a kept `should_panic` test keeps its assertions when its `expected` is added or grows
+// to a string that contains the old one, as ADR-20261202-2046, point 2, allows, and a shorter
+// `expected` still needs the label (ADR-20261217-1031).
+#[test]
+fn should_panic_expected_changes_keep_assertions() {
+    let with = |attribute: &str| {
+        tests(&format!("#[test]\n{attribute}\nfn a() {{ assert_eq!(count(), 0); run(); }}"))
+    };
+    let short = "#[should_panic(expected = \"allocated after init\")]";
+    let long = "#[should_panic(expected = \"allocated after init: 1 block\")]";
+    passes_alone("expected added", &with("#[should_panic]"), &with(short));
+    passes_alone("expected lengthened", &with(short), &with(long));
+    needs_label("expected shortened", &with(long), &with(short));
+    needs_label("expected removed", &with(short), &with("#[should_panic]"));
+}

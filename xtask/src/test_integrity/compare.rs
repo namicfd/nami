@@ -7,9 +7,10 @@
 //!   conditions or a subset of them: gates on every route and on the test, `ignore`s and
 //!   `should_panic`s, and whether its body catches panics. A moved assertion passes, a removed or
 //!   changed one does not, and additions are free (ADR-20261217-1031);
-//! - a float literal of the base's test missing from the head's (changed or removed), and a changed
-//!   or removed constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between underscores,
-//!   wherever it stands in the name;
+//! - a float literal of the base's test missing from the head's (changed or removed), but one in
+//!   the condition arguments of an assertion that moved to another test (ADR-20261217-1031), and a
+//!   changed or removed constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between
+//!   underscores, wherever it stands in the name;
 //! - an `ignore` or `should_panic` whose predicate a test of the base did not have (the bare
 //!   attribute's predicate is empty; ADR-20261202-1021, points 1 and 3). A new test may carry
 //!   either, except the Miri skip (ADR-20261205-1811);
@@ -54,7 +55,7 @@ pub(crate) fn compare(
     packages: &BTreeSet<String>,
     head_packages: &BTreeSet<String>,
 ) -> Vec<Finding> {
-    let mut found = removed_assertions(base, head, packages, head_packages);
+    let (mut found, moved_floats) = removed_assertions(base, head, packages, head_packages);
     for (identity, before) in &base.tests {
         match head.tests.get(identity) {
             None => found.push(finding(
@@ -65,7 +66,8 @@ pub(crate) fn compare(
                 ),
             )),
             Some(after) => {
-                found.extend(kept_test(identity, before, after));
+                let moved = moved_floats.get(identity.as_str()).map_or(&[][..], Vec::as_slice);
+                found.extend(kept_test(identity, before, after, moved));
                 found.extend(moved_gates(identity, before, after, &base.gates));
             }
         }
@@ -107,13 +109,53 @@ pub(crate) fn compare(
     found
 }
 
-/// One assertion of a tree's tests: the identity of the test that holds it, and the conditions
-/// under which that test runs ([`conditions`]).
+/// The conditions under which a test runs ([`conditions`]).
+struct Runs<'model> {
+    /// The predicates of its gates, its `ignore`s, and whether its body catches panics, as text.
+    plain: BTreeSet<String>,
+    /// Its `should_panic` attributes.
+    panics: &'model [ShouldPanic],
+}
+
+impl Runs<'_> {
+    /// True if a test under these conditions runs under those of `base` or fewer: its plain
+    /// conditions are among `base`'s, and each of its `should_panic`s has one of `base` under
+    /// the same predicate whose `expected` it does not weaken ([`is_weakened`]), so that adding
+    /// `expected` or lengthening it keeps the test's assertions (ADR-20261202-2046, point 2).
+    fn within(&self, base: &Runs<'_>) -> bool {
+        let panics = self.panics.iter().all(|head| {
+            base.panics.iter().any(|before| {
+                before.predicate == head.predicate && !is_weakened(&before.expected, &head.expected)
+            })
+        });
+        self.plain.is_subset(&base.plain) && panics
+    }
+
+    /// How many conditions there are.
+    fn count(&self) -> usize {
+        self.plain.len() + self.panics.len()
+    }
+
+    /// The conditions as text, for a message.
+    fn text(&self) -> String {
+        let mut parts: Vec<String> = self.plain.iter().cloned().collect();
+        for ShouldPanic { predicate, expected } in self.panics {
+            parts.push(format!("should_panic under [{predicate}] expecting {expected:?}"));
+        }
+        assert_eq!(parts.len(), self.count(), "one part per condition");
+        parts.join("; ")
+    }
+}
+
+/// One assertion of a tree's tests: the identity of the test that holds it, the conditions
+/// under which that test runs ([`conditions`]), and the assertion's float literals.
 struct Held<'model> {
     /// The test's identity.
     identity: &'model str,
     /// The test's conditions.
-    runs: BTreeSet<String>,
+    runs: Runs<'model>,
+    /// The float literals of the assertion's condition arguments.
+    floats: &'model [String],
 }
 
 /// Each assertion of `model`'s tests, by the package that holds its test, by directory
@@ -127,8 +169,9 @@ fn assertions_by_package<'model>(
     for (identity, test) in &model.tests {
         let package = package_of(&test.spot.path, packages).unwrap_or("").to_owned();
         for assertion in &test.assertions {
-            let held = Held { identity: identity.as_str(), runs: conditions(test) };
-            keyed.entry((package.clone(), assertion.as_str())).or_default().push(held);
+            let (runs, floats) = (conditions(test), assertion.floats.as_slice());
+            let held = Held { identity: identity.as_str(), runs, floats };
+            keyed.entry((package.clone(), assertion.text.as_str())).or_default().push(held);
         }
     }
     assert!(keyed.values().all(|holders| !holders.is_empty()), "a key has a holder");
@@ -138,40 +181,44 @@ fn assertions_by_package<'model>(
 /// The conditions under which `test` runs: the predicates of the gates that stand around it on
 /// every route and of its own attributes, its `ignore` and `should_panic` attributes, and
 /// whether its body names a way to catch a panic. An assertion of the base counts as kept only
-/// in a test of the head whose conditions are among those of the base's test, so that moving
-/// one into an ignored, gated or `should_panic` test, which a new test may be, removes it, while
-/// removing a skip from a test never does (ADR-20261217-1031).
-fn conditions(test: &Test) -> BTreeSet<String> {
-    let mut found: BTreeSet<String> = BTreeSet::new();
+/// in a test of the head that runs under the base test's conditions or fewer ([`Runs::within`]),
+/// so that moving one into an ignored, gated or `should_panic` test, which a new test may be,
+/// removes it, while removing a skip from a test never does (ADR-20261217-1031).
+fn conditions(test: &Test) -> Runs<'_> {
+    let mut plain: BTreeSet<String> = BTreeSet::new();
     let gates = test.required_gates.iter().chain(&test.own_gates);
-    found.extend(gates.map(|(_, predicate)| format!("cfg({predicate})")));
-    found.extend(test.ignores.iter().map(|predicate| format!("ignore under [{predicate}]")));
-    for ShouldPanic { predicate, expected } in &test.should_panics {
-        let _: bool =
-            found.insert(format!("should_panic under [{predicate}] expecting {expected:?}"));
-    }
+    plain.extend(gates.map(|(_, predicate)| format!("cfg({predicate})")));
+    plain.extend(test.ignores.iter().map(|predicate| format!("ignore under [{predicate}]")));
     if test.catches_panics {
-        let _: bool = found.insert("catches panics".to_owned());
+        let _: bool = plain.insert("catches panics".to_owned());
     }
-    assert!(found.iter().all(|condition| !condition.is_empty()), "a condition says something");
-    found
+    assert!(plain.iter().all(|condition| !condition.is_empty()), "a condition says something");
+    Runs { plain, panics: &test.should_panics }
 }
 
-/// The base's assertions among `base` that no assertion among `head`, of the same package and
-/// text, matches: each head assertion matches at most one, of a test whose conditions it runs
-/// under are among the base test's. A base assertion first takes one of its own test, if the
-/// head keeps it there; the rest take, in order of fewer conditions first, the match with the
-/// most conditions. That greedy order may miss a matching that exists, when copies of one
-/// assertion move between tests under different conditions; then it reports one, as "when in
-/// doubt, it counts" asks.
-fn unmatched<'base>(base: &'base [Held<'base>], head: &[Held<'_>]) -> Vec<&'base Held<'base>> {
+/// What [`unmatched`] finds among a base's assertions of one package and text.
+struct Matched<'base> {
+    /// Those that no head assertion matches.
+    missing: Vec<&'base Held<'base>>,
+    /// Those that a head assertion of another test matches: moved.
+    moved: Vec<&'base Held<'base>>,
+}
+
+/// The base's assertions among `base`, of one package and text, that no assertion among `head`,
+/// of the same package and text, matches, and those that one of another test matches. Each head
+/// assertion matches at most one, of a test that runs under the base test's conditions or fewer.
+/// A base assertion first takes one of its own test, if the head keeps it there; the rest take,
+/// in order of fewer conditions first, the match with the most conditions. That greedy order may
+/// miss a matching that exists, when copies of one assertion move between tests under different
+/// conditions; then it reports one, as "when in doubt, it counts" asks.
+fn unmatched<'base>(base: &'base [Held<'base>], head: &[Held<'_>]) -> Matched<'base> {
     let mut taken: BTreeSet<usize> = BTreeSet::new();
     let mut left = Vec::new();
     for held in base {
         let own = head.iter().enumerate().position(|(index, other)| {
             !taken.contains(&index)
                 && other.identity == held.identity
-                && other.runs.is_subset(&held.runs)
+                && other.runs.within(&held.runs)
         });
         match own {
             Some(index) => {
@@ -180,24 +227,26 @@ fn unmatched<'base>(base: &'base [Held<'base>], head: &[Held<'_>]) -> Vec<&'base
             None => left.push(held),
         }
     }
-    left.sort_by_key(|held| held.runs.len());
-    let mut missing = Vec::new();
+    left.sort_by_key(|held| held.runs.count());
+    let mut found = Matched { missing: Vec::new(), moved: Vec::new() };
     for held in left {
         let best = head
             .iter()
             .enumerate()
-            .filter(|(index, other)| !taken.contains(index) && other.runs.is_subset(&held.runs))
-            .max_by_key(|(_, other)| other.runs.len())
-            .map(|(index, _)| index);
+            .filter(|(index, other)| !taken.contains(index) && other.runs.within(&held.runs))
+            .max_by_key(|(_, other)| other.runs.count());
         match best {
-            Some(index) => {
+            Some((index, other)) => {
                 let _: bool = taken.insert(index);
+                if other.identity != held.identity {
+                    found.moved.push(held);
+                }
             }
-            None => missing.push(held),
+            None => found.missing.push(held),
         }
     }
-    assert_eq!(taken.len() + missing.len(), base.len(), "each base assertion matched or missing");
-    missing
+    assert_eq!(taken.len() + found.missing.len(), base.len(), "each matched or missing");
+    found
 }
 
 /// The findings for the assertions of `base`'s tests that `head`'s tests of the same package do
@@ -205,19 +254,29 @@ fn unmatched<'base>(base: &'base [Held<'base>], head: &[Held<'_>]) -> Vec<&'base
 /// assertion, at the test of the base that held it, by the head's spot of that test where it is
 /// kept. A moved assertion passes; one that is removed or changed, or moved to another package
 /// or into a test that runs under other conditions, does not; an added one is free
-/// (ADR-20261217-1031). `packages` and `head_packages` are the package directories of the two
-/// trees.
+/// (ADR-20261217-1031). Also returns, by the identity of each base test, the float literals of
+/// its assertions that moved to another test, which [`kept_test`] no longer looks for in it.
+/// `packages` and `head_packages` are the package directories of the two trees.
 fn removed_assertions(
     base: &Model,
     head: &Model,
     packages: &BTreeSet<String>,
     head_packages: &BTreeSet<String>,
-) -> Vec<Finding> {
+) -> (Vec<Finding>, BTreeMap<String, Vec<String>>) {
     let after = assertions_by_package(head, head_packages);
     let mut found = Vec::new();
-    for ((package, assertion), holders) in &assertions_by_package(base, packages) {
+    let mut moved_floats: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let before = assertions_by_package(base, packages);
+    for ((package, assertion), holders) in &before {
         let kept = after.get(&(package.clone(), *assertion)).map_or(&[][..], Vec::as_slice);
-        for held in unmatched(holders, kept) {
+        let matched = unmatched(holders, kept);
+        for held in matched.moved {
+            moved_floats
+                .entry(held.identity.to_owned())
+                .or_default()
+                .extend(held.floats.iter().cloned());
+        }
+        for held in matched.missing {
             let holder = head.tests.get(held.identity).or_else(|| base.tests.get(held.identity));
             let test = holder.expect("a holder is a test of the base");
             let place = if package.is_empty() {
@@ -225,9 +284,8 @@ fn removed_assertions(
             } else {
                 format!("of `{package}`")
             };
-            let runs: Vec<&str> = held.runs.iter().map(String::as_str).collect();
-            let under =
-                if runs.is_empty() { String::new() } else { format!(" ({})", runs.join("; ")) };
+            let runs = held.runs.text();
+            let under = if runs.is_empty() { String::new() } else { format!(" ({runs})") };
             found.push(finding(
                 &test.spot,
                 format!(
@@ -240,7 +298,10 @@ fn removed_assertions(
             ));
         }
     }
-    found
+    for floats in moved_floats.values_mut() {
+        floats.sort();
+    }
+    (found, moved_floats)
 }
 
 /// The message for a gained gate with `predicate`.
@@ -383,9 +444,12 @@ fn added(attribute: &str, identity: &str, predicate: &str) -> String {
 }
 
 /// The findings for the test `identity`, which is `before` in the base and `after` in the head.
-fn kept_test(identity: &str, before: &Test, after: &Test) -> Vec<Finding> {
+fn kept_test(identity: &str, before: &Test, after: &Test, moved: &[String]) -> Vec<Finding> {
     let mut found = Vec::new();
-    if !contains_all(&after.floats, &before.floats) {
+    let mut held: Vec<String> = after.floats.iter().chain(moved).cloned().collect();
+    held.sort();
+    assert!(contains_all(&before.floats, moved), "a moved float stood in the base's test");
+    if !contains_all(&held, &before.floats) {
         found.push(finding(
             &after.spot,
             format!(
