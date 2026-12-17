@@ -39,7 +39,9 @@ PR gets at most two local rounds, after which open disagreements go to the code 
    `git diff P H`, plus round 1's open threads, and code elsewhere that the change breaks.
    After a merge of `main`, they judge only the lines that the PR's own diff
    (`git diff <merge base>...H`) also changes. When P is not an ancestor of H (a force-push or
-   a rebase), round 2 is a full review.
+   a rebase), round 2 is a full review. A run on the head of the latest round, for example to
+   pick up a code owner's reply, is no round unless it is a `full` run (point 5): it judges
+   only the open threads, as step 6 of the skill does, and posts nothing.
 4. **After two rounds, no reviewer runs.** A later run judges only the open threads of the
    bot's on H, as step 6 of the skill does: it resolves the ones H fixes or that are settled,
    posts nothing new, and when threads stay open it asks the code owner to review the PR
@@ -69,7 +71,9 @@ PR gets at most two local rounds, after which open disagreements go to the code 
 - A PR can reach the CI review with local threads still open. They block the merge until the
   code owner settles them, so the code owner sees disagreements that more local rounds would
   otherwise have argued over.
-- **This loosens nothing that gates a merge.** The local review approves nothing. What it
+- **This narrows the local review, and loosens nothing that gates a merge.** Round 2 no
+  longer rereads unchanged code (except after a force-push or a rebase), and no third round
+  runs except a `full` run (point 5). The local review approves nothing. What it
   stops catching after round 2, or in code that round 2 does not reread, the CI review's
   first verdict still reads, as a full review.
 - **Known gaps:** the count rests on the body's start, so a review that a session posts by
