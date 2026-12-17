@@ -63,6 +63,9 @@
         "ndf::container::block_keys_out_of_tree_order_are_refused",
         "ndf::container::a_repeated_block_key_is_refused",
         "ndf::container::a_listing_shows_no_partial_or_old_directory",
+        "ndf::container::an_f32_variable_reads_back_bitwise",
+        "ndf::blocks::tests::a_key_round_trips_its_level_and_position",
+        "ndf::blocks::tests::level_0_keys_sort_in_morton_order",
         "ndf::container::a_write_over_an_existing_number_leaves_only_the_new_output",
         "ndf::container::a_write_over_a_left_partial_or_old_directory_leaves_only_the_new_output",
         "ndf::fixture::the_committed_fixture_is_what_ndf_writes"
@@ -82,7 +85,6 @@
         "crates/solver/src",
         "crates/solver/examples/advection.rs",
         "crates/solver/tests",
-        "crates/ndf/src",
         "xtask/src/determinism.rs",
         "xtask/expect-budget.txt"
       ],

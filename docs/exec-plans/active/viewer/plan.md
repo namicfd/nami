@@ -32,7 +32,9 @@ since advection has none; several workers.
   `rustdoc-gate` cannot own those paths while this line holds them. So every intra-doc link
   resolves and every cited ADR or path exists. If `rustdoc-gate` still finds a firing there,
   it fixes it in its own PR, as AGENTS.md asks of a new rule, and the PR names the files it
-  touches outside its owner paths; it never narrows the rule to pass.
+  touches outside its owner paths; it never narrows the rule to pass. tidy's
+  `task-owner-paths` cannot see this overlap, since `rustdoc-gate` owns no path here: it
+  rests on this text and on `rustdoc-gate`'s own section.
 - **What reads outputs waits for `ndf-container`** (outputs plan), and so for `rustdoc-gate`:
   `run-model`, `producer-advection` and all that follows them. `reference-exact-public` is in
   `crates/` and waits for `rustdoc-gate` too, as does `convergence-view`, which adds a
@@ -41,8 +43,9 @@ since advection has none; several workers.
   and its actions (`app.rs`, `script.rs`). Their computations in `viewer-core` are separate
   files, so the core parts of `run-model`, `heatmap` and `producer-advection` run beside it.
 - **`viewer-scaffold` comes before `lints-nightly-port`** (tracking-view), because both edit
-  `xtask/src/dylint.rs`. The port runs the lints on `viewer` only after a plan change gives it
-  `apps/viewer`'s paths and orders it after the viewer task that then owns them.
+  `xtask/src/dylint.rs`. The port also owns `apps/viewer/src` and `apps/viewer/tests`, to fix
+  the lints' firings there, so it waits for `space-time-view`, the last task of this plan that
+  owns them.
 
 ```
 viewer-scaffold → plot-scene → heatmap ─────────────────────────────────→ space-time-view
@@ -132,14 +135,17 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   leaving their `passes` as they are. Each new test checks all the old one did, for taskui,
   and adds the viewer. The PR names both edits and why. The done sections of
   `hermetic-bazel/plan.md` and `tracking-view/plan.md` keep the old names as history.
-- **Bazel test directories:** `cargo_package` refuses a package with `tests/<dir>/main.rs`
-  (`UNMODELLED`), which is where the golden comparisons live (ADR-20261217-0002, point 5). The
-  scaffold models it: such a directory is one integration test named `<dir>`, whose sources are the
-  directory's `.rs` files and whose data are its other files, so that a golden image added later
-  needs no BUILD change.
-  `a_test_directory_with_a_main_is_one_integration_test_with_its_files_as_data`, in
-  `xtask/tests/bazel_hermetic.rs`, checks it. taskui's planned golden test (`taskui-agent-driver`)
-  uses the same layout and gains from it.
+- **Golden tests use a layout Bazel already models.** `cargo_package` refuses
+  `tests/<dir>/main.rs` (`UNMODELLED`; ADR-20261204-1031, Enforcement, point 1, kept by
+  ADR-20261206-1902), so the macro is not changed for it. Each app's comparison is the plain
+  integration test `tests/golden.rs`, one file with its tolerance constants, and its images
+  sit in `tests/golden/` (ADR-20261217-0002, point 5, asks only that the expectations live
+  there). The package's `BUILD.bazel` lists each image in `cargo_package`'s `data`, the form
+  tidy's `build-file-form` allows, so the task that adds an image adds its line there.
+- **The doc-test gap.** Under Bazel a doc test gets none of the pinned driver
+  (ADR-20261207-0215), which `taskui_has_no_doc_example` guards for `apps/taskui/src`. The
+  scaffold adds `viewer_has_no_doc_example` beside it, in `xtask/tests/bazel_hermetic.rs`,
+  for `apps/viewer/src`.
 - **cargo deny** covers the new apps on both gate paths (ADR-0001): `deny.toml`'s `exclude`
   gains `viewer` and `viewer-core`, so that `deny_excludes_exactly_the_apps`
   (`xtask/tests/workflows.rs`) holds; `xtask/BUILD.bazel` gives that test the apps' manifests
@@ -161,19 +167,22 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   one is less to keep. Renaming the file for all gpui apps would edit
   `xtask/tests/workflows.rs`, which `rustdoc-gate` and `determinism-matrix` own, so it waits for
   an issue after them.
-- **`.github/CODEOWNERS`** gains `/apps/viewer/tests/golden/ @cxkoda` and
-  `/apps/viewer-core/tests/golden/ @cxkoda` (ADR-20261217-0002, point 5), and
+- **`.github/CODEOWNERS`** gains `/apps/viewer/tests/golden/`, `/apps/viewer/tests/golden.rs`,
+  `/apps/viewer-core/tests/golden/` and `/apps/viewer-core/tests/golden.rs`, each for
+  `@cxkoda` (ADR-20261217-0002, point 5), and
   `xtask/src/pull_request.rs`'s `real_codeowners_protects_the_documented_paths` gains a file
   in each, so that a lost line fails a test.
+- **`bazel/README.md`** stays true: `//:deny_apps` checks all three apps, `viewer`'s tests get
+  the pinned driver and fonts too, and the dylint line and section leave out
+  `-//apps/taskui/... -//apps/viewer/...`.
 - **`xtask/tests/crate_graph.rs`** gains `no_app_depends_on_solver`, in the shape of
   `taskui_does_not_depend_on_xtask`: no app under `apps/` reaches `solver`, directly or through
   another crate. It passes today, so its twin `an_app_that_reaches_solver_is_found` checks the
   same walk on planted metadata, as `an_app_that_reaches_xtask_is_found` backs the xtask check.
 
 Protected: everything but `apps/viewer*/src`, the package BUILD files and the two done tasks'
-`tasks.json` files: the manifests,
-`Cargo.lock`, `MODULE.bazel` and its lock, `deny.toml`, the root `BUILD.bazel`, `bazel/`,
-`xtask/` and `.github/`. List them in the PR.
+`tasks.json` files: the manifests, `Cargo.lock`, `MODULE.bazel` and its lock, `deny.toml`, the
+root `BUILD.bazel`, `bazel/` (its README included), `xtask/` and `.github/`. List them in the PR.
 
 ### plot-scene
 
@@ -275,9 +284,10 @@ solver.
 The profile view: a time slider over the output times, several runs overlaid, each drawn as
 steps, one legend entry per run. It adds the first golden PNG, on Linux with lavapipe only, with a
 tolerance: the render tests are compiled out on macOS, as taskui's are, so macOS keeps no
-golden images. The comparison is the integration test `apps/viewer/tests/golden/main.rs`, the
-images and the tolerance sit beside it, and the scaffold's Bazel model gives them to the test
-as data. All of it is code-owned, so the task waits for the code owner.
+golden images. The comparison and its tolerance are the integration test
+`apps/viewer/tests/golden.rs`, the image is in `apps/viewer/tests/golden/`, and
+`apps/viewer/BUILD.bazel`'s `data` gains the image. All but the BUILD line is code-owned, so
+the task waits for the code owner.
 
 ### reference-exact-public
 

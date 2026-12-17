@@ -23,7 +23,8 @@
         "bazel/check-full.sh",
         "xtask/tests/bazel_hermetic.rs",
         "docs/exec-plans/active/hermetic-bazel/tasks.json",
-        "docs/exec-plans/active/tracking-view/tasks.json"
+        "docs/exec-plans/active/tracking-view/tasks.json",
+        "bazel/README.md"
       ],
       "acceptance": [
         "xtask::pull_request::tests::real_codeowners_protects_the_documented_paths",
@@ -32,7 +33,7 @@
         "xtask::crate_graph::an_app_that_reaches_solver_is_found",
         "xtask::workflows::deny_excludes_exactly_the_apps",
         "xtask::bazel_hermetic::the_gui_apps_tests_get_only_the_pinned_driver_and_fonts",
-        "xtask::bazel_hermetic::a_test_directory_with_a_main_is_one_integration_test_with_its_files_as_data"
+        "xtask::bazel_hermetic::viewer_has_no_doc_example"
       ],
       "passes": false
     },
@@ -170,7 +171,8 @@
       ],
       "owner_paths": [
         "apps/viewer/src",
-        "apps/viewer/tests"
+        "apps/viewer/tests",
+        "apps/viewer/BUILD.bazel"
       ],
       "acceptance": [
         "viewer::views::profile::tests::the_slider_steps_through_the_output_times",

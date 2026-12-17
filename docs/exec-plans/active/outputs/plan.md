@@ -38,7 +38,9 @@ The viewer's plan, `docs/exec-plans/active/viewer/plan.md`, reads what this plan
   `xtask/src/determinism.rs`, and for `m0b-select` and `m0b-no-alloc`, which own
   `crates/solver/src/cli.rs` and the solver's tests.
 - `ndf-numpy-reader` and `outputs-checkpoint` may run at the same time: one owns `tools/ndf`,
-  the other `crates/ndf/src` and the solver.
+  the other the solver. `outputs-checkpoint` does not change `ndf`: it uses the API that
+  `ndf-container` leaves, so the viewer's readers (`run-model`, `producer-advection`) may run
+  beside it.
 
 ```
 rustdoc-gate ─┐
@@ -138,6 +140,11 @@ The writer and reader of ADR-20261217-0003, in `crates/ndf/src`, tested in
   Morton key (`u64`, whose 5-bit level field holds the level, ADR-0038), the data file (`u64`),
   the offset and the length. Records are read with `record_bytes` as the stride, so bytes after
   31 are skipped. Until refinement every block is at level 0, and one block has key 0.
+  `blocks` also encodes and decodes a key, which no crate does yet (`mesh` has no Morton
+  code, and no app may depend on it): ADR-0038, point 2's 19 bits per direction, interleaved,
+  of the block's lowest corner at the finest level, with x in the lowest bit of each triple,
+  above the 5-bit level field. The solver writes its blocks' keys with it, and the viewer
+  places blocks with it and `[mesh]`.
 - **`write`:** a layout (blocks in the tree's order, their variables, centrings and types, the
   count of data files) computes every record's file and offset before anything is written
   (point 5). Then the steps of point 6:
@@ -161,20 +168,21 @@ The writer and reader of ADR-20261217-0003, in `crates/ndf/src`, tested in
   and in the tree's order, each record's length, each data file's size. Another major version
   and an unknown `[requires]` feature are refused by name. A reader of one variable of one
   block makes one read.
+- **`f32`** (point 2): a variable may be stored as `f32`; it writes and reads back bitwise,
+  so that `outputs-cast` needs no change to `ndf`.
 - **`listing`:** the finished outputs of a run, `<run>/<name>/NNNNNN.ndf/`, in number order. It
   lists only names that end in `.ndf`, so never a `.partial` or `.old` directory
   (ADR-20261217-0001, point 7). It also lists the scalars files `<run>/<name>.jsonl`.
-- **The committed fixture** (ADR-20261217-0003, Enforcement): a small output that `ndf` writes
-  (two blocks in two data files, a face-centred variable, an unknown key and an unknown
-  section), committed under `crates/ndf/tests/fixtures/`, and the test
-  `the_committed_fixture_is_what_ndf_writes`, which writes it again and compares it byte for
-  byte. The fixture's `[build]` fields are fixed values that the test passes in, so it does not
-  change with every commit. `.github/CODEOWNERS` gains `/crates/ndf/tests/fixtures/ @cxkoda`,
-  so that regenerating the fixture to match new output needs the code owner
-  (ADR-20261217-0003, Enforcement), and `xtask/src/pull_request.rs`'s
-  `real_codeowners_protects_the_documented_paths` gains a file there, so that a lost line
-  fails a test. Under Bazel an integration test reads only its package's
-  `data`, so `crates/ndf/BUILD.bazel` lists the fixture's files as the tests' data.
+- **The committed fixture** (ADR-20261217-0003, Enforcement): a small output that `ndf` writes (two
+  blocks in two data files, a face-centred variable, an `f32` variable beside the `f64` ones, an
+  unknown key and an unknown section), committed under `crates/ndf/tests/fixtures/`, and the test
+  `the_committed_fixture_is_what_ndf_writes`, which writes it again and compares it byte for byte.
+  The fixture's `[build]` fields are fixed values that the test passes in, so it does not change
+  with every commit. `.github/CODEOWNERS` gains `/crates/ndf/tests/fixtures/ @cxkoda`, so that
+  regenerating the fixture to match new output needs the code owner (ADR-20261217-0003,
+  Enforcement), and `xtask/src/pull_request.rs`'s `real_codeowners_protects_the_documented_paths`
+  gains a file there, so that a lost line fails a test. Under Bazel an integration test reads only
+  its package's `data`, so `crates/ndf/BUILD.bazel` lists the fixture's files as the tests' data.
 
 The acceptance tests are those of ADR-20261217-0003's Enforcement and of points 3, 5, 6 and 7
 of ADR-20261217-0001 that need no solver.
@@ -282,7 +290,8 @@ outputs comes with the first plan that needs one") and the kind `cast`.
 
 `tools/ndf/ndf.py`, a reader that needs only numpy (ADR-0041): it reads the index with a small
 parser of the subset, checks what ADR-20261217-0003, point 7, checks, and returns each block's
-variables as arrays, with the block's level and position from its key and `[mesh]`.
+variables as arrays, with the block's level and position from its key and `[mesh]`, decoding
+the key as `ndf::blocks` does.
 
 - Its own test reads the fixture that `ndf-container` commits under `crates/ndf/tests/fixtures/`
   and checks every value against the numbers the Rust test wrote. `tools/` does not exist

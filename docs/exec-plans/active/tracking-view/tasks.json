@@ -6,7 +6,8 @@
       "depends_on": [
         "recursion-cross-crate",
         "taskui-live",
-        "viewer-scaffold"
+        "viewer-scaffold",
+        "space-time-view"
       ],
       "owner_paths": [
         "lints/rust-toolchain.toml",
@@ -18,7 +19,11 @@
         "apps/taskui/src",
         "apps/taskui/tests",
         "bazel/check.sh",
-        "bazel/check-full.sh"
+        "bazel/check-full.sh",
+        "bazel/README.md",
+        "apps/viewer/src",
+        "apps/viewer/tests",
+        "docs/exec-plans/active/viewer/tasks.json"
       ],
       "acceptance": [
         "nami_lints::ui_cases",
@@ -79,8 +84,7 @@
       "id": "taskui-agent-driver",
       "title": "taskui shot and taskui script: agents render any state, run actions, and read a text snapshot of the board",
       "depends_on": [
-        "taskui-model",
-        "viewer-scaffold"
+        "taskui-model"
       ],
       "owner_paths": [
         "apps/taskui/src",
