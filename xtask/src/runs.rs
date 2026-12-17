@@ -419,11 +419,15 @@ pub const fn exit_status(overall: Verdict) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::{
         CheckRun, Fetch, REQUIRED, Request, Verdict, WorkflowRun, check_run_from_json, execute,
-        exit_status, latest, parse_request, report, resolve_head, verdict, workflow_run_from_json,
+        exit_status, latest, parse_request, report, reporters, resolve_head, verdict,
+        workflow_run_from_json,
     };
     use crate::issue::github::parse_lines;
+    use crate::workspace_root;
 
     const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -711,5 +715,101 @@ mod tests {
         let broken = |_: &str| -> Result<String, String> { Ok("{\"id\": 1}\n".to_owned()) };
         let broken_checks = Fetch { check_runs: &broken, ..by_head };
         assert!(execute(&["latest", "--head", HEAD], &broken_checks).is_err());
+    }
+
+    /// The names of the jobs of the workflow `text`: the `name:` of each job under `jobs:`,
+    /// a folded (`>-`) name joined into one line, or the job's key where it names none.
+    fn job_names(text: &str) -> Vec<String> {
+        let section = text.split_once("\njobs:\n").expect("the workflow has a `jobs:` section").1;
+        let lines: Vec<&str> =
+            section.lines().take_while(|line| line.is_empty() || line.starts_with(' ')).collect();
+        let mut names: Vec<String> = Vec::new();
+        for (start, line) in lines.iter().enumerate() {
+            let Some(job) = job_key(line) else { continue };
+            let body: Vec<&str> = lines
+                .iter()
+                .skip(start + 1)
+                .take_while(|next| job_key(next).is_none())
+                .copied()
+                .collect();
+            names.push(job_name(&body).unwrap_or_else(|| job.to_owned()));
+        }
+        assert!(!names.is_empty(), "the workflow has jobs");
+        names
+    }
+
+    /// The job that `line` starts, if it is a job's key under `jobs:`.
+    fn job_key(line: &str) -> Option<&str> {
+        let key = line.strip_prefix("  ")?.strip_suffix(':')?;
+        (!key.starts_with([' ', '#'])).then_some(key)
+    }
+
+    /// The `name:` among a job's `body` lines, a folded (`>-`) one joined into one line.
+    fn job_name(body: &[&str]) -> Option<String> {
+        let start = body.iter().position(|line| line.starts_with("    name: "))?;
+        let value = body.get(start)?.trim_start_matches("    name: ");
+        if value != ">-" {
+            return Some(value.to_owned());
+        }
+        let folded: Vec<&str> = body
+            .iter()
+            .skip(start + 1)
+            .take_while(|line| line.starts_with("      "))
+            .map(|line| line.trim())
+            .collect();
+        assert!(!folded.is_empty(), "a folded name has a line");
+        Some(folded.join(" "))
+    }
+
+    // Goal: `REQUIRED` is the ruleset's list of required checks, as the setup runbook writes it.
+    #[test]
+    fn required_checks_are_the_runbooks() {
+        let path = workspace_root().join("docs/operations/github-setup.md");
+        let runbook = fs::read_to_string(&path).expect("the setup runbook is readable");
+        let row = runbook
+            .lines()
+            .find_map(|line| line.strip_prefix("| Required status checks | "))
+            .expect("the runbook has a `Required status checks` row");
+        let listed = row.split_once(';').expect("the row lists the checks before a `;`").0;
+        let checks: Vec<&str> = listed.split(", ").map(|check| check.trim_matches('`')).collect();
+        assert_eq!(checks, REQUIRED, "REQUIRED copies the runbook's row");
+    }
+
+    /// Whether the job name `name` is `check`, or an expression that holds `'check'` as one of
+    /// the names it can evaluate to.
+    fn names_check(name: &str, check: &str) -> bool {
+        assert!(!check.is_empty(), "a check has a name");
+        name == check || (name.starts_with("${{") && name.contains(&format!("'{check}'")))
+    }
+
+    // Goal: each workflow that `reporters` names for a required check defines a job of that
+    // name, plainly or as an expression that can evaluate to it (ratchet-review.yml's).
+    #[test]
+    fn reporters_define_a_job_of_the_check() {
+        let root = workspace_root();
+        for check in REQUIRED {
+            let files = reporters(check);
+            assert!(!files.is_empty(), "{check} has a reporter");
+            for file in files {
+                let text = fs::read_to_string(root.join(file)).expect("a reporter exists");
+                let names = job_names(&text);
+                let defines = names.iter().any(|name| names_check(name, check));
+                assert!(defines, "{file} defines no job named {check}: {names:?}");
+            }
+        }
+    }
+
+    // Goal: `job_names` reads plain, folded and missing names, and stops at the next section.
+    #[test]
+    fn job_names_reads_each_form() {
+        let text = concat!(
+            "name: w\njobs:\n  plain:\n    name: gate\n    steps: []\n",
+            "  # a comment\n  folded:\n    name: >-\n      ${{ a && 'ratchet'\n",
+            "      || 'b' }}\n    runs-on: x\n  bare:\n    runs-on: x\non: push\n",
+            "  late:\n    name: no\n",
+        );
+        let names = job_names(text);
+        assert_eq!(names, ["gate", "${{ a && 'ratchet' || 'b' }}", "bare"], "{names:?}");
+        assert!(!names.contains(&"no".to_owned()), "a later section holds no jobs");
     }
 }
