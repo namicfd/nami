@@ -4,7 +4,6 @@
       "id": "viewer-scaffold",
       "title": "The apps viewer and viewer-core: manifests, BUILD files, module lists, the dylint skip, the macOS job and the code-owned expectations",
       "depends_on": [
-        "m1-reference-exact",
         "ndf-crate"
       ],
       "owner_paths": [
@@ -28,7 +27,7 @@
         "docs/exec-plans/active/hermetic-bazel/tasks.json",
         "docs/exec-plans/active/tracking-view/tasks.json",
         "bazel/README.md",
-        "docs/design"
+        "docs/design/YYYYMMDD-HHMM-golden-comparison-beside-its-images.md"
       ],
       "acceptance": [
         "xtask::pull_request::tests::real_codeowners_protects_the_documented_paths",
@@ -66,7 +65,8 @@
       "id": "heatmap",
       "title": "Constant colormap tables, raster images of a 2D array, and rasters embedded in SVG as PNG",
       "depends_on": [
-        "plot-scene"
+        "plot-scene",
+        "rustdoc-gate"
       ],
       "owner_paths": [
         "apps/viewer-core/src/colormap.rs",
@@ -86,14 +86,13 @@
       "id": "viewer-headless",
       "title": "The viewer renders headlessly: its text system under a kernel-indirection exception that a policy ADR proposes, and the macOS render step",
       "depends_on": [
-        "viewer-scaffold",
-        "rustdoc-gate"
+        "viewer-scaffold"
       ],
       "owner_paths": [
         "apps/viewer/src/headless.rs",
         "apps/viewer/src/main.rs",
         "xtask/src/tidy/rust_source.rs",
-        "docs/design",
+        "docs/design/YYYYMMDD-HHMM-viewer-text-system-indirection.md",
         ".github/workflows/taskui.yml"
       ],
       "acceptance": [
@@ -127,7 +126,8 @@
       "id": "scalars-view",
       "title": "Scalars over time: drift of the totals, the time step and the activation counts, from a JSON Lines file",
       "depends_on": [
-        "viewer-shell"
+        "profile-view",
+        "rustdoc-gate"
       ],
       "owner_paths": [
         "apps/viewer-core/src/scalars.rs",
@@ -174,7 +174,7 @@
       "title": "Profiles with a time slider, overlaid runs drawn as steps",
       "depends_on": [
         "test-binaries",
-        "scalars-view",
+        "viewer-shell",
         "run-model"
       ],
       "owner_paths": [
@@ -235,6 +235,7 @@
       "title": "Differences against a producer or another run, with L1, L2 and L-infinity norms, only at times both sides have",
       "depends_on": [
         "profile-view",
+        "scalars-view",
         "producer-advection"
       ],
       "owner_paths": [

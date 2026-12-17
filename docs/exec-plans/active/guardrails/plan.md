@@ -57,8 +57,8 @@ the chain sit inside that line instead, before `rustdoc-gate`: M0's `m0-style-gu
   `xtask/tests/workflows.rs`, and `alloc-after-init` owns `crates/solver/Cargo.toml`, inside the
   gate's `crates`. Since 2026-12-05 M0 no longer waits for `rustdoc-gate`; instead
   `rustdoc-gate` waits for M0's code tasks (the strict-rust and m0-advection plans say why).
-  Its `determinism-matrix` waits for `determinism-hash` and, for `workflows.rs`, for
-  `rustdoc-gate`.
+  Its `determinism-matrix` waits for `determinism-hash`, and since 2026-12-17 `rustdoc-gate`
+  waits for it, for `workflows.rs`, instead of it for the gate (the strict-rust plan says why).
 - **Reordered on 2026-12-07.** `m0-style-guide`, `determinism-hash` and `alloc-after-init`
   stood at the end of the chain, after `tier-tag`, for shared files only: no task there needs
   another's mechanism. Hashing the output needs only `m0-cli`, not the allocation test, and

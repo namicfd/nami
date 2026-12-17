@@ -36,7 +36,7 @@
         "crates/reference/src/checks.rs",
         "crates/reference/src/checks",
         "crates/reference/src/thresholds.rs",
-        "docs/design"
+        "docs/design/YYYYMMDD-HHMM-measured-order-one-ceilings.md"
       ],
       "acceptance": [
         "reference::burgers::tests::the_riemann_solution_matches_the_published_formulas",
@@ -132,7 +132,7 @@
     {
       "id": "m1-example",
       "title": "The example problem burgers, and the determinism hash's canonical problems for Burgers and the exact solver",
-      "depends_on": ["m1-combinations", "determinism-matrix"],
+      "depends_on": ["m1-combinations", "determinism-matrix", "outputs-checkpoint"],
       "owner_paths": [
         "crates/solver/examples/burgers.rs",
         "crates/solver/src/lib.rs",

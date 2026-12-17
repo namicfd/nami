@@ -3,9 +3,7 @@
     {
       "id": "ndf-crate",
       "title": "The crate ndf, holding the TOML-subset reader that moves out of solver::config",
-      "depends_on": [
-        "rustdoc-gate"
-      ],
+      "depends_on": [],
       "owner_paths": [
         "crates/ndf",
         "crates/solver/src/config.rs",
@@ -34,9 +32,7 @@
     {
       "id": "test-binaries",
       "title": "tidy allows the ndf fixture's binary files and the apps' golden PNGs, and nothing else",
-      "depends_on": [
-        "rustdoc-gate"
-      ],
+      "depends_on": [],
       "owner_paths": [
         "xtask/src/tidy/workspace.rs"
       ],
@@ -92,7 +88,6 @@
       "depends_on": [
         "m1-signed-speeds",
         "m1-combinations",
-        "m1-example",
         "ndf-container",
         "m0b-select",
         "m0b-no-alloc",
@@ -129,7 +124,8 @@
       "id": "outputs-cast",
       "title": "The outputs extension point's interface (ADR-0037) and the kind cast",
       "depends_on": [
-        "outputs-checkpoint"
+        "outputs-checkpoint",
+        "m1-example"
       ],
       "owner_paths": [
         "crates/solver/src",

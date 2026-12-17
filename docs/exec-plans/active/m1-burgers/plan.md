@@ -244,31 +244,58 @@ only with the maintainer's approval (`crates/reference/` is protected).
 ```
 m1-reference-contract ── m1-reference-exact ── m1-reference-rows
 m0b-select ── m1-signed-speeds ── m1-burgers
-m1-reference-rows, m1-burgers, m0b-no-alloc ── m1-combinations ── rustdoc-gate
-m1-combinations, determinism-matrix ── m1-example
+m1-reference-rows, m1-burgers, m0b-no-alloc ── m1-combinations
+m1-signed-speeds, m1-combinations, determinism-matrix ── outputs-checkpoint (outputs plan)
+m1-combinations, determinism-matrix, outputs-checkpoint ── m1-example ── rustdoc-gate
 ```
 
-- **M1 goes before `rustdoc-gate`** (decision 6). That task of the strict-rust plan owns all of
-  `crates`, so tidy's `task-owner-paths` rule needs every M1 task ordered before or after it.
-  M1 first keeps the precedent that strict-rust's plan records for M0 ("Where the plans share a
-  path, M0 goes first", 2026-12-05), which the M0b plan extended to M0b.
+- **M1 goes before `rustdoc-gate`** (decision 6), all of it since 12-17. That task of the
+  strict-rust plan owns all of `crates`, so tidy's `task-owner-paths` rule needs every M1 task
+  ordered before or after it. M1 first keeps the precedent that strict-rust's plan records for
+  M0 ("Where the plans share a path, M0 goes first", 2026-12-05), which the M0b plan extended
+  to M0b.
 - **The `tasks.json` files hold that order** in four dependencies:
-  - `rustdoc-gate`, in strict-rust's `tasks.json`, also depends on `m1-combinations`;
+  - `rustdoc-gate`, in strict-rust's `tasks.json`, also depends on `m1-example` (on
+    `m1-combinations` until 12-17);
   - `m1-reference-contract` depends on nothing;
   - `m1-signed-speeds` depends on `m0b-select`, which owns `restart.rs` too;
   - `m1-combinations` also depends on `m0b-no-alloc`, which owns `no_alloc_after_init.rs` too.
 - **M1's references can start at once,** and its kernels once M0b's `m0b-select` merges.
-  `m1-example` stays after `determinism-matrix`, which comes after `rustdoc-gate`; making
-  `rustdoc-gate` wait for `m1-example` would be a cycle. The cost is that every open task
-  behind `rustdoc-gate` waits for M1 up to `m1-combinations`:
-  - strict-rust: `markdown-title`, `retag-style-guide`, `review-tag-ratchet` and
-    `determinism-matrix`;
+  Until 12-17 `m1-example` came after `rustdoc-gate`, through `determinism-matrix`. Now
+  `determinism-matrix` waits for nothing open and `rustdoc-gate` waits for it, so
+  `rustdoc-gate` can wait for `m1-example` without a cycle. The cost is that every open task
+  behind `rustdoc-gate` waits for all of M1, and for the outputs plan and the viewer's chain to
+  its profile view:
+  - strict-rust: `markdown-title`, `retag-style-guide` and `review-tag-ratchet`;
   - guardrails, through `review-tag-ratchet`: `usize-alias`, `recursion-cross-crate`,
     `glossary`, `tier-tag` and `floor-activation-count`;
   - tracking-view: `taskui-model`, `taskui-agent-driver`, `taskui-board` and `taskui-live`,
-    and `lints-nightly-port`, through `recursion-cross-crate` and `taskui-live`.
+    and `lints-nightly-port`, through `recursion-cross-crate` and `taskui-live`;
+  - viewer: `heatmap`, `scalars-view`, `reference-exact-public` and `producer-advection`, and
+    the views after them.
 - **`m1-example` also waits for `determinism-matrix`,** which owns `xtask/src/determinism.rs`
-  too and waits for `rustdoc-gate`.
+  too, and for the outputs plan's `outputs-checkpoint`, which owns it as well (below).
+- **The viewer runs next to M1, and M1 never waits for the viewer** (Dave's 12-17 rulings). No
+  task on the viewer's way to its profile view waits for an M1 task, and no M1 task waits for a
+  viewer task (viewer plan, Order):
+  - `m1-reference-exact` owns only its fallback's policy ADR in `docs/design`, not all of it,
+    so `viewer-scaffold` no longer waits for it. The ADR's ID is the minute that
+    `cargo xtask adr new` gives it, so the owner path holds `YYYYMMDD-HHMM` in its place:
+    `docs/design/YYYYMMDD-HHMM-measured-order-one-ceilings.md`. If the task takes the
+    fallback, its PR writes the real file name there, and `cargo xtask task check-pr` warns
+    about that PR's ADR file and its edit to `tasks.json`, as expected (viewer plan, Order).
+  - `rustdoc-gate` waits for the outputs plan's `ndf-crate`, `test-binaries` and
+    `ndf-container` and the viewer plan's chain up to `profile-view`, instead of they for it,
+    and for `m1-example` and the outputs plan's `outputs-cast`. No M1 task waits for it.
+  - **`outputs-checkpoint` (outputs plan) comes before `m1-example`,** so that the example
+    `burgers` writes `.ndf` from its first run and M1's runs show in the profile view during
+    M1. It waits for `m1-signed-speeds` and `m1-combinations`, which own solver files it
+    rewrites, and `m1-example` waits for it: the ruling accepts that serialisation. Through it
+    `m1-example` waits for the outputs plan's `ndf-crate`, `test-binaries` and
+    `ndf-container`, none of them a viewer task. `outputs-cast` comes after `m1-example`.
+  - `ndf-crate` owns `crates/solver/src/config.rs` and the solver's `Cargo.toml` and
+    `BUILD.bazel`, which no M1 task owns. It is ready first, so it needs no dependency
+    (outputs plan, Order).
 - Two lines run in parallel: the references, in series because they share `reference`'s files
   and each builds on the one before, and the kernels.
 
@@ -279,7 +306,7 @@ Acceptance tests are named `<crate>::<module or test file>::<test>`.
 | Task | Protected paths | `changes-results` |
 |---|---|---|
 | `m1-reference-contract` | `crates/reference/` | no |
-| `m1-reference-exact` | `crates/reference/`; `docs/design/` only under decision 4's fallback | no |
+| `m1-reference-exact` | `crates/reference/`; under the fallback, its ADR in `docs/design/` | no |
 | `m1-reference-rows` | `crates/reference/` | no |
 | `m1-signed-speeds` | none | no: exact bounds pass the new checks, and no flux changes |
 | `m1-burgers` | none | no |
@@ -350,7 +377,8 @@ against them (The references).
   code owner's review: each donor-cell row's ceiling is measured instead, 1.5 times the error of
   `reference`'s donor-cell control with that row's flux, recorded and re-measured as
   ADR-20261215-2128's rules 1 and 4 ask, and the PR adds a policy ADR
-  (`cargo xtask adr new --policy`) that extends ADR-20261215-2128 to order 1. Twice the
+  (`cargo xtask adr new --policy measured-order-one-ceilings`) that extends ADR-20261215-2128
+  to order 1, and writes its file name into the task's `owner_paths` (Order). Twice the
   dissipation must still fail the ceiling.
 - **Positive controls,** written in `reference` independently of `kernels`: donor cell with LLF,
   HLLE and Godunov under forward Euler, and PLM with each limiter and each of the three fluxes
@@ -458,7 +486,8 @@ Tests compare bits:
     turn, or that adds an unknown one, is refused with a configuration error that names the
     key, and writes nothing;
   - two configurations of the smooth profile that differ only in their `scheme.*` keys run the
-    two combinations they name, as the outputs' `combination` header line records;
+    two combinations they name, as the `combination` that their outputs' `.ndf` index records
+    (ADR-20261217-0003; `outputs-checkpoint` comes first, Order);
   - the smooth canonical problem's configuration, which is one of `reference`'s smooth runs (its
     c, b, cells, Courant number and end time), reaches the exact solution: its last output
     passes its combination's row's error ceiling, which `m1-reference-exact` makes public on
@@ -483,7 +512,7 @@ Tests compare bits:
   command the run builds names that example and that `crates/solver/examples/<name>.rs` exists.
   The hashes pin the bits, not their meaning: the tests of `burgers_example.rs` above check the
   last output of each of the three against `reference`, on copies of their configurations.
-  Their earlier outputs and their diagnostics are hashed, and checked by nothing else.
+  Their earlier outputs and their scalars files are hashed, and checked by nothing else.
 
 ## Decisions
 
@@ -534,7 +563,8 @@ draft's recommendation.
 6. **Order: M1 goes before `rustdoc-gate`,** keeping the precedent that the milestone goes first
    where plans share a path (Order). M1's three references, the longest line and the one that
    waits for the code owner's reviews, can then start while M0b finishes, and its kernels after
-   `m0b-select`. The fourteen open tasks of Order's list wait for M1 up to `m1-combinations`.
+   `m0b-select`. The open tasks of Order's list wait for M1: up to `m1-combinations` until
+   12-17, and since then for all of it, `m1-example` included (Dave's rulings, Order).
    Order lists the four dependencies that hold it, one of them in strict-rust's `tasks.json`.
    Not taken: M1 after `rustdoc-gate`, which changes no other plan but starts
    no M1 task until M0b's last tasks and `rustdoc-gate` have merged.
