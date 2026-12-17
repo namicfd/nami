@@ -15,7 +15,8 @@
 //!   each with its properties;
 //! - [`checks`]: the generic checks that the declared properties select, from the invariants and
 //!   the symmetry and determinism tiers of ADR-0007, which compare a scheme's runs with each other
-//!   and with the problem's data, each written once for both systems where both share it;
+//!   and with the problem's data, each check that both systems share but the wave-speed bound
+//!   written once for both;
 //! - [`advection`]: the exact cell averages of linear advection, and its checks: moved correctly,
 //!   the observed order, the error ceiling and the periodic check compare with the exact averages,
 //!   and translation invariance compares two runs.

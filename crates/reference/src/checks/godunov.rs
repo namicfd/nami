@@ -2,17 +2,19 @@
 //! variants that each break one thing (the M1 plan, `m1-reference-contract`, Controls).
 //!
 //! [`Godunov`] is donor cell with the flux of the exact solution of each face's Riemann problem
-//! and forward Euler, written here from that solution (FVM §11.1–11.2), independently of
-//! `kernels`. For f(u) = ½u², convex with its minimum at 0, the exact flux is the least f over
-//! [`u_L`, `u_R`] where `u_L` ≤ `u_R` (a rarefaction, whose fan's sonic point gives 0 where it
-//! straddles u = 0), and the larger of f(`u_L`) and f(`u_R`) where `u_L` > `u_R` (a shock, whose
-//! speed ½ (`u_L` + `u_R`) has the sign of |`u_L`| − |`u_R`|). It is written so that F(`u_L`,
-//! `u_R`) = F(−`u_R`, −`u_L`) bit for bit, as Burgers' mirror needs. Each step is ν Δx / max |ū| of
-//! the state it starts from, the last shortened to end exactly at the time asked for. Godunov's
-//! method is monotone at ν ≤ 1, since the exact flux is non-decreasing in `u_L` and non-increasing
-//! in `u_R` with derivatives at most max |ū| in magnitude, so it is TVD and decays every convex
-//! entropy (Crandall and Majda 1980). One [`Defect`], chosen by a marker type, makes it a bad
-//! scheme that one check exists to catch.
+//! and forward Euler, written here from that solution (FVM ch. 11, and § 12.1–12.2 for
+//! Godunov's method), independently of `kernels`. For f(u) = ½u², convex with its minimum at 0, the
+//! exact flux is the least f over [`u_L`, `u_R`] where `u_L` ≤ `u_R` (a rarefaction, whose fan's
+//! sonic point gives 0 where it straddles u = 0), and the larger of f(`u_L`) and f(`u_R`) where
+//! `u_L` > `u_R` (a shock, whose speed ½ (`u_L` + `u_R`) has the sign of |`u_L`| − |`u_R`|). It is
+//! written so that F(`u_L`, `u_R`) = F(−`u_R`, −`u_L`) bit for bit, as Burgers' mirror needs. Each
+//! step is ν Δx / max |ū| of the state it starts from, the last shortened to end exactly at the
+//! time asked for. Godunov's method is monotone at ν ≤ 1. The exact flux is non-decreasing in `u_L`
+//! and non-increasing in `u_R`, and depends on `u_L` only where `u_L` > 0 and on `u_R` only where
+//! `u_R` < 0, with derivative `u_L` or `u_R` where it does. So ūᵢ enters the flux of at most one of
+//! its cell's two faces, with weight Δt |ūᵢ| / Δx ≤ ν in the new average. So the method is TVD and
+//! decays every convex entropy (Crandall and Majda 1980). One [`Defect`], chosen by a marker type,
+//! makes it a bad scheme that one check exists to catch.
 
 use core::marker::PhantomData;
 

@@ -1,10 +1,12 @@
 //! The two contracts as the shared checks drive them (ADR-0042, point 1: one contract per
 //! equation system).
 //!
-//! Every generic check that applies to both systems is written once, over [`Contract`]: finite
-//! first, conservation, determinism, mirror symmetry, rotation, the maximum principle and the
-//! total variation. A contract says how a check sets up the runs of an initial resolution, what
-//! the mirror image of a problem is, and how a scheme is run to a time and read back:
+//! Every generic check that both systems select but the wave-speed bound is written once, over
+//! [`Contract`]: finite first, conservation, determinism, mirror symmetry, rotation, the maximum
+//! principle and the total variation. The wave-speed bound is written for each system
+//! (`super::invariants`, `super::burgers`), since Burgers' is checked in every step. A contract
+//! says how a check sets up the runs of an initial resolution, what the mirror image of a problem
+//! is, and how a scheme is run to a time and read back:
 //!
 //! - [`Advected`] wraps a [`Scheme`] for linear advection, which advances to a time in one call;
 //! - [`Stepped`] wraps a [`BurgersScheme`], which the check steps one step at a time, reading the
@@ -24,8 +26,9 @@ use crate::contract::{
 };
 use crate::thresholds::COURANT_NUMBER;
 
-/// The most steps a Burgers run may take: far above the ⌈t N max |ū⁰| / ν⌉ steps of any
-/// reference run, 143 at t = 1/4, N = 256 and max |ū⁰| = 2.
+/// The most steps a Burgers run may take: far above the ⌈t N max |ū⁰| / ν⌉ steps that a run
+/// takes while max |ū| does not grow, such as 143 at t = 1/4, N = 128, max |ū⁰| = 2 and
+/// ν = 0.45.
 pub(crate) const STEP_LIMIT: u32 = 1 << 20;
 
 /// A system's contract as the shared checks drive it: the runs a check sets up, and a scheme

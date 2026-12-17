@@ -11,9 +11,10 @@
 //! [0, 1) with N cells, Δx = 1/N, speed |a| = 1 of either sign, the smooth profile
 //! u₀(x) = 16 x² (1 − x)² and square pulses. The `*_BURGERS*` margins and
 //! [`STEP_RULE_ROUNDING`] serve M1's runs of Burgers' equation ∂u/∂t + ∂(½u²)/∂x = 0 on the
-//! same grid, whose time step ν Δx / max |ū| follows the state (the M1 plan, Checks). Their
-//! derivations count the roundings of each of the three Burgers fluxes, LLF, HLLE and the exact
-//! solver, and keep the largest, so each margin holds for every Burgers row of its method.
+//! same grid, whose time step ν Δx / max |ū| follows the state (the M1 plan, Checks). The
+//! conservation and overshoot margins bound the range of each of the three Burgers fluxes, LLF,
+//! HLLE and the exact solver, and the overshoot margins count the roundings of each and keep the
+//! largest, so none of them depends on the flux a row uses.
 //!
 //! Notation: ε is `f64::EPSILON` (2⁻⁵²) and u = ε/2 is the unit round-off, the largest relative
 //! error of one rounding. ν is the Courant number, t the end time. FVM is R. J. `LeVeque`'s
@@ -459,9 +460,21 @@ pub const CONSERVATION_CONSTANT_BURGERS_PLM_STAGE: f64 = 7.5;
 /// The total-variation and entropy checks use the same per-cell bound (`crate::checks`).
 ///
 /// Derived like [`OVERSHOOT_CONSTANT`], at the reference runs' [`COURANT_NUMBER`]. In exact
-/// arithmetic a donor-cell step with a monotone flux is a monotone function of ūᵢ₋₁, ūᵢ and
-/// ūᵢ₊₁ that maps a constant to itself, so it lies within their range. The computed average
-/// differs from it, in units of u M with M = max |ū|, by:
+/// arithmetic each of the three fluxes puts a donor-cell step in Harten's incremental form
+/// ūᵢ + Cᵢ₊½ (ūᵢ₊₁ − ūᵢ) − Dᵢ₋½ (ūᵢ − ūᵢ₋₁), with λ = Δt / Δx = ν / M,
+/// Cᵢ₊½ = λ (fᵢ − Fᵢ₊½) / (ūᵢ₊₁ − ūᵢ) and Dᵢ₋½ = λ (fᵢ − Fᵢ₋½) / (ūᵢ − ūᵢ₋₁), both in [0, ν]:
+///
+/// - LLF's are ½ λ (s − a) and ½ λ (s + a), with a = ½ (`u_L` + `u_R`) and |a| ≤ s ≤ M;
+/// - HLLE's are −λ b⁻ (b⁺ − a) / W and λ b⁺ (a − b⁻) / W, with b⁻ ≤ a ≤ b⁺ and |b⁻|, b⁺ ≤ M;
+/// - the exact flux is f(u*) for a u* between the face states: the least f between them at a
+///   rarefaction, `u_L` ≤ `u_R`, and the largest at a shock, `u_L` > `u_R`, which gives both
+///   coefficients their sign; and |f(u*) − f(`u_L`)| and |f(u*) − f(`u_R`)| are at most M |`u_R` −
+///   `u_L`|.
+///
+/// So at ν ≤ ½, Cᵢ₊½ + Dᵢ₋½ ≤ 1 and the new average is a convex combination of ūᵢ₋₁, ūᵢ and
+/// ūᵢ₊₁, within their range. Whether the step is also monotone at a row's ν, as the entropy
+/// check needs, is the row's own claim (the M1 plan, Courant limits). The computed average
+/// differs from the exact step's, in units of u M with M = max |ū|, by:
 ///
 /// - the rounding of the new average, 1;
 /// - the k = 4 roundings of δᵢ, with |δᵢ| ≤ 2ν M ([`CONSERVATION_CONSTANT_BURGERS`]): 2kν;
@@ -487,7 +500,8 @@ pub const CONSERVATION_CONSTANT_BURGERS_PLM_STAGE: f64 = 7.5;
 ///     - The textbook form (b⁺ `f_L` − b⁻ `f_R` + b⁺ b⁻ (`u_R` − `u_L`)) / W rounds less: at a
 ///       shock 3u (p²+q²) plus 3u pq, at most 9 u M², and at a rarefaction 6u pq.
 ///
-/// A monotone step does not amplify an earlier excursion, so the excursions of the steps add:
+/// A step that is such a convex combination does not amplify an earlier excursion, so the
+/// excursions of the steps add:
 /// η ≤ (1 + 2(k + j)ν)/2 · ε · M · steps, counting the flux that rounds most, HLLE's: with
 /// k + j = 15, 7.25 at ν = 0.45. 9 allows k + j = 18 (8.6), three roundings more than counted,
 /// not 19 (9.05).
@@ -496,9 +510,11 @@ pub const OVERSHOOT_CONSTANT_BURGERS: f64 = 9.0;
 /// The maximum principle's round-off margin per stage of PLM with an SSP Runge–Kutta integrator
 /// for Burgers' equation, as [`OVERSHOOT_CONSTANT_PLM_STAGE`] is for advection.
 ///
-/// Derived like [`OVERSHOOT_CONSTANT_PLM_STAGE`], at ν ≤ ½. In exact arithmetic a stage whose
-/// slopes lie in Sweby's region and whose fluxes are monotone is TVD at ν ≤ ½, a convex
-/// combination of each average and its neighbours. What one stage adds, in units of u M:
+/// Derived like [`OVERSHOOT_CONSTANT_PLM_STAGE`], for a row whose stage, in exact arithmetic, is
+/// a convex combination of each average and its neighbours at the row's Courant number, as its
+/// TVD claim says. Each row derives that limit for its flux (the M1 plan, Courant limits), and
+/// it may come out below M0b's ½ for PLM. The count is taken at ν = ½ and grows with ν, so it
+/// holds at any limit up to ½. What one stage adds, in units of u M:
 ///
 /// - the combination of the registers, 4, and the rounding of the new average, 1;
 /// - the k = 4 roundings of δᵢ, with |δᵢ| ≤ 2ν M ([`CONSERVATION_CONSTANT_BURGERS_PLM_STAGE`]):
@@ -531,10 +547,10 @@ pub const OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE: f64 = 18.0;
 /// N max |ū| is exact, N being a power of two (`crate::checks::Case`), so the check's τ rounds
 /// once, u τ. A correct scheme computes its step with up to 4u τ, as [`STEP_COUNT_ROUNDING`]
 /// allows; its clock rounds once when it adds the step, u t; and the check's difference of the
-/// two times once more, u τ to first order. In all 6u τ + u t = 3ε τ + ½ ε t, within 4ε (τ + t),
-/// which leaves two roundings of the step to spare, 8u τ. A step 1/9 shorter or twice longer
-/// than τ, as the self-tests' flawed schemes take, is more than 10¹¹ times further off than
-/// that, even at their shortest τ, N = 128 and max |ū| = 2, against t = ¼.
+/// two times once more, u τ to first order. In all 6u τ + u t = 3ε τ + ½ ε t, within
+/// 4ε (τ + t) = 8u τ + 8u t, which leaves two roundings of the step to spare. A step 1/9 shorter or
+/// twice longer than τ, as the self-tests' flawed schemes take, is more than 10¹¹ times further off
+/// than that, even at their shortest τ, N = 128 and max |ū| = 2, against t = ¼.
 pub const STEP_RULE_ROUNDING: f64 = 4.0 * f64::EPSILON;
 
 const _: () = assert!(COURANT_NUMBER < 1.0, "upwind at ν = 1 is an exact shift (COURANT_NUMBER)");
@@ -741,8 +757,9 @@ mod tests {
             let shock = 5.0 * cubes / width + 7.0 * p * q + shock_flux;
             // A transonic rarefaction, u_L = −p and u_R = q, F = −½ pq.
             let fan = 5.0 * (0.5 * p * p * q + 0.5 * p * q * q) / width + 7.0 * p * q + 0.5 * p * q;
-            // The textbook form: 4 roundings in each term of its numerator at a shock, 5 at a
-            // rarefaction, over W, and the width and the division, 2 |F|.
+            // The textbook form, over W: at a shock, whose numerator's terms have one sign, 4
+            // roundings in each term; at a rarefaction 3 in each and the final sum's 1 on the
+            // numerator, 5u pq in all; and the width and the division, 2 |F|.
             let shock_textbook = 4.0 * (cubes + p * q * width) / width + 2.0 * shock_flux;
             let fan_textbook = 5.0 * p * q + 2.0 * 0.5 * p * q;
             weighted = larger(weighted, larger(shock, fan));
@@ -764,7 +781,8 @@ mod tests {
     /// # Symmetric
     ///
     /// Swapping them gives the same result: the larger of two values does not depend on their
-    /// order, and the counts compared are positive, so none differ only in the sign of zero.
+    /// order, and the counts compared are never negative and never −0, so none differ only in
+    /// the sign of zero.
     fn larger(left: f64, right: f64) -> f64 {
         assert!(left.is_finite(), "a count is finite, not {left}");
         assert!(right.is_finite(), "a count is finite, not {right}");

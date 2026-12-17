@@ -13,8 +13,9 @@
 //! - **finite first:** every value a run produces is finite, so that no comparison passes on a NaN
 //!   (`invariants`);
 //! - **conservation,** **maximum principle,** **total variation** and **wave-speed bound**: the
-//!   invariants tier of ADR-0007 (`invariants`), the round-off margins of the first three set by
-//!   the system and the scheme's method;
+//!   invariants tier of ADR-0007 (`invariants`, and `burgers` for Burgers' wave-speed bound, which
+//!   is checked in every step), the round-off margins of the first three set by the system and the
+//!   scheme's method;
 //! - **step count** for advection (`invariants`), and the **step rule** for Burgers, whose steps
 //!   change with the state (`burgers`);
 //! - **entropy decay** for a monotone Burgers scheme (`burgers`), also of the invariants tier;
@@ -22,9 +23,9 @@
 //!   bitwise (`symmetry`). Advection's mirror image reverses the speed; Burgers' negates the data,
 //!   since −u(1 − x, t) solves Burgers' equation when u(x, t) does.
 //!
-//! Each check that both systems share is written once, over the crate-private contract trait
-//! (`contracts`), and each system has its own runner: [`run_check`] for advection,
-//! [`run_burgers_check`] for Burgers.
+//! Each check that both systems share but the wave-speed bound is written once, over the
+//! crate-private contract trait (`contracts`), and each system has its own runner: [`run_check`]
+//! for advection, [`run_burgers_check`] for Burgers.
 //!
 //! The checks that compare with an exact solution come with the system's references, and set up
 //! their own runs: moved correctly, the observed order and the error ceiling for linear
@@ -443,7 +444,9 @@ fn run_shared<C: Contract>(check: Check, cases: &[Case]) -> Result<(), Failure> 
         | Check::ErrorCeiling { .. }
         | Check::Periodic
         | Check::TranslationInvariance => {
-            unreachable!("{check} is not one of the checks {system} shares with the other system")
+            unreachable!(
+                "{check} is not one of the checks written once for both systems ({system})"
+            )
         }
     }
 }
