@@ -1155,10 +1155,10 @@ pub const RULES: &[Rule] = &[
                   `bazel/hermetic.sh`: a crate test that runs it under Bazel has an empty \
                   `PATH`, which does not stop `/usr/bin/git`.",
         detail: "Reads every file that tidy walks, other than a Rust file, that is named `*.sh` \
-                 or whose text starts with `#!`, those below `bazel/` included, since xtask's \
-                 tests run its wrappers (`xtask/tests/bazel_hermetic.rs`). Reported: the \
-                 command words of each line given by an absolute path, as `host-program` reads \
-                 a script \
+                 or `*.bash`, or whose text starts with `#!`, those below `bazel/` included, \
+                 since xtask's tests run its wrappers (`xtask/tests/bazel_hermetic.rs`). A link \
+                 that points nowhere, a FIFO or a socket is not read. Reported: the command \
+                 words of each line given by an absolute path, as `host-program` reads a script \
                  literal: the `#!` line's interpreter (`#!/usr/bin/python3`), and each line's \
                  command after any `NAME=value` words and an `exec`, without quotes around it \
                  (`GIT_TRACE=1 /usr/bin/git`, `exec \"/usr/bin/git\"`), with the command that \
@@ -1170,7 +1170,9 @@ pub const RULES: &[Rule] = &[
                  after another on its line (`cd a && /usr/bin/git`, `$(/usr/bin/git)`), a \
                  command word joined to other characters (`/usr/bin/git;`), a command after an \
                  `env` option with an argument (`env -u HOME /usr/bin/git`), and a path built \
-                 at run time (`\"$prefix/git\"`) are not seen.",
+                 at run time (`\"$prefix/git\"`) are not seen. Nor is a shell file in a \
+                 directory that the walk skips, such as `xtask/fixtures/`, where a test's own \
+                 checked-in script would go unread.",
         reference: "ADR-20261207-0215",
     },
     Rule {

@@ -2095,12 +2095,14 @@ fn xtask_command<'word>(arguments: impl Iterator<Item = &'word str>) -> String {
 /// script literal (`tokens::command_words`, `tokens::is_program_path`), unless
 /// `tokens::is_base_path` holds. A crate test may run such a file
 /// (`Command::new("/bin/sh").arg("tests/helper.sh")`) under Bazel's empty `PATH`, which does
-/// not stop `/usr/bin/git` (ADR-20261207-0215). A shell file is one named `*.sh` or whose text
-/// starts with `#!`, whose interpreter is then a command word (`#!/usr/bin/python3`), wherever
-/// it is: xtask's tests run the wrappers of `bazel/` too. Any other file yields nothing.
+/// not stop `/usr/bin/git` (ADR-20261207-0215). A shell file is one named `*.sh` or `*.bash`,
+/// or whose text starts with `#!`, whose interpreter is then a command word
+/// (`#!/usr/bin/python3`), wherever it is: xtask's tests run the wrappers of `bazel/` too. Any
+/// other file yields nothing.
 #[must_use]
 pub(super) fn shell_host_programs(path: &Path, text: &str) -> Vec<Violation> {
-    let is_named_shell = path.extension().is_some_and(|extension| extension == "sh");
+    let is_named_shell =
+        path.extension().is_some_and(|extension| extension == "sh" || extension == "bash");
     let mut violations = Vec::new();
     if !(is_named_shell || text.starts_with("#!")) {
         return violations;
@@ -3479,13 +3481,13 @@ mod tests {
 
     // A shell file is read line by line, as a script literal is: a command word that is a path
     // outside the base is reported at its line, below `bazel/` too. A file that is neither named
-    // `*.sh` nor starts with `#!` is not read. The texts here do not
-    // start with `#!`, so that `host-program` does not read them as scripts in this file; the
-    // walk test in `tidy.rs` reads a file that starts with `#!`.
+    // `*.sh` or `*.bash` nor starts with `#!` is not read. The texts here do not start with
+    // `#!`, so that `host-program` does not read them as scripts in this file; the walk test in
+    // `tidy.rs` reads a file that starts with `#!`.
     #[test]
     fn shell_files_name_host_programs() {
         let text = "set -eu\n/opt/tool/run x\n# /opt/tool/run\n/bin/echo ok\n";
-        for path in ["xtask/tests/a.sh", "bazel/a.sh"] {
+        for path in ["xtask/tests/a.sh", "bazel/a.sh", "xtask/tests/a.bash"] {
             let found = super::shell_host_programs(Path::new(path), text);
             let lines: Vec<u32> = found.iter().map(|violation| violation.line).collect();
             assert_eq!(lines, [2], "{path}: line 2, not the comment or the base");
