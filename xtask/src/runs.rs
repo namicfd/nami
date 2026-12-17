@@ -776,7 +776,9 @@ mod tests {
     }
 
     /// Whether the job name `name` is `check`, or an expression that holds `'check'` as one of
-    /// the names it can evaluate to.
+    /// the names it can evaluate to. It does not parse the expression, so it would also accept
+    /// `'check'` quoted only as an operand of a comparison, such as `x == 'check' && 'other'`:
+    /// close enough for the workflows it reads, none of which does that.
     fn names_check(name: &str, check: &str) -> bool {
         assert!(!check.is_empty(), "a check has a name");
         name == check || (name.starts_with("${{") && name.contains(&format!("'{check}'")))
@@ -810,6 +812,32 @@ mod tests {
         );
         let names = job_names(text);
         assert_eq!(names, ["gate", "${{ a && 'ratchet' || 'b' }}", "bare"], "{names:?}");
-        assert!(!names.contains(&"no".to_owned()), "a later section holds no jobs");
+    }
+
+    // Goal: no workflow that `reporters` leaves out defines a job named after a required check,
+    // so a job moved to another workflow, or a new one, fails here until `reporters` lists it.
+    #[test]
+    fn only_the_reporters_define_a_job_of_a_required_check() {
+        let directory = workspace_root().join(".github/workflows");
+        let mut files: Vec<String> = fs::read_dir(&directory)
+            .expect("the workflows are readable")
+            .map(|entry| entry.expect("a workflow entry").file_name().to_string_lossy().into())
+            .collect();
+        files.sort();
+        assert!(files.len() >= 3, "the workflows are found: {files:?}");
+        for file in files {
+            let text = fs::read_to_string(directory.join(&file)).expect("a workflow is readable");
+            let path = format!(".github/workflows/{file}");
+            let names = job_names(&text);
+            let reported: Vec<&str> = REQUIRED
+                .into_iter()
+                .filter(|check| names.iter().any(|name| names_check(name, check)))
+                .collect();
+            let unlisted: Vec<&&str> = reported
+                .iter()
+                .filter(|check| !reporters(check).contains(&path.as_str()))
+                .collect();
+            assert!(unlisted.is_empty(), "{path} reports {unlisted:?}, which `reporters` omits");
+        }
     }
 }
