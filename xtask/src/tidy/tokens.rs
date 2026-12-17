@@ -3831,7 +3831,9 @@ mod tests {
     // Goal: `callbacks-last` reads a parameter's type through the type aliases that the file
     // declares outside function bodies, by the path written from the function's module, through
     // other aliases and wrappers, in a bounded walk; an alias of no callback or of another
-    // module is none, and an alias's type names no generic of the function or alias.
+    // module is none, and an alias's type names no generic of the function, nor, through an
+    // unbound type parameter of the alias, a module's alias of that name; a bound one stands for
+    // its argument.
     #[test]
     fn callbacks_last_rule_reads_the_file_s_aliases() {
         let second = [("callbacks-last", 2)];
@@ -3864,8 +3866,10 @@ mod tests {
         let bound = "type Wrap = Box<F>;\nfn walk<F: Fn()>(visit: F, wrap: Wrap) {}";
         assert_eq!(fires(bound), second, "an alias's type names no generic of the function");
         let hold = "type Visit = fn();\ntype Hold<Visit> = Option<Visit>;\n\
-                    fn walk(visit: fn(), hold: Hold<u32>) {}";
-        assert_eq!(fires(hold), [("callbacks-last", 3)], "nor its own type parameter");
+                    fn walk(visit: fn(), hold: Hold) {}";
+        assert_eq!(fires(hold), [("callbacks-last", 3)], "nor its own unbound type parameter");
+        let held = hold.replace("hold: Hold)", "hold: Hold<fn(u32)>)");
+        assert_eq!(fires(&held), none, "a bound one stands for its argument, here a callback");
     }
 
     // Goal: `callbacks-last` reads an alias's type parameter as the type argument that the path
