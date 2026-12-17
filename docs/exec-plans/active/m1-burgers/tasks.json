@@ -50,6 +50,7 @@
         "reference::burgers::tests::a_flux_of_u_squared_fails_the_shock_position",
         "reference::burgers::tests::roe_without_an_entropy_fix_fails_the_transonic_rarefaction",
         "reference::burgers::tests::the_transonic_check_on_averages_fails_a_jump_left_in_place",
+        "reference::burgers::tests::the_error_ceiling_on_averages_fails_a_wrong_profile",
         "reference::burgers::tests::twice_the_dissipation_fails_the_error_ceiling",
         "reference::thresholds::tests::m1_constants_match_their_derivations",
         "reference::thresholds::tests::the_burgers_measured_ceilings_match_their_controls"
@@ -71,7 +72,8 @@
       "acceptance": [
         "reference::combinations::tests::the_burgers_donor_cell_rows_declare_order_one",
         "reference::combinations::tests::the_burgers_plm_rows_declare_order_two_and_tvd",
-        "reference::combinations::tests::every_m1_component_has_a_row"
+        "reference::combinations::tests::every_m1_component_has_a_row",
+        "reference::burgers::tests::every_burgers_row_holds_on_its_control"
       ],
       "passes": false
     },
@@ -144,7 +146,8 @@
       "acceptance": [
         "solver::burgers_example::a_missing_or_unknown_key_is_refused_with_its_name",
         "solver::burgers_example::run_selects_the_combination_from_the_scheme_keys",
-        "solver::burgers_example::the_transonic_problem_opens_the_rarefaction",
+        "solver::burgers_example::the_smooth_problem_meets_its_rows_error_ceiling",
+        "solver::burgers_example::the_transonic_problems_open_the_rarefaction",
         "xtask::determinism::tests::the_canonical_set_covers_every_m1_component",
         "xtask::determinism::tests::each_canonical_problem_runs_with_the_example_it_names"
       ],

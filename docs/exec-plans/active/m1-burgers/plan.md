@@ -331,9 +331,15 @@ against them (The references).
   problem's averages match a fine quadrature of the characteristic solution.
 - **The checks** of "Checks": moved correctly, the shock position, the transonic rarefaction,
   order and error ceiling. The Riemann problems get those derived checks only, with no measured
-  L1 ceiling and no rate bound (decision 5). The transonic check is also public on averages: given
-  a Riemann problem, its cells, a time and the averages a run reached, it compares them with the
-  exact averages it computes, so that `m1-example`'s test can apply it to the example's output.
+  L1 ceiling and no rate bound (decision 5). Two of them are also public on averages, so that
+  `m1-example`'s tests can apply them to the example's output: the transonic check, given one
+  of the transonic Riemann problems' runs and the averages at its end time; and the error
+  ceiling, given a Burgers row, one of the smooth problem's runs and the averages at its end
+  time. A run is one that the checks themselves make (its profile, cells, Courant number and end
+  time), since their thresholds are derived for those runs. Each compares the averages with the
+  exact ones, under the thresholds the checks already use. Tests: the public transonic check
+  fails a jump left in place, and the public error ceiling passes a control's averages at the
+  end time and fails those of a wrong c or b.
 - **The order-1 ceiling,** derived in closed form (decision 4). To leading order the
   error e of a first-order scheme obeys e_t + (u e)_x = Δx ∂x(β(u) u_x), with
   β(u) = ½(|u| − ν u²/U) and U = max |u₀|: the modified equation of upwind with forward Euler
@@ -383,12 +389,17 @@ The rows fix the names the solver uses: `Burgers` for the system and `exact` for
 solver; the rest are M0b's. `every_m1_component_has_a_row` checks the Burgers rows as
 `every_m0b_component_has_a_row` checks advection's: 21 rows, 6 uses of each limiter, 7 of each
 Riemann solver and 9 of each SSP integrator, each combination once, and donor cell exactly
-with forward Euler. Two existing tests change. `every_m0b_component_has_a_row` asserts,
-over the whole table, 14 rows, 4 uses of each limiter, 7 of HLLE, 6 of each SSP integrator and
-that every row is advection: it comes to count the advection rows only, so its numbers stay and
-its advection assertion holds. `a_combination_without_a_row_fails` uses `Burgers` as a system
-with no row: that element of its array becomes a system that no row names. The PR asks the
-code owner for `changes-tests` only if `cargo xtask test-integrity` reports these edits.
+with forward Euler. Those tests and the two on the declared orders read the table only. So
+`every_burgers_row_holds_on_its_control` runs, for each Burgers row, the positive control of
+`m1-reference-exact` with that row's scheme against every check that the row's properties
+select: a row whose TVD or monotone claim its control breaks at the runs' Courant number, as a
+wrongly derived limit would make it, fails before the solver exists. Two existing tests
+change. `every_m0b_component_has_a_row` asserts, over the whole table, 14 rows, 4 uses of each
+limiter, 7 of HLLE, 6 of each SSP integrator and that every row is advection: it comes to count
+the advection rows only, so its numbers stay and its advection assertion holds.
+`a_combination_without_a_row_fails` uses `Burgers` as a system with no row: that element of its
+array becomes a system that no row names. The PR asks the code owner for `changes-tests` only
+if `cargo xtask test-integrity` reports these edits.
 
 ### m1-signed-speeds
 
@@ -436,9 +447,10 @@ Tests compare bits:
 
 ### m1-example
 
-- `crates/solver/examples/burgers.rs` (new): the example problem `burgers`, with the smooth
-  profile and a two-state Riemann problem chosen by its own keys, and its combination chosen by
-  the `scheme.*` keys of `m0b-select`. There are no defaults: every key is spelt out.
+- `crates/solver/examples/burgers.rs` (new): the example problem `burgers`. Its own keys choose
+  the smooth profile u₀ = c + b · 16 x²(1 − x)² of The references, with c and b, or a two-state
+  Riemann problem as in The references, with u_A and u_B; the `scheme.*` keys of `m0b-select`
+  choose its combination. There are no defaults: every key is spelt out.
 - **The problem lives in the library,** in `solver::burgers` (new): its keys, its profiles and
   its initial averages, as a `Problem`. The example's `main` only hands it to `cli::main`. A
   test cannot import an example, and `#[path]` is forbidden (ADR-20261202-1021), so this is how
@@ -449,21 +461,32 @@ Tests compare bits:
   - a configuration that lacks one of its keys, each `scheme.*` key and each problem key in
     turn, or that adds an unknown one, is refused with a configuration error that names the
     key, and writes nothing;
-  - two configurations that differ only in their `scheme.*` keys run the two combinations they
-    name, as the outputs' `combination` header line records;
-  - the transonic canonical problem's configuration opens the rarefaction: its last output
-    passes the transonic check that `m1-reference-exact` makes public on averages, and the
-    initial jump, left in place, fails it.
+  - two configurations of the smooth profile that differ only in their `scheme.*` keys run the
+    two combinations they name, as the outputs' `combination` header line records;
+  - the smooth canonical problem's configuration, which is one of `reference`'s smooth runs (its
+    c, b, cells, Courant number and end time), reaches the exact solution: its last output
+    passes its combination's row's error ceiling, which `m1-reference-exact` makes public on
+    averages. A wrong c, b or shape, or a branch left unwritten, errs by O(1) against a ceiling
+    of O(Δx), and fails;
+  - each transonic canonical problem's configuration, which is one of `reference`'s runs of
+    Riemann problem 2, opens the rarefaction: its last output passes the transonic check that
+    `m1-reference-exact` makes public on averages, and the initial jump, left in place, fails
+    it.
 - **The determinism hash:** `xtask/src/determinism.rs` runs the example `advection` only
-  (`cargo run --example advection`); each canonical problem names its example. Add one canonical
-  problem per new component: Burgers, and the exact solver, with a transonic problem so that
-  HLLE's b⁺b⁻ term is hashed too. The new lines go in `crates/solver/determinism.txt`, the
-  existing ones must not change, and `RESULTS_VERSION` goes up by one, as every
-  `changes-results` PR's does (ADR-0041, point 6). `cargo xtask determinism`, which `ci` runs
-  on every pull request, runs each canonical problem with the example it names, and a run that
-  the example refuses fails it. Its test
+  (`cargo run --example advection`); each canonical problem names its example. Add three
+  canonical problems of the example `burgers`, which cover its new components: the smooth
+  profile, as one of `reference`'s smooth runs, and the transonic Riemann problem 2
+  (u_A = −1, u_B = 1), as one of its runs, once with the exact solver and once with HLLE, whose
+  b⁺b⁻ term advection never hashes. The new lines go in
+  `crates/solver/determinism.txt`, the existing ones must not change, and `RESULTS_VERSION` goes
+  up by one, as every `changes-results` PR's does (ADR-0041, point 6). `cargo xtask
+  determinism`, which `ci` runs on every pull request, runs each canonical problem with the
+  example it names, and a run that the example refuses fails it. Its test
   `each_canonical_problem_runs_with_the_example_it_names` checks, for each problem, that the
   command the run builds names that example and that `crates/solver/examples/<name>.rs` exists.
+  The hashes pin the bits, not their meaning: the tests of `burgers_example.rs` above check the
+  last output of each of the three against `reference`, on copies of their configurations.
+  Their earlier outputs and their diagnostics are hashed, and checked by nothing else.
 
 ## Decisions
 
