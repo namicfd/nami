@@ -1707,6 +1707,11 @@ const FLOAT_CONSTANTS: [&str; 7] =
 /// Upper bound on the wrappers peeled off an operand or a parameter type.
 const FLOAT_WRAPPERS_MAX: u32 = 64;
 
+/// Upper bound on the slices, arrays, references, parentheses and groups that
+/// `kernel-float-alias` reads through around one alias's element. A type nests a few deep; a
+/// deeper one fails tidy with a panic instead of reading the alias as no float storage.
+const FLOAT_ALIAS_DEPTH_MAX: u32 = 64;
+
 impl Visitor<'_> {
     /// Reports `==` and `!=` with a float operand in a function where `float_cmp` is silent.
     fn check_float_equality(&mut self, function: &Function<'_>) {
@@ -2653,13 +2658,6 @@ fn kernel_shape_messages(kernel: &Kernel<'_>, aliases: &tokens::Aliases<'_>) -> 
     messages
 }
 
-/// Upper bound on the slices, arrays, references, parentheses and groups that
-/// `kernel-float-alias` reads through around one alias's element. A type nests a few deep; a
-/// deeper one fails tidy with a panic instead of reading the alias as no float storage.
-const fn float_alias_depth_max() -> u32 {
-    64
-}
-
 /// One type alias of a file, as `kernel-float-alias` reads it.
 struct DeclaredAlias {
     /// Its name.
@@ -2755,7 +2753,7 @@ fn float_alias_element(aliased: &Type, name: &str) -> (bool, Option<String>) {
     assert!(!name.is_empty(), "an alias has a name");
     let mut written = aliased;
     let mut is_sequence = false;
-    for _ in 0..float_alias_depth_max() {
+    for _ in 0..FLOAT_ALIAS_DEPTH_MAX {
         if let Type::Slice(syn::TypeSlice { elem, .. }) | Type::Array(syn::TypeArray { elem, .. }) =
             written
         {
@@ -2777,8 +2775,7 @@ fn float_alias_element(aliased: &Type, name: &str) -> (bool, Option<String>) {
             return (is_sequence, element.map(|segment| segment.ident.to_string()));
         }
     }
-    let depth = float_alias_depth_max();
-    panic!("the type of the alias `{name}` nests deeper than {depth}");
+    panic!("the type of the alias `{name}` nests deeper than {FLOAT_ALIAS_DEPTH_MAX}");
 }
 
 /// What `alias` stands for, given the names of the file's aliases already known to stand for
