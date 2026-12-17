@@ -89,6 +89,7 @@ INTEGRATION = {
         # It also checks that the Bazel path builds //bazel:bare_metal and what that builds.
         "//bazel:check-full.sh",
         "//bazel:BUILD.bazel",
+        "//bazel:bare_metal.bzl",
     ],
     "workspace_root": [],
 }

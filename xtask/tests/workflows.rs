@@ -634,13 +634,29 @@ fn post_merge_runs_miri_with_several_seeds() {
     assert!(!filtered, "no test filter and no `--skip`: {:?}", job.lines);
 }
 
-/// The job-level `if:` of `bare metal`, the cargo path's of the gate's jobs (ADR-20261204-1907,
-/// ADR-20261205-0356): it runs unless `gate (bazel)` runs, or a push to `main` runs neither.
-const BARE_METAL_IF: &str = "${{ vars.NAMI_BAZEL_RUNNER == '' \
-                             || (github.event_name != 'pull_request' \
-                             && github.event_name != 'merge_group' \
-                             && github.event_name != 'push') \
-                             || github.event.pull_request.head.repo.fork == true }}";
+/// Checks the Bazel form of `bare metal`: `bazel/check-full.sh`'s `check` part names
+/// `//bazel:bare_metal`, which builds `base` and `kernels` through a transition to the
+/// platform `//bazel:x86_64-unknown-none`, whose operating system is none.
+fn assert_bazel_builds_bare_metal() {
+    let script = read("bazel/check-full.sh");
+    let part = "run check \"check and deny\" test //... //bazel:bare_metal --config=check \"$@\"";
+    assert!(script.lines().any(|line| line == part), "the Bazel path builds //bazel:bare_metal");
+    let package = read("bazel/BUILD.bazel");
+    let libraries = "    libraries = [\"//crates/base\", \"//crates/kernels\"],";
+    let declared =
+        package.split_once("\nbare_metal(\n    name = \"bare_metal\",\n").map(|(_, rest)| rest);
+    let first = declared.and_then(|rest| rest.lines().next());
+    assert_eq!(first, Some(libraries), "//bazel:bare_metal builds `base` and `kernels`");
+    let platform = "platform(\n    name = \"x86_64-unknown-none\",\n    constraint_values = \
+                    [\"@platforms//cpu:x86_64\", \"@platforms//os:none\"],\n)";
+    assert!(package.contains(platform), "the platform is x86_64 with no operating system");
+    let rule = read("bazel/bare_metal.bzl");
+    let transition =
+        "\"//command_line_option:platforms\": [Label(\"//bazel:x86_64-unknown-none\")],";
+    let lines = rule.lines().filter(|line| line.trim() == transition).count();
+    assert_eq!(lines, 1, "bare_metal's transition sets that platform: {transition}");
+    assert!(rule.contains("cfg = _bare_metal_transition,"), "`libraries` take the transition");
+}
 
 // Goal: `ci` builds `base` and `kernels` for `x86_64-unknown-none`, a target with no `std`
 // (ADR-0003). On the gate's cargo path the job `bare metal` runs the commands that `just
@@ -649,12 +665,14 @@ const BARE_METAL_IF: &str = "${{ vars.NAMI_BAZEL_RUNNER == '' \
 // so it is skipped when `gate (bazel)` runs, and on a push to `main`, which runs neither while
 // `NAMI_BAZEL_RUNNER` is set, and `bazel/check-full.sh` names
 // //bazel:bare_metal, which builds the two crates for the target, in its `check` part
-// (ADR-20261205-1214, point 1). No step may fail or be skipped while the job runs.
+// ([`assert_bazel_builds_bare_metal`]; ADR-20261205-1214, point 1). No step may fail or be
+// skipped while the job runs.
 #[test]
 fn ci_gate_builds_the_no_std_crates_for_bare_metal() {
     let add = "rustup target add x86_64-unknown-none";
     let build = "cargo build --locked -p base -p kernels --target x86_64-unknown-none";
-    let job = job_named(&read(".github/workflows/ci.yml"), "bare metal");
+    let workflow = read(".github/workflows/ci.yml");
+    let job = job_named(&workflow, "bare metal");
     assert_unconditional(&job, &["continue-on-error", "shell"]);
     let conditions: Vec<&usize> = job
         .lines
@@ -663,16 +681,11 @@ fn ci_gate_builds_the_no_std_crates_for_bare_metal() {
         .filter_map(|(line, indent)| if_key(line).map(|_| indent))
         .collect();
     assert_eq!(conditions, [&4], "the job's own `if:`, and none on a step: {:?}", job.lines);
-    assert_eq!(job.value("if"), Some(BARE_METAL_IF), "the cargo path's `if:`");
-    let script = read("bazel/check-full.sh");
-    let part = "run check \"check and deny\" test //... //bazel:bare_metal --config=check \"$@\"";
-    assert!(script.lines().any(|line| line == part), "the Bazel path builds //bazel:bare_metal");
-    let libraries = "    libraries = [\"//crates/base\", \"//crates/kernels\"],";
-    let target = read("bazel/BUILD.bazel");
-    let declared =
-        target.split_once("\nbare_metal(\n    name = \"bare_metal\",\n").map(|(_, rest)| rest);
-    let first = declared.and_then(|rest| rest.lines().next());
-    assert_eq!(first, Some(libraries), "//bazel:bare_metal builds `base` and `kernels`");
+    // `ci_gate_recipes` pins `gate (checks)`'s `if:` to the cargo path's.
+    let checks = job_named(&workflow, "gate (checks)");
+    assert!(checks.value("if").is_some(), "`gate (checks)` has the cargo path's `if:`");
+    assert_eq!(job.value("if"), checks.value("if"), "the cargo path's `if:`, as `gate (checks)`");
+    assert_bazel_builds_bare_metal();
     let added = job.position(add);
     let built = job.position(&format!("run: {build}"));
     assert!(added < built, "the target is added before the build: {:?}", job.lines);
