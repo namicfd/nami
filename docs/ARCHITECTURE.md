@@ -525,7 +525,7 @@ crate).
   numerical configuration is spelled out in full).
 - Unknown keys, missing keys and wrong types are errors. The message names the file, the line and
   the fix.
-- The resolved configuration is written into every output.
+- The resolved configuration is written into every `.ndf` output.
 
 ### 6.3 Scalars and errors
 
@@ -543,9 +543,9 @@ crate).
     projections;
   - `scalars` (§ 6.3).
 - **nami's own container, `.ndf`.** Each output time is a directory, `<run>/<name>/NNNNNN.ndf/`,
-  holding a text index, a block table and raw little-endian data files, one per node
-  (ADR-20261217-0003). Every writer writes its blocks at offsets computed in advance, with
-  `pwrite`, which gives parallel I/O without MPI-IO. There are no ghost cells.
+  holding a text index, the resolved configuration, a block table and raw little-endian data
+  files, one per node (ADR-20261217-0003). Every writer writes its blocks at offsets computed
+  in advance, with `pwrite`, which gives parallel I/O without MPI-IO. There are no ghost cells.
 - **The index records the problem's definition,** the mesh and every variable's name and
   centring. Readers ignore unknown content unless `[requires]` names it.
 - **Checkpoints keep exact bits.** A restart may use any number of threads and ranks.
@@ -555,7 +555,7 @@ crate).
 
 ### 6.5 Version metadata
 
-Every output records:
+Every `.ndf` output records:
 
 - the format's major and minor version: a reader refuses another major version;
 - `results_version`: an integer in the code that every `changes-results` PR increments. Two
@@ -571,10 +571,10 @@ Every output records:
 A build script that uses only `std` gathers the build fields at compile time. On restart, nami
 compares the checkpoint with the running build. If any of the fields that affect bits differ
 (the format's major version, `results_version`, the `rustc` version, the `Cargo.lock` hash or
-the compiled combination), the restart is refused and the message names the difference. The commit, the dirty
-flag and the target are recorded but do not refuse a restart, since § 6.6 promises the same bits
-across them. `--allow-different-build` overrides
-this, and the output then records that the restart guarantee does not hold.
+the compiled combination), the restart is refused and the message names the difference. The
+commit, the dirty flag and the target are recorded but do not refuse a restart, since § 6.6
+promises the same bits across them. `--allow-different-build` overrides this, and the output
+then records that the restart guarantee does not hold.
 
 ### 6.6 Guarantees users can rely on
 
