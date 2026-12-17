@@ -304,16 +304,17 @@ fn foreign_gate_section() -> Vec<String> {
         "## Checking another revision's tree".to_owned(),
         String::new(),
         format!(
-            "`cargo xtask tidy --root <dir>` checks another tree with this binary. With \
-             `--policy <dir>` it acts as a foreign gate: CI runs the base branch's tidy on a \
-             pull request's tree, so that a pull request cannot pass by weakening its own gate. \
-             In that mode the `#[expect]` budget is read from the policy directory, and the rules \
-             that compare the tree's documents with the binary's own registry are skipped, \
-             because a tree with a different registry fails them by construction: {skipped}, \
-             and the `[tidy:<name>]` and `[planned:<name>]` tags of `doc-tag`. Every other rule \
-             runs, `doc-tool-name` on the style guide included, because it reads only the \
-             guide's text. `doc-tag` still checks the other tags, against the tree's own \
-             `Cargo.toml` lint tables and `lints/` declarations."
+            "`cargo xtask tidy --root <dir>` checks another tree with this binary. With `--policy \
+             <dir>` it acts as a foreign gate: CI runs the base branch's tidy on a pull request's \
+             tree, so that a pull request cannot pass by weakening its own gate. In that mode the \
+             `#[expect]` budget is read from the policy directory, a `gamma` row may rise only by \
+             exactly the reasoned directives its file gains against the policy directory's tree \
+             (ADR-20261217-1032), and the rules that compare the tree's documents with the \
+             binary's own registry are skipped, because a tree with a different registry fails \
+             them by construction: {skipped}, and the `[tidy:<name>]` and `[planned:<name>]` tags \
+             of `doc-tag`. Every other rule runs, `doc-tool-name` on the style guide included, \
+             because it reads only the guide's text. `doc-tag` still checks the other tags, \
+             against the tree's own `Cargo.toml` lint tables and `lints/` declarations."
         ),
     ]
 }
