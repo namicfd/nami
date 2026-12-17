@@ -110,7 +110,7 @@
         "kernels::burgers::tests::the_exact_flux_is_consistent_and_mirror_symmetric_bitwise",
         "kernels::burgers::tests::llf_and_hlle_match_hand_computed_transonic_values"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m1-combinations",
