@@ -104,7 +104,7 @@
     },
     {
       "id": "m2-math",
-      "title": "kernels::math: pow and cos over libm, and a square root for hot loops whose domain checks fold into the row's flag (open question 1)",
+      "title": "kernels::math: pow and cos over libm, and a square root for hot loops whose domain checks a check of the row covers (open question 1)",
       "depends_on": ["convergence-view", "rustdoc-gate"],
       "owner_paths": [
         "crates/kernels/src/math.rs"
@@ -114,13 +114,13 @@
         "kernels::math::tests::pow_rejects_a_negative_base",
         "kernels::math::tests::cos_of_exact_cases_is_exact",
         "kernels::math::tests::the_row_square_root_matches_sqrt_bitwise",
-        "kernels::math::tests::the_row_square_root_flags_a_negative_or_non_finite_argument"
+        "kernels::math::tests::the_row_square_root_refuses_a_negative_argument_in_checked_builds"
       ],
       "passes": false
     },
     {
       "id": "m2-euler",
-      "title": "kernels::euler: the Euler equations with the gamma law, admissible states as a trait of every system, and Guermond and Popov's fan bounds widened to hold both states' ranges",
+      "title": "kernels::euler: the Euler equations with the gamma law, admissible states as a trait of every system the solver runs, and Guermond and Popov's fan bounds widened to hold both states' ranges",
       "depends_on": ["m2-math", "m1-burgers", "rustdoc-gate"],
       "owner_paths": [
         "crates/kernels/src/euler.rs",

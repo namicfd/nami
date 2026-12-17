@@ -24,10 +24,10 @@ adds:
 - the decision on `sqrt` that `docs/ARCHITECTURE.md` § 4(a) and ADR-0043 (Consequences) ask
   for before M2 (open question 1, `m2-math`).
 
-M2 reuses M0b's donor cell, PLM with its three limiters, LLF, HLLE and SSP Runge–Kutta
-integrators, which are generic over the system (ADR-0037), and M1's signed range of signal
-speeds per state (`m1-signed-speeds`). It stays 1D along x, y or z, on one Cartesian block that
-covers the unit cube.
+M2 reuses M0's donor cell and LLF and M0b's PLM with its three limiters, HLLE and SSP
+Runge–Kutta integrators, which are generic over the system (ADR-0037), and M1's signed range of
+signal speeds per state (`m1-signed-speeds`). It stays 1D along x, y or z, on one Cartesian
+block that covers the unit cube.
 
 "Open questions", at the end, asks the code owner six questions, each with options and a
 recommendation. The plan is written as if each recommendation is taken, and each question says
@@ -45,7 +45,8 @@ what changes if it is not.
 - Roe's solver, and an exact Riemann solver in `kernels`: `docs/ARCHITECTURE.md` § 3.1 lists Roe
   among the later solvers, and ADR-0036, point 1, exact solvers for advection and Burgers only.
   The exact solver for Euler lives in `reference`;
-- characteristic reconstruction and its eigenvector trait, PPM, and VL2, which the M0b plan
+- characteristic reconstruction with its eigenvector trait, and PPM, which ADR-0036, point 1,
+  lists and no M2 problem needs, so they come with a later plan; and VL2, which the M0b plan
   (open question 1) leaves for M5;
 - the benchmark-regression tier for Shu–Osher, reference data from `PyClaw` (ADR-0007, point 3),
   and with it the Python toolchain in `tools/` (open question 5);
@@ -75,14 +76,22 @@ each session checks the ones it uses against the source, as ADR-0007 asks for To
 - **Admissible states** have ρ > 0 and p > 0, both finite. Nothing raises a density or a
   pressure: a state that leaves the admissible set stops the run (`TIGER_STYLE.md`, Physical
   admissibility; `docs/ARCHITECTURE.md` § 3.2).
-  - The conversions and the fluxes check it per cell and per face with `debug_assert!`, and in
-    every build once per row (ADR-20261215-1518): the solver folds each converted cell's
-    admissibility into a flag that its conversion loop asserts once per row, and HLLE, LLF and
-    HLLC fold their face states' into the flag they already return.
+  - The conversions check it per cell with `debug_assert!`, and in every build once per row
+    (ADR-20261215-1518): the solver folds each converted cell's admissibility into a flag that
+    its conversion loop asserts once per row.
+  - The face states need no check of their own in LLF and HLLE, so `kernels::riemann` does not
+    change. Donor cell's face states are the cells, and PLM's limited face values lie between
+    the neighbouring averages up to an ulp (the M0b plan, Rules that bite), so they are
+    positive where the cells are. A state that slipped through anyway with one of ρ and p
+    negative gives c² < 0, whose square root is a NaN that LLF's and HLLE's flag (finite
+    bounds) and the update's check of its flux rows already catch. HLLC, written for Euler,
+    checks its face states in its own flag (below).
   - So the solver can ask for it, admissibility is a small trait of its own beside
     `WaveSpeedBounds`, a part of the equation-system extension point as
-    `docs/ARCHITECTURE.md` § 4(b) splits it, not a new one. Every system implements it, with no
-    default method: for advection and Burgers every finite state is admissible.
+    `docs/ARCHITECTURE.md` § 4(b) splits it, not a new one. Every system that the solver runs
+    implements it, with no default method: advection and Burgers, where every finite state is
+    admissible (`m2-euler`), and the test system `Scaled` (`m2-combinations`, when the solver's
+    bound asks for it).
   - The per-block backstop at the start of each step refuses a state that is not admissible,
     as it refuses one that is not finite today, with a `StepError` that names the block, the
     cell and the variable.
@@ -280,10 +289,11 @@ What the checks against the exact solutions test (`m2-reference-riemann`,
 
 - **Assertions (ADR-0004, ADR-0043).** Per-cell and per-face checks are `debug_assert!`, each
   also asserted once per row in every build (ADR-20261215-1518): admissibility in the solver's
-  conversion loop, and the fan's checks and the face states' admissibility in the Riemann
-  solvers' flag. `math::sqrt`'s per-call `assert!` stops a face loop from vectorising
+  conversion loop, the fan's checks in the Riemann solvers' flag, and HLLC's own checks in its
+  flag. `math::sqrt`'s per-call `assert!` stops a face loop from vectorising
   (`docs/research/layout-prototype.md`, finding 1), so the kernels call the entry point that
-  `m2-math` adds, whose domain checks fold into the caller's flag (open question 1).
+  `m2-math` adds, whose domain checks are `debug_assert!`s that a row check covers in every
+  build (open question 1).
 - **No silent floors or clamps (AGENTS.md, non-negotiable 8).** No `max(p, ε)`, no reset of a
   density. A non-admissible state stops the run with a message that names its cell.
 - **No allocation after init (ADR-0003).** `kernels` stays `no_std` without `alloc`. The pools and
@@ -482,15 +492,18 @@ the edits.
   a finite exponent), as `sqrt`'s is;
 - `cos`, over `libm::cos`, for the exact cell averages of Shu–Osher's sine in `m2-example`;
 - **an entry point for square roots in hot loops**, under the recommendation of open question 1:
-  the same `libm::sqrt`, with its domain checks as `debug_assert!`s and returned as a flag that
-  the caller folds into its row's flag (ADR-20261215-1518), so that no per-call `assert!` stops
-  a face loop from vectorising. `math::sqrt` stays as it is for callers outside hot loops.
+  the same `libm::sqrt`, with its domain checks as `debug_assert!`s, so that no per-call
+  `assert!` stops a face loop from vectorising. In every build a check of the row covers them
+  (ADR-20261215-1518, point 1): a negative argument gives a NaN, which the fan's finiteness in
+  LLF's and HLLE's flag, HLLC's flag and the update's check of its flux rows catch, and a
+  function that folds a flag, such as HLLC, may also fold the argument's sign into it.
+  `math::sqrt` stays as it is for callers outside hot loops.
   Under option (b) the task also changes the backend, with the policy ADR that option names,
   and its owner paths gain that ADR and whatever it changes.
 
 Tests compare bits: exact cases of `pow` and `cos`, the hot-loop square root equal to
-`math::sqrt` bitwise on finite non-negative arguments, its flag false for a negative or a
-non-finite one, and `pow` refusing a negative base.
+`math::sqrt` bitwise on finite non-negative arguments, its `debug_assert!` refusing a negative
+argument in checked builds, and `pow` refusing a negative base.
 
 ### m2-euler
 
@@ -539,9 +552,9 @@ change.
 
 - `solver::problem`: `Variables for Euler`, and one named type per Euler row of
   `m2-reference-rows`, each in `COMBINATIONS` with its row's `COURANT_MAX` and boundaries.
-- `solver::time_loop`: the admissibility trait in the bound of the combination's system, its
-  per-row flag in the conversion loop, and the backstop's refusal (Numerics, Admissible states).
-  `Scaled` in `crates/solver/tests/restart.rs` implements the trait.
+- `solver::problem`: the admissibility trait in the bound of the combination's system, so
+  `Scaled` in `crates/solver/tests/restart.rs` implements it; `solver::time_loop`: its per-row
+  flag in the conversion loop, and the backstop's refusal (Numerics, Admissible states).
 - `crates/solver/tests/euler_reference.rs` (new): the Euler contract over the solver, and a test
   that runs every Euler combination against its row, outflow included. The listing test that
   `m1-combinations` writes comes to see three files: every entry is run by exactly one of them.
@@ -596,8 +609,10 @@ change.
    inline-asm `sqrtsd` and an `assert!` per call), depending on inlining. The decision has two
    parts: the checks, which shape the kernels M2 writes, and the backend, which does not.
    - (a) **Decide the checks now, the backend at M4.** `m2-math` adds a hot-loop square root
-     whose domain checks are `debug_assert!`s folded into the caller's row flag
-     (ADR-20261215-1518; the prototype's configuration E cost 4 to 5 %). The backend stays
+     whose domain checks are `debug_assert!`s, covered in every build by a check of the row
+     (ADR-20261215-1518, point 1): a negative argument gives a NaN that the fan's and the
+     fluxes' finiteness checks catch, as configuration C's per-block backstop did in the
+     prototype. The backend stays
      `libm::sqrt`, so ADR-0005 is unchanged, and M4's plan, which brings the first comparison
      with Athena++ (`docs/ARCHITECTURE.md` § 2), picks the backend from the prototype's options,
      measured on nami's own 3D kernels. Pro: no policy change on a 1D milestone that measures
