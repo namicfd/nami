@@ -48,7 +48,7 @@ determinism-matrix, m0b-select, m0b-no-alloc ──── outputs-checkpoint
 ```
 
 **Protected tasks:** `ndf-crate` (manifests, the lockfile, `MODULE.bazel`, `xtask/`),
-`ndf-container` (`.github/CODEOWNERS` and the code-owned fixture), `outputs-checkpoint`
+`ndf-container` (`.github/CODEOWNERS`, `xtask/` and the code-owned fixture), `outputs-checkpoint`
 (`xtask/src/determinism.rs`, `xtask/expect-budget.txt`), `outputs-cast`
 (`xtask/expect-budget.txt`, for the one `as` cast) and `ndf-numpy-reader` (`tools/`).
 **No task is `changes-results`:** the determinism hashes of
@@ -164,7 +164,9 @@ The writer and reader of ADR-20261217-0003, in `crates/ndf/src`, tested in
   byte. The fixture's `[build]` fields are fixed values that the test passes in, so it does not
   change with every commit. `.github/CODEOWNERS` gains `/crates/ndf/tests/fixtures/ @cxkoda`,
   so that regenerating the fixture to match new output needs the code owner
-  (ADR-20261217-0003, Enforcement). Under Bazel an integration test reads only its package's
+  (ADR-20261217-0003, Enforcement), and `xtask/src/pull_request.rs`'s
+  `real_codeowners_protects_the_documented_paths` gains a file there, so that a lost line
+  fails a test. Under Bazel an integration test reads only its package's
   `data`, so `crates/ndf/BUILD.bazel` lists the fixture's files as the tests' data.
 
 The acceptance tests are those of ADR-20261217-0003's Enforcement and of points 3, 5, 6 and 7
@@ -187,11 +189,11 @@ PR.
   `NAME`, and `Key` a field, with no default, that says whether the key defines the problem: the
   keys of the equation system, the boundaries and the problem's own settings do, the numerics' (such
   as the Courant number) do not. The index's `[problem]` records `NAME` and the system, and
-  `boundaries = "periodic"`: boundaries are not configuration keys today, since every run is
-  periodic, so the writer records the fixed value until a boundary key exists; and
-  `[problem.parameters]` exactly the marked keys. The example's pulse bounds, constants today,
-  become keys `advection.pulse_start` and `advection.pulse_end`, so that a producer can rebuild the
-  exact solution; every configuration spells them out.
+  `boundaries = "periodic"`, which this plan adds to point 2's layout: boundaries are not
+  configuration keys today, since every run is periodic, so the writer records the fixed value until
+  a boundary key exists; and `[problem.parameters]` exactly the marked keys. The example's pulse
+  bounds, constants today, become keys `advection.pulse_start` and `advection.pulse_end`, so that a
+  producer can rebuild the exact solution; every configuration spells them out.
 - **Checkpoints.** Each output time is `<run>/<name>/NNNNNN.ndf/`, six digits, the output's own
   counter from 0. Init refuses a run whose end time and interval would write one output more
   than a million times, that is, a run whose counter would pass 999999, naming the interval to
