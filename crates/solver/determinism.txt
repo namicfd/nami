@@ -5,3 +5,9 @@
 advection-smooth-x fnv1a64:3116b12d5a2e02f1
 advection-pulse-y fnv1a64:f8de5112c45ea59d
 advection-smooth-z fnv1a64:f9d582f88e0789fb
+advection-hlle-pulse-x fnv1a64:b6ad09518634f6b1
+advection-plm-minmod-smooth-y fnv1a64:706ae0995989ab13
+advection-plm-van-leer-pulse-z fnv1a64:748b910e65bc5fbe
+advection-plm-mc-smooth-x fnv1a64:aa687cab63d2a7c7
+advection-ssp-rk-two-pulse-y fnv1a64:44b3004dc63fec57
+advection-ssp-rk-three-smooth-z fnv1a64:e1a4b051aa80696b
