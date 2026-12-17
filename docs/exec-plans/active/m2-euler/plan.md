@@ -429,7 +429,8 @@ Euler's contract in `reference`, and the generic checks on it (The references, C
   with more than one variable.
 - **`Boundary` gains `Outflow`.** The contract fills the ghost cells of an outflow face as
   Numerics says, so that the checks can run outflow problems; the outflow check itself comes
-  with `m2-reference-riemann`.
+  with `m2-reference-riemann`. Test: the ghost cells of each outflow face copy the interior cell
+  next to it, every variable.
 - **Margins.** Derive the conservation margins for the Euler fluxes (LLF, HLLE and HLLC with the
   fan bounds of Numerics) and the PLM stages, and the margins of the bound and the step rule
   with `reference`'s square root.
@@ -536,9 +537,12 @@ the rest are M0b's. `every_m2_component_has_a_row` checks the Euler rows as
 Riemann solver and 9 of each SSP integrator, each combination once, donor cell exactly with
 forward Euler, and HLLC with Euler only. `every_euler_row_holds_on_its_control` runs, for each
 Euler row, the positive control with that row's scheme against every check that the row's
-properties select. Existing tests that count the whole table come to count their own system's
-rows, as M1's did; the PR asks for `changes-tests` only if `cargo xtask test-integrity` reports
-the edits.
+properties select. `every_euler_row_lists_both_boundaries_and_neither_tvd_nor_monotone` checks
+the third rule on every row, and `the_euler_courant_limits_match_their_derivations` checks each
+row's Courant limit against its derivation's arithmetic, as `thresholds.rs`'s tests check its
+constants. Existing tests that count the whole table come to count their own system's rows, as
+M1's did; the PR asks for `changes-tests` only if `cargo xtask test-integrity` reports the
+edits.
 
 ### m2-math
 
@@ -569,6 +573,8 @@ admissibility trait (Numerics), in `kernels::system`, with its implementations f
 - the fan bounds are mirror symmetric bitwise;
 - a non-positive density or pressure is not admissible; for advection and Burgers every finite
   state is;
+- Euler's parameters refuse a γ outside (1, 5/3], at either end (Numerics, The equation of
+  state);
 - LLF and HLLE on Sod's states match hand-computed values.
 
 ### m2-hllc
@@ -582,7 +588,8 @@ with the checks of Numerics in its flag. Tests compare bits:
   are powers of two (S* is ±0 on every stationary contact); a moving contact is not tested
   bitwise (Numerics);
 - it is consistent, F(U, U) = f(U), and mirror symmetric bitwise, S* = 0 included;
-- the flag is false for a contact speed outside the fan.
+- the flag is false for a contact speed outside the fan, and for a face state that is not
+  admissible.
 
 ### m2-boundaries
 
@@ -600,6 +607,15 @@ boundary is refused with the allowed values; and a boundary outside the combinat
 refused, naming it. Periodic runs keep their bits: the determinism hash's existing lines must not
 change.
 
+**Each stage fills a face by its own boundary** (`crates/solver/tests/boundaries.rs`). No
+combination in `COMBINATIONS` lists `outflow` before `m2-combinations`, so the test defines its
+own, whose boundaries list both, as `Scaled` is defined in `crates/solver/tests/restart.rs`. It
+takes one step under `outflow` and one under `periodic`, from data whose two end cells differ,
+and compares the cells next to each face with hand-computed values, bitwise: under `outflow`
+they update as with ghost cells that copy them, under `periodic` as with ghost cells that wrap.
+A time loop that still calls the periodic fill fails the first half. In M2 one key sets every
+face (Numerics, Outflow), so the two boundaries run in turn, not on one block.
+
 ### m2-combinations
 
 - `solver::problem`: `Variables for Euler`, and one named type per Euler row of
@@ -615,7 +631,13 @@ change.
 - `crates/solver/tests/no_alloc_after_init.rs`: every Euler combination steps without
   allocating after init.
 - A test that a state with a negative pressure, set at the start of a step, is refused with a
-  `StepError` that names its block, cell and variable.
+  `StepError` that names its block, cell and variable. That is the backstop's.
+- **A test of the per-row flag**, in `crates/solver/src/time_loop.rs`, in the form
+  ADR-20261215-1518's Enforcement gives for the Riemann solvers' flag there: a test-local system
+  whose first SSP-RK2 stage leaves one cell inadmissible, from a state that the backstop
+  accepts, stops at the conversion loop's assertion of that row, in the next stage, with a
+  message that names the sweep and the row. The test expects that message, so a loop with only
+  the per-cell `debug_assert!`, whose message differs, fails it, as does a loop with no check.
 - The PR reports the Euler suite's time in CI. If it binds, the lever is ADR-0042's split gate
   (point 6), not fewer combinations (the M1 plan, decision 1).
 

@@ -24,7 +24,8 @@
         "reference::checks::tests::an_euler_step_longer_than_the_cfl_limit_fails_the_step_rule",
         "reference::checks::tests::an_update_of_the_primitive_variables_fails_conservation",
         "reference::checks::tests::a_negative_pressure_fails_admissibility",
-        "reference::checks::tests::a_system_of_several_variables_claiming_tvd_is_refused"
+        "reference::checks::tests::a_system_of_several_variables_claiming_tvd_is_refused",
+        "reference::contract::tests::outflow_ghost_cells_copy_the_interior_cell_next_to_each_face"
       ],
       "passes": false
     },
@@ -53,7 +54,7 @@
         "reference::euler::tests::a_control_with_the_wrong_gamma_fails_the_shock_position",
         "reference::euler::tests::a_non_conservative_scheme_fails_the_shock_position",
         "reference::euler::tests::periodic_and_reflecting_ghosts_fail_the_outflow_check",
-        "reference::euler::tests::the_public_moved_correctly_check_fails_the_initial_data",
+        "reference::euler::tests::the_public_moved_correctly_check_passes_a_control_and_fails_the_initial_data",
         "reference::thresholds::tests::m2_riemann_constants_match_their_derivations"
       ],
       "passes": false
@@ -77,7 +78,7 @@
         "reference::euler::tests::every_smooth_control_passes_every_check_of_its_properties",
         "reference::euler::tests::twice_the_dissipation_fails_each_order_one_ceiling",
         "reference::euler::tests::a_control_with_the_wrong_gamma_fails_the_simple_wave_ceilings",
-        "reference::euler::tests::the_public_error_ceiling_fails_a_wrong_amplitude",
+        "reference::euler::tests::the_public_error_ceiling_passes_a_control_and_fails_a_wrong_amplitude",
         "reference::thresholds::tests::m2_constants_match_their_derivations",
         "reference::thresholds::tests::the_euler_measured_ceilings_match_their_controls"
       ],
@@ -99,6 +100,8 @@
         "reference::combinations::tests::the_euler_donor_cell_rows_declare_order_one",
         "reference::combinations::tests::the_euler_plm_rows_declare_order_two",
         "reference::combinations::tests::every_m2_component_has_a_row",
+        "reference::combinations::tests::every_euler_row_lists_both_boundaries_and_neither_tvd_nor_monotone",
+        "reference::combinations::tests::the_euler_courant_limits_match_their_derivations",
         "reference::euler::tests::every_euler_row_holds_on_its_control"
       ],
       "passes": false
@@ -137,6 +140,7 @@
         "kernels::euler::tests::the_fan_bounds_hold_both_states_ranges",
         "kernels::euler::tests::the_fan_bounds_are_mirror_symmetric_bitwise",
         "kernels::euler::tests::a_non_positive_density_or_pressure_is_not_admissible",
+        "kernels::euler::tests::the_parameters_refuse_a_gamma_outside_one_to_five_thirds",
         "kernels::euler::tests::llf_and_hlle_match_hand_computed_values_on_sod",
         "kernels::advection::tests::every_finite_state_is_admissible",
         "kernels::burgers::tests::every_finite_state_is_admissible"
@@ -155,7 +159,8 @@
         "kernels::euler::hllc::tests::the_flux_takes_each_of_the_four_cases",
         "kernels::euler::hllc::tests::a_stationary_contact_and_shear_get_the_exact_flux",
         "kernels::euler::hllc::tests::the_flux_is_consistent_and_mirror_symmetric_bitwise",
-        "kernels::euler::hllc::tests::a_contact_speed_outside_the_fan_clears_the_flag"
+        "kernels::euler::hllc::tests::a_contact_speed_outside_the_fan_clears_the_flag",
+        "kernels::euler::hllc::tests::a_face_state_that_is_not_admissible_clears_the_flag"
       ],
       "passes": false
     },
@@ -173,7 +178,8 @@
       "acceptance": [
         "mesh::ghost::tests::outflow_copies_the_interior_cell_next_to_each_face",
         "solver::boundaries::an_unknown_boundary_is_refused_with_the_allowed_values",
-        "solver::boundaries::a_boundary_outside_the_combinations_row_is_refused"
+        "solver::boundaries::a_boundary_outside_the_combinations_row_is_refused",
+        "solver::boundaries::each_stage_fills_the_ghost_cells_by_the_faces_own_boundary"
       ],
       "passes": false
     },
@@ -193,6 +199,7 @@
       "acceptance": [
         "solver::euler_reference::every_euler_combination_passes_the_checks_of_its_row",
         "solver::euler_reference::a_negative_pressure_is_refused_naming_its_cell",
+        "solver::time_loop::tests::a_cell_that_leaves_the_admissible_set_mid_step_stops_its_row",
         "solver::no_alloc_after_init::every_euler_combination_steps_without_allocating"
       ],
       "passes": false
@@ -212,6 +219,7 @@
       ],
       "acceptance": [
         "solver::euler_example::a_missing_or_unknown_key_is_refused_with_its_name",
+        "solver::euler_example::a_gamma_outside_its_range_is_refused_with_the_range",
         "solver::euler_example::run_selects_the_combination_from_the_scheme_keys",
         "solver::euler_example::the_sod_problem_moves_correctly",
         "solver::euler_example::the_entropy_wave_meets_its_rows_error_ceiling",
