@@ -362,13 +362,19 @@ fn line_comments(text: &str) -> Vec<LineComment<'_>> {
             Lexer::Quoted(escaped) => match byte {
                 _ if escaped => (Lexer::Quoted(false), index),
                 b'\\' => (Lexer::Quoted(true), index),
-                b'"' => (Lexer::Code, index),
+                // A closing quote is code, so a comment after it trails code.
+                b'"' => {
+                    line_has_code = true;
+                    (Lexer::Code, index)
+                }
                 _ => (Lexer::Quoted(false), index),
             },
             Lexer::Raw(hashes) => {
                 let closes = rest.strip_prefix('"').is_some_and(|after| {
                     after.bytes().take(hashes).filter(|&next| next == b'#').count() == hashes
                 });
+                // A raw string's closing quote and `#`s are code, as a plain string's quote is.
+                line_has_code |= closes;
                 if closes { (Lexer::Code, index + 1 + hashes) } else { (Lexer::Raw(hashes), index) }
             }
             Lexer::Block(depth) => block_step(rest, index, depth),
@@ -2423,17 +2429,31 @@ mod tests {
         assert_eq!(sentence_lines(html), [6], "a fence in an HTML block ends no comment");
     }
 
-    // Goal: the comment lexer counts no closing quote of a string as code, so a comment after a
-    // multi-line string's closing quote reads as a comment on a line of its own; and it resumes
-    // right after a raw string's closing `#`s, so a `//` there starts a comment.
+    // Goal: the comment lexer counts a string's closing quote, and a raw string's closing `#`s,
+    // as code, so a comment after a multi-line string's closing quote trails code; it resumes
+    // right after a raw string's closing `#`s, so a `//` there starts a comment; and the comment
+    // lines below such a comment form a block of their own.
     #[test]
-    fn comment_sentence_reads_a_comment_after_a_closing_quote_alone() {
-        let alone = [2, 2];
-        assert_eq!(sentence_lines("f(\"a\nb\" // a phrase\n);\n"), alone, "after a string");
-        assert_eq!(sentence_lines("f(r\"a\nb\" // a phrase\n);\n"), alone, "a raw one");
-        assert_eq!(sentence_lines("f(r#\"a\nb\"# // a phrase\n);\n"), alone, "with a `#`");
-        assert_eq!(sentence_lines("f(r##\"a\nb\"## // a phrase\n);\n"), alone, "with two");
-        assert_eq!(sentence_lines("f(r#\"a\nb\"#// a phrase\n);\n"), alone, "right after it");
+    fn comment_sentence_reads_a_comment_after_a_closing_quote_as_trailing() {
+        let none: [u32; 0] = [];
+        assert_eq!(sentence_lines("f(\"a\nb\" // a phrase\n);\n"), none, "after a string");
+        assert_eq!(sentence_lines("f(r\"a\nb\" // a phrase\n);\n"), none, "a raw one");
+        assert_eq!(sentence_lines("f(r#\"a\nb\"# // a phrase\n);\n"), none, "with a `#`");
+        assert_eq!(sentence_lines("f(r##\"a\nb\"## // a phrase\n);\n"), none, "with two");
+        assert_eq!(sentence_lines("f(r#\"a\nb\"#// a phrase\n);\n"), none, "right after it");
+        let below = "f(\"a\nb\" // Ends the call.\n// see above.\n);\n";
+        assert_eq!(sentence_lines(below), [3], "the block below starts on its own");
+        let after_quotes = [
+            "f(\"a\nb\" // c\n);\n",
+            "f(r\"a\nb\" // c\n);\n",
+            "f(r##\"a\nb\"## // c\n);\n",
+            "f(r#\"a\nb\"#// c\n);\n",
+        ];
+        for text in after_quotes {
+            let comments = super::line_comments(text);
+            let trailing: Vec<bool> = comments.iter().map(|comment| comment.trailing).collect();
+            assert_eq!(trailing, [true], "a comment after a closing quote trails code: {text:?}");
+        }
     }
 
     // Goal: end-of-line comments, `lints/ui/` and the two `//` headers on a file's first line,
