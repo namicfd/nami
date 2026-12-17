@@ -73,9 +73,7 @@ impl EquationSystem for Burgers {
     /// The magnitude |u| of the characteristic speed u.
     fn signal_speed_max(primitive: Scalar, _parameters: &BurgersParameters) -> f64 {
         debug_assert!(primitive.value.is_finite(), "the Burgers state must be finite");
-        let speed = primitive.value.abs();
-        debug_assert!(speed >= 0.0, "the bound on the signal speed is a magnitude");
-        speed
+        primitive.value.abs()
     }
 }
 
@@ -245,8 +243,12 @@ fn godunov_checks(sides: Sides, flux: f64) -> bool {
     let shock = sides.left > sides.right;
     let finite = sides.left.is_finite() & sides.right.is_finite();
     debug_assert!(
-        !finite | rarefaction | shock,
-        "a face between finite states is a rarefaction or a shock, so the flag sees every one",
+        !finite || sides.flux_left >= 0.0,
+        "the left side's physical flux is ½u², so it is not negative",
+    );
+    debug_assert!(
+        !finite || sides.flux_right >= 0.0,
+        "the right side's physical flux is ½u², so it is not negative",
     );
     let below_left = flux <= sides.flux_left;
     let below_right = flux <= sides.flux_right;
@@ -260,9 +262,6 @@ fn godunov_checks(sides: Sides, flux: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    // Only the tests of the per-face checks use it, and they run with debug assertions only.
-    #[cfg(debug_assertions)]
-    use super::debug_assert_godunov;
     use super::{Burgers, BurgersParameters, ExactBurgers, Sides, exact_flagged, godunov_checks};
     use crate::advection::Scalar;
     use crate::riemann::{Hlle, LocalLaxFriedrichs, RiemannSolver};
@@ -529,7 +528,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "at a rarefaction the exact flux must be at most both sides'")]
     fn a_rarefaction_flux_above_a_side_is_rejected() {
-        debug_assert_godunov(sides(Face { left: 0.5, right: 2.0 }), 2.0);
+        super::debug_assert_godunov(sides(Face { left: 0.5, right: 2.0 }), 2.0);
         unreachable!("the check must panic on the flux 2 of the rarefaction from 0.5 to 2");
     }
 
@@ -540,7 +539,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "at a shock the exact flux must be at least both sides'")]
     fn a_shock_flux_below_a_side_is_rejected() {
-        debug_assert_godunov(sides(Face { left: 2.0, right: 1.0 }), 0.5);
+        super::debug_assert_godunov(sides(Face { left: 2.0, right: 1.0 }), 0.5);
         unreachable!("the check must panic on the flux 0.5 of the shock from 2 to 1");
     }
 
