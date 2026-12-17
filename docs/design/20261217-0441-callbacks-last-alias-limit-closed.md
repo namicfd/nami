@@ -56,16 +56,20 @@ nothing. Since ADR-20261129-1613, an ADR on `main` changes only through a new AD
    Enforcement sentence of ADR-20261204-1501, point 4, "issues #770, #773, #774 and #794
    track their fixes: #794 the rest of the type-alias limit, which pull request #769 left
    recorded in the `callbacks-last` row when it closed #442" as "issues #770, #773, #774,
-   #961 and #983 track their fixes: #961 and #983 the rest of the type-alias limit, which pull
-   request #769 left recorded in the `callbacks-last` row when it closed #442, less what pull
-   request #963 closed with #794: #961 the alias in another file and the alias that the rule
-   does not read, and #983 a path whose type arguments a default or a const parameter
-   shifts".
+   #961 and #983 track their fixes: #961 the rest of the type-alias limit, which pull request
+   #769 left recorded in the `callbacks-last` row when it closed #442, less the alias's type
+   arguments, which pull request #963 closed with #794: the alias in another file and the
+   alias that the rule does not read; and #983 a path whose type arguments a default or a
+   const parameter shifts, which the row records only where the path gives more or fewer
+   types than the alias has type parameters, and ADR-20261217-0441 where a const parameter
+   shifts them with the counts equal".
 3. **ADR-20261210-1343, Enforcement, the type-alias item.** Read "the `callbacks-last` row of
    `xtask/src/tidy/registry.rs` records the rest, and issue #794 tracks it" as "the
-   `callbacks-last` row of `xtask/src/tidy/registry.rs` records the rest; issue #961 tracks
-   the alias in another file and the alias that the rule does not read, and issue #983 a path
-   whose type arguments a default or a const parameter shifts".
+   `callbacks-last` row of `xtask/src/tidy/registry.rs` records the rest, except a path to an
+   alias with a const parameter whose const argument is written as a path and that gives as
+   many types as the alias has type parameters, which ADR-20261217-0441 records; issue #961
+   tracks the alias in another file and the alias that the rule does not read, and issue #983
+   a path whose type arguments a default or a const parameter shifts".
 
 The rest of ADR-20261210-1343, of ADR-20261217-0339 and of ADR-20261204-1501, point 4, stands.
 
@@ -74,8 +78,11 @@ The rest of ADR-20261210-1343, of ADR-20261217-0339 and of ADR-20261204-1501, po
 - `alias_arguments` in `xtask/src/tidy/naming.rs` binds an alias's type arguments, and the
   `callbacks_last_rule_reads_an_alias_s_type_arguments` test in `xtask/src/tidy/tokens.rs`
   pins it; the `callbacks-last` row of `xtask/src/tidy/registry.rs` records the limits that
-  remain. Issue #961 tracks the alias in another file and the alias that the rule does not read;
-  issue #983 tracks a path whose type arguments a default or a const parameter shifts.
+  remain, except a path to an alias with a const parameter whose const argument is written as
+  a path and that gives as many types as the alias has type parameters, which only this ADR
+  records (Context). Issue #961 tracks the
+  alias in another file and the alias that the rule does not read; issue #983 tracks a path
+  whose type arguments a default or a const parameter shifts.
 
 ## Consequences
 
