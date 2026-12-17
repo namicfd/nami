@@ -354,7 +354,8 @@ The authoritative list is `.github/CODEOWNERS`.
     the local one does not.
     1. Open the PR as a draft: `gh pr create --draft`.
     2. Iterate with the local review until it has no blocking findings: run `/review-pr <n>` in
-       a fresh session, never the one that wrote the PR, fix, push, and re-review.
+       a fresh session, never the one that wrote the PR, fix, push, and re-review. Each round
+       after the first reviews only the change since the previous one (ADR-20261217-1057).
     3. Check the text claims of the whole PR: run `/review-pr claims` (in your own session),
        fix each wrong claim that it reports and you confirm, and push.
     4. Then mark the PR ready, `gh pr ready <n>`. Only then does the CI review run, by itself
@@ -380,5 +381,5 @@ The authoritative list is `.github/CODEOWNERS`.
       `review` run. Never resolve the reviewer's threads yourself; it opens them again.
     - A review that says **No verdict** (over its budget, or an answer it could not read)
       approves nothing. Re-run its latest run once. If that gives no verdict either, run
-      `/review-pr <n>` in a fresh session, never the one that wrote the PR, and request the
+      `/review-pr <n> full` in a fresh session, never the one that wrote the PR, and request the
       code owner's review.
