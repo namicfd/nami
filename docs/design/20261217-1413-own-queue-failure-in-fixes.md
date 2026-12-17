@@ -30,8 +30,9 @@ for its own queue failure (issue #996).
 2. **Nothing else changes.** Another PR's queue failure, a queue-failure issue in another form
    or by another author, and any queue failure listed under `## Follow-up issues`
    (`issues.md`), this PR's own included, stay "not described". Issues by `nami-agent[bot]` or
-   a code owner are described as before. A queue failure is still never bundled (ADR-20261203-1940, point 7), and is
-   still fixed only on the failing PR's own branch (ADR-0021, point 6).
+   a code owner are described as before. A queue failure is still never bundled
+   (ADR-20261203-1940, point 7), and is still fixed only on the failing PR's own branch
+   (ADR-0021, point 6).
 
 ## Enforcement
 
@@ -40,6 +41,9 @@ for its own queue failure (issue #996).
   `the_pull_requests_own_queue_failure_is_described` in `xtask/src/review/tests.rs` covers the
   PR's own failure, another PR's, a hostile body, the same text by another author, a check
   without a vocabulary, and a follow-up listing.
+  `the_queue_scope_comes_from_main_s_checkout_and_the_base_repository` runs `with_queue_scope`
+  on the workspace's own files: the PR's own failure is described there, not with another base
+  repository, and a root without the queue workflows checks nothing and says why.
 - The reviewer's prompts: `.claude/skills/review-pr/ci.md` for the CI review and
   `.claude/skills/review-pr/SKILL.md` for the local one.
 
