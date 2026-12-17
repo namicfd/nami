@@ -336,17 +336,48 @@ fn a_process_left_running_holds_no_lock_of_the_caller() {
     let lock = scratch.0.join("heavy.lock");
     let cache = scratch.0.join("cache");
     let variables = [("NAMI_BAZEL_CACHE", cache.as_path()), ("NAMI_BAZEL_JOBS", Path::new("4"))];
+    let mut sleeper = Sleeper { pid_file, killed: false };
     let output = run_holding_lock(&scratch, &lock, &variables);
-    let pid_text =
-        fs::read_to_string(&pid_file).expect("the fake sha256sum ran and left a sleeper");
-    let sleeper: i32 = pid_text.trim().parse().expect("the sleeper's pid is a number");
     let free = File::open(&lock).expect("the lock file exists").try_lock();
-    let pid = Pid::from_raw(sleeper).expect("the sleeper's pid is positive");
-    let killed = kill_process(pid, Signal::TERM);
-    assert!(killed.is_ok(), "the sleeper {sleeper} was still running: {killed:?}");
+    let killed = sleeper.kill();
+    assert!(killed.is_ok(), "the sleeper was still running: {killed:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("not the pinned bazelisk"), "the checks pass: {stderr}");
     assert!(free.is_ok(), "the lock is free once the script has exited: {free:?}: {stderr}");
+}
+
+/// The sleeper that the fake `sha256sum` leaves behind, by the file it writes its pid to. Unless
+/// the test has killed it, it is killed on drop, so that a failed assertion does not leave it
+/// running.
+struct Sleeper {
+    pid_file: PathBuf,
+    killed: bool,
+}
+
+impl Sleeper {
+    /// Sends the sleeper SIGTERM, which fails when it is no longer running or never started.
+    fn kill(&mut self) -> Result<(), String> {
+        self.killed = true;
+        let text = fs::read_to_string(&self.pid_file)
+            .map_err(|error| format!("the fake sha256sum left no pid: {error}"))?;
+        let number: i32 =
+            text.trim().parse().map_err(|error| format!("the pid {text:?}: {error}"))?;
+        let pid =
+            Pid::from_raw(number).ok_or_else(|| format!("the pid {number} is not positive"))?;
+        kill_process(pid, Signal::TERM).map_err(|error| format!("kill {number}: {error}"))
+    }
+}
+
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        // Best effort, as for the scratch directory: a failed kill must not hide the test's own
+        // failure, so it is reported, not raised.
+        if !self.killed
+            && let Err(error) = self.kill()
+        {
+            eprintln!("cannot kill the sleeper: {error}");
+        }
+    }
 }
 
 /// Runs the scratch checkout's copy of the script as [`Scratch::run`] does, but as `flock <lock>`
