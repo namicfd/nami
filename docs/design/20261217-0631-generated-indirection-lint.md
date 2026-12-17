@@ -7,7 +7,7 @@
 - Summary: `nami_generated_indirection` reports a `dyn` or function pointer type that a macro's
   expansion writes into a nami crate, outside `xtask` and `agent_token`, `#[cfg(test)]` items and
   what core's and std's built-in derives and `format_args!` write; ADR-20261204-1111's known
-  limit for generated code is closed, but for those exemptions.
+  limit for generated code is closed, but for those exemptions and the known gaps it lists.
 
 ## Context
 
@@ -48,9 +48,10 @@ type. Those calls end in core's formatting code and close no cycle in nami.
 
 - Points 1 to 4: the dylint lint `nami_generated_indirection`
   (`lints/src/generated_indirection.rs`) at `Deny`, with its UI cases
-  `lints/ui/generated_indirection.rs` and `lints/ui/generated_indirection_test.rs`. It reads the HIR after expansion and reports each
-  `dyn` type and function pointer type whose span comes from a macro's expansion, at the macro's
-  call. `just dylint` and `bazel/check.sh` run it on the workspace, all targets, `taskui` left
+  `lints/ui/generated_indirection.rs` and `lints/ui/generated_indirection_test.rs`. It reads
+  the HIR after expansion and reports each `dyn` type and function pointer type whose span
+  comes from a macro's expansion, at the outermost macro call written in the crate's source.
+  `just dylint` and `bazel/check.sh` run it on the workspace, all targets, `taskui` left
   out as for every lint (ADR-20261203-0900).
 - Tidy's `kernel-indirection` keeps enforcing ADR-20261204-1111 on source text, unchanged.
 
