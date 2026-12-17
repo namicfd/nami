@@ -379,6 +379,32 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0001",
     },
     Rule {
+        identifier: "cargo-feature",
+        kind: RuleKind::Source,
+        summary: "No package manifest but the lints' and those below `bazel/` declares a \
+                  feature: no `[features]` table and no `optional` dependency, since no gate \
+                  builds every feature.",
+        detail: "Reads the manifests that `cargo-target-table` reads. Reports a header or a \
+                 root-table key whose first segment is `features`, and a key named `optional` \
+                 at any depth, in a header, a dotted key or an inline table, a multi-line one \
+                 included, since an optional dependency is a feature too. No gate builds \
+                 every feature: `cargo_package` passes rustc none, and the cargo path \
+                 (`cargo xtask dylint`, clippy, the tests) builds only a crate's default \
+                 ones, so the dylint lints, clippy and the tests would see the code behind a \
+                 feature on one gate only, or on none. The rule has no exception: a crate \
+                 that needs a feature, such as `fabric` with `infiniband`, which CI and the \
+                 tests build without (ADR-0040, point 4), needs this rule changed first, and the \
+                 code owner decides: an exception narrows the rule, a loosening that needs a \
+                 policy ADR (ADR-0022, point 8), and gates that build the feature change \
+                 `bazel/`, a protected path. Also reported: a dependency named `optional`, and a \
+                 comment that reads like `a, optional = 1` on a line inside a multi-line array \
+                 or inline table, where a comment is read as keys. Not seen: a key spelled \
+                 with an escape, and a key on a line that starts inside a multi-line string, \
+                 after the string's end (`\"\"\", optional = true }`): such a line is read as \
+                 text.",
+        reference: "ADR-20261204-1031",
+    },
+    Rule {
         identifier: "cargo-locked",
         kind: RuleKind::Source,
         summary: "Every cargo command in a workflow in `.github/workflows/`, in a composite action \
@@ -1282,6 +1308,31 @@ pub const RULES: &[Rule] = &[
                   exactly the six fields of the schema.",
         detail: "",
         reference: "ADR-0011",
+    },
+    Rule {
+        identifier: "taskui-doc-example",
+        kind: RuleKind::Source,
+        summary: "No doc comment below `apps/taskui/src` holds a code block, whatever its \
+                  tags, and taskui writes its docs as `///` and `//!` lines: an example is a \
+                  unit test.",
+        detail: "Under Bazel, taskui's unit tests get `TASKUI_TEST_ENV` \
+                 (`bazel/cargo_package.bzl`): the pinned lavapipe driver and fonts. rules_rust's \
+                 doc-test runner starts rustdoc with `env -`, passing on only `TEST_*` and \
+                 `RUNFILES_*` of the caller's environment, so a taskui doc example that renders \
+                 would load the host's Vulkan driver and fonts, and pass where the host has \
+                 them. The rule reports each line, in a file below `apps/taskui/src`, that \
+                 starts a block doc comment (`/**` or `/*!`, also the plain comments `/***` and \
+                 `/**/`) or a doc attribute (`#[doc` or `#![doc`), whose text it does not read, \
+                 and each `///` or `//!` line that holds a code fence (```` ``` ```` or `~~~`, \
+                 anywhere in the line, whatever the tags, so `text` and `ignore` too) or is \
+                 indented by four spaces or a tab past the one space after its marker, which \
+                 Markdown reads as code. It reads lines, not tokens, so a line inside a string \
+                 that looks like one is reported too. The test `taskui_has_no_doc_example` \
+                 (`xtask/tests/bazel_hermetic.rs`) refuses the same lines, and also any code \
+                 line with the word `doc` before `=`, `(` or the line's end, as in a \
+                 `cfg_attr`, which this rule leaves to it; the rule reports in the edit hook, \
+                 on the edited file, before the test runs.",
+        reference: "ADR-20261207-0215",
     },
     Rule {
         identifier: "test-goal",
