@@ -246,9 +246,9 @@ fn copies(plantings: &[Planting], fixtures: &[Fixture]) -> Vec<Vec<usize>> {
     copies
 }
 
-/// True if plantings at `first` and `second` cannot share a copy: the same path, or one a
-/// directory above the other.
-fn clashes(first: &Path, second: &Path) -> bool {
+/// True if plantings at `first` and `second` cannot share a copy, or a run of the lint cases
+/// ([`super::lint`]): the same path, or one a directory above the other.
+pub(crate) fn clashes(first: &Path, second: &Path) -> bool {
     first.starts_with(second) || second.starts_with(first)
 }
 
