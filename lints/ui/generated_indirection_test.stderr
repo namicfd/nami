@@ -1,0 +1,10 @@
+error: the expansion of `pointer` writes a function pointer type, which hides calls from `nami_recursion`; change the macro or its input so that the call resolves statically, through a generic parameter (`impl Fn`, `F: Fn`) or an enum (ADR-20261204-1111)
+  --> $DIR/generated_indirection_test.rs:15:1
+   |
+LL | pointer!(shipped);
+   | ^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_generated_indirection)]` on by default
+
+error: aborting due to 1 previous error
+
