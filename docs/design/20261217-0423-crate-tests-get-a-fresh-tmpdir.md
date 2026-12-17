@@ -24,12 +24,22 @@ open. An ADR on `main` is not edited (ADR-20261129-1613, point 3), so this one a
    and empty, before it starts the test, in both of its `--path` modes. The client's `TMPDIR`
    does not reach a package's unit or integration test, or a doc test's runner, whose rustdoc
    gets `TEST_TMPDIR` from rules_rust's runner as before.
-2. **ADR-20261216-2101 is amended to match.** In its Summary and point 1, `bazel/crate_test.sh`
-   passes on only `USER`, not `TMPDIR`; point 1's facts on what Bazel itself sets stand. In its
-   points 2 and 3, the exception reads "except `USER`, which Bazel itself sets in a test's
-   environment", in place of "except `TMPDIR` and `USER`"; Bazel still sets `TMPDIR` in the
-   environment it gives the wrapper, but no test keeps it. Its point 4, the known gap of
-   `TMPDIR` in ADR-20261207-0215's Consequences, is closed.
+2. **ADR-20261216-2101 is amended to match.**
+   - Its Summary and point 1: `bazel/crate_test.sh` passes on only `USER`, not `TMPDIR`, to
+     the unit and integration tests of every package but xtask. Point 1's facts on what Bazel
+     itself sets in the environment it gives a test, and so the wrapper, stand.
+   - Its point 2: ADR-20261207-0215's Summary and point 1 now hold except through the
+     machine's flags and except `USER`, which Bazel itself sets in a test's environment, as
+     ADR-20261216-2101 point 1 found on Linux, and which `bazel/crate_test.sh` passes on to the
+     unit and integration tests of every package but xtask. The rest of that point stands.
+   - Its point 3: ADR-20261204-1907 point 6's sentence now reads: So no test inherits a
+     variable except through the machine's flags, and except `USER`, which Bazel itself sets in
+     a test's environment, on Linux to the name of the account that runs the test, and which
+     `bazel/crate_test.sh` passes on to the unit and integration tests of every package but
+     xtask (ADR-20261216-2101, point 1). It is not in a test's key. The rest of the bullet
+     stands.
+   - Its point 4, the known gap of `TMPDIR` in ADR-20261207-0215's Consequences, is closed:
+     the gap is removed.
 
 Whether to hold `USER` out too stays open, as ADR-20261216-2101 left it.
 
@@ -53,7 +63,7 @@ wrapper in both modes with a caller's `TMPDIR` set, and checks that the test see
   exists to make xtask's path comparisons fail on Linux as on macOS; the crates' tests have no
   such comparison, and a plain directory is the smaller change.
 - **Leaving it and recording the gap only.** Rejected: ADR-20261216-2101 already recorded it,
-  and the fix is two lines.
+  and the fix is a few lines.
 
 ## Evidence
 
