@@ -91,7 +91,9 @@ type. Those calls end in core's formatting code and close no cycle in nami.
   reported.
 - The UI case `lints/ui/generated_indirection.rs` reports a `dyn` field and a function pointer
   `static` that a `macro_rules!` writes, a function pointer cast in a macro's body, an
-  `fn $arguments -> $result` alias and a local `macro_rules! format_args` that writes a
-  function pointer, and stays silent on a `dyn` passed as a macro's argument, a written
+  `fn $arguments -> $result` alias, a local `macro_rules! format_args` that writes a
+  function pointer, and a function pointer alias that an `inner_alias!` writes when an
+  `outer_alias!` calls it, reported at the `outer_alias!` call and naming `inner_alias`, and
+  stays silent on a `dyn` passed as a macro's argument, a written
   function pointer field, `#[derive(Debug)]` on six fields and `println!`. No UI case
   compiles a crate named `xtask`: the ratchet compiles UI cases only with `--test`.

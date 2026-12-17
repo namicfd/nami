@@ -1,6 +1,6 @@
 // UI test for `nami_generated_indirection`: a `dyn` or function pointer type that a macro's
-// expansion writes fires, at the macro's call; one written in the source, also as a macro's
-// argument, and what core's derives and `format_args!` write stay silent.
+// expansion writes fires, at the outermost macro call in this file; one written in the source, also
+// as a macro's argument, and what core's derives and `format_args!` write stay silent.
 
 use std::fmt::Debug;
 
@@ -94,3 +94,19 @@ fn main() {
     let _ = (first.callback)(1) + (second.callback)(2) + pointer(3) + (written.callback)(4);
     let _ = TABLE[0](5);
 }
+
+// Goal: fires once, at the `outer_alias!` call written here, and names `inner_alias`, the
+// innermost macro, whose expansion writes the function pointer type.
+macro_rules! inner_alias {
+    ($name:ident) => {
+        type $name = fn(u32) -> u32;
+    };
+}
+
+macro_rules! outer_alias {
+    ($name:ident) => {
+        inner_alias!($name);
+    };
+}
+
+outer_alias!(Nested);

@@ -36,5 +36,11 @@ error: the expansion of `as_pointer` writes a function pointer type, which hides
 LL |     let pointer = as_pointer!(identity);
    |                   ^^^^^^^^^^^^^^^^^^^^^
 
-error: aborting due to 6 previous errors
+error: the expansion of `inner_alias` writes a function pointer type, which hides calls from `nami_recursion`; change the macro or its input so that the call resolves statically, through a generic parameter (`impl Fn`, `F: Fn`) or an enum (ADR-20261204-1111)
+  --> $DIR/generated_indirection.rs:112:1
+   |
+LL | outer_alias!(Nested);
+   | ^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 7 previous errors
 
