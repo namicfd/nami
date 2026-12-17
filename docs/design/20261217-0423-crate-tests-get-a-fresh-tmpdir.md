@@ -2,7 +2,7 @@
 
 - Date: 2026-12-17
 - Deciders: maintainer
-- Amends: ADR-20261216-2101 (Summary; point 1, the bullet on the unit and integration tests;
+- Amends: ADR-20261216-2101 (title; Summary; point 1, the bullet on the unit and integration tests;
   points 2, 3 and 4; Enforcement; Consequences, the first bullet)
 - Summary: `bazel/crate_test.sh` sets `TMPDIR` to a fresh, empty directory below `TEST_TMPDIR`
   before it starts a package's unit, integration or doc test runner, so the client's `TMPDIR`,
@@ -26,9 +26,18 @@ open. An ADR on `main` is not edited (ADR-20261129-1613, point 3), so this one a
    does not reach a package's unit or integration test, or a doc test's runner, whose rustdoc
    gets `TEST_TMPDIR` from rules_rust's runner as before.
 2. **ADR-20261216-2101 is amended to match.**
-   - Its Summary and point 1: `bazel/crate_test.sh` passes on only `USER`, not `TMPDIR`, to
-     the unit and integration tests of every package but xtask. Point 1's facts on what Bazel
-     itself sets in the environment it gives a test, and so the wrapper, stand.
+   - Its title now reads: On Linux, Bazel gives every test `TMPDIR` and `USER`; crate tests
+     keep `USER`.
+   - Its Summary now reads: Facts only, no rule changes: on Linux, where this was checked,
+     Bazel sets `TMPDIR` in every test's environment to the client's, and `USER` to the name
+     of the account that runs the test, outside the test's key; `bazel/crate_test.sh` replaces
+     `TMPDIR` with a fresh directory below `TEST_TMPDIR` (ADR-20261217-0423) and passes `USER`
+     on to the unit and integration tests of every package but xtask, so `USER` reaches a test
+     from the host without a flag. macOS was not checked.
+   - Its point 1, the bullet on the unit and integration tests of every package but xtask:
+     `bazel/crate_test.sh` replaces `PATH` and `TMPDIR` and keeps the rest; no code of the
+     workspace reads `USER`. Point 1's facts on what Bazel itself sets in the environment it
+     gives a test, and so the wrapper, stand.
    - Its point 2: ADR-20261207-0215's Summary and point 1 now hold except through the
      machine's flags and except `USER`, which Bazel itself sets in a test's environment, as
      ADR-20261216-2101 point 1 found on Linux, and which `bazel/crate_test.sh` passes on to the
