@@ -4,8 +4,7 @@
       "id": "ndf-crate",
       "title": "The crate ndf, holding the TOML-subset reader that moves out of solver::config",
       "depends_on": [
-        "rustdoc-gate",
-        "viewer-scaffold"
+        "rustdoc-gate"
       ],
       "owner_paths": [
         "crates/ndf",
@@ -16,12 +15,13 @@
         "MODULE.bazel",
         "MODULE.bazel.lock",
         "xtask/tests/crate_graph.rs",
-        "apps/viewer-core/Cargo.toml",
-        "apps/viewer-core/BUILD.bazel",
         "xtask/expect-budget.txt",
+        ".github/CODEOWNERS",
+        "xtask/src/pull_request.rs",
         "BUILD.bazel"
       ],
       "acceptance": [
+        "xtask::pull_request::tests::real_codeowners_protects_the_documented_paths",
         "ndf::toml::tests::parses_the_toml_subset",
         "ndf::toml::tests::keys_come_back_in_file_order_with_their_lines",
         "ndf::toml::tests::a_value_outside_the_subset_names_the_line",
@@ -38,16 +38,13 @@
         "ndf-crate"
       ],
       "owner_paths": [
-        "xtask/src/pull_request.rs",
         "crates/ndf/src",
         "crates/ndf/tests/container.rs",
         "crates/ndf/tests/fixture.rs",
         "crates/ndf/tests/fixtures",
-        ".github/CODEOWNERS",
         "crates/ndf/BUILD.bazel"
       ],
       "acceptance": [
-        "xtask::pull_request::tests::real_codeowners_protects_the_documented_paths",
         "ndf::container::a_write_reads_back_bitwise_with_one_data_file",
         "ndf::container::a_write_reads_back_bitwise_with_several_data_files",
         "ndf::container::a_wrong_magic_is_refused",

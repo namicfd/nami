@@ -344,11 +344,12 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
   skipping `taskui`, as the scaffold's ADR says.
 
 Acceptance: `nami_lints::ui_cases` passes with the cases as above. `the_nightly_has_str_trim_prefix`
-calls `str::trim_prefix`, which `gpui_macros` uses, so it compiles only on a nightly where that
-is stable, and fails on `nightly-2026-08-20`. `the_lints_run_on_the_apps` builds the arguments
-`cargo xtask dylint` passes for a workspace with `taskui` and another member under `apps/`, and
-fails unless both are linted. `just dylint` is clean on the whole workspace, `apps/taskui`
-included, `cargo test --locked` in `lints/` passes, and `just fmt-check` changes no file, in the
-PR's `just check-full`.
+calls `str::trim_prefix`, which `gpui_macros` uses, so it compiles only on a nightly where that is
+stable, and fails on `nightly-2026-08-20`. `the_lints_run_on_the_apps` builds the arguments `cargo
+xtask dylint` passes for a workspace with `taskui`, `viewer` and a third member under `apps/`, and
+fails unless all three are linted, so a port that ends only taskui's skip fails it. `just dylint`
+and the Bazel dylint step of `bazel/check.sh` and `bazel/check-full.sh` are clean on the whole
+workspace, `apps/taskui` and `apps/viewer` included, `cargo test --locked` in `lints/` passes, and
+`just fmt-check` changes no file, in the PR's `just check-full`.
 
 Out of scope: any change to what a lint reports beyond keeping its reports under the new solver.

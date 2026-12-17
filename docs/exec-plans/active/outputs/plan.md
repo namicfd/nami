@@ -29,11 +29,12 @@ The viewer's plan, `docs/exec-plans/active/viewer/plan.md`, reads what this plan
 - **`rustdoc-gate` (strict-rust) owns all of `crates/`,** so every task here that touches
   `crates/` waits for it. `rustdoc-gate` itself waits for `m0b-select` and `m0b-no-alloc`, so
   this plan starts after M0b's solver work.
-- **`ndf-crate` waits for `viewer-scaffold`** (viewer plan), because both edit
-  `MODULE.bazel`, `MODULE.bazel.lock`, `Cargo.lock` and `xtask/tests/crate_graph.rs`, and
-  `ndf-crate` adds `ndf` to `apps/viewer-core/Cargo.toml` and its `BUILD.bazel`, which only the
-  scaffold creates. The scaffold has no dependency and can merge long before `rustdoc-gate`,
-  so this costs nothing.
+- **This plan waits for nothing in the viewer plan.** `ndf-crate` and `viewer-scaffold` both
+  edit `Cargo.lock`, `MODULE.bazel` and its lock, the root `BUILD.bazel`,
+  `xtask/tests/crate_graph.rs`, `.github/CODEOWNERS` and `xtask/src/pull_request.rs`, so one
+  must wait for the other. The scaffold waits, so that the product's path never waits on the
+  viewer's policy approvals; it then adds `ndf` to `viewer-core` itself. `ndf-crate` touches
+  no app, and it adds `ndf`'s `CODEOWNERS` line, so `ndf-container` edits neither file.
 - **`outputs-checkpoint` waits for `determinism-matrix`** (strict-rust), which owns
   `xtask/src/determinism.rs`, and for `m0b-select` and `m0b-no-alloc`, which own
   `crates/solver/src/cli.rs` and the solver's tests.
@@ -43,14 +44,14 @@ The viewer's plan, `docs/exec-plans/active/viewer/plan.md`, reads what this plan
   beside it.
 
 ```
-rustdoc-gate ─┐
-viewer-scaffold ┴─ ndf-crate ── ndf-container ─┬─ outputs-checkpoint ── outputs-cast
-                                               └─ ndf-numpy-reader
+rustdoc-gate ── ndf-crate ── ndf-container ─┬─ outputs-checkpoint ── outputs-cast
+                                            └─ ndf-numpy-reader
 determinism-matrix, m0b-select, m0b-no-alloc ──── outputs-checkpoint
 ```
 
-**Protected tasks:** `ndf-crate` (manifests, the lockfile, `MODULE.bazel`, `xtask/`),
-`ndf-container` (`.github/CODEOWNERS`, `xtask/` and the code-owned fixture), `outputs-checkpoint`
+**Protected tasks:** `ndf-crate` (manifests, the lockfile, `MODULE.bazel`, `xtask/`,
+`.github/CODEOWNERS`),
+`ndf-container` (the code-owned fixture), `outputs-checkpoint`
 (`xtask/src/determinism.rs`, `xtask/expect-budget.txt`), `outputs-cast`
 (`xtask/expect-budget.txt`, for the one `as` cast) and `ndf-numpy-reader` (`tools/`).
 **No task is `changes-results`:** the determinism hashes of
@@ -110,8 +111,15 @@ configuration and every `.ndf` index are read by one parser.
 - `crates/ndf/Cargo.toml`, `crates/ndf/BUILD.bazel`, `Cargo.lock`, and `MODULE.bazel`'s
   `WORKSPACE_MANIFESTS` (and its lock) gain the crate, and the root `BUILD.bazel`'s `tooling`
   filegroup, which lists the manifests of the crates and apps, gains `//crates/ndf:Cargo.toml`
-  (`viewer-scaffold` adds the two apps' there). `solver` gains `ndf` as a dependency, and
-  so does `apps/viewer-core` (manifest and BUILD file), which ADR-20261217-0002, point 1, allows.
+  (`viewer-scaffold` adds the apps' there later). `solver` gains `ndf` as a dependency; no app
+  does yet.
+- `ndf` may allocate, so it uses only the prelude and `std::` paths: tidy's
+  `alloc-free-crate` ban refuses `alloc::` outside the crates its `allowed` lists
+  (`xtask/src/tidy/registry.rs`), and `ndf` is not among them. Adding its row would take
+  `registry.rs`, which many open tasks own; a task that needs `alloc::` in `ndf` adds the row.
+- **`.github/CODEOWNERS`** gains `/crates/ndf/tests/fixtures/ @cxkoda` now, before the fixture
+  exists, and `xtask/src/pull_request.rs`'s `real_codeowners_protects_the_documented_paths`
+  gains a path there, so that a lost line fails a test.
 - `xtask/tests/crate_graph.rs` gains `ndf_depends_only_on_base`, in the shape of
   `reference_depends_only_on_base`.
 - `crates/ndf/src/lib.rs` declares the modules that `ndf-container` fills: `index`, `blocks`,
@@ -122,9 +130,10 @@ configuration and every `.ndf` index are read by one parser.
   so the row most likely stays; if the directive moves with the parser, the task moves the row,
   or lowers it, as tidy's budget check asks.
 
-Protected: `crates/ndf/Cargo.toml`, `crates/solver/Cargo.toml`, `apps/viewer-core/Cargo.toml`,
-`Cargo.lock`, `MODULE.bazel` and its lock, the root `BUILD.bazel`, `xtask/tests/crate_graph.rs` and
-`xtask/expect-budget.txt`. The package BUILD files have no code owner. List them in the PR.
+Protected: `crates/ndf/Cargo.toml`, `crates/solver/Cargo.toml`, `.github/CODEOWNERS`,
+`xtask/src/pull_request.rs`, `Cargo.lock`, `MODULE.bazel` and its lock, the root `BUILD.bazel`,
+`xtask/tests/crate_graph.rs` and `xtask/expect-budget.txt`. The package BUILD files have no code
+owner. List them in the PR.
 
 ### ndf-container
 
@@ -179,11 +188,10 @@ The writer and reader of ADR-20261217-0003, in `crates/ndf/src`, tested in
   unknown key and an unknown section), committed under `crates/ndf/tests/fixtures/`, and the test
   `the_committed_fixture_is_what_ndf_writes`, which writes it again and compares it byte for byte.
   The fixture's `[build]` fields are fixed values that the test passes in, so it does not change
-  with every commit. `.github/CODEOWNERS` gains `/crates/ndf/tests/fixtures/ @cxkoda`, so that
-  regenerating the fixture to match new output needs the code owner (ADR-20261217-0003,
-  Enforcement), and `xtask/src/pull_request.rs`'s `real_codeowners_protects_the_documented_paths`
-  gains a file there, so that a lost line fails a test. Under Bazel an integration test reads only
-  its package's `data`, so `crates/ndf/BUILD.bazel` lists the fixture's files as the tests' data.
+  with every commit. `ndf-crate`'s `CODEOWNERS` line covers it, so that regenerating the fixture to
+  match new output needs the code owner (ADR-20261217-0003, Enforcement). Under Bazel an integration
+  test reads only its package's `data`, so `crates/ndf/BUILD.bazel` lists the fixture's files as the
+  tests' data.
 
 The acceptance tests are those of ADR-20261217-0003's Enforcement and of points 3, 5, 6 and 7
 of ADR-20261217-0001 that need no solver.

@@ -23,18 +23,15 @@ since advection has none; several workers.
 
 ## Order
 
-- **The apps-only tasks run beside M0b.** `viewer-scaffold` has no dependency, and
-  `plot-scene` and `heatmap` need only it, so three tasks of this plan can be done before
-  `rustdoc-gate`. `viewer-headless` waits for `rustdoc-gate`, which owns the tidy file its
-  exception row goes in, and `viewer-shell` and `scalars-view` wait for `viewer-headless`.
-- **Those three tasks keep their docs clean for `rustdoc-gate`,** whose `cargo doc --workspace`
-  with warnings denied, and whose `cross-ref` rule, will also cover `apps/viewer*`:
-  `rustdoc-gate` cannot own those paths while this line holds them. So every intra-doc link
-  resolves and every cited ADR or path exists. If `rustdoc-gate` still finds a firing there,
-  it fixes it in its own PR, as AGENTS.md asks of a new rule, and the PR names the files it
-  touches outside its owner paths; it never narrows the rule to pass. tidy's
-  `task-owner-paths` cannot see this overlap, since `rustdoc-gate` owns no path here: it
-  rests on this text and on `rustdoc-gate`'s own section.
+- **The viewer follows the outputs plan's first task.** `viewer-scaffold` waits for `ndf-crate`
+  (outputs plan), because both edit `Cargo.lock`, `MODULE.bazel` and its lock, the root
+  `BUILD.bazel`, `xtask/tests/crate_graph.rs`, `.github/CODEOWNERS` and
+  `xtask/src/pull_request.rs`. That way the product's path never waits on this plan's policy
+  approvals, and the scaffold can add `ndf` to `viewer-core`. `ndf-crate` waits for
+  `rustdoc-gate`, so the apps exist only after `rustdoc-gate`'s doc and `cross-ref` checks,
+  which then cover them from the start. `viewer-headless` also waits for `rustdoc-gate`, which
+  owns the tidy file its exception row goes in, and `viewer-shell` and `scalars-view` wait for
+  `viewer-headless`.
 - **What reads outputs waits for `ndf-container`** (outputs plan), and so for `rustdoc-gate`:
   `run-model`, `producer-advection` and all that follows them. `reference-exact-public` is in
   `crates/` and waits for `rustdoc-gate` too, as does `convergence-view`, which adds a
@@ -48,7 +45,7 @@ since advection has none; several workers.
   owns them.
 
 ```
-viewer-scaffold → plot-scene → heatmap ─────────────────────────────────→ space-time-view
+ndf-crate → viewer-scaffold → plot-scene → heatmap ──────────────────────→ space-time-view
 viewer-scaffold, rustdoc-gate → viewer-headless
 viewer-headless, plot-scene → viewer-shell → scalars-view → profile-view
 viewer-scaffold, ndf-container → run-model → profile-view
@@ -104,14 +101,14 @@ the code owner. **No task is `changes-results`:** none changes the solver, and
 
 Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
 
-- `apps/viewer-core/Cargo.toml` (`anyhow`, `image`, `base`, `kernels`, `reference` and
-  `task-model`, for its JSON parser) and `apps/viewer/Cargo.toml` (gpui at taskui's pinned
-  revision, with taskui's features; `gpui_platform` at the same revision, with taskui's
-  features, for `viewer-headless`'s headless platform and renderer; Linux-only `gpui_wgpu`;
-  `image`, `anyhow`, `viewer-core`, and `task-model` for the JSON of `viewer-shell`'s agent
-  interface, also in its `BUILD.bazel`'s `workspace_deps`, as taskui has it); a
-  `BUILD.bazel` each, one `cargo_package` call; `Cargo.lock`; `MODULE.bazel`'s
-  `WORKSPACE_MANIFESTS` and its lock. `ndf` is added by `ndf-crate` once it exists.
+- `apps/viewer-core/Cargo.toml` (`anyhow`, `image`, `base`, `kernels`, `reference`, `ndf` and
+  `task-model`, for its JSON parser, also in its `BUILD.bazel`'s `workspace_deps`) and
+  `apps/viewer/Cargo.toml` (gpui at taskui's pinned revision, with taskui's features;
+  `gpui_platform` at the same revision, with taskui's features, for `viewer-headless`'s headless
+  platform and renderer; Linux-only `gpui_wgpu`; `image`, `anyhow`, `viewer-core`, and `task-model`
+  for the JSON of `viewer-shell`'s agent interface, also in its `BUILD.bazel`'s `workspace_deps`, as
+  taskui has it); a `BUILD.bazel` each, one `cargo_package` call; `Cargo.lock`; `MODULE.bazel`'s
+  `WORKSPACE_MANIFESTS` and its lock.
 - **Module lists,** so that later tasks never touch `lib.rs` or `main.rs`'s list. `viewer-core`:
   `scene`, `axes`, `svg`, `colormap`, `raster`, `scalars`, `run`, `request`, `field`,
   `producer`, `compare`, `convergence`, `spacetime`. `viewer`: `app`, `headless`, `paint`,
