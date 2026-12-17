@@ -53,7 +53,7 @@ rustdoc-gate ── test-binaries ─┘            └─ ndf-numpy-reader
 determinism-matrix, m0b-select, m0b-no-alloc ──── outputs-checkpoint
 ```
 
-**Protected tasks:** `test-binaries` (`xtask/`, a ratchet `edit`), `ndf-crate` (manifests, the
+**Protected tasks:** `test-binaries` (a ratchet `edit` in `xtask/`), `ndf-crate` (manifests, the
 lockfile, `MODULE.bazel`, `xtask/`, `.github/CODEOWNERS`), `ndf-container` (the code-owned fixture),
 `outputs-checkpoint` (`xtask/src/determinism.rs`, `xtask/expect-budget.txt`), `outputs-cast`
 (`xtask/expect-budget.txt`, for the one `as` cast) and `ndf-numpy-reader` (`tools/`). **No task is
@@ -153,8 +153,9 @@ followed by three digits.
 - Tests in `workspace.rs`: each allowed kind passes, and the same name elsewhere, or without its
   signature, is still refused.
 - It is a ratchet `edit` (changed constants and functions in a rule path), so it waits for the
-  code owner, and its PR lists it under Rule changes. The rule's message already provides for a
-  kind that belongs, so it needs no ADR.
+  reviewer app's approval of its head or the code owner's, and its PR lists it under Rule
+  changes. It admits named files by path and signature, as `BRANDING_IMAGES` does, and nothing
+  else; if its review finds that this loosens a safeguard, the task adds a policy ADR.
 - `registry.rs`'s details of the two rules list what they allow. Many open tasks own that
   file, so this task does not; #989 records that the details must name the new files.
 - `ndf.py` (`ndf-numpy-reader`) is not allowed here: admitting `.py` is part of the open
