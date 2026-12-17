@@ -22,12 +22,15 @@ exact Riemann solution and the Rankine–Hugoniot speeds. M1 adds:
 M1 reuses M0b's PLM, limiters, HLLE flux and SSP Runge–Kutta integrators unchanged: they are
 generic over the system (ADR-0037). Only the checks on the fan, which HLLE shares with M0's
 LLF, gain the signed range (`m1-signed-speeds`). It stays 1D along x, y or z, on one Cartesian
-block with periodic boundaries (open question 2).
+block with periodic boundaries (decision 2).
+
+"Decisions", at the end, records the code owner's rulings on the draft's six open questions,
+which the numbered decisions below cite.
 
 **Out of scope:**
 
-- outflow and other boundary types (open question 2);
-- Roe's solver and an entropy fix (open question 3);
+- outflow, which comes with M2 (decision 2), and the other boundary types;
+- Roe's solver and an entropy fix (decision 3);
 - manufactured solutions and the SymPy generator of ADR-0007: Burgers has no source term, and
   its smooth exact solution comes from the characteristics (below). They come with the first
   source term (`docs/ARCHITECTURE.md` § 7.2);
@@ -72,7 +75,8 @@ checks the ones it cites against the book, as ADR-0007 asks for Toro's tables.
 - **Roe's flux without an entropy fix** (Murman–Roe; Roe 1981) upwinds by the Roe speed
   ½(u_L + u_R). At u_L = −1, u_R = 1 that speed is 0 and the flux is ½ = f(u_L) = f(u_R), so the
   jump stays: a stationary expansion shock, which violates the entropy condition (FVM § 12.3).
-  It is the negative control of the transonic check, in `reference`'s own tests.
+  It is the negative control of the transonic check, in `reference`'s own tests, and M1 has no
+  Roe solver (decision 3).
 - **Mirror symmetry.** If u(x, t) solves Burgers' equation, so does −u(1 − x, t). So Burgers'
   mirror check reflects the data about x = ½ and negates it, and expects the reflected, negated
   averages, bitwise. Advection's check reverses the speed instead; Burgers has none.
@@ -162,14 +166,15 @@ What the checks against the exact solution test (`m1-reference-exact`), for ever
   the unopened jump, derived by separation as the moved-correctly ratio is. Roe's flux without
   a fix keeps the jump, and fails;
 - **order and error ceiling** on the smooth problem, at N = 64, 128 and 256 for the order-2 rows,
-  as ADR-20261215-2128 has it for advection. The order-1 ceiling is open question 4. The order-2
-  ceilings are measured from `reference`'s own PLM control for Burgers, which ADR-20261215-2128
-  allows for any order-2 ceiling without a derivation. Its rule 6 (δ = 0.2 for minmod) applies
-  to Burgers' minmod rows too. Three of its rules need saying for Burgers:
+  as ADR-20261215-2128 has it for advection. The order-1 ceiling is derived in closed form
+  (decision 4, `m1-reference-exact`). The order-2 ceilings are measured from `reference`'s own
+  PLM control for Burgers, which ADR-20261215-2128 allows for any order-2 ceiling without a
+  derivation. Its rule 6 (δ = 0.2 for minmod) applies to Burgers' minmod rows too. Three of its
+  rules need saying for Burgers:
   - **One ceiling per row** (rule 1: "the row's scheme"): per limiter, Riemann solver and
-    integrator, 18 under open question 1's option (a), each from the control with that row's
-    flux. On advection LLF and HLLE give the same flux, so M0b's six, one per limiter and
-    integrator, serve both. On the smooth problem u has one sign everywhere, so HLLE and the
+    integrator, the 18 PLM rows of decision 1, each from the control with that row's flux. On
+    advection LLF and HLLE give the same flux, so M0b's six, one per limiter and integrator,
+    serve both. On the smooth problem u has one sign everywhere, so HLLE and the
     exact flux both give the upwind flux (½u_L² for u > 0, ½u_R² for u < 0), and LLF differs
     from it by −¼|Δu|Δu, O(Δx⁴) at PLM's face jumps of O(Δx²). The three share the leading
     error, but LLF's differs one order higher, which can move a rounded ceiling, so a ceiling
@@ -177,8 +182,9 @@ What the checks against the exact solution test (`m1-reference-exact`), for ever
   - **The anchor** (rule 3) holds only where the scheme has a relative with a derived leading
     term. The Burgers controls reuse `checks::plm`'s slope and stage code with a Burgers flux,
     so advection's Fromm anchor still covers that shared code. The Burgers fluxes themselves
-    are anchored by the derived order-1 ceiling (open question 4, option (a)), which the
-    donor-cell controls, sharing those fluxes, must meet. Fromm on Burgers may have a derived
+    are anchored by the derived order-1 ceiling (decision 4), which the donor-cell controls,
+    sharing those fluxes, must meet. Under decision 4's fallback that anchor goes, and the
+    fallback's policy ADR says so among its consequences. Fromm on Burgers may have a derived
     term too: along a characteristic, with J = 1 + t u₀′(ξ), u_x = u₀′/J and u_xx = u₀″/J³,
     and the higher derivatives are sums of powers of t over powers of J, which integrate in
     closed form over time. The session derives it if it can. If it
@@ -188,8 +194,10 @@ What the checks against the exact solution test (`m1-reference-exact`), for ever
     compares it bitwise with its constant, as `measured_ceilings_match_their_controls` does for
     advection.
 
-Each threshold is derived or falls under ADR-20261215-2128 (ADR-0042, point 7). Open questions 4
-and 5 ask about the two places where theory may not give one.
+Each threshold is derived or falls under ADR-20261215-2128 (ADR-0042, point 7). Decisions 4 and
+5 settle the two places where theory may not give one: the order-1 ceiling is derived, with a
+measured fallback that needs a policy ADR, and the Riemann problems get derived checks only, with
+no L1 ceiling and no rate bound.
 
 ## Rules that bite
 
@@ -204,8 +212,9 @@ and 5 ask about the two places where theory may not give one.
   exact solver needs nothing else. The mirror check is bitwise, so each solver is written
   symmetric under (u_L, u_R) → (−u_R, −u_L), as M0b's plan writes each limiter.
 - **`reference` uses arithmetic only** (`thresholds.rs`'s module doc). The smooth problem is a
-  polynomial for that reason. A threshold that needs a logarithm (open question 4) gets it as a
-  correctly rounded constant tested with arithmetic, as `ERROR_RATIO_FIRST_ORDER` is.
+  polynomial for that reason. A threshold that needs a logarithm (the order-1 ceiling,
+  decision 4) gets it as a correctly rounded constant tested with arithmetic, as
+  `ERROR_RATIO_FIRST_ORDER` is.
 - **Tolerances only in `thresholds.rs`** (ADR-0042, point 7). Kernel tests compare bits.
 - **One named type per combination.** Tidy's `combination-listed` rule and
   `crates/solver/tests/advection_reference.rs` require it. The rule's message names that file
@@ -225,28 +234,29 @@ only with the maintainer's approval (`crates/reference/` is protected).
 ## Order
 
 ```
-rustdoc-gate ── m1-reference-contract ── m1-reference-exact ── m1-reference-rows
-rustdoc-gate ── m1-signed-speeds ── m1-burgers
-m1-reference-rows, m1-burgers ── m1-combinations ── m1-example
-determinism-matrix ── m1-example
+m1-reference-contract ── m1-reference-exact ── m1-reference-rows
+m0b-select ── m1-signed-speeds ── m1-burgers
+m1-reference-rows, m1-burgers, m0b-no-alloc ── m1-combinations ── rustdoc-gate
+m1-combinations, determinism-matrix ── m1-example
 ```
 
-- **As written, M1 waits for `rustdoc-gate`.** That task of the strict-rust plan owns all of
-  `crates`, so tidy's `task-owner-paths` rule needs every M1 task ordered before or after it,
-  and `rustdoc-gate` itself waits for M0b's last tasks. This plan edits no other plan, so it
-  puts M1 after it. That reverses the precedent that strict-rust's plan records for M0 ("Where
-  the plans share a path, M0 goes first", 2026-12-05), which the M0b plan extended to M0b. Open
-  question 6 asks which order to keep; approving this plan does not settle it.
-- **Putting M1 first instead** takes four changes, which `cargo xtask task validate` accepts:
+- **M1 goes before `rustdoc-gate`** (decision 6). That task of the strict-rust plan owns all of
+  `crates`, so tidy's `task-owner-paths` rule needs every M1 task ordered before or after it.
+  M1 first keeps the precedent that strict-rust's plan records for M0 ("Where the plans share a
+  path, M0 goes first", 2026-12-05), which the M0b plan extended to M0b.
+- **The order above takes four edits,** which `cargo xtask task validate` accepts:
   - `rustdoc-gate`, in strict-rust's `tasks.json`, also depends on `m1-combinations`;
   - `m1-reference-contract` depends on nothing;
   - `m1-signed-speeds` depends on `m0b-select` instead, which owns `restart.rs` too;
   - `m1-combinations` also depends on `m0b-no-alloc`, which owns `no_alloc_after_init.rs` too.
-
-  `m1-example` stays after `determinism-matrix`, which comes after `rustdoc-gate`; making
-  `rustdoc-gate` wait for `m1-example` would be a cycle. M1's references could then start at
-  once, and its kernels once M0b's `m0b-select` merges. The cost is that every open task
-  behind `rustdoc-gate` waits for M1 up to `m1-combinations`:
+- **A small PR of their own makes the four edits after this plan merges,** as decision 6 asks.
+  Until it merges, this plan's `tasks.json` still orders M1 after `rustdoc-gate`:
+  `m1-reference-contract` and `m1-signed-speeds` depend on `rustdoc-gate`, `m1-combinations`
+  does not depend on `m0b-no-alloc`, and `rustdoc-gate` does not depend on `m1-combinations`.
+- **After that PR,** M1's references can start at once, and its kernels once M0b's
+  `m0b-select` merges. `m1-example` stays after `determinism-matrix`, which comes after
+  `rustdoc-gate`; making `rustdoc-gate` wait for `m1-example` would be a cycle. The cost is
+  that every open task behind `rustdoc-gate` waits for M1 up to `m1-combinations`:
   - strict-rust: `markdown-title`, `retag-style-guide`, `review-tag-ratchet` and
     `determinism-matrix`;
   - guardrails, through `review-tag-ratchet`: `usize-alias`, `recursion-cross-crate`,
@@ -265,7 +275,7 @@ Acceptance tests are named `<crate>::<module or test file>::<test>`.
 | Task | Protected paths | `changes-results` |
 |---|---|---|
 | `m1-reference-contract` | `crates/reference/` | no |
-| `m1-reference-exact` | `crates/reference/` | no |
+| `m1-reference-exact` | `crates/reference/`; `docs/design/` only under decision 4's fallback | no |
 | `m1-reference-rows` | `crates/reference/` | no |
 | `m1-signed-speeds` | none | no: exact bounds pass the new checks, and no flux changes |
 | `m1-burgers` | none | no |
@@ -312,8 +322,9 @@ against them (The references).
   run, and a test makes it fail its assertion when given too few iterations; and the smooth
   problem's averages match a fine quadrature of the characteristic solution.
 - **The checks** of "Checks": moved correctly, the shock position, the transonic rarefaction,
-  order and error ceiling.
-- **The order-1 ceiling** as open question 4 decides. Under its option (a), to leading order the
+  order and error ceiling. The Riemann problems get those derived checks only, with no measured
+  L1 ceiling and no rate bound (decision 5).
+- **The order-1 ceiling,** derived in closed form (decision 4). To leading order the
   error e of a first-order scheme obeys e_t + (u e)_x = Δx ∂x(β(u) u_x), with
   β(u) = ½(|u| − ν u²/U) and U = max |u₀|: the modified equation of upwind with forward Euler
   (FVM § 8.6, here with the nonlinear flux). LLF, HLLE and the exact solver share it where u > 0
@@ -323,6 +334,12 @@ against them (The references).
   ceiling is 1.5 times it, as M0's is. For small t it is Δx t ‖(β(u₀) u₀′)′‖₁, M0's
   t D ‖u₀″‖₁ with a D that varies with u. The session checks the derivation, and tests it on
   its own donor-cell control, which must also fail the ceiling with twice the dissipation.
+- **The fallback** (decision 4), only if the derivation does not survive this session or the
+  code owner's review: each donor-cell row's ceiling is measured instead, 1.5 times the error of
+  `reference`'s donor-cell control with that row's flux, recorded and re-measured as
+  ADR-20261215-2128's rules 1 and 4 ask, and the PR adds a policy ADR
+  (`cargo xtask adr new --policy`) that extends ADR-20261215-2128 to order 1. Twice the
+  dissipation must still fail the ceiling.
 - **Positive controls,** written in `reference` independently of `kernels`: donor cell with LLF,
   HLLE and Godunov under forward Euler, and PLM with each limiter and each of the three fluxes
   under SSP-RK2 and SSP-RK3, the Burgers versions of `checks::plm`, which reuse its slope and
@@ -330,23 +347,28 @@ against them (The references).
 - **The measured order-2 ceilings,** one per PLM row (Checks), from those controls, with
   their re-measure test (ADR-20261215-2128, rule 4).
 - **Negative controls:** a no-op fails every moved-correctly check; a non-conservative update and
-  a flux of u² fail the shock position; Roe's flux without an entropy fix fails the transonic
-  check; twice the dissipation fails the ceiling.
+  a flux of u² fail the shock position; `reference`'s own Roe flux without an entropy fix fails
+  the transonic check (decision 3); twice the dissipation fails the ceiling.
 
 ### m1-reference-rows
 
-The Burgers rows of `reference::combinations::TABLE`, as open question 1 decides them, each with
-a doc comment that derives its claims:
+The 21 Burgers rows of `reference::combinations::TABLE` (decision 1), each with a doc comment
+that derives its claims:
 
-- donor cell with forward Euler: formal order 1, and monotone and TVD only for the Courant
-  number its derivation gives for that flux (Numerics, Courant limits);
-- PLM with SSP-RK2 or SSP-RK3: formal order 2, not monotone, TVD for the derived limit;
+- donor cell with forward Euler and each of LLF, HLLE and exact, 3 rows: formal order 1, and
+  monotone and TVD only for the Courant number its derivation gives for that flux (Numerics,
+  Courant limits);
+- PLM with each limiter and each of the three Riemann solvers under SSP-RK2 or SSP-RK3, 18 rows:
+  formal order 2, not monotone, TVD for the derived limit;
 - the Courant limit of each row, which `m1-combinations` copies into `COURANT_MAX`. If a limit
   falls below the reference runs' ν = 0.45, the row either declares less or the Burgers runs get
   a Courant number of their own, derived like `COURANT_NUMBER`.
 
 The rows fix the names the solver uses: `Burgers` for the system and `exact` for the exact
-solver; the rest are M0b's. Two existing tests change. `every_m0b_component_has_a_row` asserts,
+solver; the rest are M0b's. `every_m1_component_has_a_row` checks the Burgers rows as
+`every_m0b_component_has_a_row` checks advection's: 21 rows, 6 uses of each limiter, 7 of each
+Riemann solver and 9 of each SSP integrator, each combination once, and donor cell exactly
+with forward Euler. Two existing tests change. `every_m0b_component_has_a_row` asserts,
 over the whole table, 14 rows, 4 uses of each limiter, 7 of HLLE, 6 of each SSP integrator and
 that every row is advection: it comes to count the advection rows only, so its numbers stay and
 its advection assertion holds. `a_combination_without_a_row_fails` uses `Burgers` as a system
@@ -389,6 +411,8 @@ Tests compare bits:
   fails an entry that neither runs.
 - `crates/solver/tests/no_alloc_after_init.rs`: every Burgers combination steps without
   allocating after init.
+- The PR reports the Burgers suite's time in CI. If it binds, the lever is ADR-0042's split
+  gate (point 6), not fewer combinations (decision 1).
 - File the issue for `combination-listed`'s message (Rules that bite).
 
 ### m1-example
@@ -403,85 +427,57 @@ Tests compare bits:
   existing ones must not change, and `RESULTS_VERSION` goes up by one, as every
   `changes-results` PR's does (ADR-0041, point 6).
 
-## Open questions for the maintainer
+## Decisions
 
-1. **Which Burgers combinations can the configuration select?** Each costs a named type, a row
-   and one run of the Burgers suite in CI, and no new kernel code.
-   - (a) M0b's rule applied to Burgers: donor cell with forward Euler and each of LLF, HLLE and
-     exact (3), and PLM with each limiter and each Riemann solver under SSP-RK2 or SSP-RK3
-     (18): 21 rows.
-   - (b) The exact solver with every reconstruction and integrator of (a), and LLF and HLLE only
-     with donor cell: 3 + 6 = 9 rows.
-   - (c) Each Burgers component once: donor cell with each of the three solvers, and PLM MC with
-     SSP-RK2 and each solver: 6 rows.
+The code owner ruled on the six open questions of this plan's draft in
+<https://github.com/namicfd/nami/pull/918#issuecomment-7790043942>. Each ruling took the
+draft's recommendation.
 
-   Recommendation: (a). It is the rule you took for M0b, so every component meets every other
-   wherever the orders match, and 21 rows cost little more work than 6: named types and rows,
-   no kernel code. Its cost is CI time: `m1-combinations` reports the suite's time, and if it
-   binds, ADR-0042's split gate (point 6) is the lever rather than fewer verified combinations.
-2. **Boundaries.**
-   - (a) Periodic only. Every reference problem above fits a periodic domain. Outflow comes
-     with M2, where Sod and Toro's tests need it.
-   - (b) Add outflow (zero-gradient) in M1, with its own reference (ADR-0007), so that M2
-     starts with two boundary types.
-
-   Recommendation: (a). (b) adds about three tasks (a ghost-fill kind, the per-face dispatch of
-   ADR-0037 with its configuration, and a reference check), and Burgers is an awkward first
-   test for it: whether a boundary is inflow or outflow depends on the sign of u. M2's plan
-   designs the dispatch with a system that has waves in both directions at once.
-3. **An entropy fix.** The transonic rarefaction is where a Roe-type flux needs one (FVM
-   § 12.3). M1's solvers need none: LLF and HLLE are dissipative there, and the exact solver
-   takes the sonic value.
-   - (a) No Roe solver in M1. `reference`'s own Roe flux without a fix is the negative control
-     that the transonic check must fail.
-   - (b) Also Roe's solver with the Harten–Hyman entropy fix (Harten and Hyman 1983) for
-     Burgers, as a per-system solver.
-
-   Recommendation: (a). `docs/ARCHITECTURE.md` § 3.1 puts Roe among the later methods, and the
-   milestone's "Riemann solution that is physical at a transonic rarefaction" is the exact
-   solver's.
-4. **The order-1 error ceiling on Burgers' smooth problem.** ADR-0042, point 7, asks for
-   derived thresholds, and ADR-20261215-2128 allows measured ones only for order-2 ceilings.
-   - (a) Derive it: ‖e(t)‖₁ = Δx · TV_ξ(β(u₀) ln(1 + t u₀′)) to leading order, from the
-     modified equation integrated along the characteristics (`m1-reference-exact`). No policy
-     change; the logarithms become constants tested with arithmetic.
-   - (b) Measure it: 1.5 times the error of `reference`'s own donor-cell control, as
-     ADR-20261215-2128 allows for order 2. That needs a policy ADR in `m1-reference-exact`'s PR
-     that extends it to order 1.
-   - (c) No order-1 ceiling for Burgers. A "right order, wrong constant" bug, such as an LLF
-     speed twice too large, passes.
-
-   Recommendation: (a), with (b) as the fallback if the derivation does not survive the
-   reference session or your review. (a) keeps thresholds derived, and the derivation is
-   short.
-5. **Thresholds of the Riemann problems.** ADR-0007's exact-solutions tier names an L1 error
-   ceiling and one-sided rate bounds. No derivation of a captured shock's L1 error is known to
-   this plan: the discrete shock profile is a few cells wide, too narrow for the modified
-   equation to describe it.
-   - (a) Derived checks only: the moved-correctly and transonic ratios, derived by separation,
-     and the shock position against Rankine–Hugoniot. No absolute ceiling and no rate bound on
-     these problems: an upper bound on the error, such as Kuznetsov's O(Δx^½) for monotone
-     schemes (Kuznetsov 1976), bounds no observed rate from below.
-   - (b) Also a measured L1 ceiling per row on each Riemann problem, 1.5 times `reference`'s own
-     control, through a policy ADR that extends ADR-20261215-2128 beyond the order-2 ceilings of
-     smooth problems.
-
-   Recommendation: (a). The Riemann problems are there to catch wrong physics, a wrong shock
-   speed or an entropy-violating solution, and (a) catches both with derived thresholds. A
-   wrong constant is the smooth problem's ceiling's job, and the kernels' unit tests compare
-   every flux with hand-computed values. The cost: a bug that only adds dissipation at
-   discontinuities passes, as long as it stays under the separation ratios.
-6. **Does M1 go before or after `rustdoc-gate`?** It owns all of `crates`, so one of the two
-   waits for the other (Order).
-   - (a) After, as this plan's `tasks.json` has it. No other plan changes, and strict-rust,
-     guardrails and tracking-view go on as planned once M0b is done. But no M1 task can start
-     until M0b's last tasks and `rustdoc-gate` have merged, and this reverses the precedent that
-     the milestone goes first where plans share a path.
-   - (b) Before, with the four changes of Order, one of them in strict-rust's `tasks.json`. M1's
-     three references, the longest line and the one that waits for your reviews, start at once,
-     and its kernels after `m0b-select`. The fourteen open tasks of Order's list wait for M1 up
-     to `m1-combinations`.
-
-   Recommendation: (b). It keeps the precedent, and it starts the reference line, which sets
-   M1's pace, while M0b finishes. If you take it, a small PR makes the four changes after this
-   one merges.
+1. **Combinations: M0b's rule applied to Burgers, 21 rows.** Donor cell with forward Euler and
+   each of LLF, HLLE and exact (3), and PLM with each limiter and each Riemann solver under
+   SSP-RK2 or SSP-RK3 (18) (`m1-reference-rows`, `m1-combinations`). Every component meets every
+   other wherever the orders match, for named types and rows but no kernel code. If CI time
+   binds, the lever is ADR-0042's split gate (point 6), not fewer combinations. Not taken: the
+   exact solver with every reconstruction and integrator, and LLF and HLLE with donor cell only
+   (9 rows), or each component once (6 rows).
+2. **Boundaries: periodic only.** Every reference problem fits a periodic domain. Outflow comes
+   with M2, where Sod and Toro's tests need it, and M2's plan designs ADR-0037's per-face
+   dispatch with a system that has waves in both directions at once. Not taken: outflow in M1,
+   about three tasks more (a ghost-fill kind, the dispatch with its configuration, and a
+   reference check), for which Burgers is an awkward first test: whether a boundary is inflow
+   or outflow depends on the sign of u.
+3. **Entropy fix: no Roe solver in M1.** `reference`'s own Roe flux without a fix is the
+   negative control that the transonic check must fail (`m1-reference-exact`). M1's solvers
+   need no fix: LLF and HLLE are dissipative at the transonic rarefaction, and the exact solver
+   takes the sonic value. `docs/ARCHITECTURE.md` § 3.1 puts Roe among the later methods. Not
+   taken: Roe's solver with the Harten–Hyman entropy fix (Harten and Hyman 1983) as a
+   per-system solver.
+4. **The order-1 error ceiling on the smooth problem is derived** in closed form in
+   `m1-reference-exact`: ‖e(t)‖₁ = Δx · TV_ξ(β(u₀) ln(1 + t u₀′)) to leading order, from the
+   modified equation integrated along the characteristics. It needs no policy change; the
+   logarithms become constants tested with arithmetic. If the derivation does not survive the
+   reference session or the code owner's review, the fallback is a measured ceiling, 1.5 times
+   the error of `reference`'s donor-cell control, with a policy ADR in that PR that extends
+   ADR-20261215-2128 to order 1. Not taken: no order-1 ceiling for Burgers, which lets a "right
+   order, wrong constant" bug, such as an LLF speed twice too large, pass.
+5. **Riemann problem thresholds: derived checks only.** The moved-correctly and transonic
+   ratios, derived by separation, and the shock position against Rankine–Hugoniot. No measured
+   L1 ceiling and no rate bound on these problems. ADR-0007's exact-solutions tier names both;
+   the smooth problem runs them. No derivation of a captured shock's L1 error is known to this
+   plan: the discrete shock profile is a few cells wide, too narrow for the modified equation
+   to describe it. And an upper bound on the error, such as Kuznetsov's O(Δx^½) for monotone
+   schemes (Kuznetsov 1976), bounds no observed rate from below. The Riemann problems are there
+   to catch wrong physics, a wrong shock speed or an entropy-violating solution, and the
+   derived checks catch both. A wrong constant is the smooth problem's ceiling's job, and the
+   kernels' unit tests compare every flux with hand-computed values. The known cost: a bug that
+   only adds dissipation at discontinuities passes, as long as it stays under the separation
+   ratios. Not taken: a measured L1 ceiling per row on each Riemann problem, through a policy
+   ADR that extends ADR-20261215-2128 beyond the order-2 ceilings of smooth problems.
+6. **Order: M1 goes before `rustdoc-gate`,** keeping the precedent that the milestone goes first
+   where plans share a path (Order). M1's three references, the longest line and the one that
+   waits for the code owner's reviews, can then start while M0b finishes, and its kernels after
+   `m0b-select`. The fourteen open tasks of Order's list wait for M1 up to `m1-combinations`.
+   The four dependency edits of Order, one of them in strict-rust's `tasks.json`, come in a
+   small PR after this plan merges. Until then this plan's `tasks.json` orders M1 after
+   `rustdoc-gate`. Not taken: M1 after `rustdoc-gate`, which changes no other plan but starts
+   no M1 task until M0b's last tasks and `rustdoc-gate` have merged.
