@@ -32,8 +32,8 @@ what it lacks for the viewer, for 3D and MHD, and for runs on many nodes:
 - **Names.** `.nami` names the project, not the file. "Diagnostics" read as logs. Output numbers
   have at least five digits, so names sort wrongly past 99,999.
 
-The research for that plan (formats of Athena++, AthenaK, Parthenon, AMReX, FLASH, Enzo, Cholla,
-Idefix, PLUTO and Dedalus; the parallel I/O literature) is summarised under Evidence.
+The research for that plan (the formats of Athena++, AthenaK, Parthenon, AMReX and Cholla; the
+parallel I/O literature) is summarised under Evidence.
 
 ## Decision
 

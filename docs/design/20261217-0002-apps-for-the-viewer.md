@@ -41,8 +41,9 @@ Five rules stand in the way:
   `/apps/taskui/tests/golden/` in `.github/CODEOWNERS`. No line covers another app's. The
   viewer's goldens compare with a tolerance (ADR-20261217-0004, point 7), which must not loosen
   unreviewed, and `viewer-core`'s tests compare scenes and SVG with stored snapshots:
-  regenerating one to match new output is the honest mistake that owning taskui's goldens
-  prevents.
+  regenerating one to match new output is the honest mistake that the code owner's line for
+  taskui's goldens guards against (taskui stores none yet; they come with
+  `taskui-agent-driver`).
 
 The BuildBuddy spike of 2026-12-05 found that taskui's dependency on `xtask_lib` made every xtask
 edit relink the GUI stack, which was about half of the cache traffic. Of the 382 commits on
@@ -88,7 +89,7 @@ edit relink the GUI stack, which was about half of the cache traffic. Of the 382
   `taskui_does_not_depend_on_xtask` is for xtask, that no app depends on `solver`, directly or
   through another crate. The rules on math and sums need no change: clippy's
   `disallowed-methods` and tidy's `direct-libm` cover every app, and `nami_float_reduction`
-  every app but `viewer` until `lints-nightly-port` (point 4).
+  every app but `taskui` and `viewer` until `lints-nightly-port` (point 4).
 - Point 3: the code owner's review of a new app's `Cargo.toml`, as for point 5 of
   ADR-20261201-2115.
 - Point 4: the skip list in `cargo xtask dylint` names each skipped package. `xtask/` is
