@@ -24,7 +24,8 @@ impl Family for Flat {
     type Next = u32;
 }
 
-// Reported as `Link<Chained>`, which only a field of `Holder` names: no function drops one.
+// Reported as `Link<Chained>`, which only a field of `Holder` names: no function builds or drops
+// a `Link<Chained>` or a `Holder`.
 struct Link<F: Family> {
     next: F::Next,
 }
@@ -47,7 +48,5 @@ fn build() -> u32 {
 }
 
 fn main() {
-    let holder = Holder { link: Link { next: Vec::new() } };
-    assert!(holder.link.next.is_empty(), "the holder starts unlinked");
     let _value = build();
 }
