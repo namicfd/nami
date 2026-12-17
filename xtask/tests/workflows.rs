@@ -40,6 +40,9 @@
 //!   { command: test }`), or in a `- ` list item at its key's own column, which reads as an input
 //!   under a key of its own. A command the reader reads, such as `cargo test`, counts under any
 //!   input;
+//! - an expression that stands for the program after a launcher that is not one of [`LAUNCHERS`],
+//!   such as `nix-shell --run ${{ matrix.command }}`, is read as an argument, so its value is not
+//!   seen;
 //! - a shell variable among a command's words, as in `cargo test $FLAGS` or `sudo "$COMMAND"`, is
 //!   read as the word of its name, so its value is not seen;
 //! - a script that a step calls by another name than one ending in `.sh` or `.bash`, such as
@@ -1753,6 +1756,8 @@ fn a_launcher_before_an_expression_fails_the_reader() {
         "run: env X=1 nice -n 19 ${{ inputs.tool }} run",
         "run: echo start; bash -c \"${{ inputs.script }}\"",
         "run: X=1 xargs ${{ inputs.tool }} < list",
+        "run: eval ${{ matrix.command }}",
+        "run: xvfb-run -a ${{ matrix.command }}",
     ];
     for line in hidden {
         let Err(error) = panic::catch_unwind(|| assert_no_hidden_program(line)) else {
@@ -1825,6 +1830,8 @@ fn a_script_out_of_reach_fails_the_reader() {
         let text = test_jobs_failure(&job(step));
         assert!(text.contains("which the reader cannot read in the repository"), "{step}: {text}");
     }
+    let missing = test_jobs_failure(&job("      - run: bazel/no-such-script.sh\n"));
+    assert!(missing.contains("bazel/no-such-script.sh: "), "the read's error: {missing}");
     let read = concat!(
         "      - run: bazel/check-full.sh --config=ci\n",
         "      - working-directory: lints\n        run: ../bazel/bazel.sh build //...\n",
@@ -2921,8 +2928,8 @@ fn assert_no_hidden_program(line: &str) {
         program.is_some_and(wholly) || (launches && rest.any(wholly))
     });
     assert!(
-        hidden.is_none() || written.contains(EXPRESSION),
-        "a hidden program comes from an expression in `{line}`"
+        LAUNCHERS.is_sorted_by(|first, second| first < second),
+        "LAUNCHERS is sorted, without repeats"
     );
     assert!(
         hidden.is_none(),
@@ -2933,9 +2940,11 @@ fn assert_no_hidden_program(line: &str) {
 }
 
 /// The programs that run another program named among their words ([`assert_no_hidden_program`]).
-const LAUNCHERS: [&str; 13] = [
-    "bash", "command", "env", "exec", "flock", "nice", "nohup", "sh", "stdbuf", "sudo", "time",
-    "timeout", "xargs",
+/// Sorted, without repeats.
+const LAUNCHERS: [&str; 24] = [
+    "bash", "busybox", "chrt", "command", "doas", "env", "eval", "exec", "flock", "ionice", "nice",
+    "nohup", "script", "setsid", "sh", "stdbuf", "strace", "sudo", "taskset", "time", "timeout",
+    "unbuffer", "xargs", "xvfb-run",
 ];
 
 /// Fails if `line`, a step's command that runs the tests ([`test_lines`]), holds a GitHub
@@ -2964,11 +2973,15 @@ const SCRIPT_ENDINGS: [&str; 2] = [".sh", ".bash"];
 /// with `recipes`. A script is a word of the line's commands ([`command_words`]) whose name ends
 /// in one of [`SCRIPT_ENDINGS`], such as `bazel/check-full.sh`. It is read from `root`, the
 /// repository's, below `directory`, the step's `working-directory:` value if it has one
-/// ([`read_script`]). A script that cannot be read so fails. Only the scripts that the step calls
+/// ([`read_script`]). A script that cannot be read so fails. Every such word of the line is read,
+/// not only a program's, so a script named as another command's argument or in a trailing shell
+/// comment, as in `shellcheck scripts/test.sh` or `cargo build # see build.sh`, is read too, and
+/// fails when it is missing, which errs on the strict side. Only the scripts that the step calls
 /// are read, not those that a script calls in turn, and a script by another name, such as
 /// `python3 tools/test.py`, is not read either: known limits (the module's doc).
 fn script_runs_tests(line: &str, directory: Option<&str>, root: &Path, recipes: &[String]) -> bool {
     assert!(root.is_absolute(), "the repository's root is absolute: {}", root.display());
+    assert!(!recipes.is_empty(), "the justfile's test recipes are given");
     let written = without_expressions(command(line).unwrap_or_default());
     let commands = command_words(&written);
     let named = |word: &&String| SCRIPT_ENDINGS.iter().any(|ending| word.ends_with(ending));
@@ -2978,8 +2991,6 @@ fn script_runs_tests(line: &str, directory: Option<&str>, root: &Path, recipes: 
         let mut lines = script.lines().map(|text| uncommented(text.trim()));
         runs |= lines.any(|text| runs_the_tests(text, recipes).is_some());
     }
-    let ending = SCRIPT_ENDINGS.iter().any(|ending| written.contains(ending));
-    assert!(!runs || ending, "a script is named in `{line}`");
     runs
 }
 
@@ -2988,7 +2999,9 @@ fn script_runs_tests(line: &str, directory: Option<&str>, root: &Path, recipes: 
 /// from `root` when the step has none, with `.` and `..` resolved by name. Fails when the script
 /// cannot be read there: when `word` or the directory is an absolute path or holds an
 /// expression or a `~`, when the directory holds a shell variable, when the path leaves the
-/// repository, or when it names no file of the repository that can be read. A shell variable in
+/// repository, or when it names no file of the repository that can be read; the message gives
+/// the reason, such as the read's error, so a script that is there but unreadable shows as such.
+/// A shell variable in
 /// `word` is not seen as one: [`command_words`] splits at `$`, so `$ROOT/test.sh` comes as
 /// `ROOT/test.sh` and fails as a missing file. Under Bazel, a file is there only if the test's
 /// target lists it among its data.
@@ -3004,14 +3017,17 @@ fn read_script(line: &str, directory: Option<&str>, root: &Path, word: &str) -> 
             name => parts.push(name),
         }
     }
+    assert!(!word.is_empty(), "`{line}` names a script");
     let path = parts.iter().fold(root.to_path_buf(), |path, part| path.join(part));
-    assert!(path.starts_with(root), "the script's path is below the root: {}", path.display());
-    let text = inside.then(|| fs::read_to_string(&path).ok()).flatten();
-    text.unwrap_or_else(|| {
+    let text = if inside {
+        fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))
+    } else {
+        Err("not a plain relative path that stays in the repository".to_owned())
+    };
+    text.unwrap_or_else(|reason| {
         panic!(
             "`{line}` calls the script `{word}`, which the reader cannot read in the repository \
-             (an absolute path, an expression, a shell variable, a path out of the repository or \
-             no file there, from the step's `working-directory:` if it has one), so the tests it \
+             ({reason}; from the step's `working-directory:` if it has one), so the tests it \
              runs would go unseen: call it by a plain relative path to a file of the repository, \
              and under Bazel list it in the data of the `workflows` test (xtask/BUILD.bazel)"
         )
