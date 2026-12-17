@@ -1,0 +1,298 @@
+{
+  "tasks": [
+    {
+      "id": "viewer-scaffold",
+      "title": "The apps viewer and viewer-core: manifests, BUILD files, module lists, the dylint skip, the macOS job and the code-owned expectations",
+      "depends_on": [
+        "m1-reference-exact",
+        "ndf-crate"
+      ],
+      "owner_paths": [
+        "xtask/src/pull_request.rs",
+        "apps/viewer",
+        "apps/viewer-core",
+        "Cargo.lock",
+        "MODULE.bazel",
+        "MODULE.bazel.lock",
+        "bazel/cargo_package.bzl",
+        "xtask/src/dylint.rs",
+        "xtask/tests/crate_graph.rs",
+        ".github/workflows/taskui.yml",
+        ".github/CODEOWNERS",
+        "deny.toml",
+        "BUILD.bazel",
+        "xtask/BUILD.bazel",
+        "bazel/check.sh",
+        "bazel/check-full.sh",
+        "xtask/tests/bazel_hermetic.rs",
+        "docs/exec-plans/active/hermetic-bazel/tasks.json",
+        "docs/exec-plans/active/tracking-view/tasks.json",
+        "bazel/README.md",
+        "docs/design"
+      ],
+      "acceptance": [
+        "xtask::pull_request::tests::real_codeowners_protects_the_documented_paths",
+        "xtask::dylint::tests::the_lints_skip_only_taskui_and_viewer",
+        "xtask::crate_graph::no_app_depends_on_solver",
+        "xtask::crate_graph::an_app_that_reaches_solver_is_found",
+        "xtask::workflows::deny_excludes_exactly_the_apps",
+        "xtask::bazel_hermetic::the_gui_apps_tests_get_only_the_pinned_driver_and_fonts",
+        "xtask::bazel_hermetic::viewer_has_no_doc_example"
+      ],
+      "passes": false
+    },
+    {
+      "id": "plot-scene",
+      "title": "Plot scenes, linear axes with ticks and legends, and the scene's SVG writer",
+      "depends_on": [
+        "viewer-scaffold"
+      ],
+      "owner_paths": [
+        "apps/viewer-core/src/scene.rs",
+        "apps/viewer-core/src/axes.rs",
+        "apps/viewer-core/src/svg.rs"
+      ],
+      "acceptance": [
+        "viewer_core::axes::tests::ticks_are_round_numbers_that_cover_the_range",
+        "viewer_core::axes::tests::a_range_of_one_value_is_widened_by_its_rule",
+        "viewer_core::scene::tests::a_line_plot_maps_data_into_the_frame",
+        "viewer_core::scene::tests::a_step_plot_draws_each_cell_as_a_flat_segment",
+        "viewer_core::svg::tests::a_scene_writes_its_expected_svg_text",
+        "viewer_core::svg::tests::text_is_escaped"
+      ],
+      "passes": false
+    },
+    {
+      "id": "heatmap",
+      "title": "Constant colormap tables, raster images of a 2D array, and rasters embedded in SVG as PNG",
+      "depends_on": [
+        "plot-scene"
+      ],
+      "owner_paths": [
+        "apps/viewer-core/src/colormap.rs",
+        "apps/viewer-core/src/raster.rs",
+        "apps/viewer-core/src/svg.rs"
+      ],
+      "acceptance": [
+        "viewer_core::colormap::tests::the_sequential_map_is_monotone_in_lightness",
+        "viewer_core::colormap::tests::the_diverging_map_is_symmetric_in_lightness_about_its_centre",
+        "viewer_core::raster::tests::a_raster_has_one_pixel_per_value",
+        "viewer_core::raster::tests::a_value_outside_the_range_is_refused",
+        "viewer_core::svg::tests::a_raster_is_embedded_as_png_at_the_datas_resolution"
+      ],
+      "passes": false
+    },
+    {
+      "id": "viewer-headless",
+      "title": "The viewer renders headlessly: its text system under a kernel-indirection exception that a policy ADR proposes, and the macOS render step",
+      "depends_on": [
+        "viewer-scaffold",
+        "rustdoc-gate"
+      ],
+      "owner_paths": [
+        "apps/viewer/src/headless.rs",
+        "apps/viewer/src/main.rs",
+        "xtask/src/tidy/rust_source.rs",
+        "docs/design",
+        ".github/workflows/taskui.yml"
+      ],
+      "acceptance": [
+        "viewer::headless::tests::a_fixed_label_renders_at_the_window_size",
+        "viewer::headless::tests::a_render_of_one_colour_is_refused"
+      ],
+      "passes": false
+    },
+    {
+      "id": "viewer-shell",
+      "title": "The viewer's window: the gpui scene painter, the agent driver (script, JSON state, text snapshot) and SVG export",
+      "depends_on": [
+        "plot-scene",
+        "viewer-headless"
+      ],
+      "owner_paths": [
+        "apps/viewer/src",
+        "apps/viewer/tests"
+      ],
+      "acceptance": [
+        "viewer::paint::tests::a_painted_scene_draws_every_polyline_and_label",
+        "viewer::paint::tests::text_is_laid_out_with_the_measured_width",
+        "viewer::script::tests::a_script_runs_its_actions_in_order",
+        "viewer::script::tests::an_unknown_action_names_the_known_ones",
+        "viewer::snapshot::tests::the_state_round_trips_through_json",
+        "viewer::export::tests::the_export_action_writes_the_scenes_svg"
+      ],
+      "passes": false
+    },
+    {
+      "id": "scalars-view",
+      "title": "Scalars over time: drift of the totals, the time step and the activation counts, from a JSON Lines file",
+      "depends_on": [
+        "viewer-shell"
+      ],
+      "owner_paths": [
+        "apps/viewer-core/src/scalars.rs",
+        "apps/viewer/src",
+        "apps/viewer/tests"
+      ],
+      "acceptance": [
+        "viewer_core::scalars::tests::reads_every_record_of_a_diagnostics_file",
+        "viewer_core::scalars::tests::unknown_keys_are_ignored",
+        "viewer_core::scalars::tests::the_drift_is_relative_to_the_first_total",
+        "viewer_core::scalars::tests::a_malformed_line_names_its_number",
+        "viewer::views::scalars::tests::the_scalars_view_plots_one_series_per_total"
+      ],
+      "passes": false
+    },
+    {
+      "id": "run-model",
+      "title": "Runs, outputs and profile requests: list finished outputs, poll for new ones, answer a profile by a map over blocks and a concatenation",
+      "depends_on": [
+        "viewer-scaffold",
+        "ndf-container"
+      ],
+      "owner_paths": [
+        "apps/viewer-core/src/run.rs",
+        "apps/viewer-core/src/request.rs",
+        "apps/viewer-core/src/field.rs"
+      ],
+      "acceptance": [
+        "viewer_core::run::tests::a_run_lists_its_outputs_and_their_times",
+        "viewer_core::run::tests::a_poll_sees_a_new_output_and_no_partial_or_old_one",
+        "viewer_core::request::tests::a_profile_inside_blocks_is_the_same_with_one_block_or_several",
+        "viewer_core::request::tests::a_sample_across_blocks_sums_the_partials_in_tree_order",
+        "viewer_core::request::tests::a_profile_at_fewer_samples_than_cells_returns_the_samples_asked_for",
+        "viewer_core::request::tests::a_profile_follows_the_runs_active_axis",
+        "viewer_core::request::tests::a_run_with_more_than_one_active_axis_is_refused",
+        "viewer_core::request::tests::an_answer_writes_json_with_a_hash_of_its_data",
+        "viewer_core::field::tests::a_stored_variable_is_found_first",
+        "viewer_core::field::tests::a_missing_field_names_the_missing_inputs"
+      ],
+      "passes": false
+    },
+    {
+      "id": "profile-view",
+      "title": "Profiles with a time slider, overlaid runs drawn as steps",
+      "depends_on": [
+        "test-binaries",
+        "scalars-view",
+        "run-model"
+      ],
+      "owner_paths": [
+        "apps/viewer/src",
+        "apps/viewer/tests",
+        "apps/viewer/BUILD.bazel"
+      ],
+      "acceptance": [
+        "viewer::views::profile::tests::the_slider_steps_through_the_output_times",
+        "viewer::views::profile::tests::two_runs_overlay_with_one_legend_entry_each",
+        "viewer::golden::the_profile_view_matches_its_golden_image"
+      ],
+      "passes": false
+    },
+    {
+      "id": "reference-exact-public",
+      "title": "Make reference::advection::exact_cell_averages, Profile and Shape public for the viewer's producers",
+      "depends_on": [
+        "m1-reference-contract",
+        "rustdoc-gate"
+      ],
+      "owner_paths": [
+        "crates/reference/src/advection.rs",
+        "crates/reference/tests/public_api.rs"
+      ],
+      "acceptance": [
+        "reference::public_api::exact_cell_averages_is_callable_from_another_crate"
+      ],
+      "passes": false
+    },
+    {
+      "id": "producer-advection",
+      "title": "Producers: accepts, times and cell averages, and the advection producer built on reference's exact averages",
+      "depends_on": [
+        "viewer-scaffold",
+        "ndf-container",
+        "reference-exact-public"
+      ],
+      "owner_paths": [
+        "apps/viewer-core/src/producer.rs"
+      ],
+      "acceptance": [
+        "viewer_core::producer::tests::advection_accepts_a_definition_it_covers",
+        "viewer_core::producer::tests::an_unknown_parameter_is_refused_by_name",
+        "viewer_core::producer::tests::an_unknown_parameter_value_is_refused",
+        "viewer_core::producer::tests::a_domain_other_than_the_unit_interval_is_refused",
+        "viewer_core::producer::tests::a_cell_count_outside_the_limits_is_refused_naming_the_limit",
+        "viewer_core::producer::tests::pulse_bounds_outside_the_limits_are_refused_by_name",
+        "viewer_core::producer::tests::the_problems_name_alone_selects_nothing",
+        "viewer_core::producer::tests::advection_averages_equal_references_bitwise",
+        "viewer_core::producer::tests::a_shift_past_one_period_is_reduced_before_the_call",
+        "viewer_core::producer::tests::a_negative_speed_matches_references_averages"
+      ],
+      "passes": false
+    },
+    {
+      "id": "compare-view",
+      "title": "Differences against a producer or another run, with L1, L2 and L-infinity norms, only at times both sides have",
+      "depends_on": [
+        "profile-view",
+        "producer-advection"
+      ],
+      "owner_paths": [
+        "apps/viewer-core/src/compare.rs",
+        "apps/viewer/src",
+        "apps/viewer/tests"
+      ],
+      "acceptance": [
+        "viewer_core::compare::tests::norms_match_hand_computed_values",
+        "viewer_core::compare::tests::a_time_only_one_side_has_is_refused",
+        "viewer_core::compare::tests::runs_on_different_cells_are_refused",
+        "viewer_core::compare::tests::the_norms_sum_the_block_partials_in_tree_order",
+        "viewer::views::compare::tests::the_compare_view_shows_the_difference_and_its_norms"
+      ],
+      "passes": false
+    },
+    {
+      "id": "convergence-view",
+      "title": "Convergence: error against N on logarithmic axes over several runs, with the fitted order",
+      "depends_on": [
+        "compare-view"
+      ],
+      "owner_paths": [
+        "apps/viewer-core/src/convergence.rs",
+        "apps/viewer-core/src/axes.rs",
+        "apps/viewer/src",
+        "apps/viewer/tests",
+        "crates/kernels/src/math.rs"
+      ],
+      "acceptance": [
+        "kernels::math::tests::log_is_libms_log_bitwise",
+        "viewer_core::convergence::tests::the_fitted_order_of_exact_power_laws_is_their_exponent",
+        "viewer_core::convergence::tests::fewer_than_two_resolutions_are_refused",
+        "viewer_core::convergence::tests::runs_of_different_problems_are_refused",
+        "viewer_core::convergence::tests::a_run_whose_error_is_zero_is_refused_by_name",
+        "viewer_core::axes::tests::a_logarithmic_axis_ticks_at_powers_of_ten",
+        "viewer::views::convergence::tests::the_convergence_view_plots_error_against_n_on_log_axes"
+      ],
+      "passes": false
+    },
+    {
+      "id": "space-time-view",
+      "title": "The space-time diagram u(x, t) of a 1D run, as a raster with a colourbar",
+      "depends_on": [
+        "convergence-view",
+        "heatmap"
+      ],
+      "owner_paths": [
+        "apps/viewer-core/src/spacetime.rs",
+        "apps/viewer/src",
+        "apps/viewer/tests"
+      ],
+      "acceptance": [
+        "viewer_core::spacetime::tests::one_row_per_output_time_in_order",
+        "viewer_core::spacetime::tests::a_run_that_is_not_1d_is_refused",
+        "viewer::views::spacetime::tests::the_space_time_view_draws_a_raster_and_a_colourbar"
+      ],
+      "passes": false
+    }
+  ]
+}
