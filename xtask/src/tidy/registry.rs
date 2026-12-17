@@ -1508,7 +1508,9 @@ pub const RULES: &[Rule] = &[
                  script is cut at a line break, `;`, a pipe, `&`, `(`, `)`, `$(` and backticks \
                  outside quotes, at `$(` and backticks inside double quotes, and at every \
                  escaped backtick, which nests a substitution inside backticks; inside \
-                 backticks the next backtick closes them, whatever quote is open there; a \
+                 backticks the next unescaped backtick closes them, whatever quote is open \
+                 there, and inside single quotes there a backslash escapes only a backtick, \
+                 `\\` or `$`; a \
                  `${..}` cuts nothing, and a `(` inside one opens nothing; a backslash \
                  outside single quotes escapes the next character (inside an ANSI-C `$'..'` \
                  too), and with a line break after it both are dropped; a `#` starts a \

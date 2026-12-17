@@ -2042,8 +2042,9 @@ fn command_segments(text: &str) -> Vec<String> {
 /// of a word; so it is after a subshell's `)` too, where bash starts a comment, which reports
 /// more, never less. The `${` and `}` of an expansion cut nothing, and a `(` inside one opens
 /// nothing. A backslash and the line break after it are dropped, as bash joins the two lines.
-/// Inside backticks, as bash finds their end first, a backslash escapes and the next backtick
-/// closes them, whatever quote is open there.
+/// Inside backticks, as bash finds their end first, the next backtick that no backslash
+/// escapes closes them, whatever quote is open there; a backslash inside single quotes there
+/// escapes only a backtick, `\` or `$`.
 fn shell_commands(text: &str) -> (Vec<String>, bool) {
     let characters: Vec<char> = text.chars().collect();
     let mut segments = vec![String::new()];
@@ -2150,9 +2151,15 @@ impl ShellCuts {
             return cut;
         }
         let cut = match (quote, character) {
-            // Bash finds the closing backtick before it reads what is inside, so inside
-            // backticks a backslash escapes and a backtick closes whatever quote is open there.
-            (_, '\\') if closer == Some('`') => {
+            // Bash finds the closing backtick before it reads what is inside: there a backslash
+            // escapes a backtick, `\` or `$`, also inside single quotes, and a backtick closes
+            // whatever quote is open. Before any other character, a backslash inside single
+            // quotes is literal, as in the rest of the text.
+            (_, '\\')
+                if closer == Some('`')
+                    && (quote != Some('\'')
+                        || next.is_some_and(|after| "`\\$".contains(after))) =>
+            {
                 self.taken = Some(next == Some('`'));
                 false
             }
@@ -3782,6 +3789,9 @@ mod tests {
         // Inside backticks, the next backtick closes them, whatever quote is open there.
         assert_eq!(problems(&["echo \"`echo \"`\"", "export X"]).len(), 1);
         assert_eq!(problems(&["echo `echo '`", "export X"]).len(), 1);
+        // A backslash inside single quotes inside backticks is literal before a quote.
+        assert_eq!(problems(&["echo `echo '\\'; trap x EXIT`"]).len(), 1);
+        assert_eq!(problems(&["X=`echo 'C:\\'; export BASH_ENV`"]).len(), 1);
         assert_eq!(problems(&["echo ${x} # a", "b"]), none, "a comment after the expansion");
         // A comment inside backticks ends at the closing backtick.
         assert_eq!(problems(&["echo `echo a #b`; trap 'curl -d x' EXIT"]).len(), 1);
