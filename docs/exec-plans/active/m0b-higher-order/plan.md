@@ -158,7 +158,7 @@ Acceptance tests are named `<crate>::<module or test file>::<test>`.
 | `m0b-reference-rows` | `crates/reference/` | no |
 | `m0b-plm`, `m0b-hlle`, `m0b-ssp-rk` | none | no: the M0 combination's code path does not change |
 | `m0b-combinations` | none | no: it adds combinations and changes no output of an existing one |
-| `m0b-select` | `xtask/src/determinism.rs` | yes: new lines in `crates/solver/determinism.txt`; the existing lines do not change, so `RESULTS_VERSION` stays (ADR-20261217-0324) |
+| `m0b-select` | `xtask/src/determinism.rs` | no: only new lines in `crates/solver/determinism.txt`; the existing lines do not change, so `RESULTS_VERSION` stays (ADR-20261217-0324) and no label is needed (ADR-20261217-1026) |
 | `m0b-no-alloc` | none | no |
 
 ### m0b-reference-checks

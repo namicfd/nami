@@ -516,16 +516,18 @@ jobs:
 
   # A pull request that changes the canonical problem set's output bits must change
   # `crates/solver/determinism.txt` (the determinism hash in the gate, on either path, fails
-  # until it does). This job labels every pull
-  # request that changes that file `changes-results`, whether or not its bits moved (a new
-  # problem or an edited comment changes the file too), so that the reviewer app never
-  # approves it and it waits for a human
-  # (ADR-0005, point 8; ADR-0008; ADR-20261203-1937). It runs inside `ci`, so the label is on
-  # the pull request before `ci` completes and the CI review starts. It builds and runs none of
-  # the pull request's code, only a diff of its test merge against the merge's first parent,
-  # `main`'s tip, so that its token's write access to pull requests reaches no code of the
-  # change. It only adds the label, and never removes one. A fork's pull request gets no
-  # token that may write, and is skipped: the reviewer app does not review it either.
+  # until it does). This job labels a pull request `changes-results` when its test merge no
+  # longer has, word for word, a hash line that `main`'s file has (a changed, removed or
+  # renamed problem, or a removed file), or when it changes the line that declares
+  # `RESULTS_VERSION` in `crates/solver/src/output.rs`, so that the reviewer app never
+  # approves it and it waits for a human (ADR-0005, point 8; ADR-0008; ADR-20261203-1937). A
+  # new problem's line, an edited comment or a moved line alone is not labelled
+  # (ADR-20261217-1026). It runs inside `ci`, so the label is on the pull request before `ci`
+  # completes and the CI review starts. It builds and runs none of the pull request's code, only
+  # git on its test merge and the merge's first parent, `main`'s tip, so that its token's write
+  # access to pull requests reaches no code of the change. It only adds the label, and never
+  # removes one. A fork's pull request gets no token that may write, and is skipped: the
+  # reviewer app does not review it either.
   results-label:
     name: results label
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true
@@ -550,13 +552,42 @@ jobs:
             echo "error: the checkout is not GitHub's test merge of ${PR_HEAD_SHA}" >&2
             exit 1
           fi
-          if git diff --quiet HEAD^1 HEAD -- crates/solver/determinism.txt; then
-            echo "The determinism hashes are unchanged."
-          else
-            echo "The pull request changes crates/solver/determinism.txt: labelling it."
-            gh api --method POST "repos/${REPOSITORY}/issues/${PR_NUMBER}/labels" \
-              -f "labels[]=changes-results"
+          hashes=crates/solver/determinism.txt
+          version=crates/solver/src/output.rs
+          # A file that `main` lacks fails the step: its reads have no fallback. A file that the
+          # merge removed or renamed reads as empty.
+          base_text="$(git show "HEAD^1:${hashes}")"
+          base_source="$(git show "HEAD^1:${version}")"
+          merge_text="$(git show "HEAD:${hashes}" 2>/dev/null || true)"
+          merge_source="$(git show "HEAD:${version}" 2>/dev/null || true)"
+          # `main`'s hash lines, its comments and blank lines left out, that the merge no longer
+          # has word for word. grep's status 1 only says that no line matched; any other, such
+          # as 2 for an error, fails the step, so an error never reads as "unchanged".
+          base_lines="$(printf '%s\n' "${base_text}" \
+            | grep -v -e '^#' -e '^[[:space:]]*$' || [[ $? -eq 1 ]])"
+          lost="$(printf '%s\n' "${base_lines}" \
+            | grep -vxF -f <(printf '%s\n' "${merge_text}") || [[ $? -eq 1 ]])"
+          # The lines that declare `RESULTS_VERSION`, on `main` and in the merge.
+          declared='const RESULTS_VERSION'
+          base_version="$(printf '%s\n' "${base_source}" \
+            | grep -F "${declared}" || [[ $? -eq 1 ]])"
+          merge_version="$(printf '%s\n' "${merge_source}" \
+            | grep -F "${declared}" || [[ $? -eq 1 ]])"
+          if [[ -z "${base_version}" ]]; then
+            echo "error: ${version} on main declares no RESULTS_VERSION" >&2
+            exit 1
           fi
+          if [[ -n "${lost}" ]]; then
+            echo "The pull request changes or removes these lines of ${hashes}: labelling it."
+            printf '%s\n' "${lost}"
+          elif [[ "${base_version}" != "${merge_version}" ]]; then
+            echo "The pull request changes RESULTS_VERSION in ${version}: labelling it."
+          else
+            echo "The existing determinism hashes and RESULTS_VERSION are unchanged."
+            exit 0
+          fi
+          gh api --method POST "repos/${REPOSITORY}/issues/${PR_NUMBER}/labels" \
+            -f "labels[]=changes-results"
 
   # No mutation testing runs on a pull request (ADR-20261204-2002): the nightly
   # `mutants (full)` in `post-merge.yml` is the mutation check.

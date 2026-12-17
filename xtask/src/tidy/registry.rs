@@ -1883,7 +1883,8 @@ pub const BUILT: &[Built] = &[
                       differ from `crates/solver/determinism.txt`. `ci`'s gate runs it on Linux \
                       (`x86_64`) on both of its paths, and the macOS gate (`aarch64`) after \
                       merging; `ci`'s job `results label` labels a pull request that changes \
-                      the file `changes-results`.",
+                      or removes a hash line that `main`'s file has, or changes the line that \
+                      declares `RESULTS_VERSION`, `changes-results` (ADR-20261217-1026).",
         detail: "It sees every bit of every interior value of every output of the set, the \
                  outputs' number and the domain's shape, whatever the cut into blocks and the \
                  ghost values, and every byte of the diagnostics: each step's time and time step \
@@ -1894,11 +1895,12 @@ pub const BUILT: &[Built] = &[
                  for the target CPU that `.cargo/config.toml` sets, so a difference between \
                  profiles or target CPUs is not tested (strict-rust's task \
                  `determinism-matrix` adds them); a difference between the platforms fails the \
-                 macOS gate after the merge, not the pull request. The label: any change to the \
-                 file adds it, also one that changes no bits, such as a new problem or an edited \
-                 comment; a pull request whose label is removed by hand after `results label` \
-                 ran is approved by the reviewer app as any other, until its next push labels it \
-                 again (#636); a fork's pull request is not labelled. Nothing checks that a pull \
+                 macOS gate after the merge, not the pull request. The label: a new problem's \
+                 line or an edited comment alone does not add it, so a new problem's first hash \
+                 is reviewed by no human through the label (ADR-20261217-1026); a pull request \
+                 whose label is removed by hand is still held by the reviewer app when it \
+                 changes an existing hash line or `RESULTS_VERSION` (ADR-20261216-1622); a \
+                 fork's pull request is not labelled. Nothing checks that a pull \
                  request that changes the hashes increments `RESULTS_VERSION` (ADR-0041, \
                  point 6 and Enforcement), nor posts the before and after convergence numbers \
                  that ADR-0008 asks of it.",

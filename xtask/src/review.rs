@@ -8,8 +8,8 @@
 //!   in this repository and whose author is `nami-agent[bot]` or a code owner: the model reviews
 //!   it. Anything else is `none`: nothing runs, and nothing is spent. The `nami-ci` bot opens no
 //!   pull requests (ADR-20261129-1827). The `reason=` line of an `ai` PR that is held, labelled
-//!   `changes-results` or changing `crates/solver/determinism.txt`, says that the review will
-//!   approve nothing ([`HOLD_LABEL`]).
+//!   `changes-results` or changing an existing line of `crates/solver/determinism.txt` or
+//!   `RESULTS_VERSION`, says that the review will approve nothing ([`HOLD_LABEL`]).
 //! - `scope --pr <n> --head <sha> --base <sha> --out <dir>` decides what the review of `<sha>`,
 //!   whose merge base with `main` is `--base`, covers ([`scope`], ADR-20261202-0631): only the
 //!   change since the last head on which the reviewer app gave a verdict, when that head is an
@@ -31,17 +31,19 @@
 //!   (only the reviewer and the code owners resolve them, ADR-20261129-2029), resolves those that
 //!   the head fixes, and posts one review on `<sha>`: `APPROVE` when nothing blocks and no earlier
 //!   thread stays open, otherwise `COMMENT` with each blocking finding as an inline thread. A PR
-//!   labelled `changes-results`, or whose diff against its base changes the determinism hashes
-//!   `crates/solver/determinism.txt` whatever its labels, changes output bits and waits for a human
-//!   (ADR-0008), so it gets the same review, with every finding, but always as `COMMENT`, whose
-//!   body says so; `post` reads the labels and the files again, as it posts. `--since` says that
-//!   the review covered only the change since that head; the review's body says which scope it had.
-//!   It posts a `COMMENT` that says there is no verdict, and approves nothing, when the review ran
-//!   over its budget or stopped early, met the subscription's usage limit, could not reach the
-//!   model (an API error or a failed sign-in), gave an answer that cannot be read in the schema's
-//!   shape, did not run `numerics-verifier` although files under `crates/` or `tools/` changed, has
-//!   a blocking finding that no line of the diff can hold, or names in `--since` a head on which
-//!   the reviewer app gave no verdict.
+//!   labelled `changes-results`, or whose diff against its base changes or removes a line of the
+//!   determinism hashes `crates/solver/determinism.txt` that the base has, or changes the line that
+//!   declares `RESULTS_VERSION`, whatever its labels, changes output bits and waits for a human
+//!   (ADR-0008, ADR-20261217-1026; a new hash line alone holds nothing), so it gets the same
+//!   review, with every finding, but always as `COMMENT`, whose body says so; `post` reads the
+//!   labels and the files again, as it posts. `--since` says that the review covered only the
+//!   change since that head; the review's body says which scope it had. It posts a `COMMENT` that
+//!   says there is no verdict, and approves nothing, when the review ran over its budget or stopped
+//!   early, met the subscription's usage limit, could not reach the model (an API error or a failed
+//!   sign-in), gave an answer that cannot be read in the schema's shape, did not run
+//!   `numerics-verifier` although files under `crates/` or `tools/` changed, has a blocking finding
+//!   that no line of the diff can hold, or names in `--since` a head on which the reviewer app gave
+//!   no verdict.
 //!
 //! A head that moved since `ci` ran is never reviewed or approved: the newer head's run does
 //! it. The reviewer app's login comes from `NAMI_REVIEWER_LOGIN`. Every read acts as
@@ -288,8 +290,8 @@ pub enum Selection {
     /// repository, by the bot or a code owner, whose `ci` passed on its current head.
     Model,
     /// The model reviews it as [`Selection::Model`], and the app posts the findings, but never
-    /// approves: it is labelled [`HOLD_LABEL`] or changes the determinism hashes, and waits for
-    /// a human.
+    /// approves: it is labelled [`HOLD_LABEL`] or changes an existing determinism hash or
+    /// `RESULTS_VERSION` ([`is_held`]), and waits for a human.
     Held,
     /// Nothing runs, for this reason.
     None(String),
@@ -306,8 +308,9 @@ impl Selection {
                 "ai",
                 format!(
                     "a trusted author's pull request that changes output bits, labelled \
-                     `{HOLD_LABEL}` or changing `{HASHES_FILE}`: the review posts its \
-                     findings and approves nothing, since it waits for a human"
+                     `{HOLD_LABEL}` or changing an existing line of `{HASHES_FILE}` or \
+                     `RESULTS_VERSION`: the review posts its findings and approves nothing, \
+                     since it waits for a human"
                 ),
             ),
             Self::None(reason) => ("none", reason.clone()),
@@ -354,20 +357,77 @@ pub fn select(
     skip("only pull requests by nami-agent[bot] or a code owner are reviewed")
 }
 
+/// The file that holds `RESULTS_VERSION`, the version of the results (ADR-0041, point 6).
+const RESULTS_VERSION_FILE: &str = "crates/solver/src/output.rs";
+
+/// What every line that declares `RESULTS_VERSION` holds.
+const RESULTS_VERSION_DECLARATION: &str = "const RESULTS_VERSION";
+
 /// True when `pull` changes output bits: it is labelled [`HOLD_LABEL`], or `files`, its diff
-/// against its base, changes or renames away the determinism hashes ([`HASHES_FILE`]),
-/// whatever its labels, so removing the label by hand does not release the approval
-/// (ADR-20261216-1622). GitHub's label names are unique regardless of case, so any spelling
-/// counts.
+/// against its base, changes or removes a hash line that the base's [`HASHES_FILE`] has, or
+/// changes the line that declares `RESULTS_VERSION` in [`RESULTS_VERSION_FILE`], whatever its
+/// labels, so removing the label by hand does not release the approval (ADR-20261216-1622).
+/// A new hash line alone holds nothing (ADR-20261217-1026). GitHub's label names are unique
+/// regardless of case, so any spelling counts.
 fn is_held(pull: &PullFacts, files: &[ChangedFile]) -> bool {
     assert!(pull.labels.iter().all(|label| !label.is_empty()), "every label has a name");
     assert!(files.iter().all(|file| !file.path.is_empty()), "every changed file has a name");
     let labelled = pull.labels.iter().any(|label| label.eq_ignore_ascii_case(HOLD_LABEL));
-    // A rename away from the hashes changes them too: the base's name counts as well.
-    let hashes = files
-        .iter()
-        .any(|file| file.path == HASHES_FILE || file.previous_path.as_deref() == Some(HASHES_FILE));
-    labelled || hashes
+    let results = files.iter().any(|file| match file.path.as_str() {
+        // A new hash line alone is no change of results: only a lost one is.
+        HASHES_FILE => lost_and_gained(file, is_hash_line).0,
+        RESULTS_VERSION_FILE => {
+            let (lost, gained) = lost_and_gained(file, declares_results_version);
+            lost || gained
+        }
+        _ => false,
+    });
+    // A rename from or into either file changes it as a whole: the base's lines are gone.
+    let watched = |name: &str| name == HASHES_FILE || name == RESULTS_VERSION_FILE;
+    let renamed = files.iter().any(|file| {
+        file.previous_path.as_deref().is_some_and(|from| watched(from) || watched(&file.path))
+    });
+    labelled || results || renamed
+}
+
+/// Whether `file`'s patch removes a line that `pick` selects without adding the same line back,
+/// word for word (lost), and whether it adds one that it does not remove (gained). A line moved
+/// within the file is neither. A file that GitHub sent no patch for cannot be read, so both
+/// are true.
+fn lost_and_gained(file: &ChangedFile, pick: fn(&str) -> bool) -> (bool, bool) {
+    assert!(!file.path.is_empty(), "the file has a name");
+    let Some(patch) = file.patch.as_deref() else {
+        return (true, true);
+    };
+    let mut removed = Vec::new();
+    let mut added = Vec::new();
+    for text in patch.lines() {
+        let (side, line) = match text.split_at_checked(1) {
+            Some(("-", line)) => (&mut removed, line),
+            Some(("+", line)) => (&mut added, line),
+            _ => continue,
+        };
+        if pick(line) {
+            side.push(line);
+        }
+    }
+    assert!(
+        removed.len().saturating_add(added.len()) <= patch.lines().count(),
+        "lines of the patch"
+    );
+    let lost = removed.iter().any(|line| !added.contains(line));
+    let gained = added.iter().any(|line| !removed.contains(line));
+    (lost, gained)
+}
+
+/// True for a hash line of [`HASHES_FILE`]: a line that is neither blank nor a comment.
+fn is_hash_line(line: &str) -> bool {
+    !line.trim().is_empty() && !line.starts_with('#')
+}
+
+/// True for a line that declares `RESULTS_VERSION`.
+fn declares_results_version(line: &str) -> bool {
+    line.contains(RESULTS_VERSION_DECLARATION)
 }
 
 /// The commits that `review scope` compares.
@@ -990,8 +1050,9 @@ pub struct Diff<'f> {
     pub head: &'f str,
     /// For a delta, the head with a verdict that it builds on; `None` for a full review.
     pub since: Option<&'f str>,
-    /// True when the pull request is labelled [`HOLD_LABEL`] or changes the determinism hashes:
-    /// the review is posted as a `COMMENT` that says so, and never as an approval.
+    /// True when the pull request is labelled [`HOLD_LABEL`] or changes an existing determinism
+    /// hash or `RESULTS_VERSION` ([`is_held`]): the review is posted as a `COMMENT` that says so,
+    /// and never as an approval.
     pub held: bool,
 }
 
@@ -999,8 +1060,8 @@ pub struct Diff<'f> {
 fn held_note() -> String {
     let note = format!(
         " The pull request changes output bits (it is labelled `{HOLD_LABEL}`, or it changes \
-         `{HASHES_FILE}`), so it waits for a human's approval, and the reviewer app never \
-         approves it (ADR-0008)."
+         `{HASHES_FILE}` in a line that its base has, or `RESULTS_VERSION`), so it waits for a \
+         human's approval, and the reviewer app never approves it (ADR-0008)."
     );
     assert!(note.starts_with(' '), "the note follows the verdict's sentence");
     note
