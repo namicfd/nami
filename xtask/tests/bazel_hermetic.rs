@@ -554,8 +554,8 @@ fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
     assert_eq!(
         source.matches(doc_test).count(),
         1,
-        "the doc test gets none of the pinned tools, a known limit (#980); when it gets them, this \
-         line changes: {doc_test}"
+        "the doc test gets none of the pinned tools, a known limit (bazel/README.md); \
+         when it gets them, this line changes: {doc_test}"
     );
 }
 
