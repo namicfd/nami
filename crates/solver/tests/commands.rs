@@ -694,7 +694,7 @@ fn output_bits(outputs: &Path, number: u32) -> (Vec<u64>, Box<str>) {
 // Goal: `run` runs the combination that the configuration's `scheme` keys choose, also when a
 // `--set` chooses one of them: each output's header names that combination, M0's choice gives
 // the bits of the problem that compiles M0's combination alone, and each PLM choice gives bits
-// of its own. Method: run the same step with four choices, one of them by a `--set`, and with
+// of its own. Method: run the same step with three choices, one of them by a `--set`, and with
 // `Step`, and compare the outputs, at ν = 0.45, under PLM's limit of ½.
 #[test]
 fn run_selects_the_combination_from_the_configuration() {
@@ -732,6 +732,7 @@ fn run_selects_the_combination_from_the_configuration() {
         assert_eq!(m0_bits, alone_bits, "output {number}: M0's choice runs M0's combination");
         if number > 0 {
             assert_ne!(rk3_bits, m0_bits, "output {number}: PLM runs, not donor cell");
+            assert_ne!(rk2_bits, m0_bits, "output {number}: PLM runs under SSP-RK2 too");
             assert_ne!(rk2_bits, rk3_bits, "output {number}: the `--set` chose SSP-RK2");
         }
     }
