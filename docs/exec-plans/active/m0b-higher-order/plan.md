@@ -158,7 +158,7 @@ Acceptance tests are named `<crate>::<module or test file>::<test>`.
 | `m0b-reference-rows` | `crates/reference/` | no |
 | `m0b-plm`, `m0b-hlle`, `m0b-ssp-rk` | none | no: the M0 combination's code path does not change |
 | `m0b-combinations` | none | no: it adds combinations and changes no output of an existing one |
-| `m0b-select` | `xtask/src/determinism.rs` | yes: new lines in `crates/solver/determinism.txt`, so `RESULTS_VERSION` goes up (ADR-0041, point 6) |
+| `m0b-select` | `xtask/src/determinism.rs` | yes: new lines in `crates/solver/determinism.txt`; the existing lines do not change, so `RESULTS_VERSION` stays (ADR-20261217-0324) |
 | `m0b-no-alloc` | none | no |
 
 ### m0b-reference-checks
@@ -307,7 +307,7 @@ The configuration picks one compiled combination at init (ADR-0035, point 2).
   the `combination` header line.
 - **The determinism hash:** one canonical problem in `xtask/src/determinism.rs` per new component,
   with the new lines in `crates/solver/determinism.txt`. The existing three lines must not
-  change. `RESULTS_VERSION` goes up by one, as every `changes-results` PR's does.
+  change, so `RESULTS_VERSION` stays: only a changed existing line bumps it (ADR-20261217-0324).
 
 ### m0b-no-alloc
 
