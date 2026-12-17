@@ -975,11 +975,14 @@ pub const RULES: &[Rule] = &[
         summary: "No `dyn` trait objects and no function pointers outside `xtask`.",
         detail: "Every Rust file that tidy walks is covered, except below `xtask/` (build \
                  tooling) and `lints/ui/` (the lints' test programs), and `#[cfg(test)]` \
-                 modules. Macro tokens count too: a `dyn`, and an `fn` followed by `(`. A row \
-                 of the exception table `INDIRECTION_EXCEPTIONS` excuses the functions of one \
-                 name in one file, and says how many hold an indirection; any other count is \
-                 reported. The id still says `kernel`, because the required `ratchet` check \
-                 names rules by id (ADR-0022).",
+                 modules. Macro tokens count too: a `dyn`, an `fn` followed by `(`, and an `fn` \
+                 followed by a `$` metavariable that is neither a function item's name nor a \
+                 matcher's fragment. A row of the exception table `INDIRECTION_EXCEPTIONS` \
+                 excuses the top-level functions of one name in one file whose `#[cfg]` \
+                 predicates it lists, and each listed variant must hold an indirection; any \
+                 other count is reported (ADR-20261217-0625). The id still \
+                 says `kernel`, because the required `ratchet` check names rules by id \
+                 (ADR-0022).",
         reference: "ADR-20261204-1111",
     },
     Rule {
