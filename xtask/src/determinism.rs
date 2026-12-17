@@ -123,9 +123,12 @@ const VALUE_BYTES: usize = 8;
 /// The most blocks an output may list, as the solver's reader allows.
 const BLOCKS_MAX: u64 = 1 << 24;
 
-/// The most values of an output's interior that the command gathers: a canonical problem is
-/// at most 64 cells, and the bound, far above any of them, keeps a damaged header from making
-/// [`gather`] allocate more than 64 MiB, 16 bytes per value, before a check fails.
+/// The most values that an output's interior may span, and that one block may store, ghost
+/// cells included.
+///
+/// A canonical problem is at most 64 cells, and the bound, far above any of them, keeps a
+/// damaged header from making [`gather`] allocate more than 64 MiB, 16 bytes per value,
+/// before a check fails.
 const VALUES_MAX: u64 = 1 << 22;
 
 /// The most outputs of one problem that the command reads: the bound on its loop.
@@ -931,44 +934,60 @@ mod tests {
         assert_eq!(fnv.0, 0xAF63_DC4C_8601_EC8C, "FNV-1a 64 hashes `a` as published");
     }
 
-    /// An output of one block of 3 by 2 cells along x and y, with a ghost cell on each side
-    /// along both, that holds two variables: variable `v` is the test field plus `10 v`, and
-    /// the bits `flip` of variable 1's first interior value are flipped.
-    fn two_variables(flip: u64) -> Vec<u8> {
-        let first = block([0; 3], [3, 2, 1], [1, 1, 0], 0.0).values;
-        let mut second: Vec<f64> = first.iter().map(|value| value + 10.0).collect();
-        let value = second.get_mut(5 + 1).expect("the first interior value, at x 1 and y 1");
-        assert_eq!(*value, field([0; 3]) + 10.0, "variable 1's first interior value");
-        *value = f64::from_bits(value.to_bits() ^ flip);
+    /// The bytes of an output of format version 2 with one block, whose `block` line holds
+    /// `fields`, and whose data is `values`.
+    fn one_block_output(fields: &str, values: &[f64]) -> Vec<u8> {
         let mut header = "format_version = 2\nresults_version = 1\nblocks = 1\n".to_owned();
-        header.push_str("block = 0 2 0 3 1 0 2 1 0 1 0\nconfiguration = 9\nend = 1.0\n");
+        writeln!(header, "block = {fields}").expect("writing to a String cannot fail");
+        header.push_str("configuration = 9\nend = 1.0\n");
         let padding = header.len().next_multiple_of(8) - header.len();
         header.push_str(&"\n".repeat(padding));
         let mut bytes = b"NAMIDATA".to_vec();
         bytes.extend_from_slice(&u64::try_from(16 + header.len()).expect("small").to_le_bytes());
         bytes.extend_from_slice(header.as_bytes());
-        for stored in first.iter().chain(&second) {
-            bytes.extend_from_slice(&stored.to_le_bytes());
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
         }
-        assert_eq!(first.len(), 5 * 4, "each variable stores 5 by 4 cells");
+        assert!(bytes.len().is_multiple_of(8), "the data ends at a multiple of eight bytes");
         bytes
     }
 
+    /// An output of one block of 3 by 2 by 2 cells along x, y and z, with a ghost cell on each
+    /// side along x and y, that holds two variables: variable `v` is the test field plus
+    /// `10 v`, and the bits `flip` of variable 1's first interior value are flipped.
+    fn two_variables(flip: u64) -> Vec<u8> {
+        let first = block([0; 3], [3, 2, 2], [1, 1, 0], 0.0).values;
+        let mut second: Vec<f64> = first.iter().map(|value| value + 10.0).collect();
+        let value = second.get_mut(5 + 1).expect("the first interior value, at x 1 and y 1");
+        assert_eq!(*value, field([0; 3]) + 10.0, "variable 1's first interior value");
+        *value = f64::from_bits(value.to_bits() ^ flip);
+        assert_eq!(first.len(), 5 * 4 * 2, "each variable stores 5 by 4 by 2 cells");
+        let values: Vec<f64> = first.into_iter().chain(second).collect();
+        one_block_output("0 2 0 3 1 0 2 1 0 2 0", &values)
+    }
+
     // Goal: the hash reads the values variable-major, `[variable][z][y][x]`: the hash of a
-    // two-variable output equals FNV-1a 64 fed every value of variable 0 in global order, then
-    // every value of variable 1, so a variable-minor gather fails. A change of one bit in one
-    // variable changes the hash.
+    // two-variable output with two cells along z equals FNV-1a 64 fed every value of variable
+    // 0 in global order, then every value of variable 1, so a gather that puts the variable
+    // anywhere else, last or between z and y, fails. A change of one bit in one variable
+    // changes the hash.
     #[test]
     fn the_hash_reads_the_variables_one_after_another() {
         let scratch = Scratch::new("determinism-variables");
         let found = hash_of(&scratch, "two", &two_variables(0)).expect("two variables hash");
         let mut expected = Fnv(FNV_OFFSET);
-        for count in [2_u32, 3, 2, 1] {
+        for count in [2_u32, 3, 2, 2] {
             expected.add(&count.to_le_bytes());
         }
-        for variable in [0.0, 10.0] {
-            for (at_y, at_x) in (0..2).flat_map(|at_y| (0..3).map(move |at_x| (at_y, at_x))) {
-                let value = field([at_x, at_y, 0]) + variable;
+        let cells: Vec<[u64; 3]> = (0..2)
+            .flat_map(|at_z| {
+                (0..2).flat_map(move |at_y| (0..3).map(move |at_x| [at_x, at_y, at_z]))
+            })
+            .collect();
+        assert_eq!(cells.len(), 3 * 2 * 2, "every interior cell, x fastest");
+        for offset in [0.0, 10.0] {
+            for &cell in &cells {
+                let value = field(cell) + offset;
                 expected.add(&value.to_bits().to_le_bytes());
             }
         }
@@ -978,6 +997,23 @@ mod tests {
         assert_eq!(found, expected.0, "variable 0's cells, then variable 1's, in global order");
         let changed = hash_of(&scratch, "flipped", &two_variables(1)).expect("hashes");
         assert_ne!(changed, found, "a changed value of variable 1 changes the hash");
+    }
+
+    // Goal: both caps of `VALUES_MAX`, 2^22 values, fail an output before anything large is
+    // allocated: a block of 2^22 interior cells along x with a ghost cell on each side, which
+    // stores more than 2^22 values, fails as it is read, with a header and no data; and one
+    // cell at x = 2^22, which makes the interior span more than 2^22 values, fails before
+    // `gather` allocates. With the old cap of 2^28 the first would fail for its missing data
+    // and the second as a cell left uncovered, after allocating 64 MiB.
+    #[test]
+    fn outputs_past_the_value_cap_fail() {
+        let scratch = Scratch::new("determinism-value-cap");
+        let wide = one_block_output("0 1 0 4194304 1 0 1 0 0 1 0", &[]);
+        let stored = hash_of(&scratch, "wide", &wide).expect_err("a block past the cap fails");
+        assert!(stored.contains("holds more than 4194304 values"), "{stored}");
+        let far = one_block_output("0 1 4194304 1 0 0 1 0 0 1 0", &[1.0]);
+        let spanned = hash_of(&scratch, "far", &far).expect_err("an interior past the cap fails");
+        assert!(spanned.contains("the blocks cover more than 4194304 values"), "{spanned}");
     }
 
     // Goal: an output that cannot be hashed fails with a message that says why: another file,
