@@ -30,9 +30,11 @@
 //! [`passed_names`] reads tokens flat: a group is its opening delimiter, its tokens and a
 //! closing marker, so that every walk is a loop over a slice, without recursion.
 //!
-//! Known limits of [`passed_names`]: a macro defined in another file, or after the call, or
-//! called through a path (`self::m!`), is not read; nor is an arm whose matcher nests a
-//! repetition in a repetition, after which no later arm is tried. A fragment other than
+//! Known limits of [`passed_names`], each of which the naming rules report for a macro whose
+//! body declares a name with a `$name` ([`arms_match`], [`declares_passed_names`]): a macro
+//! defined in another file, or after the call, or called through a path (`self::m!`), is not
+//! read; nor is an arm whose matcher nests a repetition in a repetition, after which no later
+//! arm is tried. A fragment other than
 //! `ident`, `tt`, `lifetime`, `literal`, `vis` and `block` is read up to the token that the
 //! matcher's next literal names, never the `>` of `->`, or to its group's end if a group or another
 //! fragment comes next, so a call that matches the arm only otherwise reads nothing. A `ty`, `path`
@@ -3131,6 +3133,47 @@ pub(super) fn passed_names(arms: &[ArrowArm], call: &TokenStream) -> Option<Vec<
         return Some(names);
     }
     Some(Vec::new())
+}
+
+/// Whether [`passed_names`] reads `call` against `arms`: an arm matches all of it before any
+/// arm whose matcher is no group, holds a repetition in a repetition or is too large to read.
+/// `None` if the call has too many tokens to read.
+pub(super) fn arms_match(arms: &[ArrowArm], call: &TokenStream) -> Option<bool> {
+    let call_tokens = flatten(call)?;
+    let mut tried = 0_usize;
+    for arm in arms {
+        tried += 1;
+        let last_group = arm.matcher.clone().into_iter().fold(None, |last, token| match token {
+            TokenTree::Group(group) => Some(group),
+            TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => last,
+        });
+        let Some(group) = last_group else {
+            return Some(false);
+        };
+        let Some(parts) = flatten(&group.stream()).and_then(|flat| matcher_parts(&flat)) else {
+            return Some(false);
+        };
+        if let Some(bindings) = match_matcher(&parts, &call_tokens) {
+            assert!(bindings.len() <= call_tokens.len(), "each binding takes a token of the call");
+            return Some(true);
+        }
+    }
+    assert_eq!(tried, arms.len(), "every arm is tried when none matches");
+    Some(false)
+}
+
+/// Whether the body of an arm of `arms` declares a name with a `$name` ([`declaring_sites`]),
+/// so that a call can pass it a name to declare; `None` if a body is too large to read.
+pub(super) fn declares_passed_names(arms: &[ArrowArm]) -> Option<bool> {
+    for arm in arms {
+        let body = flatten(&arm.body)?;
+        let sites = declaring_sites(&body);
+        assert!(sites.len() <= body.len(), "each site is a token of the body");
+        if !sites.is_empty() {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 /// `tokens` read flat, or `None` when that takes [`MACRO_TOKENS_MAX`] steps or more. Walks the

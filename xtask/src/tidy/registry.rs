@@ -116,7 +116,11 @@ pub const RULES: &[Rule] = &[
                  follows in the matcher, or an `expr` that holds the next literal of the \
                  matcher in a turbofish or a closure's parameters (a `ty`, `path` or `pat` \
                  reads past it inside `<` .. `>`), or a repetition of literal tokens before \
-                 the same literal (`$(a)* a`), since a repetition gives no repeat back. An \
+                 the same literal (`$(a)* a`), since a repetition gives no repeat back. For a \
+                 macro whose body declares a name with a `$name`, such a call is reported, \
+                 and so are `#[macro_export]` on the macro, a `use` of it, and a module in \
+                 another file after it, which let it be called from another file or through \
+                 a path; so is `#[macro_use]` on a module in another file. An \
                  acronym in \
                  capitals before an \
                  abbreviation stays one segment (`IOCtx`), which `upper_case_acronyms` reports \
