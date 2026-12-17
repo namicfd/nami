@@ -2987,8 +2987,10 @@ fn script_runs_tests(line: &str, directory: Option<&str>, root: &Path, recipes: 
 /// from `directory`, the step's `working-directory:` value without its comment and quotes, or
 /// from `root` when the step has none, with `.` and `..` resolved by name. Fails when the script
 /// cannot be read there: when `word` or the directory is an absolute path or holds an
-/// expression, a shell variable or a `~`, when the path leaves the repository, or when it names
-/// no file of the repository that can be read. Under Bazel, a file is there only if the test's
+/// expression or a `~`, when the directory holds a shell variable, when the path leaves the
+/// repository, or when it names no file of the repository that can be read. A shell variable in
+/// `word` is not seen as one: [`command_words`] splits at `$`, so `$ROOT/test.sh` comes as
+/// `ROOT/test.sh` and fails as a missing file. Under Bazel, a file is there only if the test's
 /// target lists it among its data.
 fn read_script(line: &str, directory: Option<&str>, root: &Path, word: &str) -> String {
     let base = directory.map_or("", |value| uncommented(value).trim().trim_matches(['"', '\'']));
