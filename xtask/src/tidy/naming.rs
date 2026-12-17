@@ -12,8 +12,10 @@
 //! them, and `#[macro_export]`, a `use` of the macro, or a module in another file, after the
 //! macro or under `#[macro_use]`, any of which lets it be called from another file or
 //! through a path. Known limits, not reported: a call that tidy matches to another arm than
-//! the one rustc expands is read by that arm, and a call of a macro from outside the
-//! workspace, whose body tidy does not see, passes no names.
+//! the one rustc expands is read by that arm; a matched call whose fragment holds more than
+//! one identifier (`mut tmp` for a `$name:pat`) binds no name; a `$name` at a site that
+//! [`super::tokens`]'s `site_at` does not list declares none; and a call of a macro from
+//! outside the workspace, whose body tidy does not see, passes no names.
 //!
 //! The walk goes through `syn::visit` under the tooling exception that [`super::rust_source`]
 //! states. `callbacks-last` reads a parameter's type through the file's type aliases, which
@@ -199,8 +201,9 @@ fn unread_violations(path: &Path, unread: &[(u32, Unread)]) -> Vec<Violation> {
                     "this call matches none of the arms of its `macro_rules!` macro as tidy \
                      reads them, so the naming rules cannot read the names that it passes for \
                      the macro's body to declare; write the matcher so that tidy reads it: no \
-                     repetition inside a repetition, a literal after a fragment such as `ty` or \
-                     `expr`, and no repetition of the literal that follows it"
+                     repetition inside a repetition, a literal after a fragment such as `ty`, a \
+                     `tt` for an `expr` that holds the literal after it, and no repetition of \
+                     the literal that follows it"
                 }
                 Unread::Escapes => {
                     "this lets a `macro_rules!` macro be called from another file or through a \

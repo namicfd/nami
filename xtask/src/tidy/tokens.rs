@@ -30,8 +30,10 @@
 //! [`passed_names`] reads tokens flat: a group is its opening delimiter, its tokens and a
 //! closing marker, so that every walk is a loop over a slice, without recursion.
 //!
-//! Known limits of [`passed_names`], each of which the naming rules report for a macro whose
-//! body declares a name with a `$name` ([`arms_match`], [`declares_passed_names`]): a macro
+//! Known limits of [`passed_names`]. For a macro whose body declares a name with a `$name`
+//! ([`declares_passed_names`]), the naming rules report a call that matches no arm
+//! ([`arms_match`]) and an item that lets the macro be called outside its file, but not a
+//! fragment that binds no name or a site that [`site_at`] does not list: a macro
 //! defined in another file, or after the call, or called through a path (`self::m!`), is not
 //! read; nor is an arm whose matcher nests a repetition in a repetition, after which no later
 //! arm is tried. A fragment other than
