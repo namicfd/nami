@@ -53,9 +53,9 @@
 //!   values of their own. Elsewhere it holds nothing, and neither does `&T`. Below such an impl, a
 //!   raw pointer or a `NonNull` to a `T` holds a `T` too, walked as a value of its own, as a
 //!   `PhantomData<T>`'s is: many types of `std` own values through one without a `PhantomData` of
-//!   them, such as `vec::Drain`, the maps' `Drain`s and the `mpsc` channels. Only `rc::Weak` and
-//!   `sync::Weak` are known not to, and their pointers hold nothing. Elsewhere a raw pointer holds
-//!   nothing;
+//!   them, such as `vec::Drain`, the maps' `Drain`s and the `mpsc` channels. `rc::Weak`,
+//!   `sync::Weak` and `RwLockReadGuard` point to a value they never drop, and are named so that
+//!   their pointers hold nothing. Elsewhere a raw pointer holds nothing;
 //! - a call through `FnOnce::call_once`, such as `f()` for `f: F` with `F: FnOnce()`, which
 //!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim that
 //!   the compiler generates, which drops the closure's captures after the call. So the call counts
@@ -164,9 +164,11 @@
 //!   `&mut` or a `*mut`, or in an `UnsafeCell`), or the elements of an array or a slice there, has
 //!   its `T` counted, not one in a field of a struct.
 //! - Below a `Drop` impl of another crate, a raw pointer or a `NonNull` counts as holding what it
-//!   points to, even where the impl never drops through it. Only `rc::Weak` and `sync::Weak` are
-//!   known by name not to drop through theirs; a type of another crate like them is read as
-//!   dropping what it points to. That is a false positive, not a missed cycle.
+//!   points to, even where the impl never drops through it. Only `rc::Weak`, `sync::Weak` and
+//!   `RwLockReadGuard` are named as not dropping through theirs (`points_without_owning`). Any
+//!   other type of another crate like them, such as the unstable `MappedMutexGuard` or a
+//!   `cell::Ref` held inline below another `Drop` impl, is read as dropping what it points to. That
+//!   is a false positive, not a missed cycle.
 //! - A type of another crate with a `Drop` impl that owns values through a pointer whose type does
 //!   not say what they are, such as a `*mut u8` or a `*const ()`, without a `PhantomData` of them
 //!   among its fields, is not followed into those values. Nor is such an impl followed into the
@@ -1041,8 +1043,9 @@ fn drop_callees<'tcx>(
 /// a `NonNull<T>` per bucket, and the `mpsc` channels through a `*mut` to the channel. So below
 /// such an impl a raw pointer holds what it points to, walked as a value of its own, as a
 /// `PhantomData`'s is (`pointer_holds`). `btree_map::IntoIter` reaches into the node it points
-/// to, whose keys sit in `MaybeUninit`s: that is the known gap above. Only `rc::Weak` and
-/// `sync::Weak` are known to hold a pointer that they never drop through: they hold no `T`.
+/// to, whose keys sit in `MaybeUninit`s: that is the known gap above. `rc::Weak`, `sync::Weak`
+/// and `RwLockReadGuard` hold a pointer that they never drop through, and are named so that
+/// they hold no `T` (`points_without_owning`).
 ///
 /// A type without a `Drop` impl drops only its fields. A type of this crate cannot make its own
 /// `PhantomData<T>` own a `T` without `unsafe` (ADR-0014), so there a `PhantomData<T>` holds
@@ -1090,9 +1093,10 @@ fn held_types<'tcx>(
                 // Only a type of another crate makes its `PhantomData` own a value: a type of this
                 // crate would need `unsafe`, which nami bans. Dropping it does not drop the `T` of
                 // its `ManuallyDrop` either: only code that reaches that `T` drops it
-                // (`held_types`). A `Weak` owns nothing through its pointer (`is_weak`).
+                // (`held_types`). A `Weak` or a read guard owns nothing through its pointer
+                // (`points_without_owning`).
                 let owning = !adt.did().is_local()
-                    && !is_weak(tcx, adt.did())
+                    && !points_without_owning(tcx, adt.did())
                     && (below_drop_impl || has_drop_impl);
                 for field in adt.all_fields() {
                     let field_type = tcx
@@ -1151,11 +1155,14 @@ fn pointer_holds(value: Ty<'_>, below_drop_impl: bool) -> Option<Option<(Ty<'_>,
     }
 }
 
-/// Whether `adt` is `rc::Weak` or `sync::Weak`. Each has a `Drop` impl and a `NonNull` to the
-/// shared allocation, but never drops the `T` in it, so its fields hold nothing for the walk,
+/// Whether `adt` is `rc::Weak`, `sync::Weak` or `RwLockReadGuard`, the stable types of `std`
+/// with a `Drop` impl and a `NonNull` to a `T` that they never drop: a `Weak` points to the
+/// shared allocation and the guard to the lock's data. Their fields hold nothing for the walk,
 /// unlike the raw pointers of the other `Drop` types of other crates (`held_types`).
-fn is_weak(tcx: TyCtxt<'_>, adt: DefId) -> bool {
-    tcx.is_diagnostic_item(sym::RcWeak, adt) || tcx.is_diagnostic_item(sym::ArcWeak, adt)
+fn points_without_owning(tcx: TyCtxt<'_>, adt: DefId) -> bool {
+    [sym::RcWeak, sym::ArcWeak, sym::RwLockReadGuard]
+        .into_iter()
+        .any(|name| tcx.is_diagnostic_item(name, adt))
 }
 
 /// The instance of the function of this crate whose body contains `callee`, with `args` cut to

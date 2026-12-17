@@ -1,9 +1,9 @@
 // UI test for `nami_recursion`: values that a `Drop` impl of another crate owns through a raw
 // pointer or a `NonNull`, with no `PhantomData` of them among its fields. Below such an impl a
-// pointer holds what it points to, walked as a value of its own. Only `rc::Weak` and
-// `sync::Weak` hold a pointer that holds nothing. Each recursive case drops the old value of an
-// assigned place, which holds the type through the pointer only. Each such type also holds
-// itself, which is reported on its own.
+// pointer holds what it points to, walked as a value of its own. `rc::Weak`, `sync::Weak` and
+// `RwLockReadGuard` are named as holding a pointer that holds nothing. Each recursive case drops
+// the old value of an assigned place, which holds the type through the pointer only. Each such
+// type also holds itself, which is reported on its own.
 
 use std::collections::hash_map;
 use std::ptr::NonNull;
@@ -50,6 +50,17 @@ struct Peer {
 impl Drop for Peer {
     fn drop(&mut self) {
         self.other = None;
+    }
+}
+
+// Not recursive: an `RwLockReadGuard` points to the lock's data, but never drops it.
+struct Reader {
+    guard: Option<std::sync::RwLockReadGuard<'static, Reader>>,
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.guard = None;
     }
 }
 
