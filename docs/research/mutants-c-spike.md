@@ -461,14 +461,15 @@ gamma's 1,291 mutants without a counterpart, by family: `literal` 491, `cond` 17
 
 **Adopt cargo-gamma rather than build our own schemata, in two steps.** It gives the verdicts
 cargo-mutants gives on the mutants they share. With four mutants in flight, it is faster than
-the spike's prototype on `json.rs` plus `hook.rs` (30x to 58x against 12.3x, established
-within the Method's 2x noise). On `lints.rs` under libtest (23x against 11.6x), on `lints.rs`
-under nextest at 6.5x and 7.3x, and on `kernels`, no direction against the spike is
-established: those are within the Method's 2x noise. The one exception is the 1.9x run of
-`lints.rs`, clearly slower than the spike and mostly load. The 5x verdict is the one in the
-result above: established under libtest on both xtask samples and under nextest on `json.rs` plus `hook.rs` (30x and 45x); measured above 5x
-but within the Method's 2x noise under nextest on `kernels` (8x to 9x; no libtest run) and
-on `lints.rs` (6.5x and 7.3x); the `lints.rs` nextest run at a load of up to 189 gave 1.9x.
+the spike's prototype on `json.rs` plus `hook.rs` (30x to 58x against 12.3x), established
+even with gamma's figure halved: the lowest, 29.9x, halves to 14.95x, above 12.3x. On
+`lints.rs` under libtest (23x against 11.6x), on `lints.rs` under nextest at 6.5x and 7.3x,
+and on `kernels`, no direction against the spike is established: those are within the
+Method's 2x noise. The one exception is the 1.9x run of `lints.rs`, clearly slower than the
+spike and mostly load. The 5x verdict is the one in the result above: established under
+libtest on both xtask samples and under nextest on `json.rs` plus `hook.rs` (30x and 45x);
+measured above 5x but within the Method's 2x noise under nextest on `kernels` (8x to 9x; no
+libtest run) and on `lints.rs` (6.5x and 7.3x); the `lints.rs` nextest run at a load of up to 189 gave 1.9x.
 Had gamma run one mutant at a time, its mutant phase (the `sweep` phase in its
 `gamma-diagnostics.json`, after the build and the baseline) could take up to four times as
 long. At that bound, `json.rs` plus `hook.rs` stays at 10.7x to 19.3x and `lints.rs` under
