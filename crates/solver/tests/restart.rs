@@ -1,6 +1,10 @@
 //! The command `restart`, driven in process through `solver::cli::execute` with a problem of
-//! this file: linear advection of a step along x (ADR-0041, points 7 and 8).
+//! this file: linear advection of a step along x (ADR-0041, points 7 and 8); and through
+//! `solver::cli::execute_compiled` with the step under a combination that the configuration
+//! chooses.
 
+use core::any::type_name;
+use core::marker::PhantomData;
 use core::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
 use std::{env, fs, io, process};
@@ -10,17 +14,20 @@ use base::rows::{RowPosition, VariableCount, VariableIndex};
 use kernels::advection::{Advection, AdvectionParameters, Scalar};
 use kernels::coordinates::Cartesian;
 use kernels::integrator::{FORWARD_EULER, Table};
-use kernels::reconstruct::DonorCell;
+use kernels::reconstruct::{DonorCell, Reconstruction};
 use kernels::riemann::LocalLaxFriedrichs;
 use kernels::system::{EquationSystem, SignalSpeeds, WaveSpeedBounds};
 use mesh::block::BlockMut;
 use solver::cli::{
-    FileSystem, KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Outlets, Status, VariableNames,
-    execute,
+    Compiled, FileSystem, KEY_DIAGNOSTICS_INTERVAL, KEY_INTEGRATOR, KEY_OUTPUT_INTERVAL,
+    KEY_RECONSTRUCTION, KEY_RIEMANN_SOLVER, Offer, Outlets, Status, VariableNames, execute,
+    execute_compiled,
 };
 use solver::config::{Config, Key, Kind};
 use solver::output::{self, Output};
-use solver::problem::{AdvectionDonorCellLlf, Combination, Problem, SystemOf, Variables};
+use solver::problem::{
+    AdvectionDonorCellLlf, AdvectionPlmMinmodHlleSspRk3, Combination, Problem, SystemOf, Variables,
+};
 use solver::time_loop::{
     InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
     KEY_OUTPUT_DIRECTORY,
@@ -899,5 +906,159 @@ fn a_restart_to_the_least_end_time_writes_output_0_at_it() {
     assert_eq!(output_read(&resumed, 0).header.time.to_bits(), 1, "output 0 is at the end time");
     assert!(!output_path(&resumed, 1).exists(), "no output follows the end time's");
     outputs_match(&fresh, &resumed, 0..1);
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+/// The keys of [`SCHEMA`] and of the scheme, for [`StepWith`].
+const COMPILED_SCHEMA: [Key; 13] = [
+    KEY_CELLS_X,
+    KEY_CELLS_Y,
+    KEY_CELLS_Z,
+    KEY_COURANT,
+    KEY_END,
+    KEY_BUDGET,
+    KEY_OUTPUT_DIRECTORY,
+    KEY_OUTPUT_INTERVAL,
+    KEY_DIAGNOSTICS_INTERVAL,
+    KEY_SPEED,
+    KEY_RECONSTRUCTION,
+    KEY_RIEMANN_SOLVER,
+    KEY_INTEGRATOR,
+];
+
+/// [`Step`] with the combination `C`, one of [`Steps`].
+#[derive(Debug)]
+struct StepWith<C>(PhantomData<C>);
+
+impl<C: Combination<System = Advection>> Problem for StepWith<C> {
+    type Combination = C;
+    type Settings = ();
+
+    const SCHEMA: &'static [Key] = &COMPILED_SCHEMA;
+
+    fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
+        Step.parameters(config)
+    }
+
+    fn initial_conditions(
+        &self,
+        parameters: &AdvectionParameters,
+        settings: &(),
+        block: &mut BlockMut<'_>,
+    ) {
+        let ghosts = block.layout().shape().extents().row.ghosts;
+        let width = <C::Reconstruction as Reconstruction>::GHOST_WIDTH;
+        assert_eq!(ghosts, width, "the block has the ghost cells of the chosen reconstruction");
+        Step.initial_conditions(parameters, settings, block);
+    }
+}
+
+/// The combinations of which the test configuration chooses one: M0's first, then PLM with the
+/// minmod limiter, HLLE and SSP-RK3.
+#[derive(Debug)]
+struct Steps;
+
+impl Compiled for Steps {
+    const SCHEMA: &'static [Key] = &COMPILED_SCHEMA;
+
+    fn offer_each<O: Offer>(&self, offer: &mut O) {
+        offer.offer(StepWith::<AdvectionDonorCellLlf>(PhantomData));
+        offer.offer(StepWith::<AdvectionPlmMinmodHlleSspRk3>(PhantomData));
+    }
+}
+
+/// Runs `arguments` in process with the combinations of [`Steps`], and returns the status,
+/// stdout and stderr.
+fn command_compiled(arguments: &[&str]) -> (Status, String, String) {
+    let mut report = Vec::new();
+    let mut errors = Vec::new();
+    let status = execute_compiled(
+        Steps,
+        arguments,
+        Outlets { report: &mut report, errors: &mut errors, disk: FileSystem },
+    );
+    assert_eq!(status == Status::Failure, !errors.is_empty(), "a failure writes an error");
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).expect("the streams are UTF-8");
+    assert!(errors.is_empty() || report.is_empty(), "a command that fails reports nothing");
+    (status, text(report), text(errors))
+}
+
+// Goal: a restart runs the combination that the `scheme` keys of its checkpoint's
+// configuration chose, not the binary's first: from a checkpoint of PLM with the minmod
+// limiter, HLLE and SSP-RK3, the restarted run gives the uninterrupted run's bits and
+// diagnostics, and each output names that combination. A `--set` of a `scheme` key on restart
+// would change the bits, and is refused before anything is written; the binary that compiles
+// M0's combination alone refuses the checkpoint as one of another combination.
+#[test]
+fn a_restart_runs_the_checkpoints_combination() {
+    let directory = scratch("combination");
+    let (whole, stopped) = (directory.join("whole"), directory.join("stopped"));
+    let path = configuration(&directory, &whole);
+    let text = fs::read_to_string(&path).expect("the configuration is written");
+    let scheme = "\n[scheme]\nreconstruction = \"PLM minmod\"\nriemann_solver = \"HLLE\"\n\
+                  integrator = \"SSP-RK3\"\n";
+    fs::write(&path, text + scheme).expect("the scheme is added");
+    let succeeds_compiled = |arguments: &[&str]| {
+        let (status, _, errors) = command_compiled(arguments);
+        assert_eq!((status, errors.as_str()), (Status::Success, ""), "{arguments:?} succeeds");
+    };
+    succeeds_compiled(&["run", &path]);
+    let stopped_set = format!("output.directory=\"{}\"", stopped.display());
+    succeeds_compiled(&["run", &path, "--set", &stopped_set, "--set", "time.end=0.2"]);
+    let checkpoint = output_path(&stopped, 2);
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    // M0's reconstruction is compiled, and SSP-RK2 is not with PLM minmod and HLLE here: the
+    // restart refuses both as a change of what it computes.
+    for (key, value) in [("scheme.reconstruction", "donor cell"), ("scheme.integrator", "SSP-RK2")]
+    {
+        let set = format!("{key}=\"{value}\"");
+        let arguments = ["restart", checkpoint_path, "--set", &set, "--set", "time.end=0.5"];
+        let (status, report, errors) = command_compiled(&arguments);
+        assert_eq!((status, report.as_str()), (Status::Failure, ""), "{set} is refused");
+        let refusal = format!(
+            "ERROR {checkpoint_path}: --set of {key} would change what the restart computes"
+        );
+        assert!(errors.starts_with(&refusal), "{set}: {errors}");
+        assert_eq!(errors.lines().count(), 1, "{set}: one line: {errors}");
+    }
+    assert!(!output_path(&stopped, 3).exists(), "a refused restart writes nothing");
+
+    succeeds_compiled(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+    outputs_match(&whole, &stopped, 0..OUTPUTS);
+    assert_eq!(diagnostics(&stopped), diagnostics(&whole), "the uninterrupted run's diagnostics");
+    let combination = type_name::<AdvectionPlmMinmodHlleSspRk3>();
+    for number in 0..OUTPUTS {
+        let header = output_read(&stopped, number).header;
+        assert_eq!(&*header.combination, combination, "output {number} names the combination");
+    }
+    let (status, _, errors) = command(&["restart", checkpoint_path]);
+    assert_eq!(status, Status::Failure, "M0's binary refuses another combination's checkpoint");
+    assert!(errors.contains(" combination is \""), "it names the field: {errors}");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a checkpoint whose configuration lacks the `scheme` keys, as M0's binary and every
+// build from before the keys wrote them, is refused by a binary that chooses its combination,
+// with one `ERROR` line that says the checkpoint is from before the keys and to rerun the
+// problem, not one that asks to add a key to the checkpoint; nothing is written.
+#[test]
+fn a_checkpoint_without_the_scheme_keys_is_refused_with_how_to_regenerate_it() {
+    let directory = scratch("before-scheme");
+    let outputs = directory.join("outputs");
+    let path = configuration(&directory, &outputs);
+    succeeds(&["run", &path, "--set", "time.end=0.2"]);
+    let checkpoint = output_path(&outputs, 2);
+    let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
+    let (status, report, errors) =
+        command_compiled(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
+    assert_eq!((status, report.as_str()), (Status::Failure, ""), "the restart is refused");
+    let refusal = format!(
+        "ERROR {checkpoint_path}: the checkpoint was written by a build from before the \
+         `scheme` keys chose the combination, so its configuration lacks them, and a restart \
+         cannot add them; rerun the problem from its configuration file with the `scheme` keys \
+         to regenerate the checkpoint\n"
+    );
+    assert_eq!(errors, refusal, "it says why and how to regenerate the checkpoint");
+    assert!(!output_path(&outputs, 3).exists(), "a refused restart writes nothing");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }

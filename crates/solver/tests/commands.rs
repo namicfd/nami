@@ -1,20 +1,28 @@
 //! The commands `run` and `check`, driven in process through `solver::cli::execute` with the
-//! problems of this file: linear advection of a step along x, and of one along y or z.
+//! problems of this file: linear advection of a step along x, and of one along y or z; and
+//! through `solver::cli::execute_compiled` with the step under combinations that the
+//! configuration chooses.
 
+use core::any::type_name;
+use core::marker::PhantomData;
 use core::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io, process};
 
 use base::index::CellIndex;
 use base::rows::{AxisExtent, RowPosition, VariableIndex};
-use kernels::advection::AdvectionParameters;
+use kernels::advection::{Advection, AdvectionParameters};
+use kernels::reconstruct::Reconstruction;
 use mesh::block::BlockMut;
 use solver::cli::{
-    FileSystem, KEY_DIAGNOSTICS_INTERVAL, KEY_OUTPUT_INTERVAL, Outlets, Run, Status, execute,
+    Compiled, FileSystem, KEY_DIAGNOSTICS_INTERVAL, KEY_INTEGRATOR, KEY_OUTPUT_INTERVAL,
+    KEY_RECONSTRUCTION, KEY_RIEMANN_SOLVER, Offer, Outlets, Run, Status, execute, execute_compiled,
 };
 use solver::config::{Config, Input, Key, Kind};
 use solver::output;
-use solver::problem::{AdvectionDonorCellLlf, Problem};
+use solver::problem::{
+    AdvectionDonorCellLlf, AdvectionPlmMcHlleSspRk2, AdvectionPlmMcHlleSspRk3, Combination, Problem,
+};
 use solver::time_loop::{
     InitError, KEY_BUDGET, KEY_CELLS_X, KEY_CELLS_Y, KEY_CELLS_Z, KEY_COURANT, KEY_END,
     KEY_OUTPUT_DIRECTORY,
@@ -583,5 +591,199 @@ fn a_run_stops_at_its_end_time() {
     assert_eq!(field(last, "time"), "2.5e-1", "the line is at the end time: {last}");
     let left = fs::read_dir(&next).expect("the directory is still there");
     assert_eq!(left.count(), 0, "the directory in the next output's place is left alone");
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+/// The keys of [`SCHEMA`] and of the scheme, for [`StepWith`].
+const COMPILED_SCHEMA: [Key; 13] = [
+    KEY_CELLS_X,
+    KEY_CELLS_Y,
+    KEY_CELLS_Z,
+    KEY_COURANT,
+    KEY_END,
+    KEY_BUDGET,
+    KEY_OUTPUT_DIRECTORY,
+    KEY_OUTPUT_INTERVAL,
+    KEY_DIAGNOSTICS_INTERVAL,
+    KEY_SPEED,
+    KEY_RECONSTRUCTION,
+    KEY_RIEMANN_SOLVER,
+    KEY_INTEGRATOR,
+];
+
+/// [`Step`] with the combination `C`, one of [`Steps`].
+#[derive(Debug)]
+struct StepWith<C>(PhantomData<C>);
+
+impl<C: Combination<System = Advection>> Problem for StepWith<C> {
+    type Combination = C;
+    type Settings = ();
+
+    const SCHEMA: &'static [Key] = &COMPILED_SCHEMA;
+
+    fn parameters(&self, config: &Config) -> Result<(AdvectionParameters, ()), InitError> {
+        Step.parameters(config)
+    }
+
+    fn initial_conditions(
+        &self,
+        parameters: &AdvectionParameters,
+        settings: &(),
+        block: &mut BlockMut<'_>,
+    ) {
+        let ghosts = block.layout().shape().extents().row.ghosts;
+        let width = <C::Reconstruction as Reconstruction>::GHOST_WIDTH;
+        assert_eq!(ghosts, width, "the block has the ghost cells of the chosen reconstruction");
+        Step.initial_conditions(parameters, settings, block);
+    }
+}
+
+/// The combinations of which the test configurations choose one: M0's, and PLM with the MC
+/// limiter and HLLE under SSP-RK3 or SSP-RK2.
+#[derive(Debug)]
+struct Steps;
+
+impl Compiled for Steps {
+    const SCHEMA: &'static [Key] = &COMPILED_SCHEMA;
+
+    fn offer_each<O: Offer>(&self, offer: &mut O) {
+        offer.offer(StepWith::<AdvectionDonorCellLlf>(PhantomData));
+        offer.offer(StepWith::<AdvectionPlmMcHlleSspRk3>(PhantomData));
+        offer.offer(StepWith::<AdvectionPlmMcHlleSspRk2>(PhantomData));
+    }
+}
+
+/// The `scheme` table that chooses `components`: the reconstruction, the Riemann solver and
+/// the integrator.
+fn scheme_table(components: [&str; 3]) -> String {
+    let [reconstruction, riemann_solver, integrator] = components;
+    assert!(!reconstruction.is_empty(), "the reconstruction is named");
+    format!(
+        "\n[scheme]\nreconstruction = \"{reconstruction}\"\nriemann_solver = \
+         \"{riemann_solver}\"\nintegrator = \"{integrator}\"\n"
+    )
+}
+
+/// Runs `arguments` in process with the combinations of [`Steps`], and returns the status,
+/// stdout and stderr.
+fn command_compiled(arguments: &[&str]) -> (Status, String, String) {
+    let mut report = Vec::new();
+    let mut errors = Vec::new();
+    let status = execute_compiled(
+        Steps,
+        arguments,
+        Outlets { report: &mut report, errors: &mut errors, disk: FileSystem },
+    );
+    assert_eq!(status == Status::Failure, !errors.is_empty(), "a failure writes an error");
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).expect("the streams are UTF-8");
+    assert!(errors.is_empty() || report.is_empty(), "a command that fails reports nothing");
+    (status, text(report), text(errors))
+}
+
+/// The bits of every value of the output numbered `number` in `outputs`, and the combination
+/// that its header names.
+fn output_bits(outputs: &Path, number: u32) -> (Vec<u64>, Box<str>) {
+    let read = output::read(&outputs.join(format!("output-{number:05}.nami")));
+    let written = read.expect("the output reads back");
+    let values = written.blocks.iter().flat_map(|block| block.iter());
+    let bits: Vec<u64> = values.map(|value| value.to_bits()).collect();
+    assert!(!bits.is_empty(), "an output holds values");
+    (bits, written.header.combination)
+}
+
+// Goal: `run` runs the combination that the configuration's `scheme` keys choose, also when a
+// `--set` chooses one of them: each output's header names that combination, M0's choice gives
+// the bits of the problem that compiles M0's combination alone, and each PLM choice gives bits
+// of its own. Method: run the same step with three choices, one of them by a `--set`, and with
+// `Step`, and compare the outputs, at ν = 0.45, under PLM's limit of ½.
+#[test]
+fn run_selects_the_combination_from_the_configuration() {
+    let directory = scratch("select");
+    let values = Values { courant: "0.45", interval: "0.25" };
+    let run = |name: &str, scheme: &str, overrides: &[&str], compiled: bool| {
+        let outputs = directory.join(name);
+        let file = directory.join(format!("{name}.toml"));
+        fs::write(&file, configuration(&outputs, values) + scheme).expect("it is written");
+        let path = file.to_str().expect("the path is UTF-8");
+        let mut arguments = vec!["run", path];
+        arguments.extend_from_slice(overrides);
+        let (status, _, errors) =
+            if compiled { command_compiled(&arguments) } else { command(&arguments) };
+        assert_eq!((status, errors.as_str()), (Status::Success, ""), "{name} runs");
+        outputs
+    };
+    let upwind = run("upwind", &scheme_table(["donor cell", "LLF", "forward Euler"]), &[], true);
+    let alone = run("alone", "", &[], false);
+    let rk3 = run("rk3", &scheme_table(["PLM MC", "HLLE", "SSP-RK3"]), &[], true);
+    let set = ["--set", "scheme.integrator=\"SSP-RK2\""];
+    let rk2 = run("rk2", &scheme_table(["PLM MC", "HLLE", "SSP-RK3"]), &set, true);
+    let runs = [
+        (&upwind, type_name::<AdvectionDonorCellLlf>()),
+        (&alone, type_name::<AdvectionDonorCellLlf>()),
+        (&rk3, type_name::<AdvectionPlmMcHlleSspRk3>()),
+        (&rk2, type_name::<AdvectionPlmMcHlleSspRk2>()),
+    ];
+    for number in 0..=4 {
+        let [m0_bits, alone_bits, rk3_bits, rk2_bits] = runs.map(|(outputs, combination)| {
+            let (bits, named) = output_bits(outputs, number);
+            assert_eq!(&*named, combination, "output {number} names the combination it ran");
+            bits
+        });
+        assert_eq!(m0_bits, alone_bits, "output {number}: M0's choice runs M0's combination");
+        if number > 0 {
+            assert_ne!(rk3_bits, m0_bits, "output {number}: PLM runs, not donor cell");
+            assert_ne!(rk2_bits, m0_bits, "output {number}: PLM runs under SSP-RK2 too");
+            assert_ne!(rk2_bits, rk3_bits, "output {number}: the `--set` chose SSP-RK2");
+        }
+    }
+    fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: a choice of the `scheme` keys that the binary does not compile is a configuration error
+// of `run` and `check` alike, one `ERROR` line that names the first key whose value no compiled
+// combination has with the keys before it, and the values that key may take there; nothing is
+// run or written. The keys have no default: without them, the configuration names the first
+// one as missing.
+#[test]
+fn a_combination_that_is_not_compiled_is_refused_with_the_allowed_values() {
+    let directory = scratch("not-compiled");
+    let outputs = directory.join("outputs");
+    let values = Values { courant: "0.45", interval: "0.25" };
+    let file = directory.join("refused.toml");
+    let path = file.to_str().expect("the path is UTF-8");
+    let cases = [
+        (
+            ["PLM minmod", "HLLE", "SSP-RK3"],
+            "scheme.reconstruction = \"PLM minmod\" is not compiled; set it to \"donor cell\" \
+             or \"PLM MC\"",
+        ),
+        (
+            ["donor cell", "HLLE", "forward Euler"],
+            "scheme.riemann_solver = \"HLLE\" is not compiled with scheme.reconstruction = \
+             \"donor cell\"; set it to \"LLF\"",
+        ),
+        (
+            ["PLM MC", "HLLE", "forward Euler"],
+            "scheme.integrator = \"forward Euler\" is not compiled with scheme.reconstruction = \
+             \"PLM MC\" and scheme.riemann_solver = \"HLLE\"; set it to \"SSP-RK3\" or \
+             \"SSP-RK2\"",
+        ),
+    ];
+    for (components, message) in cases {
+        let text = configuration(&outputs, values) + &scheme_table(components);
+        fs::write(&file, text).expect("the configuration is written");
+        for name in ["run", "check"] {
+            let (status, report, errors) = command_compiled(&[name, path]);
+            assert_eq!((status, report.as_str()), (Status::Failure, ""), "{name} {components:?}");
+            assert_eq!(errors, format!("ERROR {path}: {message}\n"), "{name} {components:?}");
+        }
+        assert!(!outputs.exists(), "{components:?}: nothing is written");
+    }
+    fs::write(&file, configuration(&outputs, values)).expect("the configuration is written");
+    let (status, _, errors) = command_compiled(&["run", path]);
+    assert_eq!(status, Status::Failure, "a configuration without the scheme is refused");
+    assert!(errors.contains("`scheme.reconstruction` (the reconstruction"), "{errors}");
+    assert!(errors.contains("is missing"), "the key has no default: {errors}");
+    assert!(!outputs.exists(), "nothing is written");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
 }

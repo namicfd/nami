@@ -2,10 +2,14 @@
 //!
 //! **A checkpoint is an output** (`crate::output`). Every output that `run` writes is one: it
 //! holds each block's exact bits, the time, the steps, the build fields and the resolved
-//! configuration. `restart <checkpoint>` (`crate::cli`) opens it ([`open`]), which compares its
-//! build with the running one, reads its configuration with the command line's `--set`s, sets
-//! the solver's state, time and steps from it (`Solver::restore` in `crate::time_loop`), and
-//! runs on to the end time. It stops at and writes each output of the schedule from the one that
+//! configuration. `restart <checkpoint>` (`crate::cli`) reads it ([`read`]), compares its build
+//! with the running one ([`checked`]), reads its configuration with the command line's `--set`s,
+//! sets the solver's state, time and steps from it (`Solver::restore` in `crate::time_loop`), and
+//! runs on to the end time. A problem binary that compiles several combinations chooses, before
+//! the comparison, the one that the checkpoint's configuration names, so a restart runs the
+//! combination of the checkpoint's run, and the comparison of the `combination` field holds it
+//! to the type that the build which wrote the checkpoint ran.
+//! It stops at and writes each output of the schedule from the one that
 //! `Intervals::output_after` in `crate::cli` gives for the checkpoint's time, under the number
 //! that a run from time 0 gives it, and refuses a restart whose first output would replace the
 //! checkpoint's file. In the diagnostics
@@ -145,20 +149,37 @@ impl From<OutputError> for RestartError {
     }
 }
 
-/// Reads the checkpoint at `path` and compares its build with `running`. A build that differs
-/// in a field of [`COMPARED`] is refused unless `different_build` is [`DifferentBuild::Allowed`].
+/// Reads the output at `path` that a restart goes on from, without comparing its build.
+///
+/// [`checked`] compares it next. In between, a problem binary that compiles several
+/// combinations reads the checkpoint's configuration, to choose the combination of the
+/// checkpoint's run (`crate::cli`).
 ///
 /// # Errors
 ///
-/// [`Reason::Read`] when the file cannot be read as an output (`crate::output::read`), when its
-/// step count does not fit in a [`StepCount`], or when its `different_build` names a field
-/// outside [`COMPARED`]; [`Reason::Build`] for a build that differs and is not allowed.
-pub fn open(
+/// [`Reason::Read`] when the file cannot be read as an output (`crate::output::read`).
+pub fn read(path: &Path) -> Result<Output, RestartError> {
+    assert!(!path.as_os_str().is_empty(), "the command line names the checkpoint");
+    let output = output::read(path)?;
+    assert_eq!(output.blocks.len(), output.header.blocks.len(), "one block per layout");
+    Ok(output)
+}
+
+/// The checkpoint `output`, read from `path`, with its build compared with `running`. A build
+/// that differs in a field of [`COMPARED`] is refused unless `different_build` is
+/// [`DifferentBuild::Allowed`].
+///
+/// # Errors
+///
+/// [`Reason::Read`] when its step count does not fit in a [`StepCount`], or when its
+/// `different_build` names a field outside [`COMPARED`]; [`Reason::Build`] for a build that
+/// differs and is not allowed.
+pub fn checked(
     path: &Path,
+    output: Output,
     running: Running<'_>,
     different_build: DifferentBuild,
 ) -> Result<Checkpoint, RestartError> {
-    let output = output::read(path)?;
     let header = &output.header;
     let refused = |reason: Reason, problem: &str, fix: &str| {
         let shown = echo(&path.to_string_lossy());
