@@ -1,7 +1,8 @@
 //! The commands `run` and `check`, driven in process through `solver::cli::execute` with the
 //! problems of this file: linear advection of a step along x, and of one along y or z; and
 //! through `solver::cli::execute_compiled` with the step under combinations that the
-//! configuration chooses.
+//! configuration chooses. `execute` and `solver::cli::command_line` refuse a problem run alone
+//! whose schema lists the keys that choose a combination.
 
 use core::any::type_name;
 use core::marker::PhantomData;
@@ -16,7 +17,8 @@ use kernels::reconstruct::Reconstruction;
 use mesh::block::BlockMut;
 use solver::cli::{
     Compiled, FileSystem, KEY_DIAGNOSTICS_INTERVAL, KEY_INTEGRATOR, KEY_OUTPUT_INTERVAL,
-    KEY_RECONSTRUCTION, KEY_RIEMANN_SOLVER, Offer, Outlets, Run, Status, execute, execute_compiled,
+    KEY_RECONSTRUCTION, KEY_RIEMANN_SOLVER, Offer, Outlets, Run, Status, command_line, execute,
+    execute_compiled,
 };
 use solver::config::{Config, Input, Key, Kind};
 use solver::output;
@@ -786,4 +788,36 @@ fn a_combination_that_is_not_compiled_is_refused_with_the_allowed_values() {
     assert!(errors.contains("is missing"), "the key has no default: {errors}");
     assert!(!outputs.exists(), "nothing is written");
     fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+}
+
+// Goal: `execute` refuses, as a programmer error, a problem run alone whose schema lists the
+// `scheme` keys, before it reads anything: it would run the problem's own combination whatever
+// the keys choose, and an output would name a choice that did not run.
+#[test]
+#[should_panic(
+    expected = "a binary whose configuration chooses its combination calls cli::main_compiled"
+)]
+fn execute_refuses_a_problem_alone_that_lists_the_scheme_keys() {
+    let mut report = Vec::new();
+    let mut errors = Vec::new();
+    let outlets = Outlets { report: &mut report, errors: &mut errors, disk: FileSystem };
+    let problem = StepWith::<AdvectionDonorCellLlf>(PhantomData);
+    let status = execute(problem, &["check", "never-read.toml"], outlets);
+    assert_eq!(status, Status::Success, "not reached: the schema is refused before the file");
+}
+
+// Goal: `command_line`, which `cli::main` runs, refuses such a problem too, before it reads its
+// arguments.
+#[test]
+#[should_panic(
+    expected = "a binary whose configuration chooses its combination calls cli::main_compiled"
+)]
+fn command_line_refuses_a_problem_alone_that_lists_the_scheme_keys() {
+    let mut report = Vec::new();
+    let mut errors = Vec::new();
+    let outlets = Outlets { report: &mut report, errors: &mut errors, disk: FileSystem };
+    let problem = StepWith::<AdvectionDonorCellLlf>(PhantomData);
+    let raw = ["step", "check", "never-read.toml"].into_iter().map(Into::into);
+    let status = command_line(problem, raw, outlets);
+    assert_eq!(status, Status::Success, "not reached: the schema is refused before the file");
 }
