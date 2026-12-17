@@ -114,6 +114,7 @@ impl fmt::Display for Scheme<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { reconstruction, riemann_solver, integrator } = self;
         assert!(!reconstruction.is_empty(), "a scheme names its reconstruction");
+        assert!(!riemann_solver.is_empty(), "a scheme names its Riemann solver");
         assert!(!integrator.is_empty(), "a scheme names its integrator");
         write!(f, "{reconstruction} / {riemann_solver} / {integrator}")
     }

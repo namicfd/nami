@@ -511,6 +511,7 @@ impl Uncompiled<'_> {
     fn to_run(&self) -> String {
         let what = self.what();
         assert!(!what.contains('\n'), "the choice is shown on one line");
+        assert!(!self.allowed.contains('\n'), "the compiled values are shown on one line");
         format!("{what}; set it to {}", self.allowed)
     }
 
