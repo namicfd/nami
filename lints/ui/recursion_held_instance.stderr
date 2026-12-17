@@ -1,0 +1,16 @@
+error: `Link<Chained>` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead (ADR-0006)
+  --> $DIR/recursion_held_instance.rs:28:1
+   |
+LL | struct Link<F: Family> {
+   | ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `Node<Boxed>` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead (ADR-0006)
+  --> $DIR/recursion_held_instance.rs:10:1
+   |
+LL | struct Node<F: Family> {
+   | ^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 2 previous errors
+

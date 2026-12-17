@@ -143,10 +143,13 @@
 //!   `#[cfg(test)]` modules, the UI cases in `lints/ui/` and a table of excused functions
 //!   (ADR-20261204-1111), so the gap is open in those, and in code that a derive, an attribute
 //!   macro or another crate's macro generates, which tidy does not see (that ADR's known limits).
-//! - A type that holds itself only in some instantiation is not reported. A type is checked with
-//!   its own generic parameters, so in `struct Node<F: Family> { next: F::Next }` with `type Next =
-//!   Option<Box<Node<Boxed>>>` in `impl Family for Boxed`, the field's type stays the opaque `<F as
-//!   Family>::Next`, and dropping a `Node<Boxed>` recurses unreported.
+//! - A type that holds itself only in some instantiation, as `struct Node<F: Family> { next:
+//!   F::Next }` does as `Node<Boxed>` when `Boxed`'s `Next` is `Option<Box<Node<Boxed>>>`, is
+//!   reported only where that instance names no generic parameter and a struct or enum of this
+//!   crate holds it, or a function of this crate drops it (`check_instances`). Missed are an
+//!   instance that names a parameter, such as `Node<(T, Boxed)>` in a generic function, and one
+//!   that this crate only builds and hands on, or that only another crate drops. Such an instance
+//!   cannot be exempted with a doc line that caps the nesting depth.
 //! - A call through a function pointer or an `Fn` bound is not an edge. A function value is seen
 //!   only where it is named, so a pointer that is stored (in a struct, a static or a table) and
 //!   called from a function that did not name it closes no cycle. Tidy bans function pointers where
@@ -381,6 +384,120 @@ pub fn check_crate(context: &LateContext<'_>, lint: &'static Lint) {
         };
         span_lint(context, lint, tcx.def_span(root), message);
     }
+    check_instances(context, lint, &graph);
+}
+
+/// Reports the structs and enums of the crate that hold themselves only with some generic
+/// arguments, which `check_types` does not see: in `struct Node<F: Family> { next: F::Next }`,
+/// `Node<Boxed>` holds itself if `Boxed`'s `Next` is `Option<Box<Node<Boxed>>>`. Checked are the
+/// instances without generic parameters that a struct or enum of the crate holds, with its own
+/// parameters, or that a function of the crate drops, as far as `held_types` reaches. A type
+/// that holds itself with its own parameters, or cannot be shown not to, is left to
+/// `check_types`, which reports it, and each type is reported once, at its first such instance.
+/// A doc line that caps the nesting depth does not exempt an instance (ADR-20261202-0649 covers
+/// a type that holds itself with its own parameters).
+fn check_instances<'tcx>(context: &LateContext<'tcx>, lint: &'static Lint, graph: &Graph<'tcx>) {
+    let tcx = context.tcx;
+    let mut roots = Vec::new();
+    for item in tcx.hir_crate_items(()).definitions() {
+        if matches!(tcx.def_kind(item), DefKind::Struct | DefKind::Enum) {
+            let own = GenericArgs::identity_for_item(tcx, item);
+            roots.push((item, Ty::new_adt(tcx, tcx.adt_def(item), own)));
+        }
+    }
+    for (&function, dropped) in &graph.drops {
+        roots.extend(dropped.iter().map(|&(value, _)| (function, value)));
+    }
+    let mut instances: FxIndexSet<Ty<'_>> = FxIndexSet::default();
+    for (owner, root) in roots {
+        instances.extend(concrete_instances(tcx, owner, root));
+    }
+    let mut reported: FxIndexSet<DefId> = FxIndexSet::default();
+    for instance in instances {
+        let TyKind::Adt(adt, _) = *instance.kind() else {
+            unreachable!("`concrete_instances` returns only structs and enums");
+        };
+        assert!(adt.did().is_local(), "only a type of this crate is checked: {instance}");
+        if reported.contains(&adt.did())
+            || !matches!(holds_itself(tcx, adt.did().expect_local()), Ok(false))
+        {
+            continue;
+        }
+        let message = match instance_holds_itself(tcx, instance) {
+            Ok(false) => continue,
+            Ok(true) => format!(
+                "`{instance}` holds values of its own type, so dropping one recurses through \
+                 the drop glue that the compiler generates, as deep as the values are linked. \
+                 Store the values in one boxed slice and link them by `u32` index instead \
+                 (ADR-0006)"
+            ),
+            Err(_) => format!(
+                "`{instance}` cannot be shown not to hold itself: its fields hold more than \
+                 {DROPPED_TYPES_MAX} types, or a type that does not normalize (ADR-0006)"
+            ),
+        };
+        let _newly_added = reported.insert(adt.did());
+        span_lint(context, lint, tcx.def_span(adt.did()), message);
+    }
+}
+
+/// The structs and enums of this crate, with generic arguments and none of them a parameter,
+/// that a value of type `root` holds, `root` included, where `root` is written in the generic
+/// parameters of `owner`. A walk that fails yields none: `check_types` and the search from
+/// `owner` walk the same value and report it.
+fn concrete_instances<'tcx>(tcx: TyCtxt<'tcx>, owner: LocalDefId, root: Ty<'tcx>) -> Vec<Ty<'tcx>> {
+    assert!(
+        matches!(tcx.def_kind(owner), DefKind::Struct | DefKind::Enum)
+            || tcx.hir_maybe_body_owned_by(owner).is_some(),
+        "a root is held by a type or dropped by a function"
+    );
+    let typing_env = TypingEnv::post_analysis(tcx, owner);
+    let Ok(root) = tcx
+        .try_normalize_erasing_regions(typing_env, rustc_middle::ty::Unnormalized::new_wip(root))
+    else {
+        return Vec::new();
+    };
+    let Ok(held) = held_types(tcx, typing_env, [root]) else {
+        return Vec::new();
+    };
+    let instances: Vec<Ty<'tcx>> = held
+        .iter()
+        .map(|&(value, _)| value)
+        .filter(|value| {
+            matches!(value.kind(), TyKind::Adt(adt, args) if adt.did().is_local()
+                && (adt.is_struct() || adt.is_enum())
+                && args.non_erasable_generics().next().is_some())
+                && !rustc_middle::ty::TypeVisitableExt::has_param(value)
+        })
+        .collect();
+    assert!(instances.len() <= held.len(), "every instance is a type that `root` holds");
+    instances
+}
+
+/// Whether dropping a value of `instance`, a struct or enum of this crate with generic arguments
+/// that name no parameter, drops a value of the same struct or enum through its fields. Fails as
+/// `held_types` does.
+fn instance_holds_itself<'tcx>(tcx: TyCtxt<'tcx>, instance: Ty<'tcx>) -> Result<bool, DropUnknown> {
+    assert!(
+        !rustc_middle::ty::TypeVisitableExt::has_param(&instance),
+        "an instance names no generic parameter: {instance}"
+    );
+    let TyKind::Adt(adt, args) = *instance.kind() else {
+        unreachable!("only a struct or an enum is checked as an instance");
+    };
+    assert!(adt.is_struct() || adt.is_enum(), "only a struct or an enum is checked: {instance}");
+    let typing_env = TypingEnv::fully_monomorphized();
+    let mut fields = Vec::new();
+    for field in adt.all_fields() {
+        let field_type = tcx
+            .try_normalize_erasing_regions(typing_env, field.ty(tcx, args))
+            .map_err(|_| DropUnknown::Unnormalized)?;
+        fields.push(field_type);
+    }
+    let held = held_types(tcx, typing_env, fields)?;
+    Ok(held.iter().any(|&(value, _)| {
+        matches!(value.kind(), TyKind::Adt(held_adt, _) if held_adt.did() == adt.did())
+    }))
 }
 
 /// Reports the structs and enums of the crate that hold themselves, as far as `holds_itself`
