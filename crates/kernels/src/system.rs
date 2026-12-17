@@ -143,7 +143,7 @@ pub trait EquationSystem {
 ///
 /// The bounds are signed speeds along the face normal, not magnitudes: for a fan such as
 /// (−3, −1), `lower` is −3 and `upper` is −1. `lower` is at most `upper`. A solver that uses the
-/// bounds on a fan must assert it.
+/// bounds must assert it.
 #[derive(Clone, Copy, Debug)]
 pub struct SignalSpeeds {
     /// A signed lower bound on every signal speed along the face normal.
