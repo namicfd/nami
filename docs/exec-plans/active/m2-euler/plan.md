@@ -12,8 +12,8 @@ adds:
   whose interface ADR-0037, point 2, leaves to this plan (open question 2);
 - states asserted admissible, with density and pressure positive and no floor (`TIGER_STYLE.md`,
   Physical admissibility);
-- guaranteed bounds on the Riemann fan, as ADR-0036, point 2, asks, for M0b's LLF and HLLE, and
-  the HLLC solver, which is written per system (ADR-0037, point 2);
+- guaranteed bounds on the Riemann fan, as ADR-0036, point 2, asks, for M0's LLF and M0b's
+  HLLE, and the HLLC solver, which is written per system (ADR-0037, point 2);
 - the outflow boundary, which M1 left to M2 (the M1 plan, decision 2), and the dispatch of
   boundaries per face that ADR-0037, point 2, describes;
 - Euler's references: its contract and the generic checks on it, Toro's exact Riemann solver
@@ -83,9 +83,11 @@ each session checks the ones it uses against the source, as ADR-0007 asks for To
     change. Donor cell's face states are the cells, and PLM's limited face values lie between
     the neighbouring averages up to an ulp (the M0b plan, Rules that bite), so they are
     positive where the cells are. A state that slipped through anyway with one of ρ and p
-    negative gives c² < 0, whose square root is a NaN that LLF's and HLLE's flag (finite
-    bounds) and the update's check of its flux rows already catch. HLLC, written for Euler,
-    checks its face states in its own flag (below).
+    negative gives c² < 0, which `math::sqrt` refuses: it asserts a non-negative argument on
+    every call, and so does `math::pow` a positive base. Under option (b) of open question 1,
+    whose domain checks are `debug_assert!`s, the square root is a NaN instead, which LLF's
+    and HLLE's flag (finite bounds) and the update's check of its flux rows catch. HLLC,
+    written for Euler, checks its face states in its own flag (below).
   - So the solver can ask for it, admissibility is a small trait of its own beside
     `WaveSpeedBounds`, a part of the equation-system extension point as
     `docs/ARCHITECTURE.md` § 4(b) splits it, not a new one. Every system that the solver runs
@@ -101,7 +103,8 @@ each session checks the ones it uses against the source, as ADR-0007 asks for To
 - **Signal speeds.** c = √(γp/ρ). A state's signed range is [u − c, u + c]
   (`WaveSpeedBounds::signal_range`, from `m1-signed-speeds`), and `signal_speed_max` is |u| + c.
 - **Bounds on the fan.** ADR-0036, point 2, and `docs/ARCHITECTURE.md` § 3.2 and § 4(b) ask
-  for guaranteed bounds and cite Guermond and Popov (2016, J. Comput. Phys. 321, 908). Their
+  for guaranteed bounds, and the first two cite Guermond and Popov (2016; J. Comput. Phys.
+  321, 908, the plan's reference, which the session checks). Their
   bound, with z = (γ − 1)/(2γ): the two-rarefaction pressure
 
   p̂ = ((c_L + c_R − ½(γ − 1)(u_R − u_L)) / (c_L p_L^(−z) + c_R p_R^(−z)))^(1/z),
@@ -474,12 +477,14 @@ and the checks against them (The references).
     of the pressure, with that one constant changed. It reads the same conserved data as a 5/3
     gas at 5/3 times the pressure, and its flux is that gas's, so it converges to that gas's
     solution however fine the grid. Sod's shock then moves at 2.38 for 1.75 and has left the
-    domain by t = ¼, so its post-shock plateau fills any window round the true shock at 0.94.
-    That plateau's momentum, 0.2496, exceeds the true post-shock 0.2463, so the window's momentum
-    puts the shock past the window's right edge, whatever the window. The density alone need not
-    fail it: the plateau's 0.230 lies between the true states' 0.266 and 0.125, so some windows
-    give the true position. Its distance from the true averages tends to about 0.38 of the
-    initial data's, so it is no control for moved correctly either, whose control is the no-op.
+    domain by t = ¼. Any window round the true shock at 0.94 then holds only its post-shock
+    plateau, whose momentum is 0.2496, and, if its left edge lies left of its contact at 0.77,
+    its left star state, whose momentum is about 0.52. Both exceed the true post-shock 0.2463,
+    so the window's momentum puts the shock past the window's right edge, whatever the window.
+    The density alone need not fail it: the plateau's 0.230 lies between the true states' 0.266
+    and 0.125, so some windows give the true position. Its distance from the true averages
+    tends to about 0.38 of the initial data's, so it is no control for moved correctly either,
+    whose control is the no-op.
   - **A wrong sound speed is no control,** such as √(p/ρ): in LLF, HLLE and HLLC it sets only
     the bounds, so it changes only the dissipation, and a conservative, consistent scheme still
     converges to the right solution.
@@ -690,11 +695,11 @@ change.
    lists adiabatic and isothermal gas as core physics.
    - (a) **No separate trait in M2.** The γ-law lives in Euler's parameters. Isothermal gas has
      no energy equation, so it is another set of conserved variables, a system of its own that
-     reuses LLF and HLLE, in the plan that first needs it (M5's isothermal MHD, or a later
-     hydrodynamics plan). A trait for the equation of state comes with the second adiabatic
-     one, designed from two examples. Pro: the least code; no interface guessed from one
-     example (`docs/ARCHITECTURE.md` § 2). Con: Euler and MHD each write the γ-law, until the
-     trait comes.
+     reuses LLF and HLLE, in the plan that first needs it (isothermal MHD or a later
+     hydrodynamics plan, neither of them planned yet). A trait for the equation of state comes
+     with the second adiabatic one, designed from two examples. Pro: the least code; no
+     interface guessed from one example (`docs/ARCHITECTURE.md` § 2). Con: Euler and MHD each
+     write the γ-law, until the trait comes.
    - (b) **An `EquationOfState` trait now,** with pressure from density and internal energy, its
      inverse and the sound speed, implemented by `IdealGas` only, and `Euler<Eos>` generic over
      it. The fan bounds and the exact solver stay γ-law only. Pro: MHD reuses it. Con: one
