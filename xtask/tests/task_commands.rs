@@ -1280,6 +1280,74 @@ fn commands_follow_a_task_through_its_life() {
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
+// Goal: a task stacks on a claimed dependency's branch that `main` has moved past, from a clean
+// merge of `main` into that branch's tip, and never from a merge whose tree holds other work.
+// Method: claim a, move main on, merge it into a's tip, and claim b there; then amend the merge
+// with an extra file.
+#[test]
+fn a_claim_stacks_on_a_clean_merge_of_main_into_a_dependency() {
+    let (root, clone) = setup("stack-merge");
+    let _: String = git(&clone, &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    let _: String = run(&clone, &["claim", "a"]).expect("a is ready");
+    fs::write(clone.join("main.txt"), "main moved on\n").expect("file is written");
+    let _: String = git(&clone, &["add", "main.txt"]);
+    let _: String = git(&clone, &["commit", "--quiet", "-m", "main moves on"]);
+    let _: String = git(&clone, &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    let _: String = git(&clone, &["fetch", "--quiet", "origin"]);
+    let _: String = git(&clone, &["switch", "--quiet", "task/a"]);
+    let _: String = git(&clone, &["merge", "--quiet", "--no-edit", "origin/main"]);
+
+    // The same merge with an extra file is other work, and its child is too.
+    let _: String = git(&clone, &["switch", "--quiet", "--detach"]);
+    fs::write(clone.join("extra.txt"), "other work\n").expect("file is written");
+    let _: String = git(&clone, &["add", "extra.txt"]);
+    let _: String = git(&clone, &["commit", "--quiet", "--amend", "--no-edit"]);
+    let _: String = git(&clone, &["commit", "--quiet", "--allow-empty", "-m", "on top"]);
+    let dirty = run(&clone, &["claim", "b"]).expect_err("the merge holds other work");
+    assert!(dirty.contains("2 commit(s) that are neither on"), "{dirty}");
+
+    let _: String = git(&clone, &["switch", "--quiet", "task/a"]);
+    let merge = git(&clone, &["rev-parse", "HEAD"]);
+    let _: String = git(&clone, &["switch", "--quiet", "--detach"]);
+    let stacked = run(&clone, &["claim", "b"]).expect("b stacks on the clean merge");
+    assert!(stacked.starts_with("claimed b: "), "{stacked}");
+    assert_eq!(git(&clone, &["rev-parse", "task/b^"]), merge, "b's claim sits on the merge");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+// Goal: a merge of `main` into a dependency's tip that conflicts is no clean merge, whatever its
+// resolution, so a claim does not stand on it. Method: change one file on a's pushed branch and
+// on main, merge, resolve the conflict with a's side, and claim b there.
+#[test]
+fn a_claim_does_not_stack_on_a_conflicted_merge() {
+    let (root, clone) = setup("stack-conflict");
+    let _: String = git(&clone, &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    let _: String = run(&clone, &["claim", "a"]).expect("a is ready");
+    fs::write(clone.join("shared.txt"), "main's side\n").expect("file is written");
+    let _: String = git(&clone, &["add", "shared.txt"]);
+    let _: String = git(&clone, &["commit", "--quiet", "-m", "main's side"]);
+    let _: String = git(&clone, &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    let _: String = git(&clone, &["switch", "--quiet", "task/a"]);
+    fs::write(clone.join("shared.txt"), "a's side\n").expect("file is written");
+    let _: String = git(&clone, &["add", "shared.txt"]);
+    let _: String = git(&clone, &["commit", "--quiet", "-m", "a's side"]);
+    let _: String = git(&clone, &["push", "--quiet", "origin", "task/a"]);
+    let _: String = git(&clone, &["fetch", "--quiet", "origin"]);
+
+    let merged = Command::new("git")
+        .args(["merge", "--quiet", "--no-edit", "origin/main"])
+        .current_dir(&clone)
+        .output()
+        .expect("git runs");
+    assert_eq!(merged.status.code(), Some(1), "the merge conflicts");
+    let _: String = git(&clone, &["checkout", "--ours", "shared.txt"]);
+    let _: String = git(&clone, &["add", "shared.txt"]);
+    let _: String = git(&clone, &["commit", "--quiet", "--no-edit"]);
+    let refused = run(&clone, &["claim", "b"]).expect_err("the merge conflicted");
+    assert!(refused.contains("1 commit(s) that are neither on"), "{refused}");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
 /// The agent a claim in a [`setup`] clone records: claims run in this process's environment, so
 /// its `NAMI_AGENT_ID`, else git's author, which is `GIT_AUTHOR_NAME` in an agent session and the
 /// clone's `user.name`, `tester`, in CI.

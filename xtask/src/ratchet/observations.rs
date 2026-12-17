@@ -15,12 +15,13 @@ use crate::dylint::FNV_OFFSET;
 use crate::json::{self, Value};
 
 /// The version of this format. A judge refuses any other.
-const FORMAT: &str = "5";
+const FORMAT: &str = "6";
 
-/// One planting of the tidy corpus that a run's tree held.
+/// One planting that a run's tree held: of the tidy corpus, or of the lint cases' end-to-end
+/// check.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Covered {
-    /// The base fixture planted.
+    /// The base fixture or UI case planted, or the lint probe's subject.
     pub subject: String,
     /// Where it was planted, relative to the tree.
     pub placement: String,
@@ -29,13 +30,14 @@ pub struct Covered {
 /// One run of a head tool on one base case, or on a copy of the head tree that holds several.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
-    /// The base case: a fixture or UI case path, or `lints/ui`; for the tidy corpus's run on a
-    /// whole copy, `xtask/fixtures/tidy`.
+    /// The base case: a fixture path, or `lints/ui`; for the tidy corpus's run on a whole copy,
+    /// `xtask/fixtures/tidy`.
     pub subject: String,
     /// Where the case was planted in the head tree, if it was; empty for a run on a whole copy.
     pub placement: String,
-    /// For a run of the tidy corpus, every planting of the copy of the head tree that it ran in,
-    /// in the order they were planted (ADR-20261204-1253, point 5); empty for other runs.
+    /// For a run of the tidy corpus, every planting of the copy of the head tree that it ran in
+    /// (ADR-20261204-1253, point 5), and for a `dylint` run, every UI case and probe planted for
+    /// it (ADR-20261216-0922), in the order they were planted; empty for other runs.
     pub covers: Vec<Covered>,
     /// What ran: `file`, `tree`, `library` or `dylint`.
     pub mode: String,
@@ -337,7 +339,7 @@ mod tests {
         assert!(Observations::from_json("{}").is_err());
         assert!(
             Observations::from_json(
-                &observations.to_json().replace("\"format\":\"5\"", "\"format\":\"4\"")
+                &observations.to_json().replace("\"format\":\"6\"", "\"format\":\"5\"")
             )
             .is_err()
         );
