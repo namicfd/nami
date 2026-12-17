@@ -1,0 +1,72 @@
+# ADR-20261217-0441: The `callbacks-last` limit on an alias's type arguments is closed
+
+- Date: 2026-12-17
+- Deciders: maintainer
+- Amends: ADR-20261210-1343 (point 1, the item on a type alias; point 5, the issue that tracks
+  it)
+- Summary: ADR-20261204-1501, point 4, no longer lists a callback passed as an alias's type
+  argument among the limits of `callbacks-last`, since the rule binds an alias's type
+  arguments (#794); the limits that remain, an alias in another file or one the rule does not
+  read, are tracked by #961.
+
+## Context
+
+ADR-20261210-1343, point 1, reads the item on a type alias in ADR-20261204-1501, point 4, as
+"`callbacks-last` does not see a callback behind a type alias declared in another file or
+imported from one, or behind an alias that it does not read (its row in
+`xtask/src/tidy/registry.rs` lists the aliases it reads), nor a callback passed as an alias's
+type argument, such as `Hold<fn()>` with `type Hold<T> = Box<T>;` (#794); the narrower rest of
+the limit of #442, accepted in comment 4804768775, 2026-12-04;". Its point 5 and Enforcement
+name #794 as the issue that tracks the rest of that limit.
+
+The fix of #794 (pull request #963) makes `callbacks-last` read an alias's type parameter as
+the type argument that the path to the alias binds to it, so `Hold<fn()>` is a callback. Its
+row in `xtask/src/tidy/registry.rs` keeps as known limits the alias in another file or
+imported from one, the alias that the rule does not read, and a path that gives more or fewer
+types than its alias has type parameters (as a const argument written as a path does), which
+binds none of them. #794 closes with that pull request, and #961 tracks the first two limits.
+
+So the item overstates the gap: it lists a callback that the rule now reports. It loosens
+nothing. Since ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
+
+## Decision
+
+1. **ADR-20261210-1343, point 1.** Read the item on a type alias in ADR-20261204-1501, point 4,
+   as: "`callbacks-last` does not see a callback behind a type alias declared in another file
+   or imported from one, or behind an alias that it does not read (its row in
+   `xtask/src/tidy/registry.rs` lists the aliases it reads) (#961), nor a callback passed as
+   a type argument of a path that gives more or fewer types than its alias has type
+   parameters; the narrower rest of the limit of #442, accepted in comment 4804768775,
+   2026-12-04;".
+2. **ADR-20261210-1343, point 5.** Read "#794 the rest of the type-alias limit, which pull
+   request #769 left recorded in the `callbacks-last` row when it closed #442" as "#961 the
+   rest of the type-alias limit, which pull request #769 left recorded in the `callbacks-last`
+   row when it closed #442, less the alias's type arguments, which pull request #963 closed
+   with #794", and the list "#770, #773, #774, #794 and #795" as "#770, #773, #774, #961 and
+   #795".
+
+The rest of ADR-20261210-1343 and of ADR-20261204-1501, point 4, stands.
+
+## Enforcement
+
+- `alias_arguments` in `xtask/src/tidy/naming.rs` binds an alias's type arguments, and the
+  `callbacks_last_rule_reads_an_alias_s_type_arguments` test in `xtask/src/tidy/tokens.rs`
+  pins it; the `callbacks-last` row of `xtask/src/tidy/registry.rs` records the limits that remain. Issue
+  #961 tracks the alias in another file and the alias that the rule does not read.
+
+## Consequences
+
+- No rule changes: this records what pull request #963 did, which only tightened the check.
+- The limit on a path with the wrong number of types has no issue: such a path does not
+  compile, except for a const argument written as a path, which the rule cannot tell from a
+  type.
+
+## Alternatives considered
+
+- **Leave the item as it is.** It would list as accepted a gap that the code has closed, and
+  name #794, which is closed.
+
+## Evidence
+
+- Issue #794, closed by pull request #963, and issue #961, which tracks the rest.
+- Issue #962, which reports the stale item.
