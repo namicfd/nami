@@ -3,8 +3,8 @@
 // and the function is reported as not shown to be free of recursion.
 
 // Recursive: the search comes back to `deeper` at once, with another argument.
-fn deeper<T: Copy>(x: T, n: u32) -> u32 {
-    if n == 0 { 0 } else { deeper((x, x), n - 1) }
+fn deeper<T: Copy>(value: T, depth: u32) -> u32 {
+    if depth == 0 { 0 } else { deeper((value, value), depth - 1) }
 }
 
 // Cut off at the depth bound: `deeper::<u8>`, `deeper::<(u8, u8)>`, and so on.
@@ -13,8 +13,8 @@ fn calls_deeper() -> u32 {
 }
 
 // Recursive: the search comes back to `wider` at once, with another argument.
-fn wider<T>(n: u32) -> u32 {
-    if n == 0 { 0 } else { wider::<(T, u8)>(n - 1) + wider::<(T, u16)>(n - 1) }
+fn wider<T>(depth: u32) -> u32 {
+    if depth == 0 { 0 } else { wider::<(T, u8)>(depth - 1) + wider::<(T, u16)>(depth - 1) }
 }
 
 // Cut off at the instance bound: every call doubles the number of instances.

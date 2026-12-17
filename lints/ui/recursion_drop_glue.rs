@@ -63,7 +63,7 @@ struct Odd {
 
 // Not reported: a `Weak` holds no value, and neither does a reference.
 struct Parent {
-    up: Weak<Parent>,
+    owner: Weak<Parent>,
     peer: Option<&'static Parent>,
 }
 
@@ -185,7 +185,7 @@ fn main() {
     let _shared = Shared { next: None };
     let _queue = Queue { head: Some(Box::new(Item { next: None })) };
     let _even = Even { odd: None };
-    let _parent = Parent { up: Weak::new(), peer: None };
+    let _parent = Parent { owner: Weak::new(), peer: None };
     let _kept = Kept { kept: ManuallyDrop::new(None), marker: PhantomData };
     let _arena = Arena { slots: Box::new([Slot { value: 0.0, next: 0 }]) };
     let _pair = Pair { first: Wrapper { inner: Box::new(Arena { slots: Box::new([]) }) } };
