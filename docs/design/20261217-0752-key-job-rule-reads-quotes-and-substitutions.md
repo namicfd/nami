@@ -2,20 +2,22 @@
 
 - Date: 2026-12-17
 - Deciders: maintainer
-- Amends: ADR-20261204-1039 (point 3, the clause on the text forms; Enforcement, the words on
-  #397)
+- Amends: ADR-20261204-1039 (point 1, the words on the misread forms; point 3, the clause on
+  the text forms; Enforcement, the words on #397)
 - Summary: `workflow-key-job` now reads the five text forms of issue #397, so
-  ADR-20261204-1039, point 3, no longer gives a quoted first word (`"trap"`) as an example of a
-  form the rule misses, and no longer names #397. The forms still missed are listed in the
-  rule's detail.
+  ADR-20261204-1039, points 1 and 3, no longer give a quoted first word (`"trap"`) as an
+  example of a form the rule misreads, and point 3 and the Enforcement no longer name #397.
+  The forms still missed are listed in the rule's detail.
 
 ## Context
 
-ADR-20261204-1039, point 3, lists the forms of YAML, shell and expressions that
-`workflow-key-job` misses. It gives a quoted first word (`"trap"`) in the CI app's token step as
-an example, and says issue #397 collects these forms. Its Enforcement says #397 tracks them. Its
-Consequences say that the ADR which closes a gap amends point 3, as ADR-20261209-2322 did for
-#458. Since ADR-20261129-1613, an ADR on `main` changes only through a new ADR.
+ADR-20261204-1039, point 1, says the rule "misreads some forms, such as a quoted first word
+(`"trap"`); point 3 lists these limits". Its point 3 lists the forms of YAML, shell and
+expressions that `workflow-key-job` misses. It gives the same quoted first word in the CI
+app's token step as an example, and says issue #397 collects these forms. Its Enforcement says
+#397 tracks them. Its Consequences say that the ADR which closes a gap amends point 3, as
+ADR-20261209-2322 did for #458, amending point 1 with it. Since ADR-20261129-1613, an ADR on
+`main` changes only through a new ADR.
 
 Issue #397 lists five forms. The pull request that fixes it closes all five in
 `xtask/src/tidy/text.rs`. It also closes the two forms that a comment on the issue adds: a `\'`
@@ -36,14 +38,17 @@ ADR-0001's call, and the text rules now cover the forms the issue found.
 
 ## Decision
 
-1. **ADR-20261204-1039, point 3.** Read the last clause of the list, "and the forms of YAML,
+1. **ADR-20261204-1039, point 1.** Read "and it misreads some forms, such as a quoted first
+   word (`"trap"`); point 3 lists these limits", as ADR-20261209-2322, point 1, leaves it, as
+   "and it misreads some forms, which point 3 lists". The rest of point 1 stands.
+2. **ADR-20261204-1039, point 3.** Read the last clause of the list, "and the forms of YAML,
    shell and expressions that the rule's text reading misses, such as a quoted first word
    (`"trap"`) in the CI app's token step, through which a program can still call GitHub with
    the minted token, which its detail lists and issue #397 collects, with the proposal to
    evaluate a workflow linter or a real parser instead of adding forms one at a time", as "and
    the forms of YAML, shell and expressions that the rule's text reading misses, which its
    detail lists". The rest of the list stands.
-2. **ADR-20261204-1039, Enforcement.** Read "Points 2 and 3 are held by the code owner's
+3. **ADR-20261204-1039, Enforcement.** Read "Points 2 and 3 are held by the code owner's
    review under CODEOWNERS on `.github/` and by the other items of ADR-0023's Enforcement
    list, and issue #397 tracks the text forms" without ", and issue #397 tracks the text
    forms". The rest stands.
@@ -75,8 +80,9 @@ existing tests and fixtures of `workflow-key-job` still pass.
 
 ## Alternatives considered
 
-- **Leave point 3 as it is.** It would give as its example a form that the code now reads,
-  and name a closed issue. ADR-20261204-1039's Consequences rule that out.
+- **Leave points 1 and 3 as they are.** Both would give as their example a form that the code
+  now reads, and point 3 would name a closed issue. ADR-20261204-1039's Consequences rule that
+  out for point 3, and point 1 says the same thing.
 - **Adopt zizmor, or a YAML and shell parser.** This would bring in a new pinned tool or
   crate, which is ADR-0001's call, for the code owner. The forms that #397 found are closed
   without one.
