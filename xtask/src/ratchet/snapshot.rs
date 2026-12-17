@@ -461,16 +461,17 @@ fn parsed(files: &BTreeMap<String, String>) -> (Snapshots, Vec<String>) {
 
 /// The step [`Step::Snapshot`] (ADR-20261204-1253, point 6): reads the base's committed
 /// snapshots from its own checkout and the head's from the head, as data, and records each way
-/// in which the head's loosen the base's ([`loosenings`]) as a finding, as is a head file that
-/// cannot be parsed. It runs no head code: that the head's snapshots are what the head's tidy
-/// reports is shown by the head's own `the_committed_snapshots_are_current` in its `ci` run. A
-/// base whose snapshots cannot be read is missing evidence.
+/// in which the head's loosen the base's ([`loosenings`]) as a finding. A head file that cannot
+/// be parsed is one finding, and its id is left out of the comparison. It runs no head code:
+/// that the head's snapshots are what the head's tidy reports is shown by the head's own
+/// `the_committed_snapshots_are_current` in its `ci` run. A base whose snapshots cannot be read
+/// is missing evidence.
 pub(super) fn judge(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
     verdict.enter(Step::Snapshot);
     verdict.reach(Step::Snapshot, tools);
     verdict.ran(Check::Snapshot);
     let read_base = committed(base).map(|files| parsed(&files));
-    let before = match verdict.inject(Step::Snapshot, tools, read_base) {
+    let mut before = match verdict.inject(Step::Snapshot, tools, read_base) {
         Ok((snapshots, unread)) if unread.is_empty() => snapshots,
         Ok((_, unread)) => {
             return verdict.fail(Step::Snapshot, format!("base: {}", unread.join("; ")));
@@ -478,15 +479,26 @@ pub(super) fn judge(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut V
         Err(reason) => return verdict.fail(Step::Snapshot, format!("base: {reason}")),
     };
     let (after, unread) = match verdict.inject(Step::Snapshot, tools, committed(head)) {
-        Ok(files) => parsed(&files),
+        Ok(files) => {
+            let (after, unread) = parsed(&files);
+            // A head file that cannot be parsed is its own finding, not the loss of every case
+            // and row it held: its id is left out of the comparison.
+            let ids = files.keys().filter_map(|name| name.strip_suffix(SUFFIX));
+            for rule_id in ids.filter(|rule_id| !after.contains_key(*rule_id)) {
+                drop(before.remove(rule_id));
+            }
+            (after, unread)
+        }
         Err(reason) => return verdict.fail(Step::Snapshot, format!("head: {reason}")),
     };
-    let count = unread.len();
+    let found_before = verdict.findings.len();
+    let loosened = loosenings(&before, &after);
+    let count = unread.len() + loosened.len();
     for problem in unread {
         let message = format!("{problem}; write it again with `{UPDATE}`");
         verdict.record(Finding::new(FIXTURE_DIRECTORY, Check::Snapshot, message));
     }
-    for loosening in loosenings(&before, &after) {
+    for loosening in loosened {
         let message = format!(
             "the head's snapshot loosens the base's: {loosening}; make the rule report what it \
              did and run `{UPDATE}`, or, for a deliberate loosening, write an ADR and ask for the \
@@ -494,7 +506,9 @@ pub(super) fn judge(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut V
         );
         verdict.record(Finding::new(FIXTURE_DIRECTORY, Check::Snapshot, message));
     }
-    assert!(verdict.findings.len() >= count, "every unread head file is a finding");
+    let own = verdict.findings.iter().skip(found_before);
+    let recorded = own.filter(|finding| finding.check == Check::Snapshot).count();
+    assert_eq!(recorded, count, "one finding for each unread head file and each loosening");
 }
 
 /// What [`sync`] does with the snapshots.

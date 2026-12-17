@@ -554,7 +554,7 @@ fn snapshot_findings(verdict: &Verdict) -> Vec<&str> {
 // Goal: the judge reads the committed tidy snapshots as data (ADR-20261204-1253, point 6). The
 // same snapshot in the base and the head finds nothing; a head snapshot that drops a pair of a
 // firing case, as `--loosen` writes it, fails even though the head's tidy is honest, and so does
-// a head snapshot that cannot be parsed, or a removed one.
+// a head snapshot that cannot be parsed, which is that one finding only, or a removed one.
 #[test]
 fn a_loosened_snapshot_fails() {
     let case = Case::new("snapshot");
@@ -576,7 +576,8 @@ fn a_loosened_snapshot_fails() {
     write(&case.head(), path, &format!("{SNAPSHOT}not a snapshot line\n"));
     let unparsed = check_all(&case.base(), &case.head(), &tools);
     let unread = snapshot_findings(&unparsed);
-    assert!(unread.iter().any(|message| message.contains("cannot be read")), "{unread:?}");
+    assert_eq!(unread.len(), 1, "only the file that cannot be read: {unread:?}");
+    assert!(unread[0].contains("direct-libm.snapshot cannot be read"), "{unread:?}");
     fs::remove_file(case.head().join(path)).expect("the head's snapshot");
     let removed = check_all(&case.base(), &case.head(), &tools);
     let gone = snapshot_findings(&removed);
