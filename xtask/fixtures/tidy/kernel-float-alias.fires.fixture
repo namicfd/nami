@@ -1,0 +1,26 @@
+// path: crates/kernels/src/example.rs
+//! `f64` and float storage behind aliases that another file can name.
+
+/// The states of a pencil, which `crate::example::States` names from any file.
+pub type States = [[f64; 5]];
+
+/// A state, which `super::State` names from a child module's file.
+pub(super) type State = [f64; 5];
+
+/// A pencil of any element, which another file may bind to `f64`.
+pub type Pencil<T> = [T];
+
+/// A value, by an alias of `f64`, which another file may put in `&mut [Value]`.
+pub type Value = f64;
+
+/// The values of a pencil, through the alias of `f64`.
+pub type Values = [Value];
+
+/// The rows of a pencil, through another alias.
+pub type Rows = [States; 2];
+
+/// The outputs, in a module that other files can reach.
+pub mod outputs {
+    /// The cells of a pencil, as `crate::example::outputs::Cells`.
+    pub type Cells = &'static mut [f64];
+}
