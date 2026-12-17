@@ -19,7 +19,11 @@
 //!   written once for both;
 //! - [`advection`]: the exact cell averages of linear advection, and its checks: moved correctly,
 //!   the observed order, the error ceiling and the periodic check compare with the exact averages,
-//!   and translation invariance compares two runs.
+//!   and translation invariance compares two runs;
+//! - [`burgers`]: the exact cell averages of inviscid Burgers' equation, a smooth profile and three
+//!   Riemann problems, and the checks against them of milestone M1
+//!   (`docs/exec-plans/active/m1-burgers/plan.md`): moved correctly, the shock position, the
+//!   transonic rarefaction, the observed order and the error ceiling.
 //!
 //! Exact Riemann solvers, manufactured solutions and reference data are planned to live here
 //! too. Every reference is to be anchored to something outside the agent swarm, such as
@@ -31,6 +35,7 @@
 //! (`xtask/tests/crate_graph.rs` checks it).
 
 pub mod advection;
+pub mod burgers;
 pub mod checks;
 pub mod combinations;
 pub mod contract;
