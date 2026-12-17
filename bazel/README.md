@@ -131,7 +131,7 @@ sets `doc`, also inside `cfg_attr` and split over lines), which would render wit
 driver and fonts. The tidy rule `taskui-doc-example` refuses only the lines that a doc marker
 starts (`///` or `//!` with a code block, `/**`, `/*!`, `#[doc` or `#![doc`), and leaves the
 rest, such as a `cfg_attr` or a doc attribute after code on the same line, to the test. This
-is a known limit (#980; ADR-20261207-0215, Consequences): `rust_doc_test` takes no `env`, and
+is a known limit (ADR-20261207-0215, Consequences): `rust_doc_test` takes no `env`, and
 its runner cannot be replaced without patching rules_rust. One route is untried: compiling the
 pinned paths into taskui's library (`rustc_env` with `compile_data`), for taskui to set in its
 own environment at run time.
@@ -444,7 +444,7 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 ## Known limits
 
 - **Not hermetic** (ADR-20261207-0215, Consequences): taskui's doc test, which gets none of the
-  pinned driver and fonts (#980): `taskui_has_no_doc_example` keeps taskui free of anything
+  pinned driver and fonts: `taskui_has_no_doc_example` keeps taskui free of anything
   rustdoc could run as a doc example instead. Also the git fetches of `@crate_sources` (the
   host's `git`; integrity from the commit hash), the base, which comes from the machine
   (`bazel/hermetic.sh`), and on macOS the image's git (#606; ADR-20261206-1406, point 5) and

@@ -269,7 +269,7 @@ def cargo_package(
         # No pinned tools: the doc test's runner clears the environment for rustdoc
         # (ADR-20261206-1406), so an env here would reach no doc example (bazel/README.md).
         # taskui has none that renders; one that did would use the host's driver and fonts, a
-        # known limit (#980).
+        # known limit (bazel/README.md, Known limits).
         wrapped_test(name + "_doc_test", "base")
     if has_bin:
         rust_binary(
