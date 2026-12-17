@@ -16,7 +16,9 @@
         "lints/ui",
         "xtask/src/dylint.rs",
         "apps/taskui/src",
-        "apps/taskui/tests"
+        "apps/taskui/tests",
+        "bazel/check.sh",
+        "bazel/check-full.sh"
       ],
       "acceptance": [
         "nami_lints::ui_cases",
@@ -77,7 +79,8 @@
       "id": "taskui-agent-driver",
       "title": "taskui shot and taskui script: agents render any state, run actions, and read a text snapshot of the board",
       "depends_on": [
-        "taskui-model"
+        "taskui-model",
+        "viewer-scaffold"
       ],
       "owner_paths": [
         "apps/taskui/src",

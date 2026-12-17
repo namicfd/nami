@@ -18,7 +18,8 @@
         "xtask/tests/crate_graph.rs",
         "apps/viewer-core/Cargo.toml",
         "apps/viewer-core/BUILD.bazel",
-        "xtask/expect-budget.txt"
+        "xtask/expect-budget.txt",
+        "BUILD.bazel"
       ],
       "acceptance": [
         "ndf::toml::tests::parses_the_toml_subset",

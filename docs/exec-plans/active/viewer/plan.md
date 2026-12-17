@@ -23,10 +23,11 @@ since advection has none; several workers.
 
 ## Order
 
-- **The apps-only tasks run beside M0b.** `viewer-scaffold` has no dependency. `plot-scene`,
-  `heatmap`, `viewer-shell` and `scalars-view` need only it, so five tasks of this plan can be
-  done before `rustdoc-gate`.
-- **Those five tasks keep their docs clean for `rustdoc-gate`,** whose `cargo doc --workspace`
+- **The apps-only tasks run beside M0b.** `viewer-scaffold` has no dependency, and
+  `plot-scene` and `heatmap` need only it, so three tasks of this plan can be done before
+  `rustdoc-gate`. `viewer-headless` waits for `rustdoc-gate`, which owns the tidy file its
+  exception row goes in, and `viewer-shell` and `scalars-view` wait for `viewer-headless`.
+- **Those three tasks keep their docs clean for `rustdoc-gate`,** whose `cargo doc --workspace`
   with warnings denied, and whose `cross-ref` rule, will also cover `apps/viewer*`:
   `rustdoc-gate` cannot own those paths while this line holds them. So every intra-doc link
   resolves and every cited ADR or path exists. If `rustdoc-gate` still finds a firing there,
@@ -44,7 +45,8 @@ since advection has none; several workers.
 
 ```
 viewer-scaffold → plot-scene → heatmap ─────────────────────────────────→ space-time-view
-viewer-scaffold → plot-scene → viewer-shell → scalars-view → profile-view
+viewer-scaffold, rustdoc-gate → viewer-headless
+viewer-headless, plot-scene → viewer-shell → scalars-view → profile-view
 viewer-scaffold, ndf-container → run-model → profile-view
 rustdoc-gate → reference-exact-public → producer-advection
 viewer-scaffold, ndf-container → producer-advection
@@ -52,7 +54,8 @@ profile-view, producer-advection → compare-view → convergence-view → space
 ```
 
 **Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `bazel/`,
-`xtask/`, `.github/`) and `reference-exact-public` (`crates/reference/`). The rest merge on
+`xtask/`, `.github/`), `viewer-headless` (a policy ADR, `xtask/`, `.github/`) and
+`reference-exact-public` (`crates/reference/`). The rest merge on
 review, except a task that adds or changes a stored expectation under
 `apps/viewer/tests/golden/` or `apps/viewer-core/tests/golden/`, which the scaffold makes
 code-owned (ADR-20261217-0002, point 5): `profile-view` adds the first golden PNG and waits for
@@ -78,8 +81,10 @@ the code owner. **No task is `changes-results`:** none changes the solver, and
   snapshots of scenes, SVG text and images are few, compare bit for bit, and live in
   `apps/viewer-core/tests/golden/`; golden PNGs are few, per platform, with a tolerance, in
   `apps/viewer/tests/golden/`. Both are code-owned, so a task that needs one says so. The
-  render tests run on Linux in `gate (tests)` with Mesa's lavapipe, and on macOS in the
-  workflow that is not a required check.
+  render tests run on Linux in `gate (tests)` with Mesa's lavapipe. On macOS they are compiled
+  out, as taskui's are: gpui's Metal renderer works only on the main thread. There the
+  workflow that is not a required check runs the other tests and a render through the app's
+  binary (ADR-20261217-0004, Enforcement, point 7).
 - **Every new view and request names its test** in its task section (Enforcement).
 - TigerStyle applies in full: assertions, functions of at most 70 lines, `u32` newtypes from
   `base` where the core indexes cells. Floats are `f64` in the core; a value read as `f32` is
@@ -102,20 +107,22 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   `script`, `snapshot`, `export`, `views` (with `profile`, `scalars`, `compare`, `convergence`,
   `spacetime`). Each module starts with its doc, which says what it will hold and which ADR
   point it implements.
-- **Headless render.** `viewer::headless` renders a window with a fixed label to PNG, as taskui
-  does; `a_fixed_label_renders_at_the_window_size` checks the size and that the image is not one
-  colour. taskui's `text_system() -> Arc<dyn PlatformTextSystem>` is excused from tidy's
-  `kernel-indirection` by a row of `INDIRECTION_EXCEPTIONS` for `apps/taskui/src/headless.rs`
-  alone. The viewer adds no row: it passes the platform's text system straight into
-  `HeadlessAppContext::with_platform`, so that no `dyn` is written in its source. If gpui's API
-  leaves no such way, a row needs a policy ADR amending ADR-20261204-1111 and an edit to
-  `xtask/src/tidy/rust_source.rs`, which `rustdoc-gate` owns: release the task and change the
-  plan, rather than step outside its owner paths.
+- **No headless render yet.** Rendering needs gpui's text system as an
+  `Arc<dyn PlatformTextSystem>`, which tidy's `kernel-indirection` allows only through
+  taskui's row of `INDIRECTION_EXCEPTIONS`. That is `viewer-headless`'s, below. The scaffold's
+  `headless` module holds only its doc.
 - **Bazel:** `bazel/cargo_package.bzl` gives `viewer`'s tests the lavapipe and fonts
   environment that it gives taskui's (today it tests `name != "taskui"`).
   `xtask::bazel_hermetic::taskui_tests_get_only_the_pinned_driver_and_fonts` pins that gate to
   taskui alone, so it is rewritten as `the_gui_apps_tests_get_only_the_pinned_driver_and_fonts`,
   for both apps and no other package; the PR asks for `changes-tests` for it too.
+- **Two done tasks' acceptance names change.** Both rewritten tests are acceptance tests of
+  done tasks: `the_lints_skip_only_taskui` of `taskui-scaffold` (tracking-view) and
+  `taskui_tests_get_only_the_pinned_driver_and_fonts` of `hermetic-taskui-lavapipe`
+  (hermetic-bazel). A name that kept saying "only taskui" would no longer be true, so the PR
+  renames them and points those two tasks' `acceptance` at the new names in the same commit,
+  leaving their `passes` as they are. Each new test checks all the old one did, for taskui,
+  and adds the viewer. The PR names both edits and why.
 - **Bazel test directories:** `cargo_package` refuses a package with `tests/<dir>/main.rs`
   (`UNMODELLED`), which is where the golden comparisons live (ADR-20261217-0002, point 5). The
   scaffold models it: such a directory is one integration test named `<dir>`, with the
@@ -179,6 +186,32 @@ supplies, so the SVG and the window lay out alike.
 - `raster`: a 2D array of `f64` and a range give a raster of RGBA pixels, one per value. A value
   outside the range is an error, not a clamp. NaN is a bug.
 - `svg` embeds a raster as a PNG (`image`) at the data's resolution, not the window's.
+
+### viewer-headless
+
+The viewer renders any state to PNG headlessly (ADR-20261217-0002, point 3), as taskui does.
+
+- **Its text system.** On Linux the headless platform lays text out but draws no glyphs, so
+  taskui renders through cosmic-text (`gpui_wgpu::CosmicTextSystem`), elsewhere through the
+  platform's own. Both are passed to `HeadlessAppContext::with_platform` as an
+  `Arc<dyn PlatformTextSystem>`. tidy's `kernel-indirection` bans `dyn` outside xtask, and
+  excuses it only in `apps/taskui/src/headless.rs`'s `text_system` (ADR-20261204-1111).
+  Writing the code so that the type is inferred and no `dyn` appears would be a route round
+  the check, so the plan does not take it.
+- **So the task proposes the exception openly:** a row of `INDIRECTION_EXCEPTIONS`
+  (`xtask/src/tidy/rust_source.rs`) for `apps/viewer/src/headless.rs`'s `text_system`, and a
+  policy ADR in `docs/design/` that amends ADR-20261204-1111 and says why. That loosens a rule,
+  so the maintainer decides by approving the PR or closing it (AGENTS.md, When a check fails).
+  `rust_source.rs` is `rustdoc-gate`'s until it merges, so the task waits for it. If the
+  maintainer refuses, the task is released and the plan changes.
+- `viewer::headless` renders a window with a fixed label to PNG. On Linux,
+  `a_fixed_label_renders_at_the_window_size` checks the size and that the label's pixels are
+  drawn; a render of one colour is an error. `main.rs` gains the command that renders a state
+  to a file, and `taskui.yml`'s `viewer (macos)` job runs it and uploads the PNG, exiting
+  non-zero on a failure or an image of one colour, as taskui's job does.
+
+Protected: `docs/design/`, `xtask/` and `.github/`; `rust_source.rs` is a rule path, so the
+change is a ratchet `edit`.
 
 ### viewer-shell
 
@@ -316,7 +349,7 @@ Each phase is its own plan, written when V1 is done (ADR-20261217-0004, point 10
   isosurfaces, CPU volume rendering. **Many workers wait for a policy ADR** on how workers
   talk (ADR-20261217-0004, point 8; ADR-20261217-0002, point 6): ADR-0039's transport is a
   nami crate that no app may depend on, and its rendezvous listens on a port. V4's plan gives
-  its many-worker task a dependency on the task that brings that ADR, and its test that an answer other than a volume
-  render is bitwise the same with one or several workers. Until then one server reads the whole
-  run.
+  its many-worker task a dependency on the task that brings that ADR, and its test that an
+  answer other than a volume render is bitwise the same with one or several workers. Until then one
+  server reads the whole run.
 - **V5, a CLI:** plot specifications in; SVG or PNG, JSON numbers and data hashes out.

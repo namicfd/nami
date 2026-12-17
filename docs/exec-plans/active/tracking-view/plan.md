@@ -242,6 +242,8 @@ Out of scope: drawing.
   images. macOS keeps no golden images.
 - The golden test is the integration test `golden`, `apps/taskui/tests/golden/main.rs`, which
   Cargo finds without a manifest entry, with its comparison and the two constants beside it.
+  Bazel's `cargo_package` does not model a test directory with a `main.rs` yet: that is
+  `viewer-scaffold`'s (plan `viewer`), so this task waits for it.
 - The golden images, the comparison and the two constants are test expectations.
   `apps/taskui/tests/golden/` has a code owner (CODEOWNERS, from `taskui-scaffold`), so a PR that
   rewrites an image or loosens the comparison waits for the owner, as ADR-0033 point 7 asks for
@@ -317,18 +319,19 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
   `apps/taskui` (below) go in a commit of their own. It is a ratchet `edit`, so it waits for the
   code owner.
 - **Then the lints run on `taskui` again.** `cargo xtask dylint` no longer skips it, and the task
-  fixes the lints' firings in `apps/taskui`. The scaffold's test `the_lints_skip_only_taskui`
-  gives way to `the_lints_run_on_the_apps`; strict-rust's `test-integrity` check reports the
-  removed test, so the PR asks the code owner for the `changes-tests` label and says why. The
-  scaffold's ADR says its amendment ends here, so the port leaves it as it is.
+  fixes the lints' firings in `apps/taskui`. The scaffold's test, which `viewer-scaffold` renames
+  `the_lints_skip_only_taskui_and_viewer`, gives way to `the_lints_run_on_the_apps`; strict-rust's
+  `test-integrity` check reports the removed test, so the PR asks the code owner for the
+  `changes-tests` label and says why. The scaffold's ADR says its amendment ends here, so the port leaves it as it is.
 - The nightly's rustfmt (ADR-0033, point 6) changes no file.
 - **The viewer.** `viewer-scaffold` (plan `viewer`, ADR-20261217-0002, point 4) adds `viewer`
   to the skip list in `xtask/src/dylint.rs`, which this task also owns, so this task waits for
   it. When the port runs, it ends that skip too and fixes the lints' firings in `apps/viewer`
   (`cargo xtask dylint` already covers `viewer-core`, and `viewer-scaffold` narrows the Bazel
   scripts' `-//apps/...` so that they cover it too). The port also ends `bazel/check.sh`'s and
-  `bazel/check-full.sh`'s exclusion of the two apps. The plan change that starts the port adds
-  those paths and orders the port after the viewer task that then owns `apps/viewer`.
+  `bazel/check-full.sh`'s exclusion of the two apps, which it owns. The plan change that starts
+  the port adds `apps/viewer`'s paths and orders the port after the viewer task that then owns
+  them.
 - If the lints cannot keep a report on any nightly that builds gpui, release the task and say
   why on #309: dropping a report needs the maintainer's decision there. Until then dylint keeps
   skipping `taskui`, as the scaffold's ADR says.

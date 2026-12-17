@@ -96,7 +96,9 @@ configuration and every `.ndf` index are read by one parser.
   string) is an error that names its line. The schema's tests, a wrong type among them, stay in
   `solver::config` (`m0-config`'s acceptance tests).
 - `crates/ndf/Cargo.toml`, `crates/ndf/BUILD.bazel`, `Cargo.lock`, and `MODULE.bazel`'s
-  `WORKSPACE_MANIFESTS` (and its lock) gain the crate. `solver` gains `ndf` as a dependency, and
+  `WORKSPACE_MANIFESTS` (and its lock) gain the crate, and the root `BUILD.bazel`'s `tooling`
+  filegroup, which lists every member's manifest, gains `//crates/ndf:Cargo.toml`
+  (`viewer-scaffold` adds the two apps' there). `solver` gains `ndf` as a dependency, and
   so does `apps/viewer-core` (manifest and BUILD file), which ADR-20261217-0002, point 1, allows.
 - `xtask/tests/crate_graph.rs` gains `ndf_depends_only_on_base`, in the shape of
   `reference_depends_only_on_base`.
@@ -108,7 +110,7 @@ configuration and every `.ndf` index are read by one parser.
   budget check asks.
 
 Protected: `crates/ndf/Cargo.toml`, `crates/solver/Cargo.toml`, `apps/viewer-core/Cargo.toml`,
-`Cargo.lock`, `MODULE.bazel` and its lock, `xtask/tests/crate_graph.rs` and
+`Cargo.lock`, `MODULE.bazel` and its lock, the root `BUILD.bazel`, `xtask/tests/crate_graph.rs` and
 `xtask/expect-budget.txt`. The package BUILD files have no code owner. List them in the PR.
 
 ### ndf-container
@@ -236,10 +238,15 @@ outputs comes with the first plan that needs one") and the kind `cast`.
   smallest subnormal, becomes zero, and larger subnormals stay subnormal (ADR-20261217-0001,
   point 1). The code adds no flush and no floor of its own.
 - **The one conversion.** Rust's only `f64` to `f32` conversion is `as`, which the workspace
-  denies (`as_conversions`). The task writes it once, in one function with an
-  `#[expect(clippy::as_conversions, reason = ...)]` that cites ADR-20261217-0001, point 1, and
-  raises `xtask/expect-budget.txt` by one, which waits for the code owner. A rounding routine
-  of its own would be more code to get wrong than the one cast the IEEE standard defines.
+  denies twice, through `as_conversions` and `cast_possible_truncation` (`Cargo.toml`). The task
+  writes it once, in one function, under one attribute that names both,
+  `#[expect(clippy::as_conversions, clippy::cast_possible_truncation, reason = ...)]`, citing
+  ADR-20261217-0001, point 1. tidy's budget counts one attribute as one suppression of the kind
+  `clippy::as_conversions,clippy::cast_possible_truncation`
+  (`xtask/src/tidy/workspace.rs`, `expect_kind`), so `xtask/expect-budget.txt` gains one row
+  for that file with a count of 1, and its total rises by one; that waits for the code owner. A
+  rounding routine of its own would be more code to get wrong than the one cast the IEEE
+  standard defines.
 - A test problem in `crates/solver/tests/outputs.rs` adds its own kind, to prove the interface
   is open.
 
