@@ -106,7 +106,10 @@ crate_universe:
 Each test is an `sh_test` that runs its compiled test through `bazel/crate_test.sh`, which gives
 it an empty `PATH`, or the base's for a doc test, whose runner needs `env` and `ln`
 (ADR-20261206-1406), and a fresh, empty `TMPDIR` below `TEST_TMPDIR` in place of the client's,
-which Bazel sets outside the test's key (ADR-20261217-0423). The compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
+which Bazel sets outside the test's key (ADR-20261217-0423). A doc test's runner replaces
+that `TMPDIR` with `TEST_TMPDIR` itself, which holds the wrapper's `bin` and `tmp` (the runner
+is described under taskui's doc test below). The
+compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
 `--test_tag_filters` leaves out, so `bazel test` never runs one on its own; doc tests' are
 `manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
 rustfmt and dylint aspects check the test code.
@@ -127,9 +130,10 @@ finds no driver at all. Under strace, the test process opens nothing from the ho
 (`libc.so.6`, `libm.so.6`, `/etc/ld.so.cache`) and the kernel's files, besides the limits
 below. On macOS they render with Metal and get none of it. taskui's doc test gets none of it
 either. Its runner, which rules_rust 0.75.0's `rust/private/rustdoc/rustdoc_test_writer.rs`
-writes, starts rustdoc's process wrapper with `env -`, passing through only Bazel's `TEST_*` and
-`RUNFILES_*` variables beside fixed values of its own, so none of the pinned environment would
-reach a doc example. taskui has no doc example, and `taskui_has_no_doc_example`
+writes, starts rustdoc's process wrapper with `env -`, which clears the environment. It passes
+through only Bazel's `TEST_*` and `RUNFILES_*` variables, and it adds fixed values of its own
+and, when `TEST_TMPDIR` is set, `TMPDIR`, `TMP` and `TEMP` set to it. So none of the pinned
+environment would reach a doc example. taskui has no doc example, and `taskui_has_no_doc_example`
 (`xtask/tests/bazel_hermetic.rs`) keeps it so: it fails on what rustdoc could run as one (a
 fenced or indented code block in a line doc comment, a block doc comment, or an attribute that
 sets `doc`, also inside `cfg_attr` and split over lines), which would render with the host's
