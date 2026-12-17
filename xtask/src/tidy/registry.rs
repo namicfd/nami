@@ -1151,13 +1151,14 @@ pub const RULES: &[Rule] = &[
     Rule {
         identifier: "shell-host-program",
         kind: RuleKind::Source,
-        summary: "No checked-in shell file outside `bazel/` names a program by its path, outside \
-                  the base of `bazel/hermetic.sh`: a crate test that runs it under Bazel has an \
-                  empty `PATH`, which does not stop `/usr/bin/git`.",
+        summary: "No checked-in shell file names a program by its path, outside the base of \
+                  `bazel/hermetic.sh`: a crate test that runs it under Bazel has an empty \
+                  `PATH`, which does not stop `/usr/bin/git`.",
         detail: "Reads every file that tidy walks, other than a Rust file, that is named `*.sh` \
-                 or whose text starts with `#!`, except those below `bazel/`, whose wrappers \
-                 run Bazel and the gate, never inside a crate test. Reported: the command words \
-                 of each line given by an absolute path, as `host-program` reads a script \
+                 or whose text starts with `#!`, those below `bazel/` included, since xtask's \
+                 tests run its wrappers (`xtask/tests/bazel_hermetic.rs`). Reported: the \
+                 command words of each line given by an absolute path, as `host-program` reads \
+                 a script \
                  literal: the `#!` line's interpreter (`#!/usr/bin/python3`), and each line's \
                  command after any `NAME=value` words and an `exec`, without quotes around it \
                  (`GIT_TRACE=1 /usr/bin/git`, `exec \"/usr/bin/git\"`), with the command that \

@@ -2096,14 +2096,13 @@ fn xtask_command<'word>(arguments: impl Iterator<Item = &'word str>) -> String {
 /// `tokens::is_base_path` holds. A crate test may run such a file
 /// (`Command::new("/bin/sh").arg("tests/helper.sh")`) under Bazel's empty `PATH`, which does
 /// not stop `/usr/bin/git` (ADR-20261207-0215). A shell file is one named `*.sh` or whose text
-/// starts with `#!`, whose interpreter is then a command word (`#!/usr/bin/python3`). Files
-/// below `bazel/` yield nothing: its wrappers run Bazel and the gate, never inside a crate
-/// test. Any other file yields nothing either.
+/// starts with `#!`, whose interpreter is then a command word (`#!/usr/bin/python3`), wherever
+/// it is: xtask's tests run the wrappers of `bazel/` too. Any other file yields nothing.
 #[must_use]
 pub(super) fn shell_host_programs(path: &Path, text: &str) -> Vec<Violation> {
     let is_named_shell = path.extension().is_some_and(|extension| extension == "sh");
     let mut violations = Vec::new();
-    if !(is_named_shell || text.starts_with("#!")) || path.starts_with("bazel") {
+    if !(is_named_shell || text.starts_with("#!")) {
         return violations;
     }
     for (index, line) in text.lines().enumerate() {
@@ -3478,21 +3477,22 @@ mod tests {
         assert_eq!(problems("a # > b").len(), 1, "a comment after a command");
     }
 
-    // A shell file outside `bazel/` is read line by line, as a script literal is: a command
-    // word that is a path outside the base is reported at its line. A file below `bazel/`, or
-    // one that is neither named `*.sh` nor starts with `#!`, is not read. The texts here do not
+    // A shell file is read line by line, as a script literal is: a command word that is a path
+    // outside the base is reported at its line, below `bazel/` too. A file that is neither named
+    // `*.sh` nor starts with `#!` is not read. The texts here do not
     // start with `#!`, so that `host-program` does not read them as scripts in this file; the
     // walk test in `tidy.rs` reads a file that starts with `#!`.
     #[test]
-    fn shell_files_name_host_programs_outside_bazel() {
+    fn shell_files_name_host_programs() {
         let text = "set -eu\n/opt/tool/run x\n# /opt/tool/run\n/bin/echo ok\n";
-        let found = super::shell_host_programs(Path::new("xtask/tests/a.sh"), text);
-        let lines: Vec<u32> = found.iter().map(|violation| violation.line).collect();
-        assert_eq!(lines, [2], "the command on line 2, not the comment or the base");
-        assert!(found.iter().all(|violation| violation.rule == "shell-host-program"), "its id");
-        for (path, why) in [("bazel/a.sh", "below `bazel/`"), ("xtask/tests/a.txt", "no script")] {
-            assert_eq!(super::shell_host_programs(Path::new(path), text), [], "{why}");
+        for path in ["xtask/tests/a.sh", "bazel/a.sh"] {
+            let found = super::shell_host_programs(Path::new(path), text);
+            let lines: Vec<u32> = found.iter().map(|violation| violation.line).collect();
+            assert_eq!(lines, [2], "{path}: line 2, not the comment or the base");
+            assert!(found.iter().all(|violation| violation.rule == "shell-host-program"), "id");
         }
+        let plain = super::shell_host_programs(Path::new("xtask/tests/a.txt"), text);
+        assert_eq!(plain, [], "a file that is no script is not read");
         let base = "LC_ALL=C /usr/bin/env bash -c true\nexec \"/bin/sh\" -c true\n";
         assert_eq!(super::shell_host_programs(Path::new("a.sh"), base), [], "the base");
     }
