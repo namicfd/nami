@@ -8,6 +8,7 @@
 #![cfg_attr(not(test), no_std)]
 
 pub mod advection;
+pub mod burgers;
 pub mod coordinates;
 pub mod integrator;
 pub mod limiter;
