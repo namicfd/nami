@@ -26,6 +26,7 @@ use base::index::{CellCount, CellIndex, CellSlice, CellSliceMut};
 use base::rows::{AxisExtent, Extents, RowPosition, VariableIndex};
 use kernels::advection::{Advection, AdvectionParameters};
 use kernels::coordinates::Cartesian;
+use kernels::integrator::{FORWARD_EULER, SSP_RK2, SSP_RK3};
 use kernels::limiter::{Minmod, MonotonizedCentral, VanLeer};
 use kernels::reconstruct::{DonorCell, Plm};
 use kernels::riemann::{Hlle, LocalLaxFriedrichs};
@@ -407,24 +408,42 @@ where
 }
 
 /// The name in the table of combinations of linear advection with `reconstruction`,
-/// `riemann_solver` and `integrator`, in Cartesian coordinates with periodic boundaries.
+/// `riemann_solver` and `integrator`, in Cartesian coordinates with periodic boundaries. Each
+/// component must be spelt as its type names it, so that a misspelt one fails here, in its own
+/// slot, and not later as a combination that is not listed.
 fn advection(
     reconstruction: &'static str,
     riemann_solver: &'static str,
     integrator: &'static str,
 ) -> CombinationName<'static> {
-    let components = [reconstruction, riemann_solver, integrator];
-    assert!(components.iter().all(|component| !component.is_empty()), "{components:?}");
-    let name = CombinationName {
-        system: "advection",
+    let reconstructions = [
+        <DonorCell as Named>::NAME,
+        <Plm<Minmod> as Named>::NAME,
+        <Plm<VanLeer> as Named>::NAME,
+        <Plm<MonotonizedCentral> as Named>::NAME,
+    ];
+    assert!(
+        reconstructions.contains(&reconstruction),
+        "`{reconstruction}` names no reconstruction: spell it as its `impl Named` does"
+    );
+    let riemann_solvers = [<LocalLaxFriedrichs as Named>::NAME, <Hlle as Named>::NAME];
+    assert!(
+        riemann_solvers.contains(&riemann_solver),
+        "`{riemann_solver}` names no Riemann solver: spell it as its `impl Named` does"
+    );
+    let integrators = [FORWARD_EULER, SSP_RK2, SSP_RK3].map(|table| table.name());
+    assert!(
+        integrators.contains(&integrator),
+        "`{integrator}` names no integrator: spell it as `kernels::integrator::Table::name` does"
+    );
+    CombinationName {
+        system: Advection::NAME,
         reconstruction,
         riemann_solver,
         integrator,
-        coordinates: "Cartesian",
+        coordinates: <Cartesian as Named>::NAME,
         boundaries: BOUNDARIES,
-    };
-    assert_eq!(name.system, Advection::NAME, "the system is advection");
-    name
+    }
 }
 
 /// Every combination that a test here runs, one line per entry of
