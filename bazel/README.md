@@ -427,14 +427,13 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 ## What stays on cargo
 
-- `Cargo.toml` and `Cargo.lock`: the source of truth; Bazel reads them.
-- **The lints' UI tests** (`cargo test` in `lints/`, CI's `lints` job).
-- **Mutation testing** (cargo-gamma, nightly). The ratchet runs none (ADR-20261204-2002).
-- **The ratchet's** dylint observations: `bazel run //:ratchet` supplies the xtask binaries
-  only.
-- **`cargo xtask task check-pr`**, which runs a task's acceptance tests with nextest, and the
-  Claude Code hooks other than the stop gate, which run `cargo xtask`.
-- **CI**: the workflows still run `just`; switching them is a separate change.
+Bazel is the source of truth for building, testing and linting (ADR-20261217-0159).
+`Cargo.toml` and `Cargo.lock` are the declaration that Bazel reads, not a second build path.
+That ADR lists what stays on cargo for good, and why: the manifests and the lockfile,
+cargo-gamma, Miri, nami's own tools that check no code (the Claude Code hooks' driver among
+them), rust-analyzer and editors, and macOS where Bazel is not there yet. It also lists the
+checks that still run on cargo until their Bazel forms exist, and the order in which their
+cargo forms go.
 
 ## Known limits
 
