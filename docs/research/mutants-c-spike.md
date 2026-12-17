@@ -250,8 +250,8 @@ recommendation supersedes the spike's.
   exception is #414's mutant (`lints.rs:387:32`), which cargo-mutants counts as caught only
   because its marker comment makes the line too long. cargo-gamma calls it a survivor, as
   the spike's selection did.
-- **With four mutants in flight, every run but one measured above 5x, and some beat the
-  spike.** The exception is the `lints.rs` nextest run at a load of up to 189 (1.9x). By the
+- **With four mutants in flight, every run but one measured above 5x, and those on
+  `json.rs` plus `hook.rs` beat the spike.** The exception is the `lints.rs` nextest run at a load of up to 189 (1.9x). By the
   spike's Method (ratios can be off by 2x), 5x is established under libtest on both xtask
   samples (58x and 23x) and under nextest on `json.rs` plus `hook.rs` (30x and 45x); under
   nextest on `kernels` (8x to 9x; it had no libtest run) and on `lints.rs` (6.5x and 7.3x),
@@ -260,9 +260,15 @@ recommendation supersedes the spike's.
   recommendation. Against cargo-mutants' time on the same mutants, over all modes: 30x to
   58x on `json.rs` plus `hook.rs`, 6.5x to 23x on `lints.rs` (1.9x in one run at a load of up
   to 189), and 8x to 9x on `kernels`. The spike's schemata alone had 11.6x to 13x. Against
-  that, gamma was faster on `json.rs` plus `hook.rs` in every mode and on `lints.rs` under
-  libtest, and slower on `kernels` and on `lints.rs` under nextest; with selection on
-  `lints.rs`, gamma's 7.3x beat the spike's schemata plus selection (6.7x). Its `--nextest`
+  that, with the same 2x bound applied to gamma's figure (a direction is established when
+  gamma's figure, halved or doubled, is still on the same side of the spike's), gamma was
+  faster on `json.rs` plus `hook.rs` in every mode (30x to 58x against 9.3x to 12.3x:
+  established). On the other samples no direction is established: `lints.rs` under libtest
+  (23x against 11.6x; halved, 11.5x is level with it), `lints.rs` under nextest (6.5x against
+  11.6x, and 7.3x with selection against 6.7x) and `kernels` (8x to 9x against 9.1x to 13.0x)
+  are all within the Method's 2x noise, not established. Only the 1.9x run of `lints.rs`, at
+  a load of up to 189, is clearly slower than the spike, and the notes below put that
+  mostly on the load. Its `--nextest`
   mode is the slow one: it runs one test process at a time per mutant. Under libtest (its
   default) the same verdicts came 1.9x to 3.6x sooner than under nextest (xtask: 120 s at a
   load of 33 to 39 against 232 s at 41 to 75; `lints.rs`: 95 s at 41 to 46 against 340 s at
@@ -454,12 +460,16 @@ gamma's 1,291 mutants without a counterpart, by family: `literal` 491, `cond` 17
 ### Recommendation
 
 **Adopt cargo-gamma rather than build our own schemata, in two steps.** It gives the verdicts
-cargo-mutants gives on the mutants they share. With four mutants in flight, under libtest it
-is faster than the spike's prototype on both xtask samples (58x and 23x, against 12.3x and
-11.6x). The 5x verdict is the one in the result above: established under libtest on both
-xtask samples and under nextest on `json.rs` plus `hook.rs` (30x and 45x); measured above 5x
-but within the Method's 2x noise under nextest on `kernels` (8x to 9x; no libtest run) and
-on `lints.rs` (6.5x and 7.3x); the `lints.rs` nextest run at a load of up to 189 gave 1.9x.
+cargo-mutants gives on the mutants they share. With four mutants in flight, it is faster than
+the spike's prototype on `json.rs` plus `hook.rs` (30x to 58x against 12.3x), established
+even with gamma's figure halved: the lowest, 29.9x, halves to 14.95x, above 12.3x. On
+`lints.rs` under libtest (23x against 11.6x), on `lints.rs` under nextest at 6.5x and 7.3x,
+and on `kernels`, no direction against the spike is established: those are within the
+Method's 2x noise. The one exception is the 1.9x run of `lints.rs`, clearly slower than the
+spike and mostly load. The 5x verdict is the one in the result above: established under
+libtest on both xtask samples and under nextest on `json.rs` plus `hook.rs` (30x and 45x);
+measured above 5x but within the Method's 2x noise under nextest on `kernels` (8x to 9x; no
+libtest run) and on `lints.rs` (6.5x and 7.3x); the `lints.rs` nextest run at a load of up to 189 gave 1.9x.
 Had gamma run one mutant at a time, its mutant phase (the `sweep` phase in its
 `gamma-diagnostics.json`, after the build and the baseline) could take up to four times as
 long. At that bound, `json.rs` plus `hook.rs` stays at 10.7x to 19.3x and `lints.rs` under
