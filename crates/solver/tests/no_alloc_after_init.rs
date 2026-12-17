@@ -208,10 +208,12 @@ fn time_loop_does_not_allocate() {
 }
 
 /// Runs [`steps_without_allocating`] on the combination whose type `type_name` names, through
-/// one `match` arm per entry of `solver::problem::COMBINATIONS`, and fails a name that no arm
-/// has.
+/// one `match` arm per entry of `solver::problem::COMBINATIONS`. It fails a name that the list
+/// does not hold exactly once, since an entry listed twice could stand in for a combination the
+/// list misses, and a name that no arm has.
 fn steps_without_allocating_by_name(type_name: &str) {
-    assert!(COMBINATIONS.contains(&type_name), "`{type_name}` is a combination of the solver");
+    let listed = COMBINATIONS.iter().filter(|other| **other == type_name).count();
+    assert_eq!(listed, 1, "`solver::problem::COMBINATIONS` lists `{type_name}` {listed} times");
     match type_name {
         "AdvectionDonorCellLlf" => steps_without_allocating::<AdvectionDonorCellLlf>(),
         "AdvectionDonorCellHlle" => steps_without_allocating::<AdvectionDonorCellHlle>(),
@@ -251,7 +253,8 @@ fn steps_without_allocating_by_name(type_name: &str) {
 // (ADR-0003), so that PLM's wider ghost zone and the multi-stage integrators' registers all come
 // from init. Method: for each entry, in the list's order, run the step profile of
 // `time_loop_does_not_allocate` at ν = 0.45, within every combination's Courant limit, about 18
-// steps inside `assert_no_allocations`; a new entry with no arm fails.
+// steps inside `assert_no_allocations`; a new entry with no arm fails, and so does an entry
+// listed twice, which could stand in for a combination the list misses.
 #[test]
 fn every_combination_steps_without_allocating() {
     assert!(!COMBINATIONS.is_empty(), "the solver lists its combinations");
