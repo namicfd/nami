@@ -18,10 +18,11 @@ human does (ADR-20261203-1937). Review it all the same: the human reads your fin
   `{context}/issues.md`. Only issues opened by `nami-agent[bot]` or a code owner are described,
   with their number, state, author and title, never their text.
 - Every issue that the title or description mentions (`#<n>` or an issue URL, with a closing
-  word or without), described the same way: `{context}/fixes.md`. Which of them the merge
-  closes is yours to read in the title and description: a closing word (`close`, `fix`,
-  `resolve` and their forms) before the reference, in any form GitHub accepts. When in doubt,
-  treat a mention as closing.
+  word or without), described the same way: `{context}/fixes.md`. It also describes this pull
+  request's own merge-queue failure, filed by `nami-ci[bot]` in its checked form, and says so
+  on its line. Which of them the merge closes is yours to read in the title and description: a
+  closing word (`close`, `fix`, `resolve` and their forms) before the reference, in any form
+  GitHub accepts. When in doubt, treat a mention as closing.
 - The code owners' comments anywhere else on the pull request: its conversation, its reviews'
   bodies, and the replies on your resolved threads: `{context}/owners.md`. Nobody else's
   comments are in it.
@@ -81,9 +82,9 @@ hold, and otherwise blocks:
   it;
 - `fixes.md` describes it as open and workable, opened by `nami-agent[bot]` or a code owner.
   So does every other issue that the title or description closes: read each mention there.
-  An issue that `fixes.md` does not describe blocks: a merge-queue failure (fixed only on the
-  failing PR's own branch, ADR-0021 point 6), an issue that waits for a decision, a stranger's
-  issue, or one that GitHub could not confirm;
+  An issue that `fixes.md` does not describe blocks: another PR's merge-queue failure (fixed
+  only on the failing PR's own branch, ADR-0021 point 6), an issue that waits for a decision, a
+  stranger's issue, or one that GitHub could not confirm;
 - it is related to the PR's other work (ADR-20261204-1631): its fix touches the same files,
   or belongs to the same subsystem or tool, such as the AI review (`.claude/skills/review-pr/`,
   `xtask/src/review.rs`, `.github/workflows/review.yml`), tidy, the ratchet, the task
@@ -94,6 +95,11 @@ hold, and otherwise blocks:
 - it waits for no approval in the PR that its fix would not have needed in a PR of its own,
   such as a code owner's for a fix that would otherwise merge on the `ratchet`'s proof;
 - on a plan task's branch, its fix stays within the task's `owner_paths`.
+
+The PR's own merge-queue failure is not such an issue. When `fixes.md` describes an issue as
+the merge-queue failure of this pull request, filed by `nami-ci[bot]`, ADR-0021 point 6 has
+the PR close it: its `Fixes #<n>` is in scope, needs no Summary entry, and is no decision for
+a code owner.
 
 Do not pass on your own opinion of the change. Each reviewer forms its own.
 
