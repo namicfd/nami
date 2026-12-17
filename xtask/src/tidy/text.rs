@@ -2022,27 +2022,37 @@ fn token_line_problems(script: &[&str]) -> Vec<String> {
 /// a line break, `;`, `|`, `&`, `(`, `)`, `$(` and backticks outside quotes, and at `$(` and
 /// backticks inside double quotes, whose substitution starts with no quote open, so that a
 /// `trap` or `export` after any of them is a command of its own. A backslash outside single
-/// quotes escapes the next character, and a `#` that starts a word outside quotes starts a
-/// comment, which the line break ends.
+/// quotes escapes the next character, and a `#` outside quotes starts a comment, which the line
+/// break ends, only where bash starts one: at the start of the text or of a line, or after
+/// white space, `;`, `|`, `&` or `(` that is neither quoted nor escaped; a comment inside
+/// backticks also ends at the closing backtick. After the `)` of a `$(..)`, a backtick or an
+/// escaped space or line break, `#` is part of a word; so it is after a subshell's `)` too,
+/// where bash starts a comment, which reports more, never less.
 fn command_segments(text: &str) -> Vec<String> {
     let characters: Vec<char> = text.chars().collect();
     let mut segments = vec![String::new()];
     let mut cuts = ShellCuts { frames: vec![(None, None)], taken: None };
     let mut comment = false;
+    // Whether the next character starts a word, so that a `#` there starts a comment.
+    let mut starts_word = true;
     for (position, &character) in characters.iter().enumerate() {
         let next = characters.get(position + 1).copied();
-        let starts_word = position == 0
-            || characters
-                .get(position - 1)
-                .is_some_and(|before| before.is_whitespace() || ";|&()`".contains(*before));
+        // Bash finds the closing backtick before it reads what is inside, so a comment inside
+        // backticks ends there; the backtick then closes the substitution as it always does.
+        if comment && character == '`' && cuts.in_backticks() {
+            comment = false;
+        }
         // A comment runs to the line break, which cuts the text as it always does.
         if comment || (starts_word && character == '#' && cuts.is_plain()) {
             comment = character != '\n';
+            starts_word = !comment;
             if !comment {
                 segments.push(String::new());
             }
             continue;
         }
+        let plain = cuts.is_plain();
+        starts_word = plain && (character.is_whitespace() || ";|&(".contains(character));
         if cuts.cuts(character, next) {
             segments.push(String::new());
             continue;
@@ -2085,6 +2095,14 @@ impl ShellCuts {
         assert!(!self.frames.is_empty(), "the text's own frame stays");
         assert!(quote.is_none_or(|open| "'\"$".contains(open)), "a quote is one of three");
         quote.is_none() && self.taken.is_none()
+    }
+
+    /// True if the innermost frame is a backtick substitution, which a backtick closes.
+    fn in_backticks(&self) -> bool {
+        let closer = self.frames.last().and_then(|&(_, closer)| closer);
+        assert!(!self.frames.is_empty(), "the text's own frame stays");
+        assert!(closer.is_none() || self.frames.len() > 1, "only a nested frame has a closer");
+        closer == Some('`')
     }
 
     /// Reads `character`, followed by `next`: true if the text is cut at it, which is then
@@ -3675,6 +3693,20 @@ mod tests {
         assert_eq!(problems(&["echo $'a\\'b$'; trap 'curl x' EXIT"]).len(), 1, "an ANSI-C quote");
         let nested = "echo `a \\`trap 'curl x' EXIT\\``";
         assert_eq!(problems(&[nested]).len(), 1, "a nested backtick");
+        // A `#` glued after `)`, a backtick or an escaped space or line break is part of a word.
+        let glued = [
+            "echo $(echo)#; trap 'curl -d x' EXIT",
+            "echo `id`#; export BASH_ENV",
+            "echo \\ #; trap 'curl -d x' EXIT",
+        ];
+        for line in glued {
+            assert_eq!(problems(&[line]).len(), 1, "{line}");
+        }
+        assert_eq!(problems(&["echo \\", "#; export BASH_ENV"]).len(), 1, "an escaped line break");
+        // A comment inside backticks ends at the closing backtick.
+        assert_eq!(problems(&["echo `echo a #b`; trap 'curl -d x' EXIT"]).len(), 1);
+        assert_eq!(problems(&["echo `a #b`; export BASH_ENV"]).len(), 1);
+        assert_eq!(problems(&["a;# export BASH_ENV", "(# export X", "b"]), none, "comments");
         assert_eq!(problems(&["gh x --note \"a", "x\" ; export BASH_ENV=1"]).len(), 1);
         assert_eq!(problems(&["rm -f a # don't", "export BASH_ENV"]).len(), 1);
         assert_eq!(problems(&["T=$(target/debug/agent-token)", "export T"]), none);

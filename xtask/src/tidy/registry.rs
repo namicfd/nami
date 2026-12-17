@@ -1508,8 +1508,11 @@ pub const RULES: &[Rule] = &[
                  outside quotes, at `$(` and backticks inside double quotes, and at every \
                  escaped backtick, which nests a substitution inside backticks; a backslash \
                  outside single quotes escapes the next character (inside an ANSI-C `$'..'` \
-                 too), a `#` that starts a word outside quotes starts a comment up to the line \
-                 break, and leading assignments are skipped. A program is the first word of a \
+                 too), a `#` starts a comment up to the line break (inside backticks, up to the \
+                 closing backtick, if that comes first) only at the start of a line \
+                 or after white space, `;`, a pipe, `&` or `(` that is neither quoted nor escaped \
+                 (as in bash, `$(a)#` and `\\ #` are words), and leading assignments are \
+                 skipped. A program is the first word of a \
                  shell command: at the start of a line that no `\\` joins to the one above, \
                  after a separator (glued to a word or not) or after assignments, and inside \
                  `$(..)` and backticks; \
