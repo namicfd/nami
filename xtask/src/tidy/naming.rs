@@ -1355,8 +1355,13 @@ impl<'ast> AliasSlot<'ast> {
                 syn::GenericParam::Lifetime(_) => None,
             })
             .collect();
-        let types = slots.iter().filter(|slot| matches!(slot, Self::Type { .. })).count();
-        assert_eq!(types, generics.type_params().count(), "each type parameter takes a slot");
+        // `alias_arguments` counts the slots without a default as the arguments a path needs,
+        // which holds only while every default is trailing, as Rust requires.
+        let first_default = slots.iter().position(Self::defaulted).unwrap_or(slots.len());
+        assert!(
+            slots.iter().skip(first_default).all(Self::defaulted),
+            "an alias's parameters with a default come after every parameter without one"
+        );
         slots
     }
 
@@ -1423,9 +1428,14 @@ fn alias_arguments<'ast>(
             (Some(None), _) | (None, None) => {}
         }
     }
+    let positions: Vec<Option<usize>> = bound
+        .iter()
+        .map(|(name, ..)| alias.parameters.iter().position(|parameter| parameter == name))
+        .collect();
+    assert!(positions.iter().all(Option::is_some), "only the alias's type parameters are bound");
     assert!(
-        bound.iter().all(|(name, ..)| alias.parameters.contains(name)),
-        "only the alias's type parameters are bound"
+        positions.is_sorted_by(|earlier, later| earlier < later),
+        "each of the alias's type parameters is bound at most once, in order"
     );
     bound
 }
