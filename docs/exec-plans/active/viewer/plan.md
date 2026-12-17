@@ -43,9 +43,9 @@ since advection has none; several workers.
   and its actions (`app.rs`, `script.rs`). Their computations in `viewer-core` are separate
   files, so the core parts of `run-model`, `heatmap` and `producer-advection` run beside it.
 - **`viewer-scaffold` comes before `lints-nightly-port`** (tracking-view), because both edit
-  `xtask/src/dylint.rs`. The port also owns `apps/viewer/src` and `apps/viewer/tests`, to fix
-  the lints' firings there, so it waits for `space-time-view`, the last task of this plan that
-  owns them.
+  `xtask/src/dylint.rs`. The port ends only taskui's skip. `viewer-lints` ends the viewer's
+  after the port and after `space-time-view`, the last task of this plan that owns
+  `apps/viewer/src`, so tidy's `task-owner-paths` checks that order.
 
 ```
 viewer-scaffold → plot-scene → heatmap ─────────────────────────────────→ space-time-view
@@ -55,11 +55,12 @@ viewer-scaffold, ndf-container → run-model → profile-view
 rustdoc-gate → reference-exact-public → producer-advection
 viewer-scaffold, ndf-container → producer-advection
 profile-view, producer-advection → compare-view → convergence-view → space-time-view
+space-time-view, lints-nightly-port → viewer-lints
 ```
 
 **Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `bazel/`,
-`xtask/`, `.github/`, a policy ADR), `viewer-headless` (a policy ADR, `xtask/`, `.github/`) and
-`reference-exact-public` (`crates/reference/`). The rest merge on
+`xtask/`, `.github/`, a policy ADR), `viewer-headless` (a policy ADR, `xtask/`, `.github/`),
+`viewer-lints` (`xtask/`, `bazel/`) and `reference-exact-public` (`crates/reference/`). The rest merge on
 review, except a task that adds or changes a stored expectation under
 `apps/viewer/tests/golden/` or `apps/viewer-core/tests/golden/`, which the scaffold makes
 code-owned (ADR-20261217-0002, point 5): `profile-view` adds the first golden PNG and waits for
@@ -172,7 +173,7 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   `crates/base/**`. A workflow of the viewer's own would do as well; extending the existing
   one is less to keep. Renaming the file for all gpui apps would edit
   `xtask/tests/workflows.rs`, which `rustdoc-gate` and `determinism-matrix` own, so it waits for
-  an issue after them.
+  #985 after them, which also adds a test that pins the job and its render step.
 - **`.github/CODEOWNERS`** gains `/apps/viewer/tests/golden/`, `/apps/viewer/tests/golden.rs`,
   `/apps/viewer-core/tests/golden/` and `/apps/viewer-core/tests/golden.rs`, each for
   `@cxkoda` (ADR-20261217-0002, point 5), and
@@ -211,7 +212,8 @@ supplies, so the SVG and the window lay out alike.
 ### heatmap
 
 - `colormap`: constant tables (a perceptual sequential map and a diverging one), 256 entries
-  each, looked up by index.
+  each, looked up by index. Each is tested on its own property: the sequential map is
+  monotone in lightness, the diverging one symmetric in lightness about its centre.
 - `raster`: a 2D array of `f64` and a range give a raster of RGBA pixels, one per value. A value
   outside the range is an error, not a clamp. NaN is a bug.
 - `svg` embeds a raster as a PNG (`image`) at the data's resolution, not the window's.
@@ -271,7 +273,9 @@ Runs, outputs and the first request, the profile.
 - `run`: a run is a directory. It lists its outputs and their times through `ndf::listing`, and
   `poll` lists it again, once a second when live (point 6), seeing only finished outputs: never
   a `.partial` or `.old` directory.
-- `request`: a profile along x of one variable at one time, at the samples the view asks for. It
+- `request`: a profile along the run's active axis (x, y or z, the one whose cell count is
+  above 1) of one variable at one time; a run with more than one active axis is refused by name
+  in V1. It takes the samples the view asks for, and it
   maps over the blocks that the profile touches and concatenates their interior values. With
   fewer samples than cells it returns the samples asked for, each the average of whole cells,
   so that bytes grow with pixels, not cells. A sample's sum takes each block's partial with
@@ -332,12 +336,12 @@ Producers (point 3) and the first one.
 - `times()`: any time, or a list. `averages(variable, cells, time)` returns cell averages and
   says whether they are exact or come from quadrature with a bound.
 - The advection producer covers `advection.speed`, `advection.profile`, `advection.pulse_start` and
-  `advection.pulse_end`, and periodic boundaries (`[problem]`'s `boundaries`); it answers at any
-  time, on the run's own cells. Before it calls `reference::advection::exact_cell_averages` it
-  reduces the shift a·t with `rem_euclid(1.0)` into [0, 1]; a tiny negative shift gives exactly 1,
-  which the function takes, and it passes the run's cell count as the `base::index::CellCount` that
-  the function takes, built from `base` (point 3). Its averages equal `reference`'s bit for bit,
-  tested at a time whose shift passes one period and with a < 0.
+  `advection.pulse_end`, and `mesh.boundary`, periodic; it answers at any time, on the run's own
+  cells. Before it calls `reference::advection::exact_cell_averages` it reduces the shift a·t with
+  `rem_euclid(1.0)` into [0, 1]; a tiny negative shift gives exactly 1, which the function takes,
+  and it passes the run's cell count as the `base::index::CellCount` that the function takes, built
+  from `base` (point 3). Its averages equal `reference`'s bit for bit, tested at a time whose shift
+  passes one period and with a < 0.
 
 ### compare-view
 
@@ -351,17 +355,35 @@ differs from one flat sum. The view shows the difference and its norms.
 
 ### convergence-view
 
-Error against N over runs of one problem at several resolutions, each against its producer at a
-time all have, with the order fitted by least squares on log error against log N. The logarithm
-comes from `kernels::math`, which has `sqrt`, `min` and `max` but no logarithm today: the task
-adds a `log` wrapper over
-`libm::log` there, with its test. Fewer than two resolutions, or runs of different problems,
-are refused. It adds logarithmic axes to `axes`, ticked at powers of ten.
+Error against N over runs of one problem at several resolutions, each against its producer at a time
+all have, with the order fitted by least squares on log error against log N. The logarithm comes
+from `kernels::math`, which has `sqrt`, `min` and `max` but no logarithm today: the task adds a
+`log` wrapper over `libm::log` there, with its test. Fewer than two resolutions, runs of different
+problems, and a run whose error is exactly 0 (whose logarithm the wrapper's domain assertion
+refuses) are refused, each naming the run or the count. It adds logarithmic axes to `axes`, ticked
+at powers of ten.
 
 ### space-time-view
 
 The space-time diagram of a 1D run: one row per output time, in order, each the run's profile
 at the view's samples, drawn as a raster with a colourbar. A run that is not 1D is refused.
+
+### viewer-lints
+
+The dylint lints run on `viewer` (ADR-20261217-0002, point 4: the skip lasts until the lints
+move to a nightly that builds gpui, which `lints-nightly-port` does).
+
+- `SKIPPED` in `xtask/src/dylint.rs` loses `viewer`, and the task fixes the lints' firings in
+  `apps/viewer`. `bazel/check.sh` and `bazel/check-full.sh` drop `-//apps/viewer/...`, and
+  `bazel/README.md`'s dylint line and section follow.
+- The port's `the_lints_skip_only_viewer` gives way to `the_lints_run_on_the_apps`, which
+  builds the arguments for a workspace with `taskui`, `viewer` and another app and fails
+  unless all are linted. The removed test is the acceptance test of three done tasks,
+  `taskui-scaffold`, `lints-nightly-port` (tracking-view) and `viewer-scaffold`: in the same
+  commit the task points their `acceptance` at the new test, leaving their `passes` as they
+  are, and the PR asks for `changes-tests`.
+
+Protected: `xtask/`, `bazel/`. It is a ratchet `edit`, so it waits for the code owner.
 
 ## Later plans
 

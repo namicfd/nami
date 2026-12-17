@@ -71,7 +71,8 @@
         "apps/viewer-core/src/svg.rs"
       ],
       "acceptance": [
-        "viewer_core::colormap::tests::each_colormap_is_monotone_in_lightness",
+        "viewer_core::colormap::tests::the_sequential_map_is_monotone_in_lightness",
+        "viewer_core::colormap::tests::the_diverging_map_is_symmetric_in_lightness_about_its_centre",
         "viewer_core::raster::tests::a_raster_has_one_pixel_per_value",
         "viewer_core::raster::tests::a_value_outside_the_range_is_refused",
         "viewer_core::svg::tests::a_raster_is_embedded_as_png_at_the_datas_resolution"
@@ -157,6 +158,8 @@
         "viewer_core::request::tests::a_profile_inside_blocks_is_the_same_with_one_block_or_several",
         "viewer_core::request::tests::a_sample_across_blocks_sums_the_partials_in_tree_order",
         "viewer_core::request::tests::a_profile_at_fewer_samples_than_cells_returns_the_samples_asked_for",
+        "viewer_core::request::tests::a_profile_follows_the_runs_active_axis",
+        "viewer_core::request::tests::a_run_with_more_than_one_active_axis_is_refused",
         "viewer_core::request::tests::an_answer_writes_json_with_a_hash_of_its_data",
         "viewer_core::field::tests::a_stored_variable_is_found_first",
         "viewer_core::field::tests::a_missing_field_names_the_missing_inputs"
@@ -261,6 +264,7 @@
         "viewer_core::convergence::tests::the_fitted_order_of_exact_power_laws_is_their_exponent",
         "viewer_core::convergence::tests::fewer_than_two_resolutions_are_refused",
         "viewer_core::convergence::tests::runs_of_different_problems_are_refused",
+        "viewer_core::convergence::tests::a_run_whose_error_is_zero_is_refused_by_name",
         "viewer_core::axes::tests::a_logarithmic_axis_ticks_at_powers_of_ten",
         "viewer::views::convergence::tests::the_convergence_view_plots_error_against_n_on_log_axes"
       ],
@@ -282,6 +286,27 @@
         "viewer_core::spacetime::tests::one_row_per_output_time_in_order",
         "viewer_core::spacetime::tests::a_run_that_is_not_1d_is_refused",
         "viewer::views::spacetime::tests::the_space_time_view_draws_a_raster_and_a_colourbar"
+      ],
+      "passes": false
+    },
+    {
+      "id": "viewer-lints",
+      "title": "The dylint lints run on viewer: end its skip after lints-nightly-port and fix their firings",
+      "depends_on": [
+        "space-time-view",
+        "lints-nightly-port"
+      ],
+      "owner_paths": [
+        "xtask/src/dylint.rs",
+        "apps/viewer/src",
+        "apps/viewer/tests",
+        "bazel/check.sh",
+        "bazel/check-full.sh",
+        "bazel/README.md",
+        "docs/exec-plans/active/tracking-view/tasks.json"
+      ],
+      "acceptance": [
+        "xtask::dylint::tests::the_lints_run_on_the_apps"
       ],
       "passes": false
     }

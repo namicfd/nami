@@ -77,7 +77,8 @@ the hashes unchanged, and the cast adds output bits of a new kind, so each is re
 - No allocation after init (ADR-0003) holds for the solver's writers. The solver sizes every
   buffer an output needs at init from the layout, as it does today. `ndf`'s reader may allocate:
   only readers outside the time loop use it.
-- Every key, section and kind names in the code where it is read (ADR-20261217-0001, Review).
+- Each new kind, key or section says, in the code or a technical ADR, where it is read
+  (ADR-20261217-0001, Review).
 - Floats in the index and in scalars are written in the shortest form that reads back to the
   same bits, with the formatter the diagnostics use today.
 
@@ -198,17 +199,22 @@ PR.
   `[diagnostics]`. Each names its `kind` and its interval, with no defaults: `checkpoint` (and
   later each reduction) takes `time_interval`, `scalars` takes `step_interval`. Refused, each
   with the allowed values: an unknown kind, the other kind's interval, and a name that is not
-  lowercase letters, digits and `_` starting with a letter. `solver::config`'s schema gains a
-  key pattern for a table whose name the user chooses.
+  lowercase letters, digits and `_` starting with a letter, and a name longer than its limit.
+  The limit keeps every path under `PATH_BYTES_LIMIT`: `OUTPUT_NAME_BYTES_MAX` stays the 63
+  bytes after the run directory, and the name's own limit is what is left of them after the
+  fixed `/NNNNNN.ndf.partial/` and the longest file name `ndf` writes, a constant whose sum
+  with those parts a compile-time assertion checks; `<name>.jsonl` fits in it too.
+  `solver::config`'s schema gains a key pattern for a table whose name the user chooses.
 - **The problem's definition** (ADR-20261217-0003, point 2). `Problem` gains a required constant
   `NAME`, and `Key` a field, with no default, that says whether the key defines the problem: the
-  keys of the equation system, the boundaries and the problem's own settings do, the numerics' (such
-  as the Courant number) do not. The index's `[problem]` records `NAME` and the system, and
-  `boundaries = "periodic"`, which this plan adds to point 2's layout: boundaries are not
-  configuration keys today, since every run is periodic, so the writer records the fixed value until
-  a boundary key exists; and `[problem.parameters]` exactly the marked keys. The example's pulse
-  bounds, constants today, become keys `advection.pulse_start` and `advection.pulse_end`, so that a
-  producer can rebuild the exact solution; every configuration spells them out.
+  keys of the equation system, the boundaries and the problem's own settings do, the numerics'
+  (such as the Courant number) do not. The index's `[problem]` records `NAME` and the system,
+  and `[problem.parameters]` exactly the marked keys. Constants that shape the solution become
+  keys (ADR-20261217-0001, point 5): the example's pulse bounds, `advection.pulse_start` and
+  `advection.pulse_end`, so that a producer can rebuild the exact solution, and the boundaries,
+  `mesh.boundary`, whose one allowed value is `"periodic"` while every run is periodic. Every
+  configuration spells them out. So `[problem.parameters]` carries the boundaries as any
+  other key, through the API `ndf` already has, and neither `ndf` nor its fixture changes.
 - **Checkpoints.** Each output time is `<run>/<name>/NNNNNN.ndf/`, six digits, the output's own
   counter from 0. Init refuses a run whose end time and interval would write one output more
   than a million times, that is, a run whose counter would pass 999999, naming the interval to
