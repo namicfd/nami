@@ -20,7 +20,8 @@ impl Drop for Pour {
     }
 }
 
-// Recursive: a map's `Drain` owns its entries through a `NonNull<T>` per bucket.
+// Recursive: a map's `Drain` owns its entries through the `NonNull<T>` of its iterator's
+// `Bucket`.
 struct Spill {
     rest: Option<hash_map::Drain<'static, u32, Spill>>,
 }
@@ -98,8 +99,8 @@ impl Drop for Knot {
     }
 }
 
-// Not recursive: a `vec::Drain` holds the `NonNull`s it points to, walked as values of their
-// own, which no `Drop` impl of another crate holds, so they hold no `Bead`.
+// Not recursive: a `vec::Drain` holds the `NonNull`s it points to as values of their own, not
+// below that impl, as `Vec`'s `PhantomData` hands them on, so they hold no `Bead`.
 struct Bead {
     rest: Option<std::vec::Drain<'static, NonNull<Bead>>>,
 }

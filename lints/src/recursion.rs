@@ -1041,8 +1041,8 @@ fn drop_callees<'tcx>(
 ///
 /// Many such types of `std` own values through a raw pointer or a `NonNull` without a
 /// `PhantomData` of them: `vec::Drain` through a `NonNull<Vec<T>>`, the maps' `Drain`s through
-/// a `NonNull<T>` per bucket, and the `mpsc` channels through a `*mut` to the channel. So below
-/// such an impl a raw pointer holds what it points to, walked as a value of its own, as a
+/// the `NonNull<T>` of a `Bucket`, and the `mpsc` channels through a `*mut` to the channel. So
+/// below such an impl a raw pointer holds what it points to, walked as a value of its own, as a
 /// `PhantomData`'s is (`pointer_holds`). `btree_map::IntoIter` reaches into the node it points
 /// to, whose keys sit in `MaybeUninit`s: that is the known gap above. `rc::Weak`, `sync::Weak`
 /// and `RwLockReadGuard` hold a pointer that they never drop through, and are named so that
