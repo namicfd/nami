@@ -100,7 +100,8 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   `task-model`, for its JSON parser) and `apps/viewer/Cargo.toml` (gpui at taskui's pinned
   revision, with taskui's features; `gpui_platform` at the same revision, with taskui's
   features, for `viewer-headless`'s headless platform and renderer; Linux-only `gpui_wgpu`;
-  `image`, `anyhow`, `viewer-core`); a
+  `image`, `anyhow`, `viewer-core`, and `task-model` for the JSON of `viewer-shell`'s agent
+  interface, also in its `BUILD.bazel`'s `workspace_deps`, as taskui has it); a
   `BUILD.bazel` each, one `cargo_package` call; `Cargo.lock`; `MODULE.bazel`'s
   `WORKSPACE_MANIFESTS` and its lock. `ndf` is added by `ndf-crate` once it exists.
 - **Module lists,** so that later tasks never touch `lib.rs` or `main.rs`'s list. `viewer-core`:
@@ -155,7 +156,9 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   `xtask/tests/workflows.rs`, which `rustdoc-gate` and `determinism-matrix` own, so it waits for
   an issue after them.
 - **`.github/CODEOWNERS`** gains `/apps/viewer/tests/golden/ @cxkoda` and
-  `/apps/viewer-core/tests/golden/ @cxkoda` (ADR-20261217-0002, point 5).
+  `/apps/viewer-core/tests/golden/ @cxkoda` (ADR-20261217-0002, point 5), and
+  `xtask/src/pull_request.rs`'s `real_codeowners_protects_the_documented_paths` gains a file
+  in each, so that a lost line fails a test.
 - **`xtask/tests/crate_graph.rs`** gains `no_app_depends_on_solver`, in the shape of
   `taskui_does_not_depend_on_xtask`: no app under `apps/` reaches `solver`, directly or through
   another crate. It passes today, so its twin `an_app_that_reaches_solver_is_found` checks the
@@ -302,13 +305,13 @@ Producers (point 3) and the first one.
   index makes it reach an assertion in `reference`.
 - `times()`: any time, or a list. `averages(variable, cells, time)` returns cell averages and
   says whether they are exact or come from quadrature with a bound.
-- The advection producer covers `advection.speed`, `advection.profile`, `advection.pulse_start`
-  and `advection.pulse_end`, and periodic boundaries; it answers at any time, on the run's own
-  cells. Before it calls `reference::advection::exact_cell_averages` it reduces the shift a·t
-  with `rem_euclid(1.0)` into [0, 1]; a tiny negative shift gives exactly 1, which the function
-  takes, and it passes the run's cell count as the `base::index::CellCount` that the function
-  takes, built from `base` (point 3). Its averages equal `reference`'s bit for bit, tested at a
-  time whose shift passes one period and with a < 0.
+- The advection producer covers `advection.speed`, `advection.profile`, `advection.pulse_start` and
+  `advection.pulse_end`, and periodic boundaries (`[problem]`'s `boundaries`); it answers at any
+  time, on the run's own cells. Before it calls `reference::advection::exact_cell_averages` it
+  reduces the shift a·t with `rem_euclid(1.0)` into [0, 1]; a tiny negative shift gives exactly 1,
+  which the function takes, and it passes the run's cell count as the `base::index::CellCount` that
+  the function takes, built from `base` (point 3). Its averages equal `reference`'s bit for bit,
+  tested at a time whose shift passes one period and with a < 0.
 
 ### compare-view
 

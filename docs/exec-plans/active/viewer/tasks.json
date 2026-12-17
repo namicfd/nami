@@ -5,6 +5,7 @@
       "title": "The apps viewer and viewer-core: manifests, BUILD files, module lists, the dylint skip, the macOS job and the code-owned expectations",
       "depends_on": [],
       "owner_paths": [
+        "xtask/src/pull_request.rs",
         "apps/viewer",
         "apps/viewer-core",
         "Cargo.lock",
@@ -25,6 +26,7 @@
         "docs/exec-plans/active/tracking-view/tasks.json"
       ],
       "acceptance": [
+        "xtask::pull_request::tests::real_codeowners_protects_the_documented_paths",
         "xtask::dylint::tests::the_lints_skip_only_taskui_and_viewer",
         "xtask::crate_graph::no_app_depends_on_solver",
         "xtask::crate_graph::an_app_that_reaches_solver_is_found",

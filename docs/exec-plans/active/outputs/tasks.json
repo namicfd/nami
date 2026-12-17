@@ -38,6 +38,7 @@
         "ndf-crate"
       ],
       "owner_paths": [
+        "xtask/src/pull_request.rs",
         "crates/ndf/src",
         "crates/ndf/tests/container.rs",
         "crates/ndf/tests/fixture.rs",
@@ -46,6 +47,7 @@
         "crates/ndf/BUILD.bazel"
       ],
       "acceptance": [
+        "xtask::pull_request::tests::real_codeowners_protects_the_documented_paths",
         "ndf::container::a_write_reads_back_bitwise_with_one_data_file",
         "ndf::container::a_write_reads_back_bitwise_with_several_data_files",
         "ndf::container::a_wrong_magic_is_refused",

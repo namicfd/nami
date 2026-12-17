@@ -59,6 +59,10 @@ a PR of this plan that changes it has a bug.
 `ndf-crate` and `outputs-checkpoint` both wait for the code owner and share
 `crates/solver/src/config.rs`. They stay two tasks: together they are too large to read in one
 sitting.
+`ndf-crate` and `ndf-container` share `crates/ndf/src` and `crates/ndf/BUILD.bazel`, but they
+stay two tasks as well: the first moves the parser out of `solver` and adds the crate to the
+build, a change to manifests and Bazel, and the second is the format itself, which is enough to
+read in one sitting.
 `outputs-checkpoint` and `outputs-cast` share `crates/solver/src` and `xtask/expect-budget.txt`
 and both wait for the code owner, but they stay two tasks too: the checkpoint rewrite must leave
 the hashes unchanged, and the cast adds output bits of a new kind, so each is reviewed alone.
@@ -179,13 +183,15 @@ PR.
   with the allowed values: an unknown kind, the other kind's interval, and a name that is not
   lowercase letters, digits and `_` starting with a letter. `solver::config`'s schema gains a
   key pattern for a table whose name the user chooses.
-- **The problem's definition** (ADR-20261217-0003, point 2). `Problem` gains a required
-  constant `NAME`, and `Key` a field, with no default, that says whether the key defines the
-  problem: the keys of the equation system, the boundaries and the problem's own settings do,
-  the numerics' (such as the Courant number) do not. The index's `[problem]` records `NAME` and
-  the system, and `[problem.parameters]` exactly the marked keys. The example's pulse bounds,
-  constants today, become keys `advection.pulse_start` and `advection.pulse_end`, so that a
-  producer can rebuild the exact solution; every configuration spells them out.
+- **The problem's definition** (ADR-20261217-0003, point 2). `Problem` gains a required constant
+  `NAME`, and `Key` a field, with no default, that says whether the key defines the problem: the
+  keys of the equation system, the boundaries and the problem's own settings do, the numerics' (such
+  as the Courant number) do not. The index's `[problem]` records `NAME` and the system, and
+  `boundaries = "periodic"`: boundaries are not configuration keys today, since every run is
+  periodic, so the writer records the fixed value until a boundary key exists; and
+  `[problem.parameters]` exactly the marked keys. The example's pulse bounds, constants today,
+  become keys `advection.pulse_start` and `advection.pulse_end`, so that a producer can rebuild the
+  exact solution; every configuration spells them out.
 - **Checkpoints.** Each output time is `<run>/<name>/NNNNNN.ndf/`, six digits, the output's own
   counter from 0. Init refuses a run whose end time and interval would write one output more
   than a million times, that is, a run whose counter would pass 999999, naming the interval to
@@ -208,10 +214,14 @@ PR.
   with the old code lower `crates/solver/src/cli.rs`'s gamma row in `xtask/expect-budget.txt`, as
   tidy's budget check asks.
 - **Tests that change.** Every acceptance test of a done task keeps its name and passes on the
-  new container: `m0-output`'s three (`write_then_read_round_trips_bits`,
+  new container, among them: `m0-output`'s three (`write_then_read_round_trips_bits`,
   `header_records_every_version_field`, `blocks_land_at_their_offsets`, now through `ndf`),
   `m0-cli`'s `run_writes_outputs_and_diagnostics`, `m0-restart`'s three and
-  `m0-diagnostics`' three. Their bodies change with the format: no ghost cells, the index for
+  `m0-diagnostics`' three, `determinism-hash`'s `same_seed_rerun_gives_the_same_hash` (it
+  writes outputs), and the tests that use the old `[output]` keys, such as
+  `crates/solver/tests/no_alloc_after_init.rs` (`alloc-after-init`),
+  `crates/solver/tests/advection_reference.rs` (`m0-wire-references`) and `m0b-select`'s and
+  `m0b-no-alloc`'s once done. Their bodies change with the format: no ghost cells, the index for
   the header, `[output.<name>]` for the configuration. The tests of the old format alone,
   such as its `format_version` refusal, go. That is a change of test assertions, so the PR
   asks the code owner for `changes-tests` (ADR-0033, point 7) and lists each test it rewrites
@@ -263,7 +273,10 @@ variables as arrays, with the block's level and position from its key and `[mesh
 - Its own test reads the fixture that `ndf-container` commits under `crates/ndf/tests/fixtures/`
   and checks every value against the numbers the Rust test wrote. `tools/` does not exist
   yet, so the task creates its `uv` environment in `tools/ndf` (a `pyproject.toml` and its
-  lock, numpy only), and the test runs there, so that no nami test runs Python (ADR-0001).
+  lock, numpy only), and the test runs there, so that no nami test runs Python (ADR-0001). The
+  environment itself lives outside the tree's checked files: the task's instructions set
+  `UV_PROJECT_ENVIRONMENT` to `target/ndf-venv`, which `.gitignore` and the root
+  `BUILD.bazel`'s `NOT_CHECKED_IN` already leave out, never the default `tools/ndf/.venv`.
 - Its acceptance test is the Rust fixture test, which keeps the file the Python test reads
   fixed. **Open question for the maintainer:** whether a CI job runs the Python test, which
   needs Python on a runner. Until it is decided, the PR shows the Python test's output, and

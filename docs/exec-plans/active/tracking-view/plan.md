@@ -334,7 +334,7 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
   scripts' `-//apps/...` so that they cover it too). The port also ends `bazel/check.sh`'s and
   `bazel/check-full.sh`'s exclusion of the two apps, which it owns. The plan change that starts
   the port adds `apps/viewer`'s paths and orders the port after the viewer task that then owns
-  them.
+  them. Nothing enforces that order, so the port is not claimed before that plan change merges.
 - If the lints cannot keep a report on any nightly that builds gpui, release the task and say
   why on #309: dropping a report needs the maintainer's decision there. Until then dylint keeps
   skipping `taskui`, as the scaffold's ADR says.
