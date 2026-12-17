@@ -588,8 +588,8 @@ fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
     assert_eq!(
         source.matches(doc_test).count(),
         1,
-        "the doc test gets none of the pinned tools, a known gap (#625); when that closes, this \
-         line changes: {doc_test}"
+        "the doc test gets none of the pinned tools, a known limit (bazel/README.md); \
+         when it gets them, this line changes: {doc_test}"
     );
 }
 
@@ -617,8 +617,8 @@ fn taskui_has_no_doc_example() {
         examples.is_empty(),
         "taskui's doc comments may hold doc examples, which rustdoc runs: {examples:?}. \
          Under Bazel its doc test cannot get the pinned lavapipe driver and fonts, so an example \
-         would render with the host's; give the doc test the pinned ones first (#625), or write \
-         the example as a unit test"
+         would render with the host's; give the doc test the pinned ones first (a known limit, \
+         bazel/README.md), or write the example as a unit test"
     );
 }
 

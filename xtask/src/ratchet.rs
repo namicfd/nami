@@ -157,6 +157,8 @@ pub enum Check {
     TidyCorpus,
     /// The base's workspace cases hold through the head's `tidy --root`.
     WorkspaceCorpus,
+    /// The head's committed tidy snapshots loosen none of the base's (ADR-20261204-1253).
+    Snapshot,
     /// The base's lint UI cases hold through the head's lint library.
     LintCorpus,
     /// The head's commands report the base's cases planted in the head tree.
@@ -174,6 +176,7 @@ impl Check {
             Self::RuleSet => "rule-set",
             Self::TidyCorpus => "tidy-corpus",
             Self::WorkspaceCorpus => "workspace-corpus",
+            Self::Snapshot => "snapshot",
             Self::LintCorpus => "lint-corpus",
             Self::EndToEnd => "end-to-end",
             Self::Review => "review",
@@ -195,6 +198,8 @@ pub enum Step {
     Scope,
     /// The rule tables, check calls, lint declarations and cases, read as data.
     RuleSet,
+    /// The base's and the head's committed tidy snapshots, read as data (ADR-20261204-1253).
+    Snapshot,
     /// Whether a code owner approved the head commit.
     OwnerApproval,
     /// That the observations were made of these trees: the head tree, the base's corpus, the
@@ -218,9 +223,10 @@ pub enum Step {
 }
 
 /// Every step, in the order the judge runs them.
-pub const STEPS: [Step; 11] = [
+pub const STEPS: [Step; 12] = [
     Step::Scope,
     Step::RuleSet,
+    Step::Snapshot,
     Step::OwnerApproval,
     Step::Observations,
     Step::TidyCorpus,
@@ -239,6 +245,7 @@ impl Step {
         match self {
             Self::Scope => "scope",
             Self::RuleSet => "rule set",
+            Self::Snapshot => "snapshot",
             Self::OwnerApproval => "owner approval",
             Self::Observations => "observations",
             Self::TidyCorpus => "tidy corpus",
@@ -957,6 +964,7 @@ pub fn judge_with(
         return verdict;
     }
     rule_set_step(base, head, tools, &mut verdict);
+    snapshot::judge(base, head, tools, &mut verdict);
     owner_approval_step(base, tools, &mut verdict);
     observations_step(base, observed, tools, &mut verdict);
     let here = observed.ok().filter(|_| verdict.progress.observed);
@@ -1608,6 +1616,7 @@ mod tests {
         let names = [
             "scope",
             "rule set",
+            "snapshot",
             "owner approval",
             "observations",
             "tidy corpus",

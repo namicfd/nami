@@ -86,6 +86,9 @@ INTEGRATION = {
         "//lints:Cargo.toml",
         # `ci_gate_builds_the_no_std_crates_for_bare_metal` checks that the toolchain lists no target.
         "//:rust-toolchain.toml",
+        # It also checks that the Bazel path builds //bazel:bare_metal and what that builds.
+        "//bazel:BUILD.bazel",
+        "//bazel:bare_metal.bzl",
         # `script_runs_tests` reads the scripts that the workflows' steps call.
         "//bazel:bazel.sh",
         "//bazel:check-full.sh",
