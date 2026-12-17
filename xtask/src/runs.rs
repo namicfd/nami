@@ -19,23 +19,30 @@
 //! waits on its `needs` has no check run yet, and the newest check run of its name is the older
 //! attempt's. The command therefore also reads the commit's workflow runs
 //! (`actions/runs?head_sha=<sha>`): a required check whose newest check run completed is still
-//! pending while a workflow that may report it ([`reporters`]) has a run on the head that has
-//! not completed and is the check run's own run (re-run) or a newer one. A `ratchet-review.yml`
-//! run reports `ratchet` only for a review that counts, but which kind it is shows only once its
-//! `classify` job ends, so any of its unfinished runs keeps `ratchet` pending until it completes.
+//! pending while a workflow that may report it ([`reporters`]) has any run on the head that has
+//! not completed. Run IDs are not compared: a re-run keeps its run's ID, so an older run can
+//! report the check again after a newer one did. A `ratchet-review.yml` run reports `ratchet`
+//! only for a review that counts, but which kind it is shows only once its `classify` job ends,
+//! so any of its unfinished runs keeps `ratchet` pending until it completes.
 //!
 //! The verdict reads only the required checks, [`REQUIRED`]: `green` when the newest run of each
 //! completed with `success`, `neutral` or `skipped` (what the ruleset accepts) and nothing
 //! supersedes it; `red` when the newest run of one completed with any other conclusion,
 //! `cancelled` included, and nothing supersedes it; otherwise `pending`. Commit statuses (the
 //! older status API) are not read: no required check uses it. The verdict is for pull-request
-//! heads, which the ruleset gates. On a `main` commit it reads the merge group's runs, which
-//! tested that commit, and the push run's jobs, which skip and so pass.
+//! heads, which the ruleset gates. On a `main` commit it reads that commit's newest runs: the
+//! `ci.yml` jobs of the push to `main`, some of which skip there (a skip passes), and the
+//! merge group's `ratchet`, which no push runs.
 //!
 //! It exits with 0 for `green`, 1 for `red`, 2 for `pending` and 3 for an error.
 //!
 //! `--pr <n>` reads the pull request's head; with `--head <sha>` too, it fails unless the head
-//! is still `<sha>`, so an approval never rests on an older head's runs.
+//! is still `<sha>`, so an approval of a given head should pass both. `--head` alone reads any
+//! commit, an older head of a pull request included.
+//!
+//! Names, statuses and URLs come from GitHub and from the workflow files of the pull request,
+//! so the report prints their control characters as `?`: no name can add a line, such as a
+//! forged `overall:` line. Callers should still read the exit status.
 
 use std::process::ExitCode;
 
@@ -81,14 +88,12 @@ pub struct CheckRun {
     pub conclusion: Option<String>,
     /// Its page, which names the workflow run and the job.
     pub url: String,
-    /// The workflow run it belongs to, read from its page; `None` for another app's check.
-    pub workflow_run: Option<u64>,
 }
 
 /// One workflow run on a commit, as `actions/runs?head_sha=<sha>` lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowRun {
-    /// Its ID; a re-run of it keeps the ID and runs a new attempt.
+    /// Its ID; a re-run of it keeps the ID and runs a new attempt, so IDs do not order re-runs.
     pub identifier: u64,
     /// The workflow file it runs, such as `.github/workflows/ci.yml`.
     pub path: String,
@@ -101,7 +106,8 @@ pub struct WorkflowRun {
 pub enum Verdict {
     /// The newest run of every required check passed.
     Green,
-    /// No newest run of a required check failed, but one has not passed yet.
+    /// No required check's newest run failed without a run that supersedes it, but one has not
+    /// passed yet.
     Pending,
     /// The newest run of a required check failed.
     Red,
@@ -127,29 +133,21 @@ fn identifier_of(value: Option<&Value>) -> Option<u64> {
     }
 }
 
-/// The workflow run ID in an Actions job page, `https://github.com/o/r/actions/runs/<id>/job/<j>`.
-fn workflow_run_of(url: &str) -> Option<u64> {
-    let (_, rest) = url.split_once("/actions/runs/")?;
-    let (digits, _) = rest.split_once('/')?;
-    digits.parse().ok().filter(|parsed: &u64| *parsed > 0)
-}
-
 /// Reads one entry of GitHub's `check_runs` array.
 ///
 /// # Errors
 ///
-/// When a field that the report needs is missing or has the wrong type, a completed run has no
-/// conclusion, or an Actions run's page names no workflow run.
+/// When a field that the report needs is missing or has the wrong type, or a completed run has
+/// no conclusion.
 pub fn check_run_from_json(value: &Value) -> Result<CheckRun, String> {
     let conclusion = optional_string(value, "conclusion")?;
-    let mut run = CheckRun {
+    let run = CheckRun {
         identifier: identifier_of(value.get("id")).ok_or("a check run has no `id`")?,
         name: string_at(value, &["name"])?,
         app: string_at(value, &["app", "slug"])?,
         status: string_at(value, &["status"])?,
         conclusion: (!conclusion.is_empty()).then_some(conclusion),
         url: optional_string(value, "html_url")?,
-        workflow_run: None,
     };
     if run.name.is_empty() {
         return Err("a check run has an empty `name`".to_owned());
@@ -157,13 +155,6 @@ pub fn check_run_from_json(value: &Value) -> Result<CheckRun, String> {
     if run.status == "completed" && run.conclusion.is_none() {
         return Err(format!("the completed check run {} has no `conclusion`", run.identifier));
     }
-    if run.app == ACTIONS {
-        let found = workflow_run_of(&run.url);
-        run.workflow_run = Some(found.ok_or_else(|| {
-            format!("the Actions check run {} names no workflow run: `{}`", run.identifier, run.url)
-        })?);
-    }
-    assert_eq!(run.workflow_run.is_some(), run.app == ACTIONS, "only Actions runs have one");
     Ok(run)
 }
 
@@ -173,13 +164,11 @@ pub fn check_run_from_json(value: &Value) -> Result<CheckRun, String> {
 ///
 /// When a field that the report needs is missing or has the wrong type.
 pub fn workflow_run_from_json(value: &Value) -> Result<WorkflowRun, String> {
-    let run = WorkflowRun {
+    Ok(WorkflowRun {
         identifier: identifier_of(value.get("id")).ok_or("a workflow run has no `id`")?,
         path: string_at(value, &["path"])?,
         status: string_at(value, &["status"])?,
-    };
-    assert!(run.identifier > 0, "a workflow run read has an ID");
-    Ok(run)
+    })
 }
 
 /// The newest run of each check, by app and name, sorted by name and then app.
@@ -213,20 +202,15 @@ fn is_newer(run: &CheckRun, kept: &CheckRun) -> bool {
     run.identifier > kept.identifier
 }
 
-/// The unfinished workflow run that may report `name` again after `run`: a run of one of the
-/// check's [`reporters`] that has not completed and is `run`'s own run or a newer one.
-fn superseding<'runs>(
-    workflows: &'runs [WorkflowRun],
-    name: &str,
-    run: &CheckRun,
-) -> Option<&'runs WorkflowRun> {
-    let own = run.workflow_run?;
-    assert!(own > 0, "a workflow run ID is positive");
-    workflows.iter().find(|workflow| {
-        workflow.status != "completed"
-            && workflow.identifier >= own
-            && reporters(name).contains(&workflow.path.as_str())
-    })
+/// The unfinished workflow run that may report `name` again: any run of one of the check's
+/// [`reporters`] on the head that has not completed. Run IDs are not compared, as a re-run
+/// keeps its run's ID.
+fn superseding<'runs>(workflows: &'runs [WorkflowRun], name: &str) -> Option<&'runs WorkflowRun> {
+    let files = reporters(name);
+    assert!(!files.is_empty(), "every required check has a reporter");
+    workflows
+        .iter()
+        .find(|workflow| workflow.status != "completed" && files.contains(&workflow.path.as_str()))
 }
 
 /// The state of one required check: its conclusion, its status while it runs, `not reported`,
@@ -241,7 +225,7 @@ fn required_state(newest: &[CheckRun], workflows: &[WorkflowRun], name: &str) ->
     let Some(conclusion) = &run.conclusion else {
         return (Verdict::Pending, run.status.clone());
     };
-    if let Some(workflow) = superseding(workflows, name, run) {
+    if let Some(workflow) = superseding(workflows, name) {
         let text =
             format!("{conclusion}, superseded by run {} {}", workflow.identifier, workflow.status);
         return (Verdict::Pending, text);
@@ -285,15 +269,20 @@ pub fn report(head: &str, runs: &[CheckRun], workflows: &[WorkflowRun]) -> (Verd
     for run in &newest {
         let conclusion = run.conclusion.as_deref().unwrap_or("-");
         let app = if run.app == ACTIONS { String::new() } else { format!(" [{}]", run.app) };
-        lines.push(format!(
-            "{:<24} {:<11} {:<10} {}{app}",
-            run.name, run.status, conclusion, run.url
-        ));
+        let line =
+            format!("{:<24} {:<11} {:<10} {}{app}", run.name, run.status, conclusion, run.url);
+        lines.push(printable(&line));
     }
     let (overall, line) = verdict(&newest, workflows);
-    lines.push(line);
+    lines.push(printable(&line));
+    assert!(lines.iter().all(|entry| !entry.contains('\n')), "one line per entry");
     assert_eq!(lines.len(), newest.len() + 2, "a head line, one per check, an overall line");
     (overall, lines.join("\n") + "\n")
+}
+
+/// `text` with each control character, a newline included, printed as `?`.
+fn printable(text: &str) -> String {
+    text.chars().map(|character| if character.is_control() { '?' } else { character }).collect()
 }
 
 /// True for a full commit SHA: 40 lowercase hexadecimal digits.
@@ -384,10 +373,6 @@ fn execute(arguments: &[&str], fetch: &Fetch<'_>) -> Result<(Verdict, String), S
     let workflows: Result<Vec<WorkflowRun>, String> =
         parse_lines(&(fetch.workflow_runs)(&head)?)?.iter().map(workflow_run_from_json).collect();
     let (overall, text) = report(&head, &runs?, &workflows?);
-    assert!(
-        text.contains(&format!("\noverall: {} (", overall.word())),
-        "the report ends with its verdict"
-    );
     Ok((overall, text))
 }
 
@@ -510,7 +495,6 @@ mod tests {
             status: if conclusion.is_some() { "completed" } else { "queued" }.to_owned(),
             conclusion: conclusion.map(str::to_owned),
             url: format!("https://github.com/o/r/actions/runs/{workflow}/job/{identifier}"),
-            workflow_run: Some(workflow),
         }
     }
 
@@ -564,12 +548,12 @@ mod tests {
         assert_eq!(latest(&[queued[1].clone(), queued[0].clone()]), newest);
     }
 
-    // Goal: a cancelled run's `gate`, which failed, is pending, not red, while the newer run of
-    // `ci.yml` that will report `gate` again has not created its check run yet; so is a
-    // `ratchet` whose judge `ratchet-review.yml` runs again, and a run that is re-run. Older
-    // or unrelated unfinished runs supersede nothing.
+    // Goal: a completed `gate` that failed is pending, not red, while a newer run of `ci.yml`,
+    // which will report `gate` again, has not created its check run yet; so is one whose run is
+    // re-run, and a `ratchet` from `ratchet-review.yml` while an older `guardrails.yml` run is
+    // re-run (a re-run keeps its run's ID). Unfinished runs of other workflows supersede nothing.
     #[test]
-    fn an_unfinished_newer_run_supersedes_a_completed_check() {
+    fn an_unfinished_run_of_a_reporter_supersedes_a_completed_check() {
         let mut checks = all_passing();
         checks.push(run(10, "gate", Some("failure"), 5));
         let requeued = [workflow(5, "ci.yml", "completed"), workflow(6, "ci.yml", "in_progress")];
@@ -577,26 +561,36 @@ mod tests {
         assert_eq!(overall, Verdict::Pending);
         assert!(line.contains("gate failure, superseded by run 6 in_progress;"), "{line}");
 
-        let unrelated = [
-            workflow(4, "ci.yml", "in_progress"),
-            workflow(7, "taskui.yml", "queued"),
-            workflow(8, "guardrails.yml", "queued"),
-        ];
-        assert_eq!(verdict(&latest(&checks), &unrelated).0, Verdict::Red);
-
         let rerun = [workflow(5, "ci.yml", "queued")];
         assert_eq!(verdict(&latest(&checks), &rerun).0, Verdict::Pending);
 
+        let unrelated = [workflow(7, "taskui.yml", "queued"), workflow(8, "pr-body.yml", "queued")];
+        assert_eq!(verdict(&latest(&checks), &unrelated).0, Verdict::Red);
+
         let mut ratchet = all_passing();
-        ratchet.push(run(11, "ratchet", Some("failure"), 3));
-        let judged_again = [workflow(4, "ratchet-review.yml", "in_progress")];
-        let (judged, judged_line) = verdict(&latest(&ratchet), &judged_again);
+        ratchet.push(run(11, "ratchet", Some("failure"), 4));
+        let guardrails_again = [
+            workflow(3, "guardrails.yml", "in_progress"),
+            workflow(4, "ratchet-review.yml", "completed"),
+        ];
+        let (judged, judged_line) = verdict(&latest(&ratchet), &guardrails_again);
         assert_eq!(judged, Verdict::Pending);
         assert!(
-            judged_line.contains("ratchet failure, superseded by run 4 in_progress;"),
+            judged_line.contains("ratchet failure, superseded by run 3 in_progress;"),
             "{judged_line}"
         );
+        let judged_again = [workflow(9, "ratchet-review.yml", "in_progress")];
         assert_eq!(verdict(&latest(&all_passing()), &judged_again).0, Verdict::Pending);
+    }
+
+    // Goal: a name with a newline cannot add a line to the report, such as a forged verdict.
+    #[test]
+    fn control_characters_cannot_forge_a_line() {
+        let mut checks = all_passing();
+        checks.push(run(30, "x\noverall: green (all)", Some("failure"), 1));
+        let (_, text) = report(HEAD, &checks, &[]);
+        assert_eq!(text.lines().filter(|line| line.starts_with("overall:")).count(), 1, "{text}");
+        assert!(text.contains("x?overall: green (all)"), "{text}");
     }
 
     // Goal: green needs every required check's newest run to pass; a missing one is pending,
@@ -628,7 +622,6 @@ mod tests {
         // Another app's check of the same name is listed, but never stands in for Actions'.
         let mut other_app = run(23, "ratchet", Some("success"), 1);
         other_app.app = "someone".to_owned();
-        other_app.workflow_run = None;
         all.push(other_app);
         assert_eq!(verdict(&latest(&all), &[]).0, Verdict::Red);
         assert!(report(HEAD, &all, &[]).1.contains(" [someone]\n"), "the other app is named");
@@ -652,9 +645,6 @@ mod tests {
             "\n",
             r#"{"id": 1, "name": "gate", "status": "completed", "app": {"slug": "a"}}"#,
             "\n",
-            r#"{"id": 1, "name": "gate", "status": "queued", "html_url": "https://x/1", "#,
-            r#""app": {"slug": "github-actions"}}"#,
-            "\n",
         ))
         .expect("JSON lines");
         let errors: Vec<String> =
@@ -663,7 +653,6 @@ mod tests {
         assert!(errors[1].contains("`name`"), "{}", errors[1]);
         assert!(errors[2].contains("`conclusion`"), "{}", errors[2]);
         assert!(errors[3].contains("no `conclusion`"), "{}", errors[3]);
-        assert!(errors[4].contains("names no workflow run"), "{}", errors[4]);
 
         let workflow = parse_lines(r#"{"id": 1, "status": "completed"}"#).expect("JSON");
         let error = workflow_run_from_json(&workflow[0]).expect_err("no path");
