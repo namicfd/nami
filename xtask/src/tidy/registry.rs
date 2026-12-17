@@ -1360,11 +1360,13 @@ pub const RULES: &[Rule] = &[
                   unit test.",
         detail: "Under Bazel, taskui's unit tests get `TASKUI_TEST_ENV` \
                  (`bazel/cargo_package.bzl`): the pinned lavapipe driver and fonts. rules_rust's \
-                 doc-test runner starts rustdoc with `env -`, passing on only `TEST_*` and \
-                 `RUNFILES_*` of the caller's environment, so a taskui doc example that renders \
-                 would load the host's Vulkan driver and fonts, and pass where the host has \
-                 them. The rule reports each line, in a file below `apps/taskui/src`, that \
-                 starts a block doc comment (`/**` or `/*!`, also the plain comments `/***` and \
+                 doc-test runner starts rustdoc with `env -`, which clears the environment: it \
+                 passes on only `TEST_*` and `RUNFILES_*` of the caller's, and adds fixed values \
+                 of its own and, when `TEST_TMPDIR` is set, `TMPDIR`, `TMP` and `TEMP` set to \
+                 it. So a taskui doc example that renders would load the host's Vulkan driver \
+                 and fonts, and pass where the host has them. The rule reports each line, in a \
+                 file below `apps/taskui/src`, that starts a block doc comment (`/**` or \
+                 `/*!`, also the plain comments `/***` and \
                  `/**/`) or a doc attribute (`#[doc` or `#![doc`), whose text it does not read, \
                  and each `///` or `//!` line that holds a code fence (```` ``` ```` or `~~~`, \
                  anywhere in the line, whatever the tags, so `text` and `ignore` too) or is \
