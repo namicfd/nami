@@ -1202,6 +1202,93 @@ fn target_table(table: &str) -> String {
     )
 }
 
+/// Reports what declares a feature in a package manifest: a header or a root-table key whose
+/// first segment is `features`, and a key named `optional` at any depth, in a header, a dotted
+/// key or an inline table, since cargo makes an optional dependency a feature. No gate builds
+/// every feature: `cargo_package` passes rustc none, and the cargo path (`cargo xtask dylint`,
+/// clippy, the tests) builds only a crate's default ones, so the code behind a feature would be
+/// checked by one gate only, or by none. A line inside an array or
+/// inline table that an earlier line opened is read for its keys too, so an `optional` in a
+/// multi-line inline table is reported, also after a bracket that the line closes first. A line
+/// that starts inside a multi-line string is text and not read, so a known limit is the keys
+/// after the string's end on that line, as in `""", optional = true }`.
+pub(crate) fn check_features(relative: &Path, text: &str) -> Vec<Violation> {
+    assert!(is_package_manifest(relative), "only a package's manifest is checked");
+    let mut violations = Vec::new();
+    // The header the lines are under; empty for the root table.
+    let mut table: Vec<String> = Vec::new();
+    let lines = text.lines().zip(open_values(text));
+    for (line_index, (untrimmed, open)) in lines.enumerate() {
+        let line = untrimmed.trim();
+        // The full dotted path of every key the line names, and whether it opens `features`.
+        let mut paths: Vec<Vec<String>> = Vec::new();
+        let mut opens_features = false;
+        if open.string.is_some() {
+            // Inside a multi-line string an earlier line opened: text, not keys.
+        } else if open.brackets > 0 {
+            // Inside arrays or inline tables earlier lines opened: its keys, relative to them.
+            // One `{` per open bracket, so that a `]` or `}` that closes an inner one leaves the
+            // outer ones open for the keys after it, as in `], optional = true }`.
+            let depth = usize::try_from(open.brackets).expect("the depth fits in usize");
+            paths = inline_key_paths(&format!("{}{line}", "{".repeat(depth)));
+        } else if line.starts_with('[') {
+            table = header_segments(line);
+            opens_features = table.first().is_some_and(|first| first == "features");
+            paths.push(table.clone());
+        } else if let Some((key, value)) = key_and_value(line) {
+            let mut path = table.clone();
+            path.extend(key_segments(key));
+            let first = path.first().map_or("", String::as_str);
+            opens_features = table.is_empty() && first == "features";
+            for inner in inline_key_paths(value) {
+                paths.push(path.iter().cloned().chain(inner).collect());
+            }
+            paths.push(path);
+        } else {
+            // A blank line or a comment names no key.
+        }
+        let declares = opens_features
+            || paths.iter().any(|path| path.iter().any(|segment| segment == "optional"));
+        if declares {
+            let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
+            let message = "a feature (`[features]` or an `optional` dependency): no gate \
+                           builds every feature, since `cargo_package` passes rustc none and \
+                           the cargo path builds only a crate's default ones, so the dylint \
+                           lints, clippy and the tests would see the code behind it on one \
+                           gate only, or on none. Do without it. A crate that needs one, such \
+                           as `fabric` with `infiniband` (ADR-0040), needs this rule changed \
+                           first, and the code owner decides: an exception narrows it, a \
+                           loosening that needs a policy ADR (ADR-0022, point 8), and gates \
+                           that build the feature change `bazel/`, a protected path";
+            violations.push(Violation::new(relative, line_number, "cargo-feature", message));
+        }
+    }
+    let line_count = text.lines().count();
+    let mut previous = 0_u32;
+    for violation in &violations {
+        assert_eq!(violation.rule, "cargo-feature", "only this rule reports here");
+        let line = usize::try_from(violation.line).expect("a line number fits in usize");
+        assert!(violation.line > previous, "one report per line, in order");
+        assert!(line <= line_count, "the report's line is in the manifest");
+        previous = violation.line;
+    }
+    violations
+}
+
+/// For each line of `text`, the values that earlier lines left open at its start: the state
+/// that [`continuation_lines`] reduces to a flag.
+fn open_values(text: &str) -> Vec<Open> {
+    let mut open = Open { brackets: 0, string: None };
+    let mut found = Vec::new();
+    for line in text.lines() {
+        found.push(open);
+        let before = open;
+        open = assert_lexed(line, before, lex_line(line, before));
+    }
+    assert_eq!(found.len(), text.lines().count(), "the caller zips the states with the lines");
+    found
+}
+
 /// The rule that holds a package's `BUILD.bazel` to the one-macro form.
 const BUILD_RULE: &str = "build-file-form";
 
@@ -2375,6 +2462,39 @@ mod tests {
             (violation.line, table.to_owned())
         });
         found.collect()
+    }
+
+    // Goal: each spelling below of a feature is reported, at its line: the `[features]` table
+    // and an optional dependency; a dependency's own features, comments and strings are not.
+    // Method: one manifest per spelling. A key spelled with an escape is a known limit.
+    #[test]
+    fn features_are_reported_wherever_cargo_reads_them() {
+        let reported = |text: &str| -> Vec<u32> {
+            let violations = super::check_features(Path::new("crates/demo/Cargo.toml"), text);
+            let rules = violations.iter().map(|violation| violation.rule);
+            assert!(rules.clone().all(|rule| rule == "cargo-feature"), "only this rule reports");
+            violations.iter().map(|violation| violation.line).collect()
+        };
+        assert_eq!(reported("[package]\nname = \"d\"\n[features]\nfast = []\n"), [3], "header");
+        assert_eq!(reported("features.fast = []\nfeatures = { a = [] }\n"), [1, 2], "root keys");
+        let optional = "[dependencies]\nlibm = { version = \"1\", optional = true }\n\
+                        [dependencies.syn]\noptional = true\n[target.'cfg(unix)'.dependencies]\n\
+                        rustix.optional = true\n[dev-dependencies.x.optional]\n";
+        assert_eq!(reported(optional), [2, 4, 6, 7], "an optional dependency, each spelling");
+        let multi_line = "[dependencies]\nlibm = {\n  version = \"1\",\n  optional = true,\n}\n\
+                          syn = {\n  version = \"3\", optional = true }\n";
+        assert_eq!(reported(multi_line), [4, 7], "an optional in a multi-line inline table");
+        let after_close = "[dependencies]\nsyn = { version = \"1\", features = [\n], optional = \
+                           true }\nx = { a = {\n  b = 1,\n}, optional = true }\n";
+        assert_eq!(reported(after_close), [3, 6], "an optional after the line closes a bracket");
+        let in_string = "[package]\ndescription = \"\"\"\noptional = true\n\"\"\"\n\
+                         keywords = [\n  \"optional\",\n]\n";
+        assert_eq!(reported(in_string), NONE, "a multi-line string, an array of strings");
+        let not_features = "[package]\nname = \"d\"\ndescription = \"\"\"\n[features]\n\"\"\"\n\
+                            # optional = true\n[dependencies]\n\
+                            syn = { version = \"3\", features = [\"optional\"] }\n\
+                            [package.metadata]\nfeatures = 1\n";
+        assert_eq!(reported(not_features), NONE, "a dependency's features, a comment, a string");
     }
 
     // Goal: every spelling of a target table that cargo reads is reported, at its line, by

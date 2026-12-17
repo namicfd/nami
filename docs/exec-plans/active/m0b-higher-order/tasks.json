@@ -128,7 +128,7 @@
       "depends_on": ["m0b-combinations", "alloc-after-init"],
       "owner_paths": ["crates/solver/tests/no_alloc_after_init.rs"],
       "acceptance": ["solver::no_alloc_after_init::every_combination_steps_without_allocating"],
-      "passes": false
+      "passes": true
     }
   ]
 }

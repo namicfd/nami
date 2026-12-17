@@ -59,7 +59,7 @@ use base::index::{CellCount, CellIndex, CellSlice, CellSliceMut};
 use base::rows::{AxisExtent, Extents, RowPosition, Rows, RowsMut, VariableIndex};
 use kernels::coordinates::CellPosition;
 use kernels::integrator::{Stage, combine_registers};
-use kernels::reconstruct::Reconstruction as _;
+use kernels::reconstruct::{FaceRow, Reconstruction as _};
 use kernels::reduce::all_finite;
 use kernels::riemann::RiemannSolver;
 use kernels::system::{Direction, EquationSystem as _, FaceFrame as _};
@@ -1233,7 +1233,8 @@ fn fluxes_along_row<C: Combination>(
             let values = cells.row(variable, row);
             let left = faces_of_mut(faces.left.row_mut(variable, row), extent);
             let right = faces_of_mut(faces.right.row_mut(variable, row), extent);
-            C::Reconstruction::faces_along_row(values, left, right);
+            let face_row = FaceRow { direction: frame.direction, variable, row };
+            C::Reconstruction::faces_along_row(values, left, right, face_row);
         }
         let mut checks_pass = true;
         for along_x in faces_span(extent).map(CellIndex::new) {
@@ -1273,7 +1274,8 @@ fn fluxes_across_rows<C: Combination>(
             let rows = used.expect("the stencil holds the reconstruction's rows");
             let left = faces.left.row_mut(variable, row);
             let right = faces.right.row_mut(variable, row);
-            C::Reconstruction::faces_across_rows(rows, left, right);
+            let face_row = FaceRow { direction, variable, row };
+            C::Reconstruction::faces_across_rows(rows, left, right, face_row);
         }
         let mut checks_pass = true;
         for along_x in interior(extents.row) {
@@ -1395,7 +1397,8 @@ mod tests {
     use kernels::advection::{Advection, AdvectionParameters, Scalar};
     use kernels::coordinates::{Cartesian, CellPosition};
     use kernels::integrator::{FORWARD_EULER, Stage, Table};
-    use kernels::reconstruct::{DonorCell, Reconstruction};
+    use kernels::limiter::{Differences, Limiter};
+    use kernels::reconstruct::{DonorCell, FaceRow, Plm, Reconstruction};
     use kernels::riemann::{CheckedFlux, LocalLaxFriedrichs, RiemannSolver};
     use kernels::system::Direction;
     use mesh::block::BlockMut;
@@ -1488,11 +1491,11 @@ mod tests {
     impl Reconstruction for WideStencil {
         const GHOST_WIDTH: CellCount = CellCount::new(3);
 
-        fn faces_along_row(_cells: &[f64], _left: &mut [f64], _right: &mut [f64]) {
+        fn faces_along_row(_: &[f64], _: &mut [f64], _: &mut [f64], _: FaceRow) {
             panic!("no test runs this reconstruction's kernels");
         }
 
-        fn faces_across_rows(_rows: &[&[f64]], _left: &mut [f64], _right: &mut [f64]) {
+        fn faces_across_rows(_: &[&[f64]], _: &mut [f64], _: &mut [f64], _: FaceRow) {
             panic!("no test runs this reconstruction's kernels");
         }
     }
@@ -1912,6 +1915,74 @@ mod tests {
             let flagged = flagged_step(direction, 4.0);
             assert_eq!(bits(&flagged), bits(&averages(&solver)), "{direction:?}");
         }
+    }
+
+    /// A limiter outside Sweby's TVD region: three times the forward difference, whatever the
+    /// backward one. It stands in for a wrong limiter, whose slopes PLM's row assertion stops in
+    /// every build.
+    #[derive(Debug)]
+    struct Steep;
+
+    impl Limiter for Steep {
+        fn slope(differences: Differences) -> f64 {
+            3.0 * differences.forward
+        }
+    }
+
+    /// M0's combination with PLM and [`Steep`] as its reconstruction.
+    #[derive(Debug)]
+    struct SteepPlm;
+
+    impl Combination for SteepPlm {
+        type Coordinates = Cartesian;
+        type Reconstruction = Plm<Steep>;
+        type Riemann = LocalLaxFriedrichs;
+        type System = Advection;
+
+        /// M0's: the step stops at PLM's row assertion.
+        const COURANT_MAX: f64 = 1.0;
+        const INTEGRATOR: Table = FORWARD_EULER;
+    }
+
+    /// One step at a = 1 along `direction` of the averages 1, 2, 3 and 4 with [`SteepPlm`]. With
+    /// the periodic ghosts, the first face of the sweep reads the averages 3, 4, 1 and 2, where
+    /// the cell below it, of average 4, has Δ⁻ = 1 and Δ⁺ = −3 and the slope −9, of the wrong
+    /// sign.
+    fn steep_step(direction: Direction) -> Vec<f64> {
+        let run = Run { direction, cells: 4, speed: 1.0, courant: 0.5, end: 1.0 };
+        let initialised = init_with::<SteepPlm>(run, &[1.0, 2.0, 3.0, 4.0], &[]);
+        let mut solver = initialised.expect("the run initialises");
+        let step = solver.step(1.0).expect("the step is taken");
+        assert_eq!(step.to_bits(), 0.125_f64.to_bits(), "Δt = ν Δx / |a| = 1/8");
+        averages(&solver)
+    }
+
+    // Goal: a PLM slope outside Sweby's TVD region stops the run at PLM's row assertion, in
+    // every build (ADR-20261215-1518), with a message that names the sweep and the row, as the
+    // Riemann solver's does, in a sweep along the row. The row along x is the block's only one,
+    // at j = k = 0, since y and z are inactive and have no ghost cells.
+    #[test]
+    #[should_panic(
+        expected = "TVD region, first at the averages Some([3.0, 4.0, 1.0, 2.0]) in the AlongX \
+                    sweep, row RowPosition { along_y: CellIndex(0), along_z: CellIndex(0) } of \
+                    VariableIndex(0)"
+    )]
+    fn a_plm_slope_outside_the_tvd_region_names_the_row_along_x() {
+        let averages = steep_step(Direction::AlongX);
+        unreachable!("the step must panic, not give {averages:?}");
+    }
+
+    // Goal: the same in a sweep across rows, along z. The first row of faces is at k = 2, PLM's
+    // ghost width: the face between the last ghost row and the first interior row.
+    #[test]
+    #[should_panic(
+        expected = "TVD region, first at the averages Some([3.0, 4.0, 1.0, 2.0]) in the AlongZ \
+                    sweep, row RowPosition { along_y: CellIndex(0), along_z: CellIndex(2) } of \
+                    VariableIndex(0)"
+    )]
+    fn a_plm_slope_outside_the_tvd_region_names_the_row_across_rows() {
+        let averages = steep_step(Direction::AlongZ);
+        unreachable!("the step must panic, not give {averages:?}");
     }
 
     // Goal: the steps after init allocate nothing (ADR-0003).
@@ -2346,7 +2417,7 @@ mod tests {
     impl Reconstruction for FourCells {
         const GHOST_WIDTH: CellCount = CellCount::new(2);
 
-        fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64]) {
+        fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64], _: FaceRow) {
             assert_eq!(left.len() + 3, cells.len(), "one face state per interior face");
             assert_eq!(right.len(), left.len(), "as many right states as left states");
             let states = left.iter_mut().zip(right.iter_mut());
@@ -2358,7 +2429,7 @@ mod tests {
             }
         }
 
-        fn faces_across_rows(rows: &[&[f64]], left: &mut [f64], right: &mut [f64]) {
+        fn faces_across_rows(rows: &[&[f64]], left: &mut [f64], right: &mut [f64], _: FaceRow) {
             let &[far_below, below, above, far_above] = rows else {
                 panic!("the stencil reads four rows, not {}", rows.len());
             };

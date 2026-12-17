@@ -21,9 +21,10 @@
 //! the FNV-1a 64 hash of all that; it detects every change of one byte, and any other change
 //! but with a chance of 2^-64.
 //!
-//! **A change of the hashes** is a change of output bits. The pull request that makes it runs
-//! `cargo xtask determinism --write` and commits the file; CI then labels it `changes-results`,
-//! and it waits for a human (ADR-0005, point 8; ADR-0008).
+//! **A change of the hashes** is a change of output bits or the diagnostics file. The pull
+//! request that makes it runs `cargo xtask determinism --write` and commits the file; CI then
+//! labels it `changes-results`, and it waits for a human (ADR-0005, point 8; ADR-0008). CI
+//! labels any change of the file, a new problem's line or an edited comment too.
 //!
 //! This command reads output format version [`FORMAT_VERSION`]. A file of another version
 //! fails it: a change of the format changes this reader in the same pull request.
@@ -47,8 +48,8 @@ pub const DIAGNOSTICS_NAME: &str = "diagnostics.jsonl";
 const HASHES_HEAD: &str = "\
 # The determinism hashes of the canonical problem set (ADR-0005), one line per problem, as
 # `cargo xtask determinism --write` writes them (xtask/src/determinism.rs). A changed line is a
-# change of output bits: CI labels the pull request `changes-results`, and RESULTS_VERSION in
-# crates/solver/src/output.rs goes up by one (ADR-0041, point 6).
+# change of output bits or the diagnostics file: CI labels the pull request `changes-results`,
+# and RESULTS_VERSION in crates/solver/src/output.rs goes up by one (ADR-0041, point 6).
 ";
 
 /// One problem of the canonical set: a configuration of the example `advection`.
@@ -63,13 +64,16 @@ pub struct Problem {
 /// The canonical problem set: the example `advection` along each axis, with both profiles,
 /// speeds of either sign and several Courant numbers, each with a few outputs.
 ///
-/// The first three run M0's combination: donor cell, LLF and forward Euler. Then comes one
+/// The pulse with a negative speed runs along x as well as y, so that a change confined to
+/// the pulse profile or a negative speed along x changes a hash too.
+///
+/// The first four run M0's combination: donor cell, LLF and forward Euler. Then comes one
 /// problem per component that M0b adds, named after it: HLLE (with donor cell and forward
 /// Euler), PLM with the minmod, van Leer and MC limiters, and SSP-RK2 and SSP-RK3. PLM runs
 /// only under SSP-RK2 or SSP-RK3, and those only with PLM, so each of the five PLM problems
 /// covers more than its own component, at a Courant number up to PLM's limit of ½. The six
 /// M0b problems run six of the fourteen combinations, and with M0's, the set runs seven.
-pub const PROBLEMS: [Problem; 9] = [
+pub const PROBLEMS: [Problem; 10] = [
     Problem {
         name: "advection-smooth-x",
         configuration: "[mesh]\ncells_x = 64\ncells_y = 1\ncells_z = 1\n\
@@ -102,6 +106,17 @@ pub const PROBLEMS: [Problem; 9] = [
                         [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"LLF\"\n\
                         integrator = \"forward Euler\"\n\
                         [advection]\nspeed = 2.5\nprofile = \"smooth\"\n",
+    },
+    Problem {
+        name: "advection-pulse-x",
+        configuration: "[mesh]\ncells_x = 48\ncells_y = 1\ncells_z = 1\n\
+                        [time]\ncourant = 0.6\nend = 0.5\n\
+                        [memory]\nbudget_bytes = 1048576\n\
+                        [output]\ntime_interval = 0.125\n\
+                        [diagnostics]\nstep_interval = 1\n\
+                        [scheme]\nreconstruction = \"donor cell\"\nriemann_solver = \"LLF\"\n\
+                        integrator = \"forward Euler\"\n\
+                        [advection]\nspeed = -1.3\nprofile = \"pulse\"\n",
     },
     Problem {
         name: "advection-hlle-pulse-x",
@@ -189,9 +204,13 @@ const VALUE_BYTES: usize = 8;
 /// The most blocks an output may list, as the solver's reader allows.
 const BLOCKS_MAX: u64 = 1 << 24;
 
-/// The most values of an output's interior that the command gathers: a canonical problem is
-/// small, and the bound keeps a damaged header from asking for all memory.
-const VALUES_MAX: u64 = 1 << 28;
+/// The most values that an output's interior may span, and that one block may store, ghost
+/// cells included.
+///
+/// A canonical problem is at most 64 cells, and the bound, far above any of them, keeps a
+/// damaged header from making [`gather`] allocate more than 64 MiB, 16 bytes per value,
+/// before a check fails.
+const VALUES_MAX: u64 = 1 << 22;
 
 /// The most outputs of one problem that the command reads: the bound on its loop.
 const OUTPUTS_MAX: usize = 10_000;
@@ -726,10 +745,10 @@ pub fn compare(found: &str, computed: &str) -> Result<(), String> {
     }
     Err(format!(
         "the hashes differ from {HASHES_FILE}:{differ} on the gate this is a change of output \
-         bits, and on macOS a difference between platforms (ADR-0005). If the change is meant, \
-         run `cargo xtask determinism --write`, increment RESULTS_VERSION in \
-         crates/solver/src/output.rs, and explain the change in the pull request, which CI \
-         labels `changes-results`. If it is not, find what changed the bits"
+         bits or the diagnostics file, and on macOS a difference between platforms \
+         (ADR-0005). If the change is meant, run `cargo xtask determinism --write`, increment \
+         RESULTS_VERSION in crates/solver/src/output.rs, and explain the change in the pull \
+         request, which CI labels `changes-results`. If it is not, find what changed the bits"
     ))
 }
 
@@ -996,6 +1015,88 @@ mod tests {
         assert_eq!(fnv.0, 0xAF63_DC4C_8601_EC8C, "FNV-1a 64 hashes `a` as published");
     }
 
+    /// The bytes of an output of format version 2 with one block, whose `block` line holds
+    /// `fields`, and whose data is `values`.
+    fn one_block_output(fields: &str, values: &[f64]) -> Vec<u8> {
+        let mut header = "format_version = 2\nresults_version = 1\nblocks = 1\n".to_owned();
+        writeln!(header, "block = {fields}").expect("writing to a String cannot fail");
+        header.push_str("configuration = 9\nend = 1.0\n");
+        let padding = header.len().next_multiple_of(8) - header.len();
+        header.push_str(&"\n".repeat(padding));
+        let mut bytes = b"NAMIDATA".to_vec();
+        bytes.extend_from_slice(&u64::try_from(16 + header.len()).expect("small").to_le_bytes());
+        bytes.extend_from_slice(header.as_bytes());
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        assert!(bytes.len().is_multiple_of(8), "the data ends at a multiple of eight bytes");
+        bytes
+    }
+
+    /// An output of one block of 3 by 2 by 2 cells along x, y and z, with a ghost cell on each
+    /// side along x and y, that holds two variables: variable `v` is the test field plus
+    /// `10 v`, and the bits `flip` of variable 1's first interior value are flipped.
+    fn two_variables(flip: u64) -> Vec<u8> {
+        let first = block([0; 3], [3, 2, 2], [1, 1, 0], 0.0).values;
+        let mut second: Vec<f64> = first.iter().map(|value| value + 10.0).collect();
+        let value = second.get_mut(5 + 1).expect("the first interior value, at x 1 and y 1");
+        assert_eq!(*value, field([0; 3]) + 10.0, "variable 1's first interior value");
+        *value = f64::from_bits(value.to_bits() ^ flip);
+        assert_eq!(first.len(), 5 * 4 * 2, "each variable stores 5 by 4 by 2 cells");
+        let values: Vec<f64> = first.into_iter().chain(second).collect();
+        one_block_output("0 2 0 3 1 0 2 1 0 2 0", &values)
+    }
+
+    // Goal: the hash reads the values variable-major, `[variable][z][y][x]`: the hash of a
+    // two-variable output with two cells along z equals FNV-1a 64 fed every value of variable
+    // 0 in global order, then every value of variable 1, so a gather that puts the variable
+    // anywhere else, last or between z and y, fails. A change of one bit in one variable
+    // changes the hash.
+    #[test]
+    fn the_hash_reads_the_variables_one_after_another() {
+        let scratch = Scratch::new("determinism-variables");
+        let found = hash_of(&scratch, "two", &two_variables(0)).expect("two variables hash");
+        let mut expected = Fnv(FNV_OFFSET);
+        for count in [2_u32, 3, 2, 2] {
+            expected.add(&count.to_le_bytes());
+        }
+        let cells: Vec<[u64; 3]> = (0..2)
+            .flat_map(|at_z| {
+                (0..2).flat_map(move |at_y| (0..3).map(move |at_x| [at_x, at_y, at_z]))
+            })
+            .collect();
+        assert_eq!(cells.len(), 3 * 2 * 2, "every interior cell, x fastest");
+        for offset in [0.0, 10.0] {
+            for &cell in &cells {
+                let value = field(cell) + offset;
+                expected.add(&value.to_bits().to_le_bytes());
+            }
+        }
+        let length = u64::try_from(DIAGNOSTICS.len()).expect("small");
+        expected.add(&length.to_le_bytes());
+        expected.add(DIAGNOSTICS.as_bytes());
+        assert_eq!(found, expected.0, "variable 0's cells, then variable 1's, in global order");
+        let changed = hash_of(&scratch, "flipped", &two_variables(1)).expect("hashes");
+        assert_ne!(changed, found, "a changed value of variable 1 changes the hash");
+    }
+
+    // Goal: both caps of `VALUES_MAX`, 2^22 values, fail an output before anything large is
+    // allocated: a block of 2^22 interior cells along x with a ghost cell on each side, which
+    // stores more than 2^22 values, fails as it is read, with a header and no data; and one
+    // cell at x = 2^22, which makes the interior span more than 2^22 values, fails before
+    // `gather` allocates. A cap of 2^28 would fail the first only for its missing data, and
+    // the second as a cell left uncovered, after allocating 64 MiB.
+    #[test]
+    fn outputs_past_the_value_cap_fail() {
+        let scratch = Scratch::new("determinism-value-cap");
+        let wide = one_block_output("0 1 0 4194304 1 0 1 0 0 1 0", &[]);
+        let stored = hash_of(&scratch, "wide", &wide).expect_err("a block past the cap fails");
+        assert!(stored.contains("holds more than 4194304 values"), "{stored}");
+        let far = one_block_output("0 1 4194304 1 0 0 1 0 0 1 0", &[1.0]);
+        let spanned = hash_of(&scratch, "far", &far).expect_err("an interior past the cap fails");
+        assert!(spanned.contains("the blocks cover more than 4194304 values"), "{spanned}");
+    }
+
     // Goal: an output that cannot be hashed fails with a message that says why: another file,
     // another format version, blocks that overlap or leave a cell uncovered, a value that is
     // not finite, a file cut short, and a directory without outputs.
@@ -1092,9 +1193,9 @@ mod tests {
     }
 
     // Goal: the canonical set runs every component that M0b adds, each in a problem named after
-    // it, so that the determinism hash covers them all; and its first three problems run M0's
-    // combination, as their lines in the hashes file were written for. Method: read the
-    // `scheme` table of each problem.
+    // it, so that the determinism hash covers them all; and every other problem runs M0's
+    // combination, as its line in the hashes file was written for. Method: read the `scheme`
+    // table of each problem.
     #[test]
     fn the_canonical_set_covers_every_m0b_component() {
         let m0b_components = [

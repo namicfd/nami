@@ -636,9 +636,11 @@ fn check_file(
             let apps = app_crates(root)?;
             report.violations = manifest::check_manifest(relative, text, &crates, &apps);
             report.violations.extend(manifest::check_target_tables(relative, text));
+            report.violations.extend(manifest::check_features(relative, text));
         }
         FileKind::PackageManifest => {
             report.violations = manifest::check_target_tables(relative, text);
+            report.violations.extend(manifest::check_features(relative, text));
         }
         FileKind::WorkspaceManifest => {
             report.violations = manifest::check_workspace_manifest(relative, text);
