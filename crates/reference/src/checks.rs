@@ -106,8 +106,9 @@ pub enum Check {
     /// The scheme's wave-speed bound is at least the true largest wave speed: |a| for advection,
     /// and for Burgers, in each step, the largest |ū| of the state the step starts from.
     WaveSpeedBound,
-    /// The entropy Σ ½ ū² Δx of a Burgers run grows by no more than round-off at any step, as a
-    /// monotone scheme's does not grow at all in exact arithmetic (Crandall and Majda 1980).
+    /// The entropy Σ ½ ū² Δx of a Burgers run grows by no more than round-off in any step, and
+    /// never exceeds the initial entropy by more than round-off, as a monotone scheme's does not
+    /// grow at all in exact arithmetic (Crandall and Majda 1980).
     EntropyDecay {
         /// The scheme's family, which sets the round-off per step.
         method: Method,

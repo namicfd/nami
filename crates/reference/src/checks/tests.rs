@@ -11,7 +11,10 @@
 //! The Burgers tests do the same for Burgers' contract: Godunov's method (`super::godunov`)
 //! passes every check that a monotone donor-cell row selects, and each of its bad variants fails
 //! the check that targets it, on a smooth profile and three Riemann problems, advanced to t = ¼
-//! at N = 32, 64 and 128.
+//! at N = 32, 64 and 128. These checks compare a scheme's runs with each other and with the
+//! data, so a Burgers scheme that keeps its averages where they are passes them too, and
+//! Godunov's passing them is no evidence that it moves the solution correctly. The checks
+//! against the exact solution that show that come with `m1-reference-exact`.
 
 use super::contracts::Stepped;
 use super::godunov::{self, Godunov};
@@ -551,9 +554,11 @@ fn a_burgers_scheme_that_counts_twice_fails_the_step_rule() {
 }
 
 // Goal: an anti-diffusive scheme fails entropy decay (invariants tier; the M1 plan, Checks).
-// Method: LLF with its speed negated, whose flux adds ½ s (u_R − u_L) where LLF subtracts it,
-// raises Σ ū² by about ν Σ (Δū)² in its first step, far above the round-off margin; the
-// entropy check alone fails it there, as itself.
+// Method: LLF with its speed negated, whose flux adds ½ s (u_R − u_L), with the face's speed
+// s = max(|u_L|, |u_R|), where LLF subtracts it, raises Σ ū² in its first step by
+// λ Σ s (Δū)² + (λ/6) Σ (Δū)³ + λ² Σ (ΔF)², with λ = ν / max |ū|, Δū a face's jump and ΔF a
+// cell's flux difference: at least ⅔ λ Σ s (Δū)², since |Δū| ≤ 2s, far above the round-off
+// margin. The entropy check alone fails it there, as itself.
 #[test]
 fn an_anti_diffusive_burgers_scheme_fails_entropy_decay() {
     let check = Check::EntropyDecay { method: M0_METHOD };
@@ -563,6 +568,22 @@ fn an_anti_diffusive_burgers_scheme_fails_entropy_decay() {
     assert!(failure.message.contains("after step 1 "), "in its first step: {failure}");
     let passed = run_burgers_check::<Godunov<godunov::Sound>>(check, &burgers_cases());
     assert_eq!(passed, Ok(()), "Godunov's method decays the entropy");
+}
+
+// Goal: entropy decay holds each step to the entropy before it, not only the run to the initial
+// entropy (the M1 plan, Checks). Method: Godunov's method with the anti-diffusive flux in its
+// last step only raises Σ ū² in that step far above round-off, but less than the steps before
+// it lowered it. Where both bounds fail, the failure names the bound over the run, so a failure
+// that names the entropy before the step shows that the bound over the run held and only the
+// bound per step fails it. On the smooth data at N = 32, the first run.
+#[test]
+fn a_late_entropy_rise_fails_entropy_decay_in_its_step() {
+    let check = Check::EntropyDecay { method: M0_METHOD };
+    let failure = run_burgers_check::<Godunov<godunov::LateAntiDiffusive>>(check, &burgers_cases())
+        .expect_err("the last step raises the entropy");
+    assert_eq!(failure.check, check, "it fails entropy decay itself: {failure}");
+    assert!(failure.message.starts_with("smooth, N = 32"), "on the first run: {failure}");
+    assert!(failure.message.contains("the entropy before the step"), "per step: {failure}");
 }
 
 // Goal: a non-conservative update fails conservation (invariants tier; FVM §12.9). Method: the

@@ -723,10 +723,10 @@ mod tests {
 
     // Goal: each margin that M1 adds for Burgers has the value its doc comment derives from the
     // roundings it counts, and allows a few roundings more but not many, so an edited value or
-    // count fails; and the entropy margin's spare step covers its terms of order ε² up to the
-    // step limit. Method: recount each flux's roundings j, HLLE's on a grid of face states to
-    // find its largest, recompute each bound at its Courant number, and compare bitwise and
-    // with the neighbouring counts that must pass and fail.
+    // count fails; and the entropy margins' spare step covers their terms of order ε², in one
+    // step and up to the step limit. Method: recount each flux's roundings j, HLLE's on a grid of
+    // face states to find its largest, recompute each bound at its Courant number, and compare
+    // bitwise and with the neighbouring counts that must pass and fail.
     #[test]
     fn m1_margins_match_their_derivations() {
         let fluxes = m1_flux_roundings();
@@ -860,8 +860,9 @@ mod tests {
         assert!(step / 9.0 > 1.0e11 * tolerance, "a step 1/9 short is far off: {tolerance:e}");
     }
 
-    /// The entropy margin's spare step covers the comparison's roundings and the terms of
-    /// order ε², up to the step limit, for every Burgers method's overshoot constant.
+    /// The entropy margins' spare step covers the comparison's roundings and the terms of
+    /// order ε², in one step and up to the step limit, for every Burgers method's overshoot
+    /// constant.
     fn m1_constants_entropy() {
         let steps = f64::from(STEP_LIMIT);
         let three_stages = OVERSHOOT_CONSTANT_BURGERS_PLM_STAGE * 3.0;
@@ -869,11 +870,19 @@ mod tests {
             // In units of ε N M²: the spare step 2K, less the comparison's 3.5.
             let spare = 2.0 * constant - 3.5;
             assert!(spare > 0.0, "the spare step covers the comparison for K = {constant}");
-            // The terms of order ε²: M's growth, 2n² K² ε, and ρ², n K² ε.
-            let second_order = (2.0 * steps * steps + steps) * constant * constant * f64::EPSILON;
+            // One step's terms of order ε²: ρ², K² ε; the growth of max |ū| in the second
+            // sum's roundings, 3K ε; and the margin's roundings and its addition's, 6K ε.
+            let one_step = (constant * constant + 9.0 * constant) * f64::EPSILON;
+            assert!(one_step < spare, "one step's terms of order ε², {one_step} for {constant}");
+            // The run's: M's growth in the margins, 2n² K² ε; ρ², n K² ε; M's growth in the last
+            // sum's roundings, 3n K ε; and the margin's roundings and its addition's,
+            // 4K (n + 1) ε.
+            let growth = (2.0 * steps * steps + steps) * constant * constant;
+            let roundings = (3.0 * steps + 4.0 * (steps + 1.0)) * constant;
+            let second_order = (growth + roundings) * f64::EPSILON;
             assert!(
                 second_order < spare,
-                "and the terms of order ε², {second_order} for {constant}"
+                "and the run's terms of order ε², {second_order} for {constant}"
             );
         }
     }

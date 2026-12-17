@@ -73,6 +73,11 @@ pub(crate) trait Contract: Sized {
 
     /// Advances the scheme to `time`, at least the time it reached.
     ///
+    /// A Burgers run ([`Stepped`]) may stop short of `time` without a failure: at a step that
+    /// does not advance its time, or after [`STEP_LIMIT`] steps. Only the step rule reports that
+    /// the run stopped short, and every Burgers selection includes it (`super::select`). The
+    /// other checks judge the state the run stopped at.
+    ///
     /// # Errors
     ///
     /// A [`Check::Finite`] failure, naming `check` and the run `context`, if an average, or for

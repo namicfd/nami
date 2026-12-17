@@ -42,9 +42,16 @@ pub(crate) enum Defect {
     StaleSpeed,
     /// Counts two steps for each step it takes.
     CountsTwice,
-    /// Uses LLF's flux with its speed negated, ½ (f(`u_L`) + f(`u_R`)) + ½ s (`u_R` − `u_L`): the
-    /// dissipation turned into anti-diffusion, which raises the entropy at every jump.
+    /// Uses LLF's flux with its speed negated, ½ (f(`u_L`) + f(`u_R`)) + ½ s (`u_R` − `u_L`) with
+    /// the face's speed s = max(|`u_L`|, |`u_R`|): the dissipation turned into anti-diffusion,
+    /// which raises the entropy at every jump.
     AntiDiffusive,
+    /// Takes Godunov's steps, but the last step toward each time it is driven to with
+    /// [`Defect::AntiDiffusive`]'s flux. The entropy check drives a run toward its end time
+    /// only, so there the entropy rises once, late. That can leave it within round-off of the
+    /// initial entropy or below it, as on the smooth data, where the steps before lowered it by
+    /// more.
+    LateAntiDiffusive,
     /// Updates in the quasi-linear form ūᵢ − λ ūᵢ (ūᵢ − ūᵢ₋₁) where ūᵢ ≥ 0, and
     /// ūᵢ − λ ūᵢ (ūᵢ₊₁ − ūᵢ) where ūᵢ < 0: upwind for `u_t` + u `u_x` = 0, not in flux-difference
     /// form, so its shocks move at the wrong speed and it gains or loses mass (FVM §12.9).
@@ -122,6 +129,23 @@ impl Flaw for AntiDiffusive {
     const DEFECT: Defect = Defect::AntiDiffusive;
 }
 
+/// Marks [`Defect::LateAntiDiffusive`].
+#[derive(Debug)]
+pub(crate) struct LateAntiDiffusive;
+
+impl Flaw for LateAntiDiffusive {
+    const DEFECT: Defect = Defect::LateAntiDiffusive;
+}
+
+/// The flux that a step of [`Godunov`] takes at its faces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FaceFlux {
+    /// Godunov's: the flux of the exact solution of each face's Riemann problem.
+    Exact,
+    /// LLF's with its speed negated ([`Defect::AntiDiffusive`]).
+    AntiDiffusive,
+}
+
 /// Marks [`Defect::NonConservative`].
 #[derive(Debug)]
 pub(crate) struct NonConservative;
@@ -165,6 +189,7 @@ impl<F: Flaw> BurgersScheme for Godunov<F> {
             | Defect::StaleSpeed
             | Defect::CountsTwice
             | Defect::AntiDiffusive
+            | Defect::LateAntiDiffusive
             | Defect::NonConservative => problem.courant(),
         };
         assert!(courant <= 1.0, "Godunov's method is monotone for ν ≤ 1");
@@ -196,7 +221,10 @@ impl<F: Flaw> BurgersScheme for Godunov<F> {
         let remaining = time - self.time;
         let last = remaining <= full;
         let step = if last { remaining } else { full };
-        self.update(step * cells);
+        let anti_diffusive =
+            F::DEFECT == Defect::AntiDiffusive || (F::DEFECT == Defect::LateAntiDiffusive && last);
+        let flux = if anti_diffusive { FaceFlux::AntiDiffusive } else { FaceFlux::Exact };
+        self.update(step * cells, flux);
         self.time = if last { time } else { self.time + step };
         self.steps += if F::DEFECT == Defect::CountsTwice { 2 } else { 1 };
         self.wave_speed =
@@ -225,11 +253,10 @@ impl<F: Flaw> BurgersScheme for Godunov<F> {
 }
 
 impl<F: Flaw> Godunov<F> {
-    /// One forward-Euler step with `ratio` = Δt / Δx.
-    fn update(&mut self, ratio: f64) {
+    /// One forward-Euler step with `ratio` = Δt / Δx and `flux` at the faces.
+    fn update(&mut self, ratio: f64, flux: FaceFlux) {
         assert!(ratio > 0.0, "a step moves time forward");
-        let speed = largest_magnitude(&self.averages);
-        assert!(speed > 0.0, "the wave speed max |ū| is positive");
+        assert!(largest_magnitude(&self.averages) > 0.0, "the wave speed max |ū| is positive");
         let cells = self.averages.len();
         if F::DEFECT == Defect::NonConservative {
             self.update_quasi_linear(ratio);
@@ -238,11 +265,13 @@ impl<F: Flaw> Godunov<F> {
         for face in 0..cells {
             let left = self.averages[(face + cells - 1).rem_euclid(cells)];
             let right = self.averages[face];
-            self.fluxes[face] = if F::DEFECT == Defect::AntiDiffusive {
-                f64::midpoint(half_square(left), half_square(right))
-                    + (right - left) * (0.5 * speed)
-            } else {
-                exact_flux(Face { left, right })
+            self.fluxes[face] = match flux {
+                FaceFlux::Exact => exact_flux(Face { left, right }),
+                FaceFlux::AntiDiffusive => {
+                    let speed = largest_magnitude(&[left, right]);
+                    f64::midpoint(half_square(left), half_square(right))
+                        + (right - left) * (0.5 * speed)
+                }
             };
         }
         for cell in 0..cells {
