@@ -38,6 +38,10 @@ is raised to 10 USD. On the subscription the cap bounds a run's size, not spend
 ## Consequences
 
 - Large PRs get a verdict instead of falling back to a code owner over the budget.
+- The model job's 45-minute timeout stays. The #874 replay spent 1.43 USD in 3 min 38 s;
+  scaled linearly, 10 USD takes about 25 minutes. A longer run fills more context, so each
+  turn costs more and the budget runs out sooner than that. A run that hits the timeout
+  approves nothing, like one over the budget.
 - On the subscription, no run is billed. A larger run uses more of the 5-hour and weekly
   limits, which the maintainer's own sessions share. A run refused at a limit is still no
   verdict (ADR-20261205-0519, point 5).

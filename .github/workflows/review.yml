@@ -94,10 +94,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # The pinned Claude Code release, the model and the budget of one review run. The budget is
-  # 10 USD, the maintainer's ruling of 2026-12-17 (ADR-20261217-0951), which replaces the
-  # 2 USD cap of #59 so that large PRs get a verdict. Claude Code checks it after each turn. A
-  # run over it is no verdict, and the PR falls back to a code owner. On federation it caps
-  # API spend. On the subscription no run is billed: Claude Code still enforces the cap, but
+  # 10 USD so that large PRs get a verdict (ADR-20261217-0951). Claude Code checks it after
+  # each turn. A run over it is no verdict, and the PR falls back to a code owner. On
+  # federation it caps API spend. On the subscription no run is billed: Claude Code still enforces the cap, but
   # against its own estimate of the run's cost at API prices (`error_max_budget_usd`, checked
   # with Claude Code 2.1.335 and a subscription's sign-in on 2026-12-05), so there it bounds
   # a run's size, not money.
