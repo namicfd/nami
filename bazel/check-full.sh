@@ -4,8 +4,9 @@
 # Three invocations, because two of the four parts need another configuration of the whole
 # build (bazel/README.md lists what stays on cargo):
 #
-# 1. `just check` and `just deny`: bazel test //... --config=check, which is formatting, clippy,
-#    tidy's three parts, cargo deny's two graphs, and every test and doctest;
+# 1. `just check`, `just deny` and `just bare-metal`: bazel test //... --config=check, which is
+#    formatting, clippy, tidy's three parts, cargo deny's two graphs, every test and doctest,
+#    and `base` and `kernels` built for x86_64-unknown-none (//bazel:bare_metal);
 # 2. `just dylint`: the dylint library on the workspace's targets, on the nightly, and clippy
 #    on the dylint library and its test code (//lints:clippy), the part of `just clippy` that
 #    needs the nightly, with the lints of its `[lints.clippy]` table on its UI cases
@@ -50,7 +51,9 @@ run() {
   fi
 }
 
-run check "check and deny" test //... --config=check "$@"
+# //bazel:bare_metal is in `//...`, but named too: a pattern skips a target that is incompatible
+# with its platform, and a target named explicitly fails instead. It is CI's `bare metal` build.
+run check "check and deny" test //... //bazel:bare_metal --config=check "$@"
 # taskui is left out, as `just dylint` leaves it out: gpui does not build on the nightly.
 run dylint "dylint" build --config=dylint "$@" -- //... -//apps/... //lints:clippy //lints:ui_clippy
 run test-checked "test-checked" test //... --config=release-checked "$@"
