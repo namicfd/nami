@@ -657,9 +657,9 @@ fn without_whitespace(text: &str) -> String {
     stripped
 }
 
-/// Reports every row of [`INDIRECTION_EXCEPTIONS`] for the visitor's file whose count of
-/// excused functions differs from what the walk found: a new function of the row's name with an
-/// indirection, or a fix that removed one, which also corrects or removes the row.
+/// Reports every row of [`INDIRECTION_EXCEPTIONS`] for the visitor's file with a listed variant
+/// that is missing or holds no indirection, as after a fix that removed one, which also
+/// corrects or removes the row. A new function of the row's name is reported where it is.
 fn miscounted_indirection_exceptions(visitor: &Visitor<'_>) -> Vec<Violation> {
     let rows = INDIRECTION_EXCEPTIONS.iter().filter(|row| visitor.path == Path::new(row.path));
     let mut violations = Vec::new();
