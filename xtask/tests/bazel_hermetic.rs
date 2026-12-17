@@ -13,6 +13,8 @@
 //! - `TMPDIR` is a symbolic link to a directory, as on macOS, so that a test that compares a path
 //!   with the same path resolved fails before the merge;
 //! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base;
+//! - tidy's `host-program` rule lets a test name by its path exactly the programs that
+//!   `HERMETIC_BASE` gives for both systems, read as text;
 //! - on Linux, the build and a test that links get the pinned C toolchain, and no C toolchain of
 //!   the host's is detected: `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
 //! - `cargo_package.bzl` gives taskui's tests, on Linux, the environment that loads the pinned
@@ -61,6 +63,8 @@ use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 #[cfg(target_os = "linux")]
 use std::{env, process};
+
+use xtask::tidy;
 
 /// The file that lists the base programs and builds the environment.
 #[cfg(target_os = "linux")]
@@ -911,6 +915,37 @@ const REEXPORT: &str = r#"load("@rules_cc//cc:defs.bzl", _cc_test = "cc_test")
 cc_test = _cc_test
 "#;
 
+// Goal: a `.bzl` file that only loads the build's own macro and passes it on defines no macro, so
+// a plain call loaded from it is judged as the rule and reported (ADR-20261216-0158, point 2).
+#[test]
+fn a_hub_of_the_builds_own_macro_is_the_rule() {
+    let files = [
+        ("bazel/a.bzl".to_owned(), "def cc_test(name):\n    _gen(name = name)".to_owned()),
+        ("bazel/hub.bzl".to_owned(), OWN_REEXPORT.to_owned()),
+        (
+            "BUILD.bazel".to_owned(),
+            "load(\"//bazel:hub.bzl\", \"cc_test\")\ncc_test(name = \"t\", srcs = [\"t.cc\"])"
+                .to_owned(),
+        ),
+    ];
+    let found = host_environment_findings(&files);
+    assert!(
+        !found.iter().any(|finding| finding.starts_with("bazel/")),
+        "the macro and the hub are clean, but the findings are {found:?}"
+    );
+    let rule = "BUILD.bazel: the test rule `cc_test`";
+    assert!(
+        found.iter().any(|finding| finding.starts_with(rule)),
+        "a call loaded from a hub of the build's macro is the rule, but the findings are {found:?}"
+    );
+}
+
+/// A `.bzl` file that passes the build's own `cc_test` macro on: loaded from the file that
+/// defines it, under another name, and assigned.
+const OWN_REEXPORT: &str = r#"load("//bazel:a.bzl", _cc_test = "cc_test")
+cc_test = _cc_test
+"#;
+
 // Goal: the guard walks into `docs/` and `.claude/`, where Bazel would load a package too, and
 // skips the agents' worktrees, git's directory, Bazel's links, cargo's outputs, the local tools
 // and mutants' outputs.
@@ -1724,17 +1759,36 @@ fn assert_ran_below(test_tmpdir: &Path, parent: &Path) {
 /// the line that adds Linux's own.
 #[cfg(target_os = "linux")]
 fn base_list() -> Vec<String> {
-    let script = read(&xtask::workspace_root().join(HERMETIC));
     let mut programs = Vec::new();
     for opening in ["HERMETIC_BASE=(", "Linux) HERMETIC_BASE+=("] {
-        let start = script.find(opening).unwrap_or_else(|| panic!("hermetic.sh has {opening}"));
-        let rest = &script[start + opening.len()..];
-        let end = rest.find(')').expect("the list ends");
-        programs.extend(rest[..end].split_whitespace().map(str::to_owned));
+        programs.extend(hermetic_list(opening));
     }
     assert!(programs.iter().any(|program| program == "bash"), "bash is in the base");
     assert!(!programs.iter().any(|program| program == "cpio"), "cpio is not in the base");
     programs
+}
+
+// Goal: the programs that tidy's `host-program` rule lets a test name by its path are exactly
+// those that `HERMETIC_BASE` gives for both systems, in its order, so a program dropped from the
+// base is no longer allowed by its path.
+#[test]
+fn host_program_allows_exactly_the_common_base() {
+    let common = hermetic_list("HERMETIC_BASE=(");
+    assert!(common.iter().any(|program| program == "bash"), "bash is in the common base");
+    assert_eq!(tidy::base_programs(), common.as_slice(), "host-program's BASE_PROGRAMS");
+}
+
+/// The words of the shell array in `bazel/hermetic.sh` that starts at the first `opening`, up to
+/// its `)`, over as many lines as it spans: one of `HERMETIC_BASE`'s lists of programs, such as
+/// the common list `HERMETIC_BASE=(`.
+fn hermetic_list(opening: &str) -> Vec<String> {
+    let script = read(&xtask::workspace_root().join("bazel/hermetic.sh"));
+    let start = script.find(opening).unwrap_or_else(|| panic!("hermetic.sh has {opening}"));
+    let rest = &script[start + opening.len()..];
+    let end = rest.find(')').expect("the list ends");
+    let words: Vec<String> = rest[..end].split_whitespace().map(str::to_owned).collect();
+    assert!(!words.is_empty(), "the list that starts at {opening} names programs");
+    words
 }
 
 /// The entries of the Starlark dict that starts with the line `opening` in `source`, in their
