@@ -320,15 +320,19 @@ pub const RULES: &[Rule] = &[
                  `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function, of its `impl` \
                  block or of its trait that one of those bounds inline or in a `where` clause, \
                  behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`, and through the \
-                 type aliases that the file declares outside function bodies, seven wrappers and \
-                 aliases deep at most. A path to an alias is read as Rust reads it, from the \
-                 function's module or the alias's, through `self` and `super`, so an alias of \
-                 another module applies only through a path; a `use` is not followed, since \
-                 another under another `cfg` may lead elsewhere. A type parameter shadows an alias \
-                 or a module of its name, so a path that starts at one names no alias: the \
-                 function's, in a parameter's type, and the alias's own, in an alias's type, which \
-                 names no parameter of the function. An alias is read only where nothing else can \
-                 take its name, as far as the file shows. Outside function bodies and its test \
+                 type aliases that the file declares outside function bodies, seven wrappers, \
+                 aliases and type arguments deep at most. A path to an alias is read as Rust \
+                 reads it, from the function's module or the alias's, through `self` and `super`, \
+                 so an alias of another module applies only through a path; a `use` is not \
+                 followed, since another under another `cfg` may lead elsewhere. A type parameter \
+                 shadows an alias or a module of its name, so a path that starts at one names no \
+                 alias: the function's, in a parameter's type, and the alias's own, in an alias's \
+                 type, which names no parameter of the function. An alias's type parameter stands \
+                 for the type argument that the path to the alias binds to it, read where that \
+                 path is written, so `Hold<fn()>` with `type Hold<T> = Box<T>;` is a callback; \
+                 the arguments are bound only if they are as many types as the alias has type \
+                 parameters. An alias is read only where nothing else can take its name, as far \
+                 as the file shows. Outside function bodies and its test \
                  modules, those whose attributes are exactly `#[cfg(test)]` and doc comments, the \
                  file holds no glob `use`, no `mod` item with an attribute other than a doc \
                  comment, and no `use` of the alias's name or of a module's on its path, with a \
@@ -348,9 +352,9 @@ pub const RULES: &[Rule] = &[
                  other than the three. Known limits, each of which reads the parameter as without \
                  aliases, so it misses only a callback that an alias hides: a type alias declared \
                  in another file, or imported from one, is not resolved, because the rule reads \
-                 one file; nor is an alias that is not read above; and a callback passed as an \
-                 alias's type argument, such as `Hold<fn()>` with `type Hold<T> = Box<T>;`, is not \
-                 seen.",
+                 one file; nor is an alias that is not read above; and the type arguments of a \
+                 path that gives more or fewer types than its alias has type parameters, as a \
+                 const argument written as a path does, are not bound.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {

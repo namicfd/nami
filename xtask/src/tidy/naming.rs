@@ -11,7 +11,8 @@
 //! (ADR-20261204-1501, point 4).
 //!
 //! The walk goes through `syn::visit` under the tooling exception that [`super::rust_source`]
-//! states.
+//! states. `callbacks-last` reads a parameter's type through the file's type aliases, which
+//! [`tokens::AliasFinder`] collects, in a bounded loop ([`is_callback`]).
 
 use std::mem;
 use std::path::Path;
@@ -355,7 +356,7 @@ impl NameFinder<'_> {
             "only a trait's method has parameter names that the trait dictates"
         );
         self.declare(&signature.ident, NameKind::Function, name_chooser);
-        let mut generics = tokens::generic_parameters(&signature.generics);
+        let mut generics = generic_parameters(&signature.generics);
         generics.extend(self.impl_generics.iter().cloned());
         let mut parameters = Vec::new();
         let typed = signature.inputs.iter().filter_map(|input| {
@@ -371,12 +372,8 @@ impl NameFinder<'_> {
             self.declare_bindings(&parameter.pat, chooser);
             let label = parameter_label(&parameter.pat, index + 1);
             let line = line_of(parameter.pat.span());
-            let is_callback = tokens::is_callback(
-                &parameter.ty,
-                &generics,
-                self.module.as_deref(),
-                &self.aliases,
-            );
+            let is_callback =
+                is_callback(&parameter.ty, &generics, self.module.as_deref(), &self.aliases);
             parameters.push((label, line, is_callback));
         }
         if name_chooser != Chooser::Trait {
@@ -438,7 +435,7 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
         let block = impl_block_of(node, self);
         let outer = mem::replace(&mut self.impl_block, block);
         let outer_generics =
-            mem::replace(&mut self.impl_generics, tokens::generic_parameters(&node.generics));
+            mem::replace(&mut self.impl_generics, generic_parameters(&node.generics));
         for item in &node.items {
             self.visit_impl_item(item);
         }
@@ -529,7 +526,7 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
         self.declare(&node.ident, NameKind::Other, Chooser::Code);
         // A trait's methods may name its generic parameters, as an `impl` block's methods do.
         let outer_generics =
-            mem::replace(&mut self.impl_generics, tokens::generic_parameters(&node.generics));
+            mem::replace(&mut self.impl_generics, generic_parameters(&node.generics));
         visit::visit_item_trait(self, node);
         self.impl_generics = outer_generics;
     }
@@ -758,6 +755,248 @@ fn site_kind(site: tokens::Site) -> NameKind {
         tokens::Site::Field => NameKind::Field,
         tokens::Site::Other => NameKind::Other,
     }
+}
+
+/// The traits that make a parameter a callback for `callbacks-last`, by the last segment of
+/// their path.
+const CALLBACK_TRAITS: [&str; 3] = ["Fn", "FnMut", "FnOnce"];
+
+/// The types that hold a callback for a parameter, by the last segment of their path: a
+/// parameter of type `Option<fn()>` or `Arc<dyn Fn()>` is a callback.
+const CALLBACK_WRAPPER_TYPES: [&str; 4] = ["Arc", "Box", "Option", "Rc"];
+
+/// Upper bound on the wrappers (`&`, `(..)` and [`CALLBACK_WRAPPER_TYPES`]) peeled off a
+/// parameter's type, and the type aliases read through, on the way to the type that is tested
+/// as a callback, so that aliases that name each other end the walk.
+const CALLBACK_WRAPPERS_MAX: u32 = 8;
+
+/// True if `bounds` hold a callback trait: `Fn`, `FnMut` or `FnOnce`.
+fn has_callback_bound<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBound>) -> bool {
+    bounds.into_iter().any(|bound| {
+        let syn::TypeParamBound::Trait(traits) = bound else {
+            return false;
+        };
+        let last = traits.path.segments.last();
+        last.is_some_and(|segment| CALLBACK_TRAITS.iter().any(|name| segment.ident == name))
+    })
+}
+
+/// The type parameters of `generics`, a function's, an `impl` block's or a trait's, each with
+/// whether a callback trait bounds it inline, and as callbacks any single-name type that its
+/// `where` clause bounds with one, such as an `impl` block's parameter in a method's `where`
+/// clause.
+fn generic_parameters(generics: &syn::Generics) -> Vec<(Ident, bool)> {
+    let parameters = generics.type_params();
+    let mut found: Vec<(Ident, bool)> = parameters
+        .map(|parameter| (parameter.ident.clone(), has_callback_bound(&parameter.bounds)))
+        .collect();
+    let predicates = generics.where_clause.iter().flat_map(|clause| &clause.predicates);
+    for predicate in predicates {
+        if let syn::WherePredicate::Type(typed) = predicate
+            && let syn::Type::Path(bounded) = &typed.bounded_ty
+            && let Some(ident) = bounded.path.get_ident()
+            && has_callback_bound(&typed.bounds)
+        {
+            found.push((ident.clone(), true));
+        }
+    }
+    found
+}
+
+/// True if `written`, a parameter's type in `module`, is a callback: a function pointer, an
+/// `impl` or `dyn` callback trait, or one of the type parameters `generics` that a callback
+/// trait bounds, behind references, parentheses and [`CALLBACK_WRAPPER_TYPES`], and through
+/// the file's type `aliases` ([`alias_of`]), fewer than [`CALLBACK_WRAPPERS_MAX`] wrappers,
+/// aliases and type arguments on the way to the type tested. A type parameter shadows an alias,
+/// or a module, of its name, so a path that starts at one, such as `T` or `T::Out`, names no
+/// alias: one of `generics`, in the parameter's type, or one of the alias's own, in an alias's
+/// type, which names no parameter of the function. An alias's type parameter stands for the
+/// type argument that the path naming the alias binds to it ([`alias_arguments`]), read where
+/// that path is written, so `Hold<fn()>` with `type Hold<T> = Box<T>;` is a callback; one
+/// that no argument binds is no callback. A module of `None`, as inside a block, whose own
+/// items may shadow an alias, reads no alias.
+fn is_callback<'ast>(
+    written: &'ast syn::Type,
+    generics: &[(Ident, bool)],
+    module: Option<&[String]>,
+    aliases: &tokens::Aliases<'ast>,
+) -> bool {
+    let names = generics.iter().map(|(name, _)| name.to_string()).collect();
+    let written_in = module.map(<[String]>::to_vec);
+    let start = CallbackReading { module: written_in, generics, parameters: names, bound: vec![] };
+    // Each alias read through adds a reading, so they number at most one more than the steps.
+    let (mut current, mut readings, mut index) = (written, vec![start], 0);
+    for _ in 0..CALLBACK_WRAPPERS_MAX {
+        assert!(index < readings.len(), "the type read is written in one of the readings");
+        let reading = readings.get(index).expect("the reading's index is in bounds");
+        if let Some((argument, outer)) = bound_argument(current, reading) {
+            assert!(outer < index, "an argument is written in a reading before its alias's");
+            (current, index) = (argument, outer);
+            continue;
+        }
+        // A path that starts at a type parameter, such as `T` or `T::Out`, names no alias.
+        let names_parameter = |segment: &syn::PathSegment| {
+            reading.parameters.iter().any(|name| segment.ident == name)
+        };
+        let is_parameter = matches!(current, syn::Type::Path(path) if path.qself.is_none()
+            && path.path.segments.first().is_some_and(names_parameter));
+        if let Some(inner) = unwrapped(current) {
+            current = inner;
+        } else if is_callback_type(current, reading.generics) {
+            return true;
+        } else if let Some(alias) = reading
+            .module
+            .as_deref()
+            .filter(|_| !is_parameter)
+            .and_then(|inside| alias_of(current, inside, aliases))
+        {
+            assert!(alias.module.len() <= aliases.deepest, "an alias lies in one of the modules");
+            let next = CallbackReading {
+                module: Some(alias.module.clone()),
+                generics: &[],
+                parameters: alias.parameters.clone(),
+                bound: alias_arguments(current, alias, index),
+            };
+            readings.push(next);
+            (current, index) = (alias.aliased, readings.len() - 1);
+        } else {
+            return false;
+        }
+    }
+    false
+}
+
+/// A type that [`is_callback`] reads, from a parameter's type or an alias's: where its paths
+/// start, what makes a name in it a callback, and what its alias's type parameters stand for.
+struct CallbackReading<'ast, 'generics> {
+    /// The module that its paths start from, or `None` inside a block, which reads no alias.
+    module: Option<Vec<String>>,
+    /// The function's generic parameters, each with whether a callback trait bounds it, for
+    /// the parameter's type; none for an alias's type.
+    generics: &'generics [(Ident, bool)],
+    /// The names of the type parameters that it may name: the function's, or the alias's own.
+    parameters: Vec<String>,
+    /// The type argument bound to each of the alias's type parameters by the path that named
+    /// the alias, with the index of the reading that the path is written in.
+    bound: Vec<(String, &'ast syn::Type, usize)>,
+}
+
+/// The type argument that `written`, a bare name, stands for in `reading`, with the index of the
+/// reading that it is written in, if the path that named `reading`'s alias bound one to it.
+fn bound_argument<'ast>(
+    written: &syn::Type,
+    reading: &CallbackReading<'ast, '_>,
+) -> Option<(&'ast syn::Type, usize)> {
+    let syn::Type::Path(path) = written else {
+        return None;
+    };
+    let name = path.qself.is_none().then(|| path.path.get_ident()).flatten()?;
+    assert!(
+        reading.bound.iter().all(|(parameter, _, _)| reading.parameters.contains(parameter)),
+        "an argument is bound only to a type parameter of the alias"
+    );
+    let (_, argument, outer) = reading.bound.iter().find(|(parameter, _, _)| name == parameter)?;
+    Some((*argument, *outer))
+}
+
+/// The type arguments that `named`, a path to `alias` written in the reading at index `outer`,
+/// binds to the alias's type parameters, in order, each with `outer`. None unless it gives as
+/// many type arguments as the alias has type parameters, since a const argument written as a
+/// path parses as a type and would shift the rest.
+fn alias_arguments<'ast>(
+    named: &'ast syn::Type,
+    alias: &tokens::Alias<'ast>,
+    outer: usize,
+) -> Vec<(String, &'ast syn::Type, usize)> {
+    let syn::Type::Path(path) = named else {
+        return Vec::new();
+    };
+    let last = path.path.segments.last().map(|segment| &segment.arguments);
+    let Some(syn::PathArguments::AngleBracketed(angle)) = last else {
+        return Vec::new();
+    };
+    let types: Vec<&'ast syn::Type> = angle
+        .args
+        .iter()
+        .filter_map(|argument| {
+            if let syn::GenericArgument::Type(bound) = argument { Some(bound) } else { None }
+        })
+        .collect();
+    if types.len() != alias.parameters.len() {
+        return Vec::new();
+    }
+    let bound: Vec<_> = alias
+        .parameters
+        .iter()
+        .cloned()
+        .zip(types)
+        .map(|(name, bound)| (name, bound, outer))
+        .collect();
+    assert_eq!(bound.len(), alias.parameters.len(), "every type parameter is bound");
+    bound
+}
+
+/// The type that `written` wraps, if it is a reference, a parenthesized type or one of
+/// [`CALLBACK_WRAPPER_TYPES`] with a type argument.
+fn unwrapped(written: &syn::Type) -> Option<&syn::Type> {
+    if let syn::Type::Reference(reference) = written {
+        Some(&reference.elem)
+    } else if let syn::Type::Paren(inner) = written {
+        Some(&inner.elem)
+    } else if let syn::Type::Path(path) = written {
+        let last = path.path.segments.last();
+        let segment = last.filter(|segment| {
+            CALLBACK_WRAPPER_TYPES.iter().any(|wrapper| segment.ident == wrapper)
+        })?;
+        let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
+            return None;
+        };
+        arguments.args.iter().find_map(|argument| {
+            if let syn::GenericArgument::Type(inner) = argument { Some(inner) } else { None }
+        })
+    } else {
+        None
+    }
+}
+
+/// True if `written`, unwrapped, is a callback: a function pointer, an `impl` or `dyn` callback
+/// trait, or one of the generic parameters `generics`.
+fn is_callback_type(written: &syn::Type, generics: &[(Ident, bool)]) -> bool {
+    if let syn::Type::ImplTrait(implemented) = written {
+        has_callback_bound(&implemented.bounds)
+    } else if let syn::Type::TraitObject(object) = written {
+        has_callback_bound(&object.bounds)
+    } else if let syn::Type::Path(path) = written {
+        let is_bound = |ident: &Ident| generics.contains(&(ident.clone(), true));
+        path.path.get_ident().is_some_and(is_bound)
+    } else {
+        matches!(written, syn::Type::FnPtr(_))
+    }
+}
+
+/// The alias of the file that `named`, a path written in `module`, names: read as Rust reads a
+/// path ([`tokens::within`]), so that `Visit` names the module's own alias, and `m::Visit`,
+/// `self::Visit` and `super::Visit` the alias at that path, but only where nothing else can
+/// take its name ([`tokens::Aliases::exact`]). `None` for any other type, for a path with a leading
+/// `::`, which leaves the crate, and for a `crate::` path, since the file may not be the
+/// crate's root.
+fn alias_of<'map, 'ast>(
+    named: &syn::Type,
+    module: &[String],
+    aliases: &'map tokens::Aliases<'ast>,
+) -> Option<&'map tokens::Alias<'ast>> {
+    let syn::Type::Path(path) = named else {
+        return None;
+    };
+    if path.qself.is_some() || path.path.leading_colon.is_some() {
+        return None;
+    }
+    let segments: Vec<String> =
+        path.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+    if segments.first().is_some_and(|first| first == "crate") {
+        return None;
+    }
+    aliases.exact(module, &tokens::within(module, &segments)?)
 }
 
 #[cfg(test)]
