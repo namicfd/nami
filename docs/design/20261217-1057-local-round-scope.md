@@ -41,7 +41,8 @@ PR gets at most two local rounds, after which open disagreements go to the code 
    (`git diff <merge base>...H`) also changes. When P is not an ancestor of H (a force-push or
    a rebase), round 2 is a full review. A run on the head of the latest round, for example to
    pick up a code owner's reply, is no round unless it is a `full` run (point 5): it judges
-   only the open threads, as step 6 of the skill does, and posts nothing.
+   only the open threads, as step 6 of the skill does, and posts nothing. After two rounds it
+   also asks the code owner to settle the threads that stay open, as point 4 says.
 4. **After two rounds, no reviewer runs.** A later run judges only the open threads of the
    bot's on H, as step 6 of the skill does: it resolves the ones H fixes or that are settled,
    posts nothing new, and when threads stay open it asks the code owner to review the PR

@@ -72,7 +72,7 @@ A PR gets at most two local rounds (ADR-20261217-1057). A round is a review by `
 GH_TOKEN=$(cargo run -q --locked -p agent-token) gh api --paginate 'repos/namicfd/nami/pulls/<n>/reviews?per_page=100' --jq '.[] | select(.user.login == "nami-agent[bot]" and (.body | startswith("**Local review**"))) | .commit_id'
 ```
 
-- **The last line is `<headRefOid>`, and the run is not `full`: no round.** The skill runs again on the head of the latest round, for example to pick up a code owner's reply. Run no reviewer and post no review: do step 6 only, on the head, then go to step 7. This holds whatever the count, and does not use up a round. A `full` run (below) is a full review even then.
+- **The last line is `<headRefOid>`, and the run is not `full`: no round.** The skill runs again on the head of the latest round, for example to pick up a code owner's reply. Run no reviewer and post no review: do step 6 only, on the head. With two lines or more, then also ask the code owner to settle the threads that stay open, as the cap (below) says. Say in the report which threads you resolved and which stay open, then go to step 7. This holds whatever the count, and does not use up a round. A `full` run (below) is a full review even then.
 - **No line: round 1, a full review** of the PR's diff against its merge base with `main`, as always.
 - **One line: round 2.** Its head is P. Check it in the worktree, each command on its own:
 
@@ -89,7 +89,7 @@ GH_TOKEN=$(cargo run -q --locked -p agent-token) gh api --paginate 'repos/namicf
   ```
 
   The third prints `<B>`, the PR's merge base with `main`. When the first succeeds, round 2 reviews `git -C "<wt>" diff <P> <headRefOid>`, plus round 1's open threads (step 6), and code elsewhere that the change breaks: tell both reviewers so (step 3). When `git -C "<wt>" merge-base --is-ancestor <B> <P>` fails, `main` was merged in since P: tell them to judge only the lines that the PR's own diff also changes. When the first command fails (P is not in the history, or not an ancestor: a force-push or a rebase), round 2 is a full review.
-- **Two lines or more: the cap.** Run no reviewer and post no review. Do step 6 only, on the head: resolve the threads it fixes or that are settled, and leave the rest open. When threads stay open, ask the code owner (the login in `.github/CODEOWNERS` on `main`) to settle them, with `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer <login>`, and say in the report which threads are open. Then go to step 7. The author marks the PR ready; the open threads still block the merge until a fix or the code owner settles them.
+- **Two lines or more: the cap.** Run no reviewer and post no review. Do step 6 only, on the head: resolve the threads it fixes or that are settled, and leave the rest open. When threads stay open, ask the code owner (the login in `.github/CODEOWNERS` on `main`) to settle them, with `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer <login>`, and say in the report which threads you resolved and which stay open. Then go to step 7. The author marks the PR ready; the open threads still block the merge until a fix or the code owner settles them.
 - **`/review-pr <n> full`** is a full review whatever the count, for a PR that the CI review gave no verdict on twice, or when the maintainer asks for a second opinion. It posts a round like the others.
 
 Blocking findings block in every round, and the CI review is unchanged: its first verdict is a full review of the PR (ADR-20261202-0631).
