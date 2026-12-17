@@ -46,9 +46,9 @@ type. Those calls end in core's formatting code and close no cycle in nami.
 
 ## Enforcement
 
-- Points 1 to 4: the dylint lint `nami_generated_indirection` (`lints/src/generated_indirection.rs`)
-  at `Deny`, with its UI cases `lints/ui/generated_indirection.rs` and
-  `lints/ui/generated_indirection_test.rs`. It reads the HIR after expansion and reports each
+- Points 1 to 4: the dylint lint `nami_generated_indirection`
+  (`lints/src/generated_indirection.rs`) at `Deny`, with its UI cases
+  `lints/ui/generated_indirection.rs` and `lints/ui/generated_indirection_test.rs`. It reads the HIR after expansion and reports each
   `dyn` type and function pointer type whose span comes from a macro's expansion, at the macro's
   call. `just dylint` and `bazel/check.sh` run it on the workspace, all targets, `taskui` left
   out as for every lint (ADR-20261203-0900).
@@ -57,7 +57,11 @@ type. Those calls end in core's formatting code and close no cycle in nami.
 ## Consequences
 
 - ADR-20261204-1111's first known limit of the rule itself, generated code, is closed but for
-  the exemptions of point 2 and the gaps below. The other two known limits stand.
+  the exemptions of point 2 and the gaps below. The second, an `fn` in a `macro_rules!` body
+  whose parameter list is a metavariable (`fn $args -> $ret`), is closed wherever such a macro
+  is called in a crate this lint checks, outside `#[cfg(test)]`: the `fn` comes from the
+  macro's body, so the expanded type is reported. The third, the count check of
+  `INDIRECTION_EXCEPTIONS`, stands.
 - **Known gaps:**
   - A type that a compiler desugaring writes, such as the lowering of `async`, is not a
     macro's expansion and is not reported.
@@ -65,6 +69,9 @@ type. Those calls end in core's formatting code and close no cycle in nami.
     derive that a nami macro writes is exempt like any other.
   - A function pointer that inference alone introduces, with no type written in the HIR, is not
     seen, here or by tidy.
+  - A proc macro that gives the tokens it writes the spans of its input (`quote_spanned!`,
+    `set_span`) leaves the type in the crate's own context, so neither this lint nor tidy sees
+    it. Of the crates the lint checks, none depends on a proc macro today (ADR-0001).
   - `apps/taskui` is not linted until the lints move to a newer nightly (ADR-20261203-0900).
 
 ## Alternatives considered
@@ -79,9 +86,11 @@ type. Those calls end in core's formatting code and close no cycle in nami.
 
 ## Evidence
 
-- On `main` at 7c96645 with the lint added, `bazel/check.sh` passes: nothing in the workspace is
+- On `main` at b36896f with the lint added, `bazel/check.sh` passes: nothing in the workspace is
   reported.
 - The UI case `lints/ui/generated_indirection.rs` reports a `dyn` field and a function pointer
-  `static` that a `macro_rules!` writes, and a function pointer cast in a macro's body, and
-  stays silent on a `dyn` passed as a macro's argument, a written function pointer field,
-  `#[derive(Debug)]` on six fields and `println!`.
+  `static` that a `macro_rules!` writes, a function pointer cast in a macro's body, an
+  `fn $arguments -> $result` alias and a local `macro_rules! format_args` that writes a
+  function pointer, and stays silent on a `dyn` passed as a macro's argument, a written
+  function pointer field, `#[derive(Debug)]` on six fields and `println!`. No UI case
+  compiles a crate named `xtask`: the ratchet compiles UI cases only with `--test`.
