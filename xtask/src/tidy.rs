@@ -36,6 +36,7 @@ mod style_guide;
 mod text;
 mod tokens;
 pub(crate) mod unmutated;
+mod use_tree;
 mod workspace;
 
 use std::path::{Path, PathBuf};
@@ -94,7 +95,7 @@ const ROOT_LOCAL_FILES: [&str; 2] = [".git", ".bazelrc.local"];
 const FOLDER_SETTINGS: &str = ".DS_Store";
 
 /// The files that may have the executable bit (`executable`): the scripts that are run directly.
-const EXECUTABLES: [&str; 11] = [
+const EXECUTABLES: [&str; 12] = [
     "bazel/bazel.sh",
     "bazel/check-full.sh",
     "bazel/check.sh",
@@ -104,6 +105,7 @@ const EXECUTABLES: [&str; 11] = [
     "bazel/measure.sh",
     "bazel/ratchet.sh",
     "bazel/sweep.sh",
+    "bazel/test_integrity.sh",
     "bazel/workspace_status.sh",
     "bazel/xtask_test.sh",
 ];
@@ -638,9 +640,11 @@ fn check_file(
             let apps = app_crates(root)?;
             report.violations = manifest::check_manifest(relative, text, &crates, &apps);
             report.violations.extend(manifest::check_target_tables(relative, text));
+            report.violations.extend(manifest::check_features(relative, text));
         }
         FileKind::PackageManifest => {
             report.violations = manifest::check_target_tables(relative, text);
+            report.violations.extend(manifest::check_features(relative, text));
         }
         FileKind::WorkspaceManifest => {
             report.violations = manifest::check_workspace_manifest(relative, text);

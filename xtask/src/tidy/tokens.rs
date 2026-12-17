@@ -31,9 +31,10 @@
 //! [`passed_names`] reads tokens flat: a group is its opening delimiter, its tokens and a
 //! closing marker, so that every walk is a loop over a slice, without recursion.
 //!
-//! Known limits of [`passed_names`]: a macro defined in another file, or after the call, or
-//! called through a path (`self::m!`), is not read; nor is an arm whose matcher nests a
-//! repetition in a repetition, after which no later arm is tried. A fragment other than
+//! Known limits of [`passed_names`]: a macro
+//! defined in another file, or after the call, or called through a path (`self::m!`), is not
+//! read; nor is an arm whose matcher nests a repetition in a repetition, after which no later
+//! arm is tried. A fragment other than
 //! `ident`, `tt`, `lifetime`, `literal`, `vis` and `block` is read up to the token that the
 //! matcher's next literal names, never the `>` of `->`, or to its group's end if a group or another
 //! fragment comes next, so a call that matches the arm only otherwise reads nothing. A `ty`, `path`
@@ -46,6 +47,15 @@
 //! declares a name with `$name` only at the sites that [`site_at`] lists; any other, such as a
 //! closure parameter, a `match` binding, a larger pattern, a type or lifetime generic
 //! parameter or a `use` rename, is not read.
+//!
+//! For a macro whose body declares a name with a `$name` ([`declares_passed_names`]), the
+//! naming rules report a call that matches no arm, as tidy reads the arms ([`arms_match`]): a
+//! nested repetition, a fragment read short or a repeat not given back is reported when it
+//! leaves no arm to match. They also report an item that lets the macro be called from another
+//! file or through a path, the only ways to call it before its definition. The limits they do
+//! not report are listed in the naming rules' module doc: a call matched to another arm than
+//! the one rustc expands, a fragment that binds no name, a site that [`site_at`] does not list,
+//! and a macro from outside the workspace.
 //!
 //! `host-program` reads the string literals of a file, and a script among them by its command
 //! words ([`host_programs`]). Known limits: it reads only the first command of each script line,
@@ -70,8 +80,9 @@ use super::Violation;
 /// Upper bound on the rounds of these walks, so that each ends. In [`sequences`], one round
 /// reads the stream, one each token group in it, and one finds none left. In the
 /// `visit_item_use` of [`AliasFinder`] and of [`Dictation`], a round reads one part of a `use`
-/// item's tree; in [`unrolled_repetitions`], a token, a repetition or the end of a group.
-const TOKEN_GROUPS_MAX: u32 = 4_000_000;
+/// item's tree, as in [`super::use_tree::use_names`]; in [`unrolled_repetitions`], a token, a
+/// repetition or the end of a group.
+pub(super) const TOKEN_GROUPS_MAX: u32 = 4_000_000;
 
 /// Every token sequence in `stream`: the stream itself and the content of every group inside
 /// it, at any depth. Tokens that are neighbours in the source are neighbours in one sequence.
@@ -1798,7 +1809,7 @@ impl<'ast> Visit<'ast> for AliasFinder<'ast> {
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         // A path with a leading `::` leaves the crate: it leads nowhere, but takes its name.
         let leaves = node.leading_colon.is_some();
-        for (local, target) in use_names(&node.tree) {
+        for (local, target) in super::use_tree::use_names(&node.tree) {
             let module = self.module.clone();
             self.aliases.globbed |= local.is_none();
             self.aliases.used.extend(local.clone());
@@ -1881,43 +1892,6 @@ impl AliasFinder<'_> {
         assert!(!path.is_empty(), "an item has a name");
         _ = self.aliases.items.insert(path);
     }
-}
-
-/// Each name that the `use` tree `tree` brings in, by name or rename, or `None` for a glob,
-/// with the path that it names as written: of the item, or of the module for a glob.
-pub(super) fn use_names(tree: &syn::UseTree) -> Vec<(Option<String>, Vec<String>)> {
-    let mut found = Vec::new();
-    let mut pending = vec![(Vec::new(), tree)];
-    // Each tree pushed is a part of the item's tree, which has fewer parts than tokens.
-    for _ in 0..TOKEN_GROUPS_MAX {
-        let Some((prefix, part)) = pending.pop() else {
-            break;
-        };
-        let (local, target) = match part {
-            syn::UseTree::Path(step) => {
-                let inner = [prefix, vec![step.ident.to_string()]].concat();
-                pending.push((inner, &*step.tree));
-                continue;
-            }
-            syn::UseTree::Group(group) => {
-                pending.extend(group.items.iter().map(|item| (prefix.clone(), item)));
-                continue;
-            }
-            syn::UseTree::Name(name) if name.ident == "self" => (prefix.last().cloned(), prefix),
-            syn::UseTree::Name(name) => {
-                let named = name.ident.to_string();
-                (Some(named.clone()), [prefix, vec![named]].concat())
-            }
-            syn::UseTree::Rename(renamed) => {
-                let target = [prefix, vec![renamed.ident.to_string()]].concat();
-                (Some(renamed.rename.to_string()), target)
-            }
-            syn::UseTree::Glob(_) => (None, prefix),
-        };
-        found.push((local, target));
-    }
-    assert!(pending.is_empty(), "every part of a `use` item is read");
-    found
 }
 
 impl<'ast> Aliases<'ast> {
@@ -3178,6 +3152,47 @@ pub(super) fn passed_names(arms: &[ArrowArm], call: &TokenStream) -> Option<Vec<
         return Some(names);
     }
     Some(Vec::new())
+}
+
+/// Whether [`passed_names`] reads `call` against `arms`: an arm matches all of it before any
+/// arm whose matcher is no group, holds a repetition in a repetition or is too large to read.
+/// `None` if the call has too many tokens to read.
+pub(super) fn arms_match(arms: &[ArrowArm], call: &TokenStream) -> Option<bool> {
+    let call_tokens = flatten(call)?;
+    let opened = call_tokens.iter().filter(|flat| matches!(flat, Flat::Open(_))).count();
+    let closed = call_tokens.iter().filter(|flat| matches!(flat, Flat::Close)).count();
+    assert_eq!(opened, closed, "every group of the call, read flat, closes");
+    for arm in arms {
+        let last_group = arm.matcher.clone().into_iter().fold(None, |last, token| match token {
+            TokenTree::Group(group) => Some(group),
+            TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => last,
+        });
+        let Some(group) = last_group else {
+            return Some(false);
+        };
+        let Some(parts) = flatten(&group.stream()).and_then(|flat| matcher_parts(&flat)) else {
+            return Some(false);
+        };
+        if let Some(bindings) = match_matcher(&parts, &call_tokens) {
+            assert!(bindings.len() <= call_tokens.len(), "each binding takes a token of the call");
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Whether the body of an arm of `arms` declares a name with a `$name` ([`declaring_sites`]),
+/// so that a call can pass it a name to declare; `None` if a body is too large to read.
+pub(super) fn declares_passed_names(arms: &[ArrowArm]) -> Option<bool> {
+    for arm in arms {
+        let body = flatten(&arm.body)?;
+        let sites = declaring_sites(&body);
+        assert!(sites.len() <= body.len(), "each site is a token of the body");
+        if !sites.is_empty() {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 /// `tokens` read flat, or `None` when that takes [`MACRO_TOKENS_MAX`] steps or more. Walks the

@@ -782,8 +782,6 @@ impl Reviews for GhReviews {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::fs;
-    use std::fs::Permissions;
 
     use super::{
         AUTHOR_APP, Actor, Gate, GhReviews, Pull, REVIEWER_APP, Review, Reviews, THREADS_PER_PAGE,
@@ -1300,11 +1298,8 @@ esac
     // is an error, never an empty list.
     #[test]
     fn gh_answers_are_read() {
-        use std::os::unix::fs::PermissionsExt;
         let scratch = Scratch::new("ratchet-fake-gh");
-        scratch.write("gh", FAKE_GH);
-        let program = scratch.root().join("gh");
-        fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
+        let program = scratch.write_program("gh", FAKE_GH);
         let github = GhReviews::using(scratch.root(), &program);
         let pull = github.pull(7).unwrap();
         assert_eq!((pull.head.len(), pull.author), (40, Actor::app(AUTHOR_APP)));

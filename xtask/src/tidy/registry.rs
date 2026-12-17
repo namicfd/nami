@@ -116,7 +116,12 @@ pub const RULES: &[Rule] = &[
                  follows in the matcher, or an `expr` that holds the next literal of the \
                  matcher in a turbofish or a closure's parameters (a `ty`, `path` or `pat` \
                  reads past it inside `<` .. `>`), or a repetition of literal tokens before \
-                 the same literal (`$(a)* a`), since a repetition gives no repeat back. An \
+                 the same literal (`$(a)* a`), since a repetition gives no repeat back. For a \
+                 macro whose body declares a name with a `$name`, such a call is reported, \
+                 unless it is inside a `macro_rules!` body, which is read rewritten, \
+                 and so are `#[macro_export]` on the macro, a `use` of it, and a module in \
+                 another file after it, which let it be called from another file or through \
+                 a path; so is `#[macro_use]` on a module in another file. An \
                  acronym in \
                  capitals before an \
                  abbreviation stays one segment (`IOCtx`), which `upper_case_acronyms` reports \
@@ -412,6 +417,32 @@ pub const RULES: &[Rule] = &[
                  variables and the cargo configuration outside the checkout. `cargo deny` \
                  rejects a git override but not a path override.",
         reference: "ADR-0001",
+    },
+    Rule {
+        identifier: "cargo-feature",
+        kind: RuleKind::Source,
+        summary: "No package manifest but the lints' and those below `bazel/` declares a \
+                  feature: no `[features]` table and no `optional` dependency, since no gate \
+                  builds every feature.",
+        detail: "Reads the manifests that `cargo-target-table` reads. Reports a header or a \
+                 root-table key whose first segment is `features`, and a key named `optional` \
+                 at any depth, in a header, a dotted key or an inline table, a multi-line one \
+                 included, since an optional dependency is a feature too. No gate builds \
+                 every feature: `cargo_package` passes rustc none, and the cargo path \
+                 (`cargo xtask dylint`, clippy, the tests) builds only a crate's default \
+                 ones, so the dylint lints, clippy and the tests would see the code behind a \
+                 feature on one gate only, or on none. The rule has no exception: a crate \
+                 that needs a feature, such as `fabric` with `infiniband`, which CI and the \
+                 tests build without (ADR-0040, point 4), needs this rule changed first, and the \
+                 code owner decides: an exception narrows the rule, a loosening that needs a \
+                 policy ADR (ADR-0022, point 8), and gates that build the feature change \
+                 `bazel/`, a protected path. Also reported: a dependency named `optional`, and a \
+                 comment that reads like `a, optional = 1` on a line inside a multi-line array \
+                 or inline table, where a comment is read as keys. Not seen: a key spelled \
+                 with an escape, and a key on a line that starts inside a multi-line string, \
+                 after the string's end (`\"\"\", optional = true }`): such a line is read as \
+                 text.",
+        reference: "ADR-20261204-1031",
     },
     Rule {
         identifier: "cargo-locked",

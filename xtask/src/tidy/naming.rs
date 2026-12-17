@@ -6,8 +6,18 @@
 //! and not reported, since reporting it would fire on ordinary macros. A call of a
 //! `macro_rules!` macro defined before it in the file declares the names that it passes to the
 //! body to declare (`make_fn!(tmp)` with `fn $name() {}`), read by [`super::tokens::passed_names`].
-//! Known limit: a call of a macro defined elsewhere, and the other limits in that module's doc,
-//! pass no names, so `abbreviation` and `qualifier-last` read them as uses
+//! A call of a macro defined elsewhere, and the other limits in that module's doc, pass no
+//! names. For a macro whose body declares a name with a `$name`, `abbreviation` reports them
+//! instead of reading the names as uses: a call that matches none of the arms as tidy reads
+//! them, and `#[macro_export]`, a `use` of the macro, or a module in another file, after the
+//! macro or under `#[macro_use]` (either attribute also through `cfg_attr`), any of which lets it
+//! be called from another file or through a path. A call inside a `macro_rules!` arm body is
+//! read from the body rewritten as plain Rust, as a recursive `m!($($rest)*)` is read as
+//! `m!(rest)`, so a call there that matches no arm is not reported. Known limits, not reported: a
+//! call that tidy matches to another arm than the one rustc expands is read by that arm; a matched
+//! call whose fragment holds more than one identifier (`mut tmp` for a `$name:pat`) binds no name;
+//! a `$name` at a site that [`super::tokens`]'s `site_at` does not list declares none; and a call
+//! of a macro from outside the workspace, whose body tidy does not see, passes no names
 //! (ADR-20261204-1501, point 4).
 //!
 //! The walk goes through `syn::visit` under the tooling exception that [`super::rust_source`]
@@ -32,7 +42,7 @@ use syn::token::{Comma, If};
 use syn::visit::{self, Visit};
 use syn::{Block, Expr, Signature};
 
-use super::rust_source::{BindingCollector, has_attribute, line_of};
+use super::rust_source::{BindingCollector, conditionally_applied, has_attribute, line_of};
 use super::tokens::{
     self, ArrowArm, MACRO_TOKENS_MAX, arrow_arms, match_arms, visibility_fragments,
     without_metavariables,
@@ -142,6 +152,7 @@ pub(super) fn naming(path: &Path, scope: Scope, file: &syn::File) -> Vec<Violati
         );
         violations.push(Violation::new(path, *line, "abbreviation", message));
     }
+    violations.extend(unread_violations(path, &finder.unread));
     for name in &finder.names {
         let line = line_of(name.ident.span());
         if let Some(message) = abbreviation_message(name) {
@@ -180,6 +191,9 @@ fn walked<'file>(
         impl_generics: Vec::new(),
         oversized: Vec::new(),
         macros: Vec::new(),
+        declaring: Vec::new(),
+        unread: Vec::new(),
+        definition_depth: 0,
         dictation: tokens::Dictation::of_file(file),
     };
     finder.visit_file(file);
@@ -402,7 +416,7 @@ impl Uses {
 impl<'ast> Visit<'ast> for Uses {
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
         let followed = node.leading_colon.is_none() && !tokens::is_gated(&node.attrs);
-        for (local, target) in tokens::use_names(&node.tree) {
+        for (local, target) in super::use_tree::use_names(&node.tree) {
             let can_follow = followed && local.is_some();
             let module = self.module.clone();
             self.names.push(UseName { module, local, target, followed: can_follow });
@@ -422,6 +436,48 @@ impl<'ast> Visit<'ast> for Uses {
     fn visit_block(&mut self, _block: &'ast Block) {
         // A `use` inside a body is local to it, and a signature outside it is not read there.
     }
+}
+
+/// Why the naming rules do not read the names that a call passes to a `macro_rules!` macro
+/// whose body declares a name with a `$name`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unread {
+    /// The call matches none of the arms as tidy reads them ([`tokens::arms_match`]).
+    Unmatched,
+    /// The item lets a macro be called from another file or through a path: `#[macro_export]`,
+    /// a `use` of it, or a module in another file, after it or under `#[macro_use]`.
+    Escapes,
+}
+
+/// The `abbreviation` reports at `unread`, the lines where the naming rules do not read the
+/// names that a call passes to a macro, so that it fails instead of passing them quietly.
+fn unread_violations(path: &Path, unread: &[(u32, Unread)]) -> Vec<Violation> {
+    let violations: Vec<Violation> = unread
+        .iter()
+        .map(|(line, why)| {
+            let reason = match why {
+                Unread::Unmatched => {
+                    "this call matches none of the arms of its `macro_rules!` macro as tidy \
+                     reads them, so the naming rules cannot read the names that it passes for \
+                     the macro's body to declare; write the matcher so that tidy reads it: no \
+                     repetition inside a repetition, a literal after a fragment such as `ty`, a \
+                     `tt` for an `expr` that holds the literal after it, and no repetition of \
+                     the literal that follows it"
+                }
+                Unread::Escapes => {
+                    "this lets a `macro_rules!` macro be called from another file or through a \
+                     path, where the naming rules do not read the names that a call passes for \
+                     its body to declare; keep a macro whose body declares a `$name` in its \
+                     file, with no `#[macro_export]`, `use` of it, `#[macro_use]` module or \
+                     module in another file after it"
+                }
+            };
+            let message = format!("{reason} (TIGER_STYLE.md, Naming)");
+            Violation::new(path, *line, "abbreviation", message)
+        })
+        .collect();
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
+    violations
 }
 
 /// The `abbreviation` message for `name`, if a segment of it is a forbidden abbreviation and
@@ -562,6 +618,17 @@ struct NameFinder<'file> {
     oversized: Vec<u32>,
     /// The `macro_rules!` macros defined so far, whose calls may pass names to declare.
     macros: Vec<tokens::Definition>,
+    /// The names of the macros of [`Self::macros`] whose bodies declare a name with a `$name`
+    /// ([`tokens::declares_passed_names`]).
+    declaring: Vec<String>,
+    /// The lines where the names that a call passes to such a macro go unread, each with why:
+    /// a call that tidy's reading of the arms does not match, or an item that lets a macro be
+    /// called outside its file or through a path ([`Unread`]).
+    unread: Vec<(u32, Unread)>,
+    /// How many `macro_rules!` arm bodies the walk is inside. A call there is read from the
+    /// body rewritten as plain Rust ([`without_metavariables`]), not from the tokens that rustc
+    /// matches, so it is never reported as [`Unread::Unmatched`].
+    definition_depth: u32,
     /// What the file shows of the traits that its `impl` blocks name.
     dictation: tokens::Dictation,
 }
@@ -807,6 +874,12 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
 
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
         self.declare(&node.ident, NameKind::Other, Chooser::Code);
+        // A module in another file sees the macros defined before it, and `#[macro_use]` lets
+        // the file's macros be called after it here.
+        let elsewhere = node.content.is_none();
+        if elsewhere && (!self.declaring.is_empty() || applies(&node.attrs, "macro_use")) {
+            self.unread.push((line_of(node.ident.span()), Unread::Escapes));
+        }
         let name = node.ident.to_string();
         self.module.iter_mut().for_each(|module| module.push(name.clone()));
         visit::visit_item_mod(self, node);
@@ -829,7 +902,13 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
         visit::visit_const_param(self, node);
     }
 
+    fn visit_use_name(&mut self, node: &'ast syn::UseName) {
+        self.note_macro_use(&node.ident);
+        visit::visit_use_name(self, node);
+    }
+
     fn visit_use_rename(&mut self, node: &'ast syn::UseRename) {
+        self.note_macro_use(&node.ident);
         self.declare(&node.rename, NameKind::Other, Chooser::Code);
         visit::visit_use_rename(self, node);
     }
@@ -839,6 +918,7 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
             self.declare(ident, NameKind::Other, Chooser::Code);
             if node.mac.path.is_ident("macro_rules") {
                 let arms = arrow_arms(&node.mac.tokens);
+                self.note_declaring(ident, &arms, &node.attrs);
                 let definition = tokens::Definition { name: ident.to_string(), arms };
                 self.macros.push(definition);
             }
@@ -914,9 +994,12 @@ impl NameFinder<'_> {
         let outer_module = self.module.take();
         let is_definition = node.path.is_ident("macro_rules");
         if is_definition || !self.visit_tokens(node.tokens.clone()) {
+            let depth = self.definition_depth;
+            self.definition_depth += u32::from(is_definition);
             for arm in arrow_arms(&node.tokens) {
                 self.visit_macro_arm(arm, line_of(node.path.span()));
             }
+            self.definition_depth = depth;
         }
         if !is_definition {
             self.visit_passed_names(node);
@@ -935,14 +1018,45 @@ impl NameFinder<'_> {
         let Some(definition) = defined else {
             return;
         };
+        let matched = tokens::arms_match(&definition.arms, &node.tokens);
+        let declaring = self.declaring.contains(&definition.name);
         match tokens::passed_names(&definition.arms, &node.tokens) {
             Some(names) => {
                 for (ident, site) in &names {
                     self.declare(ident, site_kind(*site), Chooser::Code);
                 }
+                let unmatched = matched == Some(false);
+                assert!(!unmatched || names.is_empty(), "a call that matches no arm passes none");
+                if declaring && unmatched && self.definition_depth == 0 {
+                    self.unread.push((line_of(node.path.span()), Unread::Unmatched));
+                }
             }
             None => self.oversized.push(line_of(node.path.span())),
         }
+    }
+
+    /// Records the `macro_rules!` macro `ident` as declaring if the body of one of its `arms`
+    /// declares a name with a `$name`, and its line if its `attributes` also export it
+    /// (`#[macro_export]`, also through `cfg_attr`).
+    fn note_declaring(&mut self, ident: &Ident, arms: &[ArrowArm], attributes: &[syn::Attribute]) {
+        if tokens::declares_passed_names(arms) != Some(true) {
+            return;
+        }
+        assert!(!arms.is_empty(), "a macro whose body declares a name has an arm");
+        self.declaring.push(ident.to_string());
+        if applies(attributes, "macro_export") {
+            self.unread.push((line_of(ident.span()), Unread::Escapes));
+        }
+    }
+
+    /// Records the line of a `use` of `ident` that names a macro whose body declares a name
+    /// with a `$name`: it lets the macro be called through a path, or from another file.
+    fn note_macro_use(&mut self, ident: &Ident) {
+        let macro_name = ident.to_string();
+        if self.declaring.contains(&macro_name) {
+            self.unread.push((line_of(ident.span()), Unread::Escapes));
+        }
+        assert!(self.declaring.len() <= self.macros.len(), "a declaring macro is defined");
     }
 
     /// Reads the names that `arm`'s body declares, as plain Rust ([`without_metavariables`]), or
@@ -1007,6 +1121,15 @@ impl NameFinder<'_> {
             }
         }
     }
+}
+
+/// Whether one of `attributes` is `name`, written alone or applied through `cfg_attr`, such as
+/// `macro_export` in `#[cfg_attr(feature = "a", macro_export)]`.
+fn applies(attributes: &[syn::Attribute], name: &str) -> bool {
+    let conditional = attributes.iter().flat_map(conditionally_applied);
+    let applied = conditional.filter(|meta| meta.path().is_ident(name)).count();
+    assert!(!name.contains(':'), "an attribute's name is one segment");
+    has_attribute(attributes, name) || applied > 0
 }
 
 /// The kind of a name that a macro body declares at `site`.
@@ -1570,6 +1693,81 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(tooling(&large), [("abbreviation", 2)], "a call too large to match");
         let messages = naming_messages(&large);
         assert!(messages[0].contains("this call of a macro has tokens, too large"), "{messages:?}");
+    }
+
+    // Goal: where the naming rules cannot read the names that a call passes to a macro whose
+    // body declares a `$name`, they report it instead of passing it: a call that tidy's
+    // reading of the arms does not match, and an item that lets the macro be called from
+    // another file or through a path. A macro whose body declares no `$name` passes no names,
+    // so neither is reported for it.
+    #[test]
+    fn naming_rules_report_names_passed_where_they_cannot_read_them() {
+        let tooling = |text: &str| naming_at("xtask/src/example.rs", text);
+        let none: [(&str, u32); 0] = [];
+        let unread = |line: u32| vec![("abbreviation", line)];
+        let make = "macro_rules! make { ($name:ident) => { fn $name() {} }; }\n";
+        let nested = "macro_rules! make { ($($($x:ident)*);*) => { $( $( fn $x() {} )* )* }; }\n";
+        assert_eq!(tooling(&format!("{nested}make!(tmp);")), unread(2), "a nested repetition");
+        let greedy = "macro_rules! make { ($(a)* a ; $name:ident) => { fn $name() {} }; }\n";
+        assert_eq!(tooling(&format!("{greedy}make!(a a ; tmp);")), unread(2), "a greedy repeat");
+        let grouped = "macro_rules! make { ($t:ty [$name:ident]) => { fn $name() {} }; }\n";
+        assert_eq!(tooling(&format!("{grouped}make!(u8 [tmp]);")), unread(2), "a group after `ty`");
+        assert_eq!(tooling(&format!("{make}make!(cell);")), none, "a matched call is read");
+        assert_eq!(tooling(&format!("{make}make!(a b);")), unread(2), "no arm matches");
+        let exported = format!("#[macro_export]\n{make}");
+        assert_eq!(tooling(&exported), unread(2), "`#[macro_export]`");
+        assert_eq!(tooling(&format!("{make}pub(crate) use make;")), unread(2), "a `use` of it");
+        assert_eq!(tooling(&format!("{make}use make as made;")), unread(2), "a renaming `use`");
+        assert_eq!(tooling(&format!("{make}mod child;")), unread(2), "a module in another file");
+        assert_eq!(tooling(&format!("mod child;\n{make}")), none, "a module before the macro");
+        assert_eq!(tooling(&format!("{make}mod child {{}}")), none, "an inline module");
+        assert_eq!(tooling("#[macro_use]\nmod child;"), unread(2), "`#[macro_use]` on a module");
+        let recursive = "macro_rules! constants { () => {}; ($name:ident = $value:expr; \
+                         $($rest:tt)*) => { const $name: u32 = $value; \
+                         constants!($($rest)*); }; }\nconstants!(LIMIT = 1; WIDTH = 2;);";
+        assert_eq!(tooling(recursive), none, "a recursive call in the macro's body");
+        let conditional = format!("#[cfg_attr(test, macro_export)]\n{make}");
+        assert_eq!(tooling(&conditional), unread(2), "`macro_export` through `cfg_attr`");
+        let used = "#[cfg_attr(test, cfg_attr(unix, macro_use))]\nmod child;";
+        assert_eq!(tooling(used), unread(2), "`macro_use` through nested `cfg_attr`s");
+        let show = "#[macro_export]\nmacro_rules! show { ($name:ident) => { f($name) }; }\n";
+        assert_eq!(
+            tooling(&format!("{show}show!(a b);\nuse show;\nmod child;")),
+            none,
+            "no `$name`"
+        );
+        let messages = naming_messages(&format!("{nested}make!(tmp);\n{make}use make;"));
+        assert!(messages[0].contains("matches none of the arms"), "{messages:?}");
+        assert!(messages[1].contains("from another file or through a path"), "{messages:?}");
+    }
+
+    // Goal: `arms_match` says whether `passed_names` reads a call, the first arm that matches
+    // it before any arm that stops the reading; `declares_passed_names` whether a body
+    // declares a name with a `$name`, which a use of it does not.
+    #[test]
+    fn arms_match_tells_a_call_read_from_one_not_read() {
+        let matched = |definition: &str, call: &str| {
+            let tokens: proc_macro2::TokenStream =
+                definition.parse().expect("the definition lexes");
+            let call_tokens: proc_macro2::TokenStream = call.parse().expect("the call lexes");
+            super::tokens::arms_match(&super::arrow_arms(&tokens), &call_tokens).expect("small")
+        };
+        let arms = "(a $x:ident) => { fn $x() {} }; ($x:ident) => { let $x = 1; };";
+        assert!(matched(arms, "a tmp"), "the first arm");
+        assert!(matched(arms, "tmp"), "the second arm");
+        assert!(!matched(arms, "tmp buf"), "no arm matches it all");
+        let nested = "($($($x:ident)*);*) => {}; ($x:ident) => { fn $x() {} };";
+        assert!(!matched(nested, "tmp"), "a nested repetition stops the reading");
+        assert!(matched("($x:ident) => {}; ($($($y:ident)*);*) => {};", "tmp"), "before it");
+        assert!(!matched("$x:ident => { fn $x() {} };", "tmp"), "a matcher that is no group");
+        assert!(!matched("($(a)* a ; $x:ident) => {};", "a a ; tmp"), "a repeat given back");
+        let declares = |definition: &str| {
+            let tokens: proc_macro2::TokenStream =
+                definition.parse().expect("the definition lexes");
+            super::tokens::declares_passed_names(&super::arrow_arms(&tokens)).expect("small")
+        };
+        assert!(declares("() => {}; ($x:ident) => { struct $x; };"), "a later arm declares");
+        assert!(!declares("($x:ident) => { f($x); let a = $x; };"), "uses declare nothing");
     }
 
     // Goal: a parameter that is not a callback may not follow one; a callback is a function
