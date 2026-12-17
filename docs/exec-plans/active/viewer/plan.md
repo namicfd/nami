@@ -23,39 +23,67 @@ since advection has none; several workers.
 
 ## Order
 
-- **M1 keeps priority.** `viewer-scaffold` waits for `m1-reference-exact` (plan `m1-burgers`),
-  since both write in `docs/design`, and `reference-exact-public` for `m1-reference-contract`,
-  which owns `crates/reference/src/advection.rs`.
+- **The viewer runs next to M1** (Dave's 12-17 priority ruling), so that M1's runs can be seen
+  in the window's profile view the day M1 lands. The chain to that view waits neither for
+  `rustdoc-gate` nor for an M1 task: the outputs plan's `ndf-crate`, `test-binaries` and
+  `ndf-container`, and `viewer-scaffold`, `plot-scene`, `viewer-headless`, `viewer-shell`,
+  `run-model` and `profile-view`. The rest of this plan waits for `rustdoc-gate`: `heatmap`,
+  `scalars-view`, `reference-exact-public`, `producer-advection`, `compare-view`,
+  `convergence-view` and `space-time-view`, as do the outputs plan's `outputs-checkpoint`,
+  which stays after M1, and `outputs-cast`.
+- **Each policy ADR is its task's only file in `docs/design`.** `viewer-scaffold`,
+  `viewer-headless` and `m1-reference-exact` (plan `m1-burgers`, under its fallback only) each
+  add one policy ADR, and each owns only that file, not all of `docs/design`, so
+  `viewer-scaffold` no longer waits for `m1-reference-exact`. An ADR's ID is the UTC minute
+  that `cargo xtask adr new` starts it in, and agents never type one (ADR-20261128-1856,
+  point 2), so the owner path names the slug and holds `YYYYMMDD-HHMM` in the ID's place:
+  `docs/design/YYYYMMDD-HHMM-golden-comparison-beside-its-images.md` for the scaffold,
+  `docs/design/YYYYMMDD-HHMM-viewer-text-system-indirection.md` for `viewer-headless`. The
+  task's PR writes its ADR's real file name into its own `owner_paths`.
+- **`rustdoc-gate` (strict-rust) comes after the chain.** It owns all of `crates/`,
+  `xtask/src/tidy/workspace.rs` and `xtask/src/tidy/rust_source.rs`, so it waits for
+  `ndf-crate`, `test-binaries`, `ndf-container` and `viewer-headless` instead of they for it.
+  Its doc and `cross-ref` checks then land on apps that exist, so it also owns
+  `apps/viewer/src`, `apps/viewer/tests`, `apps/viewer-core/src` and `apps/viewer-core/tests`,
+  to fix its firings there as it does taskui's, and waits for `profile-view`, the chain's last
+  task in them. `heatmap` and `scalars-view`, which own files there too, wait for it.
+  `rustdoc-gate` waits for M1's `m1-combinations` (plan `m1-burgers`, decision 6), and M1's
+  `m1-example` waits for `determinism-matrix`, which waits for `rustdoc-gate`, so `m1-example`
+  waits for this chain too.
 - **The viewer follows the outputs plan's first task.** `viewer-scaffold` waits for `ndf-crate`
   (outputs plan), because both edit `Cargo.lock`, `MODULE.bazel` and its lock, the root
   `BUILD.bazel`, `xtask/tests/crate_graph.rs`, `.github/CODEOWNERS` and
   `xtask/src/pull_request.rs`. That way the product's path never waits on this plan's policy
-  approvals, and the scaffold can add `ndf` to `viewer-core`. `ndf-crate` waits for
-  `rustdoc-gate`, so the apps exist only after `rustdoc-gate`'s doc and `cross-ref` checks,
-  which then cover them from the start. `viewer-headless` also waits for `rustdoc-gate`, which
-  owns the tidy file its exception row goes in, and `viewer-shell` and `scalars-view` wait for
+  approvals, and the scaffold can add `ndf` to `viewer-core`. `viewer-shell` waits for
   `viewer-headless`.
-- **What reads outputs waits for `ndf-container`** (outputs plan), and so for `rustdoc-gate`:
-  `run-model`, `producer-advection` and all that follows them. `reference-exact-public` is in
-  `crates/` and waits for `rustdoc-gate` too, as does `convergence-view`, which adds a
-  logarithm to `kernels::math`.
+- **What reads outputs waits for `ndf-container`** (outputs plan): `run-model`,
+  `producer-advection` and all that follows them. `reference-exact-public` is in `crates/` and
+  waits for `rustdoc-gate`, and for M1's `m1-reference-contract`, which owns
+  `crates/reference/src/advection.rs`; `producer-advection` waits for it. `convergence-view`,
+  which adds a logarithm to `kernels::math`, comes after them.
 - **The views are one line in `apps/viewer/src`**, because each adds its view to the app's state
-  and its actions (`app.rs`, `script.rs`). Their computations in `viewer-core` are separate
-  files, so the core parts of `run-model`, `heatmap` and `producer-advection` run beside it.
+  and its actions (`app.rs`, `script.rs`): `viewer-shell`, `profile-view`, `scalars-view`,
+  `compare-view`, `convergence-view`, `space-time-view`. `profile-view` no longer waits for
+  `scalars-view`, which follows it. Their computations in `viewer-core` are separate files, so
+  the core parts of `run-model`, `heatmap` and `producer-advection` run beside it.
 - **`viewer-scaffold` comes before `lints-nightly-port`** (tracking-view), because both edit
   `xtask/src/dylint.rs`. The port also owns `apps/viewer/src` and `apps/viewer/tests`, to fix
   the lints' firings there, so it waits for `space-time-view`, the last task of this plan that
   owns them.
 
 ```
-ndf-crate → viewer-scaffold → plot-scene → heatmap ──────────────────────→ space-time-view
-viewer-scaffold, rustdoc-gate → viewer-headless
-viewer-headless, plot-scene → viewer-shell → scalars-view → profile-view
+ndf-crate → viewer-scaffold → plot-scene
+viewer-scaffold → viewer-headless
+viewer-headless, plot-scene → viewer-shell → profile-view
 test-binaries → profile-view
 viewer-scaffold, ndf-container → run-model → profile-view
-rustdoc-gate → reference-exact-public → producer-advection
+ndf-crate, test-binaries, ndf-container, viewer-headless, profile-view → rustdoc-gate
+plot-scene, rustdoc-gate → heatmap ──────────────────────────────→ space-time-view
+profile-view, rustdoc-gate → scalars-view
+m1-reference-contract, rustdoc-gate → reference-exact-public → producer-advection
 viewer-scaffold, ndf-container → producer-advection
-profile-view, producer-advection → compare-view → convergence-view → space-time-view
+profile-view, scalars-view, producer-advection → compare-view → convergence-view
+convergence-view → space-time-view
 ```
 
 **Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `bazel/`,
@@ -143,9 +171,11 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   sit in `tests/golden/`. The package's `BUILD.bazel` lists each image in `cargo_package`'s
   `data`, the form tidy's `build-file-form` allows, so the task that adds an image adds its
   line there. ADR-20261217-0002, point 5, puts the comparing code, tolerance included, in
-  `tests/golden/` too, so the scaffold adds a policy ADR in `docs/design/` that amends point 5
-  and its Enforcement: the comparison and its tolerance live in `tests/golden.rs`, beside the
-  directory, and `CODEOWNERS` has a line for that file as well as for the directory. Nothing
+  `tests/golden/` too, so the scaffold adds a policy ADR,
+  `docs/design/YYYYMMDD-HHMM-golden-comparison-beside-its-images.md` with its real ID (Order),
+  that amends point 5 and its Enforcement: the comparison and its tolerance live in
+  `tests/golden.rs`, beside the directory, and `CODEOWNERS` has a line for that file as well
+  as for the directory. Nothing
   becomes less owned, and the Bazel macro and its ADRs stay as they are. That is simpler than
   the other route, an ADR amending ADR-20261204-1031 so that the macro models
   `tests/<dir>/main.rs`, which would change the macro, its test and `bazel/README.md`.
@@ -233,10 +263,11 @@ The viewer renders any state to PNG headlessly (ADR-20261217-0002, point 3), as 
   the check, so the plan does not take it.
 - **So the task proposes the exception openly:** a row of `INDIRECTION_EXCEPTIONS`
   (`xtask/src/tidy/rust_source.rs`) for `apps/viewer/src/headless.rs`'s `text_system`, and a
-  policy ADR in `docs/design/` that amends ADR-20261204-1111 and says why. That loosens a rule,
-  so the maintainer decides by approving the PR or closing it (AGENTS.md, When a check fails).
-  `rust_source.rs` is `rustdoc-gate`'s until it merges, so the task waits for it. If the
-  maintainer refuses, the task is released and the plan changes.
+  policy ADR, `docs/design/YYYYMMDD-HHMM-viewer-text-system-indirection.md` with its real ID
+  (Order), that amends ADR-20261204-1111 and says why. That loosens a rule, so the maintainer
+  decides by approving the PR or closing it (AGENTS.md, When a check fails). `rustdoc-gate` owns
+  `rust_source.rs` too, and waits for this task (Order). If the maintainer refuses, the task is
+  released and the plan changes, `rustdoc-gate`'s place included.
 - `viewer::headless` renders a window with a fixed label to PNG. On Linux,
   `a_fixed_label_renders_at_the_window_size` checks the size and that the label's pixels are
   drawn; a render of one colour is an error. `main.rs` gains the command that renders a state

@@ -25,34 +25,47 @@ ADR-0041's numpy reader comes later as its own task, when someone needs Python a
 
 ## Order
 
-- **M0b and M1 keep priority.** No M0b or M1 task waits for this plan. `outputs-checkpoint`
-  waits for `m1-signed-speeds`, `m1-combinations` and `m1-example` (plan `m1-burgers`), which
-  own `crates/solver/tests/restart.rs`, `crates/solver/src/problem.rs` and
+- **The viewer runs next to M1** (Dave's 12-17 priority ruling). `ndf-crate`, `test-binaries`
+  and `ndf-container`, which the viewer's profile view reads through, wait neither for
+  `rustdoc-gate` nor for an M1 task, and so start at once. `outputs-checkpoint` stays after
+  M1: it waits for `m1-signed-speeds`, `m1-combinations` and `m1-example` (plan `m1-burgers`),
+  which own `crates/solver/tests/restart.rs`, `crates/solver/src/problem.rs` and
   `crates/solver/src/lib.rs`; `outputs-cast` follows it.
-- **`rustdoc-gate` (strict-rust) owns all of `crates/`,** so every task here that touches
-  `crates/` waits for it. `rustdoc-gate` itself waits for `m0b-select` and `m0b-no-alloc`, so
-  this plan starts after M0b's solver work.
-- **This plan waits for nothing in the viewer plan.** `ndf-crate` and `viewer-scaffold` both
+- **`rustdoc-gate` (strict-rust) owns all of `crates/` and `xtask/src/tidy/workspace.rs`,** so
+  it waits for `ndf-crate`, `test-binaries` and `ndf-container`, and fixes its checks' firings
+  in `crates/ndf`. Until 12-17 these three waited for it. `outputs-checkpoint` and
+  `outputs-cast` come after it, through `m1-example` and `determinism-matrix`. The cost: M1's
+  `m1-example` waits for `determinism-matrix`, which waits for `rustdoc-gate`, so it waits for
+  these three tasks too, and for the viewer's chain up to `profile-view` (viewer plan, Order).
+- **`ndf-crate` and M1 share no file.** `ndf-crate` owns `crates/solver/src/config.rs`,
+  `crates/solver/Cargo.toml` and `crates/solver/BUILD.bazel`. No open M1 or M0b task owns any
+  of them, and on 12-17 the pushed branches of `m0b-select` and `m1-signed-speeds` touched none
+  of them either. The ruling orders them by whichever is ready first: `ndf-crate` is ready at
+  once, so it goes first and needs no dependency. An M1 task that finds it must edit one of
+  those files before `ndf-crate` merges depends on `ndf-crate`, which depends on nothing, so
+  the edge makes no cycle.
+- **No task here depends on a viewer task;** `outputs-checkpoint` and `outputs-cast` wait for
+  the viewer's chain only through `rustdoc-gate`. `ndf-crate` and `viewer-scaffold` both
   edit `Cargo.lock`, `MODULE.bazel` and its lock, the root `BUILD.bazel`,
   `xtask/tests/crate_graph.rs`, `.github/CODEOWNERS` and `xtask/src/pull_request.rs`, so one
   must wait for the other. The scaffold waits, so that the product's path never waits on the
   viewer's policy approvals; it then adds `ndf` to `viewer-core` itself. `ndf-crate` touches
   no app, and it adds `ndf`'s `CODEOWNERS` line and its test, so `ndf-container` edits
   neither `.github/CODEOWNERS` nor `xtask/src/pull_request.rs`.
-- **`test-binaries` waits for `rustdoc-gate`,** which owns `xtask/src/tidy/workspace.rs`, and
-  `ndf-container` and `profile-view` (viewer plan) wait for it, since they commit the files it
-  allows.
+- **`ndf-container` and `profile-view` (viewer plan) wait for `test-binaries`,** since they
+  commit the files it allows.
 - **`outputs-checkpoint` waits for `determinism-matrix`** (strict-rust), which owns
   `xtask/src/determinism.rs`, and for `m0b-select` and `m0b-no-alloc`, which own
   `crates/solver/src/cli.rs` and the solver's tests.
-- `outputs-checkpoint` does not change `ndf`: it uses the API that
-  `ndf-container` leaves, so the viewer's readers (`run-model`, `producer-advection`) may run
-  beside it.
+- `outputs-checkpoint` does not change `ndf`: it uses the API that `ndf-container` leaves, so
+  no viewer task that reads outputs waits for it. `run-model` comes before it, and
+  `producer-advection` may run beside it.
 
 ```
-rustdoc-gate ── ndf-crate ── ndf-container ── outputs-checkpoint ── outputs-cast
-rustdoc-gate ── test-binaries ─┘
-determinism-matrix, m0b-select, m0b-no-alloc ──── outputs-checkpoint
+ndf-crate ── ndf-container ── outputs-checkpoint ── outputs-cast
+test-binaries ─┘
+ndf-crate, test-binaries, ndf-container ── rustdoc-gate ── determinism-matrix ── m1-example
+determinism-matrix, m1-example, m0b-select, m0b-no-alloc ──── outputs-checkpoint
 ```
 
 **Protected tasks:** `test-binaries` (a ratchet `edit` in `xtask/`), `ndf-crate` (manifests, the

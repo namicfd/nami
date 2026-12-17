@@ -69,6 +69,8 @@ same-type-params* ── test-cheat-lints* (beside the bans and rustdoc-gate)
 m0-riemann, m0-reconstruct, m0-update, m0-integrator (m0-advection) ── miri
 m0-restart, m0-wire-references (m0-advection) ── rustdoc-gate
 m0b-select, m0b-no-alloc (m0b-higher-order) ── rustdoc-gate
+ndf-crate, test-binaries, ndf-container (outputs) ── rustdoc-gate
+viewer-headless, profile-view (viewer) ── rustdoc-gate
 m0-style-guide (m0-advection) ── determinism-hash ── alloc-after-init (guardrails) ── rustdoc-gate
 miri ── hermetic-guard (hermetic-bazel)
 bans-and-file-rules, hermetic-guard ── taskui-task-model (hermetic-bazel) ── rustdoc-gate
@@ -126,7 +128,8 @@ determinism-hash (guardrails), rustdoc-gate ── determinism-matrix
   that lands after M0 code fires on it, and its PR fixes that code in the same PR, never
   narrowing the rule. Since 2026-12-15 `rustdoc-gate` also waits for M0b
   (`docs/exec-plans/active/m0b-higher-order/plan.md`), through `m0b-select` and
-  `m0b-no-alloc`, for the same reason.
+  `m0b-no-alloc`, for the same reason, and since 2026-12-17 for the outputs and viewer plans'
+  chain to the profile view (Dave's priority ruling; its section says which tasks).
   - **Which rules, and where their fixes land.** The rules of `literal-and-cfg-forms`,
     `same-type-params`, `test-cheat-lints` and `bans-and-file-rules` here, and of guardrails'
     `usize-alias` and `recursion-cross-crate`, check `crates/` and can land after M0 code. None
@@ -969,7 +972,10 @@ each crate root has its fixed header and that rustdoc, broken intra-doc links in
 about nothing. Both wait for the owner. Since 2026-12-05 it waits for M0's `m0-restart` and
 `m0-wire-references`, and since 2026-12-07 for guardrails' `alloc-after-init`, and through it
 `determinism-hash` and M0's `m0-style-guide` (see Order), so it checks, and fixes, all of M0's
-code.
+code. Since 2026-12-17 (Dave's priority ruling: the viewer runs next to M1) it also waits for
+the outputs plan's `ndf-crate`, `test-binaries` and `ndf-container` and the viewer plan's
+`viewer-headless` and `profile-view`, so it checks, and fixes, `crates/ndf` and the viewer's
+apps too; it owns their `src` and `tests` directories for that, as it owns taskui's.
 
 #### Citations exist
 

@@ -393,7 +393,12 @@
         "alloc-after-init",
         "m0b-select",
         "m0b-no-alloc",
-        "m1-combinations"
+        "m1-combinations",
+        "ndf-crate",
+        "test-binaries",
+        "ndf-container",
+        "viewer-headless",
+        "profile-view"
       ],
       "owner_paths": [
         "justfile",
@@ -411,7 +416,11 @@
         "xtask/src/tidy/registry.rs",
         "docs/RULES.md",
         "apps/taskui/src",
-        "apps/taskui/tests"
+        "apps/taskui/tests",
+        "apps/viewer/src",
+        "apps/viewer/tests",
+        "apps/viewer-core/src",
+        "apps/viewer-core/tests"
       ],
       "acceptance": [
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",

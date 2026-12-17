@@ -269,6 +269,20 @@ m1-combinations, determinism-matrix ── m1-example
     and `lints-nightly-port`, through `recursion-cross-crate` and `taskui-live`.
 - **`m1-example` also waits for `determinism-matrix`,** which owns `xtask/src/determinism.rs`
   too and waits for `rustdoc-gate`.
+- **The viewer runs next to M1** (Dave's 12-17 priority ruling). No task on the viewer's way to
+  its profile view waits for an M1 task (viewer plan, Order):
+  - `m1-reference-exact` owns only its fallback's policy ADR in `docs/design`, not all of it,
+    so `viewer-scaffold` no longer waits for it. The ADR's ID is the minute that
+    `cargo xtask adr new` gives it, so the owner path holds `YYYYMMDD-HHMM` in its place:
+    `docs/design/YYYYMMDD-HHMM-measured-order-one-ceilings.md`. If the task takes the
+    fallback, its PR writes the real file name there.
+  - `rustdoc-gate` now also waits for the outputs plan's `ndf-crate`, `test-binaries` and
+    `ndf-container` and the viewer plan's chain up to `profile-view`, instead of they for it.
+    So `m1-example`, through `determinism-matrix`, waits for them too; the other M1 tasks wait
+    for none of them.
+  - `ndf-crate` owns `crates/solver/src/config.rs` and the solver's `Cargo.toml` and
+    `BUILD.bazel`, which no M1 task owns. It is ready first, so it needs no dependency
+    (outputs plan, Order).
 - Two lines run in parallel: the references, in series because they share `reference`'s files
   and each builds on the one before, and the kernels.
 
@@ -279,7 +293,7 @@ Acceptance tests are named `<crate>::<module or test file>::<test>`.
 | Task | Protected paths | `changes-results` |
 |---|---|---|
 | `m1-reference-contract` | `crates/reference/` | no |
-| `m1-reference-exact` | `crates/reference/`; `docs/design/` only under decision 4's fallback | no |
+| `m1-reference-exact` | `crates/reference/`; under the fallback, its ADR in `docs/design/` | no |
 | `m1-reference-rows` | `crates/reference/` | no |
 | `m1-signed-speeds` | none | no: exact bounds pass the new checks, and no flux changes |
 | `m1-burgers` | none | no |
@@ -350,7 +364,8 @@ against them (The references).
   code owner's review: each donor-cell row's ceiling is measured instead, 1.5 times the error of
   `reference`'s donor-cell control with that row's flux, recorded and re-measured as
   ADR-20261215-2128's rules 1 and 4 ask, and the PR adds a policy ADR
-  (`cargo xtask adr new --policy`) that extends ADR-20261215-2128 to order 1. Twice the
+  (`cargo xtask adr new --policy measured-order-one-ceilings`) that extends ADR-20261215-2128
+  to order 1, and writes its file name into the task's `owner_paths` (Order). Twice the
   dissipation must still fail the ceiling.
 - **Positive controls,** written in `reference` independently of `kernels`: donor cell with LLF,
   HLLE and Godunov under forward Euler, and PLM with each limiter and each of the three fluxes

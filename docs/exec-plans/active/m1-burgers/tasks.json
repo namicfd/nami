@@ -36,7 +36,7 @@
         "crates/reference/src/checks.rs",
         "crates/reference/src/checks",
         "crates/reference/src/thresholds.rs",
-        "docs/design"
+        "docs/design/YYYYMMDD-HHMM-measured-order-one-ceilings.md"
       ],
       "acceptance": [
         "reference::burgers::tests::the_riemann_solution_matches_the_published_formulas",
