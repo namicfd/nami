@@ -2051,12 +2051,13 @@ mod tests {
         }
     }
 
-    // Goal: init refuses a Courant number above the combination's limit with a message that
-    // names `time.courant` and the limit, and accepts the limit itself: ½ for every M0b PLM
-    // combination, which is TVD for ν ≤ ½, and 1 for donor cell under forward Euler, which is
-    // monotone for ν ≤ 1 (the M0b plan, Numerics). Method: `assert_courant_limit` on every
-    // combination of `crate::problem`, at ν = its limit and the next double above, and the full
-    // message once.
+    // Goal: init accepts each combination's limit and refuses a Courant number above it with a
+    // message that names `time.courant` and the limit: ½ for every M0b PLM combination, which is
+    // TVD for ν ≤ ½, and 1 for donor cell under forward Euler, which is monotone for ν ≤ 1 (the
+    // M0b plan, Numerics). Above 1 the configuration's kind refuses ν before init sees it, so
+    // donor cell's limit is only accepted here. Method: `assert_courant_limit` on every
+    // combination of `crate::problem`, at ν = its limit and, for a limit below 1, the next
+    // double above, and the full message once.
     #[test]
     fn a_courant_number_above_the_combinations_limit_is_refused() {
         assert_courant_limit::<AdvectionDonorCellLlf>(1.0);
