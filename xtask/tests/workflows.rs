@@ -11,31 +11,33 @@
 //! filed as an issue, as AGENTS.md's "Be pragmatic" allows for a short, known gap in a safeguard:
 //! `main`'s files use none of these shapes, and their test recipes and test commands are
 //! one-liners, so a change that brings one in shows whole in its diff. A false positive is
-//! fixed. Among the shapes that a test job is not checked through:
-//! - a shell line of a `run: |` block that starts with `- ` ends a step for [`check_vulkan`] and
-//!   [`skipping_line`], though [`steps_of`] reads the step on by its indentation;
-//! - in a step whose `working-directory:` is another workspace, such as `lints`, cargo after `cd
-//!   ..`, with nightly's `-Z unstable-options -C ..` or with `--manifest-path ../Cargo.toml` runs
-//!   the root workspace's tests, but counts as running that workspace's;
-//! - an expression among a command's arguments, such as `cargo test ${{ matrix.flags }}`, or one
-//!   that stands for the whole program, as in `run: ${{ matrix.command }}`, is read as one word, so
-//!   its value is not seen; one that stands for a just recipe or cargo's subcommand fails the
-//!   reader ([`runs_the_tests`]), and so does any word of a step's command or of an action's
-//!   command input whose file name is partly one and, without it, starts with `cargo` or `just`
-//!   ([`assert_no_partial_program`]), but not such a word in an input that the reader does not take
-//!   as one that carries a command (see the next item);
-//! - an action that runs the tests is neither counted nor failed ([`test_lines`]) when it names no
-//!   `test` or `nextest` in an input that carries a command, such as a composite action whose own
-//!   steps run them, or when it names them without a command the reader reads (such as `nextest
-//!   run`) in an input that the reader does not take as one that carries a command: under a key
-//!   that is not one of [`COMMAND_INPUTS`], such as `extra-args:` or a quoted `"command":`, in a
-//!   flow mapping (`with: { command: test }`), or in a `- ` list item at its key's own column,
-//!   which reads as an input under a key of its own. A command the reader reads, such as `cargo
-//!   test`, counts under any input.
+//! fixed. Shapes that the readers cannot follow fail them instead, where they can tell: a
+//! job's `steps` key in another form than a `steps:` line ([`steps_of`]), cargo's tests in
+//! another workspace's step after a `cd`, `-C`, `--manifest-path` or an expression
+//! ([`assert_stays_in_workspace`]), a command whose program is wholly an expression
+//! ([`assert_no_hidden_program`]), an expression in an action's command input
+//! ([`assert_no_expression_input`]), and a composite action of this repository that runs the
+//! tests (`tests_run_only_from_workflow_jobs`). Among the shapes that a test job is not checked
+//! through:
+//! - an expression among a command's arguments in a step of the root workspace, such as `cargo test
+//!   ${{ matrix.flags }}`, or one that stands for the program after a launcher, as in `sudo ${{
+//!   matrix.command }}`, is read as one word, so its value is not seen; one that stands for a just
+//!   recipe or cargo's subcommand fails the reader ([`runs_the_tests`]), and so does any word of a
+//!   step's command or of an action's command input whose file name is partly one and, without it,
+//!   starts with `cargo` or `just` ([`assert_no_partial_program`]), but not such a word in an input
+//!   that the reader does not take as one that carries a command (see the next item);
+//! - an action from another repository that runs the tests is neither counted nor failed
+//!   ([`test_lines`]) when it names no `test` or `nextest` in an input that carries a command, or
+//!   when it names them without a command the reader reads (such as `nextest run`) in an input that
+//!   the reader does not take as one that carries a command: under a key that is not one of
+//!   [`COMMAND_INPUTS`], such as `extra-args:` or a quoted `"command":`, in a flow mapping (`with:
+//!   { command: test }`), or in a `- ` list item at its key's own column, which reads as an input
+//!   under a key of its own. A command the reader reads, such as `cargo test`, counts under any
+//!   input.
 
 use std::ops::Range;
 use std::path::Path;
-use std::{fs, mem, panic};
+use std::{fs, io, mem, panic};
 
 use xtask::determinism::HASHES_FILE;
 use xtask::tidy::app_crates;
@@ -1571,6 +1573,171 @@ fn action_inputs_are_read() {
     assert!(test_jobs(keys).is_empty(), "the step's keys and inputs that carry no command");
 }
 
+/// The message that `test_jobs` fails with on `workflow`, or fails itself if it passes.
+fn test_jobs_failure(workflow: &str) -> String {
+    let Err(error) = panic::catch_unwind(|| test_jobs(workflow)) else {
+        panic!("the reader fails on `{workflow}`");
+    };
+    let text = error.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(!text.is_empty(), "the reader's failure has a message: {workflow}");
+    text
+}
+
+// Goal: a step's shell line that starts with `- `, inside its `run: |` block, does not end the
+// step: an `if:` after the block, on the step that runs the tests, is rejected.
+#[test]
+fn a_dash_line_of_a_block_stays_in_its_step() {
+    let run = "          just test\n          - an item, not a step\n        if: false\n";
+    let workflow = one_job("", "", "|", run);
+    let mut found = test_jobs(&workflow);
+    assert_eq!(found.len(), 1, "one test job in {workflow}");
+    let error = check_test_job(&found.remove(0)).expect_err("the step's `if:` is read");
+    assert!(error.contains("skips nothing"), "rejected for its `if:`: {error}");
+}
+
+// Goal: a job's `steps` key in another form than a `steps:` line, `steps :`, quoted or a flow
+// list, fails the reader, which would read no step of it; a step opened by a bare `-` line is
+// read.
+#[test]
+fn steps_in_another_form_fail_the_reader() {
+    let job = |steps: &str| format!("name: x\njobs:\n  a:\n{steps}");
+    let forms = [
+        "    steps :\n      - run: cargo test\n",
+        "    \"steps\":\n      - run: cargo test\n",
+        "    steps: [{run: cargo test}]\n",
+    ];
+    for steps in forms {
+        let text = test_jobs_failure(&job(steps));
+        assert!(text.contains("writes its `steps` key as"), "{text}");
+    }
+    let bare = test_jobs(&job("    steps:\n      -\n        run: cargo test\n"));
+    assert_eq!(bare.len(), 1, "a step opened by a bare `-`");
+}
+
+// Goal: in a step whose `working-directory:` is another workspace, `lints`, cargo's tests fail
+// the reader after a `cd` or `pushd` anywhere in the step's command, with `-C` or
+// `--manifest-path` in either spelling, or with an expression among their words: each could
+// run the root workspace's tests. The same commands in a step of the root workspace count.
+#[test]
+fn cargo_leaving_another_workspace_fails_the_reader() {
+    let step = |run: &str, directory: &str| {
+        format!("name: x\njobs:\n  a:\n    steps:\n      - working-directory: {directory}\n{run}")
+    };
+    let leaving = [
+        ("        run: cd .. && cargo test\n", "changes the directory"),
+        ("        run: |\n          cd ..\n          cargo test\n", "changes the directory"),
+        ("        run: pushd ..; cargo nextest run\n", "changes the directory"),
+        ("        run: cargo -Z unstable-options -C .. test\n", "with `-C`"),
+        ("        run: cargo test --manifest-path ../Cargo.toml\n", "with `-C`"),
+        ("        run: cargo test --manifest-path=../Cargo.toml\n", "with `-C`"),
+        ("        run: cargo test ${{ matrix.flags }}\n", "with `-C`"),
+    ];
+    for (run, reason) in leaving {
+        let text = test_jobs_failure(&step(run, "lints"));
+        assert!(text.contains("another workspace than the root's"), "{text}");
+        assert!(text.contains(reason), "{reason}: {text}");
+    }
+    for (run, _) in leaving {
+        assert_eq!(test_jobs(&step(run, ".")).len(), 1, "counted at the root: {run}");
+    }
+}
+
+// Goal: a step's command whose program is wholly an expression, alone, quoted, after an
+// assignment, after `&&` or on a line of a `run: |` block, fails the reader, and so does any
+// expression in an action's command input; an expression that is part of a path, an argument,
+// or in an input that carries no command, passes.
+#[test]
+fn hidden_programs_fail_the_reader() {
+    let job = |step: &str| format!("name: x\njobs:\n  a:\n    steps:\n{step}");
+    let hidden = [
+        "      - run: ${{ matrix.command }}\n",
+        "      - run: X=1 \"${{ inputs.tool }}\" run\n",
+        "      - run: echo start && ${{ matrix.command }} --locked\n",
+        "      - run: |\n          echo start\n          ${{ matrix.command }}\n",
+    ];
+    for step in hidden {
+        let text = test_jobs_failure(&job(step));
+        assert!(text.contains("runs a program written wholly as an expression"), "{text}");
+    }
+    let inputs = [
+        "      - uses: o/a@v1\n        with:\n          args: ${{ matrix.args }}\n",
+        "      - uses: o/a@v1\n        with:\n          script: |\n            ${{ inputs.s }}\n",
+    ];
+    for step in inputs {
+        let text = test_jobs_failure(&job(step));
+        assert!(text.contains("a command input of the action that a step uses"), "{text}");
+    }
+    let read = concat!(
+        "      - run: ${{ runner.temp }}/bin/tool --target ${{ matrix.target }}\n",
+        "      - run: echo ${{ matrix.command }}\n",
+        "      - uses: o/a@v1\n        with:\n          path: ${{ runner.temp }}/log\n",
+    );
+    assert!(test_jobs(&job(read)).is_empty(), "expressions that hide no program");
+}
+
+// Goal: a `working-directory:` with an expression after its first part counts as the root
+// workspace's, as one that starts with an expression does, and a manifest that cannot be read
+// for another reason than its absence fails the reader.
+#[test]
+fn working_directories_with_expressions_or_unreadable_manifests() {
+    assert!(in_root_workspace("lints/${{ matrix.dir }}"), "an expression after `lints/`");
+    assert!(in_root_workspace("${{ github.workspace }}/lints/${{ matrix.dir }}"), "the same");
+    assert!(!in_root_workspace("lints/ui"), "below `lints/`, which has a workspace");
+    let failed = panic::catch_unwind(|| in_root_workspace("Cargo.toml"));
+    let error = failed.expect_err("a manifest below a file cannot be read");
+    let text = error.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(text.contains("Cargo.toml/Cargo.toml"), "the error names the manifest: {text}");
+}
+
+// Goal: a recipe whose name starts with `test` is a test recipe even when its lines only call a
+// script, so a recipe that depends on it is one too.
+#[test]
+fn a_test_recipe_that_calls_a_script_is_read() {
+    let justfile = "test:\n    ./scripts/test.sh\ncheck: test\nfmt:\n    cargo fmt\n";
+    assert_eq!(test_recipes(justfile), ["check", "test"], "the test recipes");
+}
+
+// Goal: no composite action's manifest at any depth under `.github/actions/` runs the
+// workspace's tests on a line of its own, in a form `runs_the_tests` reads, so that every test
+// run in CI is a line of a workflow's job, where `ci_installs_software_vulkan` checks it: a job
+// that ran the tests through `uses:` of such an action would go unchecked. When one is added,
+// this fails, and `test_lines` must learn to follow it. Known limit: a script that a line
+// calls is not read.
+#[test]
+fn tests_run_only_from_workflow_jobs() {
+    let root = xtask::workspace_root();
+    let recipes = test_recipes(&read("justfile"));
+    let mut manifests = Vec::new();
+    let mut pending = vec![root.join(".github/actions")];
+    for _ in 0..1000 {
+        let Some(directory) = pending.pop() else { break };
+        let entries = fs::read_dir(&directory)
+            .unwrap_or_else(|error| panic!("{}: {error}", directory.display()));
+        for entry in entries {
+            let path = entry.expect("a directory entry").path();
+            let name = path.file_name().expect("an entry has a name");
+            if path.is_dir() {
+                pending.push(path);
+            } else if name == "action.yml" || name == "action.yaml" {
+                manifests.push(path);
+            } else {
+                // Any other file of an action, such as a script, is not read: a known limit.
+            }
+        }
+    }
+    assert!(pending.is_empty(), "the walk ends within 1000 directories: {pending:?}");
+    assert!(!manifests.is_empty(), "the actions' manifests are read");
+    for manifest in &manifests {
+        let text = fs::read_to_string(manifest)
+            .unwrap_or_else(|error| panic!("{}: {error}", manifest.display()));
+        let lines = text.lines().map(str::trim).filter(|line| !line.starts_with('#'));
+        for line in lines {
+            let runs = runs_the_tests(line, &recipes).is_some();
+            assert!(!runs, "{} runs no tests: {line}", manifest.display());
+        }
+    }
+}
+
 // Goal: a recipe's header is cut at its first `:` outside quoted strings, so a parameter's
 // quoted default that holds `:` or `:=`, in double, single or back quotes or with an escaped
 // `"`, leaves the recipe's name and dependencies whole, and so does a `:=` in a dependency's
@@ -1957,13 +2124,25 @@ fn mutant_check(job: &Job) -> Result<(), String> {
 }
 
 /// The steps of `job`, each as the range of its line indices. The steps are the items of the
-/// job's `steps:` list: a step starts at a `- ` line indented as the first item, and its lines
-/// run to the next line indented no deeper than that. The list ends at the first such line that
-/// opens no item: a key of the job's, indented less or, for a list at the indentation of
-/// `steps:`, as much.
+/// job's `steps:` list: a step starts at a `- ` or bare `-` line indented as the first item, and
+/// its lines run to the next line indented no deeper than that. The list ends at the first such
+/// line that opens no item: a key of the job's, indented less or, for a list at the indentation
+/// of `steps:`, as much. A job whose `steps` key is written in another form, such as `steps :`,
+/// a quoted key or a flow list `steps: [..]`, fails, since its steps would go unread.
 fn steps_of(job: &Job) -> Vec<Range<usize>> {
-    let Some(list) = job.lines.iter().position(|line| uncommented(line).trim_end() == "steps:")
-    else {
+    let exact = |line: &str| uncommented(line).trim_end() == "steps:";
+    let job_keys = job.lines.iter().zip(&job.indents).filter(|(line, indent)| {
+        **indent == 4 && !line.starts_with('-') && key_of(line, "steps").is_some()
+    });
+    for (line, _) in job_keys {
+        assert!(
+            exact(line),
+            "job `{}` writes its `steps` key as `{line}`, which the reader does not read: write \
+             `steps:` on a line of its own, with the steps below it",
+            job.key
+        );
+    }
+    let Some(list) = job.lines.iter().position(|line| exact(line)) else {
         return Vec::new();
     };
     let lines = job.lines.iter().zip(&job.indents).enumerate().skip(list + 1);
@@ -1976,7 +2155,7 @@ fn steps_of(job: &Job) -> Vec<Range<usize>> {
             step.end = index + 1;
             continue;
         }
-        if !line.starts_with("- ") {
+        if !line.starts_with("- ") && line != "-" {
             break;
         }
         steps.push(index..index + 1);
@@ -1993,7 +2172,10 @@ fn steps_of(job: &Job) -> Vec<Range<usize>> {
 /// runs no command that [`runs_the_tests`] reads, such as `command: test`, fails, since the
 /// action may run the tests where the reader cannot see. A line of the step's command
 /// ([`run_lines`]) or of such an input fails too when a word names cargo or just partly through
-/// an expression ([`assert_no_partial_program`]).
+/// an expression ([`assert_no_partial_program`]), or when a command's program is wholly one
+/// ([`assert_no_hidden_program`]) or such an input holds one ([`assert_no_expression_input`]).
+/// Cargo's tests in a step of another workspace fail when the step's commands change the directory
+/// or the command could name another workspace ([`assert_stays_in_workspace`]).
 fn test_lines(job: &Job) -> Vec<bool> {
     let recipes = test_recipes(&read("justfile"));
     let mut lines = vec![false; job.lines.len()];
@@ -2007,13 +2189,29 @@ fn test_lines(job: &Job) -> Vec<bool> {
         });
         let in_root = directory.all(in_root_workspace);
         let inputs = action_inputs(text, indents);
+        let carrying = inputs
+            .iter()
+            .map(|input| input.as_ref().is_some_and(|key| COMMAND_INPUTS.contains(&key.as_str())));
         let runs = run_lines(text, indents);
+        let commands: Vec<(bool, bool)> = carrying.zip(runs).collect();
         let marks = lines.get_mut(step).expect("the same lines");
-        for (((mark, line), input), run) in marks.iter_mut().zip(text).zip(inputs).zip(runs) {
+        let mut commanding = text.iter().zip(&commands);
+        let moving = commanding
+            .find(|(line, (carries, run))| (*carries || *run) && changes_directory(line))
+            .map(|(line, _)| line.as_str());
+        for ((mark, line), &(carries, run)) in marks.iter_mut().zip(text).zip(&commands) {
             let runner = runs_the_tests(line, &recipes);
-            let carries = input.is_some_and(|key| COMMAND_INPUTS.contains(&key.as_str()));
             if run || carries {
                 assert_no_partial_program(line);
+            }
+            if run {
+                assert_no_hidden_program(line);
+            }
+            if carries {
+                assert_no_expression_input(line);
+            }
+            if matches!(runner, Some(Runner::Cargo)) && !in_root {
+                assert_stays_in_workspace(&job.key, line, moving);
             }
             let unread = carries && runner.is_none() && names_tests(line);
             assert!(
@@ -2113,10 +2311,12 @@ fn uncommented(text: &str) -> &str {
 /// `..` resolved by name. Its directory is in the root workspace unless it or a directory above
 /// it below the root has a `Cargo.toml` with a `[workspace]` table of its own, as `lints/` has.
 /// So `.`, `'./'`, `apps/taskui` and `lints/..` are in the root workspace, and `lints/ui` is
-/// not. A directory this cannot read in the repository, such as another expression or an
-/// absolute path, counts as the root workspace's: the check then asks its job for the install
-/// too, which shows. Known limit: `..` is resolved by name, so a symbolic link below `lints/`
-/// could make `lints/<link>/..`, which reads as `lints/`, another directory.
+/// not. A directory this cannot read in the repository, such as one with an expression anywhere
+/// (`lints/${{ matrix.dir }}`) or an absolute path, counts as the root workspace's: the check
+/// then asks its job for the install too, which shows. A manifest that is missing is none, and
+/// any other error reading one, such as `Cargo.toml/` as a part, fails. Known limit: `..` is
+/// resolved by name, so a symbolic link below `lints/` could make `lints/<link>/..`, which reads as
+/// `lints/`, another directory.
 fn in_root_workspace(directory: &str) -> bool {
     const WORKSPACE: &str = "${{github.workspace}}";
     let unquoted = uncommented(directory).trim().trim_matches(['"', '\'']);
@@ -2129,6 +2329,10 @@ fn in_root_workspace(directory: &str) -> bool {
     } else {
         compact.as_str()
     };
+    // An expression further on, as in `lints/${{ matrix.dir }}`, could name any directory.
+    if relative.contains(['$', '{']) {
+        return true;
+    }
     let mut parts: Vec<&str> = Vec::new();
     for part in relative.split('/') {
         match part {
@@ -2140,8 +2344,14 @@ fn in_root_workspace(directory: &str) -> bool {
     let mut path = xtask::workspace_root();
     for part in parts {
         path.push(part);
-        // A directory without a manifest, or none at all, has no workspace of its own.
-        let manifest = fs::read_to_string(path.join("Cargo.toml")).unwrap_or_default();
+        // A directory without a manifest, or none at all, has no workspace of its own; any
+        // other error, such as a part that is a file, fails.
+        let file = path.join("Cargo.toml");
+        let manifest = match fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(error) => panic!("{}: {error}", file.display()),
+        };
         if manifest.lines().any(|line| line.trim() == "[workspace]") {
             return false;
         }
@@ -2205,8 +2415,8 @@ fn check_test_job(job: &Job) -> Result<(), String> {
 fn check_vulkan(job: &Job, running: &[bool]) -> Result<(), String> {
     let key = &job.key;
     assert_eq!(running.len(), job.lines.len(), "job `{key}`: one mark for each line");
-    let starts = steps_of(job).into_iter().map(|step| step.start);
-    let mut openings = starts.map(|start| job.lines.get(start).expect("a step's line"));
+    let steps = steps_of(job);
+    let mut openings = steps.iter().map(|step| job.lines.get(step.start).expect("a step's line"));
     if let Some(line) = openings.find(|line| flow_item(line)) {
         return Err(format!("job `{key}` writes no step as a flow mapping: `{line}`"));
     }
@@ -2240,10 +2450,11 @@ fn check_vulkan(job: &Job, running: &[bool]) -> Result<(), String> {
              runs"
         ));
     }
-    let next_step = job.lines.iter().skip(tests + 1).position(|line| line.starts_with("- "));
-    let through = next_step.map_or(job.lines.len(), |offset| tests + 1 + offset);
+    // A running line outside the steps, which no step holds, is checked up to the job's end.
+    let holding = steps.iter().find(|step| step.contains(&tests));
+    let through = holding.map_or(job.lines.len(), |step| step.end);
     assert!(tests < through, "the first running step ends after its running line");
-    if let Some(line) = skipping_line(job, running, through) {
+    if let Some(line) = skipping_line(job, running, &steps, through) {
         return Err(format!("job `{key}` skips nothing up to its tests or that runs: `{line}`"));
     }
     let job_level = at_job_level(job, "if");
@@ -2259,18 +2470,22 @@ fn check_vulkan(job: &Job, running: &[bool]) -> Result<(), String> {
 
 /// The first `if:` line of `job`, in any spelling [`if_key`] reads, that could skip a run: one
 /// before `through`, the end of the step with the first line that runs (as `running` marks each
-/// line), or one in any later step with such a line.
-fn skipping_line<'job>(job: &'job Job, running: &[bool], through: usize) -> Option<&'job str> {
+/// line), or one in any later step with such a line. The steps are `steps`, as [`steps_of`]
+/// reads them, so that a step is the same for every check.
+fn skipping_line<'job>(
+    job: &'job Job,
+    running: &[bool],
+    steps: &[Range<usize>],
+    through: usize,
+) -> Option<&'job str> {
     let total = job.lines.len();
     assert!(through <= total, "`through` is within the job's {total} lines");
-    let opening = job.lines.iter().enumerate().filter(|(_, line)| line.starts_with("- "));
-    let starts: Vec<usize> = opening.map(|(index, _)| index).collect();
-    let ends = starts.iter().skip(1).copied().chain([total]);
+    assert!(steps.iter().all(|step| step.end <= total), "the steps are the job's lines");
     let mut in_steps = vec![false; total];
-    for (&start, end) in starts.iter().zip(ends) {
-        let step = running.get(start..end).expect("a step's marks are the job's");
-        let runs_here = step.contains(&true);
-        in_steps.get_mut(start..end).expect("the same lines").fill(runs_here);
+    for step in steps {
+        let marks = running.get(step.clone()).expect("a step's marks are the job's");
+        let runs_here = marks.contains(&true);
+        in_steps.get_mut(step.clone()).expect("the same lines").fill(runs_here);
     }
     job.lines.iter().zip(in_steps).enumerate().find_map(|(index, (line, in_running))| {
         let conditional = if_key(line).is_some();
@@ -2315,8 +2530,9 @@ enum Runner {
 /// unchecked for it is an `if:` or `continue-on-error:` that hides its tests. Some commands are
 /// counted that run fewer tests or none of the workspace's: cargo narrowed by `-p`,
 /// `--manifest-path` or `-C <dir>` (nightly's), `--workspace` in `lints/`, cargo after a `cd`
-/// in the script, under a `working-directory:` set by `defaults:` instead of the step, or in a
-/// shell comment. The check
+/// in the script (`--manifest-path`, `-C` and `cd` in a step of the root workspace: in
+/// another's, [`assert_stays_in_workspace`] fails them), under a `working-directory:` set by
+/// `defaults:` instead of the step, or in a shell comment. The check
 /// then asks such a job for the install too, a failure that shows and is fixed in the workflow.
 fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
     let command = without_expressions(command(line)?);
@@ -2432,6 +2648,90 @@ fn assert_no_partial_program(line: &str) {
         partial.is_none(),
         "`{line}` names cargo or just partly through an expression, `${{{{ .. }}}}`, whose \
          value the reader cannot see: write the program's name out"
+    );
+}
+
+/// Fails if `line`, a line of an action's command input ([`test_lines`]), holds a GitHub
+/// expression, as in `args: ${{ matrix.args }}`: the reader cannot see its value, which could be
+/// a test run.
+fn assert_no_expression_input(line: &str) {
+    let written = without_expressions(command(line).unwrap_or_default());
+    assert!(!written.contains("${{"), "every expression of `{line}` is replaced");
+    assert!(
+        !written.contains(EXPRESSION),
+        "`{line}`, a command input of the action that a step uses, holds an expression, \
+         `${{{{ .. }}}}`, whose value the reader cannot see, so the action may run the tests \
+         unseen: write the input out, or run the command in a `run:` step"
+    );
+}
+
+/// Fails if `line`, a step's command ([`test_lines`]), runs a program written wholly as GitHub
+/// expressions, as in `run: ${{ matrix.command }}` or `X=1 "${{ inputs.tool }}" run`: the reader
+/// cannot see which program it is, so it may run the tests unseen. A command's program is its
+/// first word that is no assignment (`NAME=value`), and it is wholly expressions when its file
+/// name, its last path component, holds one and no letter or digit besides. So
+/// `${{ runner.temp }}/log.sh` passes, and so does an expression after another program, such as
+/// `sudo ${{ matrix.command }}`, a known limit (the module's doc).
+fn assert_no_hidden_program(line: &str) {
+    let assignment = |word: &&String| {
+        word.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty() && name.chars().all(|letter| letter.is_alphanumeric() || letter == '_')
+        })
+    };
+    let written = without_expressions(command(line).unwrap_or_default());
+    let commands = command_words(&written);
+    let mut programs =
+        commands.iter().filter_map(|words| words.iter().find(|word| !assignment(word)));
+    let hidden = programs.find(|word| {
+        let file = word.rsplit('/').next().unwrap_or(word);
+        let rest = file.replace(EXPRESSION, "");
+        file.contains(EXPRESSION) && !rest.contains(char::is_alphanumeric)
+    });
+    assert!(
+        hidden.is_none(),
+        "`{line}` runs a program written wholly as an expression, `${{{{ .. }}}}`, whose value \
+         the reader cannot see, so it may run the tests unseen: write the program's name out"
+    );
+}
+
+/// Whether `line`, a step's command or a line of an action's command input, changes the
+/// directory of the commands after it: a word of its commands calls `cd` or `pushd`
+/// ([`calls`]), wherever it stands, which errs on the strict side.
+fn changes_directory(line: &str) -> bool {
+    let written = without_expressions(command(line).unwrap_or_default());
+    let words = command_words(&written);
+    let changes = words.iter().flatten().any(|word| calls(word, "cd") || calls(word, "pushd"));
+    assert!(!changes || !words.is_empty(), "a word that changes the directory is a command's");
+    changes
+}
+
+/// Fails if `line`, a line of job `key` whose cargo runs the tests of the workspace of its
+/// step's `working-directory:`, another workspace than the root's ([`test_lines`]), could run
+/// another workspace's tests instead: when `moving`, a command line of its step, changes the
+/// directory ([`changes_directory`]), or when a word of the line starts with `-C` or
+/// `--manifest-path`, or is partly a GitHub expression, whose value could be either. The reader
+/// resolves none of them, so a step in `lints` that runs `cargo test --manifest-path
+/// ../Cargo.toml`, which runs the root workspace's tests, would count as running only `lints`' own.
+fn assert_stays_in_workspace(key: &str, line: &str, moving: Option<&str>) {
+    let written = without_expressions(command(line).unwrap_or_default());
+    let commands = command_words(&written);
+    let elsewhere = commands.iter().flatten().any(|word| {
+        word.starts_with("-C") || word.starts_with("--manifest-path") || word.contains(EXPRESSION)
+    });
+    assert!(
+        moving.is_none(),
+        "job `{key}`: `{line}` runs cargo's tests in a step whose `working-directory:` is \
+         another workspace than the root's, after `{}` changes the directory, so the reader \
+         cannot tell which workspace's tests it runs: run them in a step without a `cd`, or \
+         teach `test_lines` to resolve the directory",
+        moving.unwrap_or_default()
+    );
+    assert!(
+        !elsewhere,
+        "job `{key}`: `{line}` runs cargo's tests in a step whose `working-directory:` is \
+         another workspace than the root's, with `-C`, `--manifest-path` or an expression, so \
+         the reader cannot tell which workspace's tests it runs: write the command without \
+         them, or teach `test_lines` to resolve the directory"
     );
 }
 
@@ -2610,8 +2910,10 @@ fn header_colon(header: &str) -> Option<usize> {
 }
 
 /// The recipes of `justfile`, the text of a justfile, that run the workspace's tests: those
-/// whose lines run them ([`runs_the_tests`], at the root), and those that depend on or run such
-/// a recipe, as `check` depends on `test`. A recipe's header is a line at the left margin,
+/// whose lines run them ([`runs_the_tests`], at the root), those whose name starts with `test`,
+/// as [`runs_the_tests`] takes any such recipe to run them, even one that only calls a script
+/// (`test: ./scripts/test.sh`), and those that depend on or run such a recipe, as `check`
+/// depends on `test`. A recipe's header is a line at the left margin,
 /// `<name> [parameters]: <dependencies>` ([`dependencies`]), cut at its first `:` outside quoted
 /// strings ([`header_colon`]), so that a parameter's quoted default may hold `:` or `:=`, as in
 /// `gate arg=":=":`; its lines are the indented lines below it. An alias,
@@ -2641,7 +2943,8 @@ fn test_recipes(justfile: &str) -> Vec<String> {
         let runs = |(name, needs, lines): &&(&str, Vec<&str>, Vec<&str>)| {
             let known = |recipe: &str| found.iter().any(|done| done == recipe);
             let tests = |line: &&str| runs_the_tests(line, &found).is_some();
-            !known(name) && (needs.iter().any(|need| known(need)) || lines.iter().any(tests))
+            let runs = needs.iter().any(|need| known(need)) || lines.iter().any(tests);
+            !known(name) && (name.starts_with("test") || runs)
         };
         let new: Vec<String> =
             recipes.iter().filter(runs).map(|recipe| recipe.0.to_owned()).collect();
