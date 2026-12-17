@@ -26,7 +26,7 @@ the base fails. That count both misfires and misses:
 ADR-20261205-1811, point 3, kept every `cfg` predicate on a new test as a gate it gains (under
 ADR-20261202-1021, point 4). PR #964 (2026-12-17) added
 `crate_tests_get_a_fresh_tmpdir_below_test_tmpdir` to `xtask/tests/bazel_hermetic.rs` under
-`#[cfg(target_os = "linux")]`, like every other test there, and that gate was the PR's only
+`#[cfg(target_os = "linux")]`, like the tests around it, and that gate was the PR's only
 finding. A new test removes no coverage: ADR-20261205-1811 exempted its `ignore` and
 `should_panic` for that reason, and a gate on it skips nothing that ran before.
 
@@ -63,8 +63,8 @@ and allow a `cfg` gate on a new test, a renamed old test still counting as a rem
 4. **Everything else stays.** A test of the base that the head lacks, removed or renamed, still
    needs the label, so a renamed test carrying a new gate still fails; a gate gained by a test of
    the base, a gate inside a new test's body (a gated statement or a `cfg!`), the gates of a new
-   module around a new test, a gate under which a new test stands in a file that held no test
-   (ADR-20261206-1321), and a new test's Miri skip (ADR-20261205-1811)
+   module around a new test, a file gate over a new test in a file outside a Cargo `tests/`
+   directory that held no test (ADR-20261206-1321), and a new test's Miri skip (ADR-20261205-1811)
    all still need it. No rule lets an agent add the label itself: the trust rule of
    ADR-0033, point 7, is unchanged.
 
