@@ -1,0 +1,14 @@
+# path: apps/demo/Cargo.toml
+[package]
+name = "demo"
+
+# No gate builds every feature: a lint or test would see this code on one gate only, or on none.
+[features]
+fast = []
+
+# An optional dependency is a feature too, also inside a multi-line inline table.
+[dependencies]
+libm = {
+  workspace = true,
+  optional = true,
+}
