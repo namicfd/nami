@@ -1021,8 +1021,13 @@ pub fn schema_holds_scheme_keys(schema: &[Key]) -> bool {
 #[must_use]
 fn schema_lacks_scheme_keys(schema: &[Key]) -> bool {
     assert!(!schema.is_empty(), "a schema has keys");
+    assert!(
+        SCHEME_KEYS
+            .iter()
+            .all(|key| SOLVER_KEYS.iter().chain(&CLI_KEYS).all(|other| other.name != key.name)),
+        "no scheme key shares a solver or command-line key's name, which a problem run alone lists"
+    );
     let scheme_named = |key: &Key| SCHEME_KEYS.iter().any(|scheme| scheme.name == key.name);
-    assert!(SCHEME_KEYS.iter().all(scheme_named), "each scheme key is named as itself");
     !schema.iter().any(scheme_named)
 }
 
