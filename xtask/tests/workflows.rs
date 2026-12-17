@@ -694,13 +694,14 @@ fn labels(file: &str, text: Option<&str>) -> bool {
 // Goal: the label step of `results label`, run on a test merge as GitHub runs it, labels a pull
 // request `changes-results` when it changes, removes or renames a hash line that `main`'s
 // `crates/solver/determinism.txt` has, removes that file, or changes or removes the line that
-// declares `RESULTS_VERSION`; it does not label one that only adds a hash line, edits a
-// comment, moves a line, or changes another line of `RESULTS_VERSION`'s file
+// declares `RESULTS_VERSION`, or adds one; it does not label one that only adds a hash line,
+// edits a comment, moves a line, or changes another line of `RESULTS_VERSION`'s file
 // (ADR-20261217-1026).
 #[test]
 fn the_results_label_follows_the_existing_hash_lines_and_results_version() {
     let other = MAIN_OUTPUT.replace("fn a", "fn b");
     let bumped = MAIN_OUTPUT.replace("= 1;", "= 2;");
+    let added = format!("{MAIN_OUTPUT}pub(crate) const RESULTS_VERSION_NEXT: u32 = 2;\n");
     let free = [
         ("nothing", HASHES_FILE, Some(MAIN_HASHES)),
         ("a new line", HASHES_FILE, Some("# The hashes.\nalpha fnv1a64:1\nbeta fnv1a64:2\nc x\n")),
@@ -722,6 +723,7 @@ fn the_results_label_follows_the_existing_hash_lines_and_results_version() {
         ("a removed file", HASHES_FILE, None),
         ("a bumped version", RESULTS_VERSION_FILE, Some(bumped.as_str())),
         ("a removed version", RESULTS_VERSION_FILE, Some("fn a() {}\n")),
+        ("an added version", RESULTS_VERSION_FILE, Some(added.as_str())),
         ("a removed source", RESULTS_VERSION_FILE, None),
     ];
     for (name, file, text) in held {

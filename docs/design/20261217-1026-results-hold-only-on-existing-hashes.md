@@ -55,10 +55,19 @@ maintainer; everything else stays as strict as it was.
    1, read from the patch that GitHub sends: a removed hash line that the patch does not add
    back holds it, and so does a removed or added line that declares `RESULTS_VERSION` that the
    patch does not match. A file of the two that GitHub sends no patch for holds it, as does a
-   rename from or into either. In ADR-20261216-1622, Decision 1, 2 and 4, read "changes
-   `crates/solver/determinism.txt`, or renames it away" and "changes the determinism hashes" as
-   "changes results (ADR-20261217-1026, point 1)". In ADR-20261203-1937, Decision 1, as
-   ADR-20261216-1622 reads it, read "whose diff changes the determinism hashes" the same way.
+   rename from or into either. In ADR-20261216-1622, read "change
+   `crates/solver/determinism.txt`, or rename it away" (Decision 1), "changes the determinism
+   hashes" (Decision 2) and "changes or renames away `crates/solver/determinism.txt`"
+   (Decision 4) as "changes results (ADR-20261217-1026, point 1)". In ADR-20261203-1937,
+   Decision 1, as ADR-20261216-1622 reads it, read "whose diff changes the determinism hashes"
+   the same way.
+5. **The Enforcement and Context passages.** ADR-20261216-1622, Enforcement: read "hold a pull
+   request whose changed files name the hashes file as their path or as the path they were
+   renamed from" as "hold a pull request whose changed files change results by point 1".
+   ADR-20261217-0324, Enforcement: read "Point 3: the `results label` job in
+   `.github/workflows/ci.yml`, unchanged" as "Point 3: the `results label` job, as
+   ADR-20261217-1026 changes it". ADR-20261209-2357, Context: its account that the job labels
+   "when that file changed" describes the job before this ADR; it now labels by point 2.
 4. **The label still holds.** A pull request labelled `changes-results`, by the job or by hand,
    is held as before (ADR-20261203-1937). ADR-20261216-1622, point 5, now reads: a label on a
    pull request that does not change results by point 1 can be removed by hand, and the next
