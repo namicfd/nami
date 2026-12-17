@@ -30,9 +30,10 @@
 //! [`passed_names`] reads tokens flat: a group is its opening delimiter, its tokens and a
 //! closing marker, so that every walk is a loop over a slice, without recursion.
 //!
-//! Known limits of [`passed_names`]: a macro defined in another file, or after the call, or
-//! called through a path (`self::m!`), is not read; nor is an arm whose matcher nests a
-//! repetition in a repetition, after which no later arm is tried. A fragment other than
+//! Known limits of [`passed_names`]: a macro
+//! defined in another file, or after the call, or called through a path (`self::m!`), is not
+//! read; nor is an arm whose matcher nests a repetition in a repetition, after which no later
+//! arm is tried. A fragment other than
 //! `ident`, `tt`, `lifetime`, `literal`, `vis` and `block` is read up to the token that the
 //! matcher's next literal names, never the `>` of `->`, or to its group's end if a group or another
 //! fragment comes next, so a call that matches the arm only otherwise reads nothing. A `ty`, `path`
@@ -45,6 +46,15 @@
 //! declares a name with `$name` only at the sites that [`site_at`] lists; any other, such as a
 //! closure parameter, a `match` binding, a larger pattern, a type or lifetime generic
 //! parameter or a `use` rename, is not read.
+//!
+//! For a macro whose body declares a name with a `$name` ([`declares_passed_names`]), the
+//! naming rules report a call that matches no arm, as tidy reads the arms ([`arms_match`]): a
+//! nested repetition, a fragment read short or a repeat not given back is reported when it
+//! leaves no arm to match. They also report an item that lets the macro be called from another
+//! file or through a path, the only ways to call it before its definition. The limits they do
+//! not report are listed in the naming rules' module doc: a call matched to another arm than
+//! the one rustc expands, a fragment that binds no name, a site that [`site_at`] does not list,
+//! and a macro from outside the workspace.
 //!
 //! `host-program` reads the string literals of a file, and a script among them by its command
 //! words ([`host_programs`]). Known limits: it reads only the first command of each script line,
@@ -3131,6 +3141,47 @@ pub(super) fn passed_names(arms: &[ArrowArm], call: &TokenStream) -> Option<Vec<
         return Some(names);
     }
     Some(Vec::new())
+}
+
+/// Whether [`passed_names`] reads `call` against `arms`: an arm matches all of it before any
+/// arm whose matcher is no group, holds a repetition in a repetition or is too large to read.
+/// `None` if the call has too many tokens to read.
+pub(super) fn arms_match(arms: &[ArrowArm], call: &TokenStream) -> Option<bool> {
+    let call_tokens = flatten(call)?;
+    let opened = call_tokens.iter().filter(|flat| matches!(flat, Flat::Open(_))).count();
+    let closed = call_tokens.iter().filter(|flat| matches!(flat, Flat::Close)).count();
+    assert_eq!(opened, closed, "every group of the call, read flat, closes");
+    for arm in arms {
+        let last_group = arm.matcher.clone().into_iter().fold(None, |last, token| match token {
+            TokenTree::Group(group) => Some(group),
+            TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => last,
+        });
+        let Some(group) = last_group else {
+            return Some(false);
+        };
+        let Some(parts) = flatten(&group.stream()).and_then(|flat| matcher_parts(&flat)) else {
+            return Some(false);
+        };
+        if let Some(bindings) = match_matcher(&parts, &call_tokens) {
+            assert!(bindings.len() <= call_tokens.len(), "each binding takes a token of the call");
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Whether the body of an arm of `arms` declares a name with a `$name` ([`declaring_sites`]),
+/// so that a call can pass it a name to declare; `None` if a body is too large to read.
+pub(super) fn declares_passed_names(arms: &[ArrowArm]) -> Option<bool> {
+    for arm in arms {
+        let body = flatten(&arm.body)?;
+        let sites = declaring_sites(&body);
+        assert!(sites.len() <= body.len(), "each site is a token of the body");
+        if !sites.is_empty() {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 /// `tokens` read flat, or `None` when that takes [`MACRO_TOKENS_MAX`] steps or more. Walks the
