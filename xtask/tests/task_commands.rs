@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::{env, fs, process};
+use std::{env, fs, iter, process};
 
 use xtask::issue;
 use xtask::issue::Draft;
@@ -1345,6 +1345,106 @@ fn a_claim_does_not_stack_on_a_conflicted_merge() {
     let _: String = git(&clone, &["commit", "--quiet", "--no-edit"]);
     let refused = run(&clone, &["claim", "b"]).expect_err("the merge conflicted");
     assert!(refused.contains("1 commit(s) that are neither on"), "{refused}");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+/// The commits of a clone where `a` is claimed and `main` has moved past a's tip.
+struct Diverged {
+    /// The claimed tip of `a`, which `main` does not hold.
+    tip: String,
+    /// The remote's `main`.
+    main: String,
+    /// The parent of the remote's `main`, which is on `main` too.
+    before: String,
+    /// The tree of the clean merge of `tip` and `main`.
+    merged: String,
+}
+
+/// Claims `a` in `clone`, moves the remote's `main` on with a new file, and reads the commits
+/// and the clean merge's tree that the merge tests build on, leaving `HEAD` on `main`.
+fn diverge(clone: &Path) -> Diverged {
+    let _: String = git(clone, &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    let _: String = run(clone, &["claim", "a"]).expect("a is ready");
+    fs::write(clone.join("main.txt"), "main moved on\n").expect("file is written");
+    let _: String = git(clone, &["add", "main.txt"]);
+    let _: String = git(clone, &["commit", "--quiet", "-m", "main moves on"]);
+    let _: String = git(clone, &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    let _: String = git(clone, &["fetch", "--quiet", "origin"]);
+    let read = |name: &str| git(clone, &["rev-parse", name]).trim().to_owned();
+    let (tip, main, before) = (read("task/a"), read("origin/main"), read("origin/main^"));
+    assert_ne!(tip, main, "main has moved past a's tip");
+    let output = git(clone, &["merge-tree", "--write-tree", "--no-messages", &tip, &main]);
+    let merged = output.lines().next().unwrap_or_default().trim().to_owned();
+    assert_eq!(merged.len(), 40, "a clean merge-tree prints its tree: {output}");
+    Diverged { tip, main, before, merged }
+}
+
+/// Writes a commit of `tree` on `parents` as written, which `git commit-tree` would not do for a
+/// parent named twice, and returns it.
+fn write_commit(root: &Path, clone: &Path, tree: &str, parents: &[&str]) -> String {
+    assert!(parents.len() >= 2, "the merge tests write merges: {parents:?}");
+    let person = "tester <t@example.invalid> 0 +0000";
+    let header = iter::once(format!("tree {tree}"))
+        .chain(parents.iter().map(|parent| format!("parent {parent}")))
+        .chain([format!("author {person}"), format!("committer {person}")]);
+    let object = header.chain(["\nhand-made merge\n".to_owned()]).collect::<Vec<_>>().join("\n");
+    let file = root.join("commit-object");
+    fs::write(&file, object).expect("file is written");
+    let path = file.to_str().expect("the temporary path is UTF-8");
+    let commit = git(clone, &["hash-object", "-t", "commit", "-w", path]).trim().to_owned();
+    let written = git(clone, &["rev-parse", &format!("{commit}^@")]);
+    assert_eq!(written.lines().count(), parents.len(), "every parent is written: {written}");
+    commit
+}
+
+// Goal: an octopus merge is no clean merge, even when every parent is on a base and its tree is
+// the clean merge of two of them (ADR-20261216-2125, Decision point 2). Method: write a merge of
+// a's tip, `main` and `main`'s parent with the clean merge's tree, and claim b there.
+#[test]
+fn a_claim_does_not_stack_on_an_octopus_merge() {
+    let (root, clone) = setup("stack-octopus");
+    let diverged = diverge(&clone);
+    let parents = [diverged.tip.as_str(), diverged.main.as_str(), diverged.before.as_str()];
+    let octopus = write_commit(&root, &clone, &diverged.merged, &parents);
+    let _: String = git(&clone, &["switch", "--quiet", "--detach", &octopus]);
+    let refused = run(&clone, &["claim", "b"]).expect_err("an octopus merge is other work");
+    assert!(refused.contains("1 commit(s) that are neither on"), "{refused}");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+// Goal: a merge of one commit with itself is no clean merge, though git merges such a pair
+// cleanly into that commit's tree (ADR-20261216-2125, Decision point 2). Method: write a merge
+// whose two parents are both a's tip, with that tip's tree, and claim b there.
+#[test]
+fn a_claim_does_not_stack_on_a_merge_of_one_parent_twice() {
+    let (root, clone) = setup("stack-same-parent");
+    let diverged = diverge(&clone);
+    let tree = git(&clone, &["rev-parse", &format!("{}^{{tree}}", diverged.tip)]);
+    let parents = [diverged.tip.as_str(), diverged.tip.as_str()];
+    let twice = write_commit(&root, &clone, tree.trim(), &parents);
+    let _: String = git(&clone, &["switch", "--quiet", "--detach", &twice]);
+    let refused = run(&clone, &["claim", "b"]).expect_err("the same parent twice is other work");
+    assert!(refused.contains("1 commit(s) that are neither on"), "{refused}");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+// Goal: a clean merge whose parent is a refused merge is other work too, so a refused merge
+// cannot hide below an allowed one (ADR-20261216-2125, Decision point 2). Method: write an
+// octopus merge as in the octopus test, merge `main` into it cleanly, and claim b there.
+#[test]
+fn a_claim_does_not_stack_on_a_clean_merge_of_a_refused_merge() {
+    let (root, clone) = setup("stack-nested");
+    let diverged = diverge(&clone);
+    let parents = [diverged.tip.as_str(), diverged.main.as_str(), diverged.before.as_str()];
+    let octopus = write_commit(&root, &clone, &diverged.merged, &parents);
+    let outer_parents = [octopus.as_str(), diverged.main.as_str()];
+    let output =
+        git(&clone, &["merge-tree", "--write-tree", "--no-messages", &octopus, &diverged.main]);
+    assert_eq!(output.lines().next().map(str::trim), Some(diverged.merged.as_str()), "{output}");
+    let outer = write_commit(&root, &clone, &diverged.merged, &outer_parents);
+    let _: String = git(&clone, &["switch", "--quiet", "--detach", &outer]);
+    let refused = run(&clone, &["claim", "b"]).expect_err("the outer merge's parent is refused");
+    assert!(refused.contains("2 commit(s) that are neither on"), "{refused}");
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
