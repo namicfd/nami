@@ -8,7 +8,7 @@
 
 use core::fmt;
 
-use crate::contract::{Boundary, Limiter, Method, Properties, SspRungeKutta};
+use crate::contract::{Boundary, Limiter, Method, Properties, SspRungeKutta, System};
 
 /// The name of a combination: one choice of each component, as the implementer names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +93,7 @@ const M0_ROW: Row = Row {
         boundaries: "periodic",
     },
     properties: Properties {
+        system: System::Advection,
         formal_order: 1,
         monotone: true,
         tvd: true,
