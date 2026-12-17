@@ -596,8 +596,8 @@ fn check_files(
 /// `relative` is the file's path below `root` and decides which rules apply: a Rust source, a
 /// crate or workspace manifest, a cargo configuration file, an ADR, the style guide, a workflow,
 /// a composite action, the root `justfile` or a package's Bazel build file. Any other file has
-/// one rule, `shell-host-program`, which reads it only if it is a shell file (named `*.sh`, or
-/// whose text starts with `#!`); otherwise it yields nothing.
+/// one rule, `shell-host-program`, which reads it only if it is a shell file (named `*.sh` or
+/// `*.bash`, or whose text starts with `#!`); otherwise it yields nothing.
 /// `text` is the file's content, which need not be on disk yet.
 /// Context that a rule needs, such as the ADR index, the names of the workspace crates or the
 /// lint tables, is read from `root`.
@@ -676,19 +676,33 @@ fn check_file(
 }
 
 /// The text of `relative` below `root`, a file of no other kind, if it is a shell file that
-/// `shell-host-program` reads: one named `*.sh` or whose bytes start with `#!`, read lossily,
-/// since a shell file need not be UTF-8. Empty for any other file, which need not be text.
+/// `shell-host-program` reads: one named `*.sh` or `*.bash`, or whose bytes start with `#!`,
+/// read lossily, since a shell file need not be UTF-8. Of any other file only the first two
+/// bytes are read, since it need not be text and may be large. Empty for any other file, and
+/// for what is not a regular file: a link that points nowhere, a FIFO or a socket, which hold
+/// no script and could block the read.
 ///
 /// # Errors
 ///
 /// Returns an error if the file cannot be read.
 fn shell_text(root: &Path, relative: &Path) -> io::Result<String> {
     assert!(relative.is_relative(), "the path must be relative to the workspace root");
-    let bytes = fs::read(root.join(relative))?;
-    let is_named_shell = relative.extension().is_some_and(|extension| extension == "sh");
-    let is_shell = is_named_shell || bytes.starts_with(b"#!");
-    let text = if is_shell { String::from_utf8_lossy(&bytes).into_owned() } else { String::new() };
-    assert!(is_shell || text.is_empty(), "only a shell file's text is read");
+    let path = root.join(relative);
+    let is_dangling = fs::symlink_metadata(&path)?.file_type().is_symlink() && !path.exists();
+    if is_dangling || !fs::metadata(&path)?.is_file() {
+        return Ok(String::new());
+    }
+    let is_named_shell =
+        relative.extension().is_some_and(|extension| extension == "sh" || extension == "bash");
+    let mut file = fs::File::open(&path)?;
+    let mut bytes = Vec::new();
+    let _: usize = io::Read::read_to_end(&mut io::Read::take(&mut file, 2), &mut bytes)?;
+    if !is_named_shell && !bytes.starts_with(b"#!") {
+        return Ok(String::new());
+    }
+    let _: usize = io::Read::read_to_end(&mut file, &mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    assert!(is_named_shell || text.starts_with("#!"), "a script is read from its first byte");
     Ok(text)
 }
 
@@ -1518,8 +1532,9 @@ mod tests {
     }
 
     // Goal: the walk reads a file of no other kind as a shell file when it starts with `#!`,
-    // whatever its name, or is named `*.sh` (lossily, if it is not UTF-8), and reads no other
-    // such file, which need not be text. The script is the firing fixture of
+    // whatever its name, or is named `*.sh` or `*.bash` (lossily, if it is not UTF-8), and
+    // reads no other such file, which need not be text, nor a link that points nowhere. The
+    // script is the firing fixture of
     // `shell-host-program`, with its path line turned into a `#!` line, so that no literal here
     // names a host program.
     #[test]
@@ -1532,11 +1547,15 @@ mod tests {
         scratch.write("xtask/tests/helper", &script);
         fs::write(scratch.root().join("xtask/tests/blob"), [0x23, 0x0A, 0xFF]).unwrap();
         fs::write(scratch.root().join("xtask/tests/blob.sh"), [0x23, 0x0A, 0xFF]).unwrap();
+        fs::write(scratch.root().join("xtask/tests/blob.bash"), [0x23, 0x0A, 0xFF]).unwrap();
+        symlink(scratch.root().join("nowhere"), scratch.root().join("xtask/tests/gone")).unwrap();
         let read = |relative: &str| super::shell_text(scratch.root(), Path::new(relative)).unwrap();
         assert_eq!(read("xtask/tests/helper"), script, "a `#!` file is read whatever its name");
         assert_eq!(read("xtask/tests/blob"), "", "a file that is no script is not read");
         assert_eq!(read("xtask/tests/blob.sh"), "#\n\u{FFFD}", "a `*.sh` file is read lossily");
-        let paths = ["xtask/tests/helper", "xtask/tests/blob"].map(Into::into);
+        assert_eq!(read("xtask/tests/blob.bash"), "#\n\u{FFFD}", "so is a `*.bash` file");
+        assert_eq!(read("xtask/tests/gone"), "", "a link that points nowhere is not read");
+        let paths = ["xtask/tests/helper", "xtask/tests/blob", "xtask/tests/gone"].map(Into::into);
         let mut tally = super::workspace::Tally::new();
         let found = super::check_files(scratch.root(), &paths, None, &mut tally).unwrap();
         let named: Vec<&Path> = found.iter().map(|violation| violation.path.as_path()).collect();
