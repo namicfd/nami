@@ -10,12 +10,13 @@
 //! names. For a macro whose body declares a name with a `$name`, `abbreviation` reports them
 //! instead of reading the names as uses: a call that matches none of the arms as tidy reads
 //! them, and `#[macro_export]`, a `use` of the macro, or a module in another file, after the
-//! macro or under `#[macro_use]`, any of which lets it be called from another file or
-//! through a path. Known limits, not reported: a call that tidy matches to another arm than
-//! the one rustc expands is read by that arm; a matched call whose fragment holds more than
-//! one identifier (`mut tmp` for a `$name:pat`) binds no name; a `$name` at a site that
-//! [`super::tokens`]'s `site_at` does not list declares none; and a call of a macro from
-//! outside the workspace, whose body tidy does not see, passes no names.
+//! macro or under `#[macro_use]` (either attribute also through `cfg_attr`), any of which lets it
+//! be called from another file or through a path. Known limits, not reported: a call that tidy
+//! matches to another arm than the one rustc expands is read by that arm; a matched call whose
+//! fragment holds more than one identifier (`mut tmp` for a `$name:pat`) binds no name; a `$name`
+//! at a site that [`super::tokens`]'s `site_at` does not list declares none; and a call of a macro
+//! from outside the workspace, whose body tidy does not see, passes no names (ADR-20261204-1501,
+//! point 4).
 //!
 //! The walk goes through `syn::visit` under the tooling exception that [`super::rust_source`]
 //! states. `callbacks-last` reads a parameter's type through the file's type aliases, which
@@ -33,7 +34,7 @@ use syn::token::{Comma, If};
 use syn::visit::{self, Visit};
 use syn::{Block, Expr, Signature};
 
-use super::rust_source::{BindingCollector, has_attribute, line_of};
+use super::rust_source::{BindingCollector, conditionally_applied, has_attribute, line_of};
 use super::tokens::{
     self, ArrowArm, MACRO_TOKENS_MAX, arrow_arms, match_arms, visibility_fragments,
     without_metavariables,
@@ -217,7 +218,7 @@ fn unread_violations(path: &Path, unread: &[(u32, Unread)]) -> Vec<Violation> {
             Violation::new(path, *line, "abbreviation", message)
         })
         .collect();
-    assert_eq!(violations.len(), unread.len(), "one report per unread line");
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
     violations
 }
 
@@ -606,7 +607,7 @@ impl<'ast> Visit<'ast> for NameFinder<'_> {
         // A module in another file sees the macros defined before it, and `#[macro_use]` lets
         // the file's macros be called after it here.
         let elsewhere = node.content.is_none();
-        if elsewhere && (!self.declaring.is_empty() || has_attribute(&node.attrs, "macro_use")) {
+        if elsewhere && (!self.declaring.is_empty() || applies(&node.attrs, "macro_use")) {
             self.unread.push((line_of(node.ident.span()), Unread::Escapes));
         }
         let name = node.ident.to_string();
@@ -751,7 +752,9 @@ impl NameFinder<'_> {
                 for (ident, site) in &names {
                     self.declare(ident, site_kind(*site), Chooser::Code);
                 }
-                if declaring && matched == Some(false) {
+                let unmatched = matched == Some(false);
+                assert!(!unmatched || names.is_empty(), "a call that matches no arm passes none");
+                if declaring && unmatched {
                     self.unread.push((line_of(node.path.span()), Unread::Unmatched));
                 }
             }
@@ -761,17 +764,16 @@ impl NameFinder<'_> {
 
     /// Records the `macro_rules!` macro `ident` as declaring if the body of one of its `arms`
     /// declares a name with a `$name`, and its line if its `attributes` also export it
-    /// (`#[macro_export]`).
+    /// (`#[macro_export]`, also through `cfg_attr`).
     fn note_declaring(&mut self, ident: &Ident, arms: &[ArrowArm], attributes: &[syn::Attribute]) {
         if tokens::declares_passed_names(arms) != Some(true) {
             return;
         }
-        let count = self.declaring.len();
+        assert!(!arms.is_empty(), "a macro whose body declares a name has an arm");
         self.declaring.push(ident.to_string());
-        if has_attribute(attributes, "macro_export") {
+        if applies(attributes, "macro_export") {
             self.unread.push((line_of(ident.span()), Unread::Escapes));
         }
-        assert_eq!(self.declaring.len(), count + 1, "the macro is recorded once");
     }
 
     /// Records the line of a `use` of `ident` that names a macro whose body declares a name
@@ -781,7 +783,7 @@ impl NameFinder<'_> {
         if self.declaring.contains(&macro_name) {
             self.unread.push((line_of(ident.span()), Unread::Escapes));
         }
-        assert!(!macro_name.is_empty(), "an identifier has a name");
+        assert!(self.declaring.len() <= self.macros.len(), "a declaring macro is defined");
     }
 
     /// Reads the names that `arm`'s body declares, as plain Rust ([`without_metavariables`]), or
@@ -846,6 +848,15 @@ impl NameFinder<'_> {
             }
         }
     }
+}
+
+/// Whether one of `attributes` is `name`, written alone or applied through `cfg_attr`, such as
+/// `macro_export` in `#[cfg_attr(feature = "a", macro_export)]`.
+fn applies(attributes: &[syn::Attribute], name: &str) -> bool {
+    let conditional = attributes.iter().flat_map(conditionally_applied);
+    let applied = conditional.filter(|meta| meta.path().is_ident(name)).count();
+    assert!(!name.contains(':'), "an attribute's name is one segment");
+    has_attribute(attributes, name) || applied > 0
 }
 
 /// The kind of a name that a macro body declares at `site`.
@@ -1410,6 +1421,10 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(tooling(&format!("mod child;\n{make}")), none, "a module before the macro");
         assert_eq!(tooling(&format!("{make}mod child {{}}")), none, "an inline module");
         assert_eq!(tooling("#[macro_use]\nmod child;"), unread(2), "`#[macro_use]` on a module");
+        let conditional = format!("#[cfg_attr(test, macro_export)]\n{make}");
+        assert_eq!(tooling(&conditional), unread(2), "`macro_export` through `cfg_attr`");
+        let used = "#[cfg_attr(test, cfg_attr(unix, macro_use))]\nmod child;";
+        assert_eq!(tooling(used), unread(2), "`macro_use` through nested `cfg_attr`s");
         let show = "#[macro_export]\nmacro_rules! show { ($name:ident) => { f($name) }; }\n";
         assert_eq!(
             tooling(&format!("{show}show!(a b);\nuse show;\nmod child;")),
