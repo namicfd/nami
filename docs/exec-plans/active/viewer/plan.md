@@ -54,8 +54,8 @@ the code owner. **No task is `changes-results`:** none changes the solver, and
 
 ## Rules for every task
 
-- **Dependencies:** an app depends on gpui, `image`, `anyhow`, `task-model`, `ndf`,
-  `reference` and `kernels`, and `viewer` on `viewer-core`; on nothing else, and never on
+- **Dependencies:** an app depends on gpui, `image`, `anyhow`, `task-model`, `base`,
+  `kernels`, `ndf` and `reference`, and `viewer` on `viewer-core`; on nothing else, and never on
   `solver` (ADR-20261217-0002, points 1 and 2). `viewer-core` never depends on gpui, so it
   builds on a cluster with the pinned toolchain alone.
 - **Math and sums** go through `kernels::math` and `kernels::reduce` (ADR-0005). A task that
@@ -84,9 +84,9 @@ the code owner. **No task is `changes-results`:** none changes the solver, and
 
 Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
 
-- `apps/viewer-core/Cargo.toml` (`anyhow`, `image`, `kernels`, `reference` and `task-model`,
-  for its JSON parser) and `apps/viewer/Cargo.toml` (gpui at taskui's pinned revision, with
-  taskui's features and Linux-only `gpui_wgpu`, `image`, `anyhow`, `viewer-core`); a
+- `apps/viewer-core/Cargo.toml` (`anyhow`, `image`, `base`, `kernels`, `reference` and
+  `task-model`, for its JSON parser) and `apps/viewer/Cargo.toml` (gpui at taskui's pinned
+  revision, with taskui's features and Linux-only `gpui_wgpu`, `image`, `anyhow`, `viewer-core`); a
   `BUILD.bazel` each, one `cargo_package` call; `Cargo.lock`; `MODULE.bazel`'s
   `WORKSPACE_MANIFESTS` and its lock. `ndf` is added by `ndf-crate` once it exists.
 - **Module lists,** so that later tasks never touch `lib.rs` or `main.rs`'s list. `viewer-core`:
@@ -216,8 +216,9 @@ Producers (point 3) and the first one.
   and `advection.pulse_end`, and periodic boundaries; it answers at any time, on the run's own
   cells. Before it calls `reference::advection::exact_cell_averages` it reduces the shift a·t
   with `rem_euclid(1.0)` into [0, 1]; a tiny negative shift gives exactly 1, which the function
-  takes. Its averages equal `reference`'s bit for bit, tested at a time whose shift passes one
-  period and with a < 0.
+  takes, and it passes the run's cell count as the `base::index::CellCount` that the function
+  takes, built from `base` (point 3). Its averages equal `reference`'s bit for bit, tested at a
+  time whose shift passes one period and with a < 0.
 
 ### compare-view
 
@@ -253,15 +254,17 @@ Each phase is its own plan, written when V1 is done (ADR-20261217-0004, point 10
   - the pressure from `f32` Euler variables at M = 2, within its bound 2⁻²⁴(E + 3K + F)/e of
     the `f64` one;
   - each refusal, naming the cell and the fix (open a checkpoint): e ≤ 0, a bound past 1 %, a
-    subnormal input, and a zero denominator. A zero input counts as exact, and a component a
-    cast flushed to zero carries the absolute error 2⁻¹⁵⁰/ρ in its label.
+    subnormal input, and a zero denominator. A zero may be a value a cast rounded to zero, off
+    by at most 2⁻¹⁵⁰: a derivation linear in it carries that as an absolute error in its label,
+    such as 2⁻¹⁵⁰/ρ for a velocity.
 - **V3, the server:** `viewer-server` answers the same requests over stdin and stdout, started
   through `ssh`; the viewer then always talks to a server, local or remote (point 8). Its first
   task adds the test that the server serves a request over pipes (ADR-20261217-0002, point 6).
 - **V4, 3D MHD, after M7:** three orthogonal slices, projections (each pixel summed as point 2
   sums cells), div B (always refused from `f32` faces), the MHD pressure's bound with F from
-  the faces, tested with a cell whose field reverses, field lines, isosurfaces, CPU volume
-  rendering. **Many workers wait for a policy ADR** on how workers talk (ADR-20261217-0004,
+  the faces' mean magnitudes, a zero face counted as 2⁻¹²⁶, tested with a cell whose field
+  reverses, a cell whose faces cancel in `f32`, and a cell with one zero face; field lines,
+  isosurfaces, CPU volume rendering. **Many workers wait for a policy ADR** on how workers talk (ADR-20261217-0004,
   point 8; ADR-20261217-0002, point 6): ADR-0039's transport is a nami crate that no app may
   depend on, and its rendezvous listens on a port. V4's plan gives its many-worker task a
   dependency on the task that brings that ADR, and its test that an answer other than a volume
