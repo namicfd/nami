@@ -2041,15 +2041,14 @@ fn command_segments(text: &str) -> Vec<String> {
 /// single quotes escapes the next character, and a backslash and the line break after it are
 /// dropped, as bash joins the two lines. A `#` outside quotes starts a comment, which the line
 /// break ends, only where bash starts one: at the start of the text or of a line, or after white
-/// space, `;`, `|`, `&` or `(` that is neither quoted nor escaped, and after a line continuation
-/// where it could at the backslash. After the `)` of a `$(..)` or an escaped space, and directly
-/// inside a parameter expansion `${..}`, `#` is part of a word; so it is after a subshell's `)`
-/// too, where bash starts a comment, which reports more, never less. The `${` and `}` of an
-/// expansion cut nothing, and a `(` inside one opens nothing.
+/// space, `;`, `|`, `&`, `(` or a subshell's `)` that is neither quoted nor escaped, and after a
+/// line continuation where it could at the backslash. After the `)` of a `$(..)` or an escaped
+/// space, and directly inside a parameter expansion `${..}`, `#` is part of a word. The `${` and
+/// `}` of an expansion cut nothing, and a `(` inside one opens nothing.
 fn shell_commands(text: &str) -> (Vec<String>, bool) {
     let characters: Vec<char> = text.chars().collect();
     let mut segments = vec![String::new()];
-    let mut cuts = ShellCuts { frames: vec![(None, None)], taken: None };
+    let mut cuts = ShellCuts { frames: vec![(None, None)], subshells: vec![false], taken: None };
     let mut comment = false;
     // Whether the next character starts a word, so that a `#` there starts a comment.
     let mut starts_word = true;
@@ -2074,7 +2073,11 @@ fn shell_commands(text: &str) -> (Vec<String>, bool) {
         }
         let plain = cuts.is_plain();
         let starts_here = starts_word;
+        // After a subshell's `)`, as after `(`, a `#` starts a comment; after a `$(..)` it does
+        // not.
+        let subshell_ends = plain && character == ')' && cuts.in_subshell();
         starts_word = plain && (character.is_whitespace() || ";|&(".contains(character));
+        starts_word = starts_word || subshell_ends;
         if cuts.cuts(character, next) {
             segments.push(String::new());
             continue;
@@ -2117,6 +2120,8 @@ struct ShellCuts {
     /// the quote open in it, `$` for an ANSI-C `$'..'`, and the character that closes it (`None`
     /// for the text).
     frames: Vec<(Option<char>, Option<char>)>,
+    /// Per frame, whether it is a subshell `(..)`, not a substitution `$(..)` or an expansion.
+    subshells: Vec<bool>,
     /// Whether the next character is taken by the one before it, and if so whether the text is
     /// cut there: after a backslash it is not, at the `(` of `$(` it is, and at the `'` of `$'`
     /// it is not.
@@ -2131,6 +2136,13 @@ impl ShellCuts {
         assert!(!self.frames.is_empty(), "the text's own frame stays");
         assert!(quote.is_none_or(|open| "'\"$".contains(open)), "a quote is one of three");
         quote.is_none() && self.taken.is_none() && closer != Some('}')
+    }
+
+    /// True if the innermost frame is a subshell `(..)`, which a `)` closes.
+    fn in_subshell(&self) -> bool {
+        assert_eq!(self.subshells.len(), self.frames.len(), "a flag per frame");
+        assert_eq!(self.subshells.first(), Some(&false), "the text is no subshell");
+        self.subshells.last() == Some(&true)
     }
 
     /// Reads `character`, followed by `next`: true if the text is cut at it, which is then
@@ -2159,7 +2171,7 @@ impl ShellCuts {
                 self.taken = Some(false);
                 self.set_quote(Some('$'))
             }
-            (None, ')') => !(closer == Some(')') && nested) || self.frames.pop().is_some(),
+            (None, ')') => !(closer == Some(')') && nested) || self.close(),
             (_, '$') if next == Some('(') => {
                 self.taken = Some(true);
                 self.open(')')
@@ -2171,9 +2183,9 @@ impl ShellCuts {
                 !self.open('}')
             }
             // The expansion closes, and the text is not cut there.
-            (None, '}') if closer == Some('}') && nested => self.frames.pop().is_none(),
+            (None, '}') if closer == Some('}') && nested => !self.close(),
             // Inside an expansion, as in `${x#(}`, a `(` is part of the word.
-            (None, '(') if closer != Some('}') => self.open(')'),
+            (None, '(') if closer != Some('}') => self.open_subshell(),
             (Some(_), _) => false,
             (None, _) => "\n;|&`".contains(character),
         };
@@ -2192,14 +2204,33 @@ impl ShellCuts {
         false
     }
 
-    /// Opens a substitution, subshell or expansion that `closer` closes, with no quote open in
-    /// it; true, as the text is cut there.
+    /// Closes the innermost frame, which is not the text's own; true.
+    fn close(&mut self) -> bool {
+        assert!(self.frames.len() > 1, "only a nested frame closes");
+        let closed = self.frames.pop().is_some() && self.subshells.pop().is_some();
+        assert_eq!(self.subshells.len(), self.frames.len(), "a flag per frame");
+        closed
+    }
+
+    /// Opens a substitution `$(..)` or an expansion `${..}` that `closer` closes, with no quote
+    /// open in it; true, as the text is cut there.
     fn open(&mut self, closer: char) -> bool {
         let before = self.frames.len();
         self.frames.push((None, Some(closer)));
+        self.subshells.push(false);
         assert_eq!(self.frames.len(), before + 1, "one frame opens");
-        assert!(")}".contains(closer), "a substitution, subshell or expansion closes");
+        assert!(")}".contains(closer), "a substitution or expansion closes");
         true
+    }
+
+    /// Opens a subshell `(..)`, with no quote open in it; true, as the text is cut there.
+    fn open_subshell(&mut self) -> bool {
+        let opened = self.open(')');
+        if let Some(flag) = self.subshells.last_mut() {
+            *flag = true;
+        }
+        assert!(self.in_subshell(), "the subshell is the innermost frame");
+        opened
     }
 }
 
@@ -3745,6 +3776,9 @@ mod tests {
         assert_eq!(problems(&["echo \"$(echo $${)\"; export FOO=1"]).len(), 1);
         assert_eq!(problems(&["echo ${x} # a", "b"]), none, "a comment after the expansion");
         assert_eq!(problems(&["a;# export BASH_ENV", "(# export X", "b"]), none, "comments");
+        // After a subshell's `)` a `#` starts a comment, so a quote after it opens nothing.
+        assert_eq!(problems(&["( echo )# '", "export BASH_ENV", "# '"]).len(), 1, "a subshell");
+        assert_eq!(problems(&["(a)#; export X"]), none, "a comment after a subshell");
         assert_eq!(problems(&["gh x --note \"a", "x\" ; export BASH_ENV=1"]).len(), 1);
         assert_eq!(problems(&["rm -f a # don't", "export BASH_ENV"]).len(), 1);
         assert_eq!(problems(&["T=$(target/debug/agent-token)", "export T"]), none);

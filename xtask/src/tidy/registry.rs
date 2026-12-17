@@ -1512,7 +1512,8 @@ pub const RULES: &[Rule] = &[
                  outside single quotes escapes the next character (inside an ANSI-C `$'..'` \
                  too), and with a line break after it both are dropped; a `#` starts a \
                  comment up to the line break only at the start of a line or after white \
-                 space, `;`, a pipe, `&` or `(` that is neither quoted nor escaped, or after a \
+                 space, `;`, a pipe, `&`, `(` or a subshell's `)` that is neither quoted nor \
+                 escaped, or after a \
                  line continuation where it could at the backslash (as in bash, `$(a)#`, \
                  `\\ #` and `${x:-a #}` are words), and leading assignments are \
                  skipped. A \
