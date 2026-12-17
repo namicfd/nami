@@ -3,10 +3,10 @@
 //! - a test of the base that the head lacks, removed or renamed;
 //! - an assertion of the base's tests that the head's tests of the same package, by the nearest
 //!   manifest with `[package]` in each tree, hold fewer times, normalised to its macro's name and
-//!   its arguments' tokens, among the tests that run under the same conditions or a subset of them:
-//!   gates on every route and on the test, `ignore`s and `should_panic`s, and whether its body
-//!   catches panics. A moved assertion passes, a removed or changed one does not, and additions are
-//!   free (ADR-20261217-1031, which replaces the count of assertions per test);
+//!   its condition arguments' tokens, without the message, among the tests that run under the same
+//!   conditions or a subset of them: gates on every route and on the test, `ignore`s and
+//!   `should_panic`s, and whether its body catches panics. A moved assertion passes, a removed or
+//!   changed one does not, and additions are free (ADR-20261217-1031);
 //! - a float literal of the base's test missing from the head's (changed or removed), and a changed
 //!   or removed constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between underscores,
 //!   wherever it stands in the name;

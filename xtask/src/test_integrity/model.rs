@@ -1086,10 +1086,10 @@ fn expected(found: &Piece) -> Expected {
 }
 
 /// The assertion macros invoked in `body`, at any depth: `assert*!` and `debug_assert*!`, each
-/// normalised to its name, `!` and its arguments' tokens in parentheses ([`normalised`]),
-/// whatever the delimiter, the spacing and the comments in the file, such as
-/// `assert_eq!(a , b)`; sorted, so a multiset. An assertion inside another's arguments counts on
-/// its own as well.
+/// normalised to its name, `!` and its condition arguments' tokens in parentheses
+/// ([`conditions_of`], [`normalised`]), whatever the delimiter, the spacing, the comments and
+/// the message in the file, such as `assert_eq!(a, b)`; sorted, so a multiset. An assertion
+/// inside another's arguments counts on its own as well.
 fn assertions(body: TokenStream) -> Vec<String> {
     let mut found = Vec::new();
     for sequence in sequences(body) {
@@ -1099,17 +1099,106 @@ fn assertions(body: TokenStream) -> Vec<String> {
             if is_punct(bang, '!')
                 && (name.starts_with("assert") || name.starts_with("debug_assert"))
             {
-                let arguments = match sequence.get(index + 2) {
-                    Some(TokenTree::Group(group)) => normalised(group.stream()),
-                    _ => String::new(),
-                };
-                found.push(format!("{name}!({arguments})"));
+                found.push(normalised_assertion(&name, sequence.get(index + 2)));
             }
         }
     }
     assert!(found.iter().all(|assertion| assertion.contains("!(")), "each is normalised");
     found.sort();
     found
+}
+
+/// The assertion macro `name` with `arguments`, the tree after its `!`, normalised to its
+/// name, `!` and its condition arguments ([`conditions_of`]) in parentheses.
+fn normalised_assertion(name: &str, arguments: Option<&TokenTree>) -> String {
+    let kept = match arguments {
+        Some(TokenTree::Group(group)) => conditions_of(name, group.stream()),
+        _ => Vec::new(),
+    };
+    let text: Vec<String> = kept.into_iter().map(normalised).collect();
+    assert!(name.contains("assert"), "only an assertion macro is normalised");
+    format!("{name}!({})", text.join(", "))
+}
+
+/// The condition arguments of the assertion macro `name` among its `arguments`, without the
+/// message (ADR-20261217-1031): the first of `assert!` and `debug_assert!`, the first two of
+/// `assert_eq!`, `assert_ne!` and their `debug_` forms, and for any other assertion macro,
+/// such as `approx`'s, every argument before the first one after the first that is a lone
+/// string literal, the format string, so named arguments such as `epsilon = 1e-12` stay.
+fn conditions_of(name: &str, arguments: TokenStream) -> Vec<TokenStream> {
+    let mut parts = argument_parts(arguments);
+    let kept = match name {
+        "assert" | "debug_assert" => 1,
+        "assert_eq" | "assert_ne" | "debug_assert_eq" | "debug_assert_ne" => 2,
+        _ => parts
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, part)| is_string_literal(part))
+            .map_or(parts.len(), |(index, _)| index),
+    };
+    parts.truncate(kept);
+    assert!(parts.len() <= kept, "at most the condition arguments are kept");
+    parts
+}
+
+/// True if `part` is one string literal, raw or not, such as a format string.
+fn is_string_literal(part: &TokenStream) -> bool {
+    let trees: Vec<TokenTree> = part.clone().into_iter().collect();
+    matches!(trees.as_slice(), [TokenTree::Literal(literal)]
+        if matches!(Lit::new(literal.clone()), Lit::Str(_)))
+}
+
+/// The parts of a macro's `arguments` between its top-level commas, a trailing empty part left
+/// out. A comma inside generic arguments, which are no group, does not split, such as in
+/// `f::<A, B>()`, `x as Map<A, B>` or `<Vec<A, B> as T>::f()`. A `<` opens generic arguments
+/// where an operand cannot end before it ([`opens_generics`]), and a `>` closes one but in
+/// `->` and `=>`, so that `x <= tol` compares. A `<` taken wrongly for an opener only joins
+/// parts, which keeps more of the message, never less of a condition.
+fn argument_parts(arguments: TokenStream) -> Vec<TokenStream> {
+    let mut parts = vec![TokenStream::new()];
+    let (mut depth, mut splits): (u32, usize) = (0, 0);
+    let mut previous: Option<TokenTree> = None;
+    let mut after_as = false;
+    for tree in arguments {
+        let joins_arrow = matches!(&previous, Some(TokenTree::Punct(punct))
+            if matches!(punct.as_char(), '-' | '=')
+                && punct.spacing() == proc_macro2::Spacing::Joint);
+        after_as |= depth == 0 && ident_name(&tree).is_some_and(|name| name == "as");
+        if is_punct(&tree, '<') && (depth > 0 || after_as || opens_generics(previous.as_ref())) {
+            depth += 1;
+        } else if is_punct(&tree, '>') && depth > 0 && !joins_arrow {
+            depth -= 1;
+        } else if is_punct(&tree, ',') && depth == 0 {
+            splits += 1;
+            parts.push(TokenStream::new());
+            (previous, after_as) = (None, false);
+            continue;
+        } else {
+            // Any other token joins the current part as it is.
+        }
+        previous = Some(tree.clone());
+        if let Some(last) = parts.last_mut() {
+            last.extend([tree]);
+        }
+    }
+    if parts.last().is_some_and(TokenStream::is_empty) {
+        let _: Option<TokenStream> = parts.pop();
+    }
+    assert!(parts.len() <= splits + 1, "one part per splitting comma, and one more");
+    parts
+}
+
+/// True if a `<` after `previous`, at the top level of an argument, opens generic arguments:
+/// at the argument's start, or after a punctuation mark, where no operand ends and a `<` cannot
+/// compare, such as `::` or `== <T as U>::f()`; not after `?`, which ends an operand, nor
+/// after a `<`, as in the shift `<<`.
+fn opens_generics(previous: Option<&TokenTree>) -> bool {
+    match previous {
+        None => true,
+        Some(TokenTree::Punct(punct)) => !matches!(punct.as_char(), '?' | '<'),
+        Some(TokenTree::Group(_) | TokenTree::Ident(_) | TokenTree::Literal(_)) => false,
+    }
 }
 
 /// A piece of a token stream that [`normalised`] prints.

@@ -31,6 +31,12 @@
 //!   `xtask/fixtures/clippy/`);
 //! - a float literal is compared by value, not by its place: a new factor beside a kept literal
 //!   passes, and literals in the helpers that a test calls are not compared;
+//! - an assertion is matched by its macro's name and its condition arguments, its message left out:
+//!   the first argument of `assert!` and `debug_assert!`, the first two of `assert_eq!`,
+//!   `assert_ne!` and their `debug_` forms, and of any other assertion macro every argument before
+//!   the first lone string literal after the first argument, named ones such as `epsilon = ..`
+//!   included. A `<` that the splitting at commas takes for an opener of generic arguments, such as
+//!   after `as` or a punctuation mark, keeps the message in the match (ADR-20261217-1031);
 //! - an assertion is matched by its tokens, not by what it checks or whether it runs: it may move
 //!   to any test of its package that runs under the same conditions or fewer, such as into a branch
 //!   that never runs or after an early `return`, its test's other statements may change around it,

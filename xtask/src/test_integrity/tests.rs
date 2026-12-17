@@ -1265,3 +1265,45 @@ fn gates_on_new_tests_pass() {
     );
     needs_label("a new test's Miri skip", &plain, &tests(miri));
 }
+
+// Goal: an assertion matches by its macro and its condition arguments alone, its message left
+// out: a reworded, added or dropped message passes for `assert!`, `assert_eq!` and another
+// assertion macro, while a changed condition, a changed named argument such as `max_relative =`
+// and a changed generic argument in a condition fail, a comparing `<` or `<=` opening no generic
+// arguments (ADR-20261217-1031).
+#[test]
+fn assertion_messages_are_not_matched() {
+    let reworded = [
+        ("assert!(x(), \"the old words\");", "assert!(x(), \"new words: {}\", y);"),
+        ("assert_eq!(a, b, \"old {}\", c);", "assert_eq!(a, b);"),
+        ("debug_assert_ne!(a, b);", "debug_assert_ne!(a, b, \"why\");"),
+        ("assert!(e <= TOL, \"old\");", "assert!(e <= TOL, \"new\");"),
+        ("assert!(e < TOL && f() > g, \"old\");", "assert!(e < TOL && f() > g, \"new\");"),
+        ("assert!(e << 2 < x, \"old\");", "assert!(e << 2 < x, \"new\");"),
+        (
+            "assert_relative_eq!(a, b, max_relative = TOL, \"old\");",
+            "assert_relative_eq!(a, b, max_relative = TOL, \"new {}\", c);",
+        ),
+    ];
+    for (before, after) in reworded {
+        passes_alone(&format!("{before} reworded"), &test_with(before), &test_with(after));
+    }
+    let changed = [
+        ("assert!(x(), \"same\");", "assert!(y(), \"same\");"),
+        ("assert_eq!(a, b, \"same\");", "assert_eq!(a, c, \"same\");"),
+        (
+            "assert_relative_eq!(a, b, max_relative = TOL);",
+            "assert_relative_eq!(a, b, max_relative = WIDE);",
+        ),
+        ("assert_relative_eq!(a, b, \"m\");", "assert_relative_eq!(a, c, \"m\");"),
+        ("assert!(f::<A, B>(), \"m\");", "assert!(f::<A, C>(), \"m\");"),
+        ("assert!(f::<fn() -> A, B>());", "assert!(f::<fn() -> A, C>());"),
+        ("assert!(e < TOL && f::<A, B>());", "assert!(e < TOL && f::<A, C>());"),
+        ("assert!(x as Map<A, B> == y);", "assert!(x as Map<A, C> == y);"),
+        ("assert!(<Vec<A, B> as T>::f());", "assert!(<Vec<A, C> as T>::f());"),
+        ("assert!(f::<Vec<A>, B>());", "assert!(f::<Vec<A>, C>());"),
+    ];
+    for (before, after) in changed {
+        needs_label(&format!("{before} changed"), &test_with(before), &test_with(after));
+    }
+}
