@@ -2,8 +2,8 @@
 
 - Date: 2026-12-17
 - Deciders: maintainer
-- Amends: ADR-20261217-0441 (points 1, 2 and 3, and Enforcement: the item on a type alias and
-  the issue that tracks it)
+- Amends: ADR-20261217-0441 (points 1, 2 and 3, Enforcement, Summary, Context and Evidence:
+  the item on a type alias and the issue that tracks it)
 - Summary: The workspace rule `callbacks-last-imported` reads a parameter's type through the type
   aliases that other files of its crate declare, reached through a `use`, a `crate::`, `self::`
   or `super::` path or a module path (#961); the item on a type alias in ADR-20261204-1501,
@@ -63,11 +63,13 @@ issue that tracks the rest. This only tightens a check. Since ADR-20261129-1613,
    const parameter shifts" read as "the aliases that neither `callbacks-last` nor
    `callbacks-last-imported` reads are accepted with no issue, and issue #983 tracks a path
    whose type arguments a default or a const parameter shifts".
-4. **ADR-20261217-0441, Enforcement and Summary.** Read "Issue #961 tracks the alias in
-   another file and the alias that the rule does not read;" as "The rows of `callbacks-last`
-   and `callbacks-last-imported` record the aliases that neither reads, which no issue
-   tracks;", and the Summary's "#961 tracks two" as "#961 tracked two, closed by
-   `callbacks-last-imported` as far as its row says".
+4. **ADR-20261217-0441, Enforcement, Summary, Context and Evidence.** Read "Issue #961 tracks
+   the alias in another file and the alias that the rule does not read;" as "The rows of
+   `callbacks-last` and `callbacks-last-imported` record the aliases that neither reads, which
+   no issue tracks;"; the Summary's "#961 tracks two" and the Context's "#961 tracks the first
+   two limits" as "#961 tracked two, closed by `callbacks-last-imported` as far as its row
+   says"; and the Evidence's "issue #961 and issue #983, which track the rest" as "issue #961,
+   closed by pull request #984, and issue #983, which tracks the rest".
 
 The rest of ADR-20261217-0441 and of ADR-20261204-1501, point 4, stands.
 
