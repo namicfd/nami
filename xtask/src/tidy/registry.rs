@@ -118,6 +118,7 @@ pub const RULES: &[Rule] = &[
                  reads past it inside `<` .. `>`), or a repetition of literal tokens before \
                  the same literal (`$(a)* a`), since a repetition gives no repeat back. For a \
                  macro whose body declares a name with a `$name`, such a call is reported, \
+                 unless it is inside a `macro_rules!` body, which is read rewritten, \
                  and so are `#[macro_export]` on the macro, a `use` of it, and a module in \
                  another file after it, which let it be called from another file or through \
                  a path; so is `#[macro_use]` on a module in another file. An \

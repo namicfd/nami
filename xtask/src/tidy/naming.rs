@@ -11,12 +11,14 @@
 //! instead of reading the names as uses: a call that matches none of the arms as tidy reads
 //! them, and `#[macro_export]`, a `use` of the macro, or a module in another file, after the
 //! macro or under `#[macro_use]` (either attribute also through `cfg_attr`), any of which lets it
-//! be called from another file or through a path. Known limits, not reported: a call that tidy
-//! matches to another arm than the one rustc expands is read by that arm; a matched call whose
-//! fragment holds more than one identifier (`mut tmp` for a `$name:pat`) binds no name; a `$name`
-//! at a site that [`super::tokens`]'s `site_at` does not list declares none; and a call of a macro
-//! from outside the workspace, whose body tidy does not see, passes no names (ADR-20261204-1501,
-//! point 4).
+//! be called from another file or through a path. A call inside a `macro_rules!` arm body is
+//! read from the body rewritten as plain Rust, as a recursive `m!($($rest)*)` is read as
+//! `m!(rest)`, so a call there that matches no arm is not reported. Known limits, not reported: a
+//! call that tidy matches to another arm than the one rustc expands is read by that arm; a matched
+//! call whose fragment holds more than one identifier (`mut tmp` for a `$name:pat`) binds no name;
+//! a `$name` at a site that [`super::tokens`]'s `site_at` does not list declares none; and a call
+//! of a macro from outside the workspace, whose body tidy does not see, passes no names
+//! (ADR-20261204-1501, point 4).
 //!
 //! The walk goes through `syn::visit` under the tooling exception that [`super::rust_source`]
 //! states. `callbacks-last` reads a parameter's type through the file's type aliases, which
@@ -148,6 +150,7 @@ pub(super) fn naming(path: &Path, scope: Scope, file: &syn::File) -> Vec<Violati
         macros: Vec::new(),
         declaring: Vec::new(),
         unread: Vec::new(),
+        definition_depth: 0,
         dictation: tokens::Dictation::of_file(file),
     };
     finder.visit_file(file);
@@ -364,6 +367,10 @@ struct NameFinder<'file> {
     /// a call that tidy's reading of the arms does not match, or an item that lets a macro be
     /// called outside its file or through a path ([`Unread`]).
     unread: Vec<(u32, Unread)>,
+    /// How many `macro_rules!` arm bodies the walk is inside. A call there is read from the
+    /// body rewritten as plain Rust ([`without_metavariables`]), not from the tokens that rustc
+    /// matches, so it is never reported as [`Unread::Unmatched`].
+    definition_depth: u32,
     /// What the file shows of the traits that its `impl` blocks name.
     dictation: tokens::Dictation,
 }
@@ -724,9 +731,12 @@ impl NameFinder<'_> {
         let outer_module = self.module.take();
         let is_definition = node.path.is_ident("macro_rules");
         if is_definition || !self.visit_tokens(node.tokens.clone()) {
+            let depth = self.definition_depth;
+            self.definition_depth += u32::from(is_definition);
             for arm in arrow_arms(&node.tokens) {
                 self.visit_macro_arm(arm, line_of(node.path.span()));
             }
+            self.definition_depth = depth;
         }
         if !is_definition {
             self.visit_passed_names(node);
@@ -754,7 +764,7 @@ impl NameFinder<'_> {
                 }
                 let unmatched = matched == Some(false);
                 assert!(!unmatched || names.is_empty(), "a call that matches no arm passes none");
-                if declaring && unmatched {
+                if declaring && unmatched && self.definition_depth == 0 {
                     self.unread.push((line_of(node.path.span()), Unread::Unmatched));
                 }
             }
@@ -1421,6 +1431,10 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(tooling(&format!("mod child;\n{make}")), none, "a module before the macro");
         assert_eq!(tooling(&format!("{make}mod child {{}}")), none, "an inline module");
         assert_eq!(tooling("#[macro_use]\nmod child;"), unread(2), "`#[macro_use]` on a module");
+        let recursive = "macro_rules! constants { () => {}; ($name:ident = $value:expr; \
+                         $($rest:tt)*) => { const $name: u32 = $value; \
+                         constants!($($rest)*); }; }\nconstants!(LIMIT = 1; WIDTH = 2;);";
+        assert_eq!(tooling(recursive), none, "a recursive call in the macro's body");
         let conditional = format!("#[cfg_attr(test, macro_export)]\n{make}");
         assert_eq!(tooling(&conditional), unread(2), "`macro_export` through `cfg_attr`");
         let used = "#[cfg_attr(test, cfg_attr(unix, macro_use))]\nmod child;";
