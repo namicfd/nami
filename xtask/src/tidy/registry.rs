@@ -1441,11 +1441,15 @@ pub const RULES: &[Rule] = &[
                  `NAMI_AGENT_PERMISSIONS:`, `\"NAMI_AGENT_PERMISSIONS\":` or \
                  `NAMI_AGENT_PERMISSIONS=`, unless every secret it names is \
                  `CLAUDE_CODE_OAUTH_TOKEN`, in any case (ADR-20261205-0519); a line reads, in \
-                 any case and with an index read as a field (white space inside brackets \
-                 dropped, `''` read as a quote, `['name']` as `.name`), \
+                 any case and with an index read as a field (white space inside a `[` that a \
+                 `]` closes on the line dropped, `['name']`, `[''name'']` and `[\"name\"]` \
+                 read as `.name`) and white space around a `.` in a `${{ }}` expression \
+                 dropped (so `github .event` is `github.event`), \
                  `github.event.pull_request.head`, `github.head_ref`, \
                  `$GITHUB_HEAD_REF`, the whole `github` context in a `${{ }}` expression \
-                 outside a quoted literal (as in `toJSON(github)` or a computed index), the \
+                 outside a quoted literal, where each `'` opens or closes one (so `''` is an \
+                 empty literal or a quote inside one), as in `toJSON(github)` or a computed \
+                 index, the \
                  whole `github.event` or \
                  `$GITHUB_EVENT_PATH`, the whole `github.event.workflow_run` or any of its \
                  fields but `conclusion`, `event`, `id`, `name`, `path`, `run_attempt`, \
@@ -1473,11 +1477,17 @@ pub const RULES: &[Rule] = &[
                  `curl` or `wget` after a separator or `/`; has no redirect; has a `trap` only \
                  as `trap 'rm -f <file>' <SIGNALS>`, with no `$(`, backtick or separator in \
                  the action; and exports only the variable that the mint is assigned to. A \
-                 `trap` or `export` is checked at every command start: the line is cut at \
-                 `;`, a pipe, `&`, `(`, `)`, `$(` and backticks outside quotes, and leading \
-                 assignments are skipped. A program is the first word of a shell command: at the \
-                 start of a line that no `\\` joins to the one above, after a separator (glued \
-                 to a word or not) or after assignments, and inside `$(..)` and backticks; \
+                 `trap` or `export` is checked at every command start, with its first word \
+                 read without quotes and backslashes (so `\"trap\"` is a `trap`): the whole \
+                 script is cut at a line break, `;`, a pipe, `&`, `(`, `)`, `$(` and backticks \
+                 outside quotes, at `$(` and backticks inside double quotes, and at every \
+                 escaped backtick, which nests a substitution inside backticks; a backslash \
+                 outside single quotes escapes the next character (inside an ANSI-C `$'..'` \
+                 too), a `#` that starts a word outside quotes starts a comment up to the line \
+                 break, and leading assignments are skipped. A program is the first word of a \
+                 shell command: at the start of a line that no `\\` joins to the one above, \
+                 after a separator (glued to a word or not) or after assignments, and inside \
+                 `$(..)` and backticks; \
                  separators inside quotes count too. Not seen: whether the environment is \
                  named after the app (rule 1); whether the job's `if:` also checks the \
                  triggering workflow's path (rule 4); whether the key's step does nothing else \
@@ -1485,20 +1495,11 @@ pub const RULES: &[Rule] = &[
                  by default without a `cache:` input; a local action or script that restores \
                  a cache or checks out a PR; and the reviewer app's commands, which no \
                  allow-list narrows; and a whole-`github` read in an `if:` written without \
-                 `${{ }}`, which yields only a boolean. Known limits, tracked in issue #397, \
-                 which also evaluates a pinned workflow linter instead of more text rules: a \
-                 `''` outside an index shifts the literal quoting of the whole-`github` check \
-                 (as in `github.ref != '' && toJSON(github)`); a `$(` or backtick inside double \
-                 quotes is not a command start, so a `trap` or `export` there is not checked; \
-                 a word after a leading `$( )`, as in `$(echo) cargo run`, is read as an \
-                 argument, not a program; \
-                 white space after an unclosed `[` is dropped to the end of the line, which \
-                 hides `gh pr checkout` there; a `trap` or `export` in the token's step can \
-                 still hand the token on through such forms, a quoted first word \
-                 (`\"trap\"`), a `\\\"` or `\\'` outside quotes, or a quote that a line opens \
-                 and the next line closes, since each line is cut with no quote open; and \
-                 `github .event`, with white space before the dot, is not read as \
-                 `github.event`.",
+                 `${{ }}`, which yields only a boolean. Known limits: a word after a leading \
+                 `$( )`, as in `$(echo) cargo run`, is read as an argument, not a program. A \
+                 `''` \
+                 inside a single-quoted YAML scalar is read as two quotes, so \
+                 `'${{ x == ''github'' }}'` is reported, though `github` there is text.",
         reference: "ADR-0023",
     },
 ];
