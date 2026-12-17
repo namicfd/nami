@@ -47,6 +47,7 @@ Each `just` recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `cargo test --release` | `bazel test //... --config=release` |
 | `just dylint` | `bazel build --config=dylint -- //... -//apps/...` |
 | `just deny` | `bazel test //:deny_workspace //:deny_apps` |
+| `just bare-metal` | `bazel build //bazel:bare_metal` (also in `//...`) |
 | `just check-full` | `bazel/check-full.sh` |
 | `cargo xtask ratchet ...` | `bazel run //:ratchet -- ...` |
 

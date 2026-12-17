@@ -4,8 +4,9 @@ load("//bazel:bare_metal.bzl", "bare_metal")
 load("//bazel:cargo_package.bzl", "all_files")
 
 exports_files([
-    # xtask's `workflows` test reads what //bazel:bare_metal builds.
+    # xtask's `workflows` test reads what //bazel:bare_metal builds, and for which platform.
     "BUILD.bazel",
+    "bare_metal.bzl",
     "bazel.sh",
     "build_info_stamped.env",
     "build_info_unstamped.env",
