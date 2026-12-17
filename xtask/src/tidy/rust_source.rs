@@ -3757,6 +3757,48 @@ mod tests {
         }
     }
 
+    // Goal: when a listed variant loses its indirection and a same-name function that the row
+    // does not list gains one, both are reported: the new function where it is, and the row
+    // on line 1. Matching on the name and the count alone would report neither
+    // (ADR-20261217-0625).
+    #[test]
+    fn indirection_exception_swaps_are_reported() {
+        let row = &super::INDIRECTION_EXCEPTIONS[0];
+        let (path, name) = (row.path, row.function);
+        assert_eq!(row.variants.len(), 2, "the cases below are written for two variants");
+        let linux = "#[cfg(target_os = \"linux\")]";
+        let other = "#[cfg(not(target_os = \"linux\"))]";
+        let plain = format!("fn {name}(f: fn()) {{}}");
+        let swapped = format!("{linux}\nfn {name}() {{}}\n{other}\n{plain}");
+        let lines_of = |text: &str| -> Vec<u32> {
+            let report = check(Path::new(path), text, Scope::of_path(Path::new(path)));
+            let mut lines: Vec<u32> = report
+                .violations
+                .iter()
+                .map(|violation| {
+                    assert_eq!(violation.rule, "kernel-indirection", "{text}");
+                    violation.line
+                })
+                .collect();
+            lines.sort_unstable();
+            lines
+        };
+        let cases = [
+            (format!("{swapped}\nmod m {{ fn {name}(f: fn()) {{}} }}"), vec![1, 5]),
+            (
+                format!("{swapped}\nimpl S {{ fn {name}(&self) -> Box<dyn T> {{ make() }} }}"),
+                vec![1, 5],
+            ),
+            (format!("{swapped}\ntrait T {{ fn {name}(&self) -> Box<dyn U>; }}"), vec![1, 5]),
+            (format!("{swapped}\n#[cfg(windows)]\n{plain}"), vec![1, 6]),
+            (format!("{swapped}\n{plain}"), vec![1, 5]),
+            (format!("{linux}\n{plain}\n{other}\n{plain}\n#[cfg(windows)]\n{plain}"), vec![6]),
+        ];
+        for (text, lines) in &cases {
+            assert_eq!(lines_of(text), *lines, "{text}");
+        }
+    }
+
     // Goal: in macro tokens, an `fn` followed by a metavariable is a function pointer type,
     // unless the metavariable names a function item or is a matcher's fragment: it is followed
     // by `(`, `<` or `:` (ADR-20261217-0625).
