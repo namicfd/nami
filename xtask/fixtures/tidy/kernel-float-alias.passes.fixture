@@ -18,8 +18,8 @@ pub fn halve(output: &mut Cells) {
 /// The counts of a pencil, which are no floats.
 pub type Counts = [u32];
 
-/// A value, by an alias of `f64`, which is no storage.
-pub type Value = f64;
+/// A value, by an alias of `f64` private to this file.
+type Value = f64;
 
 /// The outputs, in a private module, so only this file names them.
 mod outputs {

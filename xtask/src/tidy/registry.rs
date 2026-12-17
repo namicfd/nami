@@ -900,15 +900,17 @@ pub const RULES: &[Rule] = &[
     Rule {
         identifier: "kernel-float-alias",
         kind: RuleKind::Source,
-        summary: "In `crates/kernels` outside tests, a type alias of a slice or an array of \
-                  `f64` is named only in its own file, where `kernel-shape` reads it: it or an \
-                  inline module around it is private, and the file has no out-of-line `mod` and \
-                  no `pub use`.",
+        summary: "In `crates/kernels` outside tests, a type alias of `f64`, or of a slice or an \
+                  array of `f64`, is named only in its own file, where `kernel-shape` reads it: \
+                  it or an inline module around it is private, and the file has no out-of-line \
+                  `mod` and no `pub use`.",
         detail: "`kernel-shape` reads one file, so it reads an output's type only through the \
                  aliases of that file; an alias that another file names would hide an output \
-                 from it. An alias of float storage is a slice or an array, nested, through \
-                 references, parentheses and the file's other aliases, of `f64`, of an alias of \
-                 `f64` or of one of its own type parameters, which may stand for `f64`. Aliases \
+                 from it, also as the element of `&mut [Value]` there. An alias of `f64` stands \
+                 for `f64` or for another alias of `f64`. An alias of float storage is a slice or \
+                 an array, nested, through references, parentheses and the file's other \
+                 aliases, of `f64`, of an alias of `f64` or of one of its own type parameters, \
+                 which may stand for `f64`. Aliases \
                  are read by the last segment of their path, so another alias of the same name \
                  in the file counts too. An alias is reported when it and every inline module \
                  around it have a visibility written out, `pub(self)` included, or when the \

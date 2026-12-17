@@ -2824,9 +2824,10 @@ fn float_alias_kinds(aliases: &[DeclaredAlias]) -> (Vec<String>, Vec<String>) {
     panic!("every round of reading the aliases through each other added a name");
 }
 
-/// Reports each type alias of float storage in `crates/kernels`, outside test code, that
-/// another file can name: `kernel-shape` reads an output's type only through its own file's
-/// aliases, so such an alias would hide an output from it (`kernel-float-alias`).
+/// Reports each type alias of `f64` or of float storage in `crates/kernels`, outside test code,
+/// that another file can name: `kernel-shape` reads an output's type only through its own
+/// file's aliases, so such an alias, alone or as the element of `&mut [Value]` there, would
+/// hide an output from it (`kernel-float-alias`).
 fn kernel_float_aliases(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     if visitor.scope != Scope::Kernels || visitor.is_test_file {
         return Vec::new();
@@ -2837,9 +2838,12 @@ fn kernel_float_aliases(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violatio
     let (scalars, storage) = float_alias_kinds(&finder.aliases);
     let mut violations = Vec::new();
     for alias in &finder.aliases {
-        if float_alias_kind(alias, &scalars, &storage) != Some(FloatAliasKind::Storage) {
-            continue;
-        }
+        // A scalar alias counts too: another file's `&mut [Value]` is a float output.
+        let stands_for = match float_alias_kind(alias, &scalars, &storage) {
+            Some(FloatAliasKind::Scalar) => "`f64`",
+            Some(FloatAliasKind::Storage) => "a slice or an array of `f64`",
+            None => continue,
+        };
         let name = &alias.name;
         let reason = match (alias.exported, finder.opening) {
             (true, _) => "it and every module around it in this file are visible".to_owned(),
@@ -2849,7 +2853,7 @@ fn kernel_float_aliases(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violatio
             (false, None) => continue,
         };
         let message = format!(
-            "the type alias `{name}` stands for a slice or an array of `f64`, and another file \
+            "the type alias `{name}` stands for {stands_for}, and another file \
              can name it: {reason}. `kernel-shape` reads an output's type only through the \
              aliases of its own file, so it would not see an output of this type there; make \
              the alias private to a file without an out-of-line `mod` or a `pub use`, or write \
@@ -4256,10 +4260,10 @@ mod tests {
         found.map(|violation| violation.line).collect()
     }
 
-    // Goal: no file of `crates/kernels` declares an alias of float storage that another file can
-    // name, where `kernel-shape` would not read it: a visible alias, and a private one in
+    // Goal: no file of `crates/kernels` declares an alias of `f64` or of float storage that another
+    // file can name, where `kernel-shape` would not read it: a visible alias, and a private one in
     // a file with an out-of-line module or a re-export, are reported; a private one, one in a
-    // private module, one in a block or a test, an alias of no float storage, and the files
+    // private module, one in a block or a test, an alias of no float, and the files
     // of other crates and of `tests/` are not.
     #[test]
     fn kernel_float_alias_rule_fires() {
@@ -4276,7 +4280,17 @@ mod tests {
         let private = "mod inner {\n    pub type Out = [f64];\n}\nuse inner::Out;\n";
         assert_eq!(float_alias_lines(source, private), Vec::<u32>::new(), "a private module");
         let chained = "type Row = [f64; 5];\npub type Rows = [Row];\npub type Value = f64;\n";
-        assert_eq!(float_alias_lines(source, chained), [2], "through a private alias");
+        assert_eq!(
+            float_alias_lines(source, chained),
+            [2, 3],
+            "through a private alias, and `f64`"
+        );
+        let scalar = "type Value = f64;\npub type Number = Value;\npub type Counts = [u32];\n";
+        assert_eq!(
+            float_alias_lines(source, scalar),
+            [2],
+            "a visible alias of a private `f64` one"
+        );
         let block = "pub fn a() {\n    pub type Local = [f64];\n}\n";
         assert_eq!(float_alias_lines(source, block), Vec::<u32>::new(), "an alias in a block");
         let tests = "#[cfg(test)]\npub mod tests {\n    pub type States = [f64];\n}\n";
