@@ -52,8 +52,9 @@ the way back when `NAMI_BAZEL_RUNNER` is deleted, and the `justfile` keeps every
 So the gate's checks are written twice, as `just` recipes and as Bazel targets, and a test
 pins that every recipe of `just check-full` runs on the cargo path and has a named part of
 `bazel/check-full.sh` (`xtask/tests/ci_gate_recipes.rs`). AGENTS.md's commands lead with
-Bazel since #951, but still name `just fmt` and the stop hook's `just` path. And some checks have only a cargo form, although ADR-20261205-1214, point 1,
-says that none runs on cargo while the switch is set.
+Bazel since #951, but still name `just`: the gate's recipes that `bazel/README.md` maps,
+`just fmt` and the stop hook's `just` path. And some checks have only a cargo form, although
+ADR-20261205-1214, point 1, says that none runs on cargo while the switch is set.
 
 The maintainer ruled on 2026-12-17, relayed by their supervisor session, that Bazel is the
 single build path. Points 1 and 2 write that ruling down. Points 3 to 5 propose what stays on
@@ -144,9 +145,10 @@ pull request.
    1. **The missing Bazel forms.** Three are forms that ADR-20261205-1214 does not name: the
       determinism hash (#945), the bare-metal build (#944) and test integrity, whose form
       #951 added (`bazel run //:test_integrity`) and whose CI job still runs cargo. The rest
-      are the forms of ADR-20261205-1214, point 11.2, tracked by #402: the lints' UI tests, check-pr with `cargo xtask task test`,
-      the ratchet with `base gate` and the canonical diffs, and forks' `gate (bazel)`. Each
-      switches over behind `NAMI_BAZEL_RUNNER` (ADR-20261205-1214, point 1).
+      are the forms of ADR-20261205-1214, point 11.2, tracked by #402: the lints' UI tests,
+      check-pr with `cargo xtask task test`, the ratchet with `base gate` and the canonical
+      diffs, and forks' `gate (bazel)`. Each switches over behind `NAMI_BAZEL_RUNNER`
+      (ADR-20261205-1214, point 1).
 
       Until step 2, each form is wired within the rule of
       `bazel_check_full_covers_every_check_full_recipe` (`xtask/tests/ci_gate_recipes.rs`),
@@ -175,9 +177,9 @@ pull request.
       state the switch-back rule (Enforcement).
    3. **The local cargo path goes** (#947), after step 2, because CI's cargo jobs are what
       still run the recipes. That removes the `justfile`, `cargo xtask way-out`, the stop
-      hook's `just` path and `just`'s pin, and the docs stop naming `just`. #951 has already made
-      AGENTS.md's Commands section Bazel-first; its remaining `just` mentions, `just fmt` and
-      the stop hook's paragraph, go with this step.
+      hook's `just` path and `just`'s pin, and the docs stop naming `just`. #951 has already
+      made AGENTS.md's Commands section Bazel-first; its remaining `just` mentions go with
+      this step.
 
    No step waits through a trial period once its forms are in (ADR-20261204-1959, point 2).
 5. **The switch back ends with the cargo path.** ADR-20261204-1959, point 2, and
