@@ -587,8 +587,11 @@ pub const RULES: &[Rule] = &[
                  reads each comma-separated element of a macro call's arguments too, \
                  `name!(..)`, `name![..]` or `name! {..}`, so a doc attribute that a macro \
                  builds from a `$m:meta` fragment, `#[$m]`, is reported where its caller \
-                 writes `doc = ..`. A raw string is a string literal. `#[doc(..)]`, such as \
-                 `#[doc(hidden)]`, holds no text and is not read. Not seen: a `doc = ..` that \
+                 writes `doc = ..`; not in the arguments of the standard format macros, such \
+                 as `format!`, `println!`, `panic!` and `assert_eq!`, where `doc = ..` is a \
+                 named format argument (`text::FORMAT_MACROS`). A raw string is a string \
+                 literal. `#[doc(..)]`, such as `#[doc(hidden)]`, holds no text and is not \
+                 read. Not seen: a `doc = ..` that \
                  a macro assembles from smaller fragments, such as `#[$name = $value]`, and \
                  one that a function-like macro's caller writes other than as one element of \
                  its arguments.",

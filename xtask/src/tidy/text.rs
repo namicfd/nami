@@ -42,7 +42,9 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
 
 /// Reports each doc attribute whose value is not one string literal, such as
 /// `#[doc = include_str!("../README.md")]`, `#[doc = concat!(..)]` or `#[doc = $text]` in a
-/// macro body, outer or inner, inside a `cfg_attr` too, at any depth ([`non_literal_docs`]).
+/// macro body, outer or inner, inside a `cfg_attr` too, at any depth, and each `doc = ..` that
+/// is one element of the arguments of any macro call but a format macro's, because a macro may
+/// wrap `#[..]` round such an element ([`non_literal_docs`], [`FORMAT_MACROS`]).
 /// rustdoc compiles the doctests of the text that such a value expands to, but
 /// [`super::tokens::doctests`] reads the text of a doc attribute only from a string literal, so
 /// `float-literal-form` and `target-cfg` would miss that code. Text that does not tokenise
@@ -67,7 +69,8 @@ fn doc_attribute_values(path: &Path, text: &str) -> Vec<Violation> {
 }
 
 /// The line of the `doc` of each doc attribute among the token sequences `all`, the attribute
-/// groups after a `#` or a `#!`, the elements of a macro call's arguments and the attributes
+/// groups after a `#` or a `#!`, the elements of the arguments of a macro call that is not to a
+/// format macro and the attributes
 /// inside a `cfg_attr` of either, nested ones included, whose value is anything but one string
 /// literal; sorted ([`doc_attribute_values`], [`attribute_candidates`]).
 fn non_literal_docs(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<usize> {
@@ -110,9 +113,9 @@ fn non_literal_docs(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<usize> {
 
 /// The streams among the token sequences `all` that may be a doc attribute: each attribute
 /// group after a `#` or a `#!`, and each comma-separated element of the arguments of a macro
-/// call, `name!(..)`, `name![..]` or `name! {..}`. A macro may wrap `#[..]` round an element it
-/// takes as a `$m:meta` fragment, so its caller writes `doc = ..` without the `#`
-/// ([`non_literal_docs`]).
+/// call, `name!(..)`, `name![..]` or `name! {..}`, unless `name` is one of [`FORMAT_MACROS`]. A
+/// macro may wrap `#[..]` round an element it takes as a `$m:meta` fragment, so its caller
+/// writes `doc = ..` without the `#` ([`non_literal_docs`]).
 fn attribute_candidates(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<proc_macro2::TokenStream> {
     let is_punct = super::tokens::is_punct;
     let mut found: Vec<proc_macro2::TokenStream> = Vec::new();
@@ -128,8 +131,10 @@ fn attribute_candidates(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<proc_macro2:
             };
             let after_hash = previous.is_some_and(|before| is_punct(before, '#'));
             let after_bang = previous.is_some_and(|before| is_punct(before, '!'));
-            let after_name =
-                earlier.is_some_and(|before| matches!(before, proc_macro2::TokenTree::Ident(_)));
+            let after_name = earlier.is_some_and(|before| {
+                matches!(before, proc_macro2::TokenTree::Ident(name)
+                    if !FORMAT_MACROS.iter().any(|format| name == format))
+            });
             let inner = after_bang && earlier.is_some_and(|before| is_punct(before, '#'));
             if group.delimiter() == proc_macro2::Delimiter::Bracket && (after_hash || inner) {
                 found.push(group.stream());
@@ -141,21 +146,50 @@ fn attribute_candidates(all: &[Vec<proc_macro2::TokenTree>]) -> Vec<proc_macro2:
             earlier = previous.replace(tree);
         }
     }
-    let trees: usize = all.iter().map(Vec::len).sum();
-    assert!(found.len() <= trees, "each candidate is a group or an element of one");
+    // A span without a line would put every report on line 0.
+    let located = found.iter().all(|candidate| {
+        candidate.clone().into_iter().next().is_none_or(|first| first.span().start().line > 0)
+    });
+    assert!(located, "spans carry lines: proc-macro2's `span-locations` is on");
     found
 }
+
+/// The standard macros whose arguments end in a format string and its arguments, where
+/// `name = value` is a named argument, `format!("{doc}", doc = path.display())`, and never an
+/// attribute ([`attribute_candidates`]).
+const FORMAT_MACROS: [&str; 18] = [
+    "todo",
+    "format",
+    "format_args",
+    "write",
+    "writeln",
+    "print",
+    "println",
+    "eprint",
+    "eprintln",
+    "panic",
+    "unreachable",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "unimplemented",
+];
 
 /// The comma-separated elements of the macro arguments `group`, each as a stream of its own
 /// ([`attribute_candidates`]).
 fn argument_elements(group: &proc_macro2::Group) -> Vec<proc_macro2::TokenStream> {
+    let is_comma = |tree: &proc_macro2::TokenTree| super::tokens::is_punct(tree, ',');
     let inside: Vec<proc_macro2::TokenTree> = group.stream().into_iter().collect();
-    let elements: Vec<proc_macro2::TokenStream> = inside
-        .split(|tree| super::tokens::is_punct(tree, ','))
-        .map(|element| element.iter().cloned().collect())
-        .collect();
-    assert!(!elements.is_empty(), "splitting yields at least one element");
-    assert!(elements.len() <= inside.len() + 1, "one element more than the commas at most");
+    let elements: Vec<proc_macro2::TokenStream> =
+        inside.split(is_comma).map(|element| element.iter().cloned().collect()).collect();
+    let commas = inside.iter().filter(|tree| is_comma(tree)).count();
+    assert_eq!(elements.len(), commas + 1, "one element more than the commas");
+    // Each element, rebuilt as a stream, keeps all its tokens: none is lost or regrouped.
+    let kept: usize = elements.iter().map(|element| element.clone().into_iter().count()).sum();
+    assert_eq!(kept + commas, inside.len(), "the elements and the commas are the arguments");
     elements
 }
 
@@ -2175,7 +2209,8 @@ mod tests {
     // Goal: a `doc = ..` whose value is not one string literal is reported where a macro's caller
     // writes it as an element of the macro's arguments, for a macro that wraps `#[..]` round a
     // `$m:meta` fragment, with any delimiter and in a `cfg_attr` there; a string literal there,
-    // a `doc = ..` that does not start an element and one in a function call's arguments are not.
+    // a `doc = ..` that does not start an element, one in a function call's arguments and a
+    // named argument of a format macro, also under a path, are not.
     #[test]
     fn doc_attribute_value_reads_macro_arguments() {
         let none: [u32; 0] = [];
@@ -2190,6 +2225,11 @@ mod tests {
         let literal = "m!(doc = \"Text.\", doc = r\"Text.\");\nm!(a doc = concat!(\"b\"));\n";
         assert_eq!(doc_value_lines(literal), none, "a string literal, not an element's start");
         assert_eq!(doc_value_lines("fn f() {\n    g(doc = h!());\n}\n"), none, "a function call");
+        let formats = "fn f() {\n    let a = format!(\"{doc}\", doc = path.display());\n\
+                       \x20   std::println!(\"{doc}\", doc = 1);\n\
+                       \x20   assert_eq!(a, b, \"{doc}\", doc = c());\n\
+                       \x20   todo!(\"{doc}\", doc = d);\n}\n";
+        assert_eq!(doc_value_lines(formats), none, "a format macro's named argument");
     }
 
     fn rules(text: &str) -> Vec<&'static str> {
