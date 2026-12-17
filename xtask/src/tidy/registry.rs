@@ -352,9 +352,10 @@ pub const RULES: &[Rule] = &[
                  other than the three. Known limits, each of which reads the parameter as without \
                  aliases, so it misses only a callback that an alias hides: a type alias declared \
                  in another file, or imported from one, is not resolved, because the rule reads \
-                 one file; nor is an alias that is not read above; and the type arguments of a \
-                 path that gives more or fewer types than its alias has type parameters, as a \
-                 const argument written as a path does, are not bound.",
+                 one file; nor is an alias that is not read above. And a path that gives more or \
+                 fewer types than its alias has type parameters, as a const argument written as \
+                 a path does, binds none of them, so a callback passed as one of its type \
+                 arguments is not seen.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
