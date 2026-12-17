@@ -3,10 +3,11 @@
 - Date: 2026-12-17
 - Deciders: maintainer
 - Amends: ADR-20261216-2101 (Summary; point 1, the bullet on the unit and integration tests;
-  points 2, 3 and 4)
+  points 2, 3 and 4; Enforcement; Consequences, the first bullet)
 - Summary: `bazel/crate_test.sh` sets `TMPDIR` to a fresh, empty directory below `TEST_TMPDIR`
   before it starts a package's unit, integration or doc test runner, so the client's `TMPDIR`,
-  which Bazel sets outside the test's key, no longer reaches a test; `USER` still does.
+  which Bazel sets outside the test's key, no longer reaches a test; `USER` still does. The
+  directory is a plain one, not a symbolic link like the `TMPDIR` that xtask's tests get.
 
 ## Context
 
@@ -36,10 +37,17 @@ open. An ADR on `main` is not edited (ADR-20261129-1613, point 3), so this one a
      variable except through the machine's flags, and except `USER`, which Bazel itself sets in
      a test's environment, on Linux to the name of the account that runs the test, and which
      `bazel/crate_test.sh` passes on to the unit and integration tests of every package but
-     xtask (ADR-20261216-2101, point 1). It is not in a test's key. The rest of the bullet
-     stands.
+     xtask (ADR-20261216-2101, point 1). It is not in a test's key, so a result cached under
+     one value serves a run under another. The rest of the bullet stands.
    - Its point 4, the known gap of `TMPDIR` in ADR-20261207-0215's Consequences, is closed:
      the gap is removed.
+   - Its Enforcement: `no_test_reads_the_host_environment` reads the checkout's text, in which
+     nothing passes either variable through or sets `USER` for a crate's test;
+     `bazel/crate_test.sh` sets `TMPDIR` for one, to a directory below `TEST_TMPDIR`
+     (point 1 of this ADR). The rest of it stands.
+   - Its Consequences, the first bullet: an agent or reviewer who reads ADR-20261207-0215 or
+     ADR-20261204-1907 through `cargo xtask adr index` sees the amendments beside them and finds
+     `USER` named as the one variable that reaches a test from the host without a flag.
 
 Whether to hold `USER` out too stays open, as ADR-20261216-2101 left it.
 
