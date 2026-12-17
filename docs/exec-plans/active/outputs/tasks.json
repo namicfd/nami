@@ -1,0 +1,123 @@
+{
+  "tasks": [
+    {
+      "id": "ndf-crate",
+      "title": "The crate ndf, holding the TOML-subset reader that moves out of solver::config",
+      "depends_on": [
+        "rustdoc-gate",
+        "viewer-scaffold"
+      ],
+      "owner_paths": [
+        "crates/ndf",
+        "crates/solver/src/config.rs",
+        "crates/solver/Cargo.toml",
+        "crates/solver/BUILD.bazel",
+        "Cargo.lock",
+        "MODULE.bazel",
+        "MODULE.bazel.lock",
+        "xtask/tests/crate_graph.rs",
+        "apps/viewer-core/Cargo.toml",
+        "apps/viewer-core/BUILD.bazel"
+      ],
+      "acceptance": [
+        "ndf::toml::tests::parses_the_toml_subset",
+        "ndf::toml::tests::a_wrong_type_names_the_line",
+        "ndf::toml::tests::unknown_keys_are_kept_for_a_lenient_reader",
+        "solver::config::tests::an_unknown_key_is_rejected",
+        "xtask::crate_graph::ndf_depends_only_on_base"
+      ],
+      "passes": false
+    },
+    {
+      "id": "ndf-container",
+      "title": "The .ndf writer and reader of ADR-20261217-0003, with its checks and the listing of finished outputs",
+      "depends_on": [
+        "ndf-crate"
+      ],
+      "owner_paths": [
+        "crates/ndf/src",
+        "crates/ndf/tests/container.rs"
+      ],
+      "acceptance": [
+        "ndf::container::a_write_reads_back_bitwise_with_one_data_file",
+        "ndf::container::a_write_reads_back_bitwise_with_several_data_files",
+        "ndf::container::a_wrong_magic_is_refused",
+        "ndf::container::a_record_size_below_32_is_refused",
+        "ndf::container::a_block_count_that_differs_from_the_table_is_refused",
+        "ndf::container::a_file_count_that_differs_from_the_table_is_refused",
+        "ndf::container::a_record_length_that_differs_from_its_variables_is_refused",
+        "ndf::container::a_truncated_data_file_is_refused",
+        "ndf::container::unknown_keys_sections_and_record_bytes_are_ignored",
+        "ndf::container::an_unknown_required_feature_is_refused_by_name",
+        "ndf::container::another_major_version_is_refused",
+        "ndf::container::a_listing_shows_no_partial_directory",
+        "ndf::container::a_face_centred_variable_has_one_more_value_along_its_axis"
+      ],
+      "passes": false
+    },
+    {
+      "id": "outputs-checkpoint",
+      "title": "Named outputs: checkpoints in .ndf, restart from them, scalars for diagnostics, [run] and [output.<name>] tables",
+      "depends_on": [
+        "ndf-container",
+        "m0b-select",
+        "m0b-no-alloc",
+        "determinism-matrix"
+      ],
+      "owner_paths": [
+        "crates/solver/src",
+        "crates/solver/examples/advection.rs",
+        "crates/solver/tests",
+        "crates/ndf/src",
+        "xtask/src/determinism.rs",
+        "docs/ARCHITECTURE.md"
+      ],
+      "acceptance": [
+        "solver::config::tests::an_output_names_its_kind_and_interval",
+        "solver::config::tests::an_unknown_output_kind_names_the_allowed_ones",
+        "solver::commands::run_writes_a_checkpoint_directory_per_output_time",
+        "solver::commands::the_index_records_the_problem_definition",
+        "solver::commands::init_refuses_a_millionth_time_of_one_output",
+        "solver::commands::run_writes_scalars_lines_every_n_steps",
+        "solver::restart::an_interrupted_run_matches_an_uninterrupted_one_bitwise_from_an_ndf_checkpoint",
+        "solver::restart::a_checkpoint_of_another_major_version_is_refused",
+        "xtask::determinism::tests::the_hash_reads_ndf_checkpoints_and_scalars"
+      ],
+      "passes": false
+    },
+    {
+      "id": "outputs-cast",
+      "title": "The outputs extension point's interface (ADR-0037) and the kind cast",
+      "depends_on": [
+        "outputs-checkpoint"
+      ],
+      "owner_paths": [
+        "crates/solver/src",
+        "crates/solver/tests/outputs.rs",
+        "docs/decisions"
+      ],
+      "acceptance": [
+        "solver::outputs::a_cast_to_f32_writes_the_chosen_variables_in_f32",
+        "solver::outputs::a_cast_of_a_value_beyond_f32_fails_naming_the_variable",
+        "solver::outputs::a_cast_to_f64_is_bitwise_the_checkpoints_values",
+        "solver::outputs::a_problems_own_output_kind_is_written_beside_the_built_in_ones"
+      ],
+      "passes": false
+    },
+    {
+      "id": "ndf-numpy-reader",
+      "title": "The numpy-only .ndf reader in tools/ndf, checked against a fixture that ndf writes",
+      "depends_on": [
+        "ndf-container"
+      ],
+      "owner_paths": [
+        "tools/ndf",
+        "crates/ndf/tests/numpy_fixture.rs"
+      ],
+      "acceptance": [
+        "ndf::numpy_fixture::the_committed_fixture_is_what_ndf_writes"
+      ],
+      "passes": false
+    }
+  ]
+}

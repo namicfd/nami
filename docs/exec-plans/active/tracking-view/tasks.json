@@ -5,7 +5,8 @@
       "title": "One nightly for the lints and the apps: move the dylint lints to a nightly that builds gpui, port them without weakening any lint, and run them on taskui again (#309)",
       "depends_on": [
         "recursion-cross-crate",
-        "taskui-live"
+        "taskui-live",
+        "viewer-scaffold"
       ],
       "owner_paths": [
         "lints/rust-toolchain.toml",

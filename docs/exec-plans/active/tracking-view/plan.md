@@ -322,6 +322,11 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
   removed test, so the PR asks the code owner for the `changes-tests` label and says why. The
   scaffold's ADR says its amendment ends here, so the port leaves it as it is.
 - The nightly's rustfmt (ADR-0033, point 6) changes no file.
+- **The viewer.** `viewer-scaffold` (plan `viewer`, ADR-20261217-0002, point 4) adds `viewer`
+  to the skip list in `xtask/src/dylint.rs`, which this task also owns, so this task waits for
+  it. When the port runs, it ends that skip too and fixes the lints' firings in `apps/viewer`
+  (dylint already covers `viewer-core`). The plan change that starts the port adds that path
+  and orders the port after the viewer task that then owns it.
 - If the lints cannot keep a report on any nightly that builds gpui, release the task and say
   why on #309: dropping a report needs the maintainer's decision there. Until then dylint keeps
   skipping `taskui`, as the scaffold's ADR says.
