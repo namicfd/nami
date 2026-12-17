@@ -13,9 +13,12 @@
 //! stops.
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::{env, fs, process};
+
+use rustix::process::{Pid, Signal, kill_process};
 
 /// Names of cache directories, below the scratch directory, that the script must refuse: each
 /// holds ASCII whitespace or a control character, or one of `#`, `'`, `"` and `\`, which would
@@ -312,4 +315,67 @@ fn a_space_outside_ascii_is_written_in_a_utf8_locale() {
     let output =
         scratch.run(&[("NAMI_BAZEL_CACHE", &cache), ("NAMI_BAZEL_JOBS", jobs), ("LC_ALL", locale)]);
     scratch.assert_written(&output, &cache, "4");
+}
+
+// Goal: a process that the script starts and that outlives it, as the Bazel server does, holds
+// no descriptor of the caller's above 2, so a lock that `flock <lock> bazel/check.sh` gave the
+// script is free once the script has exited. The script's `sha256sum` here is a fake that leaves
+// a sleeper behind with its standard streams on /dev/null, like a daemon.
+#[test]
+fn a_process_left_running_holds_no_lock_of_the_caller() {
+    let scratch = Scratch::new("flock");
+    let pid_file = scratch.0.join("sleeper.pid");
+    let fake = scratch.0.join("path/sha256sum");
+    let body = format!(
+        "#!/bin/sh\nsleep 30 < /dev/null > /dev/null 2>&1 &\necho $! > '{}'\necho 0\n",
+        pid_file.display()
+    );
+    fs::write(&fake, body).expect("the fake sha256sum is written");
+    let chmod = Command::new("chmod").arg("755").arg(&fake).status().expect("chmod starts");
+    assert!(chmod.success(), "the fake sha256sum is made executable: {chmod}");
+    let lock = scratch.0.join("heavy.lock");
+    let cache = scratch.0.join("cache");
+    let variables = [("NAMI_BAZEL_CACHE", cache.as_path()), ("NAMI_BAZEL_JOBS", Path::new("4"))];
+    let output = run_holding_lock(&scratch, &lock, &variables);
+    let pid_text =
+        fs::read_to_string(&pid_file).expect("the fake sha256sum ran and left a sleeper");
+    let sleeper: i32 = pid_text.trim().parse().expect("the sleeper's pid is a number");
+    let free = File::open(&lock).expect("the lock file exists").try_lock();
+    let pid = Pid::from_raw(sleeper).expect("the sleeper's pid is positive");
+    let killed = kill_process(pid, Signal::TERM);
+    assert!(killed.is_ok(), "the sleeper {sleeper} was still running: {killed:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("not the pinned bazelisk"), "the checks pass: {stderr}");
+    assert!(free.is_ok(), "the lock is free once the script has exited: {free:?}: {stderr}");
+}
+
+/// Runs the scratch checkout's copy of the script as [`Scratch::run`] does, but as `flock <lock>`
+/// runs its command: with the lock held on descriptor 3, which the script inherits. The test
+/// takes the lock itself, as no `flock` program is pinned, and hands it over as the standard
+/// input of a bash that moves it to descriptor 3, so that no other test's process inherits it.
+/// The test's own descriptor of the lock is closed before this returns.
+fn run_holding_lock(scratch: &Scratch, lock: &Path, variables: &[(&str, &Path)]) -> Output {
+    let caller = env::var_os("PATH").expect("the test runs with a PATH");
+    let directories = [scratch.0.join("path")].into_iter().chain(env::split_paths(&caller));
+    let path: OsString = env::join_paths(directories).expect("the PATH can be joined");
+    let script = scratch.checkout().join("bazel/bazel.sh");
+    assert!(script.is_file(), "the copy of the script exists");
+    let held = File::create(lock).expect("the lock file is created");
+    held.lock().expect("the lock is taken");
+    let mut command = Command::new("bash");
+    let _: &mut Command = command
+        .args(["-c", "exec 3<&0 < /dev/null && exec bash \"$0\" version"])
+        .arg(&script)
+        .stdin(Stdio::from(held.try_clone().expect("the lock's descriptor is duplicated")))
+        .current_dir(&scratch.0);
+    for name in SCRIPT_VARIABLES.iter().chain(GIT_VARIABLES) {
+        let _: &mut Command = command.env_remove(name);
+    }
+    let _: &mut Command =
+        command.env("PATH", path).env("HOME", &scratch.0).envs(variables.iter().copied());
+    let output = command.output().expect("bash starts");
+    drop(command);
+    drop(held);
+    assert!(output.stdout.is_empty(), "the script prints nothing to stdout here");
+    output
 }
