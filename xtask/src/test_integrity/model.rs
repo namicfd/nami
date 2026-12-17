@@ -2,9 +2,10 @@
 //!
 //! A test is a function with `test` among its attributes, bare or inside a `cfg_attr` at any
 //! depth, identified by its file, module path and name, so that a renamed or moved test counts
-//! as removed. For each the model keeps the assertion macros its body invokes, the float
-//! literals in it, its `ignore` and `should_panic` attributes by predicate, whether its body
-//! names a way to catch a panic, and the gates of the modules that enclose it, by place and
+//! as removed. For each the model keeps the assertion macros its body invokes, normalised, the
+//! gates of its own attributes, the float literals in it, its `ignore` and `should_panic`
+//! attributes by predicate, whether its body names a way to catch a panic, and the gates of the
+//! modules that enclose it, by place and
 //! predicate, with its file's own gates kept apart (ADR-20261206-1321), and those that stand
 //! around it on every route of module declarations down to its file. It also keeps
 //! every constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between underscores,
@@ -82,8 +83,9 @@ pub(crate) struct ShouldPanic {
 pub(crate) struct Test {
     /// Where its name stands.
     pub spot: Spot,
-    /// The assertion macros its body invokes, at any depth.
-    pub assertions: u32,
+    /// The assertion macros its body invokes, at any depth, each normalised to its name and
+    /// condition arguments ([`assertions`]), sorted.
+    pub assertions: Vec<Assertion>,
     /// Its float literals, each by its value's bits where it parses, sorted.
     pub floats: Vec<String>,
     /// The predicates of its `ignore` attributes, empty for a bare one.
@@ -92,6 +94,11 @@ pub(crate) struct Test {
     pub should_panics: Vec<ShouldPanic>,
     /// True if its body names `catch_unwind` or an identifier that begins with `spawn`.
     pub catches_panics: bool,
+    /// The gates of its own attributes, such as `#[cfg(target_os = "linux")]` or the
+    /// `feature = "slow"` of `#[cfg_attr(feature = "slow", ignore)]`, as (place, predicate),
+    /// the keys under which [`Model::gates`] holds them. A new test may carry them without the
+    /// label (ADR-20261217-1031).
+    pub own_gates: Vec<(String, String)>,
     /// The gates of its file's own inner attributes, such as `#![cfg(unix)]`, as (place,
     /// predicate), the keys under which [`Model::gates`] holds them.
     pub file_gates: Vec<(String, String)>,
@@ -104,6 +111,15 @@ pub(crate) struct Test {
     /// and module declarations above it that every route of declarations down to its file
     /// carries ([`required_gates`]).
     pub required_gates: BTreeSet<(String, String)>,
+}
+
+/// One assertion macro that a test invokes.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Assertion {
+    /// Its name and condition arguments, normalised ([`normalised_assertion`]).
+    pub text: String,
+    /// The float literals in its condition arguments, as [`Test::floats`] keeps them, sorted.
+    pub floats: Vec<String>,
 }
 
 /// A constant whose name holds `TOLERANCE` or `THRESHOLD` as a word.
@@ -491,13 +507,25 @@ impl Reader<'_> {
         files
     }
 
-    /// Records the gates of the item named `naming` with `predicates` at `line`.
-    fn item_gates(&mut self, naming: &str, predicates: &[String], line: u32) {
+    /// Records the gates of the item named `naming` with `predicates` at `line`, and returns
+    /// their keys.
+    fn item_gates(
+        &mut self,
+        naming: &str,
+        predicates: &[String],
+        line: u32,
+    ) -> Vec<(String, String)> {
         let place = format!("{} [{}]", self.identity(naming), predicates.join("; "));
         let spot = Spot { path: self.path.to_owned(), line };
-        for predicate in gates_only(predicates) {
-            let _: Option<Spot> = self.model.gates.insert((place.clone(), predicate), spot.clone());
+        let keys: Vec<(String, String)> = gates_only(predicates)
+            .into_iter()
+            .map(|predicate| (place.clone(), predicate))
+            .collect();
+        for key in &keys {
+            let _: Option<Spot> = self.model.gates.insert(key.clone(), spot.clone());
         }
+        assert!(keys.iter().all(|(gated, _)| *gated == place), "every gate stands at the item");
+        keys
     }
 
     /// Records the gates of the item at `span`: those of its whole tokens, so that a `cfg!` in
@@ -511,7 +539,8 @@ impl Reader<'_> {
             Members::Apart => attributes,
             Members::Within => tokens,
         };
-        self.item_gates(&naming, &token_predicates(read), line_of(span));
+        let _: Vec<(String, String)> =
+            self.item_gates(&naming, &token_predicates(read), line_of(span));
     }
 
     /// Records the gates in the statements of the function `function`'s `block`.
@@ -539,8 +568,9 @@ impl Reader<'_> {
         bracket_contents(self.source, attributes)
     }
 
-    /// Adds the test `node`, named `identity`, to the model.
-    fn add_test(&mut self, identity: &str, node: &syn::ItemFn) {
+    /// Adds the test `node`, named `identity`, whose own attributes' gates are `own_gates`, to
+    /// the model.
+    fn add_test(&mut self, identity: &str, node: &syn::ItemFn, own_gates: Vec<(String, String)>) {
         let (ignores, should_panics) = skips(&self.attribute_tokens(&node.attrs));
         let body = self.source.tokens(node.block.span());
         let (file, inner) = self.modules.split_first().expect("the file is the first module");
@@ -558,6 +588,7 @@ impl Reader<'_> {
             ignores,
             should_panics,
             catches_panics: catches_panics(body),
+            own_gates,
             file_gates,
             enclosing_gates,
             required_gates: BTreeSet::new(),
@@ -617,12 +648,13 @@ impl<'ast> Visit<'ast> for Reader<'_> {
         let name = node.sig.ident.to_string();
         let identity = self.identity(&name);
         let is_test = is_test(&self.attribute_tokens(&node.attrs));
-        if is_test {
-            self.add_test(&identity, node);
-        }
         if is_test || self.in_test_code() {
             let predicates = self.attribute_predicates(&node.attrs);
-            self.item_gates(&format!("fn {name}"), &predicates, line_of(node.sig.ident.span()));
+            let line = line_of(node.sig.ident.span());
+            let own_gates = self.item_gates(&format!("fn {name}"), &predicates, line);
+            if is_test {
+                self.add_test(&identity, node, own_gates);
+            }
             self.statement_gates(&identity, &node.block);
         }
         self.scope.push(name);
@@ -1062,21 +1094,230 @@ fn expected(found: &Piece) -> Expected {
     }
 }
 
-/// The assertion macros invoked in `body`, at any depth: `assert*!` and `debug_assert*!`.
-fn assertions(body: TokenStream) -> u32 {
-    let mut count: u32 = 0;
+/// The assertion macros invoked in `body`, at any depth: `assert*!` and `debug_assert*!`, each
+/// normalised to its name, `!` and its condition arguments' tokens in parentheses
+/// ([`conditions_of`], [`normalised`]), whatever the delimiter, the spacing, the comments and
+/// the message in the file, such as `assert_eq!(a, b)`; sorted, so a multiset. An assertion
+/// inside another's arguments counts on its own as well.
+fn assertions(body: TokenStream) -> Vec<Assertion> {
+    let mut found = Vec::new();
     for sequence in sequences(body) {
-        for window in sequence.array_windows::<2>() {
+        for (index, window) in sequence.array_windows::<2>().enumerate() {
             let [first, bang] = window;
             let name = ident_name(first).unwrap_or_default();
             if is_punct(bang, '!')
                 && (name.starts_with("assert") || name.starts_with("debug_assert"))
             {
-                count += 1;
+                found.push(normalised_assertion(&name, sequence.get(index + 2)));
             }
         }
     }
-    count
+    assert!(found.iter().all(|assertion| assertion.text.contains("!(")), "each is normalised");
+    found.sort();
+    found
+}
+
+/// The assertion macro `name` with `arguments`, the tree after its `!`, normalised to its
+/// name, `!` and its condition arguments ([`conditions_of`]) in parentheses, with the float
+/// literals of those arguments.
+fn normalised_assertion(name: &str, arguments: Option<&TokenTree>) -> Assertion {
+    let kept = match arguments {
+        Some(TokenTree::Group(group)) => conditions_of(name, group.stream()),
+        _ => Vec::new(),
+    };
+    let floats = own_floats(kept.iter().cloned().collect());
+    let text: Vec<String> = kept.into_iter().map(normalised).collect();
+    assert!(name.contains("assert"), "only an assertion macro is normalised");
+    Assertion { text: format!("{name}!({})", text.join(", ")), floats }
+}
+
+/// The condition arguments of the assertion macro `name` among its `arguments`, without the
+/// message (ADR-20261217-1031): the first of `assert!` and `debug_assert!`, the first two of
+/// `assert_eq!`, `assert_ne!` and their `debug_` forms, and for any other assertion macro,
+/// such as `approx`'s, every argument before the first one after the first that is a lone
+/// string literal, the format string, so named arguments such as `epsilon = 1e-12` stay.
+fn conditions_of(name: &str, arguments: TokenStream) -> Vec<TokenStream> {
+    let mut parts = argument_parts(arguments);
+    let kept = match name {
+        "assert" | "debug_assert" => 1,
+        "assert_eq" | "assert_ne" | "debug_assert_eq" | "debug_assert_ne" => 2,
+        _ => parts
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, part)| is_string_literal(part))
+            .map_or(parts.len(), |(index, _)| index),
+    };
+    parts.truncate(kept);
+    assert!(parts.len() <= kept, "at most the condition arguments are kept");
+    parts
+}
+
+/// True if `part` is one string literal, raw or not, such as a format string.
+fn is_string_literal(part: &TokenStream) -> bool {
+    let trees: Vec<TokenTree> = part.clone().into_iter().collect();
+    matches!(trees.as_slice(), [TokenTree::Literal(literal)]
+        if matches!(Lit::new(literal.clone()), Lit::Str(_)))
+}
+
+/// The parts of a macro's `arguments` between its top-level commas, a trailing empty part left
+/// out. A comma inside generic arguments, which are no group, does not split, such as in
+/// `f::<A, B>()`, `x as Map<A, B>` or `<Vec<A, B> as T>::f()`. A `<` opens generic arguments
+/// where an operand cannot end before it ([`opens_generics`]), and a `>` closes one but in
+/// `->` and `=>`, so that `x <= tol` compares. A `<` taken wrongly for an opener only joins
+/// parts, which keeps more of the message, never less of a condition.
+fn argument_parts(arguments: TokenStream) -> Vec<TokenStream> {
+    let mut parts = vec![TokenStream::new()];
+    let (mut depth, mut splits): (u32, usize) = (0, 0);
+    let mut previous: Option<TokenTree> = None;
+    let mut after_as = false;
+    for tree in arguments {
+        let joins_arrow = matches!(&previous, Some(TokenTree::Punct(punct))
+            if matches!(punct.as_char(), '-' | '=')
+                && punct.spacing() == proc_macro2::Spacing::Joint);
+        after_as |= depth == 0 && ident_name(&tree).is_some_and(|name| name == "as");
+        if is_punct(&tree, '<') && (depth > 0 || after_as || opens_generics(previous.as_ref())) {
+            depth += 1;
+        } else if is_punct(&tree, '>') && depth > 0 && !joins_arrow {
+            depth -= 1;
+        } else if is_punct(&tree, ',') && depth == 0 {
+            splits += 1;
+            parts.push(TokenStream::new());
+            (previous, after_as) = (None, false);
+            continue;
+        } else {
+            // Any other token joins the current part as it is.
+        }
+        previous = Some(tree.clone());
+        if let Some(last) = parts.last_mut() {
+            last.extend([tree]);
+        }
+    }
+    if parts.last().is_some_and(TokenStream::is_empty) {
+        let _: Option<TokenStream> = parts.pop();
+    }
+    assert!(parts.len() <= splits + 1, "one part per splitting comma, and one more");
+    parts
+}
+
+/// True if a `<` after `previous`, at the top level of an argument, opens generic arguments:
+/// at the argument's start, or after a punctuation mark, where no operand ends and a `<` cannot
+/// compare, such as `::` or `== <T as U>::f()`; not after `?`, which ends an operand, nor
+/// after a `<`, as in the shift `<<`.
+fn opens_generics(previous: Option<&TokenTree>) -> bool {
+    match previous {
+        None => true,
+        Some(TokenTree::Punct(punct)) => !matches!(punct.as_char(), '?' | '<'),
+        Some(TokenTree::Group(_) | TokenTree::Ident(_) | TokenTree::Literal(_)) => false,
+    }
+}
+
+/// A piece of a token stream that [`normalised`] prints.
+enum Printed {
+    /// A token tree, still to print.
+    Tree(TokenTree),
+    /// A group's closing delimiter.
+    Close(&'static str),
+}
+
+/// The tokens of `stream` as text, one space between tokens but inside a joint punctuation
+/// such as `==`, with each float literal written by its value and suffix, so that `1e-12` and
+/// `1.0e-12` read alike, as [`floats`] compares them. Walked with a work list, no recursion.
+fn normalised(stream: TokenStream) -> String {
+    let mut pending: Vec<Printed> = stream.into_iter().map(Printed::Tree).collect();
+    pending.reverse();
+    let mut text = String::new();
+    for _ in 0..GROUPS_MAX {
+        let Some(next) = pending.pop() else {
+            assert!(!text.ends_with(' '), "no trailing space");
+            return text;
+        };
+        let (piece, joint) = match next {
+            Printed::Close(close) => (close.to_owned(), false),
+            Printed::Tree(TokenTree::Group(group)) => {
+                let (open, close) = match group.delimiter() {
+                    Delimiter::Parenthesis => ("(", ")"),
+                    Delimiter::Brace => ("{", "}"),
+                    Delimiter::Bracket => ("[", "]"),
+                    Delimiter::None => ("", ""),
+                };
+                pending.push(Printed::Close(close));
+                let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+                pending.extend(inner.into_iter().rev().map(Printed::Tree));
+                (open.to_owned(), true)
+            }
+            Printed::Tree(TokenTree::Punct(punct)) => {
+                (punct.as_char().to_string(), punct.spacing() == proc_macro2::Spacing::Joint)
+            }
+            Printed::Tree(TokenTree::Literal(literal)) => (float_text(&literal), false),
+            Printed::Tree(TokenTree::Ident(ident)) => (ident.to_string(), false),
+        };
+        text.push_str(&piece);
+        if !joint && !piece.is_empty() {
+            text.push(' ');
+        }
+        if matches!(pending.last(), Some(Printed::Close(_)) | None) && text.ends_with(' ') {
+            let _: Option<char> = text.pop();
+        }
+    }
+    panic!("{GROUPS_MAX} or more tokens in one assertion");
+}
+
+/// `literal` as text, a float literal by its value and suffix, such as `1e-12f64`.
+fn float_text(literal: &proc_macro2::Literal) -> String {
+    let tree = TokenTree::Literal(literal.clone());
+    let Some(digits) = float_digits(&tree) else {
+        return literal.to_string();
+    };
+    let parsed = Lit::new(literal.clone());
+    let suffix = if let Lit::Float(float) = &parsed {
+        float.suffix()
+    } else if let Lit::Int(int) = &parsed {
+        int.suffix()
+    } else {
+        ""
+    };
+    let value = digits.parse::<f64>().map_or(digits, |value| format!("{value:e}"));
+    assert!(!value.is_empty(), "a float literal has digits");
+    format!("{value}{suffix}")
+}
+
+/// The float literals in `tokens`, an assertion's condition arguments, as [`floats`] keeps
+/// them, but those inside the arguments of an assertion nested in them, which belong to that
+/// assertion: each float of a test's body belongs to at most one of its assertions, so that the
+/// floats of its moved assertions are among the test's own (ADR-20261217-1031). Walked with a
+/// work list, no recursion.
+fn own_floats(tokens: TokenStream) -> Vec<String> {
+    let mut pending = vec![tokens];
+    let mut found = Vec::new();
+    for _ in 0..GROUPS_MAX {
+        let Some(next) = pending.pop() else {
+            found.sort();
+            return found;
+        };
+        let sequence: Vec<TokenTree> = next.into_iter().collect();
+        for (index, tree) in sequence.iter().enumerate() {
+            match tree {
+                TokenTree::Group(group) if !nested_arguments(&sequence, index) => {
+                    pending.push(group.stream());
+                }
+                TokenTree::Literal(_) => found.extend(floats(TokenStream::from(tree.clone()))),
+                TokenTree::Group(_) | TokenTree::Ident(_) | TokenTree::Punct(_) => {}
+            }
+        }
+    }
+    panic!("{GROUPS_MAX} or more token sequences in one assertion");
+}
+
+/// True if the tree at `index` of `sequence` is the arguments of an assertion macro: it
+/// follows `assert*!` or `debug_assert*!`, as [`assertions`] finds them.
+fn nested_arguments(sequence: &[TokenTree], index: usize) -> bool {
+    let Some(before) = index.checked_sub(2) else {
+        return false;
+    };
+    let name = sequence.get(before).and_then(ident_name).unwrap_or_default();
+    let bang = sequence.get(before + 1).is_some_and(|tree| is_punct(tree, '!'));
+    bang && (name.starts_with("assert") || name.starts_with("debug_assert"))
 }
 
 /// The float literals in `body`, at any depth, each as the bits of its value where it parses

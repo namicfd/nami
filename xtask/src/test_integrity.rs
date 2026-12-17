@@ -3,11 +3,13 @@
 //!
 //! The check compares the tests of the head, the tree at `--root` (the workspace by default),
 //! with those of the commit `--base`, which it reads through git, and fails if the head removes
-//! a test or a file under a `tests/` directory, has fewer assertions in a test, adds or re-gates
-//! an `ignore` or `should_panic` on a test of the base (a new test may carry either,
-//! ADR-20261205-1811), weakens a `should_panic`'s `expected`, gains a `cfg` gate in
-//! test code or moves one onto a test of the base, or changes a float literal in a test or a
-//! tolerance or threshold constant ([`compare`]). A `changes-tests` label lifts these only if a
+//! a test or a file under a `tests/` directory, or an assertion that its package's tests no
+//! longer hold as often, by content, under the same conditions or fewer (a moved one passes,
+//! ADR-20261217-1031), adds or re-gates an `ignore` or `should_panic` on a test of the base (a
+//! new test may carry either, ADR-20261205-1811), weakens a `should_panic`'s `expected`, gains
+//! a `cfg` gate in test code other than on a new test itself (ADR-20261217-1031) or moves one
+//! onto a test of the base, or changes a float literal in a test or a tolerance or threshold
+//! constant ([`compare`]). A `changes-tests` label lifts these only if a
 //! code owner added it last, by the trust rule of [`crate::issue::trust`]; with `--pr <number>`,
 //! the check reads the pull request's labels from GitHub. Independently of the base, it reads the
 //! head for the forms no label lifts ([`forbidden`], [`cargo`]): Miri outside the one allowed skip,
@@ -29,6 +31,22 @@
 //!   `xtask/fixtures/clippy/`);
 //! - a float literal is compared by value, not by its place: a new factor beside a kept literal
 //!   passes, and literals in the helpers that a test calls are not compared;
+//! - an assertion is matched by its macro's name and its condition arguments, its message left out:
+//!   the first argument of `assert!` and `debug_assert!`, the first two of `assert_eq!`,
+//!   `assert_ne!` and their `debug_` forms, and of any other assertion macro every argument before
+//!   the first lone string literal after the first argument, named ones such as `epsilon = ..`
+//!   included. A `<` that the splitting at commas takes for an opener of generic arguments, such as
+//!   after `as` or a punctuation mark, keeps the message in the match, and such a macro whose
+//!   condition is itself a lone string literal, as in a hypothetical `assert_contains!(text,
+//!   "needle")`, loses that condition from the match (ADR-20261217-1031);
+//! - an assertion is matched by its tokens, not by what it checks or whether it runs: it may move
+//!   to any test of its package that runs under the same conditions or fewer, such as into a branch
+//!   that never runs, after an early `return`, into a closure that is never called or a nested `fn`
+//!   item, or into a `#[test]` of a walked file that never runs as a test, such as one under
+//!   `lints/ui/` or `examples/`; its test's other statements may change around it, and the
+//!   assertions of the helpers that a test calls are not matched (ADR-20261217-1031);
+//! - copies of one assertion that move between tests under different conditions may be reported
+//!   though a match exists, since the match is greedy ([`compare`]); that fails towards the label;
 //! - Cargo's `test = false`, `harness = false`, `autotests = false` and a test target's
 //!   `required-features` switch tests off without a finding: they are left to the code owner's
 //!   review of every manifest (ADR-20261202-1021, point 8).
@@ -175,6 +193,7 @@ pub fn findings(
         found.push(Finding::new(name, 1, message, Lift::Never));
     }
     let mut head_rust = Vec::new();
+    let mut head_manifests = Vec::new();
     for path in tree.files.iter().filter(|path| walk::is_rust(path) || walk::is_cargo_file(path)) {
         let Ok(text) = fs::read_to_string(root.join(path)) else {
             let message = "the check cannot read this file as UTF-8 text".to_owned();
@@ -186,6 +205,9 @@ pub fn findings(
             head_rust.push((path.clone(), text));
         } else {
             found.extend(cargo::cargo_findings(path, &text));
+            if walk::is_manifest(path) {
+                head_manifests.push((path.clone(), text));
+            }
         }
     }
     let head_files: BTreeSet<&String> = tree.files.iter().collect();
@@ -197,8 +219,10 @@ pub fn findings(
         found.push(Finding::new(removed, 1, message.to_owned(), Lift::Label));
     }
     found.extend(unparsed(base_rust, &head_rust));
-    let packages = compare::packages(base_manifests);
-    found.extend(compare::compare(&model::model(base_rust), &model::model(&head_rust), &packages));
+    let (packages, head_packages) =
+        (compare::packages(base_manifests), compare::packages(&head_manifests));
+    let (before, after) = (model::model(base_rust), model::model(&head_rust));
+    found.extend(compare::compare(&before, &after, &packages, &head_packages));
     Ok(found)
 }
 
