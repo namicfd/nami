@@ -35,7 +35,8 @@
         "crates/reference/src/burgers",
         "crates/reference/src/checks.rs",
         "crates/reference/src/checks",
-        "crates/reference/src/thresholds.rs"
+        "crates/reference/src/thresholds.rs",
+        "docs/design"
       ],
       "acceptance": [
         "reference::burgers::tests::the_riemann_solution_matches_the_published_formulas",
@@ -48,6 +49,7 @@
         "reference::burgers::tests::a_non_conservative_scheme_fails_the_shock_position",
         "reference::burgers::tests::a_flux_of_u_squared_fails_the_shock_position",
         "reference::burgers::tests::roe_without_an_entropy_fix_fails_the_transonic_rarefaction",
+        "reference::burgers::tests::the_transonic_check_on_averages_fails_a_jump_left_in_place",
         "reference::burgers::tests::twice_the_dissipation_fails_the_error_ceiling",
         "reference::thresholds::tests::m1_constants_match_their_derivations",
         "reference::thresholds::tests::the_burgers_measured_ceilings_match_their_controls"
@@ -58,7 +60,14 @@
       "id": "m1-reference-rows",
       "title": "The Burgers rows of reference::combinations::TABLE, each with its derived claims and Courant limit",
       "depends_on": ["m1-reference-exact"],
-      "owner_paths": ["crates/reference/src/combinations.rs"],
+      "owner_paths": [
+        "crates/reference/src/combinations.rs",
+        "crates/reference/src/thresholds.rs",
+        "crates/reference/src/checks.rs",
+        "crates/reference/src/checks",
+        "crates/reference/src/burgers.rs",
+        "crates/reference/src/burgers"
+      ],
       "acceptance": [
         "reference::combinations::tests::the_burgers_donor_cell_rows_declare_order_one",
         "reference::combinations::tests::the_burgers_plm_rows_declare_order_two_and_tvd",
@@ -89,8 +98,7 @@
       "depends_on": ["m1-signed-speeds"],
       "owner_paths": [
         "crates/kernels/src/burgers.rs",
-        "crates/kernels/src/lib.rs",
-        "crates/kernels/src/math.rs"
+        "crates/kernels/src/lib.rs"
       ],
       "acceptance": [
         "kernels::burgers::tests::flux_is_half_the_square_along_every_normal",
@@ -125,14 +133,20 @@
       "depends_on": ["m1-combinations", "determinism-matrix"],
       "owner_paths": [
         "crates/solver/examples/burgers.rs",
+        "crates/solver/src/lib.rs",
+        "crates/solver/src/burgers.rs",
         "crates/solver/src/cli.rs",
         "crates/solver/src/output.rs",
+        "crates/solver/tests/burgers_example.rs",
         "crates/solver/determinism.txt",
         "xtask/src/determinism.rs"
       ],
       "acceptance": [
+        "solver::burgers_example::a_missing_or_unknown_key_is_refused_with_its_name",
+        "solver::burgers_example::run_selects_the_combination_from_the_scheme_keys",
+        "solver::burgers_example::the_transonic_problem_opens_the_rarefaction",
         "xtask::determinism::tests::the_canonical_set_covers_every_m1_component",
-        "xtask::determinism::tests::each_canonical_problem_names_its_example"
+        "xtask::determinism::tests::each_canonical_problem_runs_with_the_example_it_names"
       ],
       "passes": false
     }

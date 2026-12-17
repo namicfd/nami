@@ -75,8 +75,8 @@ checks the ones it cites against the book, as ADR-0007 asks for Toro's tables.
 - **Roe's flux without an entropy fix** (Murman–Roe; Roe 1981) upwinds by the Roe speed
   ½(u_L + u_R). At u_L = −1, u_R = 1 that speed is 0 and the flux is ½ = f(u_L) = f(u_R), so the
   jump stays: a stationary expansion shock, which violates the entropy condition (FVM § 12.3).
-  It is the negative control of the transonic check, in `reference`'s own tests, and M1 has no
-  Roe solver (decision 3).
+  It is the negative control of the transonic check, written in `reference`'s tests
+  (`m1-reference-exact`), and M1 has no Roe solver (decision 3).
 - **Mirror symmetry.** If u(x, t) solves Burgers' equation, so does −u(1 − x, t). So Burgers'
   mirror check reflects the data about x = ½ and negates it, and expects the reflected, negated
   averages, bitwise. Advection's check reverses the speed instead; Burgers has none.
@@ -201,11 +201,19 @@ no L1 ceiling and no rate bound.
 
 ## Rules that bite
 
-- **Assertions (ADR-0004, ADR-0043).** Per-face checks are `debug_assert!`, folded into the
-  per-row flag of ADR-20261215-1518 where a release build needs them. The exact solver uses no
-  bounds, so its flag needs no fan check; its `debug_assert!`s check the case it picked against
-  the states. The signed range adds to LLF's and HLLE's flag: lower ≤ each side's lower and
-  upper ≥ each side's upper, with `&` and no branch.
+- **Assertions (ADR-0004, ADR-0043).** Per-face checks are `debug_assert!`, and each is also
+  asserted once per row in every build (ADR-20261215-1518, point 1): by a check of the row's
+  values that covers it, or folded into the solver's per-row flag with `&` and no branch. The
+  signed range adds to LLF's and HLLE's flag: lower ≤ each side's lower and upper ≥ each side's
+  upper. The exact solver uses no bounds, so it has no fan to check; it folds into its flag
+  Godunov's inequalities instead: with u_L ≤ u_R its flux is at most f(u_L) and f(u_R), and
+  with u_L > u_R at least both (Numerics). They catch every wrong case at a shock, whose flux is
+  the larger of the two, and a rarefaction's flux taken from the wrong side. They do not catch a
+  rarefaction's flux at or below its bound, such as 0 where the rarefaction is not transonic, or
+  the smaller of f(u_L) and f(u_R) where it is. Those fall to the unit tests of `m1-burgers`, which
+  take every case, and to the reference checks that `m1-combinations` runs on every row: the
+  smooth problem's error ceiling, whose faces all expand or compress without a sonic point, and
+  the transonic check.
 - **No allocation after init (ADR-0003).** `kernels` stays `no_std` without `alloc`. Burgers has
   one variable, so the pools M0 allocates serve it.
 - **Determinism (ADR-0005).** Math only through `kernels::math`; min and max are there, and the
@@ -323,7 +331,9 @@ against them (The references).
   problem's averages match a fine quadrature of the characteristic solution.
 - **The checks** of "Checks": moved correctly, the shock position, the transonic rarefaction,
   order and error ceiling. The Riemann problems get those derived checks only, with no measured
-  L1 ceiling and no rate bound (decision 5).
+  L1 ceiling and no rate bound (decision 5). The transonic check is also public on averages: given
+  a Riemann problem, its cells, a time and the averages a run reached, it compares them with the
+  exact averages it computes, so that `m1-example`'s test can apply it to the example's output.
 - **The order-1 ceiling,** derived in closed form (decision 4). To leading order the
   error e of a first-order scheme obeys e_t + (u e)_x = Δx ∂x(β(u) u_x), with
   β(u) = ½(|u| − ν u²/U) and U = max |u₀|: the modified equation of upwind with forward Euler
@@ -347,8 +357,9 @@ against them (The references).
 - **The measured order-2 ceilings,** one per PLM row (Checks), from those controls, with
   their re-measure test (ADR-20261215-2128, rule 4).
 - **Negative controls:** a no-op fails every moved-correctly check; a non-conservative update and
-  a flux of u² fail the shock position; `reference`'s own Roe flux without an entropy fix fails
-  the transonic check (decision 3); twice the dissipation fails the ceiling.
+  a flux of u² fail the shock position; Roe's flux without an entropy fix (Numerics), written
+  in `reference`'s tests independently of `kernels`, fails the transonic check (decision 3);
+  twice the dissipation fails the ceiling.
 
 ### m1-reference-rows
 
@@ -362,7 +373,11 @@ that derives its claims:
   formal order 2, not monotone, TVD for the derived limit;
 - the Courant limit of each row, which `m1-combinations` copies into `COURANT_MAX`. If a limit
   falls below the reference runs' ν = 0.45, the row either declares less or the Burgers runs get
-  a Courant number of their own, derived like `COURANT_NUMBER`.
+  a Courant number of their own in `thresholds.rs`, derived like `COURANT_NUMBER`. The runs of
+  `checks` and `reference::burgers` then read it, the derived order-1 ceilings are derived again
+  at it (their β depends on ν), and the measured ceilings are measured again at it, which their
+  re-measure test enforces (ADR-20261215-2128, rule 4); the task owns those files for that,
+  after the two tasks that write them.
 
 The rows fix the names the solver uses: `Burgers` for the system and `exact` for the exact
 solver; the rest are M0b's. `every_m1_component_has_a_row` checks the Burgers rows as
@@ -380,7 +395,8 @@ code owner for `changes-tests` only if `cargo xtask test-integrity` reports thes
 `kernels::system`: `WaveSpeedBounds` gains the signed range of the signal speeds of one state,
 in the face frame, as `SignalSpeeds`. Advection's is [a·n, a·n]. In `kernels::riemann`, LLF's
 and HLLE's checks on the fan, the `debug_assert!`s and the per-row flag, gain lower ≤ each
-side's lower and upper ≥ each side's upper, beside or instead of the magnitude check. The
+side's lower and upper ≥ each side's upper, beside the magnitude check, which stays: it ties
+the fan to `signal_speed_max`, which sets the time step, and the range does not. The
 module doc's "Known limit of the checks on the fan" goes: a fan of [−3, 5] reported as [−1, 5]
 now trips the flag. Every implementation of the trait states its range: advection, the test
 system `Misreported` in `riemann.rs`, and `Scaled` in `crates/solver/tests/restart.rs`. No
@@ -406,9 +422,12 @@ Tests compare bits:
   `m1-reference-rows`, each in `COMBINATIONS` with its row's `COURANT_MAX`.
 - `crates/solver/tests/burgers_reference.rs` (new): the Burgers contract over the solver, as
   `advection_reference.rs` does advection's, and a test that runs every Burgers combination
-  against its row. `advection_reference.rs` lists and runs every entry of `COMBINATIONS` today;
-  after this task every entry is run against its row by exactly one of the two files, and a test
-  fails an entry that neither runs.
+  against its row. `advection_reference.rs` lists and runs every entry of `COMBINATIONS` today,
+  both ways (`every_combination_of_the_solver_is_run_against_its_row`). After this task every
+  entry is run against its row by exactly one of the two files, and the listing test keeps its
+  strength: an entry that neither file runs fails, and so does one that both run, or a listed
+  type that is not an entry. That edits the existing test, so the PR asks the code owner for
+  `changes-tests` (ADR-0033, point 7) only if `cargo xtask test-integrity` reports the edit.
 - `crates/solver/tests/no_alloc_after_init.rs`: every Burgers combination steps without
   allocating after init.
 - The PR reports the Burgers suite's time in CI. If it binds, the lever is ADR-0042's split
@@ -420,12 +439,31 @@ Tests compare bits:
 - `crates/solver/examples/burgers.rs` (new): the example problem `burgers`, with the smooth
   profile and a two-state Riemann problem chosen by its own keys, and its combination chosen by
   the `scheme.*` keys of `m0b-select`. There are no defaults: every key is spelt out.
+- **The problem lives in the library,** in `solver::burgers` (new): its keys, its profiles and
+  its initial averages, as a `Problem`. The example's `main` only hands it to `cli::main`. A
+  test cannot import an example, and `#[path]` is forbidden (ADR-20261202-1021), so this is how
+  the tests below run the example's own problem rather than a copy, as `commands.rs` runs its
+  own problems in process through `solver::cli::execute`.
+- **Its tests,** in `crates/solver/tests/burgers_example.rs` (new), drive `solver::burgers`
+  through `solver::cli::execute`:
+  - a configuration that lacks one of its keys, each `scheme.*` key and each problem key in
+    turn, or that adds an unknown one, is refused with a configuration error that names the
+    key, and writes nothing;
+  - two configurations that differ only in their `scheme.*` keys run the two combinations they
+    name, as the outputs' `combination` header line records;
+  - the transonic canonical problem's configuration opens the rarefaction: its last output
+    passes the transonic check that `m1-reference-exact` makes public on averages, and the
+    initial jump, left in place, fails it.
 - **The determinism hash:** `xtask/src/determinism.rs` runs the example `advection` only
   (`cargo run --example advection`); each canonical problem names its example. Add one canonical
   problem per new component: Burgers, and the exact solver, with a transonic problem so that
   HLLE's b⁺b⁻ term is hashed too. The new lines go in `crates/solver/determinism.txt`, the
   existing ones must not change, and `RESULTS_VERSION` goes up by one, as every
-  `changes-results` PR's does (ADR-0041, point 6).
+  `changes-results` PR's does (ADR-0041, point 6). `cargo xtask determinism`, which `ci` runs
+  on every pull request, runs each canonical problem with the example it names, and a run that
+  the example refuses fails it. Its test
+  `each_canonical_problem_runs_with_the_example_it_names` checks, for each problem, that the
+  command the run builds names that example and that `crates/solver/examples/<name>.rs` exists.
 
 ## Decisions
 
@@ -446,12 +484,12 @@ draft's recommendation.
    about three tasks more (a ghost-fill kind, the dispatch with its configuration, and a
    reference check), for which Burgers is an awkward first test: whether a boundary is inflow
    or outflow depends on the sign of u.
-3. **Entropy fix: no Roe solver in M1.** `reference`'s own Roe flux without a fix is the
-   negative control that the transonic check must fail (`m1-reference-exact`). M1's solvers
-   need no fix: LLF and HLLE are dissipative at the transonic rarefaction, and the exact solver
-   takes the sonic value. `docs/ARCHITECTURE.md` § 3.1 puts Roe among the later methods. Not
-   taken: Roe's solver with the Harten–Hyman entropy fix (Harten and Hyman 1983) as a
-   per-system solver.
+3. **Entropy fix: no Roe solver in M1.** Roe's flux without a fix, written in `reference`'s
+   tests (`m1-reference-exact`), is the negative control that the transonic check must fail.
+   M1's solvers need no fix: LLF and HLLE are dissipative at the transonic rarefaction, and the
+   exact solver takes the sonic value. `docs/ARCHITECTURE.md` § 3.1 puts Roe among the later
+   methods. Not taken: Roe's solver with the Harten–Hyman entropy fix (Harten and Hyman 1983) as
+   a per-system solver.
 4. **The order-1 error ceiling on the smooth problem is derived** in closed form in
    `m1-reference-exact`: ‖e(t)‖₁ = Δx · TV_ξ(β(u₀) ln(1 + t u₀′)) to leading order, from the
    modified equation integrated along the characteristics. It needs no policy change; the
