@@ -3,6 +3,8 @@
 //! - `nami_constant_eq`: no hand-written comparison whose result cannot depend on what it compares
 //!   (ADR-0033).
 //! - `nami_float_reduction`: no naive float sums outside test code (ADR-0005).
+//! - `nami_generated_indirection`: no `dyn` or function pointer type that a macro writes
+//!   (ADR-20261204-1111).
 //! - `nami_recursion`: no function may reach itself through calls (ADR-0006).
 //! - `nami_same_type_params`: no two adjacent parameters of the same scalar type, newtype or struct
 //!   of scalars (TIGER_STYLE.md, Naming).
@@ -36,6 +38,7 @@ extern crate rustc_span;
 
 mod constant_eq;
 mod float_reduction;
+mod generated_indirection;
 mod recursion;
 mod same_type_params;
 mod test_gate_in_body;
@@ -112,6 +115,43 @@ dylint_linting::declare_lint_pass!(NamiFloatReduction => [NAMI_FLOAT_REDUCTION])
 impl<'tcx> LateLintPass<'tcx> for NamiFloatReduction {
     fn check_expr(&mut self, context: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
         float_reduction::check_expr(context, NAMI_FLOAT_REDUCTION, expression);
+    }
+}
+
+dylint_linting::declare_lint! {
+    /// ### What it does
+    ///
+    /// Reports a `dyn` type or a function pointer type (`fn(u32) -> u32`) that a macro's
+    /// expansion writes into the crate: a derive, an attribute macro, a `macro_rules!` or another
+    /// crate's macro. The report points at the outermost macro call written in the crate's
+    /// source, and names the innermost macro, the one that wrote the type. A type written in the
+    /// crate's own source, also as a macro's argument, is not reported: tidy's
+    /// `kernel-indirection` reads it. Exempt: the crates `xtask` and `agent_token`, items under
+    /// `#[cfg(test)]`, and what core's and std's built-in derives and `format_args!` write,
+    /// such as the `&[&dyn Debug]` of `#[derive(Debug)]`. Not seen: a type that a compiler
+    /// desugaring writes rather than a macro, a type that a proc macro writes with the spans of
+    /// its input, and a function pointer that inference alone introduces.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// A call through `dyn Trait` or a stored function pointer can close a cycle that
+    /// `nami_recursion` does not see, so such types are banned outside `xtask/`
+    /// (ADR-20261204-1111), and a macro that writes one gets past the ban on the source. Make
+    /// the call resolve statically, through a generic parameter (`impl Fn`, `F: Fn`) or an enum.
+    pub NAMI_GENERATED_INDIRECTION,
+    Deny,
+    "`dyn` or function pointer type written by a macro (ADR-20261204-1111)"
+}
+
+dylint_linting::declare_lint_pass!(NamiGeneratedIndirection => [NAMI_GENERATED_INDIRECTION]);
+
+impl<'tcx> LateLintPass<'tcx> for NamiGeneratedIndirection {
+    fn check_ty(
+        &mut self,
+        context: &LateContext<'tcx>,
+        written_type: &'tcx rustc_hir::Ty<'tcx, rustc_hir::AmbigArg>,
+    ) {
+        generated_indirection::check_ty(context, NAMI_GENERATED_INDIRECTION, written_type);
     }
 }
 
@@ -413,6 +453,8 @@ pub fn register_lints(_session: &Session, lint_store: &mut LintStore) {
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiConstantEq)));
     lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));
+    lint_store.register_lints(&[NAMI_GENERATED_INDIRECTION]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiGeneratedIndirection)));
     lint_store.register_lints(&[NAMI_RECURSION]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiRecursion)));
     lint_store.register_lints(&[NAMI_SAME_TYPE_PARAMS]);
