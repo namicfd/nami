@@ -35,13 +35,17 @@ So the item names a gap that the code no longer has. Since ADR-20261129-1613, an
 
 1. **ADR-20261204-1501, point 4, the item on `lints/ui/`.** Read point 4 without it: the
    item that begins "in `lints/ui/`, whose UI cases `dylint_testing` compiles with the dylint
-   driver", as ADR-20261210-1343, point 2, reads it, is no longer a known limit.
+   driver" and ends "the code owner's decision of 2026-12-05 below);", as ADR-20261210-1343,
+   point 2, reads it, is no longer a known limit.
 2. **ADR-20261204-1501, point 4, the code owner's decision of 2026-12-05.** Read it without
-   the clause "and that the short names in `lints/ui/` (#795), which nami code does use, are a
+   the clause "; and that the short names in `lints/ui/` (#795), which nami code does use, are a
    known limit too", as ADR-20261210-1343, point 4, reads it. The rest of that decision
    stands.
 3. **ADR-20261204-1501, Enforcement, point 4.** Read "issues #770, #773, #774, #794 and #795
-   track their fixes", as ADR-20261210-1343, point 5, reads it, as "issues #770, #773, #774
+   track their fixes: #794 the rest of the type-alias limit, which pull request #769 left
+   recorded in the `callbacks-last` row when it closed #442, and #795 the rest of the `lints/`
+   limit, which pull request #755 left when it closed #460 and #462", as ADR-20261210-1343,
+   point 5, reads it, as "issues #770, #773, #774
    and #794 track their fixes: #794 the rest of the type-alias limit, which pull request #769
    left recorded in the `callbacks-last` row when it closed #442".
 4. **ADR-20261210-1343, Enforcement, the `lints/` item.** Read "the `[lints.clippy]` table of
