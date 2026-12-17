@@ -354,8 +354,9 @@ pub const RULES: &[Rule] = &[
                  in another file, or imported from one, is not resolved, because the rule reads \
                  one file; nor is an alias that is not read above. And a path that gives more or \
                  fewer types than its alias has type parameters, as a const argument written as \
-                 a path does, binds none of them, so a callback passed as one of its type \
-                 arguments is not seen.",
+                 a path does or one that leaves a parameter to its default (`Hold<u32>` with \
+                 `type Hold<T, U = fn()> = Box<U>;`), binds none of them, so a callback passed \
+                 as one of its type arguments, or given as a default, is not seen.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {

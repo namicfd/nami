@@ -3896,8 +3896,11 @@ mod tests {
         let other = "type Pair<A, B> = Option<A>;\nfn walk(pair: Pair<u32, fn()>, depth: u32) {}";
         assert_eq!(fires(other), none, "a callback bound to a parameter that is not read");
         let shifted = "type Hold<const N: usize, T> = Box<T>;\n\
-                       fn walk(visit: Hold<M, fn()>, depth: u32) {}";
+                       fn walk<F: Fn()>(visit: Hold<F, u32>, depth: u32) {}";
         assert_eq!(fires(shifted), none, "more type arguments than type parameters bind none");
+        let defaulted = "type Hold<T, U = u32> = Box<T>;\n\
+                         fn walk<F: Fn()>(visit: Hold<F>, depth: u32) {}";
+        assert_eq!(fires(defaulted), none, "fewer type arguments than type parameters bind none");
     }
 
     // Goal: where Rust's reading of a name is not certain, `callbacks-last` reads no alias, so

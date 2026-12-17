@@ -827,7 +827,6 @@ fn is_callback<'ast>(
     // Each alias read through adds a reading, so they number at most one more than the steps.
     let (mut current, mut readings, mut index) = (written, vec![start], 0);
     for _ in 0..CALLBACK_WRAPPERS_MAX {
-        assert!(index < readings.len(), "the type read is written in one of the readings");
         let reading = readings.get(index).expect("the reading's index is in bounds");
         if let Some((argument, outer)) = bound_argument(current, reading) {
             assert!(outer < index, "an argument is written in a reading before its alias's");
@@ -857,6 +856,10 @@ fn is_callback<'ast>(
                 parameters: alias.parameters.clone(),
                 bound: alias_arguments(current, alias, index),
             };
+            assert!(
+                next.bound.iter().all(|(_, _, outer)| *outer == index),
+                "an alias's arguments are read in the reading that names the alias"
+            );
             readings.push(next);
             (current, index) = (alias.aliased, readings.len() - 1);
         } else {
@@ -925,15 +928,7 @@ fn alias_arguments<'ast>(
     if types.len() != alias.parameters.len() {
         return Vec::new();
     }
-    let bound: Vec<_> = alias
-        .parameters
-        .iter()
-        .cloned()
-        .zip(types)
-        .map(|(name, bound)| (name, bound, outer))
-        .collect();
-    assert_eq!(bound.len(), alias.parameters.len(), "every type parameter is bound");
-    bound
+    alias.parameters.iter().cloned().zip(types).map(|(name, bound)| (name, bound, outer)).collect()
 }
 
 /// The type that `written` wraps, if it is a reference, a parenthesized type or one of
