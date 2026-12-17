@@ -527,14 +527,27 @@ pub(crate) fn check_expect_budget(
     policy_root: &Path,
     suppression_count: u32,
 ) -> io::Result<Vec<Violation>> {
+    check_expect_budget_raised(policy_root, suppression_count, &BTreeMap::new())
+}
+
+/// [`check_expect_budget`] with the budget raised by the sum of the rises in `accepted`, the
+/// rises that a foreign gate accepts ([`accepted_gamma_rises`]).
+pub(crate) fn check_expect_budget_raised(
+    policy_root: &Path,
+    suppression_count: u32,
+    accepted: &BTreeMap<(PathBuf, String), u32>,
+) -> io::Result<Vec<Violation>> {
+    let raised: u32 = accepted.values().sum();
+    assert!(raised <= suppression_count, "a rise is accepted only for suppressions it counts");
     let path = Path::new(EXPECT_BUDGET_FILE);
     let text = fs::read_to_string(policy_root.join(path))?;
     let total = text.lines().next().unwrap_or_default();
-    let Ok(budget) = total.trim().parse::<u32>() else {
+    let Ok(written) = total.trim().parse::<u32>() else {
         let message = "the budget file must contain a single non-negative integer on its \
                        first line, the total";
         return Ok(vec![Violation::new(path, 1, "expect-budget", message)]);
     };
+    let budget = written.checked_add(raised).expect("a budget below 2^32 suppressions");
     let message = match suppression_count.cmp(&budget) {
         Ordering::Greater => format!(
             "{suppression_count} suppressions, `#[expect]` and cargo-gamma directives, but the \
@@ -564,6 +577,20 @@ pub(crate) fn check_expect_listed(
     policy_root: &Path,
     listed: &BTreeMap<(PathBuf, String), Vec<u32>>,
 ) -> io::Result<Vec<Violation>> {
+    check_expect_listed_raised(policy_root, listed, &BTreeMap::new())
+}
+
+/// [`check_expect_listed`] with each row of `accepted` raised by its rise, the rises that a
+/// foreign gate accepts ([`accepted_gamma_rises`]); a file without a row gets one of its rise.
+pub(crate) fn check_expect_listed_raised(
+    policy_root: &Path,
+    listed: &BTreeMap<(PathBuf, String), Vec<u32>>,
+    accepted: &BTreeMap<(PathBuf, String), u32>,
+) -> io::Result<Vec<Violation>> {
+    assert!(
+        accepted.keys().all(|key| listed.contains_key(key)),
+        "a rise is accepted only for suppressions the tree holds"
+    );
     let path = Path::new(EXPECT_BUDGET_FILE);
     let text = fs::read_to_string(policy_root.join(path))?;
     let (rows, mut violations) = budget_rows(&text);
@@ -571,7 +598,11 @@ pub(crate) fn check_expect_listed(
         let (file, kind) = key;
         let shown = file.display();
         let count = u32::try_from(lines.len()).expect("a file has fewer than 2^32 suppressions");
-        let Some(&BudgetRow { line, allowed }) = rows.get(key) else {
+        let raised = accepted.get(key).copied().unwrap_or(0);
+        // A file without a row whose rise is accepted is read as a row of none, raised.
+        let fallback = (raised > 0).then_some(BudgetRow { line: 1, allowed: 0 });
+        let Some(BudgetRow { line, allowed: row_allows }) = rows.get(key).copied().or(fallback)
+        else {
             let message = format!(
                 "a `{kind}` suppression that no row of {EXPECT_BUDGET_FILE} lists; fix the code \
                  instead. Only a human may add the row `{shown} {kind} {count}` (ADR-0006, \
@@ -582,10 +613,12 @@ pub(crate) fn check_expect_listed(
             }
             continue;
         };
+        let allowed = row_allows.checked_add(raised).expect("a row below 2^32 suppressions");
         let message = match count.cmp(&allowed) {
             Ordering::Greater => format!(
                 "{count} `{kind}` suppressions in {shown}, but its row allows {allowed}; fix the \
-                 code instead. Only a human may raise the row (ADR-0006)"
+                 code instead. Only a human may raise the row (ADR-0006), or, for `gamma`, a \
+                 rise by exactly the reasoned directives the file gains (ADR-20261217-1032)"
             ),
             Ordering::Less => format!(
                 "only {count} `{kind}` suppression(s) in {shown} remain; lower its row from \
@@ -604,6 +637,71 @@ pub(crate) fn check_expect_listed(
         }
     }
     Ok(violations)
+}
+
+/// The rises of the `gamma` rows that a foreign gate accepts (ADR-20261217-1032), by file and
+/// kind, for [`check_expect_budget_raised`] and [`check_expect_listed_raised`]. `root` is the
+/// tree that the gate judges, `listed` its suppressions ([`Tally`]), and `policy_root` the
+/// base tree, whose budget file the gate reads. A file's rise is its `gamma` directives in
+/// `root` beyond its row in the base's budget file, and it is accepted only if:
+///
+/// - it equals the reasoned directives ([`GammaDirective::has_reason`]) that the file holds in
+///   `root` beyond those it holds in `policy_root`, so a directive without a reason never pays for
+///   one; and
+/// - the budget file of `root` has the file's `gamma` row at its count in `root`.
+///
+/// Any other rise, and every rise of another kind, such as `unsafe_code` or a `clippy::` lint,
+/// is accepted nowhere, so the budget's rules report it as before.
+///
+/// # Errors
+///
+/// Returns an error if the base's budget file, the tree's or a source cannot be read; a
+/// missing budget file in `root`, or a missing source in `policy_root`, holds nothing.
+pub(crate) fn accepted_gamma_rises(
+    root: &Path,
+    policy_root: &Path,
+    listed: &BTreeMap<(PathBuf, String), Vec<u32>>,
+) -> io::Result<BTreeMap<(PathBuf, String), u32>> {
+    let base_rows = budget_rows(&fs::read_to_string(policy_root.join(EXPECT_BUDGET_FILE))?).0;
+    let head_rows = match fs::read_to_string(root.join(EXPECT_BUDGET_FILE)) {
+        Ok(text) => budget_rows(&text).0,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(error) => return Err(error),
+    };
+    let mut accepted = BTreeMap::new();
+    for (key, lines) in listed {
+        let (file, kind) = key;
+        let count = u32::try_from(lines.len()).expect("a file has fewer than 2^32 suppressions");
+        let allowed = base_rows.get(key).map_or(0, |row| row.allowed);
+        let rise = count.saturating_sub(allowed);
+        if kind != GAMMA || rise == 0 {
+            continue;
+        }
+        let is_listed = head_rows.get(key).is_some_and(|row| row.allowed == count);
+        let gained =
+            reasoned_gammas(root, file)?.saturating_sub(reasoned_gammas(policy_root, file)?);
+        if is_listed && gained == rise {
+            let previous = accepted.insert(key.clone(), rise);
+            assert!(previous.is_none(), "each file and kind is listed once");
+        }
+    }
+    assert!(accepted.keys().all(|(_, kind)| kind == GAMMA), "only `gamma` rows rise");
+    Ok(accepted)
+}
+
+/// The reasoned cargo-gamma directives of the Rust source `file` below `tree`
+/// ([`gamma_directives`]); 0 if the file does not exist there.
+fn reasoned_gammas(tree: &Path, file: &Path) -> io::Result<u32> {
+    assert!(file.is_relative(), "the source is relative to the tree");
+    let text = match fs::read_to_string(tree.join(file)) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let directives = gamma_directives(&Lexed::lex(&text));
+    let reasoned = directives.iter().filter(|directive| directive.has_reason).count();
+    assert!(reasoned <= directives.len(), "the reasoned directives are some of them");
+    Ok(u32::try_from(reasoned).expect("a file has fewer than 2^32 directives"))
 }
 
 /// One row of the budget file below its first line.
