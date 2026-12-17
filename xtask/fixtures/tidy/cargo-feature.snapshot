@@ -1,0 +1,7 @@
+# What tidy reports on the cases of `cargo-feature`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+passes tree
+home fires apps/demo/Cargo.toml
+fires home cargo-feature 6
+fires home cargo-feature 13
