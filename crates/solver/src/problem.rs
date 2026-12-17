@@ -113,9 +113,6 @@ pub struct Scheme<'name> {
 impl fmt::Display for Scheme<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { reconstruction, riemann_solver, integrator } = self;
-        assert!(!reconstruction.is_empty(), "a scheme names its reconstruction");
-        assert!(!riemann_solver.is_empty(), "a scheme names its Riemann solver");
-        assert!(!integrator.is_empty(), "a scheme names its integrator");
         write!(f, "{reconstruction} / {riemann_solver} / {integrator}")
     }
 }
@@ -133,10 +130,16 @@ where
     C::Reconstruction: Named,
     C::Riemann: Named,
 {
-    const SCHEME: Scheme<'static> = Scheme {
-        reconstruction: <C::Reconstruction as Named>::NAME,
-        riemann_solver: <C::Riemann as Named>::NAME,
-        integrator: C::INTEGRATOR.name(),
+    const SCHEME: Scheme<'static> = {
+        let scheme = Scheme {
+            reconstruction: <C::Reconstruction as Named>::NAME,
+            riemann_solver: <C::Riemann as Named>::NAME,
+            integrator: C::INTEGRATOR.name(),
+        };
+        assert!(!scheme.reconstruction.is_empty(), "a scheme names its reconstruction");
+        assert!(!scheme.riemann_solver.is_empty(), "a scheme names its Riemann solver");
+        assert!(!scheme.integrator.is_empty(), "a scheme names its integrator");
+        scheme
     };
 }
 
@@ -517,7 +520,8 @@ mod tests {
         COMBINATIONS, Scheme, Selectable, Variables as _,
     };
 
-    /// The type name of the combination `C` and its scheme.
+    /// The type name of the combination `C` and its scheme, which it checks against `names`:
+    /// the reconstruction, the Riemann solver and the integrator, as `C`'s type names them.
     fn entry<C: Selectable>(names: [&str; 3]) -> (&'static str, Scheme<'static>) {
         let name = type_name::<C>();
         assert!(name.starts_with("solver::problem::"), "a combination of this module: {name}");
