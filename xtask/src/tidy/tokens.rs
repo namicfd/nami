@@ -4380,10 +4380,10 @@ mod tests {
     }
 
     // Goal: a body declares a name with a `$name` as a pattern does: a closure's parameter, a
-    // `match` arm's pattern before `=>` or a guard, after `mut` too; and a `pat`
-    // fragment binds the names that its pattern binds, but only where a pattern binds names,
-    // never a capitalised one. A use of it in a closure's body, an arm's value or an or-pattern
-    // before its last alternative declares nothing.
+    // `match` arm's pattern before `=>` or a guard, after `mut` too; and a `pat` fragment that
+    // holds more than one token binds the names that its pattern binds, only where a pattern
+    // binds names, never a capitalised one. A use of it in a closure's body, an arm's value or
+    // an or-pattern before its last alternative declares nothing.
     #[test]
     fn a_pattern_site_declares_the_names_it_binds() {
         let each = "($name:ident) => { [1, 2].iter().map(|$name| $name + 1) };";
@@ -4409,7 +4409,7 @@ mod tests {
         assert_eq!(passed(bind, "1 + +"), [], "tokens that parse as no pattern bind nothing");
     }
 
-    // Goal: a body declares a name with a `$name` as a type or lifetime generic parameter,
+    // Goal: a body declares a name with a `$name` as a type generic parameter,
     // after the name of a `fn`, `struct`, `enum`, `union`, `trait` or `type`, or its `$name`,
     // or after `impl`; and as a rename in a `use` item, its brace groups included. A
     // generic argument, a bound, a default, a cast or a block after a precise capture

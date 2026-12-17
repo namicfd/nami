@@ -59,8 +59,8 @@ pub(super) enum Site {
     Function,
     /// `const $name` or `static $name`.
     Constant,
-    /// `let $name`, a parameter `$name: T`, a closure's parameter or a `match` arm's pattern:
-    /// where a pattern binds names.
+    /// `let $name`, `for $name in`, a parameter `$name: T`, a closure's parameter or a `match`
+    /// arm's pattern: where a pattern binds names.
     Binding,
     /// A named field `$name: T`.
     Field,

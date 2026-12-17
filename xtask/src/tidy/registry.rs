@@ -107,7 +107,7 @@ pub const RULES: &[Rule] = &[
                  `static` with a `:` after the name (not in `*const $t` or `&'static $t`), \
                  between `for` and `in`, or as a field (a struct's, a union's or a variant's), \
                  a parameter, a variant, a closure's parameter, a `match` arm's \
-                 pattern (`$name =>`), a type or lifetime generic parameter (`fn f<$t>`, \
+                 pattern (`$name =>`), a type generic parameter (`fn f<$t>`, \
                  `impl<$t>`) or a `use` rename (`use a as $n`). A `pat` fragment that holds \
                  more tokens (`mut tmp`) binds the names of its pattern, at a site where a \
                  pattern binds names. It is read at no other site, such as inside a larger \
