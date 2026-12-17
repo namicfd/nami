@@ -561,7 +561,8 @@ Every `.ndf` output records:
 - `results_version`: an integer in the code that goes up by one when a PR changes an existing
   hash line in `crates/solver/determinism.txt`; a new problem's line does not bump it
   (ADR-20261217-0324). Two outputs with the same `results_version` and configuration are
-  expected to be bitwise equal;
+  expected to be bitwise equal for the problems that an existing hash line covers; a change
+  that moves bits only on a path no such problem runs keeps `results_version`;
 - the build:
   - the nami commit, flagged if the working tree was dirty;
   - the `rustc` version;
