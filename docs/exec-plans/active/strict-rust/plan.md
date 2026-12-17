@@ -129,7 +129,9 @@ determinism-hash (guardrails), rustdoc-gate ── determinism-matrix
   narrowing the rule. Since 2026-12-15 `rustdoc-gate` also waits for M0b
   (`docs/exec-plans/active/m0b-higher-order/plan.md`), through `m0b-select` and
   `m0b-no-alloc`, for the same reason, and since 2026-12-17 for the outputs and viewer plans'
-  chain to the profile view (Dave's priority ruling; its section says which tasks).
+  chain to the profile view (Dave's priority ruling; its section says which tasks). The cost:
+  M1's `m1-example` waits for `determinism-matrix`, which waits for `rustdoc-gate`, so it
+  waits for that chain too.
   - **Which rules, and where their fixes land.** The rules of `literal-and-cfg-forms`,
     `same-type-params`, `test-cheat-lints` and `bans-and-file-rules` here, and of guardrails'
     `usize-alias` and `recursion-cross-crate`, check `crates/` and can land after M0 code. None

@@ -23,8 +23,10 @@ since advection has none; several workers.
 
 ## Order
 
-- **The viewer runs next to M1** (Dave's 12-17 priority ruling), so that M1's runs can be seen
-  in the window's profile view the day M1 lands. The chain to that view waits neither for
+- **The viewer runs next to M1** (Dave's 12-17 priority ruling), so that the window's profile
+  view is ready for M1's runs. It reads `.ndf` outputs only, which the solver writes from
+  `outputs-checkpoint` on, and that task stays after M1, so M1's runs show in the view once it
+  merges. The chain to that view waits neither for
   `rustdoc-gate` nor for an M1 task: the outputs plan's `ndf-crate`, `test-binaries` and
   `ndf-container`, and `viewer-scaffold`, `plot-scene`, `viewer-headless`, `viewer-shell`,
   `run-model` and `profile-view`. The rest of this plan waits for `rustdoc-gate`: `heatmap`,

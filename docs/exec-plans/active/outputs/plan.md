@@ -27,10 +27,11 @@ ADR-0041's numpy reader comes later as its own task, when someone needs Python a
 
 - **The viewer runs next to M1** (Dave's 12-17 priority ruling). `ndf-crate`, `test-binaries`
   and `ndf-container`, which the viewer's profile view reads through, wait neither for
-  `rustdoc-gate` nor for an M1 task, and so start at once. `outputs-checkpoint` stays after
-  M1: it waits for `m1-signed-speeds`, `m1-combinations` and `m1-example` (plan `m1-burgers`),
-  which own `crates/solver/tests/restart.rs`, `crates/solver/src/problem.rs` and
-  `crates/solver/src/lib.rs`; `outputs-cast` follows it.
+  `rustdoc-gate` nor for an M1 task: the first two start at once, and `ndf-container` follows
+  them. `outputs-checkpoint` stays after M1, so M1's runs are written as `.ndf`, and show in
+  the profile view, only once it merges. It waits for `m1-signed-speeds`, `m1-combinations`
+  and `m1-example` (plan `m1-burgers`), which own `crates/solver/tests/restart.rs`,
+  `crates/solver/src/problem.rs` and `crates/solver/src/lib.rs`; `outputs-cast` follows it.
 - **`rustdoc-gate` (strict-rust) owns all of `crates/` and `xtask/src/tidy/workspace.rs`,** so
   it waits for `ndf-crate`, `test-binaries` and `ndf-container`, and fixes its checks' firings
   in `crates/ndf`. Until 12-17 these three waited for it. `outputs-checkpoint` and
@@ -39,8 +40,8 @@ ADR-0041's numpy reader comes later as its own task, when someone needs Python a
   these three tasks too, and for the viewer's chain up to `profile-view` (viewer plan, Order).
 - **`ndf-crate` and M1 share no file.** `ndf-crate` owns `crates/solver/src/config.rs`,
   `crates/solver/Cargo.toml` and `crates/solver/BUILD.bazel`. No open M1 or M0b task owns any
-  of them, and on 12-17 the pushed branches of `m0b-select` and `m1-signed-speeds` touched none
-  of them either. The ruling orders them by whichever is ready first: `ndf-crate` is ready at
+  of them, and on 12-17 neither `m0b-select`, merged as #960, nor the pushed branch of
+  `m1-signed-speeds` touched any of them. The ruling orders them by whichever is ready first: `ndf-crate` is ready at
   once, so it goes first and needs no dependency. An M1 task that finds it must edit one of
   those files before `ndf-crate` merges depends on `ndf-crate`, which depends on nothing, so
   the edge makes no cycle.
