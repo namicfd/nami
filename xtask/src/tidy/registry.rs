@@ -1278,6 +1278,24 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0011",
     },
     Rule {
+        identifier: "taskui-doctest",
+        kind: RuleKind::Source,
+        summary: "No doc comment below `apps/taskui/src` holds a code block that rustdoc \
+                  compiles: write the example as a unit test.",
+        detail: "Under Bazel, taskui's unit tests get `TASKUI_TEST_ENV` \
+                 (`bazel/cargo_package.bzl`): the pinned lavapipe driver and fonts. rules_rust's \
+                 doc-test runner starts rustdoc with `env -`, passing on only `TEST_*` and \
+                 `RUNFILES_*`, so a taskui doc example that renders would load the host's \
+                 Vulkan driver and fonts, and pass where the host has them. The rule reports \
+                 the first line of each doctest that `tokens::doctests` finds in a file below \
+                 `apps/taskui/src`, as `target-cfg` reads them: fenced blocks whose tags say \
+                 rustdoc compiles them (`no_run` and `should_panic` included, `text` and \
+                 `ignore` not) and indented blocks. Not seen: a block whose code does not \
+                 tokenise, which does not compile either, and the text of a doc attribute \
+                 whose value is not a string literal, which `doc-attribute-value` reports.",
+        reference: "ADR-20261207-0215",
+    },
+    Rule {
         identifier: "test-goal",
         kind: RuleKind::Source,
         summary: "Every test starts with a comment that states its goal.",

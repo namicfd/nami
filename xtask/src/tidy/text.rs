@@ -37,6 +37,36 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
     violations.extend(comment_history(path, text));
     violations.extend(comment_sentences(path, text));
     violations.extend(doc_attribute_values(path, text));
+    violations.extend(taskui_doctests(path, text));
+    violations
+}
+
+/// Reports the first line of each doctest ([`super::tokens::doctests`]) in a file below
+/// `apps/taskui/src`. Under Bazel, the doc-test runner of `rules_rust` starts rustdoc with
+/// `env -`, so a taskui doc example gets none of `TASKUI_TEST_ENV` (`bazel/cargo_package.bzl`): one
+/// that renders would load the host's Vulkan driver and fonts instead of the pinned ones.
+/// Text that does not tokenise yields nothing: the `parse` rule reports it.
+#[must_use]
+fn taskui_doctests(path: &Path, text: &str) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    if !path.starts_with("apps/taskui/src") {
+        return violations;
+    }
+    let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
+        return violations;
+    };
+    for doctest in super::tokens::doctests(stream) {
+        let first = doctest.lines.first().copied().expect("a doctest has a line");
+        let line = u32::try_from(first).expect("source files have fewer than 2^32 lines");
+        let message = "taskui has a doc example that rustdoc compiles; under Bazel, rules_rust's \
+                       doc-test runner clears the environment, so the example would run with \
+                       the host's Vulkan driver and fonts, not the pinned ones \
+                       (ADR-20261207-0215); write the example as a unit test in a \
+                       `#[cfg(test)]` module, or mark the block `text` if it is not code"
+            .to_owned();
+        violations.push(Violation::new(path, line, "taskui-doctest", message));
+    }
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
     violations
 }
 
