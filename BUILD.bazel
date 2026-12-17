@@ -159,6 +159,15 @@ sh_binary(
     data = ["//xtask:xtask"],
 )
 
+# `cargo xtask test-integrity` with the xtask from Bazel's cache: `bazel run //:test_integrity --
+# --base <ref> --root <head> --pr <n>`, from a checkout of the base (bazel/test_integrity.sh).
+sh_binary(
+    name = "test_integrity",
+    srcs = ["//bazel:test_integrity.sh"],
+    args = ["$(rootpath //xtask:xtask)"],
+    data = ["//xtask:xtask"],
+)
+
 # `[workspace.lints]` from Cargo.toml, as rustc and clippy flags. Every crate opts in with
 # `[lints] workspace = true`, so one extraction serves them all.
 extract_cargo_lints(
