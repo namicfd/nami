@@ -2,7 +2,7 @@
 
 ## Goal
 
-Build what ADR-20261217-0001 and ADR-20261217-0003 decide, in `crates/` and `tools/`:
+Build what ADR-20261217-0001 and ADR-20261217-0003 decide, in `crates/`:
 
 - the crate `ndf`, which writes and reads a `.ndf` output and which the solver, the viewer and
   later the remote server all use;
@@ -11,9 +11,9 @@ Build what ADR-20261217-0001 and ADR-20261217-0003 decide, in `crates/` and `too
 - checkpoints written as `.ndf`, with no ghost cells, and restart from them;
 - the `scalars` output, which replaces the diagnostics file and keeps its line format;
 - the outputs extension point's interface (ADR-0037, point 2) and its first reduction, `cast`;
-- the numpy-only reader in `tools/` (ADR-0041, as ADR-20261217-0001 amends it).
 
 The viewer's plan, `docs/exec-plans/active/viewer/plan.md`, reads what this plan writes.
+ADR-0041's numpy reader comes later as its own task, when someone needs Python access.
 
 **Out of scope:**
 
@@ -42,24 +42,23 @@ The viewer's plan, `docs/exec-plans/active/viewer/plan.md`, reads what this plan
 - **`outputs-checkpoint` waits for `determinism-matrix`** (strict-rust), which owns
   `xtask/src/determinism.rs`, and for `m0b-select` and `m0b-no-alloc`, which own
   `crates/solver/src/cli.rs` and the solver's tests.
-- `ndf-numpy-reader` and `outputs-checkpoint` may run at the same time: one owns `tools/ndf`,
-  the other the solver. `outputs-checkpoint` does not change `ndf`: it uses the API that
+- `outputs-checkpoint` does not change `ndf`: it uses the API that
   `ndf-container` leaves, so the viewer's readers (`run-model`, `producer-advection`) may run
   beside it.
 
 ```
-rustdoc-gate ── ndf-crate ── ndf-container ─┬─ outputs-checkpoint ── outputs-cast
-rustdoc-gate ── test-binaries ─┘            └─ ndf-numpy-reader
+rustdoc-gate ── ndf-crate ── ndf-container ── outputs-checkpoint ── outputs-cast
+rustdoc-gate ── test-binaries ─┘
 determinism-matrix, m0b-select, m0b-no-alloc ──── outputs-checkpoint
 ```
 
 **Protected tasks:** `test-binaries` (a ratchet `edit` in `xtask/`), `ndf-crate` (manifests, the
 lockfile, `MODULE.bazel`, `xtask/`, `.github/CODEOWNERS`), `ndf-container` (the code-owned fixture),
-`outputs-checkpoint` (`xtask/src/determinism.rs`, `xtask/expect-budget.txt`), `outputs-cast`
-(`xtask/expect-budget.txt`, for the one `as` cast) and `ndf-numpy-reader` (`tools/`). **No task is
-`changes-results`:** the determinism hashes of `crates/solver/determinism.txt` cover the interior
-cells and the diagnostics file's bytes, and neither changes (ADR-20261217-0001, Enforcement). No
-task of this plan owns `determinism.txt`; a PR of this plan that changes it has a bug.
+`outputs-checkpoint` (`xtask/src/determinism.rs`, `xtask/expect-budget.txt`), and `outputs-cast`
+(`xtask/expect-budget.txt`, for the one `as` cast). **No task is `changes-results`:** the
+determinism hashes of `crates/solver/determinism.txt` cover the interior cells and the diagnostics
+file's bytes, and neither changes (ADR-20261217-0001, Enforcement). No task of this plan owns
+`determinism.txt`; a PR of this plan that changes it has a bug.
 
 `ndf-crate` and `outputs-checkpoint` both wait for the code owner and share
 `crates/solver/src/config.rs`. They stay two tasks: together they are too large to read in one
@@ -158,8 +157,6 @@ followed by three digits.
   else; if its review finds that this loosens a safeguard, the task adds a policy ADR.
 - `registry.rs`'s details of the two rules list what they allow. Many open tasks own that
   file, so this task does not; #989 records that the details must name the new files.
-- `ndf.py` (`ndf-numpy-reader`) is not allowed here: admitting `.py` is part of the open
-  question about Python in CI, which the maintainer holds.
 
 ### ndf-container
 
@@ -327,26 +324,3 @@ outputs comes with the first plan that needs one") and the kind `cast`.
   standard defines.
 - A test problem in `crates/solver/tests/outputs.rs` adds its own kind, to prove the interface
   is open.
-
-### ndf-numpy-reader
-
-`tools/ndf/ndf.py`, a reader that needs only numpy (ADR-0041): it reads the index with a small
-parser of the subset, checks what ADR-20261217-0003, point 7, checks, and returns each block's
-variables as arrays, with the block's level and position from its key and `[mesh]`, decoding
-the key as `ndf::blocks` does.
-
-- Its own test reads the fixture that `ndf-container` commits under `crates/ndf/tests/fixtures/`
-  and checks every value against the numbers the Rust test wrote. `tools/` does not exist
-  yet, so the task creates its `uv` environment in `tools/ndf` (a `pyproject.toml` and its
-  lock, numpy only), and the test runs there, so that no nami test runs Python (ADR-0001). The
-  environment itself lives outside the tree's checked files: the task's instructions set
-  `UV_PROJECT_ENVIRONMENT` to the absolute path of the repository root's `target/ndf-venv`
-  (a relative one would land under `tools/ndf`), which `.gitignore` and the root
-  `BUILD.bazel`'s `NOT_CHECKED_IN` already leave out, never the default `tools/ndf/.venv`.
-- Its acceptance test is the Rust fixture test, which keeps the file the Python test reads fixed.
-  **Open question for the maintainer:** whether a CI job runs the Python test, which needs Python on
-  a runner, and with it whether tidy's `file-kind` admits `.py` (and the `.python-version` file `uv
-  init` writes), which it refuses today. Until it is decided, the PR shows the Python test's output,
-  and review checks it. The task's claim waits for that answer.
-
-Protected: `tools/`.

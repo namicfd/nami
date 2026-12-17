@@ -142,20 +142,6 @@
         "solver::outputs::a_problems_own_output_kind_is_written_beside_the_built_in_ones"
       ],
       "passes": false
-    },
-    {
-      "id": "ndf-numpy-reader",
-      "title": "The numpy-only .ndf reader in tools/ndf, which reads the fixture committed beside ndf's tests",
-      "depends_on": [
-        "ndf-container"
-      ],
-      "owner_paths": [
-        "tools/ndf"
-      ],
-      "acceptance": [
-        "ndf::fixture::the_committed_fixture_is_what_ndf_writes"
-      ],
-      "passes": false
     }
   ]
 }
