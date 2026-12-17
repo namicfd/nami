@@ -288,27 +288,6 @@
         "viewer::views::spacetime::tests::the_space_time_view_draws_a_raster_and_a_colourbar"
       ],
       "passes": false
-    },
-    {
-      "id": "viewer-lints",
-      "title": "The dylint lints run on viewer: end its skip after lints-nightly-port and fix their firings",
-      "depends_on": [
-        "space-time-view",
-        "lints-nightly-port"
-      ],
-      "owner_paths": [
-        "xtask/src/dylint.rs",
-        "apps/viewer/src",
-        "apps/viewer/tests",
-        "bazel/check.sh",
-        "bazel/check-full.sh",
-        "bazel/README.md",
-        "docs/exec-plans/active/tracking-view/tasks.json"
-      ],
-      "acceptance": [
-        "xtask::dylint::tests::the_lints_run_on_the_apps"
-      ],
-      "passes": false
     }
   ]
 }

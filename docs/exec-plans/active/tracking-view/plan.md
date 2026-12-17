@@ -318,31 +318,37 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
   code owner.
 - **Then the lints run on `taskui` again.** `cargo xtask dylint` no longer skips it, and the task
   fixes the lints' firings in `apps/taskui`. The scaffold's test, which `viewer-scaffold` renames
-  `the_lints_skip_only_taskui_and_viewer`, gives way to `the_lints_skip_only_viewer`; strict-rust's
+  `the_lints_skip_only_taskui_and_viewer`, gives way to `the_lints_run_on_the_apps`; strict-rust's
   `test-integrity` check reports the removed test, so the PR asks the code owner for the
-  `changes-tests` label and says why. The removed test is the acceptance test of two done tasks,
-  `taskui-scaffold` and `viewer-scaffold` (plan `viewer`), so in the same commit the port points
-  both tasks' `acceptance` at `the_lints_skip_only_viewer`, leaving their `passes` as they are; it
-  owns `docs/exec-plans/active/viewer/tasks.json` for that. The scaffold's ADR says its amendment
-  ends here, so the port leaves it as it is.
+  `changes-tests` label and says why. The removed test is the acceptance test of two done
+  tasks, `taskui-scaffold` and `viewer-scaffold` (plan `viewer`), so in the same commit the
+  port points both tasks' `acceptance` at `the_lints_run_on_the_apps`, leaving their `passes`
+  as they are; it owns `docs/exec-plans/active/viewer/tasks.json` for that. The scaffold's ADR
+  says its amendment ends here, so the port leaves it as it is.
 - The nightly's rustfmt (ADR-0033, point 6) changes no file.
-- **The viewer stays skipped.** `viewer-scaffold` (plan `viewer`, ADR-20261217-0002, point 4)
-  adds `viewer` to the skip list in `xtask/src/dylint.rs`, which this task also owns, so this
-  task waits for it. The port ends only taskui's skip, so that #309's gap does not wait for the
-  viewer's work: `bazel/check.sh` and `bazel/check-full.sh` narrow their exclusion to
-  `-//apps/viewer/...`, and `bazel/README.md`'s dylint line and section follow. The viewer's
-  own task, `viewer-lints` (plan `viewer`), ends its skip after the port and after the last
-  viewer task that owns `apps/viewer/src`.
+- **The viewer.** `viewer-scaffold` (plan `viewer`, ADR-20261217-0002, point 4) adds `viewer`
+  to the skip list in `xtask/src/dylint.rs`, which this task also owns, so this task waits for
+  it. When the port runs, it ends that skip too and fixes the lints' firings in `apps/viewer`
+  (`cargo xtask dylint` already covers `viewer-core`, and `viewer-scaffold` narrows the Bazel
+  scripts' `-//apps/...` so that they cover it too). The port also ends `bazel/check.sh`'s and
+  `bazel/check-full.sh`'s exclusion of the two apps, and updates `bazel/README.md`'s dylint
+  line and section to match. It owns those files, `apps/viewer/src` and `apps/viewer/tests`,
+  and waits for `space-time-view`, the last viewer task that owns them, so tidy's
+  `task-owner-paths` checks the order. A later viewer plan that owns those paths orders
+  itself against the port. This puts the end of taskui's skip (#309) behind all of V1, a longer
+  gap in a guardrail. Ending taskui's skip first and the viewer's later would keep `viewer`
+  skipped after the port, which ADR-20261217-0002, point 4, and its Consequences rule out (both
+  skips end together), so that needs a policy ADR and the maintainer's decision.
 - If the lints cannot keep a report on any nightly that builds gpui, release the task and say
   why on #309: dropping a report needs the maintainer's decision there. Until then dylint keeps
   skipping `taskui`, as the scaffold's ADR says.
 
 Acceptance: `nami_lints::ui_cases` passes with the cases as above. `the_nightly_has_str_trim_prefix`
-calls `str::trim_prefix`, which `gpui_macros` uses, so it compiles only on a nightly where that is
-stable, and fails on `nightly-2026-08-20`. `the_lints_skip_only_viewer` builds the arguments `cargo
-xtask dylint` passes for a workspace with `taskui`, `viewer` and another member under `apps/`, and
-fails unless `viewer` alone is left out. `just dylint` is clean on the whole workspace,
-`apps/taskui` included, `cargo test --locked` in `lints/` passes, and `just fmt-check` changes no
-file, in the PR's `just check-full`.
+calls `str::trim_prefix`, which `gpui_macros` uses, so it compiles only on a nightly where that
+is stable, and fails on `nightly-2026-08-20`. `the_lints_run_on_the_apps` builds the arguments
+`cargo xtask dylint` passes for a workspace with `taskui` and another member under `apps/`, and
+fails unless both are linted. `just dylint` is clean on the whole workspace, `apps/taskui`
+included, `cargo test --locked` in `lints/` passes, and `just fmt-check` changes no file, in the
+PR's `just check-full`.
 
 Out of scope: any change to what a lint reports beyond keeping its reports under the new solver.

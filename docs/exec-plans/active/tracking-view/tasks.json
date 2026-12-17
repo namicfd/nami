@@ -6,7 +6,8 @@
       "depends_on": [
         "recursion-cross-crate",
         "taskui-live",
-        "viewer-scaffold"
+        "viewer-scaffold",
+        "space-time-view"
       ],
       "owner_paths": [
         "lints/rust-toolchain.toml",
@@ -20,12 +21,14 @@
         "bazel/check.sh",
         "bazel/check-full.sh",
         "bazel/README.md",
+        "apps/viewer/src",
+        "apps/viewer/tests",
         "docs/exec-plans/active/viewer/tasks.json"
       ],
       "acceptance": [
         "nami_lints::ui_cases",
         "nami_lints::the_nightly_has_str_trim_prefix",
-        "xtask::dylint::tests::the_lints_skip_only_viewer"
+        "xtask::dylint::tests::the_lints_run_on_the_apps"
       ],
       "passes": false
     },

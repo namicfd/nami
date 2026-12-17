@@ -43,9 +43,9 @@ since advection has none; several workers.
   and its actions (`app.rs`, `script.rs`). Their computations in `viewer-core` are separate
   files, so the core parts of `run-model`, `heatmap` and `producer-advection` run beside it.
 - **`viewer-scaffold` comes before `lints-nightly-port`** (tracking-view), because both edit
-  `xtask/src/dylint.rs`. The port ends only taskui's skip. `viewer-lints` ends the viewer's
-  after the port and after `space-time-view`, the last task of this plan that owns
-  `apps/viewer/src`, so tidy's `task-owner-paths` checks that order.
+  `xtask/src/dylint.rs`. The port also owns `apps/viewer/src` and `apps/viewer/tests`, to fix
+  the lints' firings there, so it waits for `space-time-view`, the last task of this plan that
+  owns them.
 
 ```
 viewer-scaffold → plot-scene → heatmap ─────────────────────────────────→ space-time-view
@@ -55,12 +55,11 @@ viewer-scaffold, ndf-container → run-model → profile-view
 rustdoc-gate → reference-exact-public → producer-advection
 viewer-scaffold, ndf-container → producer-advection
 profile-view, producer-advection → compare-view → convergence-view → space-time-view
-space-time-view, lints-nightly-port → viewer-lints
 ```
 
 **Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `bazel/`,
-`xtask/`, `.github/`, a policy ADR), `viewer-headless` (a policy ADR, `xtask/`, `.github/`),
-`viewer-lints` (`xtask/`, `bazel/`) and `reference-exact-public` (`crates/reference/`). The rest merge on
+`xtask/`, `.github/`, a policy ADR), `viewer-headless` (a policy ADR, `xtask/`, `.github/`) and
+`reference-exact-public` (`crates/reference/`). The rest merge on
 review, except a task that adds or changes a stored expectation under
 `apps/viewer/tests/golden/` or `apps/viewer-core/tests/golden/`, which the scaffold makes
 code-owned (ADR-20261217-0002, point 5): `profile-view` adds the first golden PNG and waits for
@@ -367,23 +366,6 @@ at powers of ten.
 
 The space-time diagram of a 1D run: one row per output time, in order, each the run's profile
 at the view's samples, drawn as a raster with a colourbar. A run that is not 1D is refused.
-
-### viewer-lints
-
-The dylint lints run on `viewer` (ADR-20261217-0002, point 4: the skip lasts until the lints
-move to a nightly that builds gpui, which `lints-nightly-port` does).
-
-- `SKIPPED` in `xtask/src/dylint.rs` loses `viewer`, and the task fixes the lints' firings in
-  `apps/viewer`. `bazel/check.sh` and `bazel/check-full.sh` drop `-//apps/viewer/...`, and
-  `bazel/README.md`'s dylint line and section follow.
-- The port's `the_lints_skip_only_viewer` gives way to `the_lints_run_on_the_apps`, which
-  builds the arguments for a workspace with `taskui`, `viewer` and another app and fails
-  unless all are linted. The removed test is the acceptance test of three done tasks,
-  `taskui-scaffold`, `lints-nightly-port` (tracking-view) and `viewer-scaffold`: in the same
-  commit the task points their `acceptance` at the new test, leaving their `passes` as they
-  are, and the PR asks for `changes-tests`.
-
-Protected: `xtask/`, `bazel/`. It is a ratchet `edit`, so it waits for the code owner.
 
 ## Later plans
 
