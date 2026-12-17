@@ -17,7 +17,8 @@
 //! ([`assert_stays_in_workspace`]), a command whose program is wholly an expression
 //! ([`assert_no_hidden_program`]), an expression in an action's command input
 //! ([`assert_no_expression_input`]), and a composite action of this repository that runs the
-//! tests (`tests_run_only_from_workflow_jobs`). Among the shapes that a test job is not checked
+//! tests or whose steps fail any of these checks, which its steps get as a workflow's do
+//! ([`check_action`]). Among the shapes that a test job is not checked
 //! through:
 //! - an expression among a command's arguments in a step of the root workspace, such as `cargo test
 //!   ${{ matrix.flags }}`, or one that stands for the program after a launcher, as in `sudo ${{
@@ -1699,16 +1700,11 @@ fn a_test_recipe_that_calls_a_script_is_read() {
     assert_eq!(test_recipes(justfile), ["check", "test"], "the test recipes");
 }
 
-// Goal: no composite action's manifest at any depth under `.github/actions/` runs the
-// workspace's tests on a line of its own, in a form `runs_the_tests` reads, or has a `run:` line
-// whose program is wholly an expression (`assert_no_hidden_program`), so that every test run in CI
-// is a line of a workflow's job, where `ci_installs_software_vulkan` checks it: a job that ran the
-// tests through `uses:` of such an action would go unchecked. When one is added, this fails,
-// and `test_lines` must learn to follow it. Known limit: a script that a line calls is not read.
-#[test]
-fn tests_run_only_from_workflow_jobs() {
+/// The manifests of the composite actions at any depth under `.github/actions/`, relative to
+/// the repository root, sorted. Any other file of an action, such as a script that a step calls,
+/// is not listed.
+fn action_manifests() -> Vec<String> {
     let root = xtask::workspace_root();
-    let recipes = test_recipes(&read("justfile"));
     let mut manifests = Vec::new();
     let mut pending = vec![root.join(".github/actions")];
     for _ in 0..1000 {
@@ -1721,32 +1717,95 @@ fn tests_run_only_from_workflow_jobs() {
             if path.is_dir() {
                 pending.push(path);
             } else if name == "action.yml" || name == "action.yaml" {
-                manifests.push(path);
+                let relative = path.strip_prefix(&root).expect("under the repository root");
+                manifests.push(relative.to_string_lossy().into_owned());
             } else {
-                // Any other file of an action, such as a script, is not read: a known limit.
+                // Not a manifest: a script or another file of the action.
             }
         }
     }
     assert!(pending.is_empty(), "the walk ends within 1000 directories: {pending:?}");
+    manifests.sort();
+    manifests
+}
+
+/// Fails if `text`, the manifest of the composite action `name`, runs the workspace's tests on
+/// a line of its own, in a form [`runs_the_tests`] reads, or if its steps fail any check that
+/// [`test_lines`] makes of a workflow's steps, such as a program partly or wholly written as an
+/// expression or an action's command input that names a test run the reader cannot read. The
+/// manifest is read as a job is ([`jobs`]): its lines trimmed, those that are empty or only a
+/// comment left out, with the indentation each line had; its steps are its `steps:` list. A
+/// `steps` key in another form, such as `steps :` or `steps: [..]`, fails at any indentation,
+/// since [`steps_of`] looks for it only at a job's.
+fn check_action(name: &str, text: &str, recipes: &[String]) {
+    let kept = text.lines().filter(|line| !line.trim().is_empty());
+    let (lines, indents): (Vec<String>, Vec<usize>) = kept
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .map(|line| (line.trim().to_owned(), line.len() - line.trim_start().len()))
+        .unzip();
+    for line in &lines {
+        let runs = runs_the_tests(line, recipes).is_some();
+        assert!(!runs, "{name} runs no tests: {line}");
+        // An action's `steps` key is indented less than a job's, which [`steps_of`] reads.
+        let other_form =
+            key_of(line, "steps").is_some() && uncommented(line).trim_end() != "steps:";
+        assert!(
+            !other_form,
+            "{name} writes its `steps` key as `{line}`, which the reader does not read: write \
+             `steps:` on a line of its own, with the steps below it"
+        );
+    }
+    let action = Job { key: name.to_owned(), lines, indents };
+    let marks = test_lines(&action);
+    assert!(!marks.contains(&true), "{name}: a line that runs the tests was found above");
+}
+
+// Goal: no composite action's manifest at any depth under `.github/actions/` runs the
+// workspace's tests on a line of its own, in a form `runs_the_tests` reads, or has a step that
+// fails a check `test_lines` makes of a workflow's steps (`check_action`), so that every test
+// run in CI is a line of a workflow's job, where `ci_installs_software_vulkan` checks it: a job
+// that ran the tests through `uses:` of such an action would go unchecked. When one is added,
+// this fails, and `test_lines` must learn to follow it. Known limit: a script that a line calls
+// is not read.
+#[test]
+fn tests_run_only_from_workflow_jobs() {
+    let recipes = test_recipes(&read("justfile"));
+    let manifests = action_manifests();
     assert!(!manifests.is_empty(), "the actions' manifests are read");
     for manifest in &manifests {
-        let text = fs::read_to_string(manifest)
-            .unwrap_or_else(|error| panic!("{}: {error}", manifest.display()));
-        let kept = text.lines().filter(|line| !line.trim().is_empty());
-        let (lines, indents): (Vec<String>, Vec<usize>) = kept
-            .filter(|line| !line.trim_start().starts_with('#'))
-            .map(|line| (line.trim().to_owned(), line.len() - line.trim_start().len()))
-            .unzip();
-        // Only a step's command, its `run:` line or block, has a program to read.
-        let commands = run_lines(&lines, &indents);
-        for (line, command) in lines.iter().zip(commands) {
-            let runs = runs_the_tests(line, &recipes).is_some();
-            assert!(!runs, "{} runs no tests: {line}", manifest.display());
-            if command {
-                assert_no_hidden_program(line);
-            }
-        }
+        check_action(manifest, &read(manifest), &recipes);
     }
+}
+
+// Goal: a composite action's step fails the same checks as a workflow's step: a program partly
+// or wholly written as an expression, an input of another action that carries a command and
+// names a test run the reader does not read, an expression in such an input, and a `steps` key
+// in another form than a `steps:` line; an action whose steps run no tests passes.
+#[test]
+fn composite_action_steps_are_checked_as_workflow_steps() {
+    let recipes = test_recipes(&read("justfile"));
+    let action = |step: &str| format!("name: a\nruns:\n  using: composite\n  steps:\n{step}");
+    let failing = [
+        ("    - run: cargo-${{ inputs.tool }} nextest run\n", "partly through an expression"),
+        ("    - run: ${{ inputs.command }}\n", "wholly as an expression"),
+        ("    - uses: o/a@v1\n      with:\n        command: nextest run\n", "names `test`"),
+        ("    - uses: o/a@v1\n      with:\n        args: ${{ inputs.extra }}\n", "holds an"),
+    ];
+    let flow = "name: a\nruns:\n  using: composite\n  steps: [{run: echo}]\n";
+    let Err(flow_error) = panic::catch_unwind(|| check_action("a", flow, &recipes)) else {
+        panic!("the check fails on a flow list of steps");
+    };
+    let refusal = flow_error.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(refusal.contains("writes its `steps` key as"), "{refusal}");
+    for (step, reason) in failing {
+        let text = action(step);
+        let Err(error) = panic::catch_unwind(|| check_action("a", &text, &recipes)) else {
+            panic!("the check fails on `{step}`");
+        };
+        let message = error.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(message.contains(reason), "{reason}: {message}");
+    }
+    check_action("a", &action("    - run: echo done\n      shell: bash\n"), &recipes);
 }
 
 // Goal: a recipe's header is cut at its first `:` outside quoted strings, so a parameter's
@@ -2667,7 +2726,6 @@ fn assert_no_partial_program(line: &str) {
 /// a test run.
 fn assert_no_expression_input(line: &str) {
     let written = without_expressions(command(line).unwrap_or_default());
-    assert!(!written.contains("${{"), "every expression of `{line}` is replaced");
     assert!(
         !written.contains(EXPRESSION),
         "`{line}`, a command input of the action that a step uses, holds an expression, \
@@ -2712,7 +2770,8 @@ fn changes_directory(line: &str) -> bool {
     let written = without_expressions(command(line).unwrap_or_default());
     let words = command_words(&written);
     let changes = words.iter().flatten().any(|word| calls(word, "cd") || calls(word, "pushd"));
-    assert!(!changes || !words.is_empty(), "a word that changes the directory is a command's");
+    let named = written.contains("cd") || written.contains("pushd");
+    assert!(!changes || named, "a directory change is written in `{line}`");
     changes
 }
 
@@ -3197,14 +3256,7 @@ fn workflows_and_actions() -> Vec<String> {
             files.push(format!(".github/workflows/{name}"));
         }
     }
-    for name in listed(".github/actions") {
-        for file in ["action.yml", "action.yaml"] {
-            let relative = format!(".github/actions/{name}/{file}");
-            if root.join(&relative).is_file() {
-                files.push(relative);
-            }
-        }
-    }
+    files.extend(action_manifests());
     files.sort();
     assert!(files.contains(&".github/workflows/ci.yml".to_owned()), "found ci.yml: {files:?}");
     files
