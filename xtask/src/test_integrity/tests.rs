@@ -23,18 +23,21 @@ fn compared(base: &str, head: &str) -> Vec<Finding> {
 }
 
 /// The findings for the files `head`, each a path and a text, against the files `base`. The
-/// base's manifests are a package manifest for `crates/a`, which most cases' paths stand in,
-/// and each manifest among `base`; only the Rust files go into the models.
+/// manifests of each tree are a package manifest for `crates/a`, which most cases' paths stand
+/// in, and each manifest among its files; only the Rust files go into the models.
 fn compared_trees(base: &[(&str, &str)], head: &[(&str, &str)]) -> Vec<Finding> {
     let owned = |files: &[(&str, &str)], wanted: fn(&str) -> bool| -> Vec<(String, String)> {
         let kept = files.iter().filter(|(path, _)| wanted(path));
         kept.map(|(path, text)| ((*path).to_owned(), (*text).to_owned())).collect()
     };
+    let package = ("crates/a/Cargo.toml".to_owned(), "[package]\nname = \"a\"\n".to_owned());
     let mut manifests = owned(base, |path| path.ends_with("Cargo.toml"));
-    manifests.push(("crates/a/Cargo.toml".to_owned(), "[package]\nname = \"a\"\n".to_owned()));
+    manifests.push(package.clone());
+    let mut head_manifests = owned(head, |path| path.ends_with("Cargo.toml"));
+    head_manifests.push(package);
     let before = model(&owned(base, is_rust));
     let after = model(&owned(head, is_rust));
-    compare(&before, &after, &packages(&manifests))
+    compare(&before, &after, &packages(&manifests), &packages(&head_manifests))
 }
 
 /// A label that does not lift the check.
@@ -69,7 +72,7 @@ fn tests(body: &str) -> String {
 }
 
 // Goal: a test of the base that the head lacks, removed or renamed, and a file under `tests/`
-// that the head lacks need the label; fewer assertions in a kept test do too.
+// that the head lacks need the label; a removed assertion does too.
 #[test]
 fn removed_test_fails() {
     let two = tests("#[test]\nfn a() { assert!(x()); }\n#[test]\nfn b() {}");
@@ -202,9 +205,10 @@ fn added_configuration_attribute_ignore_needs_the_label() {
     passes_alone("a removed Miri skip", &skipped, &plain);
 }
 
-// Goal: a new test may carry a bare `should_panic` or `ignore` without the label, while adding
-// either to a kept test still needs it, and so do a new test's Miri skip and a `cfg_attr` with
-// another predicate on a new test, a gained gate (ADR-20261205-1811).
+// Goal: a new test may carry a bare `should_panic` or `ignore` without the label, and a
+// `cfg_attr` with another predicate, a gate on the new test itself (ADR-20261217-1031), while
+// adding either to a kept test still needs it, and so does a new test's Miri skip
+// (ADR-20261205-1811).
 #[test]
 fn new_tests_may_carry_should_panic() {
     let one = tests("#[test]\nfn a() {}");
@@ -219,7 +223,7 @@ fn new_tests_may_carry_should_panic() {
     needs_label("a should_panic added to a kept test", &one, &kept(expected));
     needs_label("an ignore added to a kept test", &one, &kept("#[ignore = \"slow\"]"));
     let slow = "#[cfg_attr(feature = \"slow\", ignore)]";
-    needs_label("a new test gated by `feature = \"slow\"`", &one, &with(slow));
+    passes_alone("a new test gated by `feature = \"slow\"`", &one, &with(slow));
 }
 
 // Goal: an `ignore` whose predicate changes, to a wider one or to the bare attribute, needs the
@@ -1146,4 +1150,227 @@ fn a_miri_finding_in_a_file_too_deep_says_that_the_skip_needs_a_parse() {
         panic!("one finding in a file that parses, not {parsed:?}");
     };
     assert!(!message.contains(needs_parse), "a file that parses: {message}");
+}
+
+/// Fails unless the change from the files `base` to the files `head` passes without the label,
+/// with no finding.
+fn passes_alone_in(case: &str, base: &[(&str, &str)], head: &[(&str, &str)]) {
+    let found = compared_trees(base, head);
+    assert!(passes(&found, &absent()), "{case}: passes without the label: {found:#?}");
+    assert!(found.is_empty(), "{case}: no finding: {found:#?}");
+}
+
+// Goal: an assertion of the base counts as kept if the head's tests of the same package hold it,
+// normalised, as often, under the same conditions or fewer: one moved to another test or file of
+// the package passes, such as one split out into a new test, and so does one written with other
+// spacing, comments, delimiters or the same float's other digits, or one whose test, or the test
+// it moved to, runs under fewer conditions, a skip removed; a deleted, changed or
+// duplicate-dropped one fails, and so does one moved to another package or into a new test that
+// runs under other conditions, ignored, `should_panic`, gated or catching panics
+// (ADR-20261217-1031).
+#[test]
+fn assertions_are_matched_by_content() {
+    let lib = "crates/a/src/lib.rs";
+    let other = "crates/a/src/other.rs";
+    let moved =
+        "assert_eq!((violation.rule, violation.line), (\"kernel-indirection\", 1), \"{t}\");";
+    let base = tests(&format!("#[test]\nfn narrow() {{ assert!(x()); {moved} }}"));
+    let kept = tests("#[test]\nfn narrow() { assert!(x()); }");
+    let gains = |test: &str| tests(&format!("#[test]\nfn narrow() {{ assert!(x()); }}\n{test}"));
+    let new = format!("#[test]\nfn swaps() {{ {moved} }}");
+    passes_alone("split out into a new test", &base, &gains(&new));
+    let in_other = tests(&new);
+    passes_alone_in("moved to another file", &[(lib, &base)], &[(lib, &kept), (other, &in_other)]);
+    let respaced = concat!(
+        "assert_eq!( ( violation.rule,violation.line ),/* line */",
+        "(\"kernel-indirection\",1),\"{t}\" );"
+    );
+    passes_alone("respaced", &base, &gains(&format!("#[test]\nfn b() {{ {respaced} }}")));
+    passes_alone(
+        "other digits",
+        &test_with("assert!(f() < 1e-12);"),
+        &test_with("assert!(f() < 1.0e-12);"),
+    );
+    passes_alone("brackets", &test_with("assert!(x());"), &test_with("assert![x()];"));
+    passes_alone("an added assertion", &kept, &gains("#[test]\nfn c() { assert!(y()); }"));
+    needs_label("a deleted assertion", &base, &kept);
+    let changed = moved.replace("1)", "2)");
+    needs_label("a changed assertion", &base, &gains(&format!("#[test]\nfn c() {{ {changed} }}")));
+    needs_label(
+        "one of two identical assertions deleted",
+        &test_with("assert!(x());\nassert!(x());"),
+        &test_with("assert!(x());"),
+    );
+    let package = ("crates/b/Cargo.toml", "[package]\nname = \"b\"\n");
+    needs_label_in(
+        "moved to another package",
+        &[(lib, &base), package],
+        &[(lib, &kept), package, ("crates/b/src/lib.rs", &in_other)],
+    );
+    for attribute in [
+        "#[ignore = \"slow\"]",
+        "#[should_panic]",
+        "#[cfg(target_os = \"linux\")]",
+        "#[cfg_attr(windows, ignore)]",
+    ] {
+        let into = gains(&format!("#[test]\n{attribute}\nfn swaps() {{ {moved} }}"));
+        needs_label(&format!("moved into a new test with `{attribute}`"), &base, &into);
+    }
+    let skipped =
+        |attribute: &str| tests(&format!("#[test]\n{attribute}\nfn a() {{ assert!(x()); }}"));
+    let plain = tests("#[test]\nfn a() { assert!(x()); }");
+    passes_alone("an ignore removed", &skipped("#[ignore = \"slow\"]"), &plain);
+    passes_alone("a gate removed", &skipped("#[cfg(unix)]"), &plain);
+    let out_of_ignored =
+        tests("#[test]\n#[ignore = \"slow\"]\nfn a() {}\n#[test]\nfn b() { assert!(x()); }");
+    passes_alone("moved out of an ignored test", &skipped("#[ignore = \"slow\"]"), &out_of_ignored);
+    let caught = format!("#[test]\nfn swaps() {{ let _ = catch_unwind(|| {{ {moved} }}); }}");
+    needs_label("moved into a closure that catches panics", &base, &gains(&caught));
+}
+
+// Goal: a gate on a new test itself passes, such as a Linux-gated new test beside tests
+// with the same gate; a gate gained by a test of the base, one on a renamed test of the base, a
+// gate in a new test's body, around it, and a new test's Miri skip still need the label
+// (ADR-20261217-1031).
+#[test]
+fn gates_on_new_tests_pass() {
+    let linux = "#[cfg(target_os = \"linux\")]";
+    let file = "crates/a/tests/bazel_hermetic.rs";
+    let one = format!("#[test]\n{linux}\nfn crate_tests_get_an_empty_path() {{ assert!(x()); }}\n");
+    let two =
+        format!("{one}#[test]\n{linux}\nfn crate_tests_get_a_fresh_tmpdir() {{ assert!(y()); }}\n");
+    passes_alone_in(
+        "a Linux-gated new test beside Linux-gated ones",
+        &[(file, &one)],
+        &[(file, &two)],
+    );
+    let plain = tests("#[test]\nfn a() { assert!(x()); }");
+    let gated = |name: &str| tests(&format!("#[test]\n{linux}\nfn {name}() {{ assert!(x()); }}"));
+    let beside =
+        tests(&format!("#[test]\nfn a() {{ assert!(x()); }}\n#[test]\n{linux}\nfn b() {{}}"));
+    passes_alone("a gated new test", &plain, &beside);
+    needs_label("a gate on a test of the base", &plain, &gated("a"));
+    needs_label("a gate on a renamed test of the base", &plain, &gated("renamed"));
+    let returns = format!(
+        "#[test]\nfn a() {{ assert!(x()); }}\n#[test]\nfn b() {{ if cfg!({}) {{ return; }} }}",
+        "unix"
+    );
+    needs_label("a gate in a new test's body", &plain, &tests(&returns));
+    let module =
+        format!("#[test]\nfn a() {{ assert!(x()); }}\n{linux}\nmod m {{\n#[test]\nfn b() {{}}\n}}");
+    needs_label("a new gated module around a new test", &plain, &tests(&module));
+    let miri = concat!(
+        "#[test]\nfn a() { assert!(x()); }\n",
+        "#[test]\n#[cfg_attr(miri, ignore = \"slow\")]\nfn b() {}"
+    );
+    needs_label("a new test's Miri skip", &plain, &tests(miri));
+}
+
+// Goal: an assertion matches by its macro and its condition arguments alone, its message left
+// out: a reworded, added or dropped message passes for `assert!`, `assert_eq!` and another
+// assertion macro, while a changed condition, a changed named argument such as `max_relative =`
+// and a changed generic argument in a condition fail, a comparing `<` or `<=` opening no generic
+// arguments (ADR-20261217-1031).
+#[test]
+fn assertion_messages_are_not_matched() {
+    let reworded = [
+        ("assert!(x(), \"the old words\");", "assert!(x(), \"new words: {}\", y);"),
+        ("assert_eq!(a, b, \"old {}\", c);", "assert_eq!(a, b);"),
+        ("debug_assert_ne!(a, b);", "debug_assert_ne!(a, b, \"why\");"),
+        ("assert!(e <= TOL, \"old\");", "assert!(e <= TOL, \"new\");"),
+        ("assert!(e < TOL && f() > g, \"old\");", "assert!(e < TOL && f() > g, \"new\");"),
+        ("assert!(e << 2 < x, \"old\");", "assert!(e << 2 < x, \"new\");"),
+        (
+            "assert_relative_eq!(a, b, max_relative = TOL, \"old\");",
+            "assert_relative_eq!(a, b, max_relative = TOL, \"new {}\", c);",
+        ),
+    ];
+    for (before, after) in reworded {
+        passes_alone(&format!("{before} reworded"), &test_with(before), &test_with(after));
+    }
+    let changed = [
+        ("assert!(x(), \"same\");", "assert!(y(), \"same\");"),
+        ("assert_eq!(a, b, \"same\");", "assert_eq!(a, c, \"same\");"),
+        (
+            "assert_relative_eq!(a, b, max_relative = TOL);",
+            "assert_relative_eq!(a, b, max_relative = WIDE);",
+        ),
+        ("assert_relative_eq!(a, b, \"m\");", "assert_relative_eq!(a, c, \"m\");"),
+        ("assert!(f::<A, B>(), \"m\");", "assert!(f::<A, C>(), \"m\");"),
+        ("assert!(f::<fn() -> A, B>());", "assert!(f::<fn() -> A, C>());"),
+        ("assert!(e < TOL && f::<A, B>());", "assert!(e < TOL && f::<A, C>());"),
+        ("assert!(x as Map<A, B> == y);", "assert!(x as Map<A, C> == y);"),
+        ("assert!(<Vec<A, B> as T>::f());", "assert!(<Vec<A, C> as T>::f());"),
+        ("assert!(f::<Vec<A>, B>());", "assert!(f::<Vec<A>, C>());"),
+    ];
+    for (before, after) in changed {
+        needs_label(&format!("{before} changed"), &test_with(before), &test_with(after));
+    }
+}
+
+// Goal: a moved assertion takes its float literals with it: moving `assert!(err < 1e-12, ..)` to
+// another test passes, also as an assertion nested in another, while deleting it, or moving it
+// and changing another copy of the float in the test it left, fails, each float counted once,
+// and so does an assertion replaced in place while a copy of the old one stands in another test
+// (ADR-20261217-1031).
+#[test]
+fn moved_tolerance_assertions_pass() {
+    let tolerance = "assert!(err() < 1e-12, \"error {}\", err());";
+    let base =
+        tests(&format!("#[test]\nfn a() {{ {tolerance} assert!(x()); }}\n#[test]\nfn b() {{}}"));
+    let moved =
+        tests(&format!("#[test]\nfn a() {{ assert!(x()); }}\n#[test]\nfn b() {{ {tolerance} }}"));
+    passes_alone("moved to a kept test", &base, &moved);
+    let new = tests(&format!(
+        "#[test]\nfn a() {{ assert!(x()); }}\n#[test]\nfn b() {{}}\n\
+         #[test]\nfn c() {{ {tolerance} }}"
+    ));
+    passes_alone("moved to a new test", &base, &new);
+    let deleted = tests("#[test]\nfn a() { assert!(x()); }\n#[test]\nfn b() {}");
+    needs_label("deleted", &base, &deleted);
+    let twice = |kept: &str| {
+        tests(&format!(
+            "#[test]\nfn a() {{ let t = {kept}; assert!(x(t)); }}\n\
+             #[test]\nfn b() {{ {tolerance} }}"
+        ))
+    };
+    let both = tests(&format!(
+        "#[test]\nfn a() {{ let t = 1e-12; assert!(x(t)); {tolerance} }}\n#[test]\nfn b() {{}}"
+    ));
+    passes_alone("moved, the other copy kept", &both, &twice("1e-12"));
+    needs_label("moved, the other copy changed", &both, &twice("1e-10"));
+    let replaced = tests(&format!(
+        "#[test]\nfn a() {{ assert!(err() < 1e-6, \"error\"); assert!(x()); }}\n\
+         #[test]\nfn b() {{ {tolerance} }}"
+    ));
+    needs_label("replaced in place, a copy of the old one in another test", &base, &replaced);
+    let nested = "assert!(all(|v| { assert!(v < 1.5); true }));";
+    let outer = |kept: &str, there: &str, gone: &str| {
+        tests(&format!(
+            "#[test]\nfn a() {{ let t = {kept}; {there} }}\n#[test]\nfn b() {{ {gone} }}"
+        ))
+    };
+    let before = outer("1.5", nested, "");
+    passes_alone("a nested assertion moved", &before, &outer("1.5", "", nested));
+    needs_label(
+        "a nested assertion moved, the other copy changed",
+        &before,
+        &outer("1.0", "", nested),
+    );
+}
+
+// Goal: a kept `should_panic` test keeps its assertions when its `expected` is added or grows
+// to a string that contains the old one, as ADR-20261202-2046, point 2, allows, and a shorter
+// `expected` still needs the label (ADR-20261217-1031).
+#[test]
+fn should_panic_expected_changes_keep_assertions() {
+    let with = |attribute: &str| {
+        tests(&format!("#[test]\n{attribute}\nfn a() {{ assert_eq!(count(), 0); run(); }}"))
+    };
+    let short = "#[should_panic(expected = \"allocated after init\")]";
+    let long = "#[should_panic(expected = \"allocated after init: 1 block\")]";
+    passes_alone("expected added", &with("#[should_panic]"), &with(short));
+    passes_alone("expected lengthened", &with(short), &with(long));
+    needs_label("expected shortened", &with(long), &with(short));
+    needs_label("expected removed", &with(short), &with("#[should_panic]"));
 }
