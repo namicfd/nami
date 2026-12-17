@@ -45,7 +45,9 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
 /// ([`may_hold_taskui_doc_example`]). Under Bazel, the doc-test runner of `rules_rust` starts
 /// rustdoc with `env -`, so a taskui doc example gets none of `TASKUI_TEST_ENV`
 /// (`bazel/cargo_package.bzl`): one that renders would load the host's Vulkan driver and fonts
-/// instead of the pinned ones. The test `taskui_has_no_doc_example` refuses the same lines.
+/// instead of the pinned ones. The test `taskui_has_no_doc_example` refuses the same lines, and
+/// also a code line with the word `doc` before `=`, `(` or the line's end, as in a `cfg_attr`,
+/// which this rule leaves to it.
 #[must_use]
 fn taskui_doc_examples(path: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
@@ -56,7 +58,7 @@ fn taskui_doc_examples(path: &Path, text: &str) -> Vec<Violation> {
         if may_hold_taskui_doc_example(line) {
             let message = "taskui's doc comments hold no code block, whatever its tags, and no \
                            block doc comment or doc attribute: under Bazel, the doc-test runner \
-                           clears the environment, so a doc example would be built and run with \
+                           clears the environment, so a doc example that renders would load \
                            the host's Vulkan driver and fonts, not the pinned ones \
                            (ADR-20261207-0215); drop the code block, or turn it into prose or a \
                            unit test in a `#[cfg(test)]` module, and write `///` or `//!` lines"
