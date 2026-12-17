@@ -289,12 +289,16 @@ fn with_queue_scope(root: &Path, trust: &Trust, pull: &PullFacts) -> Trust {
     let workflows: Result<Vec<String>, String> =
         QUEUE_WORKFLOWS.iter().map(|path| read_workflow(path)).collect();
     let loaded = workflows.and_then(|texts| Vocabulary::from_workflows(&texts, root));
+    let is_loaded = loaded.is_ok();
     let scoped = match loaded {
         Ok(vocabulary) => trust.clone().with_ci(vocabulary, &pull.base_repository),
         Err(reason) => trust.clone().without_ci(format!("the vocabulary: {reason}")),
     };
-    assert!(scoped.is_trusted(BOT_LOGIN), "the scope adds to the trust, never takes away");
-    assert!(!scoped.is_trusted(CI_LOGIN), "the CI app is trusted only for its issues' shape");
+    assert_eq!(scoped.ci_unavailable().is_none(), is_loaded, "checkable exactly when loaded");
+    assert!(
+        scoped.ci_unavailable().is_none_or(|reason| !reason.is_empty()),
+        "an unchecked scope says why"
+    );
     scoped
 }
 
