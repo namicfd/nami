@@ -7,8 +7,8 @@
 - Summary: The workspace rule `callbacks-last-imported` reads a parameter's type through the type
   aliases that other files of its crate declare, reached through a `use`, a `crate::`, `self::`
   or `super::` path or a module path (#961); the item on a type alias in ADR-20261204-1501,
-  point 4, keeps as limits the aliases that neither it nor `callbacks-last` reads, accepted
-  with no issue, and the shifted type arguments that #983 tracks.
+  point 4, keeps as limits the aliases that neither it nor `callbacks-last` reads, which #1004
+  tracks, and the shifted type arguments that #983 tracks.
 
 ## Context
 
@@ -49,27 +49,27 @@ issue that tracks the rest. This only tightens a check. Since ADR-20261129-1613,
    const parameter, whose type arguments the rules may bind to the wrong parameters (#983);
    the narrower rest of the limit of #442, accepted in comment 4804768775, 2026-12-04;".
 2. **ADR-20261217-0441, point 2.** Read the sentence that it gives ADR-20261204-1501's
-   Enforcement, point 4, as "issues #770, #773, #774 and #983 track their fixes: #983 a path
+   Enforcement, point 4, as "issues #770, #773, #774, #983 and #1004 track their fixes: #983 a path
    whose type arguments a default or a const parameter shifts, which the row records only
    where the path gives more or fewer types than the alias has type parameters, and
    ADR-20261217-0441 where a const parameter shifts them with the counts equal. The rest of the
    type-alias limit, which pull request #769 left recorded in the `callbacks-last` row when it
    closed #442, less the alias's type arguments, which pull request #963 closed with #794, and
    less the aliases of other files that `callbacks-last-imported` reads, which pull request
-   #984 closed with #961, is accepted with no issue: the aliases that neither rule reads".
+   #984 closed with #961, is tracked by #1004: the aliases that neither rule reads".
 3. **ADR-20261217-0441, point 3.** Read the text that it gives ADR-20261210-1343's
    Enforcement, the type-alias item, with "issue #961 tracks the alias in another file and the
    alias that the rule does not read, and issue #983 a path whose type arguments a default or a
    const parameter shifts" read as "the aliases that neither `callbacks-last` nor
-   `callbacks-last-imported` reads are accepted with no issue, and issue #983 tracks a path
+   `callbacks-last-imported` reads are tracked by issue #1004, and issue #983 tracks a path
    whose type arguments a default or a const parameter shifts".
 4. **ADR-20261217-0441, Enforcement, Summary, Context and Evidence.** Read "Issue #961 tracks
    the alias in another file and the alias that the rule does not read;" as "The rows of
    `callbacks-last` and `callbacks-last-imported` record the aliases that neither reads, which
-   no issue tracks;"; the Summary's "#961 tracks two" and the Context's "#961 tracks the first
+   issue #1004 tracks;"; the Summary's "#961 tracks two" and the Context's "#961 tracks the first
    two limits" as "#961 tracked two, closed by `callbacks-last-imported` as far as its row
    says"; and the Evidence's "issue #961 and issue #983, which track the rest" as "issue #961,
-   closed by pull request #984, and issue #983, which tracks the rest".
+   closed by pull request #984, and issues #983 and #1004, which track the rest".
 
 The rest of ADR-20261217-0441 and of ADR-20261204-1501, point 4, stands.
 
@@ -87,10 +87,12 @@ The rest of ADR-20261217-0441 and of ADR-20261204-1501, point 4, stands.
 
 - Tidy reports a callback behind an alias of another file of the crate, in the cases that the
   new row lists. No nami code hits it today, so nothing needs fixing.
-- The aliases that neither rule reads have no issue: each is read as without that alias, so it
-  misses only a callback hidden that way, and reading them would need a resolver that follows
-  re-exports, globs and `cfg`s, which is far more machinery than the gap is worth. #983 stays
-  open for the shifted type arguments.
+- Issue #1004 tracks the aliases that neither rule reads, every form that the two rows
+  record, such as a glob `use`, a re-export, an alias of an alias declared in another file, an
+  alias from another crate of the workspace, and a file behind a `cfg` or a `#[path]`; an
+  alias from a crate outside the workspace is out of its scope. Each is read as
+  without that alias, so it misses only a callback hidden that way; no nami code hides one so
+  today. #983 stays open for the shifted type arguments.
 - The Sources part of tidy reads the crates' `mod` chains once more, and parses again the files
   that declare an alias or name one.
 
@@ -103,5 +105,6 @@ The rest of ADR-20261217-0441 and of ADR-20261204-1501, point 4, stands.
 
 ## Evidence
 
-- Issue #961, which proposed the design, pull request #963, which closed #794, and issue #983.
+- Issue #961, which proposed the design, pull request #963, which closed #794, and issues #983
+  and #1004.
 - `cargo xtask tidy` on this tree reports no `callbacks-last-imported` violation.
