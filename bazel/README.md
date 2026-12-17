@@ -1,9 +1,10 @@
 # Bazel
 
-nami builds and checks with Bazel (rules_rust) beside cargo. Cargo's files stay the source of
-truth: `Cargo.toml` and `Cargo.lock` say what is built and from which crates, and the Bazel files
-derive their targets and dependencies from them. Bazel adds what cargo cannot: it caches every
-build step and test result by its declared inputs, so it reruns only what an edit can change.
+nami builds and checks with Bazel (rules_rust), the source of truth for building, testing and
+linting (ADR-20261217-0159). `Cargo.toml` and `Cargo.lock` are the declaration that Bazel reads:
+they say what is built and from which crates, and the Bazel files derive their targets and
+dependencies from them. Bazel adds what cargo cannot: it caches every build step and test
+result by its declared inputs, so it reruns only what an edit can change.
 
 ## Setup
 
@@ -33,7 +34,8 @@ build step and test result by its declared inputs, so it reruns only what an edi
 
 ## Commands
 
-Each `just` recipe has a Bazel equivalent; the configs are in `.bazelrc`.
+Each `just` check recipe but `just bare-metal` (#944) has a Bazel equivalent; the configs are
+in `.bazelrc`.
 
 | `just` | Bazel |
 |---|---|
@@ -435,15 +437,17 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 ## What stays on cargo
 
-- `Cargo.toml` and `Cargo.lock`: the source of truth; Bazel reads them.
-- **The lints' UI tests** (`cargo test` in `lints/`, CI's `lints` job).
-- **`just bare-metal`**: the build of `base` and `kernels` for `x86_64-unknown-none`.
-- **Mutation testing** (cargo-gamma, nightly). The ratchet runs none (ADR-20261204-2002).
-- **The ratchet's** dylint observations: `bazel run //:ratchet` supplies the xtask binaries
-  only.
-- **`cargo xtask task check-pr`**, which runs a task's acceptance tests with nextest, and the
-  Claude Code hooks other than the stop gate, which run `cargo xtask`.
-- **CI**: the workflows still run `just`; switching them is a separate change.
+Bazel is the source of truth for building, testing and linting (ADR-20261217-0159).
+`Cargo.toml` and `Cargo.lock` are the declaration that Bazel reads, not a second build path.
+That ADR lists what stays on cargo, and why: the manifests and the lockfile, cargo-gamma, Miri,
+nami's own tools that check no code, the Claude Code hooks' driver, rust-analyzer and editors,
+and, until the stop hook pins darwin-arm64, macOS where Bazel is not there yet. It also lists
+the checks that still run on cargo until their Bazel forms exist, and the order in which their
+cargo forms go. Today these are the lints' UI tests (`cargo test --locked` in `lints/`), the
+bare-metal build (`just bare-metal`, `base` and `kernels` for `x86_64-unknown-none`), the
+determinism hash, CI's test-integrity job, check-pr, the ratchet with `base gate` and the
+canonical diffs (locally, `bazel run //:ratchet` supplies only the xtask binaries), and a
+fork's gate.
 
 ## Known limits
 
