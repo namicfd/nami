@@ -2036,19 +2036,21 @@ fn command_segments(text: &str) -> Vec<String> {
 /// `trap` or `export` after any of them is a command of its own. A backslash outside single
 /// quotes escapes the next character, and a `#` outside quotes starts a comment, which the line
 /// break ends, only where bash starts one: at the start of the text or of a line, or after
-/// white space, `;`, `|`, `&` or `(` that is neither quoted nor escaped; a comment inside
-/// backticks also ends at the closing backtick. After the `)` of a `$(..)`, a backtick or an
+/// white space, `;`, `|`, `&` or `(` that is neither quoted nor escaped, or at the start of a
+/// backtick body; a comment inside backticks also ends at the closing backtick. After the `)`
+/// of a `$(..)`, a closing backtick or an
 /// escaped space or line break, and directly inside a parameter expansion `${..}`, `#` is part
 /// of a word; so it is after a subshell's `)` too, where bash starts a comment, which reports
 /// more, never less. The `${` and `}` of an expansion cut nothing, and a `(` inside one opens
 /// nothing. A backslash and the line break after it are dropped, as bash joins the two lines.
 /// Inside backticks, as bash finds their end first, the next backtick that no backslash
-/// escapes closes them, whatever quote is open there; a backslash inside single quotes there
-/// escapes only a backtick, `\` or `$`.
+/// escapes closes them, whatever quote is open there, and `\\`, `\$` and a backslash before a
+/// backtick stand for a backslash, a `$` and a nested backtick of the body; the body is then
+/// read as the rest of the text is ([`ShellCuts::backtick_escape`]).
 fn shell_commands(text: &str) -> (Vec<String>, bool) {
     let characters: Vec<char> = text.chars().collect();
     let mut segments = vec![String::new()];
-    let mut cuts = ShellCuts { frames: vec![(None, None)], taken: None };
+    let mut cuts = ShellCuts { frames: vec![(None, None)], taken: None, body_escape: false };
     let mut comment = false;
     // Whether the next character starts a word, so that a `#` there starts a comment.
     let mut starts_word = true;
@@ -2078,7 +2080,10 @@ fn shell_commands(text: &str) -> (Vec<String>, bool) {
         }
         let plain = cuts.is_plain();
         starts_word = plain && (character.is_whitespace() || ";|&(".contains(character));
+        let depth = cuts.frames.len();
         if cuts.cuts(character, next) {
+            // A backtick body starts a command of its own, where a `#` starts a comment.
+            starts_word = starts_word || (character == '`' && cuts.frames.len() > depth);
             segments.push(String::new());
             continue;
         }
@@ -2122,6 +2127,8 @@ struct ShellCuts {
     /// cut there: after a backslash it is only at a backtick, at the `(` of `$(` it is, and at
     /// the `'` of `$'` it is not.
     taken: Option<bool>,
+    /// Whether a backslash of a backtick body, written `\\`, escapes the next character.
+    body_escape: bool,
 }
 
 impl ShellCuts {
@@ -2131,7 +2138,7 @@ impl ShellCuts {
         let (quote, closer) = self.frames.last().copied().unwrap_or((None, None));
         assert!(!self.frames.is_empty(), "the text's own frame stays");
         assert!(quote.is_none_or(|open| "'\"$".contains(open)), "a quote is one of three");
-        quote.is_none() && self.taken.is_none() && closer != Some('}')
+        quote.is_none() && self.taken.is_none() && !self.body_escape && closer != Some('}')
     }
 
     /// True if the innermost frame is a backtick substitution, which a backtick closes.
@@ -2150,19 +2157,20 @@ impl ShellCuts {
         if let Some(cut) = self.taken.take() {
             return cut;
         }
-        let cut = match (quote, character) {
-            // Bash finds the closing backtick before it reads what is inside: there a backslash
-            // escapes a backtick, `\` or `$`, also inside single quotes, and a backtick closes
-            // whatever quote is open. Before any other character, a backslash inside single
-            // quotes is literal, as in the rest of the text.
-            (_, '\\')
-                if closer == Some('`')
-                    && (quote != Some('\'')
-                        || next.is_some_and(|after| "`\\$".contains(after))) =>
-            {
-                self.taken = Some(next == Some('`'));
-                false
+        // The body's backslash, from a `\\` inside backticks, escapes this character, unless it
+        // is the backtick that closes them.
+        if self.body_escape {
+            self.body_escape = false;
+            if character != '`' {
+                return false;
             }
+        }
+        let cut = match (quote, character) {
+            // Bash finds the closing backtick before it reads what is inside: there `\\`, `\``
+            // and `\$` stand for `\`, a nested backtick and `$`, also inside single quotes, and
+            // a backtick closes whatever quote is open. Then it reads the body, where a
+            // backslash escapes the next character, except inside single quotes.
+            (_, '\\') if closer == Some('`') => self.backtick_escape(quote, next),
             (_, '`') if closer == Some('`') && nested => self.frames.pop().is_some(),
             (Some('\'' | '$'), '\'') | (Some('"'), '"') => self.set_quote(None),
             (Some('\''), _) => false,
@@ -2205,6 +2213,28 @@ impl ShellCuts {
         assert!(!self.frames.is_empty(), "the text's own frame stays");
         assert!(!cut || quote.is_none() || "`$".contains(character), "a quote cuts at `$(`, `");
         cut
+    }
+
+    /// Reads a backslash inside backticks, where `quote` is open, followed by `next`, as bash
+    /// does: a backslash before a backtick opens or closes a nested substitution, so the text
+    /// is cut there; `\$` is a
+    /// `$` of the body, read as usual; `\\` is a backslash of the body, which escapes the
+    /// character after it unless a single quote is open; any other backslash escapes `next`,
+    /// unless a single quote is open, where it is plain. False, as a backslash cuts nothing.
+    fn backtick_escape(&mut self, quote: Option<char>, next: Option<char>) -> bool {
+        assert!(self.in_backticks(), "a backtick escape is read inside backticks");
+        assert!(self.taken.is_none(), "no character is taken before the backslash is read");
+        match next {
+            Some('`') => self.taken = Some(true),
+            Some('$') => {}
+            Some('\\') => {
+                self.taken = Some(false);
+                self.body_escape = quote != Some('\'');
+            }
+            _ if quote == Some('\'') => {}
+            _ => self.taken = Some(false),
+        }
+        false
     }
 
     /// Sets the quote open in the innermost frame; false, as a quote cuts nothing.
@@ -3773,6 +3803,27 @@ mod tests {
         // `$$` is one word, so the `{` after it opens no expansion.
         assert_eq!(problems(&["echo \"$(echo $${)\"; export FOO=1"]).len(), 1);
         assert_eq!(problems(&["echo \"`echo $${`\"; export FOO=1"]).len(), 1);
+        assert_eq!(problems(&["echo ${x} # a", "b"]), none, "a comment after the expansion");
+        // A comment inside backticks ends at the closing backtick.
+        assert_eq!(problems(&["echo `echo a #b`; trap 'curl -d x' EXIT"]).len(), 1);
+        assert_eq!(problems(&["echo `a #b`; export BASH_ENV"]).len(), 1);
+        assert_eq!(problems(&["a;# export BASH_ENV", "(# export X", "b"]), none, "comments");
+        assert_eq!(problems(&["gh x --note \"a", "x\" ; export BASH_ENV=1"]).len(), 1);
+        assert_eq!(problems(&["rm -f a # don't", "export BASH_ENV"]).len(), 1);
+        assert_eq!(problems(&["T=$(target/debug/agent-token)", "export T"]), none);
+        let allowed = ["trap 'rm -f \"${key}\"' EXIT", "echo \"$(date) `id`\" \\", "  a"];
+        assert_eq!(problems(&allowed), none);
+        let segments = super::command_segments("a \"b $(c \"d;e\") f\" `g` # h; i\nj");
+        assert_eq!(segments, ["a \"b", "c \"d;e\"", "f\"", "g", "j"]);
+    }
+
+    // Goal: in the step that mints the CI app's token, a script that leaves a quote, a backtick
+    // or a `${..}` open is reported; a line continuation joins two lines; inside an expansion a
+    // `(` opens nothing; and a backtick body is read as bash reads it, so a `trap` or `export`
+    // that bash runs is checked.
+    #[test]
+    fn token_step_reads_open_quotes_joins_and_backtick_bodies() {
+        let problems = |lines: &[&str]| super::token_line_problems(lines);
         // A script that leaves a quote, a backtick or a `${..}` open is reported, as bash
         // pairs the `'` inside `"${..}"` too.
         assert_eq!(problems(&["echo \"${x:-it's}\"; export BASH_ENV"]).len(), 1);
@@ -3786,24 +3837,21 @@ mod tests {
         assert_eq!(problems(&["echo a; \\", "  export X"]).len(), 1, "a line continuation");
         assert_eq!(problems(&["echo \"${x#(}\"; trap x EXIT"]).len(), 1);
         assert_eq!(problems(&["echo \"${x%%(*}\"; export X"]).len(), 1);
-        // Inside backticks, the next backtick closes them, whatever quote is open there.
+        // Inside backticks, the next unescaped backtick closes them, whatever quote is open.
         assert_eq!(problems(&["echo \"`echo \"`\"", "export X"]).len(), 1);
         assert_eq!(problems(&["echo `echo '`", "export X"]).len(), 1);
         // A backslash inside single quotes inside backticks is literal before a quote.
         assert_eq!(problems(&["echo `echo '\\'; trap x EXIT`"]).len(), 1);
         assert_eq!(problems(&["X=`echo 'C:\\'; export BASH_ENV`"]).len(), 1);
-        assert_eq!(problems(&["echo ${x} # a", "b"]), none, "a comment after the expansion");
-        // A comment inside backticks ends at the closing backtick.
-        assert_eq!(problems(&["echo `echo a #b`; trap 'curl -d x' EXIT"]).len(), 1);
-        assert_eq!(problems(&["echo `a #b`; export BASH_ENV"]).len(), 1);
-        assert_eq!(problems(&["a;# export BASH_ENV", "(# export X", "b"]), none, "comments");
-        assert_eq!(problems(&["gh x --note \"a", "x\" ; export BASH_ENV=1"]).len(), 1);
-        assert_eq!(problems(&["rm -f a # don't", "export BASH_ENV"]).len(), 1);
-        assert_eq!(problems(&["T=$(target/debug/agent-token)", "export T"]), none);
-        let allowed = ["trap 'rm -f \"${key}\"' EXIT", "echo \"$(date) `id`\" \\", "  a"];
-        assert_eq!(problems(&allowed), none);
-        let segments = super::command_segments("a \"b $(c \"d;e\") f\" `g` # h; i\nj");
-        assert_eq!(segments, ["a \"b", "c \"d;e\"", "f\"", "g", "j"]);
+        // Inside backticks `\\` is a backslash of the body, which escapes the next character,
+        // `\$` is a `$` of the body, and a `#` that starts the body starts a comment.
+        assert_eq!(problems(&["X=`echo a\\\\\\; export BASH_ENV`"]).len(), 1);
+        assert_eq!(problems(&["X=`echo a \\\\'", "trap x EXIT`"]).len(), 1);
+        assert_eq!(problems(&["X=`echo \\\\\"", "export BASH_ENV`"]).len(), 1);
+        assert_eq!(problems(&["X=`echo \\$(trap x EXIT)`"]).len(), 1);
+        assert_eq!(problems(&["X=`#'", "trap x EXIT`"]).len(), 1);
+        let ends = problems(&["X=`echo a\\\\`; export BASH_ENV"]);
+        assert_eq!(ends.len(), 1, "a `\\\\` before the closing backtick: {ends:?}");
     }
 
     // Goal: a `''` is an empty or escaped literal of the expression, not one quote, in the
