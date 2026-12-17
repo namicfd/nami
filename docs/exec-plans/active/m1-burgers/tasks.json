@@ -3,7 +3,7 @@
     {
       "id": "m1-reference-contract",
       "title": "Burgers' contract in reference and the generic checks on it: mirror with negation, the wave-speed bound and step rule on max |u|, Burgers' margins, and entropy decay for monotone rows",
-      "depends_on": ["rustdoc-gate"],
+      "depends_on": [],
       "owner_paths": [
         "crates/reference/src/lib.rs",
         "crates/reference/src/contract.rs",
@@ -80,7 +80,7 @@
     {
       "id": "m1-signed-speeds",
       "title": "WaveSpeedBounds gives each state's signed range of signal speeds, and LLF and HLLE check their fan against both sides' ranges",
-      "depends_on": ["rustdoc-gate"],
+      "depends_on": ["m0b-select"],
       "owner_paths": [
         "crates/kernels/src/system.rs",
         "crates/kernels/src/advection.rs",
@@ -115,7 +115,7 @@
     {
       "id": "m1-combinations",
       "title": "The solver's Burgers combinations, each run against its reference row and stepped without allocating after init",
-      "depends_on": ["m1-reference-rows", "m1-burgers"],
+      "depends_on": ["m1-reference-rows", "m1-burgers", "m0b-no-alloc"],
       "owner_paths": [
         "crates/solver/src/problem.rs",
         "crates/solver/tests/advection_reference.rs",
