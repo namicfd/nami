@@ -46,6 +46,10 @@ includes the lints' UI tests: `cargo test --locked` in `lints/`.
   **Technical** goes in `docs/decisions/` and merges like any change: numerics, data layout,
   architecture and interfaces, within the rules. When in doubt, it is policy. A technical ADR
   never amends or supersedes a policy ADR.
+- `cargo xtask runs latest --head <sha> [--pr <n>]` (or `--pr <n>` alone): the newest run of
+  each check on a commit, and an `overall:` green, pending or red line for the required checks.
+  Read CI state with it, not `statusCheckRollup` or `gh pr checks`, which mix older and
+  cancelled attempts with their re-runs. It runs gh, so prefix it with `GH_TOKEN=...` as below.
 - `cargo xtask issue file` and `cargo xtask issue show <n>`: file a finding outside your task as
   a GitHub issue, and read an issue (ADR-0021). They run gh, so prefix them with
   `GH_TOKEN=$(cargo run -q --locked -p agent-token)`, like `cargo xtask task ready` and `claim`.
