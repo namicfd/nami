@@ -7,16 +7,17 @@ lists the commands and rules you cannot infer from the code. The reasons behind 
 
 ## Commands
 
-Bazel builds and tests everything heavy (`bazel/README.md` maps each `just` recipe to it).
-Cargo is only for the light xtask tools below (task, issue, adr, protected, pr-body, doctor,
-rules, fmt) and `agent-token`.
+Bazel builds and tests the workspace (`bazel/README.md`, Commands, maps the gate's `just`
+recipes to it). Cargo stays for the light xtask tools below, `agent-token`, and what
+`bazel/README.md` lists under "What stays on cargo". After a change in `lints/`, that
+includes the lints' UI tests: `cargo test --locked` in `lints/`.
 
 - `bazel/check.sh`: run before every commit, and make sure it passes. It runs formatting, clippy
   with warnings denied, tidy, `cargo deny`, the tests, the doctests and the dylint lints
   (`cargo xtask rules` lists them). Results that Bazel cached count, so a tree that passed
   passes again in seconds.
 - `bazel/check-full.sh`: `bazel/check.sh` plus the tests in the `release-checked` profile. This
-  is what CI runs.
+  is CI's gate on its Bazel path.
 - `bazel test //<package>:<target> --test_arg=<filter>`: run some tests while iterating, such
   as `bazel test //crates/kernels:kernels_unit_test --test_arg=limiter`. `//xtask:unit_test`
   runs with `--exact`, so there the filter is a full name, such as
