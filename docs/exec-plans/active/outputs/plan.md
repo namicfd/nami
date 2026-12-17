@@ -37,9 +37,6 @@ The viewer's plan, `docs/exec-plans/active/viewer/plan.md`, reads what this plan
   `crates/solver/src/cli.rs` and the solver's tests.
 - `ndf-numpy-reader` and `outputs-checkpoint` may run at the same time: one owns `tools/ndf`,
   the other `crates/ndf/src` and the solver.
-- **`float-crate`** (viewer plan) moves `kernels::math` and `kernels::reduce` into the crate
-  `float` (ADR-20261217-0002, point 2). Nothing here needs it: `kernels` re-exports both, so
-  the solver's paths stay valid.
 
 ```
 rustdoc-gate ─┐
@@ -49,8 +46,9 @@ determinism-matrix, m0b-select, m0b-no-alloc ──── outputs-checkpoint
 ```
 
 **Protected tasks:** `ndf-crate` (manifests, the lockfile, `MODULE.bazel`, `xtask/`),
-`outputs-checkpoint` (`xtask/src/determinism.rs`) and `ndf-numpy-reader` (`tools/`). The other
-two merge on review alone. **No task is `changes-results`:** the determinism hashes of
+`ndf-container` (`.github/CODEOWNERS` and the code-owned fixture), `outputs-checkpoint`
+(`xtask/src/determinism.rs`) and `ndf-numpy-reader` (`tools/`). `outputs-cast` merges on review
+alone. **No task is `changes-results`:** the determinism hashes of
 `crates/solver/determinism.txt` cover the interior cells and the diagnostics file's bytes, and
 neither changes (ADR-20261217-0001, Enforcement). No task owns `determinism.txt`; a PR that
 changes it has a bug.
@@ -141,7 +139,9 @@ The writer and reader of ADR-20261217-0003, in `crates/ndf/src`, tested in
   section), committed under `crates/ndf/tests/fixtures/`, and the test
   `the_committed_fixture_is_what_ndf_writes`, which writes it again and compares it byte for
   byte. The fixture's `[build]` fields are fixed values that the test passes in, so it does not
-  change with every commit.
+  change with every commit. `.github/CODEOWNERS` gains `/crates/ndf/tests/fixtures/ @cxkoda`,
+  so that regenerating the fixture to match new output needs the code owner
+  (ADR-20261217-0003, Enforcement).
 
 The acceptance tests are those of ADR-20261217-0003's Enforcement and of points 3, 5, 6 and 7
 of ADR-20261217-0001 that need no solver.

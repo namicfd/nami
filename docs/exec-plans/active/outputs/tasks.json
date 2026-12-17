@@ -38,7 +38,8 @@
         "crates/ndf/src",
         "crates/ndf/tests/container.rs",
         "crates/ndf/tests/fixture.rs",
-        "crates/ndf/tests/fixtures"
+        "crates/ndf/tests/fixtures",
+        ".github/CODEOWNERS"
       ],
       "acceptance": [
         "ndf::container::a_write_reads_back_bitwise_with_one_data_file",

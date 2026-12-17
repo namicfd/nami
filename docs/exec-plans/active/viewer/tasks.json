@@ -19,45 +19,7 @@
       "acceptance": [
         "viewer::headless::tests::an_empty_window_renders_at_the_window_size",
         "xtask::dylint::tests::the_lints_skip_only_taskui_and_viewer",
-        "xtask::crate_graph::no_app_depends_on_solver_or_kernels"
-      ],
-      "passes": false
-    },
-    {
-      "id": "float-crate",
-      "title": "The crate float: kernels::math and kernels::reduce move into it unchanged, kernels re-exports them, and tidy and clippy point at it",
-      "depends_on": [
-        "ndf-crate",
-        "tier-tag"
-      ],
-      "owner_paths": [
-        "crates/float",
-        "crates/kernels/src/math.rs",
-        "crates/kernels/src/reduce.rs",
-        "crates/kernels/src/lib.rs",
-        "crates/kernels/Cargo.toml",
-        "crates/kernels/BUILD.bazel",
-        "Cargo.lock",
-        "MODULE.bazel",
-        "MODULE.bazel.lock",
-        "clippy.toml",
-        "AGENTS.md",
-        "xtask/src/tidy.rs",
-        "xtask/src/tidy/registry.rs",
-        "xtask/src/tidy/tokens.rs",
-        "xtask/src/tidy/rust_source.rs",
-        "xtask/fixtures/tidy",
-        "xtask/tests/crate_graph.rs",
-        "xtask/tests/clippy_fixtures.rs",
-        "apps/viewer-core/Cargo.toml",
-        "apps/viewer-core/BUILD.bazel"
-      ],
-      "acceptance": [
-        "kernels::tests::math_and_reduce_are_floats_modules",
-        "xtask::crate_graph::float_depends_only_on_libm",
-        "xtask::crate_graph::kernels_depends_only_on_base_float_and_libm",
-        "xtask::tidy::registry::tests::direct_libm_allows_only_the_float_math_file",
-        "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture"
+        "xtask::crate_graph::no_app_depends_on_solver"
       ],
       "passes": false
     },
@@ -146,8 +108,7 @@
       "title": "Runs, outputs and profile requests: list finished outputs, poll for new ones, answer a profile by a map over blocks and a concatenation",
       "depends_on": [
         "viewer-scaffold",
-        "ndf-container",
-        "float-crate"
+        "ndf-container"
       ],
       "owner_paths": [
         "apps/viewer-core/src/run.rs",
@@ -213,10 +174,12 @@
         "viewer_core::producer::tests::advection_accepts_a_definition_it_covers",
         "viewer_core::producer::tests::an_unknown_parameter_is_refused_by_name",
         "viewer_core::producer::tests::an_unknown_parameter_value_is_refused",
+        "viewer_core::producer::tests::a_domain_other_than_the_unit_interval_is_refused",
         "viewer_core::producer::tests::a_cell_count_outside_the_limits_is_refused_naming_the_limit",
         "viewer_core::producer::tests::the_problems_name_alone_selects_nothing",
         "viewer_core::producer::tests::advection_averages_equal_references_bitwise",
-        "viewer_core::producer::tests::a_shift_past_one_period_is_reduced_before_the_call"
+        "viewer_core::producer::tests::a_shift_past_one_period_is_reduced_before_the_call",
+        "viewer_core::producer::tests::a_negative_speed_matches_references_averages"
       ],
       "passes": false
     },
@@ -225,8 +188,7 @@
       "title": "Differences against a producer or another run, with L1, L2 and L-infinity norms, only at times both sides have",
       "depends_on": [
         "profile-view",
-        "producer-advection",
-        "float-crate"
+        "producer-advection"
       ],
       "owner_paths": [
         "apps/viewer-core/src/compare.rs",
@@ -252,9 +214,11 @@
         "apps/viewer-core/src/convergence.rs",
         "apps/viewer-core/src/axes.rs",
         "apps/viewer/src",
-        "apps/viewer/tests"
+        "apps/viewer/tests",
+        "crates/kernels/src/math.rs"
       ],
       "acceptance": [
+        "kernels::math::tests::log_is_libms_log_bitwise",
         "viewer_core::convergence::tests::the_fitted_order_of_exact_power_laws_is_their_exponent",
         "viewer_core::convergence::tests::fewer_than_two_resolutions_are_refused",
         "viewer_core::convergence::tests::runs_of_different_problems_are_refused",
