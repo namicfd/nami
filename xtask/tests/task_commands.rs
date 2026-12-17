@@ -1348,7 +1348,7 @@ fn a_claim_does_not_stack_on_a_conflicted_merge() {
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
-/// The commits of a clone where `a` is claimed and `main` has moved past a's tip.
+/// The commits of a clone where `a` is claimed and `main` has moved on beside a's tip.
 struct Diverged {
     /// The claimed tip of `a`, which `main` does not hold.
     tip: String,
@@ -1372,7 +1372,7 @@ fn diverge(clone: &Path) -> Diverged {
     let _: String = git(clone, &["fetch", "--quiet", "origin"]);
     let read = |name: &str| git(clone, &["rev-parse", name]).trim().to_owned();
     let (tip, main, before) = (read("task/a"), read("origin/main"), read("origin/main^"));
-    assert_ne!(tip, main, "main has moved past a's tip");
+    assert_ne!(tip, main, "main has moved on beside a's tip");
     let output = git(clone, &["merge-tree", "--write-tree", "--no-messages", &tip, &main]);
     let merged = output.lines().next().unwrap_or_default().trim().to_owned();
     assert_eq!(merged.len(), 40, "a clean merge-tree prints its tree: {output}");
@@ -1408,7 +1408,7 @@ fn a_claim_does_not_stack_on_an_octopus_merge() {
     let octopus = write_commit(&root, &clone, &diverged.merged, &parents);
     let _: String = git(&clone, &["switch", "--quiet", "--detach", &octopus]);
     let refused = run(&clone, &["claim", "b"]).expect_err("an octopus merge is other work");
-    assert!(refused.contains("1 commit(s) that are neither on"), "{refused}");
+    assert!(refused.contains("has 1 commit(s) that are neither on"), "{refused}");
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
@@ -1424,7 +1424,7 @@ fn a_claim_does_not_stack_on_a_merge_of_one_parent_twice() {
     let twice = write_commit(&root, &clone, tree.trim(), &parents);
     let _: String = git(&clone, &["switch", "--quiet", "--detach", &twice]);
     let refused = run(&clone, &["claim", "b"]).expect_err("the same parent twice is other work");
-    assert!(refused.contains("1 commit(s) that are neither on"), "{refused}");
+    assert!(refused.contains("has 1 commit(s) that are neither on"), "{refused}");
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
@@ -1444,7 +1444,7 @@ fn a_claim_does_not_stack_on_a_clean_merge_of_a_refused_merge() {
     let outer = write_commit(&root, &clone, &diverged.merged, &outer_parents);
     let _: String = git(&clone, &["switch", "--quiet", "--detach", &outer]);
     let refused = run(&clone, &["claim", "b"]).expect_err("the outer merge's parent is refused");
-    assert!(refused.contains("2 commit(s) that are neither on"), "{refused}");
+    assert!(refused.contains("has 2 commit(s) that are neither on"), "{refused}");
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
