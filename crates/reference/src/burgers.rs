@@ -54,7 +54,7 @@ use crate::checks::invariants::sum_compensated;
 use crate::checks::{Case, Check, run as run_to_end};
 use crate::contract::{
     Axis, BurgersProblem, BurgersScheme, Courant, Initial, Limiter, Method, Properties,
-    SspRungeKutta,
+    SspRungeKutta, System,
 };
 use crate::thresholds::{
     BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3, BURGERS_MOVED_CORRECTLY_RATIO,
@@ -121,27 +121,21 @@ impl RiemannProblem {
     /// The states `u_A` on [0, ½) and `u_B` on [½, 1).
     #[must_use]
     pub fn states(self) -> (f64, f64) {
-        let states: (f64, f64) = match self {
+        match self {
             Self::One => (2.0, 1.0),
             Self::Two => (-1.0, 1.0),
             Self::Three => (2.0, -1.0),
-        };
-        assert!(states.0 > 0.0 || states.1 > 0.0, "every problem moves");
-        assert!((states.0 - states.1).abs() > 0.0, "the two states differ");
-        states
+        }
     }
 
     /// The problem's number in the plan.
     #[must_use]
     pub fn number(self) -> u8 {
-        let number = match self {
+        match self {
             Self::One => 1,
             Self::Two => 2,
             Self::Three => 3,
-        };
-        assert!(number >= 1, "the problems count from 1");
-        assert!(number <= 3, "three problems");
-        number
+        }
     }
 }
 
@@ -325,6 +319,9 @@ pub fn cases() -> Box<[Case]> {
     for case in &cases {
         let named = cases.iter().filter(|other| other.label() == case.label()).count();
         assert_eq!(named, 1, "the label {} names one case, as its ERROR lines do", case.label());
+        let cells: Vec<u32> =
+            case.initials().iter().map(|initial| initial.cells().value()).collect();
+        assert_eq!(cells, RESOLUTIONS, "{} runs at N = 32, 64 and 128", case.label());
     }
     cases
 }
@@ -413,16 +410,15 @@ impl fmt::Display for BurgersFailure {
 #[must_use]
 pub fn exact_checks(properties: &Properties, solver: RiemannSolver) -> [BurgersCheck; 5] {
     let (formal_order, method) = (properties.formal_order, properties.method);
+    assert_eq!(properties.system, System::Burgers, "the properties are of Burgers' equation");
     assert!(formal_order >= 1, "a consistent scheme is at least first order");
-    let checks = [
+    [
         BurgersCheck::MovedCorrectly,
         BurgersCheck::ShockPosition,
         BurgersCheck::TransonicRarefaction,
         BurgersCheck::Order { formal_order, method },
         BurgersCheck::ErrorCeiling { formal_order, method, solver },
-    ];
-    assert!(checks.is_sorted(), "the checks are listed in their order");
-    checks
+    ]
 }
 
 /// Runs every check of [`exact_checks`] on the scheme `S`, and returns the failures, at most one
@@ -473,6 +469,7 @@ pub fn run_exact_check<S: BurgersScheme>(check: BurgersCheck) -> Result<(), Burg
     };
     if let Err(failure) = &outcome {
         assert_eq!(failure.check, check, "a check fails as itself");
+        assert!(!failure.message.contains('\n'), "a failure is one line: {failure}");
     }
     outcome
 }
@@ -948,6 +945,7 @@ pub fn error_ceiling_on_averages(
     averages: &[f64],
 ) -> Result<(), BurgersFailure> {
     let (formal_order, method) = (properties.formal_order, properties.method);
+    assert_eq!(properties.system, System::Burgers, "the properties are of Burgers' equation");
     assert!(formal_order >= 1, "a consistent scheme is at least first order");
     let check = BurgersCheck::ErrorCeiling { formal_order, method, solver };
     let verdict = error_ceiling_verdict(check, run, averages);

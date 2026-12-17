@@ -607,8 +607,8 @@ pub const BURGERS_EXACT_AVERAGE_ROUNDING: f64 = 64.0;
 ///
 /// The scheme's U is the largest average of the step, not of u₀: smooth Burgers keeps max |u|
 /// until it breaks, and the averages' maximum falls below it by O(Δx) under the scheme's
-/// dissipation, about 0.8 Δx by t = ¼. That moves β by 0.4 to 0.7 % at N = 32, and the error
-/// only at O(Δx²). Small-t forms such as t ‖(β u₀′)′‖₁ = 0.598 are 5 % low at t = ¼, so the
+/// dissipation, about 0.8 Δx by t = ¼. That moves β by about 0.7 to 1.4 % at N = 32, and the
+/// error only at O(Δx²). Small-t forms such as t ‖(β u₀′)′‖₁ = 0.598 are 5 % low at t = ¼, so the
 /// logarithm stays. G is periodic with one maximum, 0.126 578 042 943 at ξ = 0.227 772 695 796, and
 /// one minimum, −0.188 641 001 645 at ξ = 0.777 562 508 632, so `TV_ξ`(G) = 2 (max G − min G) =
 /// 0.630 438 089 176. The value is that rounded to nine decimals; the test recomputes it with a
@@ -681,12 +681,11 @@ pub const BURGERS_SHOCK_POSITION_TOLERANCE: f64 = 0.5;
 ///
 /// The unopened jump keeps `u_L` left of the wave's origin and `u_R` right of it: Roe's flux
 /// without an entropy fix (FVM §12.3) holds an initial jump from −1 to 1 there exactly, since
-/// f(−1) = f(1): ratio 1
-/// on problem 2. On problem 3, from −1 to 2, it keeps the sonic part from −1 to 1 as that
-/// stationary expansion shock and opens only the fan from 1 to 2 over [t, 2t]. That leaves a
-/// distance of t/2 + t/2 = t against the unopened jump's t/2 + 2t, a ratio of 0.4 to leading
-/// order, and its control measures 0.36 to 0.40. A scheme whose fan opens is within a few cells
-/// of the exact fan: `reference`'s controls measure at most 0.19 (Godunov on problem 2 at
+/// f(−1) = f(1): ratio 1 on problem 2. On problem 3, from −1 to 2, it keeps the sonic part from −1
+/// to 1 as that stationary expansion shock and opens only the fan from 1 to 2 over [t, 2t]. That
+/// leaves a distance of t/2 + t/2 = t against the unopened jump's t/2 + 2t, a ratio of 0.4 to
+/// leading order, and its control measures 0.36 to 0.40. A scheme whose fan opens is within a few
+/// cells of the exact fan: `reference`'s controls measure at most 0.19 (Godunov on problem 2 at
 /// N = 32), and PLM at most 0.10. ¼ separates the two.
 pub const BURGERS_TRANSONIC_RATIO: f64 = 0.25;
 

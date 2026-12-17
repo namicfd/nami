@@ -25,9 +25,10 @@ use base::index::CellCount;
 
 use crate::checks::invariants::sum_compensated;
 
-/// The most bisection steps of a foot (AGENTS.md, non-negotiable 1): the bracket starts at most
-/// t |b| ≤ 2⁻² wide and halves per step, so it reaches [`FOOT_WIDTH`] = 2⁻⁵⁰ within 48 steps;
-/// 64 leaves room.
+/// The most bisection steps of a foot (AGENTS.md, non-negotiable 1): the bracket starts t |b|
+/// wide, 2⁻³ on the runs (t = ¼, |b| = ½) and at most 2⁻² for every profile the tests average
+/// (|b| ≤ ¾), and halves per step, so it reaches [`FOOT_WIDTH`] = 2⁻⁵⁰ within 47 steps on the
+/// runs and 48 in all; 64 leaves room.
 pub(crate) const FOOT_ITERATIONS: u32 = 64;
 
 /// The width of the bracket at which a foot has converged: 2⁻⁵⁰, four ulps of a foot of

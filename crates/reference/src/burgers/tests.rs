@@ -367,9 +367,26 @@ fn a_flux_of_u_squared_fails_the_shock_position() {
     assert_eq!(half, Ok(()), "the flux of ½ u² places the shocks");
 }
 
+// Goal: the three Riemann problems are the plan's, in its order (The references, Problems):
+// problem k is the k-th of `RiemannProblem::ALL`, with the plan's states `u_A` and `u_B`, which
+// differ, so that the periodic run moves: of its two jumps, the one with `u_L` < `u_R` opens a
+// fan. Method: compare each problem's number and states with the plan's, bitwise.
+#[test]
+fn the_riemann_problems_are_the_plans_in_order() {
+    let plan = [(2.0_f64, 1.0_f64), (-1.0, 1.0), (2.0, -1.0)];
+    for ((expected, problem), (u_a, u_b)) in (1_u8..).zip(RiemannProblem::ALL).zip(plan) {
+        assert_eq!(problem.number(), expected, "{problem:?} is problem {expected}");
+        let (left, right) = problem.states();
+        assert_eq!(left.to_bits(), u_a.to_bits(), "u_A of problem {expected} is {u_a}");
+        assert_eq!(right.to_bits(), u_b.to_bits(), "u_B of problem {expected} is {u_b}");
+        assert!((left - right).abs() > 0.0, "the two states of problem {expected} differ");
+    }
+}
+
 // Goal: the transonic check catches an entropy violation (decision 3). Method: donor cell with
-// Roe's flux and no entropy fix keeps problem 2's jump from −1 to 1 in place and moves problem
-// 3's as a shock, on every N.
+// Roe's flux and no entropy fix keeps problem 2's jump from −1 to 1 in place, and keeps the part
+// from −1 to 1 of problem 3's transonic jump in place as a stationary expansion shock, opening
+// only the fan from 1 to 2, on every N.
 #[test]
 fn roe_without_an_entropy_fix_fails_the_transonic_rarefaction() {
     let transonic = [RiemannProblem::Two, RiemannProblem::Three];

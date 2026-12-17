@@ -124,7 +124,7 @@ fn minmod(values: &[f64]) -> f64 {
 ///
 /// Every slope is symmetric in Δ⁻ and Δ⁺, bit for bit, as the mirror check needs, so swapping
 /// `behind` and `ahead` gives the same result (`the_slopes_are_symmetric_odd_and_limited`).
-pub(crate) fn slope<L: Slope>(behind: f64, ahead: f64) -> f64 {
+fn slope<L: Slope>(behind: f64, ahead: f64) -> f64 {
     assert!(behind.is_finite(), "the difference behind, {behind}, is finite");
     assert!(ahead.is_finite(), "the difference ahead, {ahead}, is finite");
     let sigma = match L::LIMITER {
