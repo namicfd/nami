@@ -562,7 +562,7 @@ A pull request that changes tests on purpose fails `test integrity`, and its log
 
 ## 14. The bare-metal build
 
-`bare metal`, a job of `.github/workflows/ci.yml`, builds `base` and `kernels` for `x86_64-unknown-none`, a target with no `std`, on every pull request, merge group and push to `main`: a dependency or a `cfg` that pulls in `std` fails it, whatever the crates' `no_std` attribute says (ADR-0003). `just bare-metal` runs the same build locally.
+`bare metal`, a job of `.github/workflows/ci.yml`, builds `base` and `kernels` for `x86_64-unknown-none`, a target with no `std`, on every pull request, merge group and push to `main` that takes the gate's cargo path: a dependency or a `cfg` that pulls in `std` fails it, whatever the crates' `no_std` attribute says (ADR-0003). `just bare-metal` runs the same build locally. While `NAMI_BAZEL_RUNNER` is set, the job is skipped where `gate (checks)` is, and `gate (bazel)` builds the two crates for the target instead (`//bazel:bare_metal`, in `bazel/check-full.sh`'s `check` part); a skipped required check counts as passed.
 
 ### Set it up, once the pull request that adds the job has merged
 

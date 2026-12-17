@@ -634,16 +634,44 @@ fn post_merge_runs_miri_with_several_seeds() {
     assert!(!filtered, "no test filter and no `--skip`: {:?}", job.lines);
 }
 
-// Goal: `ci` builds `base` and `kernels` for `x86_64-unknown-none`, a target with no `std`, on
-// every event, with the commands that `just bare-metal` runs: add the target, then build
-// (ADR-0003). rust-toolchain.toml does not list the target, so that no other checkout downloads
-// it. No step may fail or be skipped while the job passes.
+/// The job-level `if:` of `bare metal`, the cargo path's of the gate's jobs (ADR-20261204-1907,
+/// ADR-20261205-0356): it runs unless `gate (bazel)` runs, or a push to `main` runs neither.
+const BARE_METAL_IF: &str = "${{ vars.NAMI_BAZEL_RUNNER == '' \
+                             || (github.event_name != 'pull_request' \
+                             && github.event_name != 'merge_group' \
+                             && github.event_name != 'push') \
+                             || github.event.pull_request.head.repo.fork == true }}";
+
+// Goal: `ci` builds `base` and `kernels` for `x86_64-unknown-none`, a target with no `std`
+// (ADR-0003). On the gate's cargo path the job `bare metal` runs the commands that `just
+// bare-metal` runs: add the target, then build. rust-toolchain.toml does not list the target,
+// so that no other checkout downloads it. On the Bazel path the job has the cargo path's `if:`,
+// so it is skipped exactly when `gate (bazel)` runs, and `bazel/check-full.sh` names
+// //bazel:bare_metal, which builds the two crates for the target, in its `check` part
+// (ADR-20261205-1214, point 1). No step may fail or be skipped while the job runs.
 #[test]
 fn ci_gate_builds_the_no_std_crates_for_bare_metal() {
     let add = "rustup target add x86_64-unknown-none";
     let build = "cargo build --locked -p base -p kernels --target x86_64-unknown-none";
     let job = job_named(&read(".github/workflows/ci.yml"), "bare metal");
-    assert_unconditional(&job, &["continue-on-error", "if", "shell"]);
+    assert_unconditional(&job, &["continue-on-error", "shell"]);
+    let conditions: Vec<&usize> = job
+        .lines
+        .iter()
+        .zip(&job.indents)
+        .filter_map(|(line, indent)| if_key(line).map(|_| indent))
+        .collect();
+    assert_eq!(conditions, [&4], "the job's own `if:`, and none on a step: {:?}", job.lines);
+    assert_eq!(job.value("if"), Some(BARE_METAL_IF), "the cargo path's `if:`");
+    let script = read("bazel/check-full.sh");
+    let part = "run check \"check and deny\" test //... //bazel:bare_metal --config=check \"$@\"";
+    assert!(script.lines().any(|line| line == part), "the Bazel path builds //bazel:bare_metal");
+    let libraries = "    libraries = [\"//crates/base\", \"//crates/kernels\"],";
+    let target = read("bazel/BUILD.bazel");
+    let declared =
+        target.split_once("\nbare_metal(\n    name = \"bare_metal\",\n").map(|(_, rest)| rest);
+    let first = declared.and_then(|rest| rest.lines().next());
+    assert_eq!(first, Some(libraries), "//bazel:bare_metal builds `base` and `kernels`");
     let added = job.position(add);
     let built = job.position(&format!("run: {build}"));
     assert!(added < built, "the target is added before the build: {:?}", job.lines);
