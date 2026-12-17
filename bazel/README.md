@@ -103,7 +103,8 @@ crate_universe:
 
 Each test is an `sh_test` that runs its compiled test through `bazel/crate_test.sh`, which gives
 it an empty `PATH`, or the base's for a doc test, whose runner needs `env` and `ln`
-(ADR-20261206-1406). The compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
+(ADR-20261206-1406), and a fresh, empty `TMPDIR` below `TEST_TMPDIR` in place of the client's,
+which Bazel sets outside the test's key (ADR-20261217-0423). The compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
 `--test_tag_filters` leaves out, so `bazel test` never runs one on its own; doc tests' are
 `manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
 rustfmt and dylint aspects check the test code.

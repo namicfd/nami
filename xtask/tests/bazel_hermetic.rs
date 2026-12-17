@@ -12,7 +12,8 @@
 //!   file, when a cargo configuration lies above it;
 //! - `TMPDIR` is a symbolic link to a directory, as on macOS, so that a test that compares a path
 //!   with the same path resolved fails before the merge;
-//! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base;
+//! - `crate_test.sh` gives a crate's test an empty `PATH`, and a doc test the base, and both a
+//!   fresh, empty `TMPDIR` below `$TEST_TMPDIR` in place of the caller's;
 //! - tidy's `host-program` rule lets a test name by its path exactly the programs that
 //!   `HERMETIC_BASE` gives for both systems, read as text;
 //! - on Linux, the build and a test that links get the pinned C toolchain, and no C toolchain of
@@ -117,10 +118,18 @@ cp -a "$PWD" "$TEST_TMPDIR/seen"
 echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
 "#;
 
-/// The fake crate test, for an empty `PATH`: only bash's builtins.
+/// The fake crate test, for an empty `PATH`: only bash's builtins. It records its `PATH`, where
+/// `sed` resolves, its `TMPDIR`, and whether that is an empty directory.
 #[cfg(target_os = "linux")]
 const FAKE_CRATE_TEST: &str = r#"
 printf 'PATH=%s\nprogram:sed=%s\n' "$PATH" "$(command -v sed)" > "$TEST_TMPDIR/record"
+printf 'TMPDIR=%s\n' "${TMPDIR-}" >> "$TEST_TMPDIR/record"
+shopt -s dotglob
+entries=("${TMPDIR-}"/*)
+printf 'tmpdir-is-directory=%s\n' "$([[ -d "${TMPDIR-}" ]] && echo yes || echo no)" \
+  >> "$TEST_TMPDIR/record"
+printf 'tmpdir-entries=%s\n' "$([[ -e "${entries[0]}" ]] && echo some || echo none)" \
+  >> "$TEST_TMPDIR/record"
 "#;
 
 /// The fake test binary, the fake xtask binary and the fake crate test, relative to the
@@ -452,6 +461,31 @@ fn crate_tests_get_an_empty_path_and_doc_tests_the_base() {
         assert_eq!(record.value("PATH"), Some(expected.as_str()), "the {mode} PATH");
         let found = record.program("sed");
         assert_eq!(!found.is_empty(), sed, "sed is found only on the base's PATH: {found:?}");
+    }
+    fake.remove();
+}
+
+// Goal: a crate's test, and a doc test's runner, get a fresh, empty `TMPDIR` below
+// `$TEST_TMPDIR` in place of the one Bazel gives them, the client's, which no key holds
+// (ADR-20261216-2101, ADR-20261217-0423): a client's `TMPDIR` does not reach the test.
+#[test]
+#[cfg(target_os = "linux")]
+fn crate_tests_get_a_fresh_tmpdir_below_test_tmpdir() {
+    let fake = Fake::new("crate-tmpdir");
+    let host_tmpdir = fake.scratch.join("host-tmp");
+    fs::create_dir_all(&host_tmpdir).expect("the scratch directory is writable");
+    write(&host_tmpdir.join("host-file"), "the host's\n", 0o644);
+    for mode in ["empty", "base"] {
+        let arguments = ["--path", mode, "--", CRATE_TEST].iter().map(OsString::from).collect();
+        let mut test = fake.call("crate_test.sh", mode, arguments);
+        test.environment.push(("TMPDIR", host_tmpdir.as_os_str().to_owned()));
+        let _output = fake.run_ok(&test);
+        let record = Record::read(&test.test_tmpdir);
+        let tmpdir = test.test_tmpdir.join("tmp");
+        let expected = tmpdir.to_string_lossy();
+        assert_eq!(record.value("TMPDIR"), Some(expected.as_ref()), "the {mode} TMPDIR");
+        assert_eq!(record.value("tmpdir-is-directory"), Some("yes"), "{mode}: it is a directory");
+        assert_eq!(record.value("tmpdir-entries"), Some("none"), "{mode}: it starts empty");
     }
     fake.remove();
 }
