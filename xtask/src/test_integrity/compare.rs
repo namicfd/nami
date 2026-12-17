@@ -8,9 +8,10 @@
 //!   `should_panic`s, and whether its body catches panics. A moved assertion passes, a removed or
 //!   changed one does not, and additions are free (ADR-20261217-1031);
 //! - a float literal of the base's test missing from the head's (changed or removed), but one in
-//!   the condition arguments of an assertion that moved to another test (ADR-20261217-1031), and a
-//!   changed or removed constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between
-//!   underscores, wherever it stands in the name;
+//!   the condition arguments of an assertion that moved to another test, where the head's test
+//!   holds no assertion that the base's lacks (ADR-20261217-1031), and a changed or removed
+//!   constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between underscores, wherever
+//!   it stands in the name;
 //! - an `ignore` or `should_panic` whose predicate a test of the base did not have (the bare
 //!   attribute's predicate is empty; ADR-20261202-1021, points 1 and 3). A new test may carry
 //!   either, except the Miri skip (ADR-20261205-1811);

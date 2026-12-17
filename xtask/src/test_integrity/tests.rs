@@ -72,7 +72,7 @@ fn tests(body: &str) -> String {
 }
 
 // Goal: a test of the base that the head lacks, removed or renamed, and a file under `tests/`
-// that the head lacks need the label; fewer assertions in a kept test do too.
+// that the head lacks need the label; a removed assertion does too.
 #[test]
 fn removed_test_fails() {
     let two = tests("#[test]\nfn a() { assert!(x()); }\n#[test]\nfn b() {}");

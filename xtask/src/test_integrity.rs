@@ -36,11 +36,15 @@
 //!   `assert_ne!` and their `debug_` forms, and of any other assertion macro every argument before
 //!   the first lone string literal after the first argument, named ones such as `epsilon = ..`
 //!   included. A `<` that the splitting at commas takes for an opener of generic arguments, such as
-//!   after `as` or a punctuation mark, keeps the message in the match (ADR-20261217-1031);
+//!   after `as` or a punctuation mark, keeps the message in the match, and such a macro whose
+//!   condition is itself a lone string literal, as in a hypothetical `assert_contains!(text,
+//!   "needle")`, loses that condition from the match (ADR-20261217-1031);
 //! - an assertion is matched by its tokens, not by what it checks or whether it runs: it may move
 //!   to any test of its package that runs under the same conditions or fewer, such as into a branch
-//!   that never runs or after an early `return`, its test's other statements may change around it,
-//!   and the assertions of the helpers that a test calls are not matched (ADR-20261217-1031);
+//!   that never runs, after an early `return`, into a closure that is never called or a nested `fn`
+//!   item, or into a `#[test]` of a walked file that never runs as a test, such as one under
+//!   `lints/ui/` or `examples/`; its test's other statements may change around it, and the
+//!   assertions of the helpers that a test calls are not matched (ADR-20261217-1031);
 //! - copies of one assertion that move between tests under different conditions may be reported
 //!   though a match exists, since the match is greedy ([`compare`]); that fails towards the label;
 //! - Cargo's `test = false`, `harness = false`, `autotests = false` and a test target's

@@ -2,7 +2,8 @@
 
 - Date: 2026-12-17
 - Deciders: maintainer
-- Amends: ADR-0033 (point 7), ADR-20261202-1021 (point 4) and ADR-20261205-1811 (point 3)
+- Amends: ADR-0033 (point 7), ADR-20261202-1021 (point 4), ADR-20261202-2046 (point 6) and
+  ADR-20261205-1811 (point 3)
 - Summary: `cargo xtask test-integrity` no longer counts assertions per test. Each assertion of
   the base's tests, normalised to its macro's name and condition arguments, the message left
   out, must still appear in the head's tests of the same package, as a multiset, among tests
