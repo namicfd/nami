@@ -325,8 +325,10 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
 - **The viewer.** `viewer-scaffold` (plan `viewer`, ADR-20261217-0002, point 4) adds `viewer`
   to the skip list in `xtask/src/dylint.rs`, which this task also owns, so this task waits for
   it. When the port runs, it ends that skip too and fixes the lints' firings in `apps/viewer`
-  (dylint already covers `viewer-core`). The plan change that starts the port adds that path
-  and orders the port after the viewer task that then owns it.
+  (`cargo xtask dylint` already covers `viewer-core`, and `viewer-scaffold` narrows the Bazel
+  scripts' `-//apps/...` so that they cover it too). The port also ends `bazel/check.sh`'s and
+  `bazel/check-full.sh`'s exclusion of the two apps. The plan change that starts the port adds
+  those paths and orders the port after the viewer task that then owns `apps/viewer`.
 - If the lints cannot keep a report on any nightly that builds gpui, release the task and say
   why on #309: dropping a report needs the maintainer's decision there. Until then dylint keeps
   skipping `taskui`, as the scaffold's ADR says.

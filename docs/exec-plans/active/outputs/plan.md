@@ -88,6 +88,10 @@ configuration and every `.ndf` index are read by one parser.
 - A lenient reader, which the index needs, reads the same document and ignores the keys it does
   not ask for (ADR-20261217-0001, point 6). `unknown_keys_are_kept_for_a_lenient_reader` tests
   that the document holds them.
+- The parser's own tests: the subset parses (`parses_the_toml_subset`), keys come back in file
+  order with their lines, and a value outside the subset (an array, a quoted key, a multi-line
+  string) is an error that names its line. The schema's tests, a wrong type among them, stay in
+  `solver::config` (`m0-config`'s acceptance tests).
 - `crates/ndf/Cargo.toml`, `crates/ndf/BUILD.bazel`, `Cargo.lock`, and `MODULE.bazel`'s
   `WORKSPACE_MANIFESTS` (and its lock) gain the crate. `solver` gains `ndf` as a dependency, and
   so does `apps/viewer-core` (manifest and BUILD file), which ADR-20261217-0002, point 1, allows.
@@ -108,7 +112,8 @@ The writer and reader of ADR-20261217-0003, in `crates/ndf/src`, tested in
   `[problem.parameters]` (keys and values as the configuration spells them), `[mesh]`,
   `[variable.<name>]`, `[blocks]`, `[files]`, `[build]` and `[requires]`. Writing it
   formats it in the subset; reading it uses `ndf::toml` leniently. An empty `[requires]` is
-  never written.
+  never written. `[output]` carries a kind's own parameters (such as a cast's `precision`) as
+  keys and values that the writer is given, so that a new kind needs no change to `ndf`.
 - **`blocks`:** the magic `NDFBLOCK` and the 32-byte records of point 3, little-endian: the
   Morton key (`u64`, whose 5-bit level field holds the level, ADR-0038), the data file (`u64`),
   the offset and the length. Records are read with `record_bytes` as the stride, so bytes after
@@ -167,8 +172,9 @@ PR.
   constants today, become keys `advection.pulse_start` and `advection.pulse_end`, so that a
   producer can rebuild the exact solution; every configuration spells them out.
 - **Checkpoints.** Each output time is `<run>/<name>/NNNNNN.ndf/`, six digits, the output's own
-  counter from 0. Init refuses a run whose end time and interval would write more than 999,999
-  times of one output, naming the interval to raise (point 2). The data are interior cells
+  counter from 0. Init refuses a run whose end time and interval would write one output more
+  than a million times, that is, a run whose counter would pass 999999, naming the interval to
+  raise; it accepts a run whose last number is 999999 (point 2). The data are interior cells
   only; `configuration.toml` is `Config::to_toml`'s text.
 - **Restart** reads a `.ndf` checkpoint: `restart <run>/<name>/NNNNNN.ndf`. It refuses another
   major version and compares builds as ADR-0041, point 7, says. It fills the ghost cells from
@@ -187,8 +193,6 @@ PR.
   hash does not trust the writer's own reader. It hashes the scalars file where it hashed the
   diagnostics file. The canonical configurations change to the new tables and keys. The hashes
   in `crates/solver/determinism.txt` stay as they are; CI's comparison proves it.
-- `docs/ARCHITECTURE.md` § 6.1 changes `restart <checkpoint>` to name the directory, if #938
-  has not already.
 
 Protected: `xtask/src/determinism.rs`. Not `changes-results`.
 
@@ -206,8 +210,10 @@ outputs comes with the first plan that needs one") and the kind `cast`.
   has no arrays: a comma-separated list), `precision` (`f32` or `f64`) and `time_interval`. The
   index records `kind = "cast"` and `precision`. A value beyond `f32`'s finite range fails the
   run with an error naming the variable, the cell and the fix, rather than writing an infinity.
-  A nonzero value below `f32`'s smallest magnitude becomes zero, as the cast does
-  (ADR-20261217-0001, point 1).
+  The cast itself rounds to nearest, as Rust's `f64` to `f32` conversion does: a value of
+  magnitude at most 2⁻¹⁵⁰, half of `f32`'s smallest subnormal, becomes zero, and larger
+  subnormals stay subnormal (ADR-20261217-0001, point 1). The code adds no flush and no floor
+  of its own.
 - A test problem in `crates/solver/tests/outputs.rs` adds its own kind, to prove the interface
   is open.
 
@@ -218,8 +224,9 @@ parser of the subset, checks what ADR-20261217-0003, point 7, checks, and return
 variables as arrays, with the block's level and position from its key and `[mesh]`.
 
 - Its own test reads the fixture that `ndf-container` commits under `crates/ndf/tests/fixtures/`
-  and checks every value against the numbers the Rust test wrote. It runs in `tools/`'s `uv`
-  environment, so that no nami test runs Python (ADR-0001).
+  and checks every value against the numbers the Rust test wrote. `tools/` does not exist
+  yet, so the task creates its `uv` environment in `tools/ndf` (a `pyproject.toml` and its
+  lock, numpy only), and the test runs there, so that no nami test runs Python (ADR-0001).
 - Its acceptance test is the Rust fixture test, which keeps the file the Python test reads
   fixed. **Open question for the maintainer:** whether a CI job runs the Python test, which
   needs Python on a runner. Until it is decided, the PR shows the Python test's output, and

@@ -21,7 +21,8 @@
       ],
       "acceptance": [
         "ndf::toml::tests::parses_the_toml_subset",
-        "ndf::toml::tests::a_wrong_type_names_the_line",
+        "ndf::toml::tests::keys_come_back_in_file_order_with_their_lines",
+        "ndf::toml::tests::a_value_outside_the_subset_names_the_line",
         "ndf::toml::tests::unknown_keys_are_kept_for_a_lenient_reader",
         "solver::config::tests::an_unknown_key_is_rejected",
         "xtask::crate_graph::ndf_depends_only_on_base"
@@ -55,6 +56,7 @@
         "ndf::container::another_major_version_is_refused",
         "ndf::container::a_face_centred_variable_has_one_more_value_along_its_axis",
         "ndf::container::block_keys_out_of_tree_order_are_refused",
+        "ndf::container::a_repeated_block_key_is_refused",
         "ndf::container::a_listing_shows_no_partial_or_old_directory",
         "ndf::container::a_write_over_an_existing_number_leaves_only_the_new_output",
         "ndf::container::a_write_over_a_left_partial_or_old_directory_leaves_only_the_new_output",
@@ -76,8 +78,7 @@
         "crates/solver/examples/advection.rs",
         "crates/solver/tests",
         "crates/ndf/src",
-        "xtask/src/determinism.rs",
-        "docs/ARCHITECTURE.md"
+        "xtask/src/determinism.rs"
       ],
       "acceptance": [
         "solver::config::tests::an_output_names_its_kind_and_interval",
@@ -86,7 +87,8 @@
         "solver::config::tests::an_output_name_outside_the_rule_is_refused",
         "solver::commands::run_writes_a_checkpoint_directory_per_output_time",
         "solver::commands::the_index_records_the_problem_name_and_exactly_the_marked_keys",
-        "solver::commands::init_refuses_a_millionth_time_of_one_output",
+        "solver::commands::init_accepts_a_run_whose_last_number_is_999999",
+        "solver::commands::init_refuses_a_run_whose_counter_would_pass_999999",
         "solver::commands::run_writes_scalars_lines_every_n_steps",
         "solver::restart::an_interrupted_run_matches_an_uninterrupted_one_bitwise_from_an_ndf_checkpoint",
         "solver::restart::a_restart_over_later_outputs_leaves_the_uninterrupted_runs_outputs_and_scalars",
@@ -109,7 +111,7 @@
       "acceptance": [
         "solver::outputs::a_cast_to_f32_writes_the_chosen_variables_in_f32",
         "solver::outputs::a_cast_of_a_value_beyond_f32_fails_naming_the_variable",
-        "solver::outputs::a_cast_to_f32_flushes_a_value_below_its_smallest_magnitude_to_zero",
+        "solver::outputs::a_cast_to_f32_rounds_a_value_at_most_2_pow_minus_150_to_zero_and_keeps_subnormals",
         "solver::outputs::a_cast_to_f64_is_bitwise_the_checkpoints_values",
         "solver::outputs::a_problems_own_output_kind_is_written_beside_the_built_in_ones"
       ],

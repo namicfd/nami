@@ -26,6 +26,11 @@ since advection has none; several workers.
 - **The apps-only tasks run beside M0b.** `viewer-scaffold` has no dependency. `plot-scene`,
   `heatmap`, `viewer-shell` and `scalars-view` need only it, so five tasks of this plan can be
   done before `rustdoc-gate`.
+- **Those five tasks keep their docs clean for `rustdoc-gate`,** whose `cargo doc --workspace`
+  with warnings denied, and whose `cross-ref` rule, will also cover `apps/viewer*`:
+  `rustdoc-gate` cannot own those paths while this line holds them. So every intra-doc link
+  resolves and every cited ADR or path exists. If `rustdoc-gate` still finds a firing there,
+  its PR files an issue that the viewer task then open fixes: a short, known gap.
 - **What reads outputs waits for `ndf-container`** (outputs plan), and so for `rustdoc-gate`:
   `run-model`, `producer-advection` and all that follows them. `reference-exact-public` is in
   `crates/` and waits for `rustdoc-gate` too, as does `convergence-view`, which adds a
@@ -95,16 +100,31 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   `script`, `snapshot`, `export`, `views` (with `profile`, `scalars`, `compare`, `convergence`,
   `spacetime`). Each module starts with its doc, which says what it will hold and which ADR
   point it implements.
-- **Headless render.** `viewer::headless` renders the empty window to PNG, as taskui does;
-  `an_empty_window_renders_at_the_window_size` checks the size and that the image is not one
-  colour.
+- **Headless render.** `viewer::headless` renders a window with a fixed label to PNG, as taskui
+  does; `a_fixed_label_renders_at_the_window_size` checks the size and that the image is not one
+  colour. taskui's `text_system() -> Arc<dyn PlatformTextSystem>` is excused from tidy's
+  `kernel-indirection` by a row of `INDIRECTION_EXCEPTIONS` for `apps/taskui/src/headless.rs`
+  alone. The viewer adds no row: it passes the platform's text system straight into
+  `HeadlessAppContext::with_platform`, so that no `dyn` is written in its source. If gpui's API
+  leaves no such way, a row needs a policy ADR amending ADR-20261204-1111 and an edit to
+  `xtask/src/tidy/rust_source.rs`, which `rustdoc-gate` owns: release the task and change the
+  plan, rather than step outside its owner paths.
 - **Bazel:** `bazel/cargo_package.bzl` gives `viewer`'s tests the lavapipe and fonts
   environment that it gives taskui's (today it tests `name != "taskui"`).
+- **cargo deny** covers the new apps on both gate paths (ADR-0001): `deny.toml`'s `exclude`
+  gains `viewer` and `viewer-core`, so that `deny_excludes_exactly_the_apps`
+  (`xtask/tests/workflows.rs`) holds; `xtask/BUILD.bazel` gives that test the apps' manifests
+  as data; the root `BUILD.bazel` checks both apps' manifests against `apps/deny.toml`, as
+  `deny_apps` does taskui's, with their `crate_sources` metadata from `MODULE.bazel`.
 - **dylint** skips `viewer` by name (ADR-20261217-0002, point 4): `SKIPPED` in
   `xtask/src/dylint.rs` gains it, and `the_lints_skip_only_taskui`, which pins the list and
   takes `viewer` as its linted app, is rewritten as `the_lints_skip_only_taskui_and_viewer`,
   whose planted workspace takes another app as the linted one. The rewrite needs the
-  `changes-tests` label (ADR-0033, point 7); the PR asks for it and says why.
+  `changes-tests` label (ADR-0033, point 7); the PR asks for it and says why. The Bazel path
+  leaves out every app today (`-//apps/...` in `bazel/check.sh` and `bazel/check-full.sh`),
+  so `viewer-core` would go unlinted there: both scripts narrow it to `-//apps/taskui/...
+  -//apps/viewer/...`, and their comments say so. Then dylint covers `viewer-core` on both
+  paths, as ADR-20261217-0002, point 1, relies on.
 - **macOS** (ADR-20261217-0004, Enforcement, point 7): `.github/workflows/taskui.yml` gains a
   `viewer (macos)` job beside `taskui (macos)`, and its `paths` widen to the crates the viewer
   builds from: `crates/ndf/**`, `crates/kernels/**`, `crates/reference/**` and
@@ -116,9 +136,12 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   `/apps/viewer-core/tests/golden/ @cxkoda` (ADR-20261217-0002, point 5).
 - **`xtask/tests/crate_graph.rs`** gains `no_app_depends_on_solver`, in the shape of
   `taskui_does_not_depend_on_xtask`: no app under `apps/` reaches `solver`, directly or through
-  another crate.
+  another crate. It passes today, so its twin `an_app_that_reaches_solver_is_found` checks the
+  same walk on planted metadata, as `an_app_that_reaches_xtask_is_found` backs the xtask check.
 
-Protected: everything but `apps/viewer*/src` and the BUILD files. List them in the PR.
+Protected: everything but `apps/viewer*/src` and the package BUILD files: the manifests,
+`Cargo.lock`, `MODULE.bazel` and its lock, `deny.toml`, the root `BUILD.bazel`, `bazel/`,
+`xtask/` and `.github/`. List them in the PR.
 
 ### plot-scene
 
@@ -189,16 +212,28 @@ Tests write outputs with `ndf`'s writer, with one block and with several, so the
 ### profile-view
 
 The profile view: a time slider over the output times, several runs overlaid, each drawn as
-steps, one legend entry per run. It adds the first golden PNG, per platform, with a tolerance,
-under `apps/viewer/tests/golden/`, so it waits for the code owner.
+steps, one legend entry per run. It adds the first golden PNG, per platform, with a tolerance.
+The comparison is the test binary `apps/viewer/tests/golden/main.rs`, the images and the
+tolerance sit beside it in that directory, and all of it is code-owned, so the task waits for
+the code owner.
 
 ### reference-exact-public
 
 Make `reference::advection::exact_cell_averages` and its types `Profile` and `Shape` public
 (point 3), with docs that state the function's limits: a cell count that is a power of two from
-4 to 2²⁰, and a shift of magnitude at most 1, not in (−1/(2N), 0). Nothing else in `reference`
-changes, and no threshold. The test `crates/reference/tests/public_api.rs` calls it from
-outside the crate, so it fails to compile while the function is private.
+4 to 2²⁰, and a shift of magnitude at most 1, not in (−1/(2N), 0).
+
+- `Profile`'s fields `shape` and `rotation` become public too, so that another crate can build
+  one, and `Shape`'s variants are public with it.
+- `Shape`'s doc says today that it "is private to `reference`: a scheme receives only cell
+  averages, so it cannot evaluate the exact solution". That stops being true, so the doc is
+  rewritten: the viewer's producers evaluate it (ADR-20261217-0004, point 3), and a scheme
+  still receives only cell averages, since neither `kernels` nor `solver`'s library depends on
+  `reference` (`solver` uses it only in its tests).
+- Nothing else in `reference` changes, and no threshold.
+
+The test `crates/reference/tests/public_api.rs` builds a `Profile` and calls the function from
+outside the crate, so it fails to compile while any of them is private.
 
 Protected: `crates/reference/`.
 
@@ -233,7 +268,8 @@ view shows the difference and its norms.
 
 Error against N over runs of one problem at several resolutions, each against its producer at a
 time all have, with the order fitted by least squares on log error against log N. The logarithm
-comes from `kernels::math`, which has only `sqrt` today: the task adds a `log` wrapper over
+comes from `kernels::math`, which has `sqrt`, `min` and `max` but no logarithm today: the task
+adds a `log` wrapper over
 `libm::log` there, with its test. Fewer than two resolutions, or runs of different problems,
 are refused. It adds logarithmic axes to `axes`, ticked at powers of ten.
 
@@ -264,8 +300,8 @@ Each phase is its own plan, written when V1 is done (ADR-20261217-0004, point 10
   sums cells), div B (always refused from `f32` faces), the MHD pressure's bound with F from
   the faces' mean magnitudes, a zero face counted as 2⁻¹²⁶, tested with a cell whose field
   reverses, a cell whose faces cancel in `f32`, and a cell with one zero face; field lines,
-  isosurfaces, CPU volume rendering. **Many workers wait for a policy ADR** on how workers talk (ADR-20261217-0004,
-  point 8; ADR-20261217-0002, point 6): ADR-0039's transport is a nami crate that no app may
+  isosurfaces, CPU volume rendering. **Many workers wait for a policy ADR** on how workers
+  talk (ADR-20261217-0004, point 8; ADR-20261217-0002, point 6): ADR-0039's transport is a nami crate that no app may
   depend on, and its rendezvous listens on a port. V4's plan gives its many-worker task a
   dependency on the task that brings that ADR, and its test that an answer other than a volume
   render is bitwise the same with one or several workers. Until then one server reads the whole
