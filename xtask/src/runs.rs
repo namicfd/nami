@@ -5,14 +5,14 @@
 //! re-run that replaced it, so a reader who scans them for a failure can see red on a green
 //! head, or green on a head whose newest run failed. This command asks for every check run on
 //! the commit (`commits/<sha>/check-runs?filter=all`), keeps the newest of each name per app
-//! (latest `started_at`, then the highest ID, which GitHub hands out in order), and prints one
-//! line per check and an `overall:` line:
+//! (the highest ID: GitHub numbers check runs in the order it creates them, so a re-run's is
+//! higher), and prints one line per check and an `overall:` line:
 //!
 //! ```text
 //! head 0123456789abcdef0123456789abcdef01234567
-//! gate                 completed  success    https://github.com/o/r/actions/runs/9/job/7
-//! ratchet              in_progress -         https://github.com/o/r/actions/runs/8/job/6
-//! overall: pending (gate success; lints (UI tests) not reported; ratchet in_progress)
+//! gate                     completed   success    https://github.com/o/r/actions/runs/9/job/7
+//! ratchet                  in_progress -          https://github.com/o/r/actions/runs/8/job/6
+//! overall: pending (gate success; lints (UI tests) not reported; ratchet in_progress; ...)
 //! ```
 //!
 //! The verdict reads only the required checks, [`REQUIRED`]: `green` when the newest run of each
@@ -29,8 +29,10 @@ use std::process::ExitCode;
 use crate::issue::github::{GitHubCli, optional_string, parse_lines, string_at};
 use crate::json::Value;
 
-/// The required checks of `main`'s ruleset (ADR-0022, ADR-20261203-0937).
-pub const REQUIRED: [&str; 3] = ["gate", "lints (UI tests)", "ratchet"];
+/// The required checks of `main`'s ruleset, as `docs/operations/github-setup.md` lists them
+/// (ADR-0022, ADR-0033 point 7, ADR-0003).
+pub const REQUIRED: [&str; 5] =
+    ["gate", "lints (UI tests)", "ratchet", "test integrity", "bare metal"];
 
 /// The app slug of GitHub Actions, the source that the ruleset requires the checks from.
 const ACTIONS: &str = "github-actions";
@@ -51,9 +53,6 @@ pub struct CheckRun {
     pub status: String,
     /// `success`, `failure`, `cancelled`, ...; `None` until it completes.
     pub conclusion: Option<String>,
-    /// When it started, as GitHub writes it (`2026-12-17T08:53:00Z`, which sorts by time);
-    /// empty while it is queued.
-    pub started_at: String,
     /// Its page, which names the workflow run and the job.
     pub url: String,
 }
@@ -98,7 +97,6 @@ pub fn check_run_from_json(value: &Value) -> Result<CheckRun, String> {
         app: string_at(value, &["app", "slug"])?,
         status: string_at(value, &["status"])?,
         conclusion: (!conclusion.is_empty()).then_some(conclusion),
-        started_at: optional_string(value, "started_at")?,
         url: optional_string(value, "html_url")?,
     };
     if run.name.is_empty() {
@@ -130,15 +128,13 @@ pub fn latest(runs: &[CheckRun]) -> Vec<CheckRun> {
     newest
 }
 
-/// True when `run` started after `kept`, or at the same time with a higher ID. A queued run,
-/// which has not started, is newer than any that has.
+/// True when GitHub created `run` after `kept`: its ID is higher. Start times are not
+/// compared, as a run that GitHub created later can start first.
 fn is_newer(run: &CheckRun, kept: &CheckRun) -> bool {
     assert_eq!((&run.name, &run.app), (&kept.name, &kept.app), "two runs of one check");
-    assert_ne!(run.identifier, kept.identifier, "two different runs");
-    let key = |check: &CheckRun| {
-        (check.started_at.is_empty(), check.started_at.clone(), check.identifier)
-    };
-    key(run) > key(kept)
+    assert!(run.identifier > 0, "check runs have IDs");
+    assert!(kept.identifier > 0, "check runs have IDs");
+    run.identifier > kept.identifier
 }
 
 /// The state of one required check among the newest runs: its conclusion, its status while it
@@ -315,8 +311,8 @@ pub fn run(arguments: &[&str]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::{
-        CheckRun, Request, Verdict, check_run_from_json, execute, latest, parse_request, report,
-        resolve_head, verdict,
+        CheckRun, REQUIRED, Request, Verdict, check_run_from_json, execute, latest, parse_request,
+        report, resolve_head, verdict,
     };
     use crate::issue::github::parse_lines;
 
@@ -362,17 +358,25 @@ mod tests {
         values.iter().map(|value| check_run_from_json(value).expect("a check run")).collect()
     }
 
-    /// A completed run of `name` with `conclusion`, started at `started_at`.
-    fn run(identifier: u64, name: &str, conclusion: Option<&str>, started_at: &str) -> CheckRun {
+    /// A run of `name`: completed with `conclusion`, or queued without one.
+    fn run(identifier: u64, name: &str, conclusion: Option<&str>) -> CheckRun {
         CheckRun {
             identifier,
             name: name.to_owned(),
             app: "github-actions".to_owned(),
             status: if conclusion.is_some() { "completed" } else { "queued" }.to_owned(),
             conclusion: conclusion.map(str::to_owned),
-            started_at: started_at.to_owned(),
             url: String::new(),
         }
+    }
+
+    /// Passing runs of every required check, with IDs from 1.
+    fn all_passing() -> Vec<CheckRun> {
+        let conclusions = ["success", "skipped", "success", "neutral", "success"];
+        (1..)
+            .zip(REQUIRED.iter().zip(conclusions))
+            .map(|(identifier, (name, conclusion))| run(identifier, name, Some(conclusion)))
+            .collect()
     }
 
     // Goal: the newest attempt of each check wins, whatever its conclusion, and an older
@@ -388,58 +392,56 @@ mod tests {
         );
         let (overall, line) = verdict(&newest);
         assert_eq!(overall, Verdict::Red);
-        assert_eq!(line, "overall: red (gate success; lints (UI tests) success; ratchet failure)");
+        assert_eq!(
+            line,
+            "overall: red (gate success; lints (UI tests) success; ratchet failure; \
+             test integrity not reported; bare metal not reported)"
+        );
     }
 
-    // Goal: the order of the API's answer does not matter; a tie in time goes to the higher ID,
-    // and a queued re-run, which has no start time yet, is newer than any run that started.
+    // Goal: the order of the API's answer does not matter, and the higher ID wins also when
+    // its run started first or is still queued.
     #[test]
-    fn order_ties_and_queued_reruns_are_deterministic() {
+    fn the_highest_id_is_the_newest_in_any_order() {
         let mut reversed = runs();
         reversed.reverse();
         assert_eq!(latest(&reversed), latest(&runs()));
 
-        let tie = [
-            run(7, "gate", Some("failure"), "2026-12-17T08:00:00Z"),
-            run(5, "gate", Some("success"), "2026-12-17T08:00:00Z"),
-        ];
-        assert_eq!(latest(&tie)[0].identifier, 7);
-
-        let queued =
-            [run(9, "gate", None, ""), run(8, "gate", Some("failure"), "2026-12-17T08:00:00Z")];
+        let queued = [run(9, "gate", None), run(8, "gate", Some("failure"))];
         let newest = latest(&queued);
         assert_eq!(newest[0].identifier, 9);
         assert!(verdict(&newest).1.starts_with("overall: pending (gate queued;"));
+        assert_eq!(latest(&[queued[1].clone(), queued[0].clone()]), newest);
     }
 
     // Goal: green needs every required check's newest run to pass; a missing one is pending,
-    // a cancelled one is red, and skipped counts as passing, as the ruleset counts it.
+    // a cancelled or failed one is red, and skipped and neutral count as passing, as the
+    // ruleset counts them. Checks outside REQUIRED never change the verdict.
     #[test]
     fn the_verdict_reads_only_the_required_checks() {
-        let time = "2026-12-17T08:00:00Z";
-        let mut all = vec![
-            run(1, "gate", Some("success"), time),
-            run(2, "lints (UI tests)", Some("skipped"), time),
-            run(3, "ratchet", Some("success"), time),
-            run(4, "bare metal", Some("failure"), time),
-        ];
-        assert_eq!(verdict(&latest(&all)).0, Verdict::Green);
+        let mut all = all_passing();
+        all.push(run(20, "adr clashes", Some("failure")));
         let (overall, text) = report(HEAD, &all);
-        assert_eq!(overall, Verdict::Green);
-        assert!(text.starts_with(&format!("head {HEAD}\nbare metal ")), "{text}");
+        assert_eq!(overall, Verdict::Green, "{text}");
+        assert!(text.starts_with(&format!("head {HEAD}\nadr clashes ")), "{text}");
         assert!(text.ends_with(
-            "overall: green (gate success; lints (UI tests) skipped; ratchet success)\n"
+            "overall: green (gate success; lints (UI tests) skipped; ratchet success; \
+             test integrity neutral; bare metal success)\n"
         ));
 
-        let missing = verdict(&latest(&all[..2]));
+        let missing = verdict(&latest(&all[..4]));
         assert_eq!(missing.0, Verdict::Pending);
-        assert!(missing.1.ends_with("ratchet not reported)"), "{}", missing.1);
+        assert!(missing.1.ends_with("bare metal not reported)"), "{}", missing.1);
 
-        all.push(run(5, "ratchet", Some("cancelled"), "2026-12-17T09:00:00Z"));
+        let mut failed = all.clone();
+        failed.push(run(21, "test integrity", Some("failure")));
+        assert_eq!(verdict(&latest(&failed)).0, Verdict::Red);
+
+        all.push(run(22, "ratchet", Some("cancelled")));
         assert_eq!(verdict(&latest(&all)).0, Verdict::Red);
 
         // Another app's check of the same name is listed, but never stands in for Actions'.
-        let mut other_app = run(6, "ratchet", Some("success"), "2026-12-17T10:00:00Z");
+        let mut other_app = run(23, "ratchet", Some("success"));
         other_app.app = "someone".to_owned();
         all.push(other_app);
         assert_eq!(verdict(&latest(&all)).0, Verdict::Red);
