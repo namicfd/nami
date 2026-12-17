@@ -37,7 +37,59 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
     violations.extend(comment_history(path, text));
     violations.extend(comment_sentences(path, text));
     violations.extend(doc_attribute_values(path, text));
+    violations.extend(taskui_doc_examples(path, text));
     violations
+}
+
+/// Reports each line of a file below `apps/taskui/src` that may hold a doc example
+/// ([`may_hold_taskui_doc_example`]). Under Bazel, the doc-test runner of `rules_rust` starts
+/// rustdoc with `env -`, so a taskui doc example gets none of `TASKUI_TEST_ENV`
+/// (`bazel/cargo_package.bzl`): one that renders would load the host's Vulkan driver and fonts
+/// instead of the pinned ones. The test `taskui_has_no_doc_example` refuses the same lines, and
+/// also a code line with the word `doc` before `=`, `(` or the line's end, as in a `cfg_attr`,
+/// which this rule leaves to it.
+#[must_use]
+fn taskui_doc_examples(path: &Path, text: &str) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    if !path.starts_with("apps/taskui/src") {
+        return violations;
+    }
+    for (index, line) in text.lines().enumerate() {
+        if may_hold_taskui_doc_example(line) {
+            let message = "taskui's doc comments hold no code block, whatever its tags, and no \
+                           block doc comment or doc attribute: under Bazel, the doc-test runner \
+                           clears the environment, so a doc example that renders would load \
+                           the host's Vulkan driver and fonts, not the pinned ones \
+                           (ADR-20261207-0215); drop the code block, or turn it into prose or a \
+                           unit test in a `#[cfg(test)]` module, and write `///` or `//!` lines"
+                .to_owned();
+            let line_number = to_line_number(index);
+            violations.push(Violation::new(path, line_number, "taskui-doc-example", message));
+        }
+    }
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
+    violations
+}
+
+/// True if `line` may start or hold a doc example ([`taskui_doc_examples`]): a block doc
+/// comment, `/**` or `/*!`, or a doc attribute, `#[doc` or `#![doc`, whose text the rule does
+/// not read; or a `///` or `//!` line with a code fence, ```` ``` ```` or `~~~`, anywhere in it,
+/// or indented by four spaces or a tab past the one space after its marker, which Markdown reads
+/// as code.
+fn may_hold_taskui_doc_example(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let opens = ["/**", "/*!", "#[doc", "#![doc"];
+    if opens.iter().any(|open| trimmed.starts_with(open)) {
+        return true;
+    }
+    let Some(text) = trimmed.strip_prefix("///").or_else(|| trimmed.strip_prefix("//!")) else {
+        return false;
+    };
+    let body = text.strip_prefix(' ').unwrap_or(text);
+    let indented = body.starts_with("    ") || body.starts_with('\t');
+    let found = indented || body.contains("```") || body.contains("~~~");
+    assert!(!found || !text.is_empty(), "an empty doc line holds no example");
+    found
 }
 
 /// Reports each doc attribute whose value is not one string literal, such as
