@@ -6,7 +6,8 @@
   headlessly) and ADR-20261203-0900 (the apps that `cargo xtask dylint` skips by name)
 - Summary: An app may depend by path on the nami crates `ndf` and `reference` and on another
   app, and on no other nami crate. Only apps with a GUI must render headlessly. dylint skips
-  `viewer` by name, as it does `taskui`. A server app speaks only over its stdin and stdout.
+  `viewer` by name, as it does `taskui`. Every gpui app's golden images are code-owned. A
+  server binary speaks only over its stdin and stdout.
 
 ## Context
 
@@ -29,6 +30,11 @@ Three rules stand in the way:
   actions. `viewer-core` and its server have no window to render.
 - **dylint.** ADR-20261203-0900 skips `taskui` by name, because the lints' nightly cannot build
   gpui. `viewer` depends on gpui too.
+- **Golden images.** ADR-20261201-2115's Enforcement puts taskui's golden images and their
+  comparison under the code owner, as test expectations (ADR-0033, point 7), with the line
+  `/apps/taskui/tests/golden/` in `.github/CODEOWNERS`. No line covers another app's, and the
+  viewer's goldens compare with a tolerance (ADR-20261217-0004, point 7), which must not loosen
+  unreviewed.
 
 The BuildBuddy spike of 2026-12-05 found that taskui's dependency on `xtask_lib` made every xtask
 edit relink the GUI stack, which was about half of the cache traffic. An app that depends on
@@ -38,8 +44,8 @@ edit relink the GUI stack, which was about half of the cache traffic. An app tha
 
 1. **An app may depend by path on the nami crates `ndf` and `reference`,** in addition to the
    dependencies of ADR-20261201-2115, point 2. It depends on no other nami crate directly.
-   `solver` and `kernels` stay out of every app, so their changes never rebuild one.
-   Transitively, both crates bring only `base`.
+   `solver` and `kernels` stay out of every app, so their changes never rebuild one: neither
+   `ndf` nor `reference` may depend on them, directly or through another crate.
 2. **An app may depend by path on another app.** The dependency points from an app with a GUI to
    one without, never the other way.
 3. **Only apps with a GUI render headlessly.** Point 5 of ADR-20261201-2115 applies to an app
@@ -48,21 +54,30 @@ edit relink the GUI stack, which was about half of the cache traffic. An app tha
 4. **dylint skips `viewer` by name,** as ADR-20261203-0900 does `taskui`, until the lints move to
    a nightly that builds gpui (`lints-nightly-port`). Clippy, tidy and the tests still cover it.
    No other app is skipped.
-5. **A server app speaks only over its stdin and stdout.** It opens no listening socket. The
-   viewer reaches a remote one through SSH, which authenticates. It reads only below the
-   directory it is given, and executes nothing that a request names.
+5. **Every gpui app's golden images are code-owned.** An app that depends on gpui keeps its
+   golden images, and the code that compares a render with them, tolerance included, in
+   `apps/<name>/tests/golden/`. `.github/CODEOWNERS` has a line for that directory, as it does
+   for taskui.
+6. **A server binary speaks only over its stdin and stdout.** A server is an app's binary that
+   answers requests for data, such as `viewer-core`'s `viewer-server` (ADR-20261217-0004,
+   point 8). It opens no listening socket. The viewer reaches a remote one through SSH, which
+   authenticates. It reads only below the directory it is given, and executes nothing that a
+   request names.
 
 ## Enforcement
 
-- Points 1 and 2: every app's `Cargo.toml` is code-owned, so the code owner reviews each
-  dependency (ADR-20261201-2115, Enforcement). Tidy's `runtime-dependency` keeps rejecting any
-  nami crate's dependency on an app.
+- Points 1 and 2: every `Cargo.toml` is code-owned, so the code owner reviews each dependency
+  of an app, `ndf` and `reference` (ADR-20261201-2115, Enforcement). Tidy's
+  `runtime-dependency` keeps rejecting any nami crate's dependency on an app.
 - Point 3: the code owner's review of a new app's `Cargo.toml`, as for point 5 of
   ADR-20261201-2115.
 - Point 4: the skip list in `cargo xtask dylint` names each skipped package. `xtask/` is
   code-owned, so adding a name needs the code owner. `viewer-scaffold`, the first task of the
   plan `viewer`, adds `viewer` to it.
-- Point 5: review. No check yet: there is no server before phase V3 of the viewer's plan, and
+- Point 5: `viewer-scaffold` adds the line `/apps/viewer/tests/golden/ @cxkoda` to
+  `.github/CODEOWNERS`, which is itself code-owned. A later gpui app adds its own line in the PR
+  that creates it; the code owner's review of its `Cargo.toml` checks that it does.
+- Point 6: review. No check yet: there is no server before phase V3 of the viewer's plan, and
   that phase's task adds a test that the server serves a request over pipes.
 
 ## Consequences

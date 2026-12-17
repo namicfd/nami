@@ -43,8 +43,9 @@ Idefix, PLUTO and Dedalus; the parallel I/O literature) is summarised under Evid
      reads. A simple run may write only checkpoints.
    - reductions of the state, each cheaper and so written more often: `cast` (chosen variables
      cast to `f32` or `f64`) first, and later kinds such as slices and projections. A problem
-     crate may add its own kinds through the outputs extension point (ADR-0035, ADR-0037), for
-     example to store a derived field.
+     crate may add its own kinds, for example to store a derived field, through the outputs
+     extension point of ADR-0035 and ADR-0037. That point has no interface yet: ADR-0037 leaves
+     it to "the first plan that needs one", which is the `outputs` plan that follows this ADR.
    - `scalars`: global numbers every n steps (the time, the time step, the conservation totals
      and the activation counts of ADR-0041, point 4), one JSON line per record, with every
      float in the shortest form that reads back to the same bits. This replaces the diagnostics
@@ -54,8 +55,9 @@ Idefix, PLUTO and Dedalus; the parallel I/O literature) is summarised under Evid
    `f32` rather than writing an infinity (ADR-0005: NaN is a bug).
 2. **Layout.** Each output has its own directory, `<run>/<name>/`, and each output time a
    directory `NNNNNN.ndf/` in it. The number is that output's own counter, from 0, in exactly
-   six digits: init refuses a run that would write a millionth time of one output, and names
-   the interval to raise. A `scalars` output is the file `<run>/<name>.jsonl`.
+   six digits, so 000000 to 999999: init refuses a run whose counter would pass 999999, that
+   is, a run that would write one output more than a million times, and names the interval to
+   raise. A `scalars` output is the file `<run>/<name>.jsonl`.
 3. **The container.** A `.ndf` directory holds a text index, a binary table with one record per
    block, and one or more data files. Each block's values are stored at an offset that the
    table gives and that is known before anything is written, as before (ADR-0041, point 5).
@@ -104,10 +106,15 @@ The checks below are planned with the tasks of the `outputs` plan, which follows
 - Point 1: a configuration test that each output names its kind and interval, and that an
   unknown kind is refused with the allowed ones; a test that a cast of a value beyond `f32`'s
   range fails.
-- Point 2: a test that init refuses a run that would write more than 999,999 times of one
-  output.
+- Point 2: a test that init accepts a run whose last number is 999999 and refuses one whose
+  counter would pass it.
 - Points 3 and 5: round-trip tests of the writer and reader; the determinism hashes of
-  `crates/solver/determinism.txt` do not change, since they already cover interior cells only.
+  `crates/solver/determinism.txt` do not change: they cover interior cells only, and the bytes
+  of the diagnostics file, which the `scalars` file keeps line for line.
+  `cargo xtask determinism` reads the outputs it hashes, so its reader
+  (`xtask/src/determinism.rs`, protected) moves to the container, and to the `scalars` file, in
+  the same change as the solver's writer. Old and new never run side by side
+  (ADR-20261205-0442).
 - Point 6: reader tests that an unknown key and an unknown section still read, and that an
   unknown `[requires]` feature, another major version and a truncated file are each refused,
   with a message that gives the fix.
