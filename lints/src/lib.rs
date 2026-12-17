@@ -117,7 +117,7 @@ dylint_linting::declare_lint! {
     /// expansion writes into the crate: a derive, an attribute macro, a `macro_rules!` or another
     /// crate's macro. The report points at the macro's call. A type written in the crate's own
     /// source, also as a macro's argument, is not reported: tidy's `kernel-indirection` reads
-    /// it. Exempt: the crates of `xtask/` (`xtask`, `agent_token`), items under `#[cfg(test)]`,
+    /// it. Exempt: the crates `xtask` and `agent_token`, items under `#[cfg(test)]`,
     /// and what core's and std's built-in derives and `format_args!` write, such as the
     /// `&[&dyn Debug]` of `#[derive(Debug)]`. Not seen: a type that a compiler desugaring
     /// writes rather than a macro, and a function pointer that inference alone introduces.

@@ -10,10 +10,12 @@
 //! whose span is in the crate's own source, also when it is a macro's argument, is not reported:
 //! it is tidy's.
 //!
-//! Exempt, as in the tidy rule:
+//! Exempt (ADR-20261217-0631, point 2; its point 3 names where this differs from the tidy rule):
 //!
-//! - the crates of `xtask/`, `xtask` and `agent_token`, by crate name;
-//! - code inside an item under `#[cfg(test)]`, out-of-line test modules included;
+//! - the crates `xtask` and `agent_token`, by crate name, so the integration-test crates below
+//!   `xtask/tests/` are checked;
+//! - code inside an item under `#[cfg(test)]`, out-of-line test modules included, which tidy still
+//!   reads;
 //! - code that core's or std's built-in derives write, such as the `&[&dyn Debug]` of
 //!   `#[derive(Debug)]` on a struct of more than five fields, and code that `format_args!` and its
 //!   variants write. Their calls end in core's formatting code and close no cycle in nami.
