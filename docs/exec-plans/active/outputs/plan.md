@@ -138,11 +138,9 @@ configuration and every `.ndf` index are read by one parser.
   (`viewer-scaffold` adds the apps' there later). `solver` gains `ndf` as a dependency; no app
   does yet.
 - `ndf` may allocate, but it uses only the prelude and `std::` paths: tidy's `alloc-free-crate` ban
-  refuses `alloc::` outside the crates its `allowed` lists (`xtask/src/tidy/registry.rs`). The ban's
-  message says a new crate that may allocate goes in that list; `ndf` departs from it on purpose,
-  because adding `crates/ndf` there would take `registry.rs`, which many open tasks own, and the
-  stricter rule costs `ndf` nothing. A task that needs `alloc::` in `ndf` adds `crates/ndf` to
-  `allowed`. Meanwhile the ban's message misleads in `ndf`; #989 records that known gap.
+  refuses `alloc::` outside the crates its `allowed` lists (`xtask/src/tidy/registry.rs`). `ndf`
+  stays out of that list on purpose, as the ban's message says a crate may: the stricter rule
+  costs `ndf` nothing. A task that needs `alloc::` in `ndf` adds `crates/ndf` to `allowed`.
 - **`.github/CODEOWNERS`** gains `/crates/ndf/tests/fixtures/ @cxkoda` now, before the fixture
   exists, and `xtask/src/pull_request.rs`'s `real_codeowners_protects_the_documented_paths`
   gains a path there, so that a lost line fails a test.
@@ -179,7 +177,7 @@ followed by three digits.
   changes. It admits named files by path and signature, as `BRANDING_IMAGES` does, and nothing
   else; if its review finds that this loosens a safeguard, the task adds a policy ADR.
 - `registry.rs`'s details of the two rules list what they allow. Many open tasks own that
-  file, so this task does not; #989 records that the details must name the new files.
+  file, so this task does not; #1083 names the new files there.
 
 ### ndf-container
 

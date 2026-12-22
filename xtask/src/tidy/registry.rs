@@ -845,10 +845,13 @@ pub const RULES: &[Rule] = &[
                  `.lock`, `.md`, `.rs`, `.sh`, `.stderr`, `.toml`, `.txt` and `.yml`; the names \
                  `.bazelignore`, `.bazeliskrc`, `.bazelrc`, `.bazelversion`, `.gitignore`, \
                  `.gitkeep`, `CODEOWNERS`, `LICENSE` and `justfile`; and Bazel's two \
-                 `bazel/build_info_*.env` files, the `.png` files in `docs/branding/` that \
-                 start with the PNG signature, and the `.snapshot` files in \
-                 `xtask/fixtures/tidy/`. `.git-blame-ignore-revs` is not \
-                 allowed (ADR-20261202-0710).",
+                 `bazel/build_info_*.env` files, the `.snapshot` files in \
+                 `xtask/fixtures/tidy/`, and four kinds of binary file, each at any depth below \
+                 its directory: the `.png` files in `docs/branding/` and in an app's \
+                 `apps/<name>/tests/golden/` that start with the PNG signature, and, in \
+                 `crates/ndf/tests/fixtures/`, the files named `blocks` that start with \
+                 `NDFBLOCK` and the files named `data-` and exactly three digits, whatever they \
+                 hold. `.git-blame-ignore-revs` is not allowed (ADR-20261202-0710).",
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
@@ -1404,8 +1407,10 @@ pub const RULES: &[Rule] = &[
         summary: "No text file holds a tab, a carriage return or trailing whitespace, and each \
                   one that is not empty ends in a newline.",
         detail: "Reads the bytes of every file of the tree walk (`executable` says which), \
-                 so that a byte that is not UTF-8 hides nothing, but a PNG in `docs/branding/` \
-                 that starts with the PNG signature and the two planted cases in \
+                 so that a byte that is not UTF-8 hides nothing, but the binary files that \
+                 `file-kind` allows (PNGs in `docs/branding/` and the apps' `tests/golden/`, \
+                 `blocks` and `data-NNN` files in `crates/ndf/tests/fixtures/`; `file-kind` says \
+                 under which conditions) and the two planted cases in \
                  `xtask/fixtures/workspace/text-bytes/`. Each line that holds a tab, a carriage \
                  return or trailing whitespace (an ASCII whitespace byte, or Unicode whitespace) \
                  is reported on its own line, and a missing final newline at line 0.",
@@ -1689,11 +1694,12 @@ pub const PATH_BANS: &[PathBan] = &[
         segment: "alloc",
         allowed: &["crates/alloc-guard", "crates/mesh", "crates/reference", "crates/solver"],
         scope: BanScope::NamiCrates,
-        message: "`alloc` in `kernels` or `base`, which are `no_std` without `alloc` so that the \
-                  kernels never allocate; take a slice or a fixed-size array from the caller, \
-                  and allocate in `Solver::init`. Every other crate under `crates/` is in this \
-                  ban's `allowed`, so a new crate that may allocate goes there too (ADR-0003, \
-                  point 1; the crate doc of `base`)",
+        message: "`alloc` in a crate under `crates/` that is not in this ban's `allowed`. In \
+                  `kernels` or `base`, which are `no_std` without `alloc` so that the kernels \
+                  never allocate, take a slice or a fixed-size array from the caller, and \
+                  allocate in `Solver::init`. In a `std` crate that may allocate, such as `ndf`, \
+                  write the `std::` path instead: such a crate, a new one too, may stay out of \
+                  `allowed` (ADR-0003, point 1; the crate doc of `base`)",
     },
     PathBan {
         identifier: "direct-libm",
