@@ -17,15 +17,21 @@
 //! [`every_entry_of_combinations_is_run_against_its_row`] fails unless each entry of
 //! `COMBINATIONS` starts with the name of exactly one system of [`RUNNERS`], the list holds each
 //! Burgers entry once and no other type, and each of its lines has a row in
-//! `reference::combinations::TABLE` (ADR-0042, point 1). That test also runs the checks of every
-//! line itself, through one `match` arm per type name in [`run_against_its_row`], so every
-//! combination is verified even if the other test here is ignored; a line with no arm fails. A
-//! row with no combination does not fail: a reference lands before the feature it tests.
+//! `reference::combinations::TABLE` (ADR-0042, point 1). A row with no combination does not
+//! fail: a reference lands before the feature it tests.
 //! [`every_burgers_combination_passes_the_checks_of_its_row`] names M1's twenty-one combinations
-//! from the plan's components and fails if one is missing.
+//! from the plan's components, fails if one is missing or if the list holds another, and runs
+//! the checks of every line through one `match` arm per type name in [`run_against_its_row`], so
+//! a line with no arm fails.
+//!
+//! Unlike `advection_reference.rs`, whose listing test runs its lines too, this file runs each
+//! line once, [`LINES_PER_THREAD`] lines to a thread, all threads at once. nextest runs each test
+//! in a process of its own and stops one after 120 s (`.config/nextest.toml`), and a debug build
+//! takes longer than that to run the Burgers lines one after another, let alone twice.
 
 use core::any;
 use core::marker::PhantomData;
+use std::{panic, thread};
 
 use base::index::{CellCount, CellIndex, CellSlice, CellSliceMut};
 use base::rows::{AxisExtent, Extents, RowPosition, VariableIndex};
@@ -530,13 +536,14 @@ fn combinations_listed() -> [Listed; 21] {
 // Goal: every entry of `solver::problem::COMBINATIONS` is run against its row by exactly one of
 // the two reference test files, so that a new combination of the solver cannot go unverified
 // (ADR-0042, point 1): an entry that neither file runs fails, and so do one that both run and a
-// listed type that is not an entry. This file runs the Burgers entries, whatever attributes the
-// other tests carry, and each has a row in the table; a row may wait for its combination, since
-// a reference lands first. Method: give each entry its one test file of `RUNNERS`, by the
+// listed type that is not an entry. This file's entries are the lines of
+// `combinations_listed`, each with a row in the table, and
+// `every_burgers_combination_passes_the_checks_of_its_row` runs every line against its row, so
+// this test does not run them again (module doc). A row may wait for its combination, since a
+// reference lands first. Method: give each entry its one test file of `RUNNERS`, by the
 // system's name that starts it; find each of this file's entries once among the type names of
-// `combinations_listed`, and the others' never; find each listed type among the entries; look
-// each listed name up in `reference::combinations`; and run the checks of each listed
-// combination through the arm of its type's name in `run_against_its_row`.
+// `combinations_listed`, and the others' never; find each listed type among the entries; and
+// look each listed name up in `reference::combinations`.
 #[test]
 fn every_entry_of_combinations_is_run_against_its_row() {
     let system = type_name_of::<Burgers>();
@@ -565,7 +572,6 @@ fn every_entry_of_combinations_is_run_against_its_row() {
         if let Err(missing) = combinations::lookup(&entry.name) {
             panic!("{missing}");
         }
-        run_against_its_row(entry);
     }
 }
 
@@ -647,25 +653,64 @@ fn m1_names() -> Vec<CombinationName<'static>> {
 // monotone; every row is periodic, so its translation invariance runs, on the negated smooth
 // data too; and every row runs the checks against the exact solution: moved correctly, the
 // shock position, the transonic rarefaction, and the order and error ceiling on the smooth
-// profile. Method: build the twenty-one names from the plan's components, apart from
-// `combinations_listed` and the table; find each once among the listed entries; and run the
-// checks of its row through `run_against_its_row`, at the Burgers runs' ν = 3/10 of
-// `reference::thresholds::BURGERS_COURANT_NUMBER`, below every row's limit.
+// profile. This is the test that runs the lines of `combinations_listed`, which
+// `every_entry_of_combinations_is_run_against_its_row` counts on. Method: build the twenty-one
+// names from the plan's components, apart from `combinations_listed` and the table; find each
+// once among the listed lines, which hold no other; and run the checks of every line's row
+// through `run_against_its_row`, `LINES_PER_THREAD` lines to a thread, at the Burgers runs'
+// ν = 3/10 of `reference::thresholds::BURGERS_COURANT_NUMBER`, below every row's limit.
 #[test]
 fn every_burgers_combination_passes_the_checks_of_its_row() {
     let entries = combinations_listed();
     let names = m1_names();
     for name in &names {
         let mut found = entries.iter().filter(|entry| entry.name == *name);
-        let Some(entry) = found.next() else {
-            panic!(
-                "M1's combination {name} is not listed: add its type to \
-                 `solver::problem::COMBINATIONS`, a line to `combinations_listed` and an arm to \
-                 `run_against_its_row`"
-            );
-        };
+        assert!(
+            found.next().is_some(),
+            "M1's combination {name} is not listed: add its type to \
+             `solver::problem::COMBINATIONS`, a line to `combinations_listed` and an arm to \
+             `run_against_its_row`"
+        );
         assert!(found.next().is_none(), "{name} has one line in the list");
-        run_against_its_row(entry);
     }
     assert_eq!(names.len(), entries.len(), "every listed combination is one of M1's");
+    run_each_against_its_row(&entries);
+}
+
+/// The lines of [`combinations_listed`] that each thread of [`run_each_against_its_row`] runs,
+/// one after another: three, so seven threads. A line's runs share nothing with another line's,
+/// and each is deterministic, so the threads change the suite's time and none of its results.
+/// The lines' work is uneven, and seven threads on the 5 vCPUs of a CI runner
+/// (`docs/operations/self-hosted-runners.md`) let the system share the cores among them.
+const LINES_PER_THREAD: usize = 3;
+
+/// Runs every line of `entries` against its row through [`run_against_its_row`],
+/// [`LINES_PER_THREAD`] lines to a thread, all threads at once. A thread stops at the first of
+/// its lines that fails; the others run on. Then this fails with the panic of the first failed
+/// thread in the list's order, after each failed line printed its own.
+fn run_each_against_its_row(entries: &[Listed]) {
+    assert!(!entries.is_empty(), "there are lines to run");
+    thread::scope(|scope| {
+        let running: Vec<_> = entries
+            .chunks(LINES_PER_THREAD)
+            .map(|lines| scope.spawn(move || run_one_after_another(lines)))
+            .collect();
+        let threads = entries.len().div_ceil(LINES_PER_THREAD);
+        assert_eq!(running.len(), threads, "a thread per {LINES_PER_THREAD} lines or fewer");
+        for thread in running {
+            if let Err(failure) = thread.join() {
+                panic::resume_unwind(failure);
+            }
+        }
+    });
+}
+
+/// Runs each of `lines` against its row through [`run_against_its_row`], in order, on the
+/// calling thread: the work of one thread of [`run_each_against_its_row`].
+fn run_one_after_another(lines: &[Listed]) {
+    assert!(!lines.is_empty(), "a thread has a line to run");
+    assert!(lines.len() <= LINES_PER_THREAD, "a thread runs {LINES_PER_THREAD} lines at most");
+    for line in lines {
+        run_against_its_row(line);
+    }
 }

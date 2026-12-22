@@ -73,7 +73,7 @@ const CELLS: u32 = 32;
 
 /// The time the guarded run advances to, a quarter of a crossing at speed 1: about 18 steps of
 /// ν Δx = 0.45 / 32 for linear advection, and about 27 of 0.3 / 32 for Burgers' equation, whose
-/// largest speed stays 1.
+/// largest speed starts at 1 and stays close to it.
 const ADVANCE_TO: f64 = 0.25;
 
 /// The steps the guarded run must take at least, so that it is a time loop and not one step.
@@ -167,7 +167,8 @@ impl GuardedSystem for Burgers {
 }
 
 /// A step along one axis, advected or moving as Burgers' equation moves it: 1 in the lower
-/// half of its cells, 0 in the upper. Under Burgers' equation its largest speed stays 1.
+/// half of its cells, 0 in the upper. Under Burgers' equation its largest speed starts at 1 and
+/// stays close to it.
 #[derive(Debug)]
 struct StepProfile<C> {
     /// The combination it runs with.
@@ -422,8 +423,8 @@ fn burgers_type_names() -> Vec<String> {
 // Goal: every combination that M1 adds for Burgers' equation runs its time loop without
 // allocating, along x, y and z, once `Solver::init` has allocated everything (ADR-0003), and
 // none is missing from `solver::problem::COMBINATIONS`. The guarded run computes Burgers' time
-// step from max |ū| in every step, which here stays 1. Method: build the
-// twenty-one type names from the plan's components, apart from COMBINATIONS, find each once
+// step from max |ū| in every step, which here starts at 1 and stays close to it. Method: build
+// the twenty-one type names from the plan's components, apart from COMBINATIONS, find each once
 // there, and run each by name: a step of 1 and 0, a shock and a rarefaction, at ν = 0.3, below
 // LLF's limit of ⅓, the least of them, about 27 steps inside `assert_no_allocations`.
 #[test]

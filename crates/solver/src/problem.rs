@@ -333,17 +333,17 @@ pub const COMBINATIONS: [&str; 35] = [
     "BurgersPlmMcExactSspRk3",
 ];
 
-/// The largest Courant number of donor cell under forward Euler, with LLF or HLLE: 1. Both
-/// fluxes are the upwind flux for linear advection, and upwind's new average is the convex
-/// combination (1 − ν) ūᵢ + ν ūᵢ₋₁ for a > 0, monotone for ν ≤ 1 (R. J. `LeVeque`, *Finite
+/// The largest Courant number of linear advection's donor cell under forward Euler, with LLF or
+/// HLLE: 1. Both fluxes are the upwind flux for linear advection, and upwind's new average is the
+/// convex combination (1 − ν) ūᵢ + ν ūᵢ₋₁ for a > 0, monotone for ν ≤ 1 (R. J. `LeVeque`, *Finite
 /// Volume Methods for Hyperbolic Problems*, 2002, § 4.4).
 const COURANT_MAX_DONOR_CELL: f64 = 1.0;
 
-/// The largest Courant number of PLM with the minmod, van Leer or MC limiter, under SSP-RK2 or
-/// SSP-RK3: ½. Each limiter lies in Sweby's TVD region, 0 ≤ φ(r) ≤ 2 and 0 ≤ φ(r)/r ≤ 2 (Sweby
-/// 1984), so the incremental coefficient of Harten's lemma of one forward-Euler step lies in
-/// [0, 2ν], and the step is TVD for ν ≤ ½ (Harten 1983). SSP-RK2 and SSP-RK3 are convex
-/// combinations of forward-Euler steps, with SSP coefficient 1, so they keep that bound
+/// The largest Courant number of linear advection's PLM with the minmod, van Leer or MC limiter,
+/// under SSP-RK2 or SSP-RK3: ½. Each limiter lies in Sweby's TVD region, 0 ≤ φ(r) ≤ 2 and 0 ≤
+/// φ(r)/r ≤ 2 (Sweby 1984), so the incremental coefficient of Harten's lemma of one forward-Euler
+/// step lies in [0, 2ν], and the step is TVD for ν ≤ ½ (Harten 1983). SSP-RK2 and SSP-RK3 are
+/// convex combinations of forward-Euler steps, with SSP coefficient 1, so they keep that bound
 /// (Gottlieb and Shu 1998).
 const COURANT_MAX_PLM: f64 = 0.5;
 
