@@ -304,13 +304,18 @@ pub(crate) fn evolve<S: BurgersScheme>(run: &Run) -> Result<Box<[f64]>, String> 
 /// its negation and the three Riemann problems, each at N = 32, 64 and 128 ([`RESOLUTIONS`]) and
 /// to [`END_TIME`].
 ///
-/// The negation is the one case whose varying data moves left at x = 0. An upwind flux depends
-/// on the left state of a face only where it is positive and on the right one only where it is
-/// negative, so without it translation invariance would miss a wrap that reads the right state
-/// of the face at x = 0 one cell too far, ū₁ for ū₀. At x = 0 the Riemann problems hide it: the
-/// first has positive data there, the second constant states either side of its standing shock,
-/// and the third its sonic point, where the flux is 0 for every right state that is not
-/// negative, and ū₀ and ū₁ stay positive.
+/// The negation is the one case that makes the flux at x = 0 depend on its right state. An upwind
+/// flux depends on the left state of a face only where it is positive and on the right one only
+/// where it is negative, so without it translation invariance would miss a wrap that reads the
+/// right state of the face at x = 0 one cell too far, ū₁ for ū₀. At x = 0 the Riemann problems
+/// hide it:
+///
+/// - the first has positive data there;
+/// - the second has a shock whose flux is max(½ ū_{N−1}², ½ ū₀²). The problem is its own mirror
+///   image, so ū_{N−1} = −ū₀, and ū₁, which the rarefaction from x = ½ reaches first, stays at
+///   least as near 0 as ū₀. So the flux is ½ ū_{N−1}², whether it reads ū₀ or ū₁;
+/// - the third has its sonic point, where the flux is 0 for every right state that is not negative,
+///   and ū₀ and ū₁ stay positive.
 #[must_use]
 pub fn cases() -> Box<[Case]> {
     let profiles = [

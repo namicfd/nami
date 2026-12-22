@@ -437,8 +437,8 @@ fn riemann(cells: u32, (left, right): (f64, f64)) -> Initial {
 }
 
 /// The negation of [`burgers_smooth`], in [−3/2, −1], at `cells` cells: its mirror image, and
-/// the one case whose varying data moves left at x = 0, so that the flux there reads the right
-/// state of its face.
+/// the one case that makes the flux at x = 0 depend on the right state of its face
+/// (`crate::burgers::cases` says why the Riemann problems do not).
 fn burgers_smooth_negated(cells: u32) -> Initial {
     let smooth = burgers_smooth(cells);
     let averages: Box<[f64]> = smooth.averages().iter().map(|average| -average).collect();
@@ -481,7 +481,7 @@ fn burgers_report<F: godunov::Flaw>() -> Report {
 // Goal: the positive control, Godunov's method for Burgers at ν = 3/10, written independently of
 // `kernels`, passes every generic check that a monotone donor-cell row selects, the entropy
 // decay and the step rule included, so none fails a correct scheme (the M1 plan's Controls).
-// Method: run the selection on the smooth profile and the three Riemann problems.
+// Method: run the selection on the smooth profile, its negation and the three Riemann problems.
 #[test]
 fn godunov_burgers_passes_every_generic_check_of_its_properties() {
     let selected = select(&MONOTONE_BURGERS);
@@ -715,13 +715,13 @@ fn wrap_failure<F: godunov::Flaw>(cases: &[Case]) -> String {
 }
 
 // Goal: a wrong wrap that keeps the mass and reads either state of the face at x = 0 one cell
-// off fails Burgers' translation invariance, the periodic boundary's check (ADR-0007: each
-// boundary type gets its own reference). The exact flux reads the left state where u > 0 and
-// the right one where u < 0, so the cases need varying data of each sign at x = 0. Method:
-// Godunov's method whose shared flux at x = 0 reads ū_{N−2} for ū_{N−1} fails on the first
-// case, the smooth data; the one that reads ū₁ for ū₀ fails on the negated smooth data, and
-// passes on every other case, so only that case catches it. Both keep conservation, which
-// therefore cannot catch them.
+// too far fails Burgers' translation invariance, the periodic boundary's check (ADR-0007: each
+// boundary type gets its own reference). The exact flux depends on the left state only where
+// u > 0 and on the right one only where u < 0, so the cases must make the flux at x = 0 depend
+// on each of its states in turn. Method: Godunov's method whose shared flux at x = 0 reads
+// ū_{N−2} for ū_{N−1} fails on the first case, the smooth data; the one that reads ū₁ for ū₀
+// fails on the negated smooth data, and passes on every other case, so only that case catches
+// it. Both keep conservation, which therefore cannot catch them.
 #[test]
 fn an_off_by_one_burgers_wrap_fails_translation_invariance() {
     let cases = burgers_cases();
@@ -737,5 +737,6 @@ fn an_off_by_one_burgers_wrap_fails_translation_invariance() {
         Check::TranslationInvariance,
         &others,
     );
-    assert_eq!(missed, Ok(()), "without the negated data, nothing reads the right state");
+    let why = "without the negated data, no flux at x = 0 depends on its right state";
+    assert_eq!(missed, Ok(()), "{why}");
 }

@@ -95,9 +95,9 @@ pub(super) fn rotation<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
 /// at x = 0 differently, so the run whose data crosses x = 0 differs from the one whose data lies
 /// there moved by half a period, wherever that face's flux depends on the state the wrap gets
 /// wrong. An upwind flux depends on the left state only where the waves move right, and on the
-/// right one only where they move left, so the cases must bring varying data to x = 0 with waves
-/// of each sign: advection runs both signs of a, and Burgers' cases include data of each sign
-/// (`crate::burgers::cases`).
+/// right one only where they move left, so the cases must make the flux at x = 0 depend on each
+/// of its states in turn: advection runs both signs of a, and among Burgers' cases the negated
+/// smooth profile is the one that makes it depend on the right state (`crate::burgers::cases`).
 pub(super) fn translation_invariance<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "translation invariance runs at least one case");
     each_run::<C, _>(cases, |case, problem| {
