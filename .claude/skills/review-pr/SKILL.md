@@ -31,7 +31,7 @@ Write the description, as GitHub has it, to a file under `target/`, which is git
 mkdir -p "<wt>/target/review-pr" && GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr view <n> --json title,body --jq '"# " + .title + "\n\n" + .body' > "<wt>/target/review-pr/pr.md"
 ```
 
-Save the rules that the reviewers judge by, as they are at `<base>`, so that a PR cannot change the rules of its own review:
+Save the review's own rules, `ci.md` and the reviewers' definitions, as they are at `<base>`, so that a PR cannot change how it is reviewed. AGENTS.md, the style guide and the ADRs are read in the PR's tree, as in CI.
 
 ```sh
 mkdir -p "<wt>/target/review-pr/rules" &&

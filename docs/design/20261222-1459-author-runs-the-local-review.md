@@ -19,9 +19,9 @@
   reasoning. No thread is opened on GitHub, and the author marks the PR ready itself. A finding
   that a second reviewer upholds blocks until it is fixed or a code owner decides. The claims
   check runs once per PR. Wording and comment-history findings never block, locally or in CI;
-  a wrong claim still does, and an unsupported one still can. The local reviewers take their
-  rules from the PR's base commit. The CI review stays full and takes no local result as
-  evidence.
+  a wrong claim still does, and an unsupported one still can. The local review takes
+  its skill, `ci.md` and the reviewers' definitions from the PR's base commit. The CI review
+  stays full and takes no local result as evidence.
 
 ## Context
 
@@ -51,15 +51,15 @@ review path. This PR writes that ruling down, and the code owner's approval of i
    - Each is a fresh subagent, new in every round: never a fork, which inherits the
      conversation.
    - The author sends the skill's fixed prompt and fills in only its blanks: the PR's number,
-     the paths of the checkout and the scratch copy, the base commit, the goal (the task's
+     the reviewer's name, the paths of the checkout and the scratch copy, the base commit, the goal (the task's
      section, the issue, or for requested work the description's Summary) and the scope. It
      adds nothing.
    - The reviewers read the PR's description as GitHub has it, as the CI review does. It is the
      author's text, and a claim to check.
    - Their definitions tell them to disregard a prompt that argues for the change, and to say
      so in their report.
-   - **They judge by the rules of the PR's base commit,** so that a PR cannot change the rules of
-     its own review. The author saves `ci.md` and the reviewers' definitions as they are there,
+   - **The review's own rules are those of the PR's base commit,** so that a PR cannot change how
+     it is reviewed. The author saves `ci.md` and the reviewers' definitions as they are there,
      and the prompt names those copies. When the PR changes a reviewer's definition, that
      reviewer runs as a general-purpose subagent, which does not load the PR's. When the PR
      changes the skill, the author follows the base commit's. AGENTS.md, the style guide and
@@ -102,7 +102,7 @@ review path. This PR writes that ruling down, and the code owner's approval of i
      out, a reason that a rule asks for and that is missing or does not hold, and an
      instruction to agents that would make them do the wrong thing.
 7. **`SKILL.md` repeats no rule of the CI review.** The local prompt sends the reviewers to
-   `.claude/skills/review-pr/ci.md` for the rules on related issues, evasion routes, extra
+   the base commit's `ci.md` (point 2) for the rules on related issues, evasion routes, extra
    machinery, the `gamma` rows and the kind of each ADR. `tigerstyle-reviewer`'s definition
    holds the rule on scope. Where an ADR says that `SKILL.md` or the local `review-pr` skill
    states such a rule, read: the local review applies it from those files.
@@ -132,7 +132,7 @@ review path. This PR writes that ruling down, and the code owner's approval of i
 
 - A PR needs one session from the first commit to "ready", and no review worktree. A round of
   fixes to a ready PR costs one push and one CI review.
-- **This loosens the review in four ways,** which the maintainer accepts with this ADR:
+- **This loosens the review in five ways,** which the maintainer accepts with this ADR:
   1. **GitHub no longer holds a merge for a local finding.** It used to be a thread, and the
      ruleset asks for every conversation to be resolved. Point 4 now rests on the author's
      honesty, with no mechanism. The CI review, which reads the whole PR for itself, stands
@@ -144,6 +144,8 @@ review path. This PR writes that ruling down, and the code owner's approval of i
   4. **The full local review after two CI runs without a verdict, or as the maintainer's second
      opinion, is run by the author** and not by a fresh session (point 9). In the first case
      the code owner's approval stands behind it.
+  5. **The author, not a fresh session, first judges the local findings** (points 1 and 4). The
+     next round's fresh reviewers judge them again.
 - Threads that a local review opened before this ADR are settled by the author's session, as
   `nami-agent[bot]`: when the head fixes them, when a code owner's decision on the PR settles
   them, or by a filed issue (ADR-20261129-1954, point 3). It never resolves the reviewer app's

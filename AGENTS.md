@@ -356,8 +356,8 @@ The authoritative list is `.github/CODEOWNERS`.
     2. Iterate with the local review until it has no blocking findings: run `/review-pr <n>` in
        your own session, fix, commit, and re-review (ADR-20261222-1459). Its reviewers are
        fresh subagents: send them the skill's fixed prompt, which names the diff and the goal,
-       and nothing of your own reasoning. They judge by the rules of the PR's base commit, not
-       by those that the PR itself changes. You may drop a finding that the tree shows to be
+       and nothing of your own reasoning. The skill, the reviewers' definitions and
+       `ci.md` count as they are at the PR's base commit. You may drop a finding that the tree shows to be
        wrong, but one that the next round's reviewer upholds blocks until you fix it or a code
        owner decides. The review opens no threads on GitHub. Each round after the first
        reviews only the change since the previous one (ADR-20261217-1057).
