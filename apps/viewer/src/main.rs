@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use viewer::headless::{FIXED_LABEL, Label, WINDOW, refuse_blank, render};
 
-/// The usage message for arguments that name no command the binary has.
+/// The usage message for arguments other than `render` and one path, an empty path aside.
 const USAGE: &str = "usage: viewer render <png>: renders the fixed label to that PNG file";
 
 /// The usage message for an empty PNG path.
