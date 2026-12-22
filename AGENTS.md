@@ -16,8 +16,8 @@ includes the lints' UI tests: `cargo test --locked` in `lints/`.
   with warnings denied, tidy, `cargo deny`, the tests, the doctests and the dylint lints
   (`cargo xtask rules` lists them). Results that Bazel cached count, so a tree that passed
   passes again in seconds.
-- `bazel/check-full.sh`: `bazel/check.sh` plus the tests in the `release-checked` and `release`
-  profiles. This is CI's gate on its Bazel path.
+- `bazel/check-full.sh`: `bazel/check.sh` plus the tests of `crates/` and `apps/` in the
+  `release-checked` and `release` profiles. This is CI's gate on its Bazel path.
 - `bazel test //<package>:<target> --test_arg=<filter>`: run some tests while iterating, such
   as `bazel test //crates/kernels:kernels_unit_test --test_arg=limiter`. `//xtask:unit_test`
   runs with `--exact`, so there the filter is a full name, such as
