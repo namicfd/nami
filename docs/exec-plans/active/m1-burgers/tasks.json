@@ -55,7 +55,7 @@
         "reference::thresholds::tests::m1_constants_match_their_derivations",
         "reference::thresholds::tests::the_burgers_measured_ceilings_match_their_controls"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m1-reference-rows",
