@@ -3,16 +3,15 @@
 - Date: 2026-12-22
 - Deciders: maintainer
 - Amends: ADR-0009 (Post-merge checks: "full mutation testing" is of product code only);
-  ADR-20261204-1926 (point 5, the lint library; point 6, the rotation; point 9, the
-  tests left out; point 8, the state of `lints/target/`; point 10, `--exclude-file
-  xtask/src/main.rs` and the directives in the tools);
-  ADR-20261202-1025 (point 1, the rotation; point 2, the shards a night; point 3, the night
-  in a shard's report; point 5, the dispatch of one night); ADR-20261208-0623 (points 1, 2, 3
-  and 5, how shards are sized and counted; point 6, the estimate for GitHub's runners);
-  ADR-20261204-2002 (point 5, the nightly as evidence for `xtask`'s rule code)
+  ADR-20261204-1926 (point 5, the lint library; point 6, the rotation; point 9, the tests left
+  out; point 8, the state of `lints/target/`; point 10, `--exclude-file xtask/src/main.rs` and the
+  directives in the tools); ADR-20261208-0623 (points 1, 2, 3 and 5, how shards are sized and
+  counted; point 6, the estimate for GitHub's runners); ADR-20261204-2002 (point 5, the nightly as
+  evidence for `xtask`'s rule code)
 - Summary: The nightly `mutants (full)` mutates `crates/` and `apps/` only, every mutant every
   night, in as many shards as their count needs, four today. The project's own tools (`xtask`,
   `agent-token`, `task-model` and `lints`) are not mutated and hold no `gamma::skip` directives.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: Amends no longer names a deleted ADR
 
 ## Context
 

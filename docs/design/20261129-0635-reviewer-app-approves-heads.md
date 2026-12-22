@@ -2,24 +2,24 @@
 
 - Date: 2026-11-29
 - Deciders: maintainer
-- Amends: ADR-0008 ("Everything else merges automatically", the AI review), ADR-0017 (point 8,
-  and the known gap "The ruleset that point 8 needs" and the Consequences that assume "approve
-  the last push" is off), ADR-0022 (an additive PR "with no approval needed": it needs the
-  reviewer app's approval of its last push), ADR-0012 (point 2, the model mix: the merge
-  gate's reviewer runs a cheaper model, Decision 6)
+- Amends: ADR-0008 ("Everything else merges automatically", the AI review), ADR-0022 (an additive
+  PR "with no approval needed": it needs the reviewer app's approval of its last push), ADR-0012
+  (point 2, the model mix: the merge gate's reviewer runs a cheaper model, Decision 6)
 - Summary: `main` keeps "approve the last push", so every PR needs an approval of its head by
   someone other than its last pusher. The `nami-reviewer` app gives it from the CI-hosted
   review (`review.yml`) when nothing blocks, and for the `bot/passes` PR once `ci` passed on
   its head. A push dismisses it; code owners still approve protected paths.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: point 3 stands on its own, without the ADR it
+  replaced a point of
 
 ## Context
 
-ADR-0008 says that PRs touching no owned path merge once the gates pass and an AI review has
-run. ADR-0017, point 8, says that the `bot/passes` PR needs no human. Both assumed that `main`'s
-ruleset asks for no approval when no owned path changed. It does: "Require approval of the most
-recent reviewable push" asks for one approval of every PR by someone other than its last
-pusher, whatever the approval count. Every PR's last push is a bot's, so every PR waited for
-the maintainer's click. #84, the first `passes` PR, and #47, which touched only
+ADR-0008 says that PRs touching no owned path merge once the gates pass and an AI review has run.
+The `bot/passes` PR, which then set a finished task's `passes`, needed no human either. Both
+assumed that `main`'s ruleset asks for no approval when no owned path changed. It does: "Require
+approval of the most recent reviewable push" asks for one approval of every PR by someone other
+than its last pusher, whatever the approval count. Every PR's last push is a bot's, so every PR
+waited for the maintainer's click. #84, the first `passes` PR, and #47, which touched only
 `docs/research/`, both sat green and blocked until the maintainer approved them.
 
 On 2026-11-28 the maintainer decided to keep the setting on (runbook, step 3). An approval
@@ -55,16 +55,13 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
    marked ready. The CI review skips drafts, and runs when the PR is marked ready and on every
    later push while it stays ready. The local review runs on the subscription, the CI review on
    API money (AGENTS.md, "Done means"). The local review approves nothing.
-3. **This replaces ADR-0017, point 8.** The `bot/passes` PR needs the reviewer app's
-   approval. The app gives it without a model run, once `ci` passed on the head, after checking
-   the PR's shape again: open, by `nami-ci[bot]`, from `bot/passes` in this repository. That
-   PR's review is `cargo xtask task check-pr` in `ci`'s `gate`, which judges every flip
-   (ADR-0017, point 4). `nami-ci` cannot approve it itself: GitHub never lets a PR's author
-   approve it, and its approval would only repeat the required checks. For the same reason,
-   ADR-0017's known gap "The ruleset that point 8 needs" and its Consequences that ask for
-   "approve the last push" to be off no longer hold. Neither does ADR-0022's "with no approval
-   needed" for an additive rule-path PR, which merges on the ratchet's proof plus the app's
-   approval of its last push.
+3. **The `bot/passes` PR needs the reviewer app's approval.** The app gives it without a model
+   run, once `ci` passed on the head, after checking the PR's shape again: open, by
+   `nami-ci[bot]`, from `bot/passes` in this repository. That PR's review is `cargo xtask task
+   check-pr` in `ci`'s `gate`, which judges every flip. `nami-ci` cannot approve it itself: GitHub
+   never lets a PR's author approve it, and its approval would only repeat the required checks.
+   For the same reason, ADR-0022's "with no approval needed" no longer holds for an additive
+   rule-path PR, which merges on the ratchet's proof plus the app's approval of its last push.
 4. **Only the reviewer resolves its threads** (ADR-0022). A thread that anyone else resolves
    stays open, and the app opens it again. The app reads replies only from `nami-agent[bot]`
    and the code owners.

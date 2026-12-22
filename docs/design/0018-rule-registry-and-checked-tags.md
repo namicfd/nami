@@ -4,6 +4,8 @@
 - Deciders: maintainer
 - Amends: ADR-0001, ADR-0002, ADR-0004, ADR-0005, ADR-0006
 - Summary: Every tidy rule is registered and has a firing and a non-firing fixture. A tag in the style guide names a mechanism that exists. Planned mechanisms are listed and each is a task.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the known gaps of the recursion lint, the
+  float-sum lint and clippy's fixtures
 
 ## Context
 
@@ -112,13 +114,13 @@ cargo decides whether to check a crate again from that crate's own inputs, and t
 - **Silent floors are still a review rule.** `magic-tolerance` catches the usual form, `rho.max(1.0e-12)`. A floor against a named constant passes. Banning `max` and `min` against constants was rejected, because slope limiters and HLL wave speeds use them legitimately. The planned mechanism is `floor-activation-count`.
 - **`usize` in local variables and private constants stays allowed.** Slice lengths and array sizes are `usize`.
 - **Recursion across crates through a generic callback is not seen,** because the bodies of upstream functions are not available under `cargo check`. Planned as `recursion-cross-crate`.
-- **The recursion lint follows named calls only.** It does not see a call through `dyn`, a function pointer or an `Fn` bound, a function passed by name, or the calls the compiler inserts for overloaded operators, indexing, deref and `Drop`.
-- **A float sum written as a `for` loop with `+=`** is not flagged. It cannot be told apart from other accumulations. Neither are `product`, `reduce`, `try_fold` or a fold that subtracts.
+- **The recursion lint does not see every call.** `nami_recursion` follows a call to a function by its path, whether it is called or used as a value, a method call, an operator that resolves to a trait method, a deref that the compiler inserts, and the `Drop` impls that a drop runs. It does not follow a call through `dyn Trait` into the impls behind it, nor a call through a function pointer or an `Fn` bound to a function that the calling function did not name. What else it misses is listed under Known gaps in its module doc (`lints/src/recursion.rs`).
+- **A float sum written as a `for` loop with `+=`** is not flagged. It cannot be told apart from other accumulations. What else `nami_float_reduction` does not see is listed under Known gaps in its module doc (`lints/src/float_reduction.rs`).
 - **The syntax-tree rules do not look inside macro arguments.** A `loop` or a `usize` parameter written inside a macro invocation is not seen. The bans and `magic-tolerance` do look there.
 - **`unbounded-loop` knows open ranges only.** `repeat`, `cycle`, `from_fn` and `successors` pass.
 - **`[patch]` and `[replace]` in the root manifest are not checked.** They could swap `libm` for other code. `Cargo.toml` is code-owned.
 - **The lint library carries one `#[unsafe(no_mangle)]` attribute,** on `register_lints`. dylint finds the function by that name, and a library with more than one lint has to write the attribute out. `lints/` is its own workspace and is not a nami crate, so ADR-0014 does not cover it.
-- **Clippy bans have no fixtures.** A `clippy.toml` path that stops resolving after a toolchain bump goes silent. Planned as `clippy-fixtures`.
+- **Clippy's fixtures do not cover everything.** `xtask/tests/clippy_fixtures.rs` plants a violation, and fails when it does not fire, for each lint that the workspace lint tables switch on by name and for each path that `clippy.toml`'s `disallowed-methods` and `disallowed-types` ban. A group such as `pedantic` is proven by one planted member, not lint by lint. `disallowed_macros` is switched on, but `clippy.toml` gives it no list, so it has no fixture. The test's row in `cargo xtask rules` lists what else it misses.
 
 ## Alternatives considered
 

@@ -8,15 +8,17 @@
   but a pull request, so on a `merge_group` event as well as on a push to `main`
   (ADR-20261204-1236), whatever the variable holds. Pull requests from `namicfd/nami` still run
   them at home while the variable is set.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the merge queue's 60 minutes and the
+  ratchet's timeouts
 
 ## Context
 
 ADR-20261203-0937 sends the required checks home for pull requests and merge groups, and
-ADR-20261204-1236 keeps only the pushes to `main` on GitHub's runners. The pool has 6 slots.
-When the agents open many pull requests at once, a job waits 8 to 11 minutes for a slot, and a
-merge group's job waiting behind them can use up the merge
-queue's 30 minutes: #375's merge group timed out that way on 2026-12-04 (Evidence). A merge
-group's checks are what merges, so a wait there costs more than a wait on a pull request.
+ADR-20261204-1236 keeps only the pushes to `main` on GitHub's runners. The pool has 6 slots. When
+the agents open many pull requests at once, a job waits 8 to 11 minutes for a slot, and a merge
+group's job waiting behind them can use up the merge queue's timeout, as #375's merge group did on
+2026-12-04 (Evidence). A merge group's checks are what merges, so a wait there costs more than a wait
+on a pull request.
 
 On GitHub's runners a merge group restores the setup action's caches, but since #390 only a
 run on `main` saves them, and a merge group's own cache is visible to no other merge group.
@@ -81,15 +83,11 @@ merge groups to GitHub's runners already runs there, and needs `main`'s caches b
 ## Consequences
 
 - **The merge queue no longer depends on the home pool.** Home queueing cannot time out a merge
-  group. Its checks take GitHub's time instead: `ci` at about 4.6 minutes and the ratchet's
-  chain at about 7.1 at the median, as the maintainer's session reported them
-  (ADR-20261203-0937, Evidence), within the 30 minutes, as ADR-20261203-0937's point 8 already
-  requires. They assume warm caches, which point 2 provides. The ratchet's merge-group
-  timeouts, 15 minutes for `ratchet (head)` and 10 for the judge, were set for GitHub's runners
-  (ADR-0022, point 5) and are unchanged: in a merge group the ratchet carries the pull
-  request's mutation evidence over instead of mutating again, which took 106 and 132 seconds
-  on the canonical diffs, measured on the maintainer's machine with cold builds (ADR-0022,
-  point 5; `docs/operations/github-setup.md`, the merge queue's row).
+  group. Its checks take GitHub's time instead: `ci` at about 4.6 minutes and the ratchet's chain
+  at about 7.1 at the median, as the maintainer's session reported them (ADR-20261203-0937,
+  Evidence), within the queue's 60 minutes, as ADR-20261203-0937's point 8 already requires. They
+  assume warm caches, which point 2 provides. The ratchet's merge-group timeouts there are 30
+  minutes for `ratchet (head)` and 10 for the judge (ADR-20261206-1739).
 - **Merge groups restore warm caches,** saved by `main`'s last push (point 2). A merge group
   whose pull request changes the files that key the build cache (the manifests, lockfiles and
   toolchains) starts from the newest older cache, as before #390.
@@ -100,8 +98,9 @@ merge groups to GitHub's runners already runs there, and needs `main`'s caches b
 
 - **More slots at home.** Not chosen: the host's size limits it, and a full pool would still
   hold the merge queue hostage.
-- **A longer merge queue timeout.** Not chosen: it hides the wait instead of removing it, and
-  lets a stuck merge group hold the queue longer.
+- **A longer merge queue timeout** than the 30 minutes that the setup table gave then. Not chosen
+  here, though the live ruleset has 60, which the code owner kept (ADR-20261206-1739): it hides
+  the wait instead of removing it, and lets a stuck merge group hold the queue longer.
 - **Delete `NAMI_CHECKS_RUNNER` when the pool is busy.** Not chosen: it gives up the faster
   pull request checks too, and needs the maintainer each time.
 - **Merge groups stay at home, with GitHub's runners as a fallback.** Not chosen: a job's

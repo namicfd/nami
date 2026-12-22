@@ -6,7 +6,10 @@
   nesting depth a named constant caps)
 - Summary: A struct or enum that holds itself is reported by `nami_recursion`, unless a line of
   its doc reads ``Nesting depth capped by `NAME` `` and `NAME` is an integer `const` item of the
-  type's module; the code that builds the values must check that constant.
+  type's module, and the lint's walk of what the type holds finishes; the code that builds the
+  values must check that constant.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the lint's walk of what the type holds must
+  finish
 
 ## Context
 

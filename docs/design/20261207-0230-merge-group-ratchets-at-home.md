@@ -14,6 +14,7 @@
 - Summary: While `NAMI_BAZEL_RUNNER` is set, a merge group's `ratchet (head)` and `ratchet` run
   on the runner it names, with 15 and 10 minutes; while it is unset, they run on
   `ubuntu-latest`, with 30 and 10. They keep their cargo steps until the ratchet's Bazel form.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: Consequences, the merge queue's 60 minutes
 
 ## Context
 
@@ -71,7 +72,7 @@ by side.
 
 - A merge group's ratchet jobs wait for home slots beside its `gate (bazel)`, as
   ADR-20261205-1214's Consequences describe: at most 2 slots per group at a time.
-- A stuck pool now holds a merge group's ratchet as it holds its gate, until the queue's 30
+- A stuck pool now holds a merge group's ratchet as it holds its gate, until the queue's 60
   minutes run out; the fallback is the same, deleting `NAMI_BAZEL_RUNNER`.
 - At home the head job builds without the GitHub build cache that the nightly canonical diffs
   save, and the measured 4 to 5 minutes are with that cold build.

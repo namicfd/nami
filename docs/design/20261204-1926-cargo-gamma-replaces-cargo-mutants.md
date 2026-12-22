@@ -2,19 +2,18 @@
 
 - Date: 2026-12-04
 - Deciders: maintainer
-- Amends: ADR-0001 (Decision, the pinned binaries: cargo-gamma instead of cargo-mutants);
-  ADR-0009 (Decision, the post-merge "full mutation testing": its tool); ADR-0022
-  (Enforcement, the canonical diffs' end-to-end tests: no mutation testing and no carried
-  evidence);
-  ADR-20261202-1025 (point 1, how the nightly splits the mutants; point 2, the runners of a
-  night; point 3, what a shard uploads); ADR-20261204-2002 (point 5, the nightly now mutates
-  the lint library too; point 6, the interim ends: no mutation tests on pull requests stays
-  the rule)
+- Amends: ADR-0001 (Decision, the pinned binaries: cargo-gamma instead of cargo-mutants); ADR-0009
+  (Decision, the post-merge "full mutation testing": its tool); ADR-0022 (Enforcement, the
+  canonical diffs' end-to-end tests: no mutation testing and no carried evidence);
+  ADR-20261204-2002 (point 5, the nightly now mutates the lint library too; point 6, the interim
+  ends: no mutation tests on pull requests stays the rule)
 - Summary: cargo-gamma, pinned at 0.8.0 by version and checksum, replaces cargo-mutants, which
   is removed. It runs only in the nightly `mutants (full)`: all mutators, no test selection,
   libtest, in hash shards over the root workspace and the lint library. No pull request runs
   mutation tests (ADR-20261204-2002 stays the rule); that can be revisited once mutation runs
   are much cheaper.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: Amends, the Context and point 6 stand without
+  the ADR on the rotation; point 13, the head job's time and the merge queue's 60 minutes
 
 ## Context
 
@@ -22,13 +21,12 @@ The maintainer decided on 2026-12-04, relayed by his supervisor session: "let's 
 cargo-mutant and switch to cargo-gamma entirely." This ADR records that switch.
 
 cargo-mutants builds every mutant on its own. At the spike's load, a mutant cost about 31 s,
-nearly all of it build (`docs/research/mutants-c-spike.md`). That is why the nightly rotates
-over seven nights (ADR-20261202-1025). One lint-heavy pull request's mutation run held a
-6-vCPU home runner slot for up to 2 h (#366: 37 minutes and 2.5 CPU-hours when it was
-relayed). On 2026-12-04 the maintainer gave his standing position, relayed by the runner
-session: **no mutation tests on every pull request unless they get very cheap.**
-ADR-20261204-2002 then turned mutation testing off on pull requests, as an interim until this
-ADR.
+nearly all of it build (`docs/research/mutants-c-spike.md`). That is why the nightly rotates over
+seven nights. One lint-heavy pull request's mutation run held a 6-vCPU home runner slot for up to
+2 h (#366: 37 minutes and 2.5 CPU-hours when it was relayed). On 2026-12-04 the maintainer gave
+his standing position, relayed by the runner session: **no mutation tests on every pull request
+unless they get very cheap.** ADR-20261204-2002 then turned mutation testing off on pull requests,
+as an interim until this ADR.
 
 cargo-gamma, from Microsoft's `ox-tools`, compiles all mutants of a crate into one build
 (mutant schemata). It picks the active mutant at run time through the environment variable
@@ -99,14 +97,13 @@ proxy: "let's go with option 1 for now until we have the mutant under better con
    pinned nightly, are mutated in shards of their own. A local run on `lints/` passed gamma's
    baseline, and its UI tests killed mutants. This closes ADR-20261204-2002's gap that no
    dylint lint got mutation testing in CI.
-6. **The rotation keeps ADR-20261202-1025's rules, on gamma's shards.** gamma puts a mutant in
-   a shard by a hash of its identity (`--shard-count`, `--shard-index`), which a merge
-   elsewhere does not change, unlike cargo-mutants' slices. Each workspace has
-   `7 * per_night` shards; `per_night` is the fewest that keep a shard at `PER_SHARD`
-   mutants or fewer, at most 3 for the root workspace and 1 for `lints/`, so a night still
-   holds at most four runners. `PER_SHARD` starts at 1,200, a guess that the first nights
-   measure. A shard that runs out of time says so; then `PER_SHARD`, `PER_NIGHT_MAX` or
-   `NIGHTS` changes in `post-merge.yml`.
+6. **The rotation over seven nights stays, on gamma's shards.** gamma puts a mutant in a shard by
+   a hash of its identity (`--shard-count`, `--shard-index`), which a merge elsewhere does not
+   change, unlike cargo-mutants' slices. Each workspace has `7 * per_night` shards; `per_night` is
+   the fewest that keep a shard at `PER_SHARD` mutants or fewer, at most 3 for the root workspace
+   and 1 for `lints/`, so a night still holds at most four runners. `PER_SHARD` starts at 1,200, a
+   guess that the first nights measure. A shard that runs out of time says so; then `PER_SHARD`,
+   `PER_NIGHT_MAX` or `NIGHTS` changes in `post-merge.yml`.
 7. **A shard fails on any mutant that is not detected.** `--min-score 100` fails it on a mutant that
    survived, timed out, ran out of memory or that no test reached, and `--max-flaky 0` on one that
    could not be judged. gamma's exit status 3 (a red baseline, a tree that does not build) fails it
@@ -165,10 +162,10 @@ proxy: "let's go with option 1 for now until we have the mutant under better con
 13. **`ratchet (head)` asks the setup action for `cargo-dylint` only,** the one pinned tool its
     observation runs. The tools cache is saved only on `main`, so after any pin change, as this
     ADR's, a merge group's job on GitHub's runners finds no tools cache and builds its tools from
-    source. In this ADR's first merge-group run the default set, gamma included, took the setup step
-    11 min 48 s, and the observation did not finish within the job's 15 minutes. cargo-dylint and
-    dylint-link took 1 min 46 s of that, so the job keeps its 15 minutes, which ADR-0022 point 5 and
-    ADR-20261203-0937 point 8 fit into the merge queue's 30.
+    source. In this ADR's first merge-group run the default set, gamma included, took the setup
+    step 11 min 48 s, and the observation did not finish within the job's 15 minutes. cargo-dylint
+    and dylint-link took 1 min 46 s of that, so the job kept its 15 minutes. It has had 30 on
+    GitHub's runners since ADR-20261206-1739, within the merge queue's 60.
 
 ## Enforcement
 
@@ -202,12 +199,12 @@ proxy: "let's go with option 1 for now until we have the mutant under better con
   `Ok(Default::default())`, some `>=`/`<` swaps). That is lost evidence.
 - **Doctests do not count.** gamma does not run them, so a mutant reached only by a doctest is
   a survivor.
-- **The nightly's time is unmeasured.** A seventh of the workspace a night is about 3,400
-  mutants over three shards. Under libtest the trial ran 0.57 s (`json.rs` plus `hook.rs`,
-  120 s for 212 mutants) to 1.4 s (`lints.rs`, 95 s for 69) a mutant, which puts that at
-  about 0.5 h to 1.3 h of runner time, before builds and survivors, which run every reachable
-  test; under nextest at high load the median reached 13.3 s. The first nights measure it, and
-  the limits move by ADR-20261202-1025's rule.
+- **The nightly's time is unmeasured.** A seventh of the workspace a night is about 3,400 mutants
+  over three shards. Under libtest the trial ran 0.57 s (`json.rs` plus `hook.rs`, 120 s for 212
+  mutants) to 1.4 s (`lints.rs`, 95 s for 69) a mutant, which puts that at about 0.5 h to 1.3 h of
+  runner time, before builds and survivors, which run every reachable test; under nextest at high
+  load the median reached 13.3 s. The first nights measure it, and the limits in `post-merge.yml`
+  move, not the set of mutants.
 - **Maturity.** gamma had 11 releases in three months, and its `MIGRATION.md` lists breaking
   changes, so every bump is reviewed work. If gamma is abandoned, the spike's own plan
   (`research/mutants-c-spike`) is the fallback, and that needs a new ADR.

@@ -15,6 +15,8 @@
   read-only cache that only a build of `main` writes, in place of the three `just` jobs; every
   other run, and every run while the variable is unset, takes the `just` jobs as before. A
   failure fails `gate`; the cache only saves time; deleting the variable is the fallback.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: points 6 and 7, what reads the environment
+  and what depends on the image; the merge queue's 60 minutes
 
 ## Context
 
@@ -41,10 +43,10 @@ special and just let it fail hard and flip the toggle". The two paths are that t
 ADR-20261204-1959 makes the principle general: fail hard with one plain switch back, caches
 only as optimisations, and a switch over rather than old and new side by side.
 
-Merge groups and pushes to `main` run the gate's jobs on GitHub's runners: a merge group
-waiting for a home slot behind the pull requests could run out of the merge queue's 30
-minutes (ADR-20261204-0829), and `main`'s pushes there save the caches that the merge groups
-restore (ADR-20261204-1236).
+Merge groups and pushes to `main` run the gate's jobs on GitHub's runners: a merge group waiting
+for a home slot behind the pull requests could run out of the merge queue's 60 minutes
+(ADR-20261204-0829), and `main`'s pushes there save the caches that the merge groups restore
+(ADR-20261204-1236).
 
 The ratchet (ADR-0022) has a rule of its own: the base's tools never come from a cache that the
 pull request's code could have written. `bazel run //:ratchet` (`bazel/ratchet.sh`) builds the
@@ -102,54 +104,96 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
    point 7 (it is the one cache a job there reads). GitHub's caches stay off at home.
 6. **Bazel runs in the cache builder's exact environment.** The job's check runs under `env -i`
    with only `PATH` (the builder's, `/home/runner/.cargo/bin` then the system directories, as
-   `ci.yml` spells it), `HOME`, `LANG=C.UTF-8`, `NAMI_BAZEL_CACHE`, `NAMI_BAZEL_JOBS` and,
-   when the image sets it, `CARGO_TARGET_DIR`: the builder's list, but for
-   `CHECK_FULL_STATUS_FILE`, which the builder adds and `bazel/check-full.sh` unsets before
-   Bazel starts. The image's values pass through; the builder must run with the same values.
-   What reads the environment, as of this ADR:
-   - **Actions:** `.bazelrc` sets `--incompatible_strict_action_env` and passes nothing
-     through: no `--action_env`, `--host_action_env`, `--repo_env` or `--test_env`. The only
-     variables a test inherits are `RUSTUP_ENV` in `bazel/xtask.bzl`, `PATH`, `HOME`,
-     `RUSTUP_HOME`, `CARGO_HOME` and `RUSTUP_TOOLCHAIN`, for the tests that run rustup's tools
-     (`rustup = True`); their values are part of those tests' keys, so they must match, and
-     the last three are unset on both sides.
-   - **Repository rules** see the client's environment. crate_universe's Starlark reads only
-     its `CARGO_BAZEL_*` variables and `REPIN`, unset on both sides, and runs cargo-bazel, and
-     through it cargo, with `CARGO`, `RUSTC` and `CARGO_HOME` set and the rest inherited;
-     `--config=ci` refuses a stale `MODULE.bazel.lock`. The deny rule
-     (`bazel/deny/crate_sources.bzl`) runs `git` and `cargo metadata` with `CARGO_HOME` and
-     `RUSTC` set and the rest inherited: its output records `target_directory`, which
-     `CARGO_TARGET_DIR` changes. The C toolchain's detection (rules_cc) searches `PATH`.
-   - **`bazel/bazel.sh`** reads `NAMI_BAZEL_CACHE`, `NAMI_BAZEL_JOBS`, `XDG_CACHE_HOME` and
-     whether `mold` is on `PATH`, which adds a linker flag to every Rust action.
+   `ci.yml` spells it), `HOME`, `LANG=C.UTF-8`, `NAMI_BAZEL_CACHE`, `NAMI_BAZEL_JOBS` and, when
+   the image sets it, `CARGO_TARGET_DIR`: the builder's list, but for `CHECK_FULL_STATUS_FILE`,
+   which the builder adds and `bazel/check-full.sh` unsets before Bazel starts. The image's values
+   pass through; the builder must run with the same values. What reads the environment:
+   - **Actions:** `.bazelrc`'s own lines set `--incompatible_strict_action_env` and pass nothing
+     through: no `--action_env`, `--host_action_env` or `--test_env`, and one `--repo_env`,
+     `common:linux --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1`, a fixed value that passes
+     nothing of the environment through. No bazelrc of the checkout, and no text of a script,
+     workflow or composite action, passes a variable through. The machine's flags can: those on a
+     command line or in a bazelrc of the machine or a home directory, such as `~/.bazelrc` and
+     `.bazelrc.local` (ADR-20261207-0215, Enforcement). So no test inherits a variable except
+     through the machine's flags, and except `USER`, which Bazel itself sets in a test's
+     environment, on Linux to the name of the account that runs the test, and which
+     `bazel/crate_test.sh` passes on to the unit and integration tests of every package but xtask
+     (ADR-20261217-0423). It is not in a test's key, so a result cached under one value serves a
+     run under another.
+   - **Repository rules** see the client's environment. crate_universe's Starlark reads only its
+     `CARGO_BAZEL_*` variables and `REPIN`, unset on both sides, and runs cargo-bazel, and through
+     it cargo, with `CARGO`, `RUSTC` and `CARGO_HOME` set and the rest inherited; `--config=ci`
+     refuses a stale `MODULE.bazel.lock`. The deny rule (`bazel/deny/crate_sources.bzl`) runs
+     `git` and `cargo metadata` with `CARGO_HOME` and `RUSTC` set and the rest inherited: its
+     output records `target_directory`, which `CARGO_TARGET_DIR` changes. On Linux rules_cc
+     detects no C toolchain, and the pinned one's repository rule, `deb_c_toolchain`, reads no
+     variable: it downloads its packages and extracts them. On macOS rules_cc's detection searches
+     `PATH`.
+   - **`bazel/bazel.sh`** reads:
+     - `NAMI_BAZEL_CACHE`, for the cache's directory. When it is empty or unset and the checkout
+       is not below the main checkout's `.claude/worktrees/`, `XDG_CACHE_HOME`, and `HOME` when
+       that is empty or unset. The directory goes into `--output_user_root`, `--disk_cache`,
+       `--repository_cache` and `BAZELISK_HOME`, which say where Bazel and bazelisk keep their
+       files.
+     - `NAMI_BAZEL_JOBS`, for `--jobs`, `--local_resources=cpu` and `--local_test_jobs`, which say
+       how many cores Bazel uses.
+     - `NAMI_AGENT_SANDBOX`: set to `1`, the script refuses a cache on a tmpfs or ramfs. It adds
+       no flag. The job's `env -i` does not pass it, so it is unset there.
+     - `PATH`, for `bazelisk`, which runs only with the pinned sha256, and for `sha256sum`, else
+       `shasum`, which computes that sha256. Neither lookup adds a flag. The script also runs the
+       `git`, `stat`, `uname` and other programs that `PATH` finds. `git rev-parse
+       --git-common-dir` finds the main checkout, which decides whether a worktree gets the shared
+       cache below its `.claude/worktrees/`, and git reads its own variables, such as `GIT_DIR`,
+       which the job's `env -i` does not pass.
+
+     The script writes the cache's directory and `NAMI_BAZEL_JOBS` into `.bazelrc.local`, which
+     `.bazelrc` imports into every run (`try-import %workspace%/.bazelrc.local`). It refuses, with
+     exit code 1 and before it creates the cache or writes that file, a cache directory, wherever
+     it comes from, or a `NAMI_BAZEL_JOBS` that holds ASCII whitespace or control characters, or
+     one of `#`, `'`, `"` and `\`. It matches them in the C locale, so in every locale it refuses
+     those bytes and no other. So each value stays one word of its line, and neither adds a flag
+     or reaches a key; Bazel checks `NAMI_BAZEL_JOBS` itself.
+
+     The script ends with `exec "$bazelisk" "$@"`, so bazelisk gets its whole environment, with
+     the `BAZELISK_HOME` and `BAZEL` that the script exports, and on darwin-arm64
+     `BAZELISK_VERIFY_SHA256`. Bazelisk reads `USE_BAZEL_VERSION` before `.bazelversion`, and its
+     `BAZELISK_*` variables, such as `BAZELISK_VERIFY_SHA256` and `BAZELISK_BASE_URL`, before
+     `.bazeliskrc`. Through `HOME` it also reads `~/.bazeliskrc`, below the variables and the
+     workspace's `.bazeliskrc`; a `USE_BAZEL_VERSION` there wins over `.bazelversion`. These
+     choose which Bazel runs, and so reach every action's key. The job's `env -i` passes none of
+     the variables; it passes `HOME`. While neither the environment nor `~/.bazeliskrc` sets
+     `USE_BAZEL_VERSION` or a `BAZELISK_*` setting that the script does not export, bazelisk runs
+     the Bazel of `.bazelversion`, checked against `.bazeliskrc`'s sha256 on linux-amd64, and on
+     darwin-arm64 against the one the script exports.
+
+     Bazel itself also gets `PATH` and `HOME`, from the job's `env -i` list: through them it finds
+     programs such as the `git` that the deny repository rule runs, and reads `~/.bazelrc`,
+     Bazel's user rc file.
    - **`bazel/check-full.sh`** reads `CHECK_FULL_STATUS_FILE` (point 8), which the builder
      sets and the job does not, and unsets it before it starts Bazel, so that no flag or
      repository rule can pass it into a key.
 
    A change that makes an action or a repository rule read another variable changes this list,
    in the same PR, and the host's builder with it.
-7. **Machine-dependent results are cached per runner image.** Some results depend on the
-   image, not on a declared input: taskui's render tests (Mesa's lavapipe and the fonts), the
-   tests that run the image's rustup toolchains, the system C toolchain and libraries that
-   link and build-script probes (`pkg-config`) find, and `mold`. Their results are cached,
-   because the builder and the jobs run the same image and every change of the image starts an
-   empty cache. The rustup tests carry `no-remote` (`bazel/xtask.bzl`, `bazel/checks.bzl`),
-   which keeps them out of a remote cache only: Bazel counts the disk cache and the output
-   base as local, so they are cached here too. The one test that is never cached is
-   `task_passes_rustup`, tagged `external` (`cached = False`), which runs the installed
-   cargo-nextest; it reruns in every job. No other test gets a tag for this. Locally, a
-   system update does not empty the agents' shared cache, a known limit of the local gate,
-   which CI's checks back.
-8. **`--config=ci` retries downloads.** It sets Bazel's downloader retries and HTTP attempts
-   above Bazel's defaults and doubles its HTTP timeouts, for the Bazel Central Registry, GitHub
+7. **Machine-dependent results are cached per runner image.** Some results depend on the image,
+   not on a declared input: what build-script probes (`pkg-config`) find, the host's glibc, which
+   the pinned C toolchain's programs load like every program of the build, the base's `env`,
+   `bash` and `realpath`, which its wrapper `bazel/c_tool.sh` runs (`bazel/README.md`, Known
+   limits), and on macOS the image's C toolchain and libraries, which rules_cc detects, and its
+   base and clang. Their results are cached, because the builder and the jobs run the same image
+   and every change of the image starts an empty cache. No test is tagged `no-remote`, `external`
+   or any other tag that ADR-20261207-0215, point 1, bans, and every result is cached as any
+   other. Locally, a system update does not empty the agents' shared cache, a known limit of the
+   local gate, which CI's checks back.
+8. **`--config=ci` retries downloads.** It sets Bazel's downloader retries and HTTP attempts above
+   Bazel's defaults and doubles its HTTP timeouts, for the Bazel Central Registry, GitHub
    releases, `static.rust-lang.org` and `static.crates.io`, which a cold cache or a new pin
    fetches; a transient DNS failure while fetching the nightly once failed a whole run. This
-   amends ADR-0009's "once" for these downloads alone, as ADR-20261202-1842 did for the
-   advisory database: when the last attempt fails, the run fails. Every other retry rule of
-   ADR-0009 and ADR-20261202-0658 stands. `bazel/check-full.sh` reports each part's exit
-   code to the file `CHECK_FULL_STATUS_FILE` names, so that the builder tells a failing test
-   (Bazel's exit code 3, after which the build and the passing tests are still cached, and
-   the failing test reruns) from a broken build or download.
+   amends ADR-0009's "once" for these downloads alone: when the last attempt fails, the run fails.
+   Every other retry rule of ADR-0009 stands. `bazel/check-full.sh` reports each part's exit code
+   to the file `CHECK_FULL_STATUS_FILE` names, so that the builder tells a failing test (Bazel's
+   exit code 3, after which the build and the passing tests are still cached, and the failing test
+   reruns) from a broken build or download.
 9. **The ratchet's base never reads what the head's build wrote, locally and in CI.**
    `bazel/ratchet.sh` copies the base's xtask, the judge, out of Bazel's output base before the
    head builds, and builds the head's xtask with no disk cache, in an output base of its own
@@ -183,10 +227,12 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
 - Point 5: the cache builder, the snapshot and the machine's layer are the host's, which the
   maintainer keeps: nothing in the repository can check them, as for ADR-20261203-0937's
   point 6.
-- Point 6: `ci_gate_recipes` pins the job's side of the list (`BAZEL_STEP`); the builder's
-  side is the host's. For the rest, the code owner's review: a passthrough needs an edit of a
-  protected file, `.bazelrc`, `MODULE.bazel`, `bazel/`, the custom BUILD files of `xtask/`
-  and `lints/` (an `env_inherit`, a repository rule's `environ`), or `ci.yml`.
+- Point 6: `ci_gate_recipes` pins the job's side of the list (`BAZEL_STEP`); the builder's side is
+  the host's. The checks in `bazel/bazel.sh`, tested by `xtask/tests/bazel_sh.rs`, keep the values
+  it writes from adding a flag. For the rest, review: apart from the machine's flags (point 6, the
+  bullet on actions), a passthrough needs an edit of `.bazelrc`, `MODULE.bazel`, `bazel/`, the
+  custom BUILD files of `xtask/` and `lints/` (an `env_inherit`, a repository rule's `environ`),
+  or `ci.yml`. The machine's flags need no edit, and no review or check sees them.
 - Point 7: the host empties the cache when the image changes; nothing in the repository checks
   it.
 - Point 8: `.bazelrc` and `bazel/check-full.sh`, which the code owner reviews.
@@ -242,9 +288,8 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
   let `gate` pass with nothing checked; failing hard and the fallback are simpler.
 - **The Bazel job behind `NAMI_CHECKS_RUNNER`.** It could not be switched off alone, and the
   other jobs would move with it.
-- **Bazel in merge groups at home.** A merge group would wait for a slot behind the pull
-  requests and could run out of the queue's 30 minutes, which ADR-20261204-0829
-  avoids for the other jobs.
+- **Bazel in merge groups at home.** A merge group would wait for a slot behind the pull requests
+  and could run out of the queue's 60 minutes, which ADR-20261204-0829 avoids for the other jobs.
 - **Tagging every machine-dependent test `external`** (point 7), as `task_passes_rustup` is.
   They would rerun in every job, taskui's gpui renders among them, for no gain while the
   builder and the jobs share the image. (`no-remote-cache` would change nothing here: it does

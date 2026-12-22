@@ -2,22 +2,39 @@
 
 - Date: 2026-12-17
 - Deciders: maintainer
-- Amends: ADR-20261216-2101 (title; Summary; point 1, the bullet on the unit and integration tests;
-  points 2, 3 and 4; Enforcement; Consequences, the first bullet)
+- Amends: ADR-20261207-0215 (Summary and point 1: the one variable of the host that reaches a test
+  without a flag, `USER`); ADR-20261204-1907 (point 6, the bullet on actions: the same)
 - Summary: `bazel/crate_test.sh` sets `TMPDIR` to a fresh, empty directory below `TEST_TMPDIR`
   before it starts a package's unit, integration or doc test runner, so the client's `TMPDIR`,
   which Bazel sets outside the test's key, no longer reaches a test; `USER` still does. The
   directory is a plain one, not a symbolic link like the `TMPDIR` that xtask's tests get.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the Context and Evidence say what Bazel sets
+  in a test's environment; new point 2, `USER`
 
 ## Context
 
-ADR-20261216-2101 found that Bazel, on Linux, sets `TMPDIR` in every test's environment to the
-client's, or `/tmp`, outside the test's key, and that `bazel/crate_test.sh` passed it on to the
-unit and integration tests of every package but xtask. Several of them create their files below
-it through `env::temp_dir()`, and `a_path_of_384_bytes_is_rejected` in
-`crates/solver/src/output.rs` sizes a path by it, so a cached result could rest on a value that
-no key holds. #929 records the gap and proposes the fix; ADR-20261216-2101's Alternatives left it
-open. An ADR on `main` is not edited (ADR-20261129-1613, point 3), so this one amends it.
+Bazel sets two variables in every test's environment that no rule, flag or script of the checkout
+passes through. This was checked on Linux only, under the processwrapper sandbox (Evidence).
+
+- `TMPDIR`: for each test that it runs on the machine, Bazel sets it to the `TMPDIR` of the
+  environment that the `bazel` command runs in, and to `/tmp` when that is empty or unset.
+- `USER`: Bazel's test runner, its `tools/test/test-setup.sh`, sets it to the output of `whoami`
+  when it is empty. Bazel passes no `USER` of the client's, so it is the name of the account that
+  runs the test, whatever the client's `USER` is.
+
+Neither is in a test's key: Bazel adds `TMPDIR` when it starts the test, and the runner adds
+`USER`. Nothing else of the host's is in that environment: the rest is Bazel's own values, such as
+the `TEST_*` variables, `HOME` set to `TEST_TMPDIR`, `TZ=UTC` and a fixed `PATH`, and the rule's
+`env`. On macOS, Bazel's environment provider is another one, and what it sets there was not
+checked.
+
+xtask's tests, the checkout tests and cargo deny get neither: their wrappers start them with `env
+-i` and the environment of `bazel/hermetic.sh`. Nor does a doc example: rules_rust's runner gives
+it `TEST_TMPDIR` as its `TMPDIR`. But `bazel/crate_test.sh` passed both on to the unit and
+integration tests of every package but xtask. Several of them create their files below `TMPDIR`
+through `env::temp_dir()`, and `a_path_of_384_bytes_is_rejected` in `crates/solver/src/output.rs`
+sizes a path by it, so a cached result could rest on a value that no key holds (#929). No code of
+the workspace reads `USER`.
 
 ## Decision
 
@@ -25,40 +42,8 @@ open. An ADR on `main` is not edited (ADR-20261129-1613, point 3), so this one a
    and empty, before it starts the test, in both of its `--path` modes. The client's `TMPDIR`
    does not reach a package's unit or integration test, or a doc test's runner, whose rustdoc
    gets `TEST_TMPDIR` from rules_rust's runner as before.
-2. **ADR-20261216-2101 is amended to match.**
-   - Its title now reads: On Linux, Bazel gives every test `TMPDIR` and `USER`; crate tests
-     keep `USER`.
-   - Its Summary now reads: Facts only, no rule changes: on Linux, where this was checked,
-     Bazel sets `TMPDIR` in every test's environment to the client's, and `USER` to the name
-     of the account that runs the test, outside the test's key; `bazel/crate_test.sh` replaces
-     `TMPDIR` with a fresh directory below `TEST_TMPDIR` (ADR-20261217-0423) and passes `USER`
-     on to the unit and integration tests of every package but xtask, so `USER` reaches a test
-     from the host without a flag. macOS was not checked.
-   - Its point 1, the bullet on the unit and integration tests of every package but xtask:
-     `bazel/crate_test.sh` replaces `PATH` and `TMPDIR` and keeps the rest; no code of the
-     workspace reads `USER`. Point 1's facts on what Bazel itself sets in the environment it
-     gives a test, and so the wrapper, stand.
-   - Its point 2: ADR-20261207-0215's Summary and point 1 now hold except through the
-     machine's flags and except `USER`, which Bazel itself sets in a test's environment, as
-     ADR-20261216-2101 point 1 found on Linux, and which `bazel/crate_test.sh` passes on to the
-     unit and integration tests of every package but xtask. The rest of that point stands.
-   - Its point 3: ADR-20261204-1907 point 6's sentence now reads: So no test inherits a
-     variable except through the machine's flags, and except `USER`, which Bazel itself sets in
-     a test's environment, on Linux to the name of the account that runs the test, and which
-     `bazel/crate_test.sh` passes on to the unit and integration tests of every package but
-     xtask (ADR-20261216-2101, point 1). It is not in a test's key, so a result cached under
-     one value serves a run under another. The rest of the bullet stands.
-   - Its point 4, the known gap of `TMPDIR` in ADR-20261207-0215's Consequences, is closed:
-     the gap is removed.
-   - Its Enforcement: `no_test_reads_the_host_environment` reads the checkout's text, in which
-     nothing passes either variable through or sets `USER` for a crate's test;
-     `bazel/crate_test.sh` sets `TMPDIR` for one, to a directory below `TEST_TMPDIR`
-     (point 1 of this ADR). The rest of it stands.
-   - Its Consequences, the first bullet: an agent or reviewer who reads ADR-20261207-0215 or
-     ADR-20261204-1907 through `cargo xtask adr index` sees the amendments beside them and finds
-     `USER` named as the one variable that reaches a test from the host without a flag.
-
-Whether to hold `USER` out too stays open, as ADR-20261216-2101 left it.
+2. **`USER` still reaches those tests.** `bazel/crate_test.sh` replaces `PATH` and `TMPDIR` and
+   keeps the rest. Whether to hold `USER` out too stays open.
 
 ## Enforcement
 
@@ -79,13 +64,16 @@ wrapper in both modes with a caller's `TMPDIR` set, and checks that the test see
 - **A symbolic link, as `hermetic_tools_env` gives xtask's tests.** Not taken: that link
   exists to make xtask's path comparisons fail on Linux as on macOS; the crates' tests have no
   such comparison, and a plain directory is the smaller change.
-- **Leaving it and recording the gap only.** Rejected: ADR-20261216-2101 already recorded it,
-  and the fix is a few lines.
+- **Leaving it and recording the gap only.** Rejected: the fix is a few lines.
 
 ## Evidence
 
-- ADR-20261216-2101, point 1 and its Evidence, for what Bazel sets and which tests read
-  `TMPDIR`.
-- #929.
+- What Bazel sets, at Bazel 9.3.3: its embedded `tools/test/test-setup.sh`, lines 70 to 73, for
+  `USER`; and `PosixLocalEnvProvider` in its server jar, which `LinuxSandboxedSpawnRunner` and
+  `ProcessWrapperSandboxedSpawnRunner` use, for `TMPDIR`. A throwaway `sh_test` that printed its
+  environment, on a Linux host, saw `USER` as the account's name with the client's `USER=bogus867`
+  and under a CI-like `env -i`, and the client's `TMPDIR`, or `/tmp` without one. Bazel's
+  execution logs of two of the runs list the action's environment without either.
+- #867, which found the gap for `USER`, and #929, which records the one for `TMPDIR`.
 - `bazel/crate_test.sh` and `crate_tests_get_a_fresh_tmpdir_below_test_tmpdir`, which passes
   under `bazel test //xtask:bazel_hermetic`.

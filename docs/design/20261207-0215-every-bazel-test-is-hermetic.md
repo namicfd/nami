@@ -2,14 +2,13 @@
 
 - Date: 2026-12-07
 - Deciders: maintainer (the code owner; point 2 decided on #623, 2026-12-06)
-- Amends: ADR-20261204-1907 (point 6, "The only variables a test inherits are `RUSTUP_ENV` in
-  `bazel/xtask.bzl`, ..."; point 7, the list in its first sentence, "taskui's render tests
-  (Mesa's lavapipe and the fonts), the tests that run the image's rustup toolchains, ...", and
-  the sentences from "The rustup tests carry `no-remote` ..." to "No other test gets a tag for
-  this.")
+- Amends: ADR-20261204-1907 (point 6, the variables a test inherits; point 7, the results that
+  depend on the image, and the tests' tags)
 - Summary: Every Bazel test is hermetic, with no local-only exception: it runs through a hermetic
-  wrapper in `bazel/`, inherits no host variable, and carries no tag that takes it out of the
-  sandbox or a cache; `no_test_reads_the_host_environment` keeps it so.
+  wrapper in `bazel/`, inherits no host variable (Bazel itself sets `USER`), and carries no tag
+  that takes it out of the sandbox or a cache; `no_test_reads_the_host_environment` keeps it so.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: point 1, `USER` and the machine's flags;
+  point 4 and Consequences, what depends on the image
 
 ## Context
 
@@ -30,19 +29,21 @@ only in review (ADR-20261206-1406, Enforcement).
 ## Decision
 
 1. **Every Bazel test is hermetic, with no exception for local runs.** A test's result depends
-   only on its declared inputs, the base programs and the pinned tools (ADR-20261206-1406,
-   points 1 and 5), and the known gaps that Consequences lists. No test inherits a variable
-   from the host: no rule sets `env_inherit`, and no `--test_env`, `--action_env` or
-   `--host_action_env` in a bazelrc of the checkout, in the scripts of `bazel/` or `.github/`,
-   in the `justfile`, or in a workflow or composite action passes one through (a name without a
-   value) or names `PATH` or `HOME`. No test is tagged `no-remote`, `no-remote-exec`,
-   `no-remote-cache`, `no-cache`, `external`, `local`, `no-sandbox` or `requires-network`, and
-   no rule sets `local = True`, taskui's tests included. No flag in those files undoes the same:
-   none sets `--spawn_strategy`, `--strategy`, `--strategy_regexp` or `--test_strategy` to
-   `local` or `standalone`, none adds a banned tag through `--modify_execution_info`, and none
-   turns `--incompatible_strict_action_env` off. A bazelrc's `import` or `try-import`, and a
-   `--bazelrc` startup flag, name only a bazelrc of the checkout that the guard reads, or the
-   machine-local `.bazelrc.local` that `bazel/bazel.sh` writes.
+   only on its declared inputs, the base programs and the pinned tools (ADR-20261206-1406, points
+   1 and 5), and the known gaps that Consequences lists. No test inherits a variable from the
+   host, except through the machine's flags (Enforcement) and except `USER`, which Bazel itself
+   sets in a test's environment and which `bazel/crate_test.sh` passes on to the unit and
+   integration tests of every package but xtask (ADR-20261217-0423): no rule sets `env_inherit`,
+   and no `--test_env`, `--action_env` or `--host_action_env` in a bazelrc of the checkout, in the
+   scripts of `bazel/` or `.github/`, in the `justfile`, or in a workflow or composite action
+   passes one through (a name without a value) or names `PATH` or `HOME`. No test is tagged
+   `no-remote`, `no-remote-exec`, `no-remote-cache`, `no-cache`, `external`, `local`, `no-sandbox`
+   or `requires-network`, and no rule sets `local = True`, taskui's tests included. No flag in
+   those files undoes the same: none sets `--spawn_strategy`, `--strategy`, `--strategy_regexp` or
+   `--test_strategy` to `local` or `standalone`, none adds a banned tag through
+   `--modify_execution_info`, and none turns `--incompatible_strict_action_env` off. A bazelrc's
+   `import` or `try-import`, and a `--bazelrc` startup flag, name only a bazelrc of the checkout
+   that the guard reads, or the machine-local `.bazelrc.local` that `bazel/bazel.sh` writes.
 2. **Pinned distro packages, the loaded lavapipe driver included, count as pinned tools under
    ADR-20261204-1031 point 2.** Point 2 names tools that the build downloads and that are
    never linked into a nami crate; this extends it to a library that a test process loads at
@@ -63,15 +64,9 @@ only in review (ADR-20261206-1406, Enforcement).
    judged in the macro's body only where its file defines that macro or loads it from the
    build's own `.bzl` files; anywhere else, and as `native.<name>` always, it is judged as the
    rule itself.
-4. **This amends ADR-20261204-1907's points 6 and 7.** Point 6's sentence on the variables a
-   test inherits now reads: no test inherits a variable; no bazelrc of the checkout passes one
-   through, nor does any script, workflow or composite action. Point 7's list of results that
-   depend on the image now reads: the build's C toolchain and libraries, what build-script
-   probes (`pkg-config`) find, and `mold`, and on macOS the image's git, base and clang.
-   taskui's render tests and the rustup tests leave it. Point 7's sentences from "The rustup
-   tests carry `no-remote`" to "No other test gets a tag for this" now read: no test is tagged
-   `no-remote`, `external` or any tag of point 1, and every result is cached as any other. The
-   rest of point 7 stands: those results are cached per runner image.
+4. **Results that depend on the image are cached per runner image,** as ADR-20261204-1907, point
+   7, says; its list no longer holds taskui's render tests or the rustup tests. No test is tagged
+   to stay out of a cache, and every result is cached as any other.
 
 ## Enforcement
 
@@ -108,10 +103,8 @@ only in review (ADR-20261206-1406, Enforcement).
 - `bazel_hermetic` reruns under Bazel on any change of the checkout, which takes about a
   second.
 - Known gaps, each with its fix or its record:
-  - the build's C toolchain, which `task_passes` gets as `cc`, is the host's until the task
-    `hermetic-c-toolchain` pins gcc (ADR-20261206-1406, point 4);
-  - on macOS, git and the base programs (#606; ADR-20261206-1406, point 5) and clang (#617;
-    ADR-20261206-1406, point 4) are the image's;
+  - on macOS, the base programs (ADR-20261206-1406, point 5) and clang (#617; ADR-20261206-1406,
+    point 4) are the image's;
   - a test process loads the host's glibc, and the Vulkan loader lists `/etc/vulkan`'s implicit
     layers and reads its settings (`bazel/README.md`, Known limits);
   - taskui's doc test gets none of the pinned driver's environment (#625), and taskui has no doc

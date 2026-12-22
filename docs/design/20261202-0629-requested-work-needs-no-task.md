@@ -10,6 +10,8 @@
   the reviewer judges its scope against that Summary: a missing task is not a finding, a change
   the Summary does not account for blocks. Plan tasks keep `task/<id>`, issues keep
   `task/issue-<n>`, except an issue that a request includes, which its PR closes unclaimed.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the Context, Enforcement of point 5 and
+  Consequences: `ready` and `claim` hold an issue once the pull request that closes it is open
 
 ## Context
 
@@ -35,11 +37,11 @@ The task branch protects four things:
 4. **A scope for the reviewer.** The plan section and `owner_paths` say what the PR may touch,
    and the reviewer blocks changes outside them.
 
-Requested work needs only the last. The maintainer gives it to one session, so no other
-session is offered it, except for an issue that the request includes, which `ready` still
-lists (see Consequences). It has no `passes` to set. It lies outside the plans, so it has no
-`owner_paths`, and the maintainer, or the supervisor on their behalf, keeps it apart from the
-tasks that run at the same time. What is left is the reviewer's scope, and the PR's
+Requested work needs only the last. The maintainer gives it to one session, so no other session is
+offered it, except for an issue that the request includes, which `ready` lists until the request's
+pull request is open (see Consequences). It has no `passes` to set. It lies outside the plans, so
+it has no `owner_paths`, and the maintainer, or the supervisor on their behalf, keeps it apart
+from the tasks that run at the same time. What is left is the reviewer's scope, and the PR's
 description can give it: the Summary already says what changed and why.
 
 The maintainer decided this on 2026-12-02, through their supervisor session, and asked for
@@ -89,11 +91,12 @@ nothing lists.
 - **Point 6:** `check-pr` refuses a change to `passes` from any branch but the task's own;
   `check_pr_accepts_requested_work_but_no_flip_from_it` in `xtask/tests/task_passes.rs` tests
   it for `req/`, and that a `req/` PR that sets no `passes` gets no warning.
-- **Point 5:** not checked. `pr-body` asks for `Fixes #<n>` only on a `task/issue-<n>` branch,
-  so nothing checks that a request's PR closes the issues it includes, or that its Summary
-  names them; the reviewer reads the Summary. That no other agent is briefed on such an issue
-  is the supervisor's practice (`.claude/skills/chief-of-staff/delegation.md`) until #220
-  makes `ready` hold it.
+- **Point 5:** not checked. `pr-body` asks for `Fixes #<n>` only on a `task/issue-<n>` branch, so
+  nothing checks that a request's PR closes the issues it includes, or that its Summary names
+  them; the reviewer reads the Summary. That no other agent is briefed on such an issue is the
+  supervisor's practice (`.claude/skills/chief-of-staff/delegation.md`) until the request's pull
+  request is open; from then on `fixing_pull_hold` in `xtask/src/task.rs` holds the issue in
+  `ready` and `claim`.
 - **Point 1:** not checked. Nothing proves that the maintainer asked for the work, and nothing
   checks the slug's form. The reviewer sees the Summary; the maintainer and the supervisor see
   every `req/` branch they started.
@@ -106,10 +109,11 @@ nothing lists.
 - `cargo xtask task ready` does not list requested work, so no other session sees it. Keeping
   it from overlapping running tasks is the supervisor's job, as the Context says; a conflict
   shows up as a merge conflict, not earlier.
-- An issue that a request includes (point 5) has no claim, so `cargo xtask task ready` keeps
-  offering it while the PR is open, and another session could take it. `ready` holds an issue
-  that an open PR closes only for queue-failure issues. Until it does so for every issue (#220),
-  the supervisor, who assigns both kinds of work, does not brief an agent on such an issue.
+- An issue that a request includes (point 5) has no claim, so `cargo xtask task ready` offers it
+  until the request's pull request is open, and another session could take it. From then on
+  `ready` leaves it out and `claim` refuses it, as every issue that an open pull request by the
+  bot or a code owner closes. Until then the supervisor, who assigns both kinds of work, does not
+  brief another agent on such an issue.
 - An agent could put unrequested work on a `req/` branch. The reviewer still judges it against
   its Summary, and protected paths still wait for the code owner, but nothing else stops it.
   The same holds for a `task/<id>` branch that no plan defines (point 3): it has no

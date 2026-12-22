@@ -3,6 +3,8 @@
 - Date: 2026-11-24
 - Deciders: maintainer
 - Summary: Each rule lives in exactly one tool. Error messages name the fix. Fixture tests prove every rule still fires.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: which functions `float_cmp` is silent in, and
+  what tidy reports there
 
 ## Context
 
@@ -55,7 +57,7 @@ Three tools. **Each rule lives in exactly one of them.**
 
 ### Known gaps
 
-- `float_cmp` skips functions whose name contains `eq` (verified locally). Tidy flags `==`/`!=` between floats in such functions.
+- `float_cmp` is silent in a function named `eq`, `ne` or `is_nan`, and in one whose name starts with `eq_` or ends with `_eq`. Tidy's `float-eq-in-eq-fn` reports `==` and `!=` between floats in a superset of these: every function whose name contains `eq`, and `ne` and `is_nan`.
 - Whether `allow_attributes_without_reason` also covers `#[expect]` is unconfirmed. Tidy checks that every `#[expect]` has a reason.
 
 ## Alternatives considered

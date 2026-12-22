@@ -7,26 +7,27 @@
   without `--no-mutants`; Enforcement; Consequences, the code that stays), ADR-0023 and
   ADR-0021 (point 6: the queue-failure job's token goes back to `issues: write` only), ADR-0009
   (an infrastructure failure in the merge queue is re-queued by hand)
-- Summary: Supersedes ADR-20261202-0658 and ADR-20261204-1241. The ratchet has no mutation
-  code: no mutation or null-mutant runs, no reuse of earlier runs, no carried evidence and no
-  `rule-paths` subcommand; `--no-mutants` is accepted and does nothing while the workflows
-  pass it. The merge group's step that downloaded the carried evidence is gone, with the
-  `ratchet` job's `actions: read`, and so is the queue-failure job's automatic re-queue,
-  whose `contents: write` a follow-up drops.
+- Summary: The ratchet has no mutation code: no mutation or null-mutant runs, no reuse of earlier
+  runs, no carried evidence and no `rule-paths` subcommand; `--no-mutants` is accepted and does
+  nothing while the workflows pass it. The merge group's step that downloaded the carried evidence
+  is gone, with the `ratchet` job's `actions: read`, and so is the queue-failure job's automatic
+  re-queue, whose `contents: write` a follow-up drops.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary, the Context and point 4 say
+  themselves what the automatic re-queue was
 
 ## Context
 
 ADR-20261204-2002 turned per-PR mutation testing off and kept its code "for local runs and for
 #443". ADR-20261204-1926 (#443) then switched the nightly to cargo-gamma and kept per-PR
 mutation testing off. So nothing in CI runs the ratchet's cargo-mutants code, its reuse of
-earlier runs (ADR-20261204-1241) or its carried evidence, and no ADR plans to bring them back.
+earlier runs or its carried evidence, and no ADR plans to bring them back.
 
-What still ran was the merge group's step "The pull request's mutation evidence": it
-downloaded the PR's own observation, which the judge, run with `--no-mutants`, never reads.
-It stayed only because `cargo xtask queue failed` re-queued a PR when that step printed that
-GitHub's egress limit refused every download (ADR-20261202-0658). The step was the only source
-of that line, and the only reason for the re-queue's `contents: write`. Issues #448 and #465
-ask for this dead code to go. ADR-20261204-1959: less machinery, delete rather than disable.
+What still ran was the merge group's step "The pull request's mutation evidence": it downloaded
+the PR's own observation, which the judge, run with `--no-mutants`, never reads. It stayed only
+because `cargo xtask queue failed` re-queued a PR when that step printed that GitHub's egress
+limit refused every download. The step was the only source of that line, and the only reason for
+the re-queue's `contents: write`. Issues #448 and #465 ask for this dead code to go.
+ADR-20261204-1959: less machinery, delete rather than disable.
 
 ## Decision
 
@@ -44,14 +45,13 @@ ask for this dead code to go. ADR-20261204-1959: less machinery, delete rather t
    evidence no longer apply. The other checks of the ratchet are unchanged.
 3. **No merge-group download.** `guardrails.yml`'s `ratchet` job no longer downloads the PR's
    own observation in a merge group, and no longer has `actions: read`.
-4. **No automatic re-queue.** `cargo xtask queue failed` files every merge-queue failure as
-   before ADR-20261202-0658 (ADR-0021, point 6), and the job needs only `main`'s tip. The CI
-   app's token in `queue.yml` goes back to `issues: write` alone, in two steps, because CI
-   checks a PR with `main`'s tidy and `main`'s cases: here tidy's `workflow-key-job` also
-   allows `queue failed` with `issues: write` alone, and its passing case uses it; then #479
-   narrows `queue.yml` and drops the wider set from the allow-list. A PR that the queue drops for an
-   infrastructure failure is put back by hand, at the same head: ADR-0009's automatic retry no
-   longer covers the merge queue.
+4. **No automatic re-queue.** `cargo xtask queue failed` files every merge-queue failure
+   (ADR-0021, point 6), and the job needs only `main`'s tip. The CI app's token in `queue.yml`
+   goes back to `issues: write` alone, in two steps, because CI checks a PR with `main`'s tidy and
+   `main`'s cases: here tidy's `workflow-key-job` also allows `queue failed` with `issues: write`
+   alone, and its passing case uses it; then #479 narrows `queue.yml` and drops the wider set from
+   the allow-list. A PR that the queue drops for an infrastructure failure is put back by hand, at
+   the same head: ADR-0009's automatic retry no longer covers the merge queue.
 
 ## Enforcement
 

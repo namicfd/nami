@@ -8,16 +8,18 @@
   `<id>` is in the base's plans and does not pass there, in the PR's `gate` and in the merge
   queue alike. Issue branches (`task/issue-<n>`) and every other branch set no `passes` and
   pass as before.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the Context stands on its own, without a
+  deleted ADR
 
 ## Context
 
 Under ADR-20261129-1827 (T1) a task's own PR sets its `passes`, and the merge's deletion of
 `task/<id>` ends the claim. `check-pr` only warned when a PR from `task/<id>` left that task's
-`passes` false, so that PRs opened under ADR-0017, which set no `passes`, still merged. The
-known gap: a task PR that forgets the flip merges, its branch is deleted, and the task shows
-as ready again, so another session claims finished work (#139, found in #135's CI review).
+`passes` false, so that PRs opened before it, which set no `passes`, still merged. The known gap:
+a task PR that forgets the flip merges, its branch is deleted, and the task shows as ready again,
+so another session claims finished work (#139, found in #135's CI review).
 
-The last PR opened under ADR-0017, #127, has merged, so the warning has no reason left.
+The last such PR, #127, has merged, so the warning has no reason left.
 
 ## Decision
 
@@ -73,4 +75,4 @@ one PR is re-planned there too. The error says so.
 ## Evidence
 
 - Issue #139, from the CI review of #135 (ADR-20261129-1827).
-- #127, the last PR opened under ADR-0017, merged before this change.
+- #127, the last PR opened before ADR-20261129-1827, merged before this change.

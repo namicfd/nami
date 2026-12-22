@@ -3,10 +3,12 @@
 - Date: 2026-11-24
 - Deciders: maintainer
 - Summary: The only runtime dependency is `libm`. Dev and tooling crates are allow-listed. Anything new needs an ADR.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the Context says what keeps heap allocation
+  out of the kernels
 
 ## Context
 
-TigerStyle asks for zero dependencies. nami's numerical kernels live in a `#![no_std]` crate without `alloc` (ADR-0003), so the compiler itself rules out heap allocation there. On stable Rust 1.100, `core` has no `sqrt`, `mul_add`, `floor`, `exp`, `sin` or `powf`. `core_float_math` is unstable and not on track to stabilise ([rust-lang/rust#137578](https://github.com/rust-lang/rust/issues/137578)). A literal zero-dependency policy would therefore force the kernels into a std crate and lose the compile-time no-allocation guarantee.
+TigerStyle asks for zero dependencies. nami's numerical kernels live in a `#![no_std]` crate without `alloc` (ADR-0003), so heap allocation there needs `extern crate alloc` or `extern crate std`, which tidy's `alloc-free-crate` ban and `extern-crate-std` rule reject. On stable Rust 1.100, `core` has no `sqrt`, `mul_add`, `floor`, `exp`, `sin` or `powf`. `core_float_math` is unstable and not on track to stabilise ([rust-lang/rust#137578](https://github.com/rust-lang/rust/issues/137578)). A literal zero-dependency policy would therefore force the kernels into a std crate and lose that no-allocation guarantee.
 
 Agents also pick dependencies freely. In Cursor's FastRender, agents chose almost all of their own dependencies and even vendored and modified one of them.
 
