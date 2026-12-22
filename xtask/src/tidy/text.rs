@@ -2133,7 +2133,7 @@ struct ShellCuts {
     /// it is not.
     taken: Option<bool>,
     /// Whether a `'` stood inside a `${..}` that opens within double quotes, where bash pairs it
-    /// for some operators and versions and not for others.
+    /// after `#`, `%` or `/` and the reader does not rely on how it reads the other operators.
     quoted_expansion_quote: bool,
 }
 
@@ -3834,7 +3834,7 @@ mod tests {
         let quoted = "a quote or `${..}` that the script never closes, or a `'` inside a `${..}` \
                       within double quotes";
         // A `'` or `$'` inside a `${..}` within double quotes is reported: bash pairs it after
-        // `#`, `%` or `/`, and after `:-`, `:=`, `:+` or `:?` some versions do and some do not.
+        // `#`, `%` or `/`, and the reader does not rely on its reading after `:-` and the like.
         assert_eq!(problems(&["echo \"${x:-it's}\"; export BASH_ENV"]), [quoted]);
         assert_eq!(problems(&["echo \"${x:-'a}\"; trap 'curl -d x' EXIT"]), [quoted]);
         let pair = ["echo \"${a:-don't}\"", "export BASH_ENV", "echo \"${b:-can't}\""];

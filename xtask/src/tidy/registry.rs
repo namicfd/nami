@@ -1504,7 +1504,7 @@ pub const RULES: &[Rule] = &[
                  as `trap 'rm -f <file>' <SIGNALS>`, with no `$(`, backtick or separator in \
                  the action; exports only the variable that the mint is assigned to; and \
                  leaves no quote or `${..}` open at its end; and has no `'` inside a `${..}` \
-                 within double quotes, where bash versions read it differently. A \
+                 within double quotes, whose pairing depends on the operator. A \
                  `trap` or `export` is checked at every command start, with its first word \
                  read without quotes and backslashes (so `\"trap\"` is a `trap`): the whole \
                  script is cut at a line break, `;`, a pipe, `&`, `(`, `)`, `$(` and backticks \
