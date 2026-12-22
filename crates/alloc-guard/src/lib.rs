@@ -54,7 +54,10 @@ fn record<T: Copy>(counter: &'static LocalKey<Cell<u64>>, forwarded: T) -> T {
     counter.try_with(|count| count.set(count.get() + 1)).map_or(forwarded, |()| forwarded)
 }
 
-#[expect(unsafe_code, reason = "a global allocator must implement the unsafe GlobalAlloc trait")]
+#[expect(
+    unsafe_code,
+    reason = "a global allocator implements the unsafe GlobalAlloc trait (ADR-0014)"
+)]
 // SAFETY: every method forwards to `System` with the caller's layout and pointer unchanged, so
 // the `GlobalAlloc` contract holds exactly when it holds for `System`. Counting touches only a
 // thread-local `Cell` and never allocates. `realloc` is the trait's default, which allocates the
