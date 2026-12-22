@@ -91,7 +91,7 @@ def by_host(linux, macos):
         no_match_error = _HOSTS,
     )
 
-# taskui's tests render with wgpu, and viewer's will, which on Linux needs a Vulkan driver and
+# taskui's and viewer's tests render with wgpu, which on Linux needs a Vulkan driver and
 # fonts: Mesa's software driver, lavapipe, with the Vulkan loader, and the DejaVu fonts, all from
 # the pinned packages of @taskui_tools (MODULE.bazel), so that the test process loads nothing of
 # the host's but glibc. Each path is a runfiles path, relative to the directory the test runs in,
