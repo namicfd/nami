@@ -36,7 +36,8 @@ narrows the label `changes-tests`, which another pull request does.
    - every `Cargo.toml`, `Cargo.lock` and `build.rs`, and `MODULE.bazel` with its lock;
    - every `rust-toolchain.toml`, `clippy.toml`, `rustfmt.toml`, `deny.toml` and `.cargo/`, and
      the root's `.config/`;
-   - `crates/reference/`, `tools/`, `ndf`'s fixtures and the apps' golden files;
+   - `crates/reference/`, `tools/`, `ndf`'s fixtures, and the apps' golden files with their
+     comparison, `apps/<name>/tests/golden.rs` (ADR-20261222-0830);
    - `xtask/expect-budget.txt`, `xtask/src/issue/trust.rs`, and `xtask/agent-token/` except its
      tests;
    - the ratchet's own code: `xtask/src/ratchet.rs`, `xtask/src/ratchet/`,
@@ -127,9 +128,9 @@ narrows the label `changes-tests`, which another pull request does.
 
 ## Evidence
 
-- **Replay of the lists** on the 184 commits on `main` since 2026-12-10, each one merged pull
-  request: 117 touch a path that had an owner, and 85 touch one that still has. 63 of the 85 change
-  a policy ADR, `.github/`, `.claude/`, a manifest or pin, or a reference.
+- **Replay of the lists** on the 184 commits on `main` from 2026-12-10 to 4ca84509, each one merged
+  pull request: 117 touch a path that had an owner, and 85 touch one that still has. 63 of the 85
+  change a policy ADR, `.github/`, `.claude/`, a manifest or pin, or a reference.
 - **The review of 2026-12-22** read 172 pull requests merged in that time and found 21 that loosened a
   check or made a policy choice. With an owner on policy text, CI, `.claude/`, manifests, references
   and goldens, all 21 still reached the maintainer, with or without the judge code. Twelve days is a
