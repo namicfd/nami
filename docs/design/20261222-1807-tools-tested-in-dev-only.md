@@ -50,9 +50,10 @@ The release profiles exist for the numerical code (ADR-0004): checks at optimise
 - **`task-model` is linked into the three apps.** Its own tests leave the release parts. The
   apps' tests, which run its code, stay in them.
 - **`//bazel:bare_metal` is built in the dev profile only.** It checks product code: that `base`
-  and `kernels` build without `std` (ADR-0003). The part `check` still builds it. Code of
-  either crate that needs `std` only when debug assertions are off would no longer be found; today
-  both use `debug_assertions` only on tests.
+  and `kernels` build without `std` (ADR-0003). The part `check` still builds it. An item of
+  either crate that needs `std` and is compiled only when debug assertions are off would no
+  longer be found. Today there is none: outside tests, `kernels` uses debug assertions only
+  through `debug_assert!`, whose condition is compiled in every profile, and `base` not at all.
 - A new tool outside `crates/` and `apps/` is left out of the Bazel parts by itself. The recipes
   would still test it in release until it is added to their excludes, which errs on the strict side.
 
