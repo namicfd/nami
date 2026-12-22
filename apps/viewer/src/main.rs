@@ -12,7 +12,8 @@
 //!   the directory that the command was started in.
 //!
 //! It renders on the main thread, which macOS's headless renderer needs. It exits non-zero on
-//! any failure, a headless render of one colour included, so a run is judged by its exit code.
+//! any failure, a headless render of one colour included, so a run is judged by its exit code. The
+//! one exception is `viewer open` on macOS once gpui has started, where gpui ends the process.
 
 use std::cell::Cell;
 use std::path::Path;
