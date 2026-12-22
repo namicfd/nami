@@ -27,6 +27,13 @@
 //! labels it `changes-results`, and it waits for a human (ADR-0005, point 8; ADR-0008). A new
 //! problem's line or an edited comment alone is not labelled (ADR-20261217-1026).
 //!
+//! **`RESULTS_VERSION`.** With `--results-version <base>`, the command runs no problem: it
+//! compares the tree's [`HASHES_FILE`] with that of the commit `base`, and when the tree changes
+//! or removes a hash line that the base has, it fails unless `RESULTS_VERSION` in
+//! [`RESULTS_VERSION_FILE`] is the base's plus one (ADR-20261217-0324). A new problem's line or
+//! an edited comment needs no increment, and the `changes-results` label plays no part. `ci`'s
+//! gate runs it on both of its paths, with the base that `check-pr` takes.
+//!
 //! **The matrix.** With `--target-cpu`, `--profile` or `--miri`, the command builds and runs
 //! the example otherwise than the gate does, and compares its hashes with the same file, which
 //! holds the gate's: those of [`GATE_BUILD`] ([`Build`]). `--target-cpu <cpu>` builds for
@@ -66,7 +73,8 @@ const HASHES_HEAD: &str = "\
 # The determinism hashes of the canonical problem set (ADR-0005), one line per problem, as
 # `cargo xtask determinism --write` writes them (xtask/src/determinism.rs). A changed line is a
 # change of output bits or the diagnostics file: CI labels the pull request `changes-results`,
-# and RESULTS_VERSION in crates/solver/src/output.rs goes up by one (ADR-0041, point 6).
+# and RESULTS_VERSION in crates/solver/src/output.rs goes up by one (ADR-0041, point 6, as
+# ADR-20261217-0324 amends it).
 ";
 
 /// One problem of the canonical set: a configuration of the example `advection`.
@@ -225,7 +233,14 @@ pub const MIRI_TARGET: &str = "riscv64gc-unknown-linux-gnu";
 
 /// The command's usage, which a run with other options prints.
 const USAGE: &str = "usage: cargo xtask determinism \
-                     [--write | --profile <profile> | --target-cpu <cpu> | --miri]";
+                     [--write | --profile <profile> | --target-cpu <cpu> | --miri \
+                     | --results-version <base>]";
+
+/// The file that declares `RESULTS_VERSION`, from the workspace root.
+pub const RESULTS_VERSION_FILE: &str = "crates/solver/src/output.rs";
+
+/// What every line that declares `RESULTS_VERSION` holds, and no other line.
+const RESULTS_VERSION_DECLARATION: &str = "pub const RESULTS_VERSION: u32 = ";
 
 /// What `cargo xtask determinism` is asked to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,6 +249,9 @@ pub enum Mode<'option> {
     Write,
     /// Run the set with the build, and compare its hashes with [`HASHES_FILE`].
     Check(Build<'option>),
+    /// Run nothing: compare the tree's [`HASHES_FILE`] and `RESULTS_VERSION` with those of the
+    /// commit that it names, the base of a pull request ([`check_results_version`]).
+    ResultsVersion(&'option str),
 }
 
 /// How the command builds and runs the example: as the gate does, or otherwise, for one pair
@@ -282,6 +300,7 @@ pub fn parse<'option>(options: &[&'option str]) -> Option<Mode<'option>> {
         ["--profile", profile] if plain(profile) => Mode::Check(Build::Profile(profile)),
         ["--target-cpu", cpu] if plain(cpu) => Mode::Check(Build::TargetCpu(cpu)),
         ["--miri"] => Mode::Check(Build::Miri),
+        ["--results-version", base] if plain(base) => Mode::ResultsVersion(base),
         _ => return None,
     };
     if let Mode::Check(Build::Profile(value) | Build::TargetCpu(value)) = mode {
@@ -290,8 +309,8 @@ pub fn parse<'option>(options: &[&'option str]) -> Option<Mode<'option>> {
     Some(mode)
 }
 
-/// Whether `value` can name a profile or a CPU: ASCII letters and digits, `-`, `_` and `.`,
-/// and first a letter or a digit, so that no option is taken for another's value.
+/// Whether `value` can name a profile, a CPU or a commit: ASCII letters and digits, `-`, `_`
+/// and `.`, and first a letter or a digit, so that no option is taken for another's value.
 fn plain(value: &str) -> bool {
     let mut letters = value.chars();
     let starts = letters.next().is_some_and(|letter| letter.is_ascii_alphanumeric());
@@ -491,6 +510,7 @@ pub fn run(options: &[&str]) -> ExitCode {
     let build = match mode {
         Mode::Write => Build::Gate,
         Mode::Check(build) => build,
+        Mode::ResultsVersion(base) => return run_results_version(base),
     };
     let root = crate::workspace_root();
     let nightly = if build == Build::Miri { pinned_nightly(&root) } else { Ok(String::new()) };
@@ -525,6 +545,135 @@ pub fn run(options: &[&str]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Runs `--results-version <base>`: [`check_results_version`] on the [`HASHES_FILE`] and
+/// [`RESULTS_VERSION_FILE`] of the commit `base` and of the tree, at the workspace root.
+fn run_results_version(base: &str) -> ExitCode {
+    assert!(plain(base), "the base is a plain name: {base:?}");
+    let root = crate::workspace_root();
+    let both = |path: &str| -> Result<[String; 2], String> {
+        let tree = root.join(path);
+        let head =
+            fs::read_to_string(&tree).map_err(|error| format!("{}: {error}", tree.display()))?;
+        Ok([committed(&root, base, path)?, head])
+    };
+    let outcome = both(HASHES_FILE).and_then(|[base_hashes, head_hashes]| {
+        let [base_source, head_source] = both(RESULTS_VERSION_FILE)?;
+        check_results_version(base, [&base_hashes, &head_hashes], [&base_source, &head_source])
+    });
+    match outcome {
+        Ok(said) => {
+            println!("determinism: {said}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("determinism: {error}");
+            eprintln!("{}", crate::WAY_OUT);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The text of `path` in the commit `base`, which `git show` reads in the checkout at `root`.
+fn committed(root: &Path, base: &str, path: &str) -> Result<String, String> {
+    assert!(!path.is_empty(), "a path to read");
+    let object = format!("{base}:{path}");
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["show", &object])
+        .output()
+        .map_err(|error| format!("`git show {object}`: {error}"))?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("`git show {object}` failed ({}): {}", output.status, said.trim()));
+    }
+    String::from_utf8(output.stdout).map_err(|error| format!("{object} is not UTF-8: {error}"))
+}
+
+/// Checks that a changed existing hash line comes with an increment of `RESULTS_VERSION`.
+///
+/// A tree that changes or removes a hash line of [`HASHES_FILE`] that the commit `base` has
+/// must increment `RESULTS_VERSION` by one (ADR-20261217-0324, points 1 and 2).
+/// `hashes` and `sources` hold the texts of [`HASHES_FILE`] and [`RESULTS_VERSION_FILE`], the
+/// base's first and the tree's second. A new problem's line or an edited comment needs no
+/// increment, and the `changes-results` label plays no part.
+///
+/// # Errors
+///
+/// Names each hash line of the base that the tree changes or removes, the line that the tree
+/// has for that problem, and the version that `RESULTS_VERSION` must have; or says which file
+/// does not declare `RESULTS_VERSION` once.
+pub fn check_results_version(
+    base: &str,
+    hashes: [&str; 2],
+    sources: [&str; 2],
+) -> Result<String, String> {
+    let [base_hashes, head_hashes] = hashes;
+    let mut changed = String::new();
+    let mut count = 0_u32;
+    for line in base_hashes.lines().filter(|line| is_hash_line(line)) {
+        if head_hashes.lines().any(|kept| kept == line) {
+            continue;
+        }
+        let name = line.split_once(' ').map_or(line, |(problem, _)| problem);
+        let prefix = format!("{name} ");
+        let held = head_hashes.lines().find(|kept| kept.starts_with(&prefix));
+        let now = held.map_or_else(|| "no line".to_owned(), |kept| format!("`{kept}`"));
+        write!(changed, " `{line}`, for which the tree has {now};")
+            .expect("writing to a String cannot fail");
+        count += 1;
+    }
+    let before = results_version(&format!("{base}:{RESULTS_VERSION_FILE}"), sources[0])?;
+    let after = results_version(RESULTS_VERSION_FILE, sources[1])?;
+    if count == 0 {
+        return Ok(format!(
+            "no hash line of {HASHES_FILE} that {base} has changes, so RESULTS_VERSION ({after}) \
+             need not go up (ADR-20261217-0324)"
+        ));
+    }
+    let bumped =
+        before.checked_add(1).ok_or_else(|| format!("RESULTS_VERSION {before} is the last"))?;
+    assert!(bumped > before, "the increment goes up");
+    if after == bumped {
+        return Ok(format!(
+            "{count} hash lines of {HASHES_FILE} that {base} has change, and RESULTS_VERSION \
+             goes from {before} to {after} (ADR-20261217-0324)"
+        ));
+    }
+    Err(format!(
+        "the tree changes or removes hash lines of {HASHES_FILE} that {base} has:{changed} so \
+         the output bits of existing problems change, and RESULTS_VERSION in \
+         {RESULTS_VERSION_FILE} must go up by one, from {before} to {bumped}, but the tree has \
+         {after} (ADR-20261217-0324). If the change is meant, set RESULTS_VERSION to {bumped} and \
+         explain the change in the pull request; if it is not, find what changed the bits, and \
+         run `cargo xtask determinism --write` once it is fixed"
+    ))
+}
+
+/// True for a hash line of [`HASHES_FILE`]: a line that is neither blank nor a comment.
+fn is_hash_line(line: &str) -> bool {
+    !line.trim().is_empty() && !line.starts_with('#')
+}
+
+/// The value of `RESULTS_VERSION` that `source`, the text of the file `named`, declares on its
+/// one line that starts with [`RESULTS_VERSION_DECLARATION`].
+fn results_version(named: &str, source: &str) -> Result<u32, String> {
+    let mut declared = source.lines().filter_map(|line| {
+        line.strip_prefix(RESULTS_VERSION_DECLARATION).and_then(|rest| rest.strip_suffix(';'))
+    });
+    let (Some(value), None) = (declared.next(), declared.next()) else {
+        return Err(format!(
+            "{named} does not declare RESULTS_VERSION on exactly one line that starts with \
+             `{RESULTS_VERSION_DECLARATION}` and ends with `;`"
+        ));
+    };
+    let version = value
+        .parse::<u32>()
+        .map_err(|error| format!("{named}: RESULTS_VERSION `{value}` is not a u32: {error}"))?;
+    assert!(source.contains(RESULTS_VERSION_DECLARATION), "the declaration was found");
+    Ok(version)
 }
 
 /// Runs the problems of `build` twice with it, from the workspace at `root`, in a scratch
@@ -1601,5 +1750,93 @@ mod tests {
             assert_eq!(scheme_of(problem), m0_scheme, "{} runs M0's combination", problem.name);
         }
         assert!(m0b_count < PROBLEMS.len(), "M0's combination keeps problems of its own");
+    }
+
+    /// A [`super::HASHES_FILE`] with two problems, as a base holds it.
+    const BASE_HASHES: &str = "\
+# A comment.
+advection-smooth-x fnv1a64:0000000000000001
+advection-pulse-y fnv1a64:0000000000000002
+";
+
+    /// A [`super::RESULTS_VERSION_FILE`] that declares `version`.
+    fn source(version: u32) -> String {
+        format!(
+            "/// The version.\npub const RESULTS_VERSION: u32 = {version};\nconst MAGIC: u8 = 0;\n"
+        )
+    }
+
+    /// [`super::check_results_version`] of `head` against [`BASE_HASHES`], with the base's
+    /// version 1 and the tree's `version`.
+    fn checked(head: &str, version: u32) -> Result<String, String> {
+        let sources = [source(1), source(version)];
+        super::check_results_version("main", [BASE_HASHES, head], [&sources[0], &sources[1]])
+    }
+
+    // Goal: a tree that keeps every hash line of the base passes with its RESULTS_VERSION
+    // unchanged, also when it adds a new problem's line or edits a comment, and so does one
+    // that changes or removes an existing line and increments RESULTS_VERSION by one
+    // (ADR-20261217-0324, point 1).
+    #[test]
+    fn an_existing_hash_line_that_changes_increments_results_version() {
+        assert!(checked(BASE_HASHES, 1).is_ok(), "the same file");
+        let added = format!("{BASE_HASHES}advection-pulse-x fnv1a64:0000000000000003\n");
+        assert!(checked(&added, 1).is_ok(), "a new problem's line needs no increment");
+        let commented = BASE_HASHES.replace("# A comment.", "# Another comment.\n#");
+        assert!(checked(&commented, 1).is_ok(), "an edited comment needs no increment");
+        let changed = BASE_HASHES.replace(":0000000000000001", ":00000000000000ff");
+        let said = checked(&changed, 2).expect("a changed line with the increment passes");
+        assert!(said.contains("from 1 to 2"), "{said}");
+        let removed = BASE_HASHES.replace("advection-pulse-y fnv1a64:0000000000000002\n", "");
+        assert!(checked(&removed, 2).is_ok(), "a removed line with the increment passes");
+    }
+
+    // Goal: a tree that changes, removes or renames a hash line of the base fails unless
+    // RESULTS_VERSION goes up by exactly one, and the error names the base's line, the tree's
+    // line for that problem, the version it must have and the fix (ADR-20261217-0324,
+    // point 2).
+    #[test]
+    fn a_changed_hash_line_without_the_increment_fails() {
+        let changed = BASE_HASHES.replace(":0000000000000001", ":00000000000000ff");
+        let error = checked(&changed, 1).expect_err("a changed line without the increment");
+        assert!(error.contains("`advection-smooth-x fnv1a64:0000000000000001`"), "{error}");
+        assert!(error.contains("the tree has `advection-smooth-x fnv1a64:00000000000000ff`"));
+        assert!(error.contains("set RESULTS_VERSION to 2"), "{error}");
+        assert!(error.contains("ADR-20261217-0324"), "{error}");
+        assert!(!error.contains("advection-pulse-y"), "only the changed line: {error}");
+        assert!(checked(&changed, 3).is_err(), "an increment by two fails");
+        assert!(checked(&changed, 0).is_err(), "a decrement fails");
+        let renamed = BASE_HASHES.replace("advection-pulse-y", "advection-pulse-z");
+        let lost = checked(&renamed, 1).expect_err("a renamed line without the increment");
+        assert!(
+            lost.contains(
+                "`advection-pulse-y fnv1a64:0000000000000002`, for which the tree has no line"
+            ),
+            "{lost}"
+        );
+    }
+
+    // Goal: a RESULTS_VERSION that the base or the tree does not declare on exactly one line
+    // fails, so that the check never passes on a file it cannot read; and the option takes the
+    // base commit as its one value.
+    #[test]
+    fn results_version_is_read_from_its_one_declaration() {
+        let kept = [BASE_HASHES, BASE_HASHES];
+        let one = source(1);
+        let twice = format!("{one}{one}");
+        let unended = "pub const RESULTS_VERSION: u32 = 1\n";
+        let cases = [["", &one], [&twice, &one], [&one, ""], [&one, unended]];
+        for [base, tree] in cases {
+            let outcome = super::check_results_version("main", kept, [base, tree]);
+            assert!(outcome.is_err(), "a file without one declaration fails: {base:?}, {tree:?}");
+        }
+        assert!(super::check_results_version("main", kept, [&one, &one]).is_ok(), "one each");
+        let odd = "pub const RESULTS_VERSION: u32 = one;\n";
+        let outcome = super::check_results_version("main", kept, [odd, &source(1)]);
+        assert!(outcome.expect_err("not a number").contains("is not a u32"), "a number");
+        assert_eq!(parse(&["--results-version", "8a42e3c"]), Some(Mode::ResultsVersion("8a42e3c")));
+        for refused in [&["--results-version"][..], &["--results-version", "--write"]] {
+            assert_eq!(parse(refused), None, "refused: {refused:?}");
+        }
     }
 }

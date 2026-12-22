@@ -617,6 +617,36 @@ fn ci_gate_reruns_the_determinism_hash() {
     assert!(!builds, "the job runs no cargo and no `just`: {:?}", label.lines);
 }
 
+// Goal: `ci`'s gate checks on both of its paths, after the determinism hash, that a pull
+// request or merge group which changes an existing hash line increments `RESULTS_VERSION`
+// (ADR-20261217-0324, point 2), against the base that check-pr takes: a pull request's test
+// merge's first parent, once the step has checked the merge, or the merge group's base. Its
+// one condition skips only a push to `main`, which has no base and whose commit the merge
+// queue checked.
+#[test]
+fn ci_gate_checks_the_results_version_increment() {
+    let workflow = read(".github/workflows/ci.yml");
+    for name in ["gate (tests)", "gate (bazel)"] {
+        let job = job_named(&workflow, name);
+        let command = job.position("cargo xtask determinism --results-version \"$base\"");
+        assert!(job.position(DETERMINISM) < command, "job `{name}`: after the hash");
+        let step = step_at(&job, command);
+        let lines: Vec<&str> = step.iter().map(String::as_str).collect();
+        let condition = lines.iter().filter(|line| if_key(line).is_some());
+        let conditions: Vec<&&str> = condition.collect();
+        assert_eq!(conditions, [&"if: github.event_name != 'push'"], "job `{name}`: {lines:?}");
+        let merge = "if [[ \"$(git rev-parse --quiet --verify 'HEAD^2')\" != \"${PR_HEAD_SHA}\" \
+                     ]]; then";
+        let ordered = [merge, "base=\"$(git rev-parse HEAD^1)\"", "base=\"${QUEUE_BASE}\""];
+        let found: Vec<Option<usize>> =
+            ordered.iter().map(|line| lines.iter().position(|held| held == line)).collect();
+        assert!(found.iter().all(Option::is_some), "job `{name}` takes the base: {lines:?}");
+        assert!(found.is_sorted(), "job `{name}`: the merge is checked first: {lines:?}");
+        let continues = lines.iter().any(|line| key_of(line, "continue-on-error").is_some());
+        assert!(!continues, "job `{name}`: a failure fails the gate");
+    }
+}
+
 /// The file that declares `RESULTS_VERSION`, which the `results label` job compares.
 const RESULTS_VERSION_FILE: &str = "crates/solver/src/output.rs";
 
