@@ -99,7 +99,7 @@ scaffold therefore adds every dependency the plan needs.
 |---|---|---|---|
 | 1 | `taskui-scaffold` | the app, the `deny.toml` split, CI on Linux and macOS, dylint skips `taskui` (policy ADR) | owner |
 | 2 | `taskui-model` | the board model, its JSON state, the layout | AI review |
-| 3 | `taskui-agent-driver` | `taskui shot`, `taskui script`, the text snapshot, a golden image | owner (its golden image and comparison, `.github/CODEOWNERS`) |
+| 3 | `taskui-agent-driver` | `taskui shot`, `taskui script`, the text snapshot, a golden image | owner (its golden image and comparison) |
 | 4 | `taskui-board` | the interactive board | AI review |
 | 5 | `taskui-live` | live refresh, the now view, search, the critical path | AI review |
 | 6 | `lints-nightly-port` | one nightly for the lints and the apps, dylint on `taskui` again | owner |
@@ -249,13 +249,9 @@ Out of scope: drawing.
   `viewer`, `viewer-scaffold`).
 - The golden images, the comparison and the two constants are test expectations, so a PR that
   rewrites an image or loosens the comparison waits for the code owner, as ADR-0033 point 7 asks
-  for tests. `.github/CODEOWNERS` has a line for `apps/taskui/tests/golden/` (from
-  `taskui-scaffold`), which does not cover the file beside it. So this task adds the line
-  `/apps/taskui/tests/golden.rs @cxkoda` in the PR that creates the file, and a file under each
-  of the two lines to `real_codeowners_protects_the_documented_paths`
-  (`xtask/src/pull_request.rs`), so that a lost line fails a test. ADR-20261217-0002, point 5,
-  puts the comparison inside `tests/golden/`; `viewer-scaffold` adds the policy ADR that moves it
-  to `tests/golden.rs`, and comes before this task (through `taskui-model` and `rustdoc-gate`).
+  for tests. `.github/CODEOWNERS` has a line for the directory and one for the file
+  (ADR-20261222-0830), and `real_codeowners_protects_the_documented_paths`
+  (`xtask/src/pull_request.rs`) checks a path under each, so that a lost line fails a test.
 - `UPDATE_GOLDEN=1` rewrites the images locally; the PR says why the picture changed and
   shows both images.
 
