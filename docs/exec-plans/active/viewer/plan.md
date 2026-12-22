@@ -94,8 +94,8 @@ profile-view, scalars-view, producer-advection → compare-view → convergence-
 convergence-view → space-time-view
 ```
 
-**Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `bazel/`,
-`xtask/`, `.github/`, a policy ADR), `viewer-headless` (a policy ADR, `.github/`) and
+**Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `deny.toml`,
+`.github/`, a policy ADR), `viewer-headless` (a policy ADR, `.github/`) and
 `reference-exact-public` (`crates/reference/`). The rest merge on
 review, except a task that adds or changes a stored expectation under
 `apps/viewer/tests/golden/` or `apps/viewer-core/tests/golden/`, which the scaffold makes
@@ -225,10 +225,8 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   another crate. It passes today, so its twin `an_app_that_reaches_solver_is_found` checks the
   same walk on planted metadata, as `an_app_that_reaches_xtask_is_found` backs the xtask check.
 
-Protected: everything but `apps/viewer*/src`, the package BUILD files and the two done tasks'
-`tasks.json` files: the manifests, `Cargo.lock`, `MODULE.bazel` and its lock, `deny.toml`, the
-root `BUILD.bazel`, `bazel/` (its README included), `xtask/`, `.github/` and the policy ADR in
-`docs/design/`. List them in the PR.
+Protected: the manifests, `Cargo.lock`, `MODULE.bazel` and its lock, `deny.toml`, `.github/` and
+the policy ADR in `docs/design/`. List them in the PR.
 
 ### plot-scene
 

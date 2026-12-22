@@ -99,7 +99,7 @@ scaffold therefore adds every dependency the plan needs.
 |---|---|---|---|
 | 1 | `taskui-scaffold` | the app, the `deny.toml` split, CI on Linux and macOS, dylint skips `taskui` (policy ADR) | owner |
 | 2 | `taskui-model` | the board model, its JSON state, the layout | AI review |
-| 3 | `taskui-agent-driver` | `taskui shot`, `taskui script`, the text snapshot, a golden image | owner (its golden image and comparison, `.github/CODEOWNERS`, `xtask/src/pull_request.rs`) |
+| 3 | `taskui-agent-driver` | `taskui shot`, `taskui script`, the text snapshot, a golden image | owner (its golden image and comparison, `.github/CODEOWNERS`) |
 | 4 | `taskui-board` | the interactive board | AI review |
 | 5 | `taskui-live` | live refresh, the now view, search, the critical path | AI review |
 | 6 | `lints-nightly-port` | one nightly for the lints and the apps, dylint on `taskui` again | owner |

@@ -1292,9 +1292,9 @@ fn open_values(text: &str) -> Vec<Open> {
 /// The rule that holds a package's `BUILD.bazel` to the one-macro form.
 const BUILD_RULE: &str = "build-file-form";
 
-/// The Bazel build files that may hold more than `cargo_package`. No check holds what they add,
-/// skip or change, and they have no code owner (ADR-20261222-1353): the reviewer reads it. An
-/// entry that ends in `/` covers its directory.
+/// The Bazel build files that may hold more than `cargo_package`. They have no code owner
+/// (ADR-20261222-1353): review reads what they add, skip or change. An entry that ends in `/`
+/// covers its directory.
 pub(crate) const CUSTOM_BUILD_FILES: [&str; 4] =
     ["BUILD.bazel", "bazel/", "lints/BUILD.bazel", "xtask/BUILD.bazel"];
 
