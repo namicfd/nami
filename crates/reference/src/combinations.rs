@@ -46,8 +46,8 @@ pub struct Row {
     pub combination: Combination<'static>,
     /// What the combination claims, from which its checks follow.
     pub properties: Properties,
-    /// The largest Courant number ν at which every claim of the row holds, as its doc comment
-    /// derives, in (0, 1]: the largest the solver may step the combination at. ν is Δt |a| / Δx
+    /// The Courant number ν up to which the row's doc comment proves every claim of the row, in
+    /// (0, 1]: the largest the solver may step the combination at. ν is Δt |a| / Δx
     /// for linear advection and Δt max |ū| / Δx for Burgers' equation, with max |ū| over the
     /// state each step starts from.
     pub courant_limit: f64,

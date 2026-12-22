@@ -842,7 +842,7 @@ pub const ERROR_CEILING_BURGERS_PLM_MC_EXACT_SSP_RK3: f64 = 3.72;
 const _: () = assert!(COURANT_NUMBER < 1.0, "upwind at ν = 1 is an exact shift (COURANT_NUMBER)");
 const _: () = assert!(
     BURGERS_COURANT_NUMBER < COURANT_NUMBER,
-    "the Burgers runs step below advection's ν, so the Burgers margins counted at 9/20 hold",
+    "the Burgers runs step below advection's ν, at which OVERSHOOT_CONSTANT_BURGERS is counted",
 );
 const _: () = assert!(ORDER_SHORTFALL < 1.0, "a first-order scheme must still have to converge");
 const _: () = assert!(ERROR_RATIO_FIRST_ORDER < 2.0, "2^(1 − δ) must be below first order's 2");
@@ -1054,7 +1054,10 @@ mod tests {
         let courant = BURGERS_COURANT_NUMBER;
         assert_eq!(courant.to_bits(), (3.0_f64 / 10.0).to_bits(), "ν must be 3/10");
         assert!(courant < 1.0 / 3.0, "ν must be below ⅓, the least limit of a Burgers row");
-        assert!(courant < COURANT_NUMBER, "ν must be below advection's, where the margins count");
+        assert!(
+            courant < COURANT_NUMBER,
+            "ν must be below advection's, where OVERSHOOT_CONSTANT_BURGERS counts",
+        );
         for exponent in 5_u32..=12 {
             let cells = u128::from(1_u32 << exponent);
             for largest in [1_u128, 2] {
