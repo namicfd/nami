@@ -2552,8 +2552,10 @@ fn combination_listed(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation>
             format!(
                 "{shown} implements `Combination`, but `COMBINATIONS` does not name it, so no \
                  test runs it against a row of `reference::combinations::TABLE`; add the name \
-                 of its type to `COMBINATIONS`, and a line and a test for it to \
-                 `crates/solver/tests/advection_reference.rs` (ADR-0042, point 1)"
+                 of its type to `COMBINATIONS`, and a line and a test for it to the reference \
+                 test of its system, `crates/solver/tests/<system>_reference.rs`, such as \
+                 `advection_reference.rs` for a type whose name starts with `Advection` \
+                 (ADR-0042, point 1)"
             )
         } else {
             format!(
@@ -3335,7 +3337,7 @@ mod tests {
 
     // Goal: an `impl Combination` of a crate's `src` is reported unless it is in the solver's
     // `problem.rs` and its `COMBINATIONS` names the type, so that no combination escapes the
-    // advection reference test; test code, a test-only list and tooling are not read. Method:
+    // reference test of its system; test code, a test-only list and tooling are not read. Method:
     // the same `impl` in `problem.rs`, listed and not, listed only under `cfg(test)`, in another
     // file of the solver and in another crate, with a type that is no path, in a test module,
     // and in the solver's tests and in xtask.

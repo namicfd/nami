@@ -130,10 +130,16 @@ where
     C::Reconstruction: Named,
     C::Riemann: Named,
 {
-    const SCHEME: Scheme<'static> = Scheme {
-        reconstruction: <C::Reconstruction as Named>::NAME,
-        riemann_solver: <C::Riemann as Named>::NAME,
-        integrator: C::INTEGRATOR.name(),
+    const SCHEME: Scheme<'static> = {
+        let scheme = Scheme {
+            reconstruction: <C::Reconstruction as Named>::NAME,
+            riemann_solver: <C::Riemann as Named>::NAME,
+            integrator: C::INTEGRATOR.name(),
+        };
+        assert!(!scheme.reconstruction.is_empty(), "a scheme names its reconstruction");
+        assert!(!scheme.riemann_solver.is_empty(), "a scheme names its Riemann solver");
+        assert!(!scheme.integrator.is_empty(), "a scheme names its integrator");
+        scheme
     };
 }
 
@@ -514,36 +520,41 @@ mod tests {
         COMBINATIONS, Scheme, Selectable, Variables as _,
     };
 
-    /// The type name of the combination `C` and its scheme.
-    fn entry<C: Selectable>() -> (&'static str, Scheme<'static>) {
+    /// The type name of the combination `C` and its scheme, which it checks against `names`:
+    /// the reconstruction, the Riemann solver and the integrator, as `C`'s type names them.
+    fn entry<C: Selectable>(names: [&str; 3]) -> (&'static str, Scheme<'static>) {
         let name = type_name::<C>();
         assert!(name.starts_with("solver::problem::"), "a combination of this module: {name}");
+        let [reconstruction, riemann_solver, integrator] = names;
+        let expected = Scheme { reconstruction, riemann_solver, integrator };
+        assert_eq!(C::SCHEME, expected, "{name}: its components are named as its type says");
         (name, C::SCHEME)
     }
 
-    // Goal: the scheme of each entry of COMBINATIONS spells its components as one row of
-    // `reference::combinations::TABLE` does, so that a configuration that spells them as the
-    // table does chooses it, and no two entries share a scheme. Method: list the entries' types
-    // in the order of COMBINATIONS, check each name against its entry, and find each scheme
-    // among the advection rows, since every entry advects and the Burgers rows spell the same
-    // components, and among the others.
+    // Goal: the scheme of each entry of COMBINATIONS names the components its type names, and
+    // spells them as one row of `reference::combinations::TABLE` does, so that a configuration
+    // that spells them as the table does chooses it, and no two entries share a scheme. Method:
+    // list the entries' types in the order of COMBINATIONS, each beside the scheme its type
+    // names, so that swapped component names fail, check each name against its entry, and find
+    // each scheme among the advection rows, since every entry advects and the Burgers rows spell
+    // the same components, and among the others.
     #[test]
     fn each_combination_is_chosen_by_the_components_of_its_row() {
         let entries = [
-            entry::<AdvectionDonorCellLlf>(),
-            entry::<AdvectionDonorCellHlle>(),
-            entry::<AdvectionPlmMinmodLlfSspRk2>(),
-            entry::<AdvectionPlmMinmodLlfSspRk3>(),
-            entry::<AdvectionPlmMinmodHlleSspRk2>(),
-            entry::<AdvectionPlmMinmodHlleSspRk3>(),
-            entry::<AdvectionPlmVanLeerLlfSspRk2>(),
-            entry::<AdvectionPlmVanLeerLlfSspRk3>(),
-            entry::<AdvectionPlmVanLeerHlleSspRk2>(),
-            entry::<AdvectionPlmVanLeerHlleSspRk3>(),
-            entry::<AdvectionPlmMcLlfSspRk2>(),
-            entry::<AdvectionPlmMcLlfSspRk3>(),
-            entry::<AdvectionPlmMcHlleSspRk2>(),
-            entry::<AdvectionPlmMcHlleSspRk3>(),
+            entry::<AdvectionDonorCellLlf>(["donor cell", "LLF", "forward Euler"]),
+            entry::<AdvectionDonorCellHlle>(["donor cell", "HLLE", "forward Euler"]),
+            entry::<AdvectionPlmMinmodLlfSspRk2>(["PLM minmod", "LLF", "SSP-RK2"]),
+            entry::<AdvectionPlmMinmodLlfSspRk3>(["PLM minmod", "LLF", "SSP-RK3"]),
+            entry::<AdvectionPlmMinmodHlleSspRk2>(["PLM minmod", "HLLE", "SSP-RK2"]),
+            entry::<AdvectionPlmMinmodHlleSspRk3>(["PLM minmod", "HLLE", "SSP-RK3"]),
+            entry::<AdvectionPlmVanLeerLlfSspRk2>(["PLM van Leer", "LLF", "SSP-RK2"]),
+            entry::<AdvectionPlmVanLeerLlfSspRk3>(["PLM van Leer", "LLF", "SSP-RK3"]),
+            entry::<AdvectionPlmVanLeerHlleSspRk2>(["PLM van Leer", "HLLE", "SSP-RK2"]),
+            entry::<AdvectionPlmVanLeerHlleSspRk3>(["PLM van Leer", "HLLE", "SSP-RK3"]),
+            entry::<AdvectionPlmMcLlfSspRk2>(["PLM MC", "LLF", "SSP-RK2"]),
+            entry::<AdvectionPlmMcLlfSspRk3>(["PLM MC", "LLF", "SSP-RK3"]),
+            entry::<AdvectionPlmMcHlleSspRk2>(["PLM MC", "HLLE", "SSP-RK2"]),
+            entry::<AdvectionPlmMcHlleSspRk3>(["PLM MC", "HLLE", "SSP-RK3"]),
         ];
         assert_eq!(entries.len(), COMBINATIONS.len(), "one entry per combination");
         for ((name, scheme), listed) in entries.iter().zip(COMBINATIONS) {

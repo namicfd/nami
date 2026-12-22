@@ -466,9 +466,10 @@ fn a_condition_other_than_the_switch_is_rejected() {
 // Goal: a dispatch of `post-merge` with `only: macos-gate` runs no nightly job, to test a
 // branch's macOS gate, while the nightly's jobs, the canonical diffs and the mutants' shards (and
 // the shards' matrix, which needs them), run only on the schedule or a dispatch of `all`, never
-// on a push; Miri runs on every event (`post_merge_runs_miri_with_several_seeds`). The input
-// is a choice of those two, `all` by default (ADR-20261205-1920). The job list is pinned, so
-// that a new job decides whether a dispatch of the macOS gate runs it.
+// on a push; Miri runs on every event (`post_merge_runs_miri_with_several_seeds`), and so does
+// the determinism matrix on x86_64 (`determinism_job`). The input is a choice of those two,
+// `all` by default (ADR-20261205-1920). The job list is pinned, so that a new job decides
+// whether a dispatch of the macOS gate runs it.
 #[test]
 fn a_macos_gate_dispatch_runs_no_nightly_job() {
     let workflow = read(".github/workflows/post-merge.yml");
@@ -478,7 +479,14 @@ fn a_macos_gate_dispatch_runs_no_nightly_job() {
     assert!(workflow.contains(options), "`only` chooses `all` or `macos-gate`, `all` by default");
     let all = jobs(&workflow);
     let keys: Vec<&str> = all.iter().map(|job| job.key.as_str()).collect();
-    let pinned = ["macos", "miri", "ratchet-canonical", "mutants-full-shards", "mutants-full"];
+    let pinned = [
+        "macos",
+        "miri",
+        "determinism-x86-64",
+        "ratchet-canonical",
+        "mutants-full-shards",
+        "mutants-full",
+    ];
     assert_eq!(keys, pinned, "each job decides whether a dispatch of the macOS gate runs it");
     let wanted = [
         "if: >-",
@@ -607,6 +615,40 @@ fn ci_gate_reruns_the_determinism_hash() {
     assert!(step.contains(&labelled), "the label step labels");
     let builds = label.lines.iter().any(|line| line.contains("cargo") || line.contains("just "));
     assert!(!builds, "the job runs no cargo and no `just`: {:?}", label.lines);
+}
+
+// Goal: `ci`'s gate checks on both of its paths, after the determinism hash, that a pull
+// request or merge group which changes an existing hash line increments `RESULTS_VERSION`
+// (ADR-20261217-0324, point 2), against the base that check-pr takes: a pull request's test
+// merge's first parent, once the step has checked the merge and exits 1 on any other
+// checkout, or the merge group's base, which it fetches. Its one condition skips only a push
+// to `main`, which has no base and whose commit the merge queue checked.
+#[test]
+fn ci_gate_checks_the_results_version_increment() {
+    let workflow = read(".github/workflows/ci.yml");
+    for name in ["gate (tests)", "gate (bazel)"] {
+        let job = job_named(&workflow, name);
+        let command = job.position("cargo xtask determinism --results-version \"$base\"");
+        assert!(job.position(DETERMINISM) < command, "job `{name}`: after the hash");
+        let step = step_at(&job, command);
+        let lines: Vec<&str> = step.iter().map(String::as_str).collect();
+        let condition = lines.iter().filter(|line| if_key(line).is_some());
+        let conditions: Vec<&&str> = condition.collect();
+        assert_eq!(conditions, [&"if: github.event_name != 'push'"], "job `{name}`: {lines:?}");
+        let merge = "if [[ \"$(git rev-parse --quiet --verify 'HEAD^2')\" != \"${PR_HEAD_SHA}\" \
+                     ]]; then";
+        let fetch = "git fetch --quiet --no-tags --depth=1 origin \"$base\"";
+        let pull = "base=\"$(git rev-parse HEAD^1)\"";
+        let ordered = [merge, "exit 1", pull, "base=\"${QUEUE_BASE}\"", fetch];
+        let found: Vec<Option<usize>> =
+            ordered.iter().map(|line| lines.iter().position(|held| held == line)).collect();
+        assert!(found.iter().all(Option::is_some), "job `{name}` takes the base: {lines:?}");
+        assert!(found.is_sorted(), "job `{name}`: the merge is checked first: {lines:?}");
+        let refused = found.first().copied().flatten().map(|merged| merged + 2);
+        assert_eq!(found.get(1).copied().flatten(), refused, "job `{name}`: a wrong merge exits");
+        let continues = lines.iter().any(|line| key_of(line, "continue-on-error").is_some());
+        assert!(!continues, "job `{name}`: a failure fails the gate");
+    }
 }
 
 /// The file that declares `RESULTS_VERSION`, which the `results label` job compares.
@@ -806,6 +848,106 @@ fn post_merge_compares_the_macos_hash() {
     let bazel = job.position("run: bazel/check-full.sh --config=ci");
     assert!(cargo < hashed, "after cargo's gate: {:?}", job.lines);
     assert!(bazel < hashed, "after Bazel's gate: {:?}", job.lines);
+}
+
+/// The post-merge job `determinism (x86-64)`, the determinism matrix on `x86_64` (ADR-0005),
+/// which has no condition of its own or on a step and no step that may fail while it passes,
+/// and checks the commit out and installs the toolchain of rust-toolchain.toml before its
+/// first hash.
+fn determinism_job() -> Job {
+    let job = job_named(&read(".github/workflows/post-merge.yml"), "determinism (x86-64)");
+    assert_unconditional(&job, &["continue-on-error", "if", "shell"]);
+    let checkout = job.position("- uses: actions/checkout@v7");
+    let install = job.position("run: rustup toolchain install");
+    let hashes = job.lines.iter().position(|line| line.starts_with("run: cargo xtask determinism"));
+    assert!(checkout < install, "the job checks out first: {:?}", job.lines);
+    assert!(hashes.is_some_and(|first| install < first), "then the toolchain: {:?}", job.lines);
+    job
+}
+
+/// Fails unless `job` runs `cargo xtask determinism` with `options` once, in a step of its own
+/// whose only keys are its `name:`, the command, and `run:`, and returns the index of its
+/// `run:` line.
+fn assert_runs_the_hash_with(job: &Job, options: &str) -> usize {
+    assert!(!options.is_empty(), "the plain command has `assert_runs_the_determinism_hash`");
+    let command = format!("cargo xtask determinism {options}");
+    let run = format!("run: {command}");
+    let found: Vec<usize> =
+        (0..job.lines.len()).filter(|&index| job.lines.get(index) == Some(&run)).collect();
+    let [line] = found[..] else { panic!("job `{}` runs `{command}` once: {found:?}", job.key) };
+    let step = step_at(job, line);
+    let named = format!("- name: {command}");
+    assert_eq!(step, [named, run], "job `{}`: only a name and the command", job.key);
+    line
+}
+
+// Goal: on x86_64 the matrix compares the gate's target CPU, `x86-64-v3`, which
+// `.cargo/config.toml` sets for x86_64 Linux, with `x86-64`, which has no FMA, so that a
+// multiply and an add fused into one fail the job (ADR-0005): `determinism (x86-64)` runs on
+// GitHub's x86_64 Linux runner the hash with `--target-cpu x86-64`, in a step that nothing can
+// skip.
+#[test]
+fn post_merge_compares_target_cpus() {
+    let job = determinism_job();
+    assert_eq!(job.value("runs-on"), Some("ubuntu-latest"), "the job runs on x86_64 Linux");
+    let baseline = assert_runs_the_hash_with(&job, "--target-cpu x86-64");
+    assert_eq!(condition_at(&job, baseline), None, "the step has no condition");
+}
+
+// Goal: the matrix compares the `release` profile with the gate's `dev` profile on both
+// architectures (ADR-0005): `determinism (x86-64)` and the macOS gate, on `aarch64`, each run
+// the hash with `--profile release`, in a step that nothing can skip; the macOS gate after its
+// hash without options, which compares `dev` on the two architectures first.
+#[test]
+fn post_merge_compares_profiles() {
+    let job = determinism_job();
+    let x86_64 = assert_runs_the_hash_with(&job, "--profile release");
+    assert_eq!(condition_at(&job, x86_64), None, "the x86_64 step has no condition");
+    let macos = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
+    let plain = assert_runs_the_determinism_hash(&macos);
+    let release = assert_runs_the_hash_with(&macos, "--profile release");
+    assert_eq!(condition_at(&macos, release), None, "the release hash runs on both paths");
+    assert!(plain < release, "after the `dev` hash: {:?}", macos.lines);
+}
+
+// Goal: the matrix compares aarch64 with the gate's x86_64, in both profiles (ADR-0005): the
+// macOS gate runs on GitHub's arm64 runner, `macos-latest`, the hash without options, as the
+// gate runs it, and then with `--profile release`, both after the gate on either path of the
+// switch and in steps that nothing can skip, so that a difference between the two
+// architectures fails the job. A Linux arm64 runner is not among the runners that
+// `workflow_runners.rs` allows.
+#[test]
+fn post_merge_compares_aarch64() {
+    let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
+    assert_eq!(job.value("runs-on"), Some("macos-latest"), "GitHub's arm64 macOS runner");
+    let plain = assert_runs_the_determinism_hash(&job);
+    let release = assert_runs_the_hash_with(&job, "--profile release");
+    let cargo = job.position("run: just --timestamp check-full");
+    let bazel = job.position("run: bazel/check-full.sh --config=ci");
+    for hashed in [plain, release] {
+        assert_eq!(condition_at(&job, hashed), None, "on both paths: {:?}", job.lines);
+        assert!(cargo < hashed, "after cargo's gate: {:?}", job.lines);
+        assert!(bazel < hashed, "after Bazel's gate: {:?}", job.lines);
+    }
+}
+
+// Goal: the matrix runs the smallest canonical problem under Miri, whose seed randomises the
+// rounding of the float operations that have no guaranteed precision (ADR-0005): after the
+// x86_64 job installs the dylint library's pinned nightly with Miri and the standard library's
+// source, as the `miri` job does, it runs the hash with `--miri`, in a step that nothing can
+// skip.
+#[test]
+fn post_merge_runs_the_smallest_problem_under_miri() {
+    let job = determinism_job();
+    let pinned =
+        "nightly=\"$(sed -n 's/^channel = \"\\(.*\\)\"$/\\1/p' lints/rust-toolchain.toml)\"";
+    let read_pin = job.position(pinned);
+    let install = job.position(
+        "rustup toolchain install \"${nightly}\" --profile minimal --component miri,rust-src",
+    );
+    let interpreted = assert_runs_the_hash_with(&job, "--miri");
+    assert!(read_pin < install, "the pinned nightly is installed: {:?}", job.lines);
+    assert!(install < interpreted, "before the run under Miri: {:?}", job.lines);
 }
 
 // Goal: the post-merge workflow runs Miri on the whole test suites of `base`, `kernels` and

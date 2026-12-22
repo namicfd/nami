@@ -257,6 +257,8 @@ supplies, so the SVG and the window lay out alike.
 - `raster`: a 2D array of `f64` and a range give a raster of RGBA pixels, one per value. A value
   outside the range is an error, not a clamp. NaN is a bug.
 - `svg` embeds a raster as a PNG (`image`) at the data's resolution, not the window's.
+- `scene` gains the raster item, a variant of its `Item`, which `plot-scene` leaves out, so
+  the task owns `scene.rs` too.
 
 ### viewer-headless
 

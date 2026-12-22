@@ -507,7 +507,7 @@
         "xtask::workflows::post_merge_compares_profiles",
         "xtask::workflows::post_merge_compares_aarch64"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }

@@ -139,6 +139,32 @@ jobs:
       # labels it `changes-results`. After the tests, whose build holds most of what it builds.
       - name: cargo xtask determinism
         run: cargo xtask determinism
+      # A pull request or merge group that changes or removes a hash line that its base's
+      # `crates/solver/determinism.txt` has must set `RESULTS_VERSION` in
+      # `crates/solver/src/output.rs` to the base's plus one; a new problem's line or an edited
+      # comment needs none (ADR-20261217-0324). The base is the one that check-pr takes: a pull
+      # request's test merge's first parent, once the step has checked that the checkout is the
+      # test merge, or a merge group's base. The command reads the two files and runs no problem.
+      - name: A changed existing hash line increments RESULTS_VERSION
+        if: github.event_name != 'push'
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            if [[ "$(git rev-parse --quiet --verify 'HEAD^2')" != "${PR_HEAD_SHA}" ]]; then
+              echo "error: the checkout is not GitHub's test merge of ${PR_HEAD_SHA}" >&2
+              exit 1
+            fi
+            base="$(git rev-parse HEAD^1)"
+          elif [[ "${GITHUB_EVENT_NAME}" == "merge_group" ]]; then
+            base="${QUEUE_BASE}"
+            git fetch --quiet --no-tags --depth=1 origin "$base"
+          else
+            echo "error: a ${GITHUB_EVENT_NAME} event has no base for RESULTS_VERSION" >&2
+            exit 1
+          fi
+          cargo xtask determinism --results-version "$base"
       # Here, after the tests, because check-pr runs the task's acceptance tests with nextest,
       # which the tests' build makes fast.
       # A PR may set only its own task's `passes`, the task of its branch `task/<id>`, from
@@ -513,6 +539,32 @@ jobs:
       # The determinism hash, as in `gate (tests)`: Bazel does not run it.
       - name: cargo xtask determinism
         run: cargo xtask determinism
+      # A pull request or merge group that changes or removes a hash line that its base's
+      # `crates/solver/determinism.txt` has must set `RESULTS_VERSION` in
+      # `crates/solver/src/output.rs` to the base's plus one; a new problem's line or an edited
+      # comment needs none (ADR-20261217-0324). The base is the one that check-pr takes: a pull
+      # request's test merge's first parent, once the step has checked that the checkout is the
+      # test merge, or a merge group's base. The command reads the two files and runs no problem.
+      - name: A changed existing hash line increments RESULTS_VERSION
+        if: github.event_name != 'push'
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            if [[ "$(git rev-parse --quiet --verify 'HEAD^2')" != "${PR_HEAD_SHA}" ]]; then
+              echo "error: the checkout is not GitHub's test merge of ${PR_HEAD_SHA}" >&2
+              exit 1
+            fi
+            base="$(git rev-parse HEAD^1)"
+          elif [[ "${GITHUB_EVENT_NAME}" == "merge_group" ]]; then
+            base="${QUEUE_BASE}"
+            git fetch --quiet --no-tags --depth=1 origin "$base"
+          else
+            echo "error: a ${GITHUB_EVENT_NAME} event has no base for RESULTS_VERSION" >&2
+            exit 1
+          fi
+          cargo xtask determinism --results-version "$base"
 
   # A pull request that changes the canonical problem set's output bits must change
   # `crates/solver/determinism.txt` (the determinism hash in the gate, on either path, fails

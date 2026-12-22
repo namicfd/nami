@@ -149,10 +149,9 @@ const END_TIME: f64 = 1.0;
 /// and init needs 7 of them (the 4 register and flux pools and the 3 scratch arrays): 14 560
 /// bytes. Init refuses a run whose block the budget does not hold, and says how far to raise it.
 ///
-/// A budget far above that would be no safer and is slow: each pool gets a slot for every block
-/// its share holds, and every stage walks all the slots, taken or not. A budget of 1 MiB would
-/// give a run of N = 32 about 910 (PLM) to 960 (donor cell) slots per pool, and the run would
-/// spend most of its time walking empty ones.
+/// A budget far above that would be no safer: each pool gets a slot for every block its share
+/// holds, and a budget of 1 MiB would give a run of N = 32 about 910 (PLM) to 960 (donor cell)
+/// slots per pool, allocated at init and left free, since the run takes one block.
 const BUDGET_BYTES: u32 = 1 << 14;
 
 /// Linear advection whose initial averages along the active axis come from a check.
