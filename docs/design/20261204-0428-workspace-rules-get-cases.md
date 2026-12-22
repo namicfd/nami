@@ -95,7 +95,7 @@ rule.
     `cases_are_parsed_into_files`, `malformed_cases_are_refused`,
     `the_case_directory_is_read_strictly` and `cases_are_found_by_rule`.
 - `RULE_PATHS` in `xtask/src/ratchet/scope.rs` and the owner-less lines of `.github/CODEOWNERS`,
-  which the tests of `xtask/src/pr.rs` hold equal.
+  which the tests of `xtask/src/pull_request.rs` hold equal.
 - `RULE_MODULES`, `rules_without_cases` and `new_rules_without_cases` in
   `xtask/src/ratchet/source.rs`.
 - `corpus_fingerprint` in `xtask/src/ratchet/observations.rs`.

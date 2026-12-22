@@ -131,7 +131,7 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
   A missing hash is an omission the code owner's review of `MODULE.bazel` catches; no check
   refuses it mechanically yet.
 - Point 3: `.github/CODEOWNERS`; `real_codeowners_protects_the_documented_paths` in
-  `xtask/src/pr.rs` pins the list.
+  `xtask/src/pull_request.rs` pins the list.
 - Point 4: tidy's `build-file-form` rule (`xtask/src/tidy/manifest.rs`, fixtures
   `build-file-form.*.fixture`). It reads `BUILD.bazel` and `BUILD` everywhere except
   `CUSTOM_BUILD_FILES`, and `real_codeowners_protects_the_custom_build_files` checks that each

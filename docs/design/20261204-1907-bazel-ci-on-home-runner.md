@@ -130,21 +130,19 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
      variable: it downloads its packages and extracts them. On macOS rules_cc's detection searches
      `PATH`.
    - **`bazel/bazel.sh`** reads:
-     - `NAMI_BAZEL_CACHE`, for the cache's directory. When it is empty or unset and the checkout
-       is not below the main checkout's `.claude/worktrees/`, `XDG_CACHE_HOME`, and `HOME` when
-       that is empty or unset. The directory goes into `--output_user_root`, `--disk_cache`,
-       `--repository_cache` and `BAZELISK_HOME`, which say where Bazel and bazelisk keep their
-       files.
+     - `NAMI_BAZEL_CACHE`, for the cache's directory. When it is empty or unset, `XDG_CACHE_HOME`,
+       and `HOME` when that is empty or unset too. The directory goes into `--output_user_root`,
+       `--disk_cache`, `--repository_cache` and `BAZELISK_HOME`, which say where Bazel and bazelisk
+       keep their files.
      - `NAMI_BAZEL_JOBS`, for `--jobs`, `--local_resources=cpu` and `--local_test_jobs`, which say
        how many cores Bazel uses.
      - `NAMI_AGENT_SANDBOX`: set to `1`, the script refuses a cache on a tmpfs or ramfs. It adds
        no flag. The job's `env -i` does not pass it, so it is unset there.
      - `PATH`, for `bazelisk`, which runs only with the pinned sha256, and for `sha256sum`, else
        `shasum`, which computes that sha256. Neither lookup adds a flag. The script also runs the
-       `git`, `stat`, `uname` and other programs that `PATH` finds. `git rev-parse
-       --git-common-dir` finds the main checkout, which decides whether a worktree gets the shared
-       cache below its `.claude/worktrees/`, and git reads its own variables, such as `GIT_DIR`,
-       which the job's `env -i` does not pass.
+       `git`, `stat`, `uname` and other programs that `PATH` finds. `git rev-parse --git-common-dir`
+       finds the main checkout, since the script refuses a cache inside it, and git reads its own
+       variables, such as `GIT_DIR`, which the job's `env -i` does not pass.
 
      The script writes the cache's directory and `NAMI_BAZEL_JOBS` into `.bazelrc.local`, which
      `.bazelrc` imports into every run (`try-import %workspace%/.bazelrc.local`). It refuses, with

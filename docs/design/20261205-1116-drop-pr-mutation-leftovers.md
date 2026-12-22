@@ -8,12 +8,13 @@
   ADR-0021 (point 6: the queue-failure job's token goes back to `issues: write` only), ADR-0009
   (an infrastructure failure in the merge queue is re-queued by hand)
 - Summary: The ratchet has no mutation code: no mutation or null-mutant runs, no reuse of earlier
-  runs, no carried evidence and no `rule-paths` subcommand; `--no-mutants` is accepted and does
-  nothing while the workflows pass it. The merge group's step that downloaded the carried evidence
-  is gone, with the `ratchet` job's `actions: read`, and so is the queue-failure job's automatic
-  re-queue, whose `contents: write` a follow-up drops.
-- Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary, the Context and point 4 say
-  themselves what the automatic re-queue was
+  runs, no carried evidence and no `rule-paths` subcommand, and since #503 no `--no-mutants` option.
+  The merge group's step that downloaded the carried evidence is gone, with the `ratchet` job's
+  `actions: read`, and so is the queue-failure job's automatic re-queue; #503 dropped its `contents:
+  write`.
+- Changed: 2026-12-22, #1103, ruled by the maintainer: the Summary, points 1 and 4, Enforcement and
+  Consequences: #479 is done, so `--no-mutants` and `contents: write` are gone; the Context says
+  what the automatic re-queue was
 
 ## Context
 
@@ -34,11 +35,10 @@ ADR-20261204-1959: less machinery, delete rather than disable.
 1. **The ratchet runs no mutation testing, and has no code for it.** The mutation and
    null-mutant runs, the reuse of an earlier observation's runs (`--prior`), the merge
    group's carried evidence (`--carried`) and `cargo xtask ratchet rule-paths` are removed.
-   ADR-20261204-2002's verdict stands: mutation testing is no part of it. `--no-mutants` is
-   accepted and does nothing, because CI runs the base's ratchet with the PR's workflows: a
-   workflow that stopped passing it now would make the base's ratchet run its mutation step,
-   which CI cannot run, since its setup installs no cargo-mutants. A follow-up, #479, drops it
-   from the workflows and the command line once this ratchet is the base.
+   ADR-20261204-2002's verdict stands: mutation testing is no part of it. `--no-mutants`
+   went in a second step (#479, done in #503), because CI runs the base's ratchet with the PR's
+   workflows: a workflow that stopped passing it at once would have made the base's ratchet run
+   its mutation step, which CI could not run, since its setup installs no cargo-mutants.
 2. **ADR-0022's mutation parts are void.** Point 3's Mutants row and null mutant, the
    settleable "hunk without a mutant", the never-settled "merge group whose rule-path diff
    differs from the carried one" and the failed null-mutant run, and point 5's carried
@@ -47,19 +47,19 @@ ADR-20261204-1959: less machinery, delete rather than disable.
    own observation in a merge group, and no longer has `actions: read`.
 4. **No automatic re-queue.** `cargo xtask queue failed` files every merge-queue failure
    (ADR-0021, point 6), and the job needs only `main`'s tip. The CI app's token in `queue.yml`
-   goes back to `issues: write` alone, in two steps, because CI checks a PR with `main`'s tidy and
-   `main`'s cases: here tidy's `workflow-key-job` also allows `queue failed` with `issues: write`
-   alone, and its passing case uses it; then #479 narrows `queue.yml` and drops the wider set from
-   the allow-list. A PR that the queue drops for an infrastructure failure is put back by hand, at
-   the same head: ADR-0009's automatic retry no longer covers the merge queue.
+   is back to `issues: write` alone. That took two steps, because CI checks a PR with `main`'s tidy
+   and `main`'s cases: first tidy's `workflow-key-job` also allowed `queue failed` with `issues:
+   write` alone, and its passing case used it; then #503 narrowed `queue.yml` and dropped the wider
+   set from the allow-list. A PR that the queue drops for an infrastructure failure is put back by
+   hand, at the same head: ADR-0009's automatic retry no longer covers the merge queue.
 
 ## Enforcement
 
 - The code is gone: `xtask/src/ratchet/{mutants,reuse,carry,hunks}.rs` and
   `xtask/src/queue/requeue.rs`, with their tests. `ratchet::STEPS` lists no mutation,
   null-run or carry step, and the fault-injection test runs over the steps that are left.
-- `xtask/src/ratchet/cli.rs` accepts `--no-mutants` and tests it as a flag that changes
-  nothing; `--carried`, `--prior` and `rule-paths` are unknown arguments.
+- To `xtask/src/ratchet/cli.rs`, `--no-mutants`, `--carried`, `--prior` and `rule-paths` are
+  unknown arguments.
 - Tidy's `workflow-key-job` allows `queue failed` with `{"issues":"write"}`, and its passing
   case in `xtask/fixtures/tidy/workflow-key-job.passes.fixture` uses it.
 
@@ -71,8 +71,6 @@ ADR-20261204-1959: less machinery, delete rather than disable.
   gone.
 - Should per-PR mutation testing come back, it is built anew on cargo-gamma, under its own
   ADR.
-- Until #479 lands, the workflows still pass `--no-mutants`, which does nothing, and the CI
-  app's token in `queue.yml` still holds `contents: write`, which no command uses.
 
 ## Alternatives considered
 
@@ -80,9 +78,9 @@ ADR-20261204-1959: less machinery, delete rather than disable.
   later one would use cargo-gamma, not this cargo-mutants code.
 - **Keep the merge-group step for the re-queue.** It downloads an artifact that nothing reads
   only to detect a failure of that download.
-- **Drop `--no-mutants` now.** Without it the base's ratchet runs its mutation step, which
-  CI cannot run (no cargo-mutants is installed), so no rule PR would get a verdict until this
-  merges.
+- **Drop `--no-mutants` in the same step.** Without it the base's ratchet would have run its
+  mutation step, which CI could not run (no cargo-mutants is installed), so no rule PR would have
+  got a verdict until this merged.
 
 ## Evidence
 

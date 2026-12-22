@@ -15,10 +15,11 @@
 
 ## Context
 
-The nightly full mutation run needs about 20 runner-hours a week, 20 to 26 by the estimate in
-`post-merge.yml`. On GitHub's runners it shares the pool with the pull requests' CI, which agents
-keep busy at all hours, so the rotation holds at most four runners a night. The maintainer set up
-a self-hosted runner on his own machine, live since 2026-12-02 19:51 UTC, to take that load.
+The nightly full mutation run needs about 20 runner-hours a week, 20 to 26 by the estimate that
+`post-merge.yml` gave on 2026-12-02. On GitHub's runners it shares the pool with the pull requests'
+CI, which agents keep busy at all hours, so the rotation holds at most four runners a night. The
+maintainer set up a self-hosted runner on his own machine, live since 2026-12-02 19:51 UTC, to take
+that load.
 
 A self-hosted runner is a new place where CI code runs. On this repository it runs `main`'s
 code, including build scripts and tests that only the AI review read (ADR-0008), on the
@@ -134,4 +135,4 @@ for which jobs may run there, and what such a job can reach, are policy.
 - At `488265d`, `cargo mutants --list` listed 4,686 mutants, at about 15 seconds each about 20
   runner-hours for the full set. On GitHub's runners on 2026-12-02 a mutant took 12 to 15 seconds,
   43 seconds on slower tests, and a missed one about 57 (post-merge run 46819378840 and
-  `mutants.yml`'s shards); the comment in `post-merge.yml` estimates 20 to 26.
+  `mutants.yml`'s shards); the comment in `post-merge.yml` then estimated 20 to 26.

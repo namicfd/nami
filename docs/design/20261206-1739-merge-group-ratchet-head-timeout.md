@@ -27,8 +27,9 @@ building, for two pull requests in a row, and each dropped from the queue: slow,
 pull request, on the home runner, it takes 4 to 5 minutes.
 
 The merge queue's timeout is 60 minutes (`check_response_timeout_minutes` in the live ruleset),
-and it builds at most 2 merge groups at once (`max_entries_to_build`). The setup table and several
-ADRs once gave 30 and 5; the code owner ruled on #1044 that the live values are right.
+and it builds at most 2 merge groups at once (`max_entries_to_build`). The setup table once
+gave 30 and 5, and several ADRs the 30; the code owner ruled on #1044 that the live values are
+right.
 
 ## Decision
 
