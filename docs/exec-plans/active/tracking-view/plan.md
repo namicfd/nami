@@ -326,11 +326,11 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
 - **Then the lints run on `taskui` again.** `cargo xtask dylint` no longer skips it, and the task
   fixes the lints' firings in `apps/taskui`. The scaffold's test, which `viewer-scaffold` renames
   `the_lints_skip_only_taskui_and_viewer`, gives way to `the_lints_run_on_the_apps`; strict-rust's
-  `test-integrity` check reports the removed test, so the PR asks the code owner for the
-  `changes-tests` label and says why. The removed test is the acceptance test of two done
-  tasks, `taskui-scaffold` and `viewer-scaffold` (plan `viewer`), so in the same commit the
-  port points both tasks' `acceptance` at `the_lints_run_on_the_apps`, leaving their `passes`
-  as they are; it owns `docs/exec-plans/active/viewer/tasks.json` for that. The scaffold's ADR
+  `test-integrity` check reports the removed test as a note, which needs no `changes-tests`
+  label since ADR-20261222-1326; the PR says why it goes. The removed test is the acceptance
+  test of two done tasks, `taskui-scaffold` and `viewer-scaffold` (plan `viewer`), so in the
+  same commit the port points both tasks' `acceptance` at `the_lints_run_on_the_apps`, leaving
+  their `passes` as they are; it owns `docs/exec-plans/active/viewer/tasks.json` for that. The scaffold's ADR
   says its amendment ends here, so the port leaves it as it is.
 - The nightly's rustfmt (ADR-0033, point 6) changes no file.
 - **The viewer.** `viewer-scaffold` (plan `viewer`, ADR-20261217-0002, point 4) adds `viewer`
