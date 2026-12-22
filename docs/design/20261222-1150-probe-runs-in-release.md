@@ -47,8 +47,8 @@ No new mechanism. What the new text describes is held where it already was:
 
 - A difference in the probe's results between the profiles fails the gate, before the merge.
 - **Known gap:** a difference that only the probe at `-Ctarget-cpu=x86-64` shows is found by
-  hand. The post-merge job `determinism (x86-64)` finds one that changes the canonical problem
-  set's hashes, after the merge.
+  hand. The post-merge job `determinism (x86-64)` finds a difference between the target CPUs
+  only if it changes the canonical problem set's hashes, and only after the merge.
 
 ## Alternatives considered
 
