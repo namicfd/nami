@@ -261,7 +261,8 @@ after it is updated to match:
   Linux only. The wrappers keep to bash 3.2 and to what GNU and BSD tools share (#599 did so
   for the copy first), and the base list is written per system. `task_passes`'s `cc` there is
   the image's `/usr/bin/clang`, since rules_cc's compiler is a relative path to a wrapper
-  script outside the test's files: another known gap (#617).
+  script outside the test's files: another known gap (#617). Later, ADR-20261222-1104 closed
+  the gap on git: on macOS it is pinned too, as conda-forge's packages.
 
 **The packages.** Pin `git` and any other program outside the base that a test runs, as Ubuntu
 24.04 packages from `snapshot.ubuntu.com`. Pin each by URL and sha256 in `MODULE.bazel`,

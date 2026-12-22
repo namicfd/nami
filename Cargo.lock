@@ -3041,6 +3041,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ndf"
+version = "0.0.0"
+
+[[package]]
 name = "ndk-sys"
 version = "0.6.0+11769913"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4821,6 +4825,7 @@ dependencies = [
  "base",
  "kernels",
  "mesh",
+ "ndf",
  "reference",
 ]
 
@@ -6338,6 +6343,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "proc-macro2",
+ "reference",
  "rustix",
  "syn 3.0.10",
  "task-model",

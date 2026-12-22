@@ -75,7 +75,7 @@
         "reference::combinations::tests::every_m1_component_has_a_row",
         "reference::burgers::tests::every_burgers_row_holds_on_its_control"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m1-signed-speeds",
