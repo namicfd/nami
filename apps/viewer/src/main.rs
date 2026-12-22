@@ -4,7 +4,8 @@
 //! - `viewer run <script> <directory>` runs a script of actions ([`viewer::script`]). Once all of
 //!   it has run, it writes the state after each action as JSON, its text snapshot and its render to
 //!   the directory, as `<n>.json`, `<n>.txt` and `<n>.png`, where `<n>` is the action's place in
-//!   the script, from `001`. An export with a relative path lands there too.
+//!   the script, from `001`. An export with a relative path lands there too, and is overwritten if
+//!   it has the name of one of those files.
 //!
 //! It renders on the main thread, which macOS's headless renderer needs. It exits non-zero on
 //! any failure, a render of one colour included, so a run is judged by its exit code.
@@ -97,8 +98,6 @@ where
     if command != "run" || script.is_empty() || directory.is_empty() {
         return None;
     }
-    assert!(!script.is_empty(), "the script's path is not empty");
-    assert!(!directory.is_empty(), "the directory's path is not empty");
     Some((script.clone(), directory.clone()))
 }
 

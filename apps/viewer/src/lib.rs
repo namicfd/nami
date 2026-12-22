@@ -1,9 +1,12 @@
 //! The `viewer` app: the gpui viewer of nami's outputs (ADR-20261217-0004, point 1).
 //!
 //! The state and its actions are plain Rust ([`app`], [`script`]); gpui only paints the scenes
-//! that `viewer-core` builds ([`window`], [`paint`]), one view each ([`views`]). Every state also
-//! renders headlessly to PNG ([`headless`]) and writes as JSON ([`snapshot`]), so that agents, who
-//! cannot see a window, can test it; any view exports as SVG ([`export`]).
+//! that `viewer-core` builds ([`window`], [`paint`]). Every state also renders headlessly to PNG
+//! ([`headless`]) and writes as JSON ([`snapshot`]), so that agents, who cannot see a window, can
+//! test it; any view exports as SVG ([`export`]).
+//!
+//! The only view so far is the test scene in [`app`]. The modules of [`views`] hold only their
+//! docs until a task of the plan `viewer` fills each with its view.
 
 pub mod app;
 pub mod export;

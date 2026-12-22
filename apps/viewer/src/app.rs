@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use viewer_core::scene::{
     AxisSettings, Cells, Colour, Curve, Font, MeasureText, Plot, Sample, Scene, Series, Size,
     lay_out,
@@ -60,10 +60,7 @@ impl ViewKind {
     pub fn from_name(name: &str) -> Result<Self> {
         let known = Self::ALL.map(Self::name);
         let found = Self::ALL.into_iter().find(|view| view.name() == name);
-        ensure!(found.is_some(), "unknown view {name:?}; the views are: {}", known.join(", "));
-        let view = found.expect("just checked");
-        assert_eq!(view.name(), name, "the view found has the name asked for");
-        Ok(view)
+        found.with_context(|| format!("unknown view {name:?}; the views are: {}", known.join(", ")))
     }
 }
 
