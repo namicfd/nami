@@ -1,0 +1,11 @@
+"""Bazel targets of this package, derived from its Cargo.toml and layout (cargo_package)."""
+
+load("//bazel:cargo_package.bzl", "cargo_package")
+
+cargo_package(
+    name = "viewer",
+    workspace_deps = [
+        "//apps/viewer-core",
+        "//task-model",
+    ],
+)
