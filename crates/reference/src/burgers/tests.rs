@@ -460,8 +460,9 @@ fn a_no_op_fails_every_moved_correctly_check() {
     );
 }
 
-// Goal: the moved-correctly check catches a wrong periodic wrap that keeps the mass, as
-// `crate::checks::boundary_checks` says when it gives Burgers no periodic check of its own.
+// Goal: the moved-correctly check catches a periodic wrap that keeps the mass but swaps the
+// states of the face at x = 0, so Burgers needs no periodic check of its own for a wrap this
+// wrong. One that reads a state one cell too far is translation invariance's to catch.
 // Method: `reference`'s Godunov control with the states of the face at x = 0 swapped fails it on
 // each of the three problems at N = 32, 64 and 128, keeps conservation and the step rule, and
 // passes the check with the face put right. As Δx → 0 the swapped face takes the flux 2, 0 and 2
