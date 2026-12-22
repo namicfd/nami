@@ -94,6 +94,10 @@ pub(crate) enum Defect {
     /// Counts two steps for each step it takes, as if it counted the stages of a two-stage
     /// integrator.
     CountsStages,
+    /// Counts one step more in a run whose first average is above the one N/2 cells on, and
+    /// otherwise is upwind: its averages do not depend on where the data lies on the periodic
+    /// grid, but its count does.
+    CountsByPosition,
 }
 
 /// Chooses the defect of an [`Upwind`] scheme at compile time, since [`Scheme::new`] takes
@@ -271,6 +275,14 @@ impl Flaw for CountsStages {
     const DEFECT: Defect = Defect::CountsStages;
 }
 
+/// Marks [`Defect::CountsByPosition`].
+#[derive(Debug)]
+pub(crate) struct CountsByPosition;
+
+impl Flaw for CountsByPosition {
+    const DEFECT: Defect = Defect::CountsByPosition;
+}
+
 /// Whether a step is a whole step or the shortened last one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StepLength {
@@ -393,7 +405,12 @@ impl<F: Flaw> Upwind<F> {
     fn step(&mut self, step: f64, length: StepLength) {
         assert!(step > 0.0, "a step moves time forward");
         assert!(self.steps < STEP_LIMIT, "a run takes at most STEP_LIMIT steps");
+        let first = self.steps == 0;
         self.steps += if F::DEFECT == Defect::CountsStages { 2 } else { 1 };
+        if F::DEFECT == Defect::CountsByPosition && first {
+            let half = self.averages.len().div_euclid(2);
+            self.steps += u32::from(self.averages[0] > self.averages[half]);
+        }
         self.wave_speed = if F::DEFECT == Defect::SpeedUnderestimated {
             self.speed.abs() / 2.0
         } else {

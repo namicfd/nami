@@ -38,7 +38,7 @@
 //! A scheme reaches the checks through Burgers' contract, [`BurgersScheme`], which they drive
 //! one step at a time to each run's end time as the generic checks do (`crate::checks`). The
 //! generic checks and the boundary checks, which [`checks`] lists, run on [`cases`]: the smooth
-//! profile and the three Riemann problems, at N = 32, 64 and 128.
+//! profile, its negation and the three Riemann problems, at N = 32, 64 and 128.
 
 pub(crate) mod exact;
 
@@ -54,7 +54,7 @@ use crate::checks::contracts::Stepped;
 use crate::checks::invariants::sum_compensated;
 use crate::checks::{Case, Check, boundary_checks, run as run_to_end, select};
 use crate::contract::{
-    Axis, BurgersProblem, BurgersScheme, Courant, Initial, Limiter, Method, Properties,
+    Axis, Boundary, BurgersProblem, BurgersScheme, Courant, Initial, Limiter, Method, Properties,
     SspRungeKutta, System,
 };
 use crate::thresholds::{
@@ -300,12 +300,22 @@ pub(crate) fn evolve<S: BurgersScheme>(run: &Run) -> Result<Box<[f64]>, String> 
     Ok(finished.averages)
 }
 
-/// The cases of the generic checks for Burgers (`crate::checks`): the smooth profile and the
-/// three Riemann problems, each at N = 32, 64 and 128 ([`RESOLUTIONS`]) and to [`END_TIME`].
+/// The cases of the generic and the boundary checks for Burgers ([`checks`]): the smooth profile,
+/// its negation and the three Riemann problems, each at N = 32, 64 and 128 ([`RESOLUTIONS`]) and
+/// to [`END_TIME`].
+///
+/// The negation is the one case whose varying data moves left at x = 0. An upwind flux depends
+/// on the left state of a face only where it is positive and on the right one only where it is
+/// negative, so without it translation invariance would miss a wrap that reads the right state
+/// of the face at x = 0 one cell too far, ū₁ for ū₀. At x = 0 the Riemann problems hide it: the
+/// first has positive data there, the second constant states either side of its standing shock,
+/// and the third its sonic point, where the flux is 0 for every right state that is not
+/// negative, and ū₀ and ū₁ stay positive.
 #[must_use]
 pub fn cases() -> Box<[Case]> {
     let profiles = [
         Profile::Smooth(Sign::Positive),
+        Profile::Smooth(Sign::Negative),
         Profile::Riemann(RiemannProblem::One),
         Profile::Riemann(RiemannProblem::Two),
         Profile::Riemann(RiemannProblem::Three),
@@ -337,7 +347,11 @@ pub fn checks(properties: &Properties) -> Box<[Check]> {
     assert_eq!(properties.system, System::Burgers, "the properties are of Burgers' equation");
     let (generic, boundaries) = (select(properties), boundary_checks(properties));
     let all: Box<[Check]> = generic.iter().chain(boundaries.iter()).copied().collect();
-    assert_eq!(all.len(), generic.len() + boundaries.len(), "every check is listed");
+    assert!(
+        !properties.boundaries.contains(&Boundary::Periodic)
+            || all.contains(&Check::TranslationInvariance),
+        "periodic boundaries select translation invariance",
+    );
     for (position, check) in all.iter().enumerate() {
         assert!(!all.iter().take(position).any(|earlier| earlier == check), "{check} runs once");
     }

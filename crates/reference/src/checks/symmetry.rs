@@ -91,9 +91,13 @@ pub(super) fn rotation<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
 ///
 /// A scheme that treats every cell alike on a periodic grid commutes with a cyclic shift of its
 /// data, since every cell's update is the same arithmetic on the same values, and max |ū|, which
-/// sets a Burgers step, does not depend on the order of the cells. A wrong wrap treats the cells
-/// at x = 0 differently, so where the data near x = 0 is not constant, or moves there, the run
-/// whose data crosses x = 0 differs from the one whose data lies there moved by half a period.
+/// sets a Burgers step, does not depend on the order of the cells. A wrong wrap treats the face
+/// at x = 0 differently, so the run whose data crosses x = 0 differs from the one whose data lies
+/// there moved by half a period, wherever that face's flux depends on the state the wrap gets
+/// wrong. An upwind flux depends on the left state only where the waves move right, and on the
+/// right one only where they move left, so the cases must bring varying data to x = 0 with waves
+/// of each sign: advection runs both signs of a, and Burgers' cases include data of each sign
+/// (`crate::burgers::cases`).
 pub(super) fn translation_invariance<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
     assert!(!cases.is_empty(), "translation invariance runs at least one case");
     each_run::<C, _>(cases, |case, problem| {
