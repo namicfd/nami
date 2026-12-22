@@ -75,8 +75,8 @@ m0b-select, m0b-no-alloc ──────────────────�
 m1-example, outputs-cast, the viewer's chain up to profile-view ── rustdoc-gate
 ```
 
-**Protected tasks:** `test-binaries` (a ratchet `edit` in `xtask/`), `ndf-crate` (manifests, the
-lockfile, `MODULE.bazel`, `xtask/`, `.github/CODEOWNERS`), `ndf-container` (the code-owned fixture),
+**Protected tasks:** `ndf-crate` (manifests, the lockfile, `MODULE.bazel`,
+`xtask/expect-budget.txt`, `.github/CODEOWNERS`), `ndf-container` (the code-owned fixture),
 `outputs-checkpoint` (`xtask/expect-budget.txt`), and `outputs-cast`
 (`xtask/expect-budget.txt`, for the one `as` cast). **No task is `changes-results`:** the
 determinism hashes of `crates/solver/determinism.txt` cover the interior cells and the diagnostics
