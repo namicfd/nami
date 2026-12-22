@@ -57,12 +57,21 @@
 //! is unprovable though the evidence is complete ([`Reason::settleable`]); missing or broken
 //! evidence is fixed by fixing the PR or re-running the job, never settled.
 //!
+//! **Listed cuts.** A loosening is a finding, which no approval lifts, unless the pull request's
+//! policy ADR lists it. The list must hold exactly what the ratchet finds, and what it lists needs
+//! a code owner's approval of the head commit ([`cuts`], ADR-20261222-1448).
+//!
+//! **Review pending.** Every step judges alike on a pull request and in a merge group. With
+//! `--review-pending`, as CI's `pull_request` runs pass it, what only a review or an approval can
+//! settle is then a note of the finished verdict, which passes as `review pending`
+//! ([`deferred`]); without it, as in a merge group, all of it is enforced.
+//!
 //! **Output.** Each finding is one line on stderr, `place: error[ratchet-<check>]: what; fix`.
 //! A Markdown summary goes to stdout; its last line is the verdict.
 //!
 //! **Exit code.** 0: pass, also when paths outside the rule paths changed (`pass, outside the
-//! rule paths`: CODEOWNERS decides on those). 1: fail, at least one finding. 2: no verdict, in
-//! three kinds:
+//! rule paths`: CODEOWNERS decides on those), and `review pending`. 1: fail, at least one finding.
+//! 2: no verdict, in three kinds:
 //! - in all cases, whoever reviews or approved: bad arguments, a tool that could not run or answer,
 //!   an output or observation that cannot be read or is of other trees, or a skipped check. The fix
 //!   is a change to the PR or a re-run, never an approval;
@@ -71,7 +80,7 @@
 //!   holds a `\` or a character outside printable ASCII, or two names with one key ([`tree`]);
 //! - where no code owner reviews or has approved the head commit: something the ratchet cannot
 //!   vouch for though its evidence is complete, an edit without the reviewer app's approval, or a
-//!   build file.
+//!   build file. A listed cut needs the approval itself, whoever reviews.
 
 use std::mem;
 
@@ -82,6 +91,7 @@ pub mod canonical;
 pub mod class;
 pub mod cli;
 mod corpus;
+pub mod cuts;
 pub mod dialect;
 pub(crate) mod digest;
 mod escapes;
@@ -100,6 +110,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::{fmt, fs};
 
+use cuts::Cut;
 use lint::LintTooling;
 use observations::Observations;
 use tree::Scratch;
@@ -166,6 +177,8 @@ pub enum Check {
     /// The reviewer app reviewed the head, and every thread it opened is resolved, by it or by a
     /// code owner.
     Review,
+    /// The pull request's policy ADR lists the cuts that the other checks find, and no others.
+    Cuts,
 }
 
 impl Check {
@@ -180,6 +193,7 @@ impl Check {
             Self::LintCorpus => "lint-corpus",
             Self::EndToEnd => "end-to-end",
             Self::Review => "review",
+            Self::Cuts => "cuts",
         }
     }
 }
@@ -220,10 +234,12 @@ pub enum Step {
     Classify,
     /// The review gate: the reviewer app's reviews, dismissals and threads.
     ReviewGate,
+    /// The cuts that the pull request's policy ADR lists, against those found ([`cuts`]).
+    Cuts,
 }
 
 /// Every step, in the order the judge runs them.
-pub const STEPS: [Step; 12] = [
+pub const STEPS: [Step; 13] = [
     Step::Scope,
     Step::RuleSet,
     Step::Snapshot,
@@ -236,6 +252,7 @@ pub const STEPS: [Step; 12] = [
     Step::LintHeadCases,
     Step::Classify,
     Step::ReviewGate,
+    Step::Cuts,
 ];
 
 impl Step {
@@ -255,6 +272,7 @@ impl Step {
             Self::LintHeadCases => "lint head cases",
             Self::Classify => "classify",
             Self::ReviewGate => "review gate",
+            Self::Cuts => "cuts",
         }
     }
 
@@ -299,6 +317,8 @@ pub enum Reason {
     UnapprovedEdit,
     /// A manifest or build file in the rule paths.
     BuildFile,
+    /// Cuts that the pull request's policy ADR lists, without a code owner's approval of the head.
+    UnapprovedCut,
     /// A form the ratchet refuses to read: a file outside the dialect, a symbolic link, a diff
     /// the class does not read.
     Refused,
@@ -311,7 +331,7 @@ impl Reason {
     pub fn settleable(self) -> bool {
         match self {
             Self::Evidence => false,
-            Self::UnapprovedEdit | Self::BuildFile | Self::Refused => true,
+            Self::UnapprovedEdit | Self::BuildFile | Self::UnapprovedCut | Self::Refused => true,
         }
     }
 }
@@ -325,6 +345,9 @@ pub struct Finding {
     pub check: Check,
     /// What is wrong and how to fix it.
     pub message: String,
+    /// The loosenings it shows, which the pull request's policy ADR may list ([`cuts`]); empty for
+    /// a finding that no list lifts.
+    pub cuts: Vec<Cut>,
 }
 
 impl Finding {
@@ -333,7 +356,16 @@ impl Finding {
     pub fn new(place: &str, check: Check, message: String) -> Self {
         assert!(!place.is_empty(), "a finding names its place");
         assert!(!message.is_empty(), "a finding says what is wrong");
-        Self { place: place.to_owned(), check, message }
+        Self { place: place.to_owned(), check, message, cuts: Vec::new() }
+    }
+
+    /// This finding, which shows the loosenings `cuts`.
+    #[must_use]
+    pub fn with_cuts<Cuts: IntoIterator<Item = Cut>>(self, cuts: Cuts) -> Self {
+        assert!(self.cuts.is_empty(), "a finding is given its cuts once");
+        let shown: Vec<Cut> = cuts.into_iter().collect();
+        assert!(self.check != Check::Review || shown.is_empty(), "a review finding is no cut");
+        Self { cuts: shown, ..self }
     }
 }
 
@@ -466,6 +498,15 @@ pub struct Verdict {
     pub class: Option<class::Class>,
     /// What the summary should say besides the findings: counts, skipped checks and why.
     pub notes: Vec<String>,
+    /// The cuts that the pull request lists and the ratchet finds, as their lines, sorted.
+    pub cuts: Vec<String>,
+    /// The cuts that no list names, as the lines that would list them, sorted.
+    pub unlisted: Vec<String>,
+    /// The findings whose every cut is listed, which are no [`Verdict::findings`].
+    pub listed: Vec<Finding>,
+    /// What a review or an approval has still to settle, once [`deferred`] took it out of the
+    /// findings, the failures and the unproven items; empty when all of it is enforced.
+    pub pending: Vec<String>,
     /// Why a step could not reach a result: no verdict. A step that fails adds its reason here
     /// and the judge goes on, so that no failure drops a finding of an earlier or later step.
     /// Only [`settled`] turns these into notes, and only when there is no finding and each is
@@ -482,6 +523,9 @@ pub struct Verdict {
     broken: Vec<Step>,
     /// Every failure and unproven item that no approval settles ([`Reason::settleable`]).
     unsettled: Vec<String>,
+    /// The findings that only a review settles: a standing request for changes, and the threads
+    /// of the reviewer app.
+    objections: Vec<Finding>,
     /// Every changed path, rule path or not; empty if the scope could not be read.
     changed: Vec<String>,
     /// The fingerprint of the head tree; empty if the scope could not be read.
@@ -544,6 +588,13 @@ impl Verdict {
     fn record(&mut self, finding: Finding) {
         self.ran(finding.check);
         self.findings.push(finding);
+    }
+
+    /// Records `finding`, which only a review settles.
+    fn object(&mut self, finding: Finding) {
+        assert_eq!(finding.check, Check::Review, "only the review gate objects");
+        self.objections.push(finding.clone());
+        self.record(finding);
     }
 
     /// Records that `check` ran, once.
@@ -643,6 +694,12 @@ impl Verdict {
             )
         } else if !unproven.is_empty() {
             format!("ratchet: no verdict{class}, {} thing(s) unproven; {remedy}", unproven.len())
+        } else if !self.pending.is_empty() {
+            format!(
+                "ratchet: review pending{class}, {} thing(s) that a review or an approval \
+                 settles; the merge group enforces them",
+                self.pending.len()
+            )
         } else if self.outside.is_empty() {
             format!("ratchet: pass{class}")
         } else {
@@ -669,8 +726,8 @@ impl Verdict {
             self.line_after()
         ));
         lines.push(
-            "- Both verdicts count the reviews as they are now; the latest run for this head, \
-             usually the one after the reviewer's review, is the evidence."
+            "- Both verdicts count the reviews as they were when this ran; the merge group reads \
+             them again and enforces them."
                 .to_owned(),
         );
         lines.push(format!("- The code owner reviews this PR anyway: {}", self.owner_reviews));
@@ -688,15 +745,29 @@ impl Verdict {
         lines.extend(self.notes.iter().map(|note| format!("- {note}")));
         lines.extend(self.failed.iter().map(|why| format!("- **Not judged (no verdict):** {why}")));
         lines.extend(self.unproven_after.iter().map(|what| format!("- **Unproven:** {what}")));
+        lines.extend(self.pending.iter().map(|what| format!("- **Review pending:** {what}")));
         if !self.outside.is_empty() {
             lines.extend([String::new(), "Outside the rule paths:".to_owned(), String::new()]);
             lines.extend(self.outside.iter().map(|path| format!("- `{path}`")));
         }
-        if !self.findings.is_empty() {
-            lines.extend([String::new(), "```".to_owned()]);
-            lines.extend(self.findings.iter().map(ToString::to_string));
-            lines.push("```".to_owned());
-        }
+        let mut block = |title: &str, held: Vec<String>| {
+            if !held.is_empty() {
+                let opening = if title.is_empty() { None } else { Some(title.to_owned()) };
+                lines.extend(opening.into_iter().flat_map(|text| [String::new(), text]));
+                lines.extend([String::new(), "```".to_owned()]);
+                lines.extend(held);
+                lines.push("```".to_owned());
+            }
+        };
+        let printed = |findings: &[Finding]| findings.iter().map(ToString::to_string).collect();
+        block("Cuts that the policy ADR lists, and the ratchet finds:", self.cuts.clone());
+        block("The findings behind them:", printed(&self.listed));
+        block(
+            "Cuts that no list names. Fix them, or, if they are the purpose of the PR, list each \
+             line in a `ratchet-cuts` block of its policy ADR (ADR-20261222-1448):",
+            self.unlisted.clone(),
+        );
+        block("", printed(&self.findings));
         lines.extend([String::new(), self.line()]);
         lines.join("\n") + "\n"
     }
@@ -719,6 +790,19 @@ impl Verdict {
         } else if self.owner_reviews {
             self.notes.push(format!("{what}; the code owner's review stands in."));
         } else {
+            self.unproven.push(what);
+        }
+    }
+
+    /// Something settleable that only a code owner's approval of the head settles, of the kind
+    /// `why`: unlike [`Verdict::unprovable`], a review by the owner that is still to come does not
+    /// stand in for it.
+    fn needs_owner(&mut self, why: Reason, what: String) {
+        assert!(why.settleable(), "an approval settles it");
+        if self.owner_approved {
+            self.notes.push(format!("{what}: a code owner approved it."));
+        } else {
+            self.unproven_after.push(what.clone());
             self.unproven.push(what);
         }
     }
@@ -956,11 +1040,13 @@ pub fn judge_with(
         }
         let nothing =
             "No change to `xtask/`, `task-model/`, `lints/` or a rule path: nothing to prove.";
-        for step in STEPS.into_iter().skip(1) {
+        for step in STEPS.into_iter().skip(1).filter(|step| *step != Step::Cuts) {
             verdict.enter(step);
             verdict.skip(step, nothing);
         }
         verdict.notes.push(nothing.to_owned());
+        // A list still has to match what is found, which is nothing.
+        cuts::judge(base, head, tools, &mut verdict);
         return verdict;
     }
     rule_set_step(base, head, tools, &mut verdict);
@@ -975,6 +1061,7 @@ pub fn judge_with(
     let lint_tooling = if is_changed { LintTooling::Changed } else { LintTooling::Unchanged };
     lint::judge(&compared, here, lint_tooling, &mut verdict);
     judge_proof(&compared, &mut verdict);
+    cuts::judge(base, head, tools, &mut verdict);
     verdict.findings.sort();
     assert!(STEPS.starts_with(&verdict.visited), "the steps are entered once each, in order");
     verdict
@@ -1341,6 +1428,38 @@ pub fn settled(base: &Path, tools: &Tools<'_>, mut verdict: Verdict) -> Result<V
     Ok(verdict)
 }
 
+/// `verdict` as a pull request's run reports it: what only a review or an approval can settle is
+/// pending instead of a failure (ADR-20261222-1448, point 1).
+///
+/// Pending are the reviewer app's request for changes and threads, and, while no code owner has
+/// approved the head, each unproven item and failed step that such an approval settles
+/// ([`Reason::settleable`]): an edit, a build file, listed cuts, a form the ratchet refuses. Every
+/// other finding, and missing or broken evidence, stays what it is. The steps have all judged as
+/// in a merge group, which does not defer and so enforces what is pending here.
+#[must_use]
+pub fn deferred(mut verdict: Verdict) -> Verdict {
+    assert!(verdict.pending.is_empty(), "a verdict is deferred once");
+    let objections = mem::take(&mut verdict.objections);
+    for finding in &objections {
+        verdict.pending.push(finding.message.clone());
+    }
+    verdict.findings.retain(|finding| !objections.contains(finding));
+    let unsettled = verdict.unsettled.clone();
+    let is_settleable = |what: &String| !unsettled.contains(what);
+    let (settleable, unproven): (Vec<String>, Vec<String>) =
+        mem::take(&mut verdict.unproven).into_iter().partition(is_settleable);
+    verdict.unproven = unproven;
+    verdict.unproven_after.retain(|what| !settleable.contains(what));
+    verdict.pending.extend(settleable);
+    if !verdict.owner_approved {
+        let (refused, failed): (Vec<String>, Vec<String>) =
+            mem::take(&mut verdict.failed).into_iter().partition(is_settleable);
+        verdict.failed = failed;
+        verdict.pending.extend(refused);
+    }
+    verdict
+}
+
 /// Builds the head's xtask with `cargo` and returns the binary.
 fn build_xtask(cargo: &OsStr, head: &Path) -> Result<PathBuf, String> {
     let mut command = self::cargo(cargo, head, head)?;
@@ -1626,6 +1745,7 @@ mod tests {
             "lint head cases",
             "classify",
             "review gate",
+            "cuts",
         ];
         assert_eq!(STEPS.map(Step::name), names);
         assert!(STEPS.iter().all(|&step| Step::from_name(step.name()) == Some(step)));

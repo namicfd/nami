@@ -340,10 +340,9 @@ jobs:
           fi
 
   # `test integrity` (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046): tests change
-  # only with a human's consent. It runs the base's `xtask` on the pull request's tree, as
-  # `guardrails`' base gate runs the base's tidy (ADR-0020), so that a pull request cannot
-  # weaken the check and a test in one change. In a merge group the base is the group's parent
-  # and the pull request's number comes from the group's branch,
+  # only with a human's consent. It runs the base's `xtask` on the pull request's tree, so that a
+  # pull request cannot weaken the check and a test in one change. In a merge group the base is
+  # the group's parent and the pull request's number comes from the group's branch,
   # `gh-readonly-queue/<base>/pr-<number>-<commit>`. The check reads the pull request's labels
   # with the run's own token.
   # When a code owner adds the label `changes-tests`, re-run this job: it reads the labels when

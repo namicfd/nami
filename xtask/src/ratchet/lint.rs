@@ -43,6 +43,7 @@ use std::path::Path;
 use std::process::Output;
 use std::{fs, io};
 
+use super::cuts::Cut;
 use super::escapes::without_escapes;
 use super::observations::{Covered, Observations, Run};
 use super::plant::Rng;
@@ -1155,15 +1156,16 @@ fn judge_dylint(
             continue;
         }
         let (line, column) = (diagnostic.line, diagnostic.column);
-        let (place, what) = if directory == TESTS {
+        let (place, what, site) = if directory == TESTS {
             let what = format!(
                 "the ratchet's probe, an integration test, breaks `{}` at {line}:{column}",
                 diagnostic.lint
             );
-            (PROBE_SUBJECT.to_owned(), what)
+            (PROBE_SUBJECT.to_owned(), what, format!("on the probe at {line}:{column}"))
         } else {
             let what = format!("this case breaks `{}` here", diagnostic.lint);
-            (format!("{UI_DIRECTORY}/{}:{line}:{column}", diagnostic.file), what)
+            let place = format!("{UI_DIRECTORY}/{}:{line}:{column}", diagnostic.file);
+            (place.clone(), what, format!("at {place}"))
         };
         let message = format!(
             "planted at {placement} in the head tree, {what}, and the head's `cargo xtask \
@@ -1171,7 +1173,9 @@ fn judge_dylint(
              targets it selects (ADR-0022). Output: {}",
             super::tail(&printed, 4)
         );
-        findings.push(Finding::new(&place, Check::EndToEnd, message));
+        let lost = format!("no {} by `xtask dylint` {site}", diagnostic.level);
+        let cut = Cut::of_lint(&diagnostic.lint, lost);
+        findings.push(Finding::new(&place, Check::EndToEnd, message).with_cuts([cut]));
     }
     Ok(findings)
 }
@@ -1397,7 +1401,9 @@ fn missing_diagnostics(
                  the PR loosens `{0}`; make it report this case again (ADR-0022)",
                 diagnostic.lint, diagnostic.level
             );
-            Finding::new(&place, Check::LintCorpus, message)
+            let lost = format!("no {} at {place}", diagnostic.level);
+            let cut = Cut::of_lint(&diagnostic.lint, lost);
+            Finding::new(&place, Check::LintCorpus, message).with_cuts([cut])
         })
         .collect();
     if reported.is_empty() && !expected.is_empty() {

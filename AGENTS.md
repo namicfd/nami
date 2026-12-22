@@ -256,19 +256,27 @@ The protected paths are:
     last-push rule). The check proves that every case `main` writes down still holds and the
     rule tables only tighten (no mutation testing on a PR: the nightly mutates `xtask` and the
     lint library after merge, ADR-20261204-2002, ADR-20261204-1926); an open request for changes
-    or thread by the reviewer app (`NAMI_REVIEWER_LOGIN`, not the agents' bot) still blocks it;
+    or thread by the reviewer app (`NAMI_REVIEWER_LOGIN`, not the agents' bot) still blocks it
+    in the merge queue;
   - an **edit** to existing rule code (a changed function, constant, test, fixture or UI case, a
     new constant or static, a new `PLANNED` row, a `use` added to an existing file (write full
     paths instead), a new top-level `macro_rules!` or inline module, a new lint below `Deny`, a
     manifest, or an `impl` that is not a plain `impl` of a type new in its file): it waits for
     the reviewer app's approval of its head commit (#59), or for a code owner's approval of it;
     until the app exists, and for a manifest always, only the latter. Findings fail it even with
-    an approval: fix them.
+    an approval: fix them, or, if the loosening is the purpose of the PR, list it (below).
     GitHub does not ask the owner, because the rule paths have no owner: when the `ratchet`
     summary says `(edit)` and the reviewer app gives no verdict on the head, or the edit is a
     manifest, request the code owner's review yourself, with
     `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer cxkoda`
     (the login in `.github/CODEOWNERS`), and say in the description why the edit is needed.
+
+  On a pull request, `ratchet` is green with `review pending` when only a review or an approval is
+  missing; the merge queue enforces it. A red `ratchet` always needs a fix or a re-run.
+  **A deliberate loosening** lists every cut in the PR's policy ADR, one a line, in a fenced block
+  that opens with three backticks and `ratchet-cuts` at the first column. Copy the lines from the
+  `ratchet` summary: the list must match the findings exactly, and it needs a code owner's
+  approval of the head commit (ADR-20261222-1448).
 
   A PR that also touches a path outside the rule paths waits for the owner as before. Until
   #77 (rule tags out of the style guide) lands, a new rule whose tag goes in

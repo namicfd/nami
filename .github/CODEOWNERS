@@ -1,6 +1,7 @@
 # Paths that need maintainer review (ADR-0008, ADR-0009). The rule paths at the end have no owner:
 # the required `ratchet` check proves a change to them, and an edit to existing rule code also
-# needs the reviewer app's or a code owner's approval (ADR-0022).
+# needs the reviewer app's or a code owner's approval (ADR-0022). A cut that its policy ADR lists
+# needs a code owner's (ADR-20261222-1448).
 
 # Manifests, lockfile and tool configuration.
 /Cargo.toml                @cxkoda
@@ -20,6 +21,9 @@
 # Tooling and automation. `task-model/` holds the plan loader and the JSON parser that xtask's
 # checks use, so it is guarded like xtask (ADR-20261207-0532).
 /xtask/                    @cxkoda
+# The scripts that may be executable: a longer list loosens tidy's `executable`, which only its
+# owner sees (ADR-20261222-1448, point 3).
+/xtask/src/tidy/executables.rs @cxkoda
 /task-model/               @cxkoda
 /lints/                    @cxkoda
 /justfile                  @cxkoda

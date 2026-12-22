@@ -21,6 +21,7 @@ use crate::task::plan;
 mod assertions;
 pub mod cli;
 pub(crate) mod docs;
+mod executables;
 #[cfg(test)]
 mod fixtures;
 pub(crate) mod lints;
@@ -94,22 +95,6 @@ const ROOT_LOCAL_FILES: [&str; 2] = [".git", ".bazelrc.local"];
 /// A file that the tree walk skips wherever it is: macOS's folder settings, which the root's
 /// `.gitignore` names.
 const FOLDER_SETTINGS: &str = ".DS_Store";
-
-/// The files that may have the executable bit (`executable`): the scripts that are run directly.
-const EXECUTABLES: [&str; 12] = [
-    "bazel/bazel.sh",
-    "bazel/check-full.sh",
-    "bazel/check.sh",
-    "bazel/checkout_test.sh",
-    "bazel/crate_test.sh",
-    "bazel/deny/deny_test.sh",
-    "bazel/measure.sh",
-    "bazel/ratchet.sh",
-    "bazel/sweep.sh",
-    "bazel/test_integrity.sh",
-    "bazel/workspace_status.sh",
-    "bazel/xtask_test.sh",
-];
 
 /// The largest file that the tree may hold, in bytes, but for [`LARGE_FILES`] (`file-size`).
 const FILE_BYTES_MAX: u64 = 256 * 1024;
@@ -989,18 +974,18 @@ fn check_tree_files(root: &Path) -> io::Result<Vec<Violation>> {
     Ok(violations)
 }
 
-/// `executable`: only the files of [`EXECUTABLES`] have an executable bit.
+/// `executable`: only the files of [`executables::EXECUTABLES`] have an executable bit.
 fn executable_violations(root: &Path, files: &[PathBuf]) -> io::Result<Vec<Violation>> {
     use std::os::unix::fs::PermissionsExt as _;
     let mut violations = Vec::new();
     for file in files {
         let mode = fs::metadata(root.join(file))?.permissions().mode();
-        let is_listed = EXECUTABLES.map(Path::new).contains(&file.as_path());
+        let is_listed = executables::EXECUTABLES.map(Path::new).contains(&file.as_path());
         if mode & 0o111 != 0 && !is_listed {
             let message = format!(
                 "the file has an executable bit (mode {:o}); remove it with `chmod -x`, or, for \
-                 a script that is run directly, list it in `EXECUTABLES` in xtask/src/tidy.rs \
-                 (TIGER_STYLE.md, Tooling)",
+                 a script that is run directly, list it in `EXECUTABLES` in \
+                 xtask/src/tidy/executables.rs (TIGER_STYLE.md, Tooling)",
                 mode & 0o777
             );
             violations.push(Violation::new(file, 0, "executable", message));

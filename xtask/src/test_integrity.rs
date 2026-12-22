@@ -16,8 +16,8 @@
 //! `include!`, a `path` attribute, a Cargo path that leaves the walked tree, and every symbolic
 //! link.
 //!
-//! CI runs the base branch's `xtask` on the pull request's tree, as `guardrails`' base gate does
-//! for tidy (ADR-0020), so that a pull request cannot weaken the check and a test in one change.
+//! CI runs the base branch's `xtask` on the pull request's tree, so that a pull request cannot
+//! weaken the check and a test in one change.
 //!
 //! Known limits, left to review:
 //! - a test that a macro generates is invisible to the model, since the check does not expand

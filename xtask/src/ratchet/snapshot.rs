@@ -10,11 +10,12 @@
 //!
 //! `cargo xtask ratchet snapshot` checks the committed files, and `--update` writes them. The
 //! update refuses a change that loosens them ([`loosenings`]) unless `--loosen` is given; a
-//! loosening still needs an ADR and the code owner (ADR-0022, point 8). The unit test
-//! `the_committed_snapshots_are_current` runs the check, so `just check` catches a stale
-//! snapshot, and `bazel test //xtask:unit_test` from cache. The ratchet's judge reads the base's
-//! and the head's committed snapshots as data, and fails each loosening ([`judge`], the step
-//! [`Step::Snapshot`]): so a snapshot written with `--loosen` fails in CI.
+//! loosening still needs a policy ADR that lists it and the code owner's approval
+//! ([`super::cuts`]). The unit test `the_committed_snapshots_are_current` runs the check, so
+//! `just check` catches a stale snapshot, and `bazel test //xtask:unit_test` from cache. The
+//! ratchet's judge reads the base's and the head's committed snapshots as data, and fails each
+//! loosening ([`judge`], the step [`Step::Snapshot`]): so a snapshot written with `--loosen`
+//! fails in CI unless its cuts are listed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -22,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use super::corpus::{self, FIXTURE_DIRECTORY, Fixture};
+use super::cuts::Cut;
 use super::source::{self, Ban, Registry};
 use super::{Check, Finding, Step, Tools, Verdict, plant};
 use crate::tidy::registry::{self, MACRO_BANS, NAME_BANS, PATH_BANS, RULES};
@@ -347,27 +349,46 @@ fn registry_of(snapshots: &Snapshots) -> Registry {
     registry
 }
 
+/// One way in which a snapshot loosens another: its message, and the cuts it shows, which are
+/// none if it also reports something new on a passing case.
+type Loosening = (String, Vec<Cut>);
+
+/// The messages of [`cuts_between`].
+#[must_use]
+pub(crate) fn loosenings(base: &Snapshots, head: &Snapshots) -> Vec<String> {
+    cuts_between(base, head).into_iter().map(|(message, _)| message).collect()
+}
+
 /// Every way in which `head` loosens `base`, one message each: a table row as the ratchet's
 /// rule-set check judges it ([`source::loosened_rows`]); a pair that a firing case no longer
 /// reports at a path; a passing case that reports anything else at a path; a case that the
 /// snapshot left to the ratchet and that is gone, or, if it fires, no longer reports its own rule
 /// at its own path. An id missing from `head` loosens everything that `base` records for it.
 /// What `head` adds loosens nothing.
-#[must_use]
-pub(crate) fn loosenings(base: &Snapshots, head: &Snapshots) -> Vec<String> {
+///
+/// The cells of an id missing from `head` are lost with its snapshot, not because the rules they
+/// name report less, so each is a cut of that id. The ratchet's corpus still plants its cases.
+fn cuts_between(base: &Snapshots, head: &Snapshots) -> Vec<Loosening> {
     let rows = source::loosened_rows(&registry_of(base), &registry_of(head));
-    let mut found: Vec<String> = rows.into_iter().map(|finding| finding.message).collect();
+    let mut found: Vec<Loosening> =
+        rows.into_iter().map(|finding| (finding.message, finding.cuts)).collect();
     let empty = Snapshot::default();
     for (rule_id, before) in base {
-        let after = head.get(rule_id).unwrap_or(&empty);
-        found.extend(cell_loosenings(rule_id, before, after));
+        let cells = cell_loosenings(rule_id, before, head.get(rule_id).unwrap_or(&empty));
+        if head.contains_key(rule_id) {
+            found.extend(cells);
+        } else {
+            let gone = || vec![Cut::of_rule(rule_id, "no snapshot")];
+            found.extend(cells.into_iter().map(|(message, _)| (message, gone())));
+        }
     }
-    assert!(found.iter().all(|message| !message.is_empty()), "every loosening says what");
+    assert!(found.iter().all(|(message, _)| !message.is_empty()), "every loosening says what");
     found
 }
 
-/// The ways in which the cases of `rule_id` in `after` loosen those in `before` ([`loosenings`]).
-fn cell_loosenings(rule_id: &str, before: &Snapshot, after: &Snapshot) -> Vec<String> {
+/// The ways in which the cases of `rule_id` in `after` loosen those in `before`
+/// ([`cuts_between`]).
+fn cell_loosenings(rule_id: &str, before: &Snapshot, after: &Snapshot) -> Vec<Loosening> {
     let mut found = Vec::new();
     for outcome in &before.tree {
         let at_home = after.cells.get(&(*outcome, HOME.to_owned()));
@@ -375,12 +396,17 @@ fn cell_loosenings(rule_id: &str, before: &Snapshot, after: &Snapshot) -> Vec<St
             continue;
         }
         match (outcome, at_home) {
-            (_, None) => found.push(format!("the {} case of `{rule_id}` is gone", outcome.word())),
+            (_, None) => {
+                let word = outcome.word();
+                let cut = Cut::of_rule(rule_id, format!("its {word} case is gone"));
+                found.push((format!("the {word} case of `{rule_id}` is gone"), vec![cut]));
+            }
             (Outcome::Fires, Some(pairs)) if !pairs.iter().any(|(rule, _)| rule == rule_id) => {
-                found.push(format!(
+                let message = format!(
                     "the firing case of `{rule_id}` was left to the ratchet and now does not \
                      report `{rule_id}` at its own path"
-                ));
+                );
+                found.push((message, vec![Cut::of_rule(rule_id, "not reported at its own path")]));
             }
             (Outcome::Fires | Outcome::Passes, Some(_)) => {}
         }
@@ -394,23 +420,44 @@ fn cell_loosenings(rule_id: &str, before: &Snapshot, after: &Snapshot) -> Vec<St
                 let missing: Pairs = pairs.difference(reported).cloned().collect();
                 if !missing.is_empty() {
                     let listed = pairs_text(&missing);
-                    found.push(format!(
+                    let message = format!(
                         "the firing case of `{rule_id}` at {path} no longer reports {listed}"
-                    ));
+                    );
+                    found.push((message, lost_pairs(&missing, *outcome, rule_id, path)));
                 }
             }
             Outcome::Passes if now != Some(pairs) => {
                 let (was, now_text) =
                     (pairs_text(pairs), now.map_or("no line".to_owned(), pairs_text));
-                found.push(format!(
+                let message = format!(
                     "the passing case of `{rule_id}` at {path} reported {was} and now {now_text}"
-                ));
+                );
+                let cuts = match now {
+                    None => vec![Cut::of_rule(rule_id, "its passes case is gone")],
+                    Some(reported) if reported.is_subset(pairs) => {
+                        let missing: Pairs = pairs.difference(reported).cloned().collect();
+                        lost_pairs(&missing, *outcome, rule_id, path)
+                    }
+                    Some(_) => Vec::new(),
+                };
+                found.push((message, cuts));
             }
             Outcome::Passes => {}
         }
     }
     assert!(found.len() <= before.tree.len() + before.cells.len(), "at most one a case");
     found
+}
+
+/// The cuts that the pairs `missing` from the case `outcome` of `rule_id` at `path` show, each of
+/// the rule that no longer reports it.
+fn lost_pairs(missing: &Pairs, outcome: Outcome, rule_id: &str, path: &str) -> Vec<Cut> {
+    assert!(!missing.is_empty(), "a lost pair is a loosening");
+    let site = format!("the {} case of {rule_id} at {path}", outcome.word());
+    let cut = |(rule, line): &(String, u32)| {
+        Cut::of_rule(rule, format!("not in the snapshot of {site}, line {line}"))
+    };
+    missing.iter().map(cut).collect()
 }
 
 /// `pairs` as `rule:line`, comma-separated, or `nothing`.
@@ -501,19 +548,20 @@ pub(super) fn judge(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut V
         Err(reason) => return verdict.fail(Step::Snapshot, format!("head: {reason}")),
     };
     let found_before = verdict.findings.len();
-    let loosened = loosenings(&before, &after);
+    let loosened = cuts_between(&before, &after);
     let count = unread.len() + loosened.len();
     for problem in unread {
         let message = format!("{problem}; write it again with `{UPDATE}`");
         verdict.record(Finding::new(FIXTURE_DIRECTORY, Check::Snapshot, message));
     }
-    for loosening in loosened {
+    for (loosening, cuts) in loosened {
         let message = format!(
             "the head's snapshot loosens the base's: {loosening}; make the rule report what it \
-             did and run `{UPDATE}`, or, for a deliberate loosening, write an ADR and ask for the \
-             admin bypass (ADR-20261204-1253, ADR-0022 point 8)"
+             did and run `{UPDATE}`, or, for a deliberate loosening, list its cuts in a policy \
+             ADR, which a code owner approves (ADR-20261204-1253, ADR-20261222-1448)"
         );
-        verdict.record(Finding::new(FIXTURE_DIRECTORY, Check::Snapshot, message));
+        let finding = Finding::new(FIXTURE_DIRECTORY, Check::Snapshot, message);
+        verdict.record(finding.with_cuts(cuts));
     }
     let own = verdict.findings.iter().skip(found_before);
     let recorded = own.filter(|finding| finding.check == Check::Snapshot).count();

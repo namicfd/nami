@@ -460,14 +460,14 @@ fn decisions(gate: &Gate<'_>, app: &Actor, verdict: &mut Verdict) -> Option<(boo
                 "{reviewer} requests changes on this pull request; fix them, and have it review \
                  the head again (ADR-0008)"
             );
-            verdict.record(Finding::new(&place, Check::Review, message));
+            verdict.object(Finding::new(&place, Check::Review, message));
         }
         (Objection::Dismissed, Ok(_)) => {
             let message = format!(
                 "{reviewer}'s request for changes was dismissed, which does not withdraw it; only \
                  a later approval by {reviewer} does (ADR-0022)"
             );
-            verdict.record(Finding::new(&place, Check::Review, message));
+            verdict.object(Finding::new(&place, Check::Review, message));
         }
         (Objection::Dismissed, Err(_)) | (Objection::Withdrawn, _) => {}
     }
@@ -496,7 +496,7 @@ fn thread_findings(
             Err(reason) => return verdict.fail(Step::ReviewGate, reason),
         };
         for problem in thread_problems(&page.threads, resolvers) {
-            verdict.record(Finding::new(&place, Check::Review, problem));
+            verdict.object(Finding::new(&place, Check::Review, problem));
         }
         match page.next {
             Some(next) if after.as_deref() == Some(next.as_str()) => {
@@ -523,7 +523,8 @@ fn thread_findings(
 /// must still be the pull request's head, and no code owner's latest decision may request changes.
 /// Each owner counts by their latest review that decided something: a later request for changes, or
 /// the dismissal of the approval, cancels it. Such an approval stands in for whatever the ratchet
-/// cannot prove, so that a rule-only PR needs the owner, never the admin bypass (ADR-0022).
+/// cannot prove, so that a rule-only PR needs the owner, never the admin bypass (ADR-0022,
+/// ADR-20261222-1448).
 ///
 /// # Errors
 ///
