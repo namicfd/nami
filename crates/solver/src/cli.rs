@@ -1281,7 +1281,8 @@ fn checkpoint_number(
     }
     let outputs = outputs_read(recorded, end).map_err(|problem| damaged(&problem))?;
     let Some(table) = outputs.checkpoints.iter().find(|table| &*table.name == name) else {
-        return Err(damaged(&format!("its configuration has no checkpoint output `{name}`")));
+        let shown = echo(name);
+        return Err(damaged(&format!("its configuration has no checkpoint output `{shown}`")));
     };
     let number = table.schedule.output_first_where(end, |output| output >= time);
     let found = table.schedule.output_time(number, end);

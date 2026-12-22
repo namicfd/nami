@@ -313,7 +313,8 @@ pub fn refusal(differences: &[Difference]) -> String {
         .iter()
         .map(|difference| {
             let Difference { field, checkpoint, running } = difference;
-            format!("{field} is \"{checkpoint}\" in the checkpoint and \"{running}\" here")
+            let shown = echo(checkpoint);
+            format!("{field} is \"{shown}\" in the checkpoint and \"{running}\" here")
         })
         .collect();
     let text = format!(
@@ -336,7 +337,8 @@ pub fn recorded(previous: &str, differences: &[Difference]) -> Result<String, St
         if previous.is_empty() { Vec::new() } else { previous.split(',').collect() };
     if let Some(unknown) = named.iter().find(|field| !COMPARED.contains(field)) {
         return Err(format!(
-            "the checkpoint's different_build names `{unknown}`, not one of {}",
+            "the checkpoint's different_build names `{}`, not one of {}",
+            echo(unknown),
             COMPARED.join(", ")
         ));
     }
