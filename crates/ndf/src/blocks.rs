@@ -9,9 +9,10 @@
 //! blocks of the run's finest level, 19 bits per direction, interleaved with x in the lowest
 //! bit of each triple, above a 5-bit field that holds the block's level. Sorted keys are the
 //! tree's order. Until refinement every block is at level 0, and a run of one block has the
-//! single key 0. No other crate encodes keys yet: the solver writes its blocks' keys with this
-//! one, and the viewer places blocks with it and the index's `[mesh]`. When `mesh` gains Morton
-//! keys, its plan moves this encoder to a crate both can depend on, so that there is one.
+//! single key 0. No other crate encodes keys yet. The outputs plan has the solver write its
+//! blocks' keys with this one, and the viewer place blocks with it and the index's `[mesh]`.
+//! When `mesh` gains Morton keys, its plan moves this encoder to a crate both can depend on, so
+//! that there is one.
 
 /// The eight bytes that the file `blocks` starts with.
 pub const MAGIC: [u8; 8] = *b"NDFBLOCK";

@@ -9,8 +9,11 @@
 //! since `ndf` writes neither. Its `[build]` fields are fixed values, so that the fixture does
 //! not change with every commit.
 //!
-//! When the bytes change on purpose, the test leaves what it wrote in its scratch directory and
-//! names it: copy those files over the fixture's, and the pull request waits for the code owner.
+//! When the bytes change on purpose, the test fails, leaves what it wrote in its scratch
+//! directory below TMPDIR and names it: copy those files over the fixture's, and the pull
+//! request waits for the code owner. Under `bazel test`, TMPDIR is inside the test's sandbox,
+//! which goes when the test ends: to keep the files, run the test binary itself with a TMPDIR of
+//! your own, `TMPDIR=<directory> bazel run //crates/ndf:fixture_test_bin`.
 
 use std::path::{Path, PathBuf};
 use std::{env, fs, process};
@@ -208,7 +211,9 @@ fn the_committed_fixture_is_what_ndf_writes() {
             None,
             "ndf no longer writes the fixture's {name}: the first differing byte is given, of {} \
              bytes against {}. If the change is meant, copy {} over \
-             crates/ndf/tests/fixtures/000000.ndf/ and ask the code owner to approve it",
+             crates/ndf/tests/fixtures/000000.ndf/ and ask the code owner to approve it. Under \
+             `bazel test` that directory goes with the test's sandbox: run `TMPDIR=<directory> \
+             bazel run //crates/ndf:fixture_test_bin` to keep it",
             new.len(),
             bytes.len(),
             path.display()

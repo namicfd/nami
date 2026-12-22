@@ -38,8 +38,10 @@ pub enum Reason {
     /// The operating system refused to create, write, read, rename or remove a file or a
     /// directory.
     System,
-    /// The output fails a check of ADR-20261217-0003, point 7: it is damaged, cut short, or
-    /// not an output.
+    /// The output is damaged, cut short, or not an output: it fails a check of
+    /// ADR-20261217-0003, point 7, its index lacks a key or holds one of the wrong type or out of
+    /// range, it holds a value that is not finite (ADR-0005), or a directory to list holds more
+    /// entries than the listing's bound.
     Damaged,
     /// The output is of another major version than this build reads.
     Version,
@@ -70,7 +72,8 @@ pub struct Problem {
 }
 
 impl Error {
-    /// An error at `place`: `path:line: problem: fix`, on one line.
+    /// An error at `place`: `path:line: problem: fix` on one line, or `path: problem: fix` when
+    /// `place` has no line.
     #[must_use]
     pub fn new(reason: Reason, place: Place<'_>, problem: &str, fix: &str) -> Self {
         assert!(!problem.is_empty(), "an error says what went wrong");

@@ -264,7 +264,7 @@ fn refused<Edit: FnOnce(&Path)>(test: &str, edit: Edit) -> Error {
     error
 }
 
-/// Replaces `from` with `to`, once, in the index of the output time at `path`.
+/// Replaces `from` with `into`, once, in the index of the output time at `path`.
 fn index_edit(path: &Path, from: &str, into: &str) {
     assert_ne!(from, into, "an edit changes the index");
     let index = path.join("index.toml");
@@ -506,7 +506,8 @@ fn an_unknown_required_feature_is_refused_by_name() {
     assert!(error.message.ends_with("read it with a build of nami that reads it"));
 }
 
-// Goal: another major version is refused by its number, before any other key is read.
+// Goal: another major version is refused by its number, before any key but the format's name
+// is read.
 #[test]
 fn another_major_version_is_refused() {
     let error = refused("major", |path| {
@@ -556,6 +557,30 @@ fn a_write_over_a_left_partial_or_old_directory_leaves_only_the_new_output() {
     let path = write(&output_directory, 2, &description, 2);
     assert_eq!(names(&output_directory), ["000002.ndf"], "only the new output time is left");
     drop(read_back(&path, &description, 2));
+}
+
+// Goal: a write in fewer record files than the output time it replaces, and than a `.partial`
+// directory that a crash left with four-digit names, removes every record file of both and
+// leaves only the new output time. A writer that removed only the record files of its own
+// count would refuse `data-002` and `data-0000` as foreign.
+#[test]
+fn a_write_in_fewer_record_files_over_an_existing_number_leaves_only_the_new_output() {
+    let directory = scratch("fewer-files");
+    let output_directory = directory.0.join("restart");
+    let description = refusal_description();
+    let first = write(&output_directory, 5, &description, 3);
+    let three = ["blocks", "configuration.toml", "data-000", "data-001", "data-002", "index.toml"];
+    assert_eq!(names(&first), three, "the first output time has three record files");
+    let partial = output_directory.join("000005.ndf.partial");
+    fs::create_dir_all(&partial).expect("a left directory");
+    for file in ["data-0000", "data-0001", "blocks"] {
+        fs::write(partial.join(file), b"left by a crash").expect("a left file");
+    }
+    assert_eq!(write(&output_directory, 5, &description, 1), first, "the same output time");
+    let one = ["blocks", "configuration.toml", "data-000", "index.toml"];
+    assert_eq!(names(&first), one, "the new output time has one record file");
+    assert_eq!(names(&output_directory), ["000005.ndf"], "only the new output time is left");
+    drop(read_back(&first, &description, 1));
 }
 
 // Goal: a left directory that holds a file the writer does not write is not removed: the

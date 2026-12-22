@@ -2,8 +2,8 @@
 //!
 //! A [`Layout`] gives every block record's file and offset before anything is written: the
 //! blocks are dealt to the record files in contiguous ranges of the tree's order, as even as
-//! they can be, and within a file each record follows the one before it. A run makes one
-//! [`Writer`] per output at init, which does all the allocation: it holds the index's text
+//! they can be, and within a file each record follows the one before it. One [`Writer`] per
+//! output, made at init, does all the allocation: it holds the index's text
 //! around the time and the steps, the block table, the configuration, each block's record and
 //! a flag per variable of each block. [`Writer::begin`], [`OutputWrite::write`] and
 //! [`OutputWrite::finish`] then allocate nothing unless they fail (ADR-0003): they build each
@@ -21,9 +21,12 @@
 //!    file, renames an existing `NNNNNN.ndf/` to `NNNNNN.ndf.old/`, renames the new directory into
 //!    place and removes the old one (ADR-20261217-0001, point 7).
 //!
-//! A directory is removed file by file, with `fs::remove_file` for each file that the writer
-//! names and then `fs::remove_dir`, since `fs::remove_dir_all` allocates. An output directory
-//! holds only those files, so one that holds another is an error that names it.
+//! A directory is removed file by file, with `fs::remove_file` for each file that a writer
+//! names and then `fs::remove_dir`, since `fs::remove_dir_all` allocates. The record files go
+//! whatever count of them the left output time had: in each width of name, from `data-000`,
+//! `data-0000` or `data-00000`, they are counted up to the first that is missing and removed
+//! from the last down, so that a removal a crash stops leaves no gap for the next one. An
+//! output directory holds only such files, so one that holds another is an error that names it.
 
 use core::fmt::{self, Write as _};
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -53,6 +56,11 @@ const PATH_BUFFER_BYTES: usize = 384;
 /// The bytes that [`OutputWrite::write`] converts per write: the length of its buffer on the
 /// stack.
 const CHUNK_BYTES: usize = 4096;
+
+/// For each width of a record file's number, three, four and five digits, the most record files
+/// whose names take it: a removal tries each width, since a left output time may have had any
+/// count.
+const RECORD_FILE_WIDTH_COUNTS: [u32; 3] = [1_000, 10_000, RECORD_FILES_MAX];
 
 /// How an output's blocks are stored: their keys and the count of record files.
 #[derive(Clone, Copy, Debug)]
@@ -257,24 +265,21 @@ impl Paths<'_> {
     }
 
     /// Removes the output time `number`'s directory whose name is followed by `suffix`, file by
-    /// file, and says whether there was one.
+    /// file, and says whether there was one. It removes the record files of any count, not only
+    /// this writer's, since the output time there may have been written with another.
     ///
     /// # Errors
     ///
     /// [`Reason::System`] when the operating system refuses a removal, and [`Reason::Foreign`]
-    /// when the directory holds a file that the writer does not name.
+    /// when the directory holds a file that no writer names.
     fn directory_remove(self, number: u32, suffix: &str) -> Result<bool, Error> {
         let left = [PARTIAL_SUFFIX, OLD_SUFFIX].contains(&suffix);
         assert!(left, "only a partial or an old output time is removed: {suffix:?}");
-        let named = [FileName::Index, FileName::Configuration, FileName::Table];
-        let records = (0..self.file_count).map(|file| FileName::Record(FileNumber::new(file)));
-        for name in named.into_iter().chain(records) {
-            let path = self.file(number, suffix, name);
-            match fs::remove_file(path.path()) {
-                Ok(()) => {}
-                Err(refusal) if refusal.kind() == io::ErrorKind::NotFound => {}
-                Err(refusal) => return Err(Error::system(path.path(), &refusal, FIX_WRITE)),
-            }
+        for name in [FileName::Index, FileName::Configuration, FileName::Table] {
+            let _: bool = file_remove(self.file(number, suffix, name).path())?;
+        }
+        for count in RECORD_FILE_WIDTH_COUNTS {
+            Self { file_count: count, ..self }.records_remove(number, suffix)?;
         }
         let directory = self.directory(number, suffix);
         let removed = match fs::remove_dir(directory.path()) {
@@ -288,6 +293,52 @@ impl Paths<'_> {
         assert!(!directory.path().exists(), "the directory is gone");
         Ok(removed)
     }
+
+    /// Removes the record files of the output time `number`'s directory whose name is followed
+    /// by `suffix`, in the width of name that `file_count` record files take: it counts them from
+    /// file 0 up to the first that is missing, then removes them from the last down. The record
+    /// files that a writer leaves have no gap: [`Writer::begin`] creates them from file 0 up and
+    /// this removes them from the last down, so a crash in either leaves files 0 to some k.
+    ///
+    /// # Errors
+    ///
+    /// [`Reason::System`] when the operating system refuses to look a file up or remove it.
+    fn records_remove(self, number: u32, suffix: &str) -> Result<(), Error> {
+        assert!(RECORD_FILE_WIDTH_COUNTS.contains(&self.file_count), "a width's largest count");
+        let record = |file: u32| self.file(number, suffix, FileName::Record(FileNumber::new(file)));
+        let mut held = 0_u32;
+        for file in 0..self.file_count {
+            let path = record(file);
+            match fs::symlink_metadata(path.path()) {
+                Ok(_) => held += 1,
+                Err(refusal) if refusal.kind() == io::ErrorKind::NotFound => break,
+                Err(refusal) => return Err(Error::system(path.path(), &refusal, FIX_WRITE)),
+            }
+        }
+        for file in (0..held).rev() {
+            let _: bool = file_remove(record(file).path())?;
+        }
+        assert!(held <= self.file_count, "at most the width's files are removed");
+        Ok(())
+    }
+}
+
+/// Removes the file at `path`, and says whether there was one.
+///
+/// # Errors
+///
+/// [`Reason::System`] when the operating system refuses the removal.
+fn file_remove(path: &Path) -> Result<bool, Error> {
+    assert!(path.file_name().is_some(), "a file to remove has a name");
+    let limit = usize::try_from(PATH_BYTES_LIMIT).expect("a u32 fits in usize");
+    let stacked = path.as_os_str().len() < limit;
+    assert!(stacked, "the path stays under the {PATH_BYTES_LIMIT} bytes converted on the stack");
+    let removed = match fs::remove_file(path) {
+        Ok(()) => true,
+        Err(refusal) if refusal.kind() == io::ErrorKind::NotFound => false,
+        Err(refusal) => return Err(Error::system(path, &refusal, FIX_WRITE)),
+    };
+    Ok(removed)
 }
 
 impl Writer {
