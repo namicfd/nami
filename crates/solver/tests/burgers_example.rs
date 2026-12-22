@@ -342,3 +342,37 @@ fn the_transonic_problems_open_the_rarefaction() {
         assert!(unopened.is_err(), "{combination}: the jump left in place fails the check");
     }
 }
+
+// Goal: the problem is the same along each axis. The three canonical problems, with their cells
+// moved to y and to z, start from the bits that they start from along x and end in the same bits,
+// so the initial averages follow the active axis, in its order. Method: compare the block of the
+// first and of the last checkpoint. The end differs from the start, so the runs advance.
+#[test]
+fn the_problem_is_the_same_along_each_axis() {
+    let scratch = Scratch::new("axes");
+    let axes: [(&str, &[&str]); 3] = [
+        ("x", &[]),
+        ("y", &["mesh.cells_x=1", "mesh.cells_y=64"]),
+        ("z", &["mesh.cells_x=1", "mesh.cells_z=64"]),
+    ];
+    for (problem, configuration) in
+        [("smooth", SMOOTH), ("exact", TRANSONIC_EXACT), ("hlle", TRANSONIC_HLLE)]
+    {
+        let ends = axes.map(|(axis, sets)| {
+            let directory = scratch.run_directory(&format!("{problem}-{axis}"));
+            let outcome = run(configuration, &directory, sets);
+            assert_eq!(outcome, (Status::Success, String::new()), "{problem} along {axis}");
+            [0, LAST].map(|number| -> Vec<u64> {
+                let held = checkpoint(&directory, number);
+                let block = held.blocks.first().expect("a run is one block");
+                block.iter().map(|average| average.to_bits()).collect()
+            })
+        });
+        let [along_x, along_y, along_z] = &ends;
+        let [start, end] = along_x;
+        assert_eq!(start.len(), 64, "{problem}: one average per cell");
+        assert_ne!(start, end, "{problem}: the run advances the averages");
+        assert_eq!(along_y, along_x, "{problem}: along y as along x");
+        assert_eq!(along_z, along_x, "{problem}: along z as along x");
+    }
+}

@@ -342,10 +342,45 @@ impl<C: Combination<System = Burgers>> Problem for Chosen<C> {
 
 #[cfg(test)]
 mod tests {
+    use core::any;
+
     use super::{Combinations, Edges, Profile, STATE_MAX};
-    use crate::cli::Compiled as _;
+    use crate::cli::{Compiled as _, Offer, VariableNames};
     use crate::config::{Config, Input};
+    use crate::problem::{COMBINATIONS, Problem, Selectable, SystemOf};
     use crate::time_loop::{InitError, InitReason};
+
+    /// The type name of each combination that it was offered, without its path.
+    struct Offered(Vec<&'static str>);
+
+    impl Offer for Offered {
+        fn offer<P>(&mut self, _problem: P)
+        where
+            P: Problem,
+            P::Combination: Selectable,
+            SystemOf<P::Combination>: VariableNames,
+        {
+            let path = any::type_name::<P::Combination>();
+            let name = path.rsplit("::").next().expect("a type has a name");
+            assert!(!name.is_empty(), "{path}: the name follows the path");
+            self.0.push(name);
+        }
+    }
+
+    // Goal: the example offers each Burgers combination of the solver once, and nothing else, so
+    // that a configuration can choose any of them. Method: compare the type names of the offered
+    // combinations with the entries of COMBINATIONS that start with `Burgers`.
+    #[test]
+    fn every_burgers_combination_is_offered_once() {
+        let mut offered = Offered(Vec::new());
+        Combinations.offer_each(&mut offered);
+        offered.0.sort_unstable();
+        let is_burgers = |name: &&str| name.starts_with("Burgers");
+        let mut expected: Vec<&str> = COMBINATIONS.iter().copied().filter(is_burgers).collect();
+        expected.sort_unstable();
+        assert!(!expected.is_empty(), "the solver has Burgers combinations");
+        assert_eq!(offered.0, expected, "the offered combinations and those of COMBINATIONS");
+    }
 
     /// The profile that a configuration with `values` in its table `burgers` gives.
     fn profile_of(values: &str) -> Result<Profile, InitError> {
