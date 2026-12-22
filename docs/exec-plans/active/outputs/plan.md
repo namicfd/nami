@@ -177,7 +177,7 @@ followed by three digits.
   changes. It admits named files by path and signature, as `BRANDING_IMAGES` does, and nothing
   else; if its review finds that this loosens a safeguard, the task adds a policy ADR.
 - `registry.rs`'s details of the two rules list what they allow. Many open tasks own that
-  file, so this task does not; #989 records that the details must name the new files.
+  file, so this task does not; #1083 names the new files there.
 
 ### ndf-container
 
