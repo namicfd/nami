@@ -321,7 +321,7 @@ enum FileKind {
     CompositeAction,
     /// The root `justfile`.
     Justfile,
-    /// A package's Bazel build file: `BUILD.bazel` or `BUILD` outside the protected ones
+    /// A package's Bazel build file: `BUILD.bazel` or `BUILD` outside the custom ones
     /// ([`manifest::is_package_build_file`]).
     BuildFile,
     /// Anything else: only `shell-host-program`, which reads a shell file among them.

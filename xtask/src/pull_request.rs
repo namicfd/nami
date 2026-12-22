@@ -638,7 +638,6 @@ mod tests {
     use crate::issue::github::{Comment, Edits, GitHub, Issue, LabelEvent};
     use crate::issue::trust::Trust;
     use crate::ratchet::scope;
-    use crate::tidy::manifest::CUSTOM_BUILD_FILES;
 
     /// A description that passes when `xtask/src/hook.rs` and `justfile` are the protected
     /// changes and issue 12 is a follow-up issue.
@@ -741,26 +740,63 @@ mod tests {
         parse_codeowners(&text).expect("CODEOWNERS uses only supported forms")
     }
 
-    // Goal: the real CODEOWNERS file parses, and its patterns protect what AGENTS.md says is
-    // protected and nothing next to it, except the rule paths. A pattern in a new form fails
-    // this test.
+    // Goal: the real CODEOWNERS file parses, and its patterns protect every kind of path that
+    // AGENTS.md says is protected (ADR-20261222-1353). A pattern in a new form fails this test.
     #[test]
     fn real_codeowners_protects_the_documented_paths() {
-        let patterns = real_codeowners();
+        let changed = paths(&[
+            ".cargo/mutants.toml",
+            ".claude/settings.json",
+            ".config/nextest.toml",
+            ".github/workflows/ci.yml",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "Cargo.lock",
+            "Cargo.toml",
+            "MODULE.bazel",
+            "MODULE.bazel.lock",
+            "apps/deny.toml",
+            "apps/taskui/tests/golden/board.png",
+            "bazel/dylint/Cargo.lock",
+            "clippy.toml",
+            "crates/base/Cargo.toml",
+            "crates/ndf/tests/fixtures/index.toml",
+            "crates/reference/src/lib.rs",
+            "crates/solver/build.rs",
+            "deny.toml",
+            "docs/TIGER_STYLE.md",
+            "docs/design/0001-dependency-policy.md",
+            "docs/operations/github-setup.md",
+            "lints/.cargo/config.toml",
+            "lints/Cargo.lock",
+            "lints/Cargo.toml",
+            "lints/rust-toolchain.toml",
+            "rust-toolchain.toml",
+            "rustfmt.toml",
+            "task-model/Cargo.toml",
+            "tools/reference-gen/main.py",
+            "xtask/agent-token/BUILD.bazel",
+            "xtask/agent-token/src/jwt.rs",
+            "xtask/expect-budget.txt",
+            "xtask/fixtures/ratchet/xtask/src/tidy/registry.rs.frozen",
+            "xtask/src/issue/trust.rs",
+            "xtask/src/ratchet.rs",
+            "xtask/src/ratchet/scope.rs",
+            "xtask/tests/ratchet.rs",
+        ]);
+        assert_eq!(protected_paths(&real_codeowners(), &changed), changed);
+    }
+
+    // Goal: the real CODEOWNERS protects nothing next to the documented paths: not the rest of
+    // the tooling (ADR-20261222-1353, point 2), not the rule paths, and no ordinary source.
+    #[test]
+    fn real_codeowners_leaves_the_rest_without_an_owner() {
         let changed = paths(&[
             ".bazelignore",
             ".bazeliskrc",
             ".bazelrc",
             ".bazelversion",
-            ".cargo/mutants.toml",
-            ".claude/settings.json",
-            ".github/workflows/ci.yml",
-            "AGENTS.md",
             "BUILD.bazel",
-            "Cargo.lock",
-            "Cargo.toml",
-            "MODULE.bazel",
-            "MODULE.bazel.lock",
             "README.md",
             "REPO.bazel",
             "WORKSPACE",
@@ -769,61 +805,29 @@ mod tests {
             "apps/taskui/BUILD.bazel",
             "bazel/cargo_package.bzl",
             "crates/base/BUILD.bazel",
-            "crates/base/Cargo.toml",
             "crates/base/src/lib.rs",
-            "crates/ndf/tests/fixtures/index.toml",
-            "crates/reference/src/lib.rs",
-            "docs/TIGER_STYLE.md",
-            "docs/design/0001-dependency-policy.md",
             "docs/research/notes.md",
             "justfile",
-            "lints/Cargo.toml",
+            "lints/BUILD.bazel",
             "lints/src/lib.rs",
             "lints/ui/main.rs",
             "task-model/BUILD.bazel",
             "task-model/src/plan.rs",
+            "xtask/BUILD.bazel",
+            "xtask/agent-token/tests/agent_token.rs",
+            "xtask/fixtures/clippy/iter_over_hash_type.rs",
             "xtask/fixtures/tidy/usize.fires.fixture",
             "xtask/src/hook.rs",
+            "xtask/src/issue/github.rs",
             "xtask/src/tidy.rs",
             "xtask/src/tidy/registry.rs",
+            "xtask/tests/workflows.rs",
         ]);
-        let unprotected = paths(&[
-            "README.md",
-            "apps/taskui/BUILD.bazel",
-            "crates/base/BUILD.bazel",
-            "crates/base/src/lib.rs",
-            "docs/research/notes.md",
-            "lints/src/lib.rs",
-            "lints/ui/main.rs",
-            "xtask/fixtures/tidy/usize.fires.fixture",
-            "xtask/src/tidy/registry.rs",
-        ]);
-        let expected: Vec<String> =
-            changed.iter().filter(|path| !unprotected.contains(path)).cloned().collect();
-        assert_eq!(protected_paths(&patterns, &changed), expected);
+        assert_eq!(protected_paths(&real_codeowners(), &changed), Vec::<String>::new());
     }
 
-    // Goal: every build file that tidy's `build-file-form` exempts is protected, so that a
-    // BUILD file that can switch a test off always waits for the code owner.
-    #[test]
-    fn real_codeowners_protects_the_custom_build_files() {
-        let customs = CUSTOM_BUILD_FILES;
-        let build_files: Vec<String> = customs
-            .iter()
-            .map(|custom| {
-                if custom.ends_with('/') {
-                    format!("{custom}BUILD.bazel")
-                } else {
-                    (*custom).to_owned()
-                }
-            })
-            .collect();
-        assert!(build_files.contains(&"BUILD.bazel".to_owned()), "the root's is exempt");
-        assert_eq!(protected_paths(&real_codeowners(), &build_files), build_files);
-    }
-
-    // Goal: CODEOWNERS leaves exactly the ratchet's rule paths without an owner, as the policy
-    // flip of ADR-0022 does, and protects everything else as before.
+    // Goal: the lines without an owner are exactly the ratchet's rule paths, as the policy flip
+    // of ADR-0022 left them, and they free nothing beside them, such as a manifest.
     #[test]
     fn real_codeowners_unowns_exactly_the_rule_paths() {
         let lines = real_codeowners();
@@ -841,10 +845,7 @@ mod tests {
             "xtask/src/tidy/registry.rs",
             "xtask/src/tidy/rust_source.rs",
         ]);
-        assert_eq!(
-            protected_paths(&lines, &examples),
-            paths(&["lints/Cargo.toml", "xtask/src/tidy.rs"])
-        );
+        assert_eq!(protected_paths(&lines, &examples), paths(&["lints/Cargo.toml"]));
     }
 
     // Goal: the real CODEOWNERS is the flip that the ratchet's verdict with the rule paths
