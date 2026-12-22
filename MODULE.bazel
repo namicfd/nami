@@ -135,6 +135,7 @@ WORKSPACE_MANIFESTS = [
     "//crates/base:Cargo.toml",
     "//crates/kernels:Cargo.toml",
     "//crates/mesh:Cargo.toml",
+    "//crates/ndf:Cargo.toml",
     "//crates/reference:Cargo.toml",
     "//crates/solver:Cargo.toml",
     "//task-model:Cargo.toml",

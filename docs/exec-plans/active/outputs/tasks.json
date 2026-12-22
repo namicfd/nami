@@ -27,7 +27,7 @@
         "solver::config::tests::an_unknown_key_is_rejected",
         "xtask::crate_graph::ndf_depends_only_on_base"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "test-binaries",
