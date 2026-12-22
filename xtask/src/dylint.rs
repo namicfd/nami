@@ -8,9 +8,9 @@
 //! so that a changed library makes cargo check every crate again (ADR-0018).
 //!
 //! The members that [`SKIPPED`] names are left out by name: the lints' nightly cannot build
-//! gpui, which `taskui` depends on, until the lints move to a nightly that can
-//! (ADR-20261203-0900). Every other member is linted, under `apps/` or not. The root
-//! toolchain still builds, tests and lints the skipped members with clippy.
+//! gpui, which `taskui` and `viewer` depend on, until the lints move to a nightly that can
+//! (ADR-20261203-0900, ADR-20261217-0002, point 4). Every other member is linted, under `apps/` or
+//! not. The root toolchain still builds, tests and lints the skipped members with clippy.
 //!
 //! The check of the workspace is incremental, as cargo's `dev` profile is by default, even
 //! where the user's cargo configuration turns incremental compilation off, as a host that
@@ -46,8 +46,9 @@ pub(crate) const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
 
 /// The workspace members that the dylint lints skip, by package name, and only these
-/// (ADR-20261203-0900). Each needs a crate that the lints' nightly cannot build.
-pub const SKIPPED: [&str; 1] = ["taskui"];
+/// (ADR-20261203-0900, ADR-20261217-0002, point 4). Each needs a crate that the lints' nightly
+/// cannot build.
+pub const SKIPPED: [&str; 2] = ["taskui", "viewer"];
 
 /// The option of `cargo check` that makes the check of the workspace incremental, whatever the
 /// user's cargo configuration says.
@@ -273,18 +274,23 @@ mod tests {
         assert_ne!(before, after);
     }
 
-    // Goal: the lints skip `taskui`, by its name, and nothing else: in a workspace with
-    // `taskui`, another member under `apps/` and one outside it, the other two are linted, and
-    // the command is pinned word for word (ADR-20261203-0900).
+    // Goal: the lints skip `taskui` and `viewer`, by their names, and nothing else: in a
+    // workspace with both, another member under `apps/` and one outside it, the other two are
+    // linted, and the command is pinned word for word (ADR-20261203-0900, ADR-20261217-0002,
+    // point 4).
     #[test]
-    fn the_lints_skip_only_taskui() {
-        let members =
-            [("kernels", "crates/kernels"), ("taskui", "apps/taskui"), ("viewer", "apps/viewer")];
+    fn the_lints_skip_only_taskui_and_viewer() {
+        let members = [
+            ("kernels", "crates/kernels"),
+            ("taskui", "apps/taskui"),
+            ("viewer", "apps/viewer"),
+            ("viewer-core", "apps/viewer-core"),
+        ];
         let command = arguments();
-        assert_eq!(linted(&command, &members), ["kernels", "viewer"], "{command:?}");
-        assert_eq!(SKIPPED, ["taskui"], "only taskui is skipped");
-        let expected = "dylint --all -- --workspace --exclude taskui --all-targets --keep-going \
-                        --locked --config build.incremental=true";
+        assert_eq!(linted(&command, &members), ["kernels", "viewer-core"], "{command:?}");
+        assert_eq!(SKIPPED, ["taskui", "viewer"], "only taskui and viewer are skipped");
+        let expected = "dylint --all -- --workspace --exclude taskui --exclude viewer \
+                        --all-targets --keep-going --locked --config build.incremental=true";
         assert_eq!(command.join(" "), expected, "the command cargo runs");
     }
 

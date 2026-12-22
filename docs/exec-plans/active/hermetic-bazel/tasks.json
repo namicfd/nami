@@ -52,7 +52,7 @@
         "xtask/tests/bazel_hermetic.rs"
       ],
       "acceptance": [
-        "xtask::bazel_hermetic::taskui_tests_get_only_the_pinned_driver_and_fonts"
+        "xtask::bazel_hermetic::the_gui_apps_tests_get_only_the_pinned_driver_and_fonts"
       ],
       "passes": true
     },

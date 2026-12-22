@@ -27,7 +27,7 @@
         "docs/exec-plans/active/hermetic-bazel/tasks.json",
         "docs/exec-plans/active/tracking-view/tasks.json",
         "bazel/README.md",
-        "docs/design/YYYYMMDD-HHMM-golden-comparison-beside-its-images.md"
+        "docs/design/20261222-0830-golden-comparison-beside-its-images.md"
       ],
       "acceptance": [
         "xtask::pull_request::tests::real_codeowners_protects_the_documented_paths",
@@ -38,7 +38,7 @@
         "xtask::bazel_hermetic::the_gui_apps_tests_get_only_the_pinned_driver_and_fonts",
         "xtask::bazel_hermetic::viewer_has_no_doc_example"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "plot-scene",
