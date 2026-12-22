@@ -17,7 +17,7 @@ use super::{
 };
 use crate::checks::invariants::sum_compensated;
 use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, method_of};
-use crate::checks::run_burgers_checks;
+use crate::checks::{Check, godunov, run_burgers_check, run_burgers_checks};
 use crate::combinations::{Row, TABLE};
 use crate::contract::{Boundary, BurgersScheme, Method, Properties, System};
 use crate::thresholds::{BURGERS_EXACT_AVERAGE_ROUNDING, BURGERS_QUADRATURE_COEFFICIENT};
@@ -458,6 +458,29 @@ fn a_no_op_fails_every_moved_correctly_check() {
         Ok(()),
         "Godunov moves the waves",
     );
+}
+
+// Goal: the moved-correctly check catches a wrong periodic wrap that keeps the mass, as
+// `crate::checks::boundary_checks` says when it gives Burgers no periodic check of its own.
+// Method: `reference`'s Godunov control with the states of the face at x = 0 swapped fails it on
+// each of the three problems at N = 32, 64 and 128, keeps conservation and the step rule, and
+// passes the check with the face put right. As Δx → 0 the swapped face takes the flux 2, 0 and 2
+// for ½, ½ and 0, which leaves at t = ¼, for problem
+// - 1: 2 up to x = 7/8, then −2, behind a shock from x = 1 at −½, an L1 error of ¾;
+// - 2: the mass ⅛ piled up in the last cell and missing from the first, an L1 error of ¼;
+// - 3: 2 up to x = 5/8, then −2, behind a shock from x = 1 at −3/2, an L1 error of 1.
+// Each error equals the initial averages' distance to the exact solution, twice what the check
+// allows.
+#[test]
+fn a_swapped_wrap_fails_every_moved_correctly_check() {
+    type Swapped = godunov::Godunov<godunov::SwappedWrap>;
+    fails_every_run::<Swapped>(BurgersCheck::MovedCorrectly, &RiemannProblem::ALL);
+    for kept in [Check::Conservation { method: DONOR_CELL.method }, Check::StepRule] {
+        let verdict = run_burgers_check::<Swapped>(kept, &cases());
+        assert_eq!(verdict, Ok(()), "the swapped wrap keeps {kept}");
+    }
+    let sound = run_exact_check::<godunov::Godunov<godunov::Sound>>(BurgersCheck::MovedCorrectly);
+    assert_eq!(sound, Ok(()), "the same scheme with its wrap put right moves the waves");
 }
 
 // Goal: the shock position catches the wrong shock speed of a non-conservative update.
