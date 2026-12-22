@@ -32,7 +32,8 @@ outside quotes, and a quote that one line opens and the next line closes.
    continuations and comments, across the whole script rather than line by line. A `#` starts
    a comment only where bash starts one, so a `#` inside a parameter expansion `${..}`, as in
    `${x:-a #}`, is part of the word. The first word of a command is read without its quotes
-   and backslashes.
+   and backslashes. A script whose reading is in doubt, one that leaves a quote or `${..}`
+   open or that has a `'` inside a `${..}` within double quotes, is reported.
 5. Inside `${{ }}`, white space around a `.` is dropped.
 
 Backtick substitutions were the one form whose reading kept growing: inside backticks a
@@ -85,19 +86,18 @@ forms, and the existing tests and fixtures of `workflow-key-job` still pass unch
 
 - A token step with a backtick is reported, wherever the backtick is. No workflow on `main`
   has one.
-- In the token step, the rule still reports every step in which the old line-by-line reader
-  reported a `trap` or `export` that bash runs. The new trap and export check reports it
-  itself, or reports the script for leaving a quote or `${..}` open, except where the
-  command's first word is built from an expansion, as in `$()${x:-}\` followed by `trap ..` on
-  the next line; there the program allow-list reports the step. The new check no longer
-  reports a `trap` or `export` that bash never runs as a command: one in a comment that starts
-  in the middle of a line, as in `a # ; export X`; one after an escaped separator, as in
-  `a \; export X`; one that a line continuation joins to the command before it, as part of a
-  word (`a\` followed by `export X`, which bash reads as `aexport`) or as an argument; and one
-  inside a quote that a line opens and a later line closes. A throwaway differential run of
-  the old reader, the new one and the whole rule against bash, on 65,000 random scripts of
-  shell tokens, found no other difference, and no script in which bash ran a `trap` or
-  `export` that the rule passed.
+- In the token step, the old line-by-line reader checked a `trap` or `export` after every
+  separator on a line. The new trap and export check reads the whole script as bash does, and
+  where it cannot be sure of bash's reading it reports the script instead: one that leaves a
+  quote or `${..}` open, and one with a `'` inside a `${..}` within double quotes, which bash
+  pairs after `#`, `%` or `/` and, depending on its version, after `:-`, `:=`, `:+` or `:?`.
+  It does not read a `trap` or `export` whose first word is built from an expansion, as in
+  `$()${x:-}\` followed by `trap ..` on the next line; there the program allow-list reports
+  the step. It no longer reports a `trap` or `export` that bash never runs as a command: one
+  in a comment that starts in the middle of a line, as in `a # ; export X`; one after an
+  escaped separator, as in `a \; export X`; one that a line continuation joins to the command
+  before it, as part of a word (`a\` followed by `export X`, which bash reads as `aexport`) or
+  as an argument; and one inside a quote that a line opens and a later line closes.
 - For the reads of the PR's head, the rule reads no fewer of the reads it reported before. It
   stops reporting only text that was never a read. One example is `github.actor == 'github'`
   after a `''`, which the old one-quote reading put outside the literal. Another is text that
@@ -115,10 +115,10 @@ forms, and the existing tests and fixtures of `workflow-key-job` still pass unch
 
 - **Leave points 1 and 3 as they are.** Both would give as their example a form that the code
   now reads, and point 3 would name a closed issue. ADR-20261204-1039's Consequences rule that
-  out for point 3, and point 1 says the same thing.
-- **Read backtick substitutions as bash does.** The pull request did this at first. Each round
-  of review found another way in which bash reads a backtick body, and each fix made the reader
-  larger. A ban removes the whole class, and costs nothing, as `$(..)` does the same.
+  out for point 3, and point 1 gives the same example, which ADR-20261209-2322 left in place.
+- **Read backtick substitutions as bash does.** The reader would need the rules of the Context
+  for backtick bodies, and would grow with each form found. A ban removes the whole class, and
+  costs nothing, as `$(..)` does the same.
 - **Adopt zizmor, or a YAML and shell parser.** This would bring in a new pinned tool or
   crate, which is ADR-0001's call. The maintainer declined zizmor for this rule, and the forms
   that #397 found are closed without one.
