@@ -59,9 +59,10 @@ and `min_ident_chars` and tidy's `abbreviation` already spare them; `disallowed_
      `xtask/src/tidy/macro_match.rs` say, which list what they do not read. What stays unread and
      unreported is, among others, a name that the body declares inside a larger pattern, before the
      last alternative of an or-pattern or as a lifetime generic parameter, and a call of a macro
-     from outside the workspace. #978 (#770) and #1019 (#773, #774) closed the other gaps of the
-     limit that the code owner accepted as #446 in comment 4805407289, 2026-12-04
-     (<https://github.com/namicfd/nami/pull/336#discussion_r4805407289>).
+     from outside the workspace. #775 (#446) closed the limit that the code owner accepted in
+     comment 4805407289, 2026-12-04
+     (<https://github.com/namicfd/nami/pull/336#discussion_r4805407289>), and #978 (#770) and #1019
+     (#773, #774) closed most of what it left.
 
    The code owner decided on 2026-12-05, in comments by `cxkoda` on pull request #336
    (<https://github.com/namicfd/nami/pull/336#issuecomment-7429191606> and

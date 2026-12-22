@@ -49,10 +49,10 @@ with skips raises the budget, which only a human may do (ADR-0006).
 The maintainer decided points 1, 2, 3 and 5 in a code-owner comment on pull request #812 on
 2026-12-15 (<https://github.com/namicfd/nami/pull/812#issuecomment-7739312645>, option (c)), and
 point 4 in another on the same day
-(<https://github.com/namicfd/nami/pull/812#issuecomment-7743915972>). That comment names
-#812, #817, #818 and #819 as pull requests, but the last three are issues; the pull request that recorded the
-reading of point 4, #885, asked a code owner to confirm it. ADR-20261204-1501 is
-the precedent: a budget raise that the maintainer approved for named suppressions only.
+(<https://github.com/namicfd/nami/pull/812#issuecomment-7743915972>). Point 4 first named #812,
+#817, #818 and #819 as pull requests, but the last three are issues; the pull request that recorded
+the reading of point 4, #885, asked a code owner to confirm it. ADR-20261204-1501 is the precedent:
+a budget raise that the maintainer approved for named suppressions only.
 
 ## Enforcement
 
