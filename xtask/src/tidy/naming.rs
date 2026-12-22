@@ -1199,8 +1199,9 @@ fn generic_parameters(generics: &syn::Generics) -> Vec<(Ident, bool)> {
 /// alias: one of `generics`, in the parameter's type, or one of the alias's own, in an alias's
 /// type, which names no parameter of the function. An alias's type parameter stands for the
 /// type argument that the path naming the alias binds to it ([`alias_arguments`]), read where
-/// that path is written, so `Hold<fn()>` with `type Hold<T> = Box<T>;` is a callback; one
-/// that no argument binds is no callback. A module of `None`, as inside a block, whose own
+/// that path is written, so `Hold<fn()>` with `type Hold<T> = Box<T>;` is a callback, or for
+/// its default if the path leaves it out, read where the alias is written; one that neither
+/// binds is no callback. A module of `None`, as inside a block, whose own
 /// items may shadow an alias, reads no alias. With [`AliasSources::imported`], for
 /// `callbacks-last-imported`, a path that names none of the file's aliases is read through the
 /// crate's ([`aliased_by`]).
@@ -1218,7 +1219,11 @@ fn is_callback<'ast>(
     for _ in 0..CALLBACK_WRAPPERS_MAX {
         let reading = readings.get(index).expect("the reading's index is in bounds");
         if let Some((argument, outer)) = bound_argument(current, reading) {
-            assert!(outer < index, "an argument is written in a reading before its alias's");
+            assert!(
+                outer <= index,
+                "an argument is written in a reading before its alias's, or as a default in the \
+                 alias's own"
+            );
             (current, index) = (argument, outer);
             continue;
         }
@@ -1242,11 +1247,12 @@ fn is_callback<'ast>(
                 module: alias_module,
                 generics: &[],
                 parameters: alias.parameters.clone(),
-                bound: alias_arguments(current, alias, index),
+                bound: alias_arguments(current, alias, (index, readings.len())),
             };
             assert!(
-                next.bound.iter().all(|(_, _, outer)| *outer == index),
-                "an alias's arguments are read in the reading that names the alias"
+                next.bound.iter().all(|(_, _, outer)| *outer == index || *outer == readings.len()),
+                "an alias's arguments are read in the reading that names the alias, and its \
+                 defaults in its own"
             );
             readings.push(next);
             (current, index) = (alias.aliased, readings.len() - 1);
@@ -1316,33 +1322,123 @@ fn bound_argument<'ast>(
     Some((*argument, *outer))
 }
 
-/// The type arguments that `named`, a path to `alias` written in the reading at index `outer`,
-/// binds to the alias's type parameters, in order, each with `outer`. None unless it gives as
-/// many type arguments as the alias has type parameters, since a const argument written as a
-/// path parses as a type and would shift the rest.
+/// A type or const parameter of a type alias, which takes one argument of a path to the alias,
+/// in order; a lifetime parameter takes no such slot.
+enum AliasSlot<'ast> {
+    /// A type parameter, with its name and its default, if it has one.
+    Type {
+        /// The parameter's name.
+        name: String,
+        /// The type it stands for when a path leaves it out.
+        default: Option<&'ast syn::Type>,
+    },
+    /// A const parameter, which binds no type, and whether it has a default.
+    Const {
+        /// Whether a path may leave it out.
+        defaulted: bool,
+    },
+}
+
+impl<'ast> AliasSlot<'ast> {
+    /// The slots of `generics`, an alias's: its type and const parameters, in order.
+    fn of_generics(generics: &'ast syn::Generics) -> Vec<Self> {
+        let slots: Vec<Self> = generics
+            .params
+            .iter()
+            .filter_map(|parameter| match parameter {
+                syn::GenericParam::Type(typed) => Some(Self::Type {
+                    name: typed.ident.to_string(),
+                    default: typed.default.as_ref().map(|(_, default)| default),
+                }),
+                syn::GenericParam::Const(constant) => {
+                    Some(Self::Const { defaulted: constant.default.is_some() })
+                }
+                syn::GenericParam::Lifetime(_) => None,
+            })
+            .collect();
+        // `alias_arguments` counts the slots without a default as the arguments a path needs,
+        // which holds only while every default is trailing, as Rust requires.
+        let first_default = slots.iter().position(Self::defaulted).unwrap_or(slots.len());
+        assert!(
+            slots.iter().skip(first_default).all(Self::defaulted),
+            "an alias's parameters with a default come after every parameter without one"
+        );
+        slots
+    }
+
+    /// True if a path to the alias may leave this slot out.
+    const fn defaulted(&self) -> bool {
+        match self {
+            Self::Type { default, .. } => default.is_some(),
+            Self::Const { defaulted } => *defaulted,
+        }
+    }
+}
+
+/// The types that `named`, a path to `alias` written in the reading at index `outer`, binds to
+/// the alias's type parameters, as Rust binds them: its type and const arguments take the
+/// alias's type and const parameters in order ([`AliasSlot`]), so a const argument
+/// written as a path, which parses as a type, takes its const parameter's slot; each type
+/// parameter bound to a type argument comes with `outer`, and each that the path leaves to its
+/// default with that default and `inner`, the index of the alias's own reading, where the
+/// default is written. None if the path gives more arguments than the alias has slots, or
+/// fewer than it has slots without a default, which Rust refuses.
 fn alias_arguments<'ast>(
     named: &'ast syn::Type,
     alias: &tokens::Alias<'ast>,
-    outer: usize,
+    (outer, inner): (usize, usize),
 ) -> Vec<(String, &'ast syn::Type, usize)> {
+    assert!(outer < inner, "an alias's own reading comes after the one that names it");
     let syn::Type::Path(path) = named else {
         return Vec::new();
     };
-    let last = path.path.segments.last().map(|segment| &segment.arguments);
-    let Some(syn::PathArguments::AngleBracketed(angle)) = last else {
-        return Vec::new();
-    };
-    let types: Vec<&'ast syn::Type> = angle
-        .args
-        .iter()
+    let written: Vec<&'ast syn::GenericArgument> =
+        match path.path.segments.last().map(|segment| &segment.arguments) {
+            Some(syn::PathArguments::AngleBracketed(angle)) => angle.args.iter().collect(),
+            Some(syn::PathArguments::None) => Vec::new(),
+            Some(syn::PathArguments::Parenthesized(_)) | None => return Vec::new(),
+        };
+    // A lifetime takes a lifetime parameter and an associated item names no parameter; a type
+    // or a const takes the next slot, a const binding no type.
+    let arguments: Vec<Option<&'ast syn::Type>> = written
+        .into_iter()
         .filter_map(|argument| {
-            if let syn::GenericArgument::Type(bound) = argument { Some(bound) } else { None }
+            if let syn::GenericArgument::Type(bound) = argument {
+                Some(Some(bound))
+            } else if let syn::GenericArgument::Const(_) = argument {
+                Some(None)
+            } else {
+                None
+            }
         })
         .collect();
-    if types.len() != alias.parameters.len() {
+    let slots = AliasSlot::of_generics(alias.generics);
+    let required = slots.iter().filter(|slot| !slot.defaulted()).count();
+    if arguments.len() > slots.len() || arguments.len() < required {
         return Vec::new();
     }
-    alias.parameters.iter().cloned().zip(types).map(|(name, bound)| (name, bound, outer)).collect()
+    let mut bound = Vec::new();
+    for (index, slot) in slots.iter().enumerate() {
+        let AliasSlot::Type { name, default } = slot else {
+            continue;
+        };
+        match (arguments.get(index), default) {
+            (Some(Some(argument)), _) => bound.push((name.clone(), *argument, outer)),
+            (None, Some(given)) => bound.push((name.clone(), *given, inner)),
+            // A const expression in a type parameter's slot, which Rust refuses, binds nothing.
+            (Some(None), _) | (None, None) => {}
+        }
+    }
+    let positions: Vec<Option<usize>> = bound
+        .iter()
+        .map(|(name, ..)| alias.parameters.iter().position(|parameter| parameter == name))
+        .collect();
+    assert!(positions.iter().all(Option::is_some), "only the alias's type parameters are bound");
+    assert!(
+        positions.is_sorted_by(|earlier, later| earlier < later),
+        "each of the alias's type parameters is bound at most once, in order"
+    );
+    bound
 }
 
 /// The type that `written` wraps, if it is a reference, a parenthesized type or one of
@@ -1983,5 +2079,42 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         quiet("path", &[("lib.rs", &moved), hook]);
         let declared = lib("mod types;\nuse types::Hook;\nmake_items!();\n");
         quiet("macro-module", &[("lib.rs", &declared), hook]);
+    }
+
+    // Goal: `callbacks-last` binds a path's arguments to an alias's parameters as Rust does:
+    // a const parameter takes its argument's slot, also when the argument is written as
+    // a path, which parses as a type; a parameter that the path leaves out stands for its
+    // default, read where the alias is written; a path that gives more arguments than the
+    // alias has parameters, or fewer than it has without a default, binds nothing.
+    #[test]
+    fn callbacks_last_rule_reads_an_alias_s_const_parameters_and_defaults() {
+        let fires = |text: &str| naming_at("xtask/src/example.rs", text);
+        let second = [("callbacks-last", 2)];
+        let third = [("callbacks-last", 3)];
+        let none: [(&str, u32); 0] = [];
+        let given = "type Hold<T, U = fn()> = Box<U>;\nfn walk(visit: Hold<u32>, count: u32) {}";
+        assert_eq!(fires(given), second, "the issue's callback given as a default");
+        let bare = "type Hold<T = fn()> = Box<T>;\nfn walk(visit: Hold, count: u32) {}";
+        assert_eq!(fires(bare), second, "a path with no arguments binds every default");
+        let earlier = "type Hold<T, U = T> = Option<U>;\nfn walk(visit: Hold<fn()>, count: u32) {}";
+        assert_eq!(fires(earlier), second, "a default that names an earlier parameter");
+        let constant = "type Hold<const N: usize, T = u32, U = u32> = Box<T>;\n\
+                        fn walk<F: Fn()>(visit: Hold<N, F>, count: u32) {}";
+        assert_eq!(fires(constant), second, "the issue's const argument written as a path");
+        let block = "type Hold<const N: usize, T = u32> = Box<T>;\n\
+                     fn walk(visit: Hold<{ 2 }, fn()>, count: u32) {}";
+        assert_eq!(fires(block), second, "a const argument written as a block");
+        let lifetime = "type Visit = fn();\ntype Hold<'a, const N: usize, T> = &'a T;\n\
+                        fn walk(visit: Hold<'static, 2, Visit>, count: u32) {}";
+        assert_eq!(fires(lifetime), third, "a lifetime takes no slot of a type or a const");
+        let unread = "type Hold<const N: usize, T = u32, U = u32> = Box<U>;\n\
+                      fn walk<F: Fn()>(count: Hold<N, F>, depth: u32) {}";
+        assert_eq!(fires(unread), none, "`N` takes the const slot: `U` keeps u32");
+        let overriding = "type Hold<T = fn()> = Box<T>;\nfn walk(count: Hold<u32>, depth: u32) {}";
+        assert_eq!(fires(overriding), none, "an argument given replaces the default");
+        let more = "type Hold<T = u32> = Box<T>;\nfn walk(count: Hold<fn(), u32>, depth: u32) {}";
+        assert_eq!(fires(more), none, "more arguments than parameters bind nothing");
+        let fewer = "type Hold<T, U> = Box<T>;\nfn walk(count: Hold<fn()>, depth: u32) {}";
+        assert_eq!(fires(fewer), none, "fewer arguments than parameters without a default");
     }
 }
