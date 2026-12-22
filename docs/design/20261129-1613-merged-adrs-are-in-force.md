@@ -127,7 +127,8 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
   - `Accepted (amendment proposed in ADR-20261128-1856)`: ADR-0000;
   - `Accepted (amended by ADR-0013)`: ADR-0003, 0006;
   - `Accepted (amended by ADR-0014)`: ADR-0004;
-  - `Accepted (2026-11-28, by the maintainer)`: 0017, which ADR-20261129-1827 replaced;
+  - `Accepted (2026-11-28, by the maintainer)`: 0017, which ADR-20261129-1827 replaced and #1103
+    deleted;
   - `Proposed (point 6 Accepted, 2026-11-26, by the maintainer)`: ADR-0021;
   - `Proposed`: ADR-0018, 0019, 0020, 0022, 0023, 0032 to 0043, ADR-20261128-1856,
     ADR-20261129-0635 and ADR-20261129-0742.

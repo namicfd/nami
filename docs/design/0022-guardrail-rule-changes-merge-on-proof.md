@@ -5,8 +5,8 @@
 - Amends: ADR-0008, ADR-0009 (the ratchet job in the merge queue, point 5), ADR-0015, ADR-0020
 - Summary: Rule paths (what a tidy rule or dylint lint reports, its fixtures and UI cases) have no code owner. The base's `cargo xtask ratchet`, a required check, proves without running the PR's code in the judging job that every case the base writes down still holds, the rule tables only tighten and mutation testing misses nothing. An additive change (new rules beside the old code) then merges on that proof, unless the reviewer app has an open request for changes or thread; an edit to existing rule code also needs the reviewer app's approval of the head commit, or a code owner's.
 - Changed: 2026-12-22, #1103, ruled by the maintainer: point 2 (b), the additive registration; point
-  3, the End to end row and the fault-injection test; point 5, the queue's 60 minutes and the jobs'
-  times; Enforcement of the End to end row
+  3, the End to end and Mutants rows and the fault-injection test; point 5, the queue's 60 minutes
+  and the jobs' times; Enforcement of the End to end row; the example of a merge by the bypass
 
 **The number.** #45 also uses 0022, for `0022-purpose-users-and-success-criteria.md`, and 0023 to 0031 after it. The maintainer decided that this ADR keeps 0022 and #45 renumbers. `main` already holds ADR-0023 and ADR-0032, so #45's new numbers must avoid those as well. The ratchet's code, CODEOWNERS, the workflows, `AGENTS.md`, the playbook, the runbook and this index refer to this ADR as ADR-0022.
 
@@ -435,7 +435,7 @@ The ratchet lands in shadow mode first: the core moves, then `ratchet observe` a
 | a new rule's case was never asked for: `rules_without_cases` reads only the base's ids | no finding | a new rule with code in a rule path and no firing fixture in the head is a finding (`a_new_rule_needs_its_case_in_the_head`) |
 | the reviewer app's approval of an edit also waived a failed null-mutant run | waived | no verdict that no approval settles, since #57's round 14 (`a_test_that_pins_its_file_gives_no_verdict`) |
 | a new `Cargo.toml` or other build file under `lints/src/` or `lints/ui/` was a new data file | additive | an edit (`a_new_manifest_in_a_rule_path_is_an_edit`) |
-| the full ratchet, mutants included, ran in every merge group, past the queue's 30 minutes on a lint change | likely timeout | the merge group carries the PR's mutation evidence when the rule-path diff is identical (point 5): 106 s and 132 s on the canonical diffs |
+| the full ratchet, mutants included, ran in every merge group, past the 30 minutes that the queue was then thought to have on a lint change | likely timeout | the merge group carries the PR's mutation evidence when the rule-path diff is identical (point 5): 106 s and 132 s on the canonical diffs |
 
 **#57's round 11: a late no verdict dropped findings.** The judge collected findings step by step, and any later failure returned no verdict and dropped them, so a code owner's approval turned 126 findings plus a carried-evidence mismatch into a pass (deliberate in effect, honest in cause). The judge now adds every step to one verdict, and a verdict with a finding is never settled (`findings_survive_a_late_no_verdict`, for a mutant timeout, a carry mismatch, a review that cannot be read and a file that does not parse; `one_workspace_s_timeout_keeps_another_s_misses`).
 

@@ -48,19 +48,20 @@ and `min_ident_chars` and tidy's `abbreviation` already spare them; `disallowed_
    which spares a name that a trait dictates, and `clippy.toml` configures no
    `disallowed-names`.
 4. Known limits of the naming rules that strict-rust task `naming-rules` adds, accepted as such
-   by the code owner on pull request #336, each with its issue:
+   by the code owner on pull request #336:
    - `callbacks-last` and `callbacks-last-imported` do not see a callback behind a type alias
      that neither of them reads (their rows in `xtask/src/tidy/registry.rs` list the aliases
      each reads), such as one in a file with a glob `use`, one behind a re-export, or an alias
      of an alias declared in another file (#1004; accepted as #442 in comment 4804768775,
      2026-12-04);
-   - `abbreviation` and `qualifier-last` do not read a name that a call passes, for the body to
-     declare, to a `macro_rules!` macro that another file defines or that the call names through a
-     path, nor when tidy's reading of the macro's arms does not match the call (#770), nor when
-     the body binds the name in a closure's parameters, a `match` arm or a larger pattern, or the
-     call's fragment holds it with other tokens (#773), nor when the body declares it as a type or
-     lifetime generic parameter or a `use` rename (#774; accepted as #446 in comment 4805407289,
-     2026-12-04, <https://github.com/namicfd/nami/pull/336#discussion_r4805407289>).
+   - `abbreviation` and `qualifier-last` read a name that a call passes, for the body to declare,
+     to a `macro_rules!` macro, as far as the module docs of `xtask/src/tidy/naming.rs` and
+     `xtask/src/tidy/macro_match.rs` say, which list what they do not read. What stays unread and
+     unreported is, among others, a name that the body declares inside a larger pattern, before the
+     last alternative of an or-pattern or as a lifetime generic parameter, and a call of a macro
+     from outside the workspace. #978 (#770) and #1019 (#773, #774) closed the other gaps of the
+     limit that the code owner accepted as #446 in comment 4805407289, 2026-12-04
+     (<https://github.com/namicfd/nami/pull/336#discussion_r4805407289>).
 
    The code owner decided on 2026-12-05, in comments by `cxkoda` on pull request #336
    (<https://github.com/namicfd/nami/pull/336#issuecomment-7429191606> and
@@ -82,9 +83,8 @@ code-owner comment on the same pull request on 2026-12-04 (comment 4802989265, o
   trait's name (`trait_parameter_names_stay_silent` in `xtask/tests/clippy_fixtures.rs`); and
   `abbreviations_are_tidy_s_alone` holds `clippy.toml` free of `disallowed-names`.
 - Point 4: the type-alias limit is recorded in the `callbacks-last` and `callbacks-last-imported`
-  rows of `xtask/src/tidy/registry.rs`, and the macro-argument limit in the `abbreviation` and
-  `qualifier-last` rows and in the module docs of `rust_source.rs` and `tokens.rs`; issues #770,
-  #773, #774 and #1004 track their fixes.
+  rows of `xtask/src/tidy/registry.rs`, and #1004 tracks its fix. The macro-argument limits are
+  recorded in the two module docs that point 4 names; no open issue tracks them.
 
 ## Consequences
 

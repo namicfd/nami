@@ -290,8 +290,8 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
   other jobs would move with it.
 - **Bazel in merge groups at home.** A merge group would wait for a slot behind the pull requests
   and could run out of the queue's 60 minutes, which ADR-20261204-0829 avoids for the other jobs.
-- **Tagging every machine-dependent test `external`** (point 7), as `task_passes_rustup` is.
-  They would rerun in every job, taskui's gpui renders among them, for no gain while the
+- **Tagging every machine-dependent test `external`,** as one was when this was decided. The tag
+  is now banned (point 7). They would rerun in every job, taskui's gpui renders among them, for no gain while the
   builder and the jobs share the image. (`no-remote-cache` would change nothing here: it does
   not reach the disk cache.)
 - **A shared disk cache for the ratchet's head and base.** The head's build runs the pull
