@@ -1,32 +1,39 @@
 //! The headless renderer: any state of the app to PNG, without a window, for agents and tests
 //! (ADR-20261217-0004, point 7; ADR-20261201-2115, point 5).
 //!
-//! Until the app has states to render, it renders a [`Label`]: one line of text on the
-//! background, in a window of [`WINDOW`]'s size. On Linux the renderer is gpui's wgpu renderer,
-//! which in CI runs on Mesa's software Vulkan. The generic headless platform there lays text out
-//! but draws no glyphs, so the text system is gpui's cosmic-text system, with the system's
-//! fonts, as for taskui. On macOS the renderer is Metal, which renders headlessly only on the
-//! main thread: a test runs on a worker thread there, so the tests that render are compiled only
-//! off macOS, and the binary renders instead.
+//! [`render_state`] renders a state of the app, and [`render`] any gpui view, such as a
+//! [`Label`], one line of text on the background, whose render shows that the text system draws
+//! glyphs. On Linux the renderer is gpui's wgpu renderer, which in CI runs on Mesa's software
+//! Vulkan. The generic headless platform there lays text out but draws no glyphs, so the text
+//! system is gpui's cosmic-text system, with the system's fonts, as for taskui. On macOS the
+//! renderer is Metal, which renders headlessly only on the main thread: a test runs on a worker
+//! thread there, so the tests that render are compiled only off macOS, and the binary renders
+//! instead.
 //!
 //! gpui takes the text system as an `Arc<dyn PlatformTextSystem>`. tidy's `kernel-indirection`
 //! excuses that `dyn` only in this file's two variants of `text_system`
 //! (ADR-20261204-1111, as ADR-20261222-0904 amends it).
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use anyhow::Context as _;
 use gpui::{
     AnyWindowHandle, AppContext as _, Context, HeadlessAppContext, IntoElement, ParentElement as _,
-    Pixels, PlatformTextSystem, Render, Size, Styled as _, Window, div, px, rgb, size,
+    Pixels, PlatformTextSystem, Render, Size, Styled as _, TextSystem, Window, WindowTextSystem,
+    div, px, rgb, size,
 };
 use image::RgbaImage;
+
+use crate::app::State;
+use crate::paint::Measurer;
+use crate::window::AppView;
 
 /// The font that the Linux text system falls back to when a style names none it has.
 #[cfg(target_os = "linux")]
 const FALLBACK_FONT: &str = "DejaVu Sans";
 
-/// The window's background colour.
+/// The background colour of a label's window.
 const BACKGROUND: u32 = 0x000D_1017;
 
 /// The colour of a label's text.
@@ -35,10 +42,10 @@ const FOREGROUND: u32 = 0x00F7_FAFC;
 /// The space between the window's edges and a label's text, in logical pixels.
 const MARGIN: f32 = 16.0;
 
-/// The text of the label that the binary renders, until the app has states to render.
+/// The text of the fixed label.
 pub const FIXED_LABEL: &str = "nami viewer";
 
-/// The size of the window the binary renders in, in logical pixels.
+/// The size of the fixed label's window, in logical pixels.
 pub const WINDOW: WindowSize = WindowSize { width: 320, height: 80 };
 
 /// The reason that [`refuse_blank`] gives for a render of one colour.
@@ -62,7 +69,7 @@ pub struct Shot {
     pub scale: f32,
 }
 
-/// One line of text on the background, the one view there is until the app has states.
+/// One line of text on the background.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Label {
     /// The text it draws, which may be empty.
@@ -88,6 +95,24 @@ impl Render for Label {
             .text_color(rgb(FOREGROUND))
             .child(self.text.clone())
     }
+}
+
+/// Renders `state`, as the app's window shows it, in a headless window of the state's size.
+///
+/// On macOS, call it on the main thread only.
+///
+/// # Errors
+///
+/// As [`render`].
+pub fn render_state(state: State) -> anyhow::Result<Shot> {
+    render(AppView::new(state), state.window)
+}
+
+/// A measurer that uses the text system of the headless renders, so that an SVG exported with
+/// it is laid out as the renders are.
+#[must_use]
+pub fn measurer() -> Measurer {
+    Measurer::new(Rc::new(WindowTextSystem::new(Arc::new(TextSystem::new(text_system())))))
 }
 
 /// Renders `view` in a headless window of `window`'s size.
