@@ -59,7 +59,7 @@
         "viewer_core::svg::tests::a_scene_writes_its_expected_svg_text",
         "viewer_core::svg::tests::text_is_escaped"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "heatmap",
