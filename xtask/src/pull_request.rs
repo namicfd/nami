@@ -771,6 +771,7 @@ mod tests {
             "crates/base/BUILD.bazel",
             "crates/base/Cargo.toml",
             "crates/base/src/lib.rs",
+            "crates/ndf/tests/fixtures/index.toml",
             "crates/reference/src/lib.rs",
             "docs/TIGER_STYLE.md",
             "docs/design/0001-dependency-policy.md",

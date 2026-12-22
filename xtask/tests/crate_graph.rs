@@ -4,7 +4,8 @@
 //! tests from depending on `mesh`, `solver` or any other `std` crate (cargo refuses only a
 //! normal or build dependency of `kernels` on `solver`, which depends on it). `reference` checks
 //! the solver, so it shares no code with it beyond `base`
-//! (`docs/exec-plans/active/m0-advection/plan.md`, "m0-scaffold"). The test reads the graph from
+//! (`docs/exec-plans/active/m0-advection/plan.md`, "m0-scaffold"). The apps may depend on `ndf`,
+//! so it depends on nothing but `base` (ADR-20261217-0002, point 1). The test reads the graph from
 //! `cargo metadata` and follows the dependencies that are built into a crate, normal and build
 //! ones, through the workspace's packages; a dev-dependency is built only into the crate's tests,
 //! so they are followed only from the checked crate itself. In cargo-gamma's copy of the
@@ -153,6 +154,15 @@ fn reference_depends_only_on_base() {
     let depends_on_base = graph["reference"].built.contains("base");
     assert!(depends_on_base, "`reference` depends on `base` directly");
     assert_depends_only_on(&graph, "reference", &["base"], M0_SCAFFOLD);
+}
+
+// Goal: `ndf` reaches no crate but `base`, so that the apps, which may depend on it, reach no
+// other nami crate through it, and never `solver`. Method: walk the workspace graph from `ndf`.
+#[test]
+fn ndf_depends_only_on_base() {
+    let graph = workspace_graph();
+    assert!(graph.contains_key("ndf"), "the workspace has a package `ndf`");
+    assert_depends_only_on(&graph, "ndf", &["base"], "ADR-20261217-0002, point 1");
 }
 
 /// Metadata in the shape `cargo metadata` writes: `kernels` depends on `base`, which has picked

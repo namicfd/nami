@@ -11,6 +11,7 @@ license.workspace = true
 base = { path = "../base", version = "=0.0.0" }
 kernels = { path = "../kernels", version = "=0.0.0" }
 mesh = { path = "../mesh", version = "=0.0.0" }
+ndf = { path = "../ndf", version = "=0.0.0" }
 
 [dev-dependencies]
 alloc-guard = { path = "../alloc-guard", version = "=0.0.0" }
