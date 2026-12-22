@@ -143,8 +143,17 @@ const _: () = assert!(SCHEMA.len() == SOLVER_KEYS.len() + 3, "the schema adds th
 /// needs too many steps.
 const END_TIME: f64 = 1.0;
 
-/// The memory budget of each run: 1 MiB, far more than one block of the finest resolution.
-const BUDGET_BYTES: u32 = 1 << 20;
+/// The memory budget of each run: 16 KiB, which holds one block of the finest resolution.
+///
+/// The finest block, N = 256 with PLM's two ghost cells on each side, is 260 values of 8 bytes,
+/// and init needs 7 of them (the 4 register and flux pools and the 3 scratch arrays): 14 560
+/// bytes. Init refuses a run whose block the budget does not hold, and says how far to raise it.
+///
+/// A budget far above that would be no safer and is slow: each pool gets a slot for every block
+/// its share holds, and every stage walks all the slots, taken or not. A budget of 1 MiB would
+/// give a run of N = 32 about 910 (PLM) to 960 (donor cell) slots per pool, and the run would
+/// spend most of its time walking empty ones.
+const BUDGET_BYTES: u32 = 1 << 14;
 
 /// Linear advection whose initial averages along the active axis come from a check.
 #[derive(Debug)]
