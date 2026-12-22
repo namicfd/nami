@@ -22,8 +22,8 @@
 //!   variants write. Their calls end in core's formatting code and close no cycle in nami.
 //!
 //! The rule's other exemptions need no code here: the UI cases in `lints/ui/` are not in the
-//! workspace that `just dylint` lints, and the one row of `INDIRECTION_EXCEPTIONS`, in
-//! `apps/taskui`, is source text, which this lint does not report, in a crate that dylint skips.
+//! workspace that `just dylint` lints, and the rows of `INDIRECTION_EXCEPTIONS`, in the GUI
+//! apps, are source text, which this lint does not report, in crates that dylint skips.
 //!
 //! # Known gaps
 //!
