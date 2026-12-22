@@ -164,9 +164,9 @@ the workspace rules of `workspace.rs` and `rules_doc.rs`, `lints/src/`, the fixt
 workspace cases, the UI cases and `docs/RULES.md`, which is no longer committed), the
 required `ratchet` check runs `main`'s `cargo xtask ratchet` on your tree. It fails when a case
 that `main` writes down no longer holds through your tools. It runs no mutation testing
-(ADR-20261204-2002): for a change below `xtask/src/` or `lints/src/`, the nightly
-`mutants (full)` run reports a mutant of your changed lines that survives your tests, after
-merge (ADR-20261204-1926). A finding names the fixture or UI case and the line. Fix the rule, never the case: `main`'s cases count,
+(ADR-20261204-2002), and neither does the nightly on these paths (ADR-20261222-1311), so
+check yourself that a test fails without each part of your rule.
+A finding names the fixture or UI case and the line. Fix the rule, never the case: `main`'s cases count,
 whatever your branch did to its own copies. Only the reviewer app's review counts, not the agents'
 bot. What else the PR needs depends on its class, which the summary names (`pass (additive)`,
 `review pending (edit)`). On a pull request, `ratchet` is green when only a review or an approval
@@ -176,9 +176,9 @@ is missing (`review pending`), and the merge queue enforces it (ADR-20261222-144
   rows of `RULES`, `PATH_BANS`, `MACRO_BANS` and `NAME_BANS` (not of `PLANNED`), new
   fixtures and UI cases, reworded docs. It merges on the ratchet's proof alone, with no approval
   needed (the AI review of AGENTS.md's "Done means" still runs); an open request for changes or
-  thread by the reviewer app still blocks it in the merge queue. Write a new rule this way when you can: add its
-  code beside the old, leave existing functions, constants and tests as they are, and give a
-  new type only plain `impl`s in its own file, of any trait, with lifetime parameters used only
+  thread by the reviewer app still blocks it in the merge queue. Write a new rule this way when
+  you can: add its code beside the old, leave existing functions, constants and tests as they
+  are, and give a new type only plain `impl`s in its own file, of any trait, with lifetime parameters used only
   in the trait path and the method signatures (`impl<'tcx> LateLintPass<'tcx> for NewPass` is
   fine). Hand the new rule's reports to the existing ones as `violations.extend(new_rule(&..))`,
   where `new_rule` returns `Vec<Violation>` and `violations` is the list the function returns
@@ -205,8 +205,8 @@ is missing (`review pending`), and the merge queue enforces it (ADR-20261222-144
   or const parameters, or with a `where` clause. It waits for the reviewer app's approval of its
   head commit (#59) or a code owner's approval of it. Until that app exists, only a code owner's
   approval counts, and for a manifest or build file it always is the only one. Findings fail the
-  PR even with an approval: fix them, or list them (below). The rule paths have no owner, so GitHub does not ask for
-  that review: once the summary says `(edit)`, request it with
+  PR even with an approval: fix them, or list them (below). The rule paths have no owner, so
+  GitHub does not ask for that review: once the summary says `(edit)`, request it with
   `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer cxkoda`
   (the login in `.github/CODEOWNERS`). Say in the PR description why the edit does not
   loosen the rule.
@@ -217,9 +217,10 @@ block in the ADR. Its first line is three backticks and `ratchet-cuts`, at the f
 it holds one cut a line, as the ratchet's summary prints them; blank lines and lines that start
 with `#` do not count. A removed rule or lint is one line, `tidy rule <id>: removed` or `lint
 <name>: removed`; if the rule has a `check_*` call of its own, that call is another line,
-`<module>: <function> no longer calls <call>`. The list and the findings must match exactly: an unlisted cut fails, and so
-does a listed one that the ratchet does not find. A code owner approves the head commit; the
-reviewer app's approval is not enough, so push for the last time before you ask.
+`<module>: <function> no longer calls <call>`. The list and the findings must match exactly: an
+unlisted cut fails, and so does a listed one that the ratchet does not find. A code owner
+approves the head commit; the reviewer app's approval is not enough, so push for the last time
+before you ask.
 
 Run the check yourself first, inside a checkout of `main`:
 `cargo xtask ratchet --base . --head <your tree> --no-review`. Without a review, it reports the

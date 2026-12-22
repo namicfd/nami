@@ -288,7 +288,6 @@ struct NamiTestGateInBody {
 }
 
 impl rustc_lint::LintPass for NamiTestGateInBody {
-    // #[gamma::skip(reason = "neither rustc nor dylint reads a lint pass's name")]
     fn name(&self) -> &'static str {
         "NamiTestGateInBody"
     }

@@ -252,11 +252,8 @@ fn civil_from_days(days: u64) -> (u32, u32, u32) {
     let shifted = days + 719_468;
     let era = shifted.div_euclid(146_097);
     let day_of_era = shifted - era * 146_097;
-    let year_of_era = (
-        // #[gamma::skip(literal.int_decrement, reason = "equivalent: .div_euclid(365) absorbs it")]
-        day_of_era - day_of_era.div_euclid(1460) + day_of_era.div_euclid(36_524)
-            - day_of_era.div_euclid(146_096)
-    )
+    let year_of_era = (day_of_era - day_of_era.div_euclid(1460) + day_of_era.div_euclid(36_524)
+        - day_of_era.div_euclid(146_096))
     .div_euclid(365);
     let day_of_year =
         day_of_era - (365 * year_of_era + year_of_era.div_euclid(4) - year_of_era.div_euclid(100));

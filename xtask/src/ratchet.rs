@@ -18,8 +18,8 @@
 //! the options.
 //!
 //! **No mutation testing.** The ratchet runs no mutants (ADR-20261204-2002, ADR-20261204-1926):
-//! the verdict rests on the checks below, and the nightly `mutants (full)` run tests the rule
-//! code of `xtask` and of the lint library after merge.
+//! the verdict rests on the checks below, and the nightly `mutants (full)` run mutates product
+//! code only (ADR-20261222-1311).
 //!
 //! **Two classes.** Each rule-path diff is additive or an edit ([`class`]). An additive diff
 //! adds rules and leaves every existing item as it is; it merges on the ratchet's proof alone,
@@ -1023,7 +1023,6 @@ pub fn judge_with(
     assert!(head.is_absolute(), "the trees have absolute paths");
     let range = tools.commits.clone().unwrap_or_else(|| "the two trees given".to_owned());
     let mut verdict = Verdict { range, ..Verdict::default() };
-    // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
     scope_step(base, head, tools, &mut verdict);
     let scoped = verdict.progress.scoped;
     if scoped && !verdict.changed.iter().any(|path| scope::is_tooling(path)) {

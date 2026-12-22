@@ -29,7 +29,7 @@ def _pinned(host):
     """The pinned tools' targets: the markers, whose runfiles paths name the trees, and trees."""
     tools = [host.nextest, host.rustup]
     tools += [host.toolchains + "//:ROOT", host.toolchains + "//:toolchains"]
-    tools += [host.git + "//:ROOT", host.git + "//:tree"]
+    tools += [host.git + "//:MARKER", host.git + "//:tree"]
     return tools
 
 def _options(host):
@@ -42,7 +42,7 @@ def _options(host):
         "--nextest",
         "$(rootpath {})".format(host.nextest),
         "--tools",
-        "$(rootpath {}//:ROOT)".format(host.git),
+        "$(rootpath {}//:MARKER)".format(host.git),
     ]
     return options
 

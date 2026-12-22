@@ -75,9 +75,9 @@ m0b-select, m0b-no-alloc ──────────────────�
 m1-example, outputs-cast, the viewer's chain up to profile-view ── rustdoc-gate
 ```
 
-**Protected tasks:** `test-binaries` (a ratchet `edit` in `xtask/`), `ndf-crate` (manifests, the
-lockfile, `MODULE.bazel`, `xtask/`, `.github/CODEOWNERS`), `ndf-container` (the code-owned fixture),
-`outputs-checkpoint` (`xtask/src/determinism.rs`, `xtask/expect-budget.txt`), and `outputs-cast`
+**Protected tasks:** `ndf-crate` (manifests, the lockfile, `MODULE.bazel`,
+`xtask/expect-budget.txt`, `.github/CODEOWNERS`), `ndf-container` (the code-owned fixture),
+`outputs-checkpoint` (`xtask/expect-budget.txt`), and `outputs-cast`
 (`xtask/expect-budget.txt`, for the one `as` cast). **No task is `changes-results`:** the
 determinism hashes of `crates/solver/determinism.txt` cover the interior cells and the diagnostics
 file's bytes, and neither changes (ADR-20261217-0001, Enforcement). No task of this plan owns
@@ -316,7 +316,7 @@ PR.
   diagnostics file. The canonical configurations change to the new tables and keys. The hashes
   in `crates/solver/determinism.txt` stay as they are; CI's comparison proves it.
 
-Protected: `xtask/src/determinism.rs` and `xtask/expect-budget.txt`. Not `changes-results`.
+Protected: `xtask/expect-budget.txt`. Not `changes-results`.
 
 ### outputs-cast
 

@@ -11,10 +11,12 @@
 //! onto a test of the base, or changes a float literal in a test or a tolerance or threshold
 //! constant ([`compare`]). A `changes-tests` label lifts these only if a
 //! code owner added it last, by the trust rule of [`crate::issue::trust`]; with `--pr <number>`,
-//! the check reads the pull request's labels from GitHub. Independently of the base, it reads the
-//! head for the forms no label lifts ([`forbidden`], [`cargo`]): Miri outside the one allowed skip,
-//! `include!`, a `path` attribute, a Cargo path that leaves the walked tree, and every symbolic
-//! link.
+//! the check reads the pull request's labels from GitHub. In the repository's own tools
+//! ([`TOOLS`]) these are notes, which the check prints and which fail nothing; in every other
+//! path, a new directory's included, they need the label (ADR-20261222-1326). Independently of the
+//! base and in the tools too, it reads the head for the forms no label lifts ([`forbidden`],
+//! [`cargo`]): Miri outside the one allowed skip, `include!`, a `path` attribute, a Cargo path that
+//! leaves the walked tree, and every symbolic link.
 //!
 //! CI runs the base branch's `xtask` on the pull request's tree, so that a pull request cannot
 //! weaken the check and a test in one change.
@@ -47,6 +49,9 @@
 //!   assertions of the helpers that a test calls are not matched (ADR-20261217-1031);
 //! - copies of one assertion that move between tests under different conditions may be reported
 //!   though a match exists, since the match is greedy ([`compare`]); that fails towards the label;
+//! - a finding's own path alone decides whether it is a note: a package under `crates/` or `apps/`
+//!   whose manifest names a test target's `path` inside a tool has that test's changes noted only,
+//!   which is left to the code owner's review of every manifest (ADR-20261222-1326);
 //! - Cargo's `test = false`, `harness = false`, `autotests = false` and a test target's
 //!   `required-features` switch tests off without a finding: they are left to the code owner's
 //!   review of every manifest (ADR-20261202-1021, point 8).
@@ -77,6 +82,12 @@ use crate::tidy::nesting;
 /// The label that lifts the findings a code owner may accept.
 pub const LABEL: &str = "changes-tests";
 
+/// The directories of the repository's own tools, relative to the root (`agent-token` lies in
+/// `xtask/`): a finding there that the label would lift is a note instead. Every other path needs
+/// the label, `crates/`, `apps/` and any directory not listed here alike, so that a new one is
+/// guarded until a policy ADR lists it (ADR-20261222-1326).
+pub(crate) const TOOLS: [&str; 3] = ["lints", "task-model", "xtask"];
+
 /// Upper bound on the rounds of one walk with a work list, over token sequences or attributes
 /// (`TIGER_STYLE.md`, Put a limit on everything).
 pub(crate) const GROUPS_MAX: u32 = 4_000_000;
@@ -94,6 +105,9 @@ pub enum Lift {
     Label,
     /// Nothing lifts it.
     Never,
+    /// It needs no lifting: a note on a tool's tests, which does not fail the check
+    /// (ADR-20261222-1326).
+    Note,
 }
 
 /// One finding: where, what, and whether the label lifts it.
@@ -116,6 +130,22 @@ impl Finding {
         assert!(!message.is_empty(), "a finding says what is wrong");
         Self { path: path.to_owned(), line: line.max(1), message, lift }
     }
+
+    /// This finding, as a note if the label would lift it and it stands in one of the [`TOOLS`]
+    /// (ADR-20261222-1326). One that no label lifts stays as it is.
+    fn noted_in_tools(mut self) -> Self {
+        assert_ne!(self.lift, Lift::Note, "only this function makes a note");
+        if self.lift == Lift::Label && is_in_tools(&self.path) {
+            self.lift = Lift::Note;
+        }
+        self
+    }
+}
+
+/// True if `path`, relative to the root, lies below one of the [`TOOLS`].
+fn is_in_tools(path: &str) -> bool {
+    assert!(!path.starts_with('/'), "a finding's path is relative to the root: {path}");
+    path.split_once('/').is_some_and(|(directory, _)| TOOLS.contains(&directory))
 }
 
 impl fmt::Display for Finding {
@@ -133,12 +163,16 @@ pub enum Label {
     Absent(String),
 }
 
-/// True if the check passes with `findings` and `label`: every finding is one the label lifts,
-/// and a code owner added it, or there is none.
+/// True if the check passes with `findings` and `label`: every finding is a note, or one the
+/// label lifts while a code owner added it, or there is none.
 #[must_use]
 pub fn passes(findings: &[Finding], label: &Label) -> bool {
     let lifted = *label == Label::ByOwner;
-    findings.iter().all(|finding| finding.lift == Lift::Label && lifted)
+    findings.iter().all(|finding| match finding.lift {
+        Lift::Label => lifted,
+        Lift::Never => false,
+        Lift::Note => true,
+    })
 }
 
 /// Every token sequence in `stream`: the stream itself and the content of every group inside it,
@@ -165,6 +199,8 @@ pub(crate) fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
 /// The findings for the head tree at `root` against the files of the base: `base_paths`, every
 /// file's path, `base_rust`, every Rust file's path and text, and `base_manifests`, every
 /// manifest's path and text.
+///
+/// Those in the [`TOOLS`] that the label would lift are notes (ADR-20261222-1326).
 ///
 /// # Errors
 ///
@@ -223,7 +259,7 @@ pub fn findings(
         (compare::packages(base_manifests), compare::packages(&head_manifests));
     let (before, after) = (model::model(base_rust), model::model(&head_rust));
     found.extend(compare::compare(&before, &after, &packages, &head_packages));
-    Ok(found)
+    Ok(found.into_iter().map(Finding::noted_in_tools).collect())
 }
 
 /// A finding for each Rust file of `head` that lexes but that the check cannot parse, unless
@@ -402,12 +438,50 @@ pub fn label_of<Client: GitHub>(
     })
 }
 
-/// The report of a failed check: the findings the label lifts, then those it does not, how to
-/// ask for the label, and the way out ([`crate::WAY_OUT`]) last.
+/// The findings among `findings` whose [`Finding::lift`] is `lift`.
+fn with_lift(findings: &[Finding], lift: Lift) -> Vec<&Finding> {
+    findings.iter().filter(|finding| finding.lift == lift).collect()
+}
+
+/// The lines that show the notes among `findings`, none if there is no note. Their messages are
+/// those of the findings that need the label, so the first line says that these do not.
+fn note_lines(findings: &[Finding]) -> Vec<String> {
+    let notes = with_lift(findings, Lift::Note);
+    if notes.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!(
+        "test-integrity: {} note(s) on the repository's own tools ({}), which fail nothing and \
+         need no `{LABEL}` label, whatever their text says (ADR-20261222-1326):",
+        notes.len(),
+        TOOLS.join(", ")
+    )];
+    lines.extend(notes.iter().map(ToString::to_string));
+    assert_eq!(lines.len(), notes.len() + 1, "a line per note below the first");
+    lines
+}
+
+/// The report of a check that passed against `base` with `findings`: those a code owner's label
+/// lifts, if any, then the notes.
+fn passed(findings: &[Finding], base: &str) -> String {
+    let liftable = with_lift(findings, Lift::Label);
+    let mut lines = Vec::new();
+    if liftable.is_empty() {
+        lines.push(format!("test-integrity: no finding against `{base}` that fails the check"));
+    } else {
+        lines.push(format!("test-integrity: a code owner's `{LABEL}` lifts these findings:"));
+        lines.extend(liftable.iter().map(ToString::to_string));
+    }
+    lines.extend(note_lines(findings));
+    assert!(with_lift(findings, Lift::Never).is_empty(), "such a finding fails the check");
+    lines.join("\n")
+}
+
+/// The report of a failed check: the findings that no label lifts, then those the label lifts,
+/// how to ask for the label, the notes, and the way out ([`crate::WAY_OUT`]) last.
 #[must_use]
 pub fn report(findings: &[Finding], label: &Label) -> String {
-    let (liftable, never): (Vec<&Finding>, Vec<&Finding>) =
-        findings.iter().partition(|finding| finding.lift == Lift::Label);
+    let (liftable, never) = (with_lift(findings, Lift::Label), with_lift(findings, Lift::Never));
     let mut lines = Vec::new();
     if !never.is_empty() {
         lines.push(format!("test-integrity: {} finding(s) that no label lifts:", never.len()));
@@ -429,6 +503,7 @@ pub fn report(findings: &[Finding], label: &Label) -> String {
              and ask a code owner to add the label `{LABEL}`, then re-run this check."
         ));
     }
+    lines.extend(note_lines(findings));
     lines.push(crate::WAY_OUT.to_owned());
     lines.join("\n")
 }
@@ -474,8 +549,8 @@ pub fn run(options: &[&str]) -> ExitCode {
 }
 
 /// Runs the check on the tree at `root` against `base`, reading the label of the pull request
-/// `pull_request` if one is given. Returns what to print: a short line when it passes, and the
-/// report as the error when it fails.
+/// `pull_request` if one is given. Returns what to print: what the label lifted and the notes, if
+/// any, when it passes ([`passed`]), and the report as the error when it fails ([`report`]).
 fn checked(root: &Path, base: &str, pull_request: Option<u32>) -> Result<String, String> {
     let way_out = |error: String| format!("test-integrity: {error}\n{}", crate::WAY_OUT);
     let tree = base_files(root, base).map_err(way_out)?;
@@ -497,11 +572,7 @@ fn checked(root: &Path, base: &str, pull_request: Option<u32>) -> Result<String,
         None => Label::Absent("no pull request was named with `--pr`".to_owned()),
     };
     if passes(&found, &label) {
-        let lifted: Vec<String> = found.iter().map(ToString::to_string).collect();
-        return Ok(format!(
-            "test-integrity: a code owner's `{LABEL}` lifts these findings:\n{}",
-            lifted.join("\n")
-        ));
+        return Ok(passed(&found, base));
     }
     Err(report(&found, &label))
 }

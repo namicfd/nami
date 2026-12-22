@@ -151,8 +151,7 @@ pub fn run(
         "" | "token" => token(&identity, github)? + "\n",
         "env" => env_exports(&identity, github)?,
         "git-credential" => {
-            // Without an action, as with any action but `get`, the helper answers nothing:
-            // #[gamma::skip(literal.str_to_xyzzy, reason = "any text but `get` answers nothing")]
+            // Without an action, as with any action but `get`, the helper answers nothing.
             let action = arguments.get(1).map_or("", String::as_str);
             git_credential(&identity, action, input, github)?
         }
@@ -191,8 +190,6 @@ fn text(name: &str, variable: Variable<'_>) -> String {
 
 /// Who acts, from the environment.
 fn identity(variable: Variable<'_>) -> Result<Identity, String> {
-    // Reading a variable changes nothing, so the order of the two reads does not matter:
-    // #[gamma::skip(collection.reverse_array, reason = "the reads commute")]
     let in_ci = ["CI", "GITHUB_ACTIONS"].iter().any(|name| text(name, variable) == "true");
     let app = match text("NAMI_AGENT_APP", variable).as_str() {
         "" | "agent" => App::Agent,
@@ -225,7 +222,6 @@ fn identity(variable: Variable<'_>) -> Result<Identity, String> {
         permissions: text("NAMI_AGENT_PERMISSIONS", variable),
         // Defence in depth: the agents' app is refused in CI above, so only a CI app, which
         // narrows anyway, gets here in CI; `in_ci` still narrows if that refusal ever goes.
-        // #[gamma::skip(logical.or_remove_left, reason = "the agents' app is refused in CI")]
         must_narrow: in_ci || app != App::Agent,
     };
     assert!(!identity.client_id.is_empty(), "every app has a client ID");

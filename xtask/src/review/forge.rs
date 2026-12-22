@@ -301,7 +301,6 @@ enum ResolvedBy {
     Reviewer,
 }
 
-// #[gamma::skip(reason = "runs gh api; its parsing is tested on JSON, the trait on fakes")]
 impl Forge for GitHubCli {
     fn pull(&self, number: u32) -> Result<PullFacts, String> {
         let path = format!("repos/{{owner}}/{{repo}}/pulls/{number}");
@@ -369,7 +368,6 @@ impl Forge for GitHubCli {
     }
 }
 
-// #[gamma::skip(reason = "runs gh api; its parsing is tested on JSON, the trait on fakes")]
 impl Poster for GitHubCli {
     fn resolve(&self, thread_id: &str) -> Result<(), String> {
         self.set_resolved(thread_id, &RESOLVE)
@@ -386,7 +384,6 @@ impl Poster for GitHubCli {
     }
 }
 
-// #[gamma::skip(reason = "runs gh api; its parsing is tested on JSON, the trait on fakes")]
 impl GitHubCli {
     /// Runs `mutation` on thread `thread_id`, and checks that the thread's `isResolved` is then
     /// what the mutation leaves.
@@ -658,11 +655,6 @@ fn reviewer_thread(
         body_editor: editor_of(first),
         replies,
         more_replies: more_replies != Some(false),
-        // A thread kept for `ResolvedBy::Other` has `resolved_by_it` false, so `resolved`
-        // alone gives the same. One kept for `ResolvedBy::Reviewer` gives `true` without
-        // `!resolved_by_it`, but `settled_replies_from_json`, which alone keeps those, never
-        // reads this field:
-        // #[gamma::skip(logical.and_remove_right, reason = "no caller reads it then")]
         resolved_by_other: resolved && !resolved_by_it,
         resolver: resolver.filter(|_| !resolved_by_it),
     }))

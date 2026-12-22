@@ -372,23 +372,17 @@ fn check_dev_dependencies(relative: &Path, text: &str, apps: &[String]) -> Vec<V
     let mut violations: Vec<Violation> = Vec::new();
     let mut section = Section::Other;
     let mut header: Vec<String> = Vec::new();
-    // #[gamma::skip(literal.bool_flip, reason = "a value's first line sets it before any read")]
     let mut in_dotted = false;
     let lines = text.lines().zip(continuation_lines(text));
     for (line_index, (untrimmed, continues)) in lines.enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
         let line = untrimmed.trim();
         let mut messages: Vec<String> = Vec::new();
-        // Blank lines and comments say nothing about dependencies. Read on, a blank line reports
-        // nothing, and the `in_dotted` that it clears is set again before any read, by the line
-        // that opens the next value.
-        // #[gamma::skip(logical.or_remove_left, reason = "a blank line changes nothing read")]
+        // Blank lines and comments say nothing about dependencies.
         let says_nothing = line.is_empty() || line.starts_with('#');
         if !continues && line.starts_with('[') {
             section = section_of(line, &DEV_TABLES);
             header = header_segments(line);
-            // #[gamma::skip(stmt.delete_assign, literal.bool_flip, reason = "set before any read")]
-            // #[gamma::skip(assign_value.default, reason = "the default of a bool is false")]
             in_dotted = false;
             if let Section::Entry(name) = &section {
                 messages = dev_messages(vec![readable_name(name)], apps);
@@ -1105,7 +1099,7 @@ const TARGET_TABLES: [&str; 5] = ["lib", "bin", "test", "bench", "example"];
 const LINTS_MANIFEST: &str = "lints/Cargo.toml";
 
 /// True if `relative` is a `Cargo.toml` that [`check_target_tables`] reads: every one below the
-/// root except [`LINTS_MANIFEST`] and those below `bazel/`, whose build files are protected. The
+/// root except [`LINTS_MANIFEST`] and those below `bazel/`, which `cargo_package` never reads. The
 /// path alone decides, so this covers every manifest that `cargo_package` builds: the Bazel
 /// build refuses a `Cargo.toml` with no `BUILD.bazel` of its own.
 pub(crate) fn is_package_manifest(relative: &Path) -> bool {
@@ -1258,8 +1252,7 @@ pub(crate) fn check_features(relative: &Path, text: &str) -> Vec<Violation> {
                            gate only, or on none. Do without it. A crate that needs one, such \
                            as `fabric` with `infiniband` (ADR-0040), needs this rule changed \
                            first, and the code owner decides: an exception narrows it, a \
-                           loosening that needs a policy ADR (ADR-0022, point 8), and gates \
-                           that build the feature change `bazel/`, a protected path";
+                           loosening that needs a policy ADR (ADR-0022, point 8)";
             violations.push(Violation::new(relative, line_number, "cargo-feature", message));
         }
     }
@@ -1292,9 +1285,9 @@ fn open_values(text: &str) -> Vec<Open> {
 /// The rule that holds a package's `BUILD.bazel` to the one-macro form.
 const BUILD_RULE: &str = "build-file-form";
 
-/// The Bazel build files that may hold more than `cargo_package`. Each is protected by
-/// `.github/CODEOWNERS`, so the code owner reviews every target they add, skip or change. An
-/// entry that ends in `/` covers its directory, which must have no unowned path below it.
+/// The Bazel build files that may hold more than `cargo_package`. They have no code owner
+/// (ADR-20261222-1353): review reads what they add, skip or change. An entry that ends in `/`
+/// covers its directory.
 pub(crate) const CUSTOM_BUILD_FILES: [&str; 4] =
     ["BUILD.bazel", "bazel/", "lints/BUILD.bazel", "xtask/BUILD.bazel"];
 
@@ -1345,9 +1338,9 @@ pub(crate) fn check_build_file(relative: &Path, text: &str) -> Vec<Violation> {
                 "`{}`: a package's build file is only `load(\"//bazel:cargo_package.bzl\", \
                  \"cargo_package\")` and one `cargo_package(...)` call, whose arguments are \
                  `name` (a string) and `workspace_deps`, `workspace_dev_deps`, `data` or \
-                 `test_data` (lists of strings); found {found}. Then no unprotected build \
+                 `test_data` (lists of strings); found {found}. Then no package's build \
                  file can switch a test off. A target that cargo does not derive belongs in \
-                 `bazel/cargo_package.bzl` or another protected build file \
+                 `bazel/cargo_package.bzl` or a build file that this rule exempts \
                  (ADR-20261204-1031)",
                 relative.display()
             );
@@ -2433,19 +2426,19 @@ mod tests {
         }
     }
 
-    // Goal: the rule reads both names Bazel accepts, everywhere except the protected build
-    // files, which are free to hold more.
+    // Goal: the rule reads both names Bazel accepts, everywhere except the custom build files,
+    // which are free to hold more.
     #[test]
-    fn only_unprotected_build_files_have_the_form() {
+    fn only_package_build_files_have_the_form() {
         for path in ["crates/a/BUILD.bazel", "crates/a/BUILD", "apps/b/BUILD.bazel", "BUILD"] {
             assert!(is_package_build_file(Path::new(path)), "{path} has the form");
         }
         for path in
             ["BUILD.bazel", "bazel/deny/BUILD.bazel", "xtask/BUILD.bazel", "lints/BUILD.bazel"]
         {
-            assert!(!is_package_build_file(Path::new(path)), "{path} is protected");
+            assert!(!is_package_build_file(Path::new(path)), "{path} is custom");
         }
-        // Below the rule paths, which have no owner, the form holds.
+        // Beside the custom files, below the rule paths, the form holds.
         for path in ["lints/src/BUILD.bazel", "xtask/fixtures/tidy/BUILD"] {
             assert!(is_package_build_file(Path::new(path)), "{path} has the form");
         }

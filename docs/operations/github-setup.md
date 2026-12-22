@@ -73,11 +73,11 @@ Go to Settings → Rules → Rulesets → New ruleset → New branch ruleset, an
 |---|---|---|
 | Restrict deletions; block force pushes | on | `main` is shared state for the whole swarm. |
 | Require linear history | on | Each commit on `main` is one PR that passed the gate, so bisect and `git revert` stay simple (ADR-0009). |
-| Require a pull request | approvals: 0 | PRs that touch no owned path need no human (ADR-0008): the approval that the last-push rule below asks for comes from the reviewer app (step 11). |
+| Require a pull request | approvals: 1 | Every PR needs one approval (ADR-20261222-1353). PRs that touch no owned path need no human (ADR-0008): the reviewer app's approval counts (step 11). |
 | | code-owner review: on | Human sign-off on protected paths (ADR-0015). |
 | | dismiss stale approvals: on | An agent cannot push again after it has been approved: the push dismisses the approval. |
 | | approve the last push: **on** | It asks for one approval of every PR by someone other than its last pusher, whatever the count above ("at least one other authorized reviewer has approved", GitHub's docs). Every PR's last push is a bot's: `nami-agent[bot]`'s, or `nami-ci[bot]`'s for `bot/passes`. The reviewer app pushes nothing, so its approval of the head satisfies the rule, and proves that the AI review ran on exactly that commit (#59). Until the app is set up, every PR needs the maintainer's approval (the maintainer's decision, 2026-11-28). |
-| | additional approval for unattributed Copilot PRs: on | GitHub's default. It has no effect while the count is 0. |
+| | additional approval for unattributed Copilot PRs: on | GitHub's default. No PR here is Copilot's. |
 | | conversation resolution: on | Blocking AI-review comments must be resolved. |
 | | merge methods: squash | |
 | Required status checks | `gate`, `lints (UI tests)`, `ratchet`, `test integrity`, `bare metal`; "up to date" is off | The merge queue tests the combined result anyway. `ratchet` is what lets rule paths merge without the code owner; it is added in step 10 (ADR-0022). `test integrity` is added in step 13 (ADR-0033, point 7), `bare metal` in step 14 (ADR-0003). |
@@ -86,11 +86,11 @@ Go to Settings → Rules → Rulesets → New ruleset → New branch ruleset, an
 
 To check the live ruleset against this table, print it with `gh api "repos/$REPO/rulesets"`, then `gh api "repos/$REPO/rulesets/<id>"`.
 
-**"Approve the last push" stays on** (the maintainer's decision, 2026-11-28). An earlier version of this step asked for it to be turned off, because it held #84, the first `passes` PR, and #47, both green and touching only unowned paths, until the maintainer approved them. Do not turn it off. The reviewer app's approval of the head is what clears it (step 11, #59). To check it, the setting must print `true`:
+**"Approve the last push" stays on** (the maintainer's decision, 2026-11-28). An earlier version of this step asked for it to be turned off, because it held #84, the first `passes` PR, and #47, both green and touching only unowned paths, until the maintainer approved them. Do not turn it off. The reviewer app's approval of the head is what clears it (step 11, #59). To check it and the approval count, this must print `true` and `1`:
 
 ```sh
 gh api "repos/$REPO/rules/branches/main" \
-  --jq '.[] | select(.type == "pull_request") | .parameters.require_last_push_approval'
+  --jq '.[] | select(.type == "pull_request") | .parameters | .require_last_push_approval, .required_approving_review_count'
 ```
 
 ## 4. CODEOWNERS
@@ -99,7 +99,8 @@ gh api "repos/$REPO/rules/branches/main" \
 - **Write access.** The owner needs write access. Otherwise GitHub silently ignores the line.
 - **Syntax check.** Open the file on GitHub. Syntax errors are shown above its contents.
 - **Keep in sync.** The list must match the protected paths in `AGENTS.md`.
-- **Rule paths have no owner.** The lines without an owner after `/xtask/` and `/lints/` free the rule paths (ADR-0022); on GitHub the last matching line wins. They must equal `RULE_PATHS` in `xtask/src/ratchet/scope.rs`, which a test checks. Only those paths may be unowned: `cargo xtask pr-body` refuses any other line without an owner. Never free a path while `ratchet` is not a required check (step 10).
+- **Most of the tooling has no owner** (ADR-20261222-1353): no line names it, and the approval that every PR needs (step 3) comes from the reviewer app. Keep the approval count at 1.
+- **Rule paths have lines without an owner.** They mark the rule paths (ADR-0022), and free a manifest among them from the `**/` lines above; on GitHub the last matching line wins. They must equal `RULE_PATHS` in `xtask/src/ratchet/scope.rs`, which a test checks. No other line may lack an owner: `cargo xtask pr-body` refuses it. Never add a rule path while `ratchet` is not a required check (step 10).
 
 ## 5. The agents' GitHub App
 
@@ -355,7 +356,7 @@ The list must contain `gate`, `lints (UI tests)` and `ratchet`.
 
 **A deliberate loosening.** A PR that loosens a rule on purpose lists every cut in its policy ADR, in a block that opens with three backticks and `ratchet-cuts`. The ratchet fails it unless the list and its findings match exactly. Read the list in the ADR, and approve the head commit if every line is meant: the PR then merges through the queue like any other. Your approval of the exact head is what settles it; the reviewer app's is not enough, and a push dismisses yours (ADR-20261222-1448, point 2). The admin bypass is not needed.
 
-**Turning it off.** Remove the owner-less lines from `.github/CODEOWNERS` first, in a PR of its own, and only then the required check. That PR must change the two tests of `xtask/src/pull_request.rs` that hold the file to the flip, `real_codeowners_unowns_exactly_the_rule_paths` and `the_real_codeowners_is_the_ratchets_flip`, in the same PR.
+**Turning it off.** Give the owner-less lines of `.github/CODEOWNERS` an owner first (removing them leaves the rule paths unowned, ADR-20261222-1353), in a PR of its own, and only then remove the required check. That PR must change the tests of `xtask/src/pull_request.rs` that expect the rule paths to have no owner: `real_codeowners_unowns_exactly_the_rule_paths`, `the_real_codeowners_is_the_ratchets_flip` and `real_codeowners_leaves_the_rest_without_an_owner`.
 
 ## 11. The reviewer app, `nami-reviewer`
 
@@ -540,7 +541,7 @@ Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-t
 
 ## 13. The test-integrity check
 
-`test integrity`, a job of `.github/workflows/ci.yml`, runs `cargo xtask test-integrity` on every pull request and merge group: it fails a pull request that removes a test or an assertion, adds or re-gates a skip (a new test may carry a bare `ignore` or `should_panic`, ADR-20261205-1811), weakens a `should_panic`, or changes a test's float literal or a tolerance, unless a code owner added the label `changes-tests` (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046). Some findings, such as a new mention of Miri outside the one allowed skip, fail even with the label. It runs the base's `xtask`, so a pull request cannot weaken the check and a test at once.
+`test integrity`, a job of `.github/workflows/ci.yml`, runs `cargo xtask test-integrity` on every pull request and merge group: it fails a pull request that removes a test or an assertion, adds or re-gates a skip (a new test may carry a bare `ignore` or `should_panic`, ADR-20261205-1811), weakens a `should_panic`, or changes a test's float literal or a tolerance, unless a code owner added the label `changes-tests` (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046). In the repository's own tools, `xtask/`, `task-model/` and `lints/`, such a change is only a note in the job's log and needs no label (ADR-20261222-1326). Some findings, such as a new mention of Miri outside the one allowed skip, fail even with the label. It runs the base's `xtask`, so a pull request cannot weaken the check and a test at once.
 
 ### Set it up, once the pull request that adds the job has merged
 
@@ -554,7 +555,7 @@ Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-t
 
 ### Using the label
 
-A pull request that changes tests on purpose fails `test integrity`, and its log lists each finding. If you agree with the change, add `changes-tests` to the pull request yourself, then re-run the job: it reads the labels when it runs. A label that an agent or anyone outside `.github/CODEOWNERS` added, or that you removed, lifts nothing.
+A pull request that changes tests outside the repository's own tools on purpose fails `test integrity`, and its log lists each finding. If you agree with the change, add `changes-tests` to the pull request yourself, then re-run the job: it reads the labels when it runs. A label that an agent or anyone outside `.github/CODEOWNERS` added, or that you removed, lifts nothing.
 
 ### Check it
 

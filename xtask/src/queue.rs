@@ -60,7 +60,6 @@ pub(crate) const FILING_TOKEN: &str = "NAMI_FILING_TOKEN";
 const MAIN: &str = "main";
 
 /// Runs one `cargo xtask queue` command in this checkout: prints its output, or its error.
-// #[gamma::skip(reason = "process glue (stdin, env, exit codes); everything it calls is tested")]
 pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
     let remote = env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
@@ -205,7 +204,6 @@ fn check_clashes(
             }
         }
     }
-    // #[gamma::skip(try.propagate_to_unwrap, reason = "`added_adrs` checked the same paths")]
     let found = clashes::clashes(&own, &main, &clashes::removed_adrs(&files)?, &others);
     let taken = clashes::ids_of(
         main.iter().chain(own.iter()).chain(others.iter().flat_map(|(_, names)| names.iter())),
@@ -326,7 +324,6 @@ fn file_failure(wiring: &Wiring<'_>, run: u64) -> Result<String, String> {
         author: state.author,
         earlier: failures_of_pull.iter().map(|(_, number)| *number).collect(),
     };
-    // #[gamma::skip(try.propagate_to_unwrap, reason = "`failure::finding` writes every part")]
     let draft = Draft::parse(&failure::finding(&report, &vocabulary))?;
     assert_eq!(draft.title, title, "the issue carries the title that re-runs look for");
     let by_bot = report.author == BOT_LOGIN;

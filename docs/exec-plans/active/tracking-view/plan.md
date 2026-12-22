@@ -99,7 +99,7 @@ scaffold therefore adds every dependency the plan needs.
 |---|---|---|---|
 | 1 | `taskui-scaffold` | the app, the `deny.toml` split, CI on Linux and macOS, dylint skips `taskui` (policy ADR) | owner |
 | 2 | `taskui-model` | the board model, its JSON state, the layout | AI review |
-| 3 | `taskui-agent-driver` | `taskui shot`, `taskui script`, the text snapshot, a golden image | owner (its golden image and comparison, `.github/CODEOWNERS`, `xtask/src/pull_request.rs`) |
+| 3 | `taskui-agent-driver` | `taskui shot`, `taskui script`, the text snapshot, a golden image | owner (its golden image and comparison) |
 | 4 | `taskui-board` | the interactive board | AI review |
 | 5 | `taskui-live` | live refresh, the now view, search, the critical path | AI review |
 | 6 | `lints-nightly-port` | one nightly for the lints and the apps, dylint on `taskui` again | owner |
@@ -249,13 +249,9 @@ Out of scope: drawing.
   `viewer`, `viewer-scaffold`).
 - The golden images, the comparison and the two constants are test expectations, so a PR that
   rewrites an image or loosens the comparison waits for the code owner, as ADR-0033 point 7 asks
-  for tests. `.github/CODEOWNERS` has a line for `apps/taskui/tests/golden/` (from
-  `taskui-scaffold`), which does not cover the file beside it. So this task adds the line
-  `/apps/taskui/tests/golden.rs @cxkoda` in the PR that creates the file, and a file under each
-  of the two lines to `real_codeowners_protects_the_documented_paths`
-  (`xtask/src/pull_request.rs`), so that a lost line fails a test. ADR-20261217-0002, point 5,
-  puts the comparison inside `tests/golden/`; `viewer-scaffold` adds the policy ADR that moves it
-  to `tests/golden.rs`, and comes before this task (through `taskui-model` and `rustdoc-gate`).
+  for tests. `.github/CODEOWNERS` has a line for the directory and one for the file
+  (ADR-20261222-0830), and `real_codeowners_protects_the_documented_paths`
+  (`xtask/src/pull_request.rs`) checks a path under each, so that a lost line fails a test.
 - `UPDATE_GOLDEN=1` rewrites the images locally; the PR says why the picture changed and
   shows both images.
 
@@ -330,11 +326,11 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
 - **Then the lints run on `taskui` again.** `cargo xtask dylint` no longer skips it, and the task
   fixes the lints' firings in `apps/taskui`. The scaffold's test, which `viewer-scaffold` renames
   `the_lints_skip_only_taskui_and_viewer`, gives way to `the_lints_run_on_the_apps`; strict-rust's
-  `test-integrity` check reports the removed test, so the PR asks the code owner for the
-  `changes-tests` label and says why. The removed test is the acceptance test of two done
-  tasks, `taskui-scaffold` and `viewer-scaffold` (plan `viewer`), so in the same commit the
-  port points both tasks' `acceptance` at `the_lints_run_on_the_apps`, leaving their `passes`
-  as they are; it owns `docs/exec-plans/active/viewer/tasks.json` for that. The scaffold's ADR
+  `test-integrity` check reports the removed test as a note, which needs no `changes-tests`
+  label since ADR-20261222-1326; the PR says why it goes. The removed test is the acceptance
+  test of two done tasks, `taskui-scaffold` and `viewer-scaffold` (plan `viewer`), so in the
+  same commit the port points both tasks' `acceptance` at `the_lints_run_on_the_apps`, leaving
+  their `passes` as they are; it owns `docs/exec-plans/active/viewer/tasks.json` for that. The scaffold's ADR
   says its amendment ends here, so the port leaves it as it is.
 - The nightly's rustfmt (ADR-0033, point 6) changes no file.
 - **The viewer.** `viewer-scaffold` (plan `viewer`, ADR-20261217-0002, point 4) adds `viewer`

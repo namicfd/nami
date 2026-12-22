@@ -1,4 +1,6 @@
-//! The comparison of the base's tests with the head's: what needs the `changes-tests` label.
+//! The comparison of the base's tests with the head's: what needs the `changes-tests` label,
+//! which in the repository's own tools [`super::findings`] then turns into notes
+//! (ADR-20261222-1326).
 //!
 //! - a test of the base that the head lacks, removed or renamed;
 //! - an assertion of the base's tests that the head's tests of the same package, by the nearest

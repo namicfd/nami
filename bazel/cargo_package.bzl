@@ -48,7 +48,7 @@ dev-dependencies, as cargo builds it, and not run. Build script:
 
 A package's BUILD file is only this macro's `load` and one call of it, without `run_tests`,
 `test_env` or `test_tags` (tidy's `build-file-form`, ADR-20261204-1031): those arguments are
-for the protected BUILD files, such as xtask's.
+for the custom BUILD files, such as xtask's.
 """
 
 load("@crates//:crates.bzl", "all_crate_deps", "crate_edition")

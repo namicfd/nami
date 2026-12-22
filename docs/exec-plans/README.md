@@ -42,6 +42,7 @@ The details of a task live in its `### <task-id>` section in `plan.md`:
 - what to build;
 - the interfaces to use or provide;
 - the equations and their sources;
+- the approvals its PR will need, and why (ADR-20261222-1353): the code owner's, for a protected path (AGENTS.md) or a policy ADR; the label `changes-tests` or `changes-results`, which the code owner adds or approves; or only the reviewer app's;
 - what is out of scope.
 
 The JSON holds only what tools read. That gives agents little reason to edit it, and JSON is tampered with less than Markdown.
@@ -148,7 +149,7 @@ The issue names only jobs, steps, tidy rules and lints that `main` defines. Read
 A task's own PR sets its `passes` from `false` to `true`, in the same PR as the work (ADR-20261129-1827, which replaces ADR-0017's `bot/passes` PR). Before you set it, run `cargo xtask task test <id>`. `check-pr`, in the required `gate` job, lets a change to `passes` through only when all of these hold:
 
 - **Its own task only.** The PR's branch is `task/<id>` in this repository, and `<id>` is the only task whose `passes` the change sets. In a PR, the branch comes from the event; in the merge queue, GitHub is asked for the PR's head, for every entry (ADR-20261201-2013). Each queue entry is judged on its own squashed commit.
-- **Its tests pass in this run.** `check-pr` runs the tests that the base names as the task's acceptance tests, each by its exact name, so that a branch cannot swap in other names. The test code is the change's own: review guards a weakened test, and the nightly mutation testing after merge is evidence for it. A name that matches no test fails, as does a test that is ignored or fails. They run in the PR and again in the merge queue.
+- **Its tests pass in this run.** `check-pr` runs the tests that the base names as the task's acceptance tests, each by its exact name, so that a branch cannot swap in other names. The test code is the change's own: review guards a weakened test, and for tests in `crates/` and `apps/` the nightly mutation testing after merge is evidence for it (ADR-20261222-1311). A name that matches no test fails, as does a test that is ignored or fails. They run in the PR and again in the merge queue.
 - **The task existed before.** A task that is new in the change starts with `passes` false.
 - **Never back to `false`.** No change sets a passing task's `passes` back to `false`, removes it or renames it, from any branch. The maintainer reopens or removes a done task in a PR merged with the admin bypass. Moving a plan from `active/` to `completed/` keeps its tasks, and passes.
 
