@@ -354,11 +354,14 @@ The authoritative list is `.github/CODEOWNERS`.
     the local one does not.
     1. Open the PR as a draft: `gh pr create --draft`.
     2. Iterate with the local review until it has no blocking findings: run `/review-pr <n>` in
-       a fresh session, never the one that wrote the PR, fix, push, and re-review. Each round
-       after the first reviews only the change since the previous one (ADR-20261217-1057).
-    3. Check the text claims of the whole PR: run `/review-pr claims` (in your own session),
-       fix each wrong claim that it reports and you confirm, and push.
-    4. Then mark the PR ready, `gh pr ready <n>`. Only then does the CI review run, by itself
+       your own session, fix, commit, and re-review (ADR-20261222-1459). Its reviewers are
+       fresh subagents: send them the skill's fixed prompt, which names the diff and the goal,
+       and nothing of your own reasoning. Nothing is posted on GitHub. Each round after the
+       first reviews only the change since the previous one (ADR-20261217-1057).
+    3. Check the text claims of the whole PR, once per PR: run `/review-pr claims`, fix each
+       wrong claim that it reports and you confirm, and push.
+    4. Then mark the PR ready yourself, `gh pr ready <n>`, unless something in it must wait for
+       the maintainer first. Only then does the CI review run, by itself
        after `ci` passes (`.github/workflows/review.yml`, #59), posting as
        `nami-reviewer[bot]`: an approval when nothing blocks, otherwise a thread per blocking
        finding. It also runs on every later push while the PR is ready, and reviews only the
@@ -367,11 +370,11 @@ The authoritative list is `.github/CODEOWNERS`.
        what it found.
 
     Every PR needs that approval or a code owner's to merge, because `main`'s ruleset asks for
-    an approval of the last push.
+    an approval of the last push. In both reviews, wording and comment history never block; a
+    wrong claim about behaviour, a safeguard or a number does.
     - Fix each finding, or reply on the thread with why it is wrong. **Push a round's fixes as
-      one push, while the PR stays ready** (ADR-20261204-0724): commit them all, run
-      `/review-pr claims <head of the reviewer's last verdict>` on them and fix what it
-      reports and you confirm, then push once. That is one `ci` run and one CI review. Never
+      one push, while the PR stays ready** (ADR-20261204-0724): commit them all, then push
+      once, with no second claims check. That is one `ci` run and one CI review. Never
       turn a ready PR back into a draft to push fixes: marking it ready again runs `ci`
       again on a head it already tested. Each push to a ready PR dismisses the
       approval, and the newest head is reviewed once its `ci` passes; a head that a later push
@@ -381,5 +384,5 @@ The authoritative list is `.github/CODEOWNERS`.
       `review` run. Never resolve the reviewer's threads yourself; it opens them again.
     - A review that says **No verdict** (over its budget, or an answer it could not read)
       approves nothing. Re-run its latest run once. If that gives no verdict either, run
-      `/review-pr <n> full` in a fresh session, never the one that wrote the PR, and request the
-      code owner's review.
+      `/review-pr <n> full`, post its reviewers' findings unedited as one comment (the skill's
+      "No CI verdict"), and request the code owner's review.
