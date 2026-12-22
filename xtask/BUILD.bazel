@@ -20,8 +20,9 @@ cargo_package(
 
 filegroup(name = "fixtures", srcs = glob(["fixtures/**"]))
 
-# Unit tests: one binary, three runs. The determinism tests read `reference`'s table of
-# combinations, the dev-dependency that `workspace_dev_deps` names above.
+# Unit tests: one binary, run once for each set of files that its tests read. The determinism
+# tests read `reference`'s table of combinations, the dev-dependency that `workspace_dev_deps`
+# names above.
 xtask_test_binary(
     name = "unit_test_bin",
     crate = ":xtask_lib",
@@ -38,11 +39,41 @@ UNIT_TREE = [
     "tidy::tests::workspace_is_tidy",
 ]
 
+# The tests outside UNIT_TREE that read the documents (docs/, AGENTS.md) or the agent
+# configuration (.claude/), so that an edit there does not rerun `unit_test`, which has none of
+# these files. List a test that tolerates a missing document too: in `unit_test` it would pass
+# without reading anything.
+UNIT_DOCUMENTS = [
+    "adr::tests::the_index_is_printed_not_written",
+    "hook::tests::budgets_are_within_the_hook_timeouts",
+    "hook::tests::the_settings_turn_rerere_off",
+    "review::tests::a_code_owner_s_confirmation_reaches_the_model_as_verified",
+    "review::tests::context_writes_the_inputs_from_main_s_files",
+    "review::tests::the_commands_leave_a_code_owner_s_resolution_standing",
+    "runs::tests::required_checks_are_the_runbooks",
+    "tests::agents_md_states_the_way_out",
+    "tidy::cli::tests::rules_prints_the_document",
+    "tidy::docs::tests::adr_file_names_are_listed",
+    "tidy::docs::tests::directories_list_as_relative_paths",
+    "tidy::fixtures::every_source_rule_fires_on_its_fixture",
+    "tidy::fixtures::every_source_rule_passes_on_its_fixture",
+    "tidy::naming::tests::abbreviations_are_tidy_s_alone",
+    "tidy::naming::tests::short_names_are_naming_s_symbols",
+    "tidy::rules_doc::tests::the_repository_document_renders",
+]
+
 xtask_test(
     name = "unit_test",
-    args = ["--exact"] + skip(UNIT_TREE),
+    args = ["--exact"] + skip(UNIT_TREE + UNIT_DOCUMENTS),
     binary = "unit_test_bin",
     data = ["//:tooling"],
+)
+
+xtask_test(
+    name = "unit_test_documents",
+    args = ["--exact"] + UNIT_DOCUMENTS,
+    binary = "unit_test_bin",
+    data = ["//:documents", "//:tooling"],
 )
 
 xtask_test(

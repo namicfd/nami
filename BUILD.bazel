@@ -85,19 +85,15 @@ tidy_test(name = "tidy_references", data = [":checkout"], part = "references")
 fmt_test(name = "fmt_check", data = [":walked"])
 
 # Narrow data sets for the xtask tests, from a trace of what each test reads (bazel/README.md).
-# The tooling's own files: what the xtask unit tests read, everything but the crates' code.
+# The tooling's own files: what the xtask unit tests read, everything but the crates' code and
+# the documents.
 filegroup(
     name = "tooling",
     srcs = glob(
         [
             ".cargo/**",
-            ".claude/agents/**",
-            ".claude/settings.json",
-            ".claude/skills/**",
             ".config/**",
             ".github/**",
-            "docs/**",
-            "AGENTS.md",
             "apps/deny.toml",
             "clippy.toml",
             "deny.toml",
@@ -120,6 +116,18 @@ filegroup(
         "//lints:all_files",
         "//xtask:fixtures",
     ],
+)
+
+# The documents and the agent configuration, for the xtask unit tests that read them.
+filegroup(
+    name = "documents",
+    srcs = glob([
+        ".claude/agents/**",
+        ".claude/settings.json",
+        ".claude/skills/**",
+        "docs/**",
+        "AGENTS.md",
+    ]),
 )
 
 filegroup(name = "workflows", srcs = glob([".github/workflows/**", ".github/actions/**"]))
