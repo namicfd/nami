@@ -114,8 +114,7 @@ fn constant_reason<'tcx>(
     }
     if one_type && let Some((parameter, _)) = unread {
         // The fallback is only for a parameter whose source rustc cannot load, one that another
-        // crate's macro writes, whose report the compiler drops; so it is never shown:
-        // #[gamma::skip(literal.str_to_empty, literal.str_to_xyzzy, reason = "unloadable source")]
+        // crate's macro writes, whose report the compiler drops; so it is never shown.
         let parameter = snippet(context, parameter.pat.span, "_");
         return Some(format!(
             "compares two values of one type but never reads `{parameter}`, so it is constant \

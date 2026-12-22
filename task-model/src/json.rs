@@ -165,11 +165,8 @@ impl Parser<'_> {
         // Each step reads a byte; or is the one step that follows a byte's read, as the first
         // step inside a container follows its bracket and a value's completion its last byte;
         // or fails, which ends the parse. So a document of n bytes ends within 2n steps and its
-        // failing one: `[` takes three, its bracket's two and the one that finds no value. A
-        // larger bound is never reached:
-        // #[gamma::skip(literal.int_increment, expr.increment, reason = "a larger bound")]
+        // failing one: `[` takes three, its bracket's two and the one that finds no value.
         let steps_max = 2 * self.bytes.len() + 1;
-        // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "a larger bound")]
         let steps = 0..steps_max;
         for _ in steps {
             state = match state {
@@ -180,7 +177,6 @@ impl Parser<'_> {
                 State::AfterValue => self.after_value(&mut stack)?,
                 State::Complete(value) if stack.is_empty() => return self.end(value),
                 State::Complete(value) => {
-                    // #[gamma::skip(call_result.default, reason = "the call stays; it returns ()")]
                     store(&mut stack, value);
                     State::AfterValue
                 }
@@ -272,8 +268,7 @@ impl Parser<'_> {
         assert!(self.eat(b'"'), "strings start with a quote");
         let mut decoded = Vec::new();
         // Each read takes one byte or more, or meets the end of the input, after the opening
-        // quote: at most as many reads as the input has bytes. A larger bound is never reached:
-        // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "a larger bound")]
+        // quote: at most as many reads as the input has bytes.
         let reads = 0..self.bytes.len();
         for _ in reads {
             let byte = self.next().ok_or("unterminated string")?;

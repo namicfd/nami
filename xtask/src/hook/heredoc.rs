@@ -239,8 +239,7 @@ impl Scan<'_> {
             }
             b'`' => self.open(Context::Backquoted, 1),
             // `dollar` reads its context only to ask whether it is shell words, and arithmetic
-            // of any depth is not:
-            // #[gamma::skip(expr.increment, reason = "any depth of arithmetic reads the same")]
+            // of any depth is not.
             b'$' => self.dollar(Context::Arithmetic(open)),
             _ => self.advance(1),
         }
@@ -273,10 +272,8 @@ impl Scan<'_> {
     fn skip_single_quoted(&mut self) -> Step {
         assert_eq!(self.byte_at(0), Some(b'\''), "the scan is at an opening quote");
         let rest = self.bytes.get(self.position + 1..).unwrap_or_default();
-        // #[gamma::skip(expr.increment, reason = "`advance` clamps a step past the end")]
         let length = rest.iter().position(|&byte| byte == b'\'').map_or(rest.len(), |end| end + 1);
         let step = self.advance(1 + length);
-        // #[gamma::skip(stmt.delete_call, reason = "an assertion that holds changes no output")]
         self.assert_past_quote();
         step
     }
@@ -300,7 +297,6 @@ impl Scan<'_> {
             }
         }
         let step = self.advance(2 + length);
-        // #[gamma::skip(stmt.delete_call, reason = "an assertion that holds changes no output")]
         self.assert_past_quote();
         step
     }
@@ -370,10 +366,6 @@ impl Scan<'_> {
         } else if self.word_follows(third) {
             Step::Heredoc
         } else {
-            // A shorter step lands on the second `<`, whose next byte is the same, so the scan
-            // then advances one byte from there and only its step count changes:
-            // #[gamma::skip(arith.add_to_mul, expr.decrement, reason = "only the steps change")]
-            // #[gamma::skip(literal.int_decrement, reason = "only the steps change")]
             self.advance(second + 1 - self.position)
         }
     }

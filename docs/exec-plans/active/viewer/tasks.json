@@ -59,7 +59,7 @@
         "viewer_core::svg::tests::a_scene_writes_its_expected_svg_text",
         "viewer_core::svg::tests::text_is_escaped"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "heatmap",
@@ -199,7 +199,7 @@
         "viewer_core::field::tests::a_stored_variable_is_found_first",
         "viewer_core::field::tests::a_missing_field_names_the_missing_inputs"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "profile-view",

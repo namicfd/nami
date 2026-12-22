@@ -666,8 +666,7 @@ fn holds_itself(tcx: TyCtxt<'_>, item: LocalDefId) -> Result<bool, DropUnknown> 
     let mut fields = Vec::new();
     for field in adt.all_fields() {
         // Type checking normalized every field with its own parameters, and a field that does
-        // not normalize fails to compile (E0275), so this fails only in a crate with errors:
-        // #[gamma::skip(try.propagate_to_unwrap, reason = "a field that fails does not compile")]
+        // not normalize fails to compile (E0275), so this fails only in a crate with errors.
         let field_type = tcx
             .try_normalize_erasing_regions(typing_env, field.ty(tcx, own))
             .map_err(|_| DropUnknown::Unnormalized)?;
@@ -1025,9 +1024,7 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
     let mut reached: FxIndexMap<FunctionInstance<'tcx>, Reach> = FxIndexMap::default();
     // The start is its own caller, at index 0.
     reached.insert((root, own), Reach { caller: 0, depth: 0 });
-    // The body returns when `index` is `INSTANCES_PER_ROOT_MAX`, the range's last value, so a
-    // longer range runs no more iterations:
-    // #[gamma::skip(expr.increment, reason = "the body returns at the range's last value")]
+    // The body returns when `index` is `INSTANCES_PER_ROOT_MAX`, the range's last value.
     let indices = 0..=INSTANCES_PER_ROOT_MAX;
     for index in indices {
         let Some((&(function, args), &Reach { depth, .. })) = reached.get_index(index) else {
@@ -1221,9 +1218,7 @@ fn held_types<'tcx>(
     // its limit.
     let mut held: FxIndexSet<(Ty<'tcx>, bool)> =
         roots.into_iter().map(|root| (root, false)).collect();
-    // The body returns when `index` is `DROPPED_TYPES_MAX`, the range's last value, so a longer
-    // range runs no more iterations:
-    // #[gamma::skip(expr.increment, reason = "the body returns at the range's last value")]
+    // The body returns when `index` is `DROPPED_TYPES_MAX`, the range's last value.
     let indices = 0..=DROPPED_TYPES_MAX;
     for index in indices {
         let Some(&(value, below_drop_impl)) = held.get_index(index) else {
@@ -1341,8 +1336,7 @@ fn cycle_path<'tcx>(
     let mut reversed = vec![closing];
     let mut index = last;
     // Each step moves to a caller with a smaller index, as asserted, so the walk breaks at index
-    // 0 within `last + 1` steps, at most `reached.len()`, and a longer range runs no more:
-    // #[gamma::skip(range.exclusive_to_inclusive, expr.increment, reason = "the walk breaks")]
+    // 0 within `last + 1` steps, at most `reached.len()`.
     let steps = 0..reached.len();
     for _ in steps {
         let (&instance, reach) =

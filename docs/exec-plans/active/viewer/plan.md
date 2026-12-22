@@ -100,10 +100,10 @@ profile-view, scalars-view, producer-advection → compare-view → convergence-
 convergence-view → space-time-view
 ```
 
-**Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `bazel/`,
-`xtask/`, `.github/`, a policy ADR), `viewer-headless` (a policy ADR, `xtask/`, `.github/`),
-`viewer-window` (a manifest, `Cargo.lock`, `MODULE.bazel` and its lock, `bazel/`, `.cargo/`,
-`.github/`) and `reference-exact-public` (`crates/reference/`). The rest merge on
+**Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `deny.toml`,
+`.github/`, a policy ADR), `viewer-headless` (a policy ADR, `.github/`), `viewer-window` (a
+manifest, `Cargo.lock`, `MODULE.bazel` and its lock, `.cargo/`, `.github/`) and
+`reference-exact-public` (`crates/reference/`). The rest merge on
 review, except a task that adds or changes a stored expectation under
 `apps/viewer/tests/golden/` or `apps/viewer-core/tests/golden/`, which the scaffold makes
 code-owned (ADR-20261217-0002, point 5): `profile-view` adds the first golden PNG and waits for
@@ -232,10 +232,8 @@ Create both packages, in the shape of `apps/taskui` (ADR-20261201-2115):
   another crate. It passes today, so its twin `an_app_that_reaches_solver_is_found` checks the
   same walk on planted metadata, as `an_app_that_reaches_xtask_is_found` backs the xtask check.
 
-Protected: everything but `apps/viewer*/src`, the package BUILD files and the two done tasks'
-`tasks.json` files: the manifests, `Cargo.lock`, `MODULE.bazel` and its lock, `deny.toml`, the
-root `BUILD.bazel`, `bazel/` (its README included), `xtask/`, `.github/` and the policy ADR in
-`docs/design/`. List them in the PR.
+Protected: the manifests, `Cargo.lock`, `MODULE.bazel` and its lock, `deny.toml`, `.github/` and
+the policy ADR in `docs/design/`. List them in the PR.
 
 ### plot-scene
 
@@ -291,7 +289,7 @@ The viewer renders any state to PNG headlessly (ADR-20261217-0002, point 3), as 
   to a file, and `taskui.yml`'s `viewer (macos)` job runs it and uploads the PNG, exiting
   non-zero on a failure or an image of one colour, as taskui's job does.
 
-Protected: `docs/design/`, `xtask/` and `.github/`; `rust_source.rs` is a rule path, so the
+Protected: `docs/design/` and `.github/`; `rust_source.rs` is a rule path, so the
 change is a ratchet `edit`.
 
 ### viewer-shell
@@ -403,13 +401,14 @@ the scene out again, without stretching it; a click on the switcher's tab works;
 window ends the process with exit code 0; and `env -u WAYLAND_DISPLAY viewer open` prints the
 error. An agent that has no desktop asks the maintainer for this check in the PR.
 
-**Approvals,** all the code owner's, on the one PR: `apps/viewer/Cargo.toml`, `Cargo.lock`,
-`MODULE.bazel` and its lock, `bazel/README.md`, `bazel/debs.bzl`, `.cargo/config.toml`, `ci.yml`
-and `post-merge.yml` in `.github/workflows/`, `.github/actions/mesa-cache/action.yml`, and
-`apps/deny.toml` only if `cargo deny` asks for more. The package of the precondition is asked for
-when the task starts, not when its PR is ready. The PR lists each file with its reason, beside the
-new packages of `Cargo.lock` and the pinned Ubuntu packages. The task plans no policy ADR; if the
-code owner wants one for the linked system library, the same PR adds it.
+**Approvals,** the code owner's, on the one PR: `apps/viewer/Cargo.toml`, `Cargo.lock`,
+`MODULE.bazel` and its lock, `.cargo/config.toml`, `ci.yml` and `post-merge.yml` in
+`.github/workflows/`, `.github/actions/mesa-cache/action.yml`, and `apps/deny.toml` only if
+`cargo deny` asks for more. `bazel/README.md` and `bazel/debs.bzl` have no owner
+(ADR-20261222-1353). The package of the precondition is asked for when the task starts, not when
+its PR is ready. The PR lists each protected file with its reason, beside the new packages of
+`Cargo.lock` and the pinned Ubuntu packages. The task plans no policy ADR; if the code owner wants
+one for the linked system library, the same PR adds it.
 
 Out of scope: X11; several windows; remembering the window's place.
 

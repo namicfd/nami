@@ -46,9 +46,9 @@ If the PR does pass those checks, the checks are not where the risk is.
 
 ## What to look for
 
-1. **Weakened guardrails.** This is the most important category. A PR may change protected paths (ADR-0015). Check any change to these:
+1. **Weakened guardrails.** This is the most important category. A PR may change protected paths (ADR-0015), and most of the tooling has no code owner, so that your review may be the only one that reads it (ADR-20261222-1353). Check any change to these:
    - `clippy.toml`, `Cargo.toml` lint tables, `deny.toml`;
-   - `xtask/`, `task-model/`, `lints/`, `justfile`, `.github/`, `.claude/`;
+   - `xtask/`, `task-model/`, `lints/`, `bazel/`, the root Bazel files, `justfile`, `.github/`, `.claude/`;
    - thresholds or reference data;
    - the expect budget, or a test's expected values. One raise is no weakening: in a fix for nightly survivors, a file's `gamma` row and the total may rise by exactly the reasoned cargo-gamma directives, such as `gamma::skip`, it adds there, each listed under Rule changes with its reason (ADR-20261217-1032). Report a skip that is not listed, a reason that does not hold, or live code reshaped for a mutant (ADR-20261215-1734).
 

@@ -8,8 +8,10 @@
 //! core, and so is the code of the workspace rules that have no cases: assertion density's
 //! threshold and counting (`assertions.rs`), the ADR rules and the plan rules.
 //!
-//! `.github/CODEOWNERS` leaves exactly these paths without an owner (ADR-0022), and a test of
-//! `pull_request.rs` holds the file equal to [`flipped_codeowners`] of its owned lines.
+//! `.github/CODEOWNERS` has a line without an owner for exactly these paths (ADR-0022), and a
+//! test of `pull_request.rs` holds the file equal to [`flipped_codeowners`] of its owned lines.
+//! Most of the trusted core has no owner either, since no line names it (ADR-20261222-1353); it
+//! is still no rule path, so nothing here vouches for a change to it.
 
 use crate::pull_request;
 use crate::pull_request::Pattern;
@@ -35,8 +37,8 @@ pub const RULE_PATHS: [&str; 16] = [
 ];
 
 /// Directories whose changes make the ratchet run its checks, even when no rule path changed:
-/// a change to the core of the tooling can loosen a rule as well, and the owner who reviews it
-/// gets the ratchet's findings. `task-model/` holds the plan loader and the JSON parser that
+/// a change to the core of the tooling can loosen a rule as well, and whoever reviews it gets
+/// the ratchet's findings. `task-model/` holds the plan loader and the JSON parser that
 /// xtask's checks use (ADR-20261207-0532).
 const TOOLING_DIRECTORIES: [&str; 3] = ["xtask/", "task-model/", "lints/"];
 

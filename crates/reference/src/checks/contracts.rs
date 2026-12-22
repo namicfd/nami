@@ -3,10 +3,11 @@
 //!
 //! Every generic check that both systems select but the wave-speed bound is written once, over
 //! [`Contract`]: finite first, conservation, determinism, mirror symmetry, rotation, the maximum
-//! principle and the total variation. The wave-speed bound is written for each system
-//! (`super::invariants`, `super::burgers`), since Burgers' is checked in every step. A contract
-//! says how a check sets up the runs of an initial resolution, what the mirror image of a problem
-//! is, and how a scheme is run to a time and read back:
+//! principle and the total variation; so is translation invariance, the periodic boundary's check
+//! that both systems select (`super::boundary_checks`). The wave-speed bound is written for each
+//! system (`super::invariants`, `super::burgers`), since Burgers' is checked in every step. A
+//! contract says how a check sets up the runs of an initial resolution, what the mirror image and
+//! a translation of a problem are, and how a scheme is run to a time and read back:
 //!
 //! - [`Advected`] wraps a [`Scheme`] for linear advection, which advances to a time in one call;
 //! - [`Stepped`] wraps a [`BurgersScheme`], which the check steps one step at a time, reading the
@@ -59,6 +60,13 @@ pub(crate) trait Contract: Sized {
 
     /// `problem` along `axis`, the rest kept.
     fn along<'initial>(problem: &Self::Problem<'initial>, axis: Axis) -> Self::Problem<'initial>;
+
+    /// `problem` from the initial averages `moved`, its own moved by whole cells
+    /// ([`Initial::rotated`]), the rest kept.
+    fn translated<'moved>(
+        problem: &Self::Problem<'_>,
+        moved: &'moved Initial,
+    ) -> Self::Problem<'moved>;
 
     /// The initial averages of `problem`.
     fn initial<'initial>(problem: &Self::Problem<'initial>) -> &'initial Initial;
@@ -159,6 +167,13 @@ impl<S: Scheme> Contract for Advected<S> {
             Problem::new(axis, problem.speed(), Courant(problem.courant()), problem.initial());
         assert_eq!(along.axis(), axis, "the run lies along the axis asked for");
         along
+    }
+
+    fn translated<'moved>(problem: &Problem<'_>, moved: &'moved Initial) -> Problem<'moved> {
+        assert_eq!(moved.cells(), problem.cells(), "the translation keeps the cells");
+        let largest = (moved.largest(), problem.initial().largest());
+        assert_eq!(largest.0.to_bits(), largest.1.to_bits(), "the translation keeps max |ū|");
+        Problem::new(problem.axis(), problem.speed(), Courant(problem.courant()), moved)
     }
 
     fn initial<'initial>(problem: &Self::Problem<'initial>) -> &'initial Initial {
@@ -330,6 +345,16 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
         let along = BurgersProblem::new(axis, Courant(problem.courant()), problem.initial());
         assert_eq!(along.axis(), axis, "the run lies along the axis asked for");
         along
+    }
+
+    fn translated<'moved>(
+        problem: &BurgersProblem<'_>,
+        moved: &'moved Initial,
+    ) -> BurgersProblem<'moved> {
+        assert_eq!(moved.cells(), problem.cells(), "the translation keeps the cells");
+        let largest = (moved.largest(), problem.initial().largest());
+        assert_eq!(largest.0.to_bits(), largest.1.to_bits(), "the translation keeps max |ū|");
+        BurgersProblem::new(problem.axis(), Courant(problem.courant()), moved)
     }
 
     fn initial<'initial>(problem: &Self::Problem<'initial>) -> &'initial Initial {

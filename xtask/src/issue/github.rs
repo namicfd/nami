@@ -537,7 +537,6 @@ pub struct GitHubCli {
     hidden: Option<&'static str>,
 }
 
-// #[gamma::skip(reason = "runs gh api; its parsing is tested on JSON, the trait on fakes")]
 impl GitHubCli {
     /// Runs `gh` in the checkout at `root`, which decides the repository, as `GH_TOKEN`.
     #[must_use]
@@ -624,7 +623,6 @@ impl GitHubCli {
     }
 }
 
-// #[gamma::skip(reason = "runs gh api; its parsing is tested on JSON, the trait on fakes")]
 impl GitHub for GitHubCli {
     fn issue(&self, number: u32) -> Result<Issue, String> {
         issue_from_json(&self.one(&[&format!("repos/{{owner}}/{{repo}}/issues/{number}")], None)?)
@@ -698,7 +696,6 @@ impl GitHub for GitHubCli {
     }
 }
 
-// #[gamma::skip(reason = "runs gh api; its parsing is tested on JSON, the trait on fakes")]
 impl GitHubCli {
     /// GitHub's GraphQL answer to `pullRequest(number:) { mergeQueueEntry { state } }`.
     pub(crate) fn queue_entry(&self, number: u32) -> Result<Value, String> {
