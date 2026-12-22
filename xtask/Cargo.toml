@@ -16,3 +16,8 @@ proc-macro2 = { version = "=1.0.107", default-features = false, features = ["spa
 rustix = { version = "=1.1.6", default-features = false, features = ["process", "std"] }
 syn = { version = "=3.0.10", default-features = false, features = ["full", "parsing", "printing", "visit"] }
 task-model = { path = "../task-model", version = "=0.0.0" }
+
+# The table of combinations, which the determinism tests read to see that the canonical problems
+# cover every component. Only the tests are built with it.
+[dev-dependencies]
+reference = { path = "../crates/reference", version = "=0.0.0" }

@@ -77,15 +77,17 @@ def hermetic_options(cc = False):
         options += by_host(["--cc", "$(rootpath {})".format(_LINUX_CC)], ["--cc", _MACOS_CC])
     return options + ["--"]
 
-def xtask_test_binary(name, srcs = None, crate = None):
+def xtask_test_binary(name, srcs = None, crate = None, deps = []):
     """Compiles an xtask test binary: an integration test (`srcs`) or unit tests (`crate`).
 
     Args:
         name: the binary's name.
         srcs: an integration test's source files; or
         crate: the library or binary whose unit tests it holds.
+        deps: the workspace packages among xtask's dev-dependencies that the binary uses, as
+            Bazel labels; crate_universe's dev-dependencies hold only crates.io and git crates.
     """
-    dev_deps = all_crate_deps(normal_dev = True)
+    dev_deps = all_crate_deps(normal_dev = True) + deps
     rust_test(
         name = name,
         srcs = srcs,
