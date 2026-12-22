@@ -2611,6 +2611,39 @@ fn an_unlisted_cut_fails_whoever_approved() {
     assert!(whole.line().starts_with("ratchet: pass (edit)"), "{}", whole.summary());
 }
 
+// Goal: a ban that loses a name and is allowed in more places is two cuts, and a list of one leaves
+// the other unlisted. A committed snapshot that is gone while its rule stays is a cut of its own,
+// which does not say that the rule is removed and so does not stand for the other two.
+#[test]
+fn each_loosening_of_a_ban_is_a_line_of_its_own() {
+    let case = Case::new("ban-cuts");
+    let path = "xtask/src/tidy/registry.rs";
+    let renamed = replaced(&real(path), "segment: \"libm\"", "segment: \"libmath\"");
+    let math = "\"crates/kernels/src/math.rs\"";
+    let widened = format!("allowed: &[{math}, \"crates/solver\"]");
+    let looser = replaced(&renamed, &format!("allowed: &[{math}]"), &widened);
+    write(&case.head(), path, &looser);
+    let tools = case.tools(&HONEST, &OWNER_APPROVED);
+    let allowed = "tidy rule direct-libm: is allowed in [\"crates/solver\"] as well";
+    let banned = "tidy rule direct-libm: no longer bans [\"libm\"]";
+    let assert_lists = |lines: &[&str], unlisted: &[&str]| {
+        list_cuts(&case.head(), lines);
+        let (enforced, _) = enforced_and_pending(&case, &tools);
+        assert_eq!(enforced.unlisted, unlisted, "{}", enforced.summary());
+        let line = if unlisted.is_empty() { "ratchet: pass" } else { "ratchet: fail" };
+        assert!(enforced.line().starts_with(line), "{}", enforced.summary());
+    };
+    assert_lists(&[], &[allowed, banned]);
+    assert_lists(&[banned], &[allowed]);
+    assert_lists(&[allowed], &[banned]);
+    assert_lists(&[banned, allowed], &[]);
+    write(&case.base(), "xtask/fixtures/tidy/direct-libm.snapshot", SNAPSHOT);
+    let unrecorded = "tidy rule direct-libm: not in the snapshots";
+    assert_lists(&[unrecorded], &[allowed, banned]);
+    assert_lists(&[banned, allowed], &[unrecorded]);
+    assert_lists(&[banned, allowed, unrecorded], &[]);
+}
+
 // Goal: a list that names more than the ratchet finds fails, approved or not, also when the head
 // changes no tooling at all; and a rule that fires on correct code is no cut, so no list lifts it.
 #[test]

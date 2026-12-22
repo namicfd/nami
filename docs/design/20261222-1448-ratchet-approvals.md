@@ -60,7 +60,11 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
 
    - **The list and the findings match exactly.** A loosening that is not listed fails, approved
      or not. So does a listed line that the ratchet does not find. A removed rule or lint is one
-     line, which stands for every report of it and for no report of another rule.
+     line, which stands for every report of it and for no report of another rule. Every other
+     loosening is a line of its own: a ban that loses a name and is allowed in more places is two.
+   - **A line leaves out where a case was planted,** because the ratchet draws the paths again for
+     each head commit. So `not reported on <fixture>:<line>` covers the loss at any path. The
+     summary's block "The findings behind them" gives the paths of this head.
    - **The approval is a code owner's, of the exact head commit.** The reviewer app's is not
      enough, and neither is a review that CODEOWNERS will still ask for.
    - **Missing evidence is never settled,** as before.
@@ -81,7 +85,8 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
    `cargo xtask runs` accepted for that check. The reviewer app still resolves the threads that
    a head fixes before it submits its review.
 5. **The proof does not change.** Every comparison of ADR-0022, point 3, and ADR-20261204-1253
-   runs as before, on the same cases and placements.
+   runs as before, on the same cases and placements. One reports more: a ban that is looser in
+   several ways gives a finding for each, where it gave one for the first.
 
 **What this loosens,** in plain words:
 
@@ -115,8 +120,8 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
 - **Elsewhere,** a mention of `base gate`, of `ratchet-review.yml`, or of the admin bypass for a
   loosening that the ratchet names, is of its time: ADR-0018 (point 8), ADR-20261129-2029,
   ADR-20261201-1517, ADR-20261202-0631, ADR-20261203-0937, ADR-20261203-1958, ADR-20261204-0428,
-  ADR-20261204-1111, ADR-20261204-2002, ADR-20261205-1214, ADR-20261207-0230 and
-  ADR-20261217-0159. The runner tables and the moves to Bazel that name the two jobs lose those
+  ADR-20261204-1111, ADR-20261204-2002, ADR-20261205-0442 (point 4), ADR-20261205-1214,
+  ADR-20261207-0230 and ADR-20261217-0159. The runner tables and the moves to Bazel that name the two jobs lose those
   entries.
 
 ## Enforcement
@@ -130,8 +135,8 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
   fault-injection test of ADR-0022 covers like every step. In `xtask/tests/ratchet.rs`:
   `a_listed_cut_needs_a_code_owner_s_approval_of_the_head` (approved, not approved, approved on
   an older head, and by the reviewer app only), `a_review_to_come_does_not_settle_a_listed_cut`,
-  `an_unlisted_cut_fails_whoever_approved`, `a_list_that_names_too_much_fails` and
-  `a_listed_cut_without_evidence_is_no_verdict`.
+  `an_unlisted_cut_fails_whoever_approved`, `each_loosening_of_a_ban_is_a_line_of_its_own`,
+  `a_list_that_names_too_much_fails` and `a_listed_cut_without_evidence_is_no_verdict`.
 - Point 2, that the ADR says why each cut is right: the code owner's review.
 - Point 3: `.github/CODEOWNERS`, and tidy's `executable`, which reads the list.
 - Point 4: `only_the_reporters_define_a_job_of_a_required_check` (`xtask/src/runs.rs`) fails when
@@ -150,7 +155,10 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
 - A push dismisses an approval, and a listed cut needs one of the new head. So the last push
   comes before the ask.
 - A retired rule costs its pull request one line in the ADR for each removed id, and one for each
-  report of another rule that is lost with it.
+  report of another rule that is lost with it. A rule with a `check_*` call of its own, such as
+  `check_float_equality` in `xtask/src/tidy/rust_source.rs`, also needs the line
+  `<module>: <function> no longer calls <call>`: its subject is the module, not the rule, so
+  `removed` does not stand for it.
 - Known gap: the placements are drawn again for each head commit. A rule narrowed only at paths
   that few placements reach may be found on one head and not on the next, and the list then fails
   on one of them. The committed snapshots name such a cut each time only if it shows at one of

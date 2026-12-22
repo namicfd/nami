@@ -15,9 +15,10 @@
 //!
 //! **What a line stands for.** Removing a rule or a lint also loses every report of it, so all of
 //! those are the one cut `removed`, and only those: a report of another rule that is lost on the
-//! same case is a cut of that rule. Every other line names what is no longer reported, and where.
-//! It leaves out the path that a case was planted at, since the placements are drawn again for
-//! each head commit; the findings behind the listed cuts are printed with their placements.
+//! same case is a cut of that rule. Every other line names one loosening: what is no longer
+//! reported, and where, or one field of a ban. It leaves out the path that a case was planted at,
+//! since the placements are drawn again for each head commit, so it covers the loss at any path;
+//! the findings behind the listed cuts are printed with their placements.
 //!
 //! **What is no cut.** A finding without a [`Cut`] cannot be listed: a rule without a case, a
 //! rule that fires on correct code, a UI case that its library does not reproduce, a file that
@@ -48,6 +49,9 @@ const FENCE_END: &str = "```";
 
 /// What a cut says of a rule or lint that is gone.
 const REMOVED: &str = "removed";
+
+/// What a cut says of a rule that the committed snapshots lack ([`Cut::in_snapshots`]).
+const UNRECORDED: &str = "not in the snapshots";
 
 /// One way in which the head is looser than the base. Its text is the line that lists it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -87,6 +91,14 @@ impl Cut {
     #[must_use]
     pub fn removed_lint(name: &str) -> Self {
         Self::of_lint(name, REMOVED)
+    }
+
+    /// This cut as the committed snapshots show it. They lack a rule that is gone, but also one
+    /// whose snapshot alone is gone, so there a removal only says that they lack it: whether the
+    /// rule is `removed` is for the registry to say.
+    #[must_use]
+    pub fn in_snapshots(self) -> Self {
+        if self.what == REMOVED { Self::new(self.subject, UNRECORDED) } else { self }
     }
 
     /// The cut `what` of `subject`, as one line of a list.
@@ -309,5 +321,8 @@ mod tests {
         assert_eq!(Cut::removed_lint("nami_fake").to_string(), "lint nami_fake: removed");
         let call = Cut::of_module("xtask/src/tidy/text.rs", "check no longer calls check_a");
         assert_eq!(call.to_string(), "xtask/src/tidy/text.rs: check no longer calls check_a");
+        let gone = Cut::removed_rule("line-length").in_snapshots();
+        assert_eq!(gone.to_string(), "tidy rule line-length: not in the snapshots");
+        assert_eq!(call.clone().in_snapshots(), call, "only a removal reads differently");
     }
 }

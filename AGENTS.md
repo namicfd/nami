@@ -267,7 +267,8 @@ The protected paths are:
     an approval: fix them, or, if the loosening is the purpose of the PR, list it (below).
     GitHub does not ask the owner, because the rule paths have no owner: when the `ratchet`
     summary says `(edit)` and the reviewer app gives no verdict on the head, or the edit is a
-    manifest, request the code owner's review yourself, with
+    manifest, or the summary names a form that the ratchet refuses (such as a symbolic link),
+    which only a code owner's approval settles, request the code owner's review yourself, with
     `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer cxkoda`
     (the login in `.github/CODEOWNERS`), and say in the description why the edit is needed.
 

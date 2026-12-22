@@ -268,7 +268,9 @@ fn ban_row(row: &Expr, table: &str) -> Result<Ban, String> {
 /// One finding for each base row that the head loosens: a rule that is gone or changed kind, a
 /// ban that is gone, bans less, applies in a narrower scope, or is allowed in more places.
 ///
-/// An id that is in no table of the head is the cut that removes its rule.
+/// A ban that is looser in several ways gives a finding and a cut for each, so that no line
+/// stands for a loosening it does not name. An id that is in no table of the head is the cut that
+/// removes its rule.
 #[must_use]
 pub fn loosened_rows(base: &Registry, head: &Registry) -> Vec<Finding> {
     let mut findings = Vec::new();
@@ -316,7 +318,7 @@ pub fn loosened_rows(base: &Registry, head: &Registry) -> Vec<Finding> {
             );
             continue;
         };
-        if let Some(problem) = ban_problem(ban, head_ban) {
+        for problem in ban_problems(ban, head_ban) {
             report(
                 Cut::of_rule(&ban.identifier, &problem),
                 format!(
@@ -330,10 +332,12 @@ pub fn loosened_rows(base: &Registry, head: &Registry) -> Vec<Finding> {
     findings
 }
 
-/// What makes `head` looser than `base`, if anything.
-fn ban_problem(base: &Ban, head: &Ban) -> Option<String> {
+/// Everything that makes `head` looser than `base`: its table, its names, its scope and its
+/// exceptions, each on its own.
+fn ban_problems(base: &Ban, head: &Ban) -> Vec<String> {
+    let mut problems = Vec::new();
     if head.table != base.table {
-        return Some(format!(
+        problems.push(format!(
             "moved from {} to {}, which bans something else",
             base.table, head.table
         ));
@@ -341,18 +345,19 @@ fn ban_problem(base: &Ban, head: &Ban) -> Option<String> {
     let dropped: Vec<&String> =
         base.banned.iter().filter(|name| !head.banned.contains(name)).collect();
     if !dropped.is_empty() {
-        return Some(format!("no longer bans {dropped:?}"));
+        problems.push(format!("no longer bans {dropped:?}"));
     }
     if head.scope != base.scope && head.scope != SCOPE_EVERYWHERE {
-        return Some(format!("narrows its scope from {} to {}", base.scope, head.scope));
+        problems.push(format!("narrows its scope from {} to {}", base.scope, head.scope));
     }
     let covered =
         |entry: &String| base.allowed.iter().any(|allowed| Path::new(entry).starts_with(allowed));
     let widened: Vec<&String> = head.allowed.iter().filter(|entry| !covered(entry)).collect();
     if !widened.is_empty() {
-        return Some(format!("is allowed in {widened:?} as well"));
+        problems.push(format!("is allowed in {widened:?} as well"));
     }
-    None
+    assert!(problems.len() <= 4, "at most one problem a field");
+    problems
 }
 
 /// The `check_*` call sites of one module, keyed as in [`dialect::rules`].
@@ -600,8 +605,8 @@ mod tests {
     use std::os::unix;
 
     use super::{
-        Ban, check_calls, loosened_rows, parse_registry, read_optional, rules_without_cases,
-        weakened_lints,
+        Ban, Registry, check_calls, loosened_rows, parse_registry, read_optional,
+        rules_without_cases, weakened_lints,
     };
     use crate::ratchet;
     use crate::ratchet::canonical::TEXT_RULE;
@@ -774,6 +779,35 @@ mod tests {
         assert_eq!(messages(&base, &tighter), Vec::<String>::new(), "an exception narrowed");
         let gone = base.replace("allowed: &[\"crates/kernels/src/math.rs\"]", "allowed: &[]");
         assert_eq!(messages(&gone, &base).len(), 1, "an exception added back is a loosening");
+    }
+
+    // Goal: a ban that is looser in every field at once gives a finding and a cut for each
+    // field: its table, a dropped name, its scope and a wider allowed list.
+    #[test]
+    fn every_loosened_field_of_a_ban_is_a_cut() {
+        let ban = |table: &str, banned: &str, scope: &str, allowed: &str| Ban {
+            identifier: "some-ban".to_owned(),
+            banned: vec![banned.to_owned()],
+            allowed: vec![allowed.to_owned()],
+            scope: scope.to_owned(),
+            table: table.to_owned(),
+        };
+        let registry = |row: Ban| Registry { rules: Vec::new(), bans: vec![row] };
+        let base = registry(ban("PATH_BANS", "a", "Everywhere", "crates/base"));
+        let head = registry(ban("NAME_BANS", "b", "NamiCrates", "crates/solver"));
+        let findings = loosened_rows(&base, &head);
+        let cuts: Vec<Vec<String>> = findings
+            .iter()
+            .map(|finding| finding.cuts.iter().map(ToString::to_string).collect())
+            .collect();
+        let expected = [
+            ["tidy rule some-ban: moved from PATH_BANS to NAME_BANS, which bans something else"],
+            ["tidy rule some-ban: no longer bans [\"a\"]"],
+            ["tidy rule some-ban: narrows its scope from Everywhere to NamiCrates"],
+            ["tidy rule some-ban: is allowed in [\"crates/solver\"] as well"],
+        ];
+        assert_eq!(cuts, expected, "a finding and a cut for each field");
+        assert_eq!(loosened_rows(&base, &base), [], "an unchanged ban");
     }
 
     // Goal: a row of `NAME_BANS` is read with its names, and each of its compared fields loosens

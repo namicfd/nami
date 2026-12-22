@@ -367,19 +367,25 @@ pub(crate) fn loosenings(base: &Snapshots, head: &Snapshots) -> Vec<String> {
 /// What `head` adds loosens nothing.
 ///
 /// The cells of an id missing from `head` are lost with its snapshot, not because the rules they
-/// name report less, so each is a cut of that id. The ratchet's corpus still plants its cases.
+/// name report less, so each is a cut of that id: the ratchet's corpus still plants its firing
+/// case. The corpus does not look for what a passing case no longer reports, so that is a cut of
+/// the rule that reported it. A missing id does not say that the rule is removed, which only the
+/// registry does ([`Cut::in_snapshots`]).
 fn cuts_between(base: &Snapshots, head: &Snapshots) -> Vec<Loosening> {
     let rows = source::loosened_rows(&registry_of(base), &registry_of(head));
-    let mut found: Vec<Loosening> =
-        rows.into_iter().map(|finding| (finding.message, finding.cuts)).collect();
+    let mut found: Vec<Loosening> = Vec::new();
+    for finding in rows {
+        found.push((finding.message, finding.cuts.into_iter().map(Cut::in_snapshots).collect()));
+    }
     let empty = Snapshot::default();
     for (rule_id, before) in base {
         let cells = cell_loosenings(rule_id, before, head.get(rule_id).unwrap_or(&empty));
         if head.contains_key(rule_id) {
             found.extend(cells);
         } else {
-            let gone = || vec![Cut::of_rule(rule_id, "no snapshot")];
-            found.extend(cells.into_iter().map(|(message, _)| (message, gone())));
+            let gone = Cut::removed_rule(rule_id).in_snapshots();
+            let cuts = with_passing_pairs(&gone, rule_id, before);
+            found.extend(cells.into_iter().map(|(message, _)| (message, cuts.clone())));
         }
     }
     assert!(found.iter().all(|(message, _)| !message.is_empty()), "every loosening says what");
@@ -412,6 +418,7 @@ fn cell_loosenings(rule_id: &str, before: &Snapshot, after: &Snapshot) -> Vec<Lo
         }
     }
     let nothing = Pairs::new();
+    let gone = Cut::of_rule(rule_id, "its passes case is gone");
     for ((outcome, path), pairs) in &before.cells {
         let now = after.cells.get(&(*outcome, path.clone()));
         match outcome {
@@ -433,7 +440,7 @@ fn cell_loosenings(rule_id: &str, before: &Snapshot, after: &Snapshot) -> Vec<Lo
                     "the passing case of `{rule_id}` at {path} reported {was} and now {now_text}"
                 );
                 let cuts = match now {
-                    None => vec![Cut::of_rule(rule_id, "its passes case is gone")],
+                    None => with_passing_pairs(&gone, rule_id, before),
                     Some(reported) if reported.is_subset(pairs) => {
                         let missing: Pairs = pairs.difference(reported).cloned().collect();
                         lost_pairs(&missing, *outcome, rule_id, path)
@@ -447,6 +454,19 @@ fn cell_loosenings(rule_id: &str, before: &Snapshot, after: &Snapshot) -> Vec<Lo
     }
     assert!(found.len() <= before.tree.len() + before.cells.len(), "at most one a case");
     found
+}
+
+/// The cut `gone`, by which the passing case of `rule_id` in `before` is lost, and a cut for each
+/// pair that this case reported, of the rule that reported it.
+fn with_passing_pairs(gone: &Cut, rule_id: &str, before: &Snapshot) -> Vec<Cut> {
+    let mut cuts = vec![gone.clone()];
+    for ((outcome, path), pairs) in &before.cells {
+        if *outcome == Outcome::Passes && !pairs.is_empty() {
+            cuts.extend(lost_pairs(pairs, *outcome, rule_id, path));
+        }
+    }
+    assert!(!cuts.is_empty(), "the lost case is a cut");
+    cuts
 }
 
 /// The cuts that the pairs `missing` from the case `outcome` of `rule_id` at `path` show, each of
@@ -731,15 +751,17 @@ fn messages(mode: Mode, report: &SyncReport) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::fs;
     use std::path::Path;
     use std::process::ExitCode;
 
     use super::{
-        Mode, Outcome, Pairs, SUFFIX, Snapshots, SyncReport, exit_code, generate, is_word,
-        loosenings, messages, parse, render, run, status, sync,
+        Mode, Outcome, Pairs, SUFFIX, Snapshots, SyncReport, cuts_between, exit_code, generate,
+        is_word, loosenings, messages, parse, render, run, status, sync,
     };
     use crate::ratchet::corpus::FIXTURE_DIRECTORY;
+    use crate::ratchet::cuts::Cut;
     use crate::tidy;
     use crate::tidy::scratch::Scratch;
 
@@ -963,6 +985,34 @@ mod tests {
         });
         assert_eq!(widened.len(), 1, "{widened:?}");
         assert!(widened[0].contains("as well"), "{widened:?}");
+    }
+
+    // Goal: a snapshot that is gone is the cut that the snapshots lack its rule, never that the
+    // rule is removed, and a passing case that is gone with it or alone also cuts each other rule
+    // that it reported.
+    #[test]
+    fn a_lost_snapshot_is_no_removal() {
+        let mut base = generate(&crate::workspace_root()).expect("the fixtures read");
+        let home = (Outcome::Passes, super::HOME.to_owned());
+        let rule = base.get_mut("unbounded-loop").expect("the rule");
+        let _new = rule.cells.get_mut(&home).expect("its case").insert(("other".to_owned(), 2));
+        let lines = |head: &Snapshots| -> BTreeSet<String> {
+            cuts_between(&base, head)
+                .iter()
+                .flat_map(|(_, cuts)| cuts)
+                .map(Cut::to_string)
+                .collect()
+        };
+        let other = "tidy rule other: not in the snapshot of the passes case of unbounded-loop at \
+                     home, line 2";
+        let mut head = base.clone();
+        let _lost = head.remove("unbounded-loop");
+        let unrecorded = "tidy rule unbounded-loop: not in the snapshots";
+        assert_eq!(lines(&head), BTreeSet::from([other, unrecorded].map(str::to_owned)));
+        head.clone_from(&base);
+        let _passing = head.get_mut("unbounded-loop").expect("the rule").cells.remove(&home);
+        let gone = "tidy rule unbounded-loop: its passes case is gone";
+        assert_eq!(lines(&head), BTreeSet::from([other, gone].map(str::to_owned)));
     }
 
     // Goal: a firing case left to the ratchet may become a case at its own path that reports its
