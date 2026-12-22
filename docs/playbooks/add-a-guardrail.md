@@ -170,7 +170,8 @@ A finding names the fixture or UI case and the line. Fix the rule, never the cas
 count, whatever your branch did to its own copies. Only the reviewer app's review counts, not the
 agents' bot. What else the PR needs depends on its class, which the summary names
 (`pass (additive)`, `review pending (edit)`). On a pull request, `ratchet` is green when only a
-review or an approval is missing (`review pending`), and the merge queue enforces it (ADR-20261222-1448):
+review or an approval is missing (`review pending`), and the merge queue enforces it
+(ADR-20261222-1448):
 
 - **Additive** (ADR-0022, point 2): new functions and types, one dispatch call per new item, new
   rows of `RULES`, `PATH_BANS`, `MACRO_BANS` and `NAME_BANS` (not of `PLANNED`), new
@@ -181,8 +182,9 @@ review or an approval is missing (`review pending`), and the merge queue enforce
   are, and give a new type only plain `impl`s in its own file, of any trait, with lifetime
   parameters used only in the trait path and the method signatures
   (`impl<'tcx> LateLintPass<'tcx> for NewPass` is fine). Hand the new rule's reports to the
-  existing ones as `violations.extend(new_rule(&..))`, where `new_rule` returns `Vec<Violation>` and `violations` is the list the function returns
-  or reports into. Pass literals, `&place`, or a `&T` parameter of the function as it is
+  existing ones as `violations.extend(new_rule(&..))`, where `new_rule` returns
+  `Vec<Violation>` and `violations` is the list the function returns or reports into. Pass
+  literals, `&place`, or a `&T` parameter of the function as it is
   (`new_rule(path, &lines)` in `text::check`). Declare a new lint at `Deny`. Give a new tidy
   rule its firing fixture in the same PR. Don't add a constant or static, not even beside the
   rule: put the value in the function. Add no `use` to an existing file: write full paths. Add
