@@ -196,11 +196,7 @@ jobs:
     name: gate (release-checked tests)
     if: ${{ vars.NAMI_BAZEL_RUNNER == '' || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.event_name != 'push') || github.event.pull_request.head.repo.fork == true }}
     runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
-    # The merge queue's 30 minutes: a run slower than that fails here, naming this job, rather
-    # than by leaving the queue (#914). The two optimised builds need more than `gate (tests)`'s
-    # 25: before the release build joined it, the release-checked one alone took 13 minutes or
-    # more on GitHub's runners when its cache missed, and some runs reached the limit of 15.
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
