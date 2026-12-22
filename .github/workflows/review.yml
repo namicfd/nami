@@ -105,7 +105,7 @@ env:
   # The model is a middle tier, chosen by the maintainer: Sonnet 5.6 at medium effort
   # (ADR-20261222-1109). It needs Claude Code 2.1.354 or later. The model step's flags, and the
   # fields of the result that this file and xtask read, were checked with the pinned release on
-  # a trivial prompt; no whole review was replayed on this model.
+  # trivial prompts (the ADR's Evidence); no whole review was replayed on this model.
   CLAUDE_CODE_VERSION: 2.1.355
   REVIEW_MODEL: claude-sonnet-5-6
   REVIEW_EFFORT: medium
