@@ -99,14 +99,16 @@ env:
   # federation it caps API spend. On the subscription no run is billed: Claude Code still
   # enforces the cap, but against its own estimate of the run's cost at API prices
   # (`error_max_budget_usd`, checked with Claude Code 2.1.335 and a subscription's sign-in on
-  # 2026-12-05), so there it bounds a run's size, not money.
+  # 2026-12-05, and again with 2.1.355 on 2026-12-22), so there it bounds a run's size, not
+  # money.
   #
-  # The model is a middle tier, chosen by the maintainer: Sonnet 5.5 at xhigh. A replay of the
-  # review of #874 on it cost 1.43 USD, under the cap. The choice is ADR-20261215-2115, which
-  # amends ADR-20261129-0635, Decision 6.
-  CLAUDE_CODE_VERSION: 2.1.332
-  REVIEW_MODEL: claude-sonnet-5-5
-  REVIEW_EFFORT: xhigh
+  # The model is a middle tier, chosen by the maintainer: Sonnet 5.6 at medium effort
+  # (ADR-20261222-1109). It needs Claude Code 2.1.354 or later. The model step's flags, and the
+  # fields of the result that this file and xtask read, were checked with the pinned release on
+  # a trivial prompt; no whole review was replayed on this model.
+  CLAUDE_CODE_VERSION: 2.1.355
+  REVIEW_MODEL: claude-sonnet-5-6
+  REVIEW_EFFORT: medium
   REVIEW_BUDGET_USD: "10.00"
 
 jobs:
