@@ -54,7 +54,7 @@
         "reference::euler::tests::a_control_with_the_wrong_gamma_fails_the_shock_position",
         "reference::euler::tests::a_non_conservative_scheme_fails_the_shock_position",
         "reference::euler::tests::periodic_or_reflecting_ghosts_at_either_face_fail_the_outflow_check",
-        "reference::euler::tests::the_public_moved_correctly_check_passes_a_control_and_fails_the_initial_data",
+        "reference::euler::tests::the_public_moved_correctly_check_passes_a_control_and_fails_the_initial_state",
         "reference::thresholds::tests::m2_riemann_constants_match_their_derivations"
       ],
       "passes": false

@@ -54,6 +54,10 @@
 # Reference solutions, their generators and reference data (ADR-0007).
 /crates/reference/         @cxkoda
 /tools/                    @cxkoda
+# The output that `ndf` writes and commits, which its test compares with byte for byte and the
+# numpy reader's test reads: a stored test expectation (ADR-20261217-0001, Enforcement;
+# ADR-20261217-0003, Enforcement).
+/crates/ndf/tests/fixtures/ @cxkoda
 # taskui's golden images and their comparison: test expectations (ADR-20261201-2115,
 # ADR-0033, point 7). The rest of `apps/` has no owner.
 /apps/taskui/tests/golden/ @cxkoda
