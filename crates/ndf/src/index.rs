@@ -19,7 +19,8 @@
 //! (`crate::read`), which needs them to find each block's values; the rest by whoever reads an
 //! output. In the plans, those are the viewer, which places blocks with `[mesh]` and picks an
 //! exact solution with `[problem]`, and the solver's restart, which compares `[build]`
-//! (ADR-0041, point 7); neither reads an index yet.
+//! (ADR-0041, point 7). Of the two, only the viewer reads an index so far, and it does not pick
+//! an exact solution yet.
 
 use core::fmt::{self, Write as _};
 
