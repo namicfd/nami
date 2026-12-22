@@ -90,7 +90,7 @@ const EXAMPLES: &str = "crates/solver/examples";
 pub struct Problem {
     /// Its name in [`HASHES_FILE`]: lower-case words joined by dashes, the first its example's.
     pub name: &'static str,
-    /// The example that runs it, `<example>.rs` in [`EXAMPLES`].
+    /// The example that runs it, `<example>.rs` in `EXAMPLES`.
     pub example: &'static str,
     /// The configuration, without `run.directory`, which the command sets for each run.
     pub configuration: &'static str,
