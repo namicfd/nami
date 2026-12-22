@@ -48,7 +48,10 @@ fn main() -> ExitCode {
             eprintln!("       | --root <dir> [--policy <dir>]]");
             eprintln!("       | rules | adr <new <--policy|--technical> <slug> | index>");
             eprintln!("       | ratchet <options> | fmt [--check]");
-            eprintln!("       | deny | determinism [--write] | doctor | dylint");
+            eprintln!("       | deny | doctor | dylint");
+            eprintln!(
+                "       | determinism [--write | --profile <profile> | --target-cpu <cpu> | --miri]"
+            );
             eprintln!("       | protected [--base <ref>]");
             eprintln!("       | pr-body [--base <ref>]");
             eprintln!("       | hook <post-edit|stop|session-start|pre-bash> | task <command>");
