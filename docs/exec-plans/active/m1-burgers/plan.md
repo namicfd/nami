@@ -308,9 +308,10 @@ m1-combinations, determinism-matrix, outputs-checkpoint, rustdoc-gate ── m1-
     outputs plan's `outputs-cast` and the rest of the viewer's chain wait for it.
   - **`outputs-checkpoint` (outputs plan) comes before `m1-example`,** so that the example
     `burgers` writes `.ndf`, which the profile view reads, from its first run. It waits for
-    `m1-signed-speeds` and `m1-combinations`, which own solver files it rewrites, and `m1-example` waits for it: the ruling accepts that serialisation. Through it
-    `m1-example` waits for the outputs plan's `ndf-crate`, `test-binaries` and
-    `ndf-container`. `outputs-cast` comes after `m1-example`.
+    `m1-signed-speeds` and `m1-combinations`, which own solver files it rewrites, and
+    `m1-example` waits for it: the ruling accepts that serialisation. Through it `m1-example`
+    waits for the outputs plan's `ndf-crate`, `test-binaries` and `ndf-container`. `outputs-cast`
+    comes after `m1-example`.
   - `ndf-crate` owns `crates/solver/src/config.rs` and the solver's `Cargo.toml` and
     `BUILD.bazel`, which no M1 task owns. It is ready first, so it needs no dependency
     (outputs plan, Order).

@@ -26,8 +26,8 @@ ADR-0041's numpy reader comes later as its own task, when someone needs Python a
 ## Order
 
 - **The viewer runs next to M1** (Dave's 12-17 rulings). `ndf-crate`, `test-binaries` and
-  `ndf-container`, which the viewer's profile view reads through, wait neither for `rustdoc-gate` nor for an M1 task: the first two start at once, and
-  `ndf-container` follows them.
+  `ndf-container`, which the viewer's profile view reads through, wait neither for `rustdoc-gate`
+  nor for an M1 task: the first two start at once, and `ndf-container` follows them.
 - **`outputs-checkpoint` comes before M1's `m1-example`,** so that M1's runs are written as
   `.ndf`, which the profile view reads: the example `burgers` writes them from its first run.
   `outputs-checkpoint` waits for `m1-signed-speeds` and `m1-combinations` (plan `m1-burgers`),

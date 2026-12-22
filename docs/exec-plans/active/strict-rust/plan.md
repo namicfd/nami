@@ -1045,11 +1045,12 @@ agent deleting the attribute. `retag-style-guide` adds this rule's tag.
 The Bazel gate runs rustdoc on every workspace package with `--document-private-items` and
 `-D warnings`: what `cargo doc --workspace --no-deps --document-private-items` documents with
 `RUSTDOCFLAGS="-D warnings"`, so each library, and each binary whose crate name is not its
-library's. It is a Bazel target under `//...` (ADR-20261217-0159, point 4.1), so
-`bazel/check.sh` and `bazel/check-full.sh` both run it, and it has no `just` recipe and no cargo
-form (point 2 there): a CI run on the cargo path, while that path exists, does not check it. rules_rust's `rust_doc` in `cargo_package` (`bazel/cargo_package.bzl`),
-which every package calls, is the likely form: a new package then has the check without an edit.
-It must read the workspace lint table, so that the lints below reach it.
+library's. It is a Bazel target under `//...` (ADR-20261217-0159, point 4.1), so `bazel/check.sh`
+and `bazel/check-full.sh` both run it, and it has no `just` recipe and no cargo form (point 2
+there): a CI run on the cargo path, while that path exists, does not check it. rules_rust's
+`rust_doc` in `cargo_package` (`bazel/cargo_package.bzl`), which every package calls, is the
+likely form: a new package then has the check without an edit. It must read the workspace lint
+table, so that the lints below reach it.
 
 The workspace lint table gains `rustdoc::missing_crate_level_docs`,
 `rustdoc::unescaped_backticks` and `rustdoc::private_doc_tests`. Every nami crate's header gains

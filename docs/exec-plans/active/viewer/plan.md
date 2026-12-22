@@ -72,10 +72,10 @@ since advection has none; several workers.
   and its actions (`app.rs`, `script.rs`): `viewer-shell`, `viewer-window`, `profile-view`,
   `scalars-view`, `compare-view`, `convergence-view`, `space-time-view`. `viewer-window` is no
   view, but it edits `main.rs` and `window.rs`, as `profile-view` does, so one must wait for the
-  other; it comes after `viewer-shell`, with only `rustdoc-gate` between, so that `profile-view` can be used in a window
-  (the code owner's ruling on #1052). That edge costs time: `profile-view`, the views after it
-  and M2's `m2-math`, which waits for `convergence-view`, also wait for `viewer-window`, its
-  approval and its precondition. `profile-view` no longer waits for
+  other; it comes after `viewer-shell`, with only `rustdoc-gate` between, so that `profile-view`
+  can be used in a window (the code owner's ruling on #1052). That edge costs time:
+  `profile-view`, the views after it and M2's `m2-math`, which waits for `convergence-view`, also
+  wait for `viewer-window`, its approval and its precondition. `profile-view` no longer waits for
   `scalars-view`, which follows it. Their computations in `viewer-core` are separate files, so
   the core parts of `run-model`, `heatmap` and `producer-advection` run beside it.
 - **`viewer-scaffold` comes before `lints-nightly-port`** (tracking-view), because both edit
