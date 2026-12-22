@@ -2,11 +2,13 @@
 
 - Date: 2026-12-22
 - Deciders: maintainer
-- Amends: ADR-20261204-1926 (point 5, the lint library; point 6, the rotation; point 9, the
+- Amends: ADR-0009 (Post-merge checks: "full mutation testing" is of product code only);
+  ADR-20261204-1926 (point 5, the lint library; point 6, the rotation; point 9, the
   tests left out; point 8, the state of `lints/target/`; point 10, `--exclude-file
   xtask/src/main.rs` and the directives in the tools);
-  ADR-20261202-1025 (point 1, the rotation; point 2, the shards a night; point 5, the dispatch
-  of one night); ADR-20261208-0623 (points 1, 2, 3 and 5, how shards are sized and counted);
+  ADR-20261202-1025 (point 1, the rotation; point 2, the shards a night; point 3, the night
+  in a shard's report; point 5, the dispatch of one night); ADR-20261208-0623 (points 1, 2, 3
+  and 5, how shards are sized and counted; point 6, the estimate for GitHub's runners);
   ADR-20261204-2002 (point 5, the nightly as evidence for `xtask`'s rule code)
 - Summary: The nightly `mutants (full)` mutates `crates/` and `apps/` only, every mutant every
   night, in as many shards as their count needs, four today. The project's own tools (`xtask`,
@@ -99,6 +101,8 @@ fail a shard on any undetected mutant, the progress lines, the reports, and the 
   mutant takes 0.01 to 1 s on average, by crate.
 - **Estimate for one night:** 176 minutes scaled by the count to today's 5,537 mutants is about
   210. Over four shards that is 53 minutes each, plus the 20 that ADR-20261208-0623 allows for the
-  cold build and the baseline, and some spread between shards: about 80 of the step's 185 minutes.
+  cold build and the baseline, and some spread between shards: about 80 of the step's 185 minutes
+  on a 5-vCPU home runner. On GitHub's 4-vCPU runners, the fallback, that is about 100 minutes,
+  scaled by 5/4 as in ADR-20261208-0623, point 6, and not measured.
   `ndf`, which is newer than those reports, has no measured time. No full shard of this selection
   has run yet; the first night measures it.
