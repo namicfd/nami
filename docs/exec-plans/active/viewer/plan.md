@@ -331,8 +331,9 @@ only, `x11` when somebody needs it, and this task right after `viewer-shell`.
 - **The manifest.** `apps/viewer/Cargo.toml` adds `wayland` to the features of `gpui_platform`. It
   is not a feature of `viewer`'s own that a person turns on: tidy's `cargo-feature` bans those,
   because no gate would build the code behind one.
-- **The C libraries.** Cargo's workspace commands and Bazel resolve one feature set for the whole
-  workspace, so every Linux build of `viewer` and of `taskui` then has three crates more that use C:
+- **The C libraries.** Bazel, and cargo with `--workspace`, resolve one feature set for the whole
+  workspace, so on Linux those builds give `taskui` the feature too. Both apps then have three
+  new crates that need something of the system or of the toolchain:
   - `xkbcommon` links the system's `libxkbcommon`. Bazel: `MODULE.bazel` pins `libxkbcommon0` and
     `libxkbcommon-dev` in `c_toolchain`'s `sysroot_packages`, for the link, and `libxkbcommon0`
     in `taskui_tools`, which the GUI apps' tests load from. Cargo: the step that installs Mesa's
@@ -343,12 +344,14 @@ only, `x11` when somebody needs it, and this task right after `viewer-shell`.
     `RUST_FONTCONFIG_DLOPEN` is set: then it links nothing. gpui uses only `font-kit`'s font
     matching here, which never opens the library. The variable is set in `[env]` of
     `.cargo/config.toml` and in a `crate.annotation` of `MODULE.bazel`.
-  - `freetype-sys` compiles its own C sources and asks for `libstdc++`, which the pinned C
-    toolchain lacks and the sources do not need: a `crate.annotation` sets `CXXSTDLIB` to empty.
+  - `freetype-sys`, where `pkg-config` finds no `freetype2`, as under Bazel, compiles its own C
+    sources and asks for `libstdc++`, which the pinned C toolchain lacks and the sources do not
+    need: a `crate.annotation` sets `CXXSTDLIB` to empty.
 
   `bazel/README.md`'s table of pinned tools names the new packages. ADR-20261201-2115, point 2,
-  allows gpui's transitive dependencies in an app, and the packages are linked into the two apps
-  only, never into a nami crate (ADR-20261204-1031, point 2).
+  allows gpui's transitive dependencies in an app, `xkbcommon` among them. No ADR speaks of the
+  system library that such a crate links, so the PR says plainly that `libxkbcommon` is linked
+  into the two apps, and into no nami crate, for the code owner to approve with `MODULE.bazel`.
 - **The dependencies.** On 2026-12-22 the feature added 29 packages to `Cargo.lock`, all from
   crates.io, and `apps/deny.toml` passed unchanged: no new licence and no new source. The PR
   lists the packages that it adds. If `cargo deny` then asks for more, the PR adds that to
@@ -376,7 +379,8 @@ error. An agent that has no desktop asks the maintainer for this check in the PR
 **Approvals,** all the code owner's, on the one PR: `apps/viewer/Cargo.toml`, `Cargo.lock`,
 `MODULE.bazel` and its lock, `bazel/README.md`, `.cargo/config.toml`, and `ci.yml` and
 `post-merge.yml` in `.github/workflows/`. The PR lists each with its reason, beside the new
-packages of `Cargo.lock` and the pinned Ubuntu packages. It needs no policy ADR.
+packages of `Cargo.lock` and the pinned Ubuntu packages. The task plans no policy ADR; if the
+code owner wants one for the linked system library, the same PR adds it.
 
 Out of scope: X11; several windows; remembering the window's place.
 
