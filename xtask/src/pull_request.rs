@@ -767,6 +767,7 @@ mod tests {
             "WORKSPACE.bazel",
             "WORKSPACE.bzlmod",
             "apps/taskui/BUILD.bazel",
+            "apps/taskui/tests/golden.rs",
             "apps/viewer-core/tests/golden.rs",
             "apps/viewer-core/tests/golden/profile.svg",
             "apps/viewer/tests/golden.rs",

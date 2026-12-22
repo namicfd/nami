@@ -13,10 +13,13 @@
 
 ADR-20261217-0002, point 5, puts an app's stored expectations, such as golden images and
 snapshots of scenes and SVG, and the code that compares them, tolerance included, in
-`apps/<name>/tests/golden/`. Cargo builds code in a directory under `tests/` only as one
-integration test, `tests/<dir>/main.rs`. Bazel's `cargo_package` macro refuses that layout
+`apps/<name>/tests/golden/`. Cargo makes a test target of a directory under `tests/` only
+from its `tests/<dir>/main.rs`, and Bazel's `cargo_package` macro refuses that layout
 (`UNMODELLED` in `bazel/cargo_package.bzl`; ADR-20261204-1031, Enforcement, point 1, kept by
-ADR-20261206-1902), so the viewer's comparison cannot live there without a change to the macro.
+ADR-20261206-1902). A module under `tests/golden/` that another test includes would not build
+under Bazel either: the macro compiles each integration test from its one file
+`tests/<name>.rs`. So the comparison cannot live in that directory without a change to the
+macro.
 
 The plan `viewer` (`docs/exec-plans/active/viewer/plan.md`, `viewer-scaffold`) weighed two
 routes: amend ADR-20261204-1031 so that the macro models `tests/<dir>/main.rs`, which changes
@@ -34,12 +37,15 @@ next to the directory, which Bazel already builds.
    Nothing that point 5 put under the code owner becomes less owned.
 3. **The rest of point 5 stands.** Expectations written in a test's code stay under ADR-0033,
    point 7. A later app that stores expectations adds both lines in the PR that creates it.
+   taskui, whose directory line exists and which stores no golden yet, gets its
+   `tests/golden.rs` line now, so that its comparison, when it comes, is owned too.
 
 ## Enforcement
 
-- Points 1 and 2: `viewer-scaffold` adds `/apps/viewer/tests/golden/`,
-  `/apps/viewer/tests/golden.rs`, `/apps/viewer-core/tests/golden/` and
-  `/apps/viewer-core/tests/golden.rs`, each for `@cxkoda`, to `.github/CODEOWNERS`, which is
+- Points 1 to 3: `viewer-scaffold` adds `/apps/taskui/tests/golden.rs`,
+  `/apps/viewer/tests/golden/`, `/apps/viewer/tests/golden.rs`,
+  `/apps/viewer-core/tests/golden/` and `/apps/viewer-core/tests/golden.rs`, each for
+  `@cxkoda`, to `.github/CODEOWNERS`, which is
   itself code-owned. `real_codeowners_protects_the_documented_paths`
   (`xtask/src/pull_request.rs`) checks a file in each, so that a lost line fails a test.
 - Point 1's "no other file": review. A tolerance placed in another test file is not owned; the

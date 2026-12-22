@@ -114,37 +114,37 @@ compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
 `manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
 rustfmt and dylint aspects check the test code.
 
-The GUI apps' tests, taskui's and viewer's, render with wgpu, which on Linux needs a Vulkan
-driver and fonts. They get Mesa's software driver, lavapipe, the Vulkan loader, libglvnd's
-libEGL and the DejaVu fonts from the Ubuntu packages of `@taskui_tools`, and an environment that
-points at them and away from the host's (`TASKUI_TEST_ENV` in `bazel/cargo_package.bzl`):
-`LD_LIBRARY_PATH` is the tree's library directory, `VK_DRIVER_FILES` an `lvp_icd.json` and
-`FONTCONFIG_FILE` a `fonts.conf` that `deb_tree` writes into the tree, each naming its files by
-a path relative to itself, so that lavapipe and the fonts come from the tree or not at all, and
-the loader's and libglvnd's search paths are `/nonexistent`. `crate_test.sh` refuses to start a
-GUI app's test whose `FONTCONFIG_FILE` or `VK_DRIVER_FILES` is unset or names no readable file
-(`--needs`): without its `fonts.conf`, fontdb would read the host's fonts. With
-`VK_DRIVER_FILES` unset, the loader would read `VK_ICD_FILENAMES`, which names the same
-manifest, and with both unset, any host driver whose manifest lies in `/etc/vulkan/icd.d`; with
-the manifest missing, it finds no driver at all. Under strace, the test process opens nothing
-from the host but glibc (`libc.so.6`, `libm.so.6`, `/etc/ld.so.cache`) and the kernel's files,
-besides the limits below. On macOS they render with Metal and get none of it. Their doc tests
-get none of it either. Its runner, which rules_rust 0.75.0's
-`rust/private/rustdoc/rustdoc_test_writer.rs` writes, starts rustdoc's process wrapper with `env
--`, which clears the environment. It passes through only Bazel's `TEST_*` and `RUNFILES_*`
-variables, and it adds fixed values of its own and, when `TEST_TMPDIR` is set, `TMPDIR`, `TMP`
-and `TEMP` set to it. So none of the pinned environment would reach a doc example. Neither app
-has a doc example, and `taskui_has_no_doc_example` and `viewer_has_no_doc_example`
-(`xtask/tests/bazel_hermetic.rs`) keep it so: each fails on what rustdoc could run as one (a
-fenced or indented code block in a line doc comment, a block doc comment, or an attribute that
-sets `doc`, also inside `cfg_attr` and split over lines), which would render with the host's
-driver and fonts. For taskui, the tidy rule `taskui-doc-example` also refuses the lines that a
-doc marker starts (`///` or `//!` with a code block, `/**`, `/*!`, `#[doc` or `#![doc`), and
-leaves the rest, such as a `cfg_attr` or a doc attribute after code on the same line, to the
-test. This is a known limit (ADR-20261207-0215, Consequences): `rust_doc_test` takes no `env`,
-and its runner cannot be replaced without patching rules_rust. One route is untried: compiling
-the pinned paths into an app's library (`rustc_env` with `compile_data`), for the app to set in
-its own environment at run time.
+taskui's tests render with wgpu, which on Linux needs a Vulkan driver and fonts, and viewer's
+will from `viewer-headless` on; both apps' tests get Mesa's software driver, lavapipe, the
+Vulkan loader, libglvnd's libEGL and the DejaVu fonts from the Ubuntu packages of
+`@taskui_tools`, and an environment that points at them and away from the host's
+(`TASKUI_TEST_ENV` in `bazel/cargo_package.bzl`): `LD_LIBRARY_PATH` is the tree's library
+directory, `VK_DRIVER_FILES` an `lvp_icd.json` and `FONTCONFIG_FILE` a `fonts.conf` that
+`deb_tree` writes into the tree, each naming its files by a path relative to itself, so that
+lavapipe and the fonts come from the tree or not at all, and the loader's and libglvnd's search
+paths are `/nonexistent`. `crate_test.sh` refuses to start a GUI app's test whose
+`FONTCONFIG_FILE` or `VK_DRIVER_FILES` is unset or names no readable file (`--needs`): without
+its `fonts.conf`, fontdb would read the host's fonts. With `VK_DRIVER_FILES` unset, the loader
+would read `VK_ICD_FILENAMES`, which names the same manifest, and with both unset, any host
+driver whose manifest lies in `/etc/vulkan/icd.d`; with the manifest missing, it finds no driver
+at all. Under strace, a taskui test process opens nothing from the host but glibc (`libc.so.6`,
+`libm.so.6`, `/etc/ld.so.cache`) and the kernel's files, besides the limits below. On macOS they
+render with Metal and get none of it. Their doc tests get none of it either. Its runner, which
+rules_rust 0.75.0's `rust/private/rustdoc/rustdoc_test_writer.rs` writes, starts rustdoc's
+process wrapper with `env -`, which clears the environment. It passes through only Bazel's
+`TEST_*` and `RUNFILES_*` variables, and it adds fixed values of its own and, when `TEST_TMPDIR`
+is set, `TMPDIR`, `TMP` and `TEMP` set to it. So none of the pinned environment would reach a
+doc example. Neither app has a doc example, and `taskui_has_no_doc_example` and
+`viewer_has_no_doc_example` (`xtask/tests/bazel_hermetic.rs`) keep it so: each fails on what
+rustdoc could run as one (a fenced or indented code block in a line doc comment, a block doc
+comment, or an attribute that sets `doc`, also inside `cfg_attr` and split over lines), which
+would render with the host's driver and fonts. For taskui, the tidy rule `taskui-doc-example`
+also refuses the lines that a doc marker starts (`///` or `//!` with a code block, `/**`, `/*!`,
+`#[doc` or `#![doc`), and leaves the rest, such as a `cfg_attr` or a doc attribute after code on
+the same line, to the test. This is a known limit (ADR-20261207-0215, Consequences):
+`rust_doc_test` takes no `env`, and its runner cannot be replaced without patching rules_rust.
+One route is untried: compiling the pinned paths into an app's library (`rustc_env` with
+`compile_data`), for the app to set in its own environment at run time.
 
 A build script's output reaches the library, the binary and the integration tests, as cargo's
 does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
@@ -480,7 +480,7 @@ fork's gate.
   wrapper; the guard does not check that this wrapper runs it. Flags that no checked-in file
   holds, on a command line, in `.bazelrc.local` or in `~/.bazelrc`, are the machine's, and the
   guard does not see them.
-- **The GUI apps' tests still read two host directories of the Vulkan loader:** it lists the
+- **taskui's tests still read two host directories of the Vulkan loader:** it lists the
   manifests in `/etc/vulkan/implicit_layer.d`, which its version, 1.3.275, has no variable to
   move, and reads `/etc/vulkan/loader_settings.d/vk_loader_settings.json` if it exists.
   `VK_LOADER_LAYERS_DISABLE=~implicit~` keeps every implicit layer's library from loading.
