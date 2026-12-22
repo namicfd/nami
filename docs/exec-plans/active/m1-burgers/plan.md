@@ -159,9 +159,12 @@ moved correctly below holds each Riemann problem against its exact solution, and
 wave at x = 0. `reference::burgers::checks` lists a Burgers row's generic and boundary checks,
 and a test that runs a row runs them all, with the checks against the exact solution. They run
 on the smooth profile, its negation and the three Riemann problems. An upwind flux depends on a
-face's right state only where u < 0, and only the negation brings varying data with u < 0 to
-x = 0, so without it translation invariance misses a wrap that reads that state one cell too
-far, ū₁ for ū₀.
+face's right state only where u < 0, and only the negation makes the flux at x = 0 depend on
+its right state, so without it translation invariance misses a wrap that reads that state one
+cell too far, ū₁ for ū₀. The Riemann problems hide such a wrap at x = 0. Problem 1 has positive
+data there. Problem 2's standing shock takes its flux from the left state, since the problem is
+its own mirror image, so ū_{N−1} = −ū₀, and ū₁ stays at least as near 0 as ū₀. Problem 3's
+sonic point gives the flux 0 whatever non-negative right state it reads.
 
 What the checks against the exact solution test (`m1-reference-exact`), for every Burgers row:
 
