@@ -745,12 +745,9 @@ mod tests {
         properties
     }
 
-    /// Asserts that exactly `expected` failed, printing the `ERROR` lines if not.
+    /// Asserts that exactly `expected` failed, naming the `ERROR` lines if not.
     fn assert_failed(report: &Report, expected: &[Check]) {
-        for failure in report.failures() {
-            eprintln!("{failure}");
-        }
-        assert_eq!(&*report.failed_checks(), expected, "the checks that fail");
+        assert_eq!(&*report.failed_checks(), expected, "the checks that fail:\n{report}");
     }
 
     /// Asserts that `check` alone fails on `S`, as itself.
@@ -989,9 +986,6 @@ mod tests {
     fn an_off_by_one_shared_flux_wrap_fails_translation_invariance() {
         assert_fails::<Upwind<OffByOneWrap>>(Check::TranslationInvariance);
         let report = check_advection::<Upwind<OffByOneWrap>>(&m0_properties());
-        for failure in report.failures() {
-            eprintln!("{failure}");
-        }
         let failed = report.failed_checks();
         let ceiling = CEILING_ONE;
         for check in [ceiling, Check::TranslationInvariance] {

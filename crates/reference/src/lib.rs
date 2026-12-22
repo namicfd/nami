@@ -33,6 +33,13 @@
 //!
 //! It depends on nothing but `base`, so that it shares no code with what it checks beyond `base`
 //! (`xtask/tests/crate_graph.rs` checks it).
+#![warn(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::std_instead_of_core,
+    clippy::std_instead_of_alloc
+)]
+#![doc(test(attr(deny(warnings))))]
 
 pub mod advection;
 pub mod burgers;
