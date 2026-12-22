@@ -1021,6 +1021,7 @@ fn a_delta_stands_only_on_an_earlier_verdict() {
 fn answer(fixed: &str) -> String {
     format!(
         r#"{{"subtype": "success", "is_error": false, "total_cost_usd": 0.3,
+        "safety_stops": 0, "subagent_stats": {{"spawned": 1, "failed": 0}},
         "structured_output": {{"summary": "s", "reviewers_run": ["tigerstyle-reviewer"],
         "blocking": [], "suggestions": [], "fixed_threads": [{fixed}], "dropped": 0}}}}"#
     )
@@ -1051,6 +1052,24 @@ fn post_resolves_then_reviews_the_head() {
     let budget = r#"{"subtype": "error_max_budget_usd", "is_error": true, "total_cost_usd": 2}"#;
     assert!(post(&over, budget).starts_with("COMMENT on #1"));
     assert!(over.writes.borrow()[0].contains("ran over its budget"));
+}
+
+// Goal: a clean answer of a run in which a reviewer failed or a safeguard flagged a request
+// never approves: `post` writes one `COMMENT` that says why, and resolves no thread.
+#[test]
+fn post_gives_no_verdict_on_a_failed_or_flagged_run() {
+    let cases = [
+        (r#""failed": 0"#, r#""failed": 1"#, "1 of the reviewers failed"),
+        (r#""safety_stops": 0"#, r#""safety_stops": 1"#, "a safeguard flagged 1 of"),
+    ];
+    for (clean, wrong, reason) in cases {
+        let target = fake(pull("nami-agent[bot]", Account::App, "fix"), vec![thread("T1")]);
+        let printed = post(&target, &answer(r#""T1""#).replace(clean, wrong));
+        assert!(printed.starts_with("COMMENT on #1"), "{printed}");
+        let writes = target.writes.borrow();
+        assert_eq!(writes.len(), 1, "one review, nothing resolved: {writes:?}");
+        assert!(writes[0].contains(reason), "{}", writes[0]);
+    }
 }
 
 /// A pull request by the agents' app with the labels `labels`.
@@ -1125,6 +1144,7 @@ fn post_reads_the_labels_again_as_it_posts() {
 #[test]
 fn post_puts_a_blocking_finding_on_its_diff_line() {
     let found = r#"{"subtype": "success", "is_error": false, "total_cost_usd": 0.3,
+        "safety_stops": 0, "subagent_stats": {"spawned": 1, "failed": 0},
         "structured_output": {"summary": "s", "reviewers_run": ["tigerstyle-reviewer"],
         "blocking": [{"reviewer": "tigerstyle-reviewer", "path": "a.rs", "line": 2,
         "body": "Assert it."}], "suggestions": [], "fixed_threads": [], "dropped": 0}}"#;

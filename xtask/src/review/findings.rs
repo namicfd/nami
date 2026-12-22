@@ -146,6 +146,8 @@ pub fn read_result(text: &str) -> Answer {
         Outcome::NoVerdict(USAGE_LIMIT_REASON.to_owned())
     } else if subtype == "error_max_budget_usd" {
         Outcome::NoVerdict("the review ran over its budget".to_owned())
+    } else if let Some(flagged @ 1..) = count(value.get("safety_stops")) {
+        Outcome::NoVerdict(format!("a safeguard flagged {flagged} of the review's requests"))
     } else if failed && terminal == Some("api_error") {
         let reason = "the review could not reach the model: an API error, or a failed sign-in \
                       through the federation rule or with the subscription's token (the model \
@@ -153,6 +155,8 @@ pub fn read_result(text: &str) -> Answer {
         Outcome::NoVerdict(reason.to_owned())
     } else if subtype != "success" || failed {
         Outcome::NoVerdict(format!("the review stopped early (`{}`)", plain(subtype)))
+    } else if let Some(reason) = incomplete(&value) {
+        Outcome::NoVerdict(reason)
     } else {
         match value.get("structured_output").map(findings_from) {
             Some(Ok(findings)) => Outcome::Reviewed(findings),
@@ -162,6 +166,26 @@ pub fn read_result(text: &str) -> Answer {
     };
     assert!(!cost.is_empty(), "a cost is named, if only as unknown");
     Answer { outcome, cost }
+}
+
+/// Why a run that ended as a success still leaves no verdict, if it does: Claude Code counted a
+/// failed reviewer, or gave no count of the failed reviewers or of the safeguards' flags
+/// (ADR-20261222-1109).
+///
+/// The lead can still answer after a reviewer failed, and name it as run, so its answer alone
+/// does not show the failure. Nor does it show a flag: Claude Code sends a flagged request once
+/// more, and the run goes on when that one passes.
+fn incomplete(value: &Value) -> Option<String> {
+    if count(value.get("safety_stops")).is_none() {
+        return Some("the result does not say whether a safeguard flagged a request".to_owned());
+    }
+    match count(value.get("subagent_stats").and_then(|stats| stats.get("failed"))) {
+        Some(0) => None,
+        Some(failed) => {
+            Some(format!("{failed} of the reviewers failed, so the review is not complete"))
+        }
+        None => Some("the result does not say whether a reviewer failed".to_owned()),
+    }
 }
 
 /// `text` if it is a short plain word, as Claude Code's `subtype` is; otherwise `other`, so
@@ -327,7 +351,9 @@ mod tests {
     fn result(answer: &str) -> String {
         format!(
             r#"{{"type": "result", "subtype": "success", "is_error": false,
-                "total_cost_usd": 0.4125, "structured_output": {answer}}}"#
+                "total_cost_usd": 0.4125, "safety_stops": 0,
+                "subagent_stats": {{"spawned": 1, "failed": 0}},
+                "structured_output": {answer}}}"#
         )
     }
 
@@ -446,6 +472,46 @@ mod tests {
             panic!("no verdict")
         };
         assert!(other.starts_with("the review could not reach the model"), "{other}");
+    }
+
+    // Goal: a clean answer is no verdict when Claude Code counted a failed reviewer, and when
+    // the count is missing or cannot be read; only a count of 0 lets the answer be read.
+    #[test]
+    fn a_failed_reviewer_is_no_verdict() {
+        let clean = result(CLEAN);
+        assert!(matches!(read_result(&clean).outcome, Outcome::Reviewed(_)), "0 failed is read");
+        let unknown = "the result does not say whether a reviewer failed";
+        let cases = [
+            (r#""failed": 1"#, "1 of the reviewers failed, so the review is not complete"),
+            (r#""failed": 2"#, "2 of the reviewers failed, so the review is not complete"),
+            (r#""failed": "0""#, unknown),
+            (r#""completed": 1"#, unknown),
+        ];
+        for (stats, expected) in cases {
+            let read = read_result(&clean.replace(r#""failed": 0"#, stats));
+            assert_eq!(read.outcome, Outcome::NoVerdict(expected.to_owned()), "{stats}");
+        }
+        let without = read_result(&clean.replace("subagent_stats", "other_stats"));
+        assert_eq!(without.outcome, Outcome::NoVerdict(unknown.to_owned()));
+    }
+
+    // Goal: a run in which a safeguard flagged a request is no verdict that says so, whether it
+    // went on to a clean answer or ended in an error; a clean answer without a readable count of
+    // the flags is no verdict either.
+    #[test]
+    fn a_flagged_run_is_no_verdict() {
+        let went_on = result(CLEAN).replace(r#""safety_stops": 0"#, r#""safety_stops": 1"#);
+        let ended = r#"{"subtype": "success", "is_error": true, "terminal_reason": "api_error",
+            "safety_stops": 2, "result": "API Error: safeguards flagged this message"}"#;
+        for (run, flagged) in [(went_on.as_str(), 1), (ended, 2)] {
+            let reason = format!("a safeguard flagged {flagged} of the review's requests");
+            assert_eq!(read_result(run).outcome, Outcome::NoVerdict(reason), "{run}");
+        }
+        let unknown = "the result does not say whether a safeguard flagged a request";
+        for other in [r#""safety_stops": "0""#, r#""other_stops": 0"#] {
+            let read = read_result(&result(CLEAN).replace(r#""safety_stops": 0"#, other));
+            assert_eq!(read.outcome, Outcome::NoVerdict(unknown.to_owned()), "{other}");
+        }
     }
 
     // Goal: the reason for no verdict never quotes the model's text beyond a plain subtype.
