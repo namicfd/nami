@@ -251,7 +251,7 @@ git push origin --delete claims bot/passes          # if they still exist
 
 Only for a new CI job that must act as an app of its own:
 
-1. Create a GitHub App as in step 5, named `nami-ci`, with webhooks off and the repository permissions in the table above, and no others. Install it on this repository only. Give it no bypass in the ruleset, and do not make it a code owner.
+1. Create a GitHub App as in step 5, named `nami-ci`, with webhooks off and only the repository permissions that the new job needs. Install it on this repository only. Give it no bypass in the ruleset, and do not make it a code owner.
 2. Go to Settings → Environments → **New environment**, named `nami-ci`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the rule `main`. Add no required reviewers: such a job runs unattended.
 3. Generate a private key in the app's settings and add it as the environment secret `NAMI_CI_PRIVATE_KEY`, then delete the downloaded file.
 4. Add the repository variable `NAMI_CI_CLIENT_ID` with the app's client ID.

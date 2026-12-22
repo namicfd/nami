@@ -2,8 +2,9 @@
 
 - Date: 2026-12-22
 - Deciders: maintainer
-- Amends: ADR-0015 (Enforcement, the `AGENTS.md` item: "list it in the PR"), ADR-0020 (point 3, the
-  `Protected files` row; Enforcement and Consequences, `pr-body` and CODEOWNERS), ADR-0021
+- Amends: ADR-0015 (Decision, point 4: "The PR description lists every protected file changed and
+  says why"; Enforcement, the `AGENTS.md` item: "list it in the PR"), ADR-0020 (Summary and
+  point 3, the `Protected files` row; Consequences, `pr-body` reads CODEOWNERS), ADR-0021
   (point 6; point 7, "Point 6 does not rest on the label" and `issue decide` on a queue failure;
   Enforcement, `queue failed` and the queue-failure holds), ADR-0023 (the `nami-ci` row, what
   agents trust `nami-ci[bot]` for, and the Enforcement items on `queue failed`, its issues and
@@ -17,7 +18,8 @@
   ADR-20261203-0937 (points 2 to 4, `queue.yml`), ADR-20261203-1940 (point 7, "Not bundled", and
   its Enforcement), ADR-20261203-2250 (points 1 and 2, `queue failed` and the sibling holds),
   ADR-20261204-1631 (point 1, its last sentence), ADR-20261205-1116 (point 4), ADR-20261205-1214
-  (the jobs of `queue.yml`), ADR-20261217-0159 (the same jobs, and the command `queue`),
+  (the jobs of `queue.yml`), ADR-20261217-0159 (the same jobs, and the command `queue`;
+  point 3, the hook's check before each Bash command),
   ADR-20261222-1353 (Consequences, `cargo xtask queue failed`)
 - Summary: Supersedes ADR-20261217-1413. CI files no issue when a PR fails in the merge queue, and
   no job warns of ADR IDs that clash before the queue: the PR is fixed on its own branch and queued
@@ -46,8 +48,9 @@ PR section with its check. Keep `Fixes #n`." Each of the three cost more than it
 
 1. **A PR that fails in the merge queue is fixed on its own branch and queued again. No issue is
    filed.** `queue.yml`, `cargo xtask queue` and the queue-failure holds are deleted. This replaces
-   ADR-0021, point 6, of which two rules stay: a new PR does not repeat the change, and nobody
-   pushes to a PR while it is in the queue.
+   ADR-0021, point 6, of which three rules stay: a new PR does not repeat the change; no agent
+   pushes to a PR while it is in the queue; and agents do this only for a PR that
+   `nami-agent[bot]` opened with its branch in this repository. A human fixes any other.
 2. **Agents trust nothing that `nami-ci[bot]` writes.** This ends the exception of ADR-0023 for the
    queue-failure issues, so ADR-0021, point 2, holds without it: agents act on issues by
    `nami-agent[bot]` and the code owners only. An issue by either whose title reads like a queue
@@ -69,7 +72,8 @@ PR section with its check. Keep `Fixes #n`." Each of the three cost more than it
 
 ## Enforcement
 
-- **Point 1:** none for how the PR is fixed. The merge queue tests the PR again, whoever queues it.
+- **Point 1:** none for how the PR is fixed, or by whom: `AGENTS.md` and
+  `docs/exec-plans/README.md` say it. The merge queue tests the PR again, whoever queues it.
 - **Point 2:** `refused` in `xtask/src/issue/trust.rs`, tested by
   `nothing_by_the_ci_app_is_trusted`. The file has a code owner.
 - **Point 3:** tidy's `adr-number` compares the IDs of all ADRs of `docs/design/` and
@@ -81,11 +85,13 @@ PR section with its check. Keep `Fixes #n`." Each of the three cost more than it
 
 ## Consequences
 
-Four safeguards loosen:
+Five safeguards loosen:
 
 - **A PR that drops out of the merge queue is not reported in the repository.** Its page on GitHub
   shows the failed checks. Whoever queued it has to look; the maintainer's supervisor session does,
   with a tool outside this repository. If nobody looks, the PR waits.
+- **That agents leave a human's failed PR alone is prose only.** `task ready` and `claim` held the
+  issue of such a PR. Now there is no issue to claim, and nothing checks who pushes a fix.
 - **An ADR ID that clashes is found later.** While neither PR has merged, both pass, and the second
   fails in the merge queue. That costs one queue run, and a move by one minute. Once the first has
   merged, `bazel/check.sh` finds it on a branch that holds `main`, before the queue.
@@ -101,8 +107,8 @@ Also:
 - An issue by the bot with a queue failure's title, from before `nami-ci` filed them, is no longer
   held for the PR it names.
 - Tidy's `workflow-key-job` still allows a job with the CI app's key to run `cargo xtask queue
-  failed`, a command that no longer exists. Such a job would fail. The rule's allow-list can go
-  with the app.
+  failed`, a command that no longer exists. Such a job would fail. The rule's allow-list, and
+  its fixture that describes the job of `queue.yml`, can go with the app.
 - To bring one of the three back, revert its part of this ADR's pull request, under a new ADR.
 
 ## Alternatives considered
