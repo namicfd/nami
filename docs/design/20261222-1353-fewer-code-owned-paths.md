@@ -11,7 +11,8 @@
   ADR-0032, ADR-20261129-1827, ADR-20261203-0900, ADR-20261203-0937, ADR-20261204-1031,
   ADR-20261204-1907, ADR-20261204-1926, ADR-20261205-1627, ADR-20261205-1700, ADR-20261205-1758,
   ADR-20261206-1451, ADR-20261206-1902, ADR-20261207-0532, ADR-20261212-1616, ADR-20261215-1734,
-  ADR-20261215-2115, ADR-20261217-0001, ADR-20261217-0159 and ADR-20261217-1032
+  ADR-20261215-2115, ADR-20261217-0001, ADR-20261217-0002, ADR-20261217-0159 and
+  ADR-20261217-1032
 - Summary: The code owner approves policy, CI, agent configuration, manifests and pins, references,
   stored expectations, the expect budget, the trust rule, the token crate and the ratchet's own
   code. The rest of `xtask/`, `task-model/`, `lints/`, `bazel/`, the `justfile` and the root Bazel
@@ -62,6 +63,8 @@ narrows the label `changes-tests`, which another pull request does.
    - ADR-20261203-0900 (point 1), ADR-20261203-0937 (the test `xtask/tests/workflow_runners.rs`),
      ADR-20261204-1926 (CODEOWNERS), ADR-20261205-1700 (point 3) and ADR-20261217-0001 (points 3
      and 5: `xtask/src/determinism.rs`): `xtask/`;
+   - ADR-20261217-0002 (point 4): that a name added to the lints' skip list, `SKIPPED` in
+     `xtask/src/dylint.rs`, needs the code owner;
    - ADR-20261204-1031 (points 3 and 4), ADR-20261204-1907, ADR-20261212-1616 (Decision, point 3),
      ADR-20261205-1627 (point 1), ADR-20261205-1758 (points 1 to 5) and ADR-20261206-1902 (points 1
      and 2): `bazel/`, `.bazelrc` and the build files that `build-file-form` exempts;
@@ -106,6 +109,7 @@ narrows the label `changes-tests`, which another pull request does.
   - `xtask/src/issue.rs`, which applies the trust rule of `xtask/src/issue/trust.rs`; that file
     keeps its owner;
   - the `CODEOWNERS` parser in `xtask/src/pull_request.rs`, which the ratchet uses too;
+  - the list of packages that the dylint lints skip, `SKIPPED` in `xtask/src/dylint.rs`;
   - the gate's scripts in `bazel/`, and the Bazel build files that may switch a test off.
 - **Code that runs on the maintainer's machine can merge without them.** The committed hooks, `just`
   and `bazel/*.sh` run `xtask/`, the `justfile` and `bazel/`. The sandbox and the tripwire of
