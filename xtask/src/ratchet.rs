@@ -750,15 +750,7 @@ impl Verdict {
             lines.extend([String::new(), "Outside the rule paths:".to_owned(), String::new()]);
             lines.extend(self.outside.iter().map(|path| format!("- `{path}`")));
         }
-        let mut block = |title: &str, held: Vec<String>| {
-            if !held.is_empty() {
-                let opening = if title.is_empty() { None } else { Some(title.to_owned()) };
-                lines.extend(opening.into_iter().flat_map(|text| [String::new(), text]));
-                lines.extend([String::new(), "```".to_owned()]);
-                lines.extend(held);
-                lines.push("```".to_owned());
-            }
-        };
+        let mut block = |title: &str, held: Vec<String>| lines.extend(fenced(title, held));
         let printed = |findings: &[Finding]| findings.iter().map(ToString::to_string).collect();
         block("Cuts that the policy ADR lists, and the ratchet finds:", self.cuts.clone());
         block("The findings behind them:", printed(&self.listed));
@@ -767,7 +759,7 @@ impl Verdict {
              line in a `ratchet-cuts` block of its policy ADR (ADR-20261222-1448):",
             self.unlisted.clone(),
         );
-        block("", printed(&self.findings));
+        block("Findings:", printed(&self.findings));
         lines.extend([String::new(), self.line()]);
         lines.join("\n") + "\n"
     }
@@ -1426,6 +1418,18 @@ pub fn settled(base: &Path, tools: &Tools<'_>, mut verdict: Verdict) -> Result<V
     }
     verdict.unproven_after.clear();
     Ok(verdict)
+}
+
+/// The lines `held` as a Markdown code block under `title`; nothing if there are none.
+fn fenced(title: &str, held: Vec<String>) -> Vec<String> {
+    assert!(!title.is_empty(), "a block has a title");
+    if held.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![String::new(), title.to_owned(), String::new(), "```".to_owned()];
+    lines.extend(held);
+    lines.push("```".to_owned());
+    lines
 }
 
 /// `verdict` as a pull request's run reports it: what only a review or an approval can settle is

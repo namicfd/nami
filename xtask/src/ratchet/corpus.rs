@@ -810,12 +810,12 @@ fn compare(
         ),
     };
     let is_lost = run.mode == "tree" || fixture.fires;
-    let by = if run.mode == "tree" { " by `tidy --root`" } else { "" };
+    let runner = if run.mode == "tree" { " by `tidy --root`" } else { "" };
     missing
         .into_iter()
         .map(|(rule, line)| {
             let place = format!("{}:{line}", fixture.file);
-            let cut = Cut::of_rule(rule, format!("not reported{by} on {place}"));
+            let cut = Cut::of_rule(rule, format!("not reported{runner} on {place}"));
             Finding::new(&place, check, message(rule, *line)).with_cuts(is_lost.then_some(cut))
         })
         .collect()

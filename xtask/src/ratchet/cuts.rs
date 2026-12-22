@@ -299,7 +299,7 @@ mod tests {
         let open = listed(base.root(), head.root()).unwrap_err();
         assert!(open.starts_with("head: docs/design/0004-open.md: "), "{open}");
         let empty = Scratch::new("cuts-empty");
-        assert_eq!(listed(empty.root(), empty.root()).map(|lines| lines.len()), Ok(0));
+        assert_eq!(listed(empty.root(), empty.root()).map(|cuts| cuts.len()), Ok(0));
     }
 
     // Goal: a cut prints as the line that lists it.
