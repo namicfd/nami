@@ -5,4 +5,579 @@
 //! the answer is a typed array with its coordinates, the precision it came from, and a JSON form
 //! with a hash of its data.
 //!
-//! It holds only this doc until the task of the plan `viewer` that builds it.
+//! The one view so far is the profile along the run's active axis, the one with more than one
+//! cell. [`profile`] maps over the blocks: each gives, for each sample it touches, the partial
+//! sum of its cells there. The combine then sums each sample's partials in the tree's order and
+//! divides by the sample's cells. So the grouping follows the mesh's blocks, never who read them.
+//! A sample of one cell is that cell's value, bit for bit.
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use anyhow::{Context as _, bail};
+use base::index::{CellCount, CellIndex};
+use kernels::reduce::sum_compensated;
+use ndf::blocks::BlockNumber;
+use ndf::index::{Axis, Centring, Moment, ValueType};
+use ndf::names::{DirectoryName, NUMBER_MAX, output_name_holds};
+use ndf::read::{Output, Stored};
+use task_model::json;
+
+use crate::field;
+
+/// The axes, in the order of the mesh's arrays.
+const AXES: [Axis; 3] = [Axis::AlongX, Axis::AlongY, Axis::AlongZ];
+
+/// The FNV-1a 64 offset basis.
+const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
+
+/// The FNV-1a 64 prime.
+const FNV_PRIME: u64 = 0x0100_0000_01B3;
+
+/// A request for a profile: one variable at one time along the run's active axis.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileRequest {
+    /// The run's directory.
+    pub run: PathBuf,
+    /// The output's name.
+    pub output: Box<str>,
+    /// The output time's number.
+    pub number: u32,
+    /// The variable's name.
+    pub variable: Box<str>,
+    /// The samples the view needs, at least 1. A run with fewer cells answers with its cells.
+    pub samples: u32,
+}
+
+/// The answer to a [`ProfileRequest`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Profile {
+    /// The request it answers.
+    pub request: ProfileRequest,
+    /// The simulation's time and steps.
+    pub moment: Moment,
+    /// The run's active axis.
+    pub axis: Axis,
+    /// The type the values were stored in.
+    pub precision: ValueType,
+    /// The samples' bounds along the axis, one more than the samples: sample `s` reaches from
+    /// edge `s` to edge `s + 1`. Samples may differ by one cell in width.
+    pub edges: Box<[f64]>,
+    /// Each sample's average over its cells.
+    pub values: Box<[f64]>,
+}
+
+/// The run's active axis and what the mesh says along it.
+#[derive(Clone, Copy, Debug)]
+struct Line {
+    /// The axis.
+    axis: Axis,
+    /// The mesh's cells along it.
+    cells: CellCount,
+    /// A block's cells along it.
+    block_cells: CellCount,
+    /// The domain's lower bound along it.
+    lower: f64,
+    /// The domain's upper bound along it.
+    upper: f64,
+}
+
+/// How the cells of a line are dealt to samples: whole cells, as evenly as they can be.
+#[derive(Clone, Copy, Debug)]
+struct Sampling {
+    /// The cells.
+    cells: CellCount,
+    /// The samples, from 1 to the count of cells.
+    samples: u32,
+}
+
+/// One block's part of one sample.
+#[derive(Clone, Copy, Debug)]
+struct Partial {
+    /// The sample.
+    sample: u32,
+    /// The sum of the block's cells in it.
+    sum: f64,
+}
+
+/// Answers `request`.
+///
+/// # Errors
+///
+/// When the request names no output time, variable or sample; when the output cannot be read;
+/// when the run has not exactly one active axis, or is refined; when the variable lies on faces;
+/// or when its values are too large to sum.
+pub fn profile(request: &ProfileRequest) -> anyhow::Result<Profile> {
+    let ProfileRequest { run, output: name, number, variable: _, samples } = request;
+    if *samples == 0 {
+        bail!("a profile of 0 samples is empty: ask for at least 1");
+    }
+    if !output_name_holds(name) {
+        bail!("{name:?} is not an output's name: use the name that the run lists");
+    }
+    if *number > NUMBER_MAX {
+        bail!("{number} is not an output time's number: the largest is {NUMBER_MAX}");
+    }
+    let time = DirectoryName { number: *number, suffix: "" }.to_string();
+    let directory = run.join(&**name).join(time);
+    let output = Output::open(&directory)?;
+    let answer = answer(request, &output)
+        .with_context(|| format!("no profile of {}", directory.display()))?;
+    assert_eq!(answer.edges.len(), answer.values.len() + 1, "each sample has two edges");
+    Ok(answer)
+}
+
+/// Answers `request` from its output time, `output`.
+fn answer(request: &ProfileRequest, output: &Output) -> anyhow::Result<Profile> {
+    let description = &output.index.description;
+    let number = field::find(description, &request.variable)?;
+    let position = usize::try_from(number.value()).expect("a u32 fits in usize");
+    let variable = description.variables.get(position).expect("the variable is the output's");
+    if variable.centring != Centring::Centre {
+        bail!(
+            "`{}` lies on faces (`{}`), and a profile averages cells: ask for a variable at the \
+             cells' centres",
+            variable.name,
+            variable.centring.name()
+        );
+    }
+    let line = active_line(output)?;
+    let sampling = Sampling::new(line.cells, request.samples);
+    // The map: each block's partials, in the tree's order, which along one axis is the cells'.
+    let mut partials: Vec<Partial> = Vec::new();
+    let blocks = u32::try_from(output.records.len()).expect("the table counts blocks in u32");
+    for block in 0..blocks {
+        let values = widened(output.values(BlockNumber::new(block), number)?);
+        assert_eq!(values.len(), line.block_cells.to_usize(), "a value per cell of the block");
+        if !sampling.sums_stay_finite(&values) {
+            bail!("`{}` holds values too large to average: ask for every cell", variable.name);
+        }
+        let first = CellIndex::new(block * line.block_cells.value());
+        partials.extend(block_partials(&values, first, sampling));
+    }
+    Ok(Profile {
+        request: request.clone(),
+        moment: output.index.moment,
+        axis: line.axis,
+        precision: variable.value_type,
+        edges: edges(line, sampling),
+        values: combine(&partials, sampling),
+    })
+}
+
+/// The run's active axis, after checking that the blocks of `output` fill it in their order.
+fn active_line(output: &Output) -> anyhow::Result<Line> {
+    let mesh = &output.index.description.mesh;
+    let active: Vec<Axis> = AXES
+        .into_iter()
+        .zip(mesh.cells)
+        .filter(|(_, cells)| *cells > 1)
+        .map(|(axis, _)| axis)
+        .collect();
+    let &[axis] = active.as_slice() else {
+        let names: Vec<&str> = active.iter().map(|axis| axis.name()).collect();
+        bail!(
+            "a profile needs a run with one active axis, and this one has {}: [{}] ({:?} cells)",
+            active.len(),
+            names.join(", "),
+            mesh.cells
+        );
+    };
+    if mesh.levels != 1 {
+        bail!("a profile needs a run with one level, and this one has {}", mesh.levels);
+    }
+    let line = Line {
+        axis,
+        cells: CellCount::new(along(mesh.cells, axis)),
+        block_cells: CellCount::new(along(mesh.block_cells, axis)),
+        lower: along(mesh.lower, axis),
+        upper: along(mesh.upper, axis),
+    };
+    if line.lower >= line.upper {
+        bail!("the domain along {} is empty: {} to {}", axis.name(), line.lower, line.upper);
+    }
+    let block_values = mesh.values(Centring::Centre);
+    let ordered = (0_u32..).zip(&output.records).all(|(block, record)| {
+        let corner = record.key.corner();
+        let moved = corner.iter().filter(|&&coordinate| coordinate != 0).count();
+        let straight = moved == usize::from(block > 0);
+        record.key.level() == 0 && along(corner, axis) == block && straight
+    });
+    let held = u64::from(output.index.table.count) * u64::from(line.block_cells.value());
+    let flat = block_values == u64::from(line.block_cells.value());
+    if !ordered || !flat || held != u64::from(line.cells.value()) {
+        bail!("the blocks do not fill the mesh along {}: write the output again", axis.name());
+    }
+    assert!(line.cells.value() > 1, "an active axis has more than one cell");
+    Ok(line)
+}
+
+/// The value of `values`, one per axis, along `axis`.
+fn along<Value: Copy>(values: [Value; 3], axis: Axis) -> Value {
+    let [along_x, along_y, along_z] = values;
+    match axis {
+        Axis::AlongX => along_x,
+        Axis::AlongY => along_y,
+        Axis::AlongZ => along_z,
+    }
+}
+
+/// The values of `stored` in `f64`, which holds every `f32` exactly.
+fn widened(stored: Stored) -> Box<[f64]> {
+    let count = stored.count();
+    let values: Box<[f64]> = match stored {
+        Stored::F64(values) => values,
+        Stored::F32(values) => values.iter().copied().map(f64::from).collect(),
+    };
+    assert_eq!(u64::try_from(values.len()).ok(), Some(count), "every value is kept");
+    values
+}
+
+impl Sampling {
+    /// The sampling of `cells` that gives `samples` samples, or one per cell if there are fewer
+    /// cells.
+    fn new(cells: CellCount, samples: u32) -> Self {
+        assert!(cells.value() > 0, "a line has cells");
+        assert!(samples > 0, "a profile has samples");
+        Self { cells, samples: samples.min(cells.value()) }
+    }
+
+    /// The first cell of `sample`, or the count of cells for the sample past the last.
+    fn start(self, sample: u32) -> u32 {
+        assert!(sample <= self.samples, "sample {sample} is at most one past the last");
+        let scaled = u64::from(sample) * u64::from(self.cells.value());
+        let start = u32::try_from(scaled.div_euclid(u64::from(self.samples)));
+        let first = start.expect("a sample starts inside the cells");
+        assert!(first <= self.cells.value(), "a sample starts inside the cells");
+        first
+    }
+
+    /// The sample that holds `cell`: the last that starts at or before it.
+    fn sample_of(self, cell: CellIndex) -> u32 {
+        assert!(self.cells.contains(cell), "{cell:?} is one of the line's cells");
+        let scaled = (u64::from(cell.value()) + 1) * u64::from(self.samples);
+        let next = scaled.div_ceil(u64::from(self.cells.value()));
+        let sample = u32::try_from(next - 1).expect("a sample's number fits in u32");
+        assert!(self.start(sample) <= cell.value(), "the sample starts at or before the cell");
+        assert!(cell.value() < self.start(sample + 1), "the next sample starts after the cell");
+        sample
+    }
+
+    /// Whether every sum of values as large as those of `values` over a sample's cells is
+    /// finite. A sample of one cell is not summed.
+    fn sums_stay_finite(self, values: &[f64]) -> bool {
+        assert!(!values.is_empty(), "a block holds values");
+        // Half of the largest finite value leaves room for the sum's rounding.
+        let limit = f64::MAX / 2.0 / f64::from(self.cells.value());
+        assert!(limit > 0.0, "a u32 count leaves a positive limit");
+        self.samples == self.cells.value() || values.iter().all(|value| value.abs() <= limit)
+    }
+}
+
+/// The partials of a block whose first cell is `first` and whose cells hold `values`: one per
+/// sample it touches, in order.
+fn block_partials(values: &[f64], first: CellIndex, sampling: Sampling) -> Vec<Partial> {
+    assert!(!values.is_empty(), "a block holds values");
+    let begin = first.value();
+    let end = begin + CellCount::from_usize(values.len()).value();
+    let touched = sampling.sample_of(first)..=sampling.sample_of(CellIndex::new(end - 1));
+    let mut rest = values;
+    let mut partials = Vec::new();
+    for sample in touched {
+        let from = sampling.start(sample).max(begin);
+        let held = CellCount::new(sampling.start(sample + 1).min(end) - from);
+        let (inside, after) = rest.split_at(held.to_usize());
+        partials.push(Partial { sample, sum: sum(inside) });
+        rest = after;
+    }
+    assert!(rest.is_empty(), "each value is in one sample");
+    partials
+}
+
+/// Each sample's average: its partials, which are in the tree's order, summed and divided by its
+/// cells.
+fn combine(partials: &[Partial], sampling: Sampling) -> Box<[f64]> {
+    let ordered = partials.is_sorted_by_key(|partial| partial.sample);
+    assert!(ordered, "along one axis the tree's order is the samples'");
+    let samples = partials.chunk_by(|before, after| before.sample == after.sample);
+    let averages: Box<[f64]> = samples
+        .zip(0..sampling.samples)
+        .map(|(parts, sample)| {
+            assert!(parts.iter().all(|part| part.sample == sample), "every sample has a partial");
+            let sums: Vec<f64> = parts.iter().map(|part| part.sum).collect();
+            let cells = sampling.start(sample + 1) - sampling.start(sample);
+            assert!(cells > 0, "a sample holds a cell");
+            sum(&sums) / f64::from(cells)
+        })
+        .collect();
+    assert_eq!(CellCount::from_usize(averages.len()).value(), sampling.samples, "every sample");
+    averages
+}
+
+/// The compensated sum of `values`; of one value, the value itself, which keeps the sign of a
+/// zero.
+fn sum(values: &[f64]) -> f64 {
+    assert!(!values.is_empty(), "a sum is of at least one value");
+    let total = if let &[only] = values { only } else { sum_compensated(values) };
+    assert!(total.is_finite(), "a sum is finite");
+    total
+}
+
+/// The bounds of each sample along the axis, from the domain's lower bound to its upper one.
+fn edges(line: Line, sampling: Sampling) -> Box<[f64]> {
+    let Line { axis: _, cells, block_cells: _, lower, upper } = line;
+    assert!(lower < upper, "the domain has a width");
+    let edges: Box<[f64]> = (0..=sampling.samples)
+        .map(|sample| {
+            let cell = sampling.start(sample);
+            if cell == cells.value() {
+                upper
+            } else {
+                lower + (upper - lower) * (f64::from(cell) / f64::from(cells.value()))
+            }
+        })
+        .collect();
+    assert_eq!(edges.last().map(|edge| edge.to_bits()), Some(upper.to_bits()), "the upper bound");
+    edges
+}
+
+impl Profile {
+    /// The answer as one JSON object, its floats in the shortest form that reads back to the
+    /// same bits, with [`Profile::hash`].
+    #[must_use]
+    pub fn json(&self) -> String {
+        let ProfileRequest { run, output, number, variable, samples } = &self.request;
+        assert_eq!(self.edges.len(), self.values.len() + 1, "each sample has two edges");
+        let text = format!(
+            "{{\"run\": {}, \"output\": {}, \"number\": {number}, \"variable\": {}, \
+             \"samples\": {samples}, \"time\": {:e}, \"steps\": {}, \"axis\": {}, \
+             \"precision\": {}, \"edges\": {}, \"values\": {}, \"hash\": {}}}",
+            json::quote(&run.to_string_lossy()),
+            json::quote(output),
+            json::quote(variable),
+            self.moment.time,
+            self.moment.steps,
+            json::quote(self.axis.name()),
+            json::quote(self.precision.name()),
+            json_array(&self.edges),
+            json_array(&self.values),
+            json::quote(&self.hash()),
+        );
+        assert!(!text.contains('\n'), "an answer is one line");
+        text
+    }
+
+    /// `fnv1a64:` and the FNV-1a 64 hash, in hexadecimal, of the edges and then the values, each
+    /// as the eight little-endian bytes of its `f64`.
+    #[must_use]
+    pub fn hash(&self) -> String {
+        assert!(!self.values.is_empty(), "an answer holds values");
+        let mut hash = FNV_OFFSET;
+        for value in self.edges.iter().chain(&self.values) {
+            for byte in value.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
+            }
+        }
+        let text = format!("fnv1a64:{hash:016x}");
+        assert_eq!(text.len(), 24, "the name, a colon and 16 digits");
+        text
+    }
+}
+
+/// `values` as a JSON array.
+fn json_array(values: &[f64]) -> String {
+    assert!(values.iter().all(|value| value.is_finite()), "JSON holds finite numbers");
+    let mut text = String::from("[");
+    for (position, value) in values.iter().enumerate() {
+        let separator = if position == 0 { "" } else { ", " };
+        write!(text, "{separator}{value:e}").expect("a String takes any text");
+    }
+    text.push(']');
+    assert!(text.len() > values.len(), "each value takes text");
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use ndf::write::Values;
+
+    use super::*;
+    use crate::run::support::{Written, scratch, write};
+
+    /// The request for `samples` samples of `density` in the first time of the output `field`.
+    fn request(run: &Path, samples: u32) -> ProfileRequest {
+        ProfileRequest {
+            run: run.to_path_buf(),
+            output: "field".into(),
+            number: 0,
+            variable: "density".into(),
+            samples,
+        }
+    }
+
+    /// The profile at `samples` samples of `values`, written along x in blocks of `block_cells`
+    /// cells.
+    fn profile_of(run: &Path, values: &[f64], block_cells: CellCount, samples: u32) -> Profile {
+        let whole = Written::new(Values::F64(values));
+        write(run, &Written { block_cells: [block_cells.value(), 1, 1], ..whole });
+        profile(&request(run, samples)).expect("the profile can be answered")
+    }
+
+    /// The bits of `values`.
+    fn bits(values: &[f64]) -> Vec<u64> {
+        values.iter().map(|value| value.to_bits()).collect()
+    }
+
+    /// The whole chain of the error that refuses `asked`.
+    fn refusal(asked: &ProfileRequest) -> String {
+        format!("{:#}", profile(asked).expect_err("the request is refused"))
+    }
+
+    // Goal: samples that each lie inside one block are bitwise the same whether the run has one
+    // block, two or four; and a profile of every cell is the stored values, bit for bit, a
+    // negative zero and the extremes included.
+    #[test]
+    fn a_profile_inside_blocks_is_the_same_with_one_block_or_several() {
+        let run = scratch("a_profile_inside_blocks");
+        let mut values: Vec<f64> = (1_u32..=16).map(|cell| 1.0 / f64::from(cell)).collect();
+        let averaged =
+            [16, 8, 4].map(|cells| profile_of(&run.0, &values, CellCount::new(cells), 4));
+        for several in &averaged[1..] {
+            assert_eq!(bits(&several.values), bits(&averaged[0].values), "four cells a sample");
+            assert_eq!(several.hash(), averaged[0].hash(), "the same answer");
+        }
+        values[..3].copy_from_slice(&[-0.0, f64::MAX, f64::from_bits(1)]);
+        for cells in [16, 8, 4, 1] {
+            let every = profile_of(&run.0, &values, CellCount::new(cells), 16);
+            assert_eq!(bits(&every.values), bits(&values), "every cell, blocks of {cells}");
+        }
+    }
+
+    // Goal: a sample across blocks is the tree-order sum of the blocks' partials, not one flat
+    // sum. In one block the compensated sum of these values is 2. In blocks of two cells each
+    // partial loses its 1 to rounding, and the partials 1e16 and -1e16 sum to 0. In blocks of
+    // one cell the partials are the values, whose sum is 2 again.
+    #[test]
+    fn a_sample_across_blocks_sums_the_partials_in_tree_order() {
+        let run = scratch("a_sample_across_blocks");
+        let values = [1.0e16, 1.0, -1.0e16, 1.0];
+        for (block_cells, total) in [(4, 2.0_f64), (2, 0.0), (1, 2.0)] {
+            let answer = profile_of(&run.0, &values, CellCount::new(block_cells), 1);
+            assert_eq!(bits(&answer.values), bits(&[total / 4.0]), "blocks of {block_cells}");
+        }
+        // Blocks of three cells and samples of two: the middle sample has a cell of each block.
+        let ramp = [1.0, 2.0, 3.0, 5.0, 8.0, 13.0];
+        let answer = profile_of(&run.0, &ramp, CellCount::new(3), 3);
+        assert_eq!(bits(&answer.values), bits(&[1.5, 4.0, 10.5]));
+    }
+
+    // Goal: with fewer samples than cells the answer has the samples asked for, each the
+    // average of whole cells, also when the samples do not divide the cells; with more it has
+    // one per cell; and the edges bound each sample's cells.
+    #[test]
+    fn a_profile_at_fewer_samples_than_cells_returns_the_samples_asked_for() {
+        let run = scratch("a_profile_at_fewer_samples");
+        let values = [1.0, 2.0, 6.0, 4.0, 5.0, 9.0, 1.0, 3.0];
+        let uneven = profile_of(&run.0, &values, CellCount::new(4), 3);
+        // The samples start at cells 0, 2 and 5: 8/3 and 16/3 rounded down.
+        assert_eq!(bits(&uneven.values), bits(&[1.5, 5.0, 13.0 / 3.0]));
+        assert_eq!(bits(&uneven.edges), bits(&[0.0, 0.25, 0.625, 1.0]));
+        for samples in 1..=8 {
+            let answer = profile(&request(&run.0, samples)).expect("the profile can be answered");
+            assert_eq!(CellCount::from_usize(answer.values.len()).value(), samples);
+        }
+        let more = profile(&request(&run.0, 800)).expect("the profile can be answered");
+        assert_eq!(bits(&more.values), bits(&values), "one sample per cell");
+        assert!(refusal(&request(&run.0, 0)).contains("0 samples"), "no sample is refused");
+    }
+
+    // Goal: the profile runs along the one axis with more than one cell, whichever it is, with
+    // several blocks along it, and keeps the precision the values were stored in.
+    #[test]
+    fn a_profile_follows_the_runs_active_axis() {
+        let run = scratch("a_profile_follows");
+        let values = [0.1_f32, 0.2, 0.3, 0.4];
+        let whole = Written::new(Values::F32(&values));
+        let cases = [
+            (Axis::AlongX, [4, 1, 1], [2, 1, 1]),
+            (Axis::AlongY, [1, 4, 1], [1, 2, 1]),
+            (Axis::AlongZ, [1, 1, 4], [1, 1, 2]),
+        ];
+        for (axis, cells, block_cells) in cases {
+            write(&run.0, &Written { cells, block_cells, ..whole });
+            let answer = profile(&request(&run.0, 4)).expect("the profile can be answered");
+            assert_eq!(answer.axis, axis);
+            assert_eq!(answer.precision, ValueType::F32);
+            assert_eq!(bits(&answer.values), bits(&values.map(f64::from)), "along {axis:?}");
+        }
+    }
+
+    // Goal: a run with two or three active axes is refused, and the message names them; so is a
+    // run with none.
+    #[test]
+    fn a_run_with_more_than_one_active_axis_is_refused() {
+        let run = scratch("a_run_with_more");
+        let values = [1.0; 8];
+        let cases = [([4, 2, 1], "2: [x, y]"), ([4, 1, 2], "2: [x, z]"), ([2, 2, 2], "[x, y, z]")];
+        for (cells, named) in cases {
+            let whole = Written::new(Values::F64(&values));
+            write(&run.0, &Written { cells, block_cells: cells, ..whole });
+            let message = refusal(&request(&run.0, 4));
+            assert!(message.contains(named), "{named} are named: {message}");
+        }
+        write(&run.0, &Written::new(Values::F64(&[1.0])));
+        assert!(refusal(&request(&run.0, 4)).contains("this one has 0"), "one cell is no line");
+    }
+
+    // Goal: an answer's JSON parses, holds the request, the coordinates and the values in full
+    // precision, and ends in the FNV-1a 64 hash of its data, whose expected value was computed
+    // independently (Python, over the little-endian bytes of the edges and the values). Other
+    // data has another hash.
+    #[test]
+    fn an_answer_writes_json_with_a_hash_of_its_values() {
+        let run = scratch("an_answer_writes_json");
+        let answer = profile_of(&run.0, &[0.1, -2.5], CellCount::new(1), 2);
+        let written = json::parse(&answer.json()).expect("the answer is JSON");
+        let number = |text: &str| json::Value::Number(text.to_owned());
+        let array = |texts: [&str; 2]| json::Value::Array(texts.map(number).to_vec());
+        assert_eq!(written.get("values"), Some(&array(["1e-1", "-2.5e0"])));
+        let edges = json::Value::Array(["0e0", "5e-1", "1e0"].map(number).to_vec());
+        assert_eq!(written.get("edges"), Some(&edges));
+        assert_eq!(written.get("samples"), Some(&number("2")));
+        let text = |key: &str| written.get(key).and_then(json::Value::as_str);
+        assert_eq!(text("run"), run.0.to_str());
+        assert_eq!(text("output"), Some("field"));
+        assert_eq!(text("variable"), Some("density"));
+        assert_eq!(text("axis"), Some("x"));
+        assert_eq!(text("precision"), Some("f64"));
+        assert_eq!(text("hash"), Some("fnv1a64:ac7d5acd2e441510"));
+        let other = profile_of(&run.0, &[0.1, 2.5], CellCount::new(1), 2);
+        assert_ne!(other.hash(), answer.hash(), "the sign of a value changes the hash");
+    }
+
+    // Goal: what a request may get wrong is an error, not a panic: an output's name that is a
+    // path, a number past six digits, an output time that is not there, a missing variable, a
+    // variable on faces, and values whose sum would overflow.
+    #[test]
+    fn a_request_that_cannot_be_answered_is_an_error() {
+        let run = scratch("a_request_that_cannot");
+        let whole = Written::new(Values::F64(&[f64::MAX, f64::MAX]));
+        write(&run.0, &whole);
+        let asked = request(&run.0, 1);
+        assert!(refusal(&asked).contains("too large to average"), "the sum would overflow");
+        let path = ProfileRequest { output: "../field".into(), ..asked.clone() };
+        assert!(refusal(&path).contains("not an output's name"), "a path is no name");
+        let late = ProfileRequest { number: 1_000_000, ..asked.clone() };
+        assert!(refusal(&late).contains("the largest is 999999"), "seven digits");
+        let absent = ProfileRequest { number: 7, ..asked.clone() };
+        assert!(refusal(&absent).contains("000007.ndf"), "the path is named");
+        let missing = ProfileRequest { variable: "pressure".into(), ..asked.clone() };
+        assert!(refusal(&missing).contains("`pressure` is unavailable"), "the field is named");
+        let centring = Centring::Face(Axis::AlongX);
+        let cells = [1, 1, 1];
+        write(&run.0, &Written { centring, cells, block_cells: cells, ..whole });
+        assert!(refusal(&asked).contains("lies on faces (`face_x`)"), "the centring is named");
+    }
+}
