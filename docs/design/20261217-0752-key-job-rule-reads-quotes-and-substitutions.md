@@ -8,7 +8,9 @@
   token step may hold no backtick. So ADR-20261204-1039, points 1 and 3, no longer give a
   quoted first word (`"trap"`) as an example of a form the rule misreads, and point 3 and the
   Enforcement no longer name #397. The issue's proposal of a workflow linter such as zizmor is
-  dropped on purpose. The forms still missed are listed in the rule's detail.
+  dropped on purpose. The forms known to be missed are listed in the rule's detail, and a
+  further contrived nesting of quotes and expansions that the reader misses is an accepted
+  known limit (point 5).
 
 ## Context
 
@@ -32,8 +34,10 @@ outside quotes, and a quote that one line opens and the next line closes.
    continuations and comments, across the whole script rather than line by line. A `#` starts
    a comment only where bash starts one, so a `#` inside a parameter expansion `${..}`, as in
    `${x:-a #}`, is part of the word. The first word of a command is read without its quotes
-   and backslashes. A script whose reading is in doubt, one that leaves a quote or `${..}`
-   open or that has a `'` inside a `${..}` within double quotes, is reported.
+   and backslashes. A script that leaves a quote or `${..}` open is reported, and so is one
+   with a `'` inside a `${..}` within double quotes, also where those double quotes open
+   inside another `${..}`, as in `${x:-"${y:-'a}"}`. A `$(..)` inside double quotes starts
+   unquoted, so a `'` in `"$(echo ${x:-'a'})"` opens a quote as usual.
 5. Inside `${{ }}`, white space around a `.` is dropped.
 
 Backtick substitutions were the one form whose reading kept growing: inside backticks a
@@ -66,6 +70,14 @@ tool or crate is ADR-0001's call, and the text rules now cover the forms the iss
    review under CODEOWNERS on `.github/` and by the other items of ADR-0023's Enforcement
    list, and issue #397 tracks the text forms" without ", and issue #397 tracks the text
    forms". The rest stands.
+5. **The limit of the token step's reader.** The rule guards against honest mistakes, not
+   against a script written to evade it. After the fix round that added this point, a further
+   contrived nesting of quotes and expansions that the reader misses, also one that the
+   line-by-line reader before it reported, is an accepted known limit. A review lists such a
+   case as a suggestion, not as blocking. This does not cover a miss in a form that a workflow
+   author would plausibly write: that still blocks. The source is the code owner's ruling on
+   PR #988, points 2 and 3
+   (<https://github.com/namicfd/nami/pull/988#issuecomment-7949893748>).
 
 ## Enforcement
 
@@ -87,30 +99,35 @@ forms, and the existing tests and fixtures of `workflow-key-job` still pass unch
 - A token step with a backtick is reported, wherever the backtick is. No workflow on `main`
   has one.
 - In the token step, the old line-by-line reader checked a `trap` or `export` after every
-  separator on a line. The new trap and export check reads the whole script as bash does, and
-  where it cannot be sure of bash's reading it reports the script instead: one that leaves a
-  quote or `${..}` open, and one with a `'` inside a `${..}` within double quotes, which bash
-  pairs after `#`, `%` or `/`, and whose reading after `:-`, `:=`, `:+` or `:?` the reader
-  does not rely on.
+  separator on a line. The new trap and export check reads the whole script, following bash's
+  quotes, escapes, comments and line continuations. It does not rely on its reading of two
+  kinds of script, and reports them instead: one that leaves a quote or `${..}` open, and one
+  with a `'` inside a `${..}` within double quotes, which bash pairs after `#`, `%` or `/`,
+  and whose reading after `:-`, `:=`, `:+` or `:?` the reader does not rely on.
   It does not read a `trap` or `export` whose first word is built from an expansion, as in
   `$()${x:-}\` followed by `trap ..` on the next line; there the program allow-list reports
-  the step. It no longer reports a `trap` or `export` that bash never runs as a command: one
-  in a comment that starts in the middle of a line, as in `a # ; export X`; one after an
-  escaped separator, as in `a \; export X`; one that a line continuation joins to the command
-  before it, as part of a word (`a\` followed by `export X`, which bash reads as `aexport`) or
-  as an argument; and one inside a quote that a line opens and a later line closes.
-- For the reads of the PR's head, the rule reads no fewer of the reads it reported before. It
-  stops reporting only text that was never a read. One example is `github.actor == 'github'`
-  after a `''`, which the old one-quote reading put outside the literal. Another is text that
-  only became a head's name once the white space after an unclosed `[` was dropped.
+  the step. By design it no longer reports a `trap` or `export` that bash never runs as a
+  command: one in a comment that starts in the middle of a line, as in `a # ; export X`; one
+  after an escaped separator, as in `a \; export X`; one that a line continuation joins to
+  the command before it, as part of a word (`a\` followed by `export X`, which bash reads as
+  `aexport`) or as an argument; and one inside a quote that a line opens and a later line
+  closes.
+- This is no proof that the token step's reader reports every `trap` or `export` that the old
+  one did. A contrived nesting of quotes and expansions may still hide one, which point 5
+  accepts.
+- For the reads of the PR's head, which the token step's reader and point 5 do not touch, the
+  rule reads no fewer of the reads it reported before. It stops reporting only text that was
+  never a read. One example is `github.actor == 'github'` after a `''`, which the old
+  one-quote reading put outside the literal. Another is text that only became a head's name
+  once the white space after an unclosed `[` was dropped.
 - A `''` inside a single-quoted YAML scalar is now read as two quotes, so
   `'${{ x == ''github'' }}'` is reported, though `github` there is text. The rule's detail
   says so. This false report is stricter than the rule, and no workflow on `main` has one.
-- The known limits that remain are in the rule's detail. One is a word after a leading
-  `$( )`, as in `$(echo) cargo run`, which is read as an argument, not a program. Another is a
-  first word built from an expansion, as in `$a trap ..` or `${x:- export X}`: the trap and
-  export check does not read it as a `trap` or `export`, but the word is no allowed program,
-  so the step is still reported.
+- The known limits that remain are in the rule's detail. One is point 5's. Another is a word
+  after a leading `$( )`, as in `$(echo) cargo run`, which is read as an argument, not a
+  program. A third is a first word built from an expansion, as in `$a trap ..` or
+  `${x:- export X}`: the trap and export check does not read it as a `trap` or `export`, but
+  the word is no allowed program, so the step is still reported.
 
 ## Alternatives considered
 
@@ -128,4 +145,4 @@ forms, and the existing tests and fixtures of `workflow-key-job` still pass unch
 
 - Issue #397 and its comment: the text forms, filed from the CI review of #356.
 - The pull request that fixes #397, PR #988: the checks, their tests, the rule's detail, and
-  the maintainer's rulings on zizmor and on backticks.
+  the maintainer's rulings on zizmor, on backticks and on the limit of point 5.
