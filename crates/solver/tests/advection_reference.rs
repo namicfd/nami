@@ -150,7 +150,8 @@ const END_TIME: f64 = 1.0;
 ///
 /// A budget far above that would be no safer and is slow: each pool gets a slot for every block
 /// its share holds, and every stage walks all the slots, taken or not. With 1 MiB, a run of
-/// N = 32 had about 960 slots per pool and spent most of its time walking empty ones.
+/// N = 32 had about 910 (PLM) to 960 (donor cell) slots per pool, and spent most of its time
+/// walking empty ones.
 const BUDGET_BYTES: u32 = 1 << 14;
 
 /// Linear advection whose initial averages along the active axis come from a check.
