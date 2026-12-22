@@ -76,23 +76,21 @@ fn placed(edge: ResizeEdge) -> Div {
 mod tests {
     use gpui::{Decorations, Modifiers, TestAppContext, Tiling, VisualTestContext, point, px};
 
-    use crate::app::State;
     use crate::window::open;
 
     // Goal: where the desktop draws no frame, the bar has a button at its right end that closes
-    // the window, and the frame takes no room from the scene; where the desktop draws one, the
-    // app adds no button. Method: click at the bar's right end, short of the corner that resizes,
-    // in a window of gpui's test platform under each kind of decorations.
+    // the window; where the desktop draws one, the app adds no button. Method: click at the bar's
+    // right end, short of the corner that resizes, in a window of gpui's test platform under each
+    // kind of decorations. That platform records neither a move nor a resize, so those are not
+    // tested.
     #[test]
     fn the_app_draws_a_close_button_only_without_a_desktop_frame() {
         let client = Decorations::Client { tiling: Tiling::default() };
         for (decorations, open_after) in [(Decorations::Server, 1), (client, 0)] {
-            let mut context = TestAppContext::single();
+            let context = TestAppContext::single();
             let window = context.update(|app| open(&[], app)).expect("the window opens");
             context.simulate_window_decorations_change(window.into(), decorations);
             context.run_until_parked();
-            let state = window.update(&mut context, |view, _, _| view.state());
-            assert_eq!(state.expect("it is open"), State::initial(), "{decorations:?}");
             let mut clicked = VisualTestContext::from_window(window.into(), &context);
             clicked.simulate_click(point(px(620.0), px(14.0)), Modifiers::default());
             context.run_until_parked();
