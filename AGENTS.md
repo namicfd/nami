@@ -356,7 +356,8 @@ The authoritative list is `.github/CODEOWNERS`.
     2. Iterate with the local review until it has no blocking findings: run `/review-pr <n>` in
        your own session, fix, commit, and re-review (ADR-20261222-1459). Its reviewers are
        fresh subagents: send them the skill's fixed prompt, which names the diff and the goal,
-       and nothing of your own reasoning. You may drop a finding that the tree shows to be
+       and nothing of your own reasoning. They judge by the rules of the PR's base commit, not
+       by those that the PR itself changes. You may drop a finding that the tree shows to be
        wrong, but one that the next round's reviewer upholds blocks until you fix it or a code
        owner decides. The review opens no threads on GitHub. Each round after the first
        reviews only the change since the previous one (ADR-20261217-1057).
@@ -373,7 +374,7 @@ The authoritative list is `.github/CODEOWNERS`.
 
     Every PR needs that approval or a code owner's to merge, because `main`'s ruleset asks for
     an approval of the last push. In both reviews, wording and comment history never block; a
-    wrong claim about behaviour, a safeguard or a number does.
+    wrong claim about behaviour, a safeguard or a number does, and an unsupported one can.
     - Fix each finding, or reply on the thread with why it is wrong. **Push a round's fixes as
       one push, while the PR stays ready** (ADR-20261204-0724): commit them all, then push
       once, with no second claims check. That is one `ci` run and one CI review. Never

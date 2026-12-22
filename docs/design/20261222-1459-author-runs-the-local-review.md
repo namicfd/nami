@@ -19,7 +19,9 @@
   reasoning. No thread is opened on GitHub, and the author marks the PR ready itself. A finding
   that a second reviewer upholds blocks until it is fixed or a code owner decides. The claims
   check runs once per PR. Wording and comment-history findings never block, locally or in CI;
-  a wrong claim still does. The CI review stays full and takes no local result as evidence.
+  a wrong claim still does, and an unsupported one still can. The local reviewers take their
+  rules from the PR's base commit. The CI review stays full and takes no local result as
+  evidence.
 
 ## Context
 
@@ -56,6 +58,12 @@ review path. This PR writes that ruling down, and the code owner's approval of i
      author's text, and a claim to check.
    - Their definitions tell them to disregard a prompt that argues for the change, and to say
      so in their report.
+   - **They judge by the rules of the PR's base commit,** so that a PR cannot change the rules of
+     its own review. The author saves `ci.md` and the reviewers' definitions as they are there,
+     and the prompt names those copies. When the PR changes a reviewer's definition, that
+     reviewer runs as a general-purpose subagent, which does not load the PR's. When the PR
+     changes the skill, the author follows the base commit's. AGENTS.md, the style guide and
+     the ADRs are read in the PR's tree, as in CI.
 3. **No review and no thread is posted on GitHub.** Each round's findings are appended to a file
    under the worktree's gitignored `target/`, word for word and under the head that was
    reviewed, before the author judges them. No section is changed later, so a dropped finding
@@ -75,8 +83,7 @@ review path. This PR writes that ruling down, and the code owner's approval of i
    fixes to a ready PR is still one push, now without a claims check.
 6. **Wording and comment history never block,** in the local review or in CI. They are
    suggestions.
-   - **Wording:** the text is true, and the reviewer would only say it better, more briefly or
-     more fully.
+   - **Wording:** the text is true, and only its phrasing could be better.
    - **Comment history:** a comment names a review round, an issue or pull request number, or an
      earlier version ("used to", "no longer"). This changes no check: tidy's `comment-history`
      still rejects `#<n>` and `round <n>` in Rust line and doc comments. Only what tidy does not
@@ -85,9 +92,12 @@ review path. This PR writes that ruling down, and the code owner's approval of i
    - **A wrong claim is neither, and blocks as before:** the text says something about
      behaviour, a safeguard, a number, a file, a command or a decision, and the tree, git
      history, the mathematics, a cited source or a tool's documented behaviour says
-     otherwise. The reviewer quotes the sentence and what contradicts it. If nothing
-     contradicts it, it is wording. A comment's history and its claim are judged apart: "no
-     longer called" on a function that is called is a wrong claim.
+     otherwise. The reviewer quotes the sentence and what contradicts it. A comment's history
+     and its claim are judged apart: "no longer called" on a function that is called is a
+     wrong claim.
+   - **An unsupported claim is not wording either, and can block as before:** nothing that the
+     reviewer finds contradicts it, but nothing supports it. It blocks when a careful
+     maintainer would not merge without the support.
    - **Also not wording:** a loosened safeguard that the policy ADR or `Rule changes` leaves
      out, a reason that a rule asks for and that is missing or does not hold, and an
      instruction to agents that would make them do the wrong thing.
@@ -139,9 +149,6 @@ review path. This PR writes that ruling down, and the code owner's approval of i
   them, or by a filed issue (ADR-20261129-1954, point 3). It never resolves the reviewer app's
   threads (ADR-20261129-2029).
 - **Known gaps:**
-  - The local reviewers use the reviewers' definitions and the `ci.md` of the PR's own tree, so
-    a PR that weakens a reviewer's rules is reviewed locally by the weakened ones. The CI review
-    uses `main`'s.
   - The description is the author's text and may argue for the change. The CI review reads it
     too, and both treat it as claims to check.
   - Nothing checks that the local review or the claims check ran, as before
@@ -163,6 +170,10 @@ review path. This PR writes that ruling down, and the code owner's approval of i
 - **Let the author overrule a finding that a second reviewer upheld,** and only report it. That
   would end every loop, but on `main` such a finding blocked the merge, and the code owner is
   the one to settle it.
+- **Let the local reviewers use the rules in the PR's own tree.** Simpler, but a PR that weakens
+  a reviewer's rules would then be reviewed by the weakened ones.
+- **Count a claim that nothing contradicts as wording.** An unsupported number, or an
+  unsupported claim about a safeguard, could then never block.
 - **List dropped findings in the PR's description.** The CI review would read the author's case
   against a finding before forming its own.
 - **Stop reporting wording at all.** As suggestions they cost nothing, and the cheap ones are
