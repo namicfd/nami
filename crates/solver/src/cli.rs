@@ -80,6 +80,7 @@ use std::process::ExitCode;
 use base::index::{CellCount, CellIndex};
 use base::rows::{AxisExtent, RowPosition, VariableIndex};
 use kernels::advection::Advection;
+use kernels::burgers::Burgers;
 use mesh::block::Block;
 use ndf::blocks::{BlockNumber, Key as BlockKey};
 use ndf::error::Error as NdfError;
@@ -221,6 +222,10 @@ pub trait VariableNames: Variables + Named {
 }
 
 impl VariableNames for Advection {
+    const NAMES: &'static [&'static str] = &["u"];
+}
+
+impl VariableNames for Burgers {
     const NAMES: &'static [&'static str] = &["u"];
 }
 

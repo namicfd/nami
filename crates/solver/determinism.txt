@@ -13,3 +13,6 @@ advection-plm-van-leer-pulse-z fnv1a64:748b910e65bc5fbe
 advection-plm-mc-smooth-x fnv1a64:aa687cab63d2a7c7
 advection-ssp-rk-two-pulse-y fnv1a64:44b3004dc63fec57
 advection-ssp-rk-three-smooth-z fnv1a64:e1a4b051aa80696b
+burgers-smooth-x fnv1a64:d323737989d96293
+burgers-exact-transonic-x fnv1a64:c64d99aed059ce42
+burgers-hlle-transonic-x fnv1a64:2e6784cfbd8f5642
