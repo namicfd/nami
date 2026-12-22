@@ -63,15 +63,27 @@ struct IndirectionException {
 }
 
 /// The exceptions to `kernel-indirection`. A new row needs a policy ADR that amends
-/// ADR-20261204-1111. A row whose count no longer matches is reported, so a fix that removes an
-/// indirection also corrects or removes its row.
-const INDIRECTION_EXCEPTIONS: [IndirectionException; 1] = [IndirectionException {
-    path: "apps/taskui/src/headless.rs",
-    function: "text_system",
-    variants: &["target_os = \"linux\"", "not(target_os = \"linux\")"],
-    reason: "gpui's headless platform takes its text system as `Arc<dyn PlatformTextSystem>`, \
-             and `gpui_platform::current_platform(..).text_system()` returns one",
-}];
+/// ADR-20261204-1111, as ADR-20261222-0904 does for the viewer's row. A row whose variants no
+/// longer match the file is reported, so a fix that removes an indirection also corrects or
+/// removes its row.
+const INDIRECTION_EXCEPTIONS: [IndirectionException; 2] = [
+    IndirectionException {
+        path: "apps/taskui/src/headless.rs",
+        function: "text_system",
+        variants: &["target_os = \"linux\"", "not(target_os = \"linux\")"],
+        reason: "gpui's headless platform takes its text system as \
+                 `Arc<dyn PlatformTextSystem>`, and \
+                 `gpui_platform::current_platform(..).text_system()` returns one",
+    },
+    IndirectionException {
+        path: "apps/viewer/src/headless.rs",
+        function: "text_system",
+        variants: &["target_os = \"linux\"", "not(target_os = \"linux\")"],
+        reason: "gpui's headless platform takes its text system as \
+                 `Arc<dyn PlatformTextSystem>`, and \
+                 `gpui_platform::current_platform(..).text_system()` returns one",
+    },
+];
 
 /// Largest float literal that is taken for a tolerance, epsilon or floor. A literal in
 /// `(0, MAGIC_TOLERANCE_MAX]` must be a documented constant (`TIGER_STYLE.md`, Floating point).
