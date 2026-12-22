@@ -924,8 +924,9 @@ struct BinaryFile {
 }
 
 /// The binary files that the tree holds on purpose, which `file-kind` allows and `text-bytes`
-/// spares, and nothing else: the branding's PNGs; the apps' golden PNGs, which `profile-view`
-/// compares the rendered views with; and the `blocks` and `data-NNN` files of the `.ndf`
+/// spares, and nothing else: the branding's PNGs; the apps' golden PNGs, which the apps' golden
+/// tests (taskui's, and the viewer's `profile-view`) compare the rendered views with; and the
+/// `blocks` and `data-NNN` files of the `.ndf`
 /// fixtures, which `crates/ndf/tests/fixture.rs` reads (ADR-20261217-0003, points 3 and 5).
 /// A data file is raw values, so it has no signature to check.
 const BINARY_FILES: [BinaryFile; 4] = [
