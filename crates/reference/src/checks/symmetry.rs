@@ -1,8 +1,9 @@
 //! The symmetry and determinism checks, all bitwise (ADR-0007, the symmetry and determinism tier;
-//! ADR-0042, point 4).
+//! ADR-0042, point 4), and translation invariance, the periodic boundary's bitwise check.
 //!
 //! The comparisons are of bits, never of values within a tolerance: a scheme whose answer
-//! depends on the run, the direction or the axis by even one rounding fails.
+//! depends on the run, the direction, the axis or where the data lies on the periodic grid by even
+//! one rounding fails.
 
 use base::index::CellCount;
 
@@ -85,6 +86,58 @@ pub(super) fn rotation<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
     })
 }
 
+/// The problem from its initial data moved by N/2 cells gives the averages moved alike and the
+/// same steps, bitwise, the periodic boundary's check for both systems (`super::boundary_checks`).
+///
+/// A scheme that treats every cell alike on a periodic grid commutes with a cyclic shift of its
+/// data, since every cell's update is the same arithmetic on the same values, and max |ū|, which
+/// sets a Burgers step, does not depend on the order of the cells. A wrong wrap treats the cells
+/// at x = 0 differently, so where the data near x = 0 is not constant, or moves there, the run
+/// whose data crosses x = 0 differs from the one whose data lies there moved by half a period.
+pub(super) fn translation_invariance<C: Contract>(cases: &[Case]) -> Result<(), Failure> {
+    assert!(!cases.is_empty(), "translation invariance runs at least one case");
+    each_run::<C, _>(cases, |case, problem| {
+        let check = Check::TranslationInvariance;
+        let rotation = C::initial(&problem).cells().value().div_euclid(2);
+        assert!(rotation > 0, "half the cells moves the data");
+        let initial_moved = C::initial(&problem).rotated(rotation);
+        let translated = C::translated(&problem, &initial_moved);
+        let forward = run::<C>(&problem, case.end_time(), check, case.label())?;
+        let moved = run::<C>(&translated, case.end_time(), check, case.label())?;
+        let context = C::describe(&problem, case.label());
+        translation_verdict(&forward.averages, &moved.averages, rotation)
+            .map_err(|message| Failure { check, message: format!("{context}: {message}") })?;
+        same_steps(&forward, &moved, check, &context)
+    })
+}
+
+/// The verdict of translation invariance: `moved` is the result of the run whose initial
+/// averages were rotated by `rotation` cells along +x, and must be `result` rotated alike,
+/// bitwise.
+pub(crate) fn translation_verdict(
+    result: &[f64],
+    moved: &[f64],
+    rotation: u32,
+) -> Result<(), String> {
+    assert!(!result.is_empty(), "there must be averages to compare");
+    let cells = CellCount::from_usize(result.len()).value();
+    assert!(rotation < cells, "the rotation {rotation} must be below {cells} cells");
+    if moved.len() != result.len() {
+        return Err(format!("{} averages after the rotation, not {}", moved.len(), result.len()));
+    }
+    let split = result.len() - CellCount::new(rotation).to_usize();
+    let expected = result.iter().skip(split).chain(result.iter().take(split));
+    let differing = (0_u32..)
+        .zip(moved.iter().zip(expected))
+        .find(|(_, (moved_average, average))| moved_average.to_bits() != average.to_bits());
+    if let Some((cell, (moved_average, average))) = differing {
+        return Err(format!(
+            "rotated by {rotation} cells, cell {cell} is {moved_average:e}, not {average:e}",
+        ));
+    }
+    Ok(())
+}
+
 /// The scheme of `run` reported the cells of `problem`: N along its axis, one along each other.
 fn lies_along<C: Contract>(
     run: &Run,
@@ -159,7 +212,13 @@ fn compare(run: &Run, other: &[f64], comparison: Comparison) -> Result<(), Strin
 fn same_steps(run: &Run, other: &Run, check: Check, context: &str) -> Result<(), Failure> {
     assert!(!context.is_empty(), "a failure names its run");
     assert!(
-        matches!(check, Check::Determinism | Check::MirrorSymmetry | Check::Rotation),
+        matches!(
+            check,
+            Check::Determinism
+                | Check::MirrorSymmetry
+                | Check::Rotation
+                | Check::TranslationInvariance
+        ),
         "only a bitwise check compares two runs' steps, not {check}",
     );
     if run.steps == other.steps {

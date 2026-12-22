@@ -65,6 +65,9 @@ pub(crate) enum Defect {
     /// ūᵢ − λ ūᵢ (ūᵢ₊₁ − ūᵢ) where ūᵢ < 0: upwind for `u_t` + u `u_x` = 0, not in flux-difference
     /// form, so its shocks move at the wrong speed and it gains or loses mass (FVM §12.9).
     NonConservative,
+    /// Shares one flux at x = 0, but reads its left state one cell too far, ū_{N−2} for
+    /// ū_{N−1}. It conserves mass, since the flux still telescopes.
+    OffByOneWrap,
 }
 
 /// Chooses the defect of a [`Godunov`] scheme at compile time, since [`BurgersScheme::new`]
@@ -173,6 +176,14 @@ impl Flaw for NonConservative {
     const DEFECT: Defect = Defect::NonConservative;
 }
 
+/// Marks [`Defect::OffByOneWrap`].
+#[derive(Debug)]
+pub(crate) struct OffByOneWrap;
+
+impl Flaw for OffByOneWrap {
+    const DEFECT: Defect = Defect::OffByOneWrap;
+}
+
 /// Godunov's method for Burgers' equation on a periodic row, with the defect `F`.
 #[derive(Debug)]
 pub(crate) struct Godunov<F> {
@@ -210,7 +221,8 @@ impl<F: Flaw> BurgersScheme for Godunov<F> {
             | Defect::CountsTwice
             | Defect::AntiDiffusive
             | Defect::LateAntiDiffusive
-            | Defect::NonConservative => problem.courant(),
+            | Defect::NonConservative
+            | Defect::OffByOneWrap => problem.courant(),
         };
         assert!(courant <= 1.0, "Godunov's method is monotone for ν ≤ 1");
         assert!(averages.len() >= 3, "a periodic row reads three cells per update");
@@ -289,7 +301,8 @@ impl<F: Flaw> Godunov<F> {
             return;
         }
         for face in 0..cells {
-            let left = self.averages[(face + cells - 1).rem_euclid(cells)];
+            let reach = if F::DEFECT == Defect::OffByOneWrap && face == 0 { 2 } else { 1 };
+            let left = self.averages[(face + cells - reach).rem_euclid(cells)];
             let right = self.averages[face];
             self.fluxes[face] = match flux {
                 FaceFlux::Exact => exact_flux(Face { left, right }),

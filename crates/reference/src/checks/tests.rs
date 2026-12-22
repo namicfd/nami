@@ -5,8 +5,8 @@
 //! Each scheme's test runs the M0 row's selection ([`select`]) on the square pulse on
 //! [0.3, 0.45), advanced by t = 0.3 at N = 32, 64 and 128, with both signs of a, and asserts the
 //! exact set of checks that fail. The other tests check the selection, the `ERROR` line, the run
-//! conditions, and that every boundary type has a check of its own; the boundary checks
-//! themselves are proved in `crate::advection`.
+//! conditions, and that every boundary type has a check of its own; advection's boundary checks
+//! themselves are proved in `crate::advection`, and Burgers' below.
 //!
 //! The Burgers tests do the same for Burgers' contract: Godunov's method (`super::godunov`)
 //! passes every check that a monotone donor-cell row selects, and each of its bad variants fails
@@ -29,6 +29,7 @@ use super::{
     run_checks, select,
 };
 use crate::advection::{Profile, Shape, initial};
+use crate::burgers;
 use crate::combinations::TABLE;
 use crate::contract::{
     Axis, Boundary, BurgersProblem, Courant, Initial, Limiter, Method, Properties, SspRungeKutta,
@@ -647,4 +648,56 @@ fn a_monotone_burgers_claim_selects_entropy_decay() {
     let burgers_only =
         |check: &Check| matches!(check, Check::StepRule | Check::EntropyDecay { .. });
     assert!(!advection.iter().any(burgers_only), "and selects no check of Burgers' own");
+}
+
+/// The properties of the table's Burgers row of donor cell with the exact solver: Godunov's
+/// method, whose control is [`Godunov`].
+fn godunov_row_properties() -> Properties {
+    let mut rows = TABLE.iter().filter(|row| {
+        let (properties, combination) = (row.properties, row.combination);
+        let godunov = properties.method == M0_METHOD && combination.riemann_solver == "exact";
+        properties.system == System::Burgers && godunov
+    });
+    let row = rows.next().expect("the table has the Burgers row of Godunov's method");
+    assert!(rows.next().is_none(), "Godunov's method has one Burgers row");
+    row.properties
+}
+
+// Goal: a periodic Burgers row selects boundary checks of Burgers' own, and Godunov's method
+// passes them, so the row's full list, its generic and its boundary checks, runs on a Burgers
+// scheme without reaching a check of linear advection. Method: select the boundary
+// checks of the table's Burgers row of Godunov's method, translation invariance alone, and run
+// them on the Godunov control; then run the row's full list, as `crate::burgers::checks` lists
+// it, on the same control.
+#[test]
+fn a_periodic_burgers_row_selects_translation_invariance_which_godunov_passes() {
+    let properties = godunov_row_properties();
+    assert_eq!(properties.boundaries, [Boundary::Periodic], "the row's boundaries are periodic");
+    let boundary = boundary_checks(&properties);
+    assert_eq!(&*boundary, [Check::TranslationInvariance], "Burgers' periodic boundary check");
+    let passed = run_burgers_checks::<Godunov<godunov::Sound>>(&boundary, &burgers_cases());
+    assert_failed(&passed, &[]);
+    let all = burgers::checks(&properties);
+    let listed: Box<[Check]> = select(&properties).iter().chain(&*boundary).copied().collect();
+    assert_eq!(all, listed, "the full list is the generic checks, then the boundary checks");
+    let full = run_burgers_checks::<Godunov<godunov::Sound>>(&all, &burgers_cases());
+    assert_failed(&full, &[]);
+}
+
+// Goal: a wrong wrap that keeps the mass and errs by a cell fails Burgers' translation
+// invariance, the periodic boundary's check (ADR-0007: each boundary type gets its own
+// reference). Method: Godunov's method with one shared flux at x = 0 whose left state is read
+// from ū_{N−2}, not ū_{N−1}, fails translation invariance as itself, on the first case, and
+// keeps conservation, which therefore cannot catch it.
+#[test]
+fn an_off_by_one_burgers_wrap_fails_translation_invariance() {
+    let check = Check::TranslationInvariance;
+    let cases = burgers_cases();
+    let failure = run_burgers_check::<Godunov<godunov::OffByOneWrap>>(check, &cases)
+        .expect_err("the wrong wrap breaks the translation");
+    assert_eq!(failure.check, check, "it fails translation invariance itself: {failure}");
+    assert!(failure.message.starts_with("smooth, N = 32"), "on the first run: {failure}");
+    let conservation = Check::Conservation { method: M0_METHOD };
+    let kept = run_burgers_check::<Godunov<godunov::OffByOneWrap>>(conservation, &cases);
+    assert_eq!(kept, Ok(()), "the wrong wrap still telescopes, so it conserves");
 }

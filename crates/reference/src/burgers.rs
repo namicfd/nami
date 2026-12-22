@@ -37,8 +37,8 @@
 //!
 //! A scheme reaches the checks through Burgers' contract, [`BurgersScheme`], which they drive
 //! one step at a time to each run's end time as the generic checks do (`crate::checks`). The
-//! generic checks themselves run on [`cases`]: the smooth profile and the three Riemann
-//! problems, at N = 32, 64 and 128.
+//! generic checks and the boundary checks, which [`checks`] lists, run on [`cases`]: the smooth
+//! profile and the three Riemann problems, at N = 32, 64 and 128.
 
 pub(crate) mod exact;
 
@@ -52,7 +52,7 @@ use exact::{Shape, Smooth, States, Wave, Waves, exact_cell_averages};
 
 use crate::checks::contracts::Stepped;
 use crate::checks::invariants::sum_compensated;
-use crate::checks::{Case, Check, run as run_to_end};
+use crate::checks::{Case, Check, boundary_checks, run as run_to_end, select};
 use crate::contract::{
     Axis, BurgersProblem, BurgersScheme, Courant, Initial, Limiter, Method, Properties,
     SspRungeKutta, System,
@@ -325,6 +325,23 @@ pub fn cases() -> Box<[Case]> {
         assert_eq!(cells, RESOLUTIONS, "{} runs at N = 32, 64 and 128", case.label());
     }
     cases
+}
+
+/// Every check of `crate::checks` that `properties` imply for Burgers' equation, on [`cases`].
+///
+/// They are the generic ones ([`select`]) and the checks of each boundary type
+/// ([`boundary_checks`]). The checks against the exact solution are of a type of their own
+/// ([`exact_checks`]).
+#[must_use]
+pub fn checks(properties: &Properties) -> Box<[Check]> {
+    assert_eq!(properties.system, System::Burgers, "the properties are of Burgers' equation");
+    let (generic, boundaries) = (select(properties), boundary_checks(properties));
+    let all: Box<[Check]> = generic.iter().chain(boundaries.iter()).copied().collect();
+    assert_eq!(all.len(), generic.len() + boundaries.len(), "every check is listed");
+    for (position, check) in all.iter().enumerate() {
+        assert!(!all.iter().take(position).any(|earlier| earlier == check), "{check} runs once");
+    }
+    all
 }
 
 /// The Riemann solver of a Burgers row, which picks its measured order-2 ceiling.
