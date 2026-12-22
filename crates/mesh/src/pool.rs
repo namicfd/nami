@@ -8,7 +8,8 @@
 //! Blocks take the slots in order from the first, and no block gives its slot back, so the taken
 //! slots are the first [`Pool::taken`] ones. The walks over the blocks, [`Pool::blocks`] and
 //! [`Pool::blocks_mut`], stop after them: they cost the blocks, not the capacity, so a large
-//! budget does not slow a run of few blocks down.
+//! budget does not slow the stages of a run of few blocks down. It still costs init the time
+//! to allocate and fill every slot.
 //!
 //! New storage is NaN in `dev`, `test` and `release-checked` builds, so that a cell read before
 //! it was written trips the finite-state assertions (`TIGER_STYLE.md`, Ghost cells). In
@@ -232,7 +233,8 @@ impl Pool {
         assert_eq!(index.value(), taken_before.value(), "the first free slot follows the taken");
         slot.geometry = Some(geometry);
         self.taken = BlockCount::new(taken_before.value() + 1);
-        assert!(self.taken() <= capacity, "taking a block takes one free slot");
+        let taken_after = self.taken();
+        assert_eq!(taken_after.value(), index.value() + 1, "the taken slots end at the new one");
         Ok(index)
     }
 
