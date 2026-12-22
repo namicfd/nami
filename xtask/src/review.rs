@@ -100,7 +100,7 @@ const REVIEWER_LOGIN: &str = "NAMI_REVIEWER_LOGIN";
 /// The only base branch whose pull requests are reviewed.
 const MAIN: &str = "main";
 
-/// The paths whose change needs `numerics-verifier` (ADR-0008, the `review-pr` skill):
+/// The paths whose change needs `numerics-verifier` in the CI review (ADR-0008, [`LEAD_PROMPT`]):
 /// numerical code with its references and reference data, and the reference tools.
 const NUMERICAL_PATHS: [&str; 2] = ["crates/", "tools/"];
 
