@@ -205,33 +205,6 @@ pub trait GitHub {
     ///
     /// When GitHub cannot be asked, or there are more than [`LIST_MAX`].
     fn repository_labels(&self) -> Result<Vec<String>, String>;
-
-    /// True while pull request `number` has an entry in the merge queue.
-    ///
-    /// # Errors
-    ///
-    /// When GitHub cannot be asked, or does not have it.
-    fn is_queued(&self, number: u32) -> Result<bool, String>;
-
-    /// True if pull request `number`'s head branch is in this repository, not in a fork; false
-    /// also when its head repository is gone.
-    ///
-    /// # Errors
-    ///
-    /// When GitHub cannot be asked, or does not have it.
-    fn head_is_here(&self, number: u32) -> Result<bool, String>;
-}
-
-/// Whether a pull request, in the shape of GitHub's pulls API, has its head branch in its base
-/// repository. A head repository that GitHub sends as `null`, because it was deleted, is not.
-///
-/// # Errors
-///
-/// When the answer has no base repository's name.
-pub fn head_is_here_from_json(pull: &Value) -> Result<bool, String> {
-    let base = string_at(pull, &["base", "repo", "full_name"])?;
-    let head = string_at(pull, &["head", "repo", "full_name"]).ok();
-    Ok(head.is_some_and(|name| name == base))
 }
 
 /// Reads an issue or pull request in the shape of GitHub's issues API.
@@ -489,7 +462,7 @@ fn comment_id_of(digits: &str) -> Option<u64> {
 /// It is used to recognise `Fixes <owner>/<name>#<n>` as a reference to this repository. If
 /// `origin` points to a fork, the fork's name comes back, and a reference qualified with the
 /// base repository's name is not recognised: `pr-body` then asks for `Fixes #<n>`, and `task
-/// ready` lists a queue-failure issue whose PR closes it only in that form. In CI,
+/// ready` lists an issue whose PR closes it only in that form. In CI,
 /// `actions/checkout` sets `origin` to the repository that the workflow runs in, the base
 /// repository also for a PR from a fork, so CI reads the right name.
 ///
@@ -685,26 +658,9 @@ impl GitHub for GitHubCli {
         let labels = self.list("repos/{owner}/{repo}/labels?per_page=100")?;
         labels.iter().map(|label| string_at(label, &["name"])).collect()
     }
-
-    fn is_queued(&self, number: u32) -> Result<bool, String> {
-        is_queued_from_json(&self.queue_entry(number)?)
-    }
-
-    fn head_is_here(&self, number: u32) -> Result<bool, String> {
-        let path = format!("repos/{{owner}}/{{repo}}/pulls/{number}");
-        head_is_here_from_json(&self.one(&[&path], None)?)
-    }
 }
 
 impl GitHubCli {
-    /// GitHub's GraphQL answer to `pullRequest(number:) { mergeQueueEntry { state } }`.
-    pub(crate) fn queue_entry(&self, number: u32) -> Result<Value, String> {
-        let query = "query($owner: String!, $name: String!, $number: Int!) { \
-                     repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
-                     mergeQueueEntry { state } } } }";
-        self.graphql_on(query, number)
-    }
-
     /// GitHub's GraphQL answer to `query`, whose variables are this repository's `$owner` and
     /// `$name`, and `$number`.
     fn graphql_on(&self, query: &str, number: u32) -> Result<Value, String> {
@@ -726,21 +682,6 @@ impl GitHubCli {
     }
 }
 
-/// Reads whether a pull request has a merge-queue entry from the GraphQL answer to
-/// `pullRequest(number:) { mergeQueueEntry { state } }`.
-///
-/// # Errors
-///
-/// When the answer has no `mergeQueueEntry` field: a missing field is never "not queued".
-pub fn is_queued_from_json(graphql: &Value) -> Result<bool, String> {
-    let path = ["data", "repository", "pullRequest"];
-    let pull = path.iter().try_fold(graphql, |inner, key| inner.get(key));
-    let entry = pull
-        .and_then(|request| request.get("mergeQueueEntry"))
-        .ok_or_else(|| format!("GitHub sent no `{}.mergeQueueEntry`", path.join(".")))?;
-    Ok(*entry != Value::Null)
-}
-
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
@@ -753,26 +694,6 @@ mod tests {
     use crate::json::parse;
     use crate::task::claims;
     use crate::tidy::scratch::Scratch;
-
-    // Goal: a PR's head is here only when its head repository is its base repository; a
-    // fork's head or a deleted one is not, and an answer without a base is an error.
-    #[test]
-    fn heads_are_here_only_in_the_base_repository() {
-        let pull = |head: &str| {
-            let base = r#""base": {"repo": {"full_name": "namicfd/nami"}}"#;
-            parse(&format!(r#"{{{base}, "head": {{"repo": {head}}}}}"#)).unwrap()
-        };
-        assert_eq!(
-            super::head_is_here_from_json(&pull(r#"{"full_name": "namicfd/nami"}"#)),
-            Ok(true)
-        );
-        assert_eq!(
-            super::head_is_here_from_json(&pull(r#"{"full_name": "outsider/nami"}"#)),
-            Ok(false)
-        );
-        assert_eq!(super::head_is_here_from_json(&pull("null")), Ok(false), "a deleted fork");
-        assert!(super::head_is_here_from_json(&parse("{}").unwrap()).is_err(), "no base");
-    }
 
     /// An issue as GitHub's API returns it, with the fields that are not read left out.
     const ISSUE: &str = r#"{"number": 12, "title": "Loop rule misses cycle()",

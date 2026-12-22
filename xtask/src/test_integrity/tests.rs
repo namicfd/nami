@@ -283,14 +283,6 @@ impl GitHub for FakeGitHub {
     fn repository_labels(&self) -> Result<Vec<String>, String> {
         Err("not used".to_owned())
     }
-
-    fn is_queued(&self, _number: u32) -> Result<bool, String> {
-        Err("not used".to_owned())
-    }
-
-    fn head_is_here(&self, _number: u32) -> Result<bool, String> {
-        Err("not used".to_owned())
-    }
 }
 
 /// A test `a` whose body is `body`, in a test module.

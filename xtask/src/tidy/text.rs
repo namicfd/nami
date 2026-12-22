@@ -3137,7 +3137,7 @@ mod tests {
         key_job_reports(text).into_iter().map(|(line, _)| line).collect()
     }
 
-    /// A workflow whose job `key`, on line 3, holds the CI app's key as `queue.yml` does: the
+    /// A workflow whose job `key`, on line 3, holds the CI app's key as the rule asks: the
     /// key's step starts on line 6, and the token's step on line 10.
     fn ci_key_workflow() -> String {
         [
@@ -3654,7 +3654,7 @@ mod tests {
 
     // Goal: the step that mints the CI app's token hands it to nothing else: no program glued
     // after a separator, no redirect, `trap` only to delete the key's file, and `export` only
-    // of the token; the step as `queue.yml` writes it passes.
+    // of the token; the step in the shape that the rule asks for passes.
     #[test]
     fn token_step_hands_the_token_to_nothing_else() {
         let none = Vec::<u32>::new();
