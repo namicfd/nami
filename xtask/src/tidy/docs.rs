@@ -259,6 +259,11 @@ const ABSENT_PATHS: &[AbsentPath] = &[
         reason: "removed (ADR-20261129-1827)",
     },
     AbsentPath {
+        path: "apps/viewer-core/tests",
+        cited_in: CitedIn::Records,
+        reason: "planned snapshots of the core (ADR-20261217-0002, point 5)",
+    },
+    AbsentPath {
         path: "crates/a",
         cited_in: CitedIn::Everywhere,
         reason: "the made-up crate of examples and tests",
@@ -277,6 +282,21 @@ const ABSENT_PATHS: &[AbsentPath] = &[
         path: "crates/gpui",
         cited_in: CitedIn::Records,
         reason: "a crate of gpui's repository",
+    },
+    AbsentPath {
+        path: "crates/new.rs",
+        cited_in: CitedIn::Records,
+        reason: "an untracked file of a scratch repository",
+    },
+    AbsentPath {
+        path: "crates/solver/src/ffi",
+        cited_in: CitedIn::Records,
+        reason: "the made-up module of an example in ADR-0022",
+    },
+    AbsentPath {
+        path: "crates/solver/src/io",
+        cited_in: CitedIn::Records,
+        reason: "the made-up module of an example in ADR-0022",
     },
     AbsentPath {
         path: "docs/CMDLINE.md",
