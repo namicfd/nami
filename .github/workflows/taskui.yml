@@ -3,14 +3,14 @@
 # rest of the workspace; these jobs check the macOS build, the tests and the headless render.
 #
 # On macOS, gpui's headless renderer (Metal) works only on the main thread, and every test runs
-# on a worker thread (ADR-20261201-2115, point 5 and its Evidence). So the tests that render are
-# compiled only off macOS, and each job renders through its app's binary instead, which renders
-# on its main thread and exits non-zero on a failure, a render of one colour, or a capture that
-# is not the window's size in device pixels, which the app's `capture` asserts. That is all a
-# job checks of the render: that the labels are drawn is checked only by the render tests, on
-# Linux. Each job uploads its PNG for a person to look at. taskui's binary renders its fixed
-# board; the viewer's, `viewer render <png>`, the state the app starts in: the view switcher's
-# bar above a scene.
+# on a worker thread (ADR-20261201-2115, point 5 and its Evidence). So the tests that render in
+# their own process are compiled only off macOS, and each job renders through its app's binary
+# instead, which renders on its main thread and exits non-zero on a failure, a render of one
+# colour, or a capture that is not the window's size in device pixels, which the app's `capture`
+# asserts. That is all a job checks of the render: that the labels are drawn is checked only by
+# the render tests, on Linux. Each job uploads its PNG for a person to look at. taskui's binary
+# renders its fixed board; the viewer's, `viewer render <png>`, the state the app starts in: the
+# view switcher's bar above a scene.
 #
 # It runs when something the apps build from changes, through cargo or Bazel, and is not a
 # required check.
