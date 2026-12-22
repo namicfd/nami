@@ -1547,7 +1547,7 @@ struct Call {
 /// The fake pinned trees that a wrapper's options name.
 #[cfg(target_os = "linux")]
 struct Trees {
-    /// The ROOT marker of the fake `@test_tools`.
+    /// The MARKER file of the fake `@test_tools`.
     tools: PathBuf,
     /// Its git.
     git: PathBuf,
@@ -1703,7 +1703,7 @@ fn fake_trees(directory: &Path, bash: &Path) -> Trees {
         write(path, &format!("#!{}\necho fake\n", bash.display()), 0o755);
         path.to_path_buf()
     };
-    let tools = directory.join("test_tools/ROOT");
+    let tools = directory.join("test_tools/MARKER");
     write(&tools, "fake\n", 0o644);
     let git = script(&directory.join("test_tools/root/usr/bin/git"));
     let toolchains = directory.join("rustup_toolchains/ROOT");
