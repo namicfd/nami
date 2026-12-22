@@ -61,8 +61,8 @@
 //! once a run has crossed builds, each later checkpoint says so, also after a restart by the same
 //! build.
 
+use core::error::Error;
 use core::fmt;
-use std::error::Error;
 use std::path::Path;
 
 use ndf::error::Error as NdfError;
