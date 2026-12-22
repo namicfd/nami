@@ -154,7 +154,7 @@ checkout's git state, and gets the lockfile's absolute path in `NAMI_CARGO_LOCK`
 `NAMI_BUILD_SYSTEM=bazel`. It must not run git itself: in a worktree whose output base lies
 inside the main checkout, git would find that checkout's repository and report its commit. The library of a package with a build script
 (and its unit test, which compiles the same sources) gets `NAMI_BUILD_COMMIT` and
-`NAMI_BUILD_DIRTY` for output headers (ADR-0041): under `--stamp`, the commit and `true` or
+`NAMI_BUILD_DIRTY` for a checkpoint's index (ADR-0041): under `--stamp`, the commit and `true` or
 `false` from `bazel/workspace_status.sh`, which `.bazelrc` runs on every build; otherwise the
 literal `unstamped`, so that builds and tests without `--stamp` stay cached when the commit
 changes. Dirty is defined as under cargo: a tracked file differs from the commit, or an

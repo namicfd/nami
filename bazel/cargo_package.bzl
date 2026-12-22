@@ -13,7 +13,7 @@ does this macro, so that the two builds cannot drift apart:
   It runs in Bazel's sandbox, which holds only its declared inputs and none of the checkout's
   git state, so it is given the lockfile's path in `NAMI_CARGO_LOCK` and
   `NAMI_BUILD_SYSTEM=bazel`, and the library is given the commit and whether the tree differs
-  from it in `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY` (output headers, ADR-0041). Those two
+  from it in `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY` (a checkpoint's index, ADR-0041). Those two
   come from `bazel/workspace_status.sh` under `--stamp`, and are the literal `unstamped`
   otherwise, so that ordinary builds and tests stay cached;
 - crates.io and git dependencies, through crate_universe's `all_crate_deps`, which reads
