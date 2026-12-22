@@ -680,7 +680,7 @@ fn every_burgers_combination_passes_the_checks_of_its_row() {
 /// The lines of [`combinations_listed`] that each thread of [`run_each_against_its_row`] runs,
 /// one after another: three, so seven threads. A line's runs share nothing with another line's,
 /// and each is deterministic, so the threads change the suite's time and none of its results.
-/// The lines' work is uneven, and seven threads on the 5 vCPUs of a CI runner
+/// The lines' work is uneven, and seven threads on the 5 vCPUs of a self-hosted CI runner
 /// (`docs/operations/self-hosted-runners.md`) let the system share the cores among them.
 const LINES_PER_THREAD: usize = 3;
 
