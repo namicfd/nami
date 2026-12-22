@@ -1979,8 +1979,8 @@ pub const BUILT: &[Built] = &[
 /// A tree from another revision, whose registry differs, fails them by construction, so they
 /// are skipped when tidy judges such a tree (`cargo xtask tidy --root <dir> --policy <dir>`).
 /// A new rule that reads this registry, such as one that checks names against [`RULES`] or
-/// [`PLANNED`], must be listed here, or the foreign gate fails every pull request that changes
-/// the registry. `doc-tag` is not listed: it reads the registry only for `[tidy:<name>]` and
+/// [`PLANNED`], must be listed here, or the foreign gate fails every tree that changes the
+/// registry. `doc-tag` is not listed: it reads the registry only for `[tidy:<name>]` and
 /// `[planned:<name>]` tags, and a foreign gate skips those tags but checks the others.
 pub const REGISTRY_BOUND_RULES: [&str; 1] = ["planned-task"];
 
