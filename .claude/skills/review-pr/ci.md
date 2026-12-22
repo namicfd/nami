@@ -188,11 +188,7 @@ Each reviewer ends with a `FINDINGS … END` block.
      `docs/design/`: a blocking finding.
    - **An edit in place** (ADR-20261222-1352). An ADR on `main`, in either directory, is
      edited in place, and a new ADR is only for a new decision. Deleting an ADR blocks: one
-     whose decision is replaced or withdrawn is superseded instead. The exception is a pull
-     request that an ADR allows by its number to delete some (ADR-20261222-1352, point 8, is the
-     only one so far). There, a deletion blocks when the deleted ADR still decides something that
-     no other ADR holds, or when text that the description says was folded into another ADR is
-     missing from it. An edit blocks when:
+     whose decision is replaced or withdrawn is superseded instead. An edit blocks when:
      - its header gains no line `- Changed: YYYY-MM-DD, #<pull request>, ruled by <who>: <what
        changed>` in the whole pull request, also in a delta review. Three edits need none: a
        `Superseded by` line; a repaired link or citation that leaves the meaning as it was

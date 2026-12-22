@@ -89,13 +89,11 @@ edited in place, and a new ADR is only for a new decision.
 - **The AI review,** in CI (`.claude/skills/review-pr/ci.md`) and locally (the `review-pr` skill),
   reads each ADR that a pull request changes. It blocks an edit without its `Changed` line, one
   whose line is not true, one that leaves the ADR contradicting itself, one that gives a technical
-  ADR policy or contradicts a policy ADR, and the deletion of an ADR (points 1, 3 and 5). Where an
-  ADR allows a pull request to delete some, by its number as point 8 does, it blocks instead when
-  a deleted ADR still decides something that no other ADR holds, or when folded text is missing
-  from its target. For a technical ADR, this review is the only check of these.
+  ADR policy or contradicts a policy ADR, and the deletion of an ADR (points 1, 3 and 5). For a
+  technical ADR, this review is the only check of these.
 - **Tidy, `adr-reference`:** a citation of a deleted ADR is reported, in every file of the tree
-  that tidy reads (point 8). The code owner's approval of #1103 decides its deletions. Its own
-  reviews follow the prompts of its base commit, which block every deletion.
+  that tidy reads (point 8). The AI review blocks the deletions of #1103 like any other,
+  and the code owner's approval decides them.
 - **Points 2 and 7 have no check.** The reviewers' prompts state point 2, but a new ADR that only
   corrects an older one does not block.
 
