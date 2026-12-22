@@ -1728,8 +1728,8 @@ mod tests {
         assert_eq!(lines(bare.root()), [0], "MODULE.bazel without its lockfile");
     }
 
-    /// Bytes that `text-bytes` reports in a text file: a tab, a carriage return, a byte that is
-    /// not UTF-8, and no final newline.
+    /// Bytes that are not text, among them a tab and no final newline, which `text-bytes`
+    /// reports in a file that it reads as text.
     const BINARY_TAIL: &[u8] = b"\x00\t\r\n\xff\x01";
 
     /// Writes `signature` then [`BINARY_TAIL`] to each of `files` in `scratch`, and returns the
