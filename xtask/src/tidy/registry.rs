@@ -537,9 +537,8 @@ pub const RULES: &[Rule] = &[
                  alone (`Foo` for `Foo<T>`), which the reference test then refuses. A trait \
                  renamed by `use .. as`, an `impl` that a macro generates and one outside \
                  `crates/`, such as in `apps/`, are not seen. The other direction, an entry of \
-                 `COMBINATIONS` with no type or no row, is the reference tests': the file \
-                 `crates/solver/tests/<system>_reference.rs` of the system that starts the \
-                 type's name fails it.",
+                 `COMBINATIONS` with no type or no row, is left to the reference tests, \
+                 `crates/solver/tests/<system>_reference.rs`, which fail it.",
         reference: "ADR-0042, point 1",
     },
     Rule {
