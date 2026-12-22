@@ -241,7 +241,7 @@ The protected paths are:
 - **Manifests and lockfiles:** every `Cargo.toml`, `Cargo.lock` and `build.rs`.
 - **Tool configuration:** every `deny.toml`, `clippy.toml`, `rustfmt.toml`,
   `rust-toolchain.toml` and `.cargo/`, and the root's `.config/`.
-- **The Bazel build's pins:** `MODULE.bazel` and `MODULE.bazel.lock`.
+- **The Bazel build's modules:** `MODULE.bazel` and `MODULE.bazel.lock`.
 - **CI and the agents' configuration:** `.github/` and `.claude/`.
 - **In `xtask/`:** `expect-budget.txt`, `src/issue/trust.rs`, `agent-token/` except its tests, and
   the ratchet's own code (`src/ratchet.rs`, `src/ratchet/`, `tests/ratchet.rs`,

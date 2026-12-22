@@ -17,7 +17,7 @@
 **/rust-toolchain.toml     @cxkoda
 **/.cargo                  @cxkoda
 /.config/                  @cxkoda
-# The Bazel build's pins: the modules, toolchains and tools it downloads (ADR-20261204-1031).
+# The modules, toolchains and tools that the Bazel build downloads (ADR-20261204-1031).
 /MODULE.bazel              @cxkoda
 /MODULE.bazel.lock         @cxkoda
 

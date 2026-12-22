@@ -82,7 +82,7 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/bazel.sh`, `bazel/check.sh`, `bazel/check-full.sh`, `bazel/measure.sh`, `bazel/sweep.sh` | Wrapper, the stop hook's gate, full gate, timings, stale output bases |
 
 `MODULE.bazel`, `MODULE.bazel.lock` and `bazel/dylint/Cargo.lock` are protected
-(`.github/CODEOWNERS`): they pin what the build downloads. The other files above have no code
+(`.github/CODEOWNERS`): they pin the modules and crates. The other files above have no code
 owner (ADR-20261222-1353), though most of them decide what runs: a change that skips or narrows a
 check is a rule change, with its policy ADR. Tidy's `build-file-form` holds a package's own
 `BUILD.bazel` to the `load` and one `cargo_package` call with `name`, `workspace_deps`,
