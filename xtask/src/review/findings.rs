@@ -177,8 +177,6 @@ fn plain(text: &str) -> &str {
 /// to follow "the review's answer".
 fn findings_from(value: &Value) -> Result<Findings, String> {
     let object = value.as_object().ok_or("is not an object")?;
-    // The order of the fields does not matter:
-    // #[gamma::skip(collection.reverse_array, reason = "only `contains` reads it")]
     let known = ["summary", "reviewers_run", "blocking", "suggestions", "fixed_threads", "dropped"];
     if let Some((key, _)) = object.iter().find(|(key, _)| !known.contains(&key.as_str())) {
         return Err(format!("has an unknown field `{}`", plain(key)));

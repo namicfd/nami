@@ -41,7 +41,6 @@ pub struct Pin {
 }
 
 /// Runs the doctor on this workspace and prints one line per finding.
-// #[gamma::skip(reason = "process glue (stdin, env, exit codes); everything it calls is tested")]
 pub fn run() -> ExitCode {
     let findings = findings(&crate::workspace_root());
     for finding in &findings {

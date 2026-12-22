@@ -267,7 +267,7 @@ after it is updated to match:
 **The packages.** Pin `git` and any other program outside the base that a test runs, as Ubuntu
 24.04 packages from `snapshot.ubuntu.com`. Pin each by URL and sha256 in `MODULE.bazel`,
 together with every library they load beyond glibc. One repository rule in `bazel/` unpacks them
-into one tree and exposes the files it keeps (`:tree`) and a marker (`:ROOT`) by which the
+into one tree and exposes the files it keeps (`:tree`) and a marker (`:MARKER`) by which the
 wrappers find them; `hermetic-taskui-lavapipe` reuses it. That is git alone (As built, above),
 without its http and imap helpers, which load libcurl.
 

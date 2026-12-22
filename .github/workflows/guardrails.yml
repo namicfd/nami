@@ -178,9 +178,9 @@ jobs:
   # and does not keep it. The placements are drawn from a seed of the head's content, so a
   # re-run draws the same ones.
   #
-  # It runs no mutation testing, on a pull request and in a merge group alike (ADR-20261204-2002):
-  # the nightly `mutants (full)` run tests the rule code of `xtask` and `lints/` after merge. It
-  # has 30 minutes in a merge group while `NAMI_BAZEL_RUNNER` is unset, on GitHub's 4-vCPU
+  # It runs no mutation testing, on a pull request and in a merge group alike (ADR-20261204-2002),
+  # and the nightly run mutates product code only (ADR-20261222-1311).
+  # It has 30 minutes in a merge group while `NAMI_BAZEL_RUNNER` is unset, on GitHub's 4-vCPU
   # runner, which takes 3 to 15 (ADR-20261206-1739), and 15 otherwise: at home it takes 4 to 5
   # (ADR-20261207-0230). In a merge group the queue's own 30 minutes bound the chain, not the
   # jobs' timeouts: the pull request head takes seconds

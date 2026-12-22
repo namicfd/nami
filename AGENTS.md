@@ -269,8 +269,8 @@ is no longer committed (`rules-doc` keeps it out, ADR-20261201-1517). A change t
   merges on the required `ratchet` check's proof, with no code owner's approval needed (the
   AI review of "Done means" still runs, and its approval is what satisfies the ruleset). The
   check proves that every case `main` writes down still holds and the
-  rule tables only tighten (no mutation testing on a PR: the nightly mutates `xtask` and the
-  lint library after merge, ADR-20261204-2002, ADR-20261204-1926); an open request for changes
+  rule tables only tighten (no mutation testing: the nightly mutates only `crates/` and
+  `apps/`, ADR-20261204-2002, ADR-20261222-1311); an open request for changes
   or thread by the reviewer app (`NAMI_REVIEWER_LOGIN`, not the agents' bot) still blocks it;
 - an **edit** to existing rule code (a changed function, constant, test, fixture or UI case, a
   new constant or static, a new `PLANNED` row, a `use` added to an existing file (write full

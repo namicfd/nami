@@ -1,0 +1,5 @@
+[advection]
+speed = 1.0
+
+[mesh]
+cells_x = 4
