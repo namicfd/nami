@@ -5,6 +5,11 @@
 //! slot with [`Pool::take`]. When every slot is taken, taking another is an operating error that
 //! reports the budget that one block more would need.
 //!
+//! Blocks take the slots in order from the first, and no block gives its slot back, so the taken
+//! slots are the first [`Pool::taken`] ones. The walks over the blocks, [`Pool::blocks`] and
+//! [`Pool::blocks_mut`], stop after them: they cost the blocks, not the capacity, so a large
+//! budget does not slow a run of few blocks down.
+//!
 //! New storage is NaN in `dev`, `test` and `release-checked` builds, so that a cell read before
 //! it was written trips the finite-state assertions (`TIGER_STYLE.md`, Ghost cells). In
 //! `release` builds it is zero.
@@ -136,6 +141,8 @@ pub struct Pool {
     layout: BlockLayout,
     /// The slots, as many as the budget holds. A slot is taken once it has a geometry.
     slots: Box<[Slot]>,
+    /// The number of slots taken. They are the first ones; every slot after them is free.
+    taken: BlockCount,
 }
 
 /// The storage of one block.
@@ -171,7 +178,7 @@ impl Pool {
                 values: vec![NEW_STORAGE_FILL; values.to_usize()].into_boxed_slice(),
             })
             .collect();
-        let pool = Self { layout, slots };
+        let pool = Self { layout, slots, taken: BlockCount::new(0) };
         assert_eq!(pool.capacity(), BlockCount::new(capacity), "every slot is allocated");
         assert!(u64::from(capacity) * block_bytes <= budget.bytes, "the pool fits the budget");
         let next_bytes = (u64::from(capacity) + 1) * block_bytes;
@@ -195,11 +202,11 @@ impl Pool {
         count
     }
 
-    /// Returns the number of slots taken by blocks.
+    /// Returns the number of slots taken by blocks, which are the first ones. It reads a count
+    /// that [`Pool::take`] keeps, and walks no slot.
     #[must_use]
     pub fn taken(&self) -> BlockCount {
-        let taken = self.slots.iter().filter(|slot| slot.geometry.is_some()).count();
-        let count = BlockCount::new(u32::try_from(taken).expect("a pool counts its slots in u32"));
+        let count = self.taken;
         assert!(count <= self.capacity(), "no more slots are taken than exist");
         count
     }
@@ -215,36 +222,40 @@ impl Pool {
         geometry.assert_admissible();
         let taken_before = self.taken();
         let capacity = self.capacity();
-        let block_bytes = pool_block_bytes(self.layout);
-        let mut free = self.slots.iter_mut().zip(capacity.indices());
-        let Some((slot, index)) = free.find(|(slot, _)| slot.geometry.is_none()) else {
-            let needed_bytes = (u64::from(capacity.value()) + 1) * block_bytes;
+        if taken_before == capacity {
+            let needed_bytes = (u64::from(capacity.value()) + 1) * pool_block_bytes(self.layout);
             return Err(PoolError::Exhausted { capacity, needed_bytes });
-        };
+        }
+        let mut slots = self.slots.iter_mut().zip(capacity.indices());
+        let free = slots.find(|(slot, _)| slot.geometry.is_none());
+        let (slot, index) = free.expect("a pool with fewer blocks than slots has a free one");
+        assert_eq!(index.value(), taken_before.value(), "the first free slot follows the taken");
         slot.geometry = Some(geometry);
-        let taken_after = self.taken().value();
-        assert_eq!(taken_after, taken_before.value() + 1, "taking a block takes one slot");
+        self.taken = BlockCount::new(taken_before.value() + 1);
+        assert!(self.taken() <= capacity, "taking a block takes one free slot");
         Ok(index)
     }
 
-    /// Iterates over the blocks in their slots' order, for reading.
+    /// Iterates over the blocks in their slots' order, for reading. The walk stops after the
+    /// taken slots.
     pub fn blocks(&self) -> impl Iterator<Item = (BlockIndex, Block<'_>)> {
         let layout = self.layout;
-        self.slots.iter().zip(self.capacity().indices()).filter_map(move |(slot, index)| {
-            let geometry = slot.geometry?;
+        self.slots.iter().zip(self.taken().indices()).map(move |(slot, index)| {
+            let geometry = slot.geometry.expect("the first `taken` slots are taken");
             assert_eq!(slot.values.len(), layout.values().to_usize(), "a slot holds one block");
-            Some((index, Block::new(layout, geometry, &slot.values)))
+            (index, Block::new(layout, geometry, &slot.values))
         })
     }
 
-    /// Iterates over the blocks in their slots' order, for reading and writing.
+    /// Iterates over the blocks in their slots' order, for reading and writing. The walk stops
+    /// after the taken slots.
     pub fn blocks_mut(&mut self) -> impl Iterator<Item = (BlockIndex, BlockMut<'_>)> {
         let layout = self.layout;
-        let capacity = self.capacity();
-        self.slots.iter_mut().zip(capacity.indices()).filter_map(move |(slot, index)| {
-            let geometry = slot.geometry?;
+        let taken = self.taken();
+        self.slots.iter_mut().zip(taken.indices()).map(move |(slot, index)| {
+            let geometry = slot.geometry.expect("the first `taken` slots are taken");
             assert_eq!(slot.values.len(), layout.values().to_usize(), "a slot holds one block");
-            Some((index, BlockMut::new(layout, geometry, &mut slot.values)))
+            (index, BlockMut::new(layout, geometry, &mut slot.values))
         })
     }
 }
@@ -331,6 +342,38 @@ mod tests {
         assert_eq!(pool.taken(), BlockCount::new(2));
         let taken: Vec<BlockIndex> = pool.blocks().map(|(index, _)| index).collect();
         assert_eq!(taken, [BlockIndex::new(0), BlockIndex::new(1)]);
+    }
+
+    // Goal: the count of taken slots, where the walks over the blocks stop, agrees with a walk
+    // of every slot: the taken slots are the first ones, the walks visit every block and only
+    // blocks, and a walk's size hint is the count, where one that filtered every slot would hint
+    // at the capacity. Method: a pool of 4 slots, taken one at a time until a take is refused;
+    // before each take, a full walk of the slots against `taken`, and the blocks the walks visit.
+    #[test]
+    fn the_taken_count_agrees_with_a_full_walk() {
+        let capacity: u32 = 4;
+        let budget = MemoryBudget { bytes: u64::from(capacity) * BLOCK_BYTES };
+        let mut pool = Pool::new(layout(), budget).unwrap();
+        for taken in 0..=capacity {
+            let full: Vec<bool> = pool.slots.iter().map(|slot| slot.geometry.is_some()).collect();
+            let first: Vec<bool> = (0..capacity).map(|slot| slot < taken).collect();
+            assert_eq!(full, first, "the taken slots are the first {taken}");
+            assert_eq!(pool.taken(), BlockCount::new(taken), "the count is the full walk's");
+            let blocks: Vec<BlockIndex> = BlockCount::new(taken).indices().collect();
+            let hint = (blocks.len(), Some(blocks.len()));
+            assert_eq!(pool.blocks().size_hint(), hint, "reading hints at the {taken} blocks");
+            assert_eq!(pool.blocks_mut().size_hint(), hint, "writing hints at the {taken} blocks");
+            let read: Vec<BlockIndex> = pool.blocks().map(|(index, _)| index).collect();
+            let written: Vec<BlockIndex> = pool.blocks_mut().map(|(index, _)| index).collect();
+            assert_eq!(read, blocks, "reading walks the {taken} blocks");
+            assert_eq!(written, blocks, "writing walks the {taken} blocks");
+            if taken < capacity {
+                assert_eq!(pool.take(geometry()), Ok(BlockIndex::new(taken)));
+            }
+        }
+        let refused = pool.take(geometry());
+        assert!(matches!(refused, Err(PoolError::Exhausted { .. })), "the full pool refuses");
+        assert_eq!(pool.taken(), BlockCount::new(capacity), "a refused take takes no slot");
     }
 
     // Goal: every value of a new block is NaN in the builds that run tests (`dev`, `test`,
