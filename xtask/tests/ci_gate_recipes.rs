@@ -746,8 +746,8 @@ fn ci_gate_runs_every_check_full_recipe_once() {
 
 /// The part of `bazel/check-full.sh` that covers each recipe of `just check-full`, sorted by
 /// recipe: `check` (`--config=check`) runs the formatting, tidy, clippy, deny and the tests,
-/// `dylint` the dylint lints, `test-checked` the tests in the `release-checked` profile, and
-/// `test-release` the tests in the `release` profile.
+/// `dylint` the dylint lints, `test-checked` the tests of `crates/` and `apps/` in the
+/// `release-checked` profile, and `test-release` the same tests in the `release` profile.
 const BAZEL_PARTS: [(&str, &str); 8] = [
     ("clippy", "check"),
     ("deny", "check"),
@@ -792,6 +792,28 @@ fn bazel_check_full_covers_every_check_full_recipe() {
     named.dedup();
     let parts = script_parts(&read("bazel/check-full.sh"));
     assert_eq!(parts, named, "bazel/check-full.sh runs each part of BAZEL_PARTS once");
+}
+
+// Goal: both release parts of the gate test all of `crates/` and `apps/`, on both of its paths,
+// and leave out the tools and nothing else (ADR-20261222-1807). Method: read the two `run`
+// lines of bazel/check-full.sh and the bodies of the two recipes to the letter, so that a
+// directory dropped, or a package excluded, in one of them fails.
+#[test]
+fn the_release_parts_test_the_crates_and_the_apps() {
+    let script = read("bazel/check-full.sh");
+    let justfile = read("justfile");
+    for (part, profile) in [("test-checked", "release-checked"), ("test-release", "release")] {
+        let line = format!(
+            "\nrun {part} \"{part}\" test //crates/... //apps/... --config={profile} \"$@\"\n"
+        );
+        assert!(script.contains(&line), "bazel/check-full.sh has the line {line}");
+        let recipe = format!(
+            "\n{part}:\n    cargo nextest run --workspace --exclude agent-token --exclude \
+             task-model --exclude xtask \\\n      --locked --no-tests=pass --cargo-profile \
+             {profile}\n\n"
+        );
+        assert!(justfile.contains(&recipe), "the justfile has the recipe {recipe}");
+    }
 }
 
 /// The message of the panic that `run` raises; fails if it returns instead.

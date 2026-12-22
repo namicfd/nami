@@ -12,8 +12,8 @@ default:
 # point 8).
 check: fmt-check tidy clippy test
 
-# Full gate: the fast gate plus supply-chain checks, compiler-level lints, and the tests in the
-# release-checked and release profiles.
+# Full gate: the fast gate plus supply-chain checks, compiler-level lints, and the tests of
+# `crates/` and `apps/` in the release-checked and release profiles.
 check-full: check deny dylint test-checked test-release
 
 # Format all code, `lints/` and its UI tests included, with the rustfmt of the nightly that
@@ -43,14 +43,17 @@ clippy:
 test:
     cargo xtask test || cargo xtask way-out
 
-# Tests with optimisations and debug assertions on (ADR-0004).
+# Tests of `crates/` and `apps/` with optimisations and debug assertions on (ADR-0004). The
+# tools' tests run in the dev profile only, in `just test` (ADR-20261222-1807).
 test-checked:
-    cargo nextest run --workspace --locked --no-tests=pass --cargo-profile release-checked
+    cargo nextest run --workspace --exclude agent-token --exclude task-model --exclude xtask \
+      --locked --no-tests=pass --cargo-profile release-checked
 
-# Tests in the release profile, debug assertions off (ADR-0004): an `assert!` that must stay on
-# in release fails here if it becomes a `debug_assert!`.
+# The same tests in the release profile, debug assertions off (ADR-0004): an `assert!` that
+# must stay on in release fails here if it becomes a `debug_assert!`.
 test-release:
-    cargo nextest run --workspace --locked --no-tests=pass --cargo-profile release
+    cargo nextest run --workspace --exclude agent-token --exclude task-model --exclude xtask \
+      --locked --no-tests=pass --cargo-profile release
 
 # Lints that need the compiler; `cargo xtask rules` lists them (ADR-0006, ADR-0018).
 # Uses the nightly pinned in lints/. The wrapper makes cargo re-lint after a lint changes.
