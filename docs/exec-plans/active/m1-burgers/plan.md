@@ -157,7 +157,11 @@ run's averages moved alike and its steps, bitwise. Advection also keeps its peri
 pulse moved across x = 0 against its exact shift. Burgers gets no such check of its own, since
 moved correctly below holds each Riemann problem against its exact solution, and each has a
 wave at x = 0. `reference::burgers::checks` lists a Burgers row's generic and boundary checks,
-and a test that runs a row runs them all, with the checks against the exact solution.
+and a test that runs a row runs them all, with the checks against the exact solution. They run
+on the smooth profile, its negation and the three Riemann problems. An upwind flux depends on a
+face's right state only where u < 0, and only the negation brings varying data with u < 0 to
+x = 0, so without it translation invariance misses a wrap that reads that state one cell too
+far, ū₁ for ū₀.
 
 What the checks against the exact solution test (`m1-reference-exact`), for every Burgers row:
 
