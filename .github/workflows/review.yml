@@ -260,6 +260,9 @@ jobs:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
           CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION: "2"
           CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1"
+          # No switch to an older model when a safeguard flags a request. xtask gives no verdict
+          # on a run with a flagged request or a failed reviewer (ADR-20261222-1109, point 3).
+          CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1"
         run: |
           # The subscription's token stays in this shell, unexported, until it is chosen. Any
           # other key in the environment would win over the chosen sign-in without a word.
