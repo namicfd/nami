@@ -547,22 +547,10 @@ pub fn run(options: &[&str]) -> ExitCode {
     }
 }
 
-/// Runs `--results-version <base>`: [`check_results_version`] on the [`HASHES_FILE`] and
-/// [`RESULTS_VERSION_FILE`] of the commit `base` and of the tree, at the workspace root.
+/// Runs `--results-version <base>` at the workspace root ([`results_version_at`]).
 fn run_results_version(base: &str) -> ExitCode {
     assert!(plain(base), "the base is a plain name: {base:?}");
-    let root = crate::workspace_root();
-    let both = |path: &str| -> Result<[String; 2], String> {
-        let tree = root.join(path);
-        let head =
-            fs::read_to_string(&tree).map_err(|error| format!("{}: {error}", tree.display()))?;
-        Ok([committed(&root, base, path)?, head])
-    };
-    let outcome = both(HASHES_FILE).and_then(|[base_hashes, head_hashes]| {
-        let [base_source, head_source] = both(RESULTS_VERSION_FILE)?;
-        check_results_version(base, [&base_hashes, &head_hashes], [&base_source, &head_source])
-    });
-    match outcome {
+    match results_version_at(&crate::workspace_root(), base) {
         Ok(said) => {
             println!("determinism: {said}");
             ExitCode::SUCCESS
@@ -573,6 +561,21 @@ fn run_results_version(base: &str) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// [`check_results_version`] on the [`HASHES_FILE`] and [`RESULTS_VERSION_FILE`] of the commit
+/// `base` and of the tree, in the checkout at `root`.
+fn results_version_at(root: &Path, base: &str) -> Result<String, String> {
+    assert!(plain(base), "the base is a plain name: {base:?}");
+    let both = |path: &str| -> Result<[String; 2], String> {
+        let tree = root.join(path);
+        let head =
+            fs::read_to_string(&tree).map_err(|error| format!("{}: {error}", tree.display()))?;
+        Ok([committed(root, base, path)?, head])
+    };
+    let [base_hashes, head_hashes] = both(HASHES_FILE)?;
+    let [base_source, head_source] = both(RESULTS_VERSION_FILE)?;
+    check_results_version(base, [&base_hashes, &head_hashes], [&base_source, &head_source])
 }
 
 /// The text of `path` in the commit `base`, which `git show` reads in the checkout at `root`.
@@ -644,11 +647,10 @@ pub fn check_results_version(
     }
     Err(format!(
         "the tree changes or removes hash lines of {HASHES_FILE} that {base} has:{changed} so \
-         the output bits of existing problems change, and RESULTS_VERSION in \
-         {RESULTS_VERSION_FILE} must go up by one, from {before} to {bumped}, but the tree has \
-         {after} (ADR-20261217-0324). If the change is meant, set RESULTS_VERSION to {bumped} and \
-         explain the change in the pull request; if it is not, find what changed the bits, and \
-         run `cargo xtask determinism --write` once it is fixed"
+         RESULTS_VERSION in {RESULTS_VERSION_FILE} must go up by one, from {before} to \
+         {bumped}, but the tree has {after} (ADR-20261217-0324). If the change is meant, set \
+         RESULTS_VERSION to {bumped} and explain the change in the pull request; if it is not, \
+         find what changed the bits, and run `cargo xtask determinism --write` once it is fixed"
     ))
 }
 
@@ -1157,6 +1159,7 @@ mod tests {
     use std::fmt::Write as _;
     use std::fs;
     use std::path::Path;
+    use std::process::Command;
 
     use super::{
         Build, DIAGNOSTICS_NAME, FNV_OFFSET, Fnv, GATE_BUILD, Hashed, MIRI_PROBLEM, MIRI_TARGET,
@@ -1814,6 +1817,47 @@ advection-pulse-y fnv1a64:0000000000000002
             ),
             "{lost}"
         );
+    }
+
+    /// Runs git with `arguments` in `root`, with an identity of its own, since CI's runners have
+    /// none, and asserts that it succeeds.
+    fn git(root: &Path, arguments: &[&str]) {
+        let identity = ["-c", "user.name=nami-test", "-c", "user.email=nami-test@invalid"];
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(identity)
+            .args(["-c", "commit.gpgsign=false"])
+            .args(arguments)
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git {arguments:?} succeeds in {}", root.display());
+    }
+
+    // Goal: the command reads the base's two files from a commit with `git show` and the
+    // tree's from disk: in a git repository whose commit holds the base's files, a tree that
+    // changes a hash line fails without the increment and passes with it, and a base that names
+    // no commit fails, naming the `git show` that failed.
+    #[test]
+    fn the_increment_is_checked_against_a_commit() {
+        let scratch = Scratch::new("determinism-results-version");
+        let root = scratch.root();
+        git(root, &["init", "--quiet"]);
+        scratch.write(super::HASHES_FILE, BASE_HASHES);
+        scratch.write(super::RESULTS_VERSION_FILE, &source(1));
+        git(root, &["add", "--all"]);
+        git(root, &["commit", "--quiet", "-m", "base"]);
+        let kept = super::results_version_at(root, "HEAD").expect("the tree is the commit");
+        assert!(kept.contains("need not go up"), "{kept}");
+        let changed = BASE_HASHES.replace(":0000000000000001", ":00000000000000ff");
+        scratch.write(super::HASHES_FILE, &changed);
+        let error = super::results_version_at(root, "HEAD").expect_err("no increment");
+        assert!(error.contains("set RESULTS_VERSION to 2"), "{error}");
+        scratch.write(super::RESULTS_VERSION_FILE, &source(2));
+        let bumped = super::results_version_at(root, "HEAD").expect("the increment");
+        assert!(bumped.contains("from 1 to 2"), "{bumped}");
+        let unknown = super::results_version_at(root, "nosuchcommit").expect_err("no commit");
+        assert!(unknown.contains("`git show nosuchcommit:"), "{unknown}");
     }
 
     // Goal: a RESULTS_VERSION that the base or the tree does not declare on exactly one line

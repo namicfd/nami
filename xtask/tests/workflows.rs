@@ -620,9 +620,9 @@ fn ci_gate_reruns_the_determinism_hash() {
 // Goal: `ci`'s gate checks on both of its paths, after the determinism hash, that a pull
 // request or merge group which changes an existing hash line increments `RESULTS_VERSION`
 // (ADR-20261217-0324, point 2), against the base that check-pr takes: a pull request's test
-// merge's first parent, once the step has checked the merge, or the merge group's base. Its
-// one condition skips only a push to `main`, which has no base and whose commit the merge
-// queue checked.
+// merge's first parent, once the step has checked the merge and exits 1 on any other
+// checkout, or the merge group's base, which it fetches. Its one condition skips only a push
+// to `main`, which has no base and whose commit the merge queue checked.
 #[test]
 fn ci_gate_checks_the_results_version_increment() {
     let workflow = read(".github/workflows/ci.yml");
@@ -637,11 +637,15 @@ fn ci_gate_checks_the_results_version_increment() {
         assert_eq!(conditions, [&"if: github.event_name != 'push'"], "job `{name}`: {lines:?}");
         let merge = "if [[ \"$(git rev-parse --quiet --verify 'HEAD^2')\" != \"${PR_HEAD_SHA}\" \
                      ]]; then";
-        let ordered = [merge, "base=\"$(git rev-parse HEAD^1)\"", "base=\"${QUEUE_BASE}\""];
+        let fetch = "git fetch --quiet --no-tags --depth=1 origin \"$base\"";
+        let pull = "base=\"$(git rev-parse HEAD^1)\"";
+        let ordered = [merge, "exit 1", pull, "base=\"${QUEUE_BASE}\"", fetch];
         let found: Vec<Option<usize>> =
             ordered.iter().map(|line| lines.iter().position(|held| held == line)).collect();
         assert!(found.iter().all(Option::is_some), "job `{name}` takes the base: {lines:?}");
         assert!(found.is_sorted(), "job `{name}`: the merge is checked first: {lines:?}");
+        let refused = found.first().copied().flatten().map(|merged| merged + 2);
+        assert_eq!(found.get(1).copied().flatten(), refused, "job `{name}`: a wrong merge exits");
         let continues = lines.iter().any(|line| key_of(line, "continue-on-error").is_some());
         assert!(!continues, "job `{name}`: a failure fails the gate");
     }

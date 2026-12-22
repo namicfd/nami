@@ -1900,8 +1900,9 @@ pub const BUILT: &[Built] = &[
                       merging; `ci`'s job `results label` labels a pull request that changes \
                       or removes a hash line that `main`'s file has, or changes the line that \
                       declares `RESULTS_VERSION`, `changes-results` (ADR-20261217-1026). \
-                      `cargo xtask determinism --results-version <base>`, in the same two jobs, \
-                      fails a pull request or merge group that changes or removes a hash line \
+                      `cargo xtask determinism --results-version <base>`, in `ci`'s jobs \
+                      `gate (tests)` and `gate (bazel)` on every event but a push, fails a pull \
+                      request or merge group that changes or removes a hash line \
                       that its base's file has unless `RESULTS_VERSION` is the base's plus one \
                       (ADR-20261217-0324).",
         detail: "It sees every bit of every interior value of every output of the set, the \
