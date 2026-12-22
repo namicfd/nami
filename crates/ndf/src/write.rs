@@ -888,8 +888,8 @@ mod tests {
     }
 
     impl Drop for Scratch {
-        /// Removes the directory. A removal that fails is reported on stderr, since a drop
-        /// cannot fail the test.
+        /// Removes the directory. A removal that fails is reported on stderr, since a panic here
+        /// would abort the process if the test is already panicking.
         fn drop(&mut self) {
             if let Err(error) = fs::remove_dir_all(&self.0) {
                 eprintln!("cannot remove the scratch directory {}: {error}", self.0.display());
@@ -998,7 +998,8 @@ mod tests {
     // Goal: a refusal of any one sizing, write or sync that writing an output time makes, as by
     // a full disk, is an error that names the file. It puts no output time in place, and one of
     // that number that was there keeps its bytes. A writer that dropped the error of one of these
-    // calls would put an incomplete or unsynced output time in place and return no error.
+    // calls would put the output time in place and return no error, though it may be incomplete
+    // or unsynced.
     #[test]
     fn a_refused_sizing_write_or_sync_puts_no_output_time_in_place() {
         let scratch = Scratch::new("refused");

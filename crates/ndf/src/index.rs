@@ -17,9 +17,10 @@
 //! read: `[format]` by [`read`], which refuses another name or major version; the variables,
 //! `[mesh]`'s `block_cells`, `[blocks]` and `[files]` by the reader of the records
 //! (`crate::read`), which needs them to find each block's values; the rest by whoever reads an
-//! output. Those are the viewer, which places blocks with `[mesh]`, and the solver's restart,
-//! which compares `[build]` (ADR-0041, point 7). In the plans, the viewer also picks an exact
-//! solution with `[problem]`, which it does not do yet.
+//! output: among others the viewer, which places blocks with `[mesh]`, the solver's restart,
+//! which compares `[build]` (ADR-0041, point 7), and the determinism hash, which orders the
+//! values with `[mesh]` (`cargo xtask determinism`). In the plans, the viewer also picks an
+//! exact solution with `[problem]`, which it does not do yet.
 
 use core::fmt::{self, Write as _};
 
