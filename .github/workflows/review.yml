@@ -52,8 +52,9 @@
 # The model job reads the PR's files, but executes none of them. Claude Code runs with
 # `--restricted` (no tool that runs commands or code, no settings file of the user or the
 # project, so no hooks from them, file tools confined to the context and tree directories),
-# `--settings '{"disableAllHooks":true}'`, `--strict-mcp-config` (no MCP server),
-# `--disable-slash-commands` (no skills), CLAUDE_CODE_DISABLE_CLAUDE_MDS and
+# `--settings '{"disableAllHooks":true}'`, `--strict-mcp-config` (no configured MCP server, only
+# any that Claude Code builds in), `--disable-slash-commands` (no skills),
+# CLAUDE_CODE_DISABLE_CLAUDE_MDS and
 # CLAUDE_CODE_DISABLE_AUTO_MEMORY, with only Read, Grep, Glob and Agent. Not `--bare`, which
 # would do the same but signs in only with an API key, and ignores federation and
 # CLAUDE_CODE_OAUTH_TOKEN. Its working directory is the context directory, not the tree, and
@@ -98,14 +99,10 @@ env:
   # each turn. A run over it is no verdict, and the PR falls back to a code owner. On
   # federation it caps API spend. On the subscription no run is billed: Claude Code still
   # enforces the cap, but against its own estimate of the run's cost at API prices
-  # (`error_max_budget_usd`, checked with Claude Code 2.1.335 and a subscription's sign-in on
-  # 2026-12-05, and again with 2.1.355 on 2026-12-22), so there it bounds a run's size, not
-  # money.
+  # (`error_max_budget_usd`), so there it bounds a run's size, not money.
   #
-  # The model is a middle tier, chosen by the maintainer: Sonnet 5.6 at medium effort
-  # (ADR-20261222-1109). It needs Claude Code 2.1.354 or later. The model step's flags, and the
-  # fields of the result that this file and xtask read, were checked with the pinned release on
-  # trivial prompts (the ADR's Evidence); no whole review was replayed on this model.
+  # The maintainer chose the model and its effort. ADR-20261222-1109 has the reasons, and the
+  # least release that has the model.
   CLAUDE_CODE_VERSION: 2.1.355
   REVIEW_MODEL: claude-sonnet-5-6
   REVIEW_EFFORT: medium
