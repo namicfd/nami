@@ -38,7 +38,8 @@ UNIT_TREE = [
 
 # The tests outside UNIT_TREE that read the documents (docs/, AGENTS.md) or the agent
 # configuration (.claude/), so that an edit there does not rerun `unit_test`, which has none of
-# these files.
+# these files. List a test that tolerates a missing document too: in `unit_test` it would pass
+# without reading anything.
 UNIT_DOCUMENTS = [
     "adr::tests::the_index_is_printed_not_written",
     "hook::tests::budgets_are_within_the_hook_timeouts",

@@ -222,6 +222,8 @@ and declare what it opened: a file, or a file group of the root `BUILD.bazel` (`
 `documents`, `walked`, `ruled_documents`, `checkout`, `workflows`, `toolchains`). The smaller
 the set, the fewer edits rerun the test. An xtask unit test that reads a document goes in
 `UNIT_DOCUMENTS` in `xtask/BUILD.bazel`, and one that reads the crates' code in `UNIT_TREE`.
+`--test_arg=<name>` cannot pick out a test of these two lists: `unit_test` skips it, and
+the target that lists it fails on the repeated name. Run that whole target.
 
 ## Tidy
 
