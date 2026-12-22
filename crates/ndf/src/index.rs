@@ -347,34 +347,51 @@ impl VariableNumber {
 
 impl Mesh {
     /// The values of a variable of `centring` in one block: its interior cells, with one more
-    /// along the axis of a face-centred variable.
+    /// along the axis of a face-centred variable. Their count must fit in `u64`, which [`read`]
+    /// checks of every index it reads.
     #[must_use]
     pub fn values(&self, centring: Centring) -> u64 {
+        let values = self.values_counted(centring).expect("a block's values fit in u64");
+        assert!(values > 0, "a block holds values");
+        values
+    }
+
+    /// The count of [`Mesh::values`], or `None` when it does not fit in `u64`.
+    fn values_counted(&self, centring: Centring) -> Option<u64> {
         let mut values = 1_u64;
         for (axis, cells) in AXES.into_iter().zip(self.block_cells) {
             assert!(cells > 0, "a block has cells along {}", axis.name());
             let faces = centring == Centring::Face(axis);
             let along = u64::from(cells) + u64::from(faces);
-            values = values.checked_mul(along).expect("a block's values fit in u64");
+            values = values.checked_mul(along)?;
         }
         assert!(values > 0, "a block holds values");
-        values
+        Some(values)
     }
 }
 
 impl Description {
     /// The bytes of one block's record: the sum of its variables' sizes (ADR-20261217-0003,
-    /// point 4).
+    /// point 4). They must fit in `u64`, which [`read`] checks of every index it reads.
     #[must_use]
     pub fn record_length(&self) -> u64 {
+        let length = self.record_length_counted().expect("a record's length fits in u64");
+        assert!(length > 0, "a record holds bytes");
+        length
+    }
+
+    /// The count of [`Description::record_length`], or `None` when it, or the values of one of
+    /// its variables, do not fit in `u64`.
+    fn record_length_counted(&self) -> Option<u64> {
         assert!(!self.variables.is_empty(), "an output holds a variable");
         let mut length = 0_u64;
         for variable in &self.variables {
-            let bytes = self.mesh.values(variable.centring) * variable.value_type.bytes();
-            length = length.checked_add(bytes).expect("a record's length fits in u64");
+            let values = self.mesh.values_counted(variable.centring)?;
+            let bytes = values.checked_mul(variable.value_type.bytes())?;
+            length = length.checked_add(bytes)?;
         }
         assert!(length > 0, "a record holds bytes");
-        length
+        Some(length)
     }
 
     /// Where the values of `variable` start in a block's record, in bytes, and how many there
@@ -644,9 +661,42 @@ pub fn read(source: Source<'_>) -> Result<Index, Problem> {
         let text = format!("`files.count` is {file_count}, more than {RECORD_FILES_MAX}");
         return Err(keys.problem("files.count", text));
     }
+    lengths_check(keys, &description, table.count)?;
     assert!(!description.variables.is_empty(), "an index read holds a variable");
     assert!(table.count >= 1, "an index read holds a block");
     Ok(Index { minor, moment, description, table, file_count })
+}
+
+/// Whether the values of each variable of a block, the bytes of a block's record and those of
+/// all `blocks` records fit in `u64`, as a reader counts them: a damaged `[mesh]` can give each
+/// block more cells than that.
+fn lengths_check(keys: Keys<'_>, description: &Description, blocks: u32) -> Result<(), Problem> {
+    let [along_x, along_y, along_z] = description.mesh.block_cells;
+    let cells =
+        format!("`mesh.block_cells` gives each block {along_x} × {along_y} × {along_z} cells");
+    let overflow = "more than a 64-bit count holds";
+    let variables = description.variables.iter();
+    let unfit = variables
+        .clone()
+        .find(|variable| description.mesh.values_counted(variable.centring).is_none());
+    if let Some(variable) = unfit {
+        let text = format!("{cells}: its values of `{}` are {overflow}", variable.name);
+        return Err(keys.problem("mesh.block_cells.x", text));
+    }
+    let Some(length) = description.record_length_counted() else {
+        let text = format!("{cells}: the bytes of its record are {overflow}");
+        return Err(keys.problem("mesh.block_cells.x", text));
+    };
+    if length.checked_mul(u64::from(blocks)).is_none() {
+        let text = format!(
+            "`blocks.count` is {blocks}, of records of {length} bytes: their bytes in all are \
+             {overflow}"
+        );
+        return Err(keys.problem("blocks.count", text));
+    }
+    assert!(variables.count() > 0, "an index holds a variable");
+    assert_eq!(length, description.record_length(), "the counted length is the record's");
+    Ok(())
 }
 
 /// The format's minor version, after checking its name and its major version.
@@ -666,11 +716,10 @@ fn version_check(keys: Keys<'_>) -> Result<u32, Problem> {
              {MAJOR} only"
         );
         let line = keys.document.entry("format.major").map(|entry| entry.line);
+        assert!(line.is_some(), "the major version was read from a line of the index");
         return Err(Problem { reason: Reason::Version, line, text });
     }
-    assert_eq!(major, MAJOR, "the major version is this build's");
     let minor = keys.u32("format.minor")?;
-    assert_eq!(name, FORMAT_NAME, "the format is ndf");
     Ok(minor)
 }
 
@@ -909,7 +958,6 @@ impl<'document> Keys<'document> {
         if !float.is_finite() {
             return Err(Self::mistyped(entry, "a finite float"));
         }
-        assert!(float.is_finite(), "the float is finite");
         assert_eq!(entry.name, name, "the entry is the key's");
         Ok(float)
     }

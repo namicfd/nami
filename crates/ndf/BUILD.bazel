@@ -11,6 +11,7 @@ cargo_package(
         "tests/fixtures/000000.ndf/configuration.toml",
         "tests/fixtures/000000.ndf/data-000",
         "tests/fixtures/000000.ndf/data-001",
+        "tests/fixtures/000000.ndf/data-002",
         "tests/fixtures/000000.ndf/index.toml",
     ],
 )

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, io, process, thread};
 
 use ndf::blocks::{BlockNumber, Key, MAGIC};
-use ndf::error::{Error, Reason};
+use ndf::error::{Error, Place, Reason};
 use ndf::index::{
     Axis, BuildFields, Centring, Coordinates, Description, Mesh, Moment, OutputSection, Parameter,
     ProblemSection, ValueType, Variable, VariableNumber,
@@ -302,6 +302,36 @@ fn names(directory: &Path) -> Vec<String> {
     names
 }
 
+/// Gives each block of the output time at `path`, which [`refusal_description`] describes with
+/// blocks of 4 × 2 × 1 cells, `cells` in its index instead.
+fn block_cells_edit(path: &Path, cells: [u32; 3]) {
+    let written = [4, 2, 1];
+    assert_ne!(cells, written, "an edit changes the cells");
+    for ((axis, from), into) in ["x", "y", "z"].into_iter().zip(written).zip(cells) {
+        if from != into {
+            let key = format!("block_cells.{axis} = ");
+            index_edit(path, &format!("{key}{from}\n"), &format!("{key}{into}\n"));
+        }
+    }
+    let text = fs::read_to_string(path.join("index.toml")).expect("the index can be read");
+    assert!(text.contains(&format!("block_cells.x = {}\n", cells[0])), "the edit is in the index");
+}
+
+/// A writer of the output that [`refusal_description`] describes, three blocks in two record
+/// files, into the output directory `directory`.
+fn refusal_writer(directory: &Path, description: &Description) -> Writer {
+    let block_keys = keys(3);
+    assert_eq!(description.mesh.cells[0], 12, "three blocks of four cells along x");
+    let writer = Writer::new(
+        directory,
+        description,
+        Layout { keys: &block_keys, file_count: 2 },
+        CONFIGURATION,
+    );
+    assert!(!directory.exists(), "making a writer touches no file: begin makes the directory");
+    writer
+}
+
 // Goal: an output time of two blocks in one record file reads back bit for bit: its index as
 // written, the configuration byte for byte, and every value, a negative zero and a subnormal
 // among them. A writer or reader that lost a bit, swapped two blocks or two variables, or
@@ -439,6 +469,64 @@ fn a_truncated_record_file_is_refused() {
         file.set_len(100).expect("the file can be cut");
     });
     damaged(&error, "data-001", "holds 100 bytes, but its records hold 128");
+}
+
+// Goal: a record whose offset does not follow the records before it in its file is refused,
+// naming the record, so that no two records overlap and none leaves a hole.
+#[test]
+fn a_record_offset_that_does_not_follow_the_one_before_is_refused() {
+    let error = refused("offset", |path| {
+        table_edit(path, |bytes| bytes[8 + 32 + 16] = 0);
+    });
+    damaged(&error, "blocks", "record 1 starts at byte 0 of record file 0, but the records");
+    assert!(error.message.contains("end at byte 128"), "{}", error.message);
+}
+
+// Goal: a stored value that is not finite is refused when it is read, naming the block, the
+// variable, the value's index and the record file: NaN is always a bug (ADR-0005). The other
+// variable of that block still reads.
+#[test]
+fn a_stored_value_that_is_not_finite_is_refused() {
+    let directory = scratch("not-finite");
+    let description = refusal_description();
+    let path = write(&directory.0.join("restart"), 0, &description, 2);
+    let record = path.join("data-000");
+    let mut bytes = fs::read(&record).expect("the record file can be read");
+    let place = 8 * 8 + 2 * 8;
+    bytes[place..place + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+    fs::write(&record, bytes).expect("the record file can be written");
+    let output = Output::open(&path).expect("the output's layout still holds");
+    let read = output.values(BlockNumber::new(0), VariableNumber::new(1));
+    let error = read.expect_err("the NaN is refused");
+    damaged(&error, "data-000", "block 0 holds a value of `v` that is not finite at index 2");
+    let other = output.values(BlockNumber::new(0), VariableNumber::new(0));
+    assert!(other.is_ok(), "the other variable of the block reads: {other:?}");
+}
+
+// Goal: an index whose blocks have more cells than a 64-bit count of a variable's values
+// holds is refused, naming the line, not a panic of the reader's arithmetic.
+#[test]
+fn block_cells_whose_values_overflow_a_64_bit_count_are_refused() {
+    let error = refused("values-overflow", |path| block_cells_edit(path, [u32::MAX; 3]));
+    damaged(&error, "index.toml:", "its values of `u` are more than a 64-bit count holds");
+}
+
+// Goal: an index whose blocks' values fit a 64-bit count but whose record's bytes do not is
+// refused, naming the line, not a panic of the reader's arithmetic.
+#[test]
+fn block_cells_whose_record_bytes_overflow_a_64_bit_count_are_refused() {
+    let error = refused("bytes-overflow", |path| block_cells_edit(path, [u32::MAX, u32::MAX, 1]));
+    damaged(&error, "index.toml:", "the bytes of its record are more than a 64-bit count holds");
+}
+
+// Goal: an index whose records fit a 64-bit count each but whose bytes over all the blocks do
+// not is refused, naming `blocks.count`, so that the reader's sums over the records cannot
+// overflow.
+#[test]
+fn block_cells_whose_records_overflow_a_64_bit_count_in_all_are_refused() {
+    let error = refused("total-overflow", |path| block_cells_edit(path, [1 << 30, 1 << 29, 1]));
+    damaged(&error, "index.toml:", "`blocks.count` is 3, of records of 9223372036854775808 bytes");
+    assert!(error.message.contains("their bytes in all are more than a 64-bit count holds"));
 }
 
 // Goal: keys that are out of the tree's order are refused.
@@ -630,4 +718,74 @@ fn a_listing_shows_no_partial_or_old_directory() {
     assert_eq!(paths[2], run.join("restart").join("000010.ndf"));
     let scalars: Vec<&str> = listed.scalars.iter().map(|scalars| &*scalars.name).collect();
     assert_eq!(scalars, ["scalars"], "a file named by the rule");
+}
+
+// Goal: values of the wrong length for their variable are the caller's bug, which an assertion
+// stops before anything is written.
+#[test]
+#[should_panic(expected = "the values fill it")]
+fn values_of_the_wrong_length_are_refused() {
+    let directory = scratch("wrong-length");
+    let description = refusal_description();
+    let mut writer = refusal_writer(&directory.0.join("restart"), &description);
+    let output = writer.begin(0, Moment { time: 0.25, steps: 40 }).expect("the output begins");
+    let values = values_f64(BlockNumber::new(0), VariableNumber::new(0), 7);
+    let written = output.write(BlockNumber::new(0), VariableNumber::new(0), Values::F64(&values));
+    written.expect("the write panics before it returns");
+}
+
+// Goal: a block past the layout's is the caller's bug, which an assertion stops.
+#[test]
+#[should_panic(expected = "the block is the output's")]
+fn a_block_past_the_layout_is_refused() {
+    let directory = scratch("past-layout");
+    let description = refusal_description();
+    let mut writer = refusal_writer(&directory.0.join("restart"), &description);
+    let output = writer.begin(0, Moment { time: 0.25, steps: 40 }).expect("the output begins");
+    let values = values_f64(BlockNumber::new(3), VariableNumber::new(0), 8);
+    let written = output.write(BlockNumber::new(3), VariableNumber::new(0), Values::F64(&values));
+    written.expect("the write panics before it returns");
+}
+
+// Goal: a variable of a block written twice is the caller's bug, which an assertion stops, so
+// that two threads never write one record's values.
+#[test]
+#[should_panic(expected = "is written once")]
+fn a_variable_written_twice_is_refused() {
+    let directory = scratch("twice");
+    let description = refusal_description();
+    let mut writer = refusal_writer(&directory.0.join("restart"), &description);
+    let output = writer.begin(0, Moment { time: 0.25, steps: 40 }).expect("the output begins");
+    let values = values_f64(BlockNumber::new(1), VariableNumber::new(0), 8);
+    for _ in 0..2 {
+        let written =
+            output.write(BlockNumber::new(1), VariableNumber::new(0), Values::F64(&values));
+        written.expect("the first write succeeds, and the second panics");
+    }
+}
+
+// Goal: finishing an output time before every variable of every block is written is the
+// caller's bug, which an assertion stops, since the hole would read as zeros in an output time
+// that looks complete.
+#[test]
+#[should_panic(expected = "every variable of every block is written before finish")]
+fn finishing_before_every_variable_is_written_is_refused() {
+    let directory = scratch("early-finish");
+    let description = refusal_description();
+    let mut writer = refusal_writer(&directory.0.join("restart"), &description);
+    let output = writer.begin(0, Moment { time: 0.25, steps: 40 }).expect("the output begins");
+    for block in [0, 1].map(BlockNumber::new) {
+        block_write(&output, &description, block);
+    }
+    output.finish().expect("the finish panics before it returns");
+}
+
+// Goal: an error's problem with a line break is the caller's bug, which an assertion stops, so
+// that every error stays one line (ADR-0041).
+#[test]
+#[should_panic(expected = "an output error is one line")]
+fn a_problem_with_a_line_break_is_refused() {
+    let place = Place { path: Path::new("restart/000000.ndf/index.toml"), line: Some(3) };
+    let error = Error::new(Reason::Damaged, place, "the first line\nand the second", FIX_DAMAGED);
+    panic!("the error was made: {error}");
 }

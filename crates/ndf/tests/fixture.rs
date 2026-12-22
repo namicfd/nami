@@ -3,11 +3,16 @@
 //! to the bytes it writes shows as a change to the fixture, which the code owner approves. A
 //! reader outside nami, such as the numpy reader once it exists in `tools/`, tests against it.
 //!
-//! The fixture shows what a reader must handle: two blocks in two record files, a face-centred
-//! variable, an `f32` variable beside the `f64` ones, a parameter of the output's kind, and an
-//! unknown key and an unknown section in the index, which the test adds to what `ndf` writes,
-//! since `ndf` writes neither. Its `[build]` fields are fixed values, so that the fixture does
-//! not change with every commit.
+//! The fixture shows what a reader must handle:
+//!
+//! - four blocks of a 2 × 2 root grid, whose keys set the x and the y bit;
+//! - three record files, the first holding two blocks, so that a record starts past offset 0;
+//! - a face-centred variable, and an `f32` variable beside the `f64` ones;
+//! - a parameter of the output's kind;
+//! - an unknown key and an unknown section in the index, which the test adds to what `ndf` writes,
+//!   since `ndf` writes neither.
+//!
+//! Its `[build]` fields are fixed values, so that the fixture does not change with every commit.
 //!
 //! When the bytes change on purpose, the test fails, leaves what it wrote in its scratch
 //! directory below TMPDIR and names it: copy those files over the fixture's, and the pull
@@ -28,7 +33,8 @@ use ndf::toml::Value;
 use ndf::write::{Layout, Values, Writer};
 
 /// The fixture's files.
-const FIXTURE: [&str; 5] = ["index.toml", "configuration.toml", "blocks", "data-000", "data-001"];
+const FIXTURE: [&str; 6] =
+    ["index.toml", "configuration.toml", "blocks", "data-000", "data-001", "data-002"];
 
 /// The fixture's directory, as cargo runs the test: in the package's directory.
 const FIXTURE_CARGO: &str = "tests/fixtures/000000.ndf";
@@ -46,8 +52,8 @@ const UNKNOWN_KEY: &str = "refinement_ratio = 2\n";
 /// The unknown section that the test adds at the end of the index.
 const UNKNOWN_SECTION: &str = "\n[units]\nlength = \"m\"\n";
 
-/// The fixture's output: two blocks of 2 × 2 × 1 cells along x, with a cell-centred `f64`
-/// variable, a face-centred one along x and an `f32` one.
+/// The fixture's output: a 2 × 2 grid of root blocks of 2 × 2 × 1 cells each, with a
+/// cell-centred `f64` variable, a face-centred one along x and an `f32` one.
 fn description() -> Description {
     let variable = |name: &str, centring, value_type, component| Variable {
         name: name.into(),
@@ -80,8 +86,8 @@ fn description() -> Description {
         mesh: Mesh {
             coordinates: Coordinates::Cartesian,
             lower: [0.0, 0.0, 0.0],
-            upper: [1.0, 0.5, 0.25],
-            cells: [4, 2, 1],
+            upper: [1.0, 1.0, 0.25],
+            cells: [4, 4, 1],
             block_cells: [2, 2, 1],
             levels: 1,
         },
@@ -141,11 +147,13 @@ fn values(description: &Description, block: BlockNumber, variable: VariableNumbe
 /// key and section to its index, and returns its path.
 fn write(directory: &Path) -> PathBuf {
     let description = description();
-    let keys = [Key::new(0, [0, 0, 0]), Key::new(0, [1, 0, 0])];
-    let layout = Layout { keys: &keys, file_count: 2 };
+    let corners = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]];
+    let keys = corners.map(|corner| Key::new(0, corner));
+    assert!(keys.is_sorted(), "the corners are listed in the tree's order");
+    let layout = Layout { keys: &keys, file_count: 3 };
     let mut writer = Writer::new(directory, &description, layout, CONFIGURATION);
     let output = writer.begin(0, Moment { time: 0.5, steps: 7 }).expect("the fixture begins");
-    for block in 0..2 {
+    for block in 0..4 {
         for variable in 0..3 {
             let place = (BlockNumber::new(block), VariableNumber::new(variable));
             let stored = values(&description, place.0, place.1);

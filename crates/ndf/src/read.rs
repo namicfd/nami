@@ -194,6 +194,9 @@ fn text_read(path: &Path) -> Result<String, Error> {
 /// Opens the record file at `path`, and checks that it holds `length` bytes, the sum of its
 /// records' lengths.
 fn record_file_open(path: &Path, length: u64) -> Result<File, Error> {
+    let named =
+        path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(RECORD_FILE_PREFIX));
+    assert!(named, "the file is a record file");
     let refused = |refusal: io::Error| Error::system(path, &refusal, FIX_READ);
     let file = File::open(path).map_err(refused)?;
     let held = file.metadata().map_err(refused)?.len();
@@ -204,10 +207,6 @@ fn record_file_open(path: &Path, length: u64) -> Result<File, Error> {
         );
         return Err(Error::from_problem(path, &Problem::damaged(text)));
     }
-    assert_eq!(held, length, "the file holds its records");
-    let named =
-        path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(RECORD_FILE_PREFIX));
-    assert!(named, "the file is a record file");
     Ok(file)
 }
 

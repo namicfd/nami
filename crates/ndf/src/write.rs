@@ -497,7 +497,9 @@ fn text_check(description: &Description, head: &str, tail: &str) {
 impl OutputWrite<'_> {
     /// Writes `values`, the values of `variable` of `block`, at their place in the block's
     /// record, without allocating unless the write fails. Each variable of each block is
-    /// written once, in any order, from any thread that shares this.
+    /// written once, in any order, from any thread that shares this. A write that fails leaves
+    /// the variable unwritten: it may be written again, and [`OutputWrite::finish`] asserts that
+    /// it was, as it does for every variable of every block.
     ///
     /// # Errors
     ///
@@ -531,6 +533,7 @@ impl OutputWrite<'_> {
         let slot = writer.files.get(file_position).expect("the record's file is the output's");
         let file = slot.as_ref().expect("begin created every record file");
         values_write(file, record.offset + extent.start, values).map_err(|refusal| {
+            once.store(false, Ordering::Relaxed);
             let name = FileName::Record(record.file);
             let path = writer.paths().file(self.number, PARTIAL_SUFFIX, name);
             Error::system(path.path(), &refusal, FIX_WRITE)

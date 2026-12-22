@@ -175,8 +175,9 @@ pub fn encode(records: &[Record]) -> Box<[u8]> {
 
 /// The records of `table`, the bytes of a file `blocks` that holds `shape`'s records.
 ///
-/// It refuses a wrong magic, a record size below 32, another count of records, a file number
-/// past `u32`, and keys that repeat or are out of the tree's order.
+/// It refuses a wrong magic, a record size below 32, another count of records, a key that
+/// ADR-0038 cannot produce, a file number past `u32`, and keys that repeat or are out of the
+/// tree's order.
 ///
 /// # Errors
 ///
@@ -214,7 +215,7 @@ pub fn decode(table: &[u8], shape: TableShape) -> Result<Box<[Record]>, String> 
 }
 
 /// The fields of the record `number`, the bytes `record`, which hold at least 32, or what is
-/// wrong with them: a file number past `u32`.
+/// wrong with them: a key that ADR-0038 cannot produce, or a file number past `u32`.
 fn record_decode(record: &[u8], number: u32) -> Result<Record, String> {
     let known = usize::try_from(RECORD_BYTES).expect("a u32 fits in usize");
     let fields = record.get(..known).expect("a record holds at least 32 bytes");
@@ -223,18 +224,43 @@ fn record_decode(record: &[u8], number: u32) -> Result<Record, String> {
     let [key, file, offset, length] = words else {
         panic!("32 bytes are four words, not {}", words.len());
     };
+    let key_field = u64::from_le_bytes(*key);
+    key_check(key_field, number)?;
     let file_field = u64::from_le_bytes(*file);
     let Ok(file_number) = u32::try_from(file_field) else {
         return Err(format!("record {number} names record file {file_field}, past `u32`"));
     };
     let decoded = Record {
-        key: Key(u64::from_le_bytes(*key)),
+        key: Key(key_field),
         file: FileNumber(file_number),
         offset: u64::from_le_bytes(*offset),
         length: u64::from_le_bytes(*length),
     };
     assert_eq!(u64::from(decoded.file.0), file_field, "the file number is the field's");
     Ok(decoded)
+}
+
+/// Whether `bits`, the key of record `number`, is one that ADR-0038 can produce, or what is
+/// wrong with it: a level above [`LEVEL_MAX`], or a bit set above the 62 that the level and the
+/// three coordinates take. [`Key::corner`] drops those bits, so such a key would name the same
+/// block as another.
+fn key_check(bits: u64, number: u32) -> Result<(), String> {
+    let used = LEVEL_BITS + 3 * COORDINATE_BITS;
+    assert_eq!(used, 62, "a key takes 5 bits of level and 3 × 19 of coordinates");
+    let level = Key(bits).level();
+    if level > LEVEL_MAX {
+        return Err(format!(
+            "record {number}'s key {bits:#x} has the level {level}, above the {LEVEL_MAX} of \
+             ADR-0038"
+        ));
+    }
+    if bits >> used != 0 {
+        return Err(format!(
+            "record {number}'s key {bits:#x} sets a bit above the {used} that ADR-0038 uses"
+        ));
+    }
+    assert_eq!(Key::new(level, Key(bits).corner()).0, bits, "the key is its level and corner");
+    Ok(())
 }
 
 /// Whether the key `next` of record `number` follows the last of `decoded`, the records before
@@ -336,5 +362,27 @@ mod tests {
         }
         let shape_longer = TableShape { count: 2, record_bytes: 40 };
         assert_eq!(decode(&longer, shape_longer).as_deref(), Ok(&records[..]));
+    }
+
+    // Goal: a key that ADR-0038 cannot produce is refused, so that no two keys name one block:
+    // a level above 19, and a bit set above the 62 of the level and the coordinates.
+    #[test]
+    fn a_key_that_adr_0038_cannot_produce_is_refused() {
+        let shape = TableShape { count: 1, record_bytes: RECORD_BYTES };
+        let refused = [
+            (20, "has the level 20, above the 19"),
+            (1 << 62, "sets a bit above the 62"),
+            (1 << 63, "sets a bit above the 62"),
+        ];
+        for (bits, words) in refused {
+            let mut table = MAGIC.to_vec();
+            for field in [bits, 0, 0, 16] {
+                table.extend_from_slice(&u64::to_le_bytes(field));
+            }
+            let found = decode(&table, shape).expect_err("the key is refused");
+            assert!(found.contains(words), "{bits:#x}: {found}");
+        }
+        let highest = Key::new(LEVEL_MAX, [(1 << COORDINATE_BITS) - 1; 3]);
+        assert!(key_check(highest.bits(), 0).is_ok(), "the highest key ADR-0038 makes is kept");
     }
 }
