@@ -164,7 +164,11 @@ its right state, so without it translation invariance misses a wrap that reads t
 cell too far, ū₁ for ū₀. The Riemann problems hide such a wrap at x = 0. Problem 1 has positive
 data there. Problem 2's standing shock takes its flux from the left state, since the problem is
 its own mirror image, so ū_{N−1} = −ū₀, and ū₁ stays at least as near 0 as ū₀. Problem 3's
-sonic point gives the flux 0 whatever non-negative right state it reads.
+sonic point gives the flux 0 whatever non-negative right state it reads. In the run moved by
+N/2 cells, x = 0 holds the data of x = ½, and they hide it there too. Problem 1 is positive
+everywhere. Problem 2's sonic point gives the flux 0, since ū_{N−1} stays negative and ū₀ and
+ū₁ positive. Problem 3's shock has a left state ū_{N−1} above 1, so its flux is ½ ū_{N−1}² for
+every right state in [−1, 2], the range the run keeps.
 
 What the checks against the exact solution test (`m1-reference-exact`), for every Burgers row:
 
@@ -478,6 +482,9 @@ Tests compare bits:
   strength: an entry that neither file runs fails, and so does one that both run, or a listed
   type that is not an entry. That edits the existing test, so the PR asks the code owner for
   `changes-tests` (ADR-0033, point 7) only if `cargo xtask test-integrity` reports the edit.
+  It takes each row's checks from `reference::burgers::checks(&properties)`, its generic and
+  boundary checks, so that the row's translation invariance runs too, and runs them on
+  `reference::burgers::cases()`, with the checks against the exact solution.
 - `crates/solver/tests/no_alloc_after_init.rs`: every Burgers combination steps without
   allocating after init.
 - The PR reports the Burgers suite's time in CI. If it binds, the lever is ADR-0042's split
