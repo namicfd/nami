@@ -56,18 +56,11 @@ fn render_path<Arguments>(arguments: Arguments) -> Result<String, &'static str>
 where
     Arguments: Iterator<Item = String>,
 {
-    let given: Vec<String> = arguments.skip(1).take(3).collect();
-    let [command, output] = given.as_slice() else {
-        return Err(USAGE);
-    };
-    if command != "render" {
-        return Err(USAGE);
+    match arguments.skip(1).take(3).collect::<Vec<String>>().as_slice() {
+        [command, output] if command == "render" && !output.is_empty() => Ok(output.clone()),
+        [command, _] if command == "render" => Err(EMPTY_PATH),
+        _ => Err(USAGE),
     }
-    if output.is_empty() {
-        return Err(EMPTY_PATH);
-    }
-    assert!(!output.is_empty(), "the PNG path is not empty");
-    Ok(output.clone())
 }
 
 #[cfg(test)]

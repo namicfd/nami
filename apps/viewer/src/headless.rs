@@ -111,7 +111,6 @@ pub fn refuse_blank(shot: Shot) -> Result<Shot, &'static str> {
     if is_one_colour(&shot.image) {
         return Err(BLANK);
     }
-    assert!(!is_one_colour(&shot.image), "a drawn shot has at least two colours");
     Ok(shot)
 }
 
@@ -238,9 +237,6 @@ mod tests {
         let blank = super::render(super::Label::new(""), window).expect(renders);
         assert_eq!(blank.image.dimensions(), (width, height), "the same window");
         assert!(is_one_colour(&blank.image), "an empty label leaves the background alone");
-        let drawn = refuse_blank(labelled).expect("the label's glyphs are drawn");
-        let background = blank.image.get_pixel(0, 0);
-        let glyphs = drawn.image.pixels().filter(|&pixel| pixel != background).count();
-        assert!(glyphs > 0, "some pixels differ from the background");
+        assert!(!is_one_colour(&labelled.image), "the label's glyphs are drawn");
     }
 }
