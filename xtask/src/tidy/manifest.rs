@@ -1258,8 +1258,7 @@ pub(crate) fn check_features(relative: &Path, text: &str) -> Vec<Violation> {
                            gate only, or on none. Do without it. A crate that needs one, such \
                            as `fabric` with `infiniband` (ADR-0040), needs this rule changed \
                            first, and the code owner decides: an exception narrows it, a \
-                           loosening that needs a policy ADR (ADR-0022, point 8), and gates \
-                           that build the feature change `bazel/`";
+                           loosening that needs a policy ADR (ADR-0022, point 8)";
             violations.push(Violation::new(relative, line_number, "cargo-feature", message));
         }
     }
