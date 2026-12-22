@@ -583,7 +583,7 @@ then records that the restart guarantee does not hold.
 ### 6.6 Guarantees users can rely on
 
 With the same source, `Cargo.lock`, toolchain and configuration, a run is bitwise reproducible
-(a determinism hash covers the data, not the header, whose commit changes every time):
+(a determinism hash covers the data, not the index, whose commit changes every time):
 
 1. across platforms: Linux x86_64 and macOS arm64 (ADR-0005);
 2. across decompositions: threads, ranks and the placement of blocks (ADR-0039);

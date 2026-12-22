@@ -1333,7 +1333,8 @@ pub const RULES: &[Rule] = &[
                  table, a `(\"name\", cfg!(..))` element of the array `[..]` that initialises the \
                  `const FEATURES` at the top level of the file, because that table records the \
                  build's target features: the only use of the recorded values selects the names \
-                 that the header's `cpu_flags` lists, which writes metadata and changes no result. \
+                 that `cpu_flags` in a checkpoint's index lists, which writes metadata and changes \
+                 no result. \
                  Any other platform name there is reported, and so is a `cfg!` anywhere else, such \
                  as in another array or a `vec!`, in `if cfg!(target_feature = \"fma\")` or in a \
                  call's argument. A const generic parameter named `FEATURES`, with attributes or \
@@ -1945,7 +1946,8 @@ pub const BUILT: &[Built] = &[
                  ghost values, and every byte of the diagnostics: each step's time and time step \
                  and the conservation totals. It misses: code that the set does not run, such as \
                  another problem, scheme or equation system, until a problem that runs it joins \
-                 the set; the outputs' headers, their time and step count included; a change of \
+                 the set; what a checkpoint's index holds beyond the layout of its data, such as \
+                 its time, its step and the build; its `configuration.toml`; a change of \
                  more than one byte with a chance of 2^-64; a difference that only another \
                  profile, target CPU or platform than the gate's shows fails the post-merge \
                  workflow, not the pull request, and only for the builds which that workflow \
