@@ -230,7 +230,8 @@ impl Profile {
             }
             Self::Riemann { state_a, .. } if high <= MIDDLE => state_a,
             Self::Riemann { state_b, .. } if low >= MIDDLE => state_b,
-            // The middle cell of an odd count holds the jump.
+            // The middle cell of an odd count holds the jump. For some even counts, such as 98,
+            // the edge at ½ is rounded to just below it, and the cell above it holds that sliver.
             Self::Riemann { state_a, state_b } => {
                 (state_a * (MIDDLE - low) + state_b * (high - MIDDLE)) / (high - low)
             }
