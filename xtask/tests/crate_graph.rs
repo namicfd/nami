@@ -5,7 +5,8 @@
 //! normal or build dependency of `kernels` on `solver`, which depends on it). `reference` checks
 //! the solver, so it shares no code with it beyond `base`
 //! (`docs/exec-plans/active/m0-advection/plan.md`, "m0-scaffold"). The apps may depend on `ndf`,
-//! so it depends on nothing but `base` (ADR-20261217-0002, point 1). The test reads the graph from
+//! and `solver` stays out of every app (ADR-20261217-0002, point 1), so `ndf` depends on nothing
+//! but `base` (the `outputs` plan, "Rules for every task"). The test reads the graph from
 //! `cargo metadata` and follows the dependencies that are built into a crate, normal and build
 //! ones, through the workspace's packages; a dev-dependency is built only into the crate's tests,
 //! so they are followed only from the checked crate itself. In cargo-gamma's copy of the
@@ -28,6 +29,9 @@ use xtask::json::{self, Value};
 
 /// Where the rule that `reference` depends on nothing but `base` is recorded.
 const M0_SCAFFOLD: &str = "docs/exec-plans/active/m0-advection/plan.md, m0-scaffold";
+
+/// Where the rule that `ndf` depends on nothing but `base` is recorded.
+const OUTPUTS_RULES: &str = "docs/exec-plans/active/outputs/plan.md, Rules for every task";
 
 /// The dependencies of one package of the workspace, by name.
 #[derive(Debug, Default)]
@@ -156,13 +160,13 @@ fn reference_depends_only_on_base() {
     assert_depends_only_on(&graph, "reference", &["base"], M0_SCAFFOLD);
 }
 
-// Goal: `ndf` reaches no crate but `base`, so that the apps, which may depend on it, reach no
-// other nami crate through it, and never `solver`. Method: walk the workspace graph from `ndf`.
+// Goal: `ndf` reaches no crate but `base`, as the outputs plan's rules say, so that an app that
+// depends on it never reaches `solver` through it. Method: walk the workspace graph from `ndf`.
 #[test]
 fn ndf_depends_only_on_base() {
     let graph = workspace_graph();
     assert!(graph.contains_key("ndf"), "the workspace has a package `ndf`");
-    assert_depends_only_on(&graph, "ndf", &["base"], "ADR-20261217-0002, point 1");
+    assert_depends_only_on(&graph, "ndf", &["base"], OUTPUTS_RULES);
 }
 
 /// Metadata in the shape `cargo metadata` writes: `kernels` depends on `base`, which has picked
