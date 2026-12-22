@@ -25,10 +25,10 @@ lower.x = 0e0
 lower.y = 0e0
 lower.z = 0e0
 upper.x = 1e0
-upper.y = 5e-1
+upper.y = 1e0
 upper.z = 2.5e-1
 cells.x = 4
-cells.y = 2
+cells.y = 4
 cells.z = 1
 block_cells.x = 2
 block_cells.y = 2
@@ -52,11 +52,11 @@ centring = "cell"
 type = "f32"
 
 [blocks]
-count = 2
+count = 4
 record_bytes = 32
 
 [files]
-count = 2
+count = 3
 
 [build]
 results_version = 1
