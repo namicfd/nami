@@ -27,6 +27,17 @@
 //! labels it `changes-results`, and it waits for a human (ADR-0005, point 8; ADR-0008). A new
 //! problem's line or an edited comment alone is not labelled (ADR-20261217-1026).
 //!
+//! **The matrix.** With an option, the command builds and runs the example otherwise than the
+//! gate does, in one respect, and compares its hashes with the same file, which holds the
+//! gate's: those of [`GATE_BUILD`] ([`Build`]). `--target-cpu <cpu>` builds for another CPU,
+//! such as `x86-64`, which has no FMA, so that a multiply and an add contracted into one would
+//! show. `--profile <profile>` builds with another cargo profile, such as `release`. `--miri`
+//! runs [`MIRI_PROBLEM`] alone under Miri, whose seed randomises the rounding of the float
+//! operations that have no guaranteed precision and the payloads of NaNs; its rerun takes
+//! another seed. The post-merge workflow runs each of them on Linux `x86_64`, and its macOS
+//! gate runs the command without options and with `--profile release` on `aarch64` (ADR-0005,
+//! ADR-0009). A difference fails the run, and its message names the two builds that differ.
+//!
 //! This command reads output format version [`FORMAT_VERSION`]. A file of another version
 //! fails it: a change of the format changes this reader in the same pull request.
 
@@ -34,7 +45,10 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::{env, fs, process};
+use std::{env, fs, process, slice};
+
+use crate::fmt::{pinned_nightly, toolchain_argument};
+use crate::hook::TOOLCHAIN_VARIABLES;
 
 /// The file that holds the hashes, from the workspace root.
 pub const HASHES_FILE: &str = "crates/solver/determinism.txt";
@@ -187,6 +201,165 @@ pub const PROBLEMS: [Problem; 10] = [
     },
 ];
 
+/// The build whose hashes [`HASHES_FILE`] holds: the gate's, on Linux `x86_64`, with the
+/// `dev` profile and the target CPU of `.cargo/config.toml`.
+pub const GATE_BUILD: &str = "the `dev` profile with `target-cpu=x86-64-v3` on linux x86_64";
+
+/// The canonical problem that `--miri` runs.
+///
+/// It is the one with the fewest cell updates, 48 cells for 28 steps of one stage. Miri
+/// interprets the example, many thousand times slower than a native build runs it, so the
+/// whole set would take it far longer than this one problem.
+pub const MIRI_PROBLEM: &str = "advection-hlle-pulse-x";
+
+/// The target that `--miri` interprets the example for.
+///
+/// On `x86_64` and `aarch64` libm computes `sqrt` with inline assembly, which Miri cannot run, and
+/// its `force-soft-floats` feature, which the post-merge `miri` job sets for the crates' tests,
+/// cannot be set for the example: `cargo run` selects one package, and `solver` depends on libm
+/// only through `kernels`. For `riscv64gc` libm has no assembly, and it computes `sqrt` in
+/// software, correctly rounded, as the gate's hardware instruction is.
+pub const MIRI_TARGET: &str = "riscv64gc-unknown-linux-gnu";
+
+/// The command's usage, which a run with other options prints.
+const USAGE: &str = "usage: cargo xtask determinism \
+                     [--write | --profile <profile> | --target-cpu <cpu> | --miri]";
+
+/// What `cargo xtask determinism` is asked to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode<'option> {
+    /// Run the set as the gate does, and write its hashes to [`HASHES_FILE`].
+    Write,
+    /// Run the set with the build, and compare its hashes with [`HASHES_FILE`].
+    Check(Build<'option>),
+}
+
+/// How the command builds and runs the example: as the gate does, or otherwise in one respect,
+/// for one pair of the matrix, whose other build is [`GATE_BUILD`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Build<'option> {
+    /// As the gate builds it, with the `dev` profile and the target CPU of `.cargo/config.toml`,
+    /// on whichever platform the command runs.
+    Gate,
+    /// With the cargo profile that it names, such as `release`.
+    Profile(&'option str),
+    /// For the CPU that it names, such as `x86-64`, through `RUSTFLAGS`, which replaces the
+    /// flags of `.cargo/config.toml`.
+    TargetCpu(&'option str),
+    /// Under Miri, for [`MIRI_TARGET`], with [`MIRI_PROBLEM`] alone.
+    Miri,
+}
+
+/// A run of the example, as a [`Build`] makes it: the program and its arguments before the
+/// example's own, and the variables it sets and removes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invocation {
+    /// The cargo to run.
+    pub program: OsString,
+    /// Its arguments, up to the `--` before the example's own.
+    pub arguments: Vec<String>,
+    /// The variables it sets, with their values.
+    pub variables: Vec<(&'static str, String)>,
+    /// The variables it removes.
+    pub removed: Vec<&'static str>,
+}
+
+/// The mode that the command's `options` ask for, or `None` for options that it does not take.
+#[must_use]
+pub fn parse<'option>(options: &[&'option str]) -> Option<Mode<'option>> {
+    let mode = match *options {
+        [] => Mode::Check(Build::Gate),
+        ["--write"] => Mode::Write,
+        ["--profile", profile] if plain(profile) => Mode::Check(Build::Profile(profile)),
+        ["--target-cpu", cpu] if plain(cpu) => Mode::Check(Build::TargetCpu(cpu)),
+        ["--miri"] => Mode::Check(Build::Miri),
+        _ => return None,
+    };
+    assert!(options.len() <= 2, "a mode takes at most an option and its value: {options:?}");
+    Some(mode)
+}
+
+/// Whether `value` can name a profile or a CPU: ASCII letters and digits, `-`, `_` and `.`,
+/// and first a letter or a digit, so that no option is taken for another's value.
+fn plain(value: &str) -> bool {
+    let mut letters = value.chars();
+    let starts = letters.next().is_some_and(|letter| letter.is_ascii_alphanumeric());
+    starts && letters.all(|letter| letter.is_ascii_alphanumeric() || "-_.".contains(letter))
+}
+
+impl Build<'_> {
+    /// The problems that it runs: the whole set, or under Miri [`MIRI_PROBLEM`] alone.
+    #[must_use]
+    pub fn problems(self) -> &'static [Problem] {
+        let all: &'static [Problem] = &PROBLEMS;
+        if self != Self::Miri {
+            return all;
+        }
+        let found = all.iter().find(|problem| problem.name == MIRI_PROBLEM);
+        let problem = found.expect("MIRI_PROBLEM names a problem of the set");
+        assert_eq!(problem.name, MIRI_PROBLEM, "the problem that Miri runs");
+        slice::from_ref(problem)
+    }
+
+    /// The invocation of the example for this build's run `number`, counted from 1. Under Miri
+    /// the number is the seed, so that the rerun randomises floats otherwise than the first
+    /// run, and the example runs on `nightly`, the dylint library's pinned nightly, which
+    /// `+<nightly>` alone picks; the other builds run the cargo of [`cargo_program`].
+    #[must_use]
+    pub fn invocation(self, nightly: &str, number: u32) -> Invocation {
+        assert!(number > 0, "the runs are counted from 1");
+        let mut arguments = Vec::new();
+        let mut variables = Vec::new();
+        let mut removed = Vec::new();
+        let program = if self == Self::Miri {
+            arguments.extend([toolchain_argument(nightly), "miri".to_owned()]);
+            removed.extend(TOOLCHAIN_VARIABLES);
+            OsString::from("cargo")
+        } else {
+            cargo_program()
+        };
+        let example = ["run", "--locked", "--quiet", "-p", "solver", "--example", "advection"];
+        arguments.extend(example.map(str::to_owned));
+        match self {
+            Self::Gate => {}
+            Self::Profile(profile) => arguments.extend(["--profile", profile].map(str::to_owned)),
+            Self::TargetCpu(cpu) => variables.push(("RUSTFLAGS", format!("-C target-cpu={cpu}"))),
+            Self::Miri => {
+                arguments.extend(["--target", MIRI_TARGET].map(str::to_owned));
+                let flags = format!("-Zmiri-disable-isolation -Zmiri-seed={number}");
+                variables.push(("MIRIFLAGS", flags));
+            }
+        }
+        arguments.push("--".to_owned());
+        assert!(arguments.iter().any(|argument| argument == "--locked"), "the lockfile holds");
+        Invocation { program, arguments, variables, removed }
+    }
+
+    /// This build, as a failure names it, and what a result that changes with it depends on;
+    /// `None` for the gate's build, whose comparison [`compare`] makes.
+    fn differs(self) -> Option<(String, &'static str)> {
+        let platform = format!("{} {}", env::consts::OS, env::consts::ARCH);
+        let named = match self {
+            Self::Gate => return None,
+            Self::Profile(profile) => (
+                format!("the `{profile}` profile on {platform}"),
+                "the optimisations of the profile",
+            ),
+            Self::TargetCpu(cpu) => (
+                format!("`target-cpu={cpu}` on {platform}"),
+                "the instructions of the CPU, such as an FMA that fuses a multiply and an add",
+            ),
+            Self::Miri => (
+                format!("Miri, for {MIRI_TARGET}"),
+                "the rounding of a float operation without a guaranteed precision, a NaN's \
+                 payload or an address, which Miri's seed randomises",
+            ),
+        };
+        assert!(!named.0.is_empty(), "a build has a name");
+        Some(named)
+    }
+}
+
 /// FNV-1a 64's offset basis.
 const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
 
@@ -298,47 +471,41 @@ impl Layout {
     }
 }
 
-/// Runs `cargo xtask determinism [--write]`.
+/// Runs `cargo xtask determinism` with `options`, as [`USAGE`] lists them.
 pub fn run(options: &[&str]) -> ExitCode {
-    let write = match options {
-        [] => false,
-        ["--write"] => true,
-        _ => {
-            eprintln!("usage: cargo xtask determinism [--write]");
-            return ExitCode::FAILURE;
-        }
+    let Some(mode) = parse(options) else {
+        eprintln!("{USAGE}");
+        return ExitCode::FAILURE;
+    };
+    let build = match mode {
+        Mode::Write => Build::Gate,
+        Mode::Check(build) => build,
     };
     let root = crate::workspace_root();
-    let scratch = env::temp_dir().join(format!("nami-determinism-{}", process::id()));
-    if let Err(error) = scratch_text(&scratch) {
-        eprintln!("determinism: {error}");
-        return ExitCode::FAILURE;
-    }
-    let result = hash_twice(&scratch, &PROBLEMS, &mut |problem, directory| {
-        run_problem(&root, problem, directory)
-    });
-    if let Err(error) = fs::remove_dir_all(&scratch) {
-        eprintln!("determinism: cannot remove {}: {error}", scratch.display());
-    }
-    let outcome = result.and_then(|hashes| {
+    let nightly = if build == Build::Miri { pinned_nightly(&root) } else { Ok(String::new()) };
+    let outcome = nightly.and_then(|toolchain| {
+        let hashes = hash_build(&root, build, &toolchain)?;
         let text = hashes_text(&hashes);
         print!("{}", text.strip_prefix(HASHES_HEAD).expect("the text starts with its head"));
         let path = root.join(HASHES_FILE);
-        if write {
+        if mode == Mode::Write {
             fs::write(&path, &text).map_err(|error| format!("{}: {error}", path.display()))
         } else {
             let found = fs::read_to_string(&path)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
-            compare(&found, &text)
+            compare_build(&found, &hashes, build)
         }
     });
+    let ran = build.differs().map_or_else(String::new, |(named, _)| format!(" ({named})"));
     match outcome {
-        Ok(()) if write => {
+        Ok(()) if mode == Mode::Write => {
             println!("determinism: the rerun gave the same bits; wrote {HASHES_FILE}");
             ExitCode::SUCCESS
         }
         Ok(()) => {
-            println!("determinism: the rerun gave the same bits, and they match {HASHES_FILE}");
+            println!(
+                "determinism: the rerun{ran} gave the same bits, and they match {HASHES_FILE}"
+            );
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -349,17 +516,47 @@ pub fn run(options: &[&str]) -> ExitCode {
     }
 }
 
-/// Runs `problem` with the example `advection`, built from the workspace at `root`, writing its
-/// outputs to `directory`.
-fn run_problem(root: &Path, problem: &Problem, directory: &Path) -> Result<(), String> {
+/// Runs the problems of `build` twice with it, from the workspace at `root`, in a scratch
+/// directory that it removes after, and returns their hashes ([`hash_twice`]). `nightly` is
+/// the toolchain that Miri runs on ([`Build::invocation`]).
+fn hash_build(root: &Path, build: Build<'_>, nightly: &str) -> Result<Vec<Hashed>, String> {
+    let scratch = env::temp_dir().join(format!("nami-determinism-{}", process::id()));
+    let shown = scratch_text(&scratch)?;
+    let mut number = 0_u32;
+    let result = hash_twice(&scratch, build.problems(), &mut |problem, directory| {
+        number += 1;
+        run_problem(root, &build.invocation(nightly, number), problem, directory)
+    });
+    if let Err(error) = fs::remove_dir_all(&scratch) {
+        eprintln!("determinism: cannot remove {shown}: {error}");
+    }
+    let runs = 2 * build.problems().len();
+    assert!(
+        result.is_err() || usize::try_from(number).ok() == Some(runs),
+        "each problem ran twice"
+    );
+    result
+}
+
+/// Runs `problem` with the example `advection` as `invocation` says, from the workspace at
+/// `root`, writing its outputs to `directory`.
+fn run_problem(
+    root: &Path,
+    invocation: &Invocation,
+    problem: &Problem,
+    directory: &Path,
+) -> Result<(), String> {
     assert!(!problem.configuration.contains("directory"), "the command sets the directory");
     let shown = scratch_text(directory)?;
     fs::create_dir_all(directory).map_err(|error| format!("{shown}: {error}"))?;
     let configuration = directory.with_extension("toml");
     fs::write(&configuration, problem.configuration)
         .map_err(|error| format!("{}: {error}", configuration.display()))?;
-    let output = Command::new(cargo_program())
-        .args(["run", "--locked", "--quiet", "-p", "solver", "--example", "advection", "--"])
+    let mut program = Command::new(&invocation.program);
+    let variables = invocation.variables.iter().map(|(name, value)| (*name, value));
+    let set = program.args(&invocation.arguments).envs(variables);
+    let command = invocation.removed.iter().fold(set, |command, name| command.env_remove(name));
+    let output = command
         .arg("run")
         .arg(&configuration)
         .arg("--set")
@@ -744,14 +941,50 @@ pub fn compare(found: &str, computed: &str) -> Result<(), String> {
     for line in found.lines().filter(|line| !computed.lines().any(|run| run == *line)) {
         write!(differ, " the file holds `{line}`;").expect("writing to a String cannot fail");
     }
+    let platform = format!("{} {}", env::consts::OS, env::consts::ARCH);
     Err(format!(
         "the hashes differ from {HASHES_FILE}:{differ} on the gate this is a change of output \
-         bits or the diagnostics file, and on macOS a difference between platforms \
+         bits or the diagnostics file, and on another platform than the gate's linux x86_64 \
+         (this run is on {platform}) it may also be a difference between the two platforms \
          (ADR-0005). If the change is meant, run `cargo xtask determinism --write`; if it \
          changes or removes a line that the file has on main, increment RESULTS_VERSION in \
          crates/solver/src/output.rs and explain the change in the pull request, which CI \
          labels `changes-results` (a new problem's line alone needs neither, \
          ADR-20261217-0324, ADR-20261217-1026). If it is not, find what changed the bits"
+    ))
+}
+
+/// Compares `hashes`, which `build` gave, with `found`, the text of [`HASHES_FILE`].
+///
+/// The gate's build is compared with [`compare`], to the letter, and another build's hash of
+/// each problem with the file's line for it, since the gate already compared the rest of the
+/// file.
+///
+/// # Errors
+///
+/// Names the two builds that differ and each line that differs, and says what to look for.
+pub fn compare_build(found: &str, hashes: &[Hashed], build: Build<'_>) -> Result<(), String> {
+    let computed = hashes_text(hashes);
+    let Some((named, depends)) = build.differs() else { return compare(found, &computed) };
+    let lines = computed.strip_prefix(HASHES_HEAD).expect("the text starts with its head");
+    let mut differ = String::new();
+    for line in lines.lines().filter(|line| !found.lines().any(|kept| kept == *line)) {
+        let name = line.split_once(' ').map_or(line, |(problem, _)| problem);
+        let prefix = format!("{name} ");
+        let held = found.lines().find(|kept| kept.starts_with(&prefix));
+        let file = held.map_or_else(|| "no line".to_owned(), |kept| format!("`{kept}`"));
+        write!(differ, " the run gives `{line}`, and the file holds {file};")
+            .expect("writing to a String cannot fail");
+    }
+    assert_eq!(lines.lines().count(), hashes.len(), "a line per hashed problem");
+    if differ.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "the pair that differs: {named} gives other hashes than {GATE_BUILD}, whose hashes \
+         {HASHES_FILE} holds:{differ} if `cargo xtask determinism` without options passes on \
+         this tree, as the gate made it pass on main, the two builds give other bits, which \
+         ADR-0005 rules out: find the operation whose result depends on {depends}"
     ))
 }
 
@@ -762,8 +995,9 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        DIAGNOSTICS_NAME, FNV_OFFSET, Fnv, PROBLEMS, Problem, compare, hash_outputs, hash_twice,
-        hashes_text, scratch_text,
+        Build, DIAGNOSTICS_NAME, FNV_OFFSET, Fnv, GATE_BUILD, Hashed, MIRI_PROBLEM, MIRI_TARGET,
+        Mode, PROBLEMS, Problem, compare, compare_build, hash_outputs, hash_twice, hashes_text,
+        parse, scratch_text,
     };
     use crate::tidy::scratch::Scratch;
 
@@ -1159,6 +1393,104 @@ mod tests {
         assert!(error.contains("`changes-results`"), "{error}");
         assert!(error.contains("RESULTS_VERSION"), "{error}");
         assert_eq!(usize::try_from(runs).expect("small"), 2 * PROBLEMS.len(), "two runs");
+    }
+
+    // Goal: the command takes no option, `--write`, `--profile <profile>`, `--target-cpu <cpu>`
+    // or `--miri`, one at a time, and refuses anything else: a value that is missing, empty or
+    // another option, two options at once, and an option it does not know.
+    #[test]
+    fn the_options_choose_one_build() {
+        assert_eq!(parse(&[]), Some(Mode::Check(Build::Gate)), "no option: the gate's build");
+        assert_eq!(parse(&["--write"]), Some(Mode::Write), "`--write` writes the gate's hashes");
+        let release = parse(&["--profile", "release"]);
+        assert_eq!(release, Some(Mode::Check(Build::Profile("release"))), "a profile");
+        let cpu = parse(&["--target-cpu", "x86-64"]);
+        assert_eq!(cpu, Some(Mode::Check(Build::TargetCpu("x86-64"))), "a target CPU");
+        assert_eq!(parse(&["--miri"]), Some(Mode::Check(Build::Miri)), "Miri");
+        let refused: [&[&str]; 7] = [
+            &["--profile"],
+            &["--profile", ""],
+            &["--profile", "--write"],
+            &["--target-cpu", "-C"],
+            &["--write", "--miri"],
+            &["--miri", "--profile", "release"],
+            &["--release"],
+        ];
+        for options in refused {
+            assert_eq!(parse(options), None, "refused: {options:?}");
+        }
+    }
+
+    // Goal: each build runs the example as it says, and otherwise as the gate does: the gate's
+    // with cargo's locked run of the example and nothing else; a profile with `--profile`; a
+    // target CPU through `RUSTFLAGS`, which replaces the flags of `.cargo/config.toml`; and
+    // Miri on the pinned nightly, which only `+<nightly>` picks, for `MIRI_TARGET`, with
+    // isolation off, so that the example can read its configuration and write its outputs,
+    // with the run's number as its seed, and on `MIRI_PROBLEM` alone.
+    #[test]
+    fn each_build_runs_the_example_as_it_says() {
+        let example = ["run", "--locked", "--quiet", "-p", "solver", "--example", "advection"];
+        let with = |extra: &[&str]| -> Vec<String> {
+            example.iter().chain(extra).chain(&["--"]).map(|word| (*word).to_owned()).collect()
+        };
+        let gate = Build::Gate.invocation("", 1);
+        assert_eq!(gate.arguments, with(&[]), "the gate's build: the example's run");
+        assert!(gate.variables.is_empty(), "the gate's build sets no variable: {gate:?}");
+        assert!(gate.removed.is_empty(), "the gate's build removes no variable: {gate:?}");
+        let release = Build::Profile("release").invocation("", 2);
+        assert_eq!(release.arguments, with(&["--profile", "release"]), "the release profile");
+        assert_eq!(release.program, gate.program, "the cargo that runs the command");
+        let cpu = Build::TargetCpu("x86-64").invocation("", 1);
+        assert_eq!(cpu.arguments, with(&[]), "only the flags change: {cpu:?}");
+        assert_eq!(cpu.variables, [("RUSTFLAGS", "-C target-cpu=x86-64".to_owned())], "{cpu:?}");
+        let interpreted = Build::Miri.invocation("nightly-2026-08-20", 2);
+        assert_eq!(interpreted.program, "cargo", "the rustup proxy, which reads `+<nightly>`");
+        let mut expected = vec!["+nightly-2026-08-20".to_owned(), "miri".to_owned()];
+        expected.extend(with(&["--target", MIRI_TARGET]));
+        assert_eq!(interpreted.arguments, expected, "Miri's run of the example for its target");
+        let flags = "-Zmiri-disable-isolation -Zmiri-seed=2".to_owned();
+        assert_eq!(interpreted.variables, [("MIRIFLAGS", flags)], "the run's number is its seed");
+        let toolchain = ["RUSTUP_TOOLCHAIN", "RUSTUP_TOOLCHAIN_SOURCE"];
+        assert_eq!(
+            interpreted.removed, toolchain,
+            "no toolchain that the proxy of `cargo xtask` set"
+        );
+        let names = |build: Build<'_>| -> Vec<&str> {
+            build.problems().iter().map(|problem| problem.name).collect()
+        };
+        assert_eq!(names(Build::Miri), [MIRI_PROBLEM], "Miri runs one problem of the set");
+        let all: Vec<&str> = PROBLEMS.iter().map(|problem| problem.name).collect();
+        assert_eq!(names(Build::TargetCpu("x86-64")), all, "the other builds run the whole set");
+    }
+
+    // Goal: a build other than the gate's compares the hash of each problem that it ran with
+    // the file's line for that problem, so that Miri's one problem passes when its line is
+    // the file's. A difference names the pair, this build and the gate's, with both lines and
+    // what to look for. The gate's build compares the whole text, as `compare` does.
+    #[test]
+    fn a_build_that_differs_names_the_pair() {
+        let numbered = PROBLEMS.iter().zip(1_u64..);
+        let hashes: Vec<Hashed> =
+            numbered.map(|(problem, hash)| Hashed { name: problem.name, hash }).collect();
+        let file = hashes_text(&hashes);
+        let one: Vec<Hashed> =
+            hashes.iter().filter(|hashed| hashed.name == MIRI_PROBLEM).cloned().collect();
+        assert_eq!(compare_build(&file, &one, Build::Miri), Ok(()), "Miri's line is the file's");
+        let release = compare_build(&file, &hashes, Build::Profile("release"));
+        assert_eq!(release, Ok(()), "the same hashes pass");
+        let mut other = hashes.clone();
+        other.get_mut(1).expect("a second problem").hash ^= 1;
+        let error = compare_build(&file, &other, Build::TargetCpu("x86-64"))
+            .expect_err("a changed hash fails");
+        assert!(error.contains("the pair that differs: `target-cpu=x86-64` on "), "{error}");
+        assert!(error.contains(GATE_BUILD), "names the gate's build: {error}");
+        let given = "the run gives `advection-pulse-y fnv1a64:0000000000000003`";
+        assert!(error.contains(given), "the run's line: {error}");
+        let held = "the file holds `advection-pulse-y fnv1a64:0000000000000002`";
+        assert!(error.contains(held), "the file's line: {error}");
+        assert!(error.contains("FMA"), "says what to look for: {error}");
+        let gate = compare_build(&file, &other, Build::Gate).expect_err("the gate's text differs");
+        assert!(gate.contains("cargo xtask determinism --write"), "as `compare` says: {gate}");
     }
 
     // Goal: each canonical problem has a name of its own, in lower-case words joined by
