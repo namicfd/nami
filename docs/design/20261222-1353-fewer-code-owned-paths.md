@@ -82,7 +82,8 @@ narrows the label `changes-tests`, which another pull request does.
   `xtask/src/pull_request.rs`, `real_codeowners_protects_the_documented_paths` checks a path of each
   kind in point 1, and `real_codeowners_leaves_the_rest_without_an_owner` one of each in point 2.
   `real_codeowners_unowns_exactly_the_rule_paths` and `the_real_codeowners_is_the_ratchets_flip`
-  still hold the owner-less lines to the ratchet's rule paths. `real_codeowners_protects_the_custom_build_files` is deleted: it held what point 2 ends.
+  still hold the owner-less lines to the ratchet's rule paths.
+  `real_codeowners_protects_the_custom_build_files` is deleted: it held what point 2 ends.
 - Point 2, that a loosening comes with its ADR: review only, by the tigerstyle reviewer's list
   (`.claude/agents/tigerstyle-reviewer.md`) and the CI review.
 - Point 5: the maintainer's setting. `docs/operations/github-setup.md`, step 3, has the value and
@@ -93,10 +94,18 @@ narrows the label `changes-tests`, which another pull request does.
 
 - Fewer pull requests wait for the maintainer (Evidence).
 - **A narrowed check can now merge without the maintainer, if the reviewer app misses it** and the
-  pull request does not declare it. That holds for the walk and the allow-lists in
-  `xtask/src/tidy.rs`, the tidy rules outside the rule paths, `test-integrity`, `check-pr`, the review's own code, the
-  gate's scripts in `bazel/`, and the Bazel build files that may switch a test off. CI runs the pull
-  request's own copy of some of these (ADR-0015).
+  pull request does not declare it. That holds for all of point 2, and so for the following, some
+  of which CI runs in the pull request's own copy (ADR-0015):
+  - the walk and the allow-lists in `xtask/src/tidy.rs`, and the tidy rules outside the rule paths;
+  - `test-integrity` and `check-pr`;
+  - the review's own code, with the hold on changed output bits (`is_held` in
+    `xtask/src/review.rs`), and `xtask/src/determinism.rs`, which computes the hashes;
+  - the code that CI runs with an app's token: `cargo xtask review post` (`NAMI_REVIEW_TOKEN`)
+    and `cargo xtask queue failed` (`NAMI_FILING_TOKEN`);
+  - `xtask/src/issue.rs`, which applies the trust rule of `xtask/src/issue/trust.rs`; that file
+    keeps its owner;
+  - the `CODEOWNERS` parser in `xtask/src/pull_request.rs`, which the ratchet uses too;
+  - the gate's scripts in `bazel/`, and the Bazel build files that may switch a test off.
 - **Code that runs on the maintainer's machine can merge without them.** The committed hooks, `just`
   and `bazel/*.sh` run `xtask/`, the `justfile` and `bazel/`. The sandbox and the tripwire of
   ADR-0032 stay; the code owner's look at the committed change goes.
