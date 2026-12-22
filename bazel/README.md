@@ -69,7 +69,7 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/cargo_package.bzl` | The macro that makes a package's targets as cargo finds them |
 | `bazel/hermetic.sh` | The hermetic environment every test wrapper sources: the base, the pinned tools, the scratch directory and the copy (ADR-20261206-1406) |
 | `bazel/crate_test.sh` | The wrapper of a crate's unit, integration and doc tests |
-| `bazel/debs.bzl` | `deb_tree`: pinned Ubuntu packages, fetched and extracted into one tree; `deb_c_toolchain`: the C toolchain of such packages, whose `toolchain` target `bazel/BUILD.bazel` defines and `MODULE.bazel` registers |
+| `bazel/debs.bzl` | `deb_tree`: pinned Ubuntu packages, fetched and extracted into one tree; `conda_tree`: the same from pinned conda packages, for macOS's git; `deb_c_toolchain`: the C toolchain of such packages, whose `toolchain` target `bazel/BUILD.bazel` defines and `MODULE.bazel` registers |
 | `bazel/c_tool.sh` | Each tool of that C toolchain, as `bin/<tool>`: the pinned gcc and binutils over the packages' own libraries and sysroot |
 | `bazel/rust_tools.bzl` | `rustup_toolchains`: rules_rust's toolchains laid out for a rustup home |
 | `bazel/xtask.bzl`, `bazel/xtask_test.sh` | xtask's tests, each run over its declared files with the pinned tools |
@@ -371,10 +371,11 @@ or a pin changes:
     `#!/bin/sh`, and the hook runs `sh`), and a sha256 tool for the hook: `sha256sum` on Linux,
     `shasum` on macOS.
     On Linux the machine must have glibc 2.39 or later (Ubuntu 24.04's), which the wrapper
-    checks; on macOS the base is the image's BSD programs and bash 3.2, and also git;
-  - on Linux, git, from the Ubuntu packages of `@test_tools` (`bazel/debs.bzl`), with the
-    libraries it needs beyond glibc. Its http, ftp and imap helpers, which load libcurl, are
-    left out, so git over those fails. On macOS git is the image's, a known gap (#606; ADR-20261206-1406, point 5);
+    checks; on macOS the base is the image's BSD programs and bash 3.2;
+  - git: on Linux from the Ubuntu packages of `@test_tools` (`bazel/debs.bzl`, `deb_tree`),
+    with the libraries it needs beyond glibc; on macOS from the conda-forge packages of
+    `@test_tools_macos` (`conda_tree`), with the libraries it needs beyond macOS's own. Its
+    http, ftp and imap helpers, which load libcurl, are left out, so git over those fails;
   - rustup 1.29.3 (`@rustup`, `@rustup_macos`) and its proxies (`cargo`, `rustc`, `rustfmt`,
     `cargo-clippy` and the rest), over a rustup home whose only toolchains are the two that
     rules_rust pins for the host, 1.100.0 (the default) and nightly-2026-08-20
@@ -434,6 +435,7 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | The tests' rustup toolchains | `MODULE.bazel` (`rustup_toolchains`, `rustup_toolchains_macos`) | follow the Rust toolchains above; a component archive that replaces rules_rust's programs (today 1.100.0's rustfmt) needs its version and its sha256 in `RUST_SHA256S` |
 | cargo-nextest | `MODULE.bazel` (`cargo_nextest`, `cargo_nextest_macos`) | each release URL (macOS's is `universal-apple-darwin`), the version `.github/actions/setup` installs; the release publishes no sha256, so download the archive twice, check that both sha256s agree, and pin that one |
 | git and its libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `test_tools`) | a newer snapshot, then each package's `Filename` and `SHA256` from that snapshot's `dists/noble-updates/main/binary-amd64/Packages.xz` (or `noble`'s, `noble-security`'s); a library git newly loads (`readelf -d`, `NEEDED`) gets a package of its own |
+| git and its libraries on macOS | `MODULE.bazel` (`test_tools_macos`) | git's newest `osx-arm64` `.conda` file and its `sha256` from `https://api.anaconda.org/package/conda-forge/<name>/files`, then for each library a file whose version lies within the range that git's `depends` gives; a library that a program of the tree newly loads (an `@rpath/` name in the load commands, `otool -L`, of `bin/git*`, of `libexec/git-core`'s programs and of the dylibs) gets a package of its own, or the program goes into `exclude` |
 | taskui's driver, fonts and their libraries | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `taskui_tools`) | as for git; the packages are the Depends closure of `mesa-vulkan-drivers`, `libvulkan1`, `libegl1`, `libglvnd0` and `fonts-dejavu-core` but `libc6`, each at its highest version in the snapshot, and `libegl-dev` alone for its link `libEGL.so`; the tree's own `lvp_icd.json` (`files`) copies `api_version` from the new package's `usr/share/vulkan/icd.d/lvp_icd.json`; a driver or layer that a new `mesa-vulkan-drivers` adds is excluded by name |
 | The C toolchain: gcc, binutils and the C library | `MODULE.bazel` (`UBUNTU_SNAPSHOT`, `c_toolchain`) | as for git; `packages` are the Depends closure of `gcc-13` and `binutils` but `libc6`, `sysroot_packages` that of `libc6-dev` less those, each at its highest version in the snapshot; a new gcc major version changes the `-13` in `bazel/c_tool.sh` |
 | git dependencies | `Cargo.lock` (commit) | through cargo, as above |
@@ -457,9 +459,8 @@ fork's gate.
   pinned driver and fonts: `taskui_has_no_doc_example` keeps taskui free of anything
   rustdoc could run as a doc example instead. Also the git fetches of `@crate_sources` (the
   host's `git`; integrity from the commit hash), the base, which comes from the machine
-  (`bazel/hermetic.sh`), and on macOS the image's git (#606; ADR-20261206-1406, point 5) and
-  the image's C toolchain, which rules_cc detects there, clang as `task_passes`'s `cc`
-  included (#617; ADR-20261206-1406, point 4).
+  (`bazel/hermetic.sh`), and on macOS the image's C toolchain, which rules_cc detects there,
+  clang as `task_passes`'s `cc` included (#617; ADR-20261206-1406, point 4).
 - **The C toolchain on Linux runs the base and loads glibc.** `bazel/c_tool.sh`, the pinned
   gcc's and binutils' wrapper, runs the base's `env`, `bash` and `realpath`, which load
   libraries of the host's; gcc, collect2, `as` and `ld` load the packages' own libraries

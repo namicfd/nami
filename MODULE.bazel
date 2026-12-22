@@ -372,6 +372,57 @@ deb_tree(
     snapshot = UBUNTU_SNAPSHOT,
 )
 
+# git for the macOS jobs, as conda-forge's osx-arm64 packages with every library the git binary
+# loads beyond macOS's own (bazel/debs.bzl, conda_tree). Its version is conda-forge's, not the
+# Ubuntu git's above, and each is bumped on its own. Each pin is a path below the
+# channel and its sha256, from the channel's index; bazel/README.md says how to bump them.
+# The helpers for http and imap load libcurl, libexpat or openssl, which no pin provides: left
+# out, as on Linux.
+conda_tree = use_repo_rule("//bazel:debs.bzl", "conda_tree")
+
+conda_tree(
+    name = "test_tools_macos",
+    channel = "https://conda.anaconda.org/conda-forge/",
+    # git's programs only: pcre2's, such as pcre2grep, load libbz2, which no pin provides.
+    include = [
+        "bin/git*",
+        "lib/*.dylib",
+        "libexec/git-core/**",
+        "share/git-core/templates/**",
+    ],
+    exclude = [
+        "libexec/git-core/git-http-fetch",
+        "libexec/git-core/git-http-push",
+        "libexec/git-core/git-imap-send",
+        "libexec/git-core/git-remote-ftp",
+        "libexec/git-core/git-remote-ftps",
+        "libexec/git-core/git-remote-http",
+        "libexec/git-core/git-remote-https",
+    ],
+    packages = {
+        "git": [
+            "osx-arm64/git-2.56.1-pl5440h9d5d2b8_1.conda",
+            "631fbd138a5358f073f0de4b040c8a56924f05140aadf858140f8b5f7ea9b934",
+        ],
+        "libiconv": [
+            "osx-arm64/libiconv-1.18-he4c29f2_3.conda",
+            "689a14968267f2f97c07112fca5636e7d756036b9aee969911267c20bd3eea1f",
+        ],
+        "libintl": [
+            "osx-arm64/libintl-1.0-hae62183_1.conda",
+            "50cd23514846dd057c5d3d4f38e29a7948909e51b3b53b99fe4b8a541971edb0",
+        ],
+        "libzlib": [
+            "osx-arm64/libzlib-1.3.2-hd9a3630_4.conda",
+            "0e4f1c06ab6a229b88e87ae0bb0359303cd6ee0d61e26bdeb93fd63e4c321d6e",
+        ],
+        "pcre2": [
+            "osx-arm64/pcre2-10.49-he63d830_0.conda",
+            "f43b18fac9436fbd6c34e7d37cbf9db5c689beb90488d54326032ceb59e8905a",
+        ],
+    },
+)
+
 # What taskui's tests load on Linux (bazel/cargo_package.bzl, TASKUI_TEST_ENV): Mesa's software
 # Vulkan driver, lavapipe, the Vulkan loader, the DejaVu fonts, and libglvnd's libEGL, which
 # wgpu opens for its GL backend beside Vulkan, as Ubuntu 24.04 packages with every package they
