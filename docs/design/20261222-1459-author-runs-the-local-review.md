@@ -7,7 +7,8 @@
   3 to 6, the Enforcement, the second Consequence and the known gap: a round is no longer a
   review on GitHub), ADR-20261204-0724 (the Summary, point 2, the first item of the
   Enforcement and the third Consequence: one claims check per PR), ADR-20261129-1954 (point 3
-  and the Enforcement: only the CI review settles threads), ADR-20261202-1239 (point 4 and
+  and the Enforcement: only the CI review settles threads, but for those that an earlier local
+  review left open), ADR-20261202-1239 (point 4 and
   "Points 1 and 4" in the Enforcement: the same), ADR-20261202-1638 (the Enforcement: where the
   local review's rules are), ADR-20261129-0742, ADR-20261202-0629, ADR-20261204-1631,
   ADR-20261204-1959, ADR-20261205-0442, ADR-20261217-0159, ADR-20261217-1032 and
@@ -78,9 +79,9 @@ review path. This PR writes that ruling down, and the code owner's approval of i
      more fully.
    - **Comment history:** a comment names a review round, an issue or pull request number, or an
      earlier version ("used to", "no longer"). This changes no check: tidy's `comment-history`
-     still rejects issue and pull request numbers and review rounds in Rust comments. Only what
-     tidy does not see becomes a suggestion: history without a number, and history outside
-     Rust comments. The style guide's rule stays.
+     still rejects `#<n>` and `round <n>` in Rust line and doc comments. Only what tidy does not
+     see becomes a suggestion, such as "used to", "PR 51" and history outside Rust comments. The
+     style guide's rule stays.
    - **A wrong claim is neither, and blocks as before:** the text says something about
      behaviour, a safeguard, a number, a file, a command or a decision, and the tree, git
      history, the mathematics, a cited source or a tool's documented behaviour says
@@ -101,7 +102,8 @@ review path. This PR writes that ruling down, and the code owner's approval of i
    reply says about its result counts for nothing.
 9. **When the CI review gives no verdict on a head twice,** no independent review stands behind
    the PR. The author runs `/review-pr <n> full`, posts the record of all rounds' findings
-   unedited in one comment, and asks for the code owner's review.
+   unedited in one comment, and asks for the code owner's review. A second opinion that the
+   maintainer asks for is the same `full` run, with its result in the author's report.
 
 ## Enforcement
 

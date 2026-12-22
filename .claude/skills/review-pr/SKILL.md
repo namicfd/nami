@@ -11,7 +11,7 @@ You are the PR's author, and the reviewers are not: each is a fresh subagent tha
 
 - **The order** (AGENTS.md, "Done means"): run this skill on the draft until a round leaves no blocking finding, run `/review-pr claims` once, push, and mark the PR ready yourself. No other session has a part in it.
 - **It gates nothing.** The CI review (`.github/workflows/review.yml`, #59) reads the whole PR for itself, does not count this review as evidence, and gives the approval that lets a PR merge. A finding that you wave away here costs a paid CI round there, or merges if CI misses it too.
-- **It posts no review and no thread on GitHub.** Findings go there in two cases only, as a comment for the code owner: one that a second reviewer upheld and you still dispute ("Rounds"), and a PR that the CI review gives no verdict on ("No CI verdict").
+- **It posts no review and no thread on GitHub.** You post findings as a comment, for the code owner, in two cases only: one that a second reviewer upheld and you still dispute ("Rounds"), and a PR that the CI review gives no verdict on ("No CI verdict").
 
 ## 1. Collect the PR
 
