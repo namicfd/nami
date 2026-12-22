@@ -112,8 +112,8 @@ pub struct Properties {
 scheme cannot evaluate the exact solution. The wiring task adapts nami's solver to `Scheme` and
 calls the suite once per combination, with one line each.
 
-**The parts of the closed PR #4 that carry over** (`git fetch origin pull/4/head`, file
-`docs/exec-plans/active/advection-1d/plan.md`) are the checks and their reasoning:
+**The parts of the closed PR #4 that carry over** (`git fetch origin pull/4/head`, the active
+plan `advection-1d`) are the checks and their reasoning:
 
 - **Run conditions.** Every check runs with both signs of a, on at least two resolutions, none
   coarser than N = 32.
@@ -496,7 +496,7 @@ table over blocks lives in `solver::time_loop`.
   of `base::rows`.
 - `mesh::pool`: blocks allocated once from a memory budget. Exhaustion is an operating error
   (`Result`). New storage is filled with NaN in `dev`, `test` and `release-checked` builds
-  (TIGER_STYLE.md, Ghost cells).
+  (TIGER_STYLE.md, Ghost cells and buffer bleeds).
 - `mesh::ghost`: periodic ghost fill along each active axis. Every ghost cell is written before
   the step reads it.
 
