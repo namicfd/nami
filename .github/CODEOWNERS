@@ -59,8 +59,17 @@
 # ADR-20261217-0003, Enforcement).
 /crates/ndf/tests/fixtures/ @cxkoda
 # taskui's golden images and their comparison: test expectations (ADR-20261201-2115,
-# ADR-0033, point 7). The rest of `apps/` has no owner.
+# ADR-0033, point 7). The comparison sits in `tests/golden.rs` (ADR-20261222-0830).
 /apps/taskui/tests/golden/ @cxkoda
+/apps/taskui/tests/golden.rs @cxkoda
+# The viewer's stored expectations and their comparison, tolerance included (ADR-20261217-0002,
+# point 5, as ADR-20261222-0830 amends it): the images and snapshots in `tests/golden/`, and the
+# comparison in `tests/golden.rs` beside them.
+/apps/viewer/tests/golden/ @cxkoda
+/apps/viewer/tests/golden.rs @cxkoda
+/apps/viewer-core/tests/golden/ @cxkoda
+/apps/viewer-core/tests/golden.rs @cxkoda
+# The rest of the apps' sources and tests has no owner.
 
 # Rule paths: what a tidy rule or a dylint lint reports, its fixtures and UI cases, and the
 # generated rule list. They have no owner: a PR that changes only these merges once the

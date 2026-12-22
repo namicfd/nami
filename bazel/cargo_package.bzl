@@ -91,13 +91,13 @@ def by_host(linux, macos):
         no_match_error = _HOSTS,
     )
 
-# taskui's tests render with wgpu, which on Linux needs a Vulkan driver and fonts: Mesa's
-# software driver, lavapipe, with the Vulkan loader, and the DejaVu fonts, all from the pinned
-# packages of @taskui_tools (MODULE.bazel), so that the test process loads nothing of the
-# host's but glibc. Each path is a runfiles path, relative to the directory the test runs in,
-# or one that does not exist. On macOS the tests render with Metal, the system's, and get none
-# of it. The values are literal, for xtask's test of them (bazel_hermetic.rs); Bazel fails the
-# analysis when a label of $(rootpath) is not among the tests' data.
+# taskui's tests render with wgpu, and viewer's will, which on Linux needs a Vulkan driver and
+# fonts: Mesa's software driver, lavapipe, with the Vulkan loader, and the DejaVu fonts, all from
+# the pinned packages of @taskui_tools (MODULE.bazel), so that the test process loads nothing of
+# the host's but glibc. Each path is a runfiles path, relative to the directory the test runs in,
+# or one that does not exist. On macOS the tests get none of it: the tests that render are
+# compiled only off macOS. The values are literal, for xtask's test of them (bazel_hermetic.rs);
+# Bazel fails the analysis when a label of $(rootpath) is not among the tests' data.
 TASKUI_TREE = "@taskui_tools//:tree"
 TASKUI_LVP_ICD = "@taskui_tools//:root/lvp_icd.json"
 TASKUI_FONTS_CONF = "@taskui_tools//:root/fonts.conf"
@@ -125,7 +125,7 @@ TASKUI_TEST_ENV = {
     "FONTCONFIG_FILE": "$(rootpath @taskui_tools//:root/fonts.conf)",
 }
 
-# The files of TASKUI_TEST_ENV that crate_test.sh checks before it starts a taskui test. Without
+# The files of TASKUI_TEST_ENV that crate_test.sh checks before it starts a GUI test. Without
 # its fonts.conf, fontdb would read the host's fonts. With VK_DRIVER_FILES unset, the loader
 # would read VK_ICD_FILENAMES, which names the same manifest, and with both unset, any host
 # driver whose manifest lies in /etc/vulkan/icd.d; with the manifest missing, it finds no driver
@@ -268,8 +268,8 @@ def cargo_package(
 
         # No pinned tools: the doc test's runner clears the environment for rustdoc
         # (ADR-20261206-1406), so an env here would reach no doc example (bazel/README.md).
-        # taskui has none that renders; one that did would use the host's driver and fonts, a
-        # known limit (bazel/README.md, Known limits).
+        # taskui and viewer have none that renders; one that did would use the host's driver and
+        # fonts, a known limit (bazel/README.md, Known limits).
         wrapped_test(name + "_doc_test", "base")
     if has_bin:
         rust_binary(
@@ -351,7 +351,8 @@ def cargo_package(
 def _pinned_test_tools(name):
     """What the unit and integration tests of package `name` load beyond their own files.
 
-    Only taskui's tests load something: on Linux, the pinned driver and fonts of its env.
+    Only the GUI apps' tests, taskui's and viewer's, load something: on Linux, the pinned
+    driver and fonts of their env.
 
     Args:
         name: the package's name.
@@ -362,7 +363,7 @@ def _pinned_test_tools(name):
         the tree name a readable one; their `data`; and the `toolchains` that define the make
         variables of `env`.
     """
-    if name != "taskui":
+    if name not in ["taskui", "viewer"]:
         return struct(env = None, needs = [], data = [], toolchains = [])
     _runfiles_dir(
         name = name + "_library_dir",

@@ -297,6 +297,56 @@ fn an_app_that_reaches_xtask_is_found() {
     assert_eq!(reaching, ["viewer"], "`viewer` reaches `xtask` through `helper`");
 }
 
+// Goal: no app reaches `solver`, of any kind, directly or through another package, so that the
+// viewer and every later app read outputs through `ndf` and take their numerics from `base`,
+// `kernels` and `reference` alone (ADR-20261217-0002, point 1). Method: walk the workspace
+// graph from each package under `apps/`, as `taskui_does_not_depend_on_xtask` does.
+#[test]
+fn no_app_depends_on_solver() {
+    let metadata = workspace_metadata(&xtask::unmutated_root());
+    let graph = graph(&metadata);
+    let apps = app_names(&metadata);
+    assert!(graph.contains_key("solver"), "the workspace has `solver`");
+    assert!(apps.iter().any(|app| app == "viewer-core"), "viewer-core is an app: {apps:?}");
+    let reaching = apps_reaching(&graph, &apps, "solver");
+    assert!(
+        reaching.is_empty(),
+        "{reaching:?} depend on `solver`, of some kind or through another package: read outputs \
+         through `ndf` and take math from `kernels` instead (ADR-20261217-0002, point 1)"
+    );
+}
+
+/// Metadata in the shape `cargo metadata` writes, for the workspace `/w`: the apps `taskui`,
+/// which reaches no `solver`; `viewer`, which reaches it through the app `viewer-core`; and
+/// `viewer-core`, which reaches it through `helper`; and `x`, in `apps-tools`, which is no
+/// app, though it depends on `solver`.
+const PLANTED_SOLVER: &str = r#"{"workspace_root": "/w", "packages": [
+    {"name": "taskui", "manifest_path": "/w/apps/taskui/Cargo.toml",
+        "dependencies": [{"name": "task-model", "kind": null}]},
+    {"name": "viewer", "manifest_path": "/w/apps/viewer/Cargo.toml",
+        "dependencies": [{"name": "viewer-core", "kind": null}]},
+    {"name": "viewer-core", "manifest_path": "/w/apps/viewer-core/Cargo.toml",
+        "dependencies": [{"name": "helper", "kind": null}]},
+    {"name": "helper", "manifest_path": "/w/crates/helper/Cargo.toml",
+        "dependencies": [{"name": "solver", "kind": null}]},
+    {"name": "task-model", "manifest_path": "/w/task-model/Cargo.toml", "dependencies": []},
+    {"name": "solver", "manifest_path": "/w/crates/solver/Cargo.toml", "dependencies": []},
+    {"name": "x", "manifest_path": "/w/apps-tools/x/Cargo.toml",
+        "dependencies": [{"name": "solver", "kind": null}]}
+]}"#;
+
+// Goal: the solver check is not vacuous: on planted metadata, the same walk finds an app that
+// reaches `solver` through another app and one that reaches it through another package, and
+// neither an app that does not nor a package outside `apps/` that does. Method: read the apps
+// and those that reach `solver`.
+#[test]
+fn an_app_that_reaches_solver_is_found() {
+    let apps = app_names(PLANTED_SOLVER);
+    assert_eq!(apps, ["taskui", "viewer", "viewer-core"], "the three apps, and not `x`");
+    let reaching = apps_reaching(&graph(PLANTED_SOLVER), &apps, "solver");
+    assert_eq!(reaching, ["viewer", "viewer-core"], "both reach `solver` through `helper`");
+}
+
 // Goal: `task-model` depends on nothing, so that what links it, taskui, links nothing else of
 // the tooling. Method: read its dependencies, of every kind, from the workspace graph.
 #[test]
