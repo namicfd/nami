@@ -549,8 +549,8 @@ pub fn run(options: &[&str]) -> ExitCode {
 }
 
 /// Runs the check on the tree at `root` against `base`, reading the label of the pull request
-/// `pull_request` if one is given. Returns what to print: a short line when it passes, and the
-/// report as the error when it fails.
+/// `pull_request` if one is given. Returns what to print: what the label lifted and the notes, if
+/// any, when it passes ([`passed`]), and the report as the error when it fails ([`report`]).
 fn checked(root: &Path, base: &str, pull_request: Option<u32>) -> Result<String, String> {
     let way_out = |error: String| format!("test-integrity: {error}\n{}", crate::WAY_OUT);
     let tree = base_files(root, base).map_err(way_out)?;

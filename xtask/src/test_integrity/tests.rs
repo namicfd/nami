@@ -1402,7 +1402,7 @@ const ONE_TEST: &str = "#[test]\nfn a() { assert!(x()); }\n";
 // Goal: a removed test, a removed assertion, a changed tolerance, an added `ignore` and a removed
 // file under `tests/` are notes that pass without the label in each of the repository's tools,
 // `agent-token` included, while the same change in `crates/`, in `apps/` and in every path that
-// is in neither group, a file at the root and a directory whose name only begins like a tool's
+// is in neither group, a `tests/` at the root and a directory whose name only resembles a tool's
 // included, fails without the label and passes with a code owner's (ADR-20261222-1326).
 #[test]
 fn only_the_tools_changes_are_notes() {
