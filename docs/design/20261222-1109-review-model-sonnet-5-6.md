@@ -76,11 +76,13 @@ it.
   (<https://www.coderabbit.ai/blog/claude-opus-sonnet-5-6-code-review>, read on 2026-12-22). The
   medium figures are in its chart's data, not in its text. It does not say how many pull
   requests or issues the tests hold.
+- **The least version:** Claude Code's changelog adds `claude-sonnet-5-6` in 2.1.354.
 - **Claude Code 2.1.355, run on Sonnet 5.6 at medium** on 2026-12-22, signed in to the
   maintainer's account, with the model step's flags and subagent settings, the real
   `agents.json` and `schema.json`, and a trivial prompt in place of the review's:
   - the answer came in the schema's shape, at 0.09 USD, with the fields that `review.yml` and
-    `xtask/src/review/findings.rs` read;
+    `xtask/src/review/findings.rs` read from a successful result. `api_error`, which both also
+    read, is only in a refused one (next item);
   - both reviewers ran in the foreground;
   - the tools were Read, Grep, Glob, Agent and Claude Code's own `StructuredOutput`, with no
     MCP server and no skill, as on 2.1.332. The help text of `--strict-mcp-config` now says
