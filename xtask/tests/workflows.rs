@@ -51,9 +51,11 @@
 //!   read as the word of its name, so its value is not seen; failing it would fail `main`'s own
 //!   steps that run a built binary through a variable, as `taskui.yml` does;
 //! - a script that a step or a script calls by another name than one ending in `.sh` or `.bash`,
-//!   such as `python3 tools/test.py` or `bash scripts/test`, or through a variable other than with
-//!   a default (`${BAZEL:-bazel/bazel.sh}`) or its own directory (`$(dirname "$0")`), is not read,
-//!   so the tests it runs are not counted ([`script_runs_tests`]).
+//!   such as `python3 tools/test.py` or `bash scripts/test`, or through a variable that stands for
+//!   its whole name, such as `"$SCRIPT"`, is not read, so the tests it runs are not counted
+//!   ([`script_runs_tests`]); a variable before a path, as in `$ROOT/test.sh`, fails as a missing
+//!   file ([`read_script`]), unless it is a default (`${BAZEL:-bazel/bazel.sh}`) or the script's
+//!   own directory (`$(dirname "$0")`), which are read.
 
 use std::ops::Range;
 use std::path::Path;
