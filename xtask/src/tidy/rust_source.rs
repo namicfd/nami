@@ -10,6 +10,25 @@
 //! tokens (the bans and `magic-tolerance`) also read macro bodies through [`super::tokens`].
 //!
 //! The naming rules (`abbreviation`, `qualifier-last`, `callbacks-last`) live in [`super::naming`].
+//!
+//! # Known limit of `kernel-indirection`
+//!
+//! The rule reads source text. Where another crate's signature asks for a trait object, an
+//! unsized coercion or inference introduces the `dyn` type at the call site, and no text that the
+//! rule reads writes it, so it is not reported. Nor is a function pointer that inference alone
+//! introduces. Examples of such call sites:
+//!
+//! - `app()` in `apps/taskui/src/headless.rs` and in `apps/viewer/src/headless.rs`, which call
+//!   gpui's `HeadlessAppContext::with_platform`: `Arc::new(())` coerces to `Arc<dyn AssetSource>`,
+//!   and the renderer factory, `gpui_platform::current_headless_renderer`, returns a
+//!   `Box<dyn PlatformHeadlessRenderer>`. gpui calls both values, so a cycle through one would
+//!   cross crates, which `nami_recursion` does not follow;
+//! - the solver's hand-written `Debug` impls, whose fields coerce to `&dyn Debug` in core's
+//!   `DebugStruct::field`;
+//! - `register_lints` in `lints/src/lib.rs`, which boxes each lint pass for rustc's `LintStore`.
+//!
+//! To rewrite a `dyn` so that it is only inferred, in place of asking for a row of
+//! [`INDIRECTION_EXCEPTIONS`], is a route round the check (ADR-20261222-0904, Context).
 
 use std::path::Path;
 use std::{cmp, mem};
