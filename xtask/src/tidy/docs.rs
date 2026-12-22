@@ -48,7 +48,75 @@ pub(crate) fn check_adr(relative: &Path, text: &str) -> Vec<Violation> {
         let message = format!("ADR is missing the `{section}` section (ADR-0000)");
         violations.push(Violation::new(relative, 0, "adr-section", message));
     }
+    violations.extend(check_changed(relative, text));
     violations
+}
+
+/// Checks the lines that record the edits in place of one ADR, the rule `adr-changed`: each
+/// stands in the header and has the one form
+/// `- Changed: YYYY-MM-DD, #<pull request>, ruled by <who>: <what changed>`.
+///
+/// Whether an edited ADR has its line is not checked, since that needs the text on `main`:
+/// review checks it.
+fn check_changed(relative: &Path, text: &str) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    let mut is_header = true;
+    for (line, number) in text.lines().zip(1_u32..) {
+        is_header = is_header && !line.starts_with("## ");
+        if !is_changed_line(line) {
+            continue;
+        }
+        let problem = if !is_header {
+            "it stands below the header; move it into the header, after the other items"
+        } else if !is_changed_form(line) {
+            "it has another form; open the draft pull request first if you need its number"
+        } else {
+            continue;
+        };
+        let message = format!(
+            "malformed `Changed` line: {problem}. An edit in place is recorded as `- Changed: \
+             YYYY-MM-DD, #<pull request>, ruled by <who>: <what changed>` (ADR-20261222-1352)"
+        );
+        violations.push(Violation::new(relative, number, "adr-changed", message));
+    }
+    assert!(violations.iter().all(|found| found.line > 0), "each violation names its line");
+    violations
+}
+
+/// Whether `line` is a list item whose key is `Changed`, in any case, at any indentation, with
+/// any bullet, and with or without emphasis.
+fn is_changed_line(line: &str) -> bool {
+    let Some(item) = line.trim_start().strip_prefix(['-', '*', '+']) else {
+        return false;
+    };
+    let key = item.split_once(':').map_or("", |(before, _)| before);
+    let word = key.trim().trim_matches(['*', '_']).trim();
+    item.starts_with(char::is_whitespace) && word.eq_ignore_ascii_case("changed")
+}
+
+/// Whether `line` is `- Changed: YYYY-MM-DD, #<pull request>, ruled by <who>: <what changed>`,
+/// with a date that exists. What changed may go on in the next lines.
+fn is_changed_form(line: &str) -> bool {
+    let fields = line.strip_prefix("- Changed: ").and_then(|value| {
+        let (date, rest) = value.split_once(", #")?;
+        let (pull, ruling) = rest.split_once(", ruled by ")?;
+        let (who, what) = ruling.split_once(": ")?;
+        Some((date, pull, who, what))
+    });
+    fields.is_some_and(|(date, pull, who, what)| {
+        is_calendar_date(date)
+            && pull.parse::<u32>().is_ok_and(|number| number > 0 && number.to_string() == pull)
+            && !who.trim().is_empty()
+            && !what.trim().is_empty()
+    })
+}
+
+/// Whether `text` is a date that exists, written `YYYY-MM-DD`, from 2026 on: no ADR is older.
+fn is_calendar_date(text: &str) -> bool {
+    let is_shaped = text.split('-').map(str::len).eq([4, 2, 2])
+        && text.bytes().all(|byte| byte == b'-' || byte.is_ascii_digit());
+    // An ADR's file name starts with its date and time, so its parser knows the calendar.
+    is_shaped && AdrId::of_file_name(&format!("{}-0000-x.md", text.replace('-', ""))).is_some()
 }
 
 /// The paths of the ADR files of both kinds in the tree, relative to the root and sorted: the
@@ -228,6 +296,53 @@ mod tests {
             let malformed = good.replace("- Date:", &format!("{form}\n- Date:"));
             assert_eq!(rules(&check_adr(path, &malformed)), ["adr-status"], "{form}");
         }
+    }
+
+    // Goal: well-formed `Changed` lines in the header pass, one per edit; one in another form,
+    // with a field missing or malformed, or below the header is reported at its line; an item or
+    // prose that only mentions a change is no such line.
+    #[test]
+    fn changed_lines_have_one_form() {
+        let path = Path::new("docs/design/0001-x.md");
+        let sections = "## Context\n## Decision\n## Enforcement\n## Consequences\n\
+                        ## Alternatives considered\n## Evidence\n";
+        let with = |lines: &str| format!("# ADR-0001: x\n\n{lines}\n\n{sections}");
+        let fired = |text: &str| -> Vec<(&'static str, u32)> {
+            check_adr(path, text).iter().map(|found| (found.rule, found.line)).collect()
+        };
+        let good = "- Changed: 2026-12-22, #1061, ruled by the maintainer: point 4 says so.";
+        let second = "- Changed: 2028-02-29, #7, ruled by the review: point 1, and\n  point 2.";
+        let others = "- Summary: Changed: no key.\n- Changed files: two.\nChanged: prose.";
+        assert_eq!(fired(&with(&format!("{good}\n{second}\n{others}"))), []);
+        let fields = [
+            "today, #1061, ruled by the maintainer: x",
+            "2027-02-29, #1061, ruled by the maintainer: x",
+            "2026-1-022, #1061, ruled by the maintainer: x",
+            "2026-12-+2, #1061, ruled by the maintainer: x",
+            "2026-12-22, 1061, ruled by the maintainer: x",
+            "2026-12-22, #<pr>, ruled by the maintainer: x",
+            "2026-12-22, #0, ruled by the maintainer: x",
+            "2026-12-22, #+61, ruled by the maintainer: x",
+            "2026-12-22, #1061: x",
+            "2026-12-22, #1061, ruled by : x",
+            "2026-12-22, #1061, ruled by the maintainer",
+            "2026-12-22, #1061, ruled by the maintainer: ",
+        ];
+        for value in fields {
+            assert_eq!(
+                fired(&with(&format!("- Changed: {value}"))),
+                [("adr-changed", 3)],
+                "{value}"
+            );
+        }
+        let value = "2026-12-22, #1061, ruled by the maintainer: x";
+        for key in ["- changed:", "* Changed:", "+ Changed:", "  - Changed:", "- **Changed:**"] {
+            assert_eq!(fired(&with(&format!("{key} {value}"))), [("adr-changed", 3)], "{key}");
+        }
+        let below = format!("{}{good}\n", with("- Summary: S."));
+        let violations = check_adr(path, &below);
+        assert_eq!(rules(&violations), ["adr-changed"]);
+        assert!(violations[0].message.contains("below the header"), "{}", violations[0]);
     }
 
     // Goal: a directory lists as sorted relative paths, and a missing directory is an error.

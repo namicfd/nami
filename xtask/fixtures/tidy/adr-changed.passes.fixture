@@ -1,0 +1,18 @@
+<!-- path: docs/design/0000-architecture-decision-records.md -->
+# ADR-0000: An ADR edited in place twice
+
+- Changed: 2026-12-22, #1061, ruled by the maintainer: point 4 allows edits in place.
+- Changed: 2027-01-05, #1100, ruled by the review: the Evidence names the test that
+  replaced the old one.
+
+## Context
+
+## Decision
+
+## Enforcement
+
+## Consequences
+
+## Alternatives considered
+
+## Evidence
