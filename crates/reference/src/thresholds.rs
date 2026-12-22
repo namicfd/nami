@@ -679,14 +679,17 @@ pub const BURGERS_SHOCK_POSITION_TOLERANCE: f64 = 0.5;
 /// cells either side, over the distance of the unopened jump that the transonic check admits
 /// (`crate::burgers`).
 ///
-/// The unopened jump keeps `u_L` left of the wave's origin and `u_R` right of it: Roe's flux
-/// without an entropy fix (FVM §12.3) holds an initial jump from −1 to 1 there exactly, since
-/// f(−1) = f(1): ratio 1 on problem 2. On problem 3, from −1 to 2, it keeps the sonic part from −1
-/// to 1 as that stationary expansion shock and opens only the fan from 1 to 2 over [t, 2t]. That
-/// leaves a distance of t/2 + t/2 = t against the unopened jump's t/2 + 2t, a ratio of 0.4 to
-/// leading order, and its control measures 0.36 to 0.40. A scheme whose fan opens is within a few
-/// cells of the exact fan: `reference`'s controls measure at most 0.19 (Godunov on problem 2 at
-/// N = 32), and PLM at most 0.10. ¼ separates the two.
+/// The unopened jump keeps `u_L` left of the wave's origin and `u_R` right of it, each cell of
+/// the window at its own position, so that the margin cells past problem 3's fan head keep `u_R`
+/// as the exact solution does: its distance is t = ¼ on problem 2 and t/2 + 2t = ⅝ on problem
+/// 3, the margins adding nothing. Roe's flux without an entropy fix (FVM §12.3) holds an initial
+/// jump from −1 to 1 there exactly, since f(−1) = f(1): ratio 1 on problem 2. On problem 3, from
+/// −1 to 2, it keeps the sonic part from −1 to 1 as that stationary expansion shock and opens only
+/// the fan from 1 to 2 over [t, 2t]. That leaves a distance of t/2 + t/2 = t against the unopened
+/// jump's t/2 + 2t, a ratio of 0.4 to leading order, and its control measures 0.47, 0.45 and 0.43
+/// at N = 32, 64 and 128, falling toward it. A scheme whose fan opens is within a few cells of the
+/// exact fan: `reference`'s controls measure at most 0.19 (Godunov on problem 2 at N = 32) and
+/// 0.14 on problem 3, and PLM at most 0.10. ¼ separates the two.
 pub const BURGERS_TRANSONIC_RATIO: f64 = 0.25;
 
 /// The coefficient K of the quadrature test of the smooth exact averages (`crate::burgers`):
@@ -2078,6 +2081,6 @@ mod tests {
         assert_eq!(BURGERS_SHOCK_POSITION_TOLERANCE.to_bits(), 0.5_f64.to_bits(), "half a cell");
         assert_eq!(BURGERS_TRANSONIC_RATIO.to_bits(), 0.25_f64.to_bits(), "¼");
         const { assert!(BURGERS_MOVED_CORRECTLY_RATIO < 1.0, "a no-op, at ratio 1, fails") };
-        const { assert!(BURGERS_TRANSONIC_RATIO < 0.36, "Roe on problem 3 at 0.36 or more fails") };
+        const { assert!(BURGERS_TRANSONIC_RATIO < 0.4, "Roe on problem 3, at 0.4 or more, fails") };
     }
 }

@@ -712,19 +712,20 @@ fn transonic(problem: RiemannProblem, averages: &[f64], exact: &[f64]) -> Result
     let interval = Interval { start: fan_start - margin, end: fan_end + margin };
     let fan = window(interval, cells);
     assert!(fan.count < cells, "the fan's window is shorter than the period");
-    // The jump held in place: u_L in the cells left of the origin, u_R in those right of it.
+    // The jump held in place over the window: each cell, at its position in the window's own
+    // period [start, start + 1), takes u_L left of the origin and u_R right of it, so that a cell
+    // past the fan's head keeps u_R. Cells outside the window are not read.
     let jump: Box<[f64]> = (0..cells)
         .map(|cell| {
             let middle = (f64::from(cell) + 0.5) / f64::from(cells);
-            let offset = middle - wave.origin;
-            let periodic = if offset > 0.5 {
-                offset - 1.0
-            } else if offset < -0.5 {
-                offset + 1.0
+            let position = if middle < interval.start {
+                middle + 1.0
+            } else if middle >= interval.start + 1.0 {
+                middle - 1.0
             } else {
-                offset
+                middle
             };
-            if periodic < 0.0 { wave.left } else { wave.right }
+            if position < wave.origin { wave.left } else { wave.right }
         })
         .collect();
     let distance = l1_distance_over(averages, exact, fan);

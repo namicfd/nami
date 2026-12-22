@@ -383,6 +383,46 @@ fn the_riemann_problems_are_the_plans_in_order() {
     }
 }
 
+/// Asserts that the observed-order check of `formal_order` and `method` fails `S` with an
+/// `ERROR order: ` line.
+fn fails_the_order<S: BurgersScheme>(formal_order: u8, method: Method) {
+    let check = BurgersCheck::Order { formal_order, method };
+    let failure = run_exact_check::<S>(check).expect_err("the scheme is below the claimed order");
+    assert_eq!(failure.check, check, "{failure}");
+    let line = failure.to_string();
+    assert!(line.starts_with("ERROR order: "), "the line names the check: {line}");
+}
+
+// Goal: the observed-order check catches a scheme below the order it claims, with each of its
+// three ratios: first order's, minmod's second order's and the other limiters' second order's.
+// Method: the no-op, of order 0, fails a first-order claim; donor cell with Godunov's flux, of
+// order 1, fails a second-order claim with minmod and with MC; and donor cell passes its own
+// first-order claim.
+#[test]
+fn a_scheme_below_its_claimed_order_fails_the_order_check() {
+    fails_the_order::<NoOp>(1, Method::DonorCellForwardEuler);
+    fails_the_order::<DonorCell<Godunov>>(2, method_of::<Minmod, Rk2>());
+    fails_the_order::<DonorCell<Godunov>>(2, method_of::<Central, Rk3>());
+    let first = BurgersCheck::Order { formal_order: 1, method: Method::DonorCellForwardEuler };
+    assert_eq!(run_exact_check::<DonorCell<Godunov>>(first), Ok(()), "donor cell is first order");
+}
+
+// Goal: a claimed order with no observed-order reference fails, rather than passing unchecked.
+// Method: order 3 for PLM with MC and SSP-RK3, and order 2 for donor cell, each fail the check
+// with the message that names the missing reference.
+#[test]
+fn an_order_without_a_reference_fails() {
+    let claims = [(3, method_of::<Central, Rk3>()), (2, Method::DonorCellForwardEuler)];
+    for (formal_order, method) in claims {
+        let check = BurgersCheck::Order { formal_order, method };
+        let failure = run_exact_check::<DonorCell<Godunov>>(check)
+            .expect_err("an order without a reference fails");
+        assert_eq!(failure.check, check, "{failure}");
+        let line = failure.to_string();
+        assert!(line.contains("no observed-order reference"), "the line says why: {line}");
+    }
+}
+
 // Goal: the transonic check catches an entropy violation (decision 3). Method: donor cell with
 // Roe's flux and no entropy fix keeps problem 2's jump from −1 to 1 in place, and keeps the part
 // from −1 to 1 of problem 3's transonic jump in place as a stationary expansion shock, opening
