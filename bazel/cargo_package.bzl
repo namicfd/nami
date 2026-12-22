@@ -91,14 +91,13 @@ def by_host(linux, macos):
         no_match_error = _HOSTS,
     )
 
-# taskui's tests render with wgpu, and viewer's will, which on Linux needs a Vulkan
-# driver and fonts: Mesa's software driver, lavapipe, with the Vulkan loader, and the DejaVu
-# fonts, all from the pinned packages of @taskui_tools (MODULE.bazel), so that the test process
-# loads nothing of the host's but glibc. Each path is a runfiles path, relative to the
-# directory the test runs in, or one that does not exist. On macOS the tests render with Metal,
-# the system's, and get none of it. The values are literal, for xtask's test of them
-# (bazel_hermetic.rs); Bazel fails the analysis when a label of $(rootpath) is not among the
-# tests' data.
+# taskui's tests render with wgpu, and viewer's will, which on Linux needs a Vulkan driver and
+# fonts: Mesa's software driver, lavapipe, with the Vulkan loader, and the DejaVu fonts, all from
+# the pinned packages of @taskui_tools (MODULE.bazel), so that the test process loads nothing of
+# the host's but glibc. Each path is a runfiles path, relative to the directory the test runs in,
+# or one that does not exist. On macOS the tests get none of it: the tests that render are
+# compiled only off macOS. The values are literal, for xtask's test of them (bazel_hermetic.rs);
+# Bazel fails the analysis when a label of $(rootpath) is not among the tests' data.
 TASKUI_TREE = "@taskui_tools//:tree"
 TASKUI_LVP_ICD = "@taskui_tools//:root/lvp_icd.json"
 TASKUI_FONTS_CONF = "@taskui_tools//:root/fonts.conf"

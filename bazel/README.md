@@ -129,23 +129,23 @@ would read `VK_ICD_FILENAMES`, which names the same manifest, and with both unse
 driver whose manifest lies in `/etc/vulkan/icd.d`; with the manifest missing, it finds no driver
 at all. Under strace, a taskui test process opens nothing from the host but glibc (`libc.so.6`,
 `libm.so.6`, `/etc/ld.so.cache`) and the kernel's files, besides the limits below. On macOS the
-GUI apps' tests render with Metal and get none of it. The apps' doc tests get none of it either.
-A doc test's runner, which rules_rust 0.75.0's `rust/private/rustdoc/rustdoc_test_writer.rs`
-writes, starts rustdoc's process wrapper with `env -`, which clears the environment. It passes
-through only Bazel's `TEST_*` and `RUNFILES_*` variables, and it adds fixed values of its own
-and, when `TEST_TMPDIR` is set, `TMPDIR`, `TMP` and `TEMP` set to it. So none of the pinned
-environment would reach a doc example. Neither app has a doc example, and
-`taskui_has_no_doc_example` and `viewer_has_no_doc_example` (`xtask/tests/bazel_hermetic.rs`)
-keep it so: each fails on what rustdoc could run as one (a fenced or indented code block in a
-line doc comment, a block doc comment, or an attribute that sets `doc`, also inside `cfg_attr`
-and split over lines), which would render with the host's driver and fonts. For taskui, the tidy
-rule `taskui-doc-example` also refuses the lines that a doc marker starts (`///` or `//!` with a
-code block, `/**`, `/*!`, `#[doc` or `#![doc`), and leaves the rest, such as a `cfg_attr` or a
-doc attribute after code on the same line, to the test. This is a known limit
-(ADR-20261207-0215, Consequences): `rust_doc_test` takes no `env`, and its runner cannot be
-replaced without patching rules_rust. One route is untried: compiling the pinned paths into an
-app's library (`rustc_env` with `compile_data`), for the app to set in its own environment at
-run time.
+GUI apps' tests get none of it: the tests that render are compiled only off macOS, where they
+would render with Metal. The apps' doc tests get none of it either. A doc test's runner, which
+rules_rust 0.75.0's `rust/private/rustdoc/rustdoc_test_writer.rs` writes, starts rustdoc's
+process wrapper with `env -`, which clears the environment. It passes through only Bazel's
+`TEST_*` and `RUNFILES_*` variables, and it adds fixed values of its own and, when `TEST_TMPDIR`
+is set, `TMPDIR`, `TMP` and `TEMP` set to it. So none of the pinned environment would reach a
+doc example. Neither app has a doc example, and `taskui_has_no_doc_example` and
+`viewer_has_no_doc_example` (`xtask/tests/bazel_hermetic.rs`) keep it so: each fails on what
+rustdoc could run as one (a fenced or indented code block in a line doc comment, a block doc
+comment, or an attribute that sets `doc`, also inside `cfg_attr` and split over lines), which
+would render with the host's driver and fonts. For taskui, the tidy rule `taskui-doc-example`
+also refuses the lines that a doc marker starts (`///` or `//!` with a code block, `/**`, `/*!`,
+`#[doc` or `#![doc`), and leaves the rest, such as a `cfg_attr` or a doc attribute after code on
+the same line, to the test. This is a known limit (ADR-20261207-0215, Consequences):
+`rust_doc_test` takes no `env`, and its runner cannot be replaced without patching rules_rust.
+One route is untried: compiling the pinned paths into an app's library (`rustc_env` with
+`compile_data`), for the app to set in its own environment at run time.
 
 A build script's output reaches the library, the binary and the integration tests, as cargo's
 does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
