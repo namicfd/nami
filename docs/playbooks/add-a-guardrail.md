@@ -166,11 +166,11 @@ required `ratchet` check runs `main`'s `cargo xtask ratchet` on your tree. It fa
 that `main` writes down no longer holds through your tools. It runs no mutation testing
 (ADR-20261204-2002), and neither does the nightly on these paths (ADR-20261222-1311), so
 check yourself that a test fails without each part of your rule.
-A finding names the fixture or UI case and the line. Fix the rule, never the case: `main`'s cases count,
-whatever your branch did to its own copies. Only the reviewer app's review counts, not the agents'
-bot. What else the PR needs depends on its class, which the summary names (`pass (additive)`,
-`review pending (edit)`). On a pull request, `ratchet` is green when only a review or an approval
-is missing (`review pending`), and the merge queue enforces it (ADR-20261222-1448):
+A finding names the fixture or UI case and the line. Fix the rule, never the case: `main`'s cases
+count, whatever your branch did to its own copies. Only the reviewer app's review counts, not the
+agents' bot. What else the PR needs depends on its class, which the summary names
+(`pass (additive)`, `review pending (edit)`). On a pull request, `ratchet` is green when only a
+review or an approval is missing (`review pending`), and the merge queue enforces it (ADR-20261222-1448):
 
 - **Additive** (ADR-0022, point 2): new functions and types, one dispatch call per new item, new
   rows of `RULES`, `PATH_BANS`, `MACRO_BANS` and `NAME_BANS` (not of `PLANNED`), new
@@ -178,10 +178,10 @@ is missing (`review pending`), and the merge queue enforces it (ADR-20261222-144
   needed (the AI review of AGENTS.md's "Done means" still runs); an open request for changes or
   thread by the reviewer app still blocks it in the merge queue. Write a new rule this way when
   you can: add its code beside the old, leave existing functions, constants and tests as they
-  are, and give a new type only plain `impl`s in its own file, of any trait, with lifetime parameters used only
-  in the trait path and the method signatures (`impl<'tcx> LateLintPass<'tcx> for NewPass` is
-  fine). Hand the new rule's reports to the existing ones as `violations.extend(new_rule(&..))`,
-  where `new_rule` returns `Vec<Violation>` and `violations` is the list the function returns
+  are, and give a new type only plain `impl`s in its own file, of any trait, with lifetime
+  parameters used only in the trait path and the method signatures
+  (`impl<'tcx> LateLintPass<'tcx> for NewPass` is fine). Hand the new rule's reports to the
+  existing ones as `violations.extend(new_rule(&..))`, where `new_rule` returns `Vec<Violation>` and `violations` is the list the function returns
   or reports into. Pass literals, `&place`, or a `&T` parameter of the function as it is
   (`new_rule(path, &lines)` in `text::check`). Declare a new lint at `Deny`. Give a new tidy
   rule its firing fixture in the same PR. Don't add a constant or static, not even beside the
