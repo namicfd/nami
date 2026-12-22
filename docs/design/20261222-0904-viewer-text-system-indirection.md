@@ -9,7 +9,9 @@
   `apps/viewer/src/headless.rs` with the variants `target_os = "linux"` and
   `not(target_os = "linux")`, for the reason of taskui's row: gpui's headless platform takes
   its text system as `Arc<dyn PlatformTextSystem>`. Outside its test modules, nothing else in
-  the viewer may hold a `dyn` or a function pointer.
+  the viewer's source may write a `dyn` or a function pointer type.
+- Changed: 2026-12-22, #1113, ruled by the maintainer: the Summary and the Consequences speak of
+  what the viewer's source writes, not of every `dyn` that it holds
 
 ## Context
 
@@ -79,10 +81,12 @@ The rest of ADR-20261204-1111, ADR-20261217-0625 and ADR-20261217-0631 stands.
 - Two rows hold one reason. When gpui's headless API stops asking for a trait object and the
   apps' `text_system`s drop their `dyn`, each row that no longer matches its file is reported,
   so the rows go with the code.
-- Every later `dyn` or function pointer in the viewer, outside these two functions and test
-  modules, is still reported. So is one in any other function named `text_system` in the file,
-  of another `#[cfg]` predicate or none, or in a module, an `impl` or a trait; such a function
-  without a `dyn` or a function pointer is not.
+- Every later `dyn` or function pointer type that the viewer's source writes, outside these two
+  functions and test modules, is still reported. So is one in any other function named
+  `text_system` in the file, of another `#[cfg]` predicate or none, or in a module, an `impl` or
+  a trait; such a function without a `dyn` or a function pointer is not.
+- A `dyn` that a coercion or inference introduces at a call site, as in `app()` of the same file,
+  is not reported: ADR-20261204-1111, Consequences, records that limit.
 
 ## Alternatives considered
 
