@@ -590,7 +590,8 @@ mod tests {
             let donor_cell = combination.reconstruction == "donor cell";
             let forward_euler = combination.integrator == "forward Euler";
             assert_eq!(donor_cell, forward_euler, "{combination}: option (b) pairs them");
-            assert_eq!(row.properties.system, System::Advection, "{combination}: M0b advects only");
+            assert_eq!(combination.system, "advection", "{combination}: M0b advects only");
+            assert_eq!(row.properties.system, System::Advection, "{combination}: and claims so");
         }
     }
 
