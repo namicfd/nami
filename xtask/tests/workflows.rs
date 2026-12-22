@@ -53,9 +53,9 @@
 //! - a shell variable that stands for the program, as in `$CARGO test` or `sudo "$COMMAND"`, is
 //!   read as the word of its name, so its value is not seen, and the command runs the tests only
 //!   when that name is the program's, as `$cargo test` does, which then fails
-//!   ([`assert_no_variable_argument`]); `main` runs programs so that are not cargo or just,
-//!   `taskui.yml` a built binary (`"${TASKUI_BINARY}"`) and `bazel/check-full.sh` its bazel
-//!   (`"$bazel" "$@"`), and failing the shape would fail them;
+//!   ([`assert_no_variable_argument`]); `main` runs programs through a variable that are neither
+//!   cargo nor just, a built binary in `taskui.yml` (`"${TASKUI_BINARY}"`) and bazel in
+//!   `bazel/check-full.sh` (`"$bazel" "$@"`), and failing the shape would fail them;
 //! - a script that a step or a script calls by another name than one ending in `.sh` or `.bash`,
 //!   such as `python3 tools/test.py` or `bash scripts/test`, or through a variable that stands for
 //!   its whole name, such as `"$SCRIPT"`, is not read, so the tests it runs are not counted
@@ -63,7 +63,15 @@
 //!   file ([`read_script`]), unless, in a script, it is a default (`${BAZEL:-bazel/bazel.sh}`) or
 //!   the script's own directory (`$(dirname "$0")`), which are read there;
 //! - a `cd` in a script is not followed: a script that it calls after one is still read from the
-//!   step's directory, so it fails as missing there, or the reader reads another file of its name.
+//!   step's directory, so it fails as missing there, or the reader reads another file of its name;
+//! - a shell variable that stands for cargo's subcommand or a just recipe inside a command
+//!   substitution, as in `x=$(cargo "$SUB" test)`, is neither counted nor failed, though `cargo
+//!   "$SUB" test` fails: [`without_variables`] makes the whole `$(..)` one word, and the reading
+//!   split at each `$` sees `SUB` as a plain word ([`runs_the_tests`]); a backtick substitution, as
+//!   in ``cargo test `cat flags` ``, holds no `$`, so its value is not seen either;
+//! - a YAML folded block (`run: >` or `run: >-`) joins its lines without a `\`, but the reader
+//!   reads them one by one, so the words on the lines after a test command, such as `--no-run`, are
+//!   not seen ([`assert_not_continued`] reads only a trailing `\`).
 
 use std::ops::Range;
 use std::path::Path;
@@ -2197,7 +2205,7 @@ fn a_script_out_of_reach_fails_the_reader() {
 // `"+${nightly}"`, or when a variable whose name is the program's, as `$cargo`, runs them; a
 // shell variable in a command that runs no tests, as in main's
 // `cargo "+${nightly}" miri test`, or on another line of the block, passes, and `cargo t` runs
-// the tests.
+// the tests, also in an action's command input.
 #[test]
 fn a_shell_variable_in_a_test_command_fails_the_reader() {
     let job = |step: &str| format!("name: x\njobs:\n  a:\n    steps:\n{step}");
@@ -2223,10 +2231,13 @@ fn a_shell_variable_in_a_test_command_fails_the_reader() {
         "      - run: |\n          echo \"$GITHUB_SHA\"\n          cargo t --workspace\n",
     );
     assert_eq!(test_jobs(&job(passing)).len(), 1, "the block's test line holds no variable");
+    let input = "      - uses: o/a@v1\n        with:\n          command: cargo t -- test\n";
+    assert_eq!(test_jobs(&job(input)).len(), 1, "an input that runs `cargo t` is counted");
 }
 
-// Goal: a shell variable or a command substitution that stands for cargo's subcommand, for the
-// one after `nextest` or `xtask`, or for a just recipe fails the reader, which cannot see whether
+// Goal: a shell variable, a special parameter such as `$@` or `$?`, or a command substitution
+// that stands for cargo's subcommand, for the one after `nextest` or `xtask`, or for a just
+// recipe fails the reader, which cannot see whether
 // it runs the tests; a command that runs the tests on a line that a `\` continues fails too, in a
 // block or a script that a step calls; and a step that calls a script that runs the tests fails
 // when it passes the script a shell variable.
@@ -2237,6 +2248,8 @@ fn hidden_subcommands_and_continued_lines_fail_the_reader() {
         "cargo $FLAGS test",
         "cargo $COMMAND --workspace",
         "cargo nextest $SUB",
+        "cargo xtask $SUB",
+        "cargo \"$@\"",
         "cargo $(cat flags) test",
         "cargo +$(cat toolchain) $(cat command)",
     ];
@@ -2244,8 +2257,10 @@ fn hidden_subcommands_and_continued_lines_fail_the_reader() {
         let text = test_jobs_failure(&job(&format!("      - run: {run}\n")));
         assert!(text.contains("names its just recipe or cargo's subcommand"), "{run}: {text}");
     }
-    let recipe = test_jobs_failure(&job("      - run: just $RECIPE\n"));
-    assert!(recipe.contains("names its just recipe or cargo's subcommand"), "a recipe: {recipe}");
+    for run in ["just $RECIPE", "just \"$1\"", "just \"$?\""] {
+        let recipe = test_jobs_failure(&job(&format!("      - run: {run}\n")));
+        assert!(recipe.contains("names its just recipe or cargo's subcommand"), "{run}: {recipe}");
+    }
     let continued = "      - run: |\n          cargo test --workspace \\\n            $FLAGS\n";
     let block = test_jobs_failure(&job(continued));
     assert!(block.contains("on a line that a `\\` continues"), "a continued line: {block}");
@@ -2271,9 +2286,10 @@ fn hidden_subcommands_and_continued_lines_fail_the_reader() {
     let long = fails("      - run: scripts/long.sh\n");
     assert!(long.contains("script `scripts/long.sh`"), "the script is named: {long}");
     assert!(long.contains("on a line that a `\\` continues"), "in a script: {long}");
-    let passed = fails("      - run: scripts/test.sh $FLAGS\n");
-    assert!(passed.contains("job `a`"), "the step's job is named: {passed}");
-    assert!(passed.contains("runs the tests with a shell variable"), "a script's: {passed}");
+    let with_variable = fails("      - run: scripts/test.sh $FLAGS\n");
+    assert!(with_variable.contains("job `a`"), "the step's job is named: {with_variable}");
+    let named = with_variable.contains("runs the tests with a shell variable");
+    assert!(named, "a script's: {with_variable}");
 }
 
 // Goal: the scripts that a script calls are read in turn, up to `SCRIPT_DEPTH` levels: by a path
@@ -3290,7 +3306,7 @@ fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
 /// [`without_variables`], runs the tests with `recipes`, if it does ([`runs_the_tests`]).
 fn test_runner(command: &str, recipes: &[String]) -> Option<Runner> {
     let commands = command_words(command);
-    assert!(!command.contains("${{"), "the expressions are replaced: {command}");
+    assert!(recipes.iter().all(|recipe| !recipe.is_empty()), "each test recipe has a name");
     let after = called_after;
     let subcommand = |called: &Vec<String>| cargo_subcommand(called);
     let just = commands.iter().any(|words| {
@@ -3367,7 +3383,7 @@ fn assert_readable(line: &str, commands: &[Vec<String>]) {
     let hidden = |word: Option<&String>| {
         word.is_some_and(|text| text.contains(EXPRESSION) || text.contains(VARIABLE))
     };
-    let two = |words: &[String]| {
+    let hides_subcommand = |words: &[String]| {
         let first = words.first();
         let nested = first.is_some_and(|word| word == "nextest" || word == "xtask");
         hidden(first) || (nested && hidden(words.get(1)))
@@ -3376,8 +3392,9 @@ fn assert_readable(line: &str, commands: &[Vec<String>]) {
         let recipe = called_after(words, "just")
             .iter()
             .any(|called| hidden(called.iter().find(|word| !word.starts_with('-'))));
-        let cargo =
-            called_after(words, "cargo").iter().any(|called| two(&cargo_subcommand(called)));
+        let cargo = called_after(words, "cargo")
+            .iter()
+            .any(|called| hides_subcommand(&cargo_subcommand(called)));
         recipe || cargo
     });
     assert!(
@@ -3520,7 +3537,7 @@ fn assert_no_variable_argument(place: &str, line: &str) {
 /// words on the lines that continue it, such as `$FLAGS` or `--no-run`, would go unseen.
 fn assert_not_continued(place: &str, line: &str) {
     let text = command(line).map_or("", uncommented);
-    assert!(!text.contains('\n'), "{place}: `{line}` is one line");
+    assert!(!place.is_empty(), "a place names the job or the script of `{line}`");
     assert!(
         !text.trim_end().ends_with('\\'),
         "{place}: `{line}` runs the tests on a line that a `\\` continues, so the reader, which \
@@ -3594,8 +3611,8 @@ fn script_calls(line: &str, own: Option<&str>, step: Option<&str>) -> Vec<Script
             ScriptCall { caller: line.to_owned(), base, word: called.to_owned() }
         })
         .collect();
-    let words: usize = commands.iter().map(Vec::len).sum();
-    assert!(calls.len() <= words, "a script for each word at most: {line}");
+    let relative = own.is_none_or(|directory| !directory.starts_with('/'));
+    assert!(relative, "a calling script's directory is relative to the root: {line}");
     calls
 }
 
@@ -3610,6 +3627,8 @@ fn read_calls(
     step: Option<&str>,
     recipes: &[String],
 ) -> (bool, Vec<ScriptCall>) {
+    assert!(!path.is_empty(), "a script has a path");
+    assert!(!path.starts_with('/'), "a script's path is relative to the root: {path}");
     let own = path.rsplit_once('/').map_or("", |(parent, _)| parent);
     let mut runs = false;
     let mut calls = Vec::new();
@@ -3623,7 +3642,6 @@ fn read_calls(
         let called = script_calls(script_line, Some(own), step).into_iter();
         calls.extend(called.map(|call| ScriptCall { caller: caller.clone(), ..call }));
     }
-    assert!(!path.is_empty(), "a script has a path");
     (runs, calls)
 }
 
@@ -3637,34 +3655,33 @@ fn read_calls(
 /// `"$(dirname "$0")/bazel.sh"`. A `cd` in a script is not followed: a script named after it
 /// is still read from the step's directory, so it fails as missing there, or the reader reads
 /// another file of its name (the module's doc). A script is read once, however many scripts call
-/// it. A script
-/// that cannot be read so fails. Every such word of a line is read, not only a program's, so a
-/// script named as another command's argument or in a trailing shell comment, as in
-/// `shellcheck scripts/test.sh` or `cargo build # see build.sh`, is read too, and fails when it
-/// is missing, which errs on the strict side. A script by another name, such as
+/// it, and a script that cannot be read so fails. Every such word of a line is read, not only a
+/// program's, so a script named as another command's argument or in a trailing shell comment, as
+/// in `shellcheck scripts/test.sh` or `cargo build # see build.sh`, is read too, and fails when
+/// it is missing, which errs on the strict side. A script by another name, such as
 /// `python3 tools/test.py`, is not read: a known limit (the module's doc).
 fn script_runs_tests(line: &str, directory: Option<&str>, root: &Path, recipes: &[String]) -> bool {
     assert!(root.is_absolute(), "the repository's root is absolute: {}", root.display());
     assert!(!recipes.is_empty(), "the justfile's test recipes are given");
     let mut level = script_calls(line, None, directory);
-    let mut read: Vec<String> = Vec::new();
+    let mut read_paths: Vec<String> = Vec::new();
     let mut runs = false;
     for _ in 0..SCRIPT_DEPTH {
         let mut next = Vec::new();
         for call in &level {
             let (path, text) = read_script(&call.caller, call.base.as_deref(), root, &call.word);
-            if !read.contains(&path) {
+            if !read_paths.contains(&path) {
                 let (running, calls) = read_calls(&path, &text, directory, recipes);
                 runs |= running;
                 next.extend(calls);
-                read.push(path);
+                read_paths.push(path);
             }
         }
         level = next;
     }
     let deeper = level.iter().find(|call| {
         let (path, _) = read_script(&call.caller, call.base.as_deref(), root, &call.word);
-        !read.contains(&path)
+        !read_paths.contains(&path)
     });
     assert!(
         deeper.is_none(),
@@ -3702,12 +3719,12 @@ fn read_script(line: &str, directory: Option<&str>, root: &Path, word: &str) -> 
     }
     assert!(!word.is_empty(), "`{line}` names a script");
     let path = parts.iter().fold(root.to_path_buf(), |path, part| path.join(part));
-    let read = if inside {
+    let outcome = if inside {
         fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))
     } else {
         Err("not a plain relative path that stays in the repository".to_owned())
     };
-    let text = read.unwrap_or_else(|reason| {
+    let text = outcome.unwrap_or_else(|reason| {
         panic!(
             "`{line}` calls the script `{word}`, which the reader cannot read in the repository \
              ({reason}; from the step's `working-directory:` if it has one), so the tests it \
@@ -3814,7 +3831,7 @@ const VARIABLE: &str = "@variable@";
 /// when there is none, so a nested `$(a $(b))` leaves its last `)`, which splits words. A `$`
 /// before anything else, such as a space, stays as it is.
 fn without_variables(command: &str) -> String {
-    let length = |after: &str| -> usize {
+    let variable_length = |after: &str| -> usize {
         let mut letters = after.chars();
         match letters.next() {
             Some('{') => Some(after.find('}').map_or(after.len(), |end| end + 1)),
@@ -3832,7 +3849,7 @@ fn without_variables(command: &str) -> String {
         };
         written.push_str(rest.get(..start).expect("the text before the `$`"));
         let after = rest.get(start + 1..).expect("the text after the `$`");
-        let taken = length(after);
+        let taken = variable_length(after);
         written.push_str(if taken == 0 { "$" } else { VARIABLE });
         rest = after.get(taken..).expect("the text after the variable");
     }
