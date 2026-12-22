@@ -497,16 +497,17 @@ fn an_interrupted_run_matches_an_uninterrupted_one_bitwise() {
 // output's number 3 is at `3 × 0.1`, one float after 0.3, and the uninterrupted run stops at both;
 // a restart that took 0.3 for the end of a run between its outputs' times would skip number 3, and
 // take one step fewer. Stopped at 0.3, the run wrote its own number 3 at 0.3, which the restart
-// replaces.
+// replaces; a restart from that number 3 would replace its own checkpoint, and is refused.
 #[test]
 fn a_restart_of_two_checkpoint_outputs_stops_at_each_ones_times() {
     let directory = scratch("two-outputs");
     let (whole, stopped, middle) =
         (directory.join("whole"), directory.join("stopped"), directory.join("middle"));
     let path = configuration(&directory, &whole);
-    let coarse = "[output.log]\n";
-    let both = format!("[output.coarse]\nkind = \"checkpoint\"\ntime_interval = 0.3\n\n{coarse}");
-    text_replace(Path::new(&path), coarse, &both);
+    let section_after = "[output.log]\n";
+    let both =
+        format!("[output.coarse]\nkind = \"checkpoint\"\ntime_interval = 0.3\n\n{section_after}");
+    text_replace(Path::new(&path), section_after, &both);
     succeeds(&["run", &path]);
     let coarse_path = |outputs: &Path| outputs.join("coarse").join("000001.ndf");
     let read = output::read(&coarse_path(&whole)).expect("the second output's checkpoint");
@@ -520,6 +521,13 @@ fn a_restart_of_two_checkpoint_outputs_stops_at_each_ones_times() {
         let directory_set = format!("run.directory=\"{}\"", outputs.display());
         let end_set = format!("time.end={end}");
         succeeds(&["run", &path, "--set", &directory_set, "--set", &end_set]);
+        if end == "0.3" {
+            let own = output_path(outputs, 3);
+            let own_path = own.to_str().expect("the path is UTF-8");
+            let (status, _, errors) = command(&["restart", own_path, "--set", "time.end=0.5"]);
+            assert_eq!(status, Status::Failure, "number 3 would replace the checkpoint");
+            assert!(errors.contains("would replace the checkpoint"), "{errors}");
+        }
         let checkpoint = coarse_path(outputs);
         let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");
         succeeds(&["restart", checkpoint_path, "--set", "time.end=0.5"]);
@@ -541,9 +549,9 @@ fn a_refused_scalars_file_leaves_the_others_uncut() {
     let directory = scratch("two-scalars");
     let outputs = directory.join("outputs");
     let path = configuration(&directory, &outputs);
-    let second = "[advection]\n";
-    let both = format!("[output.second]\nkind = \"scalars\"\nstep_interval = 1\n\n{second}");
-    text_replace(Path::new(&path), second, &both);
+    let section_after = "[advection]\n";
+    let both = format!("[output.second]\nkind = \"scalars\"\nstep_interval = 1\n\n{section_after}");
+    text_replace(Path::new(&path), section_after, &both);
     succeeds(&["run", &path]);
     let checkpoint = output_path(&outputs, 2);
     let checkpoint_path = checkpoint.to_str().expect("the path is UTF-8");

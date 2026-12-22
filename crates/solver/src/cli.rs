@@ -1501,7 +1501,8 @@ impl Schedule {
     /// schedule was checked for, bit for bit.
     fn reaches(self, end: f64) -> bool {
         let last = self.output_first_where(end, |output| output >= end);
-        assert!(last <= NUMBER_MAX, "the end time has a number of six digits: {last}");
+        let found = self.output_time(last, end);
+        assert_eq!(found.to_bits(), end.to_bits(), "output {last} is at the end time");
         (f64::from(last) * self.time_interval).to_bits() == end.to_bits()
     }
 
@@ -1967,7 +1968,9 @@ fn scalars_create<Store: Disk>(disk: &mut Store, path: &str) -> Result<Store::Fi
 /// Opens the files of the `scalars` outputs `tables` at `paths` on `disk` for a restart from a
 /// checkpoint after `steps` steps: each keeps the lines that [`scalars_kept`] counts, the rest is
 /// cut, and the restart writes after them. Every file is checked and opened before one is cut, so
-/// that a restart refused for one file leaves the others as they are.
+/// that a restart refused for a file that it cannot read or open, or whose lines are not
+/// diagnostics, cuts none. A file that is missing is created, also when a later one is refused
+/// at its opening.
 fn scalars_reopen<Store: Disk>(
     disk: &mut Store,
     tables: &[ScalarsTable],
@@ -2012,7 +2015,7 @@ fn scalars_kept(path: &str, steps: StepCount, interval: u32) -> Result<u64, Comm
         );
         CommandError::new(CommandReason::Read, message)
     })?;
-    assert!(kept.len() <= text.len(), "the lines kept are the file's");
+    assert!(text.starts_with(kept), "the lines kept are the start of the file");
     Ok(u64::try_from(kept.len()).expect("a file's length fits in u64"))
 }
 
@@ -2033,12 +2036,14 @@ fn reopening_refused(path: &str, error: &io::Error) -> CommandError {
 /// It refuses the restart as one that would replace its checkpoint exactly when the path of one of
 /// those output times resolves to the checkpoint's: a run stopped at 0.25 with an interval of 0.1
 /// writes its checkpoint as number 3, and its restart with `--set time.end=1.0` into the same
-/// directory would write number 3 at `3 × 0.1`.
+/// directory would write number 3 at `3 × 0.1`. So would a restart from that output's number 3 of
+/// a run stopped at 0.3 beside another checkpoint output every 0.3; one from the other output's
+/// number 1 goes on in that directory.
 ///
 /// # Errors
 ///
 /// [`CommandReason::Configuration`] when a first output would replace the checkpoint, as a
-/// restart from a run stopped between output times into that run's own directory would.
+/// restart from a run stopped between that output's times into that run's own directory would.
 /// [`CommandReason::Read`] when the checkpoint's path cannot be resolved, and
 /// [`CommandReason::Write`] when a first output's path cannot be resolved for another reason than
 /// its absence.

@@ -237,10 +237,11 @@ pub fn checked(
 /// that run passes through (the module's **Bit for bit**), the restart writes into the directory
 /// of the run that wrote the checkpoint, and `interval` is that run's. In the following cases, not:
 ///
-/// - From the end of a run stopped at a time that is not a whole number of output intervals in
-///   `f64`, such as 0.25 or 0.3 with an interval of 0.1, the kept line of the checkpoint's step,
-///   when it falls on the interval, is the stopped run's line of its shortened last step, and the
-///   restart's lines go on from that run's state.
+/// - From the end of a run stopped at a time that is not a whole number of a checkpoint output's
+///   intervals in `f64`, such as 0.25 or 0.3 with an interval of 0.1, or one float after a time of
+///   another checkpoint output, such as 0.9 with 0.1 and 0.3, the kept line of the checkpoint's
+///   step, when it falls on the interval, is the stopped run's line of its shortened last step, and
+///   the restart's lines go on from that run's state.
 /// - In another directory, the restart keeps the lines of the output's file there, if any: in a
 ///   directory without one, nothing, so the file holds only the restart's lines.
 /// - With another interval, the kept lines follow the earlier one and the restart's the new one,
