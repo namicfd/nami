@@ -1042,7 +1042,7 @@ mod tests {
         rules_doc, style_guide,
     };
 
-    // Goal: the repository itself is tidy. This is what makes tidy part of every test run. In a
+    // Goal: the repository itself is tidy. This is what makes tidy part of every dev test run. In a
     // mutation run it reads the unmutated checkout (`unmutated`), so that only a mutant of tidy's
     // code, never the instrumented text of the mutation tool's copy, can fail it.
     #[test]
