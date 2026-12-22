@@ -609,9 +609,10 @@ mod tests {
         };
         let unfilled = damage(&[("\ncells.x = 2\n", "\ncells.x = 3\n")]);
         assert!(unfilled.contains("do not fill the mesh along x"), "{unfilled}");
+        assert!(Run::open(&run.0).is_ok(), "the listing does not place blocks");
         let empty = damage(&[("\nupper.x = 1e0\n", "\nupper.x = 0e0\n")]);
         assert!(empty.contains("the domain along x is empty"), "{empty}");
-        assert!(Run::open(&run.0).is_ok(), "the listing does not place blocks");
+        assert!(Run::open(&run.0).is_ok(), "the listing does not read the bounds");
         let vast = damage(&[
             ("\nblock_cells.x = 2\n", "\nblock_cells.x = 4294967295\n"),
             ("\nblock_cells.y = 1\n", "\nblock_cells.y = 4294967295\n"),
