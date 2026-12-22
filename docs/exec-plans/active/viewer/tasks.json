@@ -124,6 +124,33 @@
       "passes": false
     },
     {
+      "id": "viewer-window",
+      "title": "The command that opens the viewer in a window on a Wayland desktop, with gpui's wayland feature and the C library it links",
+      "depends_on": [
+        "viewer-shell"
+      ],
+      "owner_paths": [
+        "apps/viewer/Cargo.toml",
+        "Cargo.lock",
+        "MODULE.bazel",
+        "MODULE.bazel.lock",
+        "bazel/README.md",
+        ".cargo/config.toml",
+        ".github/workflows/ci.yml",
+        ".github/workflows/post-merge.yml",
+        "apps/viewer/src",
+        "apps/viewer/tests"
+      ],
+      "acceptance": [
+        "viewer::display::tests::a_missing_wayland_display_is_refused_by_name",
+        "viewer::display::tests::a_display_that_does_not_answer_is_refused_by_its_socket",
+        "viewer::window::tests::the_window_opens_at_the_size_of_its_state",
+        "viewer::window::tests::a_resized_window_resizes_the_state",
+        "viewer::open_window::open_without_a_wayland_display_exits_with_the_error"
+      ],
+      "passes": false
+    },
+    {
       "id": "scalars-view",
       "title": "Scalars over time: drift of the totals, the time step and the activation counts, from a JSON Lines file",
       "depends_on": [
@@ -176,6 +203,7 @@
       "depends_on": [
         "test-binaries",
         "viewer-shell",
+        "viewer-window",
         "run-model"
       ],
       "owner_paths": [

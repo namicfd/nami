@@ -7,8 +7,8 @@ allows:
 
 - `apps/viewer-core`, with no GUI: runs and outputs read through `ndf`, requests answered by
   typed arrays, producers of exact solutions, plot scenes and their SVG;
-- `apps/viewer`, the gpui app: it paints scenes, handles input, and renders any state to PNG
-  headlessly for agents and tests.
+- `apps/viewer`, the gpui app: it paints scenes, handles input, opens a window on a Wayland
+  desktop, and renders any state to PNG headlessly for agents and tests.
 
 V1's views (point 10): a profile with a time slider and overlaid runs drawn as steps; the
 difference against an exact solution or another run, with L1, L2 and L∞ norms; convergence,
@@ -29,10 +29,11 @@ since advection has none; several workers.
   M1's `m1-example`, so M1's runs show in the view during M1. The chain to that view waits
   neither for `rustdoc-gate` nor for an M1 task: the outputs plan's `ndf-crate`,
   `test-binaries` and `ndf-container`, and `viewer-scaffold`, `plot-scene`, `viewer-headless`,
-  `viewer-shell`, `run-model` and `profile-view`. No task of M1 or of the outputs plan waits
-  for a task of this plan. The rest of this plan waits for `rustdoc-gate`, and so for all of
-  M1 and the outputs plan: `heatmap`, `scalars-view`, `reference-exact-public`,
-  `producer-advection`, `compare-view`, `convergence-view` and `space-time-view`.
+  `viewer-shell`, `viewer-window`, `run-model` and `profile-view`. No task of M1 or of the
+  outputs plan waits for a task of this plan. The rest of this plan waits for `rustdoc-gate`,
+  and so for all of M1 and the outputs plan: `heatmap`, `scalars-view`,
+  `reference-exact-public`, `producer-advection`, `compare-view`, `convergence-view` and
+  `space-time-view`.
 - **Each policy ADR is its task's only file in `docs/design`.** `viewer-scaffold`,
   `viewer-headless` and `m1-reference-exact` (plan `m1-burgers`, under its fallback only) each
   add one policy ADR, and each owns only that file, not all of `docs/design`, so
@@ -69,9 +70,12 @@ since advection has none; several workers.
   `crates/reference/src/advection.rs`; `producer-advection` waits for it. `convergence-view`,
   which adds a logarithm to `kernels::math`, comes after them.
 - **The views are one line in `apps/viewer/src`**, because each adds its view to the app's state
-  and its actions (`app.rs`, `script.rs`): `viewer-shell`, `profile-view`, `scalars-view`,
-  `compare-view`, `convergence-view`, `space-time-view`. `profile-view` no longer waits for
-  `scalars-view`, which follows it. Their computations in `viewer-core` are separate files, so
+  and its actions (`app.rs`, `script.rs`): `viewer-shell`, `viewer-window`, `profile-view`,
+  `scalars-view`, `compare-view`, `convergence-view`, `space-time-view`. `viewer-window` is no
+  view, but it edits `main.rs` and `window.rs`, as `profile-view` does, so one must wait for the
+  other; it comes right after `viewer-shell`, so that `profile-view` can be used in a window
+  (the code owner's ruling on #1052). `profile-view` no longer waits for `scalars-view`, which
+  follows it. Their computations in `viewer-core` are separate files, so
   the core parts of `run-model`, `heatmap` and `producer-advection` run beside it.
 - **`viewer-scaffold` comes before `lints-nightly-port`** (tracking-view), because both edit
   `xtask/src/dylint.rs`. The port also owns `apps/viewer/src` and `apps/viewer/tests`, to fix
@@ -81,7 +85,7 @@ since advection has none; several workers.
 ```
 ndf-crate → viewer-scaffold → plot-scene
 viewer-scaffold → viewer-headless
-viewer-headless, plot-scene → viewer-shell → profile-view
+viewer-headless, plot-scene → viewer-shell → viewer-window → profile-view
 test-binaries → profile-view
 viewer-scaffold, ndf-container → run-model → profile-view
 ndf-crate, test-binaries, ndf-container, viewer-headless, profile-view → rustdoc-gate
@@ -95,8 +99,9 @@ convergence-view → space-time-view
 ```
 
 **Protected tasks:** `viewer-scaffold` (manifests, `Cargo.lock`, `MODULE.bazel`, `bazel/`,
-`xtask/`, `.github/`, a policy ADR), `viewer-headless` (a policy ADR, `xtask/`, `.github/`) and
-`reference-exact-public` (`crates/reference/`). The rest merge on
+`xtask/`, `.github/`, a policy ADR), `viewer-headless` (a policy ADR, `xtask/`, `.github/`),
+`viewer-window` (a manifest, `Cargo.lock`, `MODULE.bazel` and its lock, `bazel/`, `.cargo/`,
+`.github/`) and `reference-exact-public` (`crates/reference/`). The rest merge on
 review, except a task that adds or changes a stored expectation under
 `apps/viewer/tests/golden/` or `apps/viewer-core/tests/golden/`, which the scaffold makes
 code-owned (ADR-20261217-0002, point 5): `profile-view` adds the first golden PNG and waits for
@@ -297,6 +302,83 @@ The app around scenes, the agent driver and SVG export.
   a script of actions, the state as JSON, a text snapshot, and a headless PNG of any state.
 - `export`: an action that writes the current scene as SVG through `viewer_core::svg`.
 - `app`: the state and the view switcher, with no view yet but a test scene.
+
+It opens no window on a screen: `viewer-window` does.
+
+### viewer-window
+
+`viewer open [<script>]` opens the app's view, `viewer::window::AppView`, in a window on a Wayland
+desktop (#1052, whose PR says `Fixes #1052`). The code owner ruled there: gpui's `wayland` feature
+only, `x11` when somebody needs it, and this task right after `viewer-shell`.
+
+- **The command.** With a script it first runs the script's actions, as `viewer run` does but
+  writing no step files, and opens the window on the state they leave. So a view whose runs a
+  script names, such as `profile-view`, shows in a window with no change to the command. The
+  process ends when the window is closed.
+- **The window's size and the state's stay the same.** The window opens at the state's size. Each
+  time it is resized, the view does `Action::Resize` with the new size of its content, in whole
+  logical pixels (`Context::observe_window_bounds`, `Window::viewport_size`), so that the scene is
+  laid out again for it and the state's JSON says what the window shows.
+- **No display is an error, never a headless run.** gpui's `gpui_platform::application()` starts
+  headless when the environment names no display server, and then opens a window that nobody
+  sees. So on Linux the command takes `gpui_platform::linux(WindowingModes::WAYLAND)`, which
+  allows no headless start. That one panics when it cannot connect, so a new module,
+  `viewer::display`, checks first and returns an error: `WAYLAND_DISPLAY` is unset or empty, or
+  nothing answers on its socket. The message names the variable or the socket, says that X11 is
+  not supported, and names `viewer render` and `viewer run` for use without a display. The
+  command prints it and exits non-zero. On macOS gpui needs no feature and the command opens
+  gpui's own window; nothing in CI checks that.
+- **The manifest.** `apps/viewer/Cargo.toml` adds `wayland` to the features of `gpui_platform`. It
+  is not a feature of `viewer`'s own that a person turns on: tidy's `cargo-feature` bans those,
+  because no gate would build the code behind one.
+- **The C libraries.** Cargo's workspace commands and Bazel resolve one feature set for the whole
+  workspace, so every Linux build of `viewer` and of `taskui` then has three crates more that use C:
+  - `xkbcommon` links the system's `libxkbcommon`. Bazel: `MODULE.bazel` pins `libxkbcommon0` and
+    `libxkbcommon-dev` in `c_toolchain`'s `sysroot_packages`, for the link, and `libxkbcommon0`
+    in `taskui_tools`, which the GUI apps' tests load from. Cargo: the step that installs Mesa's
+    packages, in two jobs of `ci.yml` and one of `post-merge.yml`, installs `libxkbcommon-dev`
+    too, and the name joins the `packages` of `mesa-cache`. The home runner's image and a
+    person's machine need the package as well; the PR asks the maintainer for the first.
+  - `yeslogic-fontconfig-sys` stops the build without fontconfig's development files, unless
+    `RUST_FONTCONFIG_DLOPEN` is set: then it links nothing. gpui uses only `font-kit`'s font
+    matching here, which never opens the library. The variable is set in `[env]` of
+    `.cargo/config.toml` and in a `crate.annotation` of `MODULE.bazel`.
+  - `freetype-sys` compiles its own C sources and asks for `libstdc++`, which the pinned C
+    toolchain lacks and the sources do not need: a `crate.annotation` sets `CXXSTDLIB` to empty.
+
+  `bazel/README.md`'s table of pinned tools names the new packages. ADR-20261201-2115, point 2,
+  allows gpui's transitive dependencies in an app, and the packages are linked into the two apps
+  only, never into a nami crate (ADR-20261204-1031, point 2).
+- **The dependencies.** On 2026-12-22 the feature added 29 packages to `Cargo.lock`, all from
+  crates.io, and `apps/deny.toml` passed unchanged: no new licence and no new source. The PR
+  lists the packages that it adds. If `cargo deny` then asks for more, the PR adds that to
+  `apps/deny.toml` and says so.
+
+**What the tests prove, and what they do not.** CI has no display, so no test there opens a window
+on a screen, and none may claim it. Headlessly, on Linux:
+
+- `a_missing_wayland_display_is_refused_by_name` and
+  `a_display_that_does_not_answer_is_refused_by_its_socket` give `viewer::display` an environment
+  as values: no display, an empty one, and a socket that nobody listens on.
+- `the_window_opens_at_the_size_of_its_state` and `a_resized_window_resizes_the_state` open the
+  view through the command's own function on gpui's test platform (`TestAppContext`), then
+  resize that window and read the state.
+- `open_without_a_wayland_display_exits_with_the_error`, in `apps/viewer/tests/open_window.rs`,
+  runs the binary with `DISPLAY` set and no `WAYLAND_DISPLAY`: it exits non-zero with the error,
+  and does not go on headlessly.
+
+**By hand,** a person on a Wayland desktop checks the rest, and the PR says who did, on which
+compositor and with what result: the window appears with its text and scene; dragging its edge lays
+the scene out again, without stretching it; a click on the switcher's tab works; closing the
+window ends the process with exit code 0; and `env -u WAYLAND_DISPLAY viewer open` prints the
+error. An agent that has no desktop asks the maintainer for this check in the PR.
+
+**Approvals,** all the code owner's, on the one PR: `apps/viewer/Cargo.toml`, `Cargo.lock`,
+`MODULE.bazel` and its lock, `bazel/README.md`, `.cargo/config.toml`, and `ci.yml` and
+`post-merge.yml` in `.github/workflows/`. The PR lists each with its reason, beside the new
+packages of `Cargo.lock` and the pinned Ubuntu packages. It needs no policy ADR.
+
+Out of scope: X11; several windows; remembering the window's place.
 
 ### scalars-view
 
