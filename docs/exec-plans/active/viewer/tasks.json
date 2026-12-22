@@ -63,23 +63,28 @@
     },
     {
       "id": "heatmap",
-      "title": "Constant colormap tables, raster images of a 2D array, and rasters embedded in SVG as PNG",
+      "title": "Constant colormap tables, raster images of a 2D array, and rasters embedded in SVG as PNG, painted by the app and described in its text snapshot",
       "depends_on": [
         "plot-scene",
-        "rustdoc-gate"
+        "rustdoc-gate",
+        "scalars-view"
       ],
       "owner_paths": [
         "apps/viewer-core/src/colormap.rs",
         "apps/viewer-core/src/raster.rs",
         "apps/viewer-core/src/scene.rs",
-        "apps/viewer-core/src/svg.rs"
+        "apps/viewer-core/src/svg.rs",
+        "apps/viewer/src/paint.rs",
+        "apps/viewer/src/snapshot.rs"
       ],
       "acceptance": [
         "viewer_core::colormap::tests::the_sequential_map_is_monotone_in_lightness",
         "viewer_core::colormap::tests::the_diverging_map_is_symmetric_in_lightness_about_its_centre",
         "viewer_core::raster::tests::a_raster_has_one_pixel_per_value",
         "viewer_core::raster::tests::a_value_outside_the_range_is_refused",
-        "viewer_core::svg::tests::a_raster_is_embedded_as_png_at_one_pixel_per_value"
+        "viewer_core::svg::tests::a_raster_is_embedded_as_png_at_one_pixel_per_value",
+        "viewer::paint::tests::a_painted_raster_draws_each_value_at_its_place",
+        "viewer::snapshot::tests::a_raster_is_described_by_its_size_and_place"
       ],
       "passes": false
     },
@@ -269,6 +274,7 @@
       "depends_on": [
         "profile-view",
         "scalars-view",
+        "heatmap",
         "producer-advection"
       ],
       "owner_paths": [
