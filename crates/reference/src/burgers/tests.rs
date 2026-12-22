@@ -6,8 +6,8 @@
 use base::index::{CellCount, CellIndex};
 
 use super::controls::{
-    DonorCell, DoubleDissipation, Godunov, Hlle, Llf, NoOp, NonConservative, PlmBurgers, Roe,
-    Solver, Squared,
+    DonorCell, DonorRow, DoubleDissipation, FaceStates, Godunov, Hlle, Llf, NoOp, NonConservative,
+    PlmBurgers, Roe, Row as _, Solver, Squared,
 };
 use super::exact::{FOOT_ITERATIONS, Point, Shape, Smooth, States, exact_cell_averages, foot};
 use super::{
@@ -18,7 +18,7 @@ use super::{
 use crate::checks::invariants::sum_compensated;
 use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, method_of};
 use crate::checks::{run_burgers_checks, select};
-use crate::combinations::TABLE;
+use crate::combinations::{Row, TABLE};
 use crate::contract::{Boundary, BurgersScheme, Method, Properties, System};
 use crate::thresholds::{BURGERS_EXACT_AVERAGE_ROUNDING, BURGERS_QUADRATURE_COEFFICIENT};
 
@@ -321,10 +321,9 @@ fn every_control_passes_every_check_of_its_properties() {
     plm_passes::<Central, Rk3>();
 }
 
-/// Runs the control `S`, of `method` with the Riemann solver that `crate::combinations::TABLE`
-/// names `name` (`solver`), against every check that the properties of its one Burgers row
-/// select, and returns 1, the rows it served.
-fn holds_on_its_row<S: BurgersScheme>(method: Method, name: &str, solver: RiemannSolver) -> u32 {
+/// The one Burgers row of `crate::combinations::TABLE` of `method` with the Riemann solver that
+/// it names `name`.
+fn burgers_row(method: Method, name: &str) -> &'static Row {
     let mut rows = TABLE.iter().filter(|row| {
         let properties = row.properties;
         let ours = properties.method == method && row.combination.riemann_solver == name;
@@ -334,7 +333,14 @@ fn holds_on_its_row<S: BurgersScheme>(method: Method, name: &str, solver: Rieman
     assert!(rows.next().is_none(), "{method} with {name} has one row");
     let combination = row.combination;
     assert_eq!(combination.system, "Burgers", "{combination}: its name says Burgers' equation");
-    passes_every_check::<S>(&row.properties, solver);
+    row
+}
+
+/// Runs the control `S`, of `method` with the Riemann solver that `crate::combinations::TABLE`
+/// names `name` (`solver`), against every check that the properties of its one Burgers row
+/// select, and returns 1, the rows it served.
+fn holds_on_its_row<S: BurgersScheme>(method: Method, name: &str, solver: RiemannSolver) -> u32 {
+    passes_every_check::<S>(&burgers_row(method, name).properties, solver);
     1
 }
 
@@ -343,11 +349,9 @@ fn holds_on_its_row<S: BurgersScheme>(method: Method, name: &str, solver: Rieman
 fn plm_holds<L: Slope, I: Stages>() -> u32 {
     let method = method_of::<L, I>();
     assert!(matches!(method, Method::Plm { .. }), "a PLM control");
-    let served = holds_on_its_row::<PlmBurgers<L, I, Llf>>(method, "LLF", Llf::SOLVER)
+    holds_on_its_row::<PlmBurgers<L, I, Llf>>(method, "LLF", Llf::SOLVER)
         + holds_on_its_row::<PlmBurgers<L, I, Hlle>>(method, "HLLE", Hlle::SOLVER)
-        + holds_on_its_row::<PlmBurgers<L, I, Godunov>>(method, "exact", Godunov::SOLVER);
-    assert_eq!(served, 3, "one row per Riemann solver");
-    served
+        + holds_on_its_row::<PlmBurgers<L, I, Godunov>>(method, "exact", Godunov::SOLVER)
 }
 
 // Goal: every Burgers row's claims hold on `reference`'s own scheme of the row's method and
@@ -371,8 +375,62 @@ fn every_burgers_row_holds_on_its_control() {
         + plm_holds::<Central, Rk3>();
     let rows: u32 =
         TABLE.iter().filter(|row| row.properties.system == System::Burgers).map(|_| 1).sum();
-    assert_eq!(served, 21, "three donor-cell controls and eighteen PLM controls");
     assert_eq!(rows, served, "every Burgers row has its control");
+}
+
+/// The step h of the Courant-limit test, 2⁻¹⁰, exact in binary: its middle states are 1 − 2h and
+/// 1 − h, and LLF's neighbours are −(1 − 3h), of a size just below both.
+const LIMIT_STEP: f64 = 1.0 / 1024.0;
+
+/// The middle average after one step of the donor-cell control with `F` and λ = `ratio` from the
+/// periodic row of the `neighbours`' left state, `middle` and their right state.
+fn donor_cell_middle<F: Solver>(ratio: f64, neighbours: FaceStates, middle: f64) -> f64 {
+    let FaceStates { left, right } = neighbours;
+    let states = [left, middle, right];
+    assert!(states.iter().all(|state| state.abs() <= 1.0), "M = 1 bounds every state");
+    let mut row = DonorRow::<F>::start(&states);
+    row.step(ratio);
+    let &[_, stepped, _] = row.averages() else { panic!("the row keeps its three cells") };
+    assert!(stepped.is_finite(), "a step of finite states is finite");
+    stepped
+}
+
+/// The rise of the middle average over one donor-cell step with `F` at `fraction` of the
+/// Courant limit of its row, the Burgers row of donor cell and `name`, as the middle state rises
+/// from 1 − 2h to 1 − h between the `neighbours`. The step takes λ = `fraction` times the limit,
+/// ν / M with M = 1: a bound of every state, which is all that the row's derivation needs of M.
+fn rise_at<F: Solver>(name: &str, neighbours: FaceStates, fraction: f64) -> f64 {
+    let limit = burgers_row(Method::DonorCellForwardEuler, name).courant_limit;
+    assert!(limit > 0.0, "{name}: a scheme steps forward at some ν");
+    assert!(limit <= 1.0, "{name}: no donor-cell row is monotone above ν = 1");
+    let ratio = fraction * limit;
+    let upper = donor_cell_middle::<F>(ratio, neighbours, 1.0 - LIMIT_STEP);
+    let lower = donor_cell_middle::<F>(ratio, neighbours, 1.0 - 2.0 * LIMIT_STEP);
+    upper - lower
+}
+
+// Goal: each donor-cell Burgers row's Courant limit is the one that the states of its doc comment
+// reach, so a limit more than about 1 % too high or too low for them fails.
+// Method: one step of the row's control, the middle state between the neighbours at which the
+// row's doc comment says S is reached: −1 for HLLE and ½ for the exact solver, which attain it,
+// and −(1 − 3h) for LLF, whose S is approached as the neighbours tend to −M. The rise
+// over h is 1 − λ S′, with S′ the mean of ∂₁F(u, b) − ∂₂F(a, u) over the middle states u between
+// 1 − 2h and 1 − h: LLF's 3 − 6h, HLLE's 2 − 3h/2 and the exact solver's 1 − 3h/2, each within
+// 2h ≈ 0.2 % of S. So at 0.99 of the limit the middle average rises with the middle state, and
+// at 1.01 of it, since 0.2 % < 1 − 1/1.01, it falls.
+#[test]
+fn each_burgers_donor_cell_limit_is_reached_at_its_states() {
+    let below = 0.99;
+    let above = 1.01;
+    let llf = FaceStates { left: -(1.0 - 3.0 * LIMIT_STEP), right: -(1.0 - 3.0 * LIMIT_STEP) };
+    let hlle = FaceStates { left: -1.0, right: -1.0 };
+    let exact = FaceStates { left: 0.5, right: 0.5 };
+    assert!(rise_at::<Llf>("LLF", llf, below) > 0.0, "LLF is monotone there below ⅓");
+    assert!(rise_at::<Llf>("LLF", llf, above) < 0.0, "and not above it");
+    assert!(rise_at::<Hlle>("HLLE", hlle, below) > 0.0, "HLLE is monotone there below ½");
+    assert!(rise_at::<Hlle>("HLLE", hlle, above) < 0.0, "and not above it");
+    assert!(rise_at::<Godunov>("exact", exact, below) > 0.0, "exact is monotone there below 1");
+    assert!(rise_at::<Godunov>("exact", exact, above) < 0.0, "and not above it");
 }
 
 /// Asserts that `check` fails `S` on every run of `problems`, with an `ERROR` line of its name.

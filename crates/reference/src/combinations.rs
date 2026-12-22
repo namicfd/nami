@@ -255,10 +255,15 @@ const fn burgers_donor_cell(riemann_solver: &'static str, courant_limit: f64) ->
     assert!(courant_limit > 0.0, "a scheme steps forward at some ν");
     assert!(courant_limit <= 1.0, "no donor-cell row is monotone above ν = 1");
     Row {
-        combination: Combination { system: "Burgers", riemann_solver, ..M0_ROW.combination },
+        combination: burgers_combination(riemann_solver),
         properties: Properties { system: System::Burgers, ..M0_ROW.properties },
         courant_limit,
     }
+}
+
+/// The name of Burgers' equation with donor cell, the `riemann_solver` flux and forward Euler.
+const fn burgers_combination(riemann_solver: &'static str) -> Combination<'static> {
+    Combination { system: "Burgers", riemann_solver, ..M0_ROW.combination }
 }
 
 /// Burgers' equation with donor cell, LLF and forward Euler ([`burgers_donor_cell`]): monotone
@@ -356,17 +361,26 @@ const fn burgers_plm(
     riemann_solver: &'static str,
     integrator: SspRungeKutta,
 ) -> Row {
-    let donor_cell = burgers_donor_cell(riemann_solver, 1.0);
+    assert!(
+        matches!(riemann_solver.as_bytes(), b"LLF" | b"HLLE" | b"exact"),
+        "a Burgers PLM row's Riemann solver is LLF, HLLE or exact",
+    );
     let courant_limit = if matches!(riemann_solver.as_bytes(), b"LLF") { 1.0 / 3.0 } else { 0.5 };
     let method = Method::Plm { limiter, integrator };
-    let properties =
-        Properties { formal_order: 2, monotone: false, method, ..donor_cell.properties };
+    let properties = Properties {
+        system: System::Burgers,
+        formal_order: 2,
+        monotone: false,
+        method,
+        ..M0_ROW.properties
+    };
     assert!(properties.tvd, "every Burgers PLM row is TVD for ν ≤ its limit");
     assert!(
         !properties.monotone || properties.formal_order == 1,
         "a monotone scheme is at most first order (Harten, Hyman and Lax 1976)",
     );
-    Row { combination: plm_combination(donor_cell.combination, method), properties, courant_limit }
+    let combination = plm_combination(burgers_combination(riemann_solver), method);
+    Row { combination, properties, courant_limit }
 }
 
 /// A combination that has no row in [`TABLE`]. Its `Display` is the `ERROR` line.
@@ -590,6 +604,8 @@ mod tests {
             let donor_cell = combination.reconstruction == "donor cell";
             let forward_euler = combination.integrator == "forward Euler";
             assert_eq!(donor_cell, forward_euler, "{combination}: option (b) pairs them");
+            // The name holds by `advection`'s filter, which picks the rows by it; the claimed
+            // system, which the filter does not read, is what the second assertion checks.
             assert_eq!(combination.system, "advection", "{combination}: M0b advects only");
             assert_eq!(row.properties.system, System::Advection, "{combination}: and claims so");
         }
