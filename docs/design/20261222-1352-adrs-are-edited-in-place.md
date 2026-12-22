@@ -5,8 +5,9 @@
 - Amends: ADR-0000 (point 4: the freeze), ADR-0020 ("When an ADR is needed": what a change that
   reverses or narrows a decision needs), ADR-20261129-0742 (point 2's last sentence, the last
   item of its Enforcement and the second known gap: no edits after acceptance),
-  ADR-20261129-1613 (the Summary's last sentence, points 3 and 7, and the last sentence of
-  point 4), ADR-20261202-1638 (point 3: why a known limit does not go into an ADR on `main`),
+  ADR-20261129-1613 (the Summary's last sentence, the last sentence but one of point 2: a
+  withdrawn decision, points 3 and 7, and the last sentence of point 4),
+  ADR-20261202-1638 (point 3: why a known limit does not go into an ADR on `main`),
   ADR-20261203-2242 (point 2: what a change that needs an ADR adds)
 - Summary: An ADR on `main` is edited in place, so that its text says what binds. Each edit adds
   the header line `- Changed: YYYY-MM-DD, #<pull request>, ruled by <who>: <what changed>`. A
@@ -44,7 +45,7 @@ edited in place, and a new ADR is only for a new decision.
      merges it.
    - What changed is a few words that name the point or section. It may go on in indented
      lines.
-   - Three edits need no line, the same that the freeze allowed: a
+   - Three edits need no line. The freeze allowed them too, but for the citations: a
      `- Status: Superseded by ADR-<id>` line, a link or a citation of another ADR, and a
      mechanical change that is applied to every ADR and recorded in the ADR that makes it.
 4. **Who approves does not change.** `docs/design/` stays code-owned, so an edit of a policy
@@ -54,7 +55,8 @@ edited in place, and a new ADR is only for a new decision.
    `Superseded by` line or an edit of its own text that contradicts one. An edit that gives a
    technical ADR policy is as misfiled as a new technical ADR that decides policy.
 6. **An ADR that decides nothing of its own may be folded into the ADR it corrects,** by an edit
-   in place, and deleted in the same pull request. One whose subject is gone may be deleted too.
+   in place, and deleted in the same pull request. One whose subject is gone may be deleted too,
+   without the ADR that ADR-20261129-1613 point 2 asks for when a decision is withdrawn.
    That pull request repairs every citation of it. The ID is not used again.
 7. **Where a text asks for an ADR before a change, an edit in place answers it too.** That holds
    for ADR-0020 ("A change that reverses or narrows an earlier decision needs an ADR"), for
@@ -64,7 +66,7 @@ edited in place, and a new ADR is only for a new decision.
    file in `docs/design/`, so the code owner decides it.
 8. **Known limits still do not go into an ADR on `main`.** ADR-20261202-1638 point 3 gave the
    freeze as the reason. The reason now is that a limit is a fact about the code: it belongs in
-   the check's module doc, where correcting it needs neither an ADR nor the code owner.
+   the check's module doc, next to what it describes.
 
 ## Enforcement
 
@@ -72,15 +74,16 @@ edited in place, and a new ADR is only for a new decision.
   point 3, with a date that exists, and stands in the header.
 - **CODEOWNERS** on `docs/design/`: the code owner approves each edit and each deletion of a
   policy ADR (points 4, 6 and 7).
-- **Tidy, `adr-kind`:** a technical ADR whose `- Amends` line names a policy ADR, or that
-  supersedes one, is reported (point 5).
+- **Tidy, `adr-kind`:** a technical ADR whose `- Amends` line names a policy ADR outside
+  parentheses, or that supersedes one, is reported (point 5).
 - **Tidy, `adr-reference`:** a citation of an ADR that was deleted is reported (point 6).
 - **The AI review,** in CI (`.claude/skills/review-pr/ci.md`) and locally (the `review-pr`
   skill), reads each ADR that a pull request changes. It blocks an edit without its `Changed`
   line, one whose line is not true, one that leaves the ADR contradicting itself, and one that
   gives a technical ADR policy or contradicts a policy ADR (points 1, 3 and 5). For a technical
   ADR, this review is the only check.
-- Points 2 and 8 have no mechanical check; the same review reads for them.
+- **Points 2 and 8 have no check.** The reviewers' prompts state point 2, but a new ADR that
+  only corrects an older one does not block.
 
 ## Consequences
 
@@ -116,9 +119,9 @@ edited in place, and a new ADR is only for a new decision.
 - The maintainer's ruling of 2026-12-22, given in their work order for the simplification; the
   code owner's approval of this ADR is the decision that puts it in force
   (ADR-20261129-1613, point 1).
-- 35 of the ADRs written between ADR-20261129-1613 and this one name the freeze, in their
-  Context or among their alternatives, as the reason why they do not edit an older ADR. Counted
-  on 2026-12-22 with a search for its wordings ("changes only through a new ADR", "on `main` is
-  not edited", "Edit … in place").
+- At least 35 of the ADRs written between ADR-20261129-1613 and this one name the freeze, in
+  their Context or among their alternatives, as the reason why they do not edit an older ADR.
+  Counted on 2026-12-22, by reading the matches of a search for its usual wordings ("changes
+  only through a new ADR", "on `main` is not edited", "Edit … in place").
 - ADR-20261201-1512, ADR-20261203-1946 and ADR-20261203-2242 each hold only corrections of this
   kind to several ADRs, apart from ADR-20261201-1512's point 4.
