@@ -550,10 +550,14 @@ mod tests {
     }
 
     // Goal: an infinite face area is refused before it multiplies a flux.
-    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
-    #[cfg(debug_assertions)]
+    // The check is a per-cell `debug_assert!`, off without debug assertions (ADR-0004); there the
+    // update's assertion of the folded flag, which always runs, fires instead.
     #[test]
-    #[should_panic(expected = "a face area must be finite")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "a face area must be finite"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "a cell failed the coordinates' checks")
+    )]
     fn an_infinite_face_area_is_rejected() {
         let coordinates = Given { area: f64::INFINITY, volume: 1.0 };
         let swept = along_x(&coordinates, from_origin(0.5), &[0.0, 0.0], &[1.0]);
@@ -562,10 +566,14 @@ mod tests {
 
     // Goal: in the default `flux_change`, a time step that underflows to zero over a huge volume,
     // which would make the sweep a silent no-op, is refused. `Given` keeps the default.
-    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
-    #[cfg(debug_assertions)]
+    // The check is a per-cell `debug_assert!`, off without debug assertions (ADR-0004); there the
+    // update's assertion of the folded flag, which always runs, fires instead.
     #[test]
-    #[should_panic(expected = "Δt/V must be positive")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "Δt/V must be positive"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "a cell failed the coordinates' checks")
+    )]
     fn an_underflowing_time_step_over_volume_is_rejected() {
         let coordinates = Given { area: 1.0, volume: 1.0e300 };
         let swept = along_x(&coordinates, from_origin(1.0e-300), &[0.0, 0.0], &[1.0]);
@@ -574,10 +582,14 @@ mod tests {
 
     // Goal: in the default `flux_change`, a time step that overflows when divided by a tiny
     // volume is refused, not turned into infinite states.
-    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
-    #[cfg(debug_assertions)]
+    // The check is a per-cell `debug_assert!`, off without debug assertions (ADR-0004); there the
+    // update's assertion of the folded flag, which always runs, fires instead.
     #[test]
-    #[should_panic(expected = "Δt/V must be finite")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "Δt/V must be finite"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "a cell failed the coordinates' checks")
+    )]
     fn an_overflowing_time_step_over_volume_is_rejected() {
         let coordinates = Given { area: 1.0, volume: 1.0e-300 };
         let swept = along_x(&coordinates, from_origin(1.0e10), &[0.0, 0.0], &[1.0]);
@@ -586,10 +598,14 @@ mod tests {
 
     // Goal: as `an_underflowing_time_step_over_volume_is_rejected`, in Cartesian's own
     // `flux_change`: Δt/Δx that underflows to zero is refused.
-    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
-    #[cfg(debug_assertions)]
+    // The check is a per-cell `debug_assert!`, off without debug assertions (ADR-0004); there the
+    // update's assertion of the folded flag, which always runs, fires instead.
     #[test]
-    #[should_panic(expected = "Δt/Δx must be positive")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "Δt/Δx must be positive"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "a cell failed the coordinates' checks")
+    )]
     fn an_underflowing_cartesian_time_step_over_spacing_is_rejected() {
         let coordinates = Cartesian::new([1.0e300, 1.0, 1.0]);
         let swept = along_x(&coordinates, from_origin(1.0e-300), &[0.0, 0.0], &[1.0]);
@@ -598,10 +614,14 @@ mod tests {
 
     // Goal: as `an_overflowing_time_step_over_volume_is_rejected`, in Cartesian's own
     // `flux_change`: Δt/Δx that overflows is refused.
-    // Debug assertions only: the check is a per-cell `debug_assert!` (ADR-0004).
-    #[cfg(debug_assertions)]
+    // The check is a per-cell `debug_assert!`, off without debug assertions (ADR-0004); there the
+    // update's assertion of the folded flag, which always runs, fires instead.
     #[test]
-    #[should_panic(expected = "Δt/Δx must be finite")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "Δt/Δx must be finite"))]
+    #[cfg_attr(
+        not(debug_assertions),
+        should_panic(expected = "a cell failed the coordinates' checks")
+    )]
     fn an_overflowing_cartesian_time_step_over_spacing_is_rejected() {
         let coordinates = Cartesian::new([1.0e-300, 1.0, 1.0]);
         let swept = along_x(&coordinates, from_origin(1.0e10), &[0.0, 0.0], &[1.0]);
