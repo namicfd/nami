@@ -1582,20 +1582,33 @@ mod tests {
         ("SSP-RK3", "ssp-rk-three"),
     ];
 
-    /// The components that `row` of the table chooses, in the order of [`SCHEME_KEYS`].
+    /// The scheme components that `row` of the table chooses (reconstruction, Riemann solver and
+    /// integrator), in the order of [`SCHEME_KEYS`].
     const fn scheme_of_row(row: &Row) -> [&'static str; 3] {
         let combination = row.combination;
         [combination.reconstruction, combination.riemann_solver, combination.integrator]
     }
 
-    /// The components of the advection rows of `reference::combinations::TABLE` that M0's row,
-    /// the table's first, does not choose, each once with its position in [`SCHEME_KEYS`], and
-    /// M0's scheme.
+    /// The scheme components of the advection rows of `reference::combinations::TABLE` that M0's
+    /// row, the table's first, does not choose, each once with its position in [`SCHEME_KEYS`],
+    /// and M0's scheme. Fails for an advection row whose coordinates or boundaries are not M0's:
+    /// a canonical problem cannot choose those, since its configuration has no key for them.
     fn components_beyond_m0() -> (Vec<(usize, &'static str)>, [&'static str; 3]) {
         let m0_row = TABLE.first().expect("the table starts with M0's row");
         let m0_scheme = scheme_of_row(m0_row);
         let advection =
             TABLE.iter().filter(|row| row.combination.system == m0_row.combination.system);
+        let mesh_of = |row: &Row| (row.combination.coordinates, row.combination.boundaries);
+        for row in advection.clone() {
+            assert_eq!(
+                mesh_of(row),
+                mesh_of(m0_row),
+                "{}: no canonical problem can run other coordinates or boundaries than M0's; \
+                 give the configuration a key for them, a problem that runs the row, and this \
+                 test a check of them",
+                row.combination
+            );
+        }
         let chosen = advection.flat_map(|row| scheme_of_row(row).into_iter().enumerate());
         let mut components = Vec::new();
         for (position, component) in chosen {
@@ -1605,16 +1618,17 @@ mod tests {
             }
         }
         assert!(!components.is_empty(), "the table has advection components beyond M0's");
-        assert!(components.len() <= 3 * TABLE.len(), "at most three components per row");
         (components, m0_scheme)
     }
 
-    // Goal: the canonical set runs every advection component of `reference`'s table of
-    // combinations beyond M0's row, each in a problem named after it, so that the determinism
-    // hash covers them all; and every other problem runs M0's combination, as its line in the
-    // hashes file was written for. A component that the table gains fails until it has a word
-    // in `COMPONENT_WORDS` and a canonical problem. Method: read the table, and the
-    // `scheme` table of each problem.
+    // Goal: the canonical set runs every scheme component (reconstruction, Riemann solver and
+    // integrator) of the advection rows of `reference`'s table of combinations beyond M0's
+    // row, each in a problem named after it, so that the determinism hash covers them all; and
+    // every other problem runs M0's combination, as its line in the hashes file was written
+    // for. A component that the table gains fails until it has a word in `COMPONENT_WORDS` and
+    // a canonical problem; an advection row with other coordinates or boundaries than M0's
+    // fails, since no problem can choose them. Method: read the table, and the `scheme` table
+    // of each problem.
     #[test]
     fn the_canonical_set_covers_every_m0b_component() {
         let (components, m0_scheme) = components_beyond_m0();
@@ -1630,7 +1644,16 @@ mod tests {
         };
         let words: Vec<&str> =
             components.iter().map(|&(_, component)| word_of(component)).collect();
-        assert_eq!(words.len(), COMPONENT_WORDS.len(), "each word names a component of the table");
+        let stale: Vec<&str> = COMPONENT_WORDS
+            .iter()
+            .map(|&(named, _)| named)
+            .filter(|named| !components.iter().any(|&(_, component)| component == *named))
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "COMPONENT_WORDS names {stale:?}, which no advection row of the table chooses beyond \
+             M0's: drop them"
+        );
         for (&(position, component), word) in components.iter().zip(&words) {
             let named = PROBLEMS.iter().filter(|problem| {
                 let runs = scheme_of(problem).get(position) == Some(&component);
@@ -1638,15 +1661,15 @@ mod tests {
             });
             assert_eq!(named.count(), 1, "one problem is named after {component} and runs it");
         }
-        let is_m0b = |problem: &&Problem| {
+        let names_a_component = |problem: &&Problem| {
             let prefix = |word: &str| format!("advection-{word}-");
             words.iter().any(|word| problem.name.starts_with(&prefix(word)))
         };
-        let m0b_count = PROBLEMS.iter().filter(is_m0b).count();
-        assert_eq!(m0b_count, components.len(), "one problem per component beyond M0's");
-        for problem in PROBLEMS.iter().filter(|problem| !is_m0b(problem)) {
+        let named_count = PROBLEMS.iter().filter(names_a_component).count();
+        assert_eq!(named_count, components.len(), "one problem per component beyond M0's");
+        for problem in PROBLEMS.iter().filter(|problem| !names_a_component(problem)) {
             assert_eq!(scheme_of(problem), m0_scheme, "{} runs M0's combination", problem.name);
         }
-        assert!(m0b_count < PROBLEMS.len(), "M0's combination keeps problems of its own");
+        assert!(named_count < PROBLEMS.len(), "M0's combination keeps problems of its own");
     }
 }
