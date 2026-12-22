@@ -1,14 +1,20 @@
-# taskui on macOS (ADR-20261201-2115, point 5). `ci` builds and tests the app on Linux with the
-# rest of the workspace; this job checks the macOS build, its tests and its headless render.
+# The GUI apps on macOS: taskui (ADR-20261201-2115, point 5) and the viewer, with viewer-core
+# (ADR-20261217-0004, Enforcement, point 7). `ci` builds and tests the apps on Linux with the
+# rest of the workspace; these jobs check the macOS build, the tests and the headless render.
 #
 # On macOS, gpui's headless renderer (Metal) works only on the main thread, and every test runs
 # on a worker thread (ADR-20261201-2115, point 5 and its Evidence). So the tests that render are
-# compiled only off macOS, and this job renders through the app's binary instead, which renders
-# on its main thread and exits non-zero on a failure or a render of one colour. That is all this
-# job checks of the render: that every label is drawn and that the image has the window's size
-# are checked only by the render tests, on Linux. The job uploads the PNG for a person to look at.
+# compiled only off macOS, and the taskui job renders through the app's binary instead, which
+# renders on its main thread and exits non-zero on a failure or a render of one colour. That is
+# all the taskui job checks of the render: that every label is drawn and that the image has the
+# window's size are checked only by the render tests, on Linux. It uploads the PNG for a person
+# to look at.
 #
-# It runs when something the app builds from changes, through cargo or Bazel, and is not a
+# The viewer has no headless render yet (task `viewer-headless` of the plan `viewer` adds it,
+# with the binary that this workflow will run), so the viewer job runs only the tests of viewer
+# and viewer-core.
+#
+# It runs when something the apps build from changes, through cargo or Bazel, and is not a
 # required check.
 name: taskui
 
@@ -18,6 +24,10 @@ on:
     paths:
       - 'apps/**'
       - 'task-model/**'
+      - 'crates/base/**'
+      - 'crates/kernels/**'
+      - 'crates/ndf/**'
+      - 'crates/reference/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -38,6 +48,10 @@ on:
     paths:
       - 'apps/**'
       - 'task-model/**'
+      - 'crates/base/**'
+      - 'crates/kernels/**'
+      - 'crates/ndf/**'
+      - 'crates/reference/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -111,3 +125,30 @@ jobs:
           name: taskui-board-macos
           path: ${{ runner.temp }}/taskui-board.png
           retention-days: 7
+
+  viewer:
+    name: viewer (macos)
+    runs-on: macos-latest
+    timeout-minutes: ${{ vars.NAMI_BAZEL_RUNNER != '' && 60 || 45 }}
+    steps:
+      - uses: actions/checkout@v7
+      # The setup action installs at least one tool: nextest, as for taskui, whose tools cache
+      # this shares. `cargo test` also runs the doctests, as the Bazel path does. It restores
+      # the most recent macOS build cache and saves none: a second macOS `target/` with gpui
+      # would not fit in the repository's 10 GB beside the others.
+      - if: vars.NAMI_BAZEL_RUNNER == ''
+        uses: ./.github/actions/setup
+        with:
+          tools: cargo-nextest
+          save-build: 'false'
+      - name: The tests of viewer and viewer-core
+        if: vars.NAMI_BAZEL_RUNNER == ''
+        run: cargo test --locked -p viewer -p viewer-core
+      - if: vars.NAMI_BAZEL_RUNNER != ''
+        uses: ./.github/actions/bazel-macos
+        with:
+          restore: ${{ github.event.pull_request.head.repo.fork != true }}
+      # The packages' tests and doctests, in the gate's configuration.
+      - name: The tests of viewer and viewer-core, through Bazel
+        if: vars.NAMI_BAZEL_RUNNER != ''
+        run: bazel/bazel.sh test --config=ci //apps/viewer/... //apps/viewer-core/...

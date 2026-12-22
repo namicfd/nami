@@ -250,7 +250,8 @@ The protected paths are:
 - **Policy:** `docs/design/` (the policy ADRs), `docs/TIGER_STYLE.md` and `docs/operations/`.
   The technical ADRs in `docs/decisions/` are not protected.
 - **References and stored expectations:** `crates/reference/`, `tools/`, `ndf`'s fixtures
-  (`crates/ndf/tests/fixtures/`) and taskui's golden images (`apps/taskui/tests/golden/`).
+  (`crates/ndf/tests/fixtures/`), and each app's golden files and their comparison
+  (`apps/<name>/tests/golden/` and `apps/<name>/tests/golden.rs`).
 
 The authoritative list is `.github/CODEOWNERS`.
 

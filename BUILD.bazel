@@ -85,19 +85,15 @@ tidy_test(name = "tidy_references", data = [":checkout"], part = "references")
 fmt_test(name = "fmt_check", data = [":walked"])
 
 # Narrow data sets for the xtask tests, from a trace of what each test reads (bazel/README.md).
-# The tooling's own files: what the xtask unit tests read, everything but the crates' code.
+# The tooling's own files: what the xtask unit tests read, everything but the crates' code and
+# the documents.
 filegroup(
     name = "tooling",
     srcs = glob(
         [
             ".cargo/**",
-            ".claude/agents/**",
-            ".claude/settings.json",
-            ".claude/skills/**",
             ".config/**",
             ".github/**",
-            "docs/**",
-            "AGENTS.md",
             "apps/deny.toml",
             "clippy.toml",
             "deny.toml",
@@ -108,6 +104,8 @@ filegroup(
     ) + [
         # Tests list the crate directories; their manifests stand for them.
         "//apps/taskui:Cargo.toml",
+        "//apps/viewer:Cargo.toml",
+        "//apps/viewer-core:Cargo.toml",
         "//crates/alloc-guard:Cargo.toml",
         "//crates/base:Cargo.toml",
         "//crates/kernels:Cargo.toml",
@@ -118,6 +116,18 @@ filegroup(
         "//lints:all_files",
         "//xtask:fixtures",
     ],
+)
+
+# The documents and the agent configuration, for the xtask unit tests that read them.
+filegroup(
+    name = "documents",
+    srcs = glob([
+        ".claude/agents/**",
+        ".claude/settings.json",
+        ".claude/skills/**",
+        "docs/**",
+        "AGENTS.md",
+    ]),
 )
 
 filegroup(name = "workflows", srcs = glob([".github/workflows/**", ".github/actions/**"]))
@@ -135,8 +145,8 @@ filegroup(
     ],
 )
 
-# `cargo xtask deny` (just deny): the workspace against deny.toml, and taskui, under apps/, against
-# apps/deny.toml: bans, licenses and sources, with no advisory database (ADR-20261204-1031).
+# `cargo xtask deny` (just deny): the workspace against deny.toml, and each app, under apps/,
+# against apps/deny.toml: bans, licenses and sources, with no advisory database (ADR-20261204-1031).
 deny_test(
     name = "deny_workspace",
     config = "deny.toml",
@@ -144,11 +154,35 @@ deny_test(
     metadata = "@crate_sources//:workspace.json",
 )
 
-deny_test(
+# `//:deny_apps` checks every app: taskui, viewer and viewer-core.
+test_suite(
     name = "deny_apps",
+    tests = [
+        ":deny_taskui",
+        ":deny_viewer",
+        ":deny_viewer_core",
+    ],
+)
+
+deny_test(
+    name = "deny_taskui",
     config = "apps/deny.toml",
     manifest = "apps/taskui/Cargo.toml",
     metadata = "@crate_sources//:taskui.json",
+)
+
+deny_test(
+    name = "deny_viewer",
+    config = "apps/deny.toml",
+    manifest = "apps/viewer/Cargo.toml",
+    metadata = "@crate_sources//:viewer.json",
+)
+
+deny_test(
+    name = "deny_viewer_core",
+    config = "apps/deny.toml",
+    manifest = "apps/viewer-core/Cargo.toml",
+    metadata = "@crate_sources//:viewer-core.json",
 )
 
 # `cargo xtask ratchet` with both xtask binaries from Bazel's cache: `bazel run //:ratchet --

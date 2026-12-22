@@ -46,7 +46,7 @@ Each `just` check recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just test` | `bazel test //...` |
 | `just test-checked` | `bazel test //... --config=release-checked` |
 | `just test-release` | `bazel test //... --config=release` |
-| `just dylint` | `bazel build --config=dylint -- //... -//apps/...` |
+| `just dylint` | `bazel build --config=dylint -- //... -//apps/taskui/... -//apps/viewer/...` |
 | `just deny` | `bazel test //:deny_workspace //:deny_apps` |
 | `just bare-metal` | `bazel build //bazel:bare_metal` (also in `//...`) |
 | `just check-full` | `bazel/check-full.sh` |
@@ -115,36 +115,38 @@ compiled tests carry the tag `run_by_wrapper`, which `.bazelrc`'s
 `manual`. The compiled tests are not `manual`: `//...` still builds them, so that the clippy,
 rustfmt and dylint aspects check the test code.
 
-taskui's unit tests render with wgpu, which on Linux needs a Vulkan driver and fonts. They get
-Mesa's software driver, lavapipe, the Vulkan loader, libglvnd's libEGL and the DejaVu fonts from
-the Ubuntu packages of `@taskui_tools`, and an environment that points at them and away from
-the host's (`TASKUI_TEST_ENV` in `bazel/cargo_package.bzl`): `LD_LIBRARY_PATH` is the
-tree's library directory, `VK_DRIVER_FILES` an `lvp_icd.json` and `FONTCONFIG_FILE` a
-`fonts.conf` that `deb_tree` writes into the tree, each naming its files by a path relative to
-itself, so that lavapipe and the fonts come from the tree or not at all, and the loader's and
-libglvnd's search paths are `/nonexistent`. `crate_test.sh` refuses to start a taskui test
-whose `FONTCONFIG_FILE` or `VK_DRIVER_FILES` is unset or names no readable file (`--needs`):
-without its `fonts.conf`, fontdb would read the host's fonts. With `VK_DRIVER_FILES` unset,
-the loader would read `VK_ICD_FILENAMES`, which names the same manifest, and with both unset,
-any host driver whose manifest lies in `/etc/vulkan/icd.d`; with the manifest missing, it
-finds no driver at all. Under strace, the test process opens nothing from the host but glibc
-(`libc.so.6`, `libm.so.6`, `/etc/ld.so.cache`) and the kernel's files, besides the limits
-below. On macOS they render with Metal and get none of it. taskui's doc test gets none of it
-either. Its runner, which rules_rust 0.75.0's `rust/private/rustdoc/rustdoc_test_writer.rs`
-writes, starts rustdoc's process wrapper with `env -`, which clears the environment. It passes
-through only Bazel's `TEST_*` and `RUNFILES_*` variables, and it adds fixed values of its own
-and, when `TEST_TMPDIR` is set, `TMPDIR`, `TMP` and `TEMP` set to it. So none of the pinned
-environment would reach a doc example. taskui has no doc example, and `taskui_has_no_doc_example`
-(`xtask/tests/bazel_hermetic.rs`) keeps it so: it fails on what rustdoc could run as one (a
-fenced or indented code block in a line doc comment, a block doc comment, or an attribute that
-sets `doc`, also inside `cfg_attr` and split over lines), which would render with the host's
-driver and fonts. The tidy rule `taskui-doc-example` refuses only the lines that a doc marker
-starts (`///` or `//!` with a code block, `/**`, `/*!`, `#[doc` or `#![doc`), and leaves the
-rest, such as a `cfg_attr` or a doc attribute after code on the same line, to the test. This
-is a known limit (ADR-20261207-0215, Consequences): `rust_doc_test` takes no `env`, and
-its runner cannot be replaced without patching rules_rust. One route is untried: compiling the
-pinned paths into taskui's library (`rustc_env` with `compile_data`), for taskui to set in its
-own environment at run time.
+taskui's tests render with wgpu, which on Linux needs a Vulkan driver and fonts, and viewer's
+will from `viewer-headless` on; both apps' tests get Mesa's software driver, lavapipe, the
+Vulkan loader, libglvnd's libEGL and the DejaVu fonts from the Ubuntu packages of
+`@taskui_tools`, and an environment that points at them and away from the host's
+(`TASKUI_TEST_ENV` in `bazel/cargo_package.bzl`): `LD_LIBRARY_PATH` is the tree's library
+directory, `VK_DRIVER_FILES` an `lvp_icd.json` and `FONTCONFIG_FILE` a `fonts.conf` that
+`deb_tree` writes into the tree, each naming its files by a path relative to itself, so that
+lavapipe and the fonts come from the tree or not at all, and the loader's and libglvnd's search
+paths are `/nonexistent`. `crate_test.sh` refuses to start a GUI app's test whose
+`FONTCONFIG_FILE` or `VK_DRIVER_FILES` is unset or names no readable file (`--needs`): without
+its `fonts.conf`, fontdb would read the host's fonts. With `VK_DRIVER_FILES` unset, the loader
+would read `VK_ICD_FILENAMES`, which names the same manifest, and with both unset, any host
+driver whose manifest lies in `/etc/vulkan/icd.d`; with the manifest missing, it finds no driver
+at all. Under strace, a taskui test process opens nothing from the host but glibc (`libc.so.6`,
+`libm.so.6`, `/etc/ld.so.cache`) and the kernel's files, besides the limits below. On macOS the
+GUI apps' tests get none of it: the tests that render are compiled only off macOS, where they
+would render with Metal. The apps' doc tests get none of it either. A doc test's runner, which
+rules_rust 0.75.0's `rust/private/rustdoc/rustdoc_test_writer.rs` writes, starts rustdoc's
+process wrapper with `env -`, which clears the environment. It passes through only Bazel's
+`TEST_*` and `RUNFILES_*` variables, and it adds fixed values of its own and, when `TEST_TMPDIR`
+is set, `TMPDIR`, `TMP` and `TEMP` set to it. So none of the pinned environment would reach a
+doc example. Neither app has a doc example, and `taskui_has_no_doc_example` and
+`viewer_has_no_doc_example` (`xtask/tests/bazel_hermetic.rs`) keep it so: each fails on what
+rustdoc could run as one (a fenced or indented code block in a line doc comment, a block doc
+comment, or an attribute that sets `doc`, also inside `cfg_attr` and split over lines), which
+would render with the host's driver and fonts. For taskui, the tidy rule `taskui-doc-example`
+also refuses the lines that a doc marker starts (`///` or `//!` with a code block, `/**`, `/*!`,
+`#[doc` or `#![doc`), and leaves the rest, such as a `cfg_attr` or a doc attribute after code on
+the same line, to the test. This is a known limit (ADR-20261207-0215, Consequences):
+`rust_doc_test` takes no `env`, and its runner cannot be replaced without patching rules_rust.
+One route is untried: compiling the pinned paths into an app's library (`rustc_env` with
+`compile_data`), for the app to set in its own environment at run time.
 
 A build script's output reaches the library, the binary and the integration tests, as cargo's
 does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
@@ -220,8 +222,11 @@ strace -f -e trace=openat,newfstatat,statx -o trace.txt <test binary> --exact <t
 ```
 
 and declare what it opened: a file, or a file group of the root `BUILD.bazel` (`tooling`,
-`walked`, `ruled_documents`, `checkout`, `workflows`, `toolchains`). The smaller the set, the
-fewer edits rerun the test.
+`documents`, `walked`, `ruled_documents`, `checkout`, `workflows`, `toolchains`). The smaller
+the set, the fewer edits rerun the test. An xtask unit test that reads the crates' code goes
+in `UNIT_TREE` in `xtask/BUILD.bazel`, and any other that reads a document in `UNIT_DOCUMENTS`.
+`--test_arg=<name>` cannot pick out a test of these two lists: `unit_test` skips it, and
+the target that lists it fails on the repeated name. Run that whole target.
 
 ## Tidy
 
@@ -241,7 +246,8 @@ skip at the root like `target/`.
 ## cargo deny
 
 `//:deny_workspace` checks the workspace against `deny.toml` with all features;
-`//:deny_apps` checks taskui against `apps/deny.toml`, as `just deny` does. Both run the
+`//:deny_apps` checks each app, taskui, viewer and viewer-core, against `apps/deny.toml`, as
+`just deny` does. Both run the
 cargo-deny release binary offline: bans, licenses and sources, which need no advisory database.
 The advisories check is dropped (ADR-20261204-1031, point 5); GitHub's Dependabot alerts on
 `Cargo.lock` report vulnerabilities instead, and gate nothing.
@@ -390,8 +396,9 @@ or a pin changes:
     that the test's files do not hold: a known gap (#617; ADR-20261206-1406, point 4). The wrapper fails when the compiler
     is no executable file.
 
-`unit_test` runs all but 6 unit tests over the tooling files, never crate code;
-`unit_test_tree` runs those 6, which read the whole checkout. `xtask/tests/bazel_hermetic.rs`
+`unit_test` runs most unit tests over the tooling files, never crate code or a document;
+`unit_test_tree` runs those that read the whole checkout, and `unit_test_documents` the others
+that read `docs/`, `AGENTS.md` or `.claude/`. `xtask/tests/bazel_hermetic.rs`
 tests the wrappers themselves, on Linux, with fake trees and links to only base programs on
 `PATH`. On Linux and macOS it also holds the guard of ADR-20261207-0215,
 `no_test_reads_the_host_environment`: no rule, flag or tag lets a test read the host's
@@ -406,8 +413,9 @@ Starlark file, script or workflow without an edit of `xtask/BUILD.bazel`.
 (`bazel/dylint/dylint.bzl`, rules_rust's clippy aspect with the dylint driver in clippy's
 place). The whole build switches to nightly-2026-08-20 with rustc-dev, because the driver is
 that nightly's rustc. The library is an input of every check, so a lint change reruns all of
-them, which `cargo xtask dylint` needs a fingerprint for (ADR-0018). taskui is left out, as
-`just dylint` leaves it out.
+them, which `cargo xtask dylint` needs a fingerprint for (ADR-0018). taskui and viewer are
+left out (`-//apps/taskui/... -//apps/viewer/...`), as `just dylint` leaves them out;
+viewer-core, which has no gpui, is linted.
 
 `--config=dylint` also passes `-Dwarnings` to clippy, so that `//lints:clippy`, which
 `bazel/check.sh` and `bazel/check-full.sh` build in their dylint step, runs clippy on the
@@ -456,9 +464,10 @@ fork's gate.
 
 ## Known limits
 
-- **Not hermetic** (ADR-20261207-0215, Consequences): taskui's doc test, which gets none of the
-  pinned driver and fonts: `taskui_has_no_doc_example` keeps taskui free of anything
-  rustdoc could run as a doc example instead. Also the git fetches of `@crate_sources` (the
+- **Not hermetic** (ADR-20261207-0215, Consequences): taskui's and viewer's doc tests, which get
+  none of the pinned driver and fonts: `taskui_has_no_doc_example` and
+  `viewer_has_no_doc_example` keep both apps free of anything rustdoc could run as a doc
+  example instead. Also the git fetches of `@crate_sources` (the
   host's `git`; integrity from the commit hash), the base, which comes from the machine
   (`bazel/hermetic.sh`), and on macOS the image's C toolchain, which rules_cc detects there,
   clang as `task_passes`'s `cc` included (#617; ADR-20261206-1406, point 4).
@@ -519,7 +528,8 @@ Cargo reruns every check every time; its floor is tidy and nextest themselves. A
 leaves `tidy_sources` and `tidy_documents` cached (the file is in neither), and a crate edit
 leaves `tidy_documents` cached. The table predates the guard of ADR-20261207-0215: since then
 `bazel_hermetic` reads the whole checkout, so a crate or docs edit reruns it too, which takes
-about a second. Before the hermetic environment, the first row reran
+about a second. It also predates `unit_test_documents`, which a docs edit now reruns in place
+of `unit_test`. Before the hermetic environment, the first row reran
 `task_passes_rustup`, which was never cached. On 2026-12-04, `bazel/check-full.sh`, warm, took
 11 s for check and deny and 2 s for dylint; release-checked from cold, 181 s. A fresh output
 base resolves the crates and fetches the toolchains first: about half a minute with warm shared
