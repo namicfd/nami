@@ -371,8 +371,9 @@ deb_tree(
     snapshot = UBUNTU_SNAPSHOT,
 )
 
-# The same git for the macOS jobs, as conda-forge's osx-arm64 packages with every library the
-# git binary loads beyond macOS's own (bazel/debs.bzl, conda_tree). Each pin is a path below the
+# git for the macOS jobs, as conda-forge's osx-arm64 packages with every library the git binary
+# loads beyond macOS's own (bazel/debs.bzl, conda_tree). Its version is conda-forge's, not the
+# Ubuntu git's above, and each is bumped on its own. Each pin is a path below the
 # channel and its sha256, from the channel's index; bazel/README.md says how to bump them.
 # The helpers for http and imap load libcurl, libexpat or openssl, which no pin provides: left
 # out, as on Linux.
