@@ -499,7 +499,7 @@ fn match_element(
 
 /// The names that the pattern `flat`, a `pat` fragment of a call, binds, as
 /// [`super::naming`] reads a pattern's bindings: a name that starts with an upper-case letter
-/// is a constant or a unit variant that the pattern matches. None if it parses as no pattern.
+/// is a constant or a unit variant that the pattern matches. Empty if it parses as no pattern.
 fn pattern_bindings(flat: &[Flat]) -> Vec<Ident> {
     let Some(stream) = unflattened(flat) else {
         return Vec::new();
@@ -640,6 +640,9 @@ struct Level {
     delimiter: Option<Delimiter>,
     /// Whether the scan is between the `|`s of a closure's parameters.
     closure: bool,
+    /// The depth of `<` .. `>` in a closure's parameters, such as `|m: Map<K, V>|`, where a `,`
+    /// separates generic arguments and not parameters; 0 outside a closure's parameters.
+    closure_angles: u32,
     /// The depth of `<` .. `>` in a generic parameter list ([`opens_generics`]), 0 outside one.
     generics: u32,
     /// Whether the group's item started with `use`, or the group is a brace group of one.
@@ -666,15 +669,18 @@ impl Level {
             keyword: None,
             delimiter: Some(delimiter),
             closure: false,
+            closure_angles: 0,
             generics: 0,
             in_use: self.in_use && opens_use_tree(body, index),
             arms,
         }
     }
 
-    /// The scan's state after the token at `index` of `body`: a closure's parameters open or
-    /// close at a `|`, a generic parameter list at a `<` or a `>`, a `use` item at `use` (not
-    /// a precise capture `use<..>`) or `;`, and a `match`, whose arms the next brace group holds.
+    /// The scan's state after the token at `index` of `body`: a closure's parameters open at a
+    /// `|` that a `|` follows in the group ([`closes_in_group`]) and close at that `|`, with
+    /// the depth of `<` .. `>` in them, a generic parameter list at a `<` or a `>`, a `use` item at
+    /// `use` (not a precise capture `use<..>`) or `;`, and a `match`, whose arms the next brace
+    /// group holds.
     fn read(&mut self, body: &[Flat], index: usize) {
         let item = body.get(index);
         assert!(matches!(item, Some(Flat::Token(_))), "the scan reads a token at `index`");
@@ -683,8 +689,13 @@ impl Level {
             // A `|` that starts an arm's pattern is its leading bar, not a closure's.
             let leads_arm = self.arms
                 && (matches!(previous, Some(Flat::Open(_))) || is_flat_punct(previous, ','));
-            self.closure = !self.closure && !leads_arm && opens_flat_closure(previous);
+            self.closure = !self.closure
+                && !leads_arm
+                && opens_flat_closure(previous)
+                && closes_in_group(body, index);
         }
+        self.closure_angles =
+            if self.closure { angle_depth(body, index, self.closure_angles) } else { 0 };
         self.generics = if self.generics > 0 {
             angle_depth(body, index, self.generics)
         } else {
@@ -707,6 +718,24 @@ fn opens_flat_closure(previous: Option<&Flat>) -> bool {
         Some(Flat::Close) => false,
         Some(Flat::Token(token)) => opens_closure(Some(token)),
     }
+}
+
+/// True if a `|` follows the `|` at `index` of `body` in its group, before the group, or the
+/// repetition `$( .. )` it is in, ends: a closure's parameters close there. A `|` with none
+/// after it, such as the `|` of `0 $(| $flag)*`, is a binary or.
+fn closes_in_group(body: &[Flat], index: usize) -> bool {
+    assert!(is_flat_punct(body.get(index), '|'), "a closure's parameters open at `|`");
+    let mut depth = 0_u32;
+    for item in body.iter().skip(index + 1) {
+        match item {
+            Flat::Open(_) => depth += 1,
+            Flat::Close if depth == 0 => return false,
+            Flat::Close => depth -= 1,
+            Flat::Token(_) if depth == 0 && is_flat_punct(Some(item), '|') => return true,
+            Flat::Token(_) => {}
+        }
+    }
+    false
 }
 
 /// True if the `<` at `index` of `body` opens a generic parameter list: after `impl`, or after
@@ -733,6 +762,7 @@ fn declaring_sites(body: &[Flat]) -> Vec<(String, Site, bool)> {
         keyword: None,
         delimiter: None,
         closure: false,
+        closure_angles: 0,
         generics: 0,
         in_use: false,
         arms: false,
@@ -843,7 +873,10 @@ fn pattern_site_at(body: &[Flat], index: usize, level: &Level) -> Option<Site> {
     let ends_parameter =
         typed || is_flat_punct(next, ',') || is_flat_punct(next, '|') || ends_repeat;
     assert!(index + 1 < body.len(), "a `$name` has its name after the `$`");
-    let parameter = level.closure && (keyword.as_deref() == Some("|") || separated);
+    // A `,` inside `<` .. `>`, as in `|m: Map<K, $v>|`, separates generic arguments.
+    let parameter = level.closure
+        && level.closure_angles == 0
+        && (keyword.as_deref() == Some("|") || separated);
     let binds = (parameter && ends_parameter) || arm_at(body, index, level);
     let generic = level.generics == 1 && (keyword.as_deref() == Some("<") || separated);
     let renamed = level.in_use && keyword.as_deref() == Some("as");

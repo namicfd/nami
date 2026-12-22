@@ -80,3 +80,22 @@ macro_rules! arm {
 fn picked() -> u32 {
     keyed!(idx) + arm!(IDX)
 }
+
+// A `|` that starts a repetition with no closing `|` after it in the group is a binary or, not
+// a closure's parameters, and a `,` inside `<` .. `>` in a closure's parameter separates
+// generic arguments, not parameters: neither `$flag` nor `$value` is declared.
+macro_rules! flags {
+    ($($flag:ident),*) => {
+        0 $(| $flag)*
+    };
+}
+
+macro_rules! keyed_map {
+    ($value:ident) => {
+        |map: Map<Key, $value, State>| map
+    };
+}
+
+fn combined() -> u32 {
+    flags!(idx, len) + keyed_map!(idx)
+}
