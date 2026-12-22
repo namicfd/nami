@@ -27,16 +27,18 @@
 //! labels it `changes-results`, and it waits for a human (ADR-0005, point 8; ADR-0008). A new
 //! problem's line or an edited comment alone is not labelled (ADR-20261217-1026).
 //!
-//! **The matrix.** With an option, the command builds and runs the example otherwise than the
-//! gate does, in one respect, and compares its hashes with the same file, which holds the
-//! gate's: those of [`GATE_BUILD`] ([`Build`]). `--target-cpu <cpu>` builds for another CPU,
-//! such as `x86-64`, which has no FMA, so that a multiply and an add contracted into one would
-//! show. `--profile <profile>` builds with another cargo profile, such as `release`. `--miri`
-//! runs [`MIRI_PROBLEM`] alone under Miri, whose seed randomises the rounding of the float
-//! operations that have no guaranteed precision and the payloads of NaNs; its rerun takes
+//! **The matrix.** With `--target-cpu`, `--profile` or `--miri`, the command builds and runs
+//! the example otherwise than the gate does, and compares its hashes with the same file, which
+//! holds the gate's: those of [`GATE_BUILD`] ([`Build`]). `--target-cpu <cpu>` builds for
+//! another CPU, such as `x86-64`, which has no FMA, so that a multiply and an add contracted
+//! into one would show. `--profile <profile>` builds with another cargo profile, such as
+//! `release`. `--miri` runs [`MIRI_PROBLEM`] alone under Miri, on the dylint library's pinned
+//! nightly and for [`MIRI_TARGET`]; Miri's seed randomises the rounding of the float
+//! operations that have no guaranteed precision and the payloads of NaNs, and the rerun takes
 //! another seed. The post-merge workflow runs each of them on Linux `x86_64`, and its macOS
 //! gate runs the command without options and with `--profile release` on `aarch64` (ADR-0005,
-//! ADR-0009). A difference fails the run, and its message names the two builds that differ.
+//! ADR-0009). A difference fails the run, and its message names the build: against the gate's
+//! when it differs from the file, or for a rerun that gives other bits, with Miri's two seeds.
 //!
 //! This command reads output format version [`FORMAT_VERSION`]. A file of another version
 //! fails it: a change of the format changes this reader in the same pull request.
@@ -234,8 +236,8 @@ pub enum Mode<'option> {
     Check(Build<'option>),
 }
 
-/// How the command builds and runs the example: as the gate does, or otherwise in one respect,
-/// for one pair of the matrix, whose other build is [`GATE_BUILD`].
+/// How the command builds and runs the example: as the gate does, or otherwise, for one pair
+/// of the matrix, whose other build is [`GATE_BUILD`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Build<'option> {
     /// As the gate builds it, with the `dev` profile and the target CPU of `.cargo/config.toml`,
@@ -246,7 +248,8 @@ pub enum Build<'option> {
     /// For the CPU that it names, such as `x86-64`, through `RUSTFLAGS`, which replaces the
     /// flags of `.cargo/config.toml`.
     TargetCpu(&'option str),
-    /// Under Miri, for [`MIRI_TARGET`], with [`MIRI_PROBLEM`] alone.
+    /// Under Miri, on the dylint library's pinned nightly, for [`MIRI_TARGET`], with
+    /// [`MIRI_PROBLEM`] alone.
     Miri,
 }
 
@@ -350,7 +353,7 @@ impl Build<'_> {
                 "the instructions of the CPU, such as an FMA that fuses a multiply and an add",
             ),
             Self::Miri => (
-                format!("Miri, for {MIRI_TARGET}"),
+                format!("Miri, for {MIRI_TARGET}, with seed 1 and then seed 2"),
                 "the rounding of a float operation without a guaranteed precision, a NaN's \
                  payload or an address, which Miri's seed randomises",
             ),
@@ -517,8 +520,9 @@ pub fn run(options: &[&str]) -> ExitCode {
 }
 
 /// Runs the problems of `build` twice with it, from the workspace at `root`, in a scratch
-/// directory that it removes after, and returns their hashes ([`hash_twice`]). `nightly` is
-/// the toolchain that Miri runs on ([`Build::invocation`]).
+/// directory that it removes after, and returns their hashes ([`hash_twice`]), or the error,
+/// which names a build other than the gate's, and so Miri's two seeds. `nightly` is the
+/// toolchain that Miri runs on ([`Build::invocation`]).
 fn hash_build(root: &Path, build: Build<'_>, nightly: &str) -> Result<Vec<Hashed>, String> {
     let scratch = env::temp_dir().join(format!("nami-determinism-{}", process::id()));
     let shown = scratch_text(&scratch)?;
@@ -535,7 +539,10 @@ fn hash_build(root: &Path, build: Build<'_>, nightly: &str) -> Result<Vec<Hashed
         result.is_err() || usize::try_from(number).ok() == Some(runs),
         "each problem ran twice"
     );
-    result
+    match build.differs() {
+        Some((named, _)) => result.map_err(|error| format!("with {named}: {error}")),
+        None => result,
+    }
 }
 
 /// Runs `problem` with the example `advection` as `invocation` says, from the workspace at
@@ -1491,6 +1498,11 @@ mod tests {
         assert!(error.contains("FMA"), "says what to look for: {error}");
         let gate = compare_build(&file, &other, Build::Gate).expect_err("the gate's text differs");
         assert!(gate.contains("cargo xtask determinism --write"), "as `compare` says: {gate}");
+        let mut changed = one;
+        changed.get_mut(0).expect("Miri's problem").hash ^= 1;
+        let seeds = compare_build(&file, &changed, Build::Miri).expect_err("Miri's hash differs");
+        let named = format!("Miri, for {MIRI_TARGET}, with seed 1 and then seed 2 gives other");
+        assert!(seeds.contains(&named), "names Miri, its target and its seeds: {seeds}");
     }
 
     // Goal: each canonical problem has a name of its own, in lower-case words joined by
