@@ -151,7 +151,7 @@
         "xtask::determinism::tests::the_canonical_set_covers_every_m1_component",
         "xtask::determinism::tests::each_canonical_problem_runs_with_the_example_it_names"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }

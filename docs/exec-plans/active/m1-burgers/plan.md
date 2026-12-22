@@ -498,12 +498,13 @@ Tests compare bits:
   Riemann problem as in The references, with u_A and u_B; the `scheme.*` keys of `m0b-select`
   choose its combination. There are no defaults: every key is spelt out.
 - **The problem lives in the library,** in `solver::burgers` (new): its keys, its profiles and
-  its initial averages, as a `Problem`. The example's `main` only hands it to `cli::main`. A
+  its initial averages, as a `Problem`. The example's `main` only hands its
+  combinations to `cli::main_compiled`, since the configuration chooses one. A
   test cannot import an example, and `#[path]` is forbidden (ADR-20261202-1021), so this is how
   the tests below run the example's own problem rather than a copy, as `commands.rs` runs its
-  own problems in process through `solver::cli::execute`.
+  own problems in process.
 - **Its tests,** in `crates/solver/tests/burgers_example.rs` (new), drive `solver::burgers`
-  through `solver::cli::execute`:
+  through `solver::cli::execute_compiled`:
   - a configuration that lacks one of its keys, each `scheme.*` key and each problem key in
     turn, or that adds an unknown one, is refused with a configuration error that names the
     key, and writes nothing;
@@ -519,9 +520,9 @@ Tests compare bits:
     Riemann problem 2, opens the rarefaction: its last output passes the transonic check that
     `m1-reference-exact` makes public on averages, and the initial jump, left in place, fails
     it.
-- **The determinism hash:** `xtask/src/determinism.rs` runs the example `advection` only
-  (`cargo run --example advection`); each canonical problem names its example. Add three
-  canonical problems of the example `burgers`, which cover its new components: the smooth
+- **The determinism hash:** before this task, `xtask/src/determinism.rs` ran the example
+  `advection` only (`cargo run --example advection`); now each canonical problem names its
+  example. The task adds three canonical problems of the example `burgers`, which cover its new components: the smooth
   profile, as one of `reference`'s smooth runs, and the transonic Riemann problem 2
   (u_A = −1, u_B = 1), as one of its runs, once with the exact solver and once with HLLE, whose
   b⁺b⁻ term advection never hashes. The new lines go in
@@ -531,8 +532,9 @@ Tests compare bits:
   determinism`, which `ci` runs on every pull request, runs each canonical problem with the
   example it names, and a run that the example refuses fails it. Its test
   `each_canonical_problem_runs_with_the_example_it_names` checks, for each problem, that the
-  command the run builds names that example and that `crates/solver/examples/<name>.rs` exists.
-  The hashes pin the bits, not their meaning: the tests of `burgers_example.rs` above check the
+  command the run builds names that example. The command itself refuses a problem for which
+  `crates/solver/examples/<name>.rs` does not exist, and the test checks that on a scratch tree:
+  Bazel gives `xtask`'s unit tests no crate's code. The hashes pin the bits, not their meaning: the tests of `burgers_example.rs` above check the
   last output of each of the three against `reference`, on copies of their configurations.
   Their earlier outputs and their scalars files are hashed, and checked by nothing else.
 
