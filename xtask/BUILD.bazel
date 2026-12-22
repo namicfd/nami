@@ -16,14 +16,17 @@ cargo_package(
     name = "xtask",
     run_tests = False,
     workspace_deps = ["//task-model"],
+    workspace_dev_deps = ["//crates/reference"],
 )
 
 filegroup(name = "fixtures", srcs = glob(["fixtures/**"]))
 
-# Unit tests: one binary, three runs.
+# Unit tests: one binary, three runs. The determinism tests read `reference`'s table of
+# combinations, the dev-dependency that `workspace_dev_deps` names above.
 xtask_test_binary(
     name = "unit_test_bin",
     crate = ":xtask_lib",
+    deps = ["//crates/reference"],
 )
 
 # The tests that read the whole tree, the crates' code included.
