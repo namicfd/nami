@@ -534,8 +534,9 @@ Tests compare bits:
   `each_canonical_problem_runs_with_the_example_it_names` checks, for each problem, that the
   command the run builds names that example. The command itself refuses a problem for which
   `crates/solver/examples/<name>.rs` does not exist, and the test checks that on a scratch tree:
-  Bazel gives `xtask`'s unit tests no crate's code. The hashes pin the bits, not their meaning: the tests of `burgers_example.rs` above check the
-  last output of each of the three against `reference`, on copies of their configurations.
+  Bazel gives that test no crate's code. The hashes pin the bits, not their meaning: the tests of
+  `burgers_example.rs` above check the last output of each of the three against `reference`, on
+  copies of their configurations.
   Their earlier outputs and their scalars files are hashed, and checked by nothing else.
 
 ## Decisions

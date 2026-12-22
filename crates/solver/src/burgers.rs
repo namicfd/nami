@@ -350,8 +350,9 @@ mod tests {
     use crate::problem::{COMBINATIONS, Problem, Selectable, SystemOf};
     use crate::time_loop::{InitError, InitReason};
 
-    /// The type name of each combination that it was offered, without its path.
-    struct Offered(Vec<&'static str>);
+    /// The type name of each combination that it was offered, without its path, in order. The
+    /// slots after the last are empty.
+    struct Offered([Option<&'static str>; COMBINATIONS.len()]);
 
     impl Offer for Offered {
         fn offer<P>(&mut self, _problem: P)
@@ -363,7 +364,8 @@ mod tests {
             let path = any::type_name::<P::Combination>();
             let name = path.rsplit("::").next().expect("a type has a name");
             assert!(!name.is_empty(), "{path}: the name follows the path");
-            self.0.push(name);
+            let slot = self.0.iter_mut().find(|slot| slot.is_none());
+            *slot.expect("at most as many offers as combinations") = Some(name);
         }
     }
 
@@ -372,14 +374,15 @@ mod tests {
     // combinations with the entries of COMBINATIONS that start with `Burgers`.
     #[test]
     fn every_burgers_combination_is_offered_once() {
-        let mut offered = Offered(Vec::new());
-        Combinations.offer_each(&mut offered);
-        offered.0.sort_unstable();
+        let mut slots = Offered([None; COMBINATIONS.len()]);
+        Combinations.offer_each(&mut slots);
+        let mut offered: Vec<&str> = slots.0.into_iter().flatten().collect();
+        offered.sort_unstable();
         let is_burgers = |name: &&str| name.starts_with("Burgers");
         let mut expected: Vec<&str> = COMBINATIONS.iter().copied().filter(is_burgers).collect();
         expected.sort_unstable();
         assert!(!expected.is_empty(), "the solver has Burgers combinations");
-        assert_eq!(offered.0, expected, "the offered combinations and those of COMBINATIONS");
+        assert_eq!(offered, expected, "the offered combinations and those of COMBINATIONS");
     }
 
     /// The profile that a configuration with `values` in its table `burgers` gives.
