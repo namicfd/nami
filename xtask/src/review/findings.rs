@@ -32,6 +32,10 @@ const FIXED_MAX: usize = 100;
 /// (ADR-20261205-0519). Claude Code sets it, never the model.
 const USAGE_LIMIT: &str = "usage_limit_reached";
 
+/// The field of Claude Code's result that counts the requests a safeguard flagged
+/// (ADR-20261222-1109).
+const SAFETY_STOPS: &str = "safety_stops";
+
 /// The no-verdict reason for [`USAGE_LIMIT`]: nothing is wrong with the PR or the job, and a
 /// re-run after the limit resets reviews the head.
 const USAGE_LIMIT_REASON: &str = "subscription usage limit reached, re-run later: the \
@@ -146,7 +150,7 @@ pub fn read_result(text: &str) -> Answer {
         Outcome::NoVerdict(USAGE_LIMIT_REASON.to_owned())
     } else if subtype == "error_max_budget_usd" {
         Outcome::NoVerdict("the review ran over its budget".to_owned())
-    } else if let Some(flagged @ 1..) = count(value.get("safety_stops")) {
+    } else if let Some(flagged @ 1..) = count(value.get(SAFETY_STOPS)) {
         Outcome::NoVerdict(format!("a safeguard flagged {flagged} of the review's requests"))
     } else if failed && terminal == Some("api_error") {
         let reason = "the review could not reach the model: an API error, or a failed sign-in \
@@ -155,7 +159,7 @@ pub fn read_result(text: &str) -> Answer {
         Outcome::NoVerdict(reason.to_owned())
     } else if subtype != "success" || failed {
         Outcome::NoVerdict(format!("the review stopped early (`{}`)", plain(subtype)))
-    } else if let Some(reason) = incomplete(&value) {
+    } else if let Some(reason) = why_incomplete(&value) {
         Outcome::NoVerdict(reason)
     } else {
         match value.get("structured_output").map(findings_from) {
@@ -174,9 +178,10 @@ pub fn read_result(text: &str) -> Answer {
 ///
 /// The lead can still answer after a reviewer failed, and name it as run, so its answer alone
 /// does not show the failure. Nor does it show a flag: Claude Code sends a flagged request once
-/// more, and the run goes on when that one passes.
-fn incomplete(value: &Value) -> Option<String> {
-    if count(value.get("safety_stops")).is_none() {
+/// more, and the run goes on when that one passes. [`read_result`] has refused a count of 1 flag
+/// or more before it calls this.
+fn why_incomplete(value: &Value) -> Option<String> {
+    if count(value.get(SAFETY_STOPS)).is_none() {
         return Some("the result does not say whether a safeguard flagged a request".to_owned());
     }
     match count(value.get("subagent_stats").and_then(|stats| stats.get("failed"))) {
@@ -361,6 +366,10 @@ mod tests {
         ["tigerstyle-reviewer"], "blocking": [], "suggestions": ["Name it `x`."],
         "fixed_threads": ["PRRT_kwDO1"], "dropped": 2}"#;
 
+    /// A run that ended well, with no flag and no failed reviewer, but without an answer.
+    const UNANSWERED: &str = r#"{"subtype": "success", "is_error": false, "safety_stops": 0,
+        "subagent_stats": {"spawned": 1, "failed": 0}}"#;
+
     // Goal: a clean answer is read with every field, and its cost is kept as printed; a fixed
     // thread ID may hold a dash.
     #[test]
@@ -425,7 +434,7 @@ mod tests {
         let cases = [
             r#"{"subtype": "error_max_budget_usd", "is_error": true}"#.to_owned(),
             r#"{"subtype": "error_during_execution", "is_error": true}"#.to_owned(),
-            r#"{"subtype": "success", "is_error": false}"#.to_owned(),
+            UNANSWERED.to_owned(),
             "not json".to_owned(),
             result("[]"),
             result(&CLEAN.replace(r#", "dropped": 2"#, "")),
@@ -528,6 +537,13 @@ mod tests {
         let key = result(&CLEAN.replace(r#""dropped""#, r#""@x""#));
         let Outcome::NoVerdict(field) = read_result(&key).outcome else { panic!("no verdict") };
         assert_eq!(field, "the review's answer has an unknown field `other`");
+    }
+
+    // Goal: a run that ended well but gave no structured output is no verdict that says so.
+    #[test]
+    fn a_run_without_an_answer_is_no_verdict() {
+        let reason = "the review gave no structured answer".to_owned();
+        assert_eq!(read_result(UNANSWERED).outcome, Outcome::NoVerdict(reason));
     }
 
     // Goal: the reason for no verdict names what is wrong with the answer: not an object, a
