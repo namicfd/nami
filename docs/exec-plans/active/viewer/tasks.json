@@ -225,7 +225,7 @@
         "viewer::views::profile::tests::two_runs_overlay_with_one_legend_entry_each",
         "viewer::golden::the_profile_view_matches_its_golden_image"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "reference-exact-public",
