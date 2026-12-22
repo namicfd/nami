@@ -67,7 +67,8 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
      summary's block "The findings behind them" gives the paths of this head.
    - **The approval is a code owner's, of the exact head commit.** The reviewer app's is not
      enough, and neither is a review that CODEOWNERS will still ask for.
-   - **Missing evidence is never settled,** as before.
+   - **Missing evidence is never settled,** as before. Lists that cannot be read are missing
+     evidence, so a policy ADR that is a symbolic link stays red whoever approved.
    - **Only a loosening can be listed.** A rule without a case, a rule that fires on correct
      code, a UI case that its library does not reproduce and an open review are findings that no
      list lifts.

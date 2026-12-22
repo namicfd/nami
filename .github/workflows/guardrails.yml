@@ -1,5 +1,5 @@
 # The check on what a pull request does to the guardrails themselves (ADR-0022). `ratchet`, a
-# required check, proves that a PR which changes only rule paths only tightens them, or loosens
+# required check, proves that a PR's change to the rule paths only tightens them, or loosens
 # exactly what its policy ADR lists. The rule paths have no code owner: an additive change merges
 # on that proof, an edit to existing rule code also needs the reviewer app's or a code owner's
 # approval of its head commit, and a listed cut a code owner's (ADR-20261222-1448).
