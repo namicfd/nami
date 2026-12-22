@@ -1,7 +1,7 @@
 //! The self-tests of `crate::burgers`: the exact averages against the published formulas, a
 //! quadrature and their mass; the bisection's limit; every positive control against every check
-//! of its properties, the generic ones included, and every Burgers row of the table against its
-//! control; and each negative control against the check that targets it.
+//! of its properties, the generic and boundary ones included, and every Burgers row of the table
+//! against its control; and each negative control against the check that targets it.
 
 use base::index::{CellCount, CellIndex};
 
@@ -12,12 +12,12 @@ use super::controls::{
 use super::exact::{FOOT_ITERATIONS, Point, Shape, Smooth, States, exact_cell_averages, foot};
 use super::{
     BurgersCheck, END_TIME, Profile, RESOLUTIONS, RESOLUTIONS_ORDER_TWO, RiemannProblem,
-    RiemannSolver, Run, Sign, cases, check_burgers_exact, error_ceiling_on_averages, evolve,
-    riemann_verdict, run_exact_check, transonic_rarefaction_on_averages,
+    RiemannSolver, Run, Sign, cases, check_burgers_exact, checks, error_ceiling_on_averages,
+    evolve, riemann_verdict, run_exact_check, transonic_rarefaction_on_averages,
 };
 use crate::checks::invariants::sum_compensated;
 use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, method_of};
-use crate::checks::{run_burgers_checks, select};
+use crate::checks::run_burgers_checks;
 use crate::combinations::{Row, TABLE};
 use crate::contract::{Boundary, BurgersScheme, Method, Properties, System};
 use crate::thresholds::{BURGERS_EXACT_AVERAGE_ROUNDING, BURGERS_QUADRATURE_COEFFICIENT};
@@ -266,11 +266,11 @@ fn averages_of<S: BurgersScheme>(run: &Run) -> Box<[f64]> {
 }
 
 /// Asserts that the control `S` passes every check that `properties` and `solver` select: the
-/// generic ones on [`cases`], and those against the exact solution.
+/// generic and the boundary ones on [`cases`] ([`checks`]), and those against the exact solution.
 fn passes_every_check<S: BurgersScheme>(properties: &Properties, solver: RiemannSolver) {
     assert!(properties.tvd, "every control claims TVD");
     assert_eq!(properties.system, System::Burgers, "a Burgers row");
-    let report = run_burgers_checks::<S>(&select(properties), &cases());
+    let report = run_burgers_checks::<S>(&checks(properties), &cases());
     let failures = check_burgers_exact::<S>(properties, solver);
     let lines: Vec<String> = report
         .failures()

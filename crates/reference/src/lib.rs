@@ -16,10 +16,10 @@
 //! - [`checks`]: the generic checks that the declared properties select, from the invariants and
 //!   the symmetry and determinism tiers of ADR-0007, which compare a scheme's runs with each other
 //!   and with the problem's data, each check that both systems share but the wave-speed bound
-//!   written once for both;
+//!   written once for both, and the boundary checks that the declared boundary types select, of
+//!   which translation invariance, which compares two runs, is written once for both too;
 //! - [`advection`]: the exact cell averages of linear advection, and its checks: moved correctly,
-//!   the observed order, the error ceiling and the periodic check compare with the exact averages,
-//!   and translation invariance compares two runs;
+//!   the observed order, the error ceiling and the periodic check compare with the exact averages;
 //! - [`burgers`]: the exact cell averages of inviscid Burgers' equation, a smooth profile and three
 //!   Riemann problems, and the checks against them of milestone M1
 //!   (`docs/exec-plans/active/m1-burgers/plan.md`): moved correctly, the shock position, the

@@ -185,9 +185,10 @@ New in M0:
   unwritten ghost cell is NaN in checked builds (`m0-block`), so a scheme that reads one fails
   "finite first". Together these replace the old invariant test
   `ghost_cells_are_written_before_they_are_read`.
-- **Translation invariance, bitwise:** the second periodic-boundary check. The pulse on
-  [−0.075, 0.075), run across x = 0, and the same data rotated by N/2 cells into the middle of
-  the period must end bitwise N/2 cells apart, for N = 32, 64, 128 and both signs of a. It
+- **Translation invariance, bitwise:** the second periodic-boundary check. Each case of the
+  generic checks, the pulse on [−0.075, 0.075) run across x = 0 among them, and the same data
+  rotated by N/2 cells must end bitwise N/2 cells apart, with the same step count, for N = 32,
+  64, 128 and both signs of a. It is written once for linear advection and Burgers. It
   catches a wrong wrap too small for the periodic check: one shared flux at x = 0 that reads
   the upwind cell one too far conserves mass, and as measured passes the periodic check's
   ratio ½ (0.48, 0.31 and 0.21 of the initial distance) and its moved-correctly ceiling (it
@@ -422,8 +423,8 @@ advection checks:
   1.5 × t D ‖u₀″‖₁;
 - periodic boundaries: the pulse on [−0.075, 0.075) advanced by t = 0.3, against its exact
   periodic shift, by the moved-correctly ratio;
-- translation invariance: the same pulse, and the same data rotated by N/2 cells, end bitwise
-  N/2 cells apart;
+- translation invariance: each case of the generic checks, and the same data rotated by N/2
+  cells, end bitwise N/2 cells apart, with the same step count;
 - the mapping from declared boundary types to boundary checks, in `reference::checks`: an
   exhaustive `match` over `Boundary`, so a new variant does not compile without a check, and
   periodic boundaries select the periodic check and translation invariance;

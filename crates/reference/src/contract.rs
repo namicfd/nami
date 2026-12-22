@@ -226,6 +226,20 @@ impl Initial {
         Self::new(negated)
     }
 
+    /// The initial data moved along +x by `rotation` whole cells of the periodic grid, fewer
+    /// than N: cell i takes the average of cell (i − `rotation`) mod N.
+    pub(crate) fn rotated(&self, rotation: u32) -> Self {
+        let cells = self.cells();
+        let count = cells.value();
+        assert!(rotation < count, "the rotation {rotation} must be below {count} cells");
+        let split = cells.to_usize() - CellCount::new(rotation).to_usize();
+        let averages = &self.averages;
+        let moved: Box<[f64]> =
+            averages.iter().skip(split).chain(averages.iter().take(split)).copied().collect();
+        assert_eq!(moved.len(), averages.len(), "the rotation keeps the cells");
+        Self::new(moved)
+    }
+
     /// The largest magnitude max |ū| of the averages.
     pub(crate) fn largest(&self) -> f64 {
         let largest = largest_magnitude(&self.averages);

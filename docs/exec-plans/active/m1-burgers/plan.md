@@ -151,6 +151,25 @@ What the generic checks become for Burgers (`m1-reference-contract`):
   convex entropy (Crandall and Majda 1980, Math. Comp. 34), and on a periodic grid the entropy
   fluxes cancel in the sum. No such theorem covers the TVD rows, so they do not select it.
 
+The periodic boundary selects translation invariance for both systems (`checks::boundary_checks`).
+It is written once over the contract: the run from the data moved by N/2 cells must give the
+run's averages moved alike and its steps, bitwise. Advection also keeps its periodic check, a
+pulse moved across x = 0 against its exact shift. Burgers gets no such check of its own, since
+moved correctly below holds each Riemann problem against its exact solution, and each has a
+wave at x = 0. `reference::burgers::checks` lists a Burgers row's generic and boundary checks,
+and a test that runs a row runs them all, with the checks against the exact solution. They run
+on the smooth profile, its negation and the three Riemann problems. An upwind flux depends on a
+face's right state only where u < 0, and only the negation makes the flux at x = 0 depend on
+its right state, so without it translation invariance misses a wrap that reads that state one
+cell too far, ū₁ for ū₀. The Riemann problems hide such a wrap at x = 0. Problem 1 has positive
+data there. Problem 2's standing shock takes its flux from the left state, since the problem is
+its own mirror image, so ū_{N−1} = −ū₀, and ū₁ stays at least as near 0 as ū₀. Problem 3's
+sonic point gives the flux 0 whatever non-negative right state it reads. In the run moved by
+N/2 cells, x = 0 holds the data of x = ½, and they hide it there too. Problem 1 is positive
+everywhere. Problem 2's sonic point gives the flux 0, since ū_{N−1} stays negative and ū₀ and
+ū₁ positive. Problem 3's shock has a left state ū_{N−1} above 1, so its flux is ½ ū_{N−1}² for
+every right state in [−1, 2], the range the run keeps.
+
 What the checks against the exact solution test (`m1-reference-exact`), for every Burgers row:
 
 - **moved correctly:** on each Riemann problem, the L1 distance to the exact averages is at most
@@ -463,6 +482,9 @@ Tests compare bits:
   strength: an entry that neither file runs fails, and so does one that both run, or a listed
   type that is not an entry. That edits the existing test, so the PR asks the code owner for
   `changes-tests` (ADR-0033, point 7) only if `cargo xtask test-integrity` reports the edit.
+  It takes each row's checks from `reference::burgers::checks(&properties)`, its generic and
+  boundary checks, so that the row's translation invariance runs too, and runs them on
+  `reference::burgers::cases()`, with the checks against the exact solution.
 - `crates/solver/tests/no_alloc_after_init.rs`: every Burgers combination steps without
   allocating after init.
 - The PR reports the Burgers suite's time in CI. If it binds, the lever is ADR-0042's split

@@ -37,8 +37,8 @@
 //!
 //! A scheme reaches the checks through Burgers' contract, [`BurgersScheme`], which they drive
 //! one step at a time to each run's end time as the generic checks do (`crate::checks`). The
-//! generic checks themselves run on [`cases`]: the smooth profile and the three Riemann
-//! problems, at N = 32, 64 and 128.
+//! generic checks and the boundary checks, which [`checks`] lists, run on [`cases`]: the smooth
+//! profile, its negation and the three Riemann problems, at N = 32, 64 and 128.
 
 pub(crate) mod exact;
 
@@ -52,9 +52,9 @@ use exact::{Shape, Smooth, States, Wave, Waves, exact_cell_averages};
 
 use crate::checks::contracts::Stepped;
 use crate::checks::invariants::sum_compensated;
-use crate::checks::{Case, Check, run as run_to_end};
+use crate::checks::{Case, Check, boundary_checks, run as run_to_end, select};
 use crate::contract::{
-    Axis, BurgersProblem, BurgersScheme, Courant, Initial, Limiter, Method, Properties,
+    Axis, Boundary, BurgersProblem, BurgersScheme, Courant, Initial, Limiter, Method, Properties,
     SspRungeKutta, System,
 };
 use crate::thresholds::{
@@ -300,12 +300,35 @@ pub(crate) fn evolve<S: BurgersScheme>(run: &Run) -> Result<Box<[f64]>, String> 
     Ok(finished.averages)
 }
 
-/// The cases of the generic checks for Burgers (`crate::checks`): the smooth profile and the
-/// three Riemann problems, each at N = 32, 64 and 128 ([`RESOLUTIONS`]) and to [`END_TIME`].
+/// The cases of the generic and the boundary checks for Burgers ([`checks`]): the smooth profile,
+/// its negation and the three Riemann problems, each at N = 32, 64 and 128 ([`RESOLUTIONS`]) and
+/// to [`END_TIME`].
+///
+/// The negation is the one case that makes the flux at x = 0 depend on its right state. An upwind
+/// flux depends on the left state of a face only where it is positive and on the right one only
+/// where it is negative, so without it translation invariance would miss a wrap that reads the
+/// right state of the face at x = 0 one cell too far, ū₁ for ū₀. At x = 0 the Riemann problems
+/// hide it:
+///
+/// - the first has positive data there;
+/// - the second has a shock whose flux is max(½ ū_{N−1}², ½ ū₀²). The problem is its own mirror
+///   image, so ū_{N−1} = −ū₀, and ū₁, which the rarefaction from x = ½ reaches first, stays at
+///   least as near 0 as ū₀. So the flux is ½ ū_{N−1}², whether it reads ū₀ or ū₁;
+/// - the third has its sonic point, where the flux is 0 for every right state that is not negative,
+///   and ū₀ and ū₁ stay positive.
+///
+/// In the run moved by N/2 cells, x = 0 holds the data of x = ½, and they hide it there too:
+///
+/// - the first has positive data everywhere;
+/// - the second has its sonic point there: ū_{N−1} stays negative and ū₀ and ū₁ positive, so the
+///   flux is 0 whichever it reads;
+/// - the third has its shock there, whose left state ū_{N−1} stays above 1. With such a left state
+///   the flux is ½ ū_{N−1}² for every right state in [−1, 2], the range the run keeps.
 #[must_use]
 pub fn cases() -> Box<[Case]> {
     let profiles = [
         Profile::Smooth(Sign::Positive),
+        Profile::Smooth(Sign::Negative),
         Profile::Riemann(RiemannProblem::One),
         Profile::Riemann(RiemannProblem::Two),
         Profile::Riemann(RiemannProblem::Three),
@@ -325,6 +348,27 @@ pub fn cases() -> Box<[Case]> {
         assert_eq!(cells, RESOLUTIONS, "{} runs at N = 32, 64 and 128", case.label());
     }
     cases
+}
+
+/// Every check of `crate::checks` that `properties` imply for Burgers' equation, on [`cases`].
+///
+/// They are the generic ones ([`select`]) and the checks of each boundary type
+/// ([`boundary_checks`]). The checks against the exact solution are of a type of their own
+/// ([`exact_checks`]).
+#[must_use]
+pub fn checks(properties: &Properties) -> Box<[Check]> {
+    assert_eq!(properties.system, System::Burgers, "the properties are of Burgers' equation");
+    let (generic, boundaries) = (select(properties), boundary_checks(properties));
+    let all: Box<[Check]> = generic.iter().chain(boundaries.iter()).copied().collect();
+    assert!(
+        !properties.boundaries.contains(&Boundary::Periodic)
+            || all.contains(&Check::TranslationInvariance),
+        "periodic boundaries select translation invariance",
+    );
+    for (position, check) in all.iter().enumerate() {
+        assert!(!all.iter().take(position).any(|earlier| earlier == check), "{check} runs once");
+    }
+    all
 }
 
 /// The Riemann solver of a Burgers row, which picks its measured order-2 ceiling.
