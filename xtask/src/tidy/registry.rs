@@ -1,6 +1,6 @@
 //! The rule registry: every tidy rule, in one place.
 //!
-//! A rule exists once it has a row here. [`super::Violation::new`] refuses an id that is not
+//! A rule exists once it has a row here. `super::Violation::new` refuses an id that is not
 //! registered, and the fixture tests refuse a registered rule that has no firing and no passing
 //! example (`xtask/fixtures/tidy/`). So a rule cannot be added without a description, and it
 //! cannot go silent without a test failing.

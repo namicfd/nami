@@ -98,7 +98,7 @@ pub struct OpenThread {
     /// can reply on a public repository, so the commands keep only trusted authors' replies
     /// before the model sees them.
     pub replies: Vec<Reply>,
-    /// True when the thread has more comments than were read ([`COMMENTS_MAX`]).
+    /// True when the thread has more comments than were read (`COMMENTS_MAX`).
     pub more_replies: bool,
     /// True when someone other than the reviewer resolved it: the reviewer opens it again,
     /// or resolves it itself if the head fixes it. A code owner's resolution sets it too; the
@@ -466,7 +466,7 @@ pub fn file_from_json(value: &Value) -> Result<ChangedFile, String> {
     Ok(ChangedFile { path, patch, previous_path })
 }
 
-/// Reads the answer to [`THREADS_QUERY`]: the open threads that the app `reviewer` started.
+/// Reads the answer to `threads_query`: the open threads that the app `reviewer` started.
 ///
 /// Those are the threads whose first comment's author is that app, and which it has not
 /// resolved ([`OpenThread`]). GraphQL names an author app as `__typename` `Bot` with its login
@@ -500,7 +500,7 @@ pub fn threads_from_json(answer: &Value, reviewer: &str) -> Result<Vec<OpenThrea
     Ok(open)
 }
 
-/// The threads of the answer to [`threads_query`] that the app `reviewer` opened and resolved
+/// The threads of the answer to `threads_query` that the app `reviewer` opened and resolved
 /// itself, as one [`PullComment`] per reply: what was said on a thread it resolved.
 ///
 /// # Errors
@@ -531,7 +531,7 @@ pub fn settled_replies_from_json(
     Ok(replies)
 }
 
-/// Reads the answer to [`conversation_query`]: one [`PullComment`] per conversation comment,
+/// Reads the answer to `conversation_query`: one [`PullComment`] per conversation comment,
 /// and per review with a body.
 ///
 /// # Errors

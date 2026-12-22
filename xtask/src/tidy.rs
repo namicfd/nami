@@ -384,7 +384,7 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 ///
 /// - the `#[expect]` budget is read from `policy_root`, not from the tree, and a file's `gamma` row
 ///   may rise only by exactly the reasoned directives it gains against the same file in
-///   `policy_root`, the base tree ([`workspace::accepted_gamma_rises`]);
+///   `policy_root`, the base tree (`workspace::accepted_gamma_rises`);
 /// - the rules in [`registry::REGISTRY_BOUND_RULES`] are skipped, and `doc-tag` skips the
 ///   `[tidy:<name>]` and `[planned:<name>]` tags. They compare the tree's documents with this
 ///   binary's own registry, and a tree whose registry differs fails them by construction, which
@@ -408,7 +408,7 @@ pub fn check_with_policy(root: &Path, policy_root: &Path) -> io::Result<Vec<Viol
 /// sources' part alone, and a source edit the documents'.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// Every file the walk lists ([`files_below`]), which leaves out the documents under `docs/`,
+    /// Every file the walk lists (`files_below`), which leaves out the documents under `docs/`,
     /// with the rules that add up over them: the `#[expect]` budget and each crate's assertion
     /// density.
     Sources,
@@ -416,7 +416,7 @@ pub enum Part {
     /// the documents generated from the registry.
     Documents,
     /// `adr-reference`: the ADRs that every walked file, document and agent file cites exist;
-    /// and the file-tree rules on every file of the tree ([`tree_files`]). It reads every file,
+    /// and the file-tree rules on every file of the tree (`tree_files`). It reads every file,
     /// so any edit reruns it; it only scans text, modes and sizes, so it is cheap.
     References,
 }

@@ -317,7 +317,7 @@ pub enum Selection {
     Model,
     /// The model reviews it as [`Selection::Model`], and the app posts the findings, but never
     /// approves: it is labelled [`HOLD_LABEL`] or changes an existing determinism hash or
-    /// `RESULTS_VERSION` ([`is_held`]), and waits for a human.
+    /// `RESULTS_VERSION` (`is_held`), and waits for a human.
     Held,
     /// Nothing runs, for this reason.
     None(String),
@@ -1130,7 +1130,7 @@ fn reopened(threads: &[OpenThread]) -> Vec<String> {
 pub struct Diff<'f> {
     /// The changed files, with the lines a thread can go on.
     pub files: &'f [Commentable],
-    /// True when a file under one of [`NUMERICAL_PATHS`] changed, so `numerics-verifier` must
+    /// True when a file under one of `NUMERICAL_PATHS` changed, so `numerics-verifier` must
     /// have run.
     pub needs_numerics: bool,
     /// The head under review.
@@ -1138,7 +1138,7 @@ pub struct Diff<'f> {
     /// For a delta, the head with a verdict that it builds on; `None` for a full review.
     pub since: Option<&'f str>,
     /// True when the pull request is labelled [`HOLD_LABEL`] or changes an existing determinism
-    /// hash or `RESULTS_VERSION` ([`is_held`]): the review is posted as a `COMMENT` that says so,
+    /// hash or `RESULTS_VERSION` (`is_held`): the review is posted as a `COMMENT` that says so,
     /// and never as an approval.
     pub held: bool,
 }
