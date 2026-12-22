@@ -129,7 +129,6 @@ INTEGRATION = {
         "//bazel:check-full.sh",
         # `ci_gate_runs_rustdoc_with_warnings_denied` follows the gate to the flags of rustdoc.
         "//:.bazelrc",
-        "//:Cargo.toml",
         "//bazel:cargo_package.bzl",
     ],
     "workspace_root": [],
