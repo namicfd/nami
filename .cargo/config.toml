@@ -11,5 +11,6 @@ rustflags = ["-C", "target-cpu=x86-64-v3"]
 [env]
 # yeslogic-fontconfig-sys links nothing, so the build needs no development files of fontconfig.
 RUST_FONTCONFIG_DLOPEN = "1"
-# freetype-sys compiles its own sources, whether or not the machine has a freetype2.
+# freetype-sys compiles its own sources, whether or not the machine has a freetype2. That needs a
+# C++ compiler.
 FREETYPE2_NO_PKG_CONFIG = "1"
