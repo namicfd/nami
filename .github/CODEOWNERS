@@ -1,47 +1,44 @@
-# Paths that need maintainer review (ADR-0008, ADR-0009). The rule paths at the end have no owner:
-# the required `ratchet` check proves a change to them, and an edit to existing rule code also
-# needs the reviewer app's or a code owner's approval (ADR-0022).
+# Paths that need maintainer review (ADR-0008, ADR-0009; ADR-20261222-1353 has the list and what
+# it leaves out). Every other path has no owner: a pull request that changes only those merges on
+# the gates and the reviewer app's approval of its head. The rule paths at the end are the only
+# lines without an owner: the required `ratchet` check proves a change to them, and an edit to
+# existing rule code also needs the reviewer app's or a code owner's approval (ADR-0022).
 
-# Manifests, lockfile and tool configuration.
-/Cargo.toml                @cxkoda
+# Manifests, lockfiles and tool configuration, wherever they are: `lints/` and `bazel/dylint/`
+# have their own.
 **/Cargo.toml              @cxkoda
-/Cargo.lock                @cxkoda
+**/Cargo.lock              @cxkoda
 # Build scripts run arbitrary code at build time; any crate may have one (ADR-20261205-1758).
 **/build.rs                @cxkoda
-/deny.toml                 @cxkoda
-/clippy.toml               @cxkoda
-/rustfmt.toml              @cxkoda
-/rust-toolchain.toml       @cxkoda
-/.cargo/                   @cxkoda
+# The apps have a supply-chain policy of their own, `apps/deny.toml` (ADR-20261201-2115).
+**/deny.toml               @cxkoda
+**/clippy.toml             @cxkoda
+**/rustfmt.toml            @cxkoda
+**/rust-toolchain.toml     @cxkoda
+**/.cargo                  @cxkoda
 /.config/                  @cxkoda
-# The apps' supply-chain policy, which `/deny.toml` does not cover (ADR-20261201-2115).
-/apps/deny.toml            @cxkoda
-
-# Tooling and automation. `task-model/` holds the plan loader and the JSON parser that xtask's
-# checks use, so it is guarded like xtask (ADR-20261207-0532).
-/xtask/                    @cxkoda
-/task-model/               @cxkoda
-/lints/                    @cxkoda
-/justfile                  @cxkoda
-/.github/                  @cxkoda
-/.claude/                  @cxkoda
-# The Bazel build (ADR-20261204-1031): the module and its lock, the settings, the macros and
-# the root BUILD file, which runs tidy and cargo deny; and the root files Bazel would read if
-# they existed (`REPO.bazel` can hide directories from `//...`, a `WORKSPACE` file too). A
-# package's own BUILD.bazel has no owner: tidy's `build-file-form` holds it to one
-# `cargo_package` call.
+# The modules, toolchains and tools that the Bazel build downloads (ADR-20261204-1031).
 /MODULE.bazel              @cxkoda
 /MODULE.bazel.lock         @cxkoda
-/BUILD.bazel               @cxkoda
-/.bazelrc                  @cxkoda
-/.bazelversion             @cxkoda
-/.bazeliskrc               @cxkoda
-/.bazelignore              @cxkoda
-/REPO.bazel                @cxkoda
-/WORKSPACE                 @cxkoda
-/WORKSPACE.bazel           @cxkoda
-/WORKSPACE.bzlmod          @cxkoda
-/bazel/                    @cxkoda
+
+# CI and the agents' configuration.
+/.github/                  @cxkoda
+/.claude/                  @cxkoda
+
+# The parts of xtask that still have an owner. The rest of `xtask/`, `task-model/`, `lints/`,
+# `bazel/`, the `justfile` and the other root Bazel files have none (ADR-20261222-1353).
+# The number of suppressions each file may hold.
+/xtask/expect-budget.txt   @cxkoda
+# Whose issues and comments agents may act on (ADR-0021).
+/xtask/src/issue/trust.rs  @cxkoda
+# What mints the apps' tokens (ADR-0023). Its tests, in `tests/`, have no owner.
+/xtask/agent-token/BUILD.bazel @cxkoda
+/xtask/agent-token/src/    @cxkoda
+# The ratchet's own code, its tests and its frozen files: they judge every change to a rule path.
+/xtask/src/ratchet.rs      @cxkoda
+/xtask/src/ratchet/        @cxkoda
+/xtask/tests/ratchet.rs    @cxkoda
+/xtask/fixtures/ratchet/   @cxkoda
 
 # Agent instructions and policy. `docs/design/` holds the policy ADRs; the technical ADRs in
 # `docs/decisions/` have no owner on purpose and merge like any change (ADR-20261129-0742).
@@ -59,13 +56,23 @@
 # ADR-20261217-0003, Enforcement).
 /crates/ndf/tests/fixtures/ @cxkoda
 # taskui's golden images and their comparison: test expectations (ADR-20261201-2115,
-# ADR-0033, point 7). The rest of `apps/` has no owner.
+# ADR-0033, point 7). The comparison sits in `tests/golden.rs` (ADR-20261222-0830).
 /apps/taskui/tests/golden/ @cxkoda
+/apps/taskui/tests/golden.rs @cxkoda
+# The viewer's stored expectations and their comparison, tolerance included (ADR-20261217-0002,
+# point 5, as ADR-20261222-0830 amends it): the images and snapshots in `tests/golden/`, and the
+# comparison in `tests/golden.rs` beside them.
+/apps/viewer/tests/golden/ @cxkoda
+/apps/viewer/tests/golden.rs @cxkoda
+/apps/viewer-core/tests/golden/ @cxkoda
+/apps/viewer-core/tests/golden.rs @cxkoda
+# The rest of the apps' sources and tests has no owner.
 
 # Rule paths: what a tidy rule or a dylint lint reports, its fixtures and UI cases, and the
 # generated rule list. They have no owner: a PR that changes only these merges once the
 # required `ratchet` check proves that it only tightens (ADR-0022). The last matching line
-# wins, so these lines stay last. They must be what `flipped_codeowners` in
+# wins, so these lines stay last, after the `**/` lines above, and free a manifest among them
+# too, which the ratchet sends to a code owner. They must be what `flipped_codeowners` in
 # `xtask/src/ratchet/scope.rs` appends; tests in `xtask/src/pull_request.rs` check it.
 /docs/RULES.md
 /lints/src/

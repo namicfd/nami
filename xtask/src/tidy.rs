@@ -321,7 +321,7 @@ enum FileKind {
     CompositeAction,
     /// The root `justfile`.
     Justfile,
-    /// A package's Bazel build file: `BUILD.bazel` or `BUILD` outside the protected ones
+    /// A package's Bazel build file: `BUILD.bazel` or `BUILD` outside the custom ones
     /// ([`manifest::is_package_build_file`]).
     BuildFile,
     /// Anything else: only `shell-host-program`, which reads a shell file among them.
@@ -1042,7 +1042,7 @@ mod tests {
         rules_doc, style_guide,
     };
 
-    // Goal: the repository itself is tidy. This is what makes tidy part of every test run. In a
+    // Goal: the repository itself is tidy. This is what makes tidy part of every dev test run. In a
     // mutation run it reads the unmutated checkout (`unmutated`), so that only a mutant of tidy's
     // code, never the instrumented text of the mutation tool's copy, can fail it.
     #[test]

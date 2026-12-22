@@ -98,9 +98,7 @@ pub fn check_expr<'tcx>(
     // Type checking normalized this type, and the environment after it differs only in revealing
     // `impl Trait`, whose hidden type type checking proved to meet its bounds. So the type
     // normalizes in every crate that compiles, and a crate with errors fails whatever the lint
-    // says:
-    // #[gamma::skip(literal.str_to_empty, literal.str_to_xyzzy, reason = "type checking passed")]
-    // #[gamma::skip(stmt.delete_call, reason = "type checking normalized the type")]
+    // says.
     let Ok(iterator) = normalized else {
         // Not shown to end: an unnormalized projection would pass as bounded.
         let message = "`for` over an iterator whose type cannot be normalized, so it was not \
@@ -144,8 +142,7 @@ fn walk<'tcx>(context: &LateContext<'tcx>, root: Ty<'tcx>) -> Verdict {
     let mut kinds: Vec<(Kind, core::ops::Range<usize>)> = Vec::new();
     for index in 0..types_max {
         // Only a found type pushes more, so once `types.get(index)` is `None` every later index
-        // is `None` too, and `continue` runs the rest of the loop without effect:
-        // #[gamma::skip(loop.break_to_continue, reason = "no later index finds a type")]
+        // is `None` too.
         let Some(&current) = types.get(index) else {
             break;
         };
@@ -190,13 +187,8 @@ fn classify<'tcx>(context: &LateContext<'tcx>, iterable: Ty<'tcx>) -> (Kind, Vec
                 return (Kind::Bounded, Vec::new());
             };
             // The pattern above matched three segments, so `last` always finds one and the
-            // default is never returned:
-            // #[gamma::skip(literal.str_to_xyzzy, reason = "the path has three segments")]
+            // default is never returned.
             let name = path.last().map_or("", |name| name.as_str());
-            // In `core`, modules named `sources` and `adapters` exist only in `core::iter` (on
-            // nightly-2026-08-20, the lints' toolchain), so a path of `core` that matches an arm
-            // below is a path of `core::iter` whether `iter` is compared or not:
-            // #[gamma::skip(logical.or_remove_right, reason = "core has them only in iter")]
             if *krate != sym::core || *iter != sym::iter {
                 return (Kind::Bounded, Vec::new());
             }

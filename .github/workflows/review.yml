@@ -52,8 +52,9 @@
 # The model job reads the PR's files, but executes none of them. Claude Code runs with
 # `--restricted` (no tool that runs commands or code, no settings file of the user or the
 # project, so no hooks from them, file tools confined to the context and tree directories),
-# `--settings '{"disableAllHooks":true}'`, `--strict-mcp-config` (no MCP server),
-# `--disable-slash-commands` (no skills), CLAUDE_CODE_DISABLE_CLAUDE_MDS and
+# `--settings '{"disableAllHooks":true}'`, `--strict-mcp-config` (no configured MCP server, only
+# any that Claude Code builds in), `--disable-slash-commands` (no skills),
+# CLAUDE_CODE_DISABLE_CLAUDE_MDS and
 # CLAUDE_CODE_DISABLE_AUTO_MEMORY, with only Read, Grep, Glob and Agent. Not `--bare`, which
 # would do the same but signs in only with an API key, and ignores federation and
 # CLAUDE_CODE_OAUTH_TOKEN. Its working directory is the context directory, not the tree, and
@@ -93,20 +94,18 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # The pinned Claude Code release, the model and the budget of one review run. The budget is
-  # 10 USD so that large PRs get a verdict (ADR-20261217-0951). Claude Code checks it after
-  # each turn. A run over it is no verdict, and the PR falls back to a code owner. On
+  # The pinned Claude Code release, the model, its effort and the budget of one review run. The
+  # budget is 10 USD so that large PRs get a verdict (ADR-20261217-0951). Claude Code checks it
+  # after each turn. A run over it is no verdict, and the PR falls back to a code owner. On
   # federation it caps API spend. On the subscription no run is billed: Claude Code still
   # enforces the cap, but against its own estimate of the run's cost at API prices
-  # (`error_max_budget_usd`, checked with Claude Code 2.1.335 and a subscription's sign-in on
-  # 2026-12-05), so there it bounds a run's size, not money.
+  # (`error_max_budget_usd`), so there it bounds a run's size, not money.
   #
-  # The model is a middle tier, chosen by the maintainer: Sonnet 5.5 at xhigh. A replay of the
-  # review of #874 on it cost 1.43 USD, under the cap. The choice is ADR-20261215-2115, which
-  # amends ADR-20261129-0635, Decision 6.
-  CLAUDE_CODE_VERSION: 2.1.332
-  REVIEW_MODEL: claude-sonnet-5-5
-  REVIEW_EFFORT: xhigh
+  # The maintainer chose the model and its effort (ADR-20261222-1109). The pinned release is the
+  # one tested with them; the least release that has the model is 2.1.354.
+  CLAUDE_CODE_VERSION: 2.1.355
+  REVIEW_MODEL: claude-sonnet-5-6
+  REVIEW_EFFORT: medium
   REVIEW_BUDGET_USD: "10.00"
 
 jobs:
@@ -261,6 +260,9 @@ jobs:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
           CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION: "2"
           CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1"
+          # No switch to an older model when a safeguard flags a request. xtask gives no verdict
+          # on a run with a flagged request or a failed reviewer (ADR-20261222-1109, point 3).
+          CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1"
         run: |
           # The subscription's token stays in this shell, unexported, until it is chosen. Any
           # other key in the environment would win over the chosen sign-in without a word.

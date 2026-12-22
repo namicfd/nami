@@ -323,9 +323,9 @@ pub const RULES: &[Rule] = &[
         summary: "A package's Bazel build file is a `load` of `cargo_package` and one call of \
                   it, with no argument that can switch a test off.",
         detail: "Reads every file named `BUILD.bazel` or `BUILD` that the source walk reads, \
-                 except the protected ones: the root `BUILD.bazel`, everything below \
-                 `bazel/`, `lints/BUILD.bazel` and `xtask/BUILD.bazel` (`CUSTOM_BUILD_FILES`, \
-                 which a test holds to `.github/CODEOWNERS`). The file is tokenized, \
+                 except the custom ones: the root `BUILD.bazel`, everything below \
+                 `bazel/`, `lints/BUILD.bazel` and `xtask/BUILD.bazel` (`CUSTOM_BUILD_FILES`), \
+                 which review reads (ADR-20261222-1353). The file is tokenized, \
                  comments and a docstring dropped, and must be exactly \
                  `load(\"//bazel:cargo_package.bzl\", \"cargo_package\")` and \
                  `cargo_package(...)` with `name` as a string and `workspace_deps`, \
@@ -333,7 +333,7 @@ pub const RULES: &[Rule] = &[
                  `run_tests`, `test_env` or `test_tags`, no other rule or macro, no \
                  expression. A string with a backslash is reported, since tidy does not \
                  decode escapes. Not seen: `.bazelignore`, `.bazelrc` and the `bazel/` macros, \
-                 which are protected instead.",
+                 which are left to review.",
         reference: "ADR-20261204-1031",
     },
     Rule {
@@ -453,10 +453,9 @@ pub const RULES: &[Rule] = &[
                  that needs a feature, such as `fabric` with `infiniband`, which CI and the \
                  tests build without (ADR-0040, point 4), needs this rule changed first, and the \
                  code owner decides: an exception narrows the rule, a loosening that needs a \
-                 policy ADR (ADR-0022, point 8), and gates that build the feature change \
-                 `bazel/`, a protected path. Also reported: a dependency named `optional`, and a \
-                 comment that reads like `a, optional = 1` on a line inside a multi-line array \
-                 or inline table, where a comment is read as keys. Not seen: a key spelled \
+                 policy ADR (ADR-0022, point 8). Also reported: a dependency named `optional`, \
+                 and a comment that reads like `a, optional = 1` on a line inside a multi-line \
+                 array or inline table, where a comment is read as keys. Not seen: a key spelled \
                  with an escape, and a key on a line that starts inside a multi-line string, \
                  after the string's end (`\"\"\", optional = true }`): such a line is read as \
                  text.",
@@ -858,10 +857,13 @@ pub const RULES: &[Rule] = &[
                  `.lock`, `.md`, `.rs`, `.sh`, `.stderr`, `.toml`, `.txt` and `.yml`; the names \
                  `.bazelignore`, `.bazeliskrc`, `.bazelrc`, `.bazelversion`, `.gitignore`, \
                  `.gitkeep`, `CODEOWNERS`, `LICENSE` and `justfile`; and Bazel's two \
-                 `bazel/build_info_*.env` files, the `.png` files in `docs/branding/` that \
-                 start with the PNG signature, and the `.snapshot` files in \
-                 `xtask/fixtures/tidy/`. `.git-blame-ignore-revs` is not \
-                 allowed (ADR-20261202-0710).",
+                 `bazel/build_info_*.env` files, the `.snapshot` files in \
+                 `xtask/fixtures/tidy/`, and four kinds of binary file, each at any depth below \
+                 its directory: the `.png` files in `docs/branding/` and in an app's \
+                 `apps/<name>/tests/golden/` that start with the PNG signature, and, in \
+                 `crates/ndf/tests/fixtures/`, the files named `blocks` that start with \
+                 `NDFBLOCK` and the files named `data-` and exactly three digits, whatever they \
+                 hold. `.git-blame-ignore-revs` is not allowed (ADR-20261202-0710).",
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
@@ -1417,8 +1419,10 @@ pub const RULES: &[Rule] = &[
         summary: "No text file holds a tab, a carriage return or trailing whitespace, and each \
                   one that is not empty ends in a newline.",
         detail: "Reads the bytes of every file of the tree walk (`executable` says which), \
-                 so that a byte that is not UTF-8 hides nothing, but a PNG in `docs/branding/` \
-                 that starts with the PNG signature and the two planted cases in \
+                 so that a byte that is not UTF-8 hides nothing, but the binary files that \
+                 `file-kind` allows (PNGs in `docs/branding/` and the apps' `tests/golden/`, \
+                 `blocks` and `data-NNN` files in `crates/ndf/tests/fixtures/`; `file-kind` says \
+                 under which conditions) and the two planted cases in \
                  `xtask/fixtures/workspace/text-bytes/`. Each line that holds a tab, a carriage \
                  return or trailing whitespace (an ASCII whitespace byte, or Unicode whitespace) \
                  is reported on its own line, and a missing final newline at line 0.",
@@ -1702,11 +1706,12 @@ pub const PATH_BANS: &[PathBan] = &[
         segment: "alloc",
         allowed: &["crates/alloc-guard", "crates/mesh", "crates/reference", "crates/solver"],
         scope: BanScope::NamiCrates,
-        message: "`alloc` in `kernels` or `base`, which are `no_std` without `alloc` so that the \
-                  kernels never allocate; take a slice or a fixed-size array from the caller, \
-                  and allocate in `Solver::init`. Every other crate under `crates/` is in this \
-                  ban's `allowed`, so a new crate that may allocate goes there too (ADR-0003, \
-                  point 1; the crate doc of `base`)",
+        message: "`alloc` in a crate under `crates/` that is not in this ban's `allowed`. In \
+                  `kernels` or `base`, which are `no_std` without `alloc` so that the kernels \
+                  never allocate, take a slice or a fixed-size array from the caller, and \
+                  allocate in `Solver::init`. In a `std` crate that may allocate, such as `ndf`, \
+                  write the `std::` path instead: such a crate, a new one too, may stay out of \
+                  `allowed` (ADR-0003, point 1; the crate doc of `base`)",
     },
     PathBan {
         identifier: "direct-libm",
@@ -1941,14 +1946,15 @@ pub const BUILT: &[Built] = &[
                  and the conservation totals. It misses: code that the set does not run, such as \
                  another problem, scheme or equation system, until a problem that runs it joins \
                  the set; the outputs' headers, their time and step count included; a change of \
-                 more than one byte with a chance of 2^-64; every run builds the `dev` profile \
-                 for the target CPU that `.cargo/config.toml` sets, so a difference between \
-                 profiles or target CPUs is not tested (strict-rust's task \
-                 `determinism-matrix` adds them); a difference between the platforms fails the \
-                 macOS gate after the merge, not the pull request. The label: a new problem's \
-                 line or an edited comment alone does not add it, so a new problem's first hash \
-                 is reviewed by no human through the label (ADR-20261217-1026); a pull request \
-                 whose label is removed by hand is still held by the reviewer app when it \
+                 more than one byte with a chance of 2^-64; a difference that only another \
+                 profile, target CPU or platform than the gate's shows fails the post-merge \
+                 workflow, not the pull request, and only for the builds which that workflow \
+                 compares (`xtask/src/determinism.rs`, The matrix); before the merge, the gates \
+                 compare the profiles on the kernels' probe \
+                 (`crates/kernels/tests/determinism.rs`), not on this set. The label: a new \
+                 problem's line or an edited comment alone does not add it, so a new problem's \
+                 first hash is reviewed by no human through the label (ADR-20261217-1026); a pull \
+                 request whose label is removed by hand is still held by the reviewer app when it \
                  changes an existing hash line or `RESULTS_VERSION` (ADR-20261216-1622); a \
                  fork's pull request is not labelled. The increment: it reads the two files' \
                  text and runs nothing, so it trusts the hash check above for the tree's \

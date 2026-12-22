@@ -18,10 +18,11 @@
 //!   `HERMETIC_BASE` gives for both systems, read as text;
 //! - on Linux, the build and a test that links get the pinned C toolchain, and no C toolchain of
 //!   the host's is detected: `.bazelrc`, `MODULE.bazel` and `bazel/`, read as text;
-//! - `cargo_package.bzl` gives taskui's tests, on Linux, the environment that loads the pinned
-//!   lavapipe driver and fonts, and no other package's tests get it: read as text; taskui's doc
-//!   test, which cannot get it, has nothing that rustdoc could run as a doc example: no fenced or
-//!   indented code block in a line doc comment, no block doc comment, no attribute that sets `doc`;
+//! - `cargo_package.bzl` gives the tests of the GUI apps, taskui and viewer, on Linux, the
+//!   environment that loads the pinned lavapipe driver and fonts, and no other package's tests get
+//!   it: read as text; their doc tests, which cannot get it, have nothing that rustdoc could run as
+//!   a doc example: no fenced or indented code block in a line doc comment, no block doc comment,
+//!   no attribute that sets `doc`;
 //! - no Bazel test reads the host's environment (ADR-20261207-0215): every `*.bzl`, `BUILD.bazel`
 //!   and `BUILD` file, every bazelrc (`.bazelrc` and `*.bazelrc`), the scripts in `bazel/` and
 //!   below `.github/`, the `justfile`, the workflows and the composite actions, read as text, hold
@@ -76,6 +77,9 @@ const CARGO_PACKAGE: &str = "bazel/cargo_package.bzl";
 
 /// The sources of taskui, whose doc comments hold no code block.
 const TASKUI_SOURCES: &str = "apps/taskui/src";
+
+/// The sources of viewer, whose doc comments hold no code block.
+const VIEWER_SOURCES: &str = "apps/viewer/src";
 
 /// The fake test, which serves as the test binary and the xtask binary alike. It lists one test,
 /// and the test records where it ran, its arguments, a copy of its working directory, its
@@ -539,13 +543,13 @@ fn a_needed_file_that_is_missing_fails_the_test() {
     fake.remove();
 }
 
-// Goal: on Linux, taskui's unit, binary unit and integration tests, and no other package's, get
-// exactly the environment that loads the pinned lavapipe driver and fonts (its doc test cannot:
-// rules_rust's runner clears the environment), every path in it in the pinned tree or one that
-// does not exist. It reads `bazel/cargo_package.bzl` as text: under cargo, the tree itself
-// does not exist.
+// Goal: on Linux, the unit, binary unit and integration tests of the GUI apps, taskui and
+// viewer, and no other package's, get exactly the environment that loads the pinned lavapipe
+// driver and fonts (their doc tests cannot: rules_rust's runner clears the environment), every
+// path in it in the pinned tree or one that does not exist. It reads `bazel/cargo_package.bzl`
+// as text: under cargo, the tree itself does not exist.
 #[test]
-fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
+fn the_gui_apps_tests_get_only_the_pinned_driver_and_fonts() {
     let source = read(&xtask::workspace_root().join(CARGO_PACKAGE));
     let lvp_icd = "$(rootpath @taskui_tools//:root/lvp_icd.json)";
     let pairs = [
@@ -567,7 +571,7 @@ fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
     assert!(source.contains(library), "the library directory is the tree's: {library}");
     let gated = [
         concat!(
-            "    if name != \"taskui\":\n",
+            "    if name not in [\"taskui\", \"viewer\"]:\n",
             "        return struct(env = None, needs = [], data = [], toolchains = [])",
         ),
         "        file = by_host(TASKUI_LIBRARY, None),\n        variable = \"TASKUI_LIBRARY_DIR\",",
@@ -576,7 +580,7 @@ fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
         "TASKUI_NEEDS = [\"--needs\", \"FONTCONFIG_FILE\", \"--needs\", \"VK_DRIVER_FILES\"]",
     ];
     for line in gated {
-        assert_eq!(source.matches(line).count(), 1, "taskui only, Linux only: {line}");
+        assert_eq!(source.matches(line).count(), 1, "taskui and viewer only, Linux only: {line}");
     }
     let uses: Vec<&str> = source
         .lines()
@@ -601,7 +605,21 @@ fn taskui_tests_get_only_the_pinned_driver_and_fonts() {
 // split over lines, which this test cannot read into.
 #[test]
 fn taskui_has_no_doc_example() {
-    let source = xtask::workspace_root().join(TASKUI_SOURCES);
+    assert_no_doc_example(TASKUI_SOURCES, "taskui");
+}
+
+// Goal: viewer has no doc example, for the reason taskui has none (`taskui_has_no_doc_example`):
+// its doc test cannot get the pinned driver and fonts either. `viewer-core` renders with no
+// driver, so its doc examples may stay.
+#[test]
+fn viewer_has_no_doc_example() {
+    assert_no_doc_example(VIEWER_SOURCES, "viewer");
+}
+
+/// Fails unless no line of the Rust files below `sources`, the source directory of the app
+/// `app`, may hold a doc example (`may_hold_doc_example`), and `sources` holds `lib.rs`.
+fn assert_no_doc_example(sources: &str, app: &str) {
+    let source = xtask::workspace_root().join(sources);
     let files = files_below(&source);
     assert!(files.iter().any(|file| file == "lib.rs"), "{} holds lib.rs", source.display());
     let mut examples = Vec::new();
@@ -609,13 +627,13 @@ fn taskui_has_no_doc_example() {
     for file in files.iter().filter(rust) {
         for (index, line) in read(&source.join(file)).lines().enumerate() {
             if may_hold_doc_example(line) {
-                examples.push(format!("{TASKUI_SOURCES}/{file}:{}", index + 1));
+                examples.push(format!("{sources}/{file}:{}", index + 1));
             }
         }
     }
     assert!(
         examples.is_empty(),
-        "taskui's doc comments may hold doc examples, which rustdoc runs: {examples:?}. \
+        "{app}'s doc comments may hold doc examples, which rustdoc runs: {examples:?}. \
          Under Bazel its doc test cannot get the pinned lavapipe driver and fonts, so an example \
          would render with the host's; give the doc test the pinned ones first (a known limit, \
          bazel/README.md), or write the example as a unit test"
@@ -1547,7 +1565,7 @@ struct Call {
 /// The fake pinned trees that a wrapper's options name.
 #[cfg(target_os = "linux")]
 struct Trees {
-    /// The ROOT marker of the fake `@test_tools`.
+    /// The MARKER file of the fake `@test_tools`.
     tools: PathBuf,
     /// Its git.
     git: PathBuf,
@@ -1703,7 +1721,7 @@ fn fake_trees(directory: &Path, bash: &Path) -> Trees {
         write(path, &format!("#!{}\necho fake\n", bash.display()), 0o755);
         path.to_path_buf()
     };
-    let tools = directory.join("test_tools/ROOT");
+    let tools = directory.join("test_tools/MARKER");
     write(&tools, "fake\n", 0o644);
     let git = script(&directory.join("test_tools/root/usr/bin/git"));
     let toolchains = directory.join("rustup_toolchains/ROOT");

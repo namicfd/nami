@@ -200,7 +200,7 @@ directory $scratch; move it, or give the wrapper another scratch parent"
 # hermetic_options <arguments...>: reads the wrapper's options up to `--`, into HERMETIC_*:
 #
 #   --scratch-parent <dir>  where the scratch directory goes (required)
-#   --tools <file>          the ROOT marker of git's tree: @test_tools on Linux,
+#   --tools <file>          the MARKER file of git's tree: @test_tools on Linux,
 #                           @test_tools_macos on macOS (required)
 #   --toolchains <file>     the ROOT marker of @rustup_toolchains (required)
 #   --rustup <file>         rustup-init (required)

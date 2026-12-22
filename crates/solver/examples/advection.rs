@@ -43,11 +43,12 @@
 //!
 //! `advection.speed` is a along the active axis, of either sign and not zero.
 //!
-//! The example compiles every combination of `solver::problem::COMBINATIONS`, and the `scheme`
-//! keys choose one (`solver::cli`, ADR-0035, point 2), spelt as `reference::combinations::TABLE`
-//! spells its components: the reconstruction `donor cell`, `PLM minmod`, `PLM van Leer` or
-//! `PLM MC`, the Riemann solver `LLF` or `HLLE`, and the integrator `forward Euler` with donor
-//! cell, or `SSP-RK2` or `SSP-RK3` with PLM. PLM takes `time.courant` up to ½, donor cell up to 1.
+//! The example compiles every advection combination of `solver::problem::COMBINATIONS`, and the
+//! `scheme` keys choose one (`solver::cli`, ADR-0035, point 2), spelt as the table of
+//! combinations, `reference::combinations::TABLE`, spells its components: the reconstruction
+//! `donor cell`, `PLM minmod`, `PLM van Leer` or `PLM MC`, the Riemann solver `LLF` or `HLLE`,
+//! and the integrator `forward Euler` with donor cell, or `SSP-RK2` or `SSP-RK3` with PLM. PLM
+//! takes `time.courant` up to ½, donor cell up to 1.
 
 use core::marker::PhantomData;
 use std::process::ExitCode;
@@ -132,7 +133,8 @@ enum Profile {
 #[derive(Debug)]
 struct Advection<C>(PhantomData<C>);
 
-/// Every combination of `solver::problem::COMBINATIONS`, of which the configuration chooses one.
+/// Every advection combination of `solver::problem::COMBINATIONS`, of which the configuration
+/// chooses one.
 #[derive(Debug)]
 struct Combinations;
 
@@ -140,8 +142,10 @@ impl Compiled for Combinations {
     const SCHEMA: &'static [Key] = &SCHEMA;
 
     fn offer_each<O: Offer>(&self, offer: &mut O) {
-        // The offers below are one per entry of COMBINATIONS: a new entry needs one here too.
-        assert_eq!(COMBINATIONS.len(), 14, "the example offers every combination of the solver");
+        // The offers below are one per advection entry of COMBINATIONS, whose type names start
+        // with `Advection`: a new one needs one here too.
+        let advection = COMBINATIONS.iter().filter(|name| name.starts_with("Advection")).count();
+        assert_eq!(advection, 14, "the example offers every advection combination of the solver");
         assert!(cli::schema_holds_scheme_keys(&SCHEMA), "the configuration chooses the scheme");
         offer.offer(Advection::<AdvectionDonorCellLlf>(PhantomData));
         offer.offer(Advection::<AdvectionDonorCellHlle>(PhantomData));

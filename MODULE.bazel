@@ -142,6 +142,8 @@ WORKSPACE_MANIFESTS = [
     "//xtask:Cargo.toml",
     "//xtask/agent-token:Cargo.toml",
     "//apps/taskui:Cargo.toml",
+    "//apps/viewer:Cargo.toml",
+    "//apps/viewer-core:Cargo.toml",
 ]
 
 crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
@@ -848,8 +850,8 @@ deb_c_toolchain(
 
 register_toolchains("//bazel:c_toolchain")
 
-# Every crates.io package of Cargo.lock, and the metadata of the two graphs cargo deny checks:
-# the workspace with all features (deny.toml), and taskui with its defaults (apps/deny.toml).
+# Every crates.io package of Cargo.lock, and the metadata of each graph cargo deny checks:
+# the workspace with all features (deny.toml), and each app with its defaults (apps/deny.toml).
 crate_sources = use_repo_rule("//bazel/deny:crate_sources.bzl", "crate_sources")
 
 crate_sources(
@@ -859,6 +861,8 @@ crate_sources(
     manifests = WORKSPACE_MANIFESTS,
     metadata = {
         "taskui": ["apps/taskui/Cargo.toml"],
+        "viewer": ["apps/viewer/Cargo.toml"],
+        "viewer-core": ["apps/viewer-core/Cargo.toml"],
         "workspace": ["Cargo.toml", "--all-features"],
     },
     rustc = "@nami_host_tools//:bin/rustc",

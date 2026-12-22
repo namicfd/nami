@@ -13,9 +13,10 @@ session. The decisions and their reasons are in ADR-0033. The plan does four thi
 
 **Who approves.** Since ADR-0022, a PR that changes only rule paths and only adds to them merges
 on the `ratchet` check's proof, without the code owner. The tidy and dylint tasks are written to
-fit that class wherever their rule's fixes allow; the rest touch the trusted core and wait for the
-owner (ADR-0008, ADR-0015). The table's last column says which, and why. A task that turns out
-to be an edit says so in its PR and asks for the owner's review, as the playbook says.
+fit that class wherever their rule's fixes allow; the rest wait for the owner where they touch a
+protected path (ADR-0008, ADR-0015). The table's last column says which, and why. It predates
+ADR-20261222-1353, which took the owner off most of `xtask/` and `lints/`. A task that turns out
+to be an edit says so in its PR, as the playbook says.
 
 **Tasks are sized to one approval** (maintainer, 2026-11-29: "one task = one branch = one PR
 stays; instead, plans size tasks to one approval"). Adjacent tasks that wait for the owner anyway
@@ -634,6 +635,9 @@ base and of the head with `syn` and fails if the head:
   does not contain the old string (ADR-20261202-2046);
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
+
+In the repository's own tools (`xtask/`, `task-model/` and `lints/`) a finding that the label
+would lift is a note, which fails nothing (ADR-20261222-1326).
 
 A test is identified by its crate, module path and name, so a renamed test counts as removed. A
 `changes-tests` label lifts the check only if a code owner added it; reuse the trust rule of

@@ -80,7 +80,7 @@
         "ndf::container::a_write_over_a_left_partial_or_old_directory_leaves_only_the_new_output",
         "ndf::fixture::the_committed_fixture_is_what_ndf_writes"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "outputs-checkpoint",

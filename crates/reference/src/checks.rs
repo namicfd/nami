@@ -29,8 +29,11 @@
 //!
 //! The checks that compare with an exact solution come with the system's references, and set up
 //! their own runs: moved correctly, the observed order and the error ceiling for linear
-//! advection (`crate::advection`, which also runs every check a combination's properties imply).
-//! The boundary checks follow from the declared boundary types ([`boundary_checks`]).
+//! advection (`crate::advection`, which also runs every check a combination's properties imply),
+//! and Burgers' own (`crate::burgers`).
+//! The boundary checks follow from the declared boundary types and the system
+//! ([`boundary_checks`]): translation invariance, written once (`symmetry`), and for advection
+//! also the periodic check against its exact solution (`crate::advection`).
 //! The self-tests below prove each generic check on a bad scheme that fails it (`schemes`,
 //! `godunov`), on upwind, which passes every check for advection, and on Godunov's method, which
 //! passes every check for Burgers. The shift scheme, upwind at ν = 1, passes every generic check
@@ -46,7 +49,7 @@ pub(crate) mod invariants;
 pub(crate) mod plm;
 #[cfg(test)]
 pub(crate) mod schemes;
-mod symmetry;
+pub(crate) mod symmetry;
 
 use core::fmt;
 
@@ -131,10 +134,11 @@ pub enum Check {
         /// The scheme's family, which sets the ceiling.
         method: Method,
     },
-    /// A pulse moved across x = 0 is near its exact periodic shift (`crate::advection`).
+    /// A pulse moved across x = 0 is near its exact periodic shift (`crate::advection`). For
+    /// linear advection.
     Periodic,
-    /// The same run from the data rotated by half the cells gives the rotated result, bitwise,
-    /// as on a periodic grid every cell is treated alike (`crate::advection`).
+    /// The same run from the data rotated by half the cells gives the rotated result and the
+    /// same steps, bitwise, as on a periodic grid every cell is treated alike. For both systems.
     TranslationInvariance,
 }
 
@@ -285,8 +289,8 @@ impl Case {
 /// per stage, in Harten's incremental form ūᵢ + Cᵢ (ūᵢ₊₁ − ūᵢ) − Dᵢ (ūᵢ − ūᵢ₋₁) with Cᵢ, Dᵢ ≥ 0
 /// and Cᵢ + Dᵢ ≤ 1 (Harten, J. Comput. Phys. 49, 1983), a convex combination of each average
 /// and its neighbours, and SSP Runge–Kutta stages are convex combinations of such steps. The
-/// observed order and the boundary checks set up their own runs and come with the system's
-/// references.
+/// checks against the exact solution set up their own runs and come with the system's
+/// references, and the boundary types select their checks themselves ([`boundary_checks`]).
 ///
 /// A monotone scheme of Burgers' equation also decays the entropy: it satisfies a discrete
 /// entropy inequality for every convex entropy (Crandall and Majda, Math. Comp. 34, 1980), and on
@@ -324,19 +328,30 @@ pub fn select(properties: &Properties) -> Box<[Check]> {
 /// The boundary checks that the declared boundary types select, each type's in the order
 /// `properties` lists the types (ADR-0007: each boundary type gets its own reference).
 ///
-/// The `match` is exhaustive, so a new [`Boundary`] does not compile without its checks. A
-/// periodic boundary gets two: the pulse moved across x = 0 against its exact shift, and
-/// translation invariance, which compares two runs of the scheme and catches a wrong wrap whose
-/// error is too small for the first, such as one shared flux at x = 0 that reads a cell one off.
-/// Both are linear advection's (`crate::advection`).
+/// The `match` is exhaustive, so a new [`Boundary`] or [`System`] does not compile without its
+/// checks. A periodic boundary always gets translation invariance, which compares two runs of
+/// the scheme, on the cases it is given, and catches a wrong wrap whose error is too small for
+/// advection's periodic check, such as one shared flux at x = 0 that reads a cell one off. The
+/// flux must depend on the state the wrap reads wrongly, so the cases must make the flux at
+/// x = 0 depend on each of its states in turn (`symmetry`, translation invariance).
+/// Linear advection's also gets the periodic check, its pulse moved across x = 0 against its
+/// exact shift (`crate::advection`). Burgers' gets no such check of its own, since its moved
+/// correctly already holds each Riemann problem, each with a wave at x = 0, against its exact
+/// solution (`crate::burgers`).
 #[must_use]
 pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
     let selected: Box<[Check]> = properties
         .boundaries
         .iter()
-        .flat_map(|boundary| match boundary {
-            Boundary::Periodic => [Check::Periodic, Check::TranslationInvariance],
+        .flat_map(|boundary| -> &'static [Check] {
+            match (boundary, properties.system) {
+                (Boundary::Periodic, System::Advection) => {
+                    &[Check::Periodic, Check::TranslationInvariance]
+                }
+                (Boundary::Periodic, System::Burgers) => &[Check::TranslationInvariance],
+            }
         })
+        .copied()
         .collect();
     for check in &selected {
         assert!(
@@ -350,9 +365,8 @@ pub fn boundary_checks(properties: &Properties) -> Box<[Check]> {
 /// Runs `check` on the advection scheme type `S` for every case, speed and resolution, stopping
 /// at its first failure.
 ///
-/// The advection checks, [`Check::MovedCorrectly`] to [`Check::TranslationInvariance`], set up
-/// their own runs (`crate::advection`) and do not read `cases`: four compare with the exact
-/// solution, and translation invariance compares two runs of the scheme.
+/// The advection checks, [`Check::MovedCorrectly`] to [`Check::Periodic`], set up their own
+/// runs (`crate::advection`) and do not read `cases`: they compare with the exact solution.
 ///
 /// # Panics
 ///
@@ -368,8 +382,7 @@ pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure>
         Check::MovedCorrectly
         | Check::Order { .. }
         | Check::ErrorCeiling { .. }
-        | Check::Periodic
-        | Check::TranslationInvariance => advection::run_advection_check::<S>(check),
+        | Check::Periodic => advection::run_advection_check::<S>(check),
         Check::StepCount => invariants::step_count::<S>(cases),
         Check::WaveSpeedBound => invariants::wave_speed_bound::<S>(cases),
         Check::Finite
@@ -378,7 +391,8 @@ pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure>
         | Check::MirrorSymmetry
         | Check::Rotation
         | Check::MaximumPrinciple { .. }
-        | Check::TotalVariation { .. } => run_shared::<Advected<S>>(check, cases),
+        | Check::TotalVariation { .. }
+        | Check::TranslationInvariance => run_shared::<Advected<S>>(check, cases),
         Check::StepRule | Check::EntropyDecay { .. } => {
             unreachable!("{check} is a check of Burgers' equation, not of linear advection")
         }
@@ -391,8 +405,8 @@ pub fn run_check<S: Scheme>(check: Check, cases: &[Case]) -> Result<(), Failure>
 ///
 /// # Panics
 ///
-/// If `check` is one of linear advection's own: the step count, the checks against its exact
-/// solution and its boundary checks.
+/// If `check` is one of linear advection's own: the step count, and the checks against its
+/// exact solution, the periodic check included.
 ///
 /// # Errors
 ///
@@ -410,13 +424,13 @@ pub fn run_burgers_check<S: BurgersScheme>(check: Check, cases: &[Case]) -> Resu
         | Check::MirrorSymmetry
         | Check::Rotation
         | Check::MaximumPrinciple { .. }
-        | Check::TotalVariation { .. } => run_shared::<Stepped<S>>(check, cases),
+        | Check::TotalVariation { .. }
+        | Check::TranslationInvariance => run_shared::<Stepped<S>>(check, cases),
         Check::StepCount
         | Check::MovedCorrectly
         | Check::Order { .. }
         | Check::ErrorCeiling { .. }
-        | Check::Periodic
-        | Check::TranslationInvariance => {
+        | Check::Periodic => {
             unreachable!("{check} is a check of linear advection, not of Burgers' equation")
         }
     };
@@ -436,6 +450,7 @@ fn run_shared<C: Contract>(check: Check, cases: &[Case]) -> Result<(), Failure> 
         Check::Determinism => symmetry::determinism::<C>(cases),
         Check::MirrorSymmetry => symmetry::mirror_symmetry::<C>(cases),
         Check::Rotation => symmetry::rotation::<C>(cases),
+        Check::TranslationInvariance => symmetry::translation_invariance::<C>(cases),
         Check::StepCount
         | Check::StepRule
         | Check::WaveSpeedBound
@@ -443,8 +458,7 @@ fn run_shared<C: Contract>(check: Check, cases: &[Case]) -> Result<(), Failure> 
         | Check::MovedCorrectly
         | Check::Order { .. }
         | Check::ErrorCeiling { .. }
-        | Check::Periodic
-        | Check::TranslationInvariance => {
+        | Check::Periodic => {
             unreachable!(
                 "{check} is not one of the checks written once for both systems ({system})"
             )

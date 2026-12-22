@@ -178,17 +178,15 @@ jobs:
   # and does not keep it. The placements are drawn from a seed of the head's content, so a
   # re-run draws the same ones.
   #
-  # It runs no mutation testing, on a pull request and in a merge group alike (ADR-20261204-2002):
-  # the nightly `mutants (full)` run tests the rule code of `xtask` and `lints/` after merge. It
-  # has 30 minutes in a merge group while `NAMI_BAZEL_RUNNER` is unset, on GitHub's 4-vCPU
+  # It runs no mutation testing, on a pull request and in a merge group alike (ADR-20261204-2002),
+  # and the nightly run mutates product code only (ADR-20261222-1311).
+  # It has 30 minutes in a merge group while `NAMI_BAZEL_RUNNER` is unset, on GitHub's 4-vCPU
   # runner, which takes 3 to 15 (ADR-20261206-1739), and 15 otherwise: at home it takes 4 to 5
-  # (ADR-20261207-0230). In a merge group the queue's own 30 minutes bound the chain, not the
-  # jobs' timeouts: the pull request head takes seconds
-  # and the judge about 2 minutes, or about 4 when the group changes `lints/` or
-  # `xtask/src/dylint.rs` and it installs dylint, which leaves this job about 27 or 25. This
-  # job waits for the pull request head, in a merge group too: the placements' seed is drawn
-  # from it (`Tools::seed`), and the judge, given the same head, checks the observed seed and
-  # `pr_head` against it, so an observation without it gives no verdict.
+  # (ADR-20261207-0230). In a merge group the timeouts of the ratchet's three jobs add to at most
+  # 42 minutes, within the queue's 60 (ADR-20261222-1617). This job waits for the pull request
+  # head, in a merge group too: the placements' seed is drawn from it (`Tools::seed`), and the
+  # judge, given the same head, checks the observed seed and `pr_head` against it, so an
+  # observation without it gives no verdict.
   ratchet-head:
     name: ratchet (head)
     needs: pull-head

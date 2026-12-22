@@ -1228,13 +1228,11 @@ fn yaml_code(text: &str) -> &str {
         let doubled = text.get(position + 1..).is_some_and(|rest| rest.starts_with('\''));
         match quote {
             Some(_) if escaped => {
-                // #[gamma::skip(assign_value.default, reason = "the default of a bool is false")]
                 escaped = false;
             }
             Some('"') if character == '\\' => escaped = true,
             Some('\'') if character == '\'' && doubled => escaped = true,
             Some(open) if character == open => {
-                // #[gamma::skip(assign_value.default, reason = "the default of an Option is None")]
                 quote = None;
             }
             None if matches!(character, '\'' | '"') && opens => quote = Some(character),
@@ -2360,7 +2358,6 @@ fn script_commands(script: &[&str]) -> Vec<(String, Vec<String>)> {
                 assigned = Some(0);
             }
             let before = programs.len();
-            // #[gamma::skip(call_result.default, reason = "the call stays and its result is ()")]
             word_programs(word, &mut expect, &mut programs);
             rests.resize(programs.len(), Vec::new());
             let last = programs.last().filter(|_| programs.len() > before);

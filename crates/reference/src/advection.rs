@@ -8,14 +8,12 @@
 //! The averages are computed in cell units: the shift a t is N a t = j + φ cells, with j whole
 //! and φ in [0, 1), and cell i is the image of the cell (i − j) mod N of the initial profile,
 //! moved by φ. So moving a profile by a whole number of cells moves its exact averages by an
-//! index rotation alone, bitwise, which translation invariance, the second periodic-boundary
-//! check, relies on.
+//! index rotation alone, bitwise.
 //!
 //! The advection checks set up their own runs, with both signs of a, |a| = 1, at N = 32, 64 and
 //! 128 (64, 128 and 256 for the order and the ceiling of order 2), at the Courant number
-//! `crate::thresholds::COURANT_NUMBER`, and each fails with one `ERROR` line. Moved correctly, the
-//! order, the error ceiling and the periodic check compare with the exact solution; translation
-//! invariance compares two runs of the scheme:
+//! `crate::thresholds::COURANT_NUMBER`, and each fails with one `ERROR` line. Each compares with
+//! the exact solution:
 //!
 //! - **moved correctly:** the pulse on [0.3, 0.45), moved by 0.3, is near its exact shift, by the
 //!   ratio and the ceiling of `crate::thresholds::MOVED_CORRECTLY_RATIO` and
@@ -25,13 +23,13 @@
 //!   method: 1.5 t D ‖u₀″‖₁ for order 1, on N = 32, 64 and 128, and the measured coefficient of Δx²
 //!   that `crate::thresholds` records for each PLM method of order 2, on N = 64, 128 and 256;
 //! - **periodic:** the pulse on [−0.075, 0.075), across x = 0, moved by 0.3, is near its exact
-//!   periodic shift, by the same ratio and ceiling;
-//! - **translation invariance:** the run from the same pulse moved by N/2 cells gives the first
-//!   run's result moved by N/2 cells, bitwise, which a wrong wrap too small for the periodic check
-//!   breaks.
+//!   periodic shift, by the same ratio and ceiling.
 //!
-//! [`check_advection`] runs these and every generic check that a combination's properties
-//! imply (`crate::checks`).
+//! The periodic boundary's other check, translation invariance, compares two runs of the scheme
+//! and catches a wrong wrap too small for the periodic check. It is written once for both
+//! systems (`crate::checks::boundary_checks`) and runs on [`cases`], whose pulse across x = 0
+//! the periodic check also runs. [`check_advection`] runs the checks above, the boundary checks
+//! and every generic check that a combination's properties imply (`crate::checks`).
 
 use base::index::CellCount;
 
@@ -456,29 +454,6 @@ fn ceiling_verdict(
     Ok(())
 }
 
-/// The verdict of translation invariance: `moved` is the result of the run whose initial
-/// averages were rotated by `rotation` cells along +x, and must be `result` rotated alike,
-/// bitwise.
-fn translation_verdict(result: &[f64], moved: &[f64], rotation: u32) -> Result<(), String> {
-    assert!(!result.is_empty(), "there must be averages to compare");
-    let cells = CellCount::from_usize(result.len()).value();
-    assert!(rotation < cells, "the rotation {rotation} must be below {cells} cells");
-    if moved.len() != result.len() {
-        return Err(format!("{} averages after the rotation, not {}", moved.len(), result.len()));
-    }
-    let split = result.len() - CellCount::new(rotation).to_usize();
-    let expected = result.iter().skip(split).chain(result.iter().take(split));
-    let differing = (0_u32..)
-        .zip(moved.iter().zip(expected))
-        .find(|(_, (moved_average, average))| moved_average.to_bits() != average.to_bits());
-    if let Some((cell, (moved_average, average))) = differing {
-        return Err(format!(
-            "rotated by {rotation} cells, cell {cell} is {moved_average:e}, not {average:e}",
-        ));
-    }
-    Ok(())
-}
-
 /// One profile that runs start from, with its name and end time.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Setup {
@@ -536,7 +511,8 @@ pub(crate) fn initial(profile: Profile, cells: u32) -> Initial {
     Initial::new(exact_cell_averages(profile, CellCount::new(cells), 0.0))
 }
 
-/// The cases of the generic checks: each setup at N = 32, 64 and 128 cells (`RESOLUTIONS`).
+/// The cases of the generic checks and of translation invariance: each setup at N = 32, 64 and
+/// 128 cells (`RESOLUTIONS`).
 #[must_use]
 pub fn cases() -> Box<[Case]> {
     let cases: Box<[Case]> = SETUPS
@@ -604,7 +580,6 @@ pub(crate) fn run_advection_check<S: Scheme>(check: Check) -> Result<(), Failure
         Check::Order { formal_order, method } => order::<S>(formal_order, method),
         Check::ErrorCeiling { formal_order, method } => error_ceiling::<S>(formal_order, method),
         Check::Periodic => moved::<S>(PULSE_ACROSS, check),
-        Check::TranslationInvariance => translation_invariance::<S>(),
         Check::Finite
         | Check::Conservation { .. }
         | Check::StepCount
@@ -615,7 +590,8 @@ pub(crate) fn run_advection_check<S: Scheme>(check: Check) -> Result<(), Failure
         | Check::TotalVariation { .. }
         | Check::WaveSpeedBound
         | Check::StepRule
-        | Check::EntropyDecay { .. } => {
+        | Check::EntropyDecay { .. }
+        | Check::TranslationInvariance => {
             unreachable!("{check} runs on the cases it is given, not on the advection setups")
         }
     };
@@ -729,46 +705,13 @@ fn error_ceiling<S: Scheme>(formal_order: u8, method: Method) -> Result<(), Fail
     Ok(())
 }
 
-/// Translation invariance: the pulse across x = 0, and the same pulse moved by N/2 cells into
-/// the middle of the period, end bitwise N/2 cells apart.
-///
-/// A scheme that treats every cell alike on a periodic grid commutes with a cyclic shift of its
-/// data, since every cell's update is the same arithmetic on the same values. A wrong wrap
-/// treats the cells at x = 0 differently, so the run whose pulse crosses x = 0 differs from the
-/// one whose pulse stays clear of it.
-fn translation_invariance<S: Scheme>() -> Result<(), Failure> {
-    let check = Check::TranslationInvariance;
-    for cells in RESOLUTIONS {
-        let rotation = cells.div_euclid(2);
-        assert!(rotation > 0, "half the cells moves the pulse");
-        for speed in SPEEDS {
-            let across = run_setup::<S>(
-                PULSE_ACROSS,
-                &initial(Profile { shape: PULSE_ACROSS.shape, rotation: 0 }, cells),
-                speed,
-                check,
-            )?;
-            let moved = run_setup::<S>(
-                PULSE_ACROSS,
-                &initial(Profile { shape: PULSE_ACROSS.shape, rotation }, cells),
-                speed,
-                check,
-            )?;
-            translation_verdict(&across.run.averages, &moved.run.averages, rotation).map_err(
-                |message| Failure { check, message: format!("{}: {message}", across.context) },
-            )?;
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use base::index::CellCount;
 
     use super::{
-        Motion, Profile, Shape, assert_shape, cases, ceiling_verdict, check_advection, checks,
-        exact_cell_averages, moved_correctly_verdict, order_verdict, translation_verdict,
+        Motion, Profile, SETUPS, Shape, assert_shape, cases, ceiling_verdict, check_advection,
+        checks, exact_cell_averages, initial, moved_correctly_verdict, order_verdict,
         whole_and_fraction,
     };
     use crate::checks::invariants::sum_compensated;
@@ -776,10 +719,11 @@ mod tests {
         Central, Doubled, Minmod, Plm, Rk2, Rk3, Slope, Stages, VanLeer, method_of,
     };
     use crate::checks::schemes::{
-        CountingNoOp, DoubleDiffusion, Exact, HalfSpeed, HalvingError, NoOp, OffByOneWrap,
-        ProducesNan, QuarteringError, Reversed, SlowError, Sound, ThreeTenthsError, Unperturbed,
-        Upwind, ZeroGradientWrap,
+        CountingNoOp, CountsByPosition, DoubleDiffusion, Exact, HalfSpeed, HalvingError, NoOp,
+        OffByOneWrap, ProducesNan, QuarteringError, Reversed, SlowError, Sound, ThreeTenthsError,
+        Unperturbed, Upwind, ZeroGradientWrap,
     };
+    use crate::checks::symmetry::translation_verdict;
     use crate::checks::{Check, Report, boundary_checks, run_check, run_checks, select};
     use crate::combinations::TABLE;
     use crate::contract::{Boundary, Limiter, Method, Properties, Scheme, SspRungeKutta, System};
@@ -1060,6 +1004,22 @@ mod tests {
         }
     }
 
+    // Goal: translation invariance compares the steps of its two runs, not only their averages,
+    // so a scheme whose step count depends on where the data lies on the periodic grid fails it.
+    // Method: upwind that counts one step more where its first average is above the one N/2 cells
+    // on gives the moved run's averages bitwise, and fails translation invariance on the steps,
+    // on the first run: the smooth data at N = 32, whose moved run counts one step more.
+    #[test]
+    fn a_step_count_that_depends_on_the_position_fails_translation_invariance() {
+        let check = Check::TranslationInvariance;
+        let failure = run_check::<Upwind<CountsByPosition>>(check, &cases())
+            .expect_err("the moved run counts one step more");
+        assert_eq!(failure.check, check, "it fails translation invariance itself: {failure}");
+        let message = &failure.message;
+        assert!(message.starts_with("smooth, N = 32, a = 1"), "on the first run: {message}");
+        assert!(message.ends_with("19 steps against 18"), "the steps differ: {message}");
+    }
+
     // Goal: declared periodic boundaries select the periodic checks, and properties without
     // them do not, so the checks follow from the claims. Method: compare the selected sets;
     // M0 has no other boundary type, so the set is asserted rather than a run.
@@ -1210,6 +1170,32 @@ mod tests {
                 assert_eq!(by_rotation, Ok(()), "{shape:?} rotated by {moved} cells");
                 let by_shift = translation_verdict(&reference, &shifted, moved);
                 assert_eq!(by_shift, Ok(()), "{shape:?} shifted by {moved} cells");
+            }
+        }
+    }
+
+    // Goal: `Initial::rotated`, with which translation invariance moves a run's data, moves it
+    // along +x as a profile's rotation does, bit for bit, so that the moved run starts from the
+    // exact averages of the moved profile, the pulse across x = 0 included. Method: rotate the
+    // initial averages of each setup by m = 5, 16 and 31 cells and compare them with those of
+    // the profile rotated by m cells; m = 5 and 31 tell the two directions apart, N/2 = 16 not.
+    #[test]
+    fn rotating_the_initial_averages_moves_the_profile_along_plus_x() {
+        let bits = |averages: &[f64]| -> Vec<u64> {
+            averages.iter().map(|average| average.to_bits()).collect()
+        };
+        for setup in SETUPS {
+            let unmoved = initial(Profile { shape: setup.shape, rotation: 0 }, ROTATION_CELLS);
+            for rotation in [5_u32, 16, 31] {
+                let moved = initial(Profile { shape: setup.shape, rotation }, ROTATION_CELLS);
+                let rotated = unmoved.rotated(rotation);
+                let label = setup.label;
+                assert_ne!(bits(moved.averages()), bits(unmoved.averages()), "{label} moves");
+                assert_eq!(
+                    bits(rotated.averages()),
+                    bits(moved.averages()),
+                    "{label}: rotated by {rotation} cells along +x",
+                );
             }
         }
     }

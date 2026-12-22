@@ -1,14 +1,18 @@
-# taskui on macOS (ADR-20261201-2115, point 5). `ci` builds and tests the app on Linux with the
-# rest of the workspace; this job checks the macOS build, its tests and its headless render.
+# The GUI apps on macOS: taskui (ADR-20261201-2115, point 5) and the viewer, with viewer-core
+# (ADR-20261217-0004, Enforcement, point 7). `ci` builds and tests the apps on Linux with the
+# rest of the workspace; these jobs check the macOS build, the tests and the headless render.
 #
 # On macOS, gpui's headless renderer (Metal) works only on the main thread, and every test runs
 # on a worker thread (ADR-20261201-2115, point 5 and its Evidence). So the tests that render are
-# compiled only off macOS, and this job renders through the app's binary instead, which renders
-# on its main thread and exits non-zero on a failure or a render of one colour. That is all this
-# job checks of the render: that every label is drawn and that the image has the window's size
-# are checked only by the render tests, on Linux. The job uploads the PNG for a person to look at.
+# compiled only off macOS, and each job renders through its app's binary instead, which renders
+# on its main thread and exits non-zero on a failure, a render of one colour, or a capture that
+# is not the window's size in device pixels, which the app's `capture` asserts. That is all a
+# job checks of the render: that the labels are drawn is checked only by the render tests, on
+# Linux. Each job uploads its PNG for a person to look at. taskui's binary renders its fixed
+# board; the viewer's, `viewer render <png>`, its fixed label, until the app has states to
+# render.
 #
-# It runs when something the app builds from changes, through cargo or Bazel, and is not a
+# It runs when something the apps build from changes, through cargo or Bazel, and is not a
 # required check.
 name: taskui
 
@@ -18,6 +22,10 @@ on:
     paths:
       - 'apps/**'
       - 'task-model/**'
+      - 'crates/base/**'
+      - 'crates/kernels/**'
+      - 'crates/ndf/**'
+      - 'crates/reference/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -38,6 +46,10 @@ on:
     paths:
       - 'apps/**'
       - 'task-model/**'
+      - 'crates/base/**'
+      - 'crates/kernels/**'
+      - 'crates/ndf/**'
+      - 'crates/reference/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -110,4 +122,50 @@ jobs:
         with:
           name: taskui-board-macos
           path: ${{ runner.temp }}/taskui-board.png
+          retention-days: 7
+
+  viewer:
+    name: viewer (macos)
+    runs-on: macos-latest
+    timeout-minutes: ${{ vars.NAMI_BAZEL_RUNNER != '' && 60 || 45 }}
+    steps:
+      - uses: actions/checkout@v7
+      # The setup action installs at least one tool: nextest, as for taskui, whose tools cache
+      # this shares. `cargo test` also runs the doctests, as the Bazel path does. It restores
+      # the most recent macOS build cache and saves none: a second macOS `target/` with gpui
+      # would not fit in the repository's 10 GB beside the others.
+      - if: vars.NAMI_BAZEL_RUNNER == ''
+        uses: ./.github/actions/setup
+        with:
+          tools: cargo-nextest
+          save-build: 'false'
+      - name: The tests of viewer and viewer-core
+        if: vars.NAMI_BAZEL_RUNNER == ''
+        run: cargo test --locked -p viewer -p viewer-core
+      - name: Build the app
+        if: vars.NAMI_BAZEL_RUNNER == ''
+        run: |
+          cargo build --locked -p viewer
+          echo "VIEWER_BINARY=target/debug/viewer" >> "$GITHUB_ENV"
+      - if: vars.NAMI_BAZEL_RUNNER != ''
+        uses: ./.github/actions/bazel-macos
+        with:
+          restore: ${{ github.event.pull_request.head.repo.fork != true }}
+      # The packages' tests and doctests, and the binary, in the gate's configuration.
+      - name: The tests of viewer and viewer-core, and the app, through Bazel
+        if: vars.NAMI_BAZEL_RUNNER != ''
+        run: |
+          bazel/bazel.sh test --config=ci //apps/viewer/... //apps/viewer-core/...
+          bazel/bazel.sh build --config=ci //apps/viewer:viewer
+          echo "VIEWER_BINARY=.bazel/bin/apps/viewer/viewer" >> "$GITHUB_ENV"
+      - name: The binary renders the fixed label to a PNG that is not one colour
+        run: |
+          png="${RUNNER_TEMP}/viewer-label.png"
+          "${VIEWER_BINARY}" render "$png"
+          test -s "$png"
+      # For a person to look at: the render the job checked.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: viewer-label-macos
+          path: ${{ runner.temp }}/viewer-label.png
           retention-days: 7

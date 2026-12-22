@@ -1,7 +1,7 @@
 //! The self-tests of `crate::burgers`: the exact averages against the published formulas, a
 //! quadrature and their mass; the bisection's limit; every positive control against every check
-//! of its properties, the generic ones included, and every Burgers row of the table against its
-//! control; and each negative control against the check that targets it.
+//! of its properties, the generic and boundary ones included, and every Burgers row of the table
+//! against its control; and each negative control against the check that targets it.
 
 use base::index::{CellCount, CellIndex};
 
@@ -12,12 +12,12 @@ use super::controls::{
 use super::exact::{FOOT_ITERATIONS, Point, Shape, Smooth, States, exact_cell_averages, foot};
 use super::{
     BurgersCheck, END_TIME, Profile, RESOLUTIONS, RESOLUTIONS_ORDER_TWO, RiemannProblem,
-    RiemannSolver, Run, Sign, cases, check_burgers_exact, error_ceiling_on_averages, evolve,
-    riemann_verdict, run_exact_check, transonic_rarefaction_on_averages,
+    RiemannSolver, Run, Sign, cases, check_burgers_exact, checks, error_ceiling_on_averages,
+    evolve, riemann_verdict, run_exact_check, transonic_rarefaction_on_averages,
 };
 use crate::checks::invariants::sum_compensated;
 use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, method_of};
-use crate::checks::{run_burgers_checks, select};
+use crate::checks::{Check, godunov, run_burgers_check, run_burgers_checks};
 use crate::combinations::{Row, TABLE};
 use crate::contract::{Boundary, BurgersScheme, Method, Properties, System};
 use crate::thresholds::{BURGERS_EXACT_AVERAGE_ROUNDING, BURGERS_QUADRATURE_COEFFICIENT};
@@ -266,11 +266,11 @@ fn averages_of<S: BurgersScheme>(run: &Run) -> Box<[f64]> {
 }
 
 /// Asserts that the control `S` passes every check that `properties` and `solver` select: the
-/// generic ones on [`cases`], and those against the exact solution.
+/// generic and the boundary ones on [`cases`] ([`checks`]), and those against the exact solution.
 fn passes_every_check<S: BurgersScheme>(properties: &Properties, solver: RiemannSolver) {
     assert!(properties.tvd, "every control claims TVD");
     assert_eq!(properties.system, System::Burgers, "a Burgers row");
-    let report = run_burgers_checks::<S>(&select(properties), &cases());
+    let report = run_burgers_checks::<S>(&checks(properties), &cases());
     let failures = check_burgers_exact::<S>(properties, solver);
     let lines: Vec<String> = report
         .failures()
@@ -458,6 +458,30 @@ fn a_no_op_fails_every_moved_correctly_check() {
         Ok(()),
         "Godunov moves the waves",
     );
+}
+
+// Goal: the moved-correctly check catches a periodic wrap that keeps the mass but swaps the
+// states of the face at x = 0, so Burgers needs no periodic check of its own for a wrap this
+// wrong. One that reads a state one cell too far is translation invariance's to catch.
+// Method: `reference`'s Godunov control with the states of the face at x = 0 swapped fails it on
+// each of the three problems at N = 32, 64 and 128, keeps conservation and the step rule, and
+// passes the check with the face put right. As Δx → 0 the swapped face takes the flux 2, 0 and 2
+// for ½, ½ and 0, which leaves at t = ¼, for problem
+// - 1: 2 up to x = 7/8, then −2, behind a shock from x = 1 at −½, an L1 error of ¾;
+// - 2: the mass ⅛ piled up in the last cell and missing from the first, an L1 error of ¼;
+// - 3: 2 up to x = 5/8, then −2, behind a shock from x = 1 at −3/2, an L1 error of 1.
+// Each error equals the initial averages' distance to the exact solution, twice what the check
+// allows.
+#[test]
+fn a_swapped_wrap_fails_every_moved_correctly_check() {
+    type Swapped = godunov::Godunov<godunov::SwappedWrap>;
+    fails_every_run::<Swapped>(BurgersCheck::MovedCorrectly, &RiemannProblem::ALL);
+    for kept in [Check::Conservation { method: DONOR_CELL.method }, Check::StepRule] {
+        let verdict = run_burgers_check::<Swapped>(kept, &cases());
+        assert_eq!(verdict, Ok(()), "the swapped wrap keeps {kept}");
+    }
+    let sound = run_exact_check::<godunov::Godunov<godunov::Sound>>(BurgersCheck::MovedCorrectly);
+    assert_eq!(sound, Ok(()), "the same scheme with its wrap put right moves the waves");
 }
 
 // Goal: the shock position catches the wrong shock speed of a non-conservative update.

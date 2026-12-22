@@ -40,8 +40,6 @@ impl Document {
     #[must_use]
     pub fn string(&self, key: &str) -> Option<String> {
         let value = self.member(key)?;
-        // A compact value that ends with a quote is a string too, so either end tells:
-        // #[gamma::skip(string.starts_with_to_ends_with, reason = "either end tells a string")]
         let text = value.starts_with('"').then(|| decode(value));
         assert!(text.is_none() || value.ends_with('"'), "a string value is quoted");
         text
@@ -111,12 +109,9 @@ pub fn parse(text: &str) -> Result<Document, String> {
     let mut expect = Expect::Value;
     let mut rest = text;
     // Each pass reads a token of one character or more, or finds the end of the text: at most
-    // one pass per character, and one more. A larger bound is never reached:
-    // #[gamma::skip(expr.increment, reason = "a larger bound is never reached")]
+    // one pass per character, and one more.
     let passes = 0..=text.len();
     for _ in passes {
-        // The order of the blanks does not matter: any of them is trimmed.
-        // #[gamma::skip(collection.reverse_array, reason = "the set's order does not matter")]
         let blanks = [' ', '\t', '\n', '\r'];
         rest = rest.trim_start_matches(blanks);
         let Some(first) = rest.chars().next() else {
@@ -279,7 +274,6 @@ fn string_length(text: &str) -> Result<usize, String> {
             }
             hex_digits -= 1;
         } else if escaped {
-            // #[gamma::skip(assign_value.default, reason = "the default of a bool is false")]
             escaped = false;
             match character {
                 '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' => {}
@@ -302,15 +296,11 @@ fn string_length(text: &str) -> Result<usize, String> {
 /// Whether `text` is `true`, `false`, `null` or a JSON number.
 fn is_scalar(text: &str) -> bool {
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    // The order of the literals does not matter: any of them is one.
-    // #[gamma::skip(collection.reverse_array, reason = "the order does not matter")]
     let literal = ["true", "false", "null"].contains(&text);
     if literal {
         return true;
     }
     let unsigned = text.strip_prefix('-').unwrap_or(text);
-    // Nor does the order of `e` and `E`, or of the exponent's signs:
-    // #[gamma::skip(collection.reverse_array, reason = "the order does not matter")]
     let (mantissa, exponent) = unsigned.split_once(['e', 'E']).map_or((unsigned, None), |parts| {
         let (before, after) = parts;
         (before, Some(after.strip_prefix(['+', '-']).unwrap_or(after)))
@@ -335,19 +325,16 @@ pub fn decode(literal: &str) -> String {
     let mut high: Option<u32> = None;
     for character in inner.chars() {
         if let Some((value, count)) = hex {
-            // `string_length` lets only hex digits through, which radix 17 reads alike:
-            // #[gamma::skip(literal.int_increment, reason = "a hex digit is the same in radix 17")]
+            // `string_length` lets only hex digits through.
             let digit = character.to_digit(16).unwrap_or_default();
             hex = Some((value * 16 + digit, count + 1));
             if count + 1 == 4 {
-                // #[gamma::skip(assign_value.default, reason = "the default of an option is None")]
                 hex = None;
                 high = push_unit(&mut text, high, value * 16 + digit);
             }
             continue;
         }
         if escaped {
-            // #[gamma::skip(assign_value.default, reason = "the default of a bool is false")]
             escaped = false;
             if character == 'u' {
                 hex = Some((0, 0));
@@ -408,8 +395,6 @@ pub fn quote(text: &str) -> String {
             control if control < ' ' => {
                 let code = u32::from(control);
                 let nibbles = [code >> 4, code & 0xF];
-                // A digit below 16 is the same in radix 17:
-                // #[gamma::skip(literal.int_increment, reason = "a digit below 16 reads alike")]
                 let digits = nibbles.map(|digit| char::from_digit(digit, 16));
                 literal.push_str("\\u00");
                 literal.extend(digits.into_iter().flatten());

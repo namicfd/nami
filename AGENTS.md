@@ -16,8 +16,8 @@ includes the lints' UI tests: `cargo test --locked` in `lints/`.
   with warnings denied, tidy, `cargo deny`, the tests, the doctests and the dylint lints
   (`cargo xtask rules` lists them). Results that Bazel cached count, so a tree that passed
   passes again in seconds.
-- `bazel/check-full.sh`: `bazel/check.sh` plus the tests in the `release-checked` and `release`
-  profiles. This is CI's gate on its Bazel path.
+- `bazel/check-full.sh`: `bazel/check.sh` plus the tests of `crates/` and `apps/` in the
+  `release-checked` and `release` profiles. This is CI's gate on its Bazel path.
 - `bazel test //<package>:<target> --test_arg=<filter>`: run some tests while iterating, such
   as `bazel test //crates/kernels:kernels_unit_test --test_arg=limiter`. `//xtask:unit_test`
   runs with `--exact`, so there the filter is a full name, such as
@@ -86,8 +86,8 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
 | `crates/solver` | Control plane: `Solver::init` (all allocation), the time loop, boundaries, I/O. |
 | `crates/alloc-guard` | Test-only counting allocator: `assert_no_allocations` around everything after init. The only crate with `unsafe` (ADR-0014) until M7's `fabric` (ADR-0040). |
 | `crates/reference` | Numerical references: exact solutions, manufactured solutions, convergence harness. **Protected.** |
-| `xtask/` | Project tooling: `cargo xtask tidy`, the Claude Code hooks, and the `agent-token` crate (`xtask/agent-token/`), which makes git and gh act as the `nami-agent[bot]` GitHub App. |
-| `task-model/` | The task model of the plans and claims, with the JSON parser: what `cargo xtask task status` computes, shared with taskui so that it links no xtask (ADR-20261207-0532). No dependencies. **Protected**, like `xtask/`. |
+| `xtask/` | Project tooling: `cargo xtask tidy`, the Claude Code hooks, and the `agent-token` crate (`xtask/agent-token/`), which makes git and gh act as the `nami-agent[bot]` GitHub App. **Protected** in part (Protected paths). |
+| `task-model/` | The task model of the plans and claims, with the JSON parser: what `cargo xtask task status` computes, shared with taskui so that it links no xtask (ADR-20261207-0532). No dependencies. |
 | `lints/` | dylint library on a pinned nightly: compiler-level lints such as `nami_recursion`. |
 | `.claude/` | Claude Code configuration: hooks, the reviewer agents, the `review-pr` skill (ADR-0008), and the `chief-of-staff` skill, which the maintainer starts for a supervisor session. |
 | `docs/design/` | Policy ADRs: every rule, its reason and how it is enforced. |
@@ -241,53 +241,59 @@ instead of merging automatically, so:
 
 The protected paths are:
 
-- **Manifests and lockfile:** every `Cargo.toml` and `Cargo.lock`. A manifest or build file under
-  a rule path (a file named `Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain.toml`,
-  `rust-toolchain` or `config.toml`, or anything below `.cargo/`) has no code owner, but the
-  ratchet calls it an edit that only a code owner's approval settles; the reviewer app's is not
-  enough.
-- **Tool configuration:** `deny.toml`, `clippy.toml`, `rustfmt.toml`, `rust-toolchain.toml`,
-  `.cargo/` and `.config/`.
-- **Tooling and automation:** `xtask/`, `task-model/`, `lints/`, `justfile`, `.github/` and
-  `.claude/`, except the rule paths (ADR-0022): the files that define what a tidy rule or a
-  dylint lint reports, their fixtures and UI cases, and `docs/RULES.md`, which is no longer
-  committed (`rules-doc` keeps it out, ADR-20261201-1517). A PR that changes only rule paths is either:
-  - **additive** (new functions and types beside the old code, a new lint at `Deny`, new
-    fixtures and UI cases, new rows of `RULES`, `PATH_BANS`, `MACRO_BANS` and `NAME_BANS`): it
-    merges on the required `ratchet` check's proof, with no code owner's approval needed (the
-    AI review of "Done means" still runs, and its approval is what satisfies the ruleset's
-    last-push rule). The check proves that every case `main` writes down still holds and the
-    rule tables only tighten (no mutation testing on a PR: the nightly mutates `xtask` and the
-    lint library after merge, ADR-20261204-2002, ADR-20261204-1926); an open request for changes
-    or thread by the reviewer app (`NAMI_REVIEWER_LOGIN`, not the agents' bot) still blocks it;
-  - an **edit** to existing rule code (a changed function, constant, test, fixture or UI case, a
-    new constant or static, a new `PLANNED` row, a `use` added to an existing file (write full
-    paths instead), a new top-level `macro_rules!` or inline module, a new lint below `Deny`, a
-    manifest, or an `impl` that is not a plain `impl` of a type new in its file): it waits for
-    the reviewer app's approval of its head commit (#59), or for a code owner's approval of it;
-    until the app exists, and for a manifest always, only the latter. Findings fail it even with
-    an approval: fix them.
-    GitHub does not ask the owner, because the rule paths have no owner: when the `ratchet`
-    summary says `(edit)` and the reviewer app gives no verdict on the head, or the edit is a
-    manifest, request the code owner's review yourself, with
-    `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer cxkoda`
-    (the login in `.github/CODEOWNERS`), and say in the description why the edit is needed.
-
-  A PR that also touches a path outside the rule paths waits for the owner as before. Until
-  #77 (rule tags out of the style guide) lands, a new rule whose tag goes in
-  `docs/TIGER_STYLE.md`, which is core, waits for the owner. A rule may also merge untagged:
-  `cargo xtask rules` lists it.
-- **The Bazel build:** `MODULE.bazel`, `MODULE.bazel.lock`, the root `BUILD.bazel`, `.bazelrc`,
-  `.bazelversion`, `.bazeliskrc`, `.bazelignore`, `REPO.bazel`, the `WORKSPACE` files and
-  `bazel/` (ADR-20261204-1031). A package's
-  own `BUILD.bazel` is not protected: tidy's `build-file-form` holds it to one `cargo_package`
-  call, so it cannot switch a test off.
+- **Manifests and lockfiles:** every `Cargo.toml`, `Cargo.lock` and `build.rs`.
+- **Tool configuration:** every `deny.toml`, `clippy.toml`, `rustfmt.toml`,
+  `rust-toolchain.toml` and `.cargo/`, and the root's `.config/`.
+- **The Bazel build's modules:** `MODULE.bazel` and `MODULE.bazel.lock`.
+- **CI and the agents' configuration:** `.github/` and `.claude/`.
+- **In `xtask/`:** `expect-budget.txt`, `src/issue/trust.rs`, `agent-token/` except its tests, and
+  the ratchet's own code (`src/ratchet.rs`, `src/ratchet/`, `tests/ratchet.rs`,
+  `fixtures/ratchet/`).
 - **Agent instructions:** `AGENTS.md` and `CLAUDE.md`.
 - **Policy:** `docs/design/` (the policy ADRs), `docs/TIGER_STYLE.md` and `docs/operations/`.
   The technical ADRs in `docs/decisions/` are not protected.
-- **References:** `crates/reference/` and `tools/`.
+- **References and stored expectations:** `crates/reference/`, `tools/`, `ndf`'s fixtures
+  (`crates/ndf/tests/fixtures/`), and each app's golden files and their comparison
+  (`apps/<name>/tests/golden/` and `apps/<name>/tests/golden.rs`).
 
 The authoritative list is `.github/CODEOWNERS`.
+
+**The rest of the tooling has no owner** (ADR-20261222-1353): the rest of `xtask/`, `task-model/`,
+`lints/`, `bazel/`, the `justfile` and the other root Bazel files. A PR that changes them merges
+on its checks and the reviewer app's approval of its head. They still hold the checks, so a change
+that loosens one still needs its policy ADR, which waits for the code owner.
+
+**The rule paths** (ADR-0022) are the part of them that the ratchet judges: the files that define
+what a tidy rule or a dylint lint reports, their fixtures and UI cases, and `docs/RULES.md`, which
+is no longer committed (`rules-doc` keeps it out, ADR-20261201-1517). A change to them is either:
+
+- **additive** (new functions and types beside the old code, a new lint at `Deny`, new
+  fixtures and UI cases, new rows of `RULES`, `PATH_BANS`, `MACRO_BANS` and `NAME_BANS`): it
+  merges on the required `ratchet` check's proof, with no code owner's approval needed (the
+  AI review of "Done means" still runs, and its approval is what satisfies the ruleset). The
+  check proves that every case `main` writes down still holds and the
+  rule tables only tighten (no mutation testing: the nightly mutates only `crates/` and
+  `apps/`, ADR-20261204-2002, ADR-20261222-1311); an open request for changes
+  or thread by the reviewer app (`NAMI_REVIEWER_LOGIN`, not the agents' bot) still blocks it;
+- an **edit** to existing rule code (a changed function, constant, test, fixture or UI case, a
+  new constant or static, a new `PLANNED` row, a `use` added to an existing file (write full
+  paths instead), a new top-level `macro_rules!` or inline module, a new lint below `Deny`, a
+  manifest, or an `impl` that is not a plain `impl` of a type new in its file): it waits for
+  the reviewer app's approval of its head commit (#59), or for a code owner's approval of it;
+  until the app exists, and for a manifest always, only the latter. Findings fail it even with
+  an approval: fix them.
+  GitHub does not ask the owner, because the rule paths have no owner: when the `ratchet`
+  summary says `(edit)` and the reviewer app gives no verdict on the head, or the edit is a
+  manifest, request the code owner's review yourself, with
+  `GH_TOKEN=$(cargo run -q --locked -p agent-token) gh pr edit <n> --add-reviewer cxkoda`
+  (the login in `.github/CODEOWNERS`), and say in the description why the edit is needed.
+
+A manifest or build file under a rule path (a file named `Cargo.toml`, `Cargo.lock`, `build.rs`,
+`rust-toolchain.toml`, `rust-toolchain` or `config.toml`, or anything below `.cargo/`) has no code
+owner, but the ratchet calls it an edit that only a code owner's approval settles; the reviewer
+app's is not enough. A PR that also touches a protected path waits for the owner anyway. Until
+#77 (rule tags out of the style guide) lands, so does a new rule whose tag goes in
+`docs/TIGER_STYLE.md`. A rule may also merge untagged: `cargo xtask rules` lists it.
 
 ## Workflow
 
@@ -357,11 +363,17 @@ The authoritative list is `.github/CODEOWNERS`.
     the local one does not.
     1. Open the PR as a draft: `gh pr create --draft`.
     2. Iterate with the local review until it has no blocking findings: run `/review-pr <n>` in
-       a fresh session, never the one that wrote the PR, fix, push, and re-review. Each round
-       after the first reviews only the change since the previous one (ADR-20261217-1057).
-    3. Check the text claims of the whole PR: run `/review-pr claims` (in your own session),
-       fix each wrong claim that it reports and you confirm, and push.
-    4. Then mark the PR ready, `gh pr ready <n>`. Only then does the CI review run, by itself
+       your own session, fix, commit, and re-review (ADR-20261222-1459). Its reviewers are
+       fresh subagents: send them the skill's fixed prompt, which names the diff and the goal,
+       and nothing of your own reasoning. The skill, the reviewers' definitions and
+       `ci.md` count as they are at the PR's base commit. You may drop a finding that the tree shows to be
+       wrong, but one that the next round's reviewer upholds blocks until you fix it or a code
+       owner decides. The review opens no threads on GitHub. Each round after the first
+       reviews only the change since the previous one (ADR-20261217-1057).
+    3. Check the text claims of the whole PR, once per PR: run `/review-pr claims`, fix each
+       wrong claim that it reports and you confirm, and push.
+    4. Then mark the PR ready yourself, `gh pr ready <n>`, unless something in it must wait for
+       the maintainer first. Only then does the CI review run, by itself
        after `ci` passes (`.github/workflows/review.yml`, #59), posting as
        `nami-reviewer[bot]`: an approval when nothing blocks, otherwise a thread per blocking
        finding. It also runs on every later push while the PR is ready, and reviews only the
@@ -370,11 +382,11 @@ The authoritative list is `.github/CODEOWNERS`.
        what it found.
 
     Every PR needs that approval or a code owner's to merge, because `main`'s ruleset asks for
-    an approval of the last push.
+    an approval of the last push. In both reviews, wording and comment history never block; a
+    wrong claim about behaviour, a safeguard or a number does, and an unsupported one can.
     - Fix each finding, or reply on the thread with why it is wrong. **Push a round's fixes as
-      one push, while the PR stays ready** (ADR-20261204-0724): commit them all, run
-      `/review-pr claims <head of the reviewer's last verdict>` on them and fix what it
-      reports and you confirm, then push once. That is one `ci` run and one CI review. Never
+      one push, while the PR stays ready** (ADR-20261204-0724): commit them all, then push
+      once, with no second claims check. That is one `ci` run and one CI review. Never
       turn a ready PR back into a draft to push fixes: marking it ready again runs `ci`
       again on a head it already tested. Each push to a ready PR dismisses the
       approval, and the newest head is reviewed once its `ci` passes; a head that a later push
@@ -384,5 +396,5 @@ The authoritative list is `.github/CODEOWNERS`.
       `review` run. Never resolve the reviewer's threads yourself; it opens them again.
     - A review that says **No verdict** (over its budget, or an answer it could not read)
       approves nothing. Re-run its latest run once. If that gives no verdict either, run
-      `/review-pr <n> full` in a fresh session, never the one that wrote the PR, and request the
-      code owner's review.
+      `/review-pr <n> full`, post the record of the findings unedited as one comment (the skill's
+      "No CI verdict"), and request the code owner's review.

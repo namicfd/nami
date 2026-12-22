@@ -6,7 +6,7 @@ it below `/`, without running any of its scripts. Every library a program loads 
 package of its own in the list: nothing is resolved from the host.
 
 The repository exposes `:tree`, the files of `root/` that `include` and `exclude` select, each
-of which is also a target of its own, such as `:root/usr/share/fonts/...`, and `:ROOT`, a marker
+of which is also a target of its own, such as `:root/usr/share/fonts/...`, and `:MARKER`, a marker
 file beside `root/`, whose runfiles path the test wrappers take to find the tree
 (bazel/hermetic.sh). The globs leave out what a test never reads, such as documentation, and the
 absolute links a package ships into `/etc`, which would point into the host.
@@ -15,7 +15,7 @@ absolute links a package ships into `/etc`, which would point into the host.
 such as a `fonts.conf` whose font directory is relative to it: a path into the tree that no
 file outside the repository has to name.
 
-`conda_tree`: the same tree, `:tree` and `:ROOT`, from conda packages, for the macOS jobs,
+`conda_tree`: the same tree, `:tree` and `:MARKER`, from conda packages, for the macOS jobs,
 where no Ubuntu package runs. Each is a `.conda` file of a channel, checked by its sha256: a zip
 archive, whose `pkg-*.tar.zst` Bazel unpacks into `root/`, as conda would install it below the
 environment's prefix, without the prefix's rewriting or any script. The programs are left as
@@ -78,16 +78,26 @@ def _deb_tree_impl(rctx):
     _write_tree(rctx)
 
 def _write_tree(rctx):
-    """Writes the ROOT marker and the BUILD file of deb_tree's or conda_tree's root/."""
-    rctx.file("ROOT", "The pinned packages' files are in root/, beside this file.\n")
+    """Writes the MARKER file and the BUILD file of deb_tree's or conda_tree's root/."""
+
+    # macOS's default file system ignores case: names that differ only by case are one path there.
+    marker = "MARKER"
+    for entry in rctx.path(".").readdir():
+        if entry.basename.lower() == marker.lower():
+            fail("{}: the marker {} and {} are one path where the file system ignores case".format(
+                rctx.attr.name,
+                marker,
+                entry.basename,
+            ))
+    rctx.file(marker, "The pinned packages' files are in root/, beside this file.\n")
     rctx.file("BUILD.bazel", """\
 TREE = glob({include}, exclude = {exclude})
 
-exports_files(["ROOT"] + TREE)
+exports_files(["MARKER"] + TREE)
 
 filegroup(
     name = "tree",
-    srcs = ["ROOT"] + TREE,
+    srcs = ["MARKER"] + TREE,
     visibility = ["//visibility:public"],
 )
 """.format(
