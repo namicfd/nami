@@ -140,11 +140,11 @@ there than from Sonnet 5.5. The maintainer did not accept that, and ruled on thi
     ended as a success;
   - with it, no request went to another model, for each of the four kinds of flag
     (cybersecurity, biology, cryptanalysis, LLM research), on the lead and on a reviewer;
-  - a flagged lead ended the run with `is_error` true and no answer, also when a reviewer had
-    already reported (tried with a biology flag);
-  - a flagged reviewer was counted in `subagent_stats.failed`, also when it had already run a
-    tool or written some text (tried with a biology flag). The run still ended as a success
-    with the lead's answer;
+  - when the second request was flagged too, a flagged lead ended the run with `is_error` true
+    and no answer, also when a reviewer had already reported (tried with a biology flag);
+  - when the second request was flagged too, a flagged reviewer was counted in
+    `subagent_stats.failed`, also when it had already run a tool or written some text (tried
+    with a biology flag). The run still ended as a success with the lead's answer;
   - when only the first request was flagged, the second passed, and the run ended as a success
     with no failed reviewer (tried with a biology flag on the lead and on a reviewer, and a
     cybersecurity flag on the lead);
