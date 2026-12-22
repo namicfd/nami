@@ -440,7 +440,8 @@ fn schema_assert(schema: &[Key]) {
 /// text outside the subset and duplicates.
 fn parse_file(input: Input<'_>) -> Result<(Vec<Entry<'_>>, Box<[Header]>), ConfigError> {
     let file = input.file;
-    let document = toml::parse(file, input.text).map_err(|error| {
+    let source = toml::Source { file, text: input.text };
+    let document = toml::parse(source).map_err(|error| {
         let place = error.line.map_or(Place::File { file }, |line| Place::Line { file, line });
         toml_error(&error, place)
     })?;

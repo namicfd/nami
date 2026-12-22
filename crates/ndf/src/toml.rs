@@ -109,6 +109,16 @@ pub enum ErrorKind {
     Duplicate,
 }
 
+/// The text that [`parse`] reads, and the name of its file, named fields so that the two
+/// strings cannot be swapped.
+#[derive(Clone, Copy, Debug)]
+pub struct Source<'text> {
+    /// The file's name, as the errors print it.
+    pub file: &'text str,
+    /// The file's contents.
+    pub text: &'text str,
+}
+
 /// The dotted path of a table, as a type of its own so that it cannot be mixed up with the
 /// name of a key.
 #[derive(Clone, Copy, Debug)]
@@ -193,8 +203,6 @@ fn text_character_write(character: char, formatter: &mut fmt::Formatter<'_>) -> 
             return formatter.write_char(other);
         }
     };
-    assert!(escape.starts_with('\\'), "an escape starts with a backslash");
-    assert_eq!(escape.len(), 2, "an escape is a backslash and one character");
     formatter.write_str(escape)
 }
 
@@ -390,17 +398,20 @@ impl Error {
     }
 }
 
-/// Reads `text`, the contents of the file `file`, into its headers and entries, refusing text
-/// outside the subset and a key or a table defined twice.
+/// Reads the text of `source` into its headers and entries, refusing text outside the subset
+/// and a key or a table defined twice.
 ///
-/// `file` names the file in the problems that point at an earlier line, as in `also at
-/// run.toml:16`. The error's own place, its line in [`Error::line`], is for the caller to write.
+/// The file's name appears in the problems that point at an earlier key's line, as in `also at
+/// run.toml:16`; those that point at an earlier header name only its line. The error's own
+/// place, its line in [`Error::line`], is for the caller to write.
 ///
 /// # Errors
 ///
 /// An [`Error`] for the first problem found: more than [`LINES_MAX`] lines, a line outside the
 /// subset, or a key or a table defined twice.
-pub fn parse(file: &str, text: &str) -> Result<Document, Error> {
+pub fn parse(source: Source<'_>) -> Result<Document, Error> {
+    let Source { file, text } = source;
+    assert!(!file.is_empty(), "the file needs a name for the errors to print");
     let mut entries: Vec<Entry> = Vec::new();
     let mut headers: Vec<Header> = Vec::new();
     let mut line: u32 = 0;
@@ -816,16 +827,19 @@ pub fn table_relative<'name>(outer: Table<'_>, name: &'name str) -> &'name str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Document, Error, ErrorKind, LINES_MAX, Value, parse, parse_key, parse_value};
+    use super::{
+        Document, Error, ErrorKind, LINES_MAX, Source, Value, parse, parse_key, parse_value,
+    };
 
     /// Reads `text` as the file `index.toml`, which must accept it.
     fn read(text: &str) -> Document {
-        parse("index.toml", text).unwrap_or_else(|error| panic!("the text is accepted: {error:?}"))
+        let source = Source { file: "index.toml", text };
+        parse(source).unwrap_or_else(|error| panic!("the text is accepted: {error:?}"))
     }
 
     /// Reads `text` as the file `index.toml`, which must refuse it, and returns the error.
     fn refused(text: &str) -> Error {
-        let error = parse("index.toml", text).expect_err("the text must be refused");
+        let error = parse(Source { file: "index.toml", text }).expect_err("the text is refused");
         assert!(!error.problem.contains('\n'), "a problem is one line: {error:?}");
         assert!(!error.fix.is_empty(), "an error names the fix: {error:?}");
         error
