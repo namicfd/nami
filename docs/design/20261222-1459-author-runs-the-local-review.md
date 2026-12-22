@@ -67,7 +67,8 @@ review path. This PR writes that ruling down, and the code owner's approval of i
 3. **No review and no thread is posted on GitHub.** Each round's findings are appended to a file
    under the worktree's gitignored `target/`, word for word and under the head that was
    reviewed, before the author judges them. No section is changed later, so a dropped finding
-   stays on record as long as the worktree does, and the author's report names it.
+   stays on record until `target/` is cleaned or the worktree is removed, and the author's
+   report names it.
    - **A later round** reviews the change since the last round's head. It is a full review when
      there is no file, or when that head is no ancestor of the new one.
    - **Every round after the first,** a full one included, also judges each finding of the last
@@ -151,6 +152,9 @@ review path. This PR writes that ruling down, and the code owner's approval of i
   them, or by a filed issue (ADR-20261129-1954, point 3). It never resolves the reviewer app's
   threads (ADR-20261129-2029).
 - **Known gaps:**
+  - A reviewer whose definition the PR changes runs as a general-purpose subagent (point 2),
+    which has the Edit and Write tools that the definitions leave out. Only their text tells
+    it not to change the author's checkout.
   - The description is the author's text and may argue for the change. The CI review reads it
     too, and both treat it as claims to check.
   - Nothing checks that the local review or the claims check ran, as before

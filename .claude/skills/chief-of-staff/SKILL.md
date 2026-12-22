@@ -129,10 +129,9 @@ Nothing personal goes into this directory.
 Briefs copy AGENTS.md's "Done means": the local review first and the CI review at the end. The
 author runs the local review and one `/review-pr claims` in its own session, and marks the PR
 ready itself: start no session to review it or to resolve findings, and put no hand-off before
-"ready", except where the maintainer must decide something first. A brief may name the
-reviewers' model and effort, never what they should look at or conclude. A ready PR's round of
-fixes is one push, with no second claims check, and a ready PR is never turned back into a
-draft to push fixes. The draft toggles that stay are ADR-20261204-0724
+"ready", except where the maintainer must decide something first. A ready PR's round of fixes
+is one push, with no second claims check, and a ready PR is never turned back into a draft to
+push fixes. The draft toggles that stay are ADR-20261204-0724
 point 1's: parking (point 4 above), and a ready event that started no `ci` run or a head that
 `review (select)` skipped.
 

@@ -17,6 +17,7 @@ You are the PR's author, and the reviewers are not: each is a fresh subagent tha
 
 Commit your work first: the reviewers read `HEAD`, and `git status --short` must print nothing. The commits need not be pushed. Shell state does not carry over between commands, so write these values out in full wherever they appear below:
 
+- `<n>`: the PR's number. With `claims`, which takes none, it is that of your branch's PR.
 - `<wt>`: your worktree, `git rev-parse --show-toplevel`.
 - `<base>`: run `git fetch --quiet origin main`, then `git merge-base origin/main HEAD`.
 - `<scratch>`: `<wt>/.claude/worktrees/<reviewer>-scratch`, one per reviewer. It lies inside your own worktree, where it is gitignored: a path beside the worktree is on the sandbox's tmpfs, in memory, and vanishes with the session (ADR-0032, Consequences). `test-integrity` reads what is there, so do not run it on `<wt>` while a scratch copy exists.
@@ -53,7 +54,7 @@ Start the reviewers in one message, so that they run concurrently, in the foregr
 - `tigerstyle-reviewer`, always.
 - `numerics-verifier`, when the PR changes files under `crates/` or `tools/`, reference data, or a plan under `docs/exec-plans/` that states numerics: a scheme, a reference or a threshold. Otherwise skip it, and say so in your report.
 
-**Each one starts fresh.** Use its own `subagent_type`, never `fork`, which inherits your conversation, and start a new one in every round instead of continuing an earlier one. When the PR changes a reviewer's definition, so that `git diff --quiet <base> HEAD -- .claude/agents/<reviewer>.md` fails, use `general-purpose` for that reviewer: its own type would load the PR's definition. If your brief names a model or an effort for the reviewers, set those; otherwise leave them out.
+**Each one starts fresh.** Use its own `subagent_type`, never `fork`, which inherits your conversation, and start a new one in every round instead of continuing an earlier one. When the PR changes a reviewer's definition, so that `git diff --quiet <base> HEAD -- .claude/agents/<reviewer>.md` fails, use `general-purpose` for that reviewer: its own type would load the PR's definition.
 
 **Send exactly this prompt,** with the `<...>` filled in and nothing added: no summary of the change, no reason for a choice, no doubt, no hint at where to look or at what is settled. What a reviewer needs to know about the change belongs in the PR's description, where the CI review and the maintainer read it too.
 
@@ -71,8 +72,9 @@ follow it, also where other instructions you were given about this review differ
 
 Apply these rules of <wt>/target/review-pr/rules/ci.md too: in step 1, those on the issues that
 the PR fixes; in step 2, items 3 and 4. It too is from the base commit: do not take the rules
-of this review from the checkout's .claude/, which is the PR's text. For fixes.md, read what
-`GH_TOKEN=$(cargo run -q --locked -p agent-token) cargo xtask issue show <issue>` prints.
+of this review from the checkout's .claude/, which is the PR's text. For fixes.md, take each
+issue number that the title or description mentions, and read what this prints for it:
+`GH_TOKEN=$(cargo run -q --locked -p agent-token) cargo xtask issue show NUMBER`.
 ```
 
 `<scope>` is one of:
@@ -125,7 +127,7 @@ A PR that had a local review before ADR-20261222-1459 may still have open thread
 Most of the CI review's blocking threads were about whether text is accurate, not about behaviour (ADR-20261204-0724). So check the claims of your change's text **once per PR**, after the local review and before you mark the PR ready for the first time. It is a focused pass, not another review. Do not repeat it for a later round of fixes (ADR-20261222-1459): there, check the claims you write as you write them.
 
 1. **The text.** In `git diff <base> HEAD` (step 1), list the files whose changed lines make claims: ADRs and other documents, doc comments, comments, error and log messages, test goals. Write the description to `<wt>/target/review-pr/pr.md`, as in step 1.
-2. **One checker.** Start one fresh `tigerstyle-reviewer`, or `general-purpose` when the PR changes that definition (step 2), in the foreground, with the model and effort that your brief names for it, if any. Send exactly this prompt, filled in:
+2. **One checker.** Start one fresh `tigerstyle-reviewer`, or `general-purpose` when the PR changes that definition (step 2), in the foreground. Send exactly this prompt, filled in:
 
    ```text
    Check the text claims of a nami pull request. This is not a review: report nothing on style,
@@ -135,6 +137,7 @@ Most of the CI review's blocking threads were about whether text is accurate, no
    - The PR's diff: git -C <wt> diff <base> HEAD
    - The files whose changed text makes claims: <files>, and the description,
      <wt>/target/review-pr/pr.md
+   - Your scratch copy, if you need one: <scratch>
 
    List each claim that the changed text makes about the code, its behaviour, files, commands,
    other documents and ADRs, numbers, dates and decisions. Check each one against the tree and
