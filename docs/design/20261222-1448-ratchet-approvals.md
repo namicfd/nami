@@ -8,7 +8,10 @@
   Enforcement; Consequences), ADR-20261204-1253 (point 3, "and the admin bypass"; point 6, a
   snapshot written with `--loosen`), ADR-20261217-1032 (Summary, Enforcement and Consequences:
   the count that `base gate` made), ADR-20261222-1353 (point 1: one path more; Consequences: the
-  ratchet on a mixed pull request)
+  ratchet on a mixed pull request). And the mentions that "Elsewhere" below calls of their time,
+  of ADR-0018, ADR-20261129-2029, ADR-20261201-1517, ADR-20261202-0631, ADR-20261203-0937,
+  ADR-20261203-1958, ADR-20261204-0428, ADR-20261204-1111, ADR-20261204-2002, ADR-20261205-0442,
+  ADR-20261205-1214, ADR-20261207-0230 and ADR-20261217-0159
 - Summary: Supersedes ADR-20261129-2041. On a pull request, `ratchet` passes as `review pending`
   when only a review or an approval is missing, and the merge group enforces it. A deliberate
   loosening merges with a code owner's approval of the exact head when the pull request's policy
@@ -47,8 +50,8 @@ ratchet. The ruling keeps its proof engine and changes what a review or an appro
 
    Every other finding stays red there, and so does missing evidence, whoever approved. In a
    merge group the judge reads the reviews again and enforces all of it, as before. A local run
-   enforces it too, unless `--review-pending` is given; `--no-review`, on a change to the
-   tooling, still ends in no verdict. No review starts a run of `ratchet` any more.
+   enforces it too, unless `--review-pending` is given; `--no-review`, on a change to the rule
+   paths, still ends in no verdict at best. No review starts a run of `ratchet` any more.
 2. **A listed cut passes with a code owner's approval.** A pull request that loosens a rule on
    purpose lists every cut in its policy ADR, in a fenced block whose opening line is three
    backticks and `ratchet-cuts` at the first column, one cut a line. Blank lines and lines that

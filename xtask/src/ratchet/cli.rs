@@ -22,8 +22,8 @@
 //! recorded with `--commit`, if it did. `--review-pending` reports what only a review or an
 //! approval can settle as pending, and passes ([`super::deferred`]): CI's `pull_request` runs give
 //! it, and its merge groups do not. It is not `--no-review`, which reads no reviews and so, on a
-//! change to the tooling, ends in no verdict. Without `--seed`, the placements are drawn from a
-//! seed of the head's content, so that a re-run draws the same ones.
+//! change to the rule paths, ends in no verdict at best. Without `--seed`, the placements are drawn
+//! from a seed of the head's content, so that a re-run draws the same ones.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
