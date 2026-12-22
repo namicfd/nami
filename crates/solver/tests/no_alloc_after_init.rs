@@ -92,6 +92,10 @@ trait GuardedSystem: EquationSystem {
     /// The system's own section of the configuration of a run along `active`, if it has keys.
     fn section(active: Axis) -> String;
 
+    /// Asserts that `config` reads back the values that [`GuardedSystem::section`] wrote for a
+    /// run along `active`.
+    fn section_holds(config: &Config, active: Axis);
+
     /// The system's parameters, read from the run's configuration.
     fn parameters_read(config: &Config) -> Self::Parameters;
 }
@@ -112,8 +116,19 @@ impl GuardedSystem for Advection {
         )
     }
 
-    /// The velocity, which must be the one [`GuardedSystem::section`] wrote: speed 1 along one
-    /// axis.
+    /// Each velocity key reads the speed written for its axis: 1 along `active`, 0 along the
+    /// others.
+    fn section_holds(config: &Config, active: Axis) {
+        let velocity_keys = [KEY_VELOCITY_X, KEY_VELOCITY_Y, KEY_VELOCITY_Z];
+        for (key, axis) in velocity_keys.iter().zip(Axis::ALL) {
+            let speed = if axis == active { 1.0_f64 } else { 0.0 };
+            let read = config.float(key.name);
+            assert_eq!(read.to_bits(), speed.to_bits(), "{} reads {read}, not {speed}", key.name);
+        }
+    }
+
+    /// The velocity, which must lie along one axis with speed 1; `section_holds` checks, as the
+    /// configuration is built, that each key reads what [`GuardedSystem::section`] wrote.
     fn parameters_read(config: &Config) -> AdvectionParameters {
         let keys = [KEY_VELOCITY_X, KEY_VELOCITY_Y, KEY_VELOCITY_Z];
         let velocity = keys.map(|key| config.float(key.name));
@@ -135,6 +150,12 @@ impl GuardedSystem for Burgers {
     /// None: Burgers' equation has no key.
     fn section(_active: Axis) -> String {
         String::new()
+    }
+
+    /// Nothing to read back: the schema is the solver's keys alone, and the section is empty.
+    fn section_holds(_config: &Config, active: Axis) {
+        assert_eq!(Self::SCHEMA.len(), SOLVER_KEYS.len(), "Burgers' equation has no key");
+        assert!(Self::section(active).is_empty(), "Burgers' equation writes no section");
     }
 
     /// None: Burgers' equation has no parameter.
@@ -255,6 +276,7 @@ fn configuration<S: GuardedSystem>(active: Axis) -> Config {
         let read = config.cells(key.name).value();
         assert_eq!(read, cells, "{} reads {read}, not the {cells} written", key.name);
     }
+    S::section_holds(&config, active);
     config
 }
 
@@ -399,8 +421,8 @@ fn burgers_type_names() -> Vec<String> {
 
 // Goal: every combination that M1 adds for Burgers' equation runs its time loop without
 // allocating, along x, y and z, once `Solver::init` has allocated everything (ADR-0003), and
-// none is missing from `solver::problem::COMBINATIONS`. Burgers' time step changes from step to
-// step with max |ū|, which the guarded run recomputes in every step. Method: build the
+// none is missing from `solver::problem::COMBINATIONS`. The guarded run computes Burgers' time
+// step from max |ū| in every step, which here stays 1. Method: build the
 // twenty-one type names from the plan's components, apart from COMBINATIONS, find each once
 // there, and run each by name: a step of 1 and 0, a shock and a rarefaction, at ν = 0.3, below
 // LLF's limit of ⅓, the least of them, about 27 steps inside `assert_no_allocations`.

@@ -18,8 +18,8 @@
 //! `COMBINATIONS` starts with the name of exactly one system of [`RUNNERS`], the list holds each
 //! Burgers entry once and no other type, and each of its lines has a row in
 //! `reference::combinations::TABLE` (ADR-0042, point 1). That test also runs the checks of every
-//! line itself, through one `match` arm per type name in [`run_against_its_row`], so a
-//! combination is verified even if the test of its own is ignored; a line with no arm fails. A
+//! line itself, through one `match` arm per type name in [`run_against_its_row`], so every
+//! combination is verified even if the other test here is ignored; a line with no arm fails. A
 //! row with no combination does not fail: a reference lands before the feature it tests.
 //! [`every_burgers_combination_passes_the_checks_of_its_row`] names M1's twenty-one combinations
 //! from the plan's components and fails if one is missing.
