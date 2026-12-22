@@ -149,6 +149,7 @@
         "viewer::display::tests::a_display_that_does_not_answer_is_refused_by_its_socket",
         "viewer::window::tests::the_window_opens_at_the_size_of_its_state",
         "viewer::window::tests::a_resized_window_resizes_the_state",
+        "viewer::window::tests::a_script_sets_the_state_the_window_opens_with",
         "viewer::open_window::open_without_a_wayland_display_exits_with_the_error"
       ],
       "passes": false

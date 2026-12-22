@@ -313,20 +313,17 @@ It opens no window on a screen: `viewer-window` does.
 desktop (#1052, whose PR says `Fixes #1052`). The code owner ruled there: gpui's `wayland` feature
 only, `x11` when somebody needs it, and this task right after `viewer-shell`.
 
-- **Precondition: two machines have the C library's development package.** Dave installs
-  Ubuntu's `libxkbcommon-dev`, and `g++` where it is missing, in the home runner's image and
-  on the agents' machine. **The task does not set `passes` before both have them.** Setting
-  `passes` makes `check-pr` run `cargo nextest list --workspace`
-  (`xtask/src/task/acceptance.rs`), which links every test binary of the workspace, the two
-  apps' included. While `NAMI_BAZEL_RUNNER` is set, `check-pr` runs in the job
-  `gate (bazel)`, after Bazel but through cargo, so Bazel's pinned packages do not help it,
-  and that job installs no system package. Without the library in the image this task's PR
-  fails there, and had it merged, so would every later PR that sets a task's `passes`.
-  `cargo xtask task test` does the same on the agents' machine, where on 2026-12-22
-  `cc -lxkbcommon` failed and a C++ compiler was there; what the image holds was not
-  checked. Dave has been asked for `libxkbcommon-dev` and had not answered when this was
-  written. If the image is to stay as it is, a step in `gate (bazel)` that installs what is
-  missing could take its place; the agents' machine has no such way.
+- **Precondition: the agents' machine has the C library's development package.** Dave installs
+  Ubuntu's `libxkbcommon-dev` there. **The task does not set `passes` before that:** the task
+  runs `cargo xtask task test` first, which runs `cargo nextest list --workspace`
+  (`xtask/src/task/acceptance.rs`) and so links every test binary of the workspace, the two
+  apps' included. On 2026-12-22 `cc -lxkbcommon` failed on that machine; a C++ compiler was
+  there.
+- **The home runner needs no change.** While `NAMI_BAZEL_RUNNER` is set, `check-pr` runs the
+  same command in the job `gate (bazel)`, after Bazel but through cargo, so Bazel's pinned
+  packages do not help it. Its image already installs `libxkbcommon-dev` and `build-essential`,
+  which brings `g++` (`image/build-lower.sh` in the maintainer's setup of the host, which is not
+  in this repository), so neither the image nor that job gains an install step.
 - **The command.** With a script it first runs the script's actions, as `viewer run` does but
   writing no step files, and opens the window on the state they leave. An `export` with a
   relative path writes below the directory that the command was started in. So a view whose runs a
@@ -383,7 +380,8 @@ only, `x11` when somebody needs it, and this task right after `viewer-shell`.
   `apps/deny.toml` and says so.
 
 **What the tests prove, and what they do not.** CI has no display, so no test there opens a window
-on a screen, and none may claim it. Headlessly, on Linux:
+on a screen, and none may claim it. These run headlessly, and are compiled on Linux only: macOS
+has no Wayland display to refuse, and the last one would open a real window there:
 
 - `a_missing_wayland_display_is_refused_by_name` and
   `a_display_that_does_not_answer_is_refused_by_its_socket` give `viewer::display` an environment
@@ -391,6 +389,10 @@ on a screen, and none may claim it. Headlessly, on Linux:
 - `the_window_opens_at_the_size_of_its_state` and `a_resized_window_resizes_the_state` open the
   view through the command's own function on gpui's test platform (`TestAppContext`), then
   resize that window and read the state.
+- `a_script_sets_the_state_the_window_opens_with`, through the same function and platform, gives
+  the command a script that resizes the state, and reads that size from the state of the window
+  that opens. Then it gives a script whose action fails, a size with no room for a scene: the
+  command returns the script's error, and no window is open.
 - `open_without_a_wayland_display_exits_with_the_error`, in `apps/viewer/tests/open_window.rs`,
   runs the binary with `DISPLAY` set and no `WAYLAND_DISPLAY`: it exits non-zero with the error,
   and does not go on headlessly.
@@ -404,10 +406,10 @@ error. An agent that has no desktop asks the maintainer for this check in the PR
 **Approvals,** all the code owner's, on the one PR: `apps/viewer/Cargo.toml`, `Cargo.lock`,
 `MODULE.bazel` and its lock, `bazel/README.md`, `bazel/debs.bzl`, `.cargo/config.toml`, `ci.yml`
 and `post-merge.yml` in `.github/workflows/`, `.github/actions/mesa-cache/action.yml`, and
-`apps/deny.toml` only if `cargo deny` asks for more. The two machines of the precondition are
-asked for when the task starts, not when its PR is ready. The PR lists each file with its reason,
-beside the new packages of `Cargo.lock` and the pinned Ubuntu packages. The task plans no policy
-ADR; if the code owner wants one for the linked system library, the same PR adds it.
+`apps/deny.toml` only if `cargo deny` asks for more. The package of the precondition is asked for
+when the task starts, not when its PR is ready. The PR lists each file with its reason, beside the
+new packages of `Cargo.lock` and the pinned Ubuntu packages. The task plans no policy ADR; if the
+code owner wants one for the linked system library, the same PR adds it.
 
 Out of scope: X11; several windows; remembering the window's place.
 
