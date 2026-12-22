@@ -11,7 +11,8 @@
   its text system as `Arc<dyn PlatformTextSystem>`. Outside its test modules, nothing else in
   the viewer's source may write a `dyn` or a function pointer type.
 - Changed: 2026-12-22, #1113, ruled by the maintainer: the Summary and the Consequences speak of
-  what the viewer's source writes, not of every `dyn` that it holds
+  what the viewer's source writes, not of every `dyn` that it holds; the Context drops the
+  freeze of ADRs; point 2 leaves its text to ADR-20261204-1111
 
 ## Context
 
@@ -26,8 +27,7 @@ taskui does the same, in its own `text_system`.
 
 tidy's `kernel-indirection` bans `dyn` trait objects outside `xtask/` (ADR-20261204-1111) and
 excuses only the functions of `INDIRECTION_EXCEPTIONS`, whose one row is taskui's `text_system`.
-A new row needs a policy ADR that amends ADR-20261204-1111 (its point 4), and since
-ADR-20261129-1613 an ADR on `main` changes only through a new ADR.
+A new row needs a policy ADR that amends ADR-20261204-1111 (its point 4).
 
 The viewer could pass the text system without writing `dyn`: an expression handed straight to
 `with_platform`, or a binding whose type is inferred, coerces to the trait object with no `dyn`
@@ -48,14 +48,8 @@ instead.
    The row works as every row does (ADR-20261217-0625, points 1 and 3): it excuses only the
    top-level functions of that name in that file whose `#[cfg]` predicate it lists, and it is
    reported when a listed variant is missing or holds no indirection.
-2. **ADR-20261204-1111, Consequences, the exception.** Read "The one exception, in
-   `apps/taskui`, hands a `dyn` value to gpui, which calls it; a cycle through it would cross
-   crates, which the lint does not follow in any case. Dylint skips `taskui` until the lints
-   move to a newer nightly (ADR-20261203-0900)." as "The two exceptions, in `apps/taskui` and
-   `apps/viewer`, each hand a `dyn` value to gpui, which calls it; a cycle through one would
-   cross crates, which the lint does not follow in any case. Dylint skips `taskui` and
-   `viewer` until the lints move to a newer nightly (ADR-20261203-0900, ADR-20261217-0002,
-   point 4)."
+2. **ADR-20261204-1111, Consequences, the exceptions.** What its first item says of taskui's
+   exception holds for the viewer's too, and that item names both.
 3. **ADR-20261217-0631, point 4.** Read "The one row of `INDIRECTION_EXCEPTIONS` is source
    text, so it needs nothing here." as "The rows of `INDIRECTION_EXCEPTIONS` are source text,
    so they need nothing here."
@@ -86,7 +80,7 @@ The rest of ADR-20261204-1111, ADR-20261217-0625 and ADR-20261217-0631 stands.
   `text_system` in the file, of another `#[cfg]` predicate or none, or in a module, an `impl` or
   a trait; such a function without a `dyn` or a function pointer is not.
 - A `dyn` that a coercion or inference introduces at a call site, as in `app()` of the same file,
-  is not reported: ADR-20261204-1111, Consequences, records that limit.
+  is not reported: the module doc of `xtask/src/tidy/rust_source.rs` lists that limit.
 
 ## Alternatives considered
 

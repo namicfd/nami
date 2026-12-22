@@ -7,8 +7,8 @@
 - Summary: No `dyn` trait object and no function pointer type in any Rust file outside `xtask/`,
   except in `#[cfg(test)]` modules, the lints' UI test programs in `lints/ui/`, and the functions
   in tidy's exception table, each of which an ADR names.
-- Changed: 2026-12-22, #1113, ruled by the maintainer: Consequences lists the limit for a `dyn`
-  or function pointer that a coercion or inference introduces
+- Changed: 2026-12-22, #1113, ruled by the maintainer: the first item of Consequences names
+  both exceptions, and the rule's module doc for a limit that this ADR did not count
 
 ## Context
 
@@ -82,11 +82,13 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
 
 - In the source of every crate except `xtask`, outside `#[cfg(test)]` modules, a call resolves
   statically or is a named exception, so `nami_recursion` has no `dyn` call and no stored
-  function pointer to miss there, but for the limits listed below. In `#[cfg(test)]` modules,
-  which `cargo xtask dylint` checks too (`--all-targets`), the gap stays open. The one
-  exception, in `apps/taskui`, hands a `dyn` value to gpui, which calls it; a cycle through it
-  would cross crates, which the lint does not follow in any case. Dylint skips `taskui` until
-  the lints move to a newer nightly (ADR-20261203-0900).
+  function pointer to miss there, but for the limits listed below and those in the module doc
+  of `xtask/src/tidy/rust_source.rs`, such as a `dyn` that only a coercion introduces. In
+  `#[cfg(test)]` modules, which `cargo xtask dylint` checks too (`--all-targets`), the gap stays
+  open. The two exceptions, in `apps/taskui` (point 4) and `apps/viewer` (ADR-20261222-0904),
+  each hand a `dyn` value to gpui, which calls it; a cycle through one would cross crates, which
+  the lint does not follow in any case. Dylint skips `taskui` and `viewer` until the lints move
+  to a newer nightly (ADR-20261203-0900, ADR-20261217-0002, point 4).
 - **Known gap: `xtask`.** Cycles through `dyn Trait` and stored function pointers in `xtask` are
   still missed by `nami_recursion`, whose module doc lists them as known gaps. `xtask` holds 57
   such types outside `#[cfg(test)]` modules (2026-12-04). The code owner chose this scope.
@@ -112,19 +114,6 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
   - The count check counts functions, so one change that removes the indirection from one
     excused function and adds it to a new function of the same name keeps the count, and the
     new function is excused. That takes two edits in one change; review catches it.
-- **Known limit: a `dyn` or function pointer that no source text writes.** Where another crate's
-  signature asks for a trait object, an unsized coercion or inference introduces the `dyn` type
-  at the call site, and the rule, which reads source text, does not see it. The same holds for a
-  function pointer that inference alone introduces (ADR-20261217-0631, Known gaps). The solver's
-  hand-written `Debug` impls meet the limit where they call core's `DebugStruct::field`, which
-  takes a `&dyn Debug`. Both GUI apps meet it twice in `app()`, in `apps/taskui/src/headless.rs`
-  and `apps/viewer/src/headless.rs`, where they call gpui's `HeadlessAppContext::with_platform`:
-  `Arc::new(())` coerces to `Arc<dyn AssetSource>`, and the return type of the renderer factory,
-  `gpui_platform::current_headless_renderer`, holds a `Box<dyn PlatformHeadlessRenderer>` that
-  no nami source writes. gpui calls both values, so a cycle through one would cross crates,
-  as for the two `text_system` exceptions (ADR-20261222-0904, point 2). To rewrite a `dyn` so
-  that it is only inferred, in place of asking for a row, is still a route round the check
-  (ADR-20261222-0904, Context).
 
 ## Alternatives considered
 
