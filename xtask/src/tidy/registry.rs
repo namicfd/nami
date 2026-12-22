@@ -1504,7 +1504,8 @@ pub const RULES: &[Rule] = &[
                  as `trap 'rm -f <file>' <SIGNALS>`, with no `$(`, backtick or separator in \
                  the action; exports only the variable that the mint is assigned to; and \
                  leaves no quote or `${..}` open at its end; and has no `'` inside a `${..}` \
-                 within double quotes. A \
+                 within double quotes, also where those open inside another `${..}` (a `$(..)` \
+                 starts unquoted). A \
                  `trap` or `export` is checked at every command start, with its first word \
                  read without quotes and backslashes (so `\"trap\"` is a `trap`): the whole \
                  script is cut at a line break, `;`, a pipe, `&`, `(`, `)`, `$(` and backticks \
@@ -1534,7 +1535,10 @@ pub const RULES: &[Rule] = &[
                  `$( )`, as in `$(echo) cargo run`, is read as an argument, not a program. A \
                  first word built from an expansion, as in `$a trap ..` or `${x:- export X}`, \
                  is not read as a `trap` or `export`, though as no allowed program it is \
-                 still reported. A \
+                 still reported. A contrived nesting of quotes and expansions that hides a \
+                 `trap` or `export` from the token step's reader is an accepted limit; a miss \
+                 in a form that a workflow author would plausibly write is not \
+                 (ADR-20261217-0752, point 5). A \
                  `''` \
                  inside a single-quoted YAML scalar is read as two quotes, so \
                  `'${{ x == ''github'' }}'` is reported, though `github` there is text.",

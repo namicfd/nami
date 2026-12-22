@@ -2160,14 +2160,17 @@ impl ShellCuts {
         quote.is_none() && self.taken.is_none() && closer != Some('}')
     }
 
-    /// True if the innermost frame is a parameter expansion `${..}` that opens, itself or
-    /// through the expansions around it, within double quotes.
+    /// True if the innermost frame is a parameter expansion `${..}` that opens within double
+    /// quotes: a `"` is open in the frame around it, or in one further out with only expansions
+    /// that have no quote open between them. A `$(..)` or subshell between them starts unquoted,
+    /// so the search ends there. A quote open in the innermost frame itself does not count.
     fn in_quoted_expansion(&self) -> bool {
-        let mut outward = self.frames.iter().rev();
         let inside = self.frames.last().is_some_and(|&(_, closer)| closer == Some('}'));
-        let quote = outward.find(|&&(_, closer)| closer != Some('}')).and_then(|&(open, _)| open);
+        let mut around = self.frames.iter().rev().skip(1);
+        let enclosing = around.find(|&&(quote, closer)| quote.is_some() || closer != Some('}'));
         assert!(!self.frames.is_empty(), "the text's own frame stays");
-        inside && quote == Some('"')
+        assert!(!inside || enclosing.is_some(), "the text's own frame ends the search");
+        inside && enclosing.is_some_and(|&(quote, _)| quote == Some('"'))
     }
 
     /// True if the innermost frame is a subshell `(..)`, which a `)` closes.
@@ -3841,6 +3844,10 @@ mod tests {
         assert_eq!(problems(&pair), [quoted], "two `'` that pair up across lines");
         assert_eq!(problems(&["echo \"${x:-${y:-'}}\""]), [quoted], "a nested expansion");
         assert_eq!(problems(&["echo \"${x#$'a'}\""]), [quoted], "an ANSI-C quote");
+        // The double quotes may open inside an unquoted `${..}`.
+        let inner = "echo ${x:-\"${y:-'a}\"}; trap x EXIT; echo ${x:-\"${y:-'b}\"}";
+        assert_eq!(problems(&[inner]), [quoted], "two `'` that pair up across commands");
+        assert_eq!(problems(&["echo ${x:-\"${y:-'}\"}; trap x EXIT"]), [quoted], "one `'`");
         assert_eq!(problems(&["echo \"$(echo ${x:-'a'})\""]), none, "a `$(..)` starts unquoted");
         // A script that leaves a quote or a `${..}` open is reported; outside double quotes a
         // `'` inside a `${..}` opens a quote, as in bash.
