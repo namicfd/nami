@@ -561,8 +561,8 @@ mod tests {
         // Refs in the form GitHub gives them: the trailing SHA is the group's base commit, never
         // the PR head. The first group sits on a commit of `main`, and the second, queued behind
         // it, on the first group's commit. The parser only splits the ref, so these cases cannot
-        // tell a base from a head; what reads the SHA as the base is the code that uses
-        // `base_sha`, and the workflow's own check that the ref ends in `merge_group.base_sha`.
+        // tell a base from a head. What does is the check in `.github/workflows/guardrails.yml`
+        // that the ref ends in `merge_group.base_sha`; no code reads `QueueEntry::base_sha`.
         let main_base_sha = "3706935606fcb8052da5d8c59450d166e62b5194";
         let group_ahead_sha = "200bf9ef7b7055db037ca0e77dbee2578bebeec7";
         assert_eq!(
