@@ -1,7 +1,7 @@
 //! The self-tests of `crate::burgers`: the exact averages against the published formulas, a
 //! quadrature and their mass; the bisection's limit; every positive control against every check
-//! of its properties, the generic ones included; and each negative control against the check
-//! that targets it.
+//! of its properties, the generic ones included, and every Burgers row of the table against its
+//! control; and each negative control against the check that targets it.
 
 use base::index::{CellCount, CellIndex};
 
@@ -18,6 +18,7 @@ use super::{
 use crate::checks::invariants::sum_compensated;
 use crate::checks::plm::{Central, Minmod, Rk2, Rk3, Slope, Stages, VanLeer, method_of};
 use crate::checks::{run_burgers_checks, select};
+use crate::combinations::TABLE;
 use crate::contract::{Boundary, BurgersScheme, Method, Properties, System};
 use crate::thresholds::{BURGERS_EXACT_AVERAGE_ROUNDING, BURGERS_QUADRATURE_COEFFICIENT};
 
@@ -318,6 +319,60 @@ fn every_control_passes_every_check_of_its_properties() {
     plm_passes::<VanLeer, Rk3>();
     plm_passes::<Central, Rk2>();
     plm_passes::<Central, Rk3>();
+}
+
+/// Runs the control `S`, of `method` with the Riemann solver that `crate::combinations::TABLE`
+/// names `name` (`solver`), against every check that the properties of its one Burgers row
+/// select, and returns 1, the rows it served.
+fn holds_on_its_row<S: BurgersScheme>(method: Method, name: &str, solver: RiemannSolver) -> u32 {
+    let mut rows = TABLE.iter().filter(|row| {
+        let properties = row.properties;
+        let ours = properties.method == method && row.combination.riemann_solver == name;
+        properties.system == System::Burgers && ours
+    });
+    let row = rows.next().expect("every control has its row");
+    assert!(rows.next().is_none(), "{method} with {name} has one row");
+    let combination = row.combination;
+    assert_eq!(combination.system, "Burgers", "{combination}: its name says Burgers' equation");
+    passes_every_check::<S>(&row.properties, solver);
+    1
+}
+
+/// Runs the controls of PLM with `L` and `I`, one per Riemann solver, against their rows, and
+/// returns the rows they served.
+fn plm_holds<L: Slope, I: Stages>() -> u32 {
+    let method = method_of::<L, I>();
+    assert!(matches!(method, Method::Plm { .. }), "a PLM control");
+    let served = holds_on_its_row::<PlmBurgers<L, I, Llf>>(method, "LLF", Llf::SOLVER)
+        + holds_on_its_row::<PlmBurgers<L, I, Hlle>>(method, "HLLE", Hlle::SOLVER)
+        + holds_on_its_row::<PlmBurgers<L, I, Godunov>>(method, "exact", Godunov::SOLVER);
+    assert_eq!(served, 3, "one row per Riemann solver");
+    served
+}
+
+// Goal: every Burgers row's claims hold on `reference`'s own scheme of the row's method and
+// Riemann solver at the runs' Courant number, so a row whose TVD or monotone claim its control
+// breaks, as a wrongly derived Courant limit would make it, fails before the solver exists.
+// Method: for each of the 21 controls, each of its own method and Riemann solver, find the one
+// Burgers row of `crate::combinations::TABLE` with them, and run the control against every
+// check that the row's own properties select, the checks against the exact solution included;
+// every Burgers row must have its control.
+#[test]
+fn every_burgers_row_holds_on_its_control() {
+    let donor_cell = Method::DonorCellForwardEuler;
+    let served = holds_on_its_row::<DonorCell<Llf>>(donor_cell, "LLF", Llf::SOLVER)
+        + holds_on_its_row::<DonorCell<Hlle>>(donor_cell, "HLLE", Hlle::SOLVER)
+        + holds_on_its_row::<DonorCell<Godunov>>(donor_cell, "exact", Godunov::SOLVER)
+        + plm_holds::<Minmod, Rk2>()
+        + plm_holds::<Minmod, Rk3>()
+        + plm_holds::<VanLeer, Rk2>()
+        + plm_holds::<VanLeer, Rk3>()
+        + plm_holds::<Central, Rk2>()
+        + plm_holds::<Central, Rk3>();
+    let rows: u32 =
+        TABLE.iter().filter(|row| row.properties.system == System::Burgers).map(|_| 1).sum();
+    assert_eq!(served, 21, "three donor-cell controls and eighteen PLM controls");
+    assert_eq!(rows, served, "every Burgers row has its control");
 }
 
 /// Asserts that `check` fails `S` on every run of `problems`, with an `ERROR` line of its name.

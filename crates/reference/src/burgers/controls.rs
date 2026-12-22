@@ -225,7 +225,7 @@ impl<R: Row> BurgersScheme for Stepping<R> {
     fn new(problem: &BurgersProblem<'_>) -> Self {
         let row = R::start(problem.initial().averages());
         assert_eq!(row.averages().len(), problem.cells().to_usize(), "the row has the cells");
-        assert!(problem.courant() <= 0.5, "every control is TVD for ν ≤ ½");
+        assert!(problem.courant() < 1.0 / 3.0, "the controls run below ⅓, every row's limit");
         let (courant, axis) = (problem.courant(), problem.axis());
         Self { row, courant, axis, time: 0.0, steps: 0, wave_speed: 0.0 }
     }

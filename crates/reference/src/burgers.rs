@@ -2,7 +2,8 @@
 //!
 //! The problem is ∂u/∂t + ∂(½u²)/∂x = 0 on [0, 1) with periodic boundaries
 //! (`docs/exec-plans/active/m1-burgers/plan.md`, The references). Its runs, each a [`Run`], all
-//! end at t = 1/4 ([`END_TIME`]) at the Courant number `crate::thresholds::COURANT_NUMBER`:
+//! end at t = 1/4 ([`END_TIME`]) at the Courant number
+//! `crate::thresholds::BURGERS_COURANT_NUMBER`, which keeps every Burgers row's claims:
 //!
 //! - **smooth:** u₀ = c + b · 16 x² (1 − x)² with c = 1 and b = ½, u in [1, 3/2], and its negation,
 //!   which is its mirror image; it breaks at 9/(8√3) ≈ 0.65;
@@ -57,15 +58,15 @@ use crate::contract::{
     SspRungeKutta, System,
 };
 use crate::thresholds::{
-    BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3, BURGERS_MOVED_CORRECTLY_RATIO,
+    BURGERS_COURANT_NUMBER, BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3, BURGERS_MOVED_CORRECTLY_RATIO,
     BURGERS_ORDER_ONE_ERROR_COEFFICIENT, BURGERS_SHOCK_POSITION_TOLERANCE, BURGERS_TRANSONIC_RATIO,
-    COURANT_NUMBER, ERROR_CEILING_BURGERS_PLM_MC_EXACT_SSP_RK2,
-    ERROR_CEILING_BURGERS_PLM_MC_EXACT_SSP_RK3, ERROR_CEILING_BURGERS_PLM_MC_HLLE_SSP_RK2,
-    ERROR_CEILING_BURGERS_PLM_MC_HLLE_SSP_RK3, ERROR_CEILING_BURGERS_PLM_MC_LLF_SSP_RK2,
-    ERROR_CEILING_BURGERS_PLM_MC_LLF_SSP_RK3, ERROR_CEILING_BURGERS_PLM_MINMOD_EXACT_SSP_RK2,
-    ERROR_CEILING_BURGERS_PLM_MINMOD_EXACT_SSP_RK3, ERROR_CEILING_BURGERS_PLM_MINMOD_HLLE_SSP_RK2,
-    ERROR_CEILING_BURGERS_PLM_MINMOD_HLLE_SSP_RK3, ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2,
-    ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK3, ERROR_CEILING_BURGERS_PLM_VAN_LEER_EXACT_SSP_RK2,
+    ERROR_CEILING_BURGERS_PLM_MC_EXACT_SSP_RK2, ERROR_CEILING_BURGERS_PLM_MC_EXACT_SSP_RK3,
+    ERROR_CEILING_BURGERS_PLM_MC_HLLE_SSP_RK2, ERROR_CEILING_BURGERS_PLM_MC_HLLE_SSP_RK3,
+    ERROR_CEILING_BURGERS_PLM_MC_LLF_SSP_RK2, ERROR_CEILING_BURGERS_PLM_MC_LLF_SSP_RK3,
+    ERROR_CEILING_BURGERS_PLM_MINMOD_EXACT_SSP_RK2, ERROR_CEILING_BURGERS_PLM_MINMOD_EXACT_SSP_RK3,
+    ERROR_CEILING_BURGERS_PLM_MINMOD_HLLE_SSP_RK2, ERROR_CEILING_BURGERS_PLM_MINMOD_HLLE_SSP_RK3,
+    ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2, ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK3,
+    ERROR_CEILING_BURGERS_PLM_VAN_LEER_EXACT_SSP_RK2,
     ERROR_CEILING_BURGERS_PLM_VAN_LEER_EXACT_SSP_RK3,
     ERROR_CEILING_BURGERS_PLM_VAN_LEER_HLLE_SSP_RK2,
     ERROR_CEILING_BURGERS_PLM_VAN_LEER_HLLE_SSP_RK3,
@@ -201,14 +202,14 @@ impl Profile {
 }
 
 /// One run that the checks make: a profile on N cells, at the Courant number
-/// `crate::thresholds::COURANT_NUMBER`, from t = 0 to [`END_TIME`], along x.
+/// `crate::thresholds::BURGERS_COURANT_NUMBER`, from t = 0 to [`END_TIME`], along x.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Run {
     /// The initial profile.
     profile: Profile,
     /// The cell count N: 32, 64, 128 or 256.
     cells: u32,
-    /// The Courant number ν, `crate::thresholds::COURANT_NUMBER`.
+    /// The Courant number ν, `crate::thresholds::BURGERS_COURANT_NUMBER`.
     courant: f64,
     /// The end time, [`END_TIME`].
     end_time: f64,
@@ -225,7 +226,7 @@ impl Run {
             RESOLUTIONS.contains(&cells) || order_two,
             "the checks run {profile:?} at N = 32, 64 or 128, or 256 if smooth, not {cells}",
         );
-        Self { profile, cells, courant: COURANT_NUMBER, end_time: END_TIME }
+        Self { profile, cells, courant: BURGERS_COURANT_NUMBER, end_time: END_TIME }
     }
 
     /// The initial profile.
@@ -246,7 +247,7 @@ impl Run {
     #[must_use]
     pub fn courant(&self) -> f64 {
         assert!(self.courant > 0.0, "a step moves time forward");
-        assert!(self.courant < 0.5, "ν keeps PLM with SSP Runge–Kutta TVD");
+        assert!(self.courant < 1.0 / 3.0, "ν is below ⅓, the least Courant limit of a Burgers row");
         self.courant
     }
 

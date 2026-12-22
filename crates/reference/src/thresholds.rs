@@ -36,6 +36,20 @@
 /// step count N/2 at t = 1/4 and let it pass there.
 pub const COURANT_NUMBER: f64 = 0.45;
 
+/// The Courant number ν of the runs of Burgers' equation: each step is Δt = ν Δx / max |ū| of the
+/// state it starts from.
+///
+/// The generic checks on Burgers' contract (`crate::checks`) and the checks against its exact
+/// solution (`crate::burgers`) run every Burgers row at this ν, so it must keep every row's
+/// claims: it lies below the Courant limit of each Burgers row of `crate::combinations::TABLE`,
+/// whose least is ⅓, for donor cell with LLF, which is monotone only for ν ≤ ⅓, and for PLM with
+/// LLF, which its row proves TVD for ν ≤ ⅓. [`COURANT_NUMBER`]'s 9/20 would break the first
+/// claim. ν = 3/10 is not ⅓ itself either: where max |ū| stays at 1 or 2, as on the plateaus of
+/// the Riemann problems, the step count t max |ū| N / ν at t = ¼ is 5N/6 or 5N/3, never an
+/// integer for N a power of two, so a scheme that never shortens its last step passes the end
+/// time, which the step rule fails; at ν = ⅓ it would be 3N/4 or 3N/2, whole numbers.
+pub const BURGERS_COURANT_NUMBER: f64 = 0.3;
+
 /// The allowed shortfall δ of the observed order: on the finest pair, `p ≥ p_formal − δ`.
 ///
 /// ADR-0007's default, δ = 0.1 (Rules for writing references). It enters the checks only
@@ -461,7 +475,8 @@ pub const CONSERVATION_CONSTANT_BURGERS_PLM_STAGE: f64 = 7.5;
 /// Every average stays within the initial range widened by η = this · ε · max |ū⁰| · steps.
 /// The total-variation and entropy checks use the same per-cell bound (`crate::checks`).
 ///
-/// Derived like [`OVERSHOOT_CONSTANT`], at the reference runs' [`COURANT_NUMBER`]. In exact
+/// Derived like [`OVERSHOOT_CONSTANT`], at advection's [`COURANT_NUMBER`], 9/20. The count grows
+/// with ν, so it also bounds the Burgers runs at [`BURGERS_COURANT_NUMBER`], below it. In exact
 /// arithmetic each of the three fluxes puts a donor-cell step in Harten's incremental form
 /// ūᵢ + Cᵢ₊½ (ūᵢ₊₁ − ūᵢ) − Dᵢ₋½ (ūᵢ − ūᵢ₋₁), with λ = Δt / Δx = ν / M,
 /// Cᵢ₊½ = λ (fᵢ − Fᵢ₊½) / (ūᵢ₊₁ − ūᵢ) and Dᵢ₋½ = λ (fᵢ − Fᵢ₋½) / (ūᵢ − ūᵢ₋₁), both in [0, ν]:
@@ -475,7 +490,7 @@ pub const CONSERVATION_CONSTANT_BURGERS_PLM_STAGE: f64 = 7.5;
 ///
 /// So at ν ≤ ½, Cᵢ₊½ + Dᵢ₋½ ≤ 1 and the new average is a convex combination of ūᵢ₋₁, ūᵢ and
 /// ūᵢ₊₁, within their range. Whether the step is also monotone at a row's ν, as the entropy
-/// check needs, is the row's own claim (the M1 plan, Courant limits). The computed average
+/// check needs, is the row's own claim (`crate::combinations`). The computed average
 /// differs from the exact step's, in units of u M with M = max |ū|, by:
 ///
 /// - the rounding of the new average, 1;
@@ -512,11 +527,12 @@ pub const OVERSHOOT_CONSTANT_BURGERS: f64 = 9.0;
 /// The maximum principle's round-off margin per stage of PLM with an SSP Runge–Kutta integrator
 /// for Burgers' equation, as [`OVERSHOOT_CONSTANT_PLM_STAGE`] is for advection.
 ///
-/// Derived like [`OVERSHOOT_CONSTANT_PLM_STAGE`], for a row whose stage, in exact arithmetic, is
-/// a convex combination of each average and its neighbours at the row's Courant number, as its
-/// TVD claim says. Each row derives that limit for its flux (the M1 plan, Courant limits), and
-/// it may come out below M0b's ½ for PLM. The count is taken at ν = ½ and grows with ν, so it
-/// holds at any limit up to ½. What one stage adds, in units of u M:
+/// Derived like [`OVERSHOOT_CONSTANT_PLM_STAGE`], for a row whose stage, in exact arithmetic,
+/// keeps every average within the range of the averages it starts from at the row's Courant
+/// number, as its TVD claim says. Each row derives that limit for its flux
+/// (`crate::combinations`), and it may come out below M0b's ½ for PLM. The count is taken at
+/// ν = ½ and grows with ν, so it holds at any limit up to ½. What one stage adds, in units of
+/// u M:
 ///
 /// - the combination of the registers, 4, and the rounding of the new average, 1;
 /// - the k = 4 roundings of δᵢ, with |δᵢ| ≤ 2ν M ([`CONSERVATION_CONSTANT_BURGERS_PLM_STAGE`]):
@@ -597,8 +613,9 @@ pub const BURGERS_EXACT_AVERAGE_ROUNDING: f64 = 64.0;
 ///
 /// Derived, not measured. Upwind for u > 0 is `u_t` + (f(uᵢ) − f(uᵢ₋₁))/Δx = 0 with f = ½u², and
 /// the backward difference is `f_x` − ½ Δx `f_xx` + O(Δx²). Forward Euler adds ½ Δt `u_tt`, and
-/// `u_tt` = ∂x(f′(u)² `u_x`) = ∂x(u² `u_x`). With Δt = ν Δx / U, U = max |ū| = 3/2, the modified
-/// equation is `u_t` + `f_x` = Δx ∂x(β(u) `u_x`), β(u) = ½(u − ν u²/U): FVM §8.6 with the nonlinear
+/// `u_tt` = ∂x(f′(u)² `u_x`) = ∂x(u² `u_x`). With Δt = ν Δx / U, U = max |ū| = 3/2 and
+/// ν = [`BURGERS_COURANT_NUMBER`], the modified equation is
+/// `u_t` + `f_x` = Δx ∂x(β(u) `u_x`), β(u) = ½(u − ν u²/U): FVM §8.6 with the nonlinear
 /// flux, and β(u) = ½(|u| − ν u²/U) for u < 0 by the mirror image. LLF, HLLE and Godunov agree
 /// with upwind to leading order where u has one sign, as here. The error e obeys
 /// `e_t` + (u e)_x = Δx ∂x(β `u_x`). Along a characteristic x = ξ + t u₀(ξ), with J = 1 + t u₀′(ξ),
@@ -607,19 +624,19 @@ pub const BURGERS_EXACT_AVERAGE_ROUNDING: f64 = 64.0;
 ///
 /// The scheme's U is the largest average of the step, not of u₀: smooth Burgers keeps max |u|
 /// until it breaks, and the averages' maximum falls below it by O(Δx) under the scheme's
-/// dissipation, about 0.8 Δx by t = ¼. That moves β by about 0.7 to 1.4 % at N = 32, and the
-/// error only at O(Δx²). Small-t forms such as t ‖(β u₀′)′‖₁ = 0.598 are 5 % low at t = ¼, so the
-/// logarithm stays. G is periodic with one maximum, 0.126 578 042 943 at ξ = 0.227 772 695 796, and
-/// one minimum, −0.188 641 001 645 at ξ = 0.777 562 508 632, so `TV_ξ`(G) = 2 (max G − min G) =
-/// 0.630 438 089 176. The value is that rounded to nine decimals; the test recomputes it with a
+/// dissipation, about Δx by t = ¼. That moves β by about 0.5 to 0.9 % at N = 32, and the
+/// error only at O(Δx²). Small-t forms such as t ‖(β u₀′)′‖₁ = 0.718 are 5 % low at t = ¼, so the
+/// logarithm stays. G is periodic with one maximum, 0.152 069 354 589 at ξ = 0.238 126 739 021, and
+/// one minimum, −0.226 112 495 460 at ξ = 0.770 564 434 786, so `TV_ξ`(G) = 2 (max G − min G) =
+/// 0.756 363 700 098. The value is that rounded to nine decimals; the test recomputes it with a
 /// series for the logarithm and refines both extrema. u₀ is only C², its third derivative jumps
 /// at ξ = 0, so the checks bound the L1 error and no max norm.
 ///
-/// `reference`'s donor-cell controls (`crate::burgers`) measure error / (TV Δx) of 0.926, 0.958
-/// and 0.980 (Godunov and HLLE) and 0.951, 0.972 and 0.987 (LLF) at N = 32, 64 and 128, and
-/// 1.741, 1.859 and 1.928 with twice the dissipation β, so [`ERROR_CEILING_FACTOR`] passes the
+/// `reference`'s donor-cell controls (`crate::burgers`) measure error / (TV Δx) of 0.912, 0.952
+/// and 0.975 (Godunov and HLLE) and 0.931, 0.964 and 0.982 (LLF) at N = 32, 64 and 128, and
+/// 1.696, 1.838 and 1.913 with twice the dissipation β, so [`ERROR_CEILING_FACTOR`] passes the
 /// first and fails the second at every N.
-pub const BURGERS_ORDER_ONE_ERROR_COEFFICIENT: f64 = 0.630_438_089;
+pub const BURGERS_ORDER_ONE_ERROR_COEFFICIENT: f64 = 0.756_363_700;
 
 /// The leading term of Fromm's L1 error with SSP-RK3 on the smooth Burgers profile at t = ¼, as
 /// the coefficient of Δx².
@@ -633,7 +650,7 @@ pub const BURGERS_ORDER_ONE_ERROR_COEFFICIENT: f64 = 0.630_438_089;
 /// with H(ξ) = u₀ u₀″ t (2 + t u₀′) / (2 J²), the integral over [0, t] of u `u_xx` = u₀ u₀″/J³.
 /// So ‖e‖₁ = Δx² `TV_ξ`(H)/12. H has its maximum 4 at ξ = 0, a kink, and its minimum −3.560 728 2
 /// at ξ = 0.603 16, so `TV_ξ`(H) = 15.121 456 446 9, and its twelfth is this, rounded to nine
-/// decimals. SSP-RK3's time error is O(Δt³). The control measures 1.2635, 1.2586 and 1.2584 at
+/// decimals. SSP-RK3's time error is O(Δt³). The control measures 1.2618, 1.2579 and 1.2581 at
 /// N = 64, 128 and 256.
 pub const BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3: f64 = 1.260_121_371;
 
@@ -646,19 +663,19 @@ pub const BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3: f64 = 1.260_121_371;
 /// Equations I*, §II.2), which for Burgers is −Δt³ ∂x((1/4) u² `u_x²` + (1/6) u³ `u_xx`). With
 /// Δt = ν Δx / U, U = 3/2, its contribution to e J is (ν²/U²) Δx² ∂ξ K, where
 /// K(ξ) = t ((1/4) u₀² u₀′² / J + (1/12) u₀³ u₀″ (2 + t u₀′) / J²) is its integral along the
-/// characteristic. So ‖e‖₁ = Δx² `TV_ξ`(H/12 + (ν²/U²) K), whose maximum is at ξ = 0 and minimum
-/// −0.403 38 at ξ = 0.586 96: this, rounded to nine decimals. The control measures 1.5685,
-/// 1.5799 and 1.5865 at N = 64, 128 and 256.
-pub const BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK2: f64 = 1.593_421_788;
+/// characteristic. So at ν = [`BURGERS_COURANT_NUMBER`], ‖e‖₁ = Δx² `TV_ξ`(H/12 + (ν²/U²) K),
+/// whose maximum is 0.36 at ξ = 0 and minimum −0.343 65 at ξ = 0.594 32: this, rounded to nine
+/// decimals. The control measures 1.3965, 1.3995 and 1.4028 at N = 64, 128 and 256.
+pub const BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK2: f64 = 1.407_307_039;
 
 /// The largest ratio of the L1 distance to the exact averages over the initial averages'
 /// distance to them that the moved-correctly check of a Burgers Riemann problem admits
 /// (`crate::burgers`).
 ///
 /// A no-op has ratio 1. A consistent scheme smears each jump over a few cells and rounds each
-/// fan's corners, so its distance falls as N grows: `reference`'s controls measure at most 0.31
+/// fan's corners, so its distance falls as N grows: `reference`'s controls measure at most 0.33
 /// (donor cell with LLF on problem 2 at N = 32), and PLM at most 0.16. A flux of u², which
-/// moves the waves twice as fast, measures at least 0.67. ½ separates the two, as
+/// moves the waves twice as fast, measures at least 0.65. ½ separates the two, as
 /// [`MOVED_CORRECTLY_RATIO`] does for advection.
 pub const BURGERS_MOVED_CORRECTLY_RATIO: f64 = 0.5;
 
@@ -670,9 +687,9 @@ pub const BURGERS_MOVED_CORRECTLY_RATIO: f64 = 0.5;
 /// `u_R` (`x_r` − `x_s`), so x̂ = (M + `u_L` `x_l` − `u_R` `x_r`)/(`u_L` − `u_R`) is the shock
 /// position `x_s` when M is exact. A conservative scheme gets the mass right, and so the shock
 /// speed (the Lax–Wendroff theorem, FVM §12.10), up to the smearing near the window's edges:
-/// `reference`'s controls place the shock at most 0.04 cells off. A non-conservative update
-/// puts it 1.1 to 8 cells off, and a flux of u², which moves it at twice the speed, 0.97 to
-/// 10.6 cells. Half a cell separates them.
+/// `reference`'s controls place the shock at most 0.06 cells off. A non-conservative update
+/// puts it 1.04 to 8 cells off, and a flux of u², which moves it at twice the speed, 1.00 to
+/// 10.2 cells. Half a cell separates them.
 pub const BURGERS_SHOCK_POSITION_TOLERANCE: f64 = 0.5;
 
 /// The largest ratio of the L1 distance to the exact averages over the transonic fan, and two
@@ -686,10 +703,10 @@ pub const BURGERS_SHOCK_POSITION_TOLERANCE: f64 = 0.5;
 /// jump from −1 to 1 there exactly, since f(−1) = f(1): ratio 1 on problem 2. On problem 3, from
 /// −1 to 2, it keeps the sonic part from −1 to 1 as that stationary expansion shock and opens only
 /// the fan from 1 to 2 over [t, 2t]. That leaves a distance of t/2 + t/2 = t against the unopened
-/// jump's t/2 + 2t, a ratio of 0.4 to leading order, and its control measures 0.47, 0.45 and 0.43
+/// jump's t/2 + 2t, a ratio of 0.4 to leading order, and its control measures 0.48, 0.45 and 0.43
 /// at N = 32, 64 and 128, falling toward it. A scheme whose fan opens is within a few cells of the
-/// exact fan: `reference`'s controls measure at most 0.19 (Godunov on problem 2 at N = 32) and
-/// 0.14 on problem 3, and PLM at most 0.10. ¼ separates the two.
+/// exact fan: `reference`'s controls measure at most 0.20 (Godunov on problem 2 at N = 32) and
+/// 0.15 on problem 3, and PLM at most 0.10. ¼ separates the two.
 pub const BURGERS_TRANSONIC_RATIO: f64 = 0.25;
 
 /// The coefficient K of the quadrature test of the smooth exact averages (`crate::burgers`):
@@ -712,116 +729,121 @@ pub const BURGERS_QUADRATURE_COEFFICIENT: f64 = 1250.0;
 /// error · N² of `reference`'s own control with that row's limiter, Riemann solver and
 /// integrator (`crate::burgers`, written independently of `kernels` and held to Fromm's derived
 /// error, [`BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK2`], by the same code), over those resolutions
-/// and both signs, rounded up to two decimals. So it fails the control with twice its error.
-/// Provenance: measured on 2026-12-17, and re-measured on every run by
+/// and both signs, at [`BURGERS_COURANT_NUMBER`], rounded up to two decimals. So it fails the
+/// control with twice its error. Provenance: measured on 2026-12-22, and re-measured on every
+/// run by
 /// `the_burgers_measured_ceilings_match_their_controls`, which fails if the control's error
-/// moves the rounded value. The control's largest error · N² was 9.227229; 1.5 times that is
-/// 13.840844.
-pub const ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2: f64 = 13.85;
+/// moves the rounded value. The control's largest error · N² was 9.050971; 1.5 times that is
+/// 13.576457.
+pub const ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2: f64 = 13.58;
 
 /// The error ceiling of PLM with minmod, LLF and SSP-RK3, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 8.947662; 1.5 times that is 13.421494.
-pub const ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK3: f64 = 13.43;
+/// The control's largest error · N² was 8.971587; 1.5 times that is 13.457380.
+pub const ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK3: f64 = 13.46;
 
 /// The error ceiling of PLM with minmod, HLLE and SSP-RK2, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 9.227046; 1.5 times that is 13.840569.
-pub const ERROR_CEILING_BURGERS_PLM_MINMOD_HLLE_SSP_RK2: f64 = 13.85;
+/// The control's largest error · N² was 9.050731; 1.5 times that is 13.576096.
+pub const ERROR_CEILING_BURGERS_PLM_MINMOD_HLLE_SSP_RK2: f64 = 13.58;
 
 /// The error ceiling of PLM with minmod, HLLE and SSP-RK3, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 8.947384; 1.5 times that is 13.421075.
-pub const ERROR_CEILING_BURGERS_PLM_MINMOD_HLLE_SSP_RK3: f64 = 13.43;
+/// The control's largest error · N² was 8.971308; 1.5 times that is 13.456962.
+pub const ERROR_CEILING_BURGERS_PLM_MINMOD_HLLE_SSP_RK3: f64 = 13.46;
 
 /// The error ceiling of PLM with minmod, the exact solver and SSP-RK2, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 9.227046; 1.5 times that is 13.840569.
-pub const ERROR_CEILING_BURGERS_PLM_MINMOD_EXACT_SSP_RK2: f64 = 13.85;
+/// The control's largest error · N² was 9.050731; 1.5 times that is 13.576096.
+pub const ERROR_CEILING_BURGERS_PLM_MINMOD_EXACT_SSP_RK2: f64 = 13.58;
 
 /// The error ceiling of PLM with minmod, the exact solver and SSP-RK3, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 8.947384; 1.5 times that is 13.421075.
-pub const ERROR_CEILING_BURGERS_PLM_MINMOD_EXACT_SSP_RK3: f64 = 13.43;
+/// The control's largest error · N² was 8.971308; 1.5 times that is 13.456962.
+pub const ERROR_CEILING_BURGERS_PLM_MINMOD_EXACT_SSP_RK3: f64 = 13.46;
 
 /// The error ceiling of PLM with van Leer, LLF and SSP-RK2, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 3.966740; 1.5 times that is 5.950111.
-pub const ERROR_CEILING_BURGERS_PLM_VAN_LEER_LLF_SSP_RK2: f64 = 5.96;
+/// The control's largest error · N² was 3.711912; 1.5 times that is 5.567868.
+pub const ERROR_CEILING_BURGERS_PLM_VAN_LEER_LLF_SSP_RK2: f64 = 5.57;
 
 /// The error ceiling of PLM with van Leer, LLF and SSP-RK3, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 3.494327; 1.5 times that is 5.241490.
-pub const ERROR_CEILING_BURGERS_PLM_VAN_LEER_LLF_SSP_RK3: f64 = 5.25;
+/// The control's largest error · N² was 3.512065; 1.5 times that is 5.268097.
+pub const ERROR_CEILING_BURGERS_PLM_VAN_LEER_LLF_SSP_RK3: f64 = 5.27;
 
 /// The error ceiling of PLM with van Leer, HLLE and SSP-RK2, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 3.966652; 1.5 times that is 5.949978.
-pub const ERROR_CEILING_BURGERS_PLM_VAN_LEER_HLLE_SSP_RK2: f64 = 5.95;
+/// The control's largest error · N² was 3.711827; 1.5 times that is 5.567741.
+pub const ERROR_CEILING_BURGERS_PLM_VAN_LEER_HLLE_SSP_RK2: f64 = 5.57;
 
 /// The error ceiling of PLM with van Leer, HLLE and SSP-RK3, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 3.494248; 1.5 times that is 5.241372.
-pub const ERROR_CEILING_BURGERS_PLM_VAN_LEER_HLLE_SSP_RK3: f64 = 5.25;
+/// The control's largest error · N² was 3.511985; 1.5 times that is 5.267977.
+pub const ERROR_CEILING_BURGERS_PLM_VAN_LEER_HLLE_SSP_RK3: f64 = 5.27;
 
 /// The error ceiling of PLM with van Leer, the exact solver and SSP-RK2, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 3.966652; 1.5 times that is 5.949978.
-pub const ERROR_CEILING_BURGERS_PLM_VAN_LEER_EXACT_SSP_RK2: f64 = 5.95;
+/// The control's largest error · N² was 3.711827; 1.5 times that is 5.567741.
+pub const ERROR_CEILING_BURGERS_PLM_VAN_LEER_EXACT_SSP_RK2: f64 = 5.57;
 
 /// The error ceiling of PLM with van Leer, the exact solver and SSP-RK3, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 3.494248; 1.5 times that is 5.241372.
-pub const ERROR_CEILING_BURGERS_PLM_VAN_LEER_EXACT_SSP_RK3: f64 = 5.25;
+/// The control's largest error · N² was 3.511985; 1.5 times that is 5.267977.
+pub const ERROR_CEILING_BURGERS_PLM_VAN_LEER_EXACT_SSP_RK3: f64 = 5.27;
 
 /// The error ceiling of PLM with MC, LLF and SSP-RK2, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 3.029888; 1.5 times that is 4.544831.
-pub const ERROR_CEILING_BURGERS_PLM_MC_LLF_SSP_RK2: f64 = 4.55;
+/// The control's largest error · N² was 2.713412; 1.5 times that is 4.070118.
+pub const ERROR_CEILING_BURGERS_PLM_MC_LLF_SSP_RK2: f64 = 4.08;
 
 /// The error ceiling of PLM with MC, LLF and SSP-RK3, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 2.468633; 1.5 times that is 3.702949.
-pub const ERROR_CEILING_BURGERS_PLM_MC_LLF_SSP_RK3: f64 = 3.71;
+/// The control's largest error · N² was 2.473972; 1.5 times that is 3.710959.
+pub const ERROR_CEILING_BURGERS_PLM_MC_LLF_SSP_RK3: f64 = 3.72;
 
 /// The error ceiling of PLM with MC, HLLE and SSP-RK2, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 3.029880; 1.5 times that is 4.544821.
-pub const ERROR_CEILING_BURGERS_PLM_MC_HLLE_SSP_RK2: f64 = 4.55;
+/// The control's largest error · N² was 2.713406; 1.5 times that is 4.070109.
+pub const ERROR_CEILING_BURGERS_PLM_MC_HLLE_SSP_RK2: f64 = 4.08;
 
 /// The error ceiling of PLM with MC, HLLE and SSP-RK3, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 2.468626; 1.5 times that is 3.702939.
-pub const ERROR_CEILING_BURGERS_PLM_MC_HLLE_SSP_RK3: f64 = 3.71;
+/// The control's largest error · N² was 2.473966; 1.5 times that is 3.710950.
+pub const ERROR_CEILING_BURGERS_PLM_MC_HLLE_SSP_RK3: f64 = 3.72;
 
 /// The error ceiling of PLM with MC, the exact solver and SSP-RK2, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 3.029880; 1.5 times that is 4.544821.
-pub const ERROR_CEILING_BURGERS_PLM_MC_EXACT_SSP_RK2: f64 = 4.55;
+/// The control's largest error · N² was 2.713406; 1.5 times that is 4.070109.
+pub const ERROR_CEILING_BURGERS_PLM_MC_EXACT_SSP_RK2: f64 = 4.08;
 
 /// The error ceiling of PLM with MC, the exact solver and SSP-RK3, measured as
 /// [`ERROR_CEILING_BURGERS_PLM_MINMOD_LLF_SSP_RK2`] is.
 ///
-/// The control's largest error · N² was 2.468626; 1.5 times that is 3.702939.
-pub const ERROR_CEILING_BURGERS_PLM_MC_EXACT_SSP_RK3: f64 = 3.71;
+/// The control's largest error · N² was 2.473966; 1.5 times that is 3.710950.
+pub const ERROR_CEILING_BURGERS_PLM_MC_EXACT_SSP_RK3: f64 = 3.72;
 
 const _: () = assert!(COURANT_NUMBER < 1.0, "upwind at ν = 1 is an exact shift (COURANT_NUMBER)");
+const _: () = assert!(
+    BURGERS_COURANT_NUMBER < COURANT_NUMBER,
+    "the Burgers runs step below advection's ν, so the Burgers margins counted at 9/20 hold",
+);
 const _: () = assert!(ORDER_SHORTFALL < 1.0, "a first-order scheme must still have to converge");
 const _: () = assert!(ERROR_RATIO_FIRST_ORDER < 2.0, "2^(1 − δ) must be below first order's 2");
 const _: () = assert!(ERROR_CEILING_FACTOR > 1.0, "the leading error term must pass the ceiling");
@@ -835,12 +857,12 @@ mod tests {
     use std::cmp::Ordering;
 
     use super::{
-        BURGERS_EXACT_AVERAGE_ROUNDING, BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK2,
-        BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3, BURGERS_MOVED_CORRECTLY_RATIO,
-        BURGERS_ORDER_ONE_ERROR_COEFFICIENT, BURGERS_QUADRATURE_COEFFICIENT,
-        BURGERS_SHOCK_POSITION_TOLERANCE, BURGERS_TRANSONIC_RATIO, CONSERVATION_CONSTANT,
-        CONSERVATION_CONSTANT_BURGERS, CONSERVATION_CONSTANT_BURGERS_PLM_STAGE,
-        CONSERVATION_CONSTANT_PLM_STAGE, COURANT_NUMBER,
+        BURGERS_COURANT_NUMBER, BURGERS_EXACT_AVERAGE_ROUNDING,
+        BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK2, BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3,
+        BURGERS_MOVED_CORRECTLY_RATIO, BURGERS_ORDER_ONE_ERROR_COEFFICIENT,
+        BURGERS_QUADRATURE_COEFFICIENT, BURGERS_SHOCK_POSITION_TOLERANCE, BURGERS_TRANSONIC_RATIO,
+        CONSERVATION_CONSTANT, CONSERVATION_CONSTANT_BURGERS,
+        CONSERVATION_CONSTANT_BURGERS_PLM_STAGE, CONSERVATION_CONSTANT_PLM_STAGE, COURANT_NUMBER,
         ERROR_CEILING_BURGERS_PLM_MC_EXACT_SSP_RK2, ERROR_CEILING_BURGERS_PLM_MC_EXACT_SSP_RK3,
         ERROR_CEILING_BURGERS_PLM_MC_HLLE_SSP_RK2, ERROR_CEILING_BURGERS_PLM_MC_HLLE_SSP_RK3,
         ERROR_CEILING_BURGERS_PLM_MC_LLF_SSP_RK2, ERROR_CEILING_BURGERS_PLM_MC_LLF_SSP_RK3,
@@ -880,8 +902,9 @@ mod tests {
 
     /// Every threshold with its name, for the checks that apply to all of them. Every `pub const`
     /// of this file belongs in this list.
-    const THRESHOLDS: [(&str, f64); 59] = [
+    const THRESHOLDS: [(&str, f64); 60] = [
         ("COURANT_NUMBER", COURANT_NUMBER),
+        ("BURGERS_COURANT_NUMBER", BURGERS_COURANT_NUMBER),
         ("ORDER_SHORTFALL", ORDER_SHORTFALL),
         ("ERROR_RATIO_FIRST_ORDER", ERROR_RATIO_FIRST_ORDER),
         ("ERROR_RATIO_RESIDUAL_TOLERANCE", ERROR_RATIO_RESIDUAL_TOLERANCE),
@@ -1019,6 +1042,27 @@ mod tests {
         m0_constants_moved_correctly();
         m0_constants_rounding();
         m0_constants_exact_averages();
+    }
+
+    // Goal: the Burgers runs' Courant number is 3/10, below the least Courant limit of a
+    // Burgers row, ⅓, and below advection's, and no run whose max |ū| stays at 1 or 2 has a
+    // whole step count at t = ¼, so a scheme that never shortens its last step fails the step
+    // rule. Method: compare bitwise, and count t max |ū| N / ν = 10 max |ū| N / 12 in integers
+    // for N from 2⁵ to 2¹².
+    #[test]
+    fn the_burgers_courant_number_keeps_the_rows_and_no_whole_step_count() {
+        let courant = BURGERS_COURANT_NUMBER;
+        assert_eq!(courant.to_bits(), (3.0_f64 / 10.0).to_bits(), "ν must be 3/10");
+        assert!(courant < 1.0 / 3.0, "ν must be below ⅓, the least limit of a Burgers row");
+        assert!(courant < COURANT_NUMBER, "ν must be below advection's, where the margins count");
+        for exponent in 5_u32..=12 {
+            let cells = u128::from(1_u32 << exponent);
+            for largest in [1_u128, 2] {
+                // The count t M N / ν, with t = 1/4 and ν = 3/10, is (10 · M · N) / (4 · 3).
+                let remainder = (10 * largest * cells).rem_euclid(4 * 3);
+                assert_ne!(remainder, 0, "the step count at N = {cells}, M = {largest} is whole");
+            }
+        }
     }
 
     // Goal: the two irrational constants are correctly rounded, and a value one ulp off is
@@ -1175,7 +1219,7 @@ mod tests {
                 flux_most = roundings;
             }
         }
-        // One donor-cell step at the reference runs' ν: (1 + 2(k + j)ν)/2.
+        // One donor-cell step at advection's ν, above the Burgers runs': (1 + 2(k + j)ν)/2.
         let step_bound = |count: f64| 0.5 + count * COURANT_NUMBER;
         let counted = increment + flux_most;
         assert_eq!(counted.to_bits(), 15.0_f64.to_bits(), "k + j counts 15, with HLLE's j");
@@ -1194,7 +1238,8 @@ mod tests {
         assert!(stage_bound(60.0, 0.5) <= stage, "it must allow w = 60");
         assert!(stage_bound(62.0, 0.5) <= stage, "and one more per flux");
         assert!(stage < stage_bound(64.0, 0.5), "not two more");
-        assert!(stage_bound(60.0, COURANT_NUMBER) < stage, "at the reference runs' ν");
+        assert!(stage_bound(60.0, COURANT_NUMBER) < stage, "at advection's ν");
+        assert!(stage_bound(60.0, BURGERS_COURANT_NUMBER) < stage, "and at the Burgers runs'");
         assert!(OVERSHOOT_CONSTANT <= single, "Burgers rounds at least as often as advection");
     }
 
@@ -1209,7 +1254,7 @@ mod tests {
         assert!(unit <= STEP_RULE_ROUNDING, "u t for the clock");
         // The shortest step of the self-tests, N = 128 and max |ū| = 2, to t = ¼: a step 1/9
         // shorter is more than 10¹¹ times the tolerance.
-        let (step, end_time) = (COURANT_NUMBER / (128.0 * 2.0), 0.25);
+        let (step, end_time) = (BURGERS_COURANT_NUMBER / (128.0 * 2.0), 0.25);
         let tolerance = STEP_RULE_ROUNDING * (step + end_time);
         assert!(step / 9.0 > 1.0e11 * tolerance, "a step 1/9 short is far off: {tolerance:e}");
     }
@@ -1841,7 +1886,7 @@ mod tests {
         let (value, slope, _) = burgers_profile(position);
         let jacobian = 1.0 + 0.25 * slope;
         assert!(jacobian > 0.6, "the profile has not broken");
-        let dissipation = 0.5 * (value - COURANT_NUMBER * (value * value) / 1.5);
+        let dissipation = 0.5 * (value - BURGERS_COURANT_NUMBER * (value * value) / 1.5);
         assert!(dissipation > 0.0, "upwind dissipates at ν < 1");
         dissipation * logarithm(jacobian)
     }
@@ -1983,7 +2028,7 @@ mod tests {
             rounded_to_nine_decimals(BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3, third),
             "BURGERS_FROMM_ERROR_COEFFICIENT_SSP_RK3 must be TV(H)/12 = {third} to nine decimals",
         );
-        let weight = COURANT_NUMBER * COURANT_NUMBER / (1.5 * 1.5);
+        let weight = BURGERS_COURANT_NUMBER * BURGERS_COURANT_NUMBER / (1.5 * 1.5);
         let combined = |position: f64| fromm_space(position) / 12.0 + weight * fromm_time(position);
         let second = periodic_total_variation(&combined);
         assert!(

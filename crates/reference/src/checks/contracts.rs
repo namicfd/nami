@@ -24,11 +24,11 @@ use crate::contract::{
     Axis, BurgersProblem, BurgersScheme, Courant, Initial, Problem, Scheme, System,
     largest_magnitude,
 };
-use crate::thresholds::COURANT_NUMBER;
+use crate::thresholds::{BURGERS_COURANT_NUMBER, COURANT_NUMBER};
 
 /// The most steps a Burgers run may take: far above the ⌈t N max |ū⁰| / ν⌉ steps that a run
-/// takes while max |ū| does not grow, such as 143 at t = 1/4, N = 128, max |ū⁰| = 2 and
-/// ν = 0.45.
+/// takes while max |ū| does not grow, such as 214 at t = 1/4, N = 128, max |ū⁰| = 2 and
+/// ν = 3/10 (`crate::thresholds::BURGERS_COURANT_NUMBER`).
 pub(crate) const STEP_LIMIT: u32 = 1 << 20;
 
 /// A system's contract as the shared checks drive it: the runs a check sets up, and a scheme
@@ -306,7 +306,7 @@ impl<S: BurgersScheme> Contract for Stepped<S> {
     const SYSTEM: System = System::Burgers;
 
     fn problems(initial: &Initial) -> Box<[BurgersProblem<'_>]> {
-        let problem = BurgersProblem::new(Axis::AlongX, Courant(COURANT_NUMBER), initial);
+        let problem = BurgersProblem::new(Axis::AlongX, Courant(BURGERS_COURANT_NUMBER), initial);
         assert_eq!(problem.cells(), initial.cells(), "the run keeps the cells");
         Box::new([problem])
     }
