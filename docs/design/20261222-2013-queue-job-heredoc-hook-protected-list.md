@@ -5,7 +5,8 @@
 - Amends: ADR-0015 (Decision, point 4: "The PR description lists every protected file changed and
   says why"; Enforcement, the `AGENTS.md` item: "list it in the PR"), ADR-0020 (Summary and
   point 3, the `Protected files` row; Consequences, `pr-body` reads CODEOWNERS), ADR-0021
-  (point 6; point 7, "Point 6 does not rest on the label" and `issue decide` on a queue failure;
+  (point 2, the trust in `nami-ci[bot]`; point 6; point 7, "Point 6 does not rest on the
+  label" and `issue decide` on a queue failure;
   Enforcement, `queue failed` and the queue-failure holds), ADR-0023 (the `nami-ci` row, what
   agents trust `nami-ci[bot]` for, and the Enforcement items on `queue failed`, its issues and
   `queue.yml`), ADR-0032 (Consequences: the heredoc rule "enforced by #74"), ADR-20261128-1856
@@ -39,8 +40,8 @@ PR section with its check. Keep `Fixes #n`." Each of the three cost more than it
   The PRs merged, and their issues stayed open. `adr clashes` warned a PR whose ADR has the ID of
   another ADR (ADR-20261128-1856), which tidy reports anyway once both are in one tree.
 - **The heredoc hook** ran xtask before every Bash call. It dates from one incident (#69), in which
-  a heredoc that ended early ran `gh variable set` with the maintainer's login. The sandbox
-  (ADR-0032) has since kept that login away from the agents.
+  a heredoc that ended early ran `gh variable set`, most likely with the maintainer's login. The
+  sandbox (ADR-0032) has since kept that login away from the agents.
 - **The `Protected files` section** repeats what GitHub shows: CODEOWNERS asks the code owner for
   a review, and the review page marks the files they own.
 
@@ -57,8 +58,9 @@ PR section with its check. Keep `Fixes #n`." Each of the three cost more than it
    failure is an issue like any other. No job uses the app. Its key, its environment and the
    repository variable stay until the maintainer removes them, and ADR-0023's rules for a job that
    holds an app's key stay for the jobs that do.
-3. **No job looks for ADR IDs that clash across open PRs.** The rest of ADR-20261128-1856, point 4,
-   holds: the newer ADR moves to a free minute. The PR learns of the clash from tidy.
+3. **No job looks for ADR IDs that clash across open PRs.** A clash is still moved, not renumbered
+   (ADR-20261128-1856, point 4), and the PR on which tidy reports it moves its own ADR to a free
+   minute. Of two open PRs, that is the one that merges second, whichever is older.
 4. **No hook reads a Bash command.** "Write files with the Write tool, never with a shell heredoc"
    stays a rule in `AGENTS.md`, with its reason.
 5. **The PR description has no `Protected files` section,** and `cargo xtask pr-body` does not ask

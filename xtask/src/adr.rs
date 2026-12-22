@@ -4,8 +4,8 @@
 //! - `adr new --policy <slug>` writes `docs/design/YYYYMMDD-HHMM-<slug>.md` from the template,
 //!   named after the current UTC minute; `--technical` writes it in `docs/decisions/`. Agents never
 //!   type an ID: two branches then clash only if they start an ADR in the same minute, and tidy's
-//!   `adr-number` fails the second of them in the merge queue. The kind has no default, so that
-//!   every new ADR is classified on purpose.
+//!   `adr-number` fails the second of them, in the merge queue at the latest. The kind has no
+//!   default, so that every new ADR is classified on purpose.
 //! - `adr index` prints the index of each kind. It is not committed (ADR-20261201-1517).
 //!
 //! ADRs 0000 to 0043 keep their numbers ([`identifier::LEGACY_NUMBERS`]). Both kinds share one ID

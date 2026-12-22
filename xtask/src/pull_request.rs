@@ -1,8 +1,8 @@
 //! `cargo xtask protected` and `cargo xtask pr-body`: what a pull request must say about itself.
 //!
 //! `AGENTS.md` requires a PR description to list the issues that the work filed for what it
-//! found outside its task (ADR-0021). `pr-body` checks it, so that the rule does not depend on
-//! anyone remembering it.
+//! found outside its task (ADR-0021). `pr-body` checks that the section says `None` or
+//! names such issues, so that nobody forgets the question. It cannot know what was filed.
 //!
 //! - `protected` prints the changed paths that `.github/CODEOWNERS` protects, one per line: a PR
 //!   that changes any waits for the code owner.
